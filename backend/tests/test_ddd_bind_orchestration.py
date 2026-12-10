@@ -37,7 +37,7 @@ def _external(repo: str, clone: str = "https://github.com/example/x.git") -> dic
         "repo": repo, "kind": "external", "clone": clone, "worktree": None,
         "delivery_contract": {
             "remote_kind": "github-pr", "branch": "main",
-            "review_path": "s_internal-crux-review", "auto_send": "on-clean-review",
+            "review_path": "s_code-review", "auto_send": "on-clean-review",
         },
     }
 
@@ -49,7 +49,7 @@ def _internal(repo: str) -> dict:
         "delivery_contract": {
             "remote_kind": "code-amazon-cr", "build_system": "brazil",
             "branch": "mainline", "version_set": f"{repo}/development",
-            "review_path": "s_internal-crux-review", "auto_send": "on-clean-review",
+            "review_path": "s_code-review", "auto_send": "on-clean-review",
         },
     }
 

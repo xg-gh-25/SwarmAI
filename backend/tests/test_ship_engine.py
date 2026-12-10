@@ -484,7 +484,7 @@ def test_swarmai_declares_its_own_scans():
     # the range's own (the one way a false positive in an unpushed commit passes)
     rules = ship_settings_of(data)[0].rules
     assert rules == ("bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit",
-                     ".gitignore")
+                     ".gitignore", "backend/core/exposure_rules.py")
     assert ".swarmai/range-scan-allowlist.txt" not in rules
     assert ship_settings_of({})[0].scans == ()                      # every other repo: none
 
@@ -1248,6 +1248,9 @@ def _with_range_scans(repo, scans):
     (repo / "scripts").mkdir(exist_ok=True)
     for name in ("ship_range_scan.py", "security_scan.py"):
         (repo / "scripts" / name).write_text((_SCRIPTS / name).read_text())
+    rules = "backend/core/exposure_rules.py"   # the built-in rules the terms scan loads
+    (repo / rules).parent.mkdir(parents=True, exist_ok=True)
+    (repo / rules).write_text((_SCRIPTS.parent / rules).read_text())
     _publish_settings(repo, "[ship]\nscans = [" + ", ".join(f'"{s}"' for s in scans) + "]\n")
 
 
@@ -1261,6 +1264,26 @@ def test_a_secret_added_and_removed_inside_the_range_is_held(repo):
     assert out["outcome"] == "scan_failed" and out["pushed"] is None and _origin(repo) == before
     held = _landing(repo, leak)
     assert held["hold"]["by"] == "scan" and "exited 1" in held["hold"]["why"]
+
+
+def test_a_landing_cannot_loosen_the_built_in_rules_that_scan_it(repo):
+    """The terms scan loads its built-in rules from backend/core/exposure_rules.py; listed in
+    [ship] rules, the scan tree holds origin's copy, so a landing that empties the rules and
+    adds a made-up account number in the same push is still held."""
+    (repo / "scripts").mkdir(exist_ok=True)
+    (repo / "scripts" / "ship_range_scan.py").write_text((_SCRIPTS / "ship_range_scan.py").read_text())
+    rules = "backend/core/exposure_rules.py"
+    (repo / rules).parent.mkdir(parents=True, exist_ok=True)
+    (repo / rules).write_text((_SCRIPTS.parent / rules).read_text())
+    _publish_settings(repo, '[ship]\nscans = ["python scripts/ship_range_scan.py terms {range}"]\n'
+                            f'rules = ["{rules}"]\n')
+    _grant(repo)
+    before = _origin(repo)
+    loosened = (repo / rules).read_text() + "\n\ndef line_rules(text):\n    return []\n"
+    tip = _land(repo, "loosen", files={rules: loosened, "docs/n.md": "deploy " + "4829" + "13650274\n"})
+    out = _pass(repo)
+    assert out["outcome"] == "scan_failed" and _origin(repo) == before
+    assert "exited 1" in _landing(repo, tip)["hold"]["why"]
 
 
 def test_a_missing_terms_file_holds_the_push(repo):

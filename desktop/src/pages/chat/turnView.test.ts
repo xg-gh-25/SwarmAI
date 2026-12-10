@@ -657,8 +657,8 @@ describe('toolCall — the real tool and the real command (chat display v7.12)',
   });
 
   it('file tools: the real tool name and the path (home shown as ~), linked', () => {
-    const c = call('Reading /Users/gawan/r/src/a.ts', 'Read');
-    expect(c).toEqual({ tool: 'Read', text: '~/r/src/a.ts', path: '/Users/gawan/r/src/a.ts' });
+    const c = call('Reading /Users/you/r/src/a.ts', 'Read');
+    expect(c).toEqual({ tool: 'Read', text: '~/r/src/a.ts', path: '/Users/you/r/src/a.ts' });
     expect(call('Writing to /abs/b.md', 'Write').tool).toBe('Write');
   });
 

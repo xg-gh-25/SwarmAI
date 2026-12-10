@@ -189,8 +189,8 @@ def test_strip_against_real_corpus():
     preserved byte-for-byte (0 false-strip, 0 miss). The corpus 'label' field is
     NOT trusted — it is re-derived here with the robust predicate (restore \\n
     escaping, mask code spans, then a residual bare ‹invoke => RAW)."""
-    corpus_path = Path(
-        "/Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/"
+    corpus_path = Path.home() / (
+        ".swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/"
         "leak-feedback-corpus/corpus.json"
     )
     if not corpus_path.exists():

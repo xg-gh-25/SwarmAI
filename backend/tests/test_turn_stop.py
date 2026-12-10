@@ -108,7 +108,7 @@ def test_agent_transcript_never_scans(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "glob", no_glob)
     monkeypatch.setattr(Path, "rglob", no_glob)
     assert turn_stop.agent_transcript(sid, task, "/Users/x/SwarmWS") == {"path": str(p), "toolCalls": 3}
-    assert turn_stop.project_dir_name("/Users/gawan/.swarm-ai/SwarmWS") == "-Users-gawan--swarm-ai-SwarmWS"
+    assert turn_stop.project_dir_name("/Users/you/.swarm-ai/SwarmWS") == "-Users-you--swarm-ai-SwarmWS"
 
 
 def test_agent_transcript_big_file_is_not_read(tmp_path, monkeypatch):

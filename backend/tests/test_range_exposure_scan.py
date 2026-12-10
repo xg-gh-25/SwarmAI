@@ -12,7 +12,11 @@ Questions answered:
   person's own term), the person's term is never printed, a missing terms file holds when it
   is required, and text already in the repository is not reported;
 - a public digest is not a secret; a fingerprint in the repository's allowlist passes; an
-  inline allowlist pragma on a line the range adds never counts (only the allowlist file does).
+  inline allowlist pragma on a line the range adds never counts (only the allowlist file does);
+- a made-up account number of no placeholder shape and an internal host added by a range are
+  refused, the same range without them passes; without its rules module the scan exits 2;
+- ``--tree`` reports every hit in a tracked file (a planted synthetic term, a host, a number)
+  as path:line and rule, never the text, and the allowlist clears it.
 """
 from __future__ import annotations
 
@@ -330,3 +334,81 @@ def test_a_marked_binary_text_file_is_read_from_a_subdirectory_and_odd_names_fai
     tip = _g(repo, "rev-parse", "HEAD")
     p = _scan(repo, "secrets", f"{tip}~1..{tip}")
     assert p.returncode in (1, 2) and p.returncode != 0, p.stdout + p.stderr
+
+
+# ── built-in account numbers, the rules module, --tree ───────────────────────
+# made-up ids and reserved names only, assembled at run time
+ACCOUNT = "4829" + "13650274"                 # a made-up 12-digit id of no placeholder shape
+UUID = "550e8400-e29b-41d4-a716-446655440000"
+SYNTH_HOST = "git.corp." + "globex.example"
+
+
+def test_an_added_account_number_is_refused_and_the_same_range_without_it_passes(repo, tmp_path):
+    env = _terms_file(tmp_path, "")
+    base = _g(repo, "rev-parse", "HEAD")
+    clean = {"docs/c.md": "\n".join([
+        "account " + "1234" + "56789012", "example " + "1111" + "22223333", f"id {UUID}",
+        "plain"]) + "\n"}
+    tip = _commit(repo, clean)
+    p = _scan(repo, "terms", f"{base}..{tip}", env=env)
+    assert p.returncode == 0, p.stdout                 # made-up shapes and a UUID pass
+    tip = _commit(repo, {"docs/c.md": clean["docs/c.md"] + f"deploy to {ACCOUNT}\nssh {SYNTH_HOST}\n"})
+    p = _scan(repo, "terms", f"{base}..{tip}", env=env)
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert f"{tip[:12]} docs/c.md:5 account-number" in p.stdout
+    assert f"{tip[:12]} docs/c.md:6 internal-hostname" in p.stdout
+    assert ACCOUNT not in p.stdout + p.stderr and SYNTH_HOST not in p.stdout + p.stderr
+
+
+def test_the_scan_fails_closed_without_its_rules_module(repo, tmp_path):
+    """A copy of the script with no backend/core/exposure_rules.py beside it cannot scan."""
+    lone = tmp_path / "lone" / "scripts"
+    lone.mkdir(parents=True)
+    (lone / "ship_range_scan.py").write_text(SCRIPT.read_text())
+    base = _g(repo, "rev-parse", "HEAD")
+    tip = _commit(repo, {"a.txt": "clean\n"})
+    e = {k: v for k, v in os.environ.items() if k != "SWARM_INTERNAL_TERMS_FILE"}
+    e.update(_terms_file(tmp_path, ""))
+    p = subprocess.run([sys.executable, str(lone / "ship_range_scan.py"), "terms", f"{base}..{tip}"],
+                       cwd=str(repo), env=e, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 2 and "exposure_rules.py is missing" in p.stderr
+    # a rules module that fails while it loads (any exception): the same, never exit 1
+    broken = tmp_path / "lone" / "backend" / "core" / "exposure_rules.py"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("undefined_name\n")
+    p = subprocess.run([sys.executable, str(lone / "ship_range_scan.py"), "terms", f"{base}..{tip}"],
+                       cwd=str(repo), env=e, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 2 and "could not be loaded (NameError)" in p.stderr
+
+
+def test_tree_mode_reports_every_tracked_hit_by_file_line_never_the_term(repo, tmp_path):
+    synthetic = "Zorbly" + "Widgets"
+    env = _terms_file(tmp_path, "# synthetic\n" + synthetic + "\n")
+    _commit(repo, {"docs/old.md": f"line one\nwe sell {synthetic} here\n",
+                   "src/cfg.ts": f"const host = '{SYNTH_HOST}';\nconst id = '{ACCOUNT}';\n"})
+    (repo / "untracked.md").write_text(f"{synthetic}\n")       # not tracked: not read
+    p = _scan(repo, "terms", "--tree", env=env)
+    assert p.returncode == 1, p.stdout + p.stderr
+    lines = p.stdout.splitlines()
+    assert any(x.startswith("docs/old.md:2 internal-term(terms-file-line-2) fp ") for x in lines)
+    assert any(x.startswith("src/cfg.ts:1 internal-hostname fp ") for x in lines)
+    assert any(x.startswith("src/cfg.ts:2 account-number fp ") for x in lines)
+    assert "untracked.md" not in p.stdout and "README.md" not in p.stdout
+    out = p.stdout + p.stderr
+    assert synthetic.lower() not in out.lower() and SYNTH_HOST not in out and ACCOUNT not in out
+    # the allowlist covers a tree finding with the fingerprint the range scan would give it
+    fps = [x.rsplit(" fp ", 1)[1] for x in lines]
+    (repo / "untracked.md").unlink()                          # _commit adds every file
+    _commit(repo, {".swarmai/range-scan-allowlist.txt": "".join(f"{f}  # test\n" for f in fps)})
+    p = _scan(repo, "terms", "--tree", env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_tree_mode_and_a_range_are_one_or_the_other(repo, tmp_path):
+    tip = _g(repo, "rev-parse", "HEAD")
+    env = _terms_file(tmp_path, "")
+    assert _scan(repo, "terms", env=env).returncode == 2
+    assert _scan(repo, "terms", "--tree", f"{tip}..{tip}", env=env).returncode == 2
+    assert _scan(repo, "terms", "--tree", env=env).returncode == 0
+    missing = {"SWARM_INTERNAL_TERMS_FILE": str(tmp_path / "nope.txt")}
+    assert _scan(repo, "terms", "--tree", "--require-terms-file", env=missing).returncode == 2

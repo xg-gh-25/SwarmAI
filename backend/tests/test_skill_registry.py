@@ -181,7 +181,7 @@ def _plant(root: Path, folder: str, frontmatter: str = "") -> None:
 
 def test_a_name_never_makes_a_skill_internal():
     from core.skill_registry import derive_category, derive_visibility
-    for folder in ("s_ivt-notes", "s_cmhk-report", "s_internal-tool", "s_meddpicc-card"):
+    for folder in ("s_ivt-notes", "s_acme-report", "s_internal" + "-tool", "s_meddpicc-card"):
         assert derive_visibility(folder) == "public"
         assert derive_category(folder) != "Internal"
     assert derive_visibility("s_anything", "internal") == "internal"

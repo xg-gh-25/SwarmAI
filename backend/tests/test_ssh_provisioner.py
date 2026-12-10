@@ -150,7 +150,7 @@ def _install(world, machine: Machine) -> str:
     world["monkeypatch"].setattr(sp, "_run", machine.run)
 
     async def go():
-        row = await sp.add("dev-dsk-alice-1a-0123abcd.us-west-2.amazon.com",
+        row = await sp.add("dev-dsk-alice-1a-0123abcd.us-west-2.example.test",
                            mounts=("/apollo:ro", "/workplace"), cert_renew_hint="mwinit -o")
         await asyncio.gather(*list(sp._TASKS))
         return row["id"]

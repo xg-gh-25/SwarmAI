@@ -48,7 +48,7 @@ def test_foreign_stored_repo_root_is_rejected(tmp_path):
     foreign = tmp_path / "swarmai_source"
     foreign.mkdir()
     pd = _mk_project(tmp_path, "IVTHubLike",
-                     "# TECH\n\n## Codebase Location\n- code.amazon.com/packages/IVTHub\n")
+                     "# TECH\n\n## Codebase Location\n- code.example.test/packages/ExampleHub\n")
     assert repo_root_is_owned(pd, str(foreign)) is False, \
         "foreign repo_root accepted — contamination guard is vacuous"
 

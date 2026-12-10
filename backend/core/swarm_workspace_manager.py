@@ -1350,7 +1350,7 @@ class SwarmWorkspaceManager:
             workspace_path: Workspace root.  If None, uses default.
             internal: If True, this DDD is bound to an internal Brazil/CRUX repo
                 (e.g. AIDLC) — ALSO copy the internal toolchain skills
-                (s_internal-brazil/crux-cr/crux-review) + the no_git_push gate.
+                (``INTERNAL_DDD_SKILLS``) + the no_git_push gate.
 
         Returns:
             List of filenames that were created (empty list if all existed).

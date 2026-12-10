@@ -43,7 +43,7 @@ bindings:
     delivery_contract: {remote_kind: github-pr, branch: main, review_path: github-pr, auto_send: manual-push}
   - repo: inner
     kind: internal
-    clone: "ssh://git.amazon.com/pkg/Inner"
+    clone: "ssh://git.example.test/pkg/Inner"
     delivery_contract: {remote_kind: code-amazon-cr, branch: mainline, review_path: cr, auto_send: manual-push}
 """
 

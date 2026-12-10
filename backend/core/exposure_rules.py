@@ -1,0 +1,182 @@
+"""Built-in exposure rules: text that must never reach a public repository or package.
+
+One source for three readers, so they cannot drift apart:
+
+- ``scripts/ship_range_scan.py terms`` (SHIP's pre-push scan of every commit in a range, and
+  its ``--tree`` mode over every tracked file) applies ``line_rules`` to each line;
+- ``backend/scripts/shipped_skills.py`` applies ``line_rules`` to every shipped file no push
+  scan has read (untracked, edited, or in a commit no remote has) before a build packages it;
+- ``core/ddd_packager.py`` builds its internal-string patterns for an external package from
+  ``INTERNAL_CODE_HOSTS`` and ``ACCOUNT_NUMBER`` (in that order, unchanged).
+
+The two scripts load this file by its path (neither imports the backend), so it imports
+nothing but the standard library. The patterns spell the hosts they look for only in their
+escaped regular-expression form, which none of them matches; the scans skip this file
+anyway (``SELF_PATHS``).
+
+Rules (the id is what a finding names; the matched text is never printed):
+
+- ``home-directory-path``: a developer's home directory (``/Users/<name>/``,
+  ``/home/<name>/``, ``C:\\Users\\<name>\\``), placeholders and service accounts excepted;
+- ``internal-hostname``: a host under an internal-only suffix (``*.corp.*`` outside the
+  reserved example names, a multi-label ``*.internal`` / ``*.intranet``; a cloud provider's
+  own private DNS names, such as ``ip-10-0-0-1.ec2.internal``, excepted);
+- ``internal-code-host``: a host of the internal code, review and build services;
+- ``account-number``: a 12-digit number standing alone (the shape of a cloud account id),
+  also written in three groups of four, except a made-up one (``placeholder_number``), a
+  UUID's last group and a short commit id (right after ``@``, ``commit``, ``sha`` or
+  ``rev``). The packager uses
+  the bare ``ACCOUNT_NUMBER`` pattern for an external package, as it always has: that
+  scan is stricter than these rules, never looser.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+#: repository paths whose text spells the rules (never scanned by them)
+SELF_PATHS = frozenset({"backend/core/exposure_rules.py", "scripts/ship_range_scan.py"})
+
+#: a home directory name that is a placeholder or a service account, not a person's
+PLACEHOLDER_HOMES = frozenset({
+    "user", "username", "name", "you", "your", "yourname", "your-name", "your_name", "me",
+    "someone", "someone-else", "example", "runner", "runneradmin", "ubuntu", "ec2-user",
+    "swarm", "admin", "root", "foo", "bar", "test", "tester", "dev", "developer", "home",
+    "shared", "linuxbrew", "builder", "vscode", "node", "app", "alice", "bob", "carol",
+    "dave", "jane", "john", "jdoe", "someuser", "myuser", "person", "default", "public",
+    "specific", "author", "library", "circleci", "jenkins", "travis", "buildkite", "vsts",
+    "gitpod", "codespace",
+})
+HOME_DIR = re.compile(r"(?:(?<![\w.~$-])/(?:Users|home)/|(?<![\w])[A-Za-z]:\\+Users\\+)"
+                      r"([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?=[/\\])")
+#: example and test names (RFC 2606 / 6761): never a real host
+_RESERVED = r"(?:example|test|invalid|localhost)"
+INTERNAL_SUFFIX_HOST = re.compile(
+    r"\b(?:[a-z0-9-]+\.)+corp\.(?!" + _RESERVED + r"\b)(?:[a-z0-9-]+\.)*[a-z]{2,}\b"
+    r"|\b[a-z0-9-]+\.(?:[a-z0-9-]+\.)+(?:internal|intranet)\b(?![.\w-])",
+    re.IGNORECASE)
+#: a cloud provider's own private DNS names (``ip-10-0-0-1.ec2.internal``): the same for
+#: every customer, never an organisation's internal host
+_CLOUD_PRIVATE_DNS = (".ec2.internal", ".compute.internal")
+#: hosts of the internal code, review and build services
+INTERNAL_CODE_HOSTS: "tuple[re.Pattern[str], ...]" = (
+    re.compile(r"\bcode\.amazon\.com\b"),
+    re.compile(r"[a-z0-9.-]+\.a2z\.com\b"),
+    re.compile(r"[a-z0-9.-]+\.aws\.dev\b"),
+    re.compile(r"[a-z0-9.-]+\.amazon\.dev\b"),
+)
+#: a 12-digit number standing alone: the shape of a cloud account id
+ACCOUNT_NUMBER = re.compile(r"\b\d{12}\b")
+#: the same number written in groups of four, as a screen shows it to read back
+#: (``1234 5678 9012``, ``1234-5678-9012``); the scan's rule only, never the packager's
+GROUPED_ACCOUNT_NUMBER = re.compile(r"(?<![\d-])(?<!\d[ -])\b(\d{4})([ -])(\d{4})\2(\d{4})\b(?![ -]?\d)")
+#: the four groups before a UUID's last one: a 12-digit last group is not an account id
+_UUID_HEAD = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-$", re.IGNORECASE)
+#: what comes right before a short commit id (``swarmai @ <12 hex>``, ``commit <12 hex>``): a
+#: 12-character id is all digits about once in 280, and is not an account id
+_COMMIT_BEFORE = re.compile(r"(?:@|\b(?:commit|sha|rev))\s*:?\s*$", re.IGNORECASE)
+
+
+def placeholder_number(digits: str) -> bool:
+    """True for a made-up 12-digit number a document or test writes as an example, never a
+    real account id: at most two distinct digits (``000000000001``), a repeated unit
+    (``123412341234``), a run counting up or down (``123456789012``), or groups of three or
+    four repeated digits (``111122223333``, ``555666777888``)."""
+    if len(set(digits)) <= 2:
+        return True
+    if any(digits == digits[:k] * (len(digits) // k) for k in (1, 2, 3, 4, 6)):
+        return True
+    steps = {(int(b) - int(a)) % 10 for a, b in zip(digits, digits[1:])}
+    if steps in ({1}, {9}):
+        return True
+    return any(all(len(set(digits[i:i + k])) == 1 for i in range(0, len(digits), k))
+               for k in (3, 4))
+
+
+def _account_number(text: str) -> bool:
+    """A 12-digit number in *text* that may be a real account id (``ACCOUNT_NUMBER`` or
+    ``GROUPED_ACCOUNT_NUMBER``, minus the made-up shapes, a UUID's last group and a short
+    commit id). The packager applies ``ACCOUNT_NUMBER`` alone."""
+    for m in ACCOUNT_NUMBER.finditer(text):
+        before = text[:m.start()]
+        if placeholder_number(m.group(0)) or _UUID_HEAD.search(before) \
+                or _COMMIT_BEFORE.search(before):
+            continue
+        return True
+    return any(not placeholder_number(m.group(1) + m.group(3) + m.group(4))
+               for m in GROUPED_ACCOUNT_NUMBER.finditer(text))
+
+
+def _internal_suffix_host(text: str) -> bool:
+    return any(not m.group(0).lower().endswith(_CLOUD_PRIVATE_DNS)
+               for m in INTERNAL_SUFFIX_HOST.finditer(text))
+
+#: git's own test for a binary file: a NUL byte in its first 8000 bytes
+BINARY_PROBE = 8000
+
+
+def line_rules(text: str) -> "list[str]":
+    """The ids of the built-in rules *text* (one line) breaks, each at most once."""
+    hit = []
+    for m in HOME_DIR.finditer(text):
+        name = m.group(1).lower()
+        if len(name) > 1 and name not in PLACEHOLDER_HOMES:
+            hit.append("home-directory-path")
+            break
+    if _internal_suffix_host(text):
+        hit.append("internal-hostname")
+    if any(p.search(text) for p in INTERNAL_CODE_HOSTS):
+        hit.append("internal-code-host")
+    if _account_number(text):
+        hit.append("account-number")
+    return hit
+
+
+def text_lines(path: "Path | str") -> "list[str] | None":
+    """The lines of the file at *path* as git counts them (split at ``\n`` only, so a form
+    feed or a Unicode line separator inside a line keeps the line numbers and the text a
+    fingerprint is made from the same as the range scan's), or None when it is binary (a
+    NUL byte where git looks for one). Undecodable bytes are replaced, never a reason to
+    skip the file; a file that cannot be read raises ``OSError``."""
+    data = Path(path).read_bytes()
+    if b"\0" in data[:BINARY_PROBE]:
+        return None
+    lines = data.decode("utf-8", "replace").split("\n")
+    return lines[:-1] if lines and lines[-1] == "" else lines
+
+
+def file_findings(path: "Path | str") -> "list[tuple[int, str]]":
+    """(line number, rule id) of every built-in rule the file at *path* breaks; [] for a
+    binary file."""
+    lines = text_lines(path)
+    if lines is None:
+        return []
+    return [(n, rule) for n, line in enumerate(lines, 1) for rule in line_rules(line)]
+
+
+#: the repository's list of findings the person let through (``ship_range_scan.py``)
+ALLOWLIST = ".swarmai/range-scan-allowlist.txt"
+
+
+def fingerprint(rule: str, path: str, line: str) -> str:
+    """The fingerprint ``ship_range_scan.py terms`` gives a finding of *rule* on *line* of
+    *path* (repository-relative): the one an allowlist entry names."""
+    value = line.strip()
+    return hashlib.sha256("\0".join(("terms", rule, path, value)).encode("utf-8")).hexdigest()[:16]
+
+
+def allowlist(root: "Path | str") -> "set[str]":
+    """The fingerprints in *root*'s ``ALLOWLIST`` ({} when it has none); a line that is not
+    a fingerprint raises ``ValueError``."""
+    path = Path(root) / ALLOWLIST
+    if not path.exists():
+        return set()
+    out = set()
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        word = raw.split("#", 1)[0].strip()
+        if word:
+            if not re.fullmatch(r"[0-9a-f]{16}", word):
+                raise ValueError(f"{ALLOWLIST} holds a line that is not a 16-hex fingerprint")
+            out.add(word)
+    return out

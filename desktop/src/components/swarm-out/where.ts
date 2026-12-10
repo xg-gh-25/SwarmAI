@@ -96,7 +96,7 @@ export function minutesText(m: number | null): string {
   return m < 1 ? '<1 min' : `${m} min`;
 }
 
-/** "5332 6741 2361": an AWS Account ID in groups of four, to read it back. */
+/** "4444 5555 6666": an AWS Account ID in groups of four, to read it back. */
 export const groupedId = (id: string): string => id.replace(/(\d{4})(?=\d)/g, '$1 ');
 
 /** A wait: minutes under an hour, whole hours under two days, else whole days. */

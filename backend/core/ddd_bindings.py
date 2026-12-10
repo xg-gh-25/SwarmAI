@@ -16,7 +16,7 @@ Two responsibilities, deliberately separable:
      (``core.code_intel.build.rebuild``) — zero new indexer.
 
 Scope boundary (Run 1): only git-clonable targets are PULLed here. An ``internal`` /
-``brazil``-build binding (e.g. GCRAIDLCPreset via ``brazil ws create``) needs Midway +
+``brazil``-build binding (e.g. an internal package via ``brazil ws create``) needs Midway +
 Brazil headless auth and is deferred to the pre-Run-2 spike (design §7.2.2) — ``bind_repo``
 raises ``NotImplementedError`` for it rather than pretend.
 
@@ -63,10 +63,10 @@ class DeliveryContract(BaseModel):
     (``brazil-build``/``cr``/pipeline API); the deploy pipeline itself runs on Amazon infra.
 
     ``build_system`` is ORTHOGONAL to ``remote_kind``: a Brazil package is still
-    reviewed via a code.amazon.com CR, so both are recorded independently.
+    reviewed via an internal code-review request, so both are recorded independently.
 
     ``remote_kind`` values: ``github-pr`` (public GitHub, PR-flow) / ``code-amazon-cr``
-    (Amazon-internal, reviewed via a code.amazon.com CR) / ``self-hosted-main``
+    (an internal code host, reviewed via a code-review request) / ``self-hosted-main``
     (main-only auto-commit, no PR/CR — e.g. SwarmAI's own product source, governed by
     STEERING #5's commit=auto/push=user rule). ``build_system`` values: ``brazil`` /
     ``none`` / ``local-script`` (built by a repo-local script — e.g. SwarmAI's
@@ -77,8 +77,8 @@ class DeliveryContract(BaseModel):
     routing is a separate, deferred prose change.
 
     ``deploy_pipeline`` + ``refresh_policy`` (§3.6 ⑤ field list) are pointer DATA:
-    ``deploy_pipeline`` names/refs the physical deploy pipeline (e.g. a pipelines.amazon.com
-    id) the DDD GOVERNs but never runs; ``refresh_policy`` names when the ⑥ code-intel
+    ``deploy_pipeline`` names/refs the physical deploy pipeline (e.g. an internal deploy
+    pipeline's id) the DDD GOVERNs but never runs; ``refresh_policy`` names when the ⑥ code-intel
     refresher regenerates the (derived, non-member) projection. Both Optional — a v1
     bindings.yaml that omits them still loads (backward-compat).
     """

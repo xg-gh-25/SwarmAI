@@ -13,6 +13,7 @@ Usage::
 
     ship_range_scan.py secrets <base>..<tip>
     ship_range_scan.py terms [--require-terms-file] <base>..<tip>
+    ship_range_scan.py terms [--require-terms-file] --tree
 
 SHIP runs both from ``.swarmai/pipeline.toml`` ``[ship] scans`` with ``{range}`` (the range it
 is about to push), in a throwaway clone at the tip. Run by hand, they check what a push of the
@@ -35,12 +36,16 @@ Not read: a file that is binary (git's own test: a NUL byte near its start); a t
 
 **terms**: internal names, on the same added lines, messages and author fields:
 
-- generic patterns, kept here: a developer's home directory (``/Users/<name>/``,
-  ``/home/<name>/``, ``C:\\Users\\<name>\\``; placeholders such as ``<you>``, ``$USER``,
-  ``alice`` or a one-letter name excepted), a host under an internal-only suffix (``*.corp.*``
-  outside the reserved example domains, a multi-label ``*.internal`` / ``*.intranet``), a
-  private skill name (``s_internal-*`` and each ``s_<name>-*`` glob the repository's
-  ``.gitignore`` hides from git);
+- built-in rules, in ``backend/core/exposure_rules.py`` (one module with the packager and the
+  build's untracked-file check, loaded by its path; SHIP reads origin's copy, ``[ship]
+  rules``): a developer's home directory (``/Users/<name>/``, ``/home/<name>/``,
+  ``C:\\Users\\<name>\\``; placeholders such as ``<you>``, ``$USER``, ``alice`` or a
+  one-letter name excepted), a host under an internal-only suffix (``*.corp.*`` outside the
+  reserved example domains, a multi-label ``*.internal`` / ``*.intranet``), a host of the
+  internal code, review and build services, a 12-digit number standing alone (the shape of an
+  account id); and, kept here, a private skill name (``s_internal-*`` and each ``s_<name>-*``
+  glob the repository's ``.gitignore`` hides from git). The files that spell the rules
+  (``exposure_rules.SELF_PATHS``) are not scanned;
 - the person's own internal names (customers, internal services, internal tools), which must
   never be committed to a public repository: read from a file outside it,
   ``$SWARM_INTERNAL_TERMS_FILE`` when set, else ``internal-terms.txt`` in the SwarmAI data
@@ -53,6 +58,11 @@ Not read: a file that is binary (git's own test: a NUL byte near its start); a t
   an error, so SHIP holds the push until the file exists (an empty file is valid: the generic
   patterns only); without the flag a missing file means the generic patterns only.
 
+**--tree**: the same rules over every tracked file as it is in the working tree, not only
+added lines: what is already in the repository (to check that a removal is complete, or a
+periodic check). A finding is ``<path>:<line> <rule> fp <hex>``, with the fingerprint the range
+scan gives the same line, so one allowlist entry covers both.
+
 **A finding already in a commit** cannot be removed by a later commit: the history is what
 goes public. A real secret: rotate it, then rewrite the unpushed commits without it. A false
 positive: add its fingerprint (``fp <hex>`` in the finding) to
@@ -64,9 +74,9 @@ and a list from origin could never name it). The landing that adds a line there 
 like any other change.
 
 Exit codes: 0 nothing found; 1 findings (each ``<commit12> <path>:<line> <rule> fp <hex>``,
-never the secret or the term); 2 the scan could not run (not a range, git failed,
-detect-secrets missing or not the pinned version, the terms file missing or invalid): fail
-closed, nothing passes.
+``--tree`` without the commit, never the secret or the term); 2 the scan could not run (not a
+range, git failed, detect-secrets missing or not the pinned version, the terms file missing or
+invalid, the rules module missing): fail closed, nothing passes.
 """
 from __future__ import annotations
 
@@ -81,8 +91,6 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-#: this file spells the generic patterns it looks for
-SELF = "scripts/ship_range_scan.py"
 TERMS_ENV = "SWARM_INTERNAL_TERMS_FILE"
 TERMS_NAME = "internal-terms.txt"
 ALLOWLIST = ".swarmai/range-scan-allowlist.txt"
@@ -406,22 +414,30 @@ def scan_secrets(rng: str, root: Path) -> "list[str]":
 
 # ── internal terms ───────────────────────────────────────────────────────────
 
-#: a home directory name that is a placeholder or a service account, not a person's
-_PLACEHOLDER_HOMES = frozenset({
-    "user", "username", "name", "you", "your", "yourname", "your-name", "your_name", "me",
-    "someone", "someone-else", "example", "runner", "runneradmin", "ubuntu", "ec2-user",
-    "swarm", "admin", "root", "foo", "bar", "test", "tester", "dev", "developer", "home",
-    "shared", "linuxbrew", "builder", "vscode", "node", "app", "alice", "bob", "carol",
-    "dave", "jane", "john", "jdoe", "someuser", "myuser", "person", "default", "public",
-})
-_HOME = re.compile(r"(?:(?<![\w.~$-])/(?:Users|home)/|(?<![\w])[A-Za-z]:\\+Users\\+)"
-                   r"([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?=[/\\])")
-#: example and test names (RFC 2606 / 6761): never a real host
-_RESERVED = r"(?:example|test|invalid|localhost)"
-_HOST = re.compile(
-    r"\b(?:[a-z0-9-]+\.)+corp\.(?!" + _RESERVED + r"\b)(?:[a-z0-9-]+\.)*[a-z]{2,}\b"
-    r"|\b[a-z0-9-]+\.(?:[a-z0-9-]+\.)+(?:internal|intranet)\b(?![.\w-])",
-    re.IGNORECASE)
+#: the built-in line rules (home paths, internal hosts, account numbers): one module with the
+#: packager and the build's untracked-file check, loaded by its path (``_rules``)
+RULES_FILE = "backend/core/exposure_rules.py"
+_RULES_MOD = None
+
+
+def _rules():
+    """``backend/core/exposure_rules.py`` of the scanned repository's tree (SHIP sets it to
+    origin's copy, ``[ship] rules``); missing or unloadable: the scan cannot run."""
+    global _RULES_MOD
+    if _RULES_MOD is None:
+        path = HERE.parent / RULES_FILE
+        spec = importlib.util.spec_from_file_location("_swarm_exposure_rules", path)
+        if spec is None or spec.loader is None or not path.is_file():
+            raise ScanError(f"{RULES_FILE} is missing")
+        mod = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(mod)
+        except Exception as e:  # noqa: BLE001 — any failure: the scan cannot run (exit 2)
+            raise ScanError(f"{RULES_FILE} could not be loaded ({type(e).__name__})") from None
+        _RULES_MOD = mod
+    return _RULES_MOD
+
+
 _GITIGNORE_SKILL = re.compile(r"(?:^|/)(s_[A-Za-z0-9]+-)\*/?$")
 
 
@@ -485,14 +501,7 @@ def load_terms(path: Path, required: bool) -> "list[tuple[int, re.Pattern[str]]]
 
 def term_rules(text: str, skills: "list[str]", terms) -> "list[str]":
     """The rules *text* breaks."""
-    hit = []
-    for m in _HOME.finditer(text):
-        name = m.group(1).lower()
-        if len(name) > 1 and name not in _PLACEHOLDER_HOMES:
-            hit.append("home-directory-path")
-            break
-    if _HOST.search(text):
-        hit.append("internal-hostname")
+    hit = _rules().line_rules(text)
     for p in skills:
         if re.search(r"(?<![\w-])" + re.escape(p) + r"[A-Za-z0-9_-]", text):
             hit.append("private-skill-name")
@@ -506,14 +515,47 @@ def scan_terms(rng: str, root: Path, required: bool) -> "list[str]":
     skills = _private_skill_prefixes(root)
     allowed = _allowlist(root)
     found: "list[str]" = []
+    skip = _rules().SELF_PATHS
     for sha in commits(rng):
-        rows = [(p, n, t) for p, n, t in added_lines(sha) if p != SELF]
+        rows = [(p, n, t) for p, n, t in added_lines(sha) if p not in skip]
         rows += [(META, n, t) for n, t in enumerate(meta_lines(sha), 1)]
         for p, n, t in rows:
             for rule in term_rules(t, skills, terms):
                 fp = _fingerprint("terms", rule, p, t.strip())
                 if fp not in allowed:
                     found.append(f"{sha[:12]} {p}:{n} {rule} fp {fp}")
+    return found
+
+
+def scan_tree(root: Path, required: bool) -> "list[str]":
+    """Every tracked file as it is in the working tree (``terms --tree``): each line through
+    the same rules as a range's added lines, the files that spell the rules excepted. A
+    symbolic link is read as its target's name, never followed; a binary file (a NUL byte
+    where git looks for one) is not read. Findings: ``<path>:<line> <rule> fp <hex>``, the
+    fingerprint the range scan gives the same line, so the allowlist applies to both."""
+    rules = _rules()
+    terms = load_terms(terms_path(), required)
+    skills = _private_skill_prefixes(root)
+    allowed = _allowlist(root)
+    found: "list[str]" = []
+    for path in sorted(p for p in _git("ls-files", "-z", "--cached").split("\0") if p):
+        if path in rules.SELF_PATHS:
+            continue
+        full = root / path
+        try:
+            if full.is_symlink():
+                lines = [os.readlink(full)]
+            elif not full.is_file():
+                continue                     # deleted from the working tree, or a submodule
+            else:
+                lines = rules.text_lines(full)
+        except OSError as e:
+            raise ScanError(f"{path} is not readable ({type(e).__name__})") from None
+        for n, t in enumerate(lines or (), 1):
+            for rule in term_rules(t, skills, terms):
+                fp = _fingerprint("terms", rule, path, t.strip())
+                if fp not in allowed:
+                    found.append(f"{path}:{n} {rule} fp {fp}")
     return found
 
 
@@ -527,8 +569,13 @@ def main(argv: "list[str] | None" = None) -> int:
     t = sub.add_parser("terms", help="internal names on every added line and commit message")
     t.add_argument("--require-terms-file", action="store_true",
                    help="a missing or unreadable terms file is an error (SHIP)")
-    t.add_argument("range")
+    t.add_argument("--tree", action="store_true",
+                   help="every tracked file of the working tree instead of a range")
+    t.add_argument("range", nargs="?")
     args = ap.parse_args(argv)
+    if args.check == "terms" and bool(args.tree) == bool(args.range):
+        t.error("give either a range or --tree")
+    where = "the tracked files" if getattr(args, "tree", False) else args.range
     try:
         root = Path(_git("rev-parse", "--show-toplevel").strip())
         # every git call from the top, wherever the scan was started: the names git prints
@@ -536,6 +583,8 @@ def main(argv: "list[str] | None" = None) -> int:
         os.chdir(root)
         if args.check == "secrets":
             found = scan_secrets(args.range, root)
+        elif args.tree:
+            found = scan_tree(root, args.require_terms_file)
         else:
             found = scan_terms(args.range, root, args.require_terms_file)
     except ScanError as e:
@@ -543,13 +592,17 @@ def main(argv: "list[str] | None" = None) -> int:
         return 2
     for line in found:
         print(line)
+    if found and args.check == "terms" and args.tree:
+        print(f"ship_range_scan terms: {len(found)} finding(s) in {where}. Replace each with "
+              f"neutral text; a false positive's fingerprint goes in {ALLOWLIST}.", file=sys.stderr)
+        return 1
     if found:
-        print(f"ship_range_scan {args.check}: {len(found)} finding(s) in {args.range}. A later "
+        print(f"ship_range_scan {args.check}: {len(found)} finding(s) in {where}. A later "
               "commit cannot remove them from history: a real secret is rotated and the unpushed "
               f"commits rewritten without it; a false positive's fingerprint goes in {ALLOWLIST} "
               "(an inline allowlist pragma on a line the range adds does not count).", file=sys.stderr)
         return 1
-    print(f"ship_range_scan {args.check}: clean ({args.range})")
+    print(f"ship_range_scan {args.check}: clean ({where})")
     return 0
 
 

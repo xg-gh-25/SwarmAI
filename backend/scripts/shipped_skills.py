@@ -9,6 +9,15 @@ git work tree, the file list comes from git: tracked files plus untracked files 
 ignored (a skill being written but not yet committed still ships in a local build), minus
 files deleted from the working tree. ``node_modules`` and ``__pycache__`` are always skipped.
 
+Every shipped file no push scan has read yet must first pass the built-in exposure rules
+(``backend/core/exposure_rules.py``: a home directory path, an internal host, a 12-digit
+account number): an untracked one, a tracked one whose working-tree or staged content differs
+from the commit, and one a commit no remote has yet touched (a local build packages unpushed
+commits); in a repository with no commit yet, every staged file. A hit raises
+``ExposureError`` naming every ``<path>:<line> <rule>`` (never the matched text), so the build
+fails instead of packaging a misplaced internal file; a line whose fingerprint is in the
+repository's ``.swarmai/range-scan-allowlist.txt`` passes, as it does at push. A file every remote already has went through the push scan and is not read again.
+
 Outside a git work tree (a source tarball) nothing is ignored, so every file is listed. Inside
 one, a failing ``git ls-files`` raises, and so does any git failure other than "not a git
 repository" (git refusing the checkout, git missing inside a checkout): a silent fallback to
@@ -40,6 +49,81 @@ import subprocess
 from pathlib import Path
 
 _SKIP_DIRS = {"node_modules", "__pycache__"}
+#: the built-in exposure rules, loaded by path (this file imports nothing from the backend)
+_RULES_FILE = Path(__file__).resolve().parent.parent / "core" / "exposure_rules.py"
+
+
+class ExposureError(RuntimeError):
+    """A file the build would package, and no push scan has read, breaks a built-in
+    exposure rule."""
+
+
+def _exposure_rules():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_swarm_exposure_rules", _RULES_FILE)
+    if spec is None or spec.loader is None or not _RULES_FILE.is_file():
+        raise RuntimeError("%s is missing: cannot check the files the build packages" % _RULES_FILE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def check_unscanned(top: Path, names: "list[str]") -> None:
+    """Raise ``ExposureError`` when a file of *names* (relative to the work tree *top*)
+    breaks a built-in exposure rule on a line the repository's allowlist does not name. A
+    binary file is not read; a symbolic link is read as its target's name, never followed; a
+    file that cannot be read raises."""
+    if not names:
+        return
+    rules = _exposure_rules()
+    allowed = rules.allowlist(top)
+    hits: "list[str]" = []
+    for name in sorted(names):
+        full = top / name
+        if full.is_symlink():
+            lines = [os.readlink(full)]
+        elif full.is_file():
+            lines = rules.text_lines(full) or ()
+        else:
+            continue
+        for n, line in enumerate(lines, 1):
+            hits += ["%s:%d %s" % (name, n, r) for r in rules.line_rules(line)
+                     if rules.fingerprint(r, name, line) not in allowed]
+    if hits:
+        raise ExposureError(
+            "file(s) the build would package, not yet pushed, break the built-in exposure "
+            "rules (backend/core/exposure_rules.py); replace the text, move the file out of "
+            "the checkout or add it to .gitignore (a false positive: its fingerprint, from "
+            "scripts/ship_range_scan.py terms --tree, goes in .swarmai/range-scan-allowlist.txt):"
+            "\n  " + "\n  ".join(hits))
+
+
+def _git_names(root: Path, *args: str) -> "set[str]":
+    """The NUL-separated names ``git -C root <args>`` prints (repository-relative)."""
+    # names from the top whatever the repository's diff.relative says
+    out = subprocess.run(["git", "-C", str(root), "-c", "diff.relative=false", *args],
+                         capture_output=True, timeout=120)
+    if out.returncode != 0:
+        raise RuntimeError("git %s failed in %s: %s"
+                           % (args[0], root, out.stderr.decode(errors="replace").strip()))
+    return {n.strip("\n") for n in out.stdout.decode().split("\0") if n.strip("\n")}
+
+
+def _not_pushed(root: Path) -> "set[str]":
+    """Names under *root* no push scan has read: untracked and not ignored, changed in the
+    index or working tree, or touched by a commit no remote-tracking branch holds (in a
+    repository with no commit yet, every staged file)."""
+    names = _git_names(root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name",
+                       "--", ".")
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", "HEAD"],
+                          capture_output=True, timeout=30)
+    if head.returncode == 0:
+        names |= _git_names(root, "diff", "--name-only", "-z", "--no-renames", "HEAD", "--", ".")
+        names |= _git_names(root, "log", "-m", "--name-only", "--format=", "-z", "--no-renames",
+                            "HEAD", "--not", "--remotes", "--", ".")
+    else:                      # no commit yet: every staged file is unpushed too
+        names |= _git_names(root, "ls-files", "-z", "--cached", "--full-name", "--", ".")
+    return names
 
 
 def _skipped(rel_parts: tuple[str, ...]) -> bool:
@@ -86,6 +170,9 @@ def shipped_files(skills_root: Path | str) -> list[str]:
                              capture_output=True, text=True, timeout=30, check=True)
         root_abs = root.resolve()
         top_abs = Path(top.stdout.strip()).resolve()
+        shipped = {n for n in out.stdout.decode().split("\0") if n}
+        check_unscanned(top_abs, [n for n in _not_pushed(root) & shipped
+                                  if not _skipped((top_abs / n).relative_to(root_abs).parts)])
         for name in out.stdout.decode().split("\0"):
             if not name:
                 continue
@@ -119,9 +206,13 @@ def copy_shipped(root: Path | str, dest: Path | str) -> list[str]:
 if __name__ == "__main__":
     import sys
     args = sys.argv[1:]
-    if len(args) == 3 and args[1] == "--copy-to":
-        how = "git-tracked + untracked-not-ignored" if _in_work_tree(Path(args[0])) \
-            else "not a git work tree: every file"
-        print("[shipped] copied %d files of %s (%s)" % (len(copy_shipped(args[0], args[2])), args[0], how))
-    else:
-        print("\n".join(shipped_files(args[0] if args else "skills")))
+    try:
+        if len(args) == 3 and args[1] == "--copy-to":
+            how = "git-tracked + untracked-not-ignored" if _in_work_tree(Path(args[0])) \
+                else "not a git work tree: every file"
+            print("[shipped] copied %d files of %s (%s)" % (len(copy_shipped(args[0], args[2])), args[0], how))
+        else:
+            print("\n".join(shipped_files(args[0] if args else "skills")))
+    except ExposureError as e:
+        print("[shipped] %s" % e, file=sys.stderr)
+        sys.exit(1)

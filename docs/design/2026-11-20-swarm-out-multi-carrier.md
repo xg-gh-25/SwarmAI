@@ -301,7 +301,7 @@ worker 角色）。Host 调的还是同一套 Hive HTTP API，只是经 session 
 | 限流 | 数据面合计 1,000 TPS；新建 session 25 TPS；session id 至少 33 个字符 | quotas |
 | 计费（V2 按量） | $0.1276/vCPU-小时，只算实际用掉的 CPU，等 I/O 不算；内存 $0.0169/GB-小时，算到 session 结束，空闲内存 120 秒后回收 | [pricing](https://aws.amazon.com/bedrock/agentcore/pricing/) |
 
-**spike 实测**（2026-11-20，账户 533267412361，us-east-1；镜像 = Hive v2.5.5 发布包 + supervisor，压缩后 848 MB；测完已全部删除）：
+**spike 实测**（2026-11-20，账户 444455556666，us-east-1；镜像 = Hive v2.5.5 发布包 + supervisor，压缩后 848 MB；测完已全部删除）：
 
 | 项 | 结果 | 对设计的影响 |
 |---|---|---|

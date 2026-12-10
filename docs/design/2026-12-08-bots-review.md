@@ -267,7 +267,7 @@ blocking 评论除了 `fixed` 以外的状态（open、draft、kept、unknown）
 - Registration: each adapter module has `install()` calling `inputs.register("code_review", ...)`; with two sources configured, a small multiplexer adapter in core (package W1) fans out by `ref["source"]`; each source adapter registers with `core.bots.inputs.register_review_source(source: str, adapter)` (W1 adds this; `register("code_review", ...)` is W1's multiplexer).
 - Health: W1 adds `core.bots.inputs.report_health(kind, source, ok: bool, fix: str = "")`; the poll loop calls it on `SourceAuthError` and on success; an unhealthy source makes one Needs You item (same collector as other Bot items) naming the fix, and does not wake the Bot.
 - Policy: `policy.ACTIONS` gains `"draft_review"` and `"publish_review"` (both thread actions); `STRICTEST` for both new keys: `draft_review: auto`, `publish_review: person`.
-- `bot.yaml` gains optional `method: "<skill>/<file>"` (e.g. `s_internal-crux-review/references/bot-mode.md`).
+- `bot.yaml` gains optional `method: "<skill>/<file>"` (e.g. `<an internal review skill>/references/bot-mode.md`).
 - API shapes the Bots page reads (W1 implements, W4 renders):
   - draft/enable view gains `method: {name, text, sha} | null`, `review_scope: [package or repo names]`, and `loosened` lists `publish_review` when it is `auto`;
   - a wake record's action rows for review threads: `{"kind": "review", "change", "url", "revision", "view", "findings": int, "published": bool, "reason": str}`;

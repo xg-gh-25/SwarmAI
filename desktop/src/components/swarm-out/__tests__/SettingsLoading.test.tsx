@@ -41,7 +41,7 @@ vi.mock('../../awsAccount/ConnectAccount', () => ({ default: () => null }));
 import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
 
 const never = () => new Promise(() => {});
-const VIEW = { state: 'connected', account: { account_id: '533267412361', region: 'us-east-1' },
+const VIEW = { state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
   hive: { state: 'ready', desired: 1, counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: {} } };
 const HIVE = {
   id: 'remote-demo', name: 'remote-demo', ownerName: null, hiveType: 'my', accountRef: 'swarmai', region: 'us-east-1',
@@ -69,7 +69,7 @@ describe('the Settings tab shows what it has at once', () => {
   it('sections render on their own', async () => {
     mocks.elastic.mockImplementation(never);                    // AWS does not answer
     render(<SwarmOutSettings />);
-    expect(await screen.findByTestId('so-account-id-value')).toHaveTextContent('5332');
+    expect(await screen.findByTestId('so-account-id-value')).toHaveTextContent('4444');
     expect(await screen.findAllByTestId('so-hive-row')).toHaveLength(1);
     expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('Loading');
     expect(screen.getByTestId('so-elastic-state')).not.toHaveTextContent('Off');
@@ -115,7 +115,7 @@ describe('the Settings tab shows what it has at once', () => {
     render(<SwarmOutSettings />);
     // no wait: the last data is there before anything answers again
     expect(screen.getAllByTestId('so-hive-row')).toHaveLength(1);
-    expect(within(screen.getByTestId('so-set-account')).getByTestId('so-account-id-value')).toHaveTextContent('5332');
+    expect(within(screen.getByTestId('so-set-account')).getByTestId('so-account-id-value')).toHaveTextContent('4444');
     expect(screen.getByTestId('so-elastic-state')).toHaveTextContent('on standby');
     expect(mocks.elastic).toHaveBeenCalledTimes(2);             // and it is read again underneath
   });

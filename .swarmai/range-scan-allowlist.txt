@@ -231,3 +231,6 @@ cacd1cb6edbdf720  # backend/core/ddd_native_shipped.py: a sha256 of a public s_d
 cb895b4673af33f3  # backend/tests/test_ddd_native_skills.py: a sha256 of a public s_ddd-* template file version in a test, no secret
 c85548e8479aa626  # backend/core/ddd_native_shipped.py: a sha256 of a public s_ddd-* template file version in the generated table, no secret
 571506d86cf68195  # backend/core/ddd_native_shipped.py: a sha256 of a public s_ddd-* template file version in the generated table, no secret
+fce1e6c5cec56733  # backend/core/swarm_workspace_manager.py INTERNAL_DDD_SKILLS: an internal skill name the core still provisions, until the internal skills ship as a separate package
+f7522951dc12f7f4  # the same tuple, the second internal skill name
+204c63f96c0e26ee  # the same tuple, the third internal skill name

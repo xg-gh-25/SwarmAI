@@ -132,7 +132,7 @@ async def test_create_instance(client):
 @pytest.mark.asyncio
 async def test_create_instance_with_custom_ami(client):
     """AC4: custom_ami_id round-trips through create + is returned in response."""
-    acc_resp = await client.post("/api/hive/accounts", json={"account_id": "555666777811"})
+    acc_resp = await client.post("/api/hive/accounts", json={"account_id": "555566667777"})
     acc_id = acc_resp.json()["id"]
 
     resp = await client.post("/api/hive/instances", json={
@@ -148,7 +148,7 @@ async def test_create_instance_with_custom_ami(client):
 @pytest.mark.asyncio
 async def test_create_instance_rejects_bad_custom_ami(client):
     """AC4: malformed custom_ami_id is rejected by the field validator."""
-    acc_resp = await client.post("/api/hive/accounts", json={"account_id": "555666777822"})
+    acc_resp = await client.post("/api/hive/accounts", json={"account_id": "666677778888"})
     acc_id = acc_resp.json()["id"]
 
     resp = await client.post("/api/hive/instances", json={

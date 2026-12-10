@@ -67,7 +67,7 @@ const fleetRow = (over: Record<string, unknown>) => ({
 });
 const FLEET = { running: 0, hives: [fleetRow({}), fleetRow({ name: 'elastic', status: 'ready', carrier: 'agentcore', instance_type: 'agentcore' })] };
 const ACCOUNT = (over: Record<string, unknown> = {}) => ({
-  state: 'connected', account: { account_id: '533267412361', region: 'us-east-1' },
+  state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
   hive: { state: 'ready', desired: 1, counted: 1, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: { 'm7g.xlarge': 119 } }, ...over,
 });
 const ELASTIC = (over: Record<string, unknown> = {}) => ({
@@ -89,7 +89,7 @@ beforeEach(() => {
   mocks.get.mockResolvedValue(ACCOUNT());
   mocks.elastic.mockResolvedValue(ELASTIC());
   mocks.instances.mockResolvedValue([INSTANCE]);
-  mocks.accounts.mockResolvedValue([{ id: 'swarmai', accountId: '533267412361', label: 'SwarmAI account', authMethod: 'swarmai',
+  mocks.accounts.mockResolvedValue([{ id: 'swarmai', accountId: '444455556666', label: 'SwarmAI account', authMethod: 'swarmai',
     defaultRegion: 'us-east-1', createdAt: 't', verifiedAt: null, role: 'swarmai', hiveCount: 1 }]);
   mocks.cfg.mockResolvedValue({ hiveIdleStopMinutes: 120 });
   mocks.standby.mockResolvedValue({ standby: false });
@@ -128,7 +128,7 @@ describe('Swarm Out as the only place for Hives', () => {
     const on = (e: Event) => seen.push((e as CustomEvent).detail);
     window.addEventListener('swarm:open-settings', on);
     render(<SwarmOutSettings />);
-    expect(await screen.findByTestId('so-account-id-value')).toHaveTextContent('5332 6741 2361');
+    expect(await screen.findByTestId('so-account-id-value')).toHaveTextContent('4444 5555 6666');
     expect(screen.getByTestId('so-account-region')).toHaveTextContent('us-east-1');
     expect(screen.getByTestId('so-set-elastic')).toHaveTextContent('swarmOut.board.elastic');
     expect(screen.getByTestId('so-set-hives')).toHaveTextContent('swarmOut.board.ec2');

@@ -66,10 +66,10 @@ Host 调的还是同一套 Hive HTTP API，区别是：地址是 Host 本机的�
 | Hive 后端 2.5.5 | 容器里 7 秒起来，`/health` healthy、`db_healthy:true` |
 | Host → 机器 | `ssh -L` 隧道 4 秒建好；每次请求往返约 650 ms（北京 → us-west-2） |
 | 凭据 | 机器上 ada 的 profile 解析到 SwarmAI 账户（Admin）；能读 S3 bridge 桶；容器里调 Bedrock haiku 761 ms 返回 |
-| 内部工具 | 容器里 `git ls-remote ssh://git.amazon.com/...` 通；`brazil ws create` + `ws use -p GCRAIDLCPreset` 拉到包，`brazil-build` 成功（99 passed） |
+| 内部工具 | 容器里 对内部 git 主机的 `git ls-remote` 通；`brazil ws create` + `ws use -p GCRAIDLCPreset` 拉到包，`brazil-build` 成功（99 passed） |
 | 容器的前提 | 镜像里要有和人同 uid 的用户（否则 ssh 报 `No user exists for uid`）；`libxcrypt-compat`（brazil 的 ruby 要 `libcrypt.so.1`）；挂进 `/apollo`（只读，brazil 的解释器在那）和 `/workplace` |
 | 证书 | 机器上的 SSH 证书只有 12 小时（`ssh-keygen -L` 的 `Valid`），git/brazil 都靠它；ada 的凭据在证书过期后仍能用 |
-| 机器的 OpenSSH | 7.4，没有 `StrictHostKeyChecking=accept-new`；git.amazon.com 的 host key 要从别处核对后加进 `known_hosts` |
+| 机器的 OpenSSH | 7.4，没有 `StrictHostKeyChecking=accept-new`；内部 git 主机的 host key 要从别处核对后加进 `known_hosts` |
 | 意外 | 机器上的 toolbox 曾被一个沙盒会话改坏：`globalInfo.json` 里 27 条路径和 6 个命令链接指向已经不存在的 `~/.sbox-session/<id>/broker-home/...`；已修 |
 
 ## 3. 方案对比（D1）
@@ -109,7 +109,7 @@ Host 调的还是同一套 Hive HTTP API，区别是：地址是 Host 本机的�
 `iam_role_name`（D4 的窄角色）。新加一列 `carrier_config`（JSON，迁移 v23，只加列）：
 
 ```json
-{"ssh_host": "dev-dsk-<alias>-1a-0123abcd.us-west-2.amazon.com",
+{"ssh_host": "<machine>.example.test",
  "remote_port": 18321, "local_port": 28431, "source_profile": "swarmai",
  "reaches_private": true, "general_tasks": true,
  "mounts": ["/apollo:ro", "/workplace"], "cert_renew_hint": "mwinit -o"}

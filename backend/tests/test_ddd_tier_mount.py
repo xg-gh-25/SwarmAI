@@ -9,7 +9,7 @@ Run 2 (REGISTRY+MOUNT, run_597f4ed1). Proves the capability-package mechanism:
 - enablement skills are excluded (never become ddd tier)
 
 Uses a temp workspace fixture — the only NON-shadowed validation this run (the
-9 real s_cmhk-* still live in built-in until Run 3).
+9 real s_acme-* still live in built-in until Run 3).
 """
 from __future__ import annotations
 
@@ -55,12 +55,12 @@ def env(tmp_path):
 async def test_domain_skill_discovered_as_ddd_tier(env):
     ws, builtin, sm = env
     _mkskill(builtin, "s_persist")  # a real built-in
-    _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report"])
+    _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
     reg.build_manifest(ws, builtin)
 
     cache = await sm.scan_all()
-    assert "s_cmhk-weekly-report" in cache
-    assert cache["s_cmhk-weekly-report"].source_tier == "ddd"
+    assert "s_acme-weekly-report" in cache
+    assert cache["s_acme-weekly-report"].source_tier == "ddd"
     assert cache["s_persist"].source_tier == "built-in"
 
 
@@ -68,27 +68,27 @@ async def test_domain_skill_discovered_as_ddd_tier(env):
 async def test_builtin_shadows_same_named_ddd_skill(env):
     """Precedence built-in > ddd: a name in BOTH is served by built-in."""
     ws, builtin, sm = env
-    _mkskill(builtin, "s_cmhk-weekly-report")  # ALSO in built-in (pre-Run-3 reality)
-    _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report"])
+    _mkskill(builtin, "s_acme-weekly-report")  # ALSO in built-in (pre-Run-3 reality)
+    _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
     reg.build_manifest(ws, builtin)
 
     cache = await sm.scan_all()
     # built-in wins → this run's ddd entry is a harmless shadow (the strangler no-op)
-    assert cache["s_cmhk-weekly-report"].source_tier == "built-in"
+    assert cache["s_acme-weekly-report"].source_tier == "built-in"
 
 
 @pytest.mark.asyncio
 async def test_ddd_skill_projected_when_allow_all(env, tmp_path):
     """apply: allow_all agent (SwarmAI default) projects the ddd domain skill."""
     ws, builtin, sm = env
-    _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report"])
+    _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
     reg.build_manifest(ws, builtin)
     await sm.scan_all()
 
     proj = ProjectionLayer(sm)
     dest_ws = tmp_path / "dest_ws"
     await proj.project_skills(dest_ws, allow_all=True)
-    projected = dest_ws / ".claude" / "skills" / "s_cmhk-weekly-report"
+    projected = dest_ws / ".claude" / "skills" / "s_acme-weekly-report"
     assert projected.is_dir(), "ddd domain skill must be projected under allow_all"
 
 
@@ -97,30 +97,30 @@ async def test_ddd_skill_NOT_projected_when_restricted_and_not_allowlisted(env, 
     """CRITICAL-1 auth fix: a restricted agent (not allow_all, empty allow-list)
     must NOT receive a ddd domain skill — it is allow-list-gated, NOT always-on."""
     ws, builtin, sm = env
-    _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report"])
+    _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
     reg.build_manifest(ws, builtin)
     await sm.scan_all()
 
     proj = ProjectionLayer(sm)
     dest_ws = tmp_path / "dest_ws"
     await proj.project_skills(dest_ws, allowed_skills=[], allow_all=False)
-    projected = dest_ws / ".claude" / "skills" / "s_cmhk-weekly-report"
+    projected = dest_ws / ".claude" / "skills" / "s_acme-weekly-report"
     assert not projected.exists(), "ddd domain skill must NOT leak to a restricted agent"
 
 
 @pytest.mark.asyncio
 async def test_ddd_skill_projected_when_explicitly_allowlisted(env, tmp_path):
     ws, builtin, sm = env
-    _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report"])
+    _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
     reg.build_manifest(ws, builtin)
     await sm.scan_all()
 
     proj = ProjectionLayer(sm)
     dest_ws = tmp_path / "dest_ws"
     await proj.project_skills(
-        dest_ws, allowed_skills=["s_cmhk-weekly-report"], allow_all=False,
+        dest_ws, allowed_skills=["s_acme-weekly-report"], allow_all=False,
     )
-    projected = dest_ws / ".claude" / "skills" / "s_cmhk-weekly-report"
+    projected = dest_ws / ".claude" / "skills" / "s_acme-weekly-report"
     assert projected.is_dir(), "explicitly allow-listed ddd skill must be projected"
 
 

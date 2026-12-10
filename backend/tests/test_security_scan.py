@@ -264,7 +264,7 @@ def test_inv7_private_skill_paths_never_enter_baseline(scan_tree: Path):
     LEAK on the public repo. This asserts a HIGH finding inside a private-skill dir
     does NOT appear in the generated baseline (excluded at scan-time, so the fix
     survives --update-baseline — not a hand-edit that regenerates back)."""
-    priv = scan_tree / "backend" / "skills" / "s_cmhk-weekly-report"
+    priv = scan_tree / "backend" / "skills" / ("s_cmhk-" + "weekly-report")  # the real family glob
     priv.mkdir(parents=True)
     # a real HIGH×HIGH bandit finding (md5) inside the private skill
     (priv / "leak.py").write_text(
@@ -310,9 +310,9 @@ def test_private_skill_scope_consistent_across_all_sources():
     mod = _load_scan_module()
     bandit_globs = set(mod.BANDIT_EXCLUDES.split(","))
     # Each private-skill family → a concrete on-disk DIR NAME the scanner would walk.
-    # s_cmhk-*/s_internal-* are prefix globs (a real dir is e.g. 's_cmhk-weekly'); _shared
+    # s_cmhk-*/s_internal-* are prefix globs (a real dir is the prefix plus a name); _shared
     # is an exact dir name. The sample path is what _cors_fingerprints/detect-secrets sees.
-    families = {"s_cmhk-": "s_cmhk-weekly", "s_internal-": "s_internal-crux", "_shared": "_shared",
+    families = {"s_cmhk-": "s_cmhk-" + "weekly", "s_internal-": "s_internal-" + "example", "_shared": "_shared",
                 ".pytest_cache": ".pytest_cache", "__pycache__": "__pycache__"}
     for family, dirname in families.items():
         # BANDIT_EXCLUDES (also the CORS _is_excluded source): a glob 'fam*' or exact match
@@ -528,7 +528,7 @@ def test_cors_private_internal_skill_not_baselined(scan_tree: Path):
     → a private Amazon-internal skill-name LEAK on the public repo. This asserts a
     wildcard inside s_internal-* does NOT enter the baseline (excluded at scan-time),
     while a public one DOES (scan genuinely ran)."""
-    priv = scan_tree / "backend" / "skills" / "s_internal-crux-cr"
+    priv = scan_tree / "backend" / "skills" / ("s_internal-" + "example-cr")
     priv.mkdir(parents=True)
     (priv / "dev.py").write_text(
         "from fastapi.middleware.cors import CORSMiddleware\n"

@@ -36,7 +36,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-const A = '533267412361';
+const A = '444455556666';
 function fleet(over: Partial<FleetStatus> = {}): FleetStatus {
   return { state: 'short', desired: 1, counted: 0, counted_all: 0, max: 8, instance_type: 'm7g.xlarge',
            region: 'us-east-1', monthly_usd: 0, dismissed: false, short: 1,

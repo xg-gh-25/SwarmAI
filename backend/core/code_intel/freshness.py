@@ -1,7 +1,7 @@
 """
 Graph freshness detection via git SHA tracking.
 
-Pure git — works on GitHub, code.amazon.com, GitLab, any git host.
+Pure git — works on GitHub, GitLab, an internal code host, any git host.
 Detects ALL changes: our commits, teammates' commits, rebases, merges.
 """
 
@@ -54,7 +54,7 @@ class FreshnessResult:
 
 def check_freshness(graph_store: GraphStore) -> FreshnessResult:
     """
-    Pure git — works on GitHub, code.amazon.com, GitLab, any git host.
+    Pure git — works on GitHub, GitLab, an internal code host, any git host.
     Detects ALL changes: our commits, teammates' commits, rebases, merges.
     """
     repo_root_str = graph_store.get_meta("repo_root")

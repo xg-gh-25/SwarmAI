@@ -22,7 +22,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }
 const mockOpenSettings = vi.fn();
 vi.mock('../../common/settingsEvents', () => ({ openSettings: (...a: unknown[]) => mockOpenSettings(...a) }));
 
-const account = { source: 'ada', account_id: '533267412361', region: 'us-east-1', context: 'internal' } as AwsAccountView['account'];
+const account = { source: 'ada', account_id: '444455556666', region: 'us-east-1', context: 'internal' } as AwsAccountView['account'];
 const view = (over: Partial<AwsAccountView> = {}) => ({ state: 'connected', account, chat_via: 'aws', region: 'eu-west-1', ...over }) as AwsAccountView;
 
 beforeEach(() => { mockGet.mockReset(); mockUseForChat.mockReset(); mockOpenSettings.mockReset(); });
@@ -33,7 +33,7 @@ describe('ModelProvider', () => {
     render(<ModelProvider />);
     const aws = await screen.findByTestId('model-provider-aws');
     expect(aws).toHaveAttribute('aria-pressed', 'true');
-    expect(aws).toHaveTextContent('533267412361 · eu-west-1');
+    expect(aws).toHaveTextContent('444455556666 · eu-west-1');
     expect(screen.getByTestId('model-provider-key')).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByTestId('model-provider-anthropic')).toBeNull();
     expect(screen.queryByText(/ada|mwinit|Verify Connection/i)).toBeNull();

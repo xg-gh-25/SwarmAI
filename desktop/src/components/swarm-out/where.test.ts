@@ -33,7 +33,7 @@ describe('where', () => {
     expect(stamp(null)).toBe('');
     expect([minutesText(0), minutesText(18), minutesText(null)]).toEqual(['<1 min', '18 min', '—']);
     expect([waitText(40), waitText(125), waitText(60 * 50), waitText(null)]).toEqual(['40 min', '2 h', '2 d', '—']);
-    expect(groupedId('533267412361')).toBe('5332 6741 2361');
+    expect(groupedId('444455556666')).toBe('4444 5555 6666');
   });
 });
 

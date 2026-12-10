@@ -22,9 +22,9 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 
 from hive import bucket_name
 
-ACCOUNT = "533267412361"
-LEGACY = "swarmai-hive-2361-us-east-1"
-CANONICAL = "swarmai-hive-533267412361-us-east-1"
+ACCOUNT = "444455556666"
+LEGACY = "swarmai-hive-6666-us-east-1"
+CANONICAL = "swarmai-hive-444455556666-us-east-1"
 REPO = Path(__file__).resolve().parents[2]
 RELEASE_SH = REPO / "hive" / "release.sh"
 
@@ -71,8 +71,8 @@ def test_cli_prints_the_candidates_in_order():
     r = subprocess.run([sys.executable, "-I", str(REPO / "backend/hive/bucket_name.py"),
                         ACCOUNT, "us-gov-west-1"], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0
-    assert r.stdout.split() == ["swarmai-hive-2361-us-gov-west-1",
-                                "swarmai-hive-533267412361-us-gov-west-1"]
+    assert r.stdout.split() == ["swarmai-hive-6666-us-gov-west-1",
+                                "swarmai-hive-444455556666-us-gov-west-1"]
 
 
 # ── the provisioner's deploy ──────────────────────────────────────────

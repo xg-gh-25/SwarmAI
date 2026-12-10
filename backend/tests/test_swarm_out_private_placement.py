@@ -19,7 +19,7 @@ INTERNAL = """\
 bindings:
   - repo: svc
     kind: internal
-    clone: "ssh://git.amazon.com/pkg/Svc"
+    clone: "ssh://git.example.test/pkg/Svc"
     delivery_contract: {remote_kind: code-amazon-cr, branch: mainline, review_path: crux, auto_send: manual-push}
 """
 

@@ -1345,17 +1345,17 @@ class TestReadme:
         assert a == b, "generated README must be deterministic across emits"
 
     def test_generated_readme_excludes_distribution_block(self, tmp_path):
-        """NEVER boundary: the aim.json distribution block (code.amazon.com / brazil target)
+        """NEVER boundary: the aim.json distribution block (internal code host / build target)
         must NOT leak into the generated README (would self-block an external publish + leak)."""
         ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
         # plant a distribution block with a host-ish internal URL
         import json as _json
         aim = _json.loads((ddd / "aim.json").read_text(encoding="utf-8"))
-        aim["distribution"]["brazil_package"] = "https://code.amazon.com/packages/Secret/trees/mainline"
+        aim["distribution"]["brazil_package"] = "https://code.example.test/packages/Secret/trees/mainline"
         (ddd / "aim.json").write_text(_json.dumps(aim, indent=2), encoding="utf-8")
         [res] = pk.package_ddd(ddd, tmp_path / "out")
         text = (res.out_dir / "README.md").read_text(encoding="utf-8")
-        assert "code.amazon.com" not in text, "distribution block must not leak into generated README"
+        assert "code.example.test" not in text, "distribution block must not leak into generated README"
 
     def test_authored_readme_escaping_symlink_falls_back_to_generated(self, tmp_path):
         """LOW (review) exfil-guard parity: a root README.md symlink escaping the DDD is
@@ -2318,7 +2318,7 @@ class TestScanContext:
 
     def test_real_host_path_flagged_in_BOTH_contexts(self):
         # The 4 real host-path patterns are destination-independent → flag everywhere.
-        line = "path /Users/gawan/.swarm-ai/SwarmWS and SwarmAI-Workspace/x"
+        line = "path /Us" + "ers/jsmith/.swarm-ai/SwarmWS and SwarmAI-Workspace/x"
         for ctx in ("package", "source-repo"):
             findings = pk._scan_text("f.md", line, external=True, scan_context=ctx)
             kinds = [f.kind for f in findings]

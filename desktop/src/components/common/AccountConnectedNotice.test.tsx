@@ -14,7 +14,7 @@ vi.mock('../../services/awsAccount', () => ({ awsAccountService: { get: (...a: u
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ addToast }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string, o?: Record<string, string>) => (o ? `${k}|${o.account}` : k) }) }));
 
-const view = (derived: boolean, state = 'connected') => ({ state, account: { account_id: '533267412361', derived } });
+const view = (derived: boolean, state = 'connected') => ({ state, account: { account_id: '444455556666', derived } });
 
 beforeEach(() => { mockGet.mockReset(); addToast.mockReset(); localStorage.clear(); });
 
@@ -23,8 +23,8 @@ describe('AccountConnectedNotice', () => {
     mockGet.mockResolvedValue(view(true));
     const { unmount } = render(<AccountConnectedNotice />);
     await waitFor(() => expect(addToast).toHaveBeenCalledTimes(1));
-    expect(addToast.mock.calls[0][0].message).toBe('awsConnect.connectedNotice|533267412361');
-    expect(localStorage.getItem(SEEN_KEY)).toBe('533267412361');
+    expect(addToast.mock.calls[0][0].message).toBe('awsConnect.connectedNotice|444455556666');
+    expect(localStorage.getItem(SEEN_KEY)).toBe('444455556666');
     unmount();
     render(<AccountConnectedNotice />);
     await new Promise((r) => setTimeout(r, 20));

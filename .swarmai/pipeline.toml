@@ -86,7 +86,8 @@ scans = [
 # checkout; when it is missing, SHIP holds with "program missing: python" until it is set up.
 scan_path = ["backend/.venv/bin", "backend/.venv/Scripts"]
 # what the scans read as rules, taken from origin in the scan tree (security_scan.py's baselines,
-# the .bandit file bandit would read, absent on origin and so absent there, and the .gitignore
-# whose s_<name>-* globs ship_range_scan.py terms reads as private skill names)
+# the .bandit file bandit would read, absent on origin and so absent there, the .gitignore
+# whose s_<name>-* globs ship_range_scan.py terms reads as private skill names, and the
+# built-in exposure rules ship_range_scan.py terms loads by path)
 rules = ["bandit-baseline.json", ".secrets.baseline", "cors-baseline.json", "backend/.bandit",
-         ".gitignore"]
+         ".gitignore", "backend/core/exposure_rules.py"]

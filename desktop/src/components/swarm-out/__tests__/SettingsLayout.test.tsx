@@ -40,7 +40,7 @@ vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
 
 import { SwarmOutSettings, forgetSettingsForTests } from '../SwarmOutSettings';
 
-const VIEW = { state: 'connected', account: { account_id: '533267412361', region: 'us-east-1' },
+const VIEW = { state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
   hive: { state: 'ready', desired: 2, counted: 2, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: { 'm7g.xlarge': 119 } } };
 const hive = (id: string, status: string, extra: Record<string, unknown> = {}) => ({
   id, name: id, ownerName: null, hiveType: 'my', accountRef: 'swarmai', region: 'us-east-1',

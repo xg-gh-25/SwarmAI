@@ -1111,7 +1111,7 @@ def _offline(world, monkeypatch, purposes=("read", "manage")):
     def session_for(acct, region, purpose):
         if purpose in purposes:
             world.sessions.append((acct["id"], region, purpose))
-            # what ada answers offline (lookup isengard-service.amazon.com: no such host)
+            # what ada answers offline (the account service's host does not resolve)
             raise aws_account.AccountError("ada_failed", "unable to retrieve credentials")
         return online(acct, region, purpose)
     monkeypatch.setattr(hive_accounts, "session_for", session_for)

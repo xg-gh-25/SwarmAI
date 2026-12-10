@@ -1057,7 +1057,7 @@ class TestChannelInjectionPrivacy:
     """TOOLS.md must not reach a non-owner channel prompt; the .gitignore
     private-context set and the channel-exclusion set must stay welded."""
 
-    _FAKE_ACCOUNT = "850141023576"  # shape egress_redactor does NOT catch
+    _FAKE_ACCOUNT = "777788889999"  # shape egress_redactor does NOT catch
 
     def _write_context_files(self, context_dir: Path):
         (context_dir / "SWARMAI.md").write_text("# Core\nYou are SwarmAI.")

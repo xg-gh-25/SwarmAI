@@ -62,8 +62,8 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-const A = '533267412361';
-const B = '850141023576';
+const A = '444455556666';
+const B = '777788889999';
 
 function row(over: Partial<DetectRow>): DetectRow {
   return { profile: 'p', kind: 'keys', verify: 'auto', account_id: null, role: null, detail: null,

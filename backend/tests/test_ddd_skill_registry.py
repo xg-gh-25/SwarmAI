@@ -8,7 +8,7 @@ Validates the capability-package discovery mechanism:
 - atomic write (no torn read)
 
 These use a temp workspace fixture (a fake DDD in tmp Projects/) — the only
-NON-shadowed validation this run, since the 9 real s_cmhk-* still live in
+NON-shadowed validation this run, since the 9 real s_acme-* still live in
 backend/skills/ (built-in shadows them until Run 3).
 """
 from __future__ import annotations
@@ -50,28 +50,28 @@ class TestBuildManifest:
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "backend_skills"
         builtin.mkdir(parents=True)
-        _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report", "s_cmhk-account-360"])
+        _mk_ddd(ws, "ACME", ["s_acme-weekly-report", "s_acme-account-360"])
         records = reg.build_manifest(ws, builtin)
         names = {r["skill"] for r in records}
-        assert names == {"s_cmhk-weekly-report", "s_cmhk-account-360"}
+        assert names == {"s_acme-weekly-report", "s_acme-account-360"}
         assert all(r["class"] == "domain" for r in records)
-        assert all(r["owner_ddd"] == "CMHK" for r in records)
+        assert all(r["owner_ddd"] == "ACME" for r in records)
 
     def test_excludes_enablement_skills(self, tmp_path):
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
         # enablement listed (wrongly) in domain_skills must be dropped
-        _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report", "s_ddd-persist", "s_repo-to-ddd"])
+        _mk_ddd(ws, "ACME", ["s_acme-weekly-report", "s_ddd-persist", "s_repo-to-ddd"])
         records = reg.build_manifest(ws, builtin)
         names = {r["skill"] for r in records}
-        assert names == {"s_cmhk-weekly-report"}  # enablement excluded
+        assert names == {"s_acme-weekly-report"}  # enablement excluded
 
     def test_native_skills_never_registered(self, tmp_path):
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
-        _mk_ddd(ws, "CMHK", ["s_cmhk-x"], native_skills=["s_ddd-manager", "s_repo-to-ddd"])
+        _mk_ddd(ws, "ACME", ["s_acme-x"], native_skills=["s_ddd-manager", "s_repo-to-ddd"])
         records = reg.build_manifest(ws, builtin)
-        assert {r["skill"] for r in records} == {"s_cmhk-x"}
+        assert {r["skill"] for r in records} == {"s_acme-x"}
 
     def test_folder_is_authoritative_undeclared_skill_discovered(self, tmp_path):
         """FOLDER-AS-SOURCE: a domain skill DIR present in 4-capabilities/ is
@@ -81,12 +81,12 @@ class TestBuildManifest:
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
         # aim.json declares only ONE, but TWO domain skill dirs exist on disk.
-        pdir = _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report"])
-        _mkskill(pdir / "skills", "s_cmhk-undeclared")  # on disk, NOT declared
+        pdir = _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
+        _mkskill(pdir / "skills", "s_acme-undeclared")  # on disk, NOT declared
         records = reg.build_manifest(ws, builtin)
         names = {r["skill"] for r in records}
         # Folder-authoritative: BOTH are discovered (old declared-list would miss the 2nd).
-        assert names == {"s_cmhk-weekly-report", "s_cmhk-undeclared"}
+        assert names == {"s_acme-weekly-report", "s_acme-undeclared"}
         assert all(r["class"] == "domain" for r in records)
 
     def test_declared_but_absent_warns_not_silent(self, tmp_path, caplog):
@@ -98,15 +98,15 @@ class TestBuildManifest:
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
         # Declares a ghost skill that has NO dir on disk.
-        pdir = _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report"])
+        pdir = _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
         aim = json.loads((pdir / "aim.json").read_text())
-        aim["plugins"]["domain_skills"].append("s_cmhk-ghost")
+        aim["plugins"]["domain_skills"].append("s_acme-ghost")
         (pdir / "aim.json").write_text(json.dumps(aim))
         with caplog.at_level(logging.WARNING):
             records = reg.build_manifest(ws, builtin)
         names = {r["skill"] for r in records}
-        assert names == {"s_cmhk-weekly-report"}     # ghost NOT added (folder authoritative)
-        assert "s_cmhk-ghost" in caplog.text          # but its absence is LOUD
+        assert names == {"s_acme-weekly-report"}     # ghost NOT added (folder authoritative)
+        assert "s_acme-ghost" in caplog.text          # but its absence is LOUD
         assert "declared" in caplog.text.lower()
 
     def test_dir_without_skill_md_excluded(self, tmp_path):
@@ -114,11 +114,11 @@ class TestBuildManifest:
         and must be excluded by the folder scan."""
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
-        pdir = _mk_ddd(ws, "CMHK", ["s_cmhk-a"])
+        pdir = _mk_ddd(ws, "ACME", ["s_acme-a"])
         (pdir / "skills" / "_shared").mkdir(parents=True)  # no SKILL.md
         (pdir / "skills" / "_shared" / "helper.py").write_text("x = 1")
         records = reg.build_manifest(ws, builtin)
-        assert {r["skill"] for r in records} == {"s_cmhk-a"}  # _shared excluded
+        assert {r["skill"] for r in records} == {"s_acme-a"}  # _shared excluded
 
     def test_symlink_skill_dir_is_rejected(self, tmp_path):
         """Gate-2 security (path-escape): a symlink in 4-capabilities/ pointing at a
@@ -126,7 +126,7 @@ class TestBuildManifest:
         (which shares this primitive) could copy host files outside the package."""
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
-        pdir = _mk_ddd(ws, "CMHK", ["s_cmhk-a"])
+        pdir = _mk_ddd(ws, "ACME", ["s_acme-a"])
         # Plant a skill-shaped dir OUTSIDE the DDD, then symlink into it from caps.
         outside = tmp_path / "outside" / "s_evil"
         outside.mkdir(parents=True)
@@ -135,7 +135,7 @@ class TestBuildManifest:
         records = reg.build_manifest(ws, builtin)
         names = {r["skill"] for r in records}
         # The symlinked escape skill is rejected; the real one survives.
-        assert names == {"s_cmhk-a"}
+        assert names == {"s_acme-a"}
         assert "s_evil" not in names
 
     def test_per_ddd_scan_error_does_not_wipe_other_ddds(self, tmp_path, monkeypatch):
@@ -144,20 +144,20 @@ class TestBuildManifest:
         — a per-project read blip must not wipe the whole manifest."""
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
-        _mk_ddd(ws, "CMHK", ["s_cmhk-a"])
-        _mk_ddd(ws, "IVTHub", ["s_ivt-b"])
+        _mk_ddd(ws, "ACME", ["s_acme-a"])
+        _mk_ddd(ws, "Globex", ["s_globex-b"])
         real_iterdir = Path.iterdir
 
         def _selective_boom(self):
-            # Only CMHK's capabilities dir explodes; Projects/ + IVTHub are fine.
-            if self.name in ("skills", "4-capabilities") and "CMHK" in str(self):
-                raise OSError("transient: CMHK caps dir unreadable")
+            # Only ACME's capabilities dir explodes; Projects/ + Globex are fine.
+            if self.name in ("skills", "4-capabilities") and "ACME" in str(self):
+                raise OSError("transient: ACME caps dir unreadable")
             return real_iterdir(self)
 
         monkeypatch.setattr(Path, "iterdir", _selective_boom)
         records = reg.build_manifest(ws, builtin)
-        # IVTHub survives; CMHK is skipped (not a crash, not a full wipe).
-        assert {r["skill"] for r in records} == {"s_ivt-b"}
+        # Globex survives; ACME is skipped (not a crash, not a full wipe).
+        assert {r["skill"] for r in records} == {"s_globex-b"}
 
     def test_no_projects_dir_is_empty_not_crash(self, tmp_path):
         ws = tmp_path / "SwarmWS"; ws.mkdir()
@@ -167,13 +167,13 @@ class TestBuildManifest:
     def test_atomic_write_produces_readable_manifest(self, tmp_path):
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
-        _mk_ddd(ws, "CMHK", ["s_cmhk-weekly-report"])
+        _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
         reg.build_manifest(ws, builtin)
         manifest = ws / reg.MANIFEST_RELPATH
         assert manifest.is_file()
         data = json.loads(manifest.read_text())
         assert data["version"] == 1
-        assert data["skills"][0]["skill"] == "s_cmhk-weekly-report"
+        assert data["skills"][0]["skill"] == "s_acme-weekly-report"
 
 
 class TestReadManifestFailSoft:
@@ -214,10 +214,10 @@ class TestReadManifestFailSoft:
     def test_roundtrip_build_then_read(self, tmp_path):
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
-        _mk_ddd(ws, "CMHK", ["s_cmhk-a", "s_cmhk-b"])
+        _mk_ddd(ws, "ACME", ["s_acme-a", "s_acme-b"])
         reg.build_manifest(ws, builtin)
         out = reg.read_manifest(ws)
-        assert {r["skill"] for r in out} == {"s_cmhk-a", "s_cmhk-b"}
+        assert {r["skill"] for r in out} == {"s_acme-a", "s_acme-b"}
 
 
 class TestEmptyOverwriteGuard:
@@ -231,10 +231,10 @@ class TestEmptyOverwriteGuard:
     def test_transient_empty_scan_does_not_wipe_good_manifest(self, tmp_path, monkeypatch):
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
-        _mk_ddd(ws, "CMHK", ["s_cmhk-a", "s_cmhk-b"])
+        _mk_ddd(ws, "ACME", ["s_acme-a", "s_acme-b"])
         # 1) Build a GOOD, non-empty manifest.
         reg.build_manifest(ws, builtin)
-        assert {r["skill"] for r in reg.read_manifest(ws)} == {"s_cmhk-a", "s_cmhk-b"}
+        assert {r["skill"] for r in reg.read_manifest(ws)} == {"s_acme-a", "s_acme-b"}
 
         # 2) Simulate a transient Projects/ read failure: iterdir raises OSError,
         #    so the scan resolves ZERO records.
@@ -249,9 +249,9 @@ class TestEmptyOverwriteGuard:
         result = reg.build_manifest(ws, builtin)
 
         # 3) The guard must have kept the good cache — NOT overwritten it with [].
-        assert {r["skill"] for r in reg.read_manifest(ws)} == {"s_cmhk-a", "s_cmhk-b"}
+        assert {r["skill"] for r in reg.read_manifest(ws)} == {"s_acme-a", "s_acme-b"}
         # build_manifest returns the preserved records too (not []).
-        assert {r["skill"] for r in result} == {"s_cmhk-a", "s_cmhk-b"}
+        assert {r["skill"] for r in result} == {"s_acme-a", "s_acme-b"}
 
     def test_legit_zero_domain_workspace_still_writes_empty(self, tmp_path):
         # A workspace whose DDDs declare NO domain skills: nothing pre-exists to
@@ -280,14 +280,14 @@ class TestEmptyOverwriteGuard:
         import shutil
         ws = tmp_path / "SwarmWS"
         builtin = tmp_path / "b"; builtin.mkdir(parents=True)
-        pdir = _mk_ddd(ws, "CMHK", ["s_cmhk-a"])
+        pdir = _mk_ddd(ws, "ACME", ["s_acme-a"])
         reg.build_manifest(ws, builtin)
-        assert {r["skill"] for r in reg.read_manifest(ws)} == {"s_cmhk-a"}  # non-empty
+        assert {r["skill"] for r in reg.read_manifest(ws)} == {"s_acme-a"}  # non-empty
 
         # Operator removes the skill by DELETING its dir; Projects/ still fully readable.
-        shutil.rmtree(pdir / "skills" / "s_cmhk-a")
+        shutil.rmtree(pdir / "skills" / "s_acme-a")
         (pdir / "aim.json").write_text(json.dumps(
-            {"name": "CMHK", "plugins": {"native_skills": [], "domain_skills": []}}
+            {"name": "ACME", "plugins": {"native_skills": [], "domain_skills": []}}
         ))
         result = reg.build_manifest(ws, builtin)
 

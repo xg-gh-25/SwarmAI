@@ -145,7 +145,7 @@ def test_open_canvas_file_rejects_absolute_paths_infoleak_guard():
     # channel (Gate-1 BLOCK 3 infoleak by another name). build_ui_command_event drops an
     # absolute-path open-canvas-file → no event (fail-closed) when allow_abs is not set.
     assert build_ui_command_event("open-canvas-file", "/etc/passwd") is None
-    assert build_ui_command_event("open-canvas-file", "/Users/gawan/.aws/credentials") is None
+    assert build_ui_command_event("open-canvas-file", "/Users/you/.aws/credentials") is None
     # traversal likewise
     assert build_ui_command_event("open-canvas-file", "../../../etc/passwd") is None
     # a legit workspace-relative path still builds (default, no allow_abs)
@@ -159,8 +159,8 @@ def test_open_canvas_file_allows_absolute_only_when_allow_abs_true():
     # host path — the owner can already reach any file via the picker there. The event
     # carries allowAbs=True so the frontend's independent leading-/ reject knows this
     # abs path was session-type-authorized.
-    ev = build_ui_command_event("open-canvas-file", "/Users/gawan/x.md", allow_abs=True)
-    assert ev is not None and ev["path"] == "/Users/gawan/x.md"
+    ev = build_ui_command_event("open-canvas-file", "/Users/you/x.md", allow_abs=True)
+    assert ev is not None and ev["path"] == "/Users/you/x.md"
     assert ev["allowAbs"] is True
     # ..traversal is STILL rejected even with allow_abs=True (never a valid shape)
     assert build_ui_command_event("open-canvas-file", "../../../etc/passwd", allow_abs=True) is None

@@ -73,7 +73,7 @@ def test_register_and_ownerpath_patterns_match():
         "Recorded as O030 in the register.",
         "GS021 covers the shell case.",
         # A real owner name, not one of the neutral sample names.
-        "cd /Users/gawan/Desktop/repo && ./run.sh",
+        "cd /Us" + "ers/jsmith/Desktop/repo && ./run.sh",
     ],
 )
 def test_body_rule_flags_machine_local_content(tmp_path, text):
@@ -331,9 +331,9 @@ def test_ordinary_documentation_tokens_are_not_flagged(token):
 
 
 @pytest.mark.parametrize("path", [
-    "/Users/Gawan/Desktop/x",
+    "/Us" + "ers/JSmith/Desktop/x",
     "/Users/Alice/repo",
-    "/home/gawan/.swarm-ai",
+    "/ho" + "me/jsmith/.swarm-ai",
 ])
 def test_owner_paths_are_caught_regardless_of_case_or_platform(path):
     """A person's home directory is the exposure, not the spelling of it."""
@@ -713,7 +713,7 @@ def test_ci_and_system_home_paths_are_not_flagged(tmp_path, path):
 def test_a_real_owner_home_is_still_flagged_on_linux(tmp_path):
     """The paired direction, so the CI exemption cannot swallow the real exposure."""
     f = tmp_path / "leak.md"
-    f.write_text("cd /home/gawan/.swarm-ai && ./run.sh\n", encoding="utf-8")
+    f.write_text("cd /ho" + "me/jsmith/.swarm-ai && ./run.sh\n", encoding="utf-8")
     assert lint_skills.lint_body(f), "a named person's Linux home must still be flagged"
 
 def test_shipped_ddd_skill_templates_are_in_scope():

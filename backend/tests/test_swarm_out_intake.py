@@ -24,7 +24,7 @@ INTERNAL = """\
 bindings:
   - repo: svc
     kind: internal
-    clone: "ssh://git.amazon.com/pkg/Svc"
+    clone: "ssh://git.example.test/pkg/Svc"
     delivery_contract: {remote_kind: code-amazon-cr, branch: mainline, review_path: crux, auto_send: manual-push}
 """
 
@@ -78,7 +78,7 @@ def test_each_source_of_a_private_need_refuses_and_a_public_task_passes(ws, monk
     assert "svc is an internal repository" in ts.private_needs(b, "code-change", {"repos": [], "skills": []}, "x", "y")
     # the product ships no private host: nothing named in a task is private by default
     monkeypatch.setattr(ts, "private_hosts", lambda: [])
-    assert ts.private_needs(b.parent / "nope", "m", {"repos": [], "skills": []}, "see code.amazon.com", "") == []
+    assert ts.private_needs(b.parent / "nope", "m", {"repos": [], "skills": []}, "see code.example.test", "") == []
 
 
 def test_a_refusal_is_recorded_on_its_own_before_anything_is_sent(ws, monkeypatch, tmp_path):

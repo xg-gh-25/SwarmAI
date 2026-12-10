@@ -29,7 +29,7 @@ status: implementing (r3: 教训按 CDF D13 改，不再有人收)
   - 原因：现在每个内部 Brain 都已经被现有准入拒了两次（placements 不含 `hive`，clone 也不是 Hive 能拉的地址）；机型表眼下一个实际情况都拦不住。
   - Cloud Desktop 进池也不只是"加一个机型"：每条 Host→Hive 的路径都默认对方是 EC2、CloudFront、S3。所以这件事等第二种执行机真来了再设计。
 - **"需要内网"的信号漏得太多：**
-  - r1 只看 Brain 绑定的仓库里有没有 `kind: internal`，可内部需求大多不在那里：General 下的任务提到 code.amazon.com、Sentral 或 Athena，或者 clone 地址是 `git.amazon.com`。
+  - r1 只看 Brain 绑定的仓库里有没有 `kind: internal`，可内部需求大多不在那里：General 下的任务提到内部代码主机、Sentral 或 Athena，或者 clone 地址在内部 git 主机上。
   - r1 还拿 Brain 绑定的全部仓库来算，而不是这一单实际用到的仓库，结果把 AIDLC 公开仓库上的只读任务也拒了。改法见 §2.2。
 - **跨文档的两处冲突：**
   - 交付物目录 `Hive/work/.../out/` 会被 `hive_files.safe_rel` 拒掉（`Hive/` 开头的路径一律不收），文档永远回不来。
@@ -106,7 +106,7 @@ status: implementing (r3: 教训按 CDF D13 改，不再有人收)
 | 本机 agent 写进 spec 的 `needs_private` 理由 | agent 读出了表里抓不到的内部依赖（比如"要查 Sentral"），可以加一条拒收理由，但**不能去掉**表里已经命中的拒收 |
 
 - **任务原文里的地址不按名字判断**（2026-11-23 起）：名字说明不了 Hive 能不能打开它，`*.amazon.com` 下面既有公开的 AWS 官网，也有内部站点。按名字拦会误拦能跑的任务；放过一个打不开的地址，只是 Hive 在结果里说明哪里没打开。本机 agent 知道任务要用内部资源时，用 `needs_private` 写明理由。
-- **私有主机名单**是用户自己的设置，写在 Swarm Out 设置的 `private_hosts` 里，只用来判断仓库的 clone 主机，产品只提供这个机制。这台机器上首次的默认值是 `*.amazon.com`、`*.a2z.com`、`*.amazon.dev`。
+- **私有主机名单**是用户自己的设置，写在 Swarm Out 设置的 `private_hosts` 里，只用来判断仓库的 clone 主机，产品只提供这个机制，自带的名单是空的（`app_config_manager.py` 的 `swarm_out_private_hosts: []`），由用户自己填写内部代码主机的通配符。
 - **执行机能不能上私有网络：** 现在所有 Hive 都上不了，结论写死。以后有了能上私有网络的执行机，复用 `hive_instances.hive_type` 这一列来区分，到时候一起设计它的传输方式。
 
 ### 2.3 拒收卡片和拒收记录
@@ -209,7 +209,7 @@ status: implementing (r3: 教训按 CDF D13 改，不再有人收)
 - `private_hosts` 和 `network: private`：`spec` 的拒收。
 
 **最终测试集：**
-1. 需要私有网络（每一行来源各一个用例）：`kind: internal` 的仓库；`git.amazon.com` 的 clone 地址；General 下任务原文里有 code.amazon.com；skill 带 `network: private`；agent 写的理由能加上拒收、去不掉拒收。都在问问题、同步 Brain 之前被拒，拒收写进 `refusals.jsonl`，不写进派发记录，`/runs` 照常能用。AIDLC 只用公开仓库的 mode 不被拒。
+1. 需要私有网络（每一行来源各一个用例）：`kind: internal` 的仓库；内部 git 主机上的 clone 地址；General 下任务原文里有内部代码主机；skill 带 `network: private`；agent 写的理由能加上拒收、去不掉拒收。都在问问题、同步 Brain 之前被拒，拒收写进 `refusals.jsonl`，不写进派发记录，`/runs` 照常能用。AIDLC 只用公开仓库的 mode 不被拒。
 2. 下一步：给定各种记录的组合，"下一步"只有一个，并且符合优先级；新 turn 一开始，旧的验收结论作废；"Hive 不在了"和"可能已派出"各有自己的结束状态。
 3. 机器核对的每一条，各一个用例（2026-10-31 起不再有"没跑"，只有"没看到"）。
 4. 改代码的单子：落地了 = 通过，拒绝了 = 不通过，"已手工落地" = 通过；不存在第二个验收按钮。

@@ -72,7 +72,7 @@ class TestUserData:
         if not shutil.which("bash"):
             pytest.skip("bash not available")
         script = render_user_data(
-            s3_bucket="b-2361", version="2.0.1", auth_user="admin",
+            s3_bucket="b-6666", version="2.0.1", auth_user="admin",
             auth_hash="$2b$14$" + "a" * 53, region="us-east-1",
             prebaked=True,
         )
@@ -253,10 +253,10 @@ class TestProvisionerS3:
         mock_s3.head_bucket.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadBucket")
         mock_session.client.return_value = mock_s3
 
-        bucket = await p._ensure_s3_bucket(mock_session, "us-east-1", "533267412361")
-        assert bucket == "swarmai-hive-533267412361-us-east-1"
+        bucket = await p._ensure_s3_bucket(mock_session, "us-east-1", "444455556666")
+        assert bucket == "swarmai-hive-444455556666-us-east-1"
         kw = mock_s3.put_public_access_block.call_args.kwargs
-        assert kw["ExpectedBucketOwner"] == "533267412361"
+        assert kw["ExpectedBucketOwner"] == "444455556666"
 
 
 class TestProvisionerIAM:

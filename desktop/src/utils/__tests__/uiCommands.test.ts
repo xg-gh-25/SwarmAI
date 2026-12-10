@@ -172,7 +172,7 @@ describe('dispatchUiCommand', () => {
   it('SECURITY: open-canvas-file rejects absolute / traversal paths by default (no allowAbs)', () => {
     const docSpy = vi.spyOn(document, 'dispatchEvent');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    for (const bad of ['/etc/passwd', '/Users/gawan/.aws/credentials', '~/.ssh/id_rsa', '../../etc/passwd']) {
+    for (const bad of ['/etc/passwd', '/Users/you/.aws/credentials', '~/.ssh/id_rsa', '../../etc/passwd']) {
       expect(dispatchUiCommand('open-canvas-file', bad)).toBe(false);
     }
     expect(docSpy).not.toHaveBeenCalled();
@@ -190,7 +190,7 @@ describe('dispatchUiCommand', () => {
     expect(dispatchUiCommand('open-canvas-file', 'foo/../../etc/passwd', undefined, true)).toBe(false);
     expect(docSpy).not.toHaveBeenCalled();
     // an absolute path IS admitted when allowAbs=true (local-desktop owner)
-    expect(dispatchUiCommand('open-canvas-file', '/Users/gawan/x.md', undefined, true)).toBe(true);
+    expect(dispatchUiCommand('open-canvas-file', '/Users/you/x.md', undefined, true)).toBe(true);
     expect(docSpy).toHaveBeenCalledTimes(1);
   });
 

@@ -163,7 +163,7 @@ def test_bind_stores_routes(tmp_path):
     binding = Binding(repo="svc", kind="external", clone=str(src),
                       delivery_contract=DeliveryContract(
                           remote_kind="github-pr", branch="main",
-                          review_path="s_internal-crux-review", auto_send="on-clean-review"))
+                          review_path="s_code-review", auto_send="on-clean-review"))
     result = bind_repo(binding, tmp_path / "bindings")
     g = GraphStore(Path(result.code_intel_db))
     try:
@@ -449,7 +449,7 @@ def test_a_rebind_with_an_empty_parse_reports_no_nodes(tmp_path):
     binding = Binding(repo="svc", kind="external", clone=str(src),
                       delivery_contract=DeliveryContract(
                           remote_kind="github-pr", branch="main",
-                          review_path="s_internal-crux-review", auto_send="on-clean-review"))
+                          review_path="s_code-review", auto_send="on-clean-review"))
     assert bind_repo(binding, tmp_path / "bindings").node_count > 0
     with _empty_parse():
         assert bind_repo(binding, tmp_path / "bindings").node_count == 0

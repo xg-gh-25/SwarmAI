@@ -48,7 +48,7 @@ SwarmAI 的知识分在很多库里：DDD 的四份文档和归档、DDD 的 `kn
 | `repo_guidance._ddd_block` | 4 份文档路径 | 让读 2MB；排在 lessons 后被挤掉，`seen["@ddd"]` 先记后判断、不重试（10 个带 lessons 的会话里 7 个没有它） |
 | `archive_browse.search_archive`（eval.py:705） | 自己的检索 | 单元和身份与 recall 不一致 |
 | `jobs/handlers/ddd_weekly_report.py:39` | 自带一份 `ddd_path` 回退实现 | 第二份布局实现 |
-| 技能散文 | 手写路径 | `s_qa` 读 `Projects/<project>/TECH.md`，对已迁移到编号布局的 DDD 失效；`s_internal-crux-cr` 写死具体项目名（P7） |
+| 技能散文 | 手写路径 | `s_qa` 读 `Projects/<project>/TECH.md`，对已迁移到编号布局的 DDD 失效；内部的发评审技能 写死具体项目名（P7） |
 | native `s_expert-review`、Swarm Out 任务包 | — | 不带任何 DDD 知识 |
 | 非 owner 渠道 | `prompt_builder._collect_shareable_ddd_paths`（`shareable` + 文档白名单 + 软链接守卫） | 规则正确，新入口复用它 |
 | 可分发包 | Kiro 已出 `knowledgeBase`（ddd_packager:1448）；Claude Code 读不到 cwd 外（AIM 标准 §5.5） | 本设计不动 |
@@ -207,7 +207,7 @@ SWARMAI.md 由产品源码（`backend/context/SWARMAI.md`）提供、每次启�
 | `repo_guidance` | 一行"绑定到项目 P，DDD 根 <绝对路径>"，放在 lessons 之前，放进去才记 `seen` |
 | Brain Hub | 预览保留，旁边给 `path:line`，点开看全文 |
 | `ddd_weekly_report` | 删自带的 `ddd_path` 回退，改用 `ddd_paths` |
-| 技能 | `s_qa` 改用 `knowledge find --doc TECH.md --query 'Dev Commands'`；`s_internal-crux-cr` 去掉项目名；`lint_skills.py` 新规则 |
+| 技能 | `s_qa` 改用 `knowledge find --doc TECH.md --query 'Dev Commands'`；内部的发评审技能 去掉项目名；`lint_skills.py` 新规则 |
 | REFLECT / 培育 / 分发包 | 不动（REFLECT 每条经验已按全项目召回候选，主动查到的条目同样在候选范围内） |
 | `archive_browse.search_archive`、eval 的 DDD 扫描（eval.py:516）、`ddd_refresh` 的陈旧检查 | 不动：读者是人看的界面和健康检查，不是把知识交给 Agent 的门 |
 | 本机 TOOLS.md § On-Demand Recall | 不是产品文件：run 3 里把 DDD / Library 的按需用法改指 `knowledge` 命令 |
@@ -306,7 +306,7 @@ run 2 部署后：跑一个真实 trivial run 和一个 full run，确认 knowle
 | 非 owner 渠道 / 群聊的隐私 | §2.4 只放行 shareable + 测试 11；prompt 里无任何项目信息 |
 | 活/冷总纲（零 in-prompt index） | §1.5、§4：不加生成段和清单 |
 | SWARMAI.md 增删 DDD 会不会过期 | §2.2 只写结构 + 一致性测试（测试 2） |
-| `s_qa` 旧路径、`s_internal-crux-cr` 项目名 | §3 + linter 规则（测试 3） |
+| `s_qa` 旧路径、内部的发评审技能 项目名 | §3 + linter 规则（测试 3） |
 | `ddd_weekly_report` 第二份布局实现 | §3 run 3 |
 | Brain Hub 预览截 400 字 | §3 给 `path:line` 链接 |
 | 6 个 DDD 的 AGENTS.md 过期 | §3 run 3（本机，备份后改） |
@@ -341,7 +341,7 @@ knowledge 文件地图与绝对路径、引用扩展、`knowledge_checked`、专
   修后 "What Worked" 9 → 608 条可召回。
 - **Swarm Out 不改**：任务派到的 Hive 有自己的 SwarmWS 与 DDD，本机地图路径在那里是错的；Hive 自己的 SWARMAI.md 与 `knowledge` 命令覆盖。
 - **Brain Hub 不改**：搜索结果本来就能点开整份文件，400 字只是列表预览。
-- **`s_internal-crux-cr` 不改**：它是本机工作区安装的技能，不随产品发布。
+- **内部的发评审技能 不改**：它是本机工作区安装的技能，不随产品发布。
 - **单元行号**：`_locator` 按单元前几行序列在其所属小节内匹配；SwarmAI 4133 个文档单元中剩 6 个同节完全重复的单元可能指向另一份相同内容。
 
 **审查**：run 1 — correctness / security / api-contract 两轮；run 2 — correctness / api-contract / state-machine 两轮；run 3 — correctness 一轮。第二轮另修：repo_guidance 的 lessons 块在路径较长时超出预算、又因未标记而每次触碰重试（只注入空标题）——提示行按最长长度预留，什么都没展示时不注入；linter 的旧路径规则扩到 `$dir/`、`<ddd>/`、`{root}/` 后直接跟文档名的写法（s_project-manager 的 List Projects 因此把所有迁移后的 DDD 判成 "no DDD"）。

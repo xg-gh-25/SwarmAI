@@ -20,11 +20,11 @@ class TestExtractRepoPath:
         """SwarmAI format: '## Codebase Location' + '- **Local:** `path`'."""
         content = (
             "## Codebase Location\n\n"
-            "- **Local:** `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/`\n"
+            "- **Local:** `/Users/you/Desktop/SwarmAI-Workspace/swarmai/`\n"
         )
         assert (
             extract_repo_path(content)
-            == "/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/"
+            == "/Users/you/Desktop/SwarmAI-Workspace/swarmai/"
         )
 
     def test_repo_path_bold_marker(self):
@@ -42,12 +42,12 @@ class TestExtractRepoPath:
         content = (
             "## Codebase Location\n"
             "<!-- maturity: sparse -->\n\n"
-            "`/Users/gawan/Desktop/SwarmAI-Workspace/ai-ready-repo`\n\n"
+            "`/Users/you/Desktop/SwarmAI-Workspace/ai-ready-repo`\n\n"
             "## GitHub\n"
         )
         assert (
             extract_repo_path(content)
-            == "/Users/gawan/Desktop/SwarmAI-Workspace/ai-ready-repo"
+            == "/Users/you/Desktop/SwarmAI-Workspace/ai-ready-repo"
         )
 
     def test_no_marker_returns_none(self):

@@ -514,7 +514,7 @@ class TestBindLock:
         binding = Binding(repo="svc", kind="external", clone=str(src),
                           delivery_contract=DeliveryContract(
                               remote_kind="github-pr", branch="main",
-                              review_path="s_internal-crux-review", auto_send="on-clean-review"))
+                              review_path="s_code-review", auto_send="on-clean-review"))
         assert bind_repo(binding, tmp_path / "bindings").node_count == 1
         assert held == [("svc.code_intel.db", True)]
 

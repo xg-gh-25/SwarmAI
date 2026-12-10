@@ -44,7 +44,7 @@ def _add_host_only(world, machine) -> str:  # noqa: F811
     world["monkeypatch"].setattr(sp, "_run", machine.run)
 
     async def go():
-        row = await sp.add("dev-dsk-alice-1a-0123abcd.us-west-2.amazon.com")
+        row = await sp.add("dev-dsk-alice-1a-0123abcd.us-west-2.example.test")
         await asyncio.gather(*list(sp._TASKS))
         return row["id"]
     return asyncio.run(go())
@@ -90,7 +90,7 @@ def test_given_values_are_kept(world, monkeypatch):  # noqa: F811
     world["monkeypatch"].setattr(sp, "_run", m.run)
 
     async def go():
-        row = await sp.add("dev-dsk-bob-1a-0123abcd.us-west-2.amazon.com", mounts=("/work",))
+        row = await sp.add("dev-dsk-bob-1a-0123abcd.us-west-2.example.test", mounts=("/work",))
         await asyncio.gather(*list(sp._TASKS))
         return row["id"]
     mid = asyncio.run(go())

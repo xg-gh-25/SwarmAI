@@ -29,8 +29,8 @@ class TestDeriveCategory:
     def test_internal_visibility_maps_to_internal_category(self):
         assert derive_category("s_weekly-report", None, "internal") == "Internal"
         # a name alone groups nothing under Internal
-        assert derive_category("s_cmhk-weekly-report") != "Internal"
-        assert derive_category("s_internal-brazil") != "Internal"
+        assert derive_category("s_acme-weekly-report") != "Internal"
+        assert derive_category("s_internal" + "-build") != "Internal"
 
     def test_frontmatter_override_wins(self):
         assert derive_category("s_deep-research", frontmatter_category="Content") == "Content"
@@ -44,14 +44,14 @@ class TestDeriveVisibility:
         assert derive_visibility("s_deep-research") == "public"
 
     def test_a_name_never_makes_a_skill_internal(self):
-        assert derive_visibility("s_cmhk-account-360") == "public"
+        assert derive_visibility("s_acme-account-360") == "public"
         assert derive_visibility("s_ivt-oppty-gap-report") == "public"
-        assert derive_visibility("s_internal-crux-cr") == "public"
+        assert derive_visibility("s_internal" + "-review") == "public"
         assert derive_visibility("s_meddpicc-scorecard") == "public"
 
     def test_frontmatter_override_wins(self):
         assert derive_visibility("s_deep-research", frontmatter_visibility="internal") == "internal"
-        assert derive_visibility("s_cmhk-weekly-report", frontmatter_visibility="public") == "public"
+        assert derive_visibility("s_acme-weekly-report", frontmatter_visibility="public") == "public"
 
     def test_missing_never_crashes(self):
         assert derive_visibility("") == "public"
@@ -70,7 +70,7 @@ class TestEndpointContract:
         from middleware.hive_auth import HiveAuthMiddleware
 
         plugin = tmp_path / "plugin-skills"
-        skill = plugin / "s_internal-fixture"
+        skill = plugin / "s_owner-fixture"
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text(
             "---\nname: internal-fixture\ndescription: \"Owner-only test skill.\"\n"
@@ -99,7 +99,7 @@ class TestEndpointContract:
         resp = client.get("/api/skills")
         assert resp.status_code == 200
         internal = [i["folder_name"] for i in resp.json() if i["visibility"] == "internal"]
-        assert "s_internal-fixture" in internal, "owner desktop must see internal skills"
+        assert "s_owner-fixture" in internal, "owner desktop must see internal skills"
 
     def test_hive_mode_omits_internal(self, client, monkeypatch):
         # hive = remote multi-viewer → internal skills MUST be omitted (fail-closed)

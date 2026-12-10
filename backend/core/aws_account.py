@@ -299,8 +299,9 @@ def _ada_creds(rec: dict) -> Creds:
             or not _ADA_WORD_RE.fullmatch(provider):
         raise AccountError("bad_record", "the record's ADA account, role or provider is not valid")
     # --profile names ada's own cache slot. Without it ada uses its default slot and can
-    # print another account's credentials (measured: --account=210347900436 printed the
-    # default slot's 533267412361). `print` writes no AWS file; the slot is SwarmAI's own.
+    # print another account's credentials (measured: asked for one account, it printed the
+    # default slot's credentials for a different account). `print` writes no AWS file; the
+    # slot is SwarmAI's own.
     slot = f"swarmai-{account}-{role}-{provider}"
     cmd = [ada_bin, "credentials", "print", f"--account={account}", f"--role={role}",
            f"--provider={provider}", f"--profile={slot}", "--format=json"]

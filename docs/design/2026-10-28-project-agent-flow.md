@@ -90,11 +90,10 @@ extends:
 ## 2. 参考 AgentSpaces 借什么、不借什么
 
 AgentSpaces（Amazon 内部）已经有同名的 Project Agent：每个项目一个编排者，驱动并行的 worker 会话
-（[howto-project-agent](https://docs.hub.amazon.dev/docs/agentspaces/user-guide/howto-project-agent.html)、
-[发布博客](https://w.amazon.com/bin/view/JahoodBlog/2026/09-08-introducing-agentspaces-project-agent/)）。
+（见它的内部使用指南和发布博客，链接只在内部可见）。
 
 **借：**
-1. **分工：Project Agent 管做什么，worker 管怎么做**，Project Agent 不直接改代码（[troubleshooting](https://code.amazon.com/packages/BTDocs-AgentSpaces/blobs/mainline/--/user_guide/troubleshooting.rst)）。
+1. **分工：Project Agent 管做什么，worker 管怎么做**，Project Agent 不直接改代码（见它的内部排错文档）。
 2. **两层规则：**
    - 平台锁死的安全底线：单一写入者，先调查、再按置信度决定，证据只能靠干活产生，人是唯一的发布者，审查者是独立的子 agent。
    - 每个项目自己的规则，每条都经过人审。
@@ -104,7 +103,7 @@ AgentSpaces（Amazon 内部）已经有同名的 Project Agent：每个项目一
 6. **定义可移植、有版本。** AgentSpaces 用 AIM 包分发，我们用 Brain 本身做载体，再加一个内容 digest 当版本（AgentCore Registry 的版本化配置是同一个思路，[AgentCore](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)）。
 
 **不借：**
-1. **会出事的动作只靠提示词拦。** AgentSpaces 自己承认，worker 推送、发 Slack 只靠规则文字拦（[On-Call Project Agent](https://w.amazon.com/bin/view/Amazon_Music/ALPS/Huntrx/OnCallProjectAgent/)）。我们用确定性的 gate 拦（§8）。
+1. **会出事的动作只靠提示词拦。** AgentSpaces 自己承认，worker 推送、发 Slack 只靠规则文字拦（见一个团队的内部 On-Call Project Agent 页面）。我们用确定性的 gate 拦（§8）。
 2. **一个工作区一个 Project Agent，不加锁。** 我们在 Hive 上对同一个 Brain 的安装和运行加锁（§6）。
 3. **没有版本钉住，也没有管理面。** 我们每个 run 都记下定义的版本，控制台能看到每台 Hive 装的是哪一版（§6）。
 
@@ -432,7 +431,7 @@ Hive 不推送，也不需要推送凭据。改动以 `git bundle` 的形式回�
     - 落地只在对象层做：`merge-tree --write-tree` 加 `commit-tree`，再把分支 fast-forward 过去。整个过程不跑 hook，不跑 lfs filter，Hive 的文件不进任何工作区。
     - 同一个 run 后面的 turn，只审、只落上次落地之后的新改动。改动超过审阅能显示的文件数时不从这里落。
   - **已知边界：** 批准由面板发出。本机进程也能直接调这几个接口，这和 Swarm Out 回答问题的接口一样：没有 CLI 命令，按 P5 本机 agent 不在防范范围内。
-- **上面写的是 `delivery: bundle`（默认）。** `self-hosted-main` 的仓库（SwarmAI）落到本机 main。其他仓库在本机落地后，由人决定要不要推送、要不要开 PR。Amazon 内部仓库在本机落地后，由本机的 `s_internal-crux-cr` 准备好 CR 命令，人来执行。
+- **上面写的是 `delivery: bundle`（默认）。** `self-hosted-main` 的仓库（SwarmAI）落到本机 main。其他仓库在本机落地后，由人决定要不要推送、要不要开 PR。Amazon 内部仓库在本机落地后，由本机的 内部的发评审技能 准备好 CR 命令，人来执行。
 
 **`delivery: branch-pr`：Hive 推 `hive/**` 分支，再开 PR。**
 

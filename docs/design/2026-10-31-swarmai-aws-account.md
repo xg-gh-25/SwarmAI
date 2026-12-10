@@ -52,7 +52,7 @@ related: docs/design/2026-10-31-human-proof-verification.md · docs/design/2026-
 - **Hive：** `hive_accounts` 表一行一个账号（`database/sqlite.py:2935`），静态密钥明文存在 SQLite，或者存一个
   profile 名；`hive/provisioner.py:184-199` 的 `_get_session` 其余情况（包括密钥为空）悄悄退回默认链。
   `hive_instances.account_ref` 必填，约 10 处经 `_get_account` 读它。
-- 两者没有关联。这台机器上两边恰好都落在 533267412361，是默认链凑出来的。
+- 两者没有关联。这台机器上两边恰好都落在 444455556666，是默认链凑出来的。
 
 **各自解析凭证或区域的地方**
 
@@ -115,7 +115,7 @@ aws_account: {
   context: "internal" | "external",
   source: "ada" | "sso" | "login"                    # 推荐的登录方式（§6.2）
         | "profile" | "keys" | "instance_role",       # 本机已有的凭证、访问密钥、实例角色
-  account_id: "533267412361",          # STS 核实，钉死
+  account_id: "444455556666",          # STS 核实，钉死
   ada: { role, provider: "isengard" | "conduit", bin },   # ada 的绝对路径在配置时记下
   sso: { start_url, sso_region, role },              # App 自己登录（§6.3）；令牌在系统密钥库
   login: { session },                                # AWS 登录（§6.3b）；会话在 SwarmAI 自己的配置和缓存里
@@ -382,7 +382,7 @@ profile → "登录"（走 App 内登录，§6.3、§6.3b）。
 
 **⑤ Hive**
 - 默认"创建 1 台"，数量 1 到 8，规格默认 m7g.xlarge，区域默认主区域；按钮上写清后果："创建 1 台 Hive，
-  约 $119/月，计入账号 533267412361"。
+  约 $119/月，计入账号 444455556666"。
 - 点了就提交创建，**不等它建完**（一台 Hive 要建 EC2、IAM 角色、S3、CloudFront，CloudFront 部署最长等 20 分钟，
   `hive/provisioner.py:1006`），向导直接往下走；建造进度在设置页和 Swarm Out 里看。
 - 能力检查按**这一步选的区域**跑（区域一改就重跑）。没过（例如外部用户的权限集没有 EC2）时显示缺什么，按钮
@@ -492,7 +492,7 @@ AWS 给控制台账号（IAM 用户或根用户）提供了浏览器登录拿短
 
 | 情况 | 用户看到什么 |
 |---|---|
-| 核实通过，Hive（如有）都在同一个账号 | 什么都不弹。设置页"SwarmAI 账号"直接显示结果；一次性的一行提示"SwarmAI 账号已接上：533267412361" |
+| 核实通过，Hive（如有）都在同一个账号 | 什么都不弹。设置页"SwarmAI 账号"直接显示结果；一次性的一行提示"SwarmAI 账号已接上：444455556666" |
 | 核实通过，但：没有 Hive / 有 Hive 在另一个账号 | 设置页顶部一条待办，点开是一张确认卡，只问不一致的那一项（例："你还没有 Hive。创建 1 台，约 $119/月？"） |
 | 推不出来或核实失败（ada 在 launchd 下找不到、登录过期、断网） | 记录标"未核实"；凭证横幅按来源提示重新登录（§7.6）；登录后自动重新核实，不需要用户重配 |
 
@@ -514,7 +514,7 @@ AWS 给控制台账号（IAM 用户或根用户）提供了浏览器登录拿短
 能力怎么补**、**要几台 Hive**。页面按这三个排，其余放进展开。
 
 ```
-SwarmAI 账号  533267412361 · ADA (Admin) · us-east-1          ● 已连接
+SwarmAI 账号  444455556666 · ADA (Admin) · us-east-1          ● 已连接
                                                               [重新核实]
 登录      Midway 有效，凭证自动续期                          [更换账号]
 能力      Bedrock ✓   云存储 ✓   语音 ✓   Hive ✓

@@ -42,7 +42,7 @@ VALID_DOC = {
             "delivery_contract": {
                 "remote_kind": "github-pr",
                 "branch": "main",
-                "review_path": "s_internal-crux-review",
+                "review_path": "s_code-review",
                 "auto_send": "on-clean-review",
             },
         },
@@ -56,7 +56,7 @@ VALID_DOC = {
                 "build_system": "brazil",
                 "branch": "mainline",
                 "version_set": "GCRAIDLCPreset/development",
-                "review_path": "s_internal-crux-review",
+                "review_path": "s_code-review",
                 "auto_send": "on-clean-review",
             },
         },
@@ -210,7 +210,7 @@ def test_bind_repo_clones_and_indexes(local_git_repo: Path, tmp_path: Path):
         clone=str(local_git_repo),  # local path — git clone handles it offline
         delivery_contract=DeliveryContract(
             remote_kind="github-pr", branch="main",
-            review_path="s_internal-crux-review", auto_send="on-clean-review",
+            review_path="s_code-review", auto_send="on-clean-review",
         ),
     )
     worktree_root = tmp_path / "bindings"
@@ -226,7 +226,7 @@ def test_bind_repo_is_idempotent(local_git_repo: Path, tmp_path: Path):
         repo="srcrepo", kind="external", clone=str(local_git_repo),
         delivery_contract=DeliveryContract(
             remote_kind="github-pr", branch="main",
-            review_path="s_internal-crux-review", auto_send="on-clean-review",
+            review_path="s_code-review", auto_send="on-clean-review",
         ),
     )
     worktree_root = tmp_path / "bindings"
@@ -245,7 +245,7 @@ def test_bind_repo_rejects_absolute_worktree_escape(tmp_path: Path):
         worktree=str(victim),  # absolute path OUTSIDE the bindings root
         delivery_contract=DeliveryContract(
             remote_kind="github-pr", branch="main",
-            review_path="s_internal-crux-review", auto_send="on-clean-review",
+            review_path="s_code-review", auto_send="on-clean-review",
         ),
     )
     with pytest.raises(ValueError) as ei:
@@ -260,7 +260,7 @@ def test_bind_repo_rejects_traversal_in_repo(tmp_path: Path):
         repo="../../etc", kind="external", clone="https://example.com/x.git",
         delivery_contract=DeliveryContract(
             remote_kind="github-pr", branch="main",
-            review_path="s_internal-crux-review", auto_send="on-clean-review",
+            review_path="s_code-review", auto_send="on-clean-review",
         ),
     )
     with pytest.raises(ValueError):
@@ -274,7 +274,7 @@ def test_bind_repo_internal_brazil_is_deferred(tmp_path: Path):
         clone="brazil ws create --name GCRAIDLCPreset",
         delivery_contract=DeliveryContract(
             remote_kind="code-amazon-cr", build_system="brazil", branch="mainline",
-            review_path="s_internal-crux-review", auto_send="on-clean-review",
+            review_path="s_code-review", auto_send="on-clean-review",
         ),
     )
     with pytest.raises(NotImplementedError):
@@ -356,7 +356,7 @@ def test_delivery_contract_new_fields_default_none():
     both at None (backward-compat: a v1 bindings.yaml omits them)."""
     dc = DeliveryContract(
         remote_kind="github-pr", branch="main",
-        review_path="s_internal-crux-review", auto_send="on-clean-review",
+        review_path="s_code-review", auto_send="on-clean-review",
     )
     assert dc.deploy_pipeline is None, "deploy_pipeline must default None when omitted"
     assert dc.refresh_policy is None, "refresh_policy must default None when omitted"
@@ -375,9 +375,9 @@ def test_delivery_contract_new_fields_roundtrip(tmp_path: Path):
             "delivery_contract": {
                 "remote_kind": "code-amazon-cr", "build_system": "brazil",
                 "branch": "mainline", "version_set": "X/development",
-                "deploy_pipeline": "pipelines.amazon.com/pipelines/GCRAIDLCPreset",
+                "deploy_pipeline": "pipelines.example.test/pipelines/ExamplePreset",
                 "refresh_policy": "on-develop",
-                "review_path": "s_internal-crux-review", "auto_send": "on-clean-review",
+                "review_path": "s_code-review", "auto_send": "on-clean-review",
             },
         }]
     }
@@ -385,7 +385,7 @@ def test_delivery_contract_new_fields_roundtrip(tmp_path: Path):
     p.write_text(yaml.safe_dump(doc), encoding="utf-8")
     loaded = load_bindings(p)
     dc = loaded.bindings[0].delivery_contract
-    assert dc.deploy_pipeline == "pipelines.amazon.com/pipelines/GCRAIDLCPreset"
+    assert dc.deploy_pipeline == "pipelines.example.test/pipelines/ExamplePreset"
     assert dc.refresh_policy == "on-develop"
     assert dc.version_set == "X/development"  # unchanged, still carried
 
@@ -405,7 +405,7 @@ def test_legacy_code_intel_field_is_ignored(tmp_path: Path):
             "code_intel": None,   # ← legacy field, must be ignored, not rejected
             "delivery_contract": {
                 "remote_kind": "github-pr", "branch": "main",
-                "review_path": "s_internal-crux-review", "auto_send": "on-clean-review",
+                "review_path": "s_code-review", "auto_send": "on-clean-review",
             },
         }]
     }
@@ -426,7 +426,7 @@ def test_bind_repo_db_path_derived_from_worktree_only(local_git_repo: Path, tmp_
         repo="srcrepo", kind="external", clone=str(local_git_repo),
         delivery_contract=DeliveryContract(
             remote_kind="github-pr", branch="main",
-            review_path="s_internal-crux-review", auto_send="on-clean-review",
+            review_path="s_code-review", auto_send="on-clean-review",
         ),
     )
     worktree_root = tmp_path / "bindings"
@@ -449,7 +449,7 @@ def test_bind_repo_rejects_traversal_in_repo_even_with_worktree_set(tmp_path: Pa
         worktree="legit-worktree",      # worktree SET — the branch that used to skip the check
         delivery_contract=DeliveryContract(
             remote_kind="github-pr", branch="main",
-            review_path="s_internal-crux-review", auto_send="on-clean-review",
+            review_path="s_code-review", auto_send="on-clean-review",
         ),
     )
     with pytest.raises(ValueError) as ei:
@@ -484,7 +484,7 @@ def test_classify_external_when_all_external(tmp_path: Path):
 
 
 def test_classify_internal_wins_on_mixed(tmp_path: Path):
-    """ANY internal binding → 'internal' (needs s_internal-* + no_git_push gate)."""
+    """ANY internal binding → 'internal' (needs the internal skills + no_git_push gate)."""
     _write_bindings(tmp_path, VALID_DOC)  # mixed: external adlc + internal GCRAIDLCPreset
     assert classify_project(tmp_path) == "internal"
 

@@ -7,7 +7,11 @@ docs/design/2026-10-25-skill-listing-recall-and-cleanup.md, S2).
 - bundled_imports() reads python-deps only from shipped skills;
 - the PyInstaller spec takes its skill files from shipped_files(), not a directory walk;
 - copy_shipped() (how build-backend.sh stages the whole backend) copies exactly the shipped
-  files, so a gitignored local module, context file or template stays out of the package.
+  files, so a gitignored local module, context file or template stays out of the package;
+- a shipped file no push scan has read (untracked, edited, or in a commit no remote has)
+  that breaks a built-in exposure rule fails the build with its path:line and rule (never
+  the matched text); a pushed, gitignored or allowlisted one does not; without the rules
+  module the build stops.
 """
 import subprocess
 import sys
@@ -170,3 +174,82 @@ def test_copy_cli_is_what_the_build_runs(backend_repo, tmp_path):
                          capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert _files_under(dest) == SHIPPED_BACKEND
+
+
+# ── files no push scan has read pass the built-in exposure rules before they ship ──
+# synthetic, reserved names only (RFC 2606 .example), assembled so this file carries none
+_SYNTH_HOST = "build1.corp." + "globex.example"
+_MADE_UP = "4829" + "13650274"                                # a made-up 12-digit id
+
+
+def test_untracked_file_with_an_internal_host_fails_the_build(repo: Path):
+    """A misplaced, never-committed file holding an internal host is refused with its
+    path:line and rule, never the host; the same file gitignored, or clean, passes."""
+    _write(repo / "s_new" / "notes.md", "fine\nssh " + _SYNTH_HOST + "\n")
+    from scripts.shipped_skills import ExposureError
+    with pytest.raises(ExposureError) as e:
+        shipped_files(repo)
+    assert "backend/skills/s_new/notes.md:2 internal-hostname" in str(e.value)
+    assert _SYNTH_HOST not in str(e.value)
+    # the CLI the build scripts run exits 1 with the same report
+    out = subprocess.run([sys.executable, str(BACKEND / "scripts" / "shipped_skills.py"), str(repo)],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 1 and "s_new/notes.md:2 internal-hostname" in out.stderr
+    assert _SYNTH_HOST not in out.stdout + out.stderr
+    # the same text in a gitignored skill never ships, so it is not read
+    (repo / "s_new" / "notes.md").unlink()
+    _write(repo / "s_local-private" / "notes.md", "ssh " + _SYNTH_HOST + "\n")
+    assert shipped_files(repo)
+
+
+def test_unpushed_and_edited_tracked_files_are_checked_and_pushed_ones_are_not(repo: Path, tmp_path: Path):
+    """A local build packages commits no remote has and edits not yet committed: those are
+    read; a file every remote already has went through the push scan and is not."""
+    from scripts.shipped_skills import ExposureError
+    _write(repo / "s_tracked" / "old.md", "ssh " + _SYNTH_HOST + "\n")
+    _git(tmp_path, "add", "backend/skills/s_tracked/old.md")
+    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "old")
+    with pytest.raises(ExposureError, match="s_tracked/old.md:1 internal-hostname"):
+        shipped_files(repo)                                    # committed, never pushed
+    origin = tmp_path.parent / (tmp_path.name + "-origin.git")
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    _git(tmp_path, "remote", "add", "origin", str(origin))
+    _git(tmp_path, "push", "-q", "origin", "HEAD:refs/heads/main")
+    _git(tmp_path, "fetch", "-q", "origin")
+    (repo / "s_new" / "SKILL.md").unlink()                    # untracked, clean: leave out
+    assert str(repo / "s_tracked" / "old.md") in shipped_files(repo)   # on the remote now
+    _write(repo / "s_tracked" / "SKILL.md", "---\nname: s_tracked\n---\ndeploy " + _MADE_UP + "\n")
+    with pytest.raises(ExposureError) as e:                   # a tracked file, edited
+        shipped_files(repo)
+    assert "s_tracked/SKILL.md:4 account-number" in str(e.value) and _MADE_UP not in str(e.value)
+
+
+def test_an_allowlisted_line_passes_the_build_as_it_passes_the_push(repo: Path, tmp_path: Path):
+    from scripts.shipped_skills import ExposureError
+    sys.path.insert(0, str(BACKEND))
+    from core import exposure_rules
+    line = "ssh " + _SYNTH_HOST
+    _write(repo / "s_new" / "notes.md", line + "\n")
+    with pytest.raises(ExposureError):
+        shipped_files(repo)
+    fp = exposure_rules.fingerprint("internal-hostname", "backend/skills/s_new/notes.md", line)
+    _write(tmp_path / ".swarmai" / "range-scan-allowlist.txt", f"{fp}  # a test fixture\n")
+    assert str(repo / "s_new" / "notes.md") in shipped_files(repo)
+
+
+def test_the_build_fails_closed_without_its_rules_module(repo: Path, monkeypatch, tmp_path: Path):
+    """No rules module, files to check: the build stops; it never ships them unchecked."""
+    import scripts.shipped_skills as ss
+    monkeypatch.setattr(ss, "_RULES_FILE", tmp_path / "nope" / "exposure_rules.py")
+    with pytest.raises(RuntimeError, match="is missing"):
+        shipped_files(repo)                                    # s_new is untracked
+
+
+def test_a_staged_file_in_a_repository_with_no_commit_is_checked(tmp_path: Path):
+    from scripts.shipped_skills import ExposureError
+    _git(tmp_path, "init", "-q")
+    skills = tmp_path / "backend" / "skills"
+    _write(skills / "s_one" / "SKILL.md", "---\nname: s_one\n---\nssh " + _SYNTH_HOST + "\n")
+    _git(tmp_path, "add", "-A")                                # staged, never committed
+    with pytest.raises(ExposureError, match="s_one/SKILL.md:4 internal-hostname"):
+        shipped_files(skills)

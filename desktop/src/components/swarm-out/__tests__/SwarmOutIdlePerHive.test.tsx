@@ -67,7 +67,7 @@ const rowOf = async (name: string) => {
 beforeEach(async () => {
   forgetSettingsForTests();                 // each case starts from an empty tab
   for (const m of Object.values(mocks)) m.mockReset();
-  mocks.get.mockResolvedValue({ state: 'connected', account: { account_id: '533267412361', region: 'us-east-1' },
+  mocks.get.mockResolvedValue({ state: 'connected', account: { account_id: '444455556666', region: 'us-east-1' },
     hive: { state: 'ready', desired: 4, counted: 4, instance_type: 'm7g.xlarge', region: 'us-east-1', prices: {} } });
   mocks.elastic.mockResolvedValue({ host_version: '2.5.5', can_enable: true, reason: null, standby: false, standby_last: null, size: null, hives: [] });
   mocks.instances.mockResolvedValue(HIVES);

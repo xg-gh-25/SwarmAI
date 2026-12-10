@@ -1,7 +1,7 @@
 /**
  * The one-time line an upgrader sees when their existing settings became the SwarmAI
  * AWS account (design docs/design/2026-10-31-swarmai-aws-account.md §6.4: "nothing pops
- * up; a one-time line: SwarmAI account connected: 533267412361"). Shown once per
+ * up; a one-time line: SwarmAI account connected: 444455556666"). Shown once per
  * account, as a toast with a link to Settings → SwarmAI Account; a new install (the
  * wizard connected it, the person already saw it) and an unverified record show nothing.
  *

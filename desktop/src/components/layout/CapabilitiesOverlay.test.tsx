@@ -113,7 +113,7 @@ describe('groupSkills — fail-safe (§5)', () => {
   it('renders an Internal group only when >=1 internal skill exists', () => {
     const skills = [
       skill({ folderName: 's_deep-research', category: 'Research' }),
-      skill({ folderName: 's_cmhk-weekly-report', category: 'Internal', visibility: 'internal' }),
+      skill({ folderName: 's_acme-weekly-report', category: 'Internal', visibility: 'internal' }),
     ];
     const { groups } = groupSkills(skills);
     expect(groups.map(([c]) => c)).toContain('Internal');

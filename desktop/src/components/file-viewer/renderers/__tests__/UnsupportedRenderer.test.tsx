@@ -38,7 +38,7 @@ vi.mock('../../../../utils/clipboard', () => ({
 }));
 
 const REL_PATH = 'Projects/AIDLC/assets/deck.pptx';
-const ABS_PATH = '/Users/gawan/.swarm-ai/SwarmWS/Projects/AIDLC/assets/deck.pptx';
+const ABS_PATH = '/Users/you/.swarm-ai/SwarmWS/Projects/AIDLC/assets/deck.pptx';
 
 const PROPS = {
   filePath: REL_PATH,

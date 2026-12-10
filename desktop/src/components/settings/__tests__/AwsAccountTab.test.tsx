@@ -70,8 +70,8 @@ function view(over: Partial<AwsAccountView> = {}): AwsAccountView {
   return {
     state: 'connected', state_detail: null,
     account: {
-      source: 'ada', account_id: '533267412361', region: 'us-east-1', context: 'internal',
-      profile: null, caller_arn: 'arn:aws:sts::533267412361:assumed-role/Admin/me',
+      source: 'ada', account_id: '444455556666', region: 'us-east-1', context: 'internal',
+      profile: null, caller_arn: 'arn:aws:sts::444455556666:assumed-role/Admin/me',
       verified_at: '2026-10-31T09:00:00+00:00', derived: true, ada: { role: 'Admin', provider: 'isengard' },
     },
     chat_via: 'aws',
@@ -99,7 +99,7 @@ describe('AwsAccountTab', () => {
     mockGet.mockResolvedValue(view());
     render(<AwsAccountTab />);
     expect(await screen.findByTestId('aws-account-state')).toHaveTextContent('settings.awsAccount.state.connected');
-    expect(screen.getByText('533267412361')).toBeInTheDocument();
+    expect(screen.getByText('444455556666')).toBeInTheDocument();
     expect(screen.getByTestId('aws-account-all-ready')).toBeInTheDocument();
     expect(screen.queryByTestId('aws-account-gaps')).toBeNull();
     expect(screen.queryByTestId('aws-account-sign-in')).toBeNull();
@@ -166,7 +166,7 @@ describe('AwsAccountTab', () => {
     expect(screen.getByTestId('connect-stub')).toHaveAttribute('data-start', 'pick');
     const p = connectProps.current!;
     expect(p.mode).toBe('settings');
-    expect((p.prefill as { accountId: string }).accountId).toBe('533267412361');
+    expect((p.prefill as { accountId: string }).accountId).toBe('444455556666');
     await act(async () => { (p.onConnected as (v: AwsAccountView) => void)(view({
       account: { ...view().account!, account_id: '111111111111' } })); });
     expect(screen.queryByTestId('connect-stub')).toBeNull();

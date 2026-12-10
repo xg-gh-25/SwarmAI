@@ -196,8 +196,8 @@ describe('turn_deliverables — what the turn produced', () => {
 
   it('a long folder is cut in the middle, keeping where it ends', () => {
     expect(shortFolder('/ws/out')).toBe('/ws/out');
-    expect(shortFolder('/Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/2-understanding')).toBe('~/.swarm-ai/…/2-understanding');
-    expect(shortFolder('/Users/gawan/Desktop/Q3')).toBe('~/Desktop/Q3');
+    expect(shortFolder('/Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/2-understanding')).toBe('~/.swarm-ai/…/2-understanding');
+    expect(shortFolder('/Users/you/Desktop/Q3')).toBe('~/Desktop/Q3');
     renderView([tu('a', 'Bash'), tr('a'), tx('done'), deliv('a/b/c/d/e/TECH.md')]);
     const dir = screen.getByTestId('deliverable-dir');
     expect(dir.textContent).toBe('/ws/…/e');

@@ -87,7 +87,7 @@ describe('CredentialBanner', () => {
     setAuth('expired');
     let release: (v: unknown) => void = () => {};
     mockVerify.mockImplementationOnce(() => new Promise((r) => { release = r; }))
-      .mockResolvedValue({ state: 'connected', account: { account_id: '533267412361' } });
+      .mockResolvedValue({ state: 'connected', account: { account_id: '444455556666' } });
     render(<CredentialBanner />);
     await screen.findByText('Your Midway sign-in has expired.');
     fireEvent.click(screen.getByTestId('credential-banner-action'));
@@ -98,7 +98,7 @@ describe('CredentialBanner', () => {
     await act(async () => { release({ state: 'needs_login', account: null }); await vi.advanceTimersByTimeAsync(0); });
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(mockVerify).toHaveBeenCalledTimes(2);
-    expect(await screen.findByTestId('credential-banner-done')).toHaveTextContent('533267412361');
+    expect(await screen.findByTestId('credential-banner-done')).toHaveTextContent('444455556666');
     await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
     // health may still say "expired" until its next sample: the line stays away
     expect(screen.queryByTestId('credential-banner')).toBeNull();
@@ -255,12 +255,12 @@ describe('CredentialBanner — asked by a chat error card (FIX_SIGN_IN_EVENT)', 
 
   it('already signed in again: says so and runs nothing', async () => {
     setAuth('valid');
-    mockVerify.mockResolvedValueOnce({ state: 'connected', account: { account_id: '533267412361' }, remediation: null });
+    mockVerify.mockResolvedValueOnce({ state: 'connected', account: { account_id: '444455556666' }, remediation: null });
     const { TERMINAL_RUN_EVENT, fixSignIn } = await import('./settingsEvents');
     const runs = listen(TERMINAL_RUN_EVENT);
     render(<CredentialBanner />);
     await act(async () => { fixSignIn(); });
-    expect(await screen.findByTestId('credential-banner-done')).toHaveTextContent('533267412361');
+    expect(await screen.findByTestId('credential-banner-done')).toHaveTextContent('444455556666');
     expect(runs.seen).toEqual([]);
     runs.stop();
   });

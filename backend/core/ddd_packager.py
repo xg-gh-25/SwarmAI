@@ -44,6 +44,7 @@ from core.ddd_distribution_policy import (
 )
 from core.project_registry import DDD_CANONICAL_DOCS
 from core.ddd_paths import ddd_path, KNOWLEDGE_CORPUS_DIR  # six-section layout resolver (SSOT)
+from core.exposure_rules import ACCOUNT_NUMBER, INTERNAL_CODE_HOSTS
 
 logger = logging.getLogger(__name__)
 
@@ -103,15 +104,15 @@ _HOST_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
 _DEV_COMMAND_PATH_PATTERN: re.Pattern[str] = re.compile(r"\bbackend/(?:skills|scripts)/")
 _PORTABLE_WORKSPACE_VAR = "${SWARM_WORKSPACE}"
 
-# Internal-org strings: forbidden in an EXTERNAL (public) package only.
+# Internal-org strings: forbidden in an EXTERNAL (public) package only. The internal code
+# hosts and the 12-digit account number are the shared built-in exposure rules
+# (core/exposure_rules.py, which SHIP's push scan and the build's untracked-file check read
+# too); the two tool names are this packager's own.
 _INTERNAL_STRING_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bcode\.amazon\.com\b"),
-    re.compile(r"[a-z0-9.-]+\.a2z\.com\b"),
-    re.compile(r"[a-z0-9.-]+\.aws\.dev\b"),
-    re.compile(r"[a-z0-9.-]+\.amazon\.dev\b"),
+    *INTERNAL_CODE_HOSTS,
     re.compile(r"\bmidway\b", re.IGNORECASE),
     re.compile(r"\bbrazil\b", re.IGNORECASE),
-    re.compile(r"\b\d{12}\b"),  # 12-digit AWS account id
+    ACCOUNT_NUMBER,  # 12-digit AWS account id
 )
 
 # Secrets: forbidden on ANY target.
@@ -1153,7 +1154,7 @@ def _render_readme(ddd_dir: Path, skills_included: list[str],
     install-team's first-open doc, present like Config/agent-spec.
 
     Generated body draws ONLY from the aim.json ``description`` field (NEVER the
-    ``distribution`` block — a code.amazon.com/brazil target would both leak and
+    ``distribution`` block — an internal code-host/build target would both leak and
     self-block an external publish) + each included domain skill's first-sentence
     description via the SSOT frontmatter parser. Deterministic: skills sorted, no
     timestamp/run-id — byte-stable across re-emits."""
