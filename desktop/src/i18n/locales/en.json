@@ -2656,7 +2656,8 @@
       "template_drift": "Context file",
       "inbox": "Inbox",
       "bot": "Bot",
-      "ship": "Ship"
+      "ship": "Ship",
+      "brain_skill": "Brain skill"
     },
     "fillHint": "Add to the chat input",
     "sendNow": "Send now",

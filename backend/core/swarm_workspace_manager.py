@@ -31,6 +31,7 @@ import subprocess
 from core.project_schema_migrations import CURRENT_SCHEMA_VERSION, migrate_if_needed
 from core.project_registry import DDD_CANONICAL_DOCS  # Run 0: single source of truth
 from core.ddd_paths import ddd_path, ddd_write_path  # six-section layout resolver (SSOT)
+from core.ddd_native_skills import DEFAULT_NATIVE_SKILLS
 from core.ddd_setup_state import write_setup_state  # Brain setup: setting-up until P6 records ready
 
 logger = logging.getLogger(__name__)
@@ -399,7 +400,8 @@ defaults:
 #
 # TWO layers (why this is not one flat map):
 #   • SECTION_SCAFFOLD — FILES written only-if-absent ({project_name}-templated):
-#       ① aim.json (manifest, declares the default native skills) + AGENTS.md
+#       ① aim.json (manifest, declares the default native skills; their files are
+#         the product's templates, never copied into the Brain) + AGENTS.md
 #         (the ONE unified README covering all six sections) + .crux_template.md
 #       ⑥ REFRESHER.md (shape-neutral marker)
 #   • SECTION_DIRS — the ③④ section DIRECTORIES that must exist in the skeleton
@@ -423,11 +425,12 @@ DEFAULT_AIM_DESCRIPTION = "DDD package for {project_name} (six-section canonical
 
 SECTION_SCAFFOLD: dict[str, str] = {
     # ── ① IDENTITY & MANIFEST ────────────────────────────────────────────────
-    # aim.json.plugins declares the default DDD-native skills (D3) — the SAME
-    # skills that are physically COPIED INTO skills/ at provision (DDD_NATIVE_SKILLS).
-    # A DDD is self-propagating + self-cultivating because it carries the ability to
+    # aim.json.plugins declares the default DDD-native skills (D3, DDD_NATIVE_SKILLS).
+    # The Brain holds no copy of them: inside SwarmAI s_project-manager and s_persist
+    # do their work, and an exported package takes them from the product's templates
+    # (core.ddd_native_skills, ddd_packager with_enablement). An exported DDD is
+    # self-propagating + self-cultivating because the package carries the ability to
     # create more DDDs (s_ddd-manager) and sediment its own docs (s_ddd-persist).
-    # On AIM export this becomes the plugin namespace; the skill FILES ship alongside it.
     "aim.json": """{
   "name": "{project_name}",
   "ddd_spec_version": "1.0",
@@ -482,11 +485,14 @@ everything else lives under its numbered section dir.
 > is a separate contract migration, deliberately not bundled here). ① `AGENTS.md` stays
 > at root permanently (the external door-plate).
 
-## Default native skills (the self-cultivation / self-propagation set — ④, copied into `4-capabilities/`)
+## Default native skills (the self-cultivation / self-propagation set, declared in `aim.json`)
 - **s_ddd-manager** — provision new spec-compliant DDDs (self-propagation seed).
 - **s_ddd-persist** — sediment/refresh THIS DDD's docs (only-additive, honors human edits).
 
-Together they make a DDD **get smarter with use, on any runtime, without SwarmAI**.
+They are not stored in `4-capabilities/`. Inside SwarmAI its own skills do this work
+(`s_project-manager`, `s_persist`); a package exported for another host takes them from
+SwarmAI's current templates, so the DDD **gets smarter with use, on any runtime, without
+SwarmAI**.
 
 ## NOT a DDD member (derived / physical zone)
 `code_intel.db` (the code graph — rebuilt by ⑥, never PR-flows-back; its analysis is
@@ -583,36 +589,35 @@ SECTION_DIRS: tuple[str, ...] = (
                                   # these names must stay in lockstep with that module.
 )
 
-# ④ DEFAULT DDD-NATIVE SKILLS — the official, maintained set that is COPIED INTO
-# every DDD's skills/ at CREATE (the same mechanism that copies the 4 DDD docs).
-# These are DDD-NATIVE rewrites of SwarmAI's own skills — learned from the
-# originals but re-designed to be portable (file-based .artifacts state, no
-# SwarmAI backend) so that after `aim` export they run directly in Kiro /
-# Claude Code. SOURCE OF TRUTH: backend/templates/ddd-skills/s_ddd-*/ (we, the
-# official maintainer, keep them there and version them). This is DISTINCT from
-# the SwarmAI-native skills in backend/skills/ (s_project-manager, s_persist,
-# s_autonomous-pipeline, s_pollinate, s_repo-to-ddd, s_internal-*) which are
-# how SwarmAI itself operates and are NEVER modified for DDD work.
-DDD_NATIVE_SKILLS: tuple[str, ...] = (
-    "s_ddd-manager",     # ← learned from s_project-manager (self-propagation seed)
-    "s_ddd-persist",     # ← learned from s_persist (sediment DDD docs)
-)
+# ④ DEFAULT DDD-NATIVE SKILLS — the official, maintained set every new DDD's aim.json
+# declares. These are DDD-NATIVE rewrites of SwarmAI's own skills (s_ddd-manager ←
+# s_project-manager, s_ddd-persist ← s_persist), re-designed to be portable
+# (file-based .artifacts state, no SwarmAI backend) so that after `aim` export they
+# run directly in Kiro / Claude Code. SOURCE OF TRUTH: backend/templates/ddd-skills/
+# s_ddd-*/ (we, the official maintainer, keep them there and version them). A Brain
+# holds no copy: the packager reads the templates at package time, and the copies
+# earlier releases left in Brains are cleaned up at startup (core.ddd_native_skills,
+# _remove_shipped_native_copies). This is DISTINCT from the SwarmAI-native skills in
+# backend/skills/ (s_project-manager, s_persist, s_autonomous-pipeline, s_pollinate,
+# s_repo-to-ddd, s_internal-*), which are how SwarmAI itself operates.
+DDD_NATIVE_SKILLS: tuple[str, ...] = DEFAULT_NATIVE_SKILLS
 
 # ── EXTERNAL vs INTERNAL provisioning sources — the git-tracking boundary ──────
 # This repo is PUBLIC. The rule: EXTERNAL provisioning sources are tracked + ship;
 # INTERNAL ones (Amazon CRUX/Brazil) are gitignored + local-only, copied into a DDD
 # ONLY when internal=True. Keep the two source trees separate so internal never leaks:
-#   EXTERNAL (tracked, public):  templates/ddd-skills/s_ddd-*  (the native skills)
+#   EXTERNAL (tracked, public):  templates/ddd-skills/s_ddd-*  (the native skills, read
+#                                at package time, never provisioned into a Brain)
 #   INTERNAL (gitignored, local): backend/skills/s_internal-*/  (.gitignore glob)
 #                                 templates/ddd-gates/          (.gitignore dir — CRUX no-push gate)
-# Provisioning reads external from templates/ddd-skills, internal from the two ignored
-# trees above — only under `if internal:`. (leak-fix run_d0216c92: templates/ddd-gates
+# Provisioning copies only the internal ones, from the two ignored trees above, and
+# only under `if internal:`. (leak-fix run_d0216c92: templates/ddd-gates
 # was git-tracked in the public repo; now gitignored. A future internal source MUST land
 # in an already-ignored path, never in templates/ddd-skills.)
 #
 # Internal-DDD extra capabilities (bound to a Brazil/CRUX repo, e.g. AIDLC): the
-# internal toolchain skills + the no-git-push gate. Copied in ADDITION to the 3
-# native skills when a DDD is internal. Copied FROM the SwarmAI-native (gitignored)
+# internal toolchain skills + the no-git-push gate. Copied when a DDD is
+# internal. Copied FROM the SwarmAI-native (gitignored)
 # backend/skills/s_internal-* (already portable HITL wrappers), not from templates.
 INTERNAL_DDD_SKILLS: tuple[str, ...] = (
     "s_internal-brazil",
@@ -637,69 +642,6 @@ def internal_toolchain_missing(project_dir: Path) -> list[str]:
             + [g for g in INTERNAL_GATE_FILES if not (gates / g).is_file()])
 
 
-def _load_ddd_native_skill_templates() -> dict[str, dict[str, str]]:
-    """Load the default DDD-native skill templates from
-    backend/templates/ddd-skills/s_ddd-*/. Returns {skill_name: {relpath: content}}.
-
-    Mirrors _load_swarmai_ddd_templates: maintained as standalone files for
-    readability/diffability, copied verbatim into each DDD's skills/ at provision.
-    Fails soft (logs) if a template dir is missing — a DDD without a native skill
-    is degraded but not broken.
-    """
-    templates_dir = Path(__file__).parent.parent / "templates" / "ddd-skills"
-    result: dict[str, dict[str, str]] = {}
-    for skill in DDD_NATIVE_SKILLS:
-        skill_dir = templates_dir / skill
-        if not skill_dir.is_dir():
-            logger.warning("DDD-native skill template missing: %s", skill_dir)
-            continue
-        files: dict[str, str] = {}
-        for f in sorted(skill_dir.rglob("*")):
-            if not f.is_file():
-                continue
-            # Skip build cruft that must never ship in a skill template. The
-            # engine/ template dir has an __init__.py (importable), so running
-            # it in place generates __pycache__/*.pyc — reading a .pyc as UTF-8
-            # raised UnicodeDecodeError (0xcb = bytecode magic) and crashed
-            # module import, breaking the whole backend. A template ships text
-            # only; treat a non-text file as cruft to skip, never as fatal.
-            if "__pycache__" in f.parts or f.suffix in {".pyc", ".pyo"}:
-                continue
-            rel = str(f.relative_to(skill_dir))
-            try:
-                files[rel] = f.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                # Binary cruft (a non-.pyc binary that slipped past the suffix
-                # skip) — expected to skip, not fatal.
-                logger.warning(
-                    "Skipping non-text file in DDD-native skill template %s: %s",
-                    skill, rel,
-                )
-            except OSError as e:
-                # A LEGIT text file we wanted failed to read (permission /
-                # transient IO) — the skill will be incomplete. Loud (ERROR),
-                # distinct from expected binary skips, so it doesn't hide as
-                # "non-text cruft". (Gate-2 LOW.)
-                logger.error(
-                    "Failed to read DDD-native skill template %s/%s: %s — skill will be incomplete",
-                    skill, rel, e,
-                )
-        if files:
-            # Completeness guard: a skill without its SKILL.md manifest is a
-            # corrupt template — it would ship a headless skill dir whose failure
-            # surfaces far downstream (parse_skill_md "missing SKILL.md"). Make
-            # the specific corruption loud at load time. Still fail-soft (we ship
-            # what survived), just no longer silent. (Gate-2 LOW.)
-            if "SKILL.md" not in files:
-                logger.error(
-                    "DDD-native skill %s loaded WITHOUT SKILL.md (%d other files) — template corrupt",
-                    skill, len(files),
-                )
-            result[skill] = files
-    return result
-
-
-DDD_NATIVE_SKILL_TEMPLATES: dict[str, dict[str, str]] = _load_ddd_native_skill_templates()
 
 # Default SwarmAI project DDD content (richer than templates, serves as
 # example for users).
@@ -1398,9 +1340,10 @@ class SwarmWorkspaceManager:
     ) -> list[str]:
         """Create DDD document templates + six-section skeleton for a project.
 
-        Writes the ② 4 docs, ① manifests, ③④ section dirs, ⑥ marker, and COPIES
-        the default DDD-native skills into ``skills/``.  Only writes files that
-        don't already exist (preserves user edits).
+        Writes the ② 4 docs, ① manifests, ③④ section dirs and ⑥ marker. The
+        default DDD-native skills are only declared in ``aim.json``: no copy goes
+        into ``4-capabilities/`` (the packager reads the product templates).  Only
+        writes files that don't already exist (preserves user edits).
 
         Args:
             project_name: Name of the project (must already exist under Projects/).
@@ -1467,19 +1410,11 @@ class SwarmWorkspaceManager:
                     keep.write_text("", encoding="utf-8")
                     created.append(f"{reldir}/.gitkeep")
 
-            # ④ COPY the default DDD-native skills into 4-capabilities/ (only-if-
-            # absent). This is the fix for "aim.json declared names but no skill
-            # existed": the skills must be PHYSICALLY in the DDD so that after `aim`
-            # export they run directly in Kiro / Claude Code. Source of truth is the
-            # official maintained template set (backend/templates/ddd-skills/).
+            # ④ The default DDD-native skills (s_ddd-*) are NOT copied in: aim.json
+            # declares them and an exported package takes them from the product
+            # templates (ddd_packager, with_enablement). A copy in the Brain was never
+            # loaded inside SwarmAI and froze the template of the day it was made.
             skills_root = ddd_write_path(project_dir, "capabilities")
-            for skill_name, files in DDD_NATIVE_SKILL_TEMPLATES.items():
-                for relpath, content in files.items():
-                    target = skills_root / skill_name / relpath
-                    if not target.exists():
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_text(content, encoding="utf-8")
-                        created.append(f"skills/{skill_name}/{relpath}")
 
             # INTERNAL DDD (Brazil/CRUX-bound, e.g. AIDLC): ALSO copy the internal
             # toolchain skills + the no_git_push ③ gate. These are copied from the
@@ -2197,7 +2132,8 @@ class SwarmWorkspaceManager:
         Checks Notes, Reports, Meetings, Library, Archives, DailyActivity
         under Knowledge/ and recreates any that are missing without modifying
         existing ones.  Also prunes archived DailyActivity files older than
-        90 days (Req 7.6, 15.11).
+        90 days (Req 7.6, 15.11), and moves the unmodified ``s_ddd-*`` copies earlier
+        releases left in Brains to the trash (``_remove_shipped_native_copies``).
 
         Returns True if any folder was recreated.
         """
@@ -2278,6 +2214,14 @@ class SwarmWorkspaceManager:
         # Ensure default SwarmAI project exists with DDD structure
         await self._ensure_default_project(root)
 
+        # The s_ddd-* copies earlier releases put into each Brain: unmodified ones go
+        # to the trash, edited ones stay and are reported once. Never blocks startup.
+        try:
+            await anyio.to_thread.run_sync(lambda: self._remove_shipped_native_copies(root))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Brain s_ddd-* copy cleanup skipped (non-fatal): %s: %s",
+                           type(e).__name__, e)
+
 
         # Provision job system default config
         await anyio.to_thread.run_sync(lambda: self._provision_job_system(root))
@@ -2286,6 +2230,65 @@ class SwarmWorkspaceManager:
         await anyio.to_thread.run_sync(lambda: self._sync_agents_md(root))
 
         return recreated
+
+    @staticmethod
+    def _remove_shipped_native_copies(root: Path) -> dict:
+        """Clean up the ``s_ddd-*`` copies earlier releases put into each Brain's
+        ``4-capabilities/`` (``core.ddd_native_skills``). Runs at every startup.
+
+        - A copy whose every file is product text (a version the product shipped, or
+          the current template, line endings aside) holds nothing of the person's: it
+          is moved into ``<workspace>/.trash/ddd-native-copies-<time>-<id>/`` under its
+          own relative path (``_batch_move_to_trash``: a git-ignored, atomic rename;
+          nothing is deleted).
+        - A copy with any other file (an edit, an extra file, a symlink) is never
+          touched: it is recorded the first time it is seen and the person gets one
+          Needs You item for it (``attention_authority._collect_brain_skill_copies``).
+
+        Only directories whose name the product shipped as a template are looked at,
+        so every other skill directory is left alone. A second run finds nothing to
+        move and records nothing new. A move that fails leaves the copy in place and
+        is logged.
+
+        Returns ``{"moved": [...], "kept": [...], "errors": [...]}`` (workspace-relative
+        paths for moved and kept).
+        """
+        from core import ddd_native_skills as dns
+
+        to_move: list[Path] = []
+        kept: list[str] = []
+        for brain, copy_dir in dns.find_copies(root):
+            check = dns.classify_copy(copy_dir)
+            if check.unmodified:
+                to_move.append(copy_dir)
+                continue
+            rel = str(copy_dir.relative_to(root))
+            kept.append(rel)
+            try:
+                new = dns.record_kept(brain, copy_dir, check.differing)
+            except OSError as e:  # the record is lost for now; the copy is not, and the
+                # unmodified copies are still moved (it is recorded at the next start)
+                logger.warning("Kept s_ddd-* copy %s not recorded: %s", rel, e)
+                new = False
+            if new:
+                logger.warning(
+                    "Brain %s keeps its own edited copy of %s (%s); it is no longer used "
+                    "inside SwarmAI and is left for the person to review (Needs You)",
+                    brain, copy_dir.name, rel,
+                )
+        moved: list[Path] = []
+        errors: list[str] = []
+        if to_move:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6]
+            trash_dir = root / ".trash" / f"ddd-native-copies-{stamp}"
+            moved, errors = _batch_move_to_trash(root, to_move, trash_dir)
+            if moved:
+                logger.info("Moved %d unmodified s_ddd-* cop%s out of Brains into %s",
+                            len(moved), "y" if len(moved) == 1 else "ies", trash_dir)
+            for err in errors:
+                logger.warning("s_ddd-* copy left in place: %s", err)
+        return {"moved": [str(p.relative_to(root)) for p in moved],
+                "kept": kept, "errors": errors}
 
     def _sync_agents_md(self, root: Path) -> None:
         """Force SwarmWS/CLAUDE.md + AGENTS.md to the read-only sentinel (startup).

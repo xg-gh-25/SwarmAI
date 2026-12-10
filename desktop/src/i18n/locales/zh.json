@@ -2656,7 +2656,8 @@
       "template_drift": "上下文文件",
       "inbox": "Inbox 渠道",
       "bot": "Bot",
-      "ship": "发布"
+      "ship": "发布",
+      "brain_skill": "Brain 技能"
     },
     "fillHint": "放进聊天输入框",
     "sendNow": "直接发送",

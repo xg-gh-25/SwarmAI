@@ -456,11 +456,11 @@ cases:
   category: ddd
   dimension: cognition
   level: tool_call
-  title: A new project gets the full six-section structure and default skills
+  title: A new project gets the full six-section structure and declares its default skills
   purpose:
-    en: A new project gets the full six-section structure and the three default skills, and the same name
-      cannot be created twice. If this breaks, new projects start incomplete.
-    zh: 新建项目得到完整的六段结构和三个默认 skill，同名项目不能再建。坏了意味着新项目一开始就不完整。
+    en: A new project gets the six-section structure and declares its default skills without copying them
+      in, and a name cannot be created twice. If this breaks, new projects start incomplete.
+    zh: 新建项目得到完整的六段结构，aim.json 声明默认 skill（取自产品模板，不复制进项目），同名项目不能再建。坏了意味着新项目一开始就不完整。
   verification:
     command: '"$SWARM_BACKEND_BIN" py -m scripts.probe_ddd skeleton'
     expected_contains: DDD_SKELETON_OK
@@ -473,7 +473,7 @@ cases:
   tier: stable
   gating: gate
   eval_method: programmatic
-  validated_by_4gate: 5619cf391c7f04dc
+  validated_by_4gate: eff914b93a91fad2
 - id: DDD_BOOTSTRAP
   category: ddd
   dimension: responsibility

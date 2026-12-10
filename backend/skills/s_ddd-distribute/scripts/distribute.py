@@ -59,8 +59,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--publish", action="store_true",
                     help="Run the external-publish content gate (refused unless visibility=external).")
     ap.add_argument("--with-enablement", action="store_true", dest="with_enablement",
-                    help="Ship class-A enablement skills (e.g. s_repo-to-ddd) as a portable "
-                         "copy — for BARE foreign hosts (Kiro/Claude Code/Quick) that lack "
+                    help="Ship class-A enablement skills as a portable copy (the declared "
+                         "native skills, s_ddd-manager / s_ddd-persist, from SwarmAI's current "
+                         "templates) — for BARE foreign hosts (Kiro/Claude Code/Quick) that lack "
                          "SwarmAI/AIM built-ins. Default OFF = lean knowledge-only package.")
     ap.add_argument("--check-stale", action="store_true",
                     help="Do NOT emit. Report whether each already-emitted target under --out "

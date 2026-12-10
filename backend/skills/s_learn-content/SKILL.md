@@ -1,6 +1,6 @@
 ---
 name: learn-content
-description: "Persist a useful external URL or document as a Library reference card through CDF. TRIGGER: learn this URL, remember this article, save this reference. NOT FOR: distilling a document into a Brain's knowledge (s_ddd-persist)."
+description: "Persist a useful external URL or document as a Library reference card through CDF. TRIGGER: learn this URL, remember this article, save this reference. NOT FOR: distilling a document into a Brain's knowledge (s_persist)."
 tier: lazy
 ---
 # Learn Content through CDF

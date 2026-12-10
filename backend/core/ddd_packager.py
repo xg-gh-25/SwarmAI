@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from core import ddd_distribution_policy as policy
+from core import ddd_native_skills as native  # the enablement skills' product templates
 from core.ddd_distribution_policy import (
     TARGET_AIM,
     TARGET_OPEN_PLUGIN,
@@ -179,6 +180,9 @@ class PackageResult:
     skills_included: list[str] = field(default_factory=list)
     skills_excluded: list[str] = field(default_factory=list)  # loud (Gate-1 H5)
     warnings: list[str] = field(default_factory=list)
+    # enablement skills shipped from the product templates (with_enablement): their
+    # template hash goes into the source stamp, since the Brain's source hash cannot see them
+    enablement_templates: list[str] = field(default_factory=list)
 
 
 class PackagingError(Exception):
@@ -246,6 +250,45 @@ def split_skills(ddd_dir: Path) -> tuple[list[str], list[str], list[str]]:
 
     unclassified: list[str] = []  # folder-as-source: no undeclared-but-on-disk class
     return domain_included, sorted(enablement_excluded), unclassified
+
+
+def enablement_sources(ddd_dir: Path, enablement_on_disk: list[str]) -> tuple[dict[str, Path], list[str], list[str]]:
+    """Where each enablement skill of the with-enablement variant comes from.
+
+    A Brain holds no copy of the default native skills (``core.ddd_native_skills``):
+    each skill declared under ``aim.json`` ``plugins.native_skills`` that the product
+    has a template for is taken from that template, at package time. An enablement
+    directory still on disk (a person's kept copy, or a skill with no product
+    template) is shipped from the Brain only when the product has no template for it;
+    otherwise the template wins and a warning says the Brain's copy was not shipped.
+    A declared skill with neither a template nor a copy is named in a warning.
+
+    Returns ``(sources, from_templates, warnings)``: ``{raw skill name: source dir}``,
+    the names taken from templates (sorted), and the warnings.
+    """
+    from core.ddd_skill_registry import _read_native_skills
+
+    declared = _read_native_skills(ddd_dir / "aim.json")
+    caps_root = ddd_path(ddd_dir, "capabilities")
+    sources: dict[str, Path] = {}
+    warnings: list[str] = []
+    for name in sorted(set(declared) | set(enablement_on_disk)):
+        tdir = native.template_dir(name)
+        if tdir is not None:
+            sources[name] = tdir
+            if name in enablement_on_disk:
+                warnings.append(
+                    f"enablement skill '{name}': the Brain's own copy at "
+                    f"{(caps_root / name).relative_to(ddd_dir).as_posix()} was NOT shipped; "
+                    f"the package carries the product's current template")
+        elif name in enablement_on_disk:
+            sources[name] = caps_root / name
+        else:
+            warnings.append(
+                f"declared native skill '{name}' has no product template and no copy in "
+                f"the Brain → not shipped")
+    from_templates = sorted(n for n, d in sources.items() if d != caps_root / n)
+    return sources, from_templates, warnings
 
 
 def _without_internal(domain: list[str]) -> tuple[list[str], list[str]]:
@@ -533,7 +576,16 @@ def detect_stale_package(ddd_dir: Path, out_dir: Path) -> bool:
     stamp = read_source_stamp(out_dir)
     if stamp is None or not stamp.get("source_hash"):
         return True
-    return str(stamp["source_hash"]) != compute_source_hash(Path(ddd_dir))
+    if str(stamp["source_hash"]) != compute_source_hash(Path(ddd_dir)):
+        return True
+    templates = stamp.get("enablement_templates")
+    if templates:
+        # enablement skills shipped from the product templates: a template change since
+        # the emit makes the package stale too (a non-list stamp value reads as stale)
+        if not isinstance(templates, list) or not all(isinstance(t, str) for t in templates):
+            return True
+        return str(stamp.get("enablement_hash")) != native.template_hash(templates)
+    return False
 
 
 def gate_provenance_leaks(tree: Path) -> list[tuple[str, int, str]]:
@@ -751,16 +803,20 @@ def _compliant_skill_map(skills: list[str]) -> dict[str, str]:
     return out
 
 
-def _copy_skill_dirs(ddd_dir: Path, out_skills: Path, skills: list[str]) -> list[str]:
+def _copy_skill_dirs(ddd_dir: Path, out_skills: Path, skills: list[str],
+                     sources: dict[str, Path] | None = None) -> list[str]:
     """Copy each included skill dir into the package under its AIM-COMPLIANT name,
     and set the emitted SKILL.md `name` to that same compliant value (name==dirname
     AND character-set-legal). Emit-layer only — the source dir/SKILL.md are untouched.
+    A skill is read from the Brain's capabilities dir unless *sources* names another
+    dir for it (an enablement skill's product template, ``enablement_sources``).
     Returns sorted relative files."""
     copied: list[str] = []
     caps_root = ddd_path(ddd_dir, "capabilities")
+    sources = sources or {}
     name_map = _compliant_skill_map(skills)  # raises on collision (fail-loud)
     for raw in sorted(skills):
-        src = caps_root / raw
+        src = sources.get(raw, caps_root / raw)
         if not src.is_dir():
             continue
         compliant = name_map[raw]
@@ -1018,14 +1074,15 @@ def _read_aim(ddd_dir: Path) -> dict[str, Any]:
         return {}
 
 
-def _skill_description(ddd_dir: Path, raw_skill: str) -> str:
+def _skill_description(ddd_dir: Path, raw_skill: str, source: Path | None = None) -> str:
     """First-sentence description of a skill, via the SSOT frontmatter parser
     (``skill_manager.parse_frontmatter`` — never a hand-rolled `description:` grep,
     so a folded ``>`` or quoted value both resolve). Empty string if the skill has
-    no SKILL.md / no description (caller decides how to render an empty one)."""
+    no SKILL.md / no description (caller decides how to render an empty one).
+    *source*: the skill's dir when it is not the Brain's own (a product template)."""
     from core.skill_manager import SkillParseError, parse_frontmatter
 
-    skill_md = ddd_path(ddd_dir, "capabilities") / raw_skill / "SKILL.md"
+    skill_md = (source or ddd_path(ddd_dir, "capabilities") / raw_skill) / "SKILL.md"
     if not skill_md.is_file():
         return ""
     # Exfil-guard parity (Gate-2 run_d8d60202, LOW): a skill dir that is a SYMLINK
@@ -1034,7 +1091,7 @@ def _skill_description(ddd_dir: Path, raw_skill: str) -> str:
     # this self-contained (mirrors _copy_corpus/_copy_deliverables/_copy_gates) so
     # README safety does not depend on a cross-module invariant.
     skill_dir = skill_md.parent
-    if skill_dir.is_symlink() and _escapes_ddd(skill_dir, ddd_dir):
+    if source is None and skill_dir.is_symlink() and _escapes_ddd(skill_dir, ddd_dir):
         return ""
     try:
         meta, _ = parse_frontmatter(skill_md)
@@ -1088,7 +1145,8 @@ def _read_system_prompt(ddd_dir: Path) -> str:
     return text
 
 
-def _render_readme(ddd_dir: Path, skills_included: list[str]) -> str:
+def _render_readme(ddd_dir: Path, skills_included: list[str],
+                   sources: dict[str, Path] | None = None) -> str:
     """The package's top-level README (B2, run_d8d60202): if the DDD authored a root
     ``README.md`` → return it VERBATIM (author controls the wording, like a deck/corpus);
     otherwise GENERATE a minimal one so EVERY package is guaranteed to carry one — the
@@ -1123,7 +1181,8 @@ def _render_readme(ddd_dir: Path, skills_included: list[str]) -> str:
             # run_d8d60202, MEDIUM): an unescaped `|` would inject extra columns, and
             # a newline would break the single-row-per-skill layout. Escape `|` and
             # collapse any newline to a space.
-            desc = (_skill_description(ddd_dir, raw) or "—").replace("|", "\\|")
+            desc = (_skill_description(ddd_dir, raw, (sources or {}).get(raw))
+                    or "—").replace("|", "\\|")
             desc = " ".join(desc.split())
             lines.append(f"| `{_compliant_skill_name(raw)}` | {desc} |")
     else:
@@ -1541,16 +1600,21 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
     domain, enablement_excl, unclassified = split_skills(ddd_dir)
     domain, internal_excl = _without_internal(domain) if external else (domain, [])
     # with_enablement (opt-in, bare-host variant): ship the class-A enablement engine
-    # (e.g. s_repo-to-ddd) as a portable copy so a host lacking SwarmAI/AIM built-ins
-    # can still USE the capability. Unclassified is NEVER shipped (author-error guard).
-    # Default (False) is byte-identical to the lean knowledge-only package.
-    engine_skills = sorted(enablement_excl) if with_enablement else []
+    # as a portable copy so a host lacking SwarmAI/AIM built-ins can still USE the
+    # capability — the declared native skills from the product templates, any other
+    # enablement dir from the Brain (enablement_sources). Unclassified is NEVER shipped
+    # (author-error guard). Default (False) is byte-identical to the lean package.
+    sources, from_templates, engine_warnings = (
+        enablement_sources(ddd_dir, enablement_excl) if with_enablement else ({}, [], []))
+    engine_skills = sorted(sources)
     skills_to_copy = sorted(set(domain) | set(engine_skills))
     res = PackageResult(target=TARGET_AIM, out_dir=out_dir,
                         skills_included=skills_to_copy,
                         skills_excluded=sorted(
                             ([] if with_enablement else enablement_excl) + unclassified
-                            + internal_excl))
+                            + internal_excl),
+                        warnings=list(engine_warnings),
+                        enablement_templates=from_templates)
     for s in internal_excl:
         res.warnings.append(f"skill '{s}' is an internal toolchain skill → excluded (visibility: external)")
     for s in unclassified:
@@ -1599,7 +1663,7 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
     # usage, AIM standard §7) is carried by the package README.md; the agent runtime
     # persona by context/SYSTEM_PROMPT.md. AGENTS.md is not an aim-build-scanned file (§2)
     # and has no machine consumer, so omitting it breaks nothing.
-    res.files += _copy_skill_dirs(ddd_dir, out_dir / "skills", skills_to_copy)
+    res.files += _copy_skill_dirs(ddd_dir, out_dir / "skills", skills_to_copy, sources)
     res.warnings += _materialize_shared(ddd_dir, out_dir / "skills", skills_to_copy)
     ctx = out_dir / "context"
     ctx.mkdir(parents=True, exist_ok=True)
@@ -1695,7 +1759,8 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
 
     # Top-level README (authored-copy or generated fallback) — written BEFORE the
     # res.files rebuild so it lands in the manifest AND is content-safety-scanned.
-    (out_dir / "README.md").write_text(_render_readme(ddd_dir, skills_to_copy), encoding="utf-8")
+    (out_dir / "README.md").write_text(_render_readme(ddd_dir, skills_to_copy, sources),
+                                       encoding="utf-8")
 
     # Fresh-clone integrity (§10.4): PRUNE any empty / pure-.gitkeep-placeholder dir before
     # the manifest rebuild — an empty dir holds no referenceable file, so shipping it is
@@ -1715,14 +1780,19 @@ def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bo
     domain, enablement_excl, unclassified = split_skills(ddd_dir)
     domain, internal_excl = _without_internal(domain)
     # with_enablement (opt-in, bare-host variant): ship the class-A enablement engine
-    # as a portable copy. Default (False) = lean knowledge-only, byte-identical to before.
-    engine_skills = sorted(enablement_excl) if with_enablement else []
+    # as a portable copy (enablement_sources: declared native skills from the product
+    # templates). Default (False) = lean knowledge-only, byte-identical to before.
+    sources, from_templates, engine_warnings = (
+        enablement_sources(ddd_dir, enablement_excl) if with_enablement else ({}, [], []))
+    engine_skills = sorted(sources)
     skills_to_copy = sorted(set(domain) | set(engine_skills))
     res = PackageResult(target=TARGET_OPEN_PLUGIN, out_dir=out_dir,
                         skills_included=skills_to_copy,
                         skills_excluded=sorted(
                             ([] if with_enablement else enablement_excl) + unclassified
-                            + internal_excl))
+                            + internal_excl),
+                        warnings=list(engine_warnings),
+                        enablement_templates=from_templates)
     for s in internal_excl:
         res.warnings.append(f"skill '{s}' is an internal toolchain skill → excluded (never leaves the machine in an open plugin)")
     for s in unclassified:
@@ -1749,7 +1819,7 @@ def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bo
     _write_json(out_dir / ".plugin" / "plugin.json", plugin_json)
 
     # skills/
-    res.files += _copy_skill_dirs(ddd_dir, out_dir / "skills", skills_to_copy)
+    res.files += _copy_skill_dirs(ddd_dir, out_dir / "skills", skills_to_copy, sources)
     res.warnings += _materialize_shared(ddd_dir, out_dir / "skills", skills_to_copy)
 
     # agents/<ddd>.md — system prompt as a sub-agent markdown. Body = the DDD's authored
@@ -1791,7 +1861,8 @@ def emit_target_open_plugin(ddd_dir: Path, out_dir: Path, *, with_enablement: bo
 
     # Top-level README (authored-copy or generated fallback) — same content as the AIM
     # target; written BEFORE the res.files rebuild so it's in the manifest + scanned.
-    (out_dir / "README.md").write_text(_render_readme(ddd_dir, skills_to_copy), encoding="utf-8")
+    (out_dir / "README.md").write_text(_render_readme(ddd_dir, skills_to_copy, sources),
+                                       encoding="utf-8")
 
     # Fresh-clone integrity (§10.4): PRUNE any empty / pure-.gitkeep-placeholder dir before
     # the manifest rebuild — EXCEPT the dirs plugin.json declares (skills/agents/rules/hooks),
@@ -2050,11 +2121,17 @@ def package_ddd(
     # All-or-nothing: either every emitted target is stamped, or none is.
     # CONTENT-hash only (no mtime) → preserves the byte-identical-across-runs invariant.
     for res in results:
-        _write_json(res.out_dir / _SOURCE_STAMP_FILE, {
+        stamp: dict[str, Any] = {
             "source_hash": source_hash,
             "ddd_name": ddd_dir.name,
             "target": res.target,
-        })
+        }
+        if res.enablement_templates:
+            # The product templates are not part of the Brain, so source_hash cannot see
+            # a template change; record them so detect_stale_package can.
+            stamp["enablement_templates"] = res.enablement_templates
+            stamp["enablement_hash"] = native.template_hash(res.enablement_templates)
+        _write_json(res.out_dir / _SOURCE_STAMP_FILE, stamp)
         # res.files was finalized by the emit_target_* call; refresh so the shipped-file
         # manifest includes the stamp itself (otherwise res.files under-reports).
         res.files = sorted(

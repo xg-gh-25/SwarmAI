@@ -320,8 +320,8 @@ from core.swarm_workspace_manager import (
     SECTION_SCAFFOLD, SECTION_DIRS, DDD_NATIVE_SKILLS, INTERNAL_DDD_SKILLS,
 )
 
-# The 3 default DDD-native skills — SSOT from the code constant, so the test can
-# never drift from what provisioning actually copies (D3/D6).
+# The default DDD-native skills aim.json declares — SSOT from the code constant, so the
+# test can never drift from what provisioning declares (D3/D6).
 EXPECTED_NATIVE_SKILLS = set(DDD_NATIVE_SKILLS)
 
 
@@ -374,28 +374,27 @@ class TestSixSectionScaffold:
         assert "SixSecProj" in agents_md, "project name not templated into AGENTS.md"
 
         # ① aim.json VALID JSON after templating (Gate-2 CRITICAL history) + D3:
-        # declares exactly the 3 default DDD-native skills.
+        # declares exactly the default DDD-native skills.
         aim = json.loads((pdir / "aim.json").read_text(encoding="utf-8"))
         assert aim["name"] == "SixSecProj"
         assert aim["ddd_spec_version"] == "1.0"
         declared = set(aim["plugins"]["native_skills"])
         assert declared == EXPECTED_NATIVE_SKILLS, (
-            f"aim.json must declare the 3 native skills (D3), got: {declared}"
+            f"aim.json must declare the native skills (D3), got: {declared}"
         )
 
-        # ★ THE CORE FIX: the 3 native skills must PHYSICALLY EXIST in ④
-        # 4-capabilities/ — not merely be declared in aim.json. "declared a name"
-        # != "skill exists". This is what makes the DDD self-養成 after `aim`
-        # export to Kiro/Claude Code. (Numbered tree, redesign 2026-07-21: was skills/.)
+        # The native skills are declared, never copied in: a Brain holds no s_ddd-*
+        # directory (the packager takes them from the product templates), and every
+        # declared one has a product template to be taken from.
+        from core.ddd_native_skills import template_dir
+        assert not list((pdir / "4-capabilities").glob("s_ddd-*")), (
+            "a new Brain must hold no copy of the s_ddd-* enablement skills")
         for skill in DDD_NATIVE_SKILLS:
-            skill_md = pdir / "4-capabilities" / skill / "SKILL.md"
-            assert skill_md.exists(), (
-                f"DDD-native skill '{skill}' must be COPIED into 4-capabilities/ at create "
-                f"(declared in aim.json but missing on disk = the bug this fixes)"
-            )
-            body = skill_md.read_text(encoding="utf-8")
-            assert body.strip(), f"{skill}/SKILL.md must have real content"
-            assert body.startswith("---"), f"{skill}/SKILL.md must have frontmatter"
+            tdir = template_dir(skill)
+            assert tdir is not None, f"declared native skill {skill} has no product template"
+            assert (tdir / "SKILL.md").read_text(encoding="utf-8").startswith("---")
+        # The new Brain's AGENTS.md no longer says the skills are copied in.
+        assert "copied into `4-capabilities/`" not in agents_md
 
         # A NON-internal project must NOT get the internal toolchain skills.
         for skill in INTERNAL_DDD_SKILLS:
@@ -406,7 +405,7 @@ class TestSixSectionScaffold:
     @pytest.mark.asyncio
     async def test_internal_ddd_gets_internal_skills_and_gate(self, tmp_path: Path, monkeypatch):
         """An internal DDD (Brazil/CRUX-bound) gets the 3 internal toolchain skills
-        + the no_git_push gate COPIED IN, on top of the 3 native skills (D5).
+        + the no_git_push gate COPIED IN (D5), and no copy of the s_ddd-* skills.
         The internal skills and gate are gitignored, so the test supplies its own
         source dirs (a clean checkout or run worktree has none)."""
         import core.swarm_workspace_manager as swm
@@ -430,11 +429,19 @@ class TestSixSectionScaffold:
         await manager.migrate_project_to_six_section(
             "IntProj", workspace_path=str(ws), internal=True, actor="agent")
 
-        # 3 native + 3 internal skills all physically present (④ 4-capabilities/)
-        for skill in DDD_NATIVE_SKILLS + INTERNAL_DDD_SKILLS:
+        # the 3 internal skills physically present (④ 4-capabilities/), no s_ddd-* copy
+        for skill in INTERNAL_DDD_SKILLS:
             assert (pdir / "4-capabilities" / skill / "SKILL.md").exists(), (
                 f"internal DDD must carry skill '{skill}'"
             )
+        assert not list((pdir / "4-capabilities").glob("s_ddd-*"))
+        # sync_internal_provisioning (the bind-time path) copies nothing more either
+        from unittest.mock import patch
+        with patch("core.ddd_bindings.classify_project", return_value="internal"):
+            out = await manager.sync_internal_provisioning("IntProj", workspace_path=str(ws))
+        assert out["classification"] == "internal"
+        assert not any("s_ddd-" in item for item in out["provisioned"])
+        assert not list((pdir / "4-capabilities").glob("s_ddd-*"))
         assert not (pdir / "4-capabilities" / INTERNAL_DDD_SKILLS[0] / "__pycache__").exists()
         # the no_git_push gate + its test copied in (③ 3-gates/ moat seed)
         assert (pdir / "3-gates" / "no_git_push.py").exists(), \
@@ -592,18 +599,15 @@ class TestSixSectionScaffold:
         # ① AGENTS.md STAYS at root (the external door-plate, H4).
         assert (pdir / "AGENTS.md").is_file(), "① AGENTS.md stays at project root"
 
-        # ④ native skills physically land under 4-capabilities/ (not skills/).
-        for skill in DDD_NATIVE_SKILLS:
-            assert (pdir / "4-capabilities" / skill / "SKILL.md").is_file(), (
-                f"native skill {skill} must be copied into 4-capabilities/"
-            )
+        # ④ no native skill copy is scaffolded, in either layout.
+        assert not list((pdir / "4-capabilities").glob("s_ddd-*"))
 
 
 class TestDddNativeSkills:
     """D4: the DDD-native skill TEMPLATES (the official maintained source at
     backend/templates/ddd-skills/) stay in sync with their SwarmAI-native sources.
-    These are the templates copied INTO each DDD's skills/ at provision — NOT
-    SwarmAI-native skills (those live in backend/skills/ and are never touched).
+    These are the templates an exported package takes its s_ddd-* skills from — NOT
+    SwarmAI-native skills (those live in backend/skills/).
 
     Note (2026-08-24): s_ddd-pipeline + s_ddd-pollinate were REMOVED from the
     DDD-native set (they were copy-then-adapt derivatives whose dual-maintenance

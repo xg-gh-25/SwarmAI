@@ -719,9 +719,9 @@ def test_a_real_owner_home_is_still_flagged_on_linux(tmp_path):
 def test_shipped_ddd_skill_templates_are_in_scope():
     """The ddd-skills template tree ships MORE publicly than backend/skills.
 
-    ``swarm_workspace_manager`` provisions ``backend/templates/ddd-skills/s_ddd-*``
-    into every user DDD and exports it to Kiro / Claude Code, and its own comment
-    block names it "EXTERNAL (tracked, public)". A tree that is copied onto other
+    ``ddd_packager`` ships ``backend/templates/ddd-skills/s_ddd-*`` in DDD packages
+    exported to Kiro / Claude Code, and ``swarm_workspace_manager``'s comment block
+    names it "EXTERNAL (tracked, public)". A tree that is copied onto other
     people's machines is exactly what the body rule exists to protect, so leaving
     it out of scope is a hole, not a narrower check: the first version of this gate
     scanned only ``backend/skills`` while 36 unresolvable identifiers sat in the

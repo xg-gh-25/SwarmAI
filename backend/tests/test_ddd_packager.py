@@ -21,6 +21,7 @@ skills/ + Config + AGENTS.md/REFRESHER.md).
 from __future__ import annotations
 
 import json
+import shutil
 import re
 import subprocess
 from pathlib import Path
@@ -469,6 +470,71 @@ class TestWithEnablement:
             assert (res.out_dir / "skills" / "ddd-manager").exists(), res.target  # emitted compliant
             # class-B domain skills still ship regardless of the flag
             assert {"s_fx-report", "s_fx-analyze"}.issubset(set(res.skills_included)), res.target
+
+    @staticmethod
+    def _declare_default_native(ddd):
+        aim = json.loads((ddd / "aim.json").read_text(encoding="utf-8"))
+        aim["plugins"]["native_skills"] = ["s_ddd-manager", "s_ddd-persist"]
+        (ddd / "aim.json").write_text(json.dumps(aim, indent=2), encoding="utf-8")
+
+    def test_with_enablement_ships_templates_without_a_brain_copy(self, tmp_path):
+        # A Brain holds no s_ddd-* copy any more: the declared native skills come from
+        # the product templates, whole, under their compliant names, with no warning
+        # that a declared skill is absent from the Brain.
+        from core import ddd_native_skills as native
+        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities", "open-plugin"],
+                                visibility="external")
+        shutil.rmtree(ddd / "skills" / "s_ddd-manager")
+        self._declare_default_native(ddd)
+        results = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        assert len(results) == 2
+        for res in results:
+            for raw, compliant in (("s_ddd-manager", "ddd-manager"), ("s_ddd-persist", "ddd-persist")):
+                assert raw in res.skills_included, res.target
+                emitted = res.out_dir / "skills" / compliant
+                tdir = native.template_dir(raw)
+                want = sorted(r for r, _ in native._walk_files(tdir))
+                got = sorted(r for r, _ in native._walk_files(emitted))
+                assert got == want, (res.target, raw)
+                head = (emitted / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
+                assert f"name: {compliant}" in head
+            assert res.enablement_templates == ["s_ddd-manager", "s_ddd-persist"]
+            assert not any("not shipped" in w or "absent" in w for w in res.warnings), res.warnings
+            stamp = pk.read_source_stamp(res.out_dir)
+            assert stamp["enablement_templates"] == ["s_ddd-manager", "s_ddd-persist"]
+            assert pk.detect_stale_package(ddd, res.out_dir) is False
+
+    def test_a_template_change_makes_the_package_stale(self, tmp_path, monkeypatch):
+        from core import ddd_native_skills as native
+        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        shutil.rmtree(ddd / "skills" / "s_ddd-manager")
+        self._declare_default_native(ddd)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        assert pk.detect_stale_package(ddd, res.out_dir) is False
+        fake = tmp_path / "templates"
+        shutil.copytree(native.TEMPLATES_DIR, fake)
+        (fake / "s_ddd-persist" / "SKILL.md").write_text("---\nname: s_ddd-persist\n---\nnew\n",
+                                                        encoding="utf-8")
+        monkeypatch.setattr(native, "TEMPLATES_DIR", fake)
+        assert pk.detect_stale_package(ddd, res.out_dir) is True
+
+    def test_kept_brain_copy_is_not_shipped_over_the_template(self, tmp_path):
+        # The fixture's s_ddd-manager dir stands for a person's kept (edited) copy.
+        from core import ddd_native_skills as native
+        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        emitted = (res.out_dir / "skills" / "ddd-manager" / "SKILL.md").read_text(encoding="utf-8")
+        template = (native.template_dir("s_ddd-manager") / "SKILL.md").read_text(encoding="utf-8")
+        assert emitted.split("---", 2)[2] == template.split("---", 2)[2]
+        assert any("s_ddd-manager" in w and "was NOT shipped" in w for w in res.warnings), res.warnings
+
+    def test_declared_native_without_template_or_copy_warns(self, tmp_path):
+        # The fixture declares s_repo-to-ddd, which has no ddd-skills template and no
+        # copy in the Brain: the package is still emitted and the result says so.
+        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        assert "s_repo-to-ddd" not in res.skills_included
+        assert any("s_repo-to-ddd" in w and "not shipped" in w for w in res.warnings), res.warnings
 
     def test_with_enablement_ships_ondisk_domain_skill(self, tmp_path):
         # FOLDER-AS-SOURCE: an on-disk skill dir with a SKILL.md that is NOT enablement

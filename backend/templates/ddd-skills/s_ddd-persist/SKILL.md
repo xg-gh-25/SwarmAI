@@ -73,7 +73,7 @@ via the 养成 ladder, not dropped into a knowledge section. Only NON-rule knowl
 | **How anyone can tell it works** | ② `PRODUCT.md` § Success Criteria | guideline / process |
 | **Non-goal / defer** | ② `PRODUCT.md` § Non-Goals | pitfall / correction |
 | **Project decision (+ rejected alternative)** | ② `PROJECT.md` § Recent Decisions | any |
-| **Deep reference material (tables, specs, long notes)** | `2-understanding/knowledge/<topic>.md` | — |
+| **Deep reference material (tables, specs, long notes)** | `knowledge/<topic>.md` in the DDD's knowledge section | — |
 
 These are the sections and types CDF writes; nothing else goes in the four docs. Every
 entry is `- [type] **Title** what …` followed by its metadata line.
@@ -122,8 +122,8 @@ takes at most three units per message.
    - neither: leave both out, and it is a new entry.
 
    Declare only against a hit in `PRODUCT.md`, `TECH.md`, `IMPROVEMENT.md` or
-   `PROJECT.md`: those are the entries a declaration is checked against. A hit under
-   `2-understanding/knowledge/` (the reference copy you just saved shows up there) or in
+   `PROJECT.md`: those are the entries a declaration is checked against. A hit in the
+   Brain's `knowledge/` folder (the reference copy you just saved shows up there) or in
    a `*-archive*` file is not one. Each hit starts with a line
    `` - `<id>` · <path>:<line> ``; the id is the 8 characters in backticks, and the
    entry's first line is the line after `§ <section>`, not that heading. Copy at least its
@@ -202,9 +202,11 @@ rename/delete use the governed tree-move operation.
 When `$SWARM_BACKEND_BIN` is not set, append the entry to the section Step 2 chose with
 the bundled writer. It holds an advisory lock for the read-modify-write, so two writers
 cannot lose each other's entry. It only adds; it never rewrites an existing entry.
+`--file` is the path of the DDD's doc wherever this host keeps it (in a DDD's own tree
+the four docs are in its understanding section; in an installed package, its `context/`).
 
 ```bash
-python3 scripts/locked_write.py --file 2-understanding/TECH.md --section "Runtime Traps" \
+python3 scripts/locked_write.py --file <path to the DDD's TECH.md> --section "Runtime Traps" \
   --prepend "- [pitfall] **<complete title>** <claim> **Why:** <why>.
   <!-- source:manual -->"
 ```

@@ -71,8 +71,8 @@ DESCRIPTION_MAX = 250
 # it reads, and that width is invisible from a green run — so a tree that ships must
 # be listed here, not assumed covered.
 #
-# `templates/ddd-skills` is not an afterthought: `swarm_workspace_manager` provisions
-# it into every user DDD and exports it to Kiro / Claude Code, so it lands on other
+# `templates/ddd-skills` is not an afterthought: `ddd_packager` ships it in every DDD
+# package exported with its enablement skills to Kiro / Claude Code, so it lands on other
 # people's machines even more directly than `backend/skills` does. Its own source
 # comment classifies it "EXTERNAL (tracked, public)". Scanning only `backend/skills`
 # left 33 unresolvable identifiers shipping from the template tree, unflagged, while

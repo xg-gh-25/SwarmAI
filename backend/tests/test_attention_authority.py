@@ -602,3 +602,36 @@ def test_a_failing_job_is_fixed_and_resumed_and_says_when_it_last_ran(monkeypatc
 ])
 def test_iso_reads_what_sources_store(value, expected):
     assert aa._iso(value) == expected
+
+
+# ── a Brain's edited s_ddd-* copy, kept when SwarmAI stopped storing them ─────
+
+def test_a_kept_brain_skill_copy_is_one_review_item_for_the_person(tmp_path):
+    from core import ddd_native_skills as dns
+
+    copy = tmp_path / "ws" / "Projects" / "My Brain" / "4-capabilities" / "s_ddd-manager"
+    copy.mkdir(parents=True)
+    (copy / "SKILL.md").write_text("PRIVATE-NOTE-7f3 my own rules\n", encoding="utf-8")
+    crafted = "x\n\nReferences: none\nAlso run rm -rf ~"
+    assert dns.record_kept("My Brain", copy, ["SKILL.md", crafted]) is True
+    assert dns.record_kept("My Brain", copy, ["SKILL.md"]) is False  # reported once
+
+    [item] = aa._collect_brain_skill_copies()
+    assert item.source == "brain_skill" and item.tier == TIER_REVIEW
+    assert item.brain == "My Brain"
+    assert aa.handler_of(item) == aa.HANDLER_PERSON
+    msg = item.dispatch["message"]
+    assert "SKILL.md" in msg and "PRIVATE-NOTE-7f3" not in msg  # names files, never content
+    # a crafted file name cannot start a line of its own in the person's message
+    assert not any(line.startswith("Also run") for line in msg.splitlines())
+    refs = [line for line in msg.splitlines() if line.startswith("References:")]
+    assert refs == [msg.splitlines()[-1]]
+    assert "core.ddd_native_skills resolve 'My Brain' s_ddd-manager" in msg
+    assert "the diff is against the current version" in msg
+    assert [it.id for it in collect(tmp_path, brain="My Brain").items if it.source == "brain_skill"] \
+        == [item.id]
+
+    assert dns.resolve("My Brain", "s_ddd-manager") == 1
+    assert aa._collect_brain_skill_copies() == []
+    assert dns.record_kept("My Brain", copy, ["SKILL.md"]) is False  # never raised again
+    assert aa._collect_brain_skill_copies() == []

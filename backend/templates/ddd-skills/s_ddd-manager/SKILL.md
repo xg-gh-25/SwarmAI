@@ -6,13 +6,14 @@ tier: lazy
 # DDD Manager (s_ddd-manager) — the self-propagation seed
 
 Provision a NEW spec-compliant DDD (the canonical six-section structure), and manage the
-lifecycle of existing ones. Because every DDD carries `s_ddd-manager`, a DDD can create
+lifecycle of existing ones. Because an exported DDD carries `s_ddd-manager`, a DDD can create
 more DDDs — the ①–⑥ spec spreads to Kiro / Claude Code / any runtime **without SwarmAI's
 backend**.
 
 > **DDD-native decouple of SwarmAI's `s_project-manager`.** Same CREATE-with-extraction +
 > BIND lifecycle discipline, re-homed to pure filesystem: no `data.db`, no `artifact_cli`,
-> no SwarmAI services. Ships INSIDE every DDD (copied from the official template at CREATE).
+> no SwarmAI services. Ships in a DDD's exported package, taken from SwarmAI's official
+> template when the package is made; inside SwarmAI a Brain holds no copy of it.
 
 ## The canonical six-section structure this provisions
 
@@ -25,7 +26,8 @@ backend**.
 ├── bindings.yaml                                              # ⑤ Delivery contract (on BIND)
 └── REFRESHER.md                                              # ⑥ Refresher
 ```
-The ④ skills: `s_ddd-manager` `s_ddd-persist` — copied in at CREATE.
+The ④ skills: this skill and the persist skill (`ddd-persist`), copied into a DDD created
+on a host without SwarmAI from the copies this host has.
 Do NOT scaffold `agents/`/`agent-sops/` (AIM-export form, generated at export, not native).
 
 ## Lifecycle: CREATE → BIND → PULL → DEVELOP → SYNC-BACK
@@ -83,9 +85,9 @@ The 4 ② doc skeletons (fill extracted fields, keep the `_italic placeholder_` 
 - **IMPROVEMENT.md** — `## What Worked` · `## What Failed` · `## What to Watch For` · `## Known Issues`
 - **PROJECT.md** — `## Current Focus` · `## Open Items` · `## Recent Decisions` · `## Blocked By`
 
-Then the skeleton: ① `.project.json` (stamp `ddd_spec_version`) + `aim.json` (declares the 3
+Then the skeleton: ① `.project.json` (stamp `ddd_spec_version`) + `aim.json` (declares the
 native skills) + `AGENTS.md` (the ONE unified README covering all six sections); ③ `gates/` +
-`gates/context/includes/` (`.gitkeep`); ④ `skills/` with the 3 native skills; ⑥ `REFRESHER.md`.
+`gates/context/includes/` (`.gitkeep`); ④ `skills/` with the native skills; ⑥ `REFRESHER.md`.
 
 ## BIND a repo (⑤ DELIVERY CONTRACT) — turns 4 docs into a DDD that governs a real repo
 
@@ -142,7 +144,7 @@ bindings:
 ## MANAGE — List / Edit / Rename
 
 - **List** — enumerate `Projects/*/` that have `.project.json`; show name + spec version + bound repos.
-- **Edit** — the 4 ② docs are edited via `s_ddd-persist` (routing + locked write), never a blind overwrite.
+- **Edit** — the 4 ② docs are edited via the persist skill (`ddd-persist`: routing + locked write), never a blind overwrite.
 - **Rename** — `git mv Projects/<old> Projects/<new>`, update `.project.json.name` + `aim.json`,
   grep for the old name in the DDD's own docs. Never rename the reserved default.
 - **Backfill** a pre-spec project idempotently: write `.project.json` (stable id, never a fresh

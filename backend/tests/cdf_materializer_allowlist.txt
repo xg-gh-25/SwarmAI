@@ -17,6 +17,7 @@ core/context_directory_loader.py:_atomic_write_bytes  # exempt: template seeding
 core/data_safety.py:isolate_store  # exempt: moves a damaged database aside
 core/data_safety.py:isolate_store._relocate  # exempt: moves a damaged database aside
 core/data_safety.py:write_recovery_marker  # exempt: recovery marker in the app data dir
+core/ddd_native_skills.py:_save  # exempt: the kept-copy state JSON in the app data dir, never a governed file
 core/ddd_bindings.py:_clear_worktree_for_reclone  # exempt: bound repo clone dir
 core/ddd_bindings.py:_open_lock  # exempt: binding lock file
 core/ddd_bindings.py:sync_back  # exempt: sync report file; the DDD changes themselves land via the user's pull + ingest sync-record

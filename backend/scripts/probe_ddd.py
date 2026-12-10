@@ -3,8 +3,10 @@
 
 Contract: scripts/_probe_kit.py. Subcommands:
   skeleton   a new project gets the full six-section structure (identity files,
-             the four knowledge docs, the section folders, a filled-in AGENTS.md)
-             and the three default skills; creating the same name again is refused
+             the four knowledge docs, the section folders, a filled-in AGENTS.md);
+             its aim.json declares the default skills, each has a product template,
+             and no copy of them is put in the project; creating the same name again
+             is refused
   bootstrap  a new brain's first entries (the fixture repo repos/tokensign, surveyed,
              then a fixed entries file) are written typed, tainted and in their
              sections, the P6 knowledge check passes, an entry without its required
@@ -41,10 +43,18 @@ def _skeleton_holds(scaffold) -> tuple[bool, str]:
         agents = (p / "AGENTS.md").read_text(encoding="utf-8")
         if "{project_name}" in agents or "ProbeProj" not in agents:
             return False, "AGENTS.md was not filled in for the project"
-        json.loads((p / "aim.json").read_text(encoding="utf-8"))
-        skills = [s for s in DDD_NATIVE_SKILLS if not list(p.rglob(f"{s}/SKILL.md"))]
-        if skills:
-            return False, f"the new project is missing its default skills {skills}"
+        from core.ddd_native_skills import template_dir
+
+        aim = json.loads((p / "aim.json").read_text(encoding="utf-8"))
+        declared = (aim.get("plugins") or {}).get("native_skills") or []
+        if sorted(declared) != sorted(DDD_NATIVE_SKILLS):
+            return False, f"aim.json declares {declared}, expected the default skills {list(DDD_NATIVE_SKILLS)}"
+        unsourced = [s for s in DDD_NATIVE_SKILLS if template_dir(s) is None]
+        if unsourced:
+            return False, f"the default skills {unsourced} have no product template"
+        copies = sorted(str(c.relative_to(p)) for c in p.rglob("s_ddd-*") if c.is_dir())
+        if copies:
+            return False, f"the new project holds copies of the default skills {copies}"
         try:
             arun(SwarmWorkspaceManager().create_project(project_name="ProbeProj", source="system",
                                                          workspace_path=str(ws)))

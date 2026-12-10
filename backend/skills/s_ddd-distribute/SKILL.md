@@ -49,7 +49,10 @@ A DDD declares its own reach in its `aim.json`:
    (external publish).
 5. **Return the path(s)** — report the built package dir(s) + any scan warnings +
    which skills were included (class-B domain) vs excluded (class-A enablement /
-   unclassified). Point the human at the install command:
+   unclassified). With `--with-enablement` the declared native skills (`s_ddd-manager`,
+   `s_ddd-persist`) come from SwarmAI's current templates, not from the Brain: relay any
+   warning that a Brain's own copy was not shipped or a declared skill has no source
+   (a retired template such as `s_ddd-pipeline` is no longer shipped). Point the human at the install command:
    - external → push to the public code host, then `bash install.sh` (or the agent host's
      plugin install command)
    - internal → a code review / PR into the internal package, then the internal package

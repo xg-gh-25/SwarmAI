@@ -36,7 +36,7 @@ the DDD structure.
 ## The Canonical DDD Structure — six sections (DDD-agent-brain spec §3.6)
 
 > **`DDD_SPEC_VERSION: 1.0`** — this skill provisions DDDs conforming to spec version
-> 1.0 (the six-section canonical structure). Because a DDD can carry `s_ddd-manager`
+> 1.0 (the six-section canonical structure). Because an exported DDD can carry `s_ddd-manager`
 > to create MORE DDDs (self-propagation), the structure is a VERSIONED spec: declaring
 > the version here is what keeps propagated DDDs from drifting. Source of truth: the layout
 > resolver `backend/core/ddd_paths.py` and the paradigm in SWARMAI.md § My Brain (AGENT.md R31).
@@ -50,8 +50,9 @@ sections, not a competing structure. The full canonical shape:
 > **SKELETON vs CONTENT — the distinction that governs provisioning (design decision
 > 2026-07-12, option A):** CREATE materializes the **skeleton** of ①③④⑥ so the
 > standard is CONCRETE in SwarmWS — SwarmAI-maintenance follows it, and AIM export
-> is low-variance. Two kinds of ④ content differ: the **3 default DDD-native skills
-> are COPIED IN at create** (official, we maintain them — see below); **project-specific**
+> is low-variance. Two kinds of ④ content differ: the **default DDD-native skills are
+> only DECLARED in `aim.json`** (official, we maintain them as product templates, never
+> copied into a Brain — see below); **project-specific**
 > gates/skills/agent-specs still **ACCRETE** as the project grows. "Provisioned by
 > CREATE?" below distinguishes the two.
 
@@ -60,18 +61,21 @@ sections, not a competing structure. The full canonical shape:
 | ① | **IDENTITY & MANIFEST** | OWN | project dir + `.project.json`, `aim.json` (declares the 2 native skills), `AGENTS.md` (the ONE unified README), `.crux_template.md` | ✅ dir + `.project.json` + the 3 manifests |
 | ② | **KNOWLEDGE** | OWN | **the 4 docs (PRODUCT/TECH/IMPROVEMENT/PROJECT.md) + `Knowledge/`** — 冷启动 + judgment BORN here as prose | ✅ the 4 docs |
 | ③ | **GATES** (the moat) | OWN | `gates/<gate>.py|sh` + tests + `gates/context/includes/*denied*.json` — executable terminus of matured judgment | ✅ `gates/` + `context/includes/` empty dir (`.gitkeep`); **content accretes** as judgment matures (养成 ladder) |
-| ④ | **CAPABILITIES** | OWN | `skills/` — the **2 default DDD-native skills COPIED IN** + project-specific skills that accrete | ✅ `skills/` with the **2 native skills copied from `backend/templates/ddd-skills/`**; project-specific capabilities accrete |
+| ④ | **CAPABILITIES** | OWN | `4-capabilities/` — project-specific skills that accrete (the 2 default DDD-native skills are declared in `aim.json`, not stored here) | ✅ empty `4-capabilities/` (`.gitkeep`); project-specific capabilities accrete |
 | ⑤ | **DELIVERY CONTRACT** | GOVERN | **`bindings.yaml`** — full delivery 全貌 per repo: build_system · version_set · branch · deploy_pipeline (ref) · review_path · refresh_policy · auto_send (all DATA) | ⬜ by **BIND**, not CREATE (repo shape is unknown at create) |
 | ⑥ | **CODE-INTEL REFRESHER** | GOVERN | a self-contained mechanism that REGENERATES the code-intel projection from code (ship the refresher, not the projection) | ✅ `REFRESHER.md` marker (shape-neutral: states it activates on BIND, no-op for a no-repo project); **live refresher accretes** |
 
-### The 3 default DDD-native skills (copied into every DDD's `skills/` at CREATE)
+### The 2 default DDD-native skills (declared in `aim.json`, taken from the templates at export)
 
 These are the self-養成 / self-propagation set. They are **DDD-native rewrites** of
 SwarmAI's own skills — learned from the originals but re-designed for a DDD (file-based
 `.artifacts/` state, no SwarmAI backend) so that **after `aim` export, anyone can run
 them directly in Kiro / Claude Code**. We (SwarmAI, the official maintainer) keep the
-canonical source at **`backend/templates/ddd-skills/s_ddd-*/`** and copy it into each
-DDD at provision time (the same mechanism that copies the 4 DDD docs).
+canonical source at **`backend/templates/ddd-skills/s_ddd-*/`**. A Brain holds no copy:
+inside SwarmAI this skill and `s_persist` do their work, and a package exported with the
+enablement skills (`s_ddd-distribute --with-enablement`) takes them from the templates at
+package time. Copies an earlier release left in a Brain are moved to the workspace trash
+at startup when unchanged; an edited one is kept and shown to the person in Needs You.
 
 | DDD-native skill | Learned from (SwarmAI-native) | Role in the DDD |
 |------------------|-------------------------------|-----------------|
@@ -82,7 +86,7 @@ DDD at provision time (the same mechanism that copies the 4 DDD docs).
 > `s_persist`, `s_autonomous-pipeline`, `s_pollinate`, `s_repo-to-ddd`, `s_internal-*`)
 > live in `backend/skills/` and are how SwarmAI operates — they are NEVER modified for the
 > DDD work. The DDD-native `s_ddd-*` set is a SEPARATE, official, maintained template that
-> ships INSIDE each DDD. An **internal DDD** (bound to a repo on an enterprise host, e.g.
+> ships in a DDD's exported package. An **internal DDD** (bound to a repo on an enterprise host, e.g.
 > `<internal-repo>`) also gets that host's `s_internal-*` toolchain skills + a
 > `gates/no_git_push.py` copied in — provided by the host install, not shipped with
 > SwarmAI (a public install has none, and the copy is skipped).
@@ -97,8 +101,8 @@ Amazon infra, referenced in ⑤, never executed). **AIM-export-form members** (`
 Sanctioned non-section dirs at project root: `assets/`, `templates/`, `.artifacts/`.
 
 **What CREATE provisions:** ① dir + `.project.json` + 3 manifests; ② the 4 docs + `Knowledge/`;
-③ `gates/` + `gates/context/includes/` empty dirs (`.gitkeep`); ④ `skills/` **with the 3
-DDD-native skills copied in**; ⑥ `REFRESHER.md` marker. **Only ⑤ waits** — `bindings.yaml`
+③ `gates/` + `gates/context/includes/` empty dirs (`.gitkeep`); ④ an empty `skills/` (the
+DDD-native skills are declared in `aim.json`, never copied in); ⑥ `REFRESHER.md` marker. **Only ⑤ waits** — `bindings.yaml`
 appears when a repo is BOUND. NOT scaffolded: `agents/`, `agent-sops/` (AIM-export-form).
 Project-specific content then accretes: gates as judgment matures, project skills as bound.
 A **no-repo project** keeps ①-④+⑥ but ⑥ stays a no-op marker and never gets ⑤. A **GitHub
@@ -130,7 +134,7 @@ preserving all hand-authored ②/⑤ content. Safe to re-run; done per-project o
 | Phase | Do | Exit-gate (must pass to proceed) |
 |-------|----|----------------------------------|
 | **P0 — DEFINE (资产定形)** ⭐ | Before touching content, write the **governed-asset inventory**: `0..N` assets, each with a `kind` (`code-repo` / `data-source` / `skill-set` / `document-corpus` / `external-service` / `process` / …). From New Brain it is the form's GOVERN items: take them as they are, nobody is asked. This one decision determines the shape of ⑤ and whether ⑥ does anything. | An explicit asset list exists (a 0-asset pure-knowledge brain is a valid, complete answer — write "0 assets"). |
-| **P1 — CREATE** | `create_project` (with the P0 list as `assets`, kept in the setup record so P6 checks each is bound) scaffolds the six-section skeleton (the four docs come from the one skeleton, `backend/templates/ddd-skeleton/`) + copies the native skills. Then replace the placeholder `description` in `aim.json` with one sentence on what this Brain is and for whom: its Brain Hub card and its package show it. Write the same in AGENTS.md's "What this DDD is" section, in place of the template's generic paragraph: it is the Brain's identity, which choosing a Brain for a task, a Hive task's text and every reviewer read, and a Brain whose section is still the template's is not ready for Hive tasks. | Six-section skeleton present (verified by P6's ① / ③ / ④ checks). |
+| **P1 — CREATE** | `create_project` (with the P0 list as `assets`, kept in the setup record so P6 checks each is bound) scaffolds the six-section skeleton (the four docs come from the one skeleton, `backend/templates/ddd-skeleton/`; the native skills are declared in `aim.json`). Then replace the placeholder `description` in `aim.json` with one sentence on what this Brain is and for whom: its Brain Hub card and its package show it. Write the same in AGENTS.md's "What this DDD is" section, in place of the template's generic paragraph: it is the Brain's identity, which choosing a Brain for a task, a Hive task's text and every reviewer read, and a Brain whose section is still the template's is not ready for Hive tasks. | Six-section skeleton present (verified by P6's ① / ③ / ④ checks). |
 | **P2 — KNOWLEDGE (the moat)** | **A repo is bound (P3) before P2:** the survey and `bootstrap-apply` only see repos the brain owns, so entries citing an unbound repo are all rejected and the person gets asked what the README already says. Learn the material, then write typed entries — the model judges, a deterministic tool writes. **P2a** survey the repos (`artifact_cli bind` does it; else `artifact_cli survey`) and read the DISTILL material whole. **P2b** `artifact_cli bootstrap-plan` cuts the material into shards and gives every section exactly one shard; one local background reader per shard (never a Hive: `.artifacts/` is not synced to one) gets the format (`artifact_cli entry-contract`) and writes its shard's entries file section by section (§ "Planning the reading" and "Writing a new brain's first entries" below). **P2c** one `artifact_cli bootstrap-apply --entries-dir` checks and writes every shard file, with one rejection report; fix what it rejects and re-run. **P2d** every PRODUCT or TECH section it reports in `need_gap` gets its gap ("<Section>: no evidence yet"): nobody is asked, and the person fills a gap whenever they like. Never invent content to fill a section. | P6 ②: every skeleton section present (structure); every PRODUCT and TECH section holds an entry or a gap, and IMPROVEMENT holds a typed entry (content). |
 | **P3 — BIND** *(CONDITIONAL)* | **Only if P0 listed assets. Run it right after P1, before P2** (the bind surveys the repo P2 reads). A `code-repo` URL → `artifact_cli bind --project <P> --url <url>` (clones it into the repository workspace and reads it in place: one checkout the person sees, where code is written and a Hive's commits land); a local checkout → `bind --local <path>`. A `data-source` / `skill-set` → a `governed_assets:` entry in `bindings.yaml`. A **0-asset brain SKIPS this** (no `bindings.yaml`). | Every P0 asset appears in `bindings.yaml` (P6 ⑤ checks the assets create recorded). 0-asset → ⑤ is N/A, which passes. |
 | **P3b — PROJECT AGENT** ⭐ | **Every brain.** Draft `project-agent.yaml` (next to `bindings.yaml`, section ⑤) with `artifact_cli project-agent-draft` from what this brain now knows — see "Generating the Project Agent" below. Creating the Brain already wrote a skeleton (the standard modes and the repos' checks; the reserved actions are fixed by the product and are not in the file); drafting fills in the judged fields. Nothing is confirmed: the agent keeps it current and a dispatch uses the latest. | P6 ⑤ Project Agent check (the same validator the tool uses): valid → PASS; missing, invalid or still a skeleton (the Brain has no identity, the "What this DDD is" of its AGENTS.md, or no mode has a `when`) → FAIL. |
@@ -221,8 +225,8 @@ each item to the skill that owns that write, with that skill's rules:
 
 | Role | Do | Owner |
 |------|----|-------|
-| DISTILL (file, doc) | Follow "From a file or a document" in `s_ddd-persist`: read it whole, check each unit with `cognition find` and declare `same` / `adds`, then write the units through `ingest document`, which records the document as their source. Never through S1: that is for what the person said themself | this Brain's `s_ddd-persist` |
-| DISTILL (link) | Save the page as a reference copy in the Brain's `2-understanding/knowledge/` (its header names the URL and says the original wins), then distill from the copy as for a file. `s_learn-content` may also keep the link as a card in the Library | this Brain's `s_ddd-persist` |
+| DISTILL (file, doc) | Follow "From a file or a document" in `s_persist`: read it whole, check each unit with `cognition find` and declare `same` / `adds`, then write the units through `ingest document`, which records the document as their source. Never through S1: that is for what the person said themself | `s_persist` |
+| DISTILL (link) | Save the page as a reference copy in the Brain's `2-understanding/knowledge/` (its header names the URL and says the original wins), then distill from the copy as for a file. `s_learn-content` may also keep the link as a card in the Library | `s_persist` |
 | SHELF (folder) | Mount it in the Library for recall; do not copy it into the docs | `s_library` |
 | GOVERN (repo, data source) | Add it as an asset: P3 bind + P4 code-intel (the bind redrafts `project-agent.yaml`; tell the person what changed in it) | this skill, P3 / P3b / P4 |
 
@@ -438,7 +442,7 @@ not fixed in the file (see `refused_docs` below); entries already
 written are skipped. `refused_docs` names a doc that already holds the person's own
 writing: nothing was added to it. Tell them so in their words ("you have already written
 in PRODUCT.md, so I added nothing there"), show the entries you would have added, and
-add the ones they accept through `s_ddd-persist`.
+add the ones they accept through `s_persist`.
 
 #### Step 6: A gap for every section without evidence (P2d)
 
