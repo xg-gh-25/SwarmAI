@@ -11,6 +11,7 @@ SHIPPED_FILES: dict[str, frozenset[tuple[str, str]]] = {
         ('SKILL.md', '05855947bbfb7051a327150d479d8a910819f4783c3dd876fb063623e27c466a'),  # pragma: allowlist secret
         ('SKILL.md', '3db321baf4ef60ea9d425fced9b399c07b116560d7d5c652f8df2a163e5095c7'),  # pragma: allowlist secret
         ('SKILL.md', '4be831bff757a7fff5eb02ddbfdc4b87add03a12cb38b3ce352bf89e20f36066'),  # pragma: allowlist secret
+        ('SKILL.md', '587d72407b43762a87d956e6394b49ac81f235aa15b809d312a50bf143e9ac9c'),  # pragma: allowlist secret
         ('SKILL.md', '5a7d9714c9d6266d74e45912e0e915f655606bd272fd4c8a0935d9926117ffb0'),  # pragma: allowlist secret
         ('SKILL.md', '60f770bafb68451ab5f3c6052e1a4bdc51b60e0a0e3d55a37ce7b7e6dee73342'),  # pragma: allowlist secret
         ('SKILL.md', '62b8b534281e2d575a8fae759e73405d68f518787e59cf7d33932e05c19e825d'),  # pragma: allowlist secret
@@ -22,6 +23,7 @@ SHIPPED_FILES: dict[str, frozenset[tuple[str, str]]] = {
     }),
     's_ddd-persist': frozenset({
         ('SKILL.md', '05068fcaac4fe6733e2cd41935b984037e9558d1c77c6a5720dedfd0eb363c23'),  # pragma: allowlist secret
+        ('SKILL.md', '25da2148abd22e737ee5e4623c5eade9f41fb2ac72f172821c98d8e47ea5752a'),  # pragma: allowlist secret
         ('SKILL.md', '32efc92b3ec40145dd2770f23d19710c0a5b796d15a2a164b583f2a2627f4423'),  # pragma: allowlist secret
         ('SKILL.md', '3381131ac1902188cfb25df8077f6381064125d46516b459c453ceac8e421031'),  # pragma: allowlist secret
         ('SKILL.md', '61b4434cc8105cead3136184fbe17ace7b168d0b04f9b922b3b173eb528eb8ff'),  # pragma: allowlist secret
