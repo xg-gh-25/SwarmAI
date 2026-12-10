@@ -24,7 +24,7 @@
 每个 AI 编程 Agent 都面临同样的鸿沟：模型懂编程，但不懂**你的**领域。
 
 ```
-用户："加 CMHK 月报"
+用户："加客户月报"
 没有 DDD 的 Agent：通用报表。范围错、层级错、过滤条件错。
 有 DDD 的 Agent：读 TECH.md → 知道 5 级层级、17 张数据表、必须的分区过滤。
                读 IMPROVEMENT.md → 知道上次的坑（territory_owner 列不存在）。
@@ -32,7 +32,7 @@
                → 第一次就做对。
 ```
 
-这不是假设。我们有 9 个 CMHK skill 使用 DDD 上下文。DDD 没填充前，每个 skill 的 SQL 要迭代 3-5 轮才对。填充后：领域逻辑一次命中。
+这不是假设。我们有 9 个客户项目 skill 使用 DDD 上下文。DDD 没填充前，每个 skill 的 SQL 要迭代 3-5 轮才对。填充后：领域逻辑一次命中。
 
 **现有方案为什么不行：**
 
@@ -201,7 +201,7 @@ DDD 回答的是 "什么能帮 AI **判断**得更好？" — 不是 "什么有�
 | 项目 | 行数 | 信任度 | 过时章节 |
 |------|-----:|:------:|:--------:|
 | SwarmAI | 2,090 | Full | 0 |
-| CMHK_BIZ | 1,694 | Full | 0 |
+| CUSTOMER_BIZ | 1,694 | Full | 0 |
 | AIDLC | 888 | Full | 0 |
 | GitHub_Community | 398 | High | 0 |
 | PhysicalAI | 262 | Moderate | 1 (31 天未更新) |
@@ -271,7 +271,7 @@ DDD 单独看没有价值。它的价值来自同时喂养多个引擎：
 ```
 
 **Pipeline 学到的 → 让 Pollinate 更聪明。**
-例子：Pipeline 交付 CMHK 月报时发现 `territory_owner` 列不存在（TECH.md pitfall）。下周 Pollinate 为同一 BU 生成 GTM 内容时 — 不会引用 territory_owner 数据，因为 TECH.md 已经写了它不存在。
+例子：Pipeline 交付客户月报时发现 `territory_owner` 列不存在（TECH.md pitfall）。下周 Pollinate 为同一 BU 生成 GTM 内容时 — 不会引用 territory_owner 数据，因为 TECH.md 已经写了它不存在。
 
 **Pollinate 学到的 → 让 Pipeline 更安全。**
 例子：Pollinate 生成品牌内容时发现一个非目标（PRODUCT.md 里 "not multi-tenant SaaS"）。Pipeline 不会构建 SaaS 功能，因为同一份 PRODUCT.md 把守它的 EVALUATE 阶段。

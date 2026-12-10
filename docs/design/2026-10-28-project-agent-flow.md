@@ -225,7 +225,7 @@ sources: [PRODUCT.md, TECH.md, IMPROVEMENT.md, bindings.yaml, .github/workflows/
 | 各 mode 的 `skills` | 代码 | `scan_domain_skill_dirs`（路径换成名字，`OSError` 时记成问题），再按平台分到能用它的 mode 里 |
 | `gates.enforce` | 代码 | `3-gates/` 里的 gate 文件名。从包导入的 Brain，默认一个都不勾，等人在审核卡上勾 |
 | `reserved_for_human` | 代码 | 默认四项都带，人可以删 |
-| `modes` 的骨架 | 代码 + 模型 | 代码先放一个 `research` mode（每个 Brain 都有）。有 code-repo 资产的，再放一个 `code-change` mode，`delivery: bundle`。模型读完知识和 skill 后提议别的 mode（比如 SwarmAI 的 `release`、CMHK 的报表），以及每个 mode 的 `when`，并写明来源。每个 mode 的 skill 由代码按平台分好 |
+| `modes` 的骨架 | 代码 + 模型 | 代码先放一个 `research` mode（每个 Brain 都有）。有 code-repo 资产的，再放一个 `code-change` mode，`delivery: bundle`。模型读完知识和 skill 后提议别的 mode（比如 SwarmAI 的 `release`、客户项目的报表），以及每个 mode 的 `when`，并写明来源。每个 mode 的 skill 由代码按平台分好 |
 | 各 mode 的 `setup` | 代码 | 从 CI 文件里抽装依赖的命令，原样抄 |
 | `aim.json` 的 `aliases` | 模型提议 | 从 PRODUCT.md 里的模块名、产品名提议几个，人审后写进 `aim.json`，路由的确定性信号就能认出它们 |
 | `placements` | 代码 | 默认 `[chat-tab]`，人审时可以加 `hive` |
@@ -236,7 +236,7 @@ sources: [PRODUCT.md, TECH.md, IMPROVEMENT.md, bindings.yaml, .github/workflows/
 - 人可以改、删，也可以加上 `hive`。
 - 点"确认"之后，状态变成 `reviewed`，写入 `reviewed_at` 和 `reviewed_by`。
 
-**已有的 Brain：** 加一条命令 `artifact_cli project-agent-draft --project <name>`，用同一个生成器给现有的 Brain 补草稿，补好后进 Brain Hub 等人审。SwarmAI、SecDLC、CMHK_SalesIntel、itsdangerous 先补。**P6 等它们都有了草稿再收紧**，收紧后：没有定义算 FAIL，草稿算 PENDING。不先补就收紧，11 个 Brain 里会有 10 个立刻 FAIL。
+**已有的 Brain：** 加一条命令 `artifact_cli project-agent-draft --project <name>`，用同一个生成器给现有的 Brain 补草稿，补好后进 Brain Hub 等人审。SwarmAI、SecDLC、一个客户项目、itsdangerous 先补。**P6 等它们都有了草稿再收紧**，收紧后：没有定义算 FAIL，草稿算 PENDING。不先补就收紧，11 个 Brain 里会有 10 个立刻 FAIL。
 
 **默认的 SwarmAI Brain：** 产品随 4 份种子文档一起发一份 SwarmAI 的定义。
 - **只引用种子里有的东西。** 新装的机器上没有 `bindings.yaml`，没有 gate，也没有领域 skill，所以这份定义只有一个 `research` mode，没有 `intake.repos`，没有校验，`placements: [chat-tab]`。绑定了 SwarmAI 仓库的机器，可以用生成器在这份默认定义的基础上补全。
@@ -562,7 +562,7 @@ Hive 不推送，也不需要推送凭据。改动以 `git bundle` 的形式回�
 | 步 | 内容 | 依赖 | 能单独验证的结果 |
 |---|---|---|---|
 | 1 | schema v2：三个读取方同时改，引用检查，本机来源检查，revision | — | v1 的 itsdangerous 定义照常显示。一个 v2 示例，validate 能列出它的问题 |
-| 2 | 草稿生成器和命令。skill 的 P3b 改成调用生成器。SwarmAI 默认定义、Runner Agent 定义和种子加载器 | 1 | SwarmAI、SecDLC、CMHK_SalesIntel、itsdangerous 和通用 Brain 都有了草稿 |
+| 2 | 草稿生成器和命令。skill 的 P3b 改成调用生成器。SwarmAI 默认定义、Runner Agent 定义和种子加载器 | 1 | SwarmAI、SecDLC、一个客户项目、itsdangerous 和通用 Brain 都有了草稿 |
 | 3 | Brain Hub 审核卡（含导入 Brain 的 gate 勾选）。补完草稿后收紧 P6 | 2 | 你审完的 Brain 变成 reviewed，版本号显示出来 |
 | 4 | §8.1 保留动作 + §8.2 Brain gate 钩子（完整性、隔离、出错就拦） | 1 | 本机带 Project Agent 的聊天里：`git push` 每次都要批。itsdangerous 声明的 gate 生效。改了 gate 文件，动作被拦下 |
 | 5 | Hive 端：安装接口（HTTPS 推送）、`GET /brains`、锁、改动检测、skill 重扫和投影。默认同步 SwarmAI 和通用 Brain | 1 | 两台 Hive 上 SwarmAI 和通用 Brain 都和本机同一版本，同步不需要更新 Hive |

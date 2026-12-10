@@ -1,6 +1,6 @@
 # 起 pipeline：P0+P1 修复。Make SwarmAI's own autonomy numbers honest and close run-in… · Audit through DELIVER
 
-Delivered: 起 pipeline：P0+P1 修复。Make SwarmAI's own autonomy numbers honest and close run-integrity holes found by today's audit against the CNTech &amp; IVT v0.2 standard. Decided by XG: run end state stays main-land. Landing checks passed.
+Delivered: 起 pipeline：P0+P1 修复。Make SwarmAI's own autonomy numbers honest and close run-integrity holes found by today's audit against the team's autonomy v0.2 standard. Decided by XG: run end state stays main-land. Landing checks passed.
 
 ## Run Audit
 

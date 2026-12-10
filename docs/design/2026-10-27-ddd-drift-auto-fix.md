@@ -14,7 +14,7 @@ status: r6
 - `jobs/handlers/ddd_self_audit.py`：每周给每个 DDD 项目起一个只读 agent（Read/Grep/Glob），找文档自相矛盾、和代码不符、过时的说法，结果写成 `Knowledge/JobResults/<日期>-ddd-self-audit.md`。只检测不修改，修复靠人跑 s_persist。
 - 读者只有 `core/ddd_drift_signal.get_semantic_drift`（`GET /api/eval/context-health`），现在没有界面读它。不建 ToDo（run_50db230a）。
 - 抽查 2026-10-26 报告里的 10 条（每隔 4 条取 1 条，覆盖 7 个项目），逐条对照原文：**9 条属实且有价值，1 条是把带日期的经验记录当成矛盾**。
-- 同一批问题每周重报：PhysicalAI 的"5 月中—6 月中"、IVTHub 的"42 个全部映射"连续 6 周都在；条数从 14 涨到 39。标题每周不同，是模型措辞不同，底下是同一个问题。
+- 同一批问题每周重报：PhysicalAI 的"5 月中—6 月中"、另一个项目的"42 个全部映射"连续 6 周都在；条数从 14 涨到 39。标题每周不同，是模型措辞不同，底下是同一个问题。
 - 结论：信号是真的，缺的是"修"这一步。
 
 ## 2. 目标

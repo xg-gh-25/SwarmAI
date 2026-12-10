@@ -15,7 +15,7 @@ We looked at this deeply. Here's why we chose NOT to build one.
 
 **Observation 1: The valuable part of a skill is not the code.**
 
-Our CMHK reporting skills (9 of them) have ~200 lines of code each. But they're useless without:
+Our reporting skills for a customer project (9 of them) have ~200 lines of code each. But they're useless without:
 - 18 table schemas (what columns exist, what values mean)
 - Hierarchy logic (5-level org scope resolution)
 - SQL templates (28 verified queries)
@@ -40,7 +40,7 @@ my-skill/
 
 **Observation 3: The real barrier is context, not installation.**
 
-When we tried giving our CMHK skills to a colleague's Claude Code instance, installation took 30 seconds. But the skill couldn't answer questions correctly because it didn't know:
+When we tried giving our customer-project skills to a colleague's Claude Code instance, installation took 30 seconds. But the skill couldn't answer questions correctly because it didn't know:
 - Which Athena table to query
 - What `sh_l3` means in the hierarchy
 - That `month_sequence` only has value 1 (a data quirk)

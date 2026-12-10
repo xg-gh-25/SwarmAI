@@ -34,7 +34,7 @@ input,textarea,select{font:12px inherit;padding:4px 8px;border-radius:6px;border
 <div class="w">
 <div class="row" style="justify-content:space-between;margin-bottom:8px">
  <div class="row"><span class="b" style="font-size:16px">Pipelines</span><span class="pill dan" id="badge"></span></div>
- <div class="row"><input placeholder="Search titles" style="width:160px"><select><option>All projects</option><option>SwarmAI</option><option>oss-lib</option><option>IVTHub</option></select><select><option>All placements</option><option>Chat tab</option><option>Local Worker</option></select></div>
+ <div class="row"><input placeholder="Search titles" style="width:160px"><select><option>All projects</option><option>SwarmAI</option><option>oss-lib</option><option>ServiceHub</option></select><select><option>All placements</option><option>Chat tab</option><option>Local Worker</option></select></div>
 </div>
 <div class="card" style="padding:6px 12px;margin-bottom:8px;display:grid;grid-template-columns:repeat(2,1fr);gap:10px;font-size:12px">
  <div><b>Chat tabs</b> <span class="mut">· 4 inline Runs (one per tab)</span></div><div><b>Local Worker</b> <span class="mut">· 1/1 running · 6 queued · 3 parked (slot free)</span></div>
@@ -67,7 +67,7 @@ let runs=[
  {id:'51ae',t:'Fix duplicate job submit returning 500',p:'SwarmAI',pf:'direct',x:'Local Worker',s:7,col:'need',age:'parked · waiting 9m',kind:'ap',ask:'Ready to land 3 files (+48 −12) · review PASS · 6/6 tests',req:'重复提交同一个 job 时后端返回 500，应该是幂等的',un:0,
   th:[['01:20','<b>Run</b> · started'],['01:40','<b>Run</b> · REVIEW passed · 6/6 tests'],['01:41','<b>Run</b> · 请求批准合入 3 个文件']]},
  {id:'e310',t:'Canvas: list files changed in this session',p:'SwarmAI',pf:'full',x:'Chat tab',s:1,col:'need',age:'waiting 6m',kind:'q',ask:'Round 1/3 · "最近文件"按编辑时间还是按最近打开？',opts:['A 编辑时间','B 最近打开'],why:'需求里"最近"有两种合理解释，代码里两种数据都有',cons:['用文件 mtime，包含非 agent 的改动','需要新记录"打开"事件，多一张表'],req:'Canvas 里显示最近的文件',un:0,th:[['01:58','<b>Run</b> · "最近文件"按编辑时间还是按最近打开？']]},
- {id:'b902',t:'Spec lint false positive on optional fields',p:'IVTHub',pf:'bugfix',x:'Local Worker',s:3,col:'need',age:'parked · waiting 31m',kind:'q',ask:'Round 1/3 · optional 字段缺省时要不要跳过 enum 校验？',opts:['A 跳过','B 仍校验，给 warning'],why:'spec 里没有写 optional 字段缺省时的规则',cons:['误报消失，但真错的 enum 也不报','保留提示，CI 不失败'],req:'spec lint 对 optional 字段误报',un:0,th:[['01:35','<b>Run</b> · optional 字段缺省时要不要跳过 enum 校验？']]},
+ {id:'b902',t:'Spec lint false positive on optional fields',p:'ServiceHub',pf:'bugfix',x:'Local Worker',s:3,col:'need',age:'parked · waiting 31m',kind:'q',ask:'Round 1/3 · optional 字段缺省时要不要跳过 enum 校验？',opts:['A 跳过','B 仍校验，给 warning'],why:'spec 里没有写 optional 字段缺省时的规则',cons:['误报消失，但真错的 enum 也不报','保留提示，CI 不失败'],req:'spec lint 对 optional 字段误报',un:0,th:[['01:35','<b>Run</b> · optional 字段缺省时要不要跳过 enum 校验？']]},
  {id:'c11f',t:'Slack: keep thread_ts on message edit',p:'SwarmAI',pf:'bugfix',x:'Chat tab',s:7,col:'need',age:'waiting 2m',kind:'ap',ask:'Ready to land 2 files (+19 −4) · review PASS · 4/4 tests',req:'Slack 编辑消息后 thread_ts 丢了，回复跑到频道里',un:0,th:[['02:01','<b>Run</b> · 请求批准合入 2 个文件']]},
  {id:'93fe',t:'Conductor V1 Phase 1 skeleton',p:'SwarmAI',pf:'full',x:'Chat tab',s:4,col:'run',age:'18m',un:0},
  {id:'aa04',t:'Stabilise flaky retry test',p:'oss-lib',pf:'full',x:'Local Worker',col:'wait',age:'queued #5',un:1},
@@ -78,7 +78,7 @@ let runs=[
  {id:'q01',t:'Pipeline audit card: show UNKNOWN reasons',p:'SwarmAI',pf:'direct',x:'Local Worker',col:'wait',age:'queued #1',un:0},
  {id:'q02',t:'Conductor: show queue wait per request',p:'SwarmAI',pf:'bugfix',x:'Local Worker',col:'wait',age:'queued #2',un:0},
  {id:'q03',t:'oss-lib: retry jitter configurable',p:'oss-lib',pf:'full',x:'Local Worker',col:'wait',age:'queued #3',un:0},
- {id:'q04',t:'IVTHub: rename spec v2 fields',p:'IVTHub',pf:'bugfix',x:'Local Worker',col:'wait',age:'answered · resuming next (ahead of queue)',un:0},
+ {id:'q04',t:'ServiceHub: rename spec v2 fields',p:'ServiceHub',pf:'bugfix',x:'Local Worker',col:'wait',age:'answered · resuming next (ahead of queue)',un:0},
  {id:'z1',t:'Fix chat tab rev skipping a turn row',p:'SwarmAI',pf:'bugfix',x:'Local Worker',col:'done',age:'landed 40m ago',aud:'Iso ✓ · Qual ✓ · Auto ✓ · 22m · 410k',un:0},
  {id:'z2',t:'Slack thread replies dedupe',p:'SwarmAI',pf:'direct',x:'Local Worker',col:'done',age:'landed 2h ago',aud:'Iso ✓ · Qual ✓ · Auto ✗ 1 correction · 31m · 520k',un:0},
  {id:'z3',t:'oss-lib: typed config loader',p:'oss-lib',pf:'full',x:'Local Worker',col:'done',age:'failed 3h ago',aud:'Qual ✗ tests red after 2 fix rounds',un:0,fail:1},

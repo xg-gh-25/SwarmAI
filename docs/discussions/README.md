@@ -97,6 +97,7 @@
 | 116 | [SwarmAI v2.4 — One brain, many hands: autonomy that compounds, so it needs less of your attention](116-swarmai-v2-4-one-brain-many-hands-autonomy-that-compounds.md) | Announcements | 2026-11-01 |
 | 117 | [怎么减少人的注意力 —— Agent OS: One brain, many hands, autonomy that compounds](117-怎么减少人的注意力-agent-os-one-brain-many-hands-autonomy-that.md) | Show and tell | 2026-11-01 |
 | 118 | [Autonomous Agent Tenets and Checkpoints — how to tell if an agent workflow is really autonomous](118-autonomous-agent-tenets-and-checkpoints-how-to-tell-if-an.md) | General | 2026-11-03 |
+| 119 | [Beyond AI Adoption —— The Autonomous Engineering Organization（30 页）](119-beyond-ai-adoption-the-autonomous-engineering-organization.md) | Show and tell | 2026-11-15 |
 
 ---
 

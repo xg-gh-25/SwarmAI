@@ -165,7 +165,7 @@ XG 2026-11-30：「系统化的修 EVOLUTION 膨胀问题 不要一次次打补�
 
 ### 3.3 留着的，以及为什么
 
-- **用户技能、DDD 技能（CMHK、IVT、SecDLC 等）全部保留：** 每个都有 bindings 或 project-agent 引用，或者有明确的安装用途。用量统计只覆盖几周，不能单独作为删除依据（SwarmAI DDD IMPROVEMENT 中已记录的教训）。
+- **用户技能、DDD 技能（客户项目、IVT、SecDLC 等）全部保留：** 每个都有 bindings 或 project-agent 引用，或者有明确的安装用途。用量统计只覆盖几周，不能单独作为删除依据（SwarmAI DDD IMPROVEMENT 中已记录的教训）。
 - **s_research 和 s_deep-research 的触发词重叠：** s_research 是外部 App 机制的金丝雀（设计 2026-10-25-external-app-canaries），删掉就等于撤销那个决定，所以暂不处理。
 - **零或接近零使用、但没有硬理由删的：** s_humanize、s_qa、s_estimate-tokens、s_weather，保留。
 - **200K 上下文的会话预算只有 8K：** 用 18.5K 仍然超。真正的解法是 2026-10-25 设计里的 S3（按需召回技能描述），还没做。

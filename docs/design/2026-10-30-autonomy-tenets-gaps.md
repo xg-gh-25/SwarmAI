@@ -4,7 +4,7 @@ created: 2026-10-30
 updated: 2026-10-30
 project: SwarmAI
 status: 待确认（r2：已过一轮零上下文前提审查，修订见 §6）
-follows: Knowledge/Designs/2026-10-30-cntech-ivt-autonomous-tenets-v0.2.md（团队验收标准）, 2026-10-30-brain-driven.md（v5；第 3 部分建在它上面）, 2026-10-30-brain-change-feed.md
+follows: Knowledge/Designs/2026-10-30-<team>-autonomous-tenets-v0.2.md（团队验收标准）, 2026-10-30-brain-driven.md（v5；第 3 部分建在它上面）, 2026-10-30-brain-change-feed.md
 ---
 
 # 补齐 Autonomy Tenets 的三个缺口

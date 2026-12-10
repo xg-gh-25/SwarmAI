@@ -5,7 +5,7 @@
 
 - A skill is owner-only (hidden from channel and other non-owner surfaces) only when its
   SKILL.md frontmatter says `visibility: internal`. Skill names no longer make a skill
-  internal: the old reserved prefixes (`cmhk-`, `ivt-`, `internal-`, `meddpicc`) are gone.
+  internal: the old reserved prefixes (a customer-name prefix, `ivt-`, `internal-`, `meddpicc`) are gone.
   Before upgrading, add `visibility: internal` to every skill you kept private by its name.
 - The backend refuses with 403 every POST, PUT, PATCH or DELETE whose `Origin` header is
   not one of the App's origins (`null` included), on the desktop and on a Hive. Requests
@@ -909,7 +909,7 @@ The evolution pipeline went from "observes but never acts" to **production deplo
 ### Changed
 
 - **README rewrite**: Condensed from ~500 lines to ~280 lines — table-based layout, approximate numbers ("55+ skills", "3,000+ tests", "800+ commits"), synchronized EN/ZH versions
-- **CMHK skills gitignored**: Internal AWS skills moved to `s_cmhk-*` prefix and added to `.gitignore` — local-only, not in public repo
+- **Customer-project skills gitignored**: Internal AWS skills moved to a private `s_<customer>-*` prefix and added to `.gitignore` — local-only, not in public repo
 - **Evolution confidence formula**: Evidence step function recalibrated with n≥2 band; density boost recalibrated with >0.05 band
 - **Heuristic scoring path**: `optimize_skill` now uses heuristic's pre-built `new_text` directly for scoring instead of reconstructing from changes (avoids regex vs exact-match divergence)
 

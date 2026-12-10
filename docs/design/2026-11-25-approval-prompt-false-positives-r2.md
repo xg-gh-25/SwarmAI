@@ -134,7 +134,7 @@ rm 后面紧跟 `(`（`rm -rf /tmp/a/b(:h:h:h)`）在 bash 里是语法错误，
 ### F. `mv` 的目标和 `cp` 一样判断；临时目录里的 store 是草稿
 
 - `mv` 的每个**源**照旧拦（把 store 挪走就毁了原位置）；**目标**只在覆盖 store 里已有的文件或目录时才拦（`_copy_overwrites`），
-  和 `cp` 一样。所以把一个新设计文档挪进项目（示例 12）放行，`mv Projects/CMHK /tmp`、`mv .context/MEMORY.md x`、
+  和 `cp` 一样。所以把一个新设计文档挪进项目（示例 12）放行，`mv Projects/ACME /tmp`、`mv .context/MEMORY.md x`、
   `mv new.md Projects/P/PRODUCT.md`（相对路径，覆盖不确定）照旧问。
 - 代入变量后是完整绝对路径、且**真实路径**（解析符号链接）在系统临时目录下（rm 规则信任的同一组前缀）的操作数不是受管 store：
   把 DDD 复制进 `/tmp` 做隔离实验（示例 11，`iso2` 说明目标可能已经存在），不再当成破坏。从 `/tmp` 经符号链接指回真实
@@ -155,7 +155,7 @@ rm 后面紧跟 `(`（`rm -rf /tmp/a/b(:h:h:h)`）在 bash 里是语法错误，
   `rm -rf __pycache__/../src`、目录未知时的 `rm -rf build`
 - `T=$(mktemp -d); T=/; rm -rf $T`、`W=/tmp/a; export W=/; rm -rf $W`、`(W=/tmp/a); rm -rf $W`、
   `W=/abs; W=$(cat f); git -C $W reset --hard`
-- `mv Projects/CMHK /tmp`、`rm .context/MEMORY.md`、`cp /dev/null Knowledge/Library/x.md`
+- `mv Projects/ACME /tmp`、`rm .context/MEMORY.md`、`cp /dev/null Knowledge/Library/x.md`
 - 目录未知且某仓库有兄弟会话未提交文件时的 `git checkout -f --detach x`、`git checkout -- .`、`git checkout HEAD -- path`
 - 运行 `subprocess.run(['git','reset','--hard'])` 的 Python 正文
 

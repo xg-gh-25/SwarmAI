@@ -78,8 +78,8 @@ REPORT 的引用计数 `& known`（engine.py:2807）也只算召回过的。
 IMPROVEMENT `What Worked` 340K、几乎没有 `###`），且 IMPROVEMENT 约 1/3 条目是 `- [type] **标题**`，
 其余是普通 bullet。所以按需读的真实路径是**按词找到单元，再取整个单元**，而不是"读一个小节"。
 
-**1.9 DDD 自我描述过期。** 7-21 六段编号重构只迁了目录没迁 AGENTS.md。SwarmAI 已手修；AIDLC / CMHK_SalesIntel /
-GitHub_Community / IVTHub / PhysicalAI / ai_ready_repo 仍写 `gates/`、`skills/`。模板（swarm_workspace_manager.py:461）是对的。
+**1.9 DDD 自我描述过期。** 7-21 六段编号重构只迁了目录没迁 AGENTS.md。SwarmAI 已手修；AIDLC / 一个客户项目 /
+GitHub_Community / 一个内部服务项目 / PhysicalAI / ai_ready_repo 仍写 `gates/`、`skills/`。模板（swarm_workspace_manager.py:461）是对的。
 **教训直接进设计：寻址只能从代码和磁盘生成，不能读手写描述。**
 
 ## 2. 设计

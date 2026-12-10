@@ -64,7 +64,7 @@ Project Agent 定义（`project-agent.yaml`）今天混着三种东西：这个 
 "The elastic Hive's standby is the Host's…"、"One SwarmAI AWS account…"、"Whoever dispatches a run answers for it…"、
 "All Hive settings live in Swarm Out settings…"，IMPROVEMENT.md 的 "Default Hive idle selector offers Never…"）。
 CDF 为了让两边不打架加了 `is_brain_rule_quote` 去重。其他 8 个 Brain 的 rules 为空，但 summary、handles、watches
-同样是起草器改写的副本（例：IVTHub 的 summary 是一串术语，SecDLC 的 research 与 review 两个 mode 技能几乎相同）。
+同样是起草器改写的副本（例：一个内部服务项目的 summary 是一串术语，SecDLC 的 research 与 review 两个 mode 技能几乎相同）。
 
 ## 2. 政策按依据选，为什么
 

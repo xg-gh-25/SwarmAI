@@ -57,7 +57,7 @@ Brain 一创建，代码就写出一份骨架；agent 补判断字段；人在�
   而 Hive 没有能报"认哪个 schema"的信号 —— 改名换不来任何能力，删掉这一步（§13 #3、#4）。
 - **不做本地 pin**（从 Brain 页发起的本地会话也执行定义）：发送是往输入框注入文字，带不上 pin；已有会话的 tab 会悄悄丢掉 pin；
   名字带空格的 Brain pin 不了；本地编辑自己 `3-gates/` 会被 gate 锁住（§13 #6）。表单如实写"定义的守卫在 Hive 上执行"。
-- **不扩 Hive 同步白名单**：`aim.json domain_tools` 不全（CMHK 的 client、queries 没声明），依赖内网密钥，
+- **不扩 Hive 同步白名单**：`aim.json domain_tools` 不全（一个客户项目的 client、queries 没声明），依赖内网密钥，
   且会让一个可编辑文件决定什么出机器（§13 #7）。表单如实写"不会到 Hive"。
 - **不做 Slack 通道**：Runs in 区显示"Slack · 暂不可用"，定义里不能选。
 - **不做 EVALUATE 阶段重新选 profile**。

@@ -190,7 +190,7 @@ proceed from markers + frontend tooling (R1.8).
 
 Any candidate matching none of the 10 categories is recorded under an
 `uncategorized` group and **excluded from removal** until a maintainer assigns a
-category. The `cmhk-*` skill `backward compat` query-layer comments surfaced by
+category. The customer-project skill `backward compat` query-layer comments surfaced by
 the grep are categorized `FP` and classified **Upgrade_Path/retain** (data-shape
 compat for `queries.py` consumers) — listed in aggregate, not individually, as
 they are retained and out of removal scope this cycle.

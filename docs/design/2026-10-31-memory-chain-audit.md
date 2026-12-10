@@ -46,7 +46,7 @@ scope: 只管 Memory 链路。提取时机（S7 什么时候跑）、事件/gap�
 
 **判定与去向**
 - 3 天里写进 MEMORY 的 6 条：npm ENOTEMPTY、token 求和少算缓存、macOS/Linux 路径大小写、
-  pydantic 报错带出原值（工具/库的窄知识），以及两条 CNTech tenets 文档的内容（一条后来
+  pydantic 报错带出原值（工具/库的窄知识），以及两条团队 tenets 文档的内容（一条后来
   已被 XG 推翻并撤回）。**6/6 都不是"每个 session 都该读的判断"**。
 - 原因：`route_unit` 里 `scope="world"` → MEMORY，`scope="agent"` → EVOLUTION，能不能进
   只看可信度（用户原话或实测）。prompt（`s7_review._WHERE`）只说 agent/world"会在以后每个
@@ -97,7 +97,7 @@ extraction-at-task-end E2 在做的事，所以等 E2 落地后做。
 26 条搬出（`scripts/memory_relocate.py` 的 `PLAN`，逐条写了原因），MEMORY.md 81,460 → 67,269
 字节：20 条只在 SwarmAI 有用的进 SwarmAI DDD（CDF 自己按类型和主题会选的文档和节），5 条
 工具/库的窄知识进 General Brain `general-knowledge.md`，1 条 tenets 文档的模型进
-`cntech-ivt-autonomous-tenets.md`。目标里没有重复；5 条 CDF 条目的去向记录和关系已更新。
+`<team>-autonomous-tenets.md`。目标里没有重复；5 条 CDF 条目的去向记录和关系已更新。
 
 保留的判断：原则、跨项目的工程教训、"价值优先"、COE Registry（STEERING #20 引用它，
 事故教训塑造每次判断）。
