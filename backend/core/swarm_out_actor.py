@@ -183,6 +183,11 @@ def row_blocker(a: Actor, command: str, row: Optional[dict[str, Any]],
                 "`swarm_out landed-by-hand` (git checks the commits); manual-landed is not an agent command")
     if command == "settle_without_files":
         return files_blocker(row)
+    if command == "return_prepare" and code_to_take(row):
+        # a stopped run whose commits came back and are not here: discarding it needs them
+        # taken first (``discard_blocker``), and a stopped run offers no accept, so taking
+        # them into refs/hive (nothing lands) must not wait on an offer it never gets
+        return None
     if command == "landed_by_hand" and nothing_back(row):
         # nothing came back to land this round: what an earlier round left here is checked
         # by git instead (core/swarm_out_settle.set_landed_by_hand)
@@ -206,6 +211,16 @@ def row_blocker(a: Actor, command: str, row: Optional[dict[str, Any]],
         if not _final(res) or not ended_at or res.get("ended_at") != ended_at:
             return "accept the run's final result as `runs` shows it now (its result's ended_at)"
     return None
+
+
+def code_to_take(row: Optional[dict[str, Any]]) -> bool:
+    """The run is stopped and its settle still waits on commits that came back and are not
+    taken here (``settle.why_not`` names ``code``): what ``discard_blocker`` asks to be
+    taken first, so ``return_prepare`` is open on it whatever the row's actions say."""
+    if not isinstance(row, dict) or row.get("stage") != "stopped":
+        return False
+    settle = row.get("settle") if isinstance(row.get("settle"), dict) else {}
+    return not settle.get("settled") and "code" in (settle.get("why_not") or [])
 
 
 def nothing_back(row: Optional[dict[str, Any]]) -> bool:

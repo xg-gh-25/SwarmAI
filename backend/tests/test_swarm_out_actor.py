@@ -528,3 +528,18 @@ def test_p6_plans_follow_hand_over_and_adopt(state, monkeypatch):
     # another person's run never brings a plan
     other = _a_plan(gone, "W1", person="someone")
     assert sp.adopt_plan({"dispatch_id": "so_555555555555", "plan": other, "dispatched_person": ""}, new) is None
+
+
+def test_a_stopped_run_whose_commits_came_back_can_have_them_taken():
+    # discard asks for the returned commits to be taken first; a stopped run offers no
+    # accept, so return-prepare must not wait on that offer (else no way out)
+    a = _agent()
+    row = _offer("rerun", "discard", stage="stopped", settle={"why_not": ["code"]})
+    assert "take them first" in act.discard_blocker(row)
+    assert act.row_blocker(a, "return_prepare", row) is None
+    # nothing to take, or not stopped: still only what the panel offers
+    assert act.row_blocker(a, "return_prepare", _offer("rerun", "discard", stage="stopped",
+                                                       settle={"why_not": []})) is not None
+    assert act.row_blocker(a, "return_prepare", _offer("stop", "discard", stage="running",
+                                                       settle={"why_not": ["code"]})) is not None
+    assert act.row_blocker(a, "return_land", row) is not None
