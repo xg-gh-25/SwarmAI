@@ -235,3 +235,8 @@ fce1e6c5cec56733  # backend/core/swarm_workspace_manager.py INTERNAL_DDD_SKILLS:
 f7522951dc12f7f4  # the same tuple, the second internal skill name
 204c63f96c0e26ee  # the same tuple, the third internal skill name
 96a0db0942a872fd  # .gitignore: the ignore rule that keeps a private customer-project MCP service directory out of git (functional, like the private skill globs)
+3ae355f405c64c0f  # backend/core/exposure_rules.py: a docstring naming a cloud provider's own private DNS shape as the rule's exception, no host of ours
+5f871cde91077a92  # backend/core/exposure_rules.py: the comment above that exception's pattern, same example
+3fb62efd9964c8de  # backend/tests/test_exposure_rules.py: a made-up home path (split so the file holds none) the rule test feeds in
+852fd7caf6552a22  # .aidlc/deliverables/run_1962cc52/REPORT.md: a placeholder home path (/Users/you) left by the leak cleanup
+6450318064b79c5d  # .aidlc/deliverables/run_1ec5ea9d/REPORT.md: a placeholder home path (/Users/you) left by the leak cleanup

@@ -29,7 +29,7 @@ TEST · swarmai:
 - perl -e 'alarm 110; exec @ARGV' npx vitest run src/hooks/\_\_tests\_\_/sessionTurnRouter.test.ts src/hooks/\_\_tests\_\_/useUnifiedTabState.test.ts src/pages/chat/\_\_tests\_\_/landPromptInTab.test.ts src/pages/c → pass (design I1 named suites: turn router, tab state, landPromptInTab, ChatHeader, turn wiring, server queue)
 - perl -e 'alarm 110; exec @ARGV' npx vitest run src/\_\_tests\_\_/useChatStreamingLifecycle.test.ts -t '^(?\!.\*MAX\_OPEN\_TABS constant is 4).\*$' → pass (design I1 lifecycle suite; the one excluded case ('MAX\_OPEN\_TABS is 4', expects 4, the constant is 5) fails on main 65c8e3ded without this change: pre-existing, unrelated, recorded as a known issue)
 - perl -e 'alarm 115; exec @ARGV' npx tsc --noEmit -p tsconfig.json → pass (typecheck)
-- perl -e 'alarm 100; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_swarm\_out\_remote.py -q --timeout=30 --maxfail=1000 -p no:cacheprovider → pass (proxy route whitelist incl. tree-diff)
+- perl -e 'alarm 100; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_swarm\_out\_remote.py -q --timeout=30 --maxfail=1000 -p no:cacheprovider → pass (proxy route allowlist incl. tree-diff)
 
 ## Files delivered without being added to git
 
