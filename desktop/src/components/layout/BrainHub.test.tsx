@@ -135,9 +135,17 @@ import { getCodeIntelGraphs, getCodeIntelSummary, triggerReindex } from '../../s
 // Mock LibraryTree at the boundary — assert it's rooted at Projects/<name> and that
 // its onFileOpen is wired; the tree's own render is tested in LibraryTree.test.tsx.
 const mockLibraryTree = vi.fn();
-vi.mock('./LibraryTree', () => ({
+// treeCommit.run, when set, runs from the tree's layout effect: inside the commit that
+// mounts the Brain (DDD) tab, after the search box is in the DOM and before that
+// commit's passive effects have run (React runs layout effects first). The search-box
+// test uses it to type into the box in exactly that window.
+const treeCommit = vi.hoisted(() => ({ run: null as (() => void) | null }));
+vi.mock('./LibraryTree', async () => {
+  const React = await import('react');
+  return {
   LibraryTree: (props: { rootPath?: string; onFileOpen?: (p: string) => void; showAllFiles?: boolean; maxWidth?: string }) => {
     mockLibraryTree(props);
+    React.useLayoutEffect(() => { treeCommit.run?.(); }, []);
     return (
       <div data-testid="library-tree-mock" data-rootpath={props.rootPath}>
         <button data-testid="tree-file-click"
@@ -147,7 +155,8 @@ vi.mock('./LibraryTree', () => ({
       </div>
     );
   },
-}));
+  };
+});
 
 import { BrainHub } from './BrainHub';
 
@@ -656,9 +665,9 @@ describe('BrainHub — detail search box (run_d0cd4414, AC7)', () => {
       await openBrain();
       // the search row is present at the shell level (spans all sub-tabs)
       const input = screen.getByTestId('brainhub-search-input');
-      // The search is debounced (350ms). Pass that time with fake timers rather than
-      // waiting for it in real time: on a loaded CI runner the real wait outran
-      // waitFor's 1s and the test failed with no recall call.
+      // The search is debounced (350ms): pass that time with fake timers, so the test
+      // does not depend on how fast the runner is. (Its CI failures with no recall
+      // call were a mount-time reset wiping the query: see the test below.)
       vi.useFakeTimers();
       try {
         fireEvent.change(input, { target: { value: 'recall' } });
@@ -680,6 +689,36 @@ describe('BrainHub — detail search box (run_d0cd4414, AC7)', () => {
     } finally {
       document.removeEventListener('swarm:open-file', openFileSpy as EventListener);
     }
+  });
+
+  // A query typed after the box appears but before its mount effects run is kept. On a
+  // loaded CI runner the tab's commit and its passive effects can land in separate
+  // tasks, so the test above could type in that window; a reset-on-[name] effect then
+  // ran after onChange and wiped the query (no recall call). This test opens the
+  // window on every run, so a mount-time reset turns it red.
+  it('keeps a query typed before the search box mount effects have run', async () => {
+    render(<BrainHub defaultView="brain" />);
+    await waitFor(() => expect(screen.getByTestId('dddcard-SwarmAI')).toBeTruthy());
+    let typedDuringCommit = false;
+    treeCommit.run = () => {
+      const input = document.querySelector<HTMLInputElement>('[data-testid="brainhub-search-input"]');
+      if (!input || typedDuringCommit) return;
+      typedDuringCommit = true;
+      // a keystroke as the browser delivers it: the native value setter (so React's
+      // value tracker sees the change) and an input event, NOT fireEvent: its act()
+      // would nest inside this commit and React would drop that flush
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'recall');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    try {
+      fireEvent.click(screen.getByTestId('dddcard-SwarmAI'));
+      await waitFor(() => expect(screen.getByTestId('brainhub-brain')).toBeTruthy());
+    } finally {
+      treeCommit.run = null;
+    }
+    expect(typedDuringCommit).toBe(true);
+    expect(screen.getByTestId('brainhub-search-input')).toHaveValue('recall');
+    await waitFor(() => expect(mockBrainRecall).toHaveBeenCalledWith('SwarmAI', 'recall'));
   });
 
   it('empty query renders NO results panel and makes NO recall call', async () => {

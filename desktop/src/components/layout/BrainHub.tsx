@@ -266,7 +266,7 @@ function BrainDetailShell(
         )}
         {detailView === 'needs' && <BrainNeedsView name={name} onGoTo={goTab} />}
         {detailView === 'brain' && (
-          <BrainView name={name} onRequestClose={onRequestClose} onDispatch={onDispatch} addOpen={addOpen} />
+          <BrainView key={`brain-${name}`} name={name} onRequestClose={onRequestClose} onDispatch={onDispatch} addOpen={addOpen} />
         )}
         {detailView === 'agent' && <BrainAgentView name={name} onDispatch={onDispatch} onRequestClose={onRequestClose} />}
         {detailView === 'reflect' && <BrainLearnedView name={name} />}
@@ -356,15 +356,16 @@ function MenuItem({ onClick, testid, children }: { onClick: () => void; testid: 
  * searches. Wired to GET /api/ddd/brains/{name}/recall via brainRecall(). Owns its query/
  * hits state + a debounce so it does NOT fetch per keystroke. The results drop down
  * under the box only when q is non-empty AND hits exist. Clicking a hit calls
- * onOpenFile (the shell's close-then-open primitive).
+ * onOpenFile (the shell's close-then-open primitive). A Brain switch starts it empty by
+ * remounting it (the shell is keyed by the selected Brain; this box by `search-${name}`
+ * too), never by a reset effect on [name]: that effect also runs on mount, possibly after
+ * the person has already typed, and wiped the query.
  */
 function BrainSearchBox({ name, onOpenFile }: { name: string; onOpenFile: (p: string) => void }) {
   const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<RecallHit[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => { setQ(''); setHits([]); }, [name]);
 
   // Debounced recall: ≥2 non-blank chars and 350ms (recall_all is uncached per call),
   // with a stale-response guard so a slow older answer never overwrites a newer one.
@@ -467,8 +468,6 @@ function BrainView(
   const { data: learned = null } = useBrainKnowledge(name, 'week');
   const error = detailErr ? String((detailErr as { message?: string })?.message ?? detailErr) : null;
 
-  useEffect(() => { setShowWeekly(false); }, [name]);
-
   // Open a doc/tree file in the app-level CANVAS (workspace-relative paths). Close
   // THIS overlay BEFORE the dispatch so the FileViewer is never rendered under it.
   const openFile = useCallback((workspaceRelPath: string) => {
@@ -487,7 +486,7 @@ function BrainView(
   return (
     <div className="flex flex-col pt-3" data-testid="brainhub-brain">
       <div className="px-4 pb-3 flex flex-col gap-2">
-        <BrainSearchBox name={name} onOpenFile={openFile} />
+        <BrainSearchBox key={`search-${name}`} name={name} onOpenFile={openFile} />
         <BrainVisibilityControl name={name} />
         {adding ? (
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3">
@@ -802,7 +801,7 @@ function BrainBrowse(
 
       <LocalRootsCard key={`roots-${name}`} name={name} />
 
-      {hasSpecs && <RepoDocuments name={name} />}
+      {hasSpecs && <RepoDocuments key={`specs-${name}`} name={name} />}
 
       {/* Code Graph — collapsed disclosure BELOW the tree. Only rendered when a
           code_intel.db exists for this brain; only MOUNTED (→ fetched) on expand. */}
@@ -998,7 +997,6 @@ function RepoDocuments({ name }: { name: string }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<{ repo: string; path: string } | null>(null);
-  useEffect(() => { setOpen(false); setSelected(null); }, [name]);
   const { data: specs, error } = useBrainSpecs(name, open);
   const repos = specs?.available ? specs.repos : [];
   const first = repos.reduce((n, r) => n + r.docs.filter((d) => d.tier === 1).length, 0);
