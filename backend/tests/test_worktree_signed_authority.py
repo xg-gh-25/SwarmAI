@@ -58,6 +58,17 @@ def test_a_forged_projection_does_not_change_who_owns_the_worktree(rig):
     assert run_worktree.own_isolated_run("someone_else", r.ws) is None
 
 
+def test_the_run_start_comes_from_the_contract_not_run_json(rig):
+    """The write gate honors an in-place marker only when it predates the run's start:
+    that start is the contract's created_at, so a forged run.json cannot move it back."""
+    from core import run_worktree
+    from core.run_protocol.contract import read_contract
+    r = _isolated(rig)
+    real = read_contract(r.data, r.run_id)["created_at"]
+    _forge(r, created_at="2000-01-01T00:00:00+00:00")
+    assert run_worktree.own_isolated_run(SESSION, r.ws)["created_at"] == real
+
+
 def test_a_run_json_without_a_protected_contract_is_not_a_run(rig):
     from core import run_worktree
     r = _isolated(rig)

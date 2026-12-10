@@ -107,11 +107,14 @@ class _Own:
     and its project (for the commands a deny prints)."""
 
     def __init__(self, run_id: str, wts: "list[tuple[str, str]]", project: "str | None" = None,
-                 lazy: bool = True):
+                 lazy: bool = True, started: "float | None" = None):
         from core.run_worktree import main_of
         self.id = run_id
         self.project = project
         self.lazy = lazy   # may still isolate new repos (running, nothing landed yet)
+        # the run's start (epoch s, from its contract): an in-place marker that changed
+        # after it is not honored (run_worktree._marker_hit); unknown: none is
+        self.started = started
         self.wts = dict(wts)
         self.mains = {}
         for name, path in wts:
@@ -129,8 +132,11 @@ class _Own:
         if not self.lazy:
             return None
         # its one git read (a repo's [worktree] isolate) gets only what the gate has left:
-        # with too little, the repo counts as isolated and the write is denied
-        m = repo_for_write(p, _pipeline_runs_root(), read_budget=_budget_left(_ISOLATE_READ_S))
+        # with too little, the repo counts as isolated and the write is denied. An
+        # in-place marker counts only when it predates this run, so the run cannot make
+        # one (0.0 when its start is unknown: no marker counts)
+        m = repo_for_write(p, _pipeline_runs_root(), read_budget=_budget_left(_ISOLATE_READ_S),
+                           markers_before=self.started if self.started is not None else 0.0)
         if m is None:
             return None
         m = os.path.realpath(str(m))
@@ -276,6 +282,18 @@ def _with_deadline(deadline: float, fn, *args):
         return fn(*args)
     finally:
         _TL.deadline = None
+
+
+def _epoch(at: object) -> "float | None":
+    """An ISO-8601 time (a run contract's ``created_at``) as epoch seconds; None when
+    absent or not a time."""
+    if not isinstance(at, str) or not at:
+        return None
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(at).timestamp()
+    except ValueError:
+        return None
 
 
 def _budget_left(cap: float) -> float:
@@ -649,7 +667,8 @@ def create_worktree_write_gate(session_context: "dict[str, Any]"):
         # against the run whose worktree it targets
         rs = own_isolated_runs(sid, _pipeline_runs_root()) if sid and any_wt else []
         own = [_Own(r["id"], r["worktrees"], project=r.get("project"),
-                    lazy=not r.get("settled") and r.get("status") in ("active", "reflecting"))
+                    lazy=not r.get("settled") and r.get("status") in ("active", "reflecting"),
+                    started=_epoch(r.get("created_at")))
                for r in rs] or None
         nr = None
         if sid and own is None and not session_context.get("_unbound"):

@@ -759,8 +759,21 @@ P0 的 `updatedInput` 探针按真实拓扑重跑：Bash 链（改写 hook + app
 - **不建 worktree、照旧直接写的地方**（`run_worktree.repo_for_write`，只读文件，最后至多一次限时的 git 读）：不是 git repo；
   `.git` 是文件的（linked worktree、submodule）；任何 run worktree；SwarmWS 本身；home 目录或 app data 目录本身是 repo；
   带 `.gitmodules` 的 repo；main checkout 在 detached HEAD，或有 rebase / merge / cherry-pick / revert / bisect 没做完；
-  仓库自己在已提交的 `.swarmai/pipeline.toml` 里声明 `[worktree] isolate = false` 的（读 HEAD 指向的提交，每个提交只读一次；gate 剩余时间不够或 1 秒内读不出就照常隔离；只管 run 创建时没列出的仓库，用 `--repo` 列出的照常建 worktree）。
-  产品不认任何特定的工作区布局：需要在原地编辑的仓库（例如内部构建工作区里的仓库）在它自己的 pipeline.toml 里声明。
+  原地编辑的仓库（`run_worktree._isolates`），按这个顺序判断：仓库已提交的 `.swarmai/pipeline.toml` 里写了 `[worktree] isolate`（true 或 false）就按它；
+  没写的，匹配上用户在 app 配置里设的原地标记（`worktree_inplace_markers`）就原地编辑；否则隔离。
+  读 HEAD 指向的提交，每个提交只读一次；gate 剩余时间不够或 1 秒内读不出就照常隔离，有标记也一样（已提交的 `isolate = true` 可能压过标记）。
+  只管 run 创建时没列出的仓库，用 `--repo` 列出的照常建 worktree。
+  产品不认任何特定的工作区布局。需要在原地编辑的仓库（例如内部构建工作区里的仓库）有两种办法：
+  在它自己的 pipeline.toml 里提交 `isolate = false`；或者不改仓库，由用户在 app 配置（config.json，agent 不能写：`PUT /api/settings`
+  只收用户本人的请求，config.json 本身在 `protected_paths.control_rules` 里）列出原地标记，每条是
+  `{"marker": "<从仓库顶层算起的相对路径，可以 ../ 开头>", "parent": "<仓库父目录的名字，可选>"}`，例如
+  `{"parent": "units", "marker": "../../ws.marker-example"}` 表示仓库在 `<ws>/units/<repo>` 而 `<ws>/ws.marker-example` 存在。
+  格式由 `run_worktree.inplace_marker_refusal` 检查，PUT 时不合格的整条拒绝，配置文件里不合格的条目忽略并记日志。公开默认是空列表。
+  标记只在它的 inode 最后一次变化（`lstat` 的 ctime）早于提问的 run 开始时间（run contract 的 `created_at`）时才算数：
+  run 自己新建、移动、复制或硬链接到位的标记 ctime 一定更新，所以 run 用任何命令都不能让标记对自己算数；开始时间不明时没有标记算数。
+  经过符号链接（标记本身或它路径上的目录）找到的标记不算数。有意不管的：run 把已经装着旧标记的目录改名挪过来，或把仓库挪到旧标记旁边
+  （改名不更新里面文件的 ctime；目录的 ctime 在构建往里加条目时也会变，检查目录会让真正的原地工作区在 run 中途变成隔离）。
+  这些都是重排用户自己的布局；会话在 run 之外本来就能直接改 main checkout：run 隔离保证 run 的写入留在它的 worktree，不是用来关住恶意 agent 的。
 - **main checkout 的位置以 git 为准**（`run_worktree.entry_main`）：worktree 在盘上时，由它自己的 git 指针推出 main，
   再和 entry 里记下的 `main`、`git_common_dir` 对上，并确认它是那个 main 登记的 linked worktree；worktree 已经不在
   （释放后）时用记下的 `main`，但它的 common dir 必须是记录的那个。旧 entry 没有 `main` 字段的，worktree 在盘上就从

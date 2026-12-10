@@ -37,14 +37,17 @@ rules = []               # repo-relative files or dirs the scans read as rules (
                          # never as one file (that file would be origin's, its change unread)
 ```
 
-``[worktree] isolate`` is read by ``run_worktree.repo_for_write`` (``read_at`` on the
-commit HEAD names): ``false`` lets a pipeline run that writes into this repo without
+``[worktree] isolate`` is read by ``run_worktree.repo_for_write`` (``committed_isolate``
+on the commit HEAD names; an invalid file or a git that cannot answer counts as isolated): ``false`` lets a pipeline run that writes into this repo without
 having named it at create edit its checkout in place, where the write gate would
 otherwise send the change to a new run with its own worktree. A repo a run names at
 create (``--repo``) is still isolated: the run builds, reviews and lands it from its
 worktree. A repository whose own tooling needs its checkout where it is (an internal
-build workspace, for one) declares it here, in its own file; nothing in the product
-recognizes such a layout by itself.
+build workspace, for one) can declare it here, in its own file. The other way needs no
+commit to the repository: the person lists in-place markers in the app config
+(``worktree_inplace_markers``, ``run_worktree.parse_inplace_markers``). A committed
+``isolate`` (true or false, ``isolate_declared``) wins over a marker; the product itself
+recognizes no layout (the markers' default is empty).
 
 ``[ship]`` is read by ``ship_settings`` (design docs/design/2026-12-01-ship-loop.md
 §5.1). Callers pass ``origin/<branch>`` as the rev, so a local edit takes effect only once
@@ -63,7 +66,8 @@ directory, no globs).
 An invalid file is ignored as a whole (defaults apply) and logged: a typo must never
 change who a commit is attributed to in a way nobody asked for.
 
-Public: ``RepoPipelineConfig``, ``parse``, ``read_at``, ``load_at``, ``hive_return_protected``,
+Public: ``RepoPipelineConfig``, ``parse``, ``read_at``, ``load_at``, ``committed_isolate``,
+``UNREADABLE``, ``hive_return_protected``,
 ``check_reads``, ``checks_reads_of``, ``parse_strict``, ``reads_for``, ``ShipSettings``,
 ``ship_settings_of``, ``ship_settings``, ``SWARM_IDENTITY``.
 """
@@ -89,6 +93,7 @@ class RepoPipelineConfig:
     trailer: str = ""
     links: tuple[str, ...] = field(default_factory=tuple)
     isolate: bool = True                 # [worktree] isolate: false = runs edit in place
+    isolate_declared: bool = False       # the file sets [worktree] isolate (true or false)
 
 
 DEFAULT = RepoPipelineConfig()
@@ -105,34 +110,40 @@ def _valid_link(rel: object) -> bool:
 
 def parse(text: str, *, where: str = CONFIG_PATH) -> RepoPipelineConfig:
     """The settings in *text*; ``DEFAULT`` when it is not valid TOML or a field is wrong."""
+    return _parse(text, where)[0]
+
+
+def _parse(text: str, where: str) -> "tuple[RepoPipelineConfig, bool]":
+    """``parse``'s settings and whether *text* was valid (False: ``DEFAULT`` stands in)."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         logger.warning("%s ignored: not valid TOML (%s)", where, exc)
-        return DEFAULT
+        return DEFAULT, False
     landing = data.get("landing", {}) or {}
     worktree = data.get("worktree", {}) or {}
     if not isinstance(landing, dict) or not isinstance(worktree, dict):
         logger.warning("%s ignored: [landing] / [worktree] must be tables", where)
-        return DEFAULT
+        return DEFAULT, False
     author = landing.get("author", "repo")
     trailer = landing.get("trailer", "")
     links = worktree.get("link", [])
     isolate = worktree.get("isolate", True)
     if author not in ("repo", "swarm"):
         logger.warning("%s ignored: landing.author must be \"repo\" or \"swarm\"", where)
-        return DEFAULT
+        return DEFAULT, False
     if not isinstance(trailer, str) or "\n" in trailer or len(trailer) > _MAX_TRAILER:
         logger.warning("%s ignored: landing.trailer must be one line", where)
-        return DEFAULT
+        return DEFAULT, False
     if not isinstance(links, list) or not all(_valid_link(x) for x in links):
         logger.warning("%s ignored: worktree.link must be repo-relative paths", where)
-        return DEFAULT
+        return DEFAULT, False
     if not isinstance(isolate, bool):
         logger.warning("%s ignored: worktree.isolate must be true or false", where)
-        return DEFAULT
+        return DEFAULT, False
     return RepoPipelineConfig(author=author, trailer=trailer.strip(),
-                              links=tuple(dict.fromkeys(links)), isolate=isolate)
+                              links=tuple(dict.fromkeys(links)), isolate=isolate,
+                              isolate_declared="isolate" in worktree), True
 
 
 def read_at(root: str, rev: str = "HEAD", timeout: float = 10) -> Optional[RepoPipelineConfig]:
@@ -149,6 +160,56 @@ def read_at(root: str, rev: str = "HEAD", timeout: float = 10) -> Optional[RepoP
     if p.returncode != 0:
         return DEFAULT       # not committed there: the defaults
     return parse(p.stdout.decode("utf-8", "replace"), where=f"{root}:{rev}:{CONFIG_PATH}")
+
+
+#: committed_isolate's answer when git or the file cannot say (counts as isolated)
+UNREADABLE = "unreadable"
+
+
+def committed_isolate(root: str, rev: str, timeout: float = 10):
+    """The ``[worktree] isolate`` the repo at *root* commits in *rev*: True / False when
+    its pipeline.toml sets it; None only when the commit is there and holds no such
+    file, or a valid one that sets no ``isolate``; ``UNREADABLE`` in every other case
+    (git not started or not within *timeout* seconds, git refusing the repository, the
+    commit missing, the file not valid). One ``git cat-file --batch`` asking for the
+    commit and the file, so "no file" is told apart from "git could not answer"."""
+    spec = f"{rev}:{CONFIG_PATH}"
+    try:
+        p = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"],
+                           input=f"{rev}^{{commit}}\n{spec}\n".encode(), capture_output=True,
+                           timeout=timeout, env={**_base_env(), "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("%s in %s unreadable: %s", CONFIG_PATH, root, exc)
+        return UNREADABLE
+    if p.returncode != 0:
+        return UNREADABLE
+    out = p.stdout
+    objs: "list[bytes | None]" = []
+    for _ in range(2):
+        nl = out.find(b"\n")
+        if nl < 0:
+            return UNREADABLE
+        head, out = out[:nl].split(b" "), out[nl + 1:]
+        if len(head) != 3:                   # "<name> missing" / "<name> ambiguous"
+            objs.append(None)
+            continue
+        try:
+            size = int(head[2])
+        except ValueError:
+            return UNREADABLE
+        if len(out) < size + 1:
+            return UNREADABLE
+        objs.append(out[:size])
+        out = out[size + 1:]
+    commit, blob = objs
+    if commit is None:
+        return UNREADABLE
+    if blob is None:
+        return None
+    cfg, ok = _parse(blob.decode("utf-8", "replace"), f"{root}:{rev}:{CONFIG_PATH}")
+    if not ok:
+        return UNREADABLE
+    return cfg.isolate if cfg.isolate_declared else None
 
 
 def load_at(root: str, rev: str = "HEAD") -> RepoPipelineConfig:

@@ -1502,6 +1502,7 @@ def _signed_view(run_file: Path, data: dict) -> "dict | None":
                       "_last_event_at": (events[-1].get("at") if events else None),
                       "stages": dict(state.get("stages") or {}),
                       "worktree_mode": (contract or {}).get("mode"),
+                      "created_at": (contract or {}).get("created_at"),
                       "_repos": repos_, "_landed": landed}
         except Exception:  # noqa: BLE001 — unverifiable: keep it, claim nothing
             logger.warning("run %s: logged state unreadable; kept, claims nothing", rid,
@@ -1670,7 +1671,7 @@ def own_isolated_runs(session_id: str, workspace: "str | Path",
                 t = 0.0
             cand = (t, {"project": str(data.get("project") or f.parents[3].name), "id": rid,
                         "worktrees": wts, "cli": data.get("cli"), "settled": settled,
-                        "status": data.get("status")})
+                        "status": data.get("status"), "created_at": data.get("created_at")})
             found.append(cand)
     found.sort(key=lambda c: c[0], reverse=True)   # stable: equal times keep scan order
     return [c[1] for c in found]
@@ -1734,9 +1735,126 @@ def _under(p: str, root: str) -> bool:
 _ISOLATE_READ_S = 1.0
 #: below this much time left, the git read is not started and the repo counts as isolated
 _ISOLATE_MIN_READ_S = 0.2
-#: (repo top, commit) -> its [worktree] isolate: what a commit holds never changes
-_ISOLATE_SEEN: "dict[tuple[str, str], bool]" = {}
+#: (repo top, commit) -> its committed [worktree] isolate (None: it declares none): what
+#: a commit holds never changes
+_ISOLATE_SEEN: "dict[tuple[str, str], bool | None]" = {}
 _SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+#: the app config key (core.app_config_manager.DEFAULT_CONFIG) listing in-place markers
+INPLACE_MARKERS_KEY = "worktree_inplace_markers"
+_MARKER_KEYS = frozenset({"parent", "marker"})
+_MAX_MARKERS = 32
+_MAX_MARKER_UP = 4          # most leading ".." segments a marker path may start with
+_MAX_MARKER_LEN = 200
+
+
+def _marker_name_ok(name: object) -> bool:
+    return (isinstance(name, str) and 0 < len(name) <= 100 and name not in (".", "..")
+            and "/" not in name and "\\" not in name
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in name))
+
+
+def inplace_marker_refusal(entry: object) -> "str | None":
+    """Why *entry* is not an in-place marker, or None when it is one. A marker is
+    ``{"marker": "<path>", "parent": "<name>"}``: ``marker`` is a path relative to the
+    repository's top directory (``/`` separated; it may start with up to
+    ``_MAX_MARKER_UP`` ``..`` segments to name a file next to or above the repository,
+    and has no other ``.``, ``..`` or empty segment); ``parent`` (optional) is the name
+    the repository's parent directory must have."""
+    if not isinstance(entry, dict):
+        return "each marker is an object with a \"marker\" path"
+    extra = set(entry) - _MARKER_KEYS
+    if extra:
+        return f"unknown field {sorted(extra)[0]!r} (allowed: marker, parent)"
+    marker = entry.get("marker")
+    if (not isinstance(marker, str) or not marker or len(marker) > _MAX_MARKER_LEN
+            or marker.startswith("/") or "\\" in marker
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in marker)):
+        return "\"marker\" must be a relative path with / separators"
+    parts = marker.split("/")
+    up = 0
+    while up < len(parts) and parts[up] == "..":
+        up += 1
+    rest = parts[up:]
+    if up > _MAX_MARKER_UP:
+        return f"\"marker\" may climb at most {_MAX_MARKER_UP} directories (\"..\")"
+    if not rest or not all(_marker_name_ok(x) for x in rest):
+        return "\"marker\" must end in a name, with no other \".\", \"..\" or empty segment"
+    if "parent" in entry and not _marker_name_ok(entry["parent"]):
+        return "\"parent\" must be one directory name"
+    return None
+
+
+def parse_inplace_markers(value: object) -> "tuple[list[tuple[str | None, str]], list[str]]":
+    """The (parent name or None, marker path) pairs of the app config's
+    ``worktree_inplace_markers`` and a problem per entry left out (an invalid entry is
+    dropped, never read loosely). Not a list: none, with one problem."""
+    if value is None or value == []:
+        return [], []
+    if not isinstance(value, list):
+        return [], [f"{INPLACE_MARKERS_KEY} must be a list"]
+    if len(value) > _MAX_MARKERS:
+        return [], [f"{INPLACE_MARKERS_KEY} holds at most {_MAX_MARKERS} markers"]
+    out: "list[tuple[str | None, str]]" = []
+    problems: "list[str]" = []
+    for i, entry in enumerate(value):
+        why = inplace_marker_refusal(entry)
+        if why:
+            problems.append(f"{INPLACE_MARKERS_KEY}[{i}]: {why}")
+        else:
+            out.append((entry.get("parent"), entry["marker"]))
+    return out, problems
+
+
+_MARKER_PROBLEMS_LOGGED: "set[str]" = set()
+
+
+def _inplace_markers() -> "list[tuple[str | None, str]]":
+    """The in-place markers the person set in the app config (``INPLACE_MARKERS_KEY``,
+    read from AppConfigManager's cache: no file read here). The public default is empty.
+    An unreadable config means none."""
+    try:
+        from core.app_config_manager import AppConfigManager
+        value = AppConfigManager.instance().get(INPLACE_MARKERS_KEY, [])
+    except Exception as exc:        # noqa: BLE001 — a config that cannot answer: no markers
+        logger.warning("%s unreadable: %s", INPLACE_MARKERS_KEY, exc)
+        return []
+    markers, problems = parse_inplace_markers(value)
+    for why in problems:
+        if why not in _MARKER_PROBLEMS_LOGGED and len(_MARKER_PROBLEMS_LOGGED) < 64:
+            _MARKER_PROBLEMS_LOGGED.add(why)
+            logger.warning("in-place marker ignored: %s", why)
+    return markers
+
+
+def _marker_hit(top: Path, before: "float | None" = None) -> bool:
+    """Whether a configured in-place marker matches the repo at *top*: its parent
+    directory has the marker's ``parent`` name (when it gives one) and the marker path,
+    taken from *top*, exists. *before* (a run's start, epoch seconds): only a marker
+    whose own inode last changed before it counts (``lstat`` ctime, which no write can
+    set back): a file a run creates, moves, copies or hard-links in place gets a new
+    ctime, so whatever command it uses a run cannot make a marker count for itself. A
+    marker reached through a symlink (the marker itself or a directory on its path)
+    never counts: a symlink would borrow another layout's older marker. Not covered, on
+    purpose: a run renaming a directory that already holds an older marker, or moving
+    the repository next to one. Rename keeps the ctime of what is inside, and the
+    ctime of a directory also changes whenever a build adds an entry to it, so checking
+    directories would turn a real in-place workspace into an isolated one in the
+    middle of a run. Those moves rearrange the person's own layouts, and a session
+    edits main checkouts natively anyway: run isolation keeps a run's writes in its
+    worktree, it does not contain an adversarial agent. File checks only."""
+    for parent, marker in _inplace_markers():
+        if parent is not None and top.parent.name != parent:
+            continue
+        target = os.path.normpath(os.path.join(str(top), marker))
+        if os.path.realpath(target) != target:
+            continue                      # through a symlink (or a dangling one)
+        try:
+            st = os.lstat(target)
+        except OSError:
+            continue
+        if before is None or st.st_ctime < before:
+            return True
+    return False
 
 
 def _ref_sha(g: Path, ref: str) -> "str | None":
@@ -1756,46 +1874,74 @@ def _ref_sha(g: Path, ref: str) -> "str | None":
     return None
 
 
-def _isolates(top: str, sha: str, budget: "float | None") -> bool:
-    """Whether the repo at *top* keeps the default ``[worktree] isolate = true`` in the
-    commit *sha* (``core.repo_pipeline_config``). One git read per commit (cached); not
-    started below ``_ISOLATE_MIN_READ_S`` of *budget*, capped at ``_ISOLATE_READ_S``. Any
-    read that cannot answer counts as isolated, never as in place."""
+_UNKNOWN = object()
+
+
+def _committed_isolate(top: str, sha: str, budget: "float | None"):
+    """The ``[worktree] isolate`` the repo at *top* commits in *sha*
+    (``core.repo_pipeline_config.committed_isolate``): True / False when its
+    pipeline.toml sets it, None when the commit holds no such file or a valid one that
+    sets none, ``_UNKNOWN`` when git could not answer or the file is not valid (so a
+    broken file never lets a marker decide). One git read per commit
+    (cached); not started below ``_ISOLATE_MIN_READ_S`` of *budget*, capped at
+    ``_ISOLATE_READ_S``."""
     rev = sha if _SHA_RE.match(sha) else "HEAD"
     key = (top, sha)
     if rev == sha and key in _ISOLATE_SEEN:
         return _ISOLATE_SEEN[key]
     timeout = _ISOLATE_READ_S if budget is None else min(_ISOLATE_READ_S, budget)
     if timeout < _ISOLATE_MIN_READ_S:
-        return True
-    from core.repo_pipeline_config import read_at
-    cfg = read_at(top, rev, timeout=timeout)
-    if cfg is None:
-        return True
+        return _UNKNOWN
+    from core.repo_pipeline_config import UNREADABLE, committed_isolate
+    declared = committed_isolate(top, rev, timeout=timeout)
+    if declared == UNREADABLE:
+        return _UNKNOWN
     if rev == sha:
         if len(_ISOLATE_SEEN) >= 256:
             _ISOLATE_SEEN.clear()
-        _ISOLATE_SEEN[key] = cfg.isolate
-    return cfg.isolate
+        _ISOLATE_SEEN[key] = declared
+    return declared
+
+
+def _isolates(top: Path, sha: str, budget: "float | None",
+              markers_before: "float | None" = None) -> bool:
+    """Whether the repo at *top* is isolated, in this order: a committed
+    ``[worktree] isolate`` (true or false) decides; otherwise a configured in-place
+    marker that matches (``_marker_hit``, changed before *markers_before*) means in
+    place; otherwise isolated. A git read
+    that cannot answer, or a committed file that is not valid, counts as isolated,
+    marker or not, never as in place."""
+    declared = _committed_isolate(str(top), sha, budget)
+    if declared is _UNKNOWN:
+        return True
+    if declared is not None:
+        return declared
+    return not _marker_hit(top, markers_before)
 
 
 def repo_for_write(path: "str | Path", workspace: "str | Path | None",
-                   read_budget: "float | None" = None) -> "Path | None":
+                   read_budget: "float | None" = None,
+                   markers_before: "float | None" = None) -> "Path | None":
     """The main checkout a write to *path* would land in, when that repo can be isolated
     in a run worktree (§16.9) — else None. File reads and at most one git read per
     commit (it runs inside the write gate's time budget: *read_budget* is what is left of
-    it, see ``_isolates``). Not isolatable: no git repo; a linked worktree or submodule
-    (``.git`` is a file); any run worktree; SwarmWS itself; the home dir or the app data
-    dir ITSELF as a repo (a repo cloned under it, e.g. a bindings clone, is isolated);
-    a repo with submodules; a main checkout on a detached HEAD or with a rebase / merge
-    / cherry-pick / revert / bisect going; a repo whose committed
-    ``.swarmai/pipeline.toml`` says ``[worktree] isolate = false``
-    (``core.repo_pipeline_config``). That last one is the only git read here, made once
-    every file check passed; when git cannot answer in time the repo is isolated (the
-    default). A repository whose own tooling needs its
-    checkout where it is (an internal build workspace, for one) declares
-    ``isolate = false`` in its own pipeline.toml: the product recognizes no such layout
-    by itself."""
+    it, see ``_committed_isolate``). Not isolatable: no git repo; a linked worktree or
+    submodule (``.git`` is a file); any run worktree; SwarmWS itself; the home dir or the
+    app data dir ITSELF as a repo (a repo cloned under it, e.g. a bindings clone, is
+    isolated); a repo with submodules; a main checkout on a detached HEAD or with a
+    rebase / merge / cherry-pick / revert / bisect going; a repo edited in place
+    (``_isolates``).
+
+    A repository whose own tooling needs its checkout where it is (an internal build
+    workspace, for one) is edited in place in one of two ways: it commits
+    ``[worktree] isolate = false`` in its own ``.swarmai/pipeline.toml``
+    (``core.repo_pipeline_config``), or the person lists an in-place marker for its
+    layout in the app config (``worktree_inplace_markers``, ``parse_inplace_markers``),
+    which needs no commit to the repository. A committed ``isolate`` (true or false) wins
+    over a marker. *markers_before*: the asking run's start; a marker that changed after
+    it does not count (``_marker_hit``), so the run cannot set one itself. The markers'
+    public default is empty: the product recognizes no layout by itself. The committed file is the only git read here, made once every file
+    check passed; when git cannot answer in time the repo is isolated (the default)."""
     p = os.path.realpath(str(path))
     if _under(p, os.path.realpath(str(wt_root()))):
         return None
@@ -1826,7 +1972,7 @@ def repo_for_write(path: "str | Path", workspace: "str | Path | None",
     sha = _ref_sha(g, ref)
     if sha is None:                      # unborn branch (no commit yet): no worktree base
         return None
-    if not _isolates(top, sha, read_budget):
+    if not _isolates(cur, sha, read_budget, markers_before):
         return None
     return cur
 

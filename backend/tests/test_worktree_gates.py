@@ -356,6 +356,55 @@ def test_lazy_owner_edits_in_place_a_repo_that_declares_isolate_false(env, monke
     assert _denied(wg.judge(_call("Write", file_path=str(plain / "o.py")), own))
 
 
+def test_a_run_honors_only_an_inplace_marker_older_than_itself(env, monkeypatch, tmp_path):
+    """A repo matching an in-place marker the person configured is written in place by
+    a run that started after the marker appeared; for a run that started before it (so
+    the run could have made it), or whose start is unknown, the repo is isolated and
+    the write sent to a new run."""
+    import time
+    from core.app_config_manager import AppConfigManager
+    mgr = AppConfigManager(config_path=tmp_path / "cfg" / "config.json")
+    mgr.load()
+    mgr.update({"worktree_inplace_markers": [
+        {"parent": "units", "marker": "../../ws.marker-example"}]})
+    monkeypatch.setattr(AppConfigManager, "_instance", mgr)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(env["ws"]))
+    layout = env["ws"].parent / "layout"
+    (layout / "units").mkdir(parents=True)
+    pkg = layout / "units" / "Pkg"
+    pkg.mkdir()
+    _g(pkg, "init", "-q", "-b", "main")
+    for k, v in (("user.name", "T"), ("user.email", "t@e.com")):
+        _g(pkg, "config", k, v)
+    (pkg / "o.py").write_text("o = 1\n")
+    _g(pkg, "add", "-A")
+    _g(pkg, "commit", "-q", "-m", "i")
+    started = time.time()
+    time.sleep(0.05)
+    (layout / "ws.marker-example").write_text("")             # made while the run runs
+    call = _call("Write", file_path=str(pkg / "o.py"))
+    assert _denied(wg.judge(call, wg._Own(RID, [], project="P", started=started)))
+    assert _denied(wg.judge(call, wg._Own(RID, [], project="P")))         # start unknown
+    later = wg._Own(RID, [], project="P", started=time.time() + 1)
+    assert wg.judge(call, later) is None                                   # predates the run
+    marker = layout / "ws.marker-example"
+    old = env["ws"].parent / "old.marker"
+    old.write_text("")
+    old_ctime = os.lstat(old).st_ctime
+    marker.unlink()
+    run = wg._Own(RID, [], project="P", started=old_ctime + 0.5)
+    time.sleep(0.6)
+    os.rename(old, marker)                    # an older file moved into place mid-run
+    assert _denied(wg.judge(call, run))
+    marker.unlink()
+    (old.parent / "elsewhere.marker").write_text("")
+    os.symlink(old.parent / "elsewhere.marker", marker)
+    after_link = wg._Own(RID, [], project="P", started=time.time() + 60)   # only the link
+    assert _denied(wg.judge(call, after_link))                             # a symlinked marker
+    assert wg._epoch("2026-01-02T03:04:05+00:00") == 1767323045.0
+    assert wg._epoch(None) is None and wg._epoch("soon") is None
+
+
 def test_lazy_owner_gate_out_of_budget_isolates_instead_of_reading(env, monkeypatch):
     """The isolate read gets only what the gate's deadline leaves: with no budget left a
     repo that declares isolate = false is treated as isolated, so the deny stands."""

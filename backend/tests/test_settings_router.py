@@ -96,6 +96,34 @@ def test_only_the_person_changes_the_settings(_isolated_config, caller):
         assert tc.get("/api/settings").json()["ui_language"] != "zh"
 
 
+_MARKERS = [{"parent": "units", "marker": "../../ws.marker-example"}]
+
+
+@pytest.mark.parametrize("caller", NOT_PERSON, ids=lambda c: c.kind)
+def test_an_agent_cannot_set_the_inplace_markers(_isolated_config, caller):
+    """worktree_inplace_markers decides which repositories a run edits without a run
+    worktree: only the person's PUT writes it, and config.json is a control file no agent
+    may write (core.protected_paths.control_rules)."""
+    from core.protected_paths import control_rules
+    app = FastAPI()
+    app.include_router(router, prefix="/api/settings")
+    with_caller(app, caller)
+    with TestClient(app) as tc:
+        r = tc.put("/api/settings", json={"worktree_inplace_markers": _MARKERS})
+        assert r.status_code == 403, r.text
+    assert _isolated_config.get("worktree_inplace_markers") == []
+    assert any(rule.endswith("/config.json") for rule in control_rules())
+
+
+def test_the_person_sets_inplace_markers_and_a_malformed_one_is_refused(client, _isolated_config):
+    r = client.put("/api/settings", json={"worktree_inplace_markers": [{"marker": "/abs"}]})
+    assert r.status_code == 422 and "worktree_inplace_markers[0]" in r.text
+    assert _isolated_config.get("worktree_inplace_markers") == []
+    r = client.put("/api/settings", json={"worktree_inplace_markers": _MARKERS})
+    assert r.status_code == 200, r.text
+    assert client.get("/api/settings").json()["worktree_inplace_markers"] == _MARKERS
+
+
 # ===================================================================
 # Task 4.2 — Generic GET contract
 # ===================================================================

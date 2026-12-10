@@ -811,8 +811,9 @@ def test_isolate_is_read_once_per_commit_and_not_without_budget(env, monkeypatch
     inplace = _init_repo(env["tmp"] / "inplace", env["hooks"])
     _declare(inplace, "[worktree]\nisolate = false\n")
     reads = []
-    real = rpc.read_at
-    monkeypatch.setattr(rpc, "read_at", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
+    real = rpc.committed_isolate
+    monkeypatch.setattr(rpc, "committed_isolate",
+                        lambda *a, **k: reads.append(a[1]) or real(*a, **k))
     for name in ("a.py", "b.py", "c/d.py"):
         assert rw.repo_for_write(inplace / name, None) is None
     assert len(reads) == 1
@@ -824,6 +825,210 @@ def test_isolate_is_read_once_per_commit_and_not_without_budget(env, monkeypatch
     assert rw.repo_for_write(fresh / "f.py", None, read_budget=0.05) == fresh
     assert len(reads) == 2                                    # no git started
     assert rw.repo_for_write(fresh / "f.py", None, read_budget=0.5) is None
+
+
+@pytest.fixture
+def markers(tmp_path, monkeypatch):
+    """A temp app config (AppConfigManager) whose worktree_inplace_markers the test sets;
+    the per-commit isolate cache is emptied so each test reads its own repos."""
+    from core.app_config_manager import AppConfigManager
+    mgr = AppConfigManager(config_path=tmp_path / "cfg" / "config.json")
+    mgr.load()
+    monkeypatch.setattr(AppConfigManager, "_instance", mgr)
+    monkeypatch.setattr(rw, "_ISOLATE_SEEN", {})
+    return lambda value: mgr.update({"worktree_inplace_markers": value})
+
+
+def _layout(env, name, *, marker=True):
+    """A made-up build-workspace layout: <ws>/units/<name> is the repo, and
+    <ws>/ws.marker-example marks the workspace (absent when *marker* is False)."""
+    ws = env["tmp"] / f"ws-{name}"
+    (ws / "units").mkdir(parents=True)
+    if marker:
+        (ws / "ws.marker-example").write_text("")
+    return _init_repo(ws / "units" / name, env["hooks"])
+
+
+_MARK = {"parent": "units", "marker": "../../ws.marker-example"}
+
+
+def test_configured_marker_present_edits_in_place_and_absent_isolates(env, markers):
+    """A marker the person configured in the app config makes a repo matching it edited
+    in place, with no commit to the repository; the same layout without the marker file,
+    under another parent name, or with no markers configured is isolated."""
+    pkg = _layout(env, "Pkg")
+    assert rw.repo_for_write(pkg / "f.py", None) == pkg                     # nothing configured
+    markers([_MARK])
+    assert rw.repo_for_write(pkg / "f.py", None) is None                    # marker present
+    assert rw.repo_for_write(pkg / "deep" / "g.py", None) is None
+    bare = _layout(env, "Bare", marker=False)
+    assert rw.repo_for_write(bare / "f.py", None) == bare                   # marker absent
+    markers([{"parent": "elsewhere", "marker": "../../ws.marker-example"}])
+    assert rw.repo_for_write(pkg / "f.py", None) == pkg                     # parent differs
+    markers([{"marker": "../../ws.marker-example"}])
+    assert rw.repo_for_write(pkg / "f.py", None) is None                    # no parent named
+    markers([{"marker": "/abs/ws.marker-example"}, {"marker": "../../../../../../x"}])
+    assert rw.repo_for_write(pkg / "f.py", None) == pkg                     # invalid: ignored
+
+
+def test_committed_isolate_true_beats_a_configured_marker(env, markers):
+    """A committed [worktree] isolate = true wins over a matching marker."""
+    markers([_MARK])
+    pkg = _layout(env, "Pkg")
+    _declare(pkg, "[worktree]\nisolate = true\n")
+    assert rw.repo_for_write(pkg / "f.py", None) == pkg
+    other = _layout(env, "Other")
+    _declare(other, "[worktree]\nlink = []\n")       # a pipeline.toml that sets no isolate
+    assert rw.repo_for_write(other / "f.py", None) is None
+
+
+def test_committed_isolate_false_works_with_no_configuration(env, markers):
+    markers([])
+    inplace = _init_repo(env["tmp"] / "inplace", env["hooks"])
+    _declare(inplace, "[worktree]\nisolate = false\n")
+    assert rw.repo_for_write(inplace / "f.py", None) is None
+
+
+def test_a_marker_never_turns_an_unanswered_read_into_in_place(env, markers):
+    """With a matching marker, a committed isolate = true could still win, so when git
+    cannot answer (no budget left) the repo stays isolated."""
+    markers([_MARK])
+    pkg = _layout(env, "Pkg")
+    assert rw.repo_for_write(pkg / "f.py", None, read_budget=0.05) == pkg
+    assert rw.repo_for_write(pkg / "f.py", None, read_budget=0.5) is None
+
+
+@pytest.mark.parametrize("toml", [
+    '[worktree]\nisolate = true\n[landing]\nauthor = "x"\n',      # a bad field beside it
+    '[worktree]\nisolate = "true"\n',                                # not a bool
+    '[worktree]\nisolate = true\nlink = ["/abs"]\n',
+    '[worktree\nisolate = true\n',                                    # not TOML
+])
+def test_an_invalid_committed_file_never_lets_a_marker_decide(env, markers, toml):
+    """A committed pipeline.toml that is not valid cannot say whether it sets isolate,
+    so the repo stays isolated even with a matching marker."""
+    markers([_MARK])
+    pkg = _layout(env, "Pkg")
+    _declare(pkg, toml)
+    assert rw.repo_for_write(pkg / "f.py", None) == pkg
+
+
+def test_a_git_that_refuses_the_repo_never_lets_a_marker_decide(env, markers, monkeypatch):
+    """A nonzero git exit (a refused repository, a corrupt object) is not "no file":
+    with a matching marker the repo stays isolated."""
+    from core import repo_pipeline_config as rpc
+    markers([_MARK])
+    pkg = _layout(env, "Pkg")
+    monkeypatch.setattr(rpc.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 128, b"", b"fatal: detected dubious ownership"))
+    assert rw.repo_for_write(pkg / "f.py", None) == pkg
+
+
+def test_committed_isolate_tells_no_file_from_an_unreadable_one(env):
+    from core import repo_pipeline_config as rpc
+    repo = _init_repo(env["tmp"] / "ci", env["hooks"])
+    head = _g(repo, "rev-parse", "HEAD")
+    assert rpc.committed_isolate(str(repo), head) is None                 # no file
+    assert rpc.committed_isolate(str(repo), "0" * 40) == rpc.UNREADABLE   # no such commit
+    _declare(repo, "[worktree]\nlink = []\n")
+    assert rpc.committed_isolate(str(repo), "HEAD") is None               # sets no isolate
+    _declare(repo, "[worktree]\nisolate = false\n")
+    assert rpc.committed_isolate(str(repo), "HEAD") is False
+    _declare(repo, "[worktree]\nisolate = true\n")
+    assert rpc.committed_isolate(str(repo), "HEAD") is True
+    _declare(repo, "[worktree]\nisolate = 1\n")
+    assert rpc.committed_isolate(str(repo), "HEAD") == rpc.UNREADABLE
+    assert rpc.committed_isolate(str(env["tmp"]), "HEAD") == rpc.UNREADABLE  # not a repo
+
+
+def test_a_config_that_cannot_answer_means_no_marker(env, markers, monkeypatch):
+    """When the app config raises, no marker applies: the repo is isolated."""
+    from core.app_config_manager import AppConfigManager
+    markers([_MARK])
+    pkg = _layout(env, "Pkg")
+
+    def broken(cls):
+        raise RuntimeError("config unreadable")
+
+    monkeypatch.setattr(AppConfigManager, "instance", classmethod(broken))
+    assert rw.repo_for_write(pkg / "f.py", None) == pkg
+
+
+def test_a_marker_counts_only_when_it_changed_before_the_run_started(env, markers):
+    """markers_before (the asking run's start): a marker whose inode changed after it,
+    created, moved, copied or linked into place by any command, does not count, so a
+    run cannot give itself in-place editing; one that predates the run does."""
+    import time
+    markers([_MARK])
+    pkg = _layout(env, "Pkg")
+    marker = pkg.parent.parent / "ws.marker-example"
+    made = os.lstat(marker).st_ctime
+    assert rw.repo_for_write(pkg / "f.py", None, markers_before=made + 60) is None
+    assert rw.repo_for_write(pkg / "f.py", None, markers_before=made - 60) == pkg
+    assert rw.repo_for_write(pkg / "f.py", None, markers_before=0.0) == pkg
+    staged = env["tmp"] / "staged.marker"
+    staged.write_text("")
+    marker.unlink()
+    time.sleep(0.05)
+    before = time.time()
+    time.sleep(0.05)
+    os.rename(staged, marker)                         # moved in after the run started
+    assert rw.repo_for_write(pkg / "f.py", None, markers_before=before) == pkg
+    marker.unlink()
+    os.symlink(env["tmp"] / "nowhere", marker)        # a dangling symlink is no marker
+    assert rw.repo_for_write(pkg / "f.py", None) == pkg
+
+
+def test_a_marker_reached_through_a_symlinked_directory_never_counts(env, markers):
+    """A two-name marker whose directory is a symlink to another layout's directory
+    (holding an older marker) does not count, however old that marker is."""
+    markers([{"marker": "../cfg/inplace.flag"}])
+    real = env["tmp"] / "teamA"
+    (real / "cfg").mkdir(parents=True)
+    (real / "cfg" / "inplace.flag").write_text("")
+    a = _init_repo(real / "repo", env["hooks"])
+    assert rw.repo_for_write(a / "f.py", None) is None                     # the real layout
+    other = env["tmp"] / "teamB"
+    other.mkdir()
+    os.symlink(real / "cfg", other / "cfg")
+    b = _init_repo(other / "repo", env["hooks"])
+    assert rw.repo_for_write(b / "f.py", None) == b
+
+
+def test_own_isolated_run_reports_the_run_start(env):
+    ws = env["tmp"] / "ws"
+    rd = ws / "Projects" / "P" / ".artifacts" / "runs" / RUN
+    rd.mkdir(parents=True)
+    (rd / "run.json").write_text(json.dumps({
+        "id": RUN, "project": "P", "status": "active", "session_id": "s1",
+        "worktree_mode": "isolated", "worktrees": [],
+        "created_at": "2026-01-02T03:04:05+00:00"}))
+    assert rw.own_isolated_run("s1", ws)["created_at"] == "2026-01-02T03:04:05+00:00"
+
+
+@pytest.mark.parametrize("entry", [
+    "../x", {"marker": ""}, {"marker": "/x"}, {"marker": "a\\b"}, {"marker": "a/../b"},
+    {"marker": "./a"}, {"marker": "a//b"}, {"marker": ".."}, {"marker": "../../../../../x"},
+    {"marker": "a\nb"}, {"marker": "x", "parent": "a/b"}, {"marker": "x", "parent": ".."},
+    {"marker": "x", "parent": None}, {"marker": "x", "other": 1}, {"parent": "units"},
+])
+def test_inplace_marker_refuses_a_malformed_entry(entry):
+    assert rw.inplace_marker_refusal(entry)
+    kept, problems = rw.parse_inplace_markers([entry, _MARK])
+    assert kept == [("units", "../../ws.marker-example")] and len(problems) == 1
+
+
+def test_inplace_markers_accept_the_documented_shapes():
+    assert rw.parse_inplace_markers([]) == ([], [])
+    assert rw.parse_inplace_markers(None) == ([], [])
+    assert rw.parse_inplace_markers({"marker": "x"})[0] == []
+    assert rw.parse_inplace_markers([{"marker": "build.marker"}, _MARK]) == (
+        [(None, "build.marker"), ("units", "../../ws.marker-example")], [])
+
+
+def test_the_public_default_configures_no_marker():
+    from core.app_config_manager import DEFAULT_CONFIG
+    assert DEFAULT_CONFIG[rw.INPLACE_MARKERS_KEY] == []
 
 
 def test_own_isolated_run_includes_a_run_with_no_worktree_yet(env, tmp_path):

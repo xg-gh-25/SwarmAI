@@ -362,6 +362,15 @@ async def update_app_configuration(request: Request):
             raise HTTPException(status_code=422, detail=f"repos_dir: {why}")
         updates["repos_dir"] = value or DEFAULT_REPOS_DIR
 
+    # worktree_inplace_markers: repositories a pipeline run edits in place
+    # (core/run_worktree.repo_for_write). A malformed entry is refused here, never stored
+    # to be dropped later.
+    if "worktree_inplace_markers" in updates:
+        from core.run_worktree import parse_inplace_markers
+        _, problems = parse_inplace_markers(updates["worktree_inplace_markers"])
+        if problems:
+            raise HTTPException(status_code=422, detail="; ".join(problems))
+
     # Compute effective state BEFORE persisting
     effective_available = updates.get(
         "available_models",
