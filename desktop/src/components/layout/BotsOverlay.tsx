@@ -61,9 +61,12 @@
  * SOP), declining a proposed SOP, adding and removing an input, approving or demoting a
  * reply class. Nothing here writes the ledger: the Bot's executor is its only writer.
  *
- * A review Bot (design 2026-12-08-bots-review §3.9, BotsReview): each wake that reviewed says
- * how many changes and lists them under it (ReviewRows); 设置 lists, beside Pause, the comments
- * it published in the person's name (PublishedComments). A reply Bot's page is unchanged.
+ * A review Bot (design 2026-12-08-bots-review §3.9, §3.11, BotsReview): a Bot that reads the
+ * code-review input has, as its 工作 page, the changes it reviewed in the last 7 days grouped by
+ * what the person should do (BotReviewTable), then the comments kept for the person, and its
+ * wakes under a 「Wakes」 disclosure (each wake that reviewed lists its changes under it,
+ * ReviewRows); 设置 lists, beside Pause, the comments it published in the person's name
+ * (PublishedComments). A reply Bot's page is unchanged.
  *
  * Data: overlayQuery.botsList / botDetail (TanStack Query, local state only), read again
  * every few seconds while a home check runs (`home_checking`).
@@ -91,7 +94,8 @@ import { botsService, isReviewRow, type BotCard, type BotDetail, type BotHeadlin
 import { BotOpenLoops } from './BotOpenLoops';
 import { BotKeptComments } from './BotKeptComments';
 import { BotReplyClasses } from './BotReplyClasses';
-import { botsLoadError, placeLabel, statusReason, unmetWords, type T } from './botsText';
+import { botsLoadError, placeLabel, statusReason, unmetWords, REVIEW_INPUT, type T } from './botsText';
+import { BotReviewTable } from './BotReviewTable';
 import { PublishedComments, ReviewBarLine, ReviewRows, isReviewBot } from './BotsReview';
 import { ReviewSourcesGroup } from './BotReviewSources';
 
@@ -410,6 +414,8 @@ function BotPage({ bot, page, onPage }: {
     ? (bot.last_wake_at ? t('ui.BotsOverlay.workingSince', { time: fmtTs(bot.last_wake_at) }) : t('ui.BotsOverlay.workingNoWake'))
     : statusReason(bot, t);
   const noGoal = bot.status_code === 'no_goal' || (!bot.goal && bot.status === 'not_started' && !bot.status_code);
+  // a Bot that reads the code-review input: its Work page is the reviewed-changes table
+  const reviewsChanges = (bot.accepted.inputs ?? bot.definition.inputs).includes(REVIEW_INPUT);
   const wakes = bot.summary.last_wakes;
   const busyWakes = wakes.filter((w) => w.outcome !== 'quiet').slice(0, LAST_WAKES);
   const quiet = wakes.filter((w) => w.outcome === 'quiet').length;
@@ -633,7 +639,27 @@ function BotPage({ bot, page, onPage }: {
         </div>
       )}
 
-      {!isInbox && tab === 'work' && (
+      {!isInbox && tab === 'work' && reviewsChanges && (
+        // a review Bot: the changes it reviewed, by what the person should do (BotReviewTable);
+        // its wakes stay one click away, for failures and diagnostics
+        <div className={SCROLL_PANEL} data-testid="bot-panel-work">
+          <div className={PANEL_BODY}>
+            {waitingCount > 0 && waitingSection}
+            <BotReviewTable botId={bot.id} lastWake={bot.last_wake_at} />
+            <TrackedItems items={trackedOf(bot)} busy={busy} t={t}
+              onClose={(item) => { void run(() => botsService.closeTracked(bot.id, item)); }} />
+            {bot.review_scope !== undefined && <BotKeptComments botId={bot.id} />}
+            <details data-testid="bot-wakes-disclosure">
+              <summary className={`cursor-pointer text-small ${muted}`}>{t('ui.BotReviewTable.wakes')}</summary>
+              <div className="flex flex-col gap-4 pt-3">
+                {bot.review && <ReviewBarLine bar={bot.review} t={t} />}
+                {wakesSection}
+              </div>
+            </details>
+          </div>
+        </div>
+      )}
+      {!isInbox && tab === 'work' && !reviewsChanges && (
         <div className={SCROLL_PANEL} data-testid="bot-panel-work">
           <div className={PANEL_BODY}>
             {waitingCount > 0 && waitingSection}

@@ -327,7 +327,8 @@ async def test_open_revision_becomes_pending_once_stable(source, server, clock):
     assert t.input == "code_review" and t.title == "A change"
     assert t.ref == {"source": "crux", "change": "CR-100000001", "revision": 2, "packages": ["PkgA"],
                      "url": f"https://{HOST}/reviews/CR-100000001"}
-    assert t.facts == {"author": "someone", "status": "open", "files": ["PkgA:src/x.py"], "source": "crux"}
+    assert t.facts == {"author": "someone", "status": "open", "files": ["PkgA:src/x.py"], "source": "crux",
+                       "created_at": crux._iso(server.changes["CR-100000001"]["createdAt"])}
     assert cursor is None
 
 

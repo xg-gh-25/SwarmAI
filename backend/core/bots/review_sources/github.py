@@ -67,6 +67,11 @@ from ``comments.json``. This source has no ``resolve_comments`` (resolving a rev
 takes a GraphQL mutation, and GraphQL here is the one constant read) and no ``followups``:
 a follow-up could resolve nothing here.
 
+**The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``
+(``pulls/<n>``: merged, closed without merging as abandoned, or open; its ``reviews``:
+approved when someone's latest deciding review approved it) and ``comment_states``. A
+thread's facts carry the pull request's ``created_at``.
+
 **post_drafts**: one review created without an ``event``, which GitHub keeps PENDING
 (visible only to the person), holding every comment. A comment whose lines are not in the
 diff (GitHub refuses those) is moved into the review's body, prefixed with its place.
@@ -465,6 +470,7 @@ class GitHubReviewSource:
             "author": str((pr.get("user") or {}).get("login") or ""),
             "url": str(pr.get("html_url") or ""),
             "updated_at": pr.get("updated_at"), "merged_at": pr.get("merged_at"),
+            "created_at": pr.get("created_at") if isinstance(pr.get("created_at"), str) else None,
             # unknown counts as public: research then treats the reader as external
             "public": private is not True,
         }
@@ -678,8 +684,44 @@ class GitHubReviewSource:
                  "repo": repo, "number": snap["number"], "sha": snap["sha"], "host": self.hostname},
             facts={"author": snap["author"], "status": "merged" if snap["merged"] else "open",
                    "files": [f"{repo}:{name}" for name in (_clean_name(f) for f in files) if name],
-                   "source": SOURCE},
+                   "source": SOURCE,
+                   **({"created_at": snap["created_at"]} if snap.get("created_at") else {})},
         )
+
+    async def change_state(self, thread: BotThread) -> dict:
+        """The pull request's state now, for the Bots page's table (module docstring):
+        ``{"status": "open" | "merged" | "abandoned", "approved": bool}`` from ``pulls/<n>``
+        (closed without merging is abandoned) and its reviews (someone's latest deciding
+        review approved it; states compared lower-cased, so this module names no review event
+        it could send). Only the change is read, never its head: any revision's thread of the
+        pull request asks the same."""
+        ref = thread.ref or {}
+        repo, number = str(ref.get("repo") or ""), ref.get("number")
+        if not _valid_repo(repo) or not _int(number):
+            match = re.fullmatch(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d{1,9})", str(ref.get("change") or ""))
+            if ref.get("source") != SOURCE or match is None or not _valid_repo(match.group(1)):
+                raise ValueError("the thread does not name a GitHub pull request")
+            repo, number = match.group(1), int(match.group(2))
+        if ref.get("host") is not None and str(ref.get("host") or "") != self.hostname:
+            raise ValueError("the thread is from another GitHub host")
+        snap = await self._pull(repo, number)
+        if snap["merged"]:
+            status = "merged"
+        elif snap["state"] == "closed":
+            status = "abandoned"
+        else:
+            status = "open"
+        approved = False
+        if status != "abandoned":
+            latest: dict[str, str] = {}
+            for r in await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews"):
+                who = str((r.get("user") or {}).get("login") or "") if isinstance(r, dict) else ""
+                state = str(r.get("state") or "").lower() if isinstance(r, dict) else ""
+                # a comment leaves someone's decision as it was; a dismissal takes it back
+                if who and state in ("approved", "changes_requested", "dismissed"):
+                    latest[who.lower()] = state
+            approved = "approved" in latest.values()
+        return {"status": status, "approved": approved}
 
     def _target(self, thread: BotThread) -> tuple[str, int, str]:
         ref = thread.ref or {}

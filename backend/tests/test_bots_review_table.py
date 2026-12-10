@@ -1,0 +1,571 @@
+"""The table on a review Bot's Work page (core/bots/review_table.py, design
+docs/design/2026-12-08-bots-review.md §3.11) and what the review records for it
+(core/bots/review.py): the source facts, the three REVIEW fields kept only in the record,
+the written comments, the live read with its fallback, the person-only route and the
+advice rule, one test per branch. Made-up changes, packages and people only."""
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from core.bots import executor, inputs, ledger, review, review_table
+from core.bots.inputs import BotThread
+from tests.caller_helpers import AGENT, NOT_PERSON, with_caller
+from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
+    AUTO, BOT, POLICY, FakeReview, _clean, block, change, finding, install, make_workspace,
+    ready, recall, reviews, session, wake,
+)
+
+CREATED = "2026-12-07T08:30:00+00:00"
+#: a made-up token in the shape the credential redactor knows, built so no scanner reads a literal
+FAKE_TOKEN = "ghp" + "_" + "abcdefghijklmnopqrstuvwxyz0123456789"
+FAKE_KEY = "AKIA" + "IOSFODNN7EXAMPLE"
+EXTRA = {"what": "Adds an eviction bound to the cache.",
+         "decisions": ["Bound the cache at 1000 entries", "Evict the oldest entry first"],
+         "direction": {"fit": "aligned", "why": "Matches the decision to bound every cache."}}
+
+
+@pytest.fixture(autouse=True)
+def _empty_cache(monkeypatch):
+    monkeypatch.setattr(review_table, "_CACHE", {})
+
+
+def dated(cid: str = "CR-1", rev: int = 2, **kw) -> BotThread:
+    t = change(cid, rev, **kw)
+    return BotThread(id=t.id, input=t.input, title=t.title, public=t.public, ref=t.ref,
+                     facts={**t.facts, "created_at": CREATED})
+
+
+# ── the advice rule ──────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("status,blocking_open,fit,expected", [
+    # 1. an open blocking comment on a merged change: before every other rule
+    ("merged", 1, None, "fix_after_merge"),
+    ("merged", 2, "conflict", "fix_after_merge"),
+    # 2. an abandoned change needs nothing, whatever else holds
+    ("abandoned", 1, "duplicate", "none"),
+    ("abandoned", 0, None, "none"),
+    # 3. an open blocking comment, not merged: before the direction
+    ("open", 1, "conflict", "wait"),
+    ("open", 1, None, "wait"),
+    # 4. conflict or duplicate
+    ("open", 0, "conflict", "dont_approve"),
+    ("open", 0, "duplicate", "dont_approve"),
+    ("merged", 0, "duplicate", "dont_approve"),
+    # 5. not merged
+    ("open", 0, "concern", "approve"),
+    ("open", 0, "aligned", "approve"),
+    ("open", 0, None, "approve"),
+    # 6. merged, nothing open that blocks
+    ("merged", 0, "aligned", "none"),
+    ("merged", 0, None, "none"),
+])
+def test_advice_branches_in_order(status, blocking_open, fit, expected):
+    assert review_table.advice(status, blocking_open, fit) == expected
+
+
+def test_a_blocking_comment_counts_as_open_in_every_state_but_fixed():
+    rec = {"kind": "review", "stage": "done", "outcome": "done", "key": "crux:CR-1", "source": "crux",
+           "change": "CR-1", "revision": 2, "status": "open", "comments": [
+               {"blocking": True, "ref": "r2p2"},
+               {"blocking": True, "ref": "r2p3"},
+               {"blocking": True, "ref": "r2p4"},
+               {"blocking": True, "ref": None},
+               {"blocking": False, "ref": "r2p5"}]}
+    live = {"state": {"status": "open", "approved": False}, "error": "",
+            "states": {"r2p2": True, "r2p4": False, "r2p5": False}}
+    row = review_table._row(rec, [rec], live, "")
+    # not fixed is open whether or not the record saw it published: the person may publish later
+    assert [f["state"] for f in row["findings"]] == ["fixed", "unknown", "open", "open", "kept"]
+    assert row["blocking_open"] == 3 and row["advice"] == "wait"
+
+
+def test_a_blocking_comment_of_an_earlier_revision_still_counts():
+    """A later revision's review does not repeat a comment still open: the newest record
+    alone would say approve while the earlier blocking comment stands."""
+    first = {"kind": "review", "stage": "done", "outcome": "done", "key": "crux:CR-1", "source": "crux",
+             "change": "CR-1", "revision": 1, "status": "open", "published": True,
+             "thread_ref": {"source": "crux", "change": "CR-1", "revision": 1},
+             "comments": [{"blocking": True, "ref": "r1p2", "title": "Old bug"},
+                          {"blocking": True, "ref": "r1p3", "title": "Fixed since"}]}
+    second = {**first, "revision": 2, "thread_ref": {"source": "crux", "change": "CR-1", "revision": 2},
+              "comments": [], "settled": ["r1p3"]}
+    row = review_table._row(second, [first, second], None, "late")
+    assert [(f["ref"], f["revision"]) for f in row["findings"]] == [("r1p2", 1)]
+    assert row["blocking_open"] == 1 and row["advice"] == "wait"
+    # each comment is read on the revision it was written on
+    assert review_table._groups(review_table._change_comments(second, [first, second])) == \
+        [({"source": "crux", "change": "CR-1", "revision": 1}, ["r1p2"])]
+
+
+# ── what the review records ─────────────────────────────────────────────────
+
+def test_the_new_review_fields_are_checked_and_never_written():
+    thread = dated()
+    extra = {"what": "Adds [a cache](https://elsewhere.example.com/x) for @someone " + "x" * 400,
+             "decisions": [f"decision {i}" for i in range(7)] + [3],
+             "direction": {"fit": "duplicate", "why": "Same as CR-7. " + "y" * 600}}
+    out = review.parse_review(block(finding(), extra=extra), thread, prefixes=[], bot_name="B")
+    assert "elsewhere" not in out.what and "@​someone" in out.what
+    assert len(out.what) <= review.WHAT_CHARS
+    assert out.decisions == [f"decision {i}" for i in range(5)]
+    assert out.dropped["decisions over the limit"] == 2
+    assert out.direction["fit"] == "duplicate" and len(out.direction["why"]) <= review.WHY_CHARS
+    # kept only in the record: never part of a comment written on the change
+    assert len(out.comments) == 1
+    for text in ("Adds", "decision 0", "Same as CR-7"):
+        assert text not in out.comments[0].body
+    assert out.findings == [{"severity": "blocking", "title": "Unbounded cache", "file": "PkgA:src/x.py",
+                             "line": 1, "end_line": 1, "body": "The cache never evicts.", "blocking": True}]
+    # an unknown fit, a credential and a direction that is not a mapping are left out, counted
+    bad = review.parse_review(block(extra={"what": "key " + FAKE_KEY + " here",
+                                           "decisions": ["token " + FAKE_TOKEN, "ok"],
+                                           "direction": {"fit": "maybe", "why": "?"}}),
+                              thread, prefixes=[], bot_name="B")
+    assert bad.what == "" and bad.decisions == ["ok"] and bad.direction is None
+    assert {"what looked like a credential", "a decision looked like a credential",
+            "direction with an unknown fit"} <= set(bad.dropped)
+    worse = review.parse_review(block(extra={"direction": "aligned"}), thread, prefixes=[], bot_name="B")
+    assert worse.direction is None and worse.dropped["direction with an unknown fit"] == 1
+    # a block without them is a review as before
+    plain = review.parse_review(block(), thread, prefixes=[], bot_name="B")
+    assert (plain.what, plain.decisions, plain.direction) == ("", [], None)
+
+
+def test_the_preamble_asks_for_the_three_fields():
+    for word in ('"what"', '"decisions"', '"direction"', "aligned | concern | conflict | duplicate",
+                 "never written on the change"):
+        assert word in review.REVIEW_PREAMBLE
+
+
+def test_a_silent_clean_review_records_what_the_table_needs(tmp_path, monkeypatch, session, recall):
+    ws = make_workspace(tmp_path, monkeypatch)
+    path = ws / "Bots" / BOT / "bot.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + "review:\n  when_clean: silent\n", encoding="utf-8")
+    ready(ws, AUTO)
+    src = install(monkeypatch, FakeReview(threads=[dated()]))
+    session.answer = block(view="looks-good", summary="Nothing to fix.", extra=EXTRA)
+    assert wake(ws) == "done"
+    assert src.posted == [], "a silent clean review writes nothing on the change"
+    (done,) = reviews()
+    assert done["reason"] == review.SILENT_REASON
+    assert (done["title"], done["author"], done["created_at"], done["packages"]) == \
+        ("Fix the cache", "alice", CREATED, ["PkgA"])
+    assert done["what"] == EXTRA["what"] and done["decisions"] == EXTRA["decisions"]
+    assert done["direction"] == EXTRA["direction"] and done["summary"] == "Nothing to fix."
+    assert done["comments"] == []
+    assert done["thread_ref"]["change"] == "CR-1" and done["thread_ref"]["source"] == "crux"
+
+
+def test_a_failed_review_records_the_source_facts(tmp_path, monkeypatch, session, recall):
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws)
+    install(monkeypatch, FakeReview(threads=[dated()], fail_fetch={"crux:CR-1@2"}))
+    wake(ws)
+    (failed,) = reviews()
+    assert failed["outcome"] == "failed"
+    assert (failed["title"], failed["author"], failed["created_at"], failed["packages"]) == \
+        ("Fix the cache", "alice", CREATED, ["PkgA"])
+
+
+def test_written_comments_are_recorded_with_their_refs(tmp_path, monkeypatch, session, recall):
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws, AUTO)
+    install(monkeypatch, FakeReview(threads=[dated()]))
+    session.answer = block(finding(), finding(severity="suggestion", title="Name", line=1,
+                                              body="A clearer name."), extra=EXTRA)
+    assert wake(ws) == "done"
+    (done,) = reviews()
+    assert done["published"] is True and done["refs"] == ["r2p1", "r2p2", "r2p3"]
+    assert [(c["ref"], c["severity"], c["title"], c["blocking"], c["published"]) for c in done["comments"]] == [
+        ("r2p2", "blocking", "Unbounded cache", True, True), ("r2p3", "suggestion", "Name", False, True)]
+    assert done["comments"][0]["file"] == "PkgA:src/x.py" and done["comments"][0]["line"] == 1
+    assert done["what"] == EXTRA["what"]
+    (drafted,) = reviews("drafted")
+    assert [c["ref"] for c in drafted["comments"]] == ["r2p2", "r2p3"] and drafted["what"] == EXTRA["what"]
+
+
+def test_comments_kept_for_the_person_have_no_ref(tmp_path, monkeypatch, session, recall):
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws, {**POLICY, "act": {"draft_review": "person", "publish_review": "person"}})
+    src = install(monkeypatch, FakeReview(threads=[dated()]))
+    assert wake(ws) == "done"
+    assert src.posted == []
+    (done,) = reviews()
+    assert [(c["ref"], c["published"], c["title"]) for c in done["comments"]] == [(None, False, "Unbounded cache")]
+
+
+def test_a_run_again_after_drafting_keeps_what_was_recorded(tmp_path, monkeypatch, session, recall):
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws)
+    src = install(monkeypatch, FakeReview(threads=[dated()]))
+    comments = [{"severity": "blocking", "title": "T", "file": "PkgA:src/x.py", "line": 1, "end_line": 1,
+                 "body": "B", "blocking": True, "ref": "r2p2"}]
+    executor.record(BOT, "review", stage="drafted", thread="crux:CR-1@2", key="crux:CR-1", revision=2,
+                    refs=["r2p1", "r2p2"], view="has-blocking", blocking_refs=["r2p2"], findings=1,
+                    for_you=[], decided_on={"units": [], "brains": [], "reads": [], "personal": []},
+                    resolve=[], replies_seen=[], top_ref="r2p1", comments=comments, **EXTRA,
+                    summary="Drafted before.")
+    assert wake(ws) == "done"
+    assert src.posted == [] and session.calls == [], "drafted before: nothing reviewed again"
+    done = reviews()[-1]
+    assert done["comments"] == [{**comments[0], "published": False}]
+    assert done["what"] == EXTRA["what"] and done["direction"] == EXTRA["direction"]
+    assert done["summary"] == "Drafted before." and done["title"] == "Fix the cache"
+
+
+def test_the_prompt_lists_other_changes_of_the_same_packages_only(tmp_path, monkeypatch, session, recall):
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws)
+    executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-5@1", key="crux:CR-5",
+                    source="crux", change="CR-5", revision=1, title="Cache earlier", what="Bounds a cache.",
+                    packages=["PkgA"], status="open")
+    install(monkeypatch, FakeReview(threads=[
+        dated("CR-1"), dated("CR-2", title="Same package"),
+        dated("CR-3", packages=("PkgB",), files=("PkgB:src/y.py",), title="Other package title")]))
+    assert wake(ws) == "done"
+    first = next(m for m, _k in session.calls if '"change": "CR-1"' in m)
+    assert "Cache earlier" in first and "Bounds a cache." in first and "Same package" in first
+    assert "Other package title" not in first
+    third = next(m for m, _k in session.calls if '"change": "CR-3"' in m)
+    assert "Cache earlier" not in third and "No other change in the same packages" in third
+
+
+def test_other_changes_skip_old_follow_up_and_other_source_records():
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    base = {"kind": "review", "stage": "done", "outcome": "done", "source": "crux", "packages": ["PkgA"]}
+    records = [
+        {**base, "key": "crux:CR-8", "change": "CR-8", "title": "old", "at": (now - timedelta(days=8)).isoformat()},
+        {**base, "key": "crux:CR-9", "change": "CR-9", "title": "followup", "follow": 1, "at": now.isoformat()},
+        {**base, "key": "github:a/b#1", "change": "a/b#1", "source": "github", "title": "gh", "at": now.isoformat()},
+        {**base, "key": "crux:CR-6", "change": "CR-6", "title": "v1", "at": now.isoformat()},
+        {**base, "key": "crux:CR-6", "change": "CR-6", "title": "v2", "at": now.isoformat()},
+    ]
+    got = review.other_changes(dated(), records, [], now=now)
+    assert [o["title"] for o in got] == ["v2"]
+
+
+# ── the table and its live read ──────────────────────────────────────────────
+
+@dataclass
+class LiveSource:
+    """A review source's two live reads, counted."""
+    status: str = "open"
+    approved: bool = False
+    fixed: dict = field(default_factory=dict)
+    fail: bool = False
+    hang: bool = False
+    calls: list = field(default_factory=list)
+
+    async def change_state(self, thread):
+        self.calls.append(("state", thread.ref.get("change")))
+        if self.hang:
+            await asyncio.sleep(30)
+        if self.fail:
+            raise RuntimeError("the review system did not answer")
+        return {"status": self.status, "approved": self.approved}
+
+    async def comment_states(self, thread, refs):
+        self.calls.append(("comments", thread.ref.get("change"), tuple(refs)))
+        if self.fail:
+            raise RuntimeError("no comments")
+        return {r: self.fixed.get(r, False) for r in refs}
+
+
+def _put(kind: str, at: datetime, **fields) -> None:
+    """One ledger line written at *at* (``append_record`` stamps the time now)."""
+    path = ledger.ledger_path(BOT)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({**fields, "v": ledger.VERSION, "at": at.isoformat(), "bot": BOT,
+                             "kind": kind}) + "\n")
+
+
+def _reviewed(cid: str, *, at: datetime, blocking: bool = True, fit: str = "aligned",
+              published: bool = True, **kw) -> None:
+    _put("review", at, stage="done", outcome="done", thread=f"crux:{cid}@2", key=f"crux:{cid}",
+                    source="crux", change=cid, revision=2, url=f"https://reviews.example.com/r/{cid}",
+                    status=kw.pop("status", "open"), view="has-blocking" if blocking else "looks-good",
+                    refs=["r2p1", "r2p2"] if blocking else [], published=published,
+                    title=f"Title of {cid}", author="bob", created_at=CREATED, packages=["PkgA"],
+                    thread_ref={"source": "crux", "change": cid, "revision": 2, "packages": ["PkgA"]},
+                    what=f"What {cid} does.", decisions=["One decision"],
+                    direction={"fit": fit, "why": "Because."}, summary="S",
+                    comments=[{"severity": "blocking", "title": "A bug", "file": "PkgA:src/x.py", "line": 3,
+                               "end_line": 3, "body": "It breaks.", "blocking": True, "ref": "r2p2",
+                               "published": published}] if blocking else [],
+                    **kw)
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import bots as bots_router
+    make_workspace(tmp_path, monkeypatch)
+    app = FastAPI()
+    app.include_router(bots_router.router)
+    tc = TestClient(app)
+    tc.caller = with_caller(app)
+    return tc
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def test_the_table_rows_live_state_and_counts(client, monkeypatch):
+    live = LiveSource(fixed={})
+    inputs.register_review_source("crux", live)
+    now = _now()
+    _reviewed("CR-1", at=now - timedelta(hours=3))                        # open blocking -> wait
+    _reviewed("CR-2", at=now - timedelta(hours=2), blocking=False)        # -> approve
+    _reviewed("CR-3", at=now - timedelta(hours=1), blocking=False, fit="duplicate")
+    _reviewed("CR-9", at=now - timedelta(days=8), blocking=False)         # outside the window
+    _put("review", now, stage="done", outcome="done", thread="crux:CR-2@2~1", key="crux:CR-2",
+         source="crux", change="CR-2", revision=2, follow=1)
+    r = client.get(f"/api/bots/{BOT}/reviews?days=7")
+    assert r.status_code == 200
+    body = r.json()
+    assert [x["change"] for x in body["rows"]] == ["CR-3", "CR-2", "CR-1"], "newest first; follow-up left out"
+    first = body["rows"][2]
+    assert {"change", "url", "revision", "created_at", "title", "packages", "author", "what", "decisions",
+            "direction", "view", "findings", "status", "approved", "advice", "live"} <= set(first)
+    assert first["title"] == "Title of CR-1" and first["created_at"] == CREATED and first["author"] == "bob"
+    assert first["findings"][0]["state"] == "open" and first["findings"][0]["title"] == "A bug"
+    assert first["live"] is True and first["advice"] == "wait"
+    assert [x["advice"] for x in body["rows"]] == ["dont_approve", "approve", "wait"]
+    assert body["counts"] == {"reviewed": 3, "need_you": 2, "approve": 1, "done": 0}
+    # read again at once: nothing is read live a second time (the cache)
+    n = len(live.calls)
+    assert client.get(f"/api/bots/{BOT}/reviews").status_code == 200
+    assert len(live.calls) == n
+    # the comment fixed and the change merged: done
+    review_table._CACHE.clear()
+    live.status, live.fixed = "merged", {"r2p2": True}
+    rows = {x["change"]: x for x in client.get(f"/api/bots/{BOT}/reviews").json()["rows"]}
+    assert rows["CR-1"]["findings"][0]["state"] == "fixed" and rows["CR-1"]["advice"] == "none"
+    assert rows["CR-1"]["status"] == "merged"
+
+
+def test_an_open_blocking_comment_on_a_merged_change_is_fixed_after_merge(client):
+    inputs.register_review_source("crux", LiveSource(status="merged"))
+    _reviewed("CR-1", at=_now())
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert row["advice"] == "fix_after_merge" and row["blocking_open"] == 1
+
+
+def test_a_live_read_that_fails_shows_the_recorded_status(client):
+    live = LiveSource(fail=True)
+    inputs.register_review_source("crux", live)
+    now = _now()
+    _reviewed("CR-1", at=now - timedelta(hours=1), blocking=False)
+    _reviewed("CR-2", at=now, blocking=True)
+    # the runner saw CR-1 merged after its review: that wins over the review's own status
+    executor.record(BOT, "follow", stage="stopped", key="crux:CR-1", revision=2, why="merged")
+    rows = {x["change"]: x for x in client.get(f"/api/bots/{BOT}/reviews").json()["rows"]}
+    assert rows["CR-1"]["live"] is False and "could not be read" in rows["CR-1"]["live_error"]
+    assert rows["CR-1"]["status"] == "merged" and rows["CR-1"]["advice"] == "none"
+    # its comment's state is unknown, so it still counts as open
+    assert rows["CR-2"]["findings"][0]["state"] == "unknown" and rows["CR-2"]["advice"] == "wait"
+    # a failed read is not kept: the next open reads again
+    n = len(live.calls)
+    client.get(f"/api/bots/{BOT}/reviews")
+    assert len(live.calls) > n
+
+
+def test_a_source_that_does_not_answer_in_time_shows_the_recorded_status(client, monkeypatch):
+    monkeypatch.setattr(review_table, "LIVE_WAIT_S", 0.2)
+    inputs.register_review_source("crux", LiveSource(hang=True))
+    _reviewed("CR-1", at=_now(), blocking=False, status="open")
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert row["live"] is False and row["live_error"] == "the review source did not answer in time"
+    assert row["status"] == "open" and row["advice"] == "approve"
+
+
+def test_rows_over_the_live_bound_are_not_read(client, monkeypatch):
+    monkeypatch.setattr(review_table, "MAX_LIVE", 1)
+    live = LiveSource()
+    inputs.register_review_source("crux", live)
+    now = _now()
+    _reviewed("CR-1", at=now - timedelta(hours=1), blocking=False)
+    _reviewed("CR-2", at=now, blocking=False)
+    rows = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert [x["live"] for x in rows] == [True, False]
+    assert {c[1] for c in live.calls} == {"CR-2"}
+
+
+def test_a_source_not_set_up_here_says_so(client):
+    _reviewed("CR-1", at=_now(), blocking=False)
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert row["live"] is False and row["live_error"] == "the review source is not set up here"
+
+
+def test_a_record_from_before_the_table_still_has_its_blocking_comments(client):
+    inputs.register_review_source("crux", LiveSource())
+    executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-4@2", key="crux:CR-4",
+                    source="crux", change="CR-4", revision=2, status="open", view="has-blocking",
+                    refs=["r2p1", "r2p2", "r2p3"], blocking_refs=["r2p3"], top_ref="r2p1", published=True)
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert [(f["ref"], f["blocking"], f["state"]) for f in row["findings"]] == \
+        [("r2p2", False, "open"), ("r2p3", True, "open")]
+    assert row["advice"] == "wait" and row["title"] == "" and row["what"] == ""
+
+
+@pytest.mark.parametrize("who", NOT_PERSON)
+def test_only_the_person_reads_the_table(client, who):
+    live = LiveSource()
+    inputs.register_review_source("crux", live)
+    _reviewed("CR-1", at=_now())
+    client.caller["caller"] = who
+    r = client.get(f"/api/bots/{BOT}/reviews")
+    assert r.status_code == 403 and live.calls == []
+
+
+def test_the_window_is_bounded(client):
+    inputs.register_review_source("crux", LiveSource())
+    _reviewed("CR-1", at=_now() - timedelta(days=20), blocking=False)
+    assert client.get(f"/api/bots/{BOT}/reviews?days=7").json()["rows"] == []
+    body = client.get(f"/api/bots/{BOT}/reviews?days=400").json()
+    assert body["days"] == review_table.MAX_DAYS and len(body["rows"]) == 1
+
+
+# ── the sources' live reads ──────────────────────────────────────────────────
+
+def test_crux_gives_the_created_time_and_the_change_state(tmp_path):
+    from tests.test_bots_review_crux import Clock
+    from tests.test_bots_review_crux_follow import FollowServer, make
+    server = FollowServer()
+    src = make(server, Clock(), tmp_path)
+    server.add_change("CR-100000001", 2)
+    info = asyncio.run(src._cr_info("CR-100000001"))
+    thread = asyncio.run(src._thread(info, 2))
+    created = server.changes["CR-100000001"]["createdAt"]
+    assert thread.facts["created_at"] == datetime.fromtimestamp(created, tz=timezone.utc).isoformat()
+    # the approval rules met with nobody approving is not an approval
+    assert asyncio.run(src.change_state(thread)) == {"status": "open", "approved": False}
+    server.approval = {"approved": True, "allApprovals": [{"id": "carol"}]}
+    assert asyncio.run(src.change_state(thread)) == {"status": "open", "approved": True}
+    server.changes["CR-100000001"]["status"] = "DISCARDED"
+    assert asyncio.run(src.change_state(thread))["status"] == "abandoned"
+    server.changes["CR-100000001"]["merged"] = True
+    assert asyncio.run(src.change_state(thread))["status"] == "merged"
+    reads = {(name, args.get("action")) for name, args in server.calls if name == "CodeReviewReadActions"}
+    assert reads <= {("CodeReviewReadActions", "get-cr-info"), ("CodeReviewReadActions", "get-approval-status")}
+    # an answer without createdAt gives no created time
+    del server.changes["CR-100000001"]["createdAt"]
+    again = asyncio.run(src._thread(asyncio.run(src._cr_info("CR-100000001")), 2))
+    assert "created_at" not in again.facts
+
+
+def test_github_gives_the_created_time_and_the_change_state(tmp_path):
+    from tests.test_bots_review_github import REPO, SHA1, World, _pr, _source
+    world = World()
+    world.prs[8] = {**_pr(8, SHA1), "created_at": "2026-12-06T07:00:00Z"}
+    gh = world.fake()
+    src = _source(gh, tmp_path)
+    snap = asyncio.run(src._pull(REPO, 8))
+    thread = src._thread(f"{REPO}#8", snap, 1, world.files)
+    assert thread.facts["created_at"] == "2026-12-06T07:00:00Z"
+    assert asyncio.run(src.change_state(thread)) == {"status": "open", "approved": False}
+    world.reviews = [{"id": 1, "state": "APPROVED", "user": {"login": "dana"}},
+                     {"id": 2, "state": "COMMENTED", "user": {"login": "dana"}}]
+    assert asyncio.run(src.change_state(thread))["approved"] is True, "a later comment keeps the approval"
+    world.reviews.append({"id": 3, "state": "DISMISSED", "user": {"login": "dana"}})
+    assert asyncio.run(src.change_state(thread))["approved"] is False
+    # an older record's ref (no repo, number or sha): the change id is enough
+    old = BotThread(id="github:x", input="code_review", ref={"source": "github", "change": f"{REPO}#8"})
+    assert asyncio.run(src.change_state(old))["status"] == "open"
+    world.prs[8] = {**_pr(8, SHA1), "state": "closed"}
+    assert asyncio.run(src.change_state(thread)) == {"status": "abandoned", "approved": False}
+    world.prs[8] = _pr(8, SHA1, merged=True)
+    assert asyncio.run(src.change_state(thread))["status"] == "merged"
+    assert {c["path"].split("?")[0] for c in gh.calls} <= {f"repos/{REPO}/pulls/8", f"repos/{REPO}/pulls/8/reviews"}
+    with pytest.raises(ValueError):
+        asyncio.run(src.change_state(BotThread(id="g", input="code_review",
+                                               ref={"source": "github", "change": "not a change"})))
+
+
+def test_the_measures_read_comment_states_with_the_kept_ref():
+    rec = {"source": "github", "change": "a/b#1", "revision": 1, "url": "u",
+           "thread_ref": {"source": "github", "change": "a/b#1", "revision": 1, "sha": "f" * 40, "host": ""}}
+    assert review.record_ref(rec)["sha"] == "f" * 40
+    assert review.record_ref({"source": "crux", "change": "CR-1", "revision": 2, "url": "u"}) == \
+        {"source": "crux", "change": "CR-1", "revision": 2, "url": "u"}
+
+
+def test_comment_states_read_while_the_change_state_fails_are_shown(client):
+    class Half(LiveSource):
+        async def change_state(self, thread):
+            raise RuntimeError("no state")
+    live = Half(fixed={"r2p2": True})
+    inputs.register_review_source("crux", live)
+    _reviewed("CR-1", at=_now(), status="open")
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert row["live"] is False and row["findings"][0]["state"] == "fixed"
+    assert row["status"] == "open" and row["advice"] == "approve"
+
+
+def test_an_earlier_revisions_comment_is_read_on_its_revision(client):
+    live = LiveSource()
+    inputs.register_review_source("crux", live)
+    now = _now()
+    _reviewed("CR-1", at=now - timedelta(hours=2))
+    _put("review", now, stage="done", outcome="done", thread="crux:CR-1@3", key="crux:CR-1", source="crux",
+         change="CR-1", revision=3, status="open", view="looks-good", refs=[], published=False, comments=[],
+         thread_ref={"source": "crux", "change": "CR-1", "revision": 3}, title="Title of CR-1")
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert row["revision"] == 3 and [f["ref"] for f in row["findings"]] == ["r2p2"]
+    assert row["advice"] == "wait"
+    assert ("comments", "CR-1", ("r2p2",)) in live.calls
+
+
+def test_a_cancelled_request_cancels_its_live_reads(tmp_path, monkeypatch):
+    make_workspace(tmp_path, monkeypatch)
+    inputs.register_review_source("crux", LiveSource(hang=True))
+    _reviewed("CR-1", at=_now(), blocking=False)
+    started: list = []
+
+    async def go():
+        records = ledger.read_ledger(BOT)
+        task = asyncio.ensure_future(review_table.rows(records))
+        await asyncio.sleep(0.05)
+        started.extend(t for t in asyncio.all_tasks() if t is not task and t is not asyncio.current_task())
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        for _ in range(3):
+            await asyncio.sleep(0)
+        # checked inside the loop: asyncio.run cancels whatever is left when it ends
+        return [t.done() for t in started]
+    done = asyncio.run(go())
+    assert done and all(done), "a read left running after its request was cancelled"
+
+
+def test_github_refuses_a_change_of_another_host(tmp_path):
+    from tests.test_bots_review_github import REPO, World, _source
+    world = World()
+    gh = world.fake()
+    src = _source(gh, tmp_path)
+    other = BotThread(id="g", input="code_review",
+                      ref={"source": "github", "change": f"{REPO}#8", "repo": REPO, "number": 8, "host": "git.example.com"})
+    with pytest.raises(ValueError, match="another GitHub host"):
+        asyncio.run(src.change_state(other))
+    assert gh.calls == []
+
+
+def test_a_crux_created_time_no_date_has_gives_none(tmp_path):
+    from tests.test_bots_review_crux import Clock
+    from tests.test_bots_review_crux_follow import FollowServer, make
+    from core.bots.review_sources import crux
+    assert crux._iso(1e18) is None
+    server = FollowServer()
+    src = make(server, Clock(), tmp_path)
+    server.add_change("CR-100000001", 2)
+    server.changes["CR-100000001"]["createdAt"] = 1e300
+    thread = asyncio.run(src._thread(asyncio.run(src._cr_info("CR-100000001")), 2))
+    assert "created_at" not in thread.facts

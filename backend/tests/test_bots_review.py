@@ -608,7 +608,7 @@ def test_12_the_review_folder_is_deleted_and_gitignored(tmp_path, monkeypatch, s
     def answer(message):
         folder = src.fetched[-1][1]
         seen.append(folder.is_dir() and (folder / "diff.patch").is_file())
-        if "CR-2" in message:
+        if '"change": "CR-2"' in message:     # the change under review, not one listed beside it
             raise RuntimeError("the session broke")
         return block(finding(), cid="CR-1", rev=1)
     session.answer = answer

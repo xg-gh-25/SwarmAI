@@ -1,9 +1,9 @@
 ---
 title: "Bots 的第二种活：审一个变更"
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-10
 project: SwarmAI
-status: r4（r1 经一次零上下文审查，r2 一次改完；r3 加入"直接发布"开关；r4 加入评审门槛和跟进，§3.10）
+status: r5（r1 经一次零上下文审查，r2 一次改完；r3 加入"直接发布"开关；r4 加入评审门槛和跟进，§3.10；r5 加入以变更为中心的工作页表和建议规则，§3.11）
 related:
   - docs/design/2026-11-27-bots.md
   - docs/design/2026-12-01-bots-entry.md
@@ -182,6 +182,26 @@ Bots 页列出 Bot 发布过的每一条评论和链接；要停，就暂停这�
 4. **停止跟进**：适配器说变更已合入、已放弃（`get-cr-info` 的状态）或已批准（`CodeReviewReadActions get-approval-status`）时，runner 记一条 `follow` 记录（`stage: stopped`，revision 是源看到它时的 revision，所以合入在更新 revision 上的变更照样审那个合入的 revision）。一个变更读不了只跳过它，别的照常跟进；任何人已标为已修复、或已删除的评论，审查时记为 `settled`，不再跟进，之后不再有跟进线程；合入之后的新 revision 不再审。批准之后审过的新 revision 会重新跟进（新 revision 可能让批准失效）。放弃和批准的返回形状没有实测，认不出的形状按"未批准"继续跟进。
 
 Bot 仍然不批准任何变更。
+
+### 3.11 工作页：以变更为中心的表
+
+一个评审 Bot（读 `code_review` 输入）的「工作」页是最近 7 天审过的变更表，其他 Bot 不变。
+
+**记录**（`core/bots/review.py`）：每条完成的 `review` 记录都带上源给的事实（`source_facts`：`title`、`author`、`created_at`（crux `get-cr-info` 的 `createdAt`，GitHub 的 `created_at`）、`packages`、整个线程 ref `thread_ref`），失败的也带。完成的（包括 `when_clean: silent` 什么都没写的）还带 REVIEW 块的三个只进记录、从不写到变更上的字段 `what`（一句话）、`decisions`（最多 5 条）、`direction`（`{"fit": aligned|concern|conflict|duplicate, "why"}`），以及 `summary` 和写过的评论 `comments`（severity、title、file、line、body、草稿拿到的 ref，没写到变更上时为 null，是否已发布）。这三个字段和别的文本一样去链接、断 @、限长、过凭据检查；不过工单引用检查（它们不离开本人的记录）。为了判断 duplicate，审查 prompt 列出同一来源、至少共享一个包的其他变更（这个 Bot 最近 7 天审过的和这次醒来要审的，最多 30 个，id、标题、what），围栏里，不可信数据；别的包可能是另一个受众（公开仓库旁边的私有仓库），所以不列。
+
+**读取**：`GET /api/bots/{id}/reviews?days=7`，只有本人（`require_person`，页面在这次读上带 caller key）。每个变更取最近一条完成的审查（跟进不算），新的在前。实时状态经源已有的允许读取：crux `get-cr-info` + `get-approval-status`（`allApprovals` 有人才算 approved），GitHub `pulls/<n>` + `reviews`（某人最近一次决定性 review 是 approved；关闭未合入算 abandoned）；评论状态用 `comment_states`。有界：最多 60 行实时读，同时 4 个，整体最多等 20 秒；成功的读缓存 60 秒。读失败、超时或超出上限的行显示记录里的状态（之后的 `follow` 停止记录优先于审查自己的），`live: false` 并说明原因，它的评论状态为 unknown。
+
+**建议**（`core/bots/review_table.advice`，按规则，从不由模型）：依次第一个成立的——
+1. 有未解决的 blocking Bot 评论且已合入 → `fix_after_merge`（已合入：建 ToDo 跟进修复）；
+2. 已放弃 → `none`（已放弃 · 无需操作）；
+3. 有未解决的 blocking Bot 评论 → `wait`（等 comments 修好再 approve）；
+4. `direction.fit` 是 conflict 或 duplicate → `dont_approve`（不要 approve）；
+5. 没合入 → `approve`（可以 approve）；
+6. 其余（已合入、没有挡着的）→ `none`（已合入 · 无需操作）。
+
+blocking 评论除了 `fixed` 以外的状态（open、draft、kept、unknown）都算未解决：建议从不在可能还有阻塞问题时说可以 approve。放弃不在请求的五条里，单列在第 2 条，免得给放弃的变更建议 approve。
+
+**页面**（`BotReviewTable`）：顶上一行（审了几个、几个需要你、几个可以 approve、几个已完成）；三组依次是「需要你处理」（1、3、4）、「可以 approve」（5）、「已合入 · 没有问题」（2、6，默认折叠并显示数量），空组不显示；每组同一套列宽（`table-layout: fixed`）：创建 · CR（链接，下面是状态和包）· 做了什么 · 关键决策 · 提交人 · 符合方向吗（只有 concern / conflict / duplicate 着色）· Bot 结论（看法和未解决的 blocking 数）· 给你的建议。只有第一组的建议标签是强色，其余都弱化。有发现的行下面一行列出每条发现的标题、`file Lline`、现在的状态和正文（截断，可展开）。每次醒来的列表收在「Wakes」里，看失败和诊断。
 
 ## 4. 适配器
 

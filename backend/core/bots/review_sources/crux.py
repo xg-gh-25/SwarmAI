@@ -46,6 +46,12 @@ than the person, that no finished review saw, makes one follow-up thread
 ``poll`` also checks those replies for every Bot's
 followed changes (``core.bots.review.followed``) and reports each reply once (``replied``
 in its state), so a reply alone wakes the Bots.
+**The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``: the
+change's status (merged, abandoned or open, from ``get-cr-info``) and whether someone
+approved it (``get-approval-status``, as Following reads it), and ``comment_states`` (the
+Bot's comments fixed or not, from ``get-cr-comments``). A thread's facts carry the change's
+``created_at`` (``get-cr-info``'s ``createdAt``, epoch seconds, as an ISO UTC time) when
+the answer has it.
 **Queue.** The queue is the person's reviewer queue page (``to-user``) and, when
 ``options["own_changes"]`` is on (off by default), also their own queue page
 (``from-user``: the changes they authored, which never appear in the reviewer queue). Both
@@ -272,6 +278,7 @@ class _Change:
     author: str
     packages: tuple[str, ...]
     status: str = ""        # get-cr-info's status, upper-cased (OPEN, SHIPPED, ...)
+    created_at: Optional[float] = None    # get-cr-info's createdAt (epoch seconds), when given
 
 
 @dataclass(frozen=True)
@@ -898,10 +905,13 @@ class CruxReviewSource:
                 raise TypeError
             packages = tuple(str(p["name"]) for p in data.get("packages") or ())
             author = data.get("author") or {}
+            created = data.get("createdAt")
             return _Change(change, rev, merged, float(updated), str(data.get("summary") or ""),
                            str(data.get("description") or ""),
                            str(author.get("id") or "") if isinstance(author, dict) else "", packages,
-                           str(data.get("status") or "").strip().upper())
+                           str(data.get("status") or "").strip().upper(),
+                           float(created) if isinstance(created, (int, float)) and not isinstance(created, bool)
+                           and created > 0 else None)
         except (KeyError, TypeError) as exc:
             raise SourceUnavailable(f"get-cr-info {change}: the answer is not in the shape this source reads") from exc
 
@@ -1281,13 +1291,25 @@ class CruxReviewSource:
         page = await self._review_page(info.change, revision)
         files = [f"{p.name}:{path}" for p in page.packages for path, _ in p.files]
         names = [p.name for p in page.packages] or list(info.packages)
+        created = _iso(info.created_at) if info.created_at else None
         return BotThread(
             id=f"{SOURCE}:{info.change}@{revision}", input="code_review", title=info.summary,
             ref={"source": SOURCE, "change": info.change, "revision": revision, "packages": names,
                  "url": review_url(self.host, info.change)},
             facts={"author": info.author, "status": "merged" if info.merged else "open",
-                   "files": files, "source": SOURCE},
+                   "files": files, "source": SOURCE,
+                   **({"created_at": created} if created else {})},
         )
+
+    async def change_state(self, thread: BotThread) -> dict:
+        """The change's state now, for the Bots page's table (``core.bots.review_table``):
+        ``{"status": "open" | "merged" | "abandoned", "approved": bool}`` from ``get-cr-info``
+        and ``get-approval-status`` (``_approved``: someone approved), the two reads that
+        following already makes. Raises what those reads raise."""
+        change, _revision = self._target(thread)
+        info = await self._cr_info(change)
+        status = "merged" if info.merged else "abandoned" if info.status in ABANDONED_STATUSES else "open"
+        return {"status": status, "approved": False if status == "abandoned" else await self._approved(change)}
 
     @staticmethod
     def _target(thread: BotThread) -> tuple[str, int]:
@@ -1563,6 +1585,16 @@ class CruxReviewSource:
             await self._read_queue(name, where, (day - timedelta(days=1)).strftime("%Y-%m-%d"),
                                    (day + timedelta(days=1)).strftime("%Y-%m-%d"))
         return name, where
+
+
+def _iso(epoch: float) -> Optional[str]:
+    """*epoch* (get-cr-info's seconds; a value in milliseconds is read as such) as an ISO
+    UTC time; None for a value no date has (a malformed answer never fails a read)."""
+    seconds = epoch / 1000 if epoch > 1e11 else epoch
+    try:
+        return datetime.fromtimestamp(seconds, tz=timezone.utc).isoformat()
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def _ref_of(result: Any) -> str:

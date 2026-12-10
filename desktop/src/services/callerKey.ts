@@ -13,7 +13,9 @@
  * sub-resource loads (`<img>`, `<iframe>`, `<video>`) are GETs too. A read whose route
  * answers only the person or an agent session asks for the key itself: the axios request
  * option `callerKeyOnRead` (api.ts) passes `read` here. Only the ship loop's two status
- * reads do (`services/ship.ts`); they are read when a card opens, never polled.
+ * reads do (`services/ship.ts`) and a review Bot's reviewed changes (`services/bots.ts`,
+ * read with the person's own review-system logins); they are read when a card or page
+ * opens, never polled.
  *
  * The daemon makes a new key each time it starts; the shell claims it again and sends
  * `caller-key-changed`, and this module fetches it again. Off the desktop (a Hive in a

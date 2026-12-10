@@ -57,7 +57,10 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   attempt) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``view``,
   ``findings``, ``for_you``, ``published``, ``publish``, ``actions``, ``files`` (name and
   sha256 of each file fetched, never its text), ``context``, ``source``, ``change``,
-  ``url``, ``status``, ``pending_at``, ``first_seen``, ``drafted_at``); the change's cursor
+  ``url``, ``status``, ``pending_at``, ``first_seen``, ``drafted_at``, the source's
+  ``title``, ``author``, ``created_at``, ``packages`` and ``thread_ref``, and the review's
+  ``what``, ``decisions``, ``direction``, ``summary`` and ``comments``, which the Bots
+  page's table reads, ``core.bots.review_table``); the change's cursor
   is the last revision with a ``done`` one (``review.cursor``);
 - ``class_change`` ``{class, change, why, by, entry, send}`` — a reply class became
   automatic (``change`` ``approved``, ``by`` ``person``) or stopped being so (``demoted``,

@@ -5,7 +5,8 @@
  * checked, what waits for the person and its headline measure), one Bot's page (definition, goal, policy, acceptance, the SOP and scripts
  * as they are now with their hashes, status, its ledger summary, open loops, its watch
  * list, its weekly report, and the reply classes it may send itself with their evidence
- * and its automatic replies), a review Bot's published comments, and every Brain's
+ * and its automatic replies), a review Bot's published comments and its reviewed changes
+ * (the person's own read, sent with the caller key), and every Brain's
  * visibility mark. Changes (policy, goal,
  * the watch list, accept with the hashes shown, declining a proposed SOP, adding or
  * removing an input, closing what the Bot asked, an open loop or something it keeps track of,
@@ -126,6 +127,60 @@ export interface PublishedComment {
   revision: number;
   ref: string;
   at: string;
+}
+
+/** What the person should do about a reviewed change, computed by rule in the backend
+ *  (core/bots/review_table.advice): never a model's opinion. */
+export type ReviewAdvice = 'fix_after_merge' | 'wait' | 'dont_approve' | 'approve' | 'none';
+/** A Bot comment's state now: fixed, open (the source says not fixed), kept (not written
+ *  on the change) or unknown (no live state for it). */
+export type FindingState = 'open' | 'fixed' | 'kept' | 'unknown';
+
+export interface ReviewFinding {
+  severity: string | null;
+  title: string;
+  file: string;
+  line: number | null;
+  end_line: number | null;
+  body: string;
+  blocking: boolean;
+  ref: string | null;
+  /** the revision it was written on (a finding of an earlier revision may still be open) */
+  revision: number | null;
+  state: FindingState;
+}
+
+/** One change a review Bot reviewed lately (GET /bots/{id}/reviews), its latest review. */
+export interface ReviewedChange {
+  change: string;
+  source: string;
+  url: string;
+  revision: number;
+  created_at: string | null;
+  reviewed_at: string;
+  title: string;
+  packages: string[];
+  author: string;
+  what: string;
+  decisions: string[];
+  direction: { fit: 'aligned' | 'concern' | 'conflict' | 'duplicate'; why: string } | null;
+  summary: string;
+  view: string | null;
+  findings: ReviewFinding[];
+  for_you: Array<{ severity: string; title: string; file: string; line: number; end_line: number; body: string }>;
+  blocking_open: number;
+  status: 'open' | 'merged' | 'abandoned';
+  approved: boolean;
+  /** false: the state is what the records last saw (``live_error`` says why) */
+  live: boolean;
+  live_error: string;
+  advice: ReviewAdvice;
+}
+
+export interface ReviewTable {
+  days: number;
+  rows: ReviewedChange[];
+  counts: { reviewed: number; need_you: number; approve: number; done: number };
 }
 
 export interface WakeRecord {
@@ -514,6 +569,17 @@ export const botsService = {
   async demoteClass(id: string, classId: string, why: DemoteWhy, send?: string): Promise<void> {
     await api.post(`/bots/${enc(id)}/reply-classes/${enc(classId)}/demote`,
       send ? { why, send } : { why });
+  },
+  /** A review Bot's changes of the last *days* days with their state read live (the
+   *  person's own read: it sends the caller key, services/callerKey.ts). */
+  async reviews(id: string, days = 7): Promise<ReviewTable> {
+    const data = (await api.get<ReviewTable>(`/bots/${enc(id)}/reviews`,
+      { params: { days }, callerKeyOnRead: true })).data;
+    return {
+      days: data?.days ?? days,
+      rows: Array.isArray(data?.rows) ? data.rows : [],
+      counts: data?.counts ?? { reviewed: 0, need_you: 0, approve: 0, done: 0 },
+    };
   },
   /** The comments a review Bot published in the person's name, newest first, last 30 days. */
   async publishedComments(id: string): Promise<PublishedComment[]> {

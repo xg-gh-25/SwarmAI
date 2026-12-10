@@ -53,10 +53,13 @@ sends only the reader's ``FACT_KEYS``).
 adapter may set ``WORK = "review"`` (absent: ``"reply"``, everything above). ``work_of``
 says which. A review input's thread is one revision of one change
 (``id = "<source>:<change>@<revision>"``, ``ref = {source, change, revision, packages,
-url}``, ``facts = {author, status, files, source}``) and its adapter has, besides
+url}``, ``facts = {author, status, files, source, created_at}``, ``created_at`` the change's
+creation time as an ISO time when the source gives it, and ``title`` the change's title) and its adapter has, besides
 ``pending``: ``fetch(thread, into)``, ``post_drafts(thread, comments)`` (a list of
 ``ReviewComment``), ``publish_drafts(thread, refs)``, ``poll()`` with ``POLL_EVERY_S`` and
-optionally ``comment_states(thread, refs)``, ``own_drafts(thread)`` (the refs of the
+optionally ``comment_states(thread, refs)``, ``change_state(thread)`` -> ``{"status":
+"open" | "merged" | "abandoned", "approved": bool}`` (the change now, for the Bots page's
+table, ``core.bots.review_table``), ``own_drafts(thread)`` (the refs of the
 person's unpublished comments there, checked against the Bot's before it publishes),
 ``package_links(thread)`` (links a comment may keep), ``resolve_comments(thread, refs)`` ->
 ``{ref: "resolved" | "not done: <why>" | "unknown: <why>"}`` (resolve the Bot's own
@@ -408,6 +411,12 @@ class ReviewSources:
         if not callable(fn):
             return {}
         return dict(await fn(thread, refs))
+
+    async def change_state(self, thread: BotThread) -> Optional[dict]:
+        """The change's state now from the thread's source (an optional
+        ``change_state(thread)``); None when the source cannot say."""
+        fn = getattr(self._source(thread), "change_state", None)
+        return None if not callable(fn) else dict(await fn(thread))
 
     def package_links(self, thread: BotThread) -> list[str]:
         """The links of the change's own packages a comment may keep (an optional

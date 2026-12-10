@@ -40,6 +40,15 @@ it cannot be built").
   Bot commented on a change it follows it until it is merged, abandoned or approved: each
   later revision's review sees its own open comments, and an author's reply under one
   wakes a follow-up that may resolve it (crux; GitHub cannot resolve here).
+  The `REVIEW` block has three optional fields that are kept only in the Bot's record,
+  never written on the change: `what` (one sentence: what the change does), `decisions`
+  (at most 5 short strings: the key decisions it makes) and `direction`
+  (`{"fit": "aligned" | "concern" | "conflict" | "duplicate", "why": "<one sentence>"}`,
+  judged against the Brains' decisions and non-goals and the other changes the prompt
+  lists; `duplicate` names the other change in `why`). SwarmAI's own review preamble
+  already asks for them, so a method may ask for them too but need not. The Bot's Work
+  page shows them per change with the change's state now and an advice computed by rule
+  (wait, don't approve, can approve, fix after merge).
 - **Triggers** (when it wakes): `{input: <one of its inputs>}` (new items arrived) and
   `{timer: "HH:MM"}` (every day at that local time). One or more.
 - **Actions** (what it may do): `draft_reply`, `create_todo`, `close_aware_item`,

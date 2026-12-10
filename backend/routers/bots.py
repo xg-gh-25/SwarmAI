@@ -8,7 +8,10 @@ accepted, not declined, and not one whose escalation the person closed), and the
 classes with their evidence and the Bot's automatic replies, ``executor.reply_class_view``,
 each last change with a reason code ``why_code``), ``GET /api/bots/brain-visibility``
 (every Brain's mark), ``GET /api/bots/review-sources`` (each code-review source, whether
-it is set up here and its last health report, never an option or a secret). Each card says where the Bot runs (``home``: core/bots/runtime's
+it is set up here and its last health report, never an option or a secret). One read is
+the person's only: ``GET /api/bots/{id}/reviews?days=7`` (a review Bot's reviewed changes
+with their state read live from the review sources with the person's own logins, and the
+advice, ``core.bots.review_table``; 403 for anyone else). Each card says where the Bot runs (``home``: core/bots/runtime's
 check, every unmet need in words) and what it delegates. A read never waits on a machine:
 a Bot whose home is another place and whose last check is older than CHECK_FRESH_S gets
 a check started in the background (never on the event loop's pools), and the card shows
@@ -806,6 +809,19 @@ async def kept_comments(bot_id: str) -> dict:
     from core.bots import ledger, review
     records = await _nav(ledger.read_ledger, bot_id)
     return {"comments": review.kept_comments(records)}
+
+
+@router.get("/{bot_id}/reviews")
+async def reviewed_changes(bot_id: str, request: Request, days: int = 7) -> dict:
+    """The table on a review Bot's Work page (``core.bots.review_table``): one row per
+    change it reviewed in the last *days* days (1-30), newest first, with the change's state
+    read live from its review source and the advice computed by rule. Only the person: it
+    reads with the person's own review-system logins (module docstring)."""
+    _the_person(request, "reading a Bot's reviewed changes")
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import ledger, review_table
+    records = await _nav(ledger.read_ledger, bot_id)
+    return await review_table.rows(records, days=days)
 
 
 @router.put("/{bot_id}/policy")

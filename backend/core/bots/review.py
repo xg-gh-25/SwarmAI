@@ -19,7 +19,10 @@ order. Each thread:
    reading only that folder, the ``internal-ok`` Brains the policy reads and the Bot's own
    folder. Its prompt is the accepted copy of the method (``store.accept``), the accepted
    SOP and the change's own text fenced as untrusted data, with one recall per Brain by
-   the change's title. ``owner-only`` Brains and the person's own facts never enter it.
+   the change's title, and the other changes of the same source sharing a package with it
+   that this Bot reviewed in the last 7 days or that this wake reviews (``other_changes``:
+   id, title, what; fenced too), so a duplicate can be named. ``owner-only`` Brains and the
+   person's own facts never enter it.
 4. **The REVIEW block** (``parse_review``), checked here, every check deterministic
    (§3.3): a block naming another change or revision is void as a whole; a finding on a
    file the change does not touch, or with a line that is not a positive whole number, is
@@ -43,7 +46,11 @@ order. Each thread:
    any text check. A finding of confidence 7 or
    more becomes a comment, 5 or 6 only a line of the person's message and its text in the
    record, 4 or less is dropped. The Bot's view goes only into the review-level comment,
-   marked as the Bot's.
+   marked as the Bot's. Three optional fields are for the person only and never written on
+   the change (``_for_the_record``): ``what`` (one sentence), ``decisions`` (at most
+   ``MAX_DECISIONS``) and ``direction`` (``{"fit": one of FITS, "why"}``), each cleaned and
+   bounded as the texts above; one the redactor would change, or a ``fit`` not in ``FITS``,
+   is left out and counted in ``dropped``.
 5. **The actions** (§3.4, §3.5), each decided by ``policy.decide``: ``draft_review`` writes
    the review-level comment and the comments as drafts on exactly this revision
    (``post_drafts``), and the refs it returns are recorded at once (a ``review`` record,
@@ -59,7 +66,13 @@ order. Each thread:
    again. ``person``: no code path publishes. Nothing anywhere approves a change. Every
    comment ends with a signature line naming the Bot.
 6. **The record**: one ``review`` ledger record (``stage: done``) per thread with
-   ``outcome`` ``done`` / ``failed``; the change's cursor (``cursor``: the last revision
+   ``outcome`` ``done`` / ``failed``, holding what the source says of the change
+   (``source_facts``: ``title``, ``author``, ``created_at``, ``packages`` and the thread's
+   ``thread_ref``; a failed one too) and, for a done one, clean and silent ones included,
+   ``what``, ``decisions``, ``direction``, the ``summary`` and the checked comments
+   (``comments``: ``severity``, ``title``, ``file``, ``line``, ``end_line``, ``body``,
+   ``blocking``, the ``ref`` its draft got or None when nothing was written, ``published``),
+   which the Bots page's table reads (``core.bots.review_table``); the change's cursor (``cursor``: the last revision
    reviewed per ``<source>:<change>``) advances only with a ``done`` one, so a review that
    failed is the only one tried again.
 
@@ -104,9 +117,10 @@ and merged changes (``fixed_share_open`` / ``fixed_share_merged``, from the sour
 Public: ``REVIEW_PREAMBLE``, ``ReviewFailed``, ``ReviewOutcome``, ``change_key``,
 ``cursor``, ``reviewable``, ``parse_review``, ``strip_links``, ``review_threads``,
 ``review_dir``, ``measures``, ``input_measures``, ``published_comments``, ``kept_comments``,
-``signature``, ``TicketQuotes``, ``written_refs``, ``open_refs``, ``own_comments``, ``settled_refs``,
+``signature``, ``TicketQuotes``, ``source_facts``, ``other_changes``, ``record_ref``,
+``written_refs``, ``open_refs``, ``own_comments``, ``settled_refs``,
 ``following``, ``stopped``, ``followed``, ``is_follow_up``, ``follow_up_id``,
-``COMMENT_MIN``, ``TELL_MIN``, ``QUOTE_WORDS``, ``STABLE_S``, ``SILENT_REASON``.
+``COMMENT_MIN``, ``TELL_MIN``, ``QUOTE_WORDS``, ``STABLE_S``, ``SILENT_REASON``, ``FITS``.
 """
 from __future__ import annotations
 
@@ -156,6 +170,15 @@ NAME_CHARS = 80
 QUOTE_WORDS = 8
 #: where ``fetch`` writes the tickets the change's title names (design §8)
 TICKETS_DIR = "tickets"
+#: the bounds of the REVIEW block's fields kept only in the record (module docstring, 4.)
+WHAT_CHARS = 300
+DECISION_CHARS = 200
+MAX_DECISIONS = 5
+#: what ``direction.fit`` may say
+FITS = ("aligned", "concern", "conflict", "duplicate")
+#: the other changes a review prompt lists, to judge a duplicate (``other_changes``)
+OTHERS_DAYS = 7
+MAX_OTHERS = 30
 SEVERITIES = ("blocking", "non-blocking", "suggestion", "nitpick")
 VIEWS = ("looks-good", "has-blocking", "comments")
 _VIEW_WORDS = {"looks-good": "looks good", "has-blocking": "has blocking issues",
@@ -176,7 +199,15 @@ REVIEW_PREAMBLE = (
     '"confidence": <1-10>, "file": "<package>:<path>", "line": <n>, "end_line": <n>, '
     '"title": "...", "body": "...", "source": "<path>:<line>"}], '
     '"resolved": [{"ref": "<ref of one of your own open comments>", "why": "<what fixed it, '
-    'or the reply\'s reason>"}]}.\n'
+    'or the reply\'s reason>"}], '
+    '"what": "<one sentence: what the change does>", '
+    '"decisions": ["<a key decision the change makes>", "... at most 5, each short"], '
+    '"direction": {"fit": "aligned | concern | conflict | duplicate", "why": "<one sentence>"}}.\n'
+    "what, decisions and direction are for the person only and never written on the change. "
+    "Judge direction against the decisions and non-goals of the Brains below and the other "
+    "changes listed below: concern when it may not fit, conflict when it goes against a "
+    "decision or a non-goal, duplicate when another listed change already does the same "
+    "(name that change's id in why).\n"
     "Put one of your own open comments (listed below when there are any) in resolved only "
     "when the files now fix what it says, or a reply under it gives a reason that holds; "
     "never write a finding that one of them already says.\n\n"
@@ -792,6 +823,13 @@ class ReviewOutcome:
     dropped: dict[str, int] = field(default_factory=dict)
     blocking: int = 0
     resolved: list[dict] = field(default_factory=list)
+    #: one per comment, in the same order: what the record keeps of it (``severity``,
+    #: ``title``, ``file``, ``line``, ``end_line``, ``body``, ``blocking``)
+    findings: list[dict] = field(default_factory=list)
+    #: kept only in the record (module docstring, 4.)
+    what: str = ""
+    decisions: list[str] = field(default_factory=list)
+    direction: Optional[dict] = None
 
 
 def _int(value: Any) -> Optional[int]:
@@ -835,6 +873,7 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
     def drop(why: str) -> None:
         dropped[why] = dropped.get(why, 0) + 1
     comments: list[ReviewComment] = []
+    findings: list[dict] = []
     told: list[dict] = []
     blocking = 0
     raw = block.get("findings") if isinstance(block.get("findings"), list) else []
@@ -892,6 +931,8 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
             blocking += 1
         comments.append(ReviewComment(body=composed, file=file_, line=line, end_line=end,
                                       blocking=severity == "blocking"))
+        findings.append({"severity": severity, "title": title, "file": file_, "line": line,
+                         "end_line": end, "body": text_, "blocking": severity == "blocking"})
     if len(raw) > MAX_FINDINGS:
         dropped["over the limit"] = len(raw) - MAX_FINDINGS
     summary = _clean(block.get("summary"), prefixes, SUMMARY_CHARS)
@@ -914,8 +955,53 @@ def parse_review(text: str, thread: BotThread, *, prefixes: list[str],
             continue
         why = " ".join(_clean(entry.get("why"), prefixes, WHY_CHARS).split())
         resolved.append({"ref": ref, "why": "" if why and _redacts(why) else why})
+    what, decisions, direction = _for_the_record(block, prefixes, drop)
     return ReviewOutcome(view=view, summary=summary, comments=comments, told=told,
-                         dropped=dropped, blocking=blocking, resolved=resolved)
+                         dropped=dropped, blocking=blocking, resolved=resolved,
+                         findings=findings, what=what, decisions=decisions, direction=direction)
+
+
+def _line(value: Any, prefixes: list[str], limit: int) -> str:
+    """One line of model text for the record: cleaned as a comment is (``_clean``)."""
+    return " ".join(_clean(value, prefixes, limit).split()) if isinstance(value, str) else ""
+
+
+def _for_the_record(block: dict, prefixes: list[str], drop) -> tuple[str, list[str], Optional[dict]]:
+    """The REVIEW block's ``what``, ``decisions`` and ``direction`` (module docstring, 4.),
+    each cleaned and bounded as the other texts are; one the credential redactor would
+    change, or a ``direction`` whose ``fit`` is not one of ``FITS``, is left out and
+    counted. They are never written on the change, so no ticket-quote check applies."""
+    what = _line(block.get("what"), prefixes, WHAT_CHARS)
+    if what and _redacts(what):
+        what = ""
+        drop("what looked like a credential")
+    decisions: list[str] = []
+    raw = block.get("decisions") if isinstance(block.get("decisions"), list) else []
+    for item in raw:
+        text = _line(item, prefixes, DECISION_CHARS)
+        if not text:
+            continue
+        if _redacts(text):
+            drop("a decision looked like a credential")
+            continue
+        if len(decisions) == MAX_DECISIONS:
+            drop("decisions over the limit")
+            continue
+        decisions.append(text)
+    direction = None
+    raw_dir = block.get("direction")
+    if isinstance(raw_dir, dict):
+        fit = raw_dir.get("fit")
+        why = _line(raw_dir.get("why"), prefixes, WHY_CHARS)
+        if fit not in FITS:
+            drop("direction with an unknown fit")
+        elif why and _redacts(why):
+            drop("direction looked like a credential")
+        else:
+            direction = {"fit": fit, "why": why}
+    elif raw_dir is not None:
+        drop("direction with an unknown fit")
+    return what, decisions, direction
 
 
 def _top_comment(outcome: ReviewOutcome, bot_name: str) -> ReviewComment:
@@ -934,7 +1020,8 @@ def _top_comment(outcome: ReviewOutcome, bot_name: str) -> ReviewComment:
 
 def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: BotThread,
              description: str, files: list[dict], units: list[dict], roots: list[str],
-             folder: Path, today: Any, own: Optional[list[dict]] = None) -> str:
+             folder: Path, today: Any, own: Optional[list[dict]] = None,
+             others: Optional[list[dict]] = None) -> str:
     from core.inbox.prompts import ExternalFence
     ref, facts = thread.ref or {}, thread.facts or {}
     change = json.dumps({"change": ref.get("change"), "revision": ref.get("revision"),
@@ -946,7 +1033,8 @@ def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: Bo
     unit_text = "\n\n".join(f"[Brain {u['brain']} · unit {u['unit']}]\n{u['text']}" for u in units)
     bot_text = json.dumps({"name": bot_name}, ensure_ascii=False)
     own_text = json.dumps(own or [], ensure_ascii=False, indent=1)
-    fence = ExternalFence.for_texts([change, unit_text, fetched, bot_text, own_text])
+    others_text = json.dumps(others or [], ensure_ascii=False, indent=1)
+    fence = ExternalFence.for_texts([change, unit_text, fetched, bot_text, own_text, others_text])
     parts = [
         fence.preamble(),
         "The Bot, as its definition names it:\n" + fence.wrap(bot_text),
@@ -963,6 +1051,9 @@ def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: Bo
         ("Your own open comments on this change, from your earlier reviews (ref, revision, "
          "where, text, and the replies under each; refs are what resolved names):\n"
          + fence.wrap(own_text)) if own else "You have no open comment on this change.",
+        ("Other changes in the same packages, reviewed in the last 7 days or waiting in this "
+         "wake (for direction: is this one a duplicate of one of them?):\n" + fence.wrap(others_text))
+        if others else "No other change in the same packages was reviewed lately.",
     ]
     if is_follow_up(thread):
         parts.append(FOLLOW_UP_NOTE)
@@ -977,7 +1068,8 @@ def _brains(policy: Any, visibility, catalog: dict) -> tuple[str, ...]:
 
 async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted: dict,
                    visibility, catalog: dict, folder: Path,
-                   own_refs: Optional[list[str]] = None) -> tuple[Any, dict, list[dict], list[dict], list[str]]:
+                   own_refs: Optional[list[str]] = None,
+                   others: Optional[list[dict]] = None) -> tuple[Any, dict, list[dict], list[dict], list[str]]:
     """Fetch into *folder*, run the review session; returns ``(run, context, files, own,
     settled)``, *own* the Bot's open comments shown to it (``own_comments`` of *own_refs*),
     *settled* those of *own_refs* already fixed or gone there (``settled_refs``). Raises
@@ -1010,7 +1102,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     sop = str(((accepted or {}).get("sop") or {}).get("text") or "")
     message = _message(bot_name=ctx.definition.name, goal=goal, sop=sop, method_text=method_text,
                        thread=thread, description=description, files=files, units=units,
-                       roots=roots, folder=folder, today=ctx.today, own=own)
+                       roots=roots, folder=folder, today=ctx.today, own=own, others=others)
     context = {"brains": [{"brain": b, "visibility": visibility(b)} for b in brains],
                "units": [{k: u[k] for k in ("brain", "unit", "path", "line", "visibility")}
                          for u in units],
@@ -1089,7 +1181,8 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
         try:
             row = await _one(ctx, thread, adapter=adapter, accepted=accepted, goal=goal,
                              earlier=[r for r in earlier if r.get("thread") == thread.id],
-                             visibility=visibility, catalog=catalog, records=seen)
+                             visibility=visibility, catalog=catalog, records=seen,
+                             others=other_changes(thread, seen, threads))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — one change never stops the next
@@ -1103,6 +1196,21 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
     return rows, failures
 
 
+def source_facts(thread: BotThread) -> dict:
+    """What a finished review record keeps of the change from its source, never from the
+    model (module docstring, 6.): its title, author, creation time, packages and the
+    thread's whole ``ref`` (``thread_ref``: what a later live read of it needs)."""
+    ref, facts = thread.ref or {}, thread.facts or {}
+    packages = ref.get("packages") if isinstance(ref.get("packages"), list) else []
+    created = facts.get("created_at")
+    return {"title": str(thread.title or "")[:TITLE_CHARS] or None,
+            "author": str(facts.get("author") or "")[:NAME_CHARS] or None,
+            "created_at": created if isinstance(created, str) and created else None,
+            "packages": [str(p) for p in packages],
+            "thread_ref": {k: v for k, v in ref.items() if isinstance(v, (str, int, list, type(None)))
+                           and not isinstance(v, bool)}}
+
+
 async def _final(ctx, thread: BotThread, **fields: Any) -> dict:
     ref = thread.ref or {}
     return await ctx.arecord("review", stage="done", thread=thread.id, key=change_key(thread),
@@ -1110,7 +1218,43 @@ async def _final(ctx, thread: BotThread, **fields: Any) -> dict:
                              revision=_revision(thread), url=ref.get("url"),
                              status=(thread.facts or {}).get("status"),
                              pending_at=(thread.facts or {}).get("pending_at"),
-                             wake=ctx.wake_id, **fields)
+                             wake=ctx.wake_id, **{**source_facts(thread), **fields})
+
+
+def other_changes(thread: BotThread, records: list[dict], threads: list[BotThread],
+                  now: Optional[datetime] = None) -> list[dict]:
+    """The other changes a review of *thread* is shown to judge a duplicate (module
+    docstring, 3.): of the same source and sharing a package with it (another package's
+    change may be another audience's, a private repository's beside a public one), this
+    Bot's done reviews of the last ``OTHERS_DAYS`` days (the newest of each change) and
+    this wake's other threads; at most ``MAX_OTHERS``, ``[{id, title, what, status}]`` (``id``
+    the change's: never ``change``, the key that names the change under review).
+    Their text is the authors' and the earlier reviews': data, fenced in the prompt."""
+    ref = thread.ref or {}
+    source, key = ref.get("source"), change_key(thread)
+    mine = {str(p).casefold() for p in ref.get("packages") or ()}
+    if not mine:
+        return []
+    since = (now or datetime.now(timezone.utc)) - timedelta(days=OTHERS_DAYS)
+    out: dict[str, dict] = {}
+    for r in _review_records(records):
+        if r.get("stage") != "done" or r.get("outcome") != "done" or _pos(r.get("follow")) \
+                or r.get("source") != source or r.get("key") == key or not isinstance(r.get("key"), str):
+            continue
+        at = _when(r.get("at"))
+        if at is None or at < since or not mine & {str(p).casefold() for p in r.get("packages") or ()}:
+            continue
+        out.pop(r["key"], None)
+        out[r["key"]] = {"id": r.get("change"), "title": str(r.get("title") or "")[:TITLE_CHARS],
+                         "what": str(r.get("what") or "")[:WHAT_CHARS], "status": r.get("status")}
+    for t in threads:
+        tref = t.ref or {}
+        if change_key(t) == key or tref.get("source") != source or change_key(t) in out \
+                or not mine & {str(p).casefold() for p in tref.get("packages") or ()}:
+            continue
+        out[change_key(t)] = {"id": tref.get("change"), "title": str(t.title or "")[:TITLE_CHARS],
+                              "what": "", "status": (t.facts or {}).get("status")}
+    return list(out.values())[-MAX_OTHERS:]
 
 
 def _bar(ctx) -> Any:
@@ -1204,7 +1348,7 @@ async def _resolve(ctx, thread: BotThread, adapter: Any, plan: list[dict], *, fa
 
 async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: str,
                earlier: list[dict], visibility, catalog: dict,
-               records: Optional[list[dict]] = None) -> dict:
+               records: Optional[list[dict]] = None, others: Optional[list[dict]] = None) -> dict:
     from core import executors
     from core.bots.policy import ALLOW, HOLD, INTERNAL_OK, decide
     # the records so far, shared by the wake's threads: what this one writes is appended, so
@@ -1231,6 +1375,10 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
     plan: list[dict] = []
     replies_seen: list[str] = []
     silent = False
+    #: what the record keeps for the Bots page's table (module docstring, 6.)
+    noted: dict = {"what": "", "decisions": [], "direction": None, "summary": ""}
+    #: the checked comments, each with the ref its draft got (None: not written on the change)
+    written: list[dict] = []
     first_seen = next((r.get("first_seen") for r in earlier if r.get("first_seen")), None) \
         or datetime.now(timezone.utc).isoformat()
     if prior is not None:
@@ -1244,6 +1392,8 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
         blocking_refs = [str(x) for x in prior["blocking_refs"]] \
             if isinstance(prior.get("blocking_refs"), list) else None
         replies_seen = [str(x) for x in prior.get("replies_seen") or []]
+        noted = {k: prior.get(k, v) for k, v in noted.items()}
+        written = [dict(c) for c in prior.get("comments") or [] if isinstance(c, dict)]
     else:
         try:
             folder = await _folder(ctx, thread)
@@ -1254,7 +1404,7 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
             run, context, files, shown, settled = await _session(
                 ctx=ctx, thread=thread, adapter=adapter, goal=goal, accepted=accepted,
                 visibility=visibility, catalog=catalog, folder=folder,
-                own_refs=open_refs(records, change_key(thread)))
+                own_refs=open_refs(records, change_key(thread)), others=others)
             # the tickets read before the folder goes: no comment may quote one (§3.3)
             tickets = await executors.run_in("bots", _tickets, folder)
             # off the event loop: its checks are plain CPU work over model-written text
@@ -1276,6 +1426,9 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
             raise ReviewFailed("an owner-only Brain reached a review")
         view, n_comments = outcome.view, len(outcome.comments)
         told = outcome.told
+        noted = {"what": outcome.what, "decisions": list(outcome.decisions),
+                 "direction": outcome.direction, "summary": outcome.summary}
+        written = [{**f, "ref": None} for f in outcome.findings]
         plan = outcome.resolved
         replies_seen = sorted({r["ref"] for c in shown for r in c["replies"] if r.get("ref")})
         refs = []
@@ -1301,13 +1454,16 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
                     return _row(thread, outcome="failed", view=view, reason=why)
                 # which of its comments are blocking: never the Bot's to resolve (``_resolve``)
                 blocking_refs = [ref for ref, c in zip(refs, comments) if c.blocking]
+                # each comment's ref: the drafts start with the review-level comment
+                written = [{**f, "ref": refs[i + 1] if i + 1 < len(refs) else None}
+                           for i, f in enumerate(outcome.findings)]
                 # the refs before anything else: a review run again reuses them (§3.4)
                 await ctx.arecord("review", stage="drafted", thread=thread.id, key=change_key(thread),
                                   revision=_revision(thread), refs=refs, view=view,
                                   blocking_refs=blocking_refs,
                                   findings=n_comments, for_you=told, decided_on=record,
                                   resolve=plan, replies_seen=replies_seen,
-                                  top_ref=refs[0] if refs else None,
+                                  top_ref=refs[0] if refs else None, comments=written, **noted,
                                   first_seen=first_seen, wake=ctx.wake_id)
                 draft["result"] = f"{len(refs)} draft(s)"
             elif decision.verdict == HOLD:
@@ -1386,7 +1542,8 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
                  resolved=resolved, replies_seen=replies_seen, own_open=len(shown), settled=settled,
                  blocking_refs=blocking_refs if refs else None,
                  top_ref=refs[0] if refs else None,
-                 follow=_follow_n(thread) or None))
+                 follow=_follow_n(thread) or None, **noted,
+                 comments=[{**c, "published": bool(published and c.get("ref"))} for c in written]))
     held = sum(1 for r in resolved if r["result"].startswith("kept for you"))
     # the person hears of a review that waits for them: drafts to publish, findings only for
     # them, a publish that did not go, drafting or resolving kept for them
@@ -1508,9 +1665,7 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
         if r.get("stage") != "done" or not r.get("published") or at is None or at < since:
             continue
         refs = [str(x) for x in r.get("refs") or []]
-        thread = _T(id=str(r.get("thread") or ""), input="code_review",
-                    ref={"source": r.get("source"), "change": r.get("change"),
-                         "revision": r.get("revision"), "url": r.get("url")})
+        thread = _T(id=str(r.get("thread") or ""), input="code_review", ref=record_ref(r))
         try:
             got = await REVIEW_SOURCES.comment_states(thread, refs)
         except Exception:  # noqa: BLE001 — that change's comments are not counted
@@ -1518,6 +1673,17 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
             continue
         states.update({str(k): bool(v) for k, v in got.items() if str(k) in refs})
     return measures(records, states, now)
+
+
+def record_ref(record: dict) -> dict:
+    """The thread ``ref`` a later read about *record*'s change uses: the one it kept
+    (``thread_ref``, ``source_facts``), else what an older record has (source, change,
+    revision, url)."""
+    kept = record.get("thread_ref")
+    if isinstance(kept, dict) and kept.get("source") and kept.get("change"):
+        return dict(kept)
+    return {"source": record.get("source"), "change": record.get("change"),
+            "revision": record.get("revision"), "url": record.get("url")}
 
 
 def kept_comments(records: list[dict], now: Optional[datetime] = None,
