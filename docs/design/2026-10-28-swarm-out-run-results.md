@@ -184,7 +184,7 @@ Hive 上的 run 可能是 pipeline、native coding（直接改代码、跑测试
 ### 4.4 任务带上的仓库
 
 **派发带一个结构化的仓库列表。** `dispatch(hive, title, task, repos=[{url, ref}])`，`ref` 可省（用远端默认分支）。命令行加 `--repo URL[@ref]`，可以写多次。s_swarm-out skill 改为：任务要改代码时，把仓库写进 `--repo`，不只写在正文里。
-- 校验（本机和 Hive 两边都做）：只接受 `https://` 和 `git@host:owner/name` 两种形式，不接受 `file://`、本机路径和带用户名密码的 URL，每个任务最多 10 个，`ref` 只能是分支名或 tag 的字符集。
+- 校验（本机和 Hive 两边都做）：只接受 `https://`、`git@host:owner/name` 和 `ssh://[user@]host[:port]/owner/name` 三种形式（`ssh://` 后加：内部和自建的 git 主机用这种写法；三种写法的同一主机和路径是同一个仓库，端口和 ssh 用户名不算进去），不接受 `file://`、本机路径和带用户名密码的 URL，每个任务最多 10 个，`ref` 只能是分支名或 tag 的字符集。
 - 每个仓库在 Hive 上的目录由 URL 算出：`Hive/repos/<host>/<owner>/<name>`，相对 Hive 的工作区。本机和 Hive 用同一个函数算（新函数 `core/task_repos.repo_dir`），所以本机写进任务说明的目录和 Hive 记录的目录一定一致。
 
 **谁拉：Hive 上的 agent 拉，daemon 不拉。** 派发时 daemon 要在 60 秒内给出 session id（`SESSION_ID_WAIT_S`），大仓库 clone 不完。凭据问题（私有仓库要不要 token、token 放哪）留在会话里，agent 遇到时可以提问，和现在一样。所以任务说明的开头多一段，由本机按 `repos` 生成："这个任务用到下面的仓库：URL @ ref → 放在 `Hive/repos/...`。目录不存在就 clone，存在就 fetch 并切到这个 ref。改代码只在这些目录里改。"

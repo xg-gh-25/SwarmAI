@@ -62,6 +62,8 @@ def _verdict(command, cwd):
     "git push --all origin",
     "git push mirror main",
     "git push https://github.com/acme/widget.git main",
+    "git push ssh://git@github.com/acme/widget.git main",
+    "git push ssh://jane@github.com:22/acme/widget main",
     "git status && git push origin main",
     "git -c alias.p=push p",
     "git push origin 'refs/heads/*:refs/heads/*'",
@@ -94,6 +96,27 @@ def test_a_worktree_of_the_repo_is_routed_too(repo, tmp_path):
 ])
 def test_other_pushes_are_unchanged(repo, command):
     assert _verdict(command, repo) is None
+
+
+def test_an_ssh_url_origin_is_one_repository_across_its_worktrees(tmp_path, monkeypatch):
+    # an internal git host's ssh://host:port/path origin: a session worktree reads its
+    # main checkout's grant (the grant is keyed by the origin, not by the checkout)
+    r = tmp_path / "internal"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
+    _g(r, "remote", "add", "origin", "ssh://git.example.com:2222/pkg/Widget")
+    _g(r, "remote", "add", "scp", "git@git.example.com:pkg/Widget.git")
+    (r / "a").write_text("a")
+    _g(r, "add", "-A")
+    _g(r, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "a")
+    r = r.resolve()
+    monkeypatch.setattr(ship_ledger, "bound_repos", lambda: [(r, "main")])
+    ship_policy.set_grant(caller_identity.PERSON, r, "auto", "main")
+    assert "ship now" in _verdict("git push origin main", r)
+    assert "ship now" in _verdict("git push scp main", r)
+    assert _verdict("git push ssh://git.example.com:2222/pkg/Other main", r) is None
+    wt = tmp_path / "wt"
+    _g(r, "worktree", "add", "-q", "-b", "session/x", str(wt))
+    assert "ship now" in _verdict("git push origin HEAD:main", wt)
 
 
 def test_a_bare_push_on_another_branch_is_unchanged(repo):

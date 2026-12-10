@@ -851,3 +851,26 @@ def test_a_pass_with_no_reader_that_may_run_chooses_the_settings_once(w, monkeyp
     assert not (w.repo / "PWNED").exists()
     assert ship_ci.load_record(w.repo)["pending"][tip]["problems"] == [ship_ci.COMMAND_READER_WAITS]
     assert [r["sha"] for r in ship_ci.open_reds()] == [red]
+
+
+def test_a_ci_record_kept_under_the_path_key_moves_with_its_red_logs(tmp_path):
+    # an ssh:// origin was keyed by its checkout's path before core/task_repos read that
+    # form: its reds (floor 5 reads them) and their logs are carried over, never lost
+    r = tmp_path / "internal"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
+    r = r.resolve()
+    with ship_ci._update(r) as rec:
+        rec["reds"]["a" * 40] = {"branch": "main"}
+    path_key = rec["key"]
+    old_logs = ship_ci._logs_dir(path_key, "a" * 40)
+    old_logs.mkdir(parents=True)
+    (old_logs / "ci.log").write_text("red\n")
+    _g(r, "remote", "add", "origin", "ssh://git.example.com:2222/pkg/Internal")
+    got = ship_ci.load_record(r)
+    assert "a" * 40 in got["reds"] and got["key"] == ship_ledger.repo_key(r) != path_key
+    with ship_ci._update(r) as rec:
+        assert "a" * 40 in rec["reds"]
+    key = ship_ledger.repo_key(r)
+    assert ship_ci.record_path(r).is_file() and not (ship_ledger.state_dir() / f"{path_key}.ci.json").exists()
+    assert (ship_ci._logs_dir(key, "a" * 40) / "ci.log").read_text() == "red\n"
+    assert json.loads(ship_ci.record_path(r).read_text())["key"] == key

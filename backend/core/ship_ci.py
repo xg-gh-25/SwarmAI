@@ -198,10 +198,13 @@ def load_record(repo: "str | Path") -> dict:
     """*repo*'s CI record as written (an absent or unreadable one reads empty)."""
     real = Path(os.path.realpath(str(repo)))
     key = ship_ledger.repo_key(real)
+    ek = ship_ledger.earlier_key(real, key)
     try:
-        return _parse(ship_ledger.state_dir() / f"{key}.ci.json") or _empty(real, key)
+        rec = ship_ledger.read_moving(_parse, ship_ledger.state_dir() / f"{key}.ci.json",
+                                      ship_ledger.state_dir() / f"{ek}.ci.json" if ek else None)
     except ValueError:
         return _empty(real, key)
+    return {**rec, "key": key} if rec else _empty(real, key)
 
 
 @contextmanager
@@ -214,6 +217,12 @@ def _update(repo: "str | Path") -> Iterator[dict]:
     key = ship_ledger.repo_key(real)
     path = ship_ledger.state_dir() / f"{key}.ci.json"
     with ship_ledger._locked(f"{key}.ci"):
+        ek = ship_ledger.earlier_key(real, key)
+        if ship_ledger.move_earlier(path, ship_ledger.state_dir() / f"{ek}.ci.json" if ek else None):
+            # its pending, decided and red shas move with it, and the red logs they name
+            old_logs, new_logs = _logs_dir(ek, "x").parent, _logs_dir(key, "x").parent
+            if old_logs.is_dir() and not new_logs.exists():
+                os.replace(old_logs, new_logs)
         try:
             rec = _parse(path) or _empty(real, key)
         except ValueError as why:
@@ -223,6 +232,7 @@ def _update(repo: "str | Path") -> Iterator[dict]:
             logger.warning("ship_ci: %s unreadable (%s); set aside as %s", path.name, why, aside.name)
             rec = _empty(real, key)
         before = json.dumps(rec, sort_keys=True)
+        rec["key"] = key                     # a moved record's red logs are under this one
         yield rec
         if json.dumps(rec, sort_keys=True) != before:
             atomic_write_json(path, rec)

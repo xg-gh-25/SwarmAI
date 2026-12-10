@@ -273,6 +273,24 @@ def test_a_whole_branch_bundle_stands_in_for_an_unreachable_remote(world):
     assert _g(t, "config", "--get", "remote.origin.url") == URL
 
 
+SSH_URL = "ssh://git.example.com:2222/pkg/Lib"          # an internal git host's form
+
+
+def test_an_ssh_url_repository_is_cloned_from_the_url_it_was_given(world, monkeypatch):
+    # what PUT /api/hive/repos checks (routers/hive_brains) takes it, and the mirror and
+    # the task's clone fetch from that URL, unchanged, and read as it on the turn end
+    task_repos.parse([{"url": SSH_URL, "ref": "main", "sha": world["a"]}])
+    world["gitconfig"].write_text(f'[url "{world["remote"]}"]\n\tinsteadOf = {SSH_URL}\n')
+    order = hw.prepare(world["ws"], W1, [_repo(world["a"], url=SSH_URL)])
+    t = world["ws"] / order["repos"][0]["dir"]
+    assert _g(t, "rev-parse", "HEAD") == world["a"]
+    assert hw._mirror_rel(SSH_URL) == "git.example.com/pkg/Lib.git"
+    assert _g(hw._state() / "mirrors" / hw._mirror_rel(SSH_URL), "config", "--get", "remote.origin.url") == SSH_URL
+    assert _g(t, "config", "--get", "remote.origin.url") == SSH_URL
+    facts = _facts(world, monkeypatch, order)
+    assert facts[0]["present"] and facts[0]["origin_matches"]
+
+
 def test_the_task_text_names_the_worktrees_and_no_git_command(world):
     sha = _ship(world)
     order = hw.prepare(world["ws"], W1, [_repo(sha), _repo(sha, "read", name="docs", url=URL2)])

@@ -380,6 +380,37 @@ def test_repo_key_from_the_origin_url(tmp_path):
     assert ship_ledger.repo_key(c) != ship_ledger.repo_key(_repo(tmp_path / "x" / "c"))
 
 
+def test_repo_key_of_an_ssh_url_origin(tmp_path):
+    keys = set()
+    for i, origin in enumerate(("ssh://git.example.com:2222/pkg/Widget", "ssh://git@git.example.com/pkg/Widget.git",
+                                "git@git.example.com:pkg/Widget", "https://git.example.com/pkg/Widget")):
+        r = _repo(tmp_path / f"r{i}")
+        _g(r, "remote", "add", "origin", origin)
+        keys.add(ship_ledger.repo_key(r))
+    assert len(keys) == 1 and keys.pop().startswith("git.example.com-pkg-Widget-")
+
+
+def test_a_ledger_kept_under_the_path_key_moves_to_the_origin_key(tmp_path, monkeypatch, owners):
+    # before core/task_repos read ssh:// URLs, such an origin was keyed by the checkout's
+    # path: its ledger (landings, holds, cursors) is carried over, never started anew
+    repo = _repo(tmp_path / "r")
+    _commit(repo, "b")
+    led = ship_ledger.refresh(repo, "main")
+    earlier = ship_ledger.ledger_path(repo)
+    assert earlier.name.startswith("local-r-")
+    lid = led["landings"][-1]["id"]
+    ship_ledger.hold(repo, lid, "not sure about it")
+    _g(repo, "remote", "add", "origin", "ssh://git.example.com:2222/pkg/Widget")
+    path = ship_ledger.ledger_path(repo)
+    assert path != earlier and not path.exists()
+    assert [lg["id"] for lg in ship_ledger.load(repo)["landings"]] == [lg["id"] for lg in led["landings"]]
+    again = ship_ledger.refresh(repo, "main")
+    assert path.is_file() and not earlier.exists()
+    assert again["key"] == json.loads(path.read_text())["key"] == ship_ledger.repo_key(repo)
+    held = next(lg for lg in again["landings"] if lg["id"] == lid)
+    assert held["state"] == "held" and held["hold"]["why"] == "not sure about it"
+
+
 # ── the update API ───────────────────────────────────────────────────────────
 
 def _ledger(tmp_path, monkeypatch):
@@ -542,6 +573,17 @@ def test_one_checkout_per_ledger(tmp_path, monkeypatch, owners):
 
 # ── owners and the steward ───────────────────────────────────────────────────
 
+def test_the_steward_is_the_newest_live_owner_within_one_second(tmp_path, monkeypatch, owners):
+    # landings made in the same second: the ledger's order says which is newer
+    _r, _m, led = _ledger(tmp_path, monkeypatch)
+    only_out = [{"kind": "outside", "id": None, "session": None}]
+    for at in (5, None):
+        same = {**led, "landings": [{**lg, "at": at} for lg in led["landings"]]}
+        assert ship_ledger.steward_for(same, only_out, [asi.session_key(HIVE_OWNER), SID]) == KEY
+    split = {**led, "landings": [{**lg, "at": 1 if i == 0 else 2} for i, lg in enumerate(led["landings"])]}
+    assert ship_ledger.steward_for(split, only_out, [asi.session_key(HIVE_OWNER), SID]) == KEY
+
+
 def test_owners_of_range_and_steward(tmp_path, monkeypatch, owners):
     repo, moves, led = _ledger(tmp_path, monkeypatch)
     run_o = {"kind": "run", "id": RUN, "session": asi.session_key(RUN_OWNER)}
@@ -660,3 +702,38 @@ def test_refresh_all_refreshes_each_bound_repo(tmp_path, monkeypatch, owners):
     out = ship_ledger.refresh_all()
     assert [r["landings"] for r in out if r.get("repo") == str(good.resolve())] == [1]
     assert any(r.get("error") for r in out)
+
+
+def test_a_store_being_moved_never_reads_as_absent(tmp_path):
+    new, old = tmp_path / "new.json", tmp_path / "old.json"
+    old.write_text("{}")
+    seen = []
+
+    def parse(p):
+        seen.append(p.name)
+        if p == old:                       # renamed by a writer between the two reads
+            os.replace(old, new)
+            return None
+        return {"at": p.name} if p.exists() else None
+    assert ship_ledger.read_moving(parse, new, old) == {"at": "new.json"}
+    assert seen == ["new.json", "old.json", "new.json"]
+    assert ship_ledger.read_moving(lambda p: None, new, None) is None
+
+
+def test_scan_logs_of_the_earlier_key_are_pruned(tmp_path, monkeypatch, owners):
+    from core import ship_engine
+    repo = _repo(tmp_path / "r")
+    ship_ledger.refresh(repo, "main")
+    path_key = ship_ledger.repo_key(repo)
+    _g(repo, "remote", "add", "origin", "ssh://git.example.com:2222/pkg/Widget")
+    led = ship_ledger.refresh(repo, "main")
+    assert led["key_before"] == path_key and led["key"] == ship_ledger.repo_key(repo)
+    logs = ship_ledger.state_dir() / "scans"
+    logs.mkdir(parents=True, exist_ok=True)
+    stale = [logs / f"{path_key}-1.log", logs / f"{led['key']}-1.log"]
+    kept = logs / f"{path_key}-2.log"
+    for f in [*stale, kept]:
+        f.write_text("x")
+        os.utime(f, (1, 1))
+    ship_engine._prune_logs({**led, "ship_scans": {"k": {"exits": [{"log": str(kept)}]}}})
+    assert not any(f.exists() for f in stale) and kept.exists()

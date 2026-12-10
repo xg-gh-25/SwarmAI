@@ -72,6 +72,10 @@ _SEG = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
 _HOST = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)+"
 _HTTPS_RE = re.compile(rf"https://(?P<host>{_HOST})(?::\d{{1,5}})?/(?P<path>{_SEG}(?:/{_SEG}){{1,5}})/?")
 _SSH_RE = re.compile(rf"git@(?P<host>{_HOST}):(?P<path>{_SEG}(?:/{_SEG}){{1,5}})")
+#: a plain user name in an ``ssh://`` URL (no password, no ``%``-escape, never ``-``-led)
+_USER = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+_SSH_URL_RE = re.compile(
+    rf"ssh://(?:{_USER}@)?(?P<host>{_HOST})(?::\d{{1,5}})?/(?P<path>{_SEG}(?:/{_SEG}){{1,5}})/?")
 _REF_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,99}")
 _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 
@@ -81,11 +85,16 @@ class TaskRepoError(ValueError):
 
 
 def _split(url: str) -> tuple[str, list[str]]:
-    """(lowercase host, path segments without a trailing ``.git``) of an accepted URL."""
-    m = _HTTPS_RE.fullmatch(url) or _SSH_RE.fullmatch(url)
+    """(lowercase host, path segments without a trailing ``.git``) of an accepted URL:
+    ``https://host[:port]/owner/name``, ``git@host:owner/name`` or
+    ``ssh://[user@]host[:port]/owner/name`` (2 to 6 segments each). The port and the ssh
+    user name are not part of the identity: the three forms of one host and path are the
+    same repository."""
+    m = _HTTPS_RE.fullmatch(url) or _SSH_RE.fullmatch(url) or _SSH_URL_RE.fullmatch(url)
     if m is None:
         raise TaskRepoError(
-            f"repository {url[:120]!r} is not an https:// or git@host:owner/name URL")
+            f"repository {url[:120]!r} is not an https://host/owner/name, "
+            "git@host:owner/name or ssh://[user@]host[:port]/owner/name URL")
     segs = m.group("path").split("/")
     if segs[-1].endswith(".git"):
         segs[-1] = segs[-1][:-4]
@@ -101,8 +110,9 @@ def repo_dir(url: str) -> str:
 
 
 def _same_repo(a: str, b: str) -> bool:
-    """Two accepted URLs name the same repository (``https`` and ``git@`` forms of
-    one host/path are the same; ``.git`` and case of the host do not matter)."""
+    """Two accepted URLs name the same repository (the ``https``, ``git@`` and ``ssh://``
+    forms of one host/path are the same; ``.git``, the port, the ssh user name and the
+    case of the host do not matter)."""
     try:
         return _split(a) == _split(b)
     except TaskRepoError:
@@ -302,14 +312,11 @@ def _read_tail(path: Path) -> Optional[str]:
 
 def _origin_key(origin: str) -> str:
     """An origin URL in the form ``_split`` reads: userinfo removed from ``https://``
-    (a token clone) and ``ssh://git@host[:port]/path`` as ``git@host:path``."""
+    (a token clone); ``_split`` reads the ``git@`` and ``ssh://`` forms as they are."""
     o = origin.strip()
     m = re.fullmatch(r"https://[^/@\s]+@(.+)", o)
     if m:
         return "https://" + m.group(1)
-    m = re.fullmatch(r"ssh://git@([^/:\s]+)(?::\d{1,5})?/(.+)", o)
-    if m:
-        return f"git@{m.group(1)}:{m.group(2)}"
     return o
 
 

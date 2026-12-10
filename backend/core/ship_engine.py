@@ -938,7 +938,9 @@ def _prune_logs(led: dict) -> None:
         return
     keep = {e.get("log") for r in (led.get("ship_scans") or {}).values() if isinstance(r, dict)
             for e in r.get("exits") or () if isinstance(e, dict)}
-    for f in logs.glob(f"{led['key']}-*.log"):
+    # the key the repository had before its origin was read (ship_ledger ``earlier_key``)
+    keys = {led["key"], *([led["key_before"]] if isinstance(led.get("key_before"), str) else [])}
+    for f in (f for k in keys if k for f in logs.glob(f"{k}-*.log")):
         if str(f) not in keep and time.time() - f.stat().st_mtime > SCAN_TIMEOUT_S * 2:
             try:
                 f.unlink()

@@ -32,7 +32,9 @@ session key, the dispatch id or the run id (None for outside). A dispatch or run
 owner cannot be read keeps its kind with ``session`` None.
 
 **The ledger** is one JSON file per repository, ``state/ship/<repo-key>.json`` under the
-app data dir; the key is the repository's normalized ``origin`` URL (``repo_key``). It
+app data dir; the key is the repository's normalized ``origin`` URL (``repo_key``); a
+repository whose origin was once not read as one (an ``ssh://`` URL) was keyed by its
+checkout's path, and each store keyed so moves to the origin key (``earlier_key``). It
 belongs to one checkout (``repo``): a write through another checkout of the same origin
 is refused, and ``bound_repos`` keeps the first one it meets. The
 daemon is its only writer: every write is a read-modify-write under a per-repo lock (a
@@ -343,8 +345,9 @@ def state_dir() -> Path:
 
 def repo_key(repo: "str | Path") -> str:
     """The file name of *repo*'s ledger: its ``origin`` URL normalized as Hive repos are
-    (core/task_repos: host lowercased, ``.git`` and the https / ssh spelling dropped) as a
-    slug plus 8 hex of it; with no usable origin, ``local-<dir>-<8 hex of its real path>``."""
+    (core/task_repos: host lowercased, ``.git``, the port, the ssh user and the https /
+    ``git@`` / ``ssh://`` spelling dropped) as a slug plus 8 hex of it; with no usable
+    origin, ``local-<dir>-<8 hex of its real path>`` (``_local_key``)."""
     from core import task_repos
     real = _real(repo)
     rc, url = _git(real, "config", "--get", "remote.origin.url", ok=(0, 1))
@@ -358,8 +361,44 @@ def repo_key(repo: "str | Path") -> str:
     if canon:
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", canon.replace("/", "-"))[:80]
         return f"{slug}-{hashlib.sha256(canon.encode()).hexdigest()[:8]}"
+    return _local_key(real)
+
+
+def _local_key(real: Path) -> str:
     base = re.sub(r"[^A-Za-z0-9._-]+", "-", real.name).strip(".-")[:40] or "repo"
     return f"local-{base}-{hashlib.sha256(str(real).encode()).hexdigest()[:8]}"
+
+
+def earlier_key(repo: "str | Path", key: Optional[str] = None) -> Optional[str]:
+    """The key *repo*'s stores had before its origin was read as a repository: its path
+    key (an ``ssh://`` origin before core/task_repos read that form); None when *key*
+    (its ``repo_key``) is that path key. Each store keyed by ``repo_key`` carries what it
+    kept there over (this ledger, core/ship_ci's record, core/ship_policy's grant)."""
+    real = _real(repo)
+    local = _local_key(real)
+    return None if (key or repo_key(real)) == local else local
+
+
+def move_earlier(path: Path, earlier: Optional[Path]) -> bool:
+    """Under *path*'s store lock: rename the file kept under the earlier key to *path*
+    when only that one exists (never copied, never overwriting); whether it moved."""
+    if earlier is None or path.exists() or not earlier.is_file():
+        return False
+    os.replace(earlier, path)
+    logger.info("ship_ledger: %s now keyed by its origin, %s", earlier.name, path.name)
+    return True
+
+
+def read_moving(parse, path: Path, earlier: Optional[Path]):
+    """``parse(path)``, else ``parse(earlier)`` for a store read without its lock while
+    ``move_earlier`` may rename it: read once more at *path* when the earlier one is gone
+    by then, so a store being moved never reads as absent."""
+    got = parse(path)
+    if got is None and earlier is not None:
+        got = parse(earlier)
+        if got is None:
+            got = parse(path)
+    return got
 
 
 def ledger_path(repo: "str | Path") -> Path:
@@ -406,8 +445,11 @@ def load(repo: "str | Path") -> dict:
     """The ledger of *repo* as written (no lock: every write is one rename). An absent or
     unreadable file reads as an empty ledger; the next write sets an unreadable one aside."""
     real = _real(repo)
+    key = repo_key(real)
+    ek = earlier_key(real, key)
     try:
-        return _parse(ledger_path(real)) or _empty(real)
+        return read_moving(_parse, state_dir() / f"{key}.json",
+                           state_dir() / f"{ek}.json" if ek else None) or _empty(real)
     except _Unreadable:
         return _empty(real)
 
@@ -512,9 +554,18 @@ def _update(repo: "str | Path") -> Iterator[dict]:
     key = repo_key(real)
     path = state_dir() / f"{key}.json"
     with _locked(key):
+        ek = earlier_key(real, key)
+        # its landings, holds and cursors move with it (renamed, never copied or lost)
+        move_earlier(path, state_dir() / f"{ek}.json" if ek else None)
         led = _load_locked(real, path)
         _same_checkout(led, real)
         before = json.dumps(led, sort_keys=True)
+        if led.get("key") != key:
+            # the scan logs it prunes are named by its key (core/ship_engine
+            # ``_prune_logs``): the ones written under the earlier key are pruned too
+            if led.get("key"):
+                led["key_before"] = led["key"]
+            led["key"] = key
         yield led
         if json.dumps(led, sort_keys=True) != before:
             _write(path, led)
@@ -947,7 +998,9 @@ def steward_for(ledger: dict, red_range_owners: "list[Owner]",
     from core.app_session_id import session_key
     live = {s if _KEY.fullmatch(s) else session_key(s)
             for s in live_sessions or () if isinstance(s, str) and s}
-    for lg in sorted(ledger.get("landings") or (), key=lambda x: x.get("at") or 0, reverse=True):
+    # newest first: by time, and in the ledger's own order (oldest first) within one second
+    landings = list(ledger.get("landings") or ())
+    for _i, lg in sorted(enumerate(landings), key=lambda x: (x[1].get("at") or 0, x[0]), reverse=True):
         who = (lg.get("owner") or {}).get("session")
         if who and who in live:
             return who

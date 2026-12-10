@@ -7,7 +7,9 @@ and the answer for a repository nobody granted, is ``off``.
 
 **Where it lives.** One JSON file, ``<app data>/ship-policy.json`` (``policy_path``),
 keyed by the ship ledger's repository key (``ship_ledger.repo_key``: the normalized
-``origin`` URL), so a session worktree and its main checkout read the same grant:
+``origin`` URL), so a session worktree and its main checkout read the same grant (an
+entry under the key the repository had before its origin was read, ``ship_ledger.earlier_key``,
+is read until the person's next write for it moves it):
 
 ```json
 {"version": 1, "repos": {"<repo key>": {
@@ -108,6 +110,27 @@ def _key(repo: "str | Path") -> str:
         raise PolicyError(str(exc)) from None
 
 
+def _entry(data: dict, repo: "str | Path") -> Optional[dict]:
+    """*repo*'s entry: under its key, else under the key it had before its origin was
+    read as a repository (``ship_ledger.earlier_key``: an ``ssh://`` origin was keyed by
+    its checkout's path), which the person's next write for it moves (``_carry``)."""
+    from core import ship_ledger
+    key = _key(repo)
+    entry = data["repos"].get(key)
+    if entry is None:
+        ek = ship_ledger.earlier_key(repo, key)
+        entry = data["repos"].get(ek) if ek else None
+    return entry
+
+
+def _carry(data: dict, repo: "str | Path", key: str) -> None:
+    """In the person's own write: the entry kept under the earlier key moves to *key*."""
+    from core import ship_ledger
+    ek = ship_ledger.earlier_key(repo, key)
+    if ek and key not in data["repos"] and isinstance(data["repos"].get(ek), dict):
+        data["repos"][key] = data["repos"].pop(ek)
+
+
 def _read() -> Optional[dict]:
     """The policy as written; None when there is none or it is not a policy file."""
     try:
@@ -134,7 +157,7 @@ def granted_entry(repo: "str | Path") -> Optional[dict]:
     if data is None:
         return None
     try:
-        entry = data["repos"].get(_key(repo))
+        entry = _entry(data, repo)
     except PolicyError:
         return None
     if isinstance(entry, dict) and entry.get("ship") == "auto":
@@ -219,6 +242,7 @@ def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
         raise PolicyError(f"ship must be one of {', '.join(GRANTS)}")
     key = _key(repo)
     with _update() as data:
+        _carry(data, repo, key)
         entry = data["repos"].setdefault(key, {})
         entry.update({"ship": ship, "repo": str(Path(os.path.realpath(str(repo)))),
                       "branch": branch, "at": int(time.time())})
@@ -271,7 +295,7 @@ def ci_command(repo: "str | Path") -> Optional[str]:
     if data is None:
         return None
     try:
-        entry = data["repos"].get(_key(repo))
+        entry = _entry(data, repo)
     except PolicyError:
         return None
     value = entry.get("ci_command") if isinstance(entry, dict) else None
@@ -292,6 +316,7 @@ def set_ci_command(caller: "caller_identity.Caller", repo: "str | Path",
     value = _ci_command_value(command)
     key = _key(repo)
     with _update() as data:
+        _carry(data, repo, key)
         entry = data["repos"].setdefault(key, {"ship": "off",
                                                "repo": str(Path(os.path.realpath(str(repo))))})
         if value is None:

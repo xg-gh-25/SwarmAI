@@ -178,3 +178,28 @@ def test_every_chat_session_denies_its_file_tools_the_policy(sandbox):
         s = PromptBuilder(config=cfg)._chat_cli_settings("claude-sonnet-4-6", None, **kwargs)
         deny = s["permissions"]["deny"]
         assert want in deny and deny.count(want) == 1
+
+
+def test_a_grant_kept_under_the_path_key_still_holds_once_the_origin_is_read(tmp_path, monkeypatch):
+    # an ssh:// origin was keyed by its checkout's path before core/task_repos read that
+    # form: the grant given then still holds, and the person's next write moves it
+    r = tmp_path / "internal"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
+    r = r.resolve()
+    ship_policy.set_grant(PERSON, r, "auto", "main")
+    ship_policy.set_ci_command(PERSON, r, "ci-read --repo internal")
+    path_key = ship_ledger.repo_key(r)
+    assert path_key.startswith("local-internal-")
+    subprocess.run(["git", "-C", str(r), "remote", "add", "origin",
+                    "ssh://git.example.com:2222/pkg/Internal"], check=True)
+    key = ship_ledger.repo_key(r)
+    assert key != path_key and ship_ledger.earlier_key(r) == path_key
+    assert ship_policy.ship_grant(r) == "auto" and ship_policy.grants_push(r, "main")
+    assert ship_policy.ci_command(r) == "ci-read --repo internal"
+    ship_policy.set_ci_command(PERSON, r, "ci-read --repo internal2")
+    repos = json.loads(ship_policy.policy_path().read_text())["repos"]
+    assert path_key not in repos and repos[key]["ship"] == "auto" and repos[key]["branch"] == "main"
+    assert ship_policy.ship_grant(r) == "auto" and ship_policy.ci_command(r) == "ci-read --repo internal2"
+    # an origin key's own entry is never shadowed by a path-keyed one
+    ship_policy.set_grant(PERSON, r, "off")
+    assert ship_policy.ship_grant(r) == "off"
