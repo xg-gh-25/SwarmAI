@@ -19,7 +19,8 @@ The lists:
   session adds its own extras (``prompt_builder.restricted_session_policy``).
 - ``control_rules()``: SwarmAI's own control files (its runtime, startup script, config,
   dangerous-command list, the person's grant to push (``ship_policy_rule``), SHIP's
-  ledgers (``ship_ledger_rule``), the code host profiles, CLI settings). ``startup_rules()``: the startup hooks a shell,
+  ledgers (``ship_ledger_rule``), the internal toolkit (``toolkit_rules``), CLI settings).
+  ``startup_rules()``: the startup hooks a shell,
   ssh, git or launchd runs on their own. ``protected_write_rules()`` is both: unattended
   jobs and non-owner channel sessions never write them. The owner's own sessions are
   watched by the owner, who may edit their dotfiles: they get ``control_rules()`` only,
@@ -27,10 +28,12 @@ The lists:
 - ``runs_later_rules()``: what a later run executes or reads as instructions, inside
   the workspace: job definitions, the workspace's ``.claude`` (skills, hooks), every
   project's ``4-capabilities``, every repository's ``.git``, ``.context``, every Bot's
-  ``SOP.md`` and ``scripts/`` (``core.bots``). The backend's own code host profiles,
-  which decide how every repository bound later takes delivery, sit outside the
-  workspace: they are a control file (``profiles_rule``), on a job's deny list through
-  ``protected_write_rules``.
+  ``SOP.md`` and ``scripts/`` (``core.bots``). The internal toolkit
+  (``core.internal_toolkit``: the code host profiles that decide how every repository
+  bound later takes delivery, the skills sessions load, the gates and skills an internal
+  Brain is given, the push scan's terms) sits outside the workspace: it is a control file
+  (``toolkit_rules``), on a job's deny list through ``protected_write_rules``, and denied
+  to every chat session's file tools like the grant to push.
   ``workspace_settings_rules()``: SwarmAI's config and secrets files when they sit in the
   workspace. An unattended job may not write them, so it cannot hand a later, wider run
   new code.
@@ -57,7 +60,7 @@ sandbox may not write.
 
 Public: ``rule_path``, ``credential_rules``, ``credential_paths``, ``control_rules``,
 ``ship_policy_rule``, ``ship_ledger_rule``, ``startup_rules``,
-``profiles_rule``, ``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
+``toolkit_rules``, ``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
 ``deny_rules``, ``job_write_denied_rules``, ``job_denied``, ``CREDENTIAL_ENV_VARS``.
 """
 from __future__ import annotations
@@ -147,19 +150,32 @@ def credential_paths() -> list[Path]:
     return out
 
 
-def profiles_rule() -> str:
-    """Rule path of the backend's own code host profiles (``core.code_host_profiles``):
-    data that decides each new binding's kind and delivery rule, so no agent writes it.
-    A control file (``control_rules``), so a job's deny list has it too, wherever the
-    backend is installed."""
-    from core.code_host_profiles import INTERNAL_PROFILES_DIR
-    return _dir(INTERNAL_PROFILES_DIR.resolve())
+def toolkit_rules() -> list[str]:
+    """Rule paths of the internal toolkit directory (``core.internal_toolkit``), whether
+    it is installed or not (so no agent can create one either): its code host profiles
+    decide each new binding's kind and delivery rule, its skills are loaded into sessions,
+    its gates and skills are copied into internal Brains and its terms decide what the push
+    scan holds back, so agents are kept from writing it (what bounds which session:
+    ``core.internal_toolkit``'s module doc). The directory as configured and, when that is a
+    link, where it leads. A control file (``control_rules``), so a job's deny list has it
+    too, and every chat session denies it to its file tools
+    (``prompt_builder._chat_cli_settings``)."""
+    from core.internal_toolkit import toolkit_dir
+    given = Path(toolkit_dir())
+    out = [_dir(given)]
+    try:
+        real = given.resolve()
+    except OSError:
+        real = given
+    if _dir(real) not in out:
+        out.append(_dir(real))
+    return out
 
 
 def control_rules() -> list[str]:
     """Rule paths of SwarmAI's own control files: its runtime, startup script, config,
-    dangerous-command list, the person's grant to push, SHIP's ledgers, the code host
-    profiles and the CLI settings it is started with."""
+    dangerous-command list, the person's grant to push, SHIP's ledgers, the internal
+    toolkit and the CLI settings it is started with."""
     home = Path.home()
     data = _data_dir()
     ws = _workspace()
@@ -170,7 +186,7 @@ def control_rules() -> list[str]:
         rule_path(data / "dangerous_commands.json"),
         ship_policy_rule(),
         ship_ledger_rule(),
-        profiles_rule(),
+        *toolkit_rules(),
         rule_path(_config_file()),
         rule_path(ws / ".claude" / "settings.json"),
         rule_path(ws / ".claude" / "settings.local.json"),

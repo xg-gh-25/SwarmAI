@@ -49,6 +49,7 @@ core/feature_map/ledger.py:append  # exempt: walk result ledger JSONL under app 
 core/feature_map/ledger.py:_locked  # exempt: the walk ledger's lock sidecar under app data
 core/feature_map/ledger.py:_remove_folder  # exempt: deletes a swept walk evidence folder under app data
 core/feature_map/ledger.py:sweep  # exempt: rewrites the walk result ledger JSONL under app data (retention), not a knowledge store
+core/gate_templates.py:install  # exempt: provisioning; copies a shipped or toolkit gate (and its test) into a Brain's 3-gates/ only when absent, never through a link
 core/inbox/runner.py:ingest  # exempt: after storing new items it wakes the Bots on the Inbox (core.bots.triggers), whose executor writes only its own ledger and proposals in the app data dir, never a governed file
 core/ingestion/basis_rejudge.py:raise_restated  # exempt: via store.connect_rw: ingestion.db, CDF's own store (unit_basis, basis_rejudge); writes no governed file
 core/ingestion/basis_rejudge.py:run_once  # exempt: via store.connect_rw: ingestion.db, CDF's own store (unit_basis, basis_rejudge); reads governed files, never writes them
@@ -112,6 +113,7 @@ core/swarm_workspace_manager.py:SwarmWorkspaceManager.verify_integrity._append_g
 core/swarm_workspace_manager.py:_assert_ai_instruction_sentinels  # exempt: workspace CLAUDE.md / AGENTS.md sentinels
 core/swarm_workspace_manager.py:_batch_move_to_trash  # exempt: moves legacy items into the workspace .trash/legacy-<stamp>/ folder (one-time cleanup)
 core/swarm_workspace_manager.py:ensure_project_metadata  # exempt: .project.json
+core/swarm_workspace_manager.py:_provision_internal  # exempt: provisioning; copies the internal toolkit's manifest skills into an internal Brain only when absent
 core/turn_changes.py:_tree  # exempt: temp git index copy
 core/unattended.py:seal  # exempt: one sealed-session marker file per session under state/pipeline_agent_audit/sealed_sessions, where markers older than 30 days are removed; the module names USER.md etc. only to leave them out of a sealed prompt
 core/worker_reset.py:set_aside  # exempt: a worker Hive's first start moves (os.replace, never deletes or rewrites) the cognition it wrote as a full SwarmAI into Hive/pre-worker/, and writes its .context/.worker-role marker

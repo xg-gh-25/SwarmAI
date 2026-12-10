@@ -13,7 +13,7 @@ one allowlist and one digest:
   sees the same units (and the same ``unit_id`` values) as on the host; every
   file of ``3-gates/`` and of each domain skill under ``4-capabilities/`` (byte caches
   and archives excluded; the internal toolchain skills,
-  ``swarm_workspace_manager.INTERNAL_DDD_SKILLS``, stay home: they need the host's own
+  ``internal_toolkit.is_internal_skill``, stay home: they need the host's own
   sign-in). The General Brain is ``Knowledge/Library``: its ``**/*.md``
   plus its definition. Private context, ``.artifacts/``, code graphs,
   binary assets and anything a secret-name rule matches never travel.
@@ -132,14 +132,15 @@ def allowlisted(rel: str, general: bool) -> bool:
 
 def stays_home(rel: str) -> bool:
     """True when *rel* is a file of an internal toolchain skill
-    (``core.swarm_workspace_manager.INTERNAL_DDD_SKILLS``): it needs the host's own
-    sign-in, which a Hive never has, so it never travels. A host from before this rule
-    still sends them: ``unpack`` drops them instead of refusing the package."""
+    (``core.internal_toolkit.is_internal_skill``: a private-prefixed name, which every skill
+    an internal toolkit gives a Brain has): it needs the host's own sign-in, which a Hive never has, so it
+    never travels. A host from before this rule still sends them: ``unpack`` drops them
+    instead of refusing the package."""
     parts = rel.split("/")
     if len(parts) < 3 or parts[0] != "4-capabilities":
         return False
-    from core.swarm_workspace_manager import INTERNAL_DDD_SKILLS
-    return parts[1] in INTERNAL_DDD_SKILLS
+    from core.internal_toolkit import is_internal_skill
+    return is_internal_skill(parts[1])
 
 
 def content_digest(files: dict[str, bytes]) -> str:
@@ -168,14 +169,13 @@ def _walk(root: Path, general: bool) -> list[str]:
 def _home_files(root: Path) -> list[str]:
     """The files of internal toolchain skills (``stays_home``) in this copy of a Brain,
     which an install from before that rule wrote; never through a symlink."""
-    from core.swarm_workspace_manager import INTERNAL_DDD_SKILLS
+    from core.internal_toolkit import is_internal_skill
     caps = root / "4-capabilities"
     out: list[str] = []
     if not caps.is_dir() or caps.is_symlink() or root.is_symlink():
         return out
-    for name in INTERNAL_DDD_SKILLS:
-        top = caps / name
-        if top.is_symlink() or not top.is_dir():
+    for top in sorted(caps.iterdir()):
+        if top.is_symlink() or not top.is_dir() or not is_internal_skill(top.name):
             continue
         for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
             base = Path(dirpath)

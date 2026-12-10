@@ -402,7 +402,9 @@ class SkillManager:
     (kebab-case) and discovered from three tiers:
 
     - **built-in** — ships with the app (``backend/skills/``)
-    - **user** — created by the user (``~/.swarm-ai/skills/``)
+    - **user** — created by the user (``~/.swarm-ai/skills/``), and the ``skills/`` of the
+      person's internal toolkit (``core.internal_toolkit``), scanned just before them and
+      read-only here (the toolkit is changed in its own repository)
     - **plugin** — installed via plugins (``~/.swarm-ai/plugin-skills/``)
 
     This placeholder exposes only ``__init__``.  The ``scan_all``,
@@ -416,6 +418,7 @@ class SkillManager:
         user_skills_path: Path | None = None,
         plugin_skills_path: Path | None = None,
         workspace_root: Path | None = None,
+        toolkit_skills_path: Path | None = None,
     ) -> None:
         """Initialise with configurable tier paths.
 
@@ -426,6 +429,9 @@ class SkillManager:
                 ``~/.swarm-ai/skills/``.
             plugin_skills_path: Path to plugin-installed skills.
                 Defaults to ``~/.swarm-ai/plugin-skills/``.
+            toolkit_skills_path: The internal toolkit's skills. Defaults to
+                ``core.internal_toolkit.skills_dir()``, read on every scan (the person
+                may install or move the toolkit while the daemon runs).
         """
         if builtin_path is not None:
             self.builtin_path = builtin_path
@@ -456,6 +462,8 @@ class SkillManager:
                 _get_app_data_dir() / "plugin-skills"
             )
 
+        self._toolkit_skills_path = toolkit_skills_path
+
         # Workspace root for the DDD skill registry (per-workspace manifest).
         # None → ddd tier is a pure no-op (production-safe default). The daemon
         # wires the real SwarmWS root at startup (see the module singleton).
@@ -469,6 +477,33 @@ class SkillManager:
         self._cache_lock: asyncio.Lock = asyncio.Lock()
         self._cache_valid: bool = False
 
+    @property
+    def toolkit_skills_path(self) -> Path:
+        """The internal toolkit's ``skills/`` (``core.internal_toolkit``): user-level skills
+        the toolkit provides. Absent on a public install."""
+        if self._toolkit_skills_path is not None:
+            return self._toolkit_skills_path
+        from core.internal_toolkit import skills_dir
+        return skills_dir()
+
+    def _toolkit_private_names(self) -> frozenset[str]:
+        """The private-prefixed skills the internal toolkit provides: an older copy of one
+        left in the built-in directory (where such skills used to be kept) is not loaded,
+        so the toolkit's copy serves the session."""
+        from core.internal_toolkit import is_internal_skill
+        root = self.toolkit_skills_path
+        try:
+            return frozenset(p.name for p in root.iterdir()
+                             if p.is_dir() and is_internal_skill(p.name)) if root.is_dir() else frozenset()
+        except OSError:
+            return frozenset()
+
+    def _is_toolkit_skill(self, path: Path) -> bool:
+        try:
+            return path.resolve().is_relative_to(self.toolkit_skills_path.resolve())
+        except (OSError, ValueError):
+            return False
+
     # ------------------------------------------------------------------
     # Scan / cache (Task 2)
     # ------------------------------------------------------------------
@@ -476,9 +511,10 @@ class SkillManager:
     async def scan_all(self) -> dict[str, SkillInfo]:
         """Scan all tiers, apply precedence, return unified dict.
 
-        Scans built-in, external-app, ddd (DDD skill registry), user, and plugin
-        in that order.  First-seen folder name wins (built-in > external-app >
-        ddd > user > plugin). Logs warnings for shadowed skills, missing
+        Scans built-in, external-app, ddd (DDD skill registry), the internal toolkit's
+        skills, user, and plugin in that order.  First-seen folder name wins (built-in >
+        external-app > ddd > toolkit > user > plugin; a toolkit skill is labelled
+        ``user``). Logs warnings for shadowed skills, missing
         SKILL.md, and parse errors. Creates user and plugin directories if
         they don't exist.
 
@@ -500,9 +536,13 @@ class SkillManager:
         # Built-in is scanned FIRST so an enablement skill's official version
         # shadows any DDD-carried copy (a domain skill still living in built-in
         # pre-Run-3 is served by built-in; its ddd entry is a harmless shadow).
-        self._scan_tier(self.builtin_path, "built-in", result)
+        self._scan_tier(self.builtin_path, "built-in", result,
+                        skip=self._toolkit_private_names())
         self._scan_external_app_tier(result)  # from generated APP_SKILL_PATHS
         self._scan_ddd_tier(result)  # index 2 — reads the registry manifest
+        # the internal toolkit's skills: user-level, one copy for every session, ahead of
+        # the person's own skills so an older personal copy never shadows it
+        self._scan_tier(self.toolkit_skills_path, "user", result)
         self._scan_tier(self.user_skills_path, "user", result)
         self._scan_tier(self.plugin_skills_path, "plugin", result)
 
@@ -774,6 +814,7 @@ class SkillManager:
         tier_path: Path,
         tier_name: Literal["built-in", "user", "plugin"],
         result: dict[str, SkillInfo],
+        skip: frozenset[str] = frozenset(),
     ) -> None:
         """Scan a single tier directory and merge into *result*.
 
@@ -828,6 +869,10 @@ class SkillManager:
                 continue
 
             folder_name = entry.name
+            if folder_name in skip:
+                logger.info("Skill '%s' in tier '%s' is left out: the internal toolkit "
+                            "provides it", folder_name, tier_name)
+                continue
 
             # Skip hidden directories (starting with '.')
             if folder_name.startswith("."):
@@ -1153,6 +1198,12 @@ class SkillManager:
                 detail="Plugin skills are managed by the plugin system",
             )
 
+        if self._is_toolkit_skill(cached.path):
+            raise HTTPException(
+                status_code=403,
+                detail="Skills of the internal toolkit are changed in the toolkit itself",
+            )
+
         # Path containment check
         skill_md_path = (cached.path / "SKILL.md").resolve()
         user_resolved = self.user_skills_path.resolve()
@@ -1242,6 +1293,12 @@ class SkillManager:
             raise HTTPException(
                 status_code=403,
                 detail="Plugin skills must be uninstalled via the plugin system",
+            )
+
+        if self._is_toolkit_skill(cached.path):
+            raise HTTPException(
+                status_code=403,
+                detail="Skills of the internal toolkit are removed from the toolkit itself",
             )
 
         # Path containment check — resolve to canonical form

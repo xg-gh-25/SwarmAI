@@ -5,8 +5,9 @@ class needs (design 2026-12-07-brain-setup-systematic §3.1, §7 invariants 1-5)
    the code host profile its clone host matches; with no profile of the deployment's own,
    the shipped github.com and default profiles give today's values.
 2. Existing bindings read exactly as before: readers read stored values, never a profile.
-3. Once an internal binding is written, the Brain has the internal skills and gate;
-   binding again neither duplicates nor overwrites them.
+3. Once an internal binding is written, the Brain has the skills and gates the internal
+   toolkit's manifest lists (a temp toolkit with made-up names here); binding again neither
+   duplicates nor overwrites them.
 4. The internal toolchain skills never travel to a Hive and never ship in an external
    package.
 5. P6 ⑥ reports every bound repository's graph, matched by path (``-local`` names too).
@@ -20,6 +21,7 @@ import pytest
 import yaml
 
 from core import code_host_profiles as chp
+from core import internal_toolkit as tk
 from core import local_binding
 from core import swarm_workspace_manager as swm
 
@@ -37,11 +39,13 @@ def _checkout(path: Path, origin: str | None) -> Path:
 
 
 def _profiles(tmp_path: Path, monkeypatch, text: str | None) -> Path:
-    d = tmp_path / "code-host-profiles"
+    """The toolkit's code host profiles: one file of *text*, or none (None)."""
+    import shutil
+    d = tk.profiles_dir()
+    shutil.rmtree(d, ignore_errors=True)
     if text is not None:
         d.mkdir(parents=True)
         (d / "corp.yaml").write_text(text, encoding="utf-8")
-    monkeypatch.setattr(chp, "INTERNAL_PROFILES_DIR", d)
     return d
 
 
@@ -58,18 +62,30 @@ profiles:
 """
 
 
+#: made-up skill names of the temp toolkit (a manifest skill carries the private prefix;
+#: assembled at run time, so this file adds no private skill name for a scan to find)
+TOOLKIT_SKILLS = (tk.PRIVATE_SKILL_PREFIX + "example-build", tk.PRIVATE_SKILL_PREFIX + "example-review")
+UNLISTED = tk.PRIVATE_SKILL_PREFIX + "example-unlisted"
+#: the toolkit's own gate (with its test) and one it takes from the shipped templates
+GATE_FILES = ("example_gate.py", "test_example_gate.py", "no_git_push.py", "test_no_git_push.py")
+
+
 @pytest.fixture
 def internal_sources(tmp_path, monkeypatch):
-    """Stand-ins for the gitignored internal skills and gate provisioning copies."""
-    skills, gates = tmp_path / "isrc" / "skills", tmp_path / "isrc" / "gates"
-    for name in swm.INTERNAL_DDD_SKILLS:
+    """A temp internal toolkit (the test's own data dir): two skills, a gate of its own and
+    a manifest that also names the shipped no_git_push template."""
+    root = tk.toolkit_dir()
+    skills, gates = root / "skills", root / "gates"
+    for name in (*TOOLKIT_SKILLS, UNLISTED):
         (skills / name).mkdir(parents=True)
         (skills / name / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
     gates.mkdir(parents=True)
-    for g in ("no_git_push.py", "test_no_git_push.py"):
+    for g in ("example_gate.py", "test_example_gate.py"):
         (gates / g).write_text("# gate\n", encoding="utf-8")
-    monkeypatch.setattr(swm, "INTERNAL_SKILLS_SRC", skills)
-    monkeypatch.setattr(swm, "INTERNAL_GATES_SRC", gates)
+    (root / "toolkit.toml").write_text(
+        "[internal_brain]\n"
+        f"skills = {list(TOOLKIT_SKILLS)!r}\n".replace("'", '"')
+        + 'gates = ["example_gate", "no_git_push"]\n', encoding="utf-8")
     return skills, gates
 
 
@@ -209,10 +225,10 @@ def test_existing_bindings_read_the_same_and_only_a_new_binding_takes_the_profil
 
 def _toolchain(d: Path) -> dict[str, str]:
     out = {}
-    for name in swm.INTERNAL_DDD_SKILLS:
+    for name in TOOLKIT_SKILLS:
         f = d / "4-capabilities" / name / "SKILL.md"
         out[name] = f.read_text(encoding="utf-8") if f.is_file() else None
-    for g in ("no_git_push.py", "test_no_git_push.py"):
+    for g in GATE_FILES:
         f = d / "3-gates" / g
         out[g] = f.read_text(encoding="utf-8") if f.is_file() else None
     return out
@@ -227,13 +243,19 @@ def test_binding_an_internal_repo_installs_its_toolchain_once(tmp_path, monkeypa
     got = _toolchain(d)
     assert all(v is not None for v in got.values()), got
     # the person edits one; binding again neither overwrites nor duplicates
-    first = swm.INTERNAL_DDD_SKILLS[0]
+    first = TOOLKIT_SKILLS[0]
     (d / "4-capabilities" / first / "SKILL.md").write_text("edited\n", encoding="utf-8")
     assert local_binding.record(d, root) == "svc"
     assert len(_rows(d)) == 1
     assert _toolchain(d)[first] == "edited\n"
+    # the manifest decides: a toolkit skill it does not list is not provisioned
     assert sorted(p.name for p in (d / "4-capabilities").iterdir()
-                  if p.name.startswith(tuple(swm.INTERNAL_DDD_SKILLS))) == sorted(swm.INTERNAL_DDD_SKILLS)
+                  if p.name.startswith("s_")) == sorted(TOOLKIT_SKILLS)
+    assert not (d / "4-capabilities" / UNLISTED).exists()
+    # the gate the toolkit does not carry is the shipped template, byte for byte
+    from core.gate_templates import template
+    assert (d / "3-gates" / "no_git_push.py").read_bytes() == template("no_git_push").read_bytes()
+    assert (d / "3-gates" / "example_gate.py").read_text(encoding="utf-8") == "# gate\n"
 
 
 def test_an_external_binding_installs_no_internal_toolchain(tmp_path, monkeypatch,
@@ -280,16 +302,57 @@ def test_a_binding_written_by_hand_gets_its_toolchain_from_bind(tmp_path, monkey
 def test_an_incomplete_install_is_said_where_the_bind_reports(tmp_path, monkeypatch,
                                                               internal_sources, capsys):
     import json
+    import shutil
     _profiles(tmp_path, monkeypatch, CORP)
-    monkeypatch.setattr(swm, "INTERNAL_GATES_SRC", tmp_path / "no-gates-on-this-install")
+    shutil.rmtree(tk.gates_dir())                 # the toolkit lost its own gate
     d = _brain(tmp_path)
     local_binding.record(d, _checkout(tmp_path / "src" / "svc", f"git@{INTERNAL_HOST}:t/svc.git"))
     lines = [json.loads(x) for x in capsys.readouterr().err.splitlines() if x.startswith("{")]
     (tool,) = [x["toolchain"] for x in lines if "toolchain" in x]
     assert tool["classification"] == "internal"
-    assert tool["missing"] == ["no_git_push.py", "test_no_git_push.py"]
+    assert tool["missing"] == ["example_gate.py"]
     (warn,) = [x["warning"] for x in lines if "warning" in x]
-    assert "not complete" in warn and "no_git_push.py" in warn
+    assert "not complete" in warn and "example_gate.py" in warn
+
+
+def test_without_a_toolkit_an_internal_bind_installs_nothing_and_says_so(tmp_path, monkeypatch, capsys):
+    """A public install (no toolkit directory): the binding is written as today, nothing
+    internal is copied, and the bind says the toolkit is not installed."""
+    import json
+    assert not tk.installed()
+    d = _brain(tmp_path, bindings=EXISTING["Built"])
+    out = local_binding.provision(d)
+    assert out["classification"] == "internal"
+    assert not [p for p in out["provisioned"] if "(internal)" in p]
+    assert out["missing"] == [f"the internal toolkit (not installed at {tk.toolkit_dir()})"]
+    assert not (d / "4-capabilities").exists() or not [
+        p for p in (d / "4-capabilities").iterdir() if p.name.startswith("s_")]
+    assert not (d / "3-gates" / "no_git_push.py").exists()
+    lines = [json.loads(x) for x in capsys.readouterr().err.splitlines() if x.startswith("{")]
+    assert any("not complete" in x.get("warning", "") for x in lines)
+
+
+@pytest.mark.parametrize("manifest,why", [
+    (None, "has no toolkit.toml"),
+    ("[internal_brain\n", "not valid TOML"),
+    ('[internal_brain]\nskills = "s_x"\n', "must be a list"),
+    ('[internal_brain]\nskills = ["../escape"]\n', "not a valid skill name"),
+    ('[internal_brain]\ngates = ["test_x"]\n', "not a valid gate name"),
+    ('[internal_brain]\nhooks = []\n', "unknown keys"),
+    ('[internal_brain]\nskills = ["s_example-build"]\n', "must be named"),
+])
+def test_a_manifest_that_cannot_be_used_provisions_nothing_and_is_reported(
+        tmp_path, internal_sources, manifest, why):
+    f = tk.toolkit_dir() / "toolkit.toml"
+    if manifest is None:
+        f.unlink()
+    else:
+        f.write_text(manifest, encoding="utf-8")
+    d = _brain(tmp_path, bindings=EXISTING["Built"])
+    out = local_binding.provision(d)
+    assert why in out.get("error", ""), out
+    assert out["missing"] and why in out["missing"][0]
+    assert all(v is None for v in _toolchain(d).values())
 
 
 def test_the_blocking_wrapper_works_inside_a_running_loop(tmp_path, monkeypatch,
@@ -312,27 +375,47 @@ def test_the_blocking_wrapper_works_inside_a_running_loop(tmp_path, monkeypatch,
 
 # ── invariant 4 ───────────────────────────────────────────────────────────────
 
-def test_internal_toolchain_skills_never_travel_to_a_hive(tmp_path):
+def test_internal_toolchain_skills_never_travel_to_a_hive(tmp_path, internal_sources):
     from core import brain_sync as bs
-    for name in swm.INTERNAL_DDD_SKILLS:
+    for name in (*TOOLKIT_SKILLS, UNLISTED):
         assert not bs.allowlisted(f"4-capabilities/{name}/SKILL.md", False)
     assert bs.allowlisted("4-capabilities/s_corp-release/SKILL.md", False)
     b = tmp_path / "Projects" / "Corp"
     (b / "2-understanding").mkdir(parents=True)
     (b / "2-understanding" / "PRODUCT.md").write_text("# PRODUCT\n")
-    for name in (*swm.INTERNAL_DDD_SKILLS, "s_corp-release"):
+    for name in (*TOOLKIT_SKILLS, "s_corp-release"):
         (b / "4-capabilities" / name).mkdir(parents=True)
         (b / "4-capabilities" / name / "SKILL.md").write_text(f"---\nname: {name}\n---\n")
     files = bs.collect(b, general=False)
     assert "4-capabilities/s_corp-release/SKILL.md" in files
-    assert not [f for f in files if f.split("/")[1:2] and f.split("/")[1] in swm.INTERNAL_DDD_SKILLS]
+    assert not [f for f in files if f.split("/")[1:2] and f.split("/")[1] in TOOLKIT_SKILLS]
+
+
+def test_a_provisioned_skill_stays_home_after_the_toolkit_is_gone(tmp_path, monkeypatch,
+                                                                  internal_sources):
+    """What stays home is decided by the skill's name, never by the toolkit's state: once
+    the toolkit is removed (or the config points elsewhere), the Brain's copies still
+    neither travel to a Hive nor ship in an external package."""
+    import shutil
+    from core import brain_sync as bs
+    from core import ddd_packager as pk
+    _profiles(tmp_path, monkeypatch, CORP)
+    d = _brain(tmp_path)
+    local_binding.record(d, _checkout(tmp_path / "src" / "svc", f"git@{INTERNAL_HOST}:team/svc.git"))
+    assert all((d / "4-capabilities" / n / "SKILL.md").is_file() for n in TOOLKIT_SKILLS)
+    shutil.rmtree(tk.toolkit_dir())
+    assert not tk.installed()
+    files = bs.collect(d, general=False)
+    assert not [f for f in files if f.split("/")[1:2] and f.split("/")[1] in TOOLKIT_SKILLS]
+    assert pk._without_internal([*TOOLKIT_SKILLS, "s_corp-release"]) == (
+        ["s_corp-release"], list(TOOLKIT_SKILLS))
 
 
 def test_a_hive_drops_internal_skills_an_older_host_still_sends(tmp_path):
     """A host from before the rule packs them: the Hive installs the rest (the digest
     still covers what was sent) and deletes the copies an earlier install wrote."""
     from core import brain_sync as bs
-    internal = swm.INTERNAL_DDD_SKILLS[0]
+    internal = TOOLKIT_SKILLS[1]           # a Hive has no toolkit: the private prefix decides
     files = {"2-understanding/PRODUCT.md": b"# PRODUCT\n",
              "4-capabilities/s_corp-release/SKILL.md": b"---\nname: s_corp-release\n---\n",
              f"4-capabilities/{internal}/SKILL.md": b"---\nname: x\n---\n"}
@@ -362,7 +445,7 @@ def test_internal_toolchain_skills_never_ship_in_an_external_package(tmp_path, t
     from core import ddd_packager as pk
     from tests.test_ddd_packager import _make_skill, build_fixture_ddd
     ddd = build_fixture_ddd(tmp_path / "src", targets=[target], visibility=visibility)
-    internal = swm.INTERNAL_DDD_SKILLS[0]
+    internal = TOOLKIT_SKILLS[1]
     _make_skill(ddd / "skills", internal)
     (res,) = pk.package_ddd(ddd, tmp_path / "out", requested_targets=[target])
     names = {p.name for p in (tmp_path / "out" / target / "skills").iterdir()}
@@ -435,13 +518,28 @@ def test_p6_reports_no_graph_for_any_bound_repository(tmp_path, monkeypatch):
     assert detail.endswith("0/1 bound repositories indexed, not indexed: Pkg")
 
 
-# ── the profiles are not an agent's to write ──────────────────────────────────
+# ── the toolkit is not an agent's to write ────────────────────────────────────
 
-def test_no_job_or_watched_session_may_write_the_profiles():
+@pytest.mark.parametrize("installed", [False, True])
+def test_no_job_or_session_may_write_the_toolkit(tmp_path, monkeypatch, installed):
     from core import protected_paths as pp
-    rule = pp.profiles_rule()
+    if installed:
+        _profiles(tmp_path, monkeypatch, CORP)
+    (rule,) = pp.toolkit_rules()
     assert rule in pp.control_rules() and rule in pp.job_write_denied_rules()
-    assert pp.job_denied(chp.INTERNAL_PROFILES_DIR / "corp.yaml")
+    for p in (tk.profiles_dir() / "corp.yaml", tk.skills_dir() / "s_x" / "SKILL.md",
+              tk.gates_dir() / "g.py", tk.terms_file(), tk.toolkit_dir() / "toolkit.toml"):
+        assert pp.job_denied(p), p
+
+
+def test_a_linked_toolkit_protects_where_the_link_leads(tmp_path):
+    from core import protected_paths as pp
+    real = tmp_path / "checkout"
+    real.mkdir()
+    tk.toolkit_dir().symlink_to(real, target_is_directory=True)
+    rules = pp.toolkit_rules()
+    assert len(rules) == 2 and all(r in pp.control_rules() for r in rules)
+    assert pp.job_denied(real / "toolkit.toml")
 
 
 def test_an_unusable_profile_refuses_the_bind_before_anything_is_claimed(tmp_path, monkeypatch):

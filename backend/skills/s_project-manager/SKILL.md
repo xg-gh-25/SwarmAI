@@ -83,13 +83,16 @@ at startup when unchanged; an edited one is kept and shown to the person in Need
 | `s_ddd-persist` | `s_persist` | sediment/refresh THIS DDD's docs (additive, honors human edits) |
 
 > **Two distinct namespaces — do not conflate.** SwarmAI-native skills (`s_project-manager`,
-> `s_persist`, `s_autonomous-pipeline`, `s_pollinate`, `s_repo-to-ddd`, `s_internal-*`)
+> `s_persist`, `s_autonomous-pipeline`, `s_pollinate`, `s_repo-to-ddd`)
 > live in `backend/skills/` and are how SwarmAI operates — they are NEVER modified for the
 > DDD work. The DDD-native `s_ddd-*` set is a SEPARATE, official, maintained template that
 > ships in a DDD's exported package. An **internal DDD** (bound to a repo on an enterprise host, e.g.
-> `<internal-repo>`) also gets that host's `s_internal-*` toolchain skills + a
-> `gates/no_git_push.py` copied in — provided by the host install, not shipped with
-> SwarmAI (a public install has none, and the copy is skipped).
+> `<internal-repo>`) also gets the skills and gates its internal toolkit's manifest
+> (`toolkit.toml`) lists, copied in from the person's own toolkit directory — not shipped
+> with SwarmAI (a public install has no toolkit, and the copy is skipped). A gate the
+> toolkit does not carry comes from SwarmAI's neutral gate templates (`no_git_push`: this
+> repository is not pushed with git), which any Brain can add with
+> `python -m core.gate_templates add <Brain> <gate>` and enforce in `gates.enforce`.
 
 **NOT a DDD member (derived/physical zone):** the code graph `code_intel.db` (one per owned
 repo, outside SwarmWS under `~/.swarm-ai/bindings/`; rebuilt by ⑥,

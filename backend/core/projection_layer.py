@@ -559,6 +559,10 @@ class ProjectionLayer:
             self._skill_manager.user_skills_path,
             self._skill_manager.plugin_skills_path,
         ]
+        # the internal toolkit's skills (core.internal_toolkit), a user-level source
+        toolkit = getattr(self._skill_manager, "toolkit_skills_path", None)
+        if isinstance(toolkit, Path):
+            tier_roots.append(toolkit)
         # App Skills are admitted only from exact paths in the immutable generated
         # binding map. This does not scan App manifests or trust the wider apps tree.
         generated_paths = getattr(

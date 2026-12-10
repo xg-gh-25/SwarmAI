@@ -11,6 +11,8 @@ Questions answered:
 - an internal name in an added line is caught (home path, internal host, private skill, the
   person's own term), the person's term is never printed, a missing terms file holds when it
   is required, and text already in the repository is not reported;
+- the internal toolkit's terms.txt is merged with the person's list, is never required, and
+  an invalid one stops the scan;
 - a public digest is not a secret; a fingerprint in the repository's allowlist passes; an
   inline allowlist pragma on a line the range adds never counts (only the allowlist file does);
 - a made-up account number of no placeholder shape and an internal host added by a range are
@@ -68,7 +70,9 @@ def _commit(repo, files, message="change"):
 
 
 def _scan(repo, *args, env=None):
-    e = {k: v for k, v in os.environ.items() if k not in ("SWARM_INTERNAL_TERMS_FILE", "SWARM_DATA_DIR")}
+    e = {k: v for k, v in os.environ.items()
+         if k not in ("SWARM_INTERNAL_TERMS_FILE", "SWARM_DATA_DIR", "SWARM_INTERNAL_TOOLKIT_DIR")}
+    e["SWARM_INTERNAL_TOOLKIT_DIR"] = str(repo.parent / "no-toolkit")   # never this machine's
     e.update(env or {})
     return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=str(repo), env=e,
                           capture_output=True, text=True, timeout=120)
@@ -191,6 +195,42 @@ def test_missing_terms_file_holds(repo, tmp_path):
     (data / "internal-terms.txt").write_text("re:(\n")         # not a valid expression
     p = _scan(repo, "terms", f"{base}..{tip}", env={"SWARM_DATA_DIR": str(data)})
     assert p.returncode == 2
+
+
+def test_the_toolkit_terms_are_merged_with_the_persons_own(repo, tmp_path):
+    toolkit = tmp_path / "toolkit"
+    toolkit.mkdir()
+    team = "Initech" + " Ledger"
+    (toolkit / "terms.txt").write_text("# team names\n" + team + "\n")
+    env = {**_terms_file(tmp_path, TERM + "\n"), "SWARM_INTERNAL_TOOLKIT_DIR": str(toolkit)}
+    base = _g(repo, "rev-parse", "HEAD")
+    tip = _commit(repo, {"docs/c.md": f"for {TERM}\nfor {team}\nplain\n"})
+    p = _scan(repo, "terms", "--require-terms-file", f"{base}..{tip}", env=env)
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "docs/c.md:1 internal-term(terms-file-line-1)" in p.stdout
+    assert "docs/c.md:2 internal-term(toolkit-terms-line-2)" in p.stdout
+    assert "docs/c.md:3" not in p.stdout
+    assert team.lower() not in (p.stdout + p.stderr).lower()
+    # the data directory's internal/ is the default place
+    data = tmp_path / "data"
+    (data / "internal").mkdir(parents=True)
+    (data / "internal-terms.txt").write_text("")
+    (data / "internal" / "terms.txt").write_text(team + "\n")
+    e = {"SWARM_DATA_DIR": str(data), "SWARM_INTERNAL_TOOLKIT_DIR": ""}
+    p = _scan(repo, "terms", "--require-terms-file", f"{base}..{tip}", env=e)
+    assert p.returncode == 1 and "toolkit-terms-line-1" in p.stdout, p.stdout + p.stderr
+
+
+def test_no_toolkit_terms_is_fine_and_an_invalid_one_stops_the_scan(repo, tmp_path):
+    base = _g(repo, "rev-parse", "HEAD")
+    tip = _commit(repo, {"a.txt": "clean\n"})
+    env = _terms_file(tmp_path, "")
+    assert _scan(repo, "terms", "--require-terms-file", f"{base}..{tip}", env=env).returncode == 0
+    toolkit = tmp_path / "toolkit"
+    toolkit.mkdir()
+    (toolkit / "terms.txt").write_text("re:(\n")
+    p = _scan(repo, "terms", f"{base}..{tip}", env={**env, "SWARM_INTERNAL_TOOLKIT_DIR": str(toolkit)})
+    assert p.returncode == 2 and "nothing passes" in p.stderr
 
 
 def test_existing_text_is_not_reported(repo, tmp_path):

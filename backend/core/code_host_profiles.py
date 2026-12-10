@@ -22,19 +22,21 @@ A profile is data, never a command::
 (``core.task_spec._private_host``: an fnmatch pattern, or a bare name covering itself and
 its subdomains), against the host of the clone address (``core.task_spec._clone_host``).
 A clone that is a local path has no host and gets the default profile. A profile of
-``INTERNAL_PROFILES_DIR`` must name at least one host, and none that covers github.com or
+``internal_profiles_dir()`` must name at least one host, and none that covers github.com or
 every host: those clones are decided by the shipped profiles only.
 
-Order, first match wins: the profiles of ``INTERNAL_PROFILES_DIR`` (``*.yaml``, by file
+Order, first match wins: the profiles of ``internal_profiles_dir()`` (``*.yaml``, by file
 name), then the two this product ships: ``github.com`` (external, ``github-pr``) and the
-default (external, ``self-hosted-main``). ``INTERNAL_PROFILES_DIR`` is gitignored: a
-deployment that has hosts of its own ships their profiles there, in its own build, and no
-agent may write it (``core.protected_paths``). A file there that is not a valid profile
+default (external, ``self-hosted-main``). ``internal_profiles_dir()`` is the
+``code-host-profiles/`` directory of the person's internal toolkit (``core.internal_toolkit``),
+outside any checkout: a deployment that has hosts of its own keeps their profiles there, and
+no agent may write it (``core.protected_paths.toolkit_rules``); without a toolkit only the
+shipped profiles apply. A file there that is not a valid profile
 list, or a profile whose hosts cover github.com or every host, raises ``ProfileError``:
 no binding is written (bind reports why), since a binding written with the wrong delivery
 rule is worse than none.
 
-Public: ``Profile``, ``ProfileError``, ``INTERNAL_PROFILES_DIR``, ``PUBLIC_PROFILES``,
+Public: ``Profile``, ``ProfileError``, ``internal_profiles_dir()``, ``PUBLIC_PROFILES``,
 ``load_profiles()``, ``match(clone) -> Profile``.
 """
 import logging
@@ -49,8 +51,13 @@ from core.ddd_bindings import DeliveryContract
 
 logger = logging.getLogger(__name__)
 
-#: where a deployment's own profiles live (gitignored, beside ``templates/ddd-gates/``)
-INTERNAL_PROFILES_DIR = Path(__file__).parent.parent / "templates" / "code-host-profiles"
+
+def internal_profiles_dir() -> Path:
+    """Where a deployment's own profiles live: the internal toolkit's
+    ``code-host-profiles/`` (``core.internal_toolkit``)."""
+    from core.internal_toolkit import profiles_dir
+    return profiles_dir()
+
 
 # the field types DeliveryContract accepts, so a profile can only say what a binding may
 _RemoteKind = DeliveryContract.model_fields["remote_kind"].annotation
@@ -146,9 +153,9 @@ def _covers_public(pattern: str) -> bool:
 
 
 def load_profiles(directory: Optional[Path] = None) -> list[Profile]:
-    """The profiles in match order: *directory*'s (default ``INTERNAL_PROFILES_DIR``),
+    """The profiles in match order: *directory*'s (default ``internal_profiles_dir()``),
     then ``PUBLIC_PROFILES``. Raises ``ProfileError`` for a file that is not valid."""
-    return [*_internal_profiles(INTERNAL_PROFILES_DIR if directory is None else directory),
+    return [*_internal_profiles(internal_profiles_dir() if directory is None else directory),
             *PUBLIC_PROFILES]
 
 

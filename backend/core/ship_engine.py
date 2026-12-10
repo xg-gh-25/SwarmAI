@@ -714,14 +714,17 @@ def _scan_env(base: Path, *, repo: Optional[Path] = None,
               scan_path: "tuple[str, ...]" = ()) -> dict:
     """ci_reader's allowlisted environment (no token or key of the daemon), with HOME the
     throwaway directory, ``SWARM_DATA_DIR`` the SwarmAI data directory (a scan reads the
-    person's own settings there, never from the repository), Python told never to import
+    person's own settings there, never from the repository), ``SWARM_INTERNAL_TOOLKIT_DIR``
+    the person's internal toolkit (``core.internal_toolkit``: its terms), Python told never to import
     from the scanned tree, and the repository's ``scan_path`` directories first on PATH
     (what the scan itself starts finds the repository's environment, as in its CI)."""
     from config import get_app_data_dir
     from core import ci_reader
+    from core.internal_toolkit import toolkit_dir
     env = ci_reader._command_env()
     env.update(HOME=str(base), PYTHONSAFEPATH="1", PYTHONNOUSERSITE="1",
-               PYTHONDONTWRITEBYTECODE="1", SWARM_DATA_DIR=str(get_app_data_dir()))
+               PYTHONDONTWRITEBYTECODE="1", SWARM_DATA_DIR=str(get_app_data_dir()),
+               SWARM_INTERNAL_TOOLKIT_DIR=str(toolkit_dir()))
     dirs = _scan_dirs(repo, scan_path)
     if dirs:
         env["PATH"] = os.pathsep.join(dirs + ([env["PATH"]] if env.get("PATH") else []))

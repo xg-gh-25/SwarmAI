@@ -47,9 +47,16 @@ _ELASTIC_HIVE_KEYS = frozenset({"hive_elastic_standby", "hive_agentcore_image", 
                                 "hive_elastic_account"})
 
 
+#: set by the person in config.json by hand: where the internal toolkit is read from
+#: (core/internal_toolkit). Through this route an agent could point it at a directory it
+#: writes, and choose the skills, gates and code host profiles SwarmAI reads.
+_PERSON_ONLY_KEYS = frozenset({"internal_toolkit_dir"})
+
+
 def writable_keys(defaults: "dict") -> "frozenset[str]":
     """The keys ``PUT /api/settings`` accepts for a given DEFAULT_CONFIG."""
-    return frozenset(defaults.keys()) - SECRET_KEYS - _AWS_ACCOUNT_KEYS - _ELASTIC_HIVE_KEYS
+    return (frozenset(defaults.keys()) - SECRET_KEYS - _AWS_ACCOUNT_KEYS - _ELASTIC_HIVE_KEYS
+            - _PERSON_ONLY_KEYS)
 
 
 WRITABLE_KEYS: frozenset[str] = writable_keys(DEFAULT_CONFIG)

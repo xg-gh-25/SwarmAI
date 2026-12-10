@@ -1242,6 +1242,8 @@ def test_the_scan_env_carries_the_data_dir(tmp_path):
     env = ship_engine._scan_env(tmp_path)
     assert env["SWARM_DATA_DIR"] == str(config.get_app_data_dir())
     assert env["HOME"] == str(tmp_path)
+    # the internal toolkit, whose terms.txt the terms scan merges (core.internal_toolkit)
+    assert env["SWARM_INTERNAL_TOOLKIT_DIR"] == str(Path(config.get_app_data_dir()) / "internal")
 
 
 def _with_range_scans(repo, scans):

@@ -294,12 +294,11 @@ def enablement_sources(ddd_dir: Path, enablement_on_disk: list[str]) -> tuple[di
 
 def _without_internal(domain: list[str]) -> tuple[list[str], list[str]]:
     """(*domain* without the internal toolchain skills, the ones left out). Those skills
-    (``swarm_workspace_manager.INTERNAL_DDD_SKILLS``, copied into an internal DDD at bind)
-    need the host's own sign-in and are never public, so no external package carries
-    them."""
-    from core.swarm_workspace_manager import INTERNAL_DDD_SKILLS
-    return ([s for s in domain if s not in INTERNAL_DDD_SKILLS],
-            [s for s in domain if s in INTERNAL_DDD_SKILLS])
+    (``internal_toolkit.is_internal_skill``, copied into an internal DDD at bind) need the
+    host's own sign-in and are never public, so no external package carries them."""
+    from core.internal_toolkit import is_internal_skill
+    return ([s for s in domain if not is_internal_skill(s)],
+            [s for s in domain if is_internal_skill(s)])
 
 
 # ---------------------------------------------------------------------------

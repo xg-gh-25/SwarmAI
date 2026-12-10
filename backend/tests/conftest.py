@@ -932,6 +932,10 @@ def _isolate_app_data_dir(tmp_path_factory, monkeypatch):
     defends. Re-rooting BOTH on every test keeps them equal."""
     d = tmp_path_factory.mktemp("app_data")
     monkeypatch.setenv("SWARM_DATA_DIR", str(d))
+    # the internal toolkit (core.internal_toolkit) is <this dir>/internal for every test,
+    # whatever internal_toolkit_dir the person's config names: tests write and delete there
+    import core.internal_toolkit as _toolkit
+    monkeypatch.setattr(_toolkit, "_configured", lambda: "")
     _reroot_frozen_app_data_constants(
         d, monkeypatch, basetemp=tmp_path_factory.getbasetemp()
     )

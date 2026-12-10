@@ -414,7 +414,21 @@ def _reference_problems(d: dict[str, Any], project_dir: Path) -> list[str]:
         if isinstance(m.get("gates"), dict):
             _check_names(f"{where}.gates.enforce", m["gates"].get("enforce"), gates, "gates", out)
         _check_names(f"{where}.repos", m.get("repos"), bindings, "repos", out)
+    _template_hint(d, gates, project_dir, out)
     return out
+
+
+def _template_hint(d: dict[str, Any], gates: dict[str, Path], project_dir: Path, out: list[str]) -> None:
+    """An enforced gate the Brain lacks that is a shipped template (core.gate_templates):
+    say how to add it."""
+    named = set(_str_list((d.get("gates") or {}).get("enforce")))
+    for m in _modes(d):
+        if isinstance(m.get("gates"), dict):
+            named.update(_str_list(m["gates"].get("enforce")))
+    from core.gate_templates import names as template_names
+    for g in sorted(named.intersection(template_names()) - set(gates)):
+        out.append(f"gate {g} is a shipped gate template: add it to this Brain with "
+                   f"`python -m core.gate_templates add {project_dir.name} {g}`")
 
 
 def revision(project_dir: Path) -> Optional[str]:

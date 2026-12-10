@@ -317,8 +317,13 @@ class TestDeleteProjectPreserves:
 # NOT a hand-maintained literal that drifts. ② (4 docs + Knowledge/) is covered
 # by the scaffold test above; ⑤ bindings is provisioned by BIND, not CREATE.
 from core.swarm_workspace_manager import (
-    SECTION_SCAFFOLD, SECTION_DIRS, DDD_NATIVE_SKILLS, INTERNAL_DDD_SKILLS,
+    SECTION_SCAFFOLD, SECTION_DIRS, DDD_NATIVE_SKILLS,
 )
+
+#: made-up skill names an internal toolkit lists in these tests (a manifest skill carries
+#: the private prefix; assembled, so this file adds no private skill name for a scan to find)
+from core.internal_toolkit import PRIVATE_SKILL_PREFIX as _PRIVATE  # noqa: E402
+INTERNAL_DDD_SKILLS = (_PRIVATE + "example-build", _PRIVATE + "example-review")
 
 # The default DDD-native skills aim.json declares — SSOT from the code constant, so the
 # test can never drift from what provisioning declares (D3/D6).
@@ -404,23 +409,21 @@ class TestSixSectionScaffold:
 
     @pytest.mark.asyncio
     async def test_internal_ddd_gets_internal_skills_and_gate(self, tmp_path: Path, monkeypatch):
-        """An internal DDD (Brazil/CRUX-bound) gets the 3 internal toolchain skills
-        + the no_git_push gate COPIED IN (D5), and no copy of the s_ddd-* skills.
-        The internal skills and gate are gitignored, so the test supplies its own
-        source dirs (a clean checkout or run worktree has none)."""
-        import core.swarm_workspace_manager as swm
-        src = tmp_path / "skills-src"
+        """An internal DDD (bound to an internal code host) gets the skills and gates its
+        internal toolkit's manifest lists COPIED IN (D5), and no copy of the s_ddd-*
+        skills. The test supplies a temp toolkit with made-up names (its data dir's
+        ``internal/``); the no_git_push gate it names comes from the shipped template."""
+        import json
+        from core import internal_toolkit as tk
+        src = tk.skills_dir()
         for skill in INTERNAL_DDD_SKILLS:
             (src / skill).mkdir(parents=True)
             (src / skill / "SKILL.md").write_text(f"# {skill}\n", encoding="utf-8")
             (src / skill / "__pycache__").mkdir()
             (src / skill / "__pycache__" / "x.pyc").write_bytes(b"x")
-        monkeypatch.setattr(swm, "INTERNAL_SKILLS_SRC", src)
-        gates = tmp_path / "gates-src"
-        gates.mkdir()
-        for gate_file in ("no_git_push.py", "test_no_git_push.py"):
-            (gates / gate_file).write_text(f"# {gate_file}\n", encoding="utf-8")
-        monkeypatch.setattr(swm, "INTERNAL_GATES_SRC", gates)
+        (tk.toolkit_dir() / "toolkit.toml").write_text(
+            "[internal_brain]\nskills = " + json.dumps(list(INTERNAL_DDD_SKILLS))
+            + '\ngates = ["no_git_push"]\n', encoding="utf-8")
         ws = tmp_path / "ws"
         (ws / "Projects").mkdir(parents=True)
         pdir = ws / "Projects" / "IntProj"

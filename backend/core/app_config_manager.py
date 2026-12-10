@@ -108,6 +108,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The repository workspace: where `artifact_cli bind --url` clones a Brain's code
     # repository, so it has one checkout the person can see and work in (core/repo_placement).
     "repos_dir": "~/SwarmAI-Repos",
+    # The internal toolkit (core/internal_toolkit): the local directory of the person's own
+    # private toolkit package (code host profiles, skills, Brain gates, push-scan terms).
+    # Empty = <app data dir>/internal/. Set by the person in config.json by hand
+    # (PUT /api/settings refuses it: routers/settings._PERSON_ONLY_KEYS); no agent writes
+    # the directory (core/protected_paths.toolkit_rules). No such directory = a public install.
+    "internal_toolkit_dir": "",
     # the language the person uses the desktop app in ("zh" / "en"), set by the app:
     # what the Inbox writes its own sentences in (core/inbox/runner._user_profile)
     "ui_language": "",

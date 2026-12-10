@@ -56,7 +56,12 @@ Not read: a file that is binary (git's own test: a NUL byte near its start); a t
   the line of the terms file it matched, never the term (the scan's output is read by agents
   and can be quoted into a commit). ``--require-terms-file``: a missing or unreadable file is
   an error, so SHIP holds the push until the file exists (an empty file is valid: the generic
-  patterns only); without the flag a missing file means the generic patterns only.
+  patterns only); without the flag a missing file means the generic patterns only;
+- the names the person's internal toolkit holds back (``core.internal_toolkit``), merged with
+  the person's own: ``terms.txt`` of the toolkit directory, ``$SWARM_INTERNAL_TOOLKIT_DIR``
+  (SHIP sets it for every scan), else ``internal/`` in the data directory. Same format; a
+  finding names its line as ``toolkit-terms-line-<n>``. Never required (an install without a
+  toolkit has none); a file that is there but unreadable or invalid stops the scan.
 
 **--tree**: the same rules over every tracked file as it is in the working tree, not only
 added lines: what is already in the repository (to check that a removal is complete, or a
@@ -93,6 +98,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TERMS_ENV = "SWARM_INTERNAL_TERMS_FILE"
 TERMS_NAME = "internal-terms.txt"
+TOOLKIT_ENV = "SWARM_INTERNAL_TOOLKIT_DIR"
+TOOLKIT_TERMS = "terms.txt"
 ALLOWLIST = ".swarmai/range-scan-allowlist.txt"
 GIT_TIMEOUT_S = 120
 #: the pseudo path a commit's author fields and message are scanned under
@@ -455,25 +462,37 @@ def _private_skill_prefixes(root: Path) -> "list[str]":
     return sorted(prefixes)
 
 
-def terms_path() -> Path:
-    """Where the person's terms file is read from (the module doc)."""
-    explicit = os.environ.get(TERMS_ENV)
-    if explicit:
-        return Path(explicit).expanduser()
+def _data_dir() -> Path:
     data = os.environ.get("SWARM_DATA_DIR")
     if data:
-        return Path(data) / TERMS_NAME
+        return Path(data)
     try:                       # HOME may be a scan's throwaway directory: the account's own
         import pwd
         home = Path(pwd.getpwuid(os.getuid()).pw_dir)
     except (ImportError, KeyError, AttributeError):
         home = Path.home()
-    return home / ".swarm-ai" / TERMS_NAME
+    return home / ".swarm-ai"
 
 
-def load_terms(path: Path, required: bool) -> "list[tuple[int, re.Pattern[str]]]":
-    """(line number in the terms file, pattern) of each term; [] for a missing file that is
-    not *required*."""
+def terms_path() -> Path:
+    """Where the person's terms file is read from (the module doc)."""
+    explicit = os.environ.get(TERMS_ENV)
+    if explicit:
+        return Path(explicit).expanduser()
+    return _data_dir() / TERMS_NAME
+
+
+def toolkit_terms_path() -> Path:
+    """Where the internal toolkit's terms file is read from (the module doc)."""
+    explicit = os.environ.get(TOOLKIT_ENV)
+    root = Path(explicit).expanduser() if explicit else _data_dir() / "internal"
+    return root / TOOLKIT_TERMS
+
+
+def load_terms(path: Path, required: bool, label: str = "terms-file"
+               ) -> "list[tuple[str, re.Pattern[str]]]":
+    """(``<label>-line-<n>``, pattern) of each term; [] for a missing file that is not
+    *required*."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -490,12 +509,13 @@ def load_terms(path: Path, required: bool) -> "list[tuple[int, re.Pattern[str]]]
             continue
         if line.startswith("re:"):
             try:
-                out.append((i, re.compile(line[3:].strip(), re.IGNORECASE)))
+                out.append((f"{label}-line-{i}", re.compile(line[3:].strip(), re.IGNORECASE)))
             except re.error:
-                raise ScanError(f"line {i} of the internal-terms file is not a valid regular "
-                                "expression") from None
+                raise ScanError(f"line {i} of the internal-terms file {path} is not a valid "
+                                "regular expression") from None
         else:
-            out.append((i, re.compile(r"(?<!\w)" + re.escape(line) + r"(?!\w)", re.IGNORECASE)))
+            out.append((f"{label}-line-{i}",
+                        re.compile(r"(?<!\w)" + re.escape(line) + r"(?!\w)", re.IGNORECASE)))
     return out
 
 
@@ -506,12 +526,13 @@ def term_rules(text: str, skills: "list[str]", terms) -> "list[str]":
         if re.search(r"(?<![\w-])" + re.escape(p) + r"[A-Za-z0-9_-]", text):
             hit.append("private-skill-name")
             break
-    hit += [f"internal-term(terms-file-line-{i})" for i, rx in terms if rx.search(text)]
+    hit += [f"internal-term({where})" for where, rx in terms if rx.search(text)]
     return hit
 
 
 def scan_terms(rng: str, root: Path, required: bool) -> "list[str]":
-    terms = load_terms(terms_path(), required)
+    terms = [*load_terms(terms_path(), required),
+             *load_terms(toolkit_terms_path(), False, "toolkit-terms")]
     skills = _private_skill_prefixes(root)
     allowed = _allowlist(root)
     found: "list[str]" = []

@@ -1,0 +1,189 @@
+"""The internal toolkit: one local directory a deployment's internal capabilities come from.
+
+A person who works with an internal code host installs a toolkit package of their own (a
+checkout of a private repository) in one local directory: ``internal_toolkit_dir`` in the
+app config, set by the person in ``config.json`` (``PUT /api/settings`` refuses it), default
+``<app data dir>/internal/``. With no such directory SwarmAI is a public install and nothing
+here changes what it does. The toolkit holds data and skills only, never code the daemon
+imports::
+
+    <toolkit>/
+      toolkit.toml              the manifest (below)
+      code-host-profiles/*.yaml which hosts are internal and how they take delivery
+                                (core.code_host_profiles)
+      skills/<name>/SKILL.md    skills sessions load (core.skill_manager) and an internal
+                                Brain gets a copy of
+      gates/<name>.py           Brain gates an internal Brain gets a copy of
+                                (test_<name>.py beside it travels with it)
+      terms.txt                 names the push scan holds back (scripts/ship_range_scan.py),
+                                merged with the person's own list
+
+The manifest says what an internal Brain (a Brain with a ``kind: internal`` binding,
+``core.ddd_bindings.classify_project``) is given when it is bound::
+
+    [internal_brain]
+    skills = ["s_example-build"]
+    gates = ["no_git_push"]
+
+A gate is taken from ``<toolkit>/gates/`` first, else from the gate templates this product
+ships (``core.gate_templates``). Skills and gates are still copied into the Brain: a Project
+Agent definition is checked against the Brain's own skills and gates, a run's revision is
+the hash of the Brain's skill directories, and a Hive receives the Brain's gates with the
+Brain. A missing or malformed manifest raises ``ToolkitError`` (the bind reports it). A
+manifest skill's name must start with ``s_internal-`` (``PRIVATE_SKILL_PREFIX``): that prefix
+alone decides that a skill never travels to a Hive nor ships in an external package
+(``is_internal_skill``), so a copy in a Brain stays home whatever later happens to the
+toolkit, and a host and a Hive always agree.
+
+What protects the toolkit: its directory, installed or not, is a control file
+(``core.protected_paths.toolkit_rules``). Every chat session's file tools are denied it, a
+job may not write it, and a session with the sandbox on (and every non-owner session) cannot
+write it from Bash either. The owner's own unsandboxed session is watched by the owner: its
+Bash, like any of the owner's own commands, is not bounded by these rules, and nor is its
+edit of ``config.json``, the one place that names the directory.
+
+Public: ``CONFIG_KEY``, ``MANIFEST``, ``ToolkitError``, ``Manifest``, ``toolkit_dir()``,
+``installed()``, ``profiles_dir()``, ``skills_dir()``, ``gates_dir()``, ``terms_file()``,
+``manifest()``, ``gate_source(name)``, ``is_internal_skill(name)``.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+#: the app config entry naming the toolkit directory
+CONFIG_KEY = "internal_toolkit_dir"
+#: the toolkit directory's name under the app data dir when the config names none
+DEFAULT_NAME = "internal"
+MANIFEST = "toolkit.toml"
+#: the prefix every skill an internal Brain is given carries (the same convention the
+#: repository's .gitignore and the push scan use): it alone marks a skill that stays home, on
+#: an install with or without a toolkit
+PRIVATE_SKILL_PREFIX = "s_internal-"
+
+_SKILL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+_GATE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
+
+
+class ToolkitError(ValueError):
+    """The toolkit's manifest cannot be used: nothing is provisioned from it."""
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """What an internal Brain is given: skill directory names and gate names."""
+
+    skills: tuple[str, ...] = ()
+    gates: tuple[str, ...] = ()
+
+
+def _configured_from(config) -> str:
+    """The ``internal_toolkit_dir`` value of *config* (an ``AppConfigManager``), stripped."""
+    value = config.get(CONFIG_KEY)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _configured() -> str:
+    try:
+        from core.app_config_manager import AppConfigManager
+        return _configured_from(AppConfigManager.instance())
+    except Exception as exc:  # noqa: BLE001 — no config (a script, a test): the default
+        logger.debug("internal_toolkit: app config unreadable: %s", exc)
+        return ""
+
+
+def toolkit_dir() -> Path:
+    """The toolkit directory: the person's ``internal_toolkit_dir``, else
+    ``<app data dir>/internal``. A value that is not an absolute path (``~`` allowed) is
+    not used: the default is."""
+    from config import get_app_data_dir
+    text = _configured()
+    if text:
+        p = Path(text).expanduser()
+        if p.is_absolute():
+            return p
+        logger.warning("internal_toolkit: %s %r is not an absolute path; using the default",
+                       CONFIG_KEY, text)
+    return Path(get_app_data_dir()) / DEFAULT_NAME
+
+
+def installed() -> bool:
+    """True when the toolkit directory exists."""
+    return toolkit_dir().is_dir()
+
+
+def profiles_dir() -> Path:
+    return toolkit_dir() / "code-host-profiles"
+
+
+def skills_dir() -> Path:
+    return toolkit_dir() / "skills"
+
+
+def gates_dir() -> Path:
+    return toolkit_dir() / "gates"
+
+
+def terms_file() -> Path:
+    return toolkit_dir() / "terms.txt"
+
+
+def _names(table: dict, key: str, rule: re.Pattern[str], what: str) -> tuple[str, ...]:
+    value = table.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ToolkitError(f"{MANIFEST}: [internal_brain] {key} must be a list of names")
+    bad = [v for v in value if not rule.match(v) or (what == "gate" and v.startswith("test_"))]
+    if bad:
+        raise ToolkitError(f"{MANIFEST}: {bad[0]!r} is not a valid {what} name")
+    public = [v for v in value if what == "skill" and not v.startswith(PRIVATE_SKILL_PREFIX)]
+    if public:
+        raise ToolkitError(f"{MANIFEST}: skill {public[0]!r} must be named "
+                           f"{PRIVATE_SKILL_PREFIX}*, so its copy in a Brain stays home")
+    return tuple(dict.fromkeys(value))
+
+
+def manifest() -> Optional[Manifest]:
+    """The manifest of the installed toolkit; None when no toolkit is installed. Raises
+    ``ToolkitError`` when the toolkit has no readable, valid manifest."""
+    root = toolkit_dir()
+    if not root.is_dir():
+        return None
+    path = root / MANIFEST
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ToolkitError(f"the internal toolkit at {root} has no {MANIFEST}") from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ToolkitError(f"{path} cannot be read ({type(exc).__name__})") from None
+    except tomllib.TOMLDecodeError as exc:
+        raise ToolkitError(f"{path} is not valid TOML: {exc}") from None
+    table = data.get("internal_brain", {})
+    if not isinstance(table, dict):
+        raise ToolkitError(f"{MANIFEST}: [internal_brain] must be a table")
+    unknown = sorted(set(table) - {"skills", "gates"})
+    if unknown:
+        raise ToolkitError(f"{MANIFEST}: [internal_brain] has unknown keys {unknown}")
+    return Manifest(skills=_names(table, "skills", _SKILL_NAME, "skill"),
+                    gates=_names(table, "gates", _GATE_NAME, "gate"))
+
+
+def gate_source(name: str) -> Optional[Path]:
+    """Where gate *name* is copied from: ``<toolkit>/gates/<name>.py``, else the shipped
+    template of that name (``core.gate_templates``); None when neither exists."""
+    own = gates_dir() / f"{name}.py"
+    if own.is_file() and not own.is_symlink():
+        return own
+    from core.gate_templates import template
+    return template(name)
+
+
+def is_internal_skill(name: str) -> bool:
+    """True for a skill that needs the host's own sign-in and never leaves it: a name with
+    the private prefix (every skill a toolkit's manifest gives a Brain has it)."""
+    return name.startswith(PRIVATE_SKILL_PREFIX)

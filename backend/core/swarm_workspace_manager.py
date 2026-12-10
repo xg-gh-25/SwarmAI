@@ -599,48 +599,68 @@ SECTION_DIRS: tuple[str, ...] = (
 # earlier releases left in Brains are cleaned up at startup (core.ddd_native_skills,
 # _remove_shipped_native_copies). This is DISTINCT from the SwarmAI-native skills in
 # backend/skills/ (s_project-manager, s_persist, s_autonomous-pipeline, s_pollinate,
-# s_repo-to-ddd, s_internal-*), which are how SwarmAI itself operates.
+# s_repo-to-ddd), which are how SwarmAI itself operates.
 DDD_NATIVE_SKILLS: tuple[str, ...] = DEFAULT_NATIVE_SKILLS
 
-# ── EXTERNAL vs INTERNAL provisioning sources — the git-tracking boundary ──────
-# This repo is PUBLIC. The rule: EXTERNAL provisioning sources are tracked + ship;
-# INTERNAL ones (Amazon CRUX/Brazil) are gitignored + local-only, copied into a DDD
-# ONLY when internal=True. Keep the two source trees separate so internal never leaks:
-#   EXTERNAL (tracked, public):  templates/ddd-skills/s_ddd-*  (the native skills, read
-#                                at package time, never provisioned into a Brain)
-#   INTERNAL (gitignored, local): backend/skills/s_internal-*/  (.gitignore glob)
-#                                 templates/ddd-gates/          (.gitignore dir — CRUX no-push gate)
-# Provisioning copies only the internal ones, from the two ignored trees above, and
-# only under `if internal:`. (leak-fix run_d0216c92: templates/ddd-gates
-# was git-tracked in the public repo; now gitignored. A future internal source MUST land
-# in an already-ignored path, never in templates/ddd-skills.)
-#
-# Internal-DDD extra capabilities (bound to a Brazil/CRUX repo, e.g. AIDLC): the
-# internal toolchain skills + the no-git-push gate. Copied when a DDD is
-# internal. Copied FROM the SwarmAI-native (gitignored)
-# backend/skills/s_internal-* (already portable HITL wrappers), not from templates.
-INTERNAL_DDD_SKILLS: tuple[str, ...] = (
-    "s_internal-brazil",
-    "s_internal-crux-cr",
-    "s_internal-crux-review",
-)
-# The ③ gate files copied with them.
-INTERNAL_GATE_FILES: tuple[str, ...] = ("no_git_push.py", "test_no_git_push.py")
-# Where those skills and the no_git_push gate are copied from. Both are gitignored
-# (internal), so a clean checkout or a run worktree has none and the copy is skipped;
-# tests point these at their own directories.
-INTERNAL_SKILLS_SRC = Path(__file__).parent.parent / "skills"
-INTERNAL_GATES_SRC = Path(__file__).parent.parent / "templates" / "ddd-gates"
+# ── EXTERNAL vs INTERNAL provisioning sources ────────────────────────────────
+# This repo is PUBLIC. EXTERNAL sources are tracked and ship: templates/ddd-skills/s_ddd-*
+# (read at package time, never provisioned into a Brain) and templates/gate-templates/
+# (neutral Brain gates any Brain may enable, core.gate_templates). INTERNAL sources live in
+# the person's own internal toolkit (core.internal_toolkit), outside every checkout: its
+# toolkit.toml lists the skills and gates an internal Brain (one with a kind: internal
+# binding) is given, copied from <toolkit>/skills/ and <toolkit>/gates/ (a gate the toolkit
+# does not carry: the shipped template of that name). Without a toolkit nothing internal is
+# provisioned, as on any public install.
 
 
 def internal_toolchain_missing(project_dir: Path) -> list[str]:
-    """The internal skills and gate files an internal DDD should have and lacks (this
-    install has no copy of them to provision): read-only."""
+    """What an internal DDD should have and lacks: the toolkit's manifest skills and gate
+    files the Brain does not hold, or the toolkit itself when none is installed or its
+    manifest cannot be used. Read-only."""
+    from core import internal_toolkit as tk
+    try:
+        m = tk.manifest()
+    except tk.ToolkitError as exc:
+        return [str(exc)]
+    if m is None:
+        return [f"the internal toolkit (not installed at {tk.toolkit_dir()})"]
     caps = ddd_path(project_dir, "capabilities")
     gates = ddd_path(project_dir, "gates")
-    return ([s for s in INTERNAL_DDD_SKILLS if not (caps / s).is_dir()]
-            + [g for g in INTERNAL_GATE_FILES if not (gates / g).is_file()])
+    missing = [s for s in m.skills if not (caps / s).is_dir()]
+    for g in m.gates:
+        src = tk.gate_source(g)
+        files = [f"{g}.py"]
+        if src is not None and src.with_name(f"test_{g}.py").is_file():
+            files.append(f"test_{g}.py")
+        missing += [f for f in files if not (gates / f).is_file()]
+    return missing
 
+
+def _provision_internal(project_dir: Path, skills_root: Path) -> list[str]:
+    """Copy the internal toolkit's manifest skills and gates into an internal DDD, each
+    only if absent; the files copied. Raises ``internal_toolkit.ToolkitError`` for a
+    manifest that cannot be used (the bind reports it). No toolkit: nothing."""
+    import shutil
+    from core import internal_toolkit as tk
+    from core.gate_templates import install as install_gate
+    m = tk.manifest()
+    if m is None:
+        return []
+    created: list[str] = []
+    src_root = tk.skills_dir()
+    for skill_name in m.skills:
+        src = src_root / skill_name
+        dst = skills_root / skill_name
+        if src.is_dir() and not src.is_symlink() and not os.path.lexists(dst):
+            # ignore build/cache junk so a DDD never ships bytecode; links are copied as links
+            shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns(
+                "__pycache__", "*.pyc", ".DS_Store"))
+            created.append(f"4-capabilities/{skill_name}/ (internal)")
+    for gate in m.gates:
+        src = tk.gate_source(gate)
+        if src is not None:
+            created += [f"{f} (internal)" for f in install_gate(project_dir, gate, source=src)]
+    return created
 
 
 # Default SwarmAI project DDD content (richer than templates, serves as
@@ -1348,9 +1368,9 @@ class SwarmWorkspaceManager:
         Args:
             project_name: Name of the project (must already exist under Projects/).
             workspace_path: Workspace root.  If None, uses default.
-            internal: If True, this DDD is bound to an internal Brazil/CRUX repo
-                (e.g. AIDLC) — ALSO copy the internal toolchain skills
-                (``INTERNAL_DDD_SKILLS``) + the no_git_push gate.
+            internal: If True, this DDD is bound to a repository on an internal code
+                host — ALSO copy the skills and gates the internal toolkit's manifest
+                lists (``_provision_internal``).
 
         Returns:
             List of filenames that were created (empty list if all existed).
@@ -1416,30 +1436,10 @@ class SwarmWorkspaceManager:
             # loaded inside SwarmAI and froze the template of the day it was made.
             skills_root = ddd_write_path(project_dir, "capabilities")
 
-            # INTERNAL DDD (Brazil/CRUX-bound, e.g. AIDLC): ALSO copy the internal
-            # toolchain skills + the no_git_push ③ gate. These are copied from the
-            # SwarmAI-native backend/skills/ (already-portable HITL wrappers) +
-            # the gate from an internal reference. only-if-absent.
+            # INTERNAL DDD (a kind: internal binding): ALSO copy the skills and gates
+            # the internal toolkit's manifest lists. only-if-absent.
             if internal:
-                import shutil
-                for skill_name in INTERNAL_DDD_SKILLS:
-                    src = INTERNAL_SKILLS_SRC / skill_name
-                    dst = skills_root / skill_name
-                    if src.is_dir() and not dst.exists():
-                        # ignore build/cache junk so a DDD never ships bytecode
-                        shutil.copytree(src, dst, ignore=shutil.ignore_patterns(
-                            "__pycache__", "*.pyc", ".DS_Store"))
-                        created.append(f"4-capabilities/{skill_name}/ (internal)")
-                # ③ gate: no_git_push (+ test) — copy from the bundled internal
-                # gate reference if present; the gate is pure-stdlib + portable.
-                gates_root = ddd_write_path(project_dir, "gates")
-                for gate_file in INTERNAL_GATE_FILES:
-                    gsrc = INTERNAL_GATES_SRC / gate_file
-                    gdst = gates_root / gate_file
-                    if gsrc.exists() and not gdst.exists():
-                        gdst.parent.mkdir(parents=True, exist_ok=True)
-                        gdst.write_text(gsrc.read_text(encoding="utf-8"), encoding="utf-8")
-                        created.append(f"3-gates/{gate_file} (internal)")
+                created += _provision_internal(project_dir, skills_root)
 
             # Ensure .artifacts/ (readers check that it exists)
             (project_dir / ".artifacts").mkdir(exist_ok=True)
@@ -1482,8 +1482,8 @@ class SwarmWorkspaceManager:
         *actor* (required): who the governed moves are journaled for (an agent running
         the s_project-manager skill passes ``agent``; never the person's ``user``).
 
-        ``internal=True`` also copies the internal Brazil/CRUX toolchain skills +
-        the no_git_push gate (for a repo-bound internal DDD like AIDLC).
+        ``internal=True`` also copies the skills and gates the internal toolkit's
+        manifest lists (for a DDD bound to a repository on an internal code host).
 
         Idempotent + non-destructive. For a project that predates this scaffold
         (e.g. AIDLC — created before the metadata system, so it has no
@@ -1674,7 +1674,7 @@ class SwarmWorkspaceManager:
         The single-source-of-truth for a DDD's class is `classify_project` (derived on
         read from bindings.yaml — NOT a stored flag, which would drift). This closes the
         historical gap where `internal` was a create-time param that no caller ever set,
-        so internal DDDs never got the s_internal-* toolchain + no_git_push gate.
+        so internal DDDs never got their toolkit skills and gates.
 
         Trigger: every bind runs it through `core.local_binding.provision` (and
         `sync_internal_provisioning_blocking`): `local_binding.record` right after it
@@ -1682,7 +1682,7 @@ class SwarmWorkspaceManager:
         `ddd_bindings.bind_project` (`artifact_cli bind <project>`, for bindings written
         by hand), so the agent never has to call it. If
         the project now classifies `internal` (any binding is kind:internal), it copies
-        the internal skills+gate (idempotent — provision is only-if-absent, so re-bind /
+        the toolkit's skills and gates (idempotent — provision is only-if-absent, so re-bind /
         already-internal is a safe no-op). An external or no-repo project is a no-op.
 
         Returns {"classification": <none|external|internal>, "provisioned": [...]}.

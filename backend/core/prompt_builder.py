@@ -2445,15 +2445,16 @@ class PromptBuilder:
         elif self.build_sandbox_config().get("enabled"):
             cli_settings.setdefault("permissions", {}).setdefault("deny", []).extend(
                 deny_rules(edit=control_rules()))
-        # The person's grant to push (core/ship_policy) is never an agent's to write, the
-        # owner's own unsandboxed session included: its file tools are denied it here,
-        # in every permission mode (a Bash command naming it: the ship gate). So are
+        # The person's grant to push (core/ship_policy) and the internal toolkit
+        # (core/internal_toolkit) are never an agent's to write, the owner's own
+        # unsandboxed session included: its file tools are denied them here, in every
+        # permission mode (a Bash command naming the grant: the ship gate). So are
         # SHIP's ledgers (core/ship_ledger), whose only writer is the daemon: a forged
         # record changes what SHIP pushes or delivers.
-        from core.protected_paths import ship_ledger_rule, ship_policy_rule
+        from core.protected_paths import ship_ledger_rule, ship_policy_rule, toolkit_rules
         deny = cli_settings.setdefault("permissions", {}).setdefault("deny", [])
-        deny.extend(r for r in deny_rules(edit=[ship_policy_rule(), ship_ledger_rule()])
-                    if r not in deny)
+        deny.extend(r for r in deny_rules(edit=[ship_policy_rule(), ship_ledger_rule(),
+                                                *toolkit_rules()]) if r not in deny)
         # Compaction summary rules: a PreCompact COMMAND hook whose stdout the CLI
         # appends to its summary prompt (core/compact_summary.py).
         from .compact_summary import precompact_settings_hooks

@@ -141,24 +141,12 @@ backend/skills/s_cmhk-*/
 backend/skills/_shared/
 Services/cmhk-quick-mcp/
 
-# Internal-only skills — Amazon-internal tooling (CRUX / Brazil / builder-mcp /
-# CriticService). Must NEVER ship to the public GitHub repo. Local-only, like the
-# customer-project skills above. ONE glob by naming convention (s_internal-*) so this can't
-# drift the way per-skill lines did — every Amazon-internal skill is named
-# s_internal-* and is caught here automatically (leak-fix root cause, 2026-07-12).
+# Backstops only. Internal skills, gates and code host profiles live in the person's own
+# internal toolkit (backend/core/internal_toolkit.py), outside every checkout, and are no
+# longer provisioned from here. These paths stay ignored so a file put here by mistake can
+# never be committed to this public repository. Private skills are named s_internal-*.
 backend/skills/s_internal-*/
-
-# Internal-only DDD gates — the ③ gate templates copied into an INTERNAL DDD at
-# provision (currently no_git_push: Amazon CRUX "git push forbidden, auto-merge owns
-# the remote"). Amazon-internal workflow — must NEVER ship to the public repo. Kept
-# on disk (provisioning reads templates/ddd-gates/), tracked nowhere. External DDDs
-# get no gate from here. (leak-fix: these 2 files were git-tracked, run_d0216c92.)
 backend/templates/ddd-gates/
-
-# A deployment's own code host profiles (core/code_host_profiles.py): which hosts are
-# internal and how their repositories take delivery. Data written by that deployment's
-# own build, never part of the public repo (the product ships only the github.com and
-# default profiles, in code).
 backend/templates/code-host-profiles/
 
 # Test-leak guard: a mock whose .db_path/.path attr auto-vivifies to a MagicMock
