@@ -107,9 +107,9 @@ describe('dirDisplay (pure) — AC4 (full path; …/ only when too long)', () =>
     expect(dirDisplay('Knowledge/Designs/mock.html')).toBe('Knowledge/Designs');
   });
   it('elides with a leading …/ only when the dir path is too long', () => {
-    const out = dirDisplay('Projects/AIDLC/assets/2026-07-28-cntech-allhands-slides/lightweight.html');
+    const out = dirDisplay('Projects/AIDLC/assets/2026-07-28-acme-allhands-slides/lightweight.html');
     expect(out.startsWith('…/')).toBe(true);
-    expect(out).toContain('2026-07-28-cntech-allhands-slides');
+    expect(out).toContain('2026-07-28-acme-allhands-slides');
     expect(out.length).toBeLessThan(48);
   });
   it('bare filename → empty', () => {

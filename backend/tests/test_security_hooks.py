@@ -139,7 +139,7 @@ class TestIrreplaceableStoreTargets:
             "rm .context/MEMORY.md",
             "rm -f .context/EVOLUTION.md",
             "rm -rf Projects/SwarmAI",
-            "rm -rf ~/.swarm-ai/SwarmWS/Projects/CMHK",
+            "rm -rf ~/.swarm-ai/SwarmWS/Projects/ACME",
             "mv .context/USER.md /tmp/x",
             "rm -rf Knowledge/Library",
             "rm Knowledge/Library/aws-gcr-org-chart.md",
@@ -185,7 +185,7 @@ class TestIrreplaceableStoreTargets:
             "shred .context/USER.md",
             "tee .context/MEMORY.md",
             "cp /dev/null .context/MEMORY.md",            # zero-out via cp (adv review MED)
-            "find Projects/CMHK -name '*.md' -delete",    # tree delete via find (adv review MED)
+            "find Projects/ACME -name '*.md' -delete",    # tree delete via find (adv review MED)
             "find .context -delete",
         ]:
             assert _targets_irreplaceable_store(cmd) is True, f"expected dangerous: {cmd}"
@@ -193,7 +193,7 @@ class TestIrreplaceableStoreTargets:
     def test_find_without_delete_not_flagged(self):
         """A read-only `find` over a store (no -delete/-exec) is not destruction."""
         from core.security_hooks import _targets_irreplaceable_store
-        assert _targets_irreplaceable_store("find Projects/CMHK -name '*.md'") is False
+        assert _targets_irreplaceable_store("find Projects/ACME -name '*.md'") is False
 
     def test_cp_dd_backup_from_store_source_is_allowed(self):
         """AC3 (run_d47d3e5e): cp/tee/dd DESTROY only their DESTINATION — a store as
@@ -204,7 +204,7 @@ class TestIrreplaceableStoreTargets:
         for cmd in [
             "cp .context/MEMORY.md /tmp/backup.md",          # store is SOURCE → backup
             "cp ~/.swarm-ai/data.db /tmp/data.db.bak",       # backup the live DB
-            "cp -r Projects/CMHK /tmp/snapshot",             # dir backup
+            "cp -r Projects/ACME /tmp/snapshot",             # dir backup
             "dd if=.context/MEMORY.md of=/tmp/mem.bak",       # dd read store → /tmp
         ]:
             assert _targets_irreplaceable_store(cmd) is False, f"backup wrongly gated: {cmd}"

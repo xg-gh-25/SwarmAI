@@ -88,7 +88,7 @@ describe('NewBrainOverlay', () => {
 
   it('a name the backend would refuse is caught in the form, and Create stays off', async () => {
     const onDispatch = vi.fn(() => true);
-    renderContent(onDispatch, () => {}, ['SwarmAI', 'IVTHub']);
+    renderContent(onDispatch, () => {}, ['SwarmAI', 'Globex']);
     await screen.findByTestId('new-brain-overlay');
     const create = screen.getByTestId('new-brain-create') as HTMLButtonElement;
     const help = () => screen.getByTestId('new-brain-name-help').textContent ?? '';

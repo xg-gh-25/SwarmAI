@@ -595,14 +595,14 @@ def test_a_move_or_copy_that_destroys_no_store_is_not_gated(cmd):
 
 
 @pytest.mark.parametrize("cmd", [
-    "mv Projects/CMHK /tmp",
+    "mv Projects/ACME /tmp",
     "mv .context/MEMORY.md x",
     "mv new.md Projects/P/PRODUCT.md",
     "mv -t Projects/P new.md",
-    "mv /Users/u/.swarm-ai/SwarmWS/Projects/CMHK /tmp/old",
+    "mv /Users/u/.swarm-ai/SwarmWS/Projects/ACME /tmp/old",
     "rm .context/MEMORY.md",
     "cp /dev/null Knowledge/Library/x.md",
-    "W=/Users/u/ws; mv $W/Projects/CMHK /tmp",
+    "W=/Users/u/ws; mv $W/Projects/ACME /tmp",
     "W=$(pwd); mv new.md $W/Projects/P/PRODUCT.md",
     "if true; then rm .context/MEMORY.md; fi",
     "if true; then sudo rm .context/MEMORY.md; fi",
@@ -610,7 +610,7 @@ def test_a_move_or_copy_that_destroys_no_store_is_not_gated(cmd):
     "noglob sh -c 'rm .context/MEMORY.md'",
     "for x in a; do sh -c 'rm .context/MEMORY.md'; done",
     "nice -n 5 rm .context/MEMORY.md",
-    "env -i mv Projects/CMHK /tmp",
+    "env -i mv Projects/ACME /tmp",
 ])
 def test_a_store_moved_away_or_overwritten_is_gated(cmd):
     assert sh._targets_irreplaceable_store(cmd)
@@ -674,7 +674,7 @@ async def test_the_representative_commands_are_not_asked(repos, router, cmd):
     "T=$(mktemp -d); T=/; rm -rf $T",
     "W=/tmp/a; export W=/; rm -rf $W",
     "(W=/tmp/a); rm -rf $W",
-    "mv Projects/CMHK /tmp",
+    "mv Projects/ACME /tmp",
     "rm .context/MEMORY.md",
     "cp /dev/null Knowledge/Library/x.md",
 ])

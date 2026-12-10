@@ -146,7 +146,7 @@ class TestMetricsConsistency:
         metrics = collect_metrics()
         output = _generate_metrics_block(metrics)
         # total_backend_loc uses the git-tracked caliber (reproducible, excludes
-        # .venv + gitignored CMHK skills). The verify-string must match the
+        # .venv + gitignored private skills). The verify-string must match the
         # command the script actually runs (git ls-files + awk-sum), NOT the old
         # `find … | xargs cat` that timed out and counted venv-polluted code.
         assert "git ls-files '*.py'" in output

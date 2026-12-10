@@ -65,7 +65,7 @@ const VIEW: PollinateWorkView = {
   findings: [{ check: 'nowrap', level: 'fail', slide: 's-7f3a', msg: 'wraps', carried: false },
     { check: 'font_floor', level: 'warn', slide: 's-1', msg: 'small', carried: true }],
   guard: { ok: false, violations: [{ slide: 's-4e2d', kind: 'modified', detail: 'page 9 changed' }] },
-  brief: '# Brief\nWho: CMHK leadership\nThesis: one line',
+  brief: '# Brief\nWho: ACME leadership\nThesis: one line',
   outputs: [{ path: 'Projects/AIDLC/assets/deck/out/deck.html', name: 'deck.html', bytes: 2_400_000, files: null }],
   slides: [{ n: 1, id: 's-1', image: 'a.png', changed: false }, { n: 2, id: 's-7f3a', image: 'b.png', changed: true }],
   scenes: [], session: 'S1',
@@ -142,7 +142,7 @@ describe('PollinateOverlay', () => {
     const wc = await screen.findByTestId('pollinate-wc');
     await waitFor(() => expect(fetchWorkView).toHaveBeenCalledWith(DECK.path));
     const brief = await within(wc).findByTestId('pollinate-wc-brief');
-    expect(brief.textContent).toContain('CMHK leadership');
+    expect(brief.textContent).toContain('ACME leadership');
     expect(brief.textContent).not.toContain('# Brief');
     const marks = within(wc).getAllByTestId('pollinate-wc-check');
     expect(marks.map((m) => m.getAttribute('data-ok'))).toEqual(['false', 'false']);   // guard, nowrap

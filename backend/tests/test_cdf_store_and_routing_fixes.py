@@ -72,11 +72,11 @@ def test_a_name_that_is_no_project_goes_to_the_general_brain_in_any_session(tmp_
     from core.ingestion import pipeline_v2
     from tests.test_cdf_refactor import SAID, _cog, _row, _ws
     monkeypatch.setattr(pipeline_v2, "_user_texts", lambda unit, row: [SAID])
-    d = pipeline_v2.run_unit_v2(_row(_cog(scope="project:CNTech IVT Autonomous Tenets", topic="decision",
+    d = pipeline_v2.run_unit_v2(_row(_cog(scope="project:Acme IVT Autonomous Tenets", topic="decision",
                                           type="decision", why="w", rejected_alternatives="none"),
                                      session_project="Widget"), _ws(tmp_path))
     assert (d.destination.store, d.destination.relative_path) == (
-        "COMMON_DDD", "Knowledge/Library/cntech-ivt-autonomous-tenets.md")
+        "COMMON_DDD", "Knowledge/Library/acme-ivt-autonomous-tenets.md")
 
 
 def test_the_review_is_shown_the_projects_that_exist():
@@ -129,8 +129,8 @@ def test_the_review_is_shown_the_general_subjects_one_name_each():
     from core.ingestion.sources import s7_review
     conn = sqlite3.connect(":memory:")
     conn.execute("CREATE TABLE ingestion_units(unit_id TEXT, state TEXT, destination TEXT, updated_at TEXT)")
-    rows = [("a", "written", "CNTech IVT Autonomous Tenets", "2026-10-30T01"),
-            ("b", "written", "cntech-ivt-autonomous-tenets", "2026-10-30T02"),   # same document
+    rows = [("a", "written", "Acme IVT Autonomous Tenets", "2026-10-30T01"),
+            ("b", "written", "acme-ivt-autonomous-tenets", "2026-10-30T02"),   # same document
             ("c", "reinforced", "Data Agent", "2026-10-29T00"),
             ("d", "deferred", "Not Written", "2026-10-30T05"),
             ("e", "written", None, "2026-10-30T06")]
@@ -139,7 +139,7 @@ def test_the_review_is_shown_the_general_subjects_one_name_each():
         conn.execute("INSERT INTO ingestion_units VALUES(?,?,?,?)", (unit, state, __import__("json").dumps(dest), at))
     conn.execute("INSERT INTO ingestion_units VALUES('f','written',?,'2026-10-30T07')",
                  (__import__("json").dumps({"store": "DDD", "project": "SwarmAI"}),))
-    assert general_subjects(conn) == ["cntech-ivt-autonomous-tenets", "Data Agent"]
+    assert general_subjects(conn) == ["acme-ivt-autonomous-tenets", "Data Agent"]
     prompt = s7_review.build_prompt(s7_review.ALLOWED_KINDS, {}, "", "", projects=["SwarmAI"],
                                     general=["Data Agent"])
     assert "Subjects the general knowledge already holds: Data Agent." in prompt

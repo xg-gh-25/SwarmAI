@@ -32,10 +32,10 @@ from tests import inbox_fakes as fx
 
 
 @pytest.mark.parametrize("addr,expected", [
-    ("m365-notifications@amazon.com", True),
-    ("iliad-diana-google-notifications@amazon.com", True),
+    ("m365-notifications@example.test", True),
+    ("calendar-google-notifications@example.test", True),
     ("anomalydetection@costalerts.amazonaws.com", True),
-    ("no-reply-aws@amazon.com", True),
+    ("no-reply-aws@example.test", True),
     ("noreply@github.com", True),
     ("alerts.team@example.com", True),
     ("priya@example.com", False),

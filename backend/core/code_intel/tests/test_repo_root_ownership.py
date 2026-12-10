@@ -1,8 +1,8 @@
 """repo_root ownership validation (run_1950e67e).
 
 A project's graph carries a stored ``repo_root``. Nothing used to check that the
-path belonged to THAT project, so IVTHub's db carried the SwarmAI source path and
-SwarmAI's files were re-indexed into IVTHub's brain (content contamination).
+path belonged to THAT project, so one project's db carried the SwarmAI source path and
+SwarmAI's files were re-indexed into that project's brain (content contamination).
 
 ``repo_root_is_owned`` is the gate a caller applies before trusting a stored
 ``repo_root``: true only for a repo the project owns (``owned_repo_roots`` — a
@@ -43,11 +43,11 @@ def test_a_tech_md_path_alone_owns_nothing(tmp_path):
 
 
 def test_foreign_stored_repo_root_is_rejected(tmp_path):
-    """The IVTHub contamination case: the project owns nothing local, but the db
+    """The cross-project contamination case: the project owns nothing local, but the db
     stored a foreign repo_root → the gate rejects it."""
     foreign = tmp_path / "swarmai_source"
     foreign.mkdir()
-    pd = _mk_project(tmp_path, "IVTHubLike",
+    pd = _mk_project(tmp_path, "ExampleHubLike",
                      "# TECH\n\n## Codebase Location\n- code.example.test/packages/ExampleHub\n")
     assert repo_root_is_owned(pd, str(foreign)) is False, \
         "foreign repo_root accepted — contamination guard is vacuous"

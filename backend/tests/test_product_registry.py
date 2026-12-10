@@ -891,7 +891,7 @@ class TestNoiseCleanupExclusions:
             "Knowledge/.hidden/report.html",
             "Projects/AIDLC/assets/2026-07-28-slides/slide-rocky-2x.png",
             "Projects/AIDLC/assets/slide2.svg",
-            "Knowledge/Notes/assets/cntech-landscape.jpg",
+            "Knowledge/Notes/assets/acme-landscape.jpg",
             "Attachments/2026-09-30/screenshot.png",
             "Attachments/2026-06-29/x.pdf",
             "attachments/2026-09-30/lowercase.png",  # case-insensitive (Gate-2 LOW)

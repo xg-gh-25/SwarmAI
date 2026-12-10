@@ -238,8 +238,8 @@ _LONG = "echo " + "x" * 200
      "git push -f origin x"),
     ("bash <<'EOF'\necho start\ngit push --force origin main\nEOF",
      "irreversible_external", "git push --force origin main"),
-    ("R=~/.swarm-ai/x\nmv ~/.swarm-ai/SwarmWS/Projects/CMHK /tmp/old",
-     "irreplaceable_store", "mv ~/.swarm-ai/SwarmWS/Projects/CMHK /tmp/old"),
+    ("R=~/.swarm-ai/x\nmv ~/.swarm-ai/SwarmWS/Projects/ACME /tmp/old",
+     "irreplaceable_store", "mv ~/.swarm-ai/SwarmWS/Projects/ACME /tmp/old"),
     ("sudo ls /root", "pattern:sudo *", "sudo ls /root"),
 ])
 def test_the_match_is_the_part_that_tripped_the_rule(cmd, rule, part):

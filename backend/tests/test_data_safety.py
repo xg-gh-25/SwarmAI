@@ -61,8 +61,8 @@ def test_classify_governed_dir_dominates_replaceable_basename(tmp_path):
     loose '_fts'/'.cache' substring downgraded it to REPLACEABLE → ungated +
     un-isolated + destroyed (fail-OPEN in the shared authority)."""
     assert classify_store(tmp_path / ".context" / "knowledge_fts_notes.md") == StoreClass.IRREPLACEABLE
-    assert classify_store(tmp_path / "Projects" / "CMHK" / "research_fts.md") == StoreClass.IRREPLACEABLE
-    assert classify_store(tmp_path / "Projects" / "CMHK" / "data.cache") == StoreClass.IRREPLACEABLE
+    assert classify_store(tmp_path / "Projects" / "ACME" / "research_fts.md") == StoreClass.IRREPLACEABLE
+    assert classify_store(tmp_path / "Projects" / "ACME" / "data.cache") == StoreClass.IRREPLACEABLE
     assert classify_store(tmp_path / ".context" / "USER_fts.md") == StoreClass.IRREPLACEABLE
     # archive INSIDE a governed dir stays IRREPLACEABLE (dir wins over -archive)
     assert classify_store(tmp_path / ".context" / "MEMORY-archive.db") == StoreClass.IRREPLACEABLE

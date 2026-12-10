@@ -193,8 +193,8 @@ def test_privacy_rejects_secret_like_word(text):
 
 
 @pytest.mark.parametrize("text", [
-    "report for someone@amazon.com",   # a company domain is not a secret
-    "the CMHK account review",          # a customer name is not product-wide sensitive
+    "report for someone@acme.test",    # a company domain is not a secret
+    "the ACME account review",          # a customer name is not product-wide sensitive
     "notes by gawan",                    # nor is a person's name
 ])
 def test_privacy_has_no_person_or_company_words(text):
@@ -208,7 +208,7 @@ def test_privacy_message_names_no_one():
     ok, errs = privacy_scan(_ok_case(title="password"))
     msg = " ".join(errs).lower()
     assert not ok
-    for word in ("gawan", "amazon", "cmhk"):
+    for word in ("gawan", "amazon", "acme"):
         assert word not in msg
 
 def test_privacy_rejects_instance_path():

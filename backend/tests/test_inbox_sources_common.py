@@ -246,7 +246,7 @@ def test_an_outlook_header_with_the_sender_on_its_own_line_starts_the_quoted_his
     """The text rendering of a forwarded or replied Outlook mail (measured): the sender is
     on the line after From:, and blank lines separate every header line."""
     body = ("Please provide your ETA today.\n\nThanks\n\nTitus\n\nFrom:\n\n"
-            '"tiancho@amazon.com" <tiancho@amazon.com>\n\nDate: Wednesday, November 18, 2026 at 17:37\n\n'
-            "To: \"Wang, Bo\" <cwangbo@amazon.com>\n\nSubject: WS owners")
+            '"bob@example.test" <bob@example.test>\n\nDate: Wednesday, November 18, 2026 at 17:37\n\n'
+            "To: \"Doe, Alice\" <alice@example.test>\n\nSubject: WS owners")
     assert strip_mail_quotes(body) == "Please provide your ETA today.\n\nThanks\n\nTitus"
     assert strip_mail_quotes("From: here to there\nwe walked") == "From: here to there\nwe walked"

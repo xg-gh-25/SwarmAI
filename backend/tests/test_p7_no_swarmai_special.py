@@ -32,6 +32,7 @@ class B are a separate cleanup.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
 import re
 import subprocess
@@ -39,6 +40,34 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 EXCEPTIONS = Path(__file__).with_name("p7_exceptions.txt")
+
+
+def _deployment_words(path: "Path | None" = None) -> list[str]:
+    """The plain-word lines of the person's private internal-terms file (the one SHIP's term
+    scan reads, ``scripts/ship_range_scan.py``): one deployment's customer and program names,
+    which this public file must not spell. ``re:`` lines and comments are not words. A
+    missing or unreadable file gives none: the generic terms below still run."""
+    if path is None:
+        spec = importlib.util.spec_from_file_location(
+            "_p7_ship_range_scan", REPO / "scripts" / "ship_range_scan.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        path = mod.terms_path()
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    words = (line.strip() for line in text.splitlines())
+    return [w for w in words if w and not w.startswith(("#", "re:"))]
+
+
+def _instance_terms_rule(words: list[str]) -> str:
+    """Generic internal-tool and sign-in names, plus the deployment's own words."""
+    own = "".join("|" + re.escape(w) for w in words)
+    return r"(?i:(?<!\w)(?:ivt|sentral|highspot|mwinit" + own + r")(?!\w))"
+
+
+_WORDS = _deployment_words()
 
 #: Text in a code string that only makes sense on SwarmAI's development machine.
 STRING_RULES = re.compile(
@@ -50,7 +79,7 @@ STRING_RULES = re.compile(
     # one deployment's customers, internal tools and sign-in command (the 2026-11-01
     # all-user audit): text only that deployment can use. mwinit is allowed where the code
     # runs only for an Amazon-internal (ADA / Midway) sign-in, by a reviewed exception.
-    r"|(?i:\b(?:cmhk|ivt|sentral|highspot|mwinit)\b)"
+    r"|" + _instance_terms_rule(_WORDS)
 )
 #: A home-relative development location written as a string: ``~/Desktop/...``,
 #: ``.../Desktop`` or the exact segment ``"Desktop"``, ``~/swarmai``, ``~/Projects/...``.
@@ -215,7 +244,7 @@ _LOCALE_ROOT = "desktop/src/i18n/locales/"
 _TEXT_ROOTS = ("backend/context/", "backend/skills/", "backend/experts/", "backend/templates/",
                _LOCALE_ROOT)
 _TEXT_SUFFIXES = (".md", ".yaml", ".yml", ".json", ".txt", ".toml")
-INSTANCE_TERMS = re.compile(r"(?i:\b(?:cmhk|ivt|sentral|highspot|mwinit|cntech)\b)")
+INSTANCE_TERMS = re.compile(_instance_terms_rule(_WORDS))
 #: A locale key path segment naming the ADA sign-in (needs_login_ada, remedy.ada, ada_account).
 _ADA_SEGMENT = re.compile(r"(?:^|_)ada(?:_|$)")
 
@@ -274,9 +303,23 @@ def test_shipped_text_has_no_instance_terms():
 
 
 def test_instance_terms_are_caught():
-    code = 'A = "CMHK report"\nB = "run mwinit -f"\nC = "aws-sentral-mcp"\nD = "native"\n'
-    assert sorted(t for _p, _n, t in _python_hits("x.py", code)) == ["CMHK", "mwinit", "sentral"]
-    assert [t for _p, _n, t in _text_hits_of("x.md", "the CNTech standard\n")] == ["CNTech"]
+    code = 'A = "highspot report"\nB = "run mwinit -f"\nC = "aws-sentral-mcp"\nD = "native"\n'
+    assert sorted(t for _p, _n, t in _python_hits("x.py", code)) == ["highspot", "mwinit", "sentral"]
+    assert [t for _p, _n, t in _text_hits_of("x.md", "the IVT standard\n")] == ["IVT"]
+
+
+def test_deployment_words_come_from_the_private_terms_file(tmp_path):
+    """The deployment's own names are read from its terms file, never written here."""
+    terms = tmp_path / "internal-terms.txt"
+    terms.write_text("# customers\nGlobex\nre:\\bx@example\\.test\\b\n\n123456789012\n",
+                     encoding="utf-8")
+    words = _deployment_words(terms)
+    assert words == ["Globex", "123456789012"]
+    rule = re.compile(_instance_terms_rule(words))
+    assert [m.group(0) for m in rule.finditer("the GLOBEX report, acct 123456789012")] \
+        == ["GLOBEX", "123456789012"]
+    assert not rule.search("s_globex-x Globexian 1234567890123")
+    assert _deployment_words(tmp_path / "missing.txt") == []
 
 
 def _text_hits_of(rel: str, text: str) -> list[tuple[str, int, str]]:
@@ -305,12 +348,13 @@ def test_locale_scan_allows_mwinit_only_on_ada_paths():
                    "sso": {"fix": "run mwinit"}},
         "needs_login_ada": "Run mwinit -f",
         "adapter": {"hint": "mwinit"},
-        "pipeline": {"ev_since": "the CNTech & IVT standard", "ada": "CMHK"},
+        "pipeline": {"ev_since": "the Sentral & IVT standard", "ada": "highspot"},
         "plain": "nothing here",
     }, indent=2)
     tokens = sorted(t for _p, _n, t in _locale_hits("x.json", text))
     assert tokens == sorted([
         "mwinit (key remedy.sso.fix)", "mwinit (key adapter.hint)",
-        "CNTech (key pipeline.ev_since)", "IVT (key pipeline.ev_since)", "CMHK (key pipeline.ada)",
+        "Sentral (key pipeline.ev_since)", "IVT (key pipeline.ev_since)",
+        "highspot (key pipeline.ada)",
     ])
     assert all(n > 1 for _p, n, _t in _locale_hits("x.json", text))

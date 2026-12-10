@@ -112,7 +112,7 @@ def test_the_destination_is_a_function_of_the_declaration(tmp_path, user_words, 
 
 
 @pytest.mark.parametrize("scope,slug", [("project:Hive Tab Pipeline", "hive-tab-pipeline"),
-                                        ("project:CNTech IVT Autonomous Tenets", "cntech-ivt-autonomous-tenets")])
+                                        ("project:Acme IVT Autonomous Tenets", "acme-ivt-autonomous-tenets")])
 def test_an_unknown_project_goes_to_the_general_brain_under_its_name(tmp_path, user_words, scope, slug):
     decision = run_unit_v2(_row(_cog(scope=scope, topic="lesson")), _ws(tmp_path))
     assert decision.decision == "write", decision.reason

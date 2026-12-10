@@ -38,7 +38,7 @@ def patched_sources(monkeypatch):
 
     state = {
         "esc": [_item("escalation", TIER_BLOCKING, "SwarmAI", "e1"),
-                _item("escalation", TIER_REVIEW, "CMHK", "e2")],
+                _item("escalation", TIER_REVIEW, "ACME", "e2")],
         "gov": [_item("governance", TIER_REVIEW, None, "g1")],
         "paused": [_item("paused_run", TIER_BLOCKING, "SwarmAI", "r1")],
         "jobs": [_item("job", TIER_BLOCKING, None, "j1")],

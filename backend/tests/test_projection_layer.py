@@ -114,7 +114,7 @@ def _projected_bytecode(skills_dir: Path) -> list[Path]:
 
 
 class TestSharedProjectedFromDDDPackage:
-    """C1 fix (run_7ec79cc8): after CMHK domain skills migrate INTO their package,
+    """C1 fix (run_7ec79cc8): after a DDD's domain skills migrate INTO their package,
     _shared lives at Projects/<ddd>/skills/_shared and is NOT in the bundle. Projection
     MUST source _shared from the package, else every generator's import breaks."""
 
@@ -124,7 +124,7 @@ class TestSharedProjectedFromDDDPackage:
         builtin = tmp_path / "builtin"; builtin.mkdir()
         # A DDD package carries _shared with the real project_paths module.
         ws_root = tmp_path / "SwarmWS"
-        pkg_shared = ws_root / "Projects" / "CMHK_SalesIntel" / "skills" / "_shared"
+        pkg_shared = ws_root / "Projects" / "ACME_SalesIntel" / "skills" / "_shared"
         pkg_shared.mkdir(parents=True)
         # Unique sentinel — NOT present in the real backend/skills/_shared fallback,
         # so this asserts the PACKAGE copy was chosen, not the dev/bundle fallback

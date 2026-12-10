@@ -70,7 +70,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _seed(conn, 4, "S2", "rejected", "already_exists", {**lesson, "title": "Known one"}, IMPROVEMENT)
     _seed(conn, 5, "S6", "rejected", "project_outside_brain",
           {"kind": "todo", "title": "Gap", "what": "x", "next_step": "y",
-           "scope": "project:CNTech IVT Tenets"}, None, source_ref=f"hive:run?token={_SECRET}")
+           "scope": "project:Acme IVT Tenets"}, None, source_ref=f"hive:run?token={_SECRET}")
     _seed(conn, 6, "S2", "rejected", "speculative", {**lesson, "title": "Old judge"}, IMPROVEMENT)
     _seed(conn, 7, "S2", "written", "new",
           {"kind": "event", "event_kind": "event", "title": "Landed", "what": f"key {_SECRET}"},

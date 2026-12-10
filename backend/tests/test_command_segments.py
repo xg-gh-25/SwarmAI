@@ -36,7 +36,7 @@ def test_dangerous_rm_anywhere_in_the_chain_is_still_caught():
 def test_store_destroy_after_another_command_is_caught():
     for cmd in (
         f"cd {STORE} && rm .context/MEMORY.md",
-        f"echo x; mv {STORE}/Projects/CMHK /tmp/cmhk",
+        f"echo x; mv {STORE}/Projects/ACME /tmp/acme",
         f"ls && find {STORE}/Projects -name '*.md' -delete",
     ):
         assert _targets_irreplaceable_store(cmd) is True, cmd

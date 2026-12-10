@@ -39,7 +39,7 @@ def test_shown_text_only():
 
 def test_slides_rendered_from_script():
     slides = [{"title": "One", "style": ".x { color: red; background: blue; }",
-               "body": '\n  <div class="slide"><h2>Revenue plan</h2><p>Grow 30% in CMHK</p></div>'},
+               "body": '\n  <div class="slide"><h2>Revenue plan</h2><p>Grow 30% in ACME</p></div>'},
               {"title": "Two", "body": "<section><p>Second slide words</p></section>"}]
     page = f"""<html><body><div id="app"></div><script>
     const SLIDES = {json.dumps(slides)};
@@ -48,7 +48,7 @@ def test_slides_rendered_from_script():
     document.title = 'not markup at all, just a sentence';
     </script></body></html>"""
     text = _markup_text(page)
-    assert "## Revenue plan" in text and "Grow 30% in CMHK" in text
+    assert "## Revenue plan" in text and "Grow 30% in ACME" in text
     assert "Second slide words" in text and "From a template literal" in text
     for gone in ("color: red", "return a", "not markup at all"):
         assert gone not in text

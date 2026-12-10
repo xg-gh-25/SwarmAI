@@ -61,5 +61,5 @@ def test_a_doc_right_under_a_placeholder_dir_is_red(tmp_path):
 
 def test_project_name_rule_boundaries(tmp_path):
     assert any("one machine's project" in f
-               for f in _lint(tmp_path, "--project-dir /abs/path/to/Projects/IVTHub\n"))
+               for f in _lint(tmp_path, "--project-dir /abs/path/to/Projects/Globex\n"))
     assert _lint(tmp_path, "see SideProjects/foo/bar.md\n") == []

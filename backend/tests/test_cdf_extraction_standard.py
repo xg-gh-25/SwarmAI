@@ -304,7 +304,7 @@ def test_a_declared_project_that_does_not_exist_does_not_hide_the_scope(tmp_path
     assert (d.store, d.project) == ("DDD", "SwarmAI"), d
 
 
-@pytest.mark.parametrize("scope,slug", [("project:CNTech tenets", "cntech-tenets"),
+@pytest.mark.parametrize("scope,slug", [("project:Acme tenets", "acme-tenets"),
                                         ("project:SwarmAIish", "swarmaiish"),
                                         ("project:Swarm Out", "swarm-out")])
 def test_a_scope_naming_no_project_still_goes_to_the_general_brain(tmp_path, scope, slug):

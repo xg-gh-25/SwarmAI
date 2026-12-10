@@ -529,11 +529,11 @@ def _real_ddd_projects() -> list[Path]:
     """Real DDD project dirs present in THIS workspace.
 
     Projects/ is gitignored + machine-specific, so both the SET of projects and
-    each project's asset shape differ per host (e.g. IVTHub is a pure data-agent
+    each project's asset shape differ per host (e.g. one project is a pure data-agent
     on one machine but has bound a code-repo on another). The dogfood test below
     must therefore assert only PORTABLE properties — never a hardcoded per-project
-    shape (the old test asserted "IVTHub → code-intel N/A" and false-failed the
-    moment IVTHub bound a code-repo asset).
+    shape (the old test asserted "<that project> → code-intel N/A" and false-failed the
+    moment that project bound a code-repo asset).
     """
     if not REAL_PROJECTS.is_dir():
         return []

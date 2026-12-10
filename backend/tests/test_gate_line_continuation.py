@@ -32,7 +32,7 @@ def _rule(cmd: str):
     (f"gh repo {BS} delete o/r --yes", "irreversible_external"),
     (f"git pu{BS}sh -f origin main", "irreversible_external"),       # a word split in two
     (f"rm {BS} -rf ~/x", "rm_unresolved_target"),
-    (f"mv {BS}  ~/.swarm-ai/SwarmWS/Projects/CMHK /tmp/o", "irreplaceable_store"),
+    (f"mv {BS}  ~/.swarm-ai/SwarmWS/Projects/ACME /tmp/o", "irreplaceable_store"),
     (f"kill {BS}-9 1", "pattern:kill -9 *"),
     (f"sudo {BS}ls", "pattern:sudo *"),
     # after a comment the next line is its own command: still caught

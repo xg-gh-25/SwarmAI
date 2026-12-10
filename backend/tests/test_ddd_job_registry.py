@@ -70,15 +70,15 @@ class TestBuildManifestJobs:
         assert reg.build_manifest_jobs(ws) == []
 
     def test_heterogeneous_shape_failsoft(self, tmp_path):
-        # A project using a bare `jobs: []` (CMHK-style), NOT governed_assets — must
+        # A project using a bare `jobs: []` (ACME-style), NOT governed_assets — must
         # yield no job records for it, never crash.
         ws = tmp_path / "SwarmWS"
-        pdir = ws / "Projects" / "CMHK"
+        pdir = ws / "Projects" / "ACME"
         pdir.mkdir(parents=True)
         (pdir / "bindings.yaml").write_text(yaml.safe_dump({"jobs": []}))
         _mk_ddd_with_jobs(ws, "GH", [{"name": "gh-1", "depends_on_skill": "s_x"}])
         recs = reg.build_manifest_jobs(ws)
-        assert {r["job_id"] for r in recs} == {"gh-1"}  # CMHK contributes nothing
+        assert {r["job_id"] for r in recs} == {"gh-1"}  # ACME contributes nothing
 
     def test_roundtrip_read_manifest(self, tmp_path):
         ws = tmp_path / "SwarmWS"

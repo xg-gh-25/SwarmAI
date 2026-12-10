@@ -99,7 +99,7 @@ const unit = {
   redactionAnchor: 'Projects/SwarmAI/2-understanding/IMPROVEMENT.md#What Worked#cand:c1.unit', withdrawnAs: null,
 };
 const dropped = { ...unit, unitId: 'c2.unit', candidateId: 'c2', title: 'Tenets gap', kind: 'gap', type: 'debt',
-  scope: 'project:CNTech IVT Tenets', state: 'rejected', reason: 'project_outside_brain', group: 'place',
+  scope: 'project:Acme IVT Tenets', state: 'rejected', reason: 'project_outside_brain', group: 'place',
   store: null, project: null, path: null, section: null, movedFrom: null, relation: null, target: null,
   canRedact: false, redactionAnchor: null };
 const correction = { ...unit, unitId: 'c3.unit', candidateId: 'c3', type: 'correction', group: 'new', reason: 'new',

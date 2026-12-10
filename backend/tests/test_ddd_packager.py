@@ -2121,7 +2121,7 @@ class TestProvenanceLeakGate:
             tmp_path, targets=["aim-capabilities"], visibility="internal",
             corpus_docs={"refs.md": (
                 "# References\n"
-                "- **URL:** https://w.amazon.com/bin/view/Users/someone/EndOfBuilderToil\n"
+                "- **URL:** https://wiki/~someone/EndOfBuilderToil\n"
                 "- Engine adapted + de-personalized from an internal prompt.\n")})
         res = pk.package_ddd(ddd, tmp_path / "out")
         assert res, "a legitimate wiki citation must not block the emit"
@@ -2138,7 +2138,7 @@ class TestProvenanceLeakGate:
             corpus_docs={"engine.md": (
                 "# Scan engine\n"
                 "Provenance: adapted from an internal asset by ~jdoe — "
-                "https://w.amazon.com/bin/view/Users/jdoe/SomePrompt\n")})
+                "https://wiki.example.test/~jdoe/SomePrompt\n")})
         with pytest.raises(pk.PackagingError, match="provenance"):
             pk.package_ddd(ddd, tmp_path / "out")
 
@@ -2264,7 +2264,7 @@ class TestGate2ProvenanceHardening:
             corpus_docs={"engine.md": (
                 "# Scan engine\n"
                 "Provenance: adapted from an internal asset by\n"
-                "~jdoe — https://w.amazon.com/bin/view/Users/jdoe/SomePrompt\n")})
+                "~jdoe — https://wiki.example.test/~jdoe/SomePrompt\n")})
         with pytest.raises(pk.PackagingError, match="provenance"):
             pk.package_ddd(ddd, tmp_path / "out")
 

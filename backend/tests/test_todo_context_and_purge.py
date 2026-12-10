@@ -26,7 +26,7 @@ class TestValidateLinkedContext:
         # Complete email context — should pass cleanly
         ctx = {
             "email_subject": "Promote feedback due April 5",
-            "email_from": "hr@amazon.com",
+            "email_from": "hr@example.test",
             "email_date": "2026-03-30T08:15:00Z",
             "email_snippet": "Please complete your promote feedback by...",
             "suggested_action": "reply",
