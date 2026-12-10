@@ -18,8 +18,8 @@ The lists:
   own secrets). Unattended jobs may neither read nor write them; a non-owner channel
   session adds its own extras (``prompt_builder.restricted_session_policy``).
 - ``control_rules()``: SwarmAI's own control files (its runtime, startup script, config,
-  dangerous-command list, the person's grant to push (``ship_policy_rule``), the code host
-  profiles, CLI settings). ``startup_rules()``: the startup hooks a shell,
+  dangerous-command list, the person's grant to push (``ship_policy_rule``), SHIP's
+  ledgers (``ship_ledger_rule``), the code host profiles, CLI settings). ``startup_rules()``: the startup hooks a shell,
   ssh, git or launchd runs on their own. ``protected_write_rules()`` is both: unattended
   jobs and non-owner channel sessions never write them. The owner's own sessions are
   watched by the owner, who may edit their dotfiles: they get ``control_rules()`` only,
@@ -56,7 +56,7 @@ The daemon's own routes read the same list for a job caller (``job_denied``,
 sandbox may not write.
 
 Public: ``rule_path``, ``credential_rules``, ``credential_paths``, ``control_rules``,
-``ship_policy_rule``, ``startup_rules``,
+``ship_policy_rule``, ``ship_ledger_rule``, ``startup_rules``,
 ``profiles_rule``, ``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
 ``deny_rules``, ``job_write_denied_rules``, ``job_denied``, ``CREDENTIAL_ENV_VARS``.
 """
@@ -158,8 +158,8 @@ def profiles_rule() -> str:
 
 def control_rules() -> list[str]:
     """Rule paths of SwarmAI's own control files: its runtime, startup script, config,
-    dangerous-command list, the person's grant to push, the code host profiles and the
-    CLI settings it is started with."""
+    dangerous-command list, the person's grant to push, SHIP's ledgers, the code host
+    profiles and the CLI settings it is started with."""
     home = Path.home()
     data = _data_dir()
     ws = _workspace()
@@ -169,6 +169,7 @@ def control_rules() -> list[str]:
         rule_path(data / "swarmai_backend.sh"),
         rule_path(data / "dangerous_commands.json"),
         ship_policy_rule(),
+        ship_ledger_rule(),
         profiles_rule(),
         rule_path(_config_file()),
         rule_path(ws / ".claude" / "settings.json"),
@@ -184,6 +185,16 @@ def ship_policy_rule() -> str:
     Edit deny rule for it, sandbox or not (``prompt_builder._chat_cli_settings``)."""
     from core.ship_policy import policy_path
     return rule_path(policy_path())
+
+
+def ship_ledger_rule() -> str:
+    """Rule path of SHIP's ledgers (core/ship_ledger ``state_dir``: the landings, their
+    holds, what a command delivery delivered or stopped on): the daemon is their only
+    writer, and a forged hold release or delivery record changes what SHIP pushes or
+    delivers, so they are a control file, and every chat session carries an Edit deny rule
+    for them too."""
+    from config import get_app_data_dir
+    return _dir(Path(get_app_data_dir()) / "state" / "ship")
 
 
 def startup_rules() -> list[str]:

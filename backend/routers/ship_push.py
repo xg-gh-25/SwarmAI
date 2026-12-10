@@ -6,6 +6,8 @@ grant, and an owner's hold, release and ``ship now``.
                                          (person or agent session)
     PUT  /api/ship/grant                {repo, ship: auto|off}   the person only (403)
     PUT  /api/ship/ci-command           {repo, command: str|null} the person only (403)
+    PUT  /api/ship/delivery             {repo, method: push|command, deliver_command,
+                                         readback_command}        the person only (403)
     POST /api/ship/now                  {repo}                   person or agent session
     POST /api/ship/hold                 {repo, landing, why}     the landing's owner or the person
     POST /api/ship/release              {repo, landing}          the session that holds it or the person
@@ -14,7 +16,9 @@ grant, and an owner's hold, release and ``ship now``.
 and the CI reader command (the command core/ship_ci reads each pushed sha with; a
 ``[ship] ci`` command is never run) are the person's decisions
 (``caller_identity.require_person``, checked before anything is read); status adds
-``ci_command`` (the stored command or null), ``scanners`` (``{ok, missing: [names]}``:
+``ci_command`` (the stored command or null), ``delivery`` (how landings leave: ``push``,
+``command`` with its two commands, or ``invalid`` and why: core/ship_policy ``delivery``;
+the commands are the person's setting, never a repository's), ``scanners`` (``{ok, missing: [names]}``:
 whether the programs the repository's scans name can start on this daemon) and ``pass``
 (``{queued, running_since, last_ended, last_error, last_explicit}``: the passes in this
 daemon, ship_engine ``_PASSES``); status runs on the ``nav`` pool, so it answers while a
@@ -59,6 +63,13 @@ class CiCommandBody(RepoBody):
     command: Optional[str] = Field(max_length=ship_policy.MAX_CI_COMMAND)
 
 
+class DeliveryBody(RepoBody):
+    method: Literal["push", "command"]
+    # both required for command; ignored (and cleared) for push (core/ship_policy)
+    deliver_command: Optional[str] = Field(default=None, max_length=ship_policy.MAX_CI_COMMAND)
+    readback_command: Optional[str] = Field(default=None, max_length=ship_policy.MAX_CI_COMMAND)
+
+
 class HoldBody(LandingBody):
     why: str = Field(min_length=1, max_length=ship_ledger.MAX_WHY_CHARS)
 
@@ -100,6 +111,14 @@ async def ship_ci_command(body: CiCommandBody, request: Request):
     caller = caller_identity.of_request(request)
     caller_identity.require_person(caller, "setting a repository's CI reader command")
     return await _run(ship_engine.set_ci_command, caller, body.repo, body.command)
+
+
+@router.put("/delivery")
+async def ship_delivery(body: DeliveryBody, request: Request):
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "setting how a repository's landings are delivered")
+    return await _run(ship_engine.set_delivery, caller, body.repo, body.method,
+                      body.deliver_command, body.readback_command)
 
 
 @router.post("/now")

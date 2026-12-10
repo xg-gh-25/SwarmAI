@@ -2447,10 +2447,13 @@ class PromptBuilder:
                 deny_rules(edit=control_rules()))
         # The person's grant to push (core/ship_policy) is never an agent's to write, the
         # owner's own unsandboxed session included: its file tools are denied it here,
-        # in every permission mode (a Bash command naming it: the ship gate).
-        from core.protected_paths import ship_policy_rule
+        # in every permission mode (a Bash command naming it: the ship gate). So are
+        # SHIP's ledgers (core/ship_ledger), whose only writer is the daemon: a forged
+        # record changes what SHIP pushes or delivers.
+        from core.protected_paths import ship_ledger_rule, ship_policy_rule
         deny = cli_settings.setdefault("permissions", {}).setdefault("deny", [])
-        deny.extend(r for r in deny_rules(edit=[ship_policy_rule()]) if r not in deny)
+        deny.extend(r for r in deny_rules(edit=[ship_policy_rule(), ship_ledger_rule()])
+                    if r not in deny)
         # Compaction summary rules: a PreCompact COMMAND hook whose stdout the CLI
         # appends to its summary prompt (core/compact_summary.py).
         from .compact_summary import precompact_settings_hooks

@@ -61,7 +61,11 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   session=None, facts=None)`` (``HOLD_BY``, never one of ``RETIRED_HOLD_BY``),
   ``release_hold(repo, landing_id)``,
   ``mark_fix(repo, landing_id, red_sha)``, ``record_ship(repo, branch, facts,
-  scans=None)`` — each returns the written Ledger; ``count(repo, landing_id, kind,
+  scans=None)``, ``record_delivery(repo, branch, landing_ids, record)`` (a command
+  delivery SHIP accepted: ``delivered`` on each landing, ``deliveries[branch]``),
+  ``record_delivery_failure(repo, branch, failure)`` (one it stopped:
+  ``pending_delivery[branch]``) — each
+  returns the written Ledger; ``count(repo, landing_id, kind,
   add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
 - ``landings_in_range(ledger, last_green_sha, red_sha)``,
   ``owners_of_range(ledger, last_green_sha, red_sha) -> list[owner]``,
@@ -851,6 +855,49 @@ def record_ship(repo: "str | Path", branch: str, facts: dict,
             if len(cache) > MAX_SCAN_RESULTS:
                 keep = sorted(cache, key=lambda k: cache[k].get("at") or 0)[-MAX_SCAN_RESULTS:]
                 led["ship_scans"] = {k: cache[k] for k in keep}
+        return led
+
+
+#: the deliveries kept per branch (``record_delivery``), newest last
+MAX_DELIVERIES = 50
+
+
+def record_delivery(repo: "str | Path", branch: str, landing_ids: "list[str]",
+                    record: dict) -> dict:
+    """A command delivery SHIP accepted (core/ship_engine ``_deliver``): each landing of
+    *landing_ids* gets ``delivered`` (``{review, tip, at}``), which a later pass reads so it
+    never delivers that landing again (a review puts no local commit on origin, so the
+    landing stays above it), and *record* (``review``, ``origin``, ``tip``, ``local``,
+    ``commits``) is appended to ``deliveries[branch]``, at most ``MAX_DELIVERIES``."""
+    _check_branch(branch)
+    record = json.loads(json.dumps(record))
+    with _update(repo) as led:
+        at = _now()
+        mark = {"review": record.get("review"), "tip": record.get("tip"), "at": at}
+        for landing_id in landing_ids:
+            _find(led, landing_id)["delivered"] = dict(mark)
+        rows = led.setdefault("deliveries", {}).setdefault(branch, [])
+        rows.append({**record, "landings": list(landing_ids), "at": at})
+        del rows[:-MAX_DELIVERIES]
+        (led.get("pending_delivery") or {}).pop(branch, None)
+        return led
+
+
+def record_delivery_failure(repo: "str | Path", branch: str, failure: dict) -> dict:
+    """A command delivery SHIP stopped (core/ship_engine ``_command_delivery``): kept as
+    ``pending_delivery[branch]`` (its origin, tip, step, why, the review it made if the
+    deliver command ran, the landings, a fingerprint) until a delivery of the branch is
+    accepted (``record_delivery``) or another one stops. Its own field, not the last pass's
+    facts, which any later pass overwrites (a failed fetch, a hold): the engine reads it so
+    the commands are not run again on the same origin and tip, and the Needs You item reads
+    it too."""
+    _check_branch(branch)
+    failure = json.loads(json.dumps(failure))
+    with _update(repo) as led:
+        pending = led.setdefault("pending_delivery", {})
+        old = pending.get(branch) or {}
+        if {k: v for k, v in old.items() if k != "at"} != failure:
+            pending[branch] = {**failure, "at": _now()}
         return led
 
 

@@ -175,12 +175,14 @@ def _command_env() -> dict:
 
 
 def _bounded(argv: list, *, timeout: float, env: dict, cwd: Optional[str] = None,
-             stdout=None) -> subprocess.CompletedProcess:
+             stdout=None, stderr=None) -> subprocess.CompletedProcess:
     """Run *argv* in its own process group; at *timeout* kill the group and raise
-    TimeoutExpired. *stdout*: a binary file to stream into (else captured)."""
+    TimeoutExpired. *stdout* / *stderr*: a binary file to stream into, or
+    ``subprocess.DEVNULL`` (else captured)."""
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                             stdout=stdout if stdout is not None else subprocess.PIPE,
-                            stderr=subprocess.PIPE, start_new_session=True)
+                            stderr=stderr if stderr is not None else subprocess.PIPE,
+                            start_new_session=True)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

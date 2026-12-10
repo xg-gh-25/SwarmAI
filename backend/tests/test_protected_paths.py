@@ -69,7 +69,7 @@ def test_deny_rules_shape_and_dedup():
 def test_every_session_kind_gets_protected_edit_denies():
     """Each session kind gets the protected list its watcher calls for: a non-owner
     channel session all of it; the owner's own session only the person's grant to push
-    with the sandbox off (the owner may edit their dotfiles; the grant is never an
+    and SHIP's ledgers with the sandbox off (the owner may edit their dotfiles; the grant is never an
     agent's, core/ship_policy), SwarmAI's control files only with it on."""
     from core.prompt_builder import restricted_session_policy
     full = {f"Edit({r})" for r in pp.protected_write_rules()}
@@ -79,7 +79,8 @@ def test_every_session_kind_gets_protected_edit_denies():
     deny = set(restricted["permissions"]["deny"])
     assert full <= deny and "Read(~/.aws/**)" in deny
     owner_off = _builder()._chat_cli_settings("claude-sonnet-4-6", None)
-    assert set(owner_off["permissions"]["deny"]) == {f"Edit({pp.ship_policy_rule()})"}
+    assert set(owner_off["permissions"]["deny"]) == {f"Edit({pp.ship_policy_rule()})",
+                                                     f"Edit({pp.ship_ledger_rule()})"}
     owner_on = _builder(sandbox=True)._chat_cli_settings("claude-sonnet-4-6", None)
     deny = set(owner_on["permissions"]["deny"])
     assert deny == control

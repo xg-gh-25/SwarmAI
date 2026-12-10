@@ -1950,6 +1950,90 @@ def _collect_ship_holds() -> list[AttentionItem]:
     return out
 
 
+#: what each step of a stopped command delivery asks (core/ship_engine ``_deliver``)
+_DELIVERY_ASK = {
+    "settings": "Set this repository's delivery again in the app: its stored setting cannot be "
+                "used, so nothing is delivered (and nothing is pushed instead).",
+    "behind": "Integrate origin into the branch with a merge landing; the next pass delivers it "
+              "as it is.",
+    "rebase": "Find out from the daemon log why git could not rebase the landed work, fix it, "
+              "then run `ship now`.",
+    "description": "Give the landed commits a message (a new landing that rewords them); the "
+                   "review's description is made from them.",
+    "deliver": "Find out why the deliver command failed and fix it or its setting, then run "
+               "`ship now`.",
+    "readback": "Open the review: publish it, or fix its description or commits, or fix the "
+                "deliver command; then run `ship now` to read it back again.",
+}
+
+
+def _collect_ship_deliveries() -> list[AttentionItem]:
+    """SHIP's command delivery (core/ship_engine "Delivery by command"): one item per
+    granted repository whose delivery is stopped, for the landings' owners: the setting
+    cannot be used (``ship_policy.delivery`` reads ``invalid``), or the ledger's
+    ``pending_delivery[<branch>]`` (a delivery SHIP stopped, kept until one is accepted)
+    names a tip the local branch still holds. Its id is the failure's fingerprint
+    (repository, branch, origin, tip, step), so the passes that find the same failure
+    again raise no second item. Fixed text over SHIP's own fields: of what a readback
+    printed only a state word reaches it, of a deliver command only the review's
+    reference. Read-only."""
+    from datetime import datetime, timezone
+    try:
+        from core import ship_ledger, ship_policy
+        repos = ship_ledger.bound_repos()
+    except Exception as exc:  # noqa: BLE001 — fail-soft like every source
+        logger.warning("attention: ship deliveries not read: %s", exc)
+        return []
+    out: list[AttentionItem] = []
+    for repo, branch in repos:
+        try:
+            if ship_policy.ship_grant(repo) != "auto":
+                continue
+            deliv = ship_policy.delivery(repo)
+            if deliv["method"] == "push":
+                continue
+            led = ship_ledger.load(repo)
+            if deliv["method"] == "invalid":
+                d = {"step": "settings", "why": deliv.get("why") or "", "landings": [],
+                     "fingerprint": f"settings:{branch}"}
+                at = ((led.get("ship") or {}).get(branch) or {}).get("at")
+            else:
+                d = (led.get("pending_delivery") or {}).get(branch)
+                if not isinstance(d, dict) or not ship_ledger.on_branch(
+                        repo, branch, [{"new": str(d.get("tip") or "")}]):
+                    continue          # none stopped, or its tip left the branch
+                at = d.get("at")
+        except Exception as exc:  # noqa: BLE001 — one repo never blanks the others
+            logger.warning("attention: ship ledger of %s not read: %s", repo.name, exc)
+            continue
+        step = str(d.get("step") or "")
+        rows = [x for x in d.get("landings") or () if isinstance(x, dict) and x.get("id")]
+        owners = sorted({str((x.get("owner") or {}).get("session")) for x in rows
+                         if (x.get("owner") or {}).get("kind") != "outside"
+                         and (x.get("owner") or {}).get("session")})
+        since = (datetime.fromtimestamp(float(at), timezone.utc).isoformat()
+                 if isinstance(at, (int, float)) else None)
+        why = _one_line(d.get("why") or "", _FACT_MAX)
+        tip = str(d.get("tip") or "")[:12]
+        facts = [("Repository", f"{repo.name} ({branch})"), ("Step that stopped", step),
+                 ("Why", why), ("Tip", tip),
+                 ("Landings", ", ".join(str(x["id"]) for x in rows)),
+                 ("Owner sessions", ", ".join(owners)),
+                 ("Review", str(d.get("review") or ""))]
+        ask = (f"SHIP stopped delivering {repo.name} at the {step} step and sent nothing further. "
+               + _DELIVERY_ASK.get(step, "Look at why, then run `ship now`."))
+        out.append(AttentionItem(
+            id=f"ship:delivery:{led.get('key')}:{d.get('fingerprint')}", source="ship",
+            tier=TIER_REVIEW, brain=None,
+            title="A landed change was not delivered as a code review",
+            summary=" · ".join(x for x in (repo.name, step, tip) if x), detail=why, since=since,
+            dispatch={"message": _prompt(ask, facts, [f"repo {repo}"]),
+                      "context": {"kind": "ship", "repo": str(repo), "branch": branch,
+                                  "fact": "delivery", "step": step,
+                                  "owner_sessions": owners}}))
+    return out
+
+
 def _collect_stale_todos() -> list[AttentionItem]:
     """Open ToDos nobody has touched for long (design 2026-10-31-continue-lookback-todo
     r3): they are no longer cancelled on a timer, so they are shown here, as one REVIEW
@@ -2041,6 +2125,7 @@ def collect(
     items += _collect_inbox_sources()  # Inbox channels whose sign-in expired or that stalled
     items += _collect_bots(workspace_root)  # a Bot's open decision, or its failure streak
     items += _collect_ship_holds()  # an owner's hold on a push: its question to the person
+    items += _collect_ship_deliveries()  # a command delivery SHIP stopped
 
     if brain is not None:
         # Per-brain query: only that brain's items. Governance (brain=None) is

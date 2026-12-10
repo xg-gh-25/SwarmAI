@@ -20,6 +20,18 @@ reads each pushed sha with it (core/ci_reader's command reader, the sha as its l
 argument). A command in ``[ship] ci`` is never run: it comes with whatever was pushed
 last, so such a repository waits until the person sets this one (design §8 "Open for D").
 
+**How a granted repository's landings leave the machine** is the person's setting too,
+in the same entry (``set_delivery``, ``delivery``): ``"delivery": "push"`` (the default,
+also when the field is absent) is SHIP's ``git push``; ``"delivery": "command"`` hands the
+landed range to two commands the person sets, ``deliver_command`` (creates or updates a
+code review from a description file and a range) and ``readback_command`` (reads the
+review back), so a repository whose code host takes no push is delivered as a review
+(core/ship_engine ``_deliver``). Neither the repository nor an agent chooses either:
+a command read from a repository would run whatever was pushed last. A stored value
+SHIP cannot use (an unknown method, a command delivery missing a valid command) reads
+as ``invalid``, never as ``push``: a repository set to deliver by command is never
+pushed because its setting broke.
+
 No change to a repository's push rules (``[ship]``) waits for the person: the grant is
 the one thing in SHIP's push path that is theirs. A file an older daemon wrote may still
 carry ``confirmed_ship_tables`` (the person's confirmations of such changes, a floor that
@@ -50,7 +62,7 @@ file and rename). Blocking file I/O: async callers run it off the event loop.
 Public: ``policy_path``, ``POLICY_NAME``, ``ship_grant``, ``grants_push``, ``any_auto``,
 ``granted_entry``,
 ``set_grant``, ``ci_command``, ``set_ci_command``, ``MAX_CI_COMMAND``, ``GRANTS``,
-``PolicyError``.
+``delivery``, ``set_delivery``, ``DELIVERY_METHODS``, ``PolicyError``.
 """
 from __future__ import annotations
 
@@ -217,31 +229,37 @@ def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
 MAX_CI_COMMAND = 1000
 
 
-def _ci_command_value(command: Optional[str]) -> Optional[str]:
-    """*command* as stored: None (or blank) clears it; otherwise one line that splits like
-    a shell line into at least one word. PolicyError for anything else."""
+def _command_value(command: Optional[str], what: str) -> Optional[str]:
+    """*command* as stored: None (or blank) clears it; otherwise one line of at most
+    ``MAX_CI_COMMAND`` characters that splits like a shell line into at least one word.
+    PolicyError (naming *what*) for anything else."""
     import shlex
-
-    from core.repo_pipeline_config import GITHUB_ACTIONS
     if command is None:
         return None
     if not isinstance(command, str):
-        raise PolicyError("the CI reader command is a string, or null to clear it")
+        raise PolicyError(f"the {what} is a string, or null to clear it")
     text = command.strip()
     if not text:
         return None
     if len(text) > MAX_CI_COMMAND or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
-        raise PolicyError(f"the CI reader command is one line of at most {MAX_CI_COMMAND} characters")
-    if text == GITHUB_ACTIONS:
-        raise PolicyError(f"{GITHUB_ACTIONS} is not a command: clear the setting to read GitHub "
-                          "Actions as the repository's [ship] says")
+        raise PolicyError(f"the {what} is one line of at most {MAX_CI_COMMAND} characters")
     try:
         words = shlex.split(text)
     except ValueError:
         words = []
     if not words:
-        raise PolicyError("the CI reader command is not a command line (unbalanced quotes?)")
+        raise PolicyError(f"the {what} is not a command line (unbalanced quotes?)")
     return text
+
+
+def _ci_command_value(command: Optional[str]) -> Optional[str]:
+    """*command* as stored: None (or blank) clears it; otherwise one line that splits like
+    a shell line into at least one word. PolicyError for anything else."""
+    from core.repo_pipeline_config import GITHUB_ACTIONS
+    if isinstance(command, str) and command.strip() == GITHUB_ACTIONS:
+        raise PolicyError(f"{GITHUB_ACTIONS} is not a command: clear the setting to read GitHub "
+                          "Actions as the repository's [ship] says")
+    return _command_value(command, "CI reader command")
 
 
 def ci_command(repo: "str | Path") -> Optional[str]:
@@ -281,4 +299,74 @@ def set_ci_command(caller: "caller_identity.Caller", repo: "str | Path",
             entry.pop("ci_command_at", None)
         else:
             entry.update(ci_command=value, ci_command_at=int(time.time()))
+        return json.loads(json.dumps(entry))
+
+
+#: how a granted repository's landings leave the machine (``set_delivery``)
+DELIVERY_METHODS = ("push", "command")
+
+
+def delivery(repo: "str | Path") -> dict:
+    """How SHIP delivers *repo*'s landings, as the person set it (``set_delivery``):
+    ``{"method": "push"}`` when nothing else is set (no file, no entry, no ``delivery``
+    field, or ``"push"``); ``{"method": "command", "deliver_command", "readback_command"}``
+    for a command delivery whose two commands are valid command lines; otherwise
+    ``{"method": "invalid", "why"}``: SHIP then delivers nothing at all, by any method
+    (a repository set to deliver by command is never pushed because its setting broke)."""
+    data = _read()
+    if data is None:
+        return {"method": "push"}
+    try:
+        entry = data["repos"].get(_key(repo))
+    except PolicyError:
+        return {"method": "push"}
+    if not isinstance(entry, dict):
+        return {"method": "push"}
+    method = entry.get("delivery", "push")
+    if method == "push":
+        return {"method": "push"}
+    if method != "command":
+        return {"method": "invalid", "why": "the stored delivery method is not one of "
+                                            + ", ".join(DELIVERY_METHODS)}
+    try:
+        deliver = _command_value(entry.get("deliver_command"), "deliver command") \
+            if isinstance(entry.get("deliver_command"), str) else None
+        readback = _command_value(entry.get("readback_command"), "readback command") \
+            if isinstance(entry.get("readback_command"), str) else None
+    except PolicyError as exc:
+        return {"method": "invalid", "why": str(exc)}
+    if deliver is None or readback is None:
+        return {"method": "invalid", "why": "a command delivery needs both a deliver command "
+                                            "and a readback command"}
+    return {"method": "command", "deliver_command": deliver, "readback_command": readback}
+
+
+def set_delivery(caller: "caller_identity.Caller", repo: "str | Path", method: str,
+                 deliver_command: Optional[str] = None,
+                 readback_command: Optional[str] = None) -> dict:
+    """The person sets how *repo*'s landings are delivered: ``push`` (the commands are
+    cleared) or ``command`` with both commands (one command line each). Raises
+    ``caller_identity.NotThePerson`` for any other caller, before anything is read or
+    written; ``PolicyError`` for an unknown method or a command delivery without two valid
+    commands. The grant (``set_grant``) is separate: with it off nothing is delivered."""
+    caller_identity.require_person(caller, "setting how a repository's landings are delivered")
+    if method not in DELIVERY_METHODS:
+        raise PolicyError(f"delivery must be one of {', '.join(DELIVERY_METHODS)}")
+    if method == "command":
+        deliver = _command_value(deliver_command, "deliver command")
+        readback = _command_value(readback_command, "readback command")
+        if deliver is None or readback is None:
+            raise PolicyError("a command delivery needs both a deliver command and a readback "
+                              "command")
+    key = _key(repo)
+    with _update() as data:
+        entry = data["repos"].setdefault(key, {"ship": "off",
+                                               "repo": str(Path(os.path.realpath(str(repo))))})
+        if method == "push":
+            for k in ("delivery", "deliver_command", "readback_command"):
+                entry.pop(k, None)
+        else:
+            entry.update(delivery="command", deliver_command=deliver,
+                         readback_command=readback)
+        entry["delivery_at"] = int(time.time())
         return json.loads(json.dumps(entry))

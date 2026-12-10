@@ -124,6 +124,39 @@ a pass applies them (no model decides any of them):
   ``--force``, ``-f``, ``+``, ``--mirror``, ``--delete``), with the person's own git
   config and hooks (no ``core.hooksPath`` override: the ``pre-push`` hook runs), then
   ``ship_ledger.record_push``.
+- **Delivery by command** (``_deliver``), in place of floor 1 for a repository the person
+  set to ``delivery: command`` (core/ship_policy ``delivery``; a code host that takes a
+  code review, not a push). Every floor above still applies but ancestry: the landed
+  work is rebased onto origin instead of waiting for a merge landing. Landings already
+  delivered (``delivered`` in the ledger) are never delivered again. The grant and the
+  delivery setting are read again right before anything is sent (a repository switched
+  to command delivery during a pass is never pushed by it: ``delivery_changed``). In
+  order, and any step that fails sends nothing further, records ``delivery_failed`` with
+  the step and why (``ship[<b>].delivery``, and ``pending_delivery[<b>]``, which no later
+  pass overwrites) and raises one Needs You item for the landings' owners
+  (core/attention_authority ``_collect_ship_deliveries``); the automatic pass does not
+  run the commands again on the same origin and tip, whatever passes ran in between;
+  ``ship now`` does:
+  (a) **behind** / **rebase**: the prefix tip is rebased onto ``origin/<b>`` in a
+  throwaway detached worktree (no hooks, ``rebase.updateRefs`` off; the person's branch
+  and working tree are never written; a tip origin already is an ancestor of is not
+  rewritten). A conflict is ``behind``; a rebase that could not run at all (a timeout,
+  git's own error, logged) is ``rebase``. Origin is fetched again and must still be an
+  ancestor of the rebased tip (else ``behind``); (b) **description**: the range's commit
+  messages, oldest first, are written to a file, which must exist and hold text;
+  (c) **deliver**: ``deliver_command <file> <origin>..<tip>`` runs in the person's
+  checkout with the person's environment and prints the review's reference (one word) as
+  its last line. It creates the branch's review, or updates the open one it made before:
+  which review that is, is the command's own knowledge, never handed to it from a file
+  (nothing SHIP read from its ledger, which a session can write, reaches a command); (d) **readback**: ``readback_command
+  <ref> <origin>..<tip>`` prints one JSON object ``{state, description, commits}``,
+  accepted only when ``state`` is ``published`` (never a draft), ``description`` is the
+  text written (whitespace aside; a path in its place is named as one) and ``commits``
+  holds every delivered commit; (e) ``ship_ledger.record_delivery``. The commands' output
+  is read at most ``MAX_COMMAND_OUTPUT`` bytes (their stderr is dropped) and is parsed,
+  never recorded: what the
+  ledger keeps of a readback is a state word (``_state_word``). A stored delivery SHIP
+  cannot use (``invalid``) delivers nothing by any method: no fetch, no push, no command.
 
 Floor 6 (counters, the revert at the budget) is part C's; this module reads nothing of
 it to decide. Holds the engine raised are checked again every pass (a passing scan
@@ -134,7 +167,7 @@ ledger (``ship_ledger.record_ship``).
 
 Public: ``ship_pass``, ``granted``, ``queue_now``, ``ship_now``, ``status``,
 ``pass_state``, ``owner_hold``, ``owner_release``, ``mark_fix``, ``set_grant``,
-``set_ci_command``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
+``set_ci_command``, ``set_delivery``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
 ``SETTLE_S``, ``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``,
 ``ShipError``.
 """
@@ -169,6 +202,11 @@ FETCH_TIMEOUT_S = 120
 PUSH_TIMEOUT_S = 300          # the person's pre-push hook runs inside it
 CLONE_TIMEOUT_S = 300
 SCAN_TIMEOUT_S = 900
+REBASE_TIMEOUT_S = 300
+DELIVER_TIMEOUT_S = 600       # the person's deliver command creates or updates a review
+READBACK_TIMEOUT_S = 120
+#: the most of a deliver or readback command's output read as its answer
+MAX_COMMAND_OUTPUT = 1_000_000
 #: the newest first-parent commits of origin looked at for the line's state
 LINE_DEPTH = 2000
 
@@ -916,7 +954,8 @@ def _done(repo: Path, branch: str, facts: dict, scans: Optional[dict] = None) ->
     except ship_ledger.LedgerError as e:
         logger.warning("ship_engine: recording the pass on %s failed (%s)", repo.name, e)
     level = logging.INFO if facts["outcome"] in ("pushed", "diverged", "push_failed",
-                                                   "scan_failed") else logging.DEBUG
+                                                   "scan_failed", "delivered",
+                                                   "delivery_failed") else logging.DEBUG
     logger.log(level, "ship_engine: %s %s: %s%s", repo.name, branch, facts["outcome"],
                f" {facts['pushed'][:12]}" if facts.get("pushed") else "")
     return facts
@@ -929,7 +968,11 @@ def ship_pass(repo: "str | Path", branch: str, *, caller_session: Optional[str] 
     ``{outcome, pushed, why, origin, local, stopped_at, diverged, ...}``; outcome is
     ``off`` (no grant: no fetch, nothing else), ``no_branch``, ``fetch_failed``,
     ``no_remote_branch``, ``diverged``, ``up_to_date``, ``settings_invalid``, ``nothing``,
-    ``held``, ``settling``, ``red``, ``scan_failed``, ``push_failed`` or ``pushed``. *caller_session*: the session key ``ship now`` runs for (its own landings
+    ``held``, ``settling``, ``red``, ``scan_failed``, ``push_failed`` or ``pushed``; for a
+    repository the person set to deliver by command (core/ship_policy ``delivery``) also
+    ``delivered`` or ``delivery_failed`` (``delivery``: the review, or the step that
+    stopped and why), never ``diverged`` or a push; ``delivery_changed`` when the person
+    changed the delivery setting while the pass ran (nothing sent). *caller_session*: the session key ``ship now`` runs for (its own landings
     skip the settle window; ``"*"``: the person's, every landing does); *explicit*: ``ship now`` (a push that failed is tried again;
     the automatic pass does not repeat a push that failed on the same origin and tip);
     *queued*: the ``queue_now`` key of the request this pass carries out (it leaves the
@@ -998,11 +1041,14 @@ _OFF_WHY = ("pushes are not automatic here: the person's ship grant for this rep
             "checkout and branch is off")
 
 
-def _tips(repo: Path, origin: str, local: str) -> "set[str]":
+def _tips(repo: Path, origin: str, local: str, any_path: bool = False) -> "set[str]":
     """The commits a push of the branch may end at: descendants of *origin* that *local*
     contains (``--ancestry-path``). A landing made before a merge that integrated a
-    diverged origin is not one; the merge landing above it carries it."""
-    return set(ship_ledger._git(repo, "rev-list", "--ancestry-path", f"{origin}..{local}", "--")[1].split())
+    diverged origin is not one; the merge landing above it carries it. *any_path* (a
+    command delivery, which rebases onto origin): every commit *local* has and origin
+    has not, also while origin moved elsewhere."""
+    args = ["rev-list"] + ([] if any_path else ["--ancestry-path"]) + [f"{origin}..{local}", "--"]
+    return set(ship_ledger._git(repo, *args)[1].split())
 
 
 def _trim(prefix: "list[dict]", tips: "set[str]") -> "list[dict]":
@@ -1014,6 +1060,14 @@ def _trim(prefix: "list[dict]", tips: "set[str]") -> "list[dict]":
 def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: float,
                  explicit: bool = False) -> dict:
     facts = _base(real, branch, now)
+    deliv = ship_policy.delivery(real)
+    by_command = deliv["method"] == "command"
+    if deliv["method"] == "invalid":
+        # a setting SHIP cannot use delivers nothing, by any method (never a push instead)
+        why = f"the person's delivery setting for this repository cannot be used: {deliv['why']}"
+        facts.update(outcome="delivery_failed", why=why,
+                     delivery=_failure("settings", why, facts, [], None))
+        return _done(real, branch, facts)
     local = _local_tip(real, branch)
     if local is None:
         facts.update(outcome="no_branch", why=f"there is no local branch {branch}")
@@ -1042,7 +1096,8 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     if origin == local:
         facts.update(outcome="up_to_date")
         return _done(real, branch, facts)
-    if not _ancestor(real, origin, local):
+    if not by_command and not _ancestor(real, origin, local):
+        # (a command delivery rebases the landed work onto origin instead: _deliver)
         facts.update(outcome="diverged", why=f"origin/{branch} ({origin[:12]}) is not an "
                      f"ancestor of {branch} ({local[:12]}): its owners integrate it with a merge "
                      "landing; nothing was pushed or changed here",
@@ -1074,9 +1129,15 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
             stopped("settling", lg, f"landing {lg['id']} landed less than {SETTLE_S}s ago")
             break
         prefix.append(lg)
-    tips = _tips(real, origin, local)
+    tips = _tips(real, origin, local, any_path=by_command)
     prefix = _trim(prefix, tips)
     new_scans: dict = {}
+    if by_command and prefix and all(lg.get("delivered") for lg in prefix):
+        # a review puts no local commit on origin: delivered landings stay above it
+        review = (prefix[-1].get("delivered") or {}).get("review")
+        facts["why"] = (f"every landing above origin/{branch} up to {prefix[-1]['id']} was "
+                        f"delivered (review {_clean(review, 200)})")
+        prefix = []
 
     def finish(outcome: Optional[str] = None) -> dict:
         facts.update(outcome=outcome or stop.get("kind") or "nothing",
@@ -1126,6 +1187,9 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     sha = prefix[-1]["new"]
     facts["attempted"] = sha
     last = (led.get("ship") or {}).get(branch) or {}
+    if by_command:
+        return _command_delivery(real, branch, facts, finish, prefix, origin, sha, deliv,
+                                 explicit)
     if (not explicit and last.get("outcome") == "push_failed" and last.get("origin") == origin
             and last.get("attempted") == sha):
         facts["why"] = (f"the push of {sha[:12]} onto {origin[:12]} failed before and nothing "
@@ -1137,6 +1201,11 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     if not granted(real, branch):
         facts.update(attempted=None, why=_OFF_WHY)
         return finish("off")
+    # and the delivery setting: a repository set to deliver by command meanwhile is never
+    # pushed
+    if ship_policy.delivery(real)["method"] != "push":
+        facts.update(attempted=None, why=_CHANGED_WHY)
+        return finish("delivery_changed")
     rc, _err = _run(real, push_argv(sha, branch), PUSH_TIMEOUT_S)
     if rc != 0:
         facts["why"] = "git push " + ("timed out" if rc is None else
@@ -1145,6 +1214,326 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     ship_ledger.record_push(real, sha, int(now), branch)
     facts["pushed"] = sha
     return finish("pushed")
+
+
+# ── delivery by command (the module doc's "Delivery by command") ───────────────
+
+#: a review reference as a deliver command prints it (its last line): one word
+_REVIEW_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/#@+=~-]{0,199}")
+#: a one-line text that names a file instead of being one: absolute, home or relative
+_PATHLIKE = re.compile(r"(?:~|\.{1,2})?[/\\]\S*|[A-Za-z]:[/\\]\S*")
+#: the steps of a command delivery, as ``ship[<b>].delivery.step`` names them
+def _clean(value: object, limit: int = 120) -> str:
+    """*value* as text safe to record and show: printable characters only, capped."""
+    return "".join(ch for ch in str(value if value is not None else "") if ch.isprintable())[:limit]
+
+
+DELIVERY_STEPS = ("settings", "behind", "rebase", "description", "deliver", "readback")
+#: a review state as SHIP records it: one lower-case word; anything else is "unrecognised"
+_STATE_WORD = re.compile(r"[a-z][a-z_-]{0,19}")
+#: what the person changing the delivery setting during a pass leaves sent: nothing
+_CHANGED_WHY = ("the person changed this repository's delivery setting during the pass: "
+                "nothing was sent; the next pass delivers by the new one")
+
+
+def _state_word(state: object) -> str:
+    """A readback's ``state`` as SHIP records and shows it: the word itself when it is one
+    lower-case word (``_STATE_WORD``), else ``unrecognised`` (a readback's free text never
+    reaches the ledger, a Needs You item or a session)."""
+    return state if isinstance(state, str) and _STATE_WORD.fullmatch(state) else "unrecognised"
+
+
+def _ref(value: object) -> Optional[str]:
+    """*value* as a review reference SHIP may hand the person's commands, or None: one word
+    of ``_REVIEW_REF``. A reference read back from the ledger is checked again here."""
+    return value if isinstance(value, str) and _REVIEW_REF.fullmatch(value) else None
+
+
+def _failure(step: str, why: str, facts: dict, landings: "list[dict]", review: Optional[str],
+             deliver_ran: bool = False) -> dict:
+    """A delivery that stopped at *step*, as ``ship[<b>].delivery`` and
+    ``pending_delivery[<b>]`` record it: what the Needs You item shows
+    (core/attention_authority), the origin and tip it was tried on, and a fingerprint, one
+    per repository, branch, origin, tip and step, so one failure is one item."""
+    raw = "|".join(str(x) for x in (facts.get("repo"), facts.get("branch"), facts.get("origin"),
+                                    facts.get("attempted"), step))
+    return {"step": step, "why": _clean(why, ship_ledger.MAX_WHY_CHARS),
+            "review": _ref(review), "deliver_ran": bool(deliver_ran),
+            "origin": facts.get("origin"), "tip": facts.get("attempted"),
+            "landings": [{"id": lg["id"], "owner": lg.get("owner")} for lg in landings],
+            "fingerprint": hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]}
+
+
+def _command_delivery(real: Path, branch: str, facts: dict, finish, prefix: "list[dict]",
+                      origin: str, sha: str, deliv: dict, explicit: bool) -> dict:
+    """Floor 1 of a command-delivery repository: deliver *prefix* (up to *sha*) as a code
+    review (``_deliver``) and record it, or record why not."""
+    pending_lgs = [lg for lg in prefix if not lg.get("delivered")]
+    led = ship_ledger.load(real)
+    stopped = (led.get("pending_delivery") or {}).get(branch)
+    if (not explicit and isinstance(stopped, dict) and stopped.get("origin") == origin
+            and stopped.get("tip") == sha):
+        # the same failure on the same origin and tip (whatever passes ran in between): the
+        # commands are not run again on their own (no retry loop), and its record stays
+        failure = {k: v for k, v in stopped.items() if k != "at"}
+        facts.update(why=failure.get("why"), delivery=failure)
+        return finish("delivery_failed")
+    # the grant and the delivery setting again, right before anything is sent
+    if not granted(real, branch):
+        facts.update(attempted=None, why=_OFF_WHY)
+        return finish("off")
+    if ship_policy.delivery(real) != deliv:
+        facts.update(attempted=None, why=_CHANGED_WHY)
+        return finish("delivery_changed")
+    r = _deliver(real, branch, origin, sha, deliv)
+    if r["ok"]:
+        ship_ledger.record_delivery(real, branch, [lg["id"] for lg in pending_lgs], {
+            "review": r["review"], "origin": r["origin"], "tip": r["tip"], "local": sha,
+            "commits": r["commits"]})
+        facts["delivery"] = {"review": r["review"], "range": f"{r['origin']}..{r['tip']}",
+                             "tip": r["tip"], "commits": len(r["commits"]),
+                             "landings": [lg["id"] for lg in pending_lgs]}
+        return finish("delivered")
+    failure = _failure(r["step"], r["why"], facts, pending_lgs, r.get("review"),
+                       r.get("deliver_ran", False))
+    ship_ledger.record_delivery_failure(real, branch, failure)
+    facts.update(why=failure["why"], delivery=failure)
+    return finish("delivery_failed")
+
+
+def _unmerged(wt: Path) -> bool:
+    """Whether the worktree *wt* holds unmerged paths: a rebase that stopped on a conflict."""
+    rc, out = ship_ledger._git(wt, "diff", "--name-only", "--diff-filter=U", ok=(0, 128))
+    return rc == 0 and bool(out.strip())
+
+
+def _rebased(real: Path, branch: str, origin: str, sha: str, base: Path,
+             wt: Path) -> "tuple[Optional[str], str, Optional[str]]":
+    """(*sha* rebased onto *origin*, "", None) or (None, step, why): ``behind`` when the
+    landed commits conflict with origin, ``rebase`` when the rebase could not run at all
+    (a timeout, no worktree, git's own error: logged, never guessed to be a conflict). A
+    tip *origin* is already an ancestor of is not rewritten. Otherwise the rebase runs in a
+    throwaway detached worktree *wt* (it shares the object store, so the rebased commits
+    exist for the deliver command run in the checkout), with no hooks and
+    ``rebase.updateRefs`` off: no branch and no working tree of the person's is written. A
+    rebase that stops is aborted."""
+    if _ancestor(real, origin, sha):
+        return sha, "", None
+    nohooks = base / "no-hooks"
+    nohooks.mkdir(exist_ok=True)
+    cfg = ["-c", f"core.hooksPath={nohooks}", "-c", "rebase.updateRefs=false",
+           "-c", "rebase.autoStash=false"]
+    rc, err = _run(real, [*cfg, "worktree", "add", "--quiet", "--detach", str(wt), sha],
+                   CLONE_TIMEOUT_S)
+    if rc != 0:
+        _log_git("worktree add", rc, err, real)
+        return None, "rebase", "a throwaway worktree to rebase the landed work in could not be made"
+    rc, err = _run(wt, [*cfg, "rebase", "--quiet", origin], REBASE_TIMEOUT_S)
+    if rc != 0:
+        conflict = rc is not None and _unmerged(wt)
+        _run(wt, [*cfg, "rebase", "--abort"], REBASE_TIMEOUT_S)
+        if conflict:
+            return None, "behind", (
+                f"the landed commits conflict with origin/{branch} ({origin[:12]}): still "
+                "behind origin; integrate origin with a merge landing, then the next pass "
+                "delivers it as it is")
+        _log_git("rebase", rc, err, real)
+        return None, "rebase", (f"the rebase onto origin/{branch} could not run ("
+                                + ("timed out" if rc is None else f"git exited {rc}")
+                                + "); the daemon log has git's message")
+    rc, out = ship_ledger._git(wt, "rev-parse", "--verify", "HEAD^{commit}", ok=(0, 128))
+    tip = out.strip()
+    if rc != 0 or not _SHA.fullmatch(tip):
+        return None, "rebase", "the rebased tip could not be read"
+    return tip, "", None
+
+
+def _log_git(what: str, rc: Optional[int], err: str, real: Path) -> None:
+    first = (err or "").strip().splitlines()[:1]
+    logger.warning("ship_engine: git %s for a delivery of %s %s: %s", what, real.name,
+                   "timed out" if rc is None else f"exited {rc}",
+                   _clean(first[0] if first else "", 300))
+
+
+def _drop_worktree(real: Path, wt: Path) -> None:
+    """Remove the throwaway worktree *wt* (only that one: never a prune of the person's)."""
+    if wt.exists():
+        _run(real, ["worktree", "remove", "--force", str(wt)], CLONE_TIMEOUT_S)
+
+
+def _description(real: Path, rng: str) -> str:
+    """The commit messages of *rng*, oldest first, each whole, a blank line between."""
+    rc, out = ship_ledger._git(real, "log", "--reverse", "--format=%B%x00", rng, "--", ok=(0, 128))
+    if rc != 0:
+        return ""
+    return "\n\n".join(m.strip() for m in out.split("\x00") if m.strip()) + "\n"
+
+
+def _write_description(path: Path, text: str) -> None:
+    """Write the description file (a seam: the step after it checks what is on disk)."""
+    path.write_text(text, encoding="utf-8")
+
+
+def _description_problem(path: Path) -> Optional[str]:
+    """Why the description file cannot be delivered, or None: it must exist and hold text."""
+    try:
+        if not path.is_file():
+            return "the description file was not written"
+        if not path.read_text(encoding="utf-8").strip():
+            return "the description file is empty: the landed commits have no message"
+    except (OSError, UnicodeDecodeError) as e:
+        return f"the description file cannot be read ({type(e).__name__})"
+    return None
+
+
+def _run_command(argv: "list[str]", cwd: Path, timeout: float, env: dict,
+                 out_path: Path) -> "tuple[bytes, Optional[str]]":
+    """Run the person's *argv* bounded (its process group is killed at *timeout*), with no
+    shell, its stdout streamed to *out_path* and read back at most
+    ``MAX_COMMAND_OUTPUT`` bytes, its stderr dropped; (stdout, None) when it exited 0, else
+    (stdout, why). Its output is data: it is parsed, never shown or recorded as it is."""
+    from core import ci_reader
+    try:
+        with open(out_path, "wb") as fh:
+            # stderr is never read: dropped, so it cannot fill the daemon's memory either
+            p = ci_reader._bounded(argv, timeout=timeout, env=env, cwd=str(cwd), stdout=fh,
+                                   stderr=subprocess.DEVNULL)
+        with open(out_path, "rb") as fh:
+            out = fh.read(MAX_COMMAND_OUTPUT + 1)
+    except subprocess.TimeoutExpired:
+        return b"", f"timed out after {int(timeout)}s"
+    except (OSError, subprocess.SubprocessError) as e:
+        return b"", f"could not start ({type(e).__name__})"
+    if len(out) > MAX_COMMAND_OUTPUT:
+        return b"", f"printed more than {MAX_COMMAND_OUTPUT} bytes"
+    if p.returncode != 0:
+        return out, f"exited {p.returncode}"
+    return out, None
+
+
+def _looks_like_path(text: str, desc: Path) -> bool:
+    """Whether a review's description *text* names a file instead of being the text: the
+    description file itself, or one line shaped like a path."""
+    s = text.strip()
+    if "\n" in s:
+        return False
+    if s in (str(desc), desc.name) or s.endswith(("/" + desc.name, "\\" + desc.name)):
+        return True
+    return bool(_PATHLIKE.fullmatch(s)) or (os.path.isabs(s) and os.path.exists(s))
+
+
+def _answer(out: bytes) -> Optional[dict]:
+    """A readback command's answer: the one JSON object it printed, else None."""
+    try:
+        data = json.loads(out.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _missing(got: list, commits: "list[str]") -> "list[str]":
+    """The shas of *commits* a readback's *got* does not name (a full sha, or an
+    abbreviation of at least 7 hex digits)."""
+    have = [c.strip().lower() for c in got if isinstance(c, str) and len(c.strip()) >= 7]
+    return [c for c in commits if not any(c.startswith(h) for h in have)]
+
+
+def _readback_problem(out: bytes, written: str, desc: Path, commits: "list[str]") -> Optional[str]:
+    """Why the readback does not show the delivered review as SHIP accepts it, or None:
+    one JSON object whose ``state`` is ``published``, whose ``description`` is *written*
+    (whitespace aside; a file path in its place is named as one) and whose ``commits`` hold
+    every one of *commits* (a full sha or an abbreviation of at least 7 hex digits)."""
+    data = _answer(out)
+    if data is None:
+        return "the readback did not print one JSON object"
+    if data.get("state") != "published":
+        return ("the review is not published: the readback says its state is "
+                + (_state_word(data.get("state")) if data.get("state") is not None else "missing"))
+    text = data.get("description")
+    if not isinstance(text, str) or not text.strip():
+        return "the review has no description"
+    if " ".join(text.split()) != " ".join(written.split()):
+        if _looks_like_path(text, desc):
+            return "the review's description is a file path, not the text"
+        return "the review's description is not the text SHIP wrote"
+    got = data.get("commits")
+    if not isinstance(got, list):
+        return "the readback names no commits"
+    missing = _missing(got, commits)
+    if missing:
+        return (f"the review does not contain {len(missing)} of the {len(commits)} delivered "
+                f"commits (first missing: {missing[0][:12]})")
+    return None
+
+
+def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dict:
+    """Deliver ``origin..sha`` by the person's commands (module doc, steps a-d):
+    ``{"ok": True, review, origin, tip, commits}`` or ``{"ok": False, step, why, review,
+    deliver_ran}``. A step that fails runs nothing after it. The commands get the
+    description file, the range and the review reference the deliver command printed in
+    this same pass: nothing read from the ledger. Nothing of the person's branch
+    or working tree is written; the throwaway worktree, the description file and the
+    commands' output are removed before it returns."""
+    base = Path(tempfile.mkdtemp(prefix="swarm-ship-deliver-"))
+    wt = base / "rebase"
+
+    def fail(step: str, why: str, review: Optional[str] = None, ran: bool = False) -> dict:
+        return {"ok": False, "step": step, "why": why, "review": review, "deliver_ran": ran}
+
+    try:
+        # (a) onto the latest origin, and still not behind it afterwards
+        tip, step, why = _rebased(real, branch, origin, sha, base, wt)
+        if tip is None:
+            return fail(step, why or "the landed work could not be rebased")
+        rc, _ = _run(real, fetch_argv(branch), FETCH_TIMEOUT_S)
+        now_origin = ship_ledger._remote_tip(real, branch) if rc == 0 else None
+        if now_origin is None:
+            return fail("behind", f"origin/{branch} could not be fetched again after the rebase, "
+                                  "so the rebased work is not known to be up to date with it")
+        if not _ancestor(real, now_origin, tip):
+            return fail("behind", f"origin/{branch} moved to {now_origin[:12]} while the landed "
+                                  f"work was rebased onto {origin[:12]}; the rebased tip "
+                                  f"{tip[:12]} does not contain it: still behind")
+        rng = f"{now_origin}..{tip}"
+        rc, out = ship_ledger._git(real, "rev-list", "--reverse", rng, "--", ok=(0, 128))
+        commits = out.split() if rc == 0 else []
+        if not commits:
+            return fail("behind", f"after the rebase nothing is left to deliver: origin/{branch} "
+                                  "already holds these changes")
+        # (b) the description, from the commits' messages, as a file that holds text
+        desc = base / "description.md"
+        _write_description(desc, _description(real, rng))
+        problem = _description_problem(desc)
+        if problem:
+            return fail("description", problem)
+        written = desc.read_text(encoding="utf-8")
+        try:
+            deliver = [*shlex.split(deliv["deliver_command"]), str(desc), rng]
+            readback = shlex.split(deliv["readback_command"])
+        except ValueError:
+            return fail("deliver", "the delivery commands are not command lines")
+        # (c) deliver: the person's command, with the file and the range as its last words
+        env = _env()
+        out_b, why = _run_command(deliver, real, DELIVER_TIMEOUT_S, env, base / "deliver.out")
+        if why:
+            return fail("deliver", f"the deliver command {why}", ran=True)
+        lines = [ln.strip() for ln in out_b.decode("utf-8", "replace").splitlines() if ln.strip()]
+        ref = _ref(lines[-1] if lines else "")
+        if ref is None:
+            return fail("deliver", "the deliver command did not print the review's reference "
+                                   "(one word) as its last line", ran=True)
+        # (d) read it back: published, its description the text, every delivered commit
+        out_b, why = _run_command([*readback, ref, rng], real, READBACK_TIMEOUT_S, _env(),
+                                  base / "readback.out")
+        if why:
+            return fail("readback", f"the readback command {why}", ref, True)
+        problem = _readback_problem(out_b, written, desc, commits)
+        if problem:
+            return fail("readback", problem, ref, True)
+        return {"ok": True, "review": ref, "origin": now_origin, "tip": tip, "commits": commits}
+    finally:
+        _drop_worktree(real, wt)
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def _release(repo: Path, landings: "list[dict]", by: str) -> None:
@@ -1368,8 +1757,21 @@ def set_ci_command(caller: Caller, repo_hint: "str | Path", command: Optional[st
     return {"repo": str(real), "branch": branch, "ci_command": entry.get("ci_command")}
 
 
+def set_delivery(caller: Caller, repo_hint: "str | Path", method: str,
+                 deliver_command: Optional[str] = None,
+                 readback_command: Optional[str] = None) -> dict:
+    """The person sets how the bound repository *repo_hint*'s landings are delivered
+    (``ship_policy.set_delivery``): ``push``, or ``command`` with the deliver and readback
+    commands (module doc, "Delivery by command")."""
+    caller_identity.require_person(caller, "setting how a repository's landings are delivered")
+    real, branch = bound_for(repo_hint)
+    ship_policy.set_delivery(caller, real, method, deliver_command, readback_command)
+    return {"repo": str(real), "branch": branch, "delivery": ship_policy.delivery(real)}
+
+
 def status(repo_hint: "str | Path") -> dict:
-    """The grant, the person's CI reader command, whether the scan programs can start here
+    """The grant, the person's CI reader command, how landings are delivered
+    (``delivery``: ``ship_policy.delivery``), whether the scan programs can start here
     (``scanners``, cached), the last pass's facts, the passes in this daemon (``pass``:
     ``queued``, ``running_since``, ``last_ended``, ``last_error``, ``last_explicit``; see
     ``_PASSES``) and the landings above origin that the local branch still holds (read
@@ -1384,11 +1786,12 @@ def status(repo_hint: "str | Path") -> dict:
     rows = [{"id": lg["id"], "owner": lg.get("owner"), "state": lg.get("state"),
              "hold": lg.get("hold"), "at": lg.get("at"), "new": lg.get("new"),
              "commits": len(lg.get("shas") or ()), "fix_for": lg.get("fix_for") or [],
-             "counts": lg.get("counts") or {}}
+             "counts": lg.get("counts") or {}, "delivered": lg.get("delivered")}
             for lg in mine]
     ship = "auto" if granted(real, branch) else "off"   # what a pass would act on
     return {"repo": str(real), "branch": branch, "ship": ship,
-            "ci_command": ship_policy.ci_command(real), "scanners": scanners(real, branch),
+            "ci_command": ship_policy.ci_command(real), "delivery": ship_policy.delivery(real),
+            "scanners": scanners(real, branch),
             "last_pass": (led.get("ship") or {}).get(branch), "pass": pass_state(real, branch),
             "unshipped": rows}
 
