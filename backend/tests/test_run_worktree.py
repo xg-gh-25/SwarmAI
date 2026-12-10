@@ -746,11 +746,6 @@ def test_repo_for_write_finds_isolatable_repos_only(env):
     sub = _init_repo(env["tmp"] / "sub", env["hooks"])
     (sub / ".gitmodules").write_text("")
     assert rw.repo_for_write(sub / "f.py", ws) is None                             # submodules
-    bws = env["tmp"] / "bws"
-    (bws / "src").mkdir(parents=True)
-    (bws / "packageInfo").write_text("")
-    pkg = _init_repo(bws / "src" / "Pkg", env["hooks"])
-    assert rw.repo_for_write(pkg / "f.py", ws) is None                             # Brazil
     det = _init_repo(env["tmp"] / "det", env["hooks"])
     _g(det, "checkout", "-q", "--detach")
     assert rw.repo_for_write(det / "f.py", ws) is None                             # detached
@@ -760,6 +755,75 @@ def test_repo_for_write_finds_isolatable_repos_only(env):
     e = rw.create(RUN, "swarmai", env["main"])
     assert rw.repo_for_write(rw.wt_path(RUN, "swarmai") / "a.py", ws) is None      # a worktree
     assert e["state"] == "active"
+
+
+def _declare(repo, toml, commit=True):
+    (repo / ".swarmai").mkdir(exist_ok=True)
+    (repo / ".swarmai" / "pipeline.toml").write_text(toml)
+    if commit:
+        _g(repo, "add", "-A")
+        _g(repo, "commit", "-q", "-m", "declare")
+
+
+def test_a_repo_declaring_isolate_false_is_edited_in_place_and_the_default_isolates(env):
+    """[worktree] isolate = false in the repo's committed pipeline.toml is the one way a
+    repo opts out of a run worktree; a repo that declares nothing (or true, or a bad
+    value, or only an uncommitted edit) is isolated as before."""
+    inplace = _init_repo(env["tmp"] / "inplace", env["hooks"])
+    _declare(inplace, "[worktree]\nisolate = false\n")
+    assert rw.repo_for_write(inplace / "f.py", None) is None
+    assert rw.repo_for_write(inplace / "new" / "deep.py", None) is None
+    plain = _init_repo(env["tmp"] / "plain", env["hooks"])
+    assert rw.repo_for_write(plain / "f.py", None) == plain
+    declared_true = _init_repo(env["tmp"] / "yes", env["hooks"])
+    _declare(declared_true, "[worktree]\nisolate = true\n")
+    assert rw.repo_for_write(declared_true / "f.py", None) == declared_true
+    bad = _init_repo(env["tmp"] / "bad", env["hooks"])
+    _declare(bad, '[worktree]\nisolate = "no"\n')
+    assert rw.repo_for_write(bad / "f.py", None) == bad
+    uncommitted = _init_repo(env["tmp"] / "wip", env["hooks"])
+    _declare(uncommitted, "[worktree]\nisolate = false\n", commit=False)
+    assert rw.repo_for_write(uncommitted / "f.py", None) == uncommitted
+
+
+def test_isolate_read_that_git_cannot_answer_in_time_isolates(env, monkeypatch):
+    """The declaration is read under the write gate's budget: a git that does not answer
+    within _ISOLATE_READ_S leaves the repo isolated, never edited in place."""
+    from core import repo_pipeline_config as rpc
+    inplace = _init_repo(env["tmp"] / "inplace", env["hooks"])
+    _declare(inplace, "[worktree]\nisolate = false\n")
+    seen = []
+
+    def slow(*a, **k):
+        seen.append(k.get("timeout"))
+        raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+
+    monkeypatch.setattr(rpc.subprocess, "run", slow)
+    assert rw.repo_for_write(inplace / "f.py", None) == inplace
+    assert seen == [rw._ISOLATE_READ_S]
+
+
+def test_isolate_is_read_once_per_commit_and_not_without_budget(env, monkeypatch):
+    """The write gate calls repo_for_write per write target: the declaration is read
+    once per commit (a new commit is read again), and with less budget left than
+    _ISOLATE_MIN_READ_S no git is started and the repo counts as isolated."""
+    from core import repo_pipeline_config as rpc
+    inplace = _init_repo(env["tmp"] / "inplace", env["hooks"])
+    _declare(inplace, "[worktree]\nisolate = false\n")
+    reads = []
+    real = rpc.read_at
+    monkeypatch.setattr(rpc, "read_at", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
+    for name in ("a.py", "b.py", "c/d.py"):
+        assert rw.repo_for_write(inplace / name, None) is None
+    assert len(reads) == 1
+    _declare(inplace, "[worktree]\nisolate = true\n")
+    assert rw.repo_for_write(inplace / "a.py", None) == inplace
+    assert len(reads) == 2
+    fresh = _init_repo(env["tmp"] / "fresh2", env["hooks"])
+    _declare(fresh, "[worktree]\nisolate = false\n")
+    assert rw.repo_for_write(fresh / "f.py", None, read_budget=0.05) == fresh
+    assert len(reads) == 2                                    # no git started
+    assert rw.repo_for_write(fresh / "f.py", None, read_budget=0.5) is None
 
 
 def test_own_isolated_run_includes_a_run_with_no_worktree_yet(env, tmp_path):

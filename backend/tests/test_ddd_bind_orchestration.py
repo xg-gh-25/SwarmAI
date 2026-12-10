@@ -5,7 +5,7 @@ prose recipe in s_project-manager/SKILL.md). bind_project() is its first real ca
 it loads a project's bindings.yaml, loops ALL doc.bindings, and invokes bind_repo per
 binding with PER-BINDING error isolation, so:
   - multi-repo: N bindings each processed independently (one failure never aborts the rest)
-  - deferred: an internal/brazil binding → NotImplementedError → status='deferred'
+  - deferred: a kind: internal binding → NotImplementedError → status='deferred'
   - negative: an unreachable/invalid clone → RuntimeError → status='failed' (NOT a crash)
 
 Mock boundary: bind_repo is monkeypatched for the loop-logic tests (avoid real network
@@ -120,7 +120,7 @@ class TestBindProjectOrchestration:
         assert outcomes[0].error
 
     def test_internal_binding_is_deferred(self, tmp_path):
-        """A real internal/brazil binding → bind_repo raises NotImplementedError → status=deferred.
+        """A real kind: internal binding → bind_repo raises NotImplementedError → status=deferred.
 
         No mock — exercises the REAL bind_repo deferral branch (ddd_bindings.py:201).
         """
@@ -140,8 +140,8 @@ class TestBindProjectOrchestration:
 
         def fake_bind_repo(binding, worktree_root=None):
             # external → succeed; internal still raises NotImplementedError via the real guard
-            if binding.kind == "internal" or binding.delivery_contract.build_system == "brazil":
-                raise NotImplementedError("internal/brazil deferred")
+            if binding.kind == "internal":
+                raise NotImplementedError("internal binding deferred")
             return BindResult(worktree=f"/wt/{binding.repo}",
                               code_intel_db=f"/wt/{binding.repo}.db", node_count=100)
 

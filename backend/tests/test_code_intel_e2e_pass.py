@@ -386,6 +386,18 @@ def test_a_clone_with_another_origin_or_off_a_hive_is_not(hive, monkeypatch):
     assert hive_task_clones(proj) == []
 
 
+def test_a_kind_internal_binding_has_no_hive_task_clone(hive):
+    """kind: internal alone keeps a binding off a Hive's task clones, whatever its
+    clone address and delivery contract say."""
+    from core.code_intel import owned_repo_roots
+    from core.code_intel.local_roots import hive_task_clones
+    proj, clone = hive
+    f = proj / "bindings.yaml"
+    f.write_text(f.read_text().replace("kind: external", "kind: internal"))
+    assert hive_task_clones(proj) == []
+    assert str(clone.resolve()) not in owned_repo_roots(proj)
+
+
 def test_a_clone_reached_through_a_link_out_of_hive_repos_is_not(hive, tmp_path):
     from core.code_intel.local_roots import hive_task_clones
     proj, clone = hive

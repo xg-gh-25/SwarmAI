@@ -124,11 +124,13 @@ class _Own:
         yet but could have one (run_worktree.repo_for_write): a v1 run's repos are fixed
         at create, so that write belongs in a new run. None: not a repo, not isolatable,
         or already isolated."""
-        from core.run_worktree import repo_for_write
+        from core.run_worktree import _ISOLATE_READ_S, repo_for_write
         from core.security_hooks import _pipeline_runs_root
         if not self.lazy:
             return None
-        m = repo_for_write(p, _pipeline_runs_root())
+        # its one git read (a repo's [worktree] isolate) gets only what the gate has left:
+        # with too little, the repo counts as isolated and the write is denied
+        m = repo_for_write(p, _pipeline_runs_root(), read_budget=_budget_left(_ISOLATE_READ_S))
         if m is None:
             return None
         m = os.path.realpath(str(m))
@@ -277,11 +279,12 @@ def _with_deadline(deadline: float, fn, *args):
 
 
 def _budget_left(cap: float) -> float:
-    """Seconds the optional deny hint (``_main_edit_note``) may spend on git: *cap*, or less
-    when the gate's deadline (``_TL.deadline``, set by ``_decide_by``) minus
-    ``_NOTE_MARGIN`` is nearer, so the hint can never push the judgment past
-    ``_GATE_TIMEOUT``. Only the hint is budgeted: the checks a deny depends on keep their
-    own fixed timeouts, and a short budget drops the hint, never the deny."""
+    """Seconds a git read inside the judgment may take: *cap*, or less when the gate's
+    deadline (``_TL.deadline``, set by ``_decide_by``) minus ``_NOTE_MARGIN`` is nearer,
+    so it can never push the judgment past ``_GATE_TIMEOUT``. Two reads are budgeted: the
+    optional deny hint (``_main_edit_note``), which a short budget drops, and a repo's
+    ``[worktree] isolate`` (``_Own.unisolated_repo``), which a short budget answers as
+    isolated. Neither ever drops a deny; the other checks keep their own fixed timeouts."""
     deadline = getattr(_TL, "deadline", None)
     return cap if deadline is None else min(cap, deadline - time.monotonic() - _NOTE_MARGIN)
 

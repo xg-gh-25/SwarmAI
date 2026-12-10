@@ -115,6 +115,17 @@ def test_deleting_a_brain_takes_away_what_it_owns_outside_its_folder(env):
     assert read_config()["user_context"]["projects"] == ["Keep"]
 
 
+def test_a_kind_internal_binding_is_never_taken_as_a_clone(env):
+    """kind: internal alone marks a binding the product never cloned: even with a
+    git-clonable address and the product's own contract values, its folder under the
+    bindings root is not the Brain's clone and stays where it is."""
+    (env["gone"] / "bindings.yaml").write_text(_BINDINGS.replace("kind: external", "kind: internal"))
+    trash, report = _delete(env)
+    assert "failed" not in report, report
+    assert (env["bindings"] / "lib" / "unpushed.txt").read_text() == "work"
+    assert not (trash / "_outside" / "clones").exists()
+
+
 def test_what_another_brain_still_owns_stays(env, own_local_root):
     own_local_root("Keep", env["checkout"])         # the same checkout, one shared graph
     (env["ws"] / "Projects" / "Keep" / "bindings.yaml").write_text(_BINDINGS)  # the same clone

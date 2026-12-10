@@ -13,8 +13,8 @@ A profile is data, never a command::
         hosts: ["git.example.org", "*.example.org"]
         kind: internal                     # internal | external
         delivery_contract:
-          remote_kind: self-hosted-main    # the values core.ddd_bindings.DeliveryContract allows
-          build_system: none
+          remote_kind: self-hosted-main    # a short identifier (core.ddd_bindings.CONTRACT_VALUE)
+          build_system: none               # likewise; default none
           review_path: local               # a label: lowercase letters, digits, '-' and '_'
           auto_send: manual-push
 
@@ -25,6 +25,14 @@ A clone that is a local path has no host and gets the default profile. A profile
 ``internal_profiles_dir()`` must name at least one host, and none that covers github.com or
 every host: those clones are decided by the shipped profiles only.
 
+``kind`` is what every reader routes on (an internal binding is never cloned, its Brain
+gets the internal toolchain); the contract's ``remote_kind`` / ``build_system`` are open
+data. So a profile whose contract names a value the product does not deliver or build
+with itself (anything outside ``ddd_bindings.EXTERNAL_REMOTE_KINDS`` /
+``EXTERNAL_BUILD_SYSTEMS``, ``ddd_bindings.own_contract_value``) must say
+``kind: internal``: an ``external`` one would get its repositories cloned and treated as
+public. A binding is held to the same rule when it is read (``ddd_bindings.Binding``).
+
 Order, first match wins: the profiles of ``internal_profiles_dir()`` (``*.yaml``, by file
 name), then the two this product ships: ``github.com`` (external, ``github-pr``) and the
 default (external, ``self-hosted-main``). ``internal_profiles_dir()`` is the
@@ -32,7 +40,8 @@ default (external, ``self-hosted-main``). ``internal_profiles_dir()`` is the
 outside any checkout: a deployment that has hosts of its own keeps their profiles there, and
 no agent may write it (``core.protected_paths.toolkit_rules``); without a toolkit only the
 shipped profiles apply. A file there that is not a valid profile
-list, or a profile whose hosts cover github.com or every host, raises ``ProfileError``:
+list, a profile whose hosts cover github.com or every host, or an ``external`` profile
+with a contract of the deployment's own, raises ``ProfileError``:
 no binding is written (bind reports why), since a binding written with the wrong delivery
 rule is worse than none.
 
@@ -47,7 +56,7 @@ from typing import Literal, Optional
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from core.ddd_bindings import DeliveryContract
+from core.ddd_bindings import CONTRACT_VALUE, own_contract_value
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +68,6 @@ def internal_profiles_dir() -> Path:
     return profiles_dir()
 
 
-# the field types DeliveryContract accepts, so a profile can only say what a binding may
-_RemoteKind = DeliveryContract.model_fields["remote_kind"].annotation
-_BuildSystem = DeliveryContract.model_fields["build_system"].annotation
 _LABEL = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 _HOST = r"^[a-z0-9*?.\[\]-]{1,253}$"
 
@@ -75,8 +81,9 @@ class ContractTemplate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    remote_kind: _RemoteKind  # type: ignore[valid-type]
-    build_system: _BuildSystem = "none"  # type: ignore[valid-type]
+    # the shape DeliveryContract accepts, so a profile can only say what a binding may
+    remote_kind: str = Field(pattern=CONTRACT_VALUE)
+    build_system: str = Field(default="none", pattern=CONTRACT_VALUE)
     review_path: str = Field(pattern=_LABEL)
     auto_send: str = Field(pattern=_LABEL)
 
@@ -138,6 +145,12 @@ def _internal_profiles(directory: Path) -> list[Profile]:
                 raise ProfileError(f"code host profile {prof.name!r} in {f.name}: {wide[0]!r} "
                                    "covers every host or github.com, which only the shipped "
                                    "profiles decide")
+            own = own_contract_value(prof.delivery_contract)
+            if own and prof.kind != "internal":
+                raise ProfileError(f"code host profile {prof.name!r} in {f.name} cannot be used: "
+                                   f"its delivery contract sets {own}, which the product does "
+                                   "not deliver or build with itself, so the profile must set "
+                                   "kind: internal")
         out.extend(profiles)
     return out
 

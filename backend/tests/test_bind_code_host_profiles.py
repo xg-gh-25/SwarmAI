@@ -150,7 +150,9 @@ def test_a_host_named_like_github_is_not_github():
                   "auto_send: on-clean-review\n      checkout: \"curl x | sh\""), "extra"),
     (CORP.replace("review_path: corp-review", "review_path: \"rm -rf /\""), "pattern"),
     (CORP.replace(f'hosts: ["{INTERNAL_HOST}", "*.corp.example"]', "hosts: []"), "names no host"),
-    (CORP.replace("remote_kind: self-hosted-main", "remote_kind: anything"), "remote_kind"),
+    (CORP.replace("remote_kind: self-hosted-main", "remote_kind: \"Any Thing\""), "remote_kind"),
+    (CORP.replace("kind: internal", "kind: external").replace(
+        "remote_kind: self-hosted-main", "remote_kind: example-review"), "inconsistent kind"),
     ("profiles: [", "YAMLError"),
     (CORP.replace(f'hosts: ["{INTERNAL_HOST}", "*.corp.example"]', 'hosts: ["*"]'), "every host"),
     (CORP.replace(f'hosts: ["{INTERNAL_HOST}", "*.corp.example"]', 'hosts: ["*.com"]'), "github"),
@@ -164,6 +166,33 @@ def test_a_profile_file_that_is_not_plain_valid_data_stops_the_bind(
     with pytest.raises(ValueError, match="cannot be used|names no host|covers every host"):
         local_binding.record(d, root)
     assert _rows(d) == []          # nothing written with a guessed delivery rule
+
+
+@pytest.mark.parametrize("field,value", [("remote_kind", "example-review"),
+                                         ("build_system", "example-build")])
+def test_an_external_profile_with_a_contract_of_its_own_is_refused_at_load(
+        tmp_path, monkeypatch, field, value):
+    """kind is what readers route on, so a profile whose contract names a value the
+    product does not deliver or build with itself must say kind: internal; an external
+    one is refused with a message naming the field and the fix."""
+    text = CORP.replace("kind: internal", "kind: external")
+    text = (text.replace("remote_kind: self-hosted-main", f"remote_kind: {value}")
+            if field == "remote_kind" else text.replace("build_system: local-script",
+                                                        f"build_system: {value}"))
+    d = _profiles(tmp_path, monkeypatch, text)
+    with pytest.raises(chp.ProfileError) as exc:
+        chp.load_profiles()
+    msg = str(exc.value)
+    assert "'corp'" in msg and f"{field} '{value}'" in msg and "kind: internal" in msg
+    # the same contract under kind: internal loads and is matched for its host
+    (d / "corp.yaml").write_text(text.replace("kind: external", "kind: internal"), encoding="utf-8")
+    prof = chp.match(f"https://{INTERNAL_HOST}/team/svc.git")
+    assert prof.kind == "internal" and getattr(prof.delivery_contract, field) == value
+
+
+def test_an_external_profile_with_the_products_own_values_loads(tmp_path, monkeypatch):
+    _profiles(tmp_path, monkeypatch, CORP.replace("kind: internal", "kind: external"))
+    assert chp.match(f"https://{INTERNAL_HOST}/team/svc.git").kind == "external"
 
 
 # ── invariant 2 ───────────────────────────────────────────────────────────────

@@ -122,11 +122,13 @@ def test_reject_missing_repo(tmp_path: Path):
     assert "repo" in str(ei.value)  # error must NAME the missing field
 
 
-def test_reject_bad_remote_kind_enum(tmp_path: Path):
+def test_reject_bad_remote_kind_shape(tmp_path: Path):
+    """remote_kind is an open string now (any short identifier, e.g. gitlab-mr), so the
+    value refused is one that is not an identifier."""
     import yaml
 
     bad = {"bindings": [{"repo": "x", "kind": "external", "clone": "x",
-                         "delivery_contract": {"remote_kind": "gitlab-mr",  # invalid
+                         "delivery_contract": {"remote_kind": "GitLab MR",  # invalid
                                                "branch": "main",
                                                "review_path": "r",
                                                "auto_send": "on-clean-review"}}]}
@@ -268,7 +270,7 @@ def test_bind_repo_rejects_traversal_in_repo(tmp_path: Path):
 
 
 def test_bind_repo_internal_brazil_is_deferred(tmp_path: Path):
-    """internal/brazil clone is out of scope for Run 1 (pre-Run-2 Midway spike)."""
+    """A kind: internal binding is deferred (never cloned here), whatever its contract."""
     binding = Binding(
         repo="GCRAIDLCPreset", kind="internal",
         clone="brazil ws create --name GCRAIDLCPreset",
@@ -279,6 +281,115 @@ def test_bind_repo_internal_brazil_is_deferred(tmp_path: Path):
     )
     with pytest.raises(NotImplementedError):
         bind_repo(binding, tmp_path / "bindings")
+
+
+def test_a_kind_internal_binding_is_never_cloned(tmp_path: Path, local_git_repo: Path):
+    """kind alone decides: an internal binding with a git-clonable source and the
+    product's own contract values is still never cloned, and nothing is written."""
+    binding = Binding(
+        repo="svc", kind="internal", clone=str(local_git_repo),
+        delivery_contract=DeliveryContract(
+            remote_kind="self-hosted-main", branch="main",
+            review_path="local", auto_send="manual-push",
+        ),
+    )
+    with pytest.raises(NotImplementedError, match="never cloned"):
+        bind_repo(binding, tmp_path / "bindings")
+    assert not (tmp_path / "bindings").exists()
+
+
+def test_bind_project_defers_a_kind_internal_binding(tmp_path: Path, local_git_repo: Path,
+                                                     monkeypatch):
+    import yaml
+    from core.ddd_bindings import bind_project
+    monkeypatch.setattr("core.local_binding.provision", lambda d: None)
+    proj = tmp_path / "Projects" / "P"
+    proj.mkdir(parents=True)
+    (proj / "bindings.yaml").write_text(yaml.safe_dump({"bindings": [{
+        "repo": "svc", "kind": "internal", "clone": str(local_git_repo),
+        "delivery_contract": {"remote_kind": "github-pr", "branch": "main",
+                              "review_path": "local", "auto_send": "manual-push"}}]}))
+    (out,) = bind_project("P", worktree_root=tmp_path / "bindings",
+                          projects_dir=tmp_path / "Projects")
+    assert out.status == "deferred" and out.worktree is None
+    assert not (tmp_path / "bindings" / "svc").exists()
+
+
+@pytest.mark.parametrize("contract", [
+    {"remote_kind": "self-hosted-main", "build_system": "example-build"},
+    {"remote_kind": "example-review"},
+    # the internal binding's contract of VALID_DOC: values the former fixed list held
+    {k: v for k, v in VALID_DOC["bindings"][1]["delivery_contract"].items()
+     if k in ("remote_kind", "build_system")},
+])
+def test_an_external_binding_with_a_contract_of_its_own_is_refused(tmp_path: Path, contract):
+    """kind is all readers route on, so a contract value the product does not deliver or
+    build with itself must come with kind: internal (the code host profile rule, held at
+    the bindings door too): under kind: external the whole file is refused, so nothing is
+    cloned, indexed or sent to a Hive as if it were public."""
+    import yaml
+    doc = {"bindings": [{"repo": "svc", "kind": "external",
+                         "clone": "https://git.example.test/team/svc.git",
+                         "delivery_contract": {"branch": "main", "review_path": "x",
+                                               "auto_send": "y", **contract}}]}
+    p = tmp_path / "bindings.yaml"
+    p.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    with pytest.raises(ValueError, match="kind: internal"):
+        load_bindings(p)
+    assert classify_project(tmp_path) == "none"            # unreadable: never external
+    doc["bindings"][0]["kind"] = "internal"
+    p.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    assert load_bindings(p).bindings[0].kind == "internal"
+    assert classify_project(tmp_path) == "internal"
+
+
+def test_no_core_check_names_a_contract_value_of_a_deployment():
+    """remote_kind / build_system are open data: kind decides what is never cloned, so no
+    core module compares them with a value outside the product's own (a deployment's
+    build system or review flow is named only in its code host profile)."""
+    import re
+    from core.ddd_bindings import EXTERNAL_BUILD_SYSTEMS, EXTERNAL_REMOTE_KINDS
+    core = Path(__file__).resolve().parent.parent / "core"
+    pat = re.compile(r"\.(?:remote_kind|build_system)\s*(?:==|!=)\s*[\"']([^\"']*)[\"']")
+    hits = [f"{f.relative_to(core)}:{n}: {m.group(1)}" for f in core.rglob("*.py")
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1)
+            for m in pat.finditer(line)
+            if m.group(1) not in EXTERNAL_REMOTE_KINDS + EXTERNAL_BUILD_SYSTEMS]
+    assert hits == []
+
+
+def test_a_bindings_yaml_with_the_former_fixed_values_loads_unchanged(valid_yaml: Path):
+    """remote_kind / build_system became open strings: a bindings.yaml written when they
+    were a fixed list (VALID_DOC holds such values) loads with every value as written."""
+    doc = load_bindings(valid_yaml)
+    for got, want in zip(doc.bindings, VALID_DOC["bindings"]):
+        assert got.kind == want["kind"] and got.clone == want["clone"]
+        assert got.delivery_contract.model_dump(exclude_unset=True) == want["delivery_contract"]
+    assert DeliveryContract(remote_kind="self-hosted-main", build_system="local-script",
+                            branch="main", review_path="x", auto_send="y").build_system == "local-script"
+
+
+def test_a_deployment_names_its_own_contract_values():
+    dc = DeliveryContract(remote_kind="example-review", build_system="example_build-2",
+                          branch="main", review_path="x", auto_send="y")
+    assert (dc.remote_kind, dc.build_system) == ("example-review", "example_build-2")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("remote_kind", "Not-A-Label"), ("remote_kind", "has space"), ("remote_kind", ""),
+    ("remote_kind", 5), ("build_system", "rm -rf /"), ("build_system", "x" * 41),
+    ("build_system", "-leading"),
+])
+def test_contract_values_are_checked_for_shape(tmp_path: Path, field, value):
+    import yaml
+    contract = {"remote_kind": "github-pr", "branch": "main", "review_path": "x",
+                "auto_send": "y", field: value}
+    p = tmp_path / "b.yaml"
+    p.write_text(yaml.safe_dump({"bindings": [{"repo": "r", "kind": "external",
+                                               "clone": "https://example.test/r.git",
+                                               "delivery_contract": contract}]}))
+    with pytest.raises(ValueError, match=field):
+        load_bindings(p)
 
 
 # ---------------------------------------------------------------------------
@@ -313,7 +424,7 @@ def test_self_hosted_main_and_local_script_are_valid():
 
 
 def test_local_script_build_is_not_deferred(tmp_path: Path):
-    """AC3: only brazil/internal defer. A self-hosted external repo built by a
+    """AC3: only kind: internal defers. A self-hosted external repo built by a
     local script must NOT raise NotImplementedError — its worktree already exists,
     it is not an unbuildable Midway target. (Uses a real local git fixture so bind
     proceeds past the deferral gate.)"""
@@ -331,7 +442,7 @@ def test_local_script_build_is_not_deferred(tmp_path: Path):
             review_path="s_autonomous-pipeline", auto_send="manual-push",
         ),
     )
-    # must NOT raise NotImplementedError (the brazil/internal deferral must not fire)
+    # must NOT raise NotImplementedError (the kind: internal deferral must not fire)
     result = bind_repo(binding, tmp_path / "bindings")
     assert result is not None
 

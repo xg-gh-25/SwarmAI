@@ -110,8 +110,8 @@ bindings:
     clone: "https://github.com/org/my-repo.git"   # git URL (or an enterprise-host clone command for internal)
     worktree: null                 # null → clone OUTSIDE the DDD tree (never pollute DDD git)
     delivery_contract:             # governance-as-DATA — NEVER hoist into a global rule file
-      remote_kind: github-pr       # github-pr | code-amazon-cr | self-hosted-main
-      build_system: none           # none | local-script | (an enterprise build system)  (orthogonal to remote_kind)
+      remote_kind: github-pr       # github-pr | self-hosted-main | a value the host's profile gives
+      build_system: none           # none | local-script | a value the host's profile gives  (orthogonal to remote_kind)
       branch: main
       review_path: s_expert-review   # s_expert-review (github) | the host's internal review skill
       auto_send: manual-push       # required label (manual-push | on-clean-review); on SwarmAI no push reads it, see below

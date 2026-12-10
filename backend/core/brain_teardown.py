@@ -135,7 +135,7 @@ def _ownership(project_dir: Path, registry: dict) -> tuple[set[str], list[Path],
         except Exception as exc:  # noqa: BLE001 — any parse failure: ownership unknown
             raise _Unreadable(f"{bindings}: {exc}") from None
         for b in doc.bindings:
-            if b.kind == "internal" or b.delivery_contract.build_system == "brazil":
+            if b.kind == "internal":
                 continue
             try:
                 clones.append(binding_worktree(b))
@@ -352,7 +352,7 @@ def retire_relocated_graphs(project_dir: str | Path) -> list[str]:
         keep_dbs, _, _ = _others(project_dir.parent, project_dir.name)
         dbs = []
         for b in doc.bindings:
-            if b.kind == "internal" or b.delivery_contract.build_system == "brazil":
+            if b.kind == "internal":
                 continue
             left = _relocated_mirror_db(b)
             if left is not None and str(left.resolve()) not in keep_dbs:

@@ -15,10 +15,11 @@ Two responsibilities, deliberately separable:
      builds a codeIntel graph with the one full rebuild
      (``core.code_intel.build.rebuild``) — zero new indexer.
 
-Scope boundary (Run 1): only git-clonable targets are PULLed here. An ``internal`` /
-``brazil``-build binding (e.g. an internal package via ``brazil ws create``) needs Midway +
-Brazil headless auth and is deferred to the pre-Run-2 spike (design §7.2.2) — ``bind_repo``
-raises ``NotImplementedError`` for it rather than pretend.
+Scope boundary: only git-clonable targets are PULLed here. A ``kind: internal`` binding
+is never cloned by the product: it is checked out with its own internal tooling and
+credentials, so ``bind_repo`` raises ``NotImplementedError`` for it rather than pretend.
+``kind`` alone decides this; a deployment's code host profile
+(``core.code_host_profiles``) gives every repository on an internal host that kind.
 
 Key public symbols: ``DeliveryContract``, ``Binding``, ``BindingsDoc``, ``BindResult``,
 ``load_bindings``, ``governed_repo_roots``, ``bind_repo``.
@@ -34,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,29 @@ def _default_bindings_root() -> Path:
 
 # ── Schema (frozen canonical §2c) ──────────────────────────────────────────
 
+#: the shape of a delivery-contract value (``remote_kind``, ``build_system``): a short
+#: identifier, lowercase letters, digits, '-' and '_'
+CONTRACT_VALUE = r"^[a-z0-9][a-z0-9_-]{0,39}$"
+#: the ``remote_kind`` / ``build_system`` values the product itself delivers and builds
+#: with. Any other value is a deployment's own, given by its code host profile, and only a
+#: ``kind: internal`` profile may give one (``core.code_host_profiles``).
+EXTERNAL_REMOTE_KINDS = ("github-pr", "self-hosted-main")
+EXTERNAL_BUILD_SYSTEMS = ("none", "local-script")
+
+
+def own_contract_value(contract) -> Optional[str]:
+    """``"<field> '<value>'"`` for the first ``remote_kind`` / ``build_system`` of
+    *contract* (a DeliveryContract, or a profile's contract template) that is a
+    deployment's own, outside the product's values; None when both are the product's.
+    Such a contract belongs to a ``kind: internal`` repository: the one rule a code host
+    profile and a binding are both held to."""
+    if contract.remote_kind not in EXTERNAL_REMOTE_KINDS:
+        return f"remote_kind {contract.remote_kind!r}"
+    if contract.build_system not in EXTERNAL_BUILD_SYSTEMS:
+        return f"build_system {contract.build_system!r}"
+    return None
+
+
 class DeliveryContract(BaseModel):
     """How a bound repo takes delivery — governance-as-DATA (decision 7, generalized).
 
@@ -60,31 +84,33 @@ class DeliveryContract(BaseModel):
     product's FULL delivery 全貌 per bound repo, recorded as DATA/pointers. The DDD
     GOVERNs the physical delivery (指+治) — it never CONTAINS the code nor EXECUTES the
     pipeline (不含+不跑). Every field here is a pointer/policy the ④ capabilities act on
-    (``brazil-build``/``cr``/pipeline API); the deploy pipeline itself runs on Amazon infra.
+    (a build command, a code-review command, a pipeline API); the deploy pipeline itself
+    runs on the repository's own infrastructure.
 
-    ``build_system`` is ORTHOGONAL to ``remote_kind``: a Brazil package is still
-    reviewed via an internal code-review request, so both are recorded independently.
-
-    ``remote_kind`` values: ``github-pr`` (public GitHub, PR-flow) / ``code-amazon-cr``
-    (an internal code host, reviewed via a code-review request) / ``self-hosted-main``
-    (main-only auto-commit, no PR/CR — e.g. SwarmAI's own product source, governed by
-    STEERING #5's commit=auto/push=user rule). ``build_system`` values: ``brazil`` /
-    ``none`` / ``local-script`` (built by a repo-local script — e.g. SwarmAI's
-    ``prod.sh`` / ``npm run build:all`` — NOT a hosted build system; the exact command
-    is recorded in ``deploy_pipeline``). NOTE: skill ROUTING on these values lives in
-    SKILL.md prose today (only github-pr/code-amazon-cr are routed); a ``self-hosted-main``
-    repo loads + governs correctly but is not yet auto-routed by a review skill — that
-    routing is a separate, deferred prose change.
+    ``remote_kind`` and ``build_system`` are open strings, checked for shape only
+    (``CONTRACT_VALUE``): no core code routes on them (``project_agent_draft`` shows
+    ``remote_kind``), so a deployment names its own values in its code host profile and
+    the core never needs to know them. A value outside the product's own is allowed only
+    on a ``kind: internal`` binding (``own_contract_value``; ``Binding`` refuses it under
+    ``kind: external``). They are ORTHOGONAL: a repo built by a hosted
+    build system may still be reviewed on its code host, so both are recorded
+    independently. The values the product itself knows (``EXTERNAL_REMOTE_KINDS`` /
+    ``EXTERNAL_BUILD_SYSTEMS``): ``remote_kind`` ``github-pr`` (public GitHub, PR-flow) /
+    ``self-hosted-main`` (main-only auto-commit, no PR — e.g. SwarmAI's own product
+    source); ``build_system`` ``none`` / ``local-script`` (built by a repo-local script —
+    e.g. SwarmAI's ``prod.sh`` / ``npm run build:all`` — NOT a hosted build system; the
+    exact command is recorded in ``deploy_pipeline``). NOTE: skill ROUTING on these values
+    lives in SKILL.md prose, never here.
 
     ``deploy_pipeline`` + ``refresh_policy`` (§3.6 ⑤ field list) are pointer DATA:
-    ``deploy_pipeline`` names/refs the physical deploy pipeline (e.g. an internal deploy
-    pipeline's id) the DDD GOVERNs but never runs; ``refresh_policy`` names when the ⑥ code-intel
+    ``deploy_pipeline`` names/refs the physical deploy pipeline (e.g. a deploy pipeline's
+    id) the DDD GOVERNs but never runs; ``refresh_policy`` names when the ⑥ code-intel
     refresher regenerates the (derived, non-member) projection. Both Optional — a v1
     bindings.yaml that omits them still loads (backward-compat).
     """
 
-    remote_kind: Literal["github-pr", "code-amazon-cr", "self-hosted-main"]
-    build_system: Literal["brazil", "none", "local-script"] = "none"
+    remote_kind: str = Field(pattern=CONTRACT_VALUE)
+    build_system: str = Field(default="none", pattern=CONTRACT_VALUE)
     branch: str
     version_set: Optional[str] = None
     deploy_pipeline: Optional[str] = None  # ⑤ pointer: physical deploy pipeline ref/id (GOVERNed, never run here)
@@ -104,7 +130,7 @@ class Binding(BaseModel):
 
     repo: str
     kind: Literal["internal", "external"]
-    clone: str  # a git-clonable URL/path OR a build-system command (e.g. "brazil ws create ...")
+    clone: str  # a git-clonable URL/path OR, for kind: internal, its own checkout command
     worktree: Optional[str] = None
     delivery_contract: DeliveryContract
     # Optional REFLOW map (Run 5, sync-back): {repo-relative-doc -> SwarmWS-relative-target}.
@@ -115,6 +141,18 @@ class Binding(BaseModel):
     # (<checkout>/.swarmai/features/) or "brain" (<Brain>/.artifacts/feature-map/<repo>/).
     # Written once, by core/feature_map/files.choose_location; absent = not decided yet.
     features: Optional[Literal["repo", "brain"]] = None
+
+    @model_validator(mode="after")
+    def _kind_matches_contract(self) -> "Binding":
+        # kind is all a reader routes on (an internal binding is never cloned, indexed or
+        # sent to a Hive), so a contract of a deployment's own under kind: external would
+        # treat an internal repository as public: refused, as code_host_profiles does
+        own = own_contract_value(self.delivery_contract) if self.kind == "external" else None
+        if own:
+            raise ValueError(f"binding {self.repo!r} is kind: external but its delivery "
+                             f"contract sets {own}, which the product does not deliver or "
+                             "build with itself; an internal repository says kind: internal")
+        return self
 
 
 class BindingsDoc(BaseModel):
@@ -141,11 +179,11 @@ class BindOutcome:
     """Per-binding result of ``bind_project`` — a tri-state wrapper over ``bind_repo``.
 
     ``BindResult`` is the SUCCESS-only payload; a project-level loop must also record
-    deferred (internal/brazil) and failed (clone/index error) bindings WITHOUT letting
+    deferred (``kind: internal``) and failed (clone/index error) bindings WITHOUT letting
     one bad binding abort the rest. ``status``:
       - ``"bound"``    — bind_repo succeeded; worktree/code_intel_db/node_count set.
-      - ``"deferred"`` — internal/brazil binding (bind_repo raised NotImplementedError);
-                         PULL deferred to the pre-Run-2 Brazil/Midway spike.
+      - ``"deferred"`` — ``kind: internal`` binding (bind_repo raised NotImplementedError):
+                         never cloned here, it is checked out with its own tooling.
       - ``"failed"``   — bind_repo raised (bad bindings field / clone / index); ``error``
                          carries the message. The loop continues (per-binding isolation).
     """
@@ -251,7 +289,7 @@ def classify_project(project_dir: str | Path) -> str:
 
     - ``"none"``     — no ⑤ bindings.yaml (or empty/unreadable) → pure-DDD, docs ARE the
                        deliverable; ⑥ code-intel + ⑤ delivery are no-ops.
-    - ``"internal"`` — ANY binding is ``kind: internal`` (Amazon Brazil/CRUX). Internal
+    - ``"internal"`` — ANY binding is ``kind: internal`` (an internal code host). Internal
                        wins on a mixed set: the project needs the s_internal-* toolchain
                        + no_git_push gate the moment ONE internal repo is bound.
     - ``"external"`` — has bindings, none internal (GitHub/PR).
@@ -268,7 +306,7 @@ def classify_project(project_dir: str | Path) -> str:
     except Exception:
         # Unreadable/empty/malformed bindings (FileNotFoundError, ValueError, or a raw
         # yaml.YAMLError from a syntactically broken doc) → treat as no-repo. Fail-safe:
-        # never mis-classify a broken doc as internal and provision CRUX skills spuriously,
+        # never mis-classify a broken doc as internal and provision the internal skills spuriously,
         # and never let a bad bindings.yaml crash provisioning/routing.
         return "none"
     if not doc.bindings:
@@ -541,9 +579,9 @@ def bind_repo(binding: Binding, worktree_root: str | Path | None = None) -> Bind
     A fresh ``GitSyncEngine`` is used per call (git_clone mutates ``self.workspace_dir`` —
     Gate-1 blocker 2).
 
-    Any ``internal`` binding OR any ``brazil`` build_system is DEFERRED to the
-    pre-Run-2 Brazil/Midway spike (design §7.2.2) → raises ``NotImplementedError``
-    (Run 1 binds git-clonable external targets only).
+    A ``kind: internal`` binding is never cloned here → raises ``NotImplementedError``
+    (only git-clonable external targets are bound). ``kind`` alone decides: the
+    ``build_system`` / ``remote_kind`` values are open data nothing routes on.
 
     Security: re-binding may delete or rename the worktree, so the worktree MUST be
     confined under the bindings root — an absolute ``binding.worktree`` outside it or a
@@ -551,10 +589,10 @@ def bind_repo(binding: Binding, worktree_root: str | Path | None = None) -> Bind
     arbitrary directory (Gate-2 HIGH, correctness+security confirmed).
     ``binding_worktree`` validates both before anything on disk changes.
     """
-    if binding.kind == "internal" or binding.delivery_contract.build_system == "brazil":
+    if binding.kind == "internal":
         raise NotImplementedError(
-            f"internal/brazil binding '{binding.repo}' needs Brazil+Midway headless auth — "
-            "deferred to the pre-Run-2 spike (design §7.2.2). Run 1 binds git-clonable targets only."
+            f"internal binding '{binding.repo}' is never cloned here: it is checked out with "
+            "its own internal tooling. Only git-clonable external targets are bound."
         )
 
     worktree = binding_worktree(binding, worktree_root)
@@ -652,7 +690,7 @@ def bind_project(
     wrapped so its outcome is one of bound / deferred / failed, and NO single binding
     can abort the loop —
       - success              → BindOutcome(status="bound", worktree/db/node_count set)
-      - NotImplementedError   → BindOutcome(status="deferred")   (internal/brazil, Run-1 scope)
+      - NotImplementedError   → BindOutcome(status="deferred")   (kind: internal, never cloned)
       - any other exception   → BindOutcome(status="failed", error=str(e))
 
     Returns a list of BindOutcome (one per binding, in file order). A project with no
@@ -695,7 +733,7 @@ def bind_project(
                 worktree=r.worktree, code_intel_db=r.code_intel_db, node_count=r.node_count,
             ))
         except NotImplementedError as e:
-            # internal/brazil binding — PULL deferred to the pre-Run-2 Midway spike.
+            # kind: internal binding — never cloned here (its own tooling checks it out).
             outcomes.append(BindOutcome(repo=b.repo, kind=b.kind, status="deferred", error=str(e)))
         except Exception as e:  # noqa: BLE001 — per-binding isolation: capture, never abort the loop.
             # Bad bindings field / clone failure / index error → record + continue.

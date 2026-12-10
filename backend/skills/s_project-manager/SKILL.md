@@ -512,9 +512,10 @@ hardcoded path), so the SAME lifecycle serves all three:
 | **External repo** (GitHub) | yes — `kind: external` | `bind --url` clones it into the repository workspace and reads it in place | normal git branch + PR + `s_expert-review` (no `s_internal-*` skills) | yes (opt-in map) |
 | **No-repo project** (pure DDD docs) | **no** — never bound | N/A — stops at CREATE | N/A — DDD docs ARE the deliverable; edit them directly | N/A |
 
-The discriminator is the delivery contract's `remote_kind` (`code-amazon-cr` vs
-`github-pr`) × `build_system` (an internal build system vs `none`) — both already in the
-schema below.
+The discriminator is the binding's `kind` (`internal` vs `external`), which the code host
+profile of its clone address sets when the binding is written. The delivery contract's
+`remote_kind` and `build_system` are open data beside it (a short identifier each), never
+what a reader routes on.
 A no-repo project simply has no `bindings.yaml`; BIND/PULL/DEVELOP/SYNC-BACK don't
 apply and the CREATE flow (4 DDD docs) is the whole story.
 
@@ -565,8 +566,8 @@ bindings:
     # (derived-projection rule §3.6), regenerated locally by the ⑥ refresher, gitignored,
     # never a binding member. bind_repo derives the local db path from the worktree.
     delivery_contract:             # ⑤ governance-as-DATA (decision 7) — NEVER put this in STEERING
-      remote_kind: github-pr       # github-pr | code-amazon-cr | self-hosted-main
-      build_system: none           # none | local-script | (an internal build system)  (ORTHOGONAL to remote_kind)
+      remote_kind: github-pr       # github-pr | self-hosted-main | a value the host's profile gives
+      build_system: none           # none | local-script | a value the host's profile gives  (ORTHOGONAL to remote_kind)
       branch: main
       version_set: null            # the internal build system's version set (internal only); null for github
       deploy_pipeline: null        # ⑤ ref/id of the physical deploy pipeline — GOVERNed, never run here
@@ -606,8 +607,8 @@ Output is one JSON outcome per binding + a `counts` rollup, e.g.:
 - **Per-binding isolation:** every binding yields `bound` / `deferred` / `failed`; one
   unreachable repo never aborts the others (multi-repo safe). A DDD may bind MANY repos.
 - **`bound`** — git-clonable target cloned + indexed (reuses the existing parser; idempotent).
-- **`deferred`** — `kind: internal` / an internal `build_system` waits until headless
-  auth for that host is wired (§7.2.2).
+- **`deferred`** — `kind: internal`: never cloned here; the host's own tooling checks it
+  out.
 - **`failed`** — bad bindings field or clone/index error, surfaced (not swallowed) with
   its message; the run continues. Exit 1 ONLY if a malformed `bindings.yaml` blocks the
   whole load, or every binding failed.
@@ -659,10 +660,10 @@ When the repo already lives on this machine (the user's working checkout, e.g.
 #### Step 4: DEVELOP — deliver a change via the binding's delivery contract (delegate, don't hand-roll)
 
 Developing a change against a bound repo is **not this skill's job** — it routes to a
-delivery skill chosen by the binding's `delivery_contract`. **Read `remote_kind` +
-`build_system` and branch — do NOT assume an internal toolchain:**
+delivery skill chosen by the binding. **Read its `kind`, its `delivery_contract`
+(`remote_kind`, `build_system`) and branch — do NOT assume an internal toolchain:**
 
-**A) `remote_kind: code-amazon-cr` (internal — `<internal-repo>` on an enterprise host):**
+**A) `kind: internal` (`<internal-repo>` on an enterprise host; its `remote_kind` is the host profile's):**
 - Delegate to the **host-provided `s_internal-*` skills**; they carry the build-system,
   change-request and review details (this public skill does not). The usual split is
   HITL: the agent detects the build system, commits locally and diagnoses failures; the
@@ -713,7 +714,7 @@ for b in doc.bindings:
   mutates the live DDD docs — they carry cultivation edits a blind overwrite would destroy.
 - **`git pull` is HITL:** `sync_back` performs **no** network/git call. It returns a
   `pull_command` string for the human to run, then `sync_back` diffs the pulled worktree.
-  (For an internal `code-amazon-cr` binding the pull crosses the host's auth wall —
+  (For a `kind: internal` binding the pull crosses the host's auth wall —
   human-only; for an external `github-pr` binding it's ordinary public git — the human
   runs it either way since `sync_back` never touches the network.) SYNC-BACK itself is
   delivery-contract-agnostic: it only diffs + surfaces, regardless of repo kind.

@@ -1729,14 +1729,73 @@ def _under(p: str, root: str) -> bool:
     return p == root or p.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def repo_for_write(path: "str | Path", workspace: "str | Path | None") -> "Path | None":
+#: how long repo_for_write waits for git to show the committed pipeline.toml: it runs
+#: inside the write gate's budget (worktree_write_gate._GATE_TIMEOUT)
+_ISOLATE_READ_S = 1.0
+#: below this much time left, the git read is not started and the repo counts as isolated
+_ISOLATE_MIN_READ_S = 0.2
+#: (repo top, commit) -> its [worktree] isolate: what a commit holds never changes
+_ISOLATE_SEEN: "dict[tuple[str, str], bool]" = {}
+_SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+
+
+def _ref_sha(g: Path, ref: str) -> "str | None":
+    """The commit *ref* (``refs/heads/...``) of the git dir *g* points at, from its loose
+    ref file or packed-refs; None when the branch has no commit yet."""
+    try:
+        return (g / ref).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        pass
+    try:
+        packed = (g / "packed-refs").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for line in packed.splitlines():
+        if line.endswith(" " + ref):
+            return line.split(" ", 1)[0]
+    return None
+
+
+def _isolates(top: str, sha: str, budget: "float | None") -> bool:
+    """Whether the repo at *top* keeps the default ``[worktree] isolate = true`` in the
+    commit *sha* (``core.repo_pipeline_config``). One git read per commit (cached); not
+    started below ``_ISOLATE_MIN_READ_S`` of *budget*, capped at ``_ISOLATE_READ_S``. Any
+    read that cannot answer counts as isolated, never as in place."""
+    rev = sha if _SHA_RE.match(sha) else "HEAD"
+    key = (top, sha)
+    if rev == sha and key in _ISOLATE_SEEN:
+        return _ISOLATE_SEEN[key]
+    timeout = _ISOLATE_READ_S if budget is None else min(_ISOLATE_READ_S, budget)
+    if timeout < _ISOLATE_MIN_READ_S:
+        return True
+    from core.repo_pipeline_config import read_at
+    cfg = read_at(top, rev, timeout=timeout)
+    if cfg is None:
+        return True
+    if rev == sha:
+        if len(_ISOLATE_SEEN) >= 256:
+            _ISOLATE_SEEN.clear()
+        _ISOLATE_SEEN[key] = cfg.isolate
+    return cfg.isolate
+
+
+def repo_for_write(path: "str | Path", workspace: "str | Path | None",
+                   read_budget: "float | None" = None) -> "Path | None":
     """The main checkout a write to *path* would land in, when that repo can be isolated
-    in a run worktree (§16.9) — else None. File reads only (it runs inside the write
-    gate's time budget). Not isolatable: no git repo; a linked worktree or submodule
+    in a run worktree (§16.9) — else None. File reads and at most one git read per
+    commit (it runs inside the write gate's time budget: *read_budget* is what is left of
+    it, see ``_isolates``). Not isolatable: no git repo; a linked worktree or submodule
     (``.git`` is a file); any run worktree; SwarmWS itself; the home dir or the app data
     dir ITSELF as a repo (a repo cloned under it, e.g. a bindings clone, is isolated);
-    a repo with submodules; a Brazil workspace package; a main checkout
-    on a detached HEAD or with a rebase / merge / cherry-pick / revert / bisect going."""
+    a repo with submodules; a main checkout on a detached HEAD or with a rebase / merge
+    / cherry-pick / revert / bisect going; a repo whose committed
+    ``.swarmai/pipeline.toml`` says ``[worktree] isolate = false``
+    (``core.repo_pipeline_config``). That last one is the only git read here, made once
+    every file check passed; when git cannot answer in time the repo is isolated (the
+    default). A repository whose own tooling needs its
+    checkout where it is (an internal build workspace, for one) declares
+    ``isolate = false`` in its own pipeline.toml: the product recognizes no such layout
+    by itself."""
     p = os.path.realpath(str(path))
     if _under(p, os.path.realpath(str(wt_root()))):
         return None
@@ -1755,8 +1814,6 @@ def repo_for_write(path: "str | Path", workspace: "str | Path | None") -> "Path 
         return None
     if (cur / ".gitmodules").exists():
         return None
-    if cur.parent.name == "src" and (cur.parent.parent / "packageInfo").exists():
-        return None
     try:
         head = (g / "HEAD").read_text(encoding="utf-8").strip()
     except OSError:
@@ -1766,13 +1823,11 @@ def repo_for_write(path: "str | Path", workspace: "str | Path | None") -> "Path 
     if any(os.path.lexists(g / n) for n in _STATE_FILES):
         return None
     ref = head[len("ref: "):].strip()
-    if not (g / ref).is_file():          # unborn branch (no commit yet): no worktree base
-        try:
-            packed = (g / "packed-refs").read_text(encoding="utf-8")
-        except OSError:
-            packed = ""
-        if not any(line.endswith(" " + ref) for line in packed.splitlines()):
-            return None
+    sha = _ref_sha(g, ref)
+    if sha is None:                      # unborn branch (no commit yet): no worktree base
+        return None
+    if not _isolates(top, sha, read_budget):
+        return None
     return cur
 
 

@@ -487,7 +487,7 @@ def hive_task_clones(project_dir: str | Path) -> list[tuple[str, Path]]:
         repos_root = (Path(get_swarmws()) / Path(*task_repos.REPOS_ROOT)).resolve()
         for b in load_bindings(bindings_file).bindings:
             url = (b.clone or "").strip()
-            if not url or b.kind == "internal" or b.delivery_contract.build_system == "brazil":
+            if not url or b.kind == "internal":
                 continue
             try:
                 rel = task_repos.repo_dir(url)

@@ -756,10 +756,11 @@ P0 的 `updatedInput` 探针按真实拓扑重跑：Bash 链（改写 hook + app
 然后模型在 worktree 里的同一相对路径重做这次写。worktree 不在 gate 里建：gate 只有 3 秒，大 repo 建 worktree 要更久，
 而且"先告诉路径、后台再建"会让模型抢先写出一个普通目录、让创建失败。
 
-- **不建 worktree、照旧直接写的地方**（`run_worktree.repo_for_write`，只读文件不起 git）：不是 git repo；
+- **不建 worktree、照旧直接写的地方**（`run_worktree.repo_for_write`，只读文件，最后至多一次限时的 git 读）：不是 git repo；
   `.git` 是文件的（linked worktree、submodule）；任何 run worktree；SwarmWS 本身；home 目录或 app data 目录本身是 repo；
-  带 `.gitmodules` 的 repo；Brazil workspace 里的 package（`<ws>/src/<Pkg>` 且 `<ws>/packageInfo` 存在）；main checkout 在
-  detached HEAD，或有 rebase / merge / cherry-pick / revert / bisect 没做完。
+  带 `.gitmodules` 的 repo；main checkout 在 detached HEAD，或有 rebase / merge / cherry-pick / revert / bisect 没做完；
+  仓库自己在已提交的 `.swarmai/pipeline.toml` 里声明 `[worktree] isolate = false` 的（读 HEAD 指向的提交，每个提交只读一次；gate 剩余时间不够或 1 秒内读不出就照常隔离；只管 run 创建时没列出的仓库，用 `--repo` 列出的照常建 worktree）。
+  产品不认任何特定的工作区布局：需要在原地编辑的仓库（例如内部构建工作区里的仓库）在它自己的 pipeline.toml 里声明。
 - **main checkout 的位置以 git 为准**（`run_worktree.entry_main`）：worktree 在盘上时，由它自己的 git 指针推出 main，
   再和 entry 里记下的 `main`、`git_common_dir` 对上，并确认它是那个 main 登记的 linked worktree；worktree 已经不在
   （释放后）时用记下的 `main`，但它的 common dir 必须是记录的那个。旧 entry 没有 `main` 字段的，worktree 在盘上就从

@@ -339,6 +339,41 @@ def test_lazy_owner_writes_to_unisolatable_places_allowed(env, monkeypatch):
     assert wg.judge(_call("Write", file_path=str(sub / "o.py")), own) is None
 
 
+def test_lazy_owner_edits_in_place_a_repo_that_declares_isolate_false(env, monkeypatch):
+    """A repo whose committed .swarmai/pipeline.toml says [worktree] isolate = false is
+    written in place by a run; the same repo declaring nothing is sent to a new run."""
+    monkeypatch.setenv("SWARM_WORKSPACE", str(env["ws"]))
+    own = wg._Own(RID, [], project="P")
+    inplace = _other_repo(env, "inplace")
+    (inplace / ".swarmai").mkdir()
+    (inplace / ".swarmai" / "pipeline.toml").write_text("[worktree]\nisolate = false\n")
+    assert _denied(wg.judge(_call("Write", file_path=str(inplace / "o.py")), own))  # not committed yet
+    _g(inplace, "add", "-A")
+    _g(inplace, "commit", "-q", "-m", "declare")
+    assert wg.judge(_call("Write", file_path=str(inplace / "o.py")), own) is None
+    assert wg.judge(_call("Bash", command=f"git -C {inplace} add o.py"), own) is None
+    plain = _other_repo(env, "plain")
+    assert _denied(wg.judge(_call("Write", file_path=str(plain / "o.py")), own))
+
+
+def test_lazy_owner_gate_out_of_budget_isolates_instead_of_reading(env, monkeypatch):
+    """The isolate read gets only what the gate's deadline leaves: with no budget left a
+    repo that declares isolate = false is treated as isolated, so the deny stands."""
+    import time
+    from core import run_worktree as rw
+    monkeypatch.setenv("SWARM_WORKSPACE", str(env["ws"]))
+    rw._ISOLATE_SEEN.clear()
+    own = wg._Own(RID, [], project="P")
+    inplace = _other_repo(env, "inplace2")
+    (inplace / ".swarmai").mkdir()
+    (inplace / ".swarmai" / "pipeline.toml").write_text("[worktree]\nisolate = false\n")
+    _g(inplace, "add", "-A")
+    _g(inplace, "commit", "-q", "-m", "declare")
+    call = _call("Write", file_path=str(inplace / "o.py"))
+    assert _denied(wg._with_deadline(time.monotonic() + 0.1, wg.judge, call, own))
+    assert wg._with_deadline(time.monotonic() + 3.0, wg.judge, call, own) is None
+
+
 def test_chat_session_without_run_never_denied_in_other_repos(env, monkeypatch):
     monkeypatch.setenv("SWARM_WORKSPACE", str(env["ws"]))
     other = _other_repo(env)

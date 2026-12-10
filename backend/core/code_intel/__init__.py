@@ -54,7 +54,7 @@ def owned_graphs(project_dir: str | Path) -> list[CodeIntelDb]:
     ``local_roots.db_path``), then on a Hive each binding's task clone
     (``local_roots.hive_task_clones``), then, in ``bindings.yaml`` order, each bind-managed
     clone with the db ``bind_repo`` builds beside it (``ddd_bindings.binding_db_path``).
-    Internal / Brazil bindings (never cloned here) and bindings whose worktree lies
+    ``kind: internal`` bindings (never cloned here) and bindings whose worktree lies
     outside the bindings root contribute nothing. Never raises.
     """
     project_dir = Path(project_dir)
@@ -92,7 +92,7 @@ def owned_graphs(project_dir: str | Path) -> list[CodeIntelDb]:
         logger.debug("code_intel: %s unreadable: %s", bindings_file, exc)
         return out
     for binding in doc.bindings:
-        if binding.kind == "internal" or binding.delivery_contract.build_system == "brazil":
+        if binding.kind == "internal":
             continue
         try:
             db = binding_db_path(binding)
@@ -343,7 +343,7 @@ def owned_repo_roots(project_dir) -> list[str]:
     ``governed_assets[].source_workspace``) counts for nothing: ownership decides what
     gets parsed into this brain (the cross-project contamination run_1950e67e guards
     against).
-    Internal / Brazil bindings are never checked out here and own nothing local.
+    ``kind: internal`` bindings are never checked out here and own nothing local.
     Never raises; an empty list means "index nothing" (run_1950e67e).
     """
     out: list[str] = []
@@ -368,7 +368,7 @@ def owned_repo_roots(project_dir) -> list[str]:
         try:
             from core.ddd_bindings import binding_worktree, load_bindings
             for binding in load_bindings(bindings_file).bindings:
-                if binding.kind == "internal" or binding.delivery_contract.build_system == "brazil":
+                if binding.kind == "internal":
                     continue
                 try:
                     _add(binding_worktree(binding))
@@ -386,7 +386,7 @@ def _tech_md_repo_root(project_dir) -> str | None:
     (``local_roots.migrate_once``) reads it once, for a Brain with no local root. Reads
     ``extract_repo_path`` over ``ddd_path(project_dir, "TECH.md")``, resolved and
     confirmed to be a real local directory; None when TECH.md declares no local repo
-    (e.g. a Brain whose bindings are all Brazil packages, never checked out here).
+    (e.g. a Brain whose bindings are all ``kind: internal``, never checked out here).
 
     Why it stopped deciding ownership: a TECH.md line is written by cultivation and
     travels with Brain sync, and a project whose TECH.md named another project's

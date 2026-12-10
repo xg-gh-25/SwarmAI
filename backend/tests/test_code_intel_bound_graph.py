@@ -204,6 +204,25 @@ class TestBoundGraphVisible:
         assert code_intel_dbs(project_dir) == []
         assert owned_repo_roots(project_dir) == []
 
+    def test_kind_internal_alone_keeps_a_clonable_binding_out(self, tmp_path, monkeypatch):
+        """kind: internal is the whole test: a git-clonable address with the product's
+        own contract values still contributes no graph and no root."""
+        from core.code_intel import code_intel_dbs, owned_graphs, owned_repo_roots
+        bindings_root = tmp_path / "bindings"
+        monkeypatch.setattr("core.ddd_bindings._default_bindings_root", lambda: bindings_root)
+        project_dir = tmp_path / "P"
+        project_dir.mkdir()
+        (project_dir / "bindings.yaml").write_text(
+            "bindings:\n  - repo: svc\n    kind: internal\n"
+            "    clone: \"https://git.example.test/team/svc.git\"\n"
+            "    delivery_contract:\n      remote_kind: self-hosted-main\n      branch: main\n"
+            "      review_path: local\n      auto_send: manual-push\n", encoding="utf-8")
+        (bindings_root / "svc").mkdir(parents=True)
+        GraphStore(bindings_root / "svc.code_intel.db").close()
+        assert code_intel_dbs(project_dir) == []
+        assert owned_graphs(project_dir) == []
+        assert owned_repo_roots(project_dir) == []
+
 
 # ── I9: re-binding never deletes unsaved work ────────────────────────────────
 
