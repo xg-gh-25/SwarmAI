@@ -1222,12 +1222,12 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
 _REVIEW_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/#@+=~-]{0,199}")
 #: a one-line text that names a file instead of being one: absolute, home or relative
 _PATHLIKE = re.compile(r"(?:~|\.{1,2})?[/\\]\S*|[A-Za-z]:[/\\]\S*")
-#: the steps of a command delivery, as ``ship[<b>].delivery.step`` names them
 def _clean(value: object, limit: int = 120) -> str:
     """*value* as text safe to record and show: printable characters only, capped."""
     return "".join(ch for ch in str(value if value is not None else "") if ch.isprintable())[:limit]
 
 
+#: the steps of a command delivery, as ``ship[<b>].delivery.step`` names them
 DELIVERY_STEPS = ("settings", "behind", "rebase", "description", "deliver", "readback")
 #: a review state as SHIP records it: one lower-case word; anything else is "unrecognised"
 _STATE_WORD = re.compile(r"[a-z][a-z_-]{0,19}")
