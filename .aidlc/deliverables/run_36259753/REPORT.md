@@ -57,8 +57,8 @@ Full machine-readable audit is stored with this run.
 - test · swarmai @ b8033327ab32: 2 pass, 0 fail, 0 not run
 
 TEST · swarmai:
-- perl -e 'alarm 580; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider --maxfail=1000 tests/test\_project\_agent\_delivery.py tests/test\_ → pass (778 passed: the change's tests and the tests of every changed function and its direct callers)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m scripts.mutation\_check /tmp/as\_research/mut16.json --timeout 150 -- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.v → pass (1 of 1 caught: refusing the 51st rule before its record is written (review finding CF-ea3bc9d9, fixed in TEST))
+- perl -e 'alarm 580; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider --maxfail=1000 tests/test\_project\_agent\_delivery.py tests/test\_ → pass (778 passed: the change's tests and the tests of every changed function and its direct callers)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m scripts.mutation\_check /tmp/as\_research/mut16.json --timeout 150 -- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.v → pass (1 of 1 caught: refusing the 51st rule before its record is written (review finding CF-ea3bc9d9, fixed in TEST))
 
 ## Files delivered without being added to git
 

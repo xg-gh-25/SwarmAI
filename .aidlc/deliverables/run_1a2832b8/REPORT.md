@@ -35,11 +35,11 @@ Recommendation: **?** | Scope: ?
 
 
 ## 8. Files Changed
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/utils.ts`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/utils.test.ts`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/components/ToolGroup.tsx`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/components/AssistantMessageView.tsx`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/components/ContentBlockRenderer.tsx`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/utils.ts`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/utils.test.ts`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/components/ToolGroup.tsx`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/components/AssistantMessageView.tsx`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/pages/chat/components/ContentBlockRenderer.tsx`
 
 ## 9. Lessons
 - [pitfall] A controlled <details open={prop}> is a footgun: a prop-driven open silently REOPENS a panel the user collapsed, or force-closes one they are reading. Make it genuinely controlled (local open state + onToggle) and only auto-transition on a specific edge (streaming→historical via a wasStreaming ref), never on every render.

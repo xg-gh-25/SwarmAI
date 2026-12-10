@@ -71,12 +71,12 @@ Full machine-readable audit is stored with this run.
   - frontend-run-frontend-tests: pass
 
 TEST · swarmai:
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_stage\_timeline.py tests/test\_swarm\_out\_live.py tests/test\_cdf\_v2\_sources\_s3.py tests/test\_cdf\_gap\_close.py  → pass (94 passed on this tree: the review's fixes (report\_units takes any Mapping; the import is gone) and every test of the shared rule)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_stage\_timeline.py tests/test\_swarm\_out\_live.py tests/test\_cdf\_v2\_sources\_s3.py tests/test\_cdf\_gap\_close.py  → pass (94 passed on this tree: the review's fixes (report\_units takes any Mapping; the import is gone) and every test of the shared rule)
 - bash scripts/run\_bvt.sh (its 54 manifest files run in three parts with the repo venv: the worktree has no .venv) → pass (900 passed (299 + 203 + 398) (run on the previous tree; since then s3\_run.py changed by two lines, covered by the run above; no BVT file tests it))
 - npx vitest run (all 457 test files, in six parts) → pass (5171 passed (run on the previous tree; since then only backend/core/ingestion/sources/s3\_run.py and a test changed: two lines, both covered by the run above))
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (all modules import)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean (run on the previous tree; since then only backend/core/ingestion/sources/s3\_run.py and a test changed: two lines, both covered by the run above))
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pass (PASS)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (all modules import)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean (run on the previous tree; since then only backend/core/ingestion/sources/s3\_run.py and a test changed: two lines, both covered by the run above))
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pass (PASS)
 - npx tsc --noEmit → pass (clean (run on the previous tree; since then only backend/core/ingestion/sources/s3\_run.py and a test changed: two lines, both covered by the run above))
 - npm run lint:contract → pass (clean (run on the previous tree; since then only backend/core/ingestion/sources/s3\_run.py and a test changed: two lines, both covered by the run above))
 - npm run build → pass (built under the bundle cap (run on the previous tree; since then only backend/core/ingestion/sources/s3\_run.py and a test changed: two lines, both covered by the run above))

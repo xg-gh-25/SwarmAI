@@ -77,19 +77,19 @@ Full machine-readable audit is stored with this run.
 
 **swarmai**:
 - ✓ first-run-setup-q8rx · setup wizard, then Configure later [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/0/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/0/0-0-test-finished-1.png
 - ✓ first-run-setup-q8rx · setup wizard, then Configure later [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/1/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/1/0-0-test-finished-1.png
 - ✓ settings-view-ze9a · opens with its sections, Escape closes [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/2/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/2/0-0-test-finished-1.png
 - ✓ settings-view-ze9a · opens with its sections, Escape closes [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/3/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/3/0-0-test-finished-1.png
 - ✓ no-account-banner-6atk · the banner opens Settings [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/4/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/4/0-0-test-finished-1.png
 - ✓ no-account-banner-6atk · the banner opens Settings [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/5/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/5/0-0-test-finished-1.png
 - ✓ api-health-q56c · The backend answers health checks [command] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/6/0-0-app-walk-api-health-q56c.log
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_5839de2e/artifacts/feature-checks/swarmai/6/0-0-app-walk-api-health-q56c.log
 - changed paths the targets ignore: backend/tests/test\_ssh\_connect\_retry.py, backend/tests/test\_ssh\_machine\_autoconfig.py, backend/tests/test\_ssh\_preflight\_hints.py, backend/tests/test\_ssh\_provisioner.py
 
 

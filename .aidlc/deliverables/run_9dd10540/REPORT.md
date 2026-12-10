@@ -68,11 +68,11 @@ Full machine-readable audit is stored with this run.
 - test · swarmai @ caaf9b3fbc1e: 5 pass, 0 fail, 0 not run
 
 TEST · swarmai:
-- perl -e 'alarm 280; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider --maxfail=1000 tests/test\_project\_agent\_rules.py tests/test\_pro → pass
+- perl -e 'alarm 280; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider --maxfail=1000 tests/test\_project\_agent\_rules.py tests/test\_pro → pass
 - perl -e 'alarm 150; exec @ARGV' npx vitest run src/components/layout/ProjectAgentView.test.tsx → pass (run on this change's desktop files, which did not change since)
 - perl -e 'alarm 280; exec @ARGV' npx tsc --noEmit → pass (run on this change's desktop files, which did not change since)
-- perl -e 'alarm 100; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_skills.py → pass
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m scripts.mutation\_check /tmp/as\_research/mut11.json --timeout 120 -- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.v → pass (3 mutations for the last fixes (CJK and quote sentence ends, abbreviations in any case, the .pyc form of the rule command): 3 caught)
+- perl -e 'alarm 100; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_skills.py → pass
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m scripts.mutation\_check /tmp/as\_research/mut11.json --timeout 120 -- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.v → pass (3 mutations for the last fixes (CJK and quote sentence ends, abbreviations in any case, the .pyc form of the rule command): 3 caught)
 
 ## Files delivered without being added to git
 

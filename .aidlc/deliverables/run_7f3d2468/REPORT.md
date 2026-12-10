@@ -55,9 +55,9 @@ Full machine-readable audit is stored with this run.
 - test · swarmai @ 45366c3ab966: 3 pass, 0 fail, 0 not run
 
 TEST · swarmai:
-- perl -e 'alarm 590; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider --maxfail=1000 tests/test\_pipeline\_agent\_mode.py tests/test\_pro → pass (314 passed)
-- perl -e 'alarm 590; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider --maxfail=1000 tests/test\_pipeline\_v1\_not\_run\_report.py tests/t → pass (24 passed)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m scripts.mutation\_check /tmp/as\_research/mut20.json --timeout 200 -- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.v → pass (1 of 1 caught: the engine passing the run's mode to the warning (review finding CF-19d66c17, test added in TEST))
+- perl -e 'alarm 590; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider --maxfail=1000 tests/test\_pipeline\_agent\_mode.py tests/test\_pro → pass (314 passed)
+- perl -e 'alarm 590; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider --maxfail=1000 tests/test\_pipeline\_v1\_not\_run\_report.py tests/t → pass (24 passed)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m scripts.mutation\_check /tmp/as\_research/mut20.json --timeout 200 -- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.v → pass (1 of 1 caught: the engine passing the run's mode to the warning (review finding CF-19d66c17, test added in TEST))
 
 Tests were not run again after main moved: tests carried over a main move: swarmai (main 75c4954a858b-&gt;8ba89d3ddf36): main's new commits change none of the run's files, so the TEST report from before the sync stands
 

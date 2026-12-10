@@ -72,11 +72,11 @@ Full machine-readable audit is stored with this run.
   - frontend-run-frontend-tests: not_run
 
 TEST · swarmai:
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_stage\_timeline.py tests/test\_pipeline\_v1\_api.py tests/test\_pipeline\_needs\_you.py tests/test\_run\_window.py t → pass (74 passed: the plan's X1 and the existing tests of the analytics route, needs-you, run window, projection and lifecycle)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_stage\_timeline.py tests/test\_pipeline\_v1\_api.py tests/test\_pipeline\_needs\_you.py tests/test\_run\_window.py t → pass (74 passed: the plan's X1 and the existing tests of the analytics route, needs-you, run window, projection and lifecycle)
 - npx vitest run src/components/layout/pipelineRows.test.ts src/components/layout/PipelineOverlay.test.tsx src/components/layout/\_\_tests\_\_/PipelineOverlay.loaderror.test.tsx src/components/swarm-out/fun → pass (13 files, 202 tests: the plan's X2-X5 and every component reading the changed rows, RunList and locales)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (all modules import)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pass (PASS: no new HIGH findings, secrets or wildcard CORS)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (all modules import)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pass (PASS: no new HIGH findings, secrets or wildcard CORS)
 - npx tsc --noEmit → pass (clean)
 - npm run lint:contract → pass (clean)
 - npm run build → pass (built; bundle under its cap)

@@ -20,7 +20,7 @@ Full machine-readable audit is stored with this run.
 - test · swarmai @ 116e847612b0：1 通过，0 失败，1 未运行
 
 TEST · swarmai：
-- perl -e 'alarm 115; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_channel\_section\_filter.py tests/test\_system\_prompt\_e2e.py tests/test\_contex → pass（252 passed, exit 0, on the tree synced onto the new main）
+- perl -e 'alarm 115; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_channel\_section\_filter.py tests/test\_system\_prompt\_e2e.py tests/test\_contex → pass（252 passed, exit 0, on the tree synced onto the new main）
 - full backend regression → not\_run（AGENT R9: the full suite needs the user's approval; the change is confined to context\_directory\_loader's non-owner path, the recall CLI policy table and the STEERING template, all covered by the files）
 
 ## Push 前需要你看的

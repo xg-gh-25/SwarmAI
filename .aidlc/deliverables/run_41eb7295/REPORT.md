@@ -92,7 +92,7 @@ Full machine-readable audit is stored with this run.
 
 
 TEST · swarmai:
-- /home/gawan/.swarmai-hive/data/SwarmWS/Hive/work/so\_41eb7295af81/repos/swarmai/backend/.venv/bin/python -m pytest tests/test\_inbox\_reply\_history.py tests/test\_inbox\_pull\_pacing.py -q --timeout=60 -p n → pass (21 passed on the reviewed tree)
+- /home/you/.swarmai-hive/data/SwarmWS/Hive/work/so\_41eb7295af81/repos/swarmai/backend/.venv/bin/python -m pytest tests/test\_inbox\_reply\_history.py tests/test\_inbox\_pull\_pacing.py -q --timeout=60 -p n → pass (21 passed on the reviewed tree)
 - python -m pytest tests/test\_inbox\*.py tests/test\_library\_inbox.py tests/test\_ui\_language\_text.py -q --timeout=60 (two runs) → pass (236 + 209 passed on the reviewed tree (every backend/tests/test\_inbox\*.py; there is no separate core/inbox test directory))
 - python scripts/smoke\_import.py → pass (712 modules import)
 - python scripts/lint\_problem\_values.py → pass (clean)

@@ -94,11 +94,11 @@ Full machine-readable audit is stored with this run.
 
 
 TEST · swarmai:
-- perl -e 'alarm 100; exec @ARGV' /home/gawan/.swarmai-hive/data/SwarmWS/Hive/work/so\_93f89c6176c0/repos/swarmai/backend/.venv/bin/python -m pytest skills/s\_pollinate/tests/test\_craft\_checks.py -q --tim → pass (29 passed, 0 skipped; the two Playwright probe tests ran in Chromium)
-- env -u LD\_LIBRARY\_PATH -u FONTCONFIG\_FILE -u PLAYWRIGHT\_NODEJS\_PATH perl -e 'alarm 100; exec @ARGV' /home/gawan/.swarmai-hive/data/SwarmWS/Hive/work/so\_93f89c6176c0/repos/swarmai/backend/.venv/bin/pyt → pass (27 passed, 2 skipped: without the browser libraries the probe tests skip, not error)
+- perl -e 'alarm 100; exec @ARGV' /home/you/.swarmai-hive/data/SwarmWS/Hive/work/so\_93f89c6176c0/repos/swarmai/backend/.venv/bin/python -m pytest skills/s\_pollinate/tests/test\_craft\_checks.py -q --tim → pass (29 passed, 0 skipped; the two Playwright probe tests ran in Chromium)
+- env -u LD\_LIBRARY\_PATH -u FONTCONFIG\_FILE -u PLAYWRIGHT\_NODEJS\_PATH perl -e 'alarm 100; exec @ARGV' /home/you/.swarmai-hive/data/SwarmWS/Hive/work/so\_93f89c6176c0/repos/swarmai/backend/.venv/bin/pyt → pass (27 passed, 2 skipped: without the browser libraries the probe tests skip, not error)
 - perl -e 'alarm 110; exec @ARGV' .venv/bin/python -m pytest tests/test\_app\_registry.py -q --timeout=90 → pass (19 passed: the regenerated apps\_index.json matches the s\_pollinate package (the BVT runs this file))
 - python backend/scripts/generate\_app\_registry.py --check → pass (generated App files are fresh)
-- python -m scripts.mutation\_check mut\_final.json --timeout 90 -- perl -e 'alarm 100; exec @ARGV' /home/gawan/.swarmai-hive/data/SwarmWS/Hive/work/so\_93f89c6176c0/repos/swarmai/backend/.venv/bin/python  → pass (25 of 25 mutations caught earlier on this change, plus 4 for the second review visit and 1 for the chart-slide reference test (has\_image branch))
+- python -m scripts.mutation\_check mut\_final.json --timeout 90 -- perl -e 'alarm 100; exec @ARGV' /home/you/.swarmai-hive/data/SwarmWS/Hive/work/so\_93f89c6176c0/repos/swarmai/backend/.venv/bin/python  → pass (25 of 25 mutations caught earlier on this change, plus 4 for the second review visit and 1 for the chart-slide reference test (has\_image branch))
 - python scripts/smoke\_import.py → pass
 - python scripts/lint\_problem\_values.py → pass
 - python scripts/security\_scan.py → pass (PASS: no new HIGH findings, secrets, or wildcard CORS)

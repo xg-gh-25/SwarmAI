@@ -71,15 +71,15 @@ Full machine-readable audit is stored with this run.
 
 TEST · swarmai:
 - npx vitest run src/components/swarm-out/runCard.test.tsx → pass (9 passed on this tree, after the header comment edit)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_swarm\_out\_live.py tests/test\_pipeline\_stage\_events.py -q --timeout=60 → pass (66 passed (backend code unchanged since BUILD but for the module doc line))
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_swarm\_out\_live.py tests/test\_pipeline\_stage\_events.py -q --timeout=60 → pass (66 passed (backend code unchanged since BUILD but for the module doc line))
 - npx vitest run src/components/swarm-out src/components/layout/PipelineOverlay.test.tsx src/components/layout/pipelineRows.test.ts → pass (23 files, 256 passed: the card tests and every reader of TONE\_VAR.busy and the run card)
 - npx tsc --noEmit → pass (clean)
 - npm run lint:contract → pass (clean)
 - npm run build → pass (built; bundle 4,040 kB under the 4,186 kB cap)
 - bash scripts/run\_bvt.sh → pre\_existing (907 passed, 2 failed, both red on the run's base the same way: test\_frontend\_design\_web\_guidance (a vendored guide missing from its provenance file, landed by another session) and test\_eval\_fresh\_inst)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (648 modules imported)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pre\_existing (the same 214 findings as on the run's base (hashes in the vendored modern-web-guidance files); none in this run's files)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (648 modules imported)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pre\_existing (the same 214 findings as on the run's base (hashes in the vendored modern-web-guidance files); none in this run's files)
 - 1 more in run_audit.json
 
 Tests were not run again after main moved: tests carried over a main move: swarmai (main 17109f487760-&gt;739735668ce1): main's new commits change none of the run's files, so the TEST report from before the sync stands
@@ -87,7 +87,7 @@ Tests were not run again after main moved: tests carried over a main move: swarm
 ## Red at the run's base too (the agent's report, not checked)
 
 - swarmai · bash scripts/run\_bvt.sh: 907 passed, 2 failed, both red on the run's base the same way: test\_frontend\_design\_web\_guidance (a vendored guide missing from its provenance file, landed by another session) and test\_eval\_fresh\_install (a CI\_IMPACT probe timing out at 20 s on a loaded machine); 55 manifest files in three parts wit
-- swarmai · /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py: the same 214 findings as on the run's base (hashes in the vendored modern-web-guidance files); none in this run's files
+- swarmai · /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py: the same 214 findings as on the run's base (hashes in the vendored modern-web-guidance files); none in this run's files
 
 ## Not run (the agent's reason, not checked)
 

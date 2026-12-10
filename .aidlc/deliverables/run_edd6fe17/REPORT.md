@@ -22,8 +22,8 @@ Full machine-readable audit is stored with this run.
 - test · swarmai @ 8d7912bc3c8d: 2 pass, 0 fail, 0 not run
 
 TEST · swarmai:
-- perl -e 'alarm 100; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_swarm\_out\_remote.py tests/test\_swarm\_out\_relay.py tests/test\_session\_events → pass (final set, design §10 backend invariants I4 (relay), I5 (proxy), I6 (Hive-side checks), R5/R7 hub and state)
-- perl -e 'alarm 110; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_permission\_manager.py tests/test\_session\_events.py tests/test\_session\_event → pass (existing tests of the touched hub, state, permission and Swarm Out modules: I1 backend (no relay = unchanged))
+- perl -e 'alarm 100; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_swarm\_out\_remote.py tests/test\_swarm\_out\_relay.py tests/test\_session\_events → pass (final set, design §10 backend invariants I4 (relay), I5 (proxy), I6 (Hive-side checks), R5/R7 hub and state)
+- perl -e 'alarm 110; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_permission\_manager.py tests/test\_session\_events.py tests/test\_session\_event → pass (existing tests of the touched hub, state, permission and Swarm Out modules: I1 backend (no relay = unchanged))
 
 ## Files delivered without being added to git
 

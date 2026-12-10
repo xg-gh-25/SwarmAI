@@ -66,18 +66,18 @@ Full machine-readable audit is stored with this run.
   - frontend-run-frontend-tests: not run
 
 TEST · swarmai:
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_pipeline\_v1\_split\_at\_evaluate.py tests/test\_where\_work\_runs\_rule.py tests/test\_run\_protocol\_schemas.py test → pass (176 tests)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_skills.py → pass
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pre\_existing (211 'high entropy string' hits, all in backend/skills/s\_frontend-design/data/modern-web-guidance/ (PROVENANCE.json hashes, SRI values in a guide), a file set this run does not touch; the same 211 hits)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_pipeline\_v1\_split\_at\_evaluate.py tests/test\_where\_work\_runs\_rule.py tests/test\_run\_protocol\_schemas.py test → pass (176 tests)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_skills.py → pass
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pre\_existing (211 'high entropy string' hits, all in backend/skills/s\_frontend-design/data/modern-web-guidance/ (PROVENANCE.json hashes, SRI values in a guide), a file set this run does not touch; the same 211 hits)
 - bash scripts/run\_bvt.sh → not\_run (the change's tests and the suites of every touched module ran above; the BVT allowlist is CI's broad coverage)
 
 Tests were not run again after main moved: tests carried over a main move: swarmai (main 739735668ce1-&gt;6880e8f8bee1): main's new commits change none of the run's files, so the TEST report from before the sync stands
 
 ## Red at the run's base too (the agent's report, not checked)
 
-- swarmai · /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py: 211 'high entropy string' hits, all in backend/skills/s\_frontend-design/data/modern-web-guidance/ (PROVENANCE.json hashes, SRI values in a guide), a file set this run does not touch; the same 211 hits on the run's base tree (/var/folders/nv/h2twmmm90dn\_3wcrpz8zwl980000gq/T/swarmai-base/run\_a4997369/
+- swarmai · /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py: 211 'high entropy string' hits, all in backend/skills/s\_frontend-design/data/modern-web-guidance/ (PROVENANCE.json hashes, SRI values in a guide), a file set this run does not touch; the same 211 hits on the run's base tree (/var/folders/nv/h2twmmm90dn\_3wcrpz8zwl980000gq/T/swarmai-base/run\_a4997369/
 
 ## Not run (the agent's reason, not checked)
 

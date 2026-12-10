@@ -1,6 +1,6 @@
 # 让 SwarmAI pipeline 交付的证据包带上两份结构化内容（借鉴 AgentSpaces Project Agent 的 Evidence and … · Audit through DELIVER
 
-Delivered: 让 SwarmAI pipeline 交付的证据包带上两份结构化内容（借鉴 AgentSpaces Project Agent 的 Evidence and review，https://docs.hub.amazon.dev/docs/agentspaces/user-guide/howto-project-agent.html）：(1) findings——调查中学到了什么，包括考虑过但放弃的. Landing checks passed.
+Delivered: 让 SwarmAI pipeline 交付的证据包带上两份结构化内容（借鉴 AgentSpaces Project Agent 的 Evidence and review，见其内部使用指南）：(1) findings——调查中学到了什么，包括考虑过但放弃的. Landing checks passed.
 
 ## Run Audit
 

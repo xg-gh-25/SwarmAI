@@ -80,43 +80,43 @@ Full machine-readable audit is stored with this run.
 
 **swarmai**:
 - ✓ brain-hub-bvcc · shows the built-in Brains [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/0/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/0/0-0-test-finished-1.png
 - ✓ brain-hub-bvcc · shows the built-in Brains [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/1/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/1/0-0-test-finished-1.png
 - ✓ capabilities-view-6qa4 · lists the apps, and the other views can be chosen [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/2/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/2/0-0-test-finished-1.png
 - ✓ capabilities-view-6qa4 · lists the apps, and the other views can be chosen [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/3/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/3/0-0-test-finished-1.png
 - ✓ chat-tab-draft-nfu9 · a new tab starts empty and the first keeps its draft [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/4/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/4/0-0-test-finished-1.png
 - ✓ chat-tab-draft-nfu9 · a new tab starts empty and the first keeps its draft [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/5/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/5/0-0-test-finished-1.png
 - ✓ api-health-q56c · The backend answers health checks [command] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/6/0-0-app-walk-api-health-q56c.log
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/6/0-0-app-walk-api-health-q56c.log
 - ✓ chat-send-stream-h4kw · send, stream, survive a reload [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/7/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/7/0-0-test-finished-1.png
 - ✓ chat-send-stream-h4kw · send, stream, survive a reload [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/8/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/8/0-0-test-finished-1.png
 - ✓ chat-tool-card-m2rp · a Bash step, then the answer that quotes it [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/9/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/9/0-0-test-finished-1.png
 - ✓ chat-tool-card-m2rp · a Bash step, then the answer that quotes it [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/10/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/10/0-0-test-finished-1.png
 - ✓ chat-tabs-apart-x7tn · two tabs stream at once, each keeps its own reply [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/11/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/11/0-0-test-finished-1.png
 - ✓ chat-tabs-apart-x7tn · two tabs stream at once, each keeps its own reply [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/12/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/12/0-0-test-finished-1.png
 - ✓ chat-stop-p9ds · Stop ends the reply, adds nothing after, and the chat goes on [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/13/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/13/0-0-test-finished-1.png
 - ✓ chat-stop-p9ds · Stop ends the reply, adds nothing after, and the chat goes on [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/14/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/14/0-0-test-finished-1.png
 - ✓ chat-model-error-b3qz · one error, no spinner, the next message works [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/15/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/15/0-0-test-finished-1.png
 - ✓ chat-model-error-b3qz · one error, no spinner, the next message works [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/16/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/16/0-0-test-finished-1.png
 - ✓ chat-thinking-t5wq · a thought, its answer, and the turn after [compact] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/17/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/17/0-0-test-finished-1.png
 - ✓ chat-thinking-t5wq · a thought, its answer, and the turn after [regular] pass
-  - /Users/gawan/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/18/0-0-test-finished-1.png
+  - /Users/you/.swarm-ai/SwarmWS/Projects/SwarmAI/.artifacts/runs/run\_82c0dafd/artifacts/feature-checks/swarmai/18/0-0-test-finished-1.png
 - changed paths the targets ignore: backend/tests/test\_brain\_knowledge.py, backend/tests/test\_cdf\_agent\_decides\_review\_fixes.py, backend/tests/test\_cdf\_extraction\_at\_task\_end.py, backend/tests/test\_evolution\_class\_fold.py
 
 

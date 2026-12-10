@@ -94,15 +94,15 @@ R2 — Experts 可视化:后端新增 GET /api/experts(只读投影 ExpertManage
 
 
 ## 8. Files Changed
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/schemas/expert.py`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/routers/experts.py`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/routers/__init__.py`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/main.py`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/tests/test_experts_router.py`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/services/experts.ts`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/types/index.ts`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/components/layout/CapabilitiesOverlay.tsx`
-- `/Users/gawan/Desktop/SwarmAI-Workspace/swarmai/desktop/src/components/layout/CapabilitiesOverlay.test.tsx`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/schemas/expert.py`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/routers/experts.py`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/routers/__init__.py`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/main.py`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/tests/test_experts_router.py`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/services/experts.ts`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/types/index.ts`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/components/layout/CapabilitiesOverlay.tsx`
+- `/Users/you/Desktop/SwarmAI-Workspace/swarmai/desktop/src/components/layout/CapabilitiesOverlay.test.tsx`
 
 ## 9. Lessons
 - frozen=True dataclass 不能直接喂 FastAPI response_model — 必须显式投影进 pydantic BaseModel(_X_info_to_response 范式)。Gate-1 的 API-existence check 抓到:'有 schema 文件'≠'有显式转换',措辞含糊会漏。镜像现有同类(SkillInfo→SkillResponse)是零惊喜路径。

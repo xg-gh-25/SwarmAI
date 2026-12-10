@@ -35,7 +35,7 @@ Full machine-readable audit is stored with this run.
 - test · swarmai @ abe47b5aa9dc: 3 pass, 0 fail, 0 not run
 
 TEST · swarmai:
-- perl -e 'alarm 290; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test\_hive\_run\_funnel.py tests/test\_hive\_approvals\_host.py → pass
+- perl -e 'alarm 290; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test\_hive\_run\_funnel.py tests/test\_hive\_approvals\_host.py → pass
 - npx tsc --noEmit -p . → pass
 - npx vitest run src/components/swarm-out → pass
 

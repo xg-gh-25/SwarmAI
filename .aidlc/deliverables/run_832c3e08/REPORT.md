@@ -68,13 +68,13 @@ Full machine-readable audit is stored with this run.
   - frontend-run-frontend-tests: not_run
 
 TEST · swarmai:
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_reflect\_report\_bound.py tests/test\_stage\_timeline.py -q --timeout=90 → pass (28 passed on this tree (11 binding tests incl. the read-once spy; test\_stage\_timeline's count test now records through \_record\_reflect, since a new run no longer reads a file written straight to the w)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_run\_protocol\_events.py tests/test\_run\_protocol\_lifecycle.py tests/test\_cdf\_extraction\_structure.py tests/te → pass (the event, lifecycle and CDF-submission consumers: all passed (run with the stage-timeline file, whose one red was the count test fixed above) (run on the tree before the test-only edits of TEST; prod)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_pipeline\_v1\_e2e\_reflect.py tests/test\_pipeline\_v1\_follow\_next.py tests/test\_pipeline\_v1\_deliver\_reopen.py t → pass (the CLI-rig runs through reflect-prepare and landing and the report readers, run in five parts under the cap on a loaded machine: 8 + 8 + 4 + 4 + 47 passed (run on the tree before the test-only edits )
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_reflect\_report\_bound.py tests/test\_stage\_timeline.py -q --timeout=90 → pass (28 passed on this tree (11 binding tests incl. the read-once spy; test\_stage\_timeline's count test now records through \_record\_reflect, since a new run no longer reads a file written straight to the w)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_run\_protocol\_events.py tests/test\_run\_protocol\_lifecycle.py tests/test\_cdf\_extraction\_structure.py tests/te → pass (the event, lifecycle and CDF-submission consumers: all passed (run with the stage-timeline file, whose one red was the count test fixed above) (run on the tree before the test-only edits of TEST; prod)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_pipeline\_v1\_e2e\_reflect.py tests/test\_pipeline\_v1\_follow\_next.py tests/test\_pipeline\_v1\_deliver\_reopen.py t → pass (the CLI-rig runs through reflect-prepare and landing and the report readers, run in five parts under the cap on a loaded machine: 8 + 8 + 4 + 4 + 47 passed (run on the tree before the test-only edits )
 - bash scripts/run\_bvt.sh → pass (900 passed (299 + 203 + 398), the 54 manifest files in three parts with the repo venv; run before the last two test-file edits, which the first command covers (run on the tree before the test-only edi)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (all 642 modules imported)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pass (no new HIGH findings, secrets or wildcard CORS)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (all 642 modules imported)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pass (no new HIGH findings, secrets or wildcard CORS)
 - npx vitest run --reporter=verbose → not\_run (the change is backend only; no desktop file changed)
 - npx tsc --noEmit → not\_run (backend-only change)
 - npm run build → not\_run (backend-only change)

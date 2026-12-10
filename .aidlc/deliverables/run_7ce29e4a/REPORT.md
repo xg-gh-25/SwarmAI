@@ -52,7 +52,7 @@ Full machine-readable audit is stored with this run.
 - test · swarmai @ f2ac570429c0: 1 pass, 0 fail, 0 not run
 
 TEST · swarmai:
-- perl -e 'alarm 200; exec @ARGV' /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test\_reply\_language\_check.py tests/test\_doc\_rewrite\_check → pass
+- perl -e 'alarm 200; exec @ARGV' /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest -q -p no:cacheprovider tests/test\_reply\_language\_check.py tests/test\_doc\_rewrite\_check → pass
 
 ## Files delivered without being added to git
 

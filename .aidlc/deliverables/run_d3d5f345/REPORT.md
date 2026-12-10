@@ -72,11 +72,11 @@ Full machine-readable audit is stored with this run.
   - frontend-run-frontend-tests: not_run
 
 TEST · swarmai:
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_frontend\_design\_web\_guidance.py tests/test\_security\_scan.py tests/test\_app\_provenance.py tests/test\_app\_reg → pass (63 passed, including the provenance test that was red on main and the App index freshness test)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pass (PASS on the tree rebased onto 548c09cba, baseline regenerated with the new exclusions)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python -m pytest tests/test\_frontend\_design\_web\_guidance.py tests/test\_security\_scan.py tests/test\_app\_provenance.py tests/test\_app\_reg → pass (63 passed, including the provenance test that was red on main and the App index freshness test)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/security\_scan.py → pass (PASS on the tree rebased onto 548c09cba, baseline regenerated with the new exclusions)
 - bash scripts/run\_bvt.sh → pre\_existing (909 passed, 1 failed: test\_eval\_fresh\_install (the CI\_IMPACT probe times out at 20 s on a fresh install; red on main the same way, out of this run's scope). 55 files in three parts with the repo venv,)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (all modules imported)
-- /Users/gawan/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/smoke\_import.py → pass (all modules imported)
+- /Users/you/Desktop/SwarmAI-Workspace/swarmai/backend/.venv/bin/python scripts/lint\_problem\_values.py → pass (clean)
 - npx vitest run --reporter=verbose → not\_run (no desktop file changed)
 
 ## Red at the run's base too (the agent's report, not checked)
