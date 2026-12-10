@@ -171,7 +171,8 @@ export function InlinePermissionRequest({
           )}
         </>
       )}>
-      <p className="text-[12.5px] text-[var(--color-text-secondary)]">{reason}</p>
+      {/* whitespace-pre-line: a card that lists several changes keeps one per line */}
+      <p className="whitespace-pre-line text-[12.5px] text-[var(--color-text-secondary)]">{reason}</p>
       {!approvable && (
         <p className="text-[12px] text-[var(--color-text-muted)]" data-testid="permission-deny-only">
           {tf(t, 'swarmOut.hiveTab.denyOnly', 'This command is too long or hides characters: it can only be denied here.')}

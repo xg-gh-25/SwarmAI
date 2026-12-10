@@ -31,6 +31,9 @@ system Python:
 - ``api <METHOD> <path> [--json J | --json-file F] [--query k=v ...]`` — a skill's or
   job's call to the local daemon's ``/api/`` routes, carrying the session's or job's
   caller credential from ``SWARM_CALLER_KEY`` (``core/daemon_api.py``).
+- ``bots change [<bot-id>] ...`` — name a change of a Brain's visibility to Bots, a Bot's
+  policy or the crux review source's ``own_changes``; the daemon applies it only once the
+  person approved it on the approval card in their chat (``core/bots/chat_change.py``).
 - ``ship now | hold | release | status [--repo P]`` — an owner's word to SHIP (the
   daemon's automatic push, core/ship_engine), sent with the session's caller credential
   (``core/ship_cli.py``).
@@ -41,6 +44,7 @@ system Python:
 
 Public: ``main(argv)``, ``run_py(argv)``, ``run_pipeline_v1(argv)``, ``run_hook(argv)``,
 ``run_knowledge(argv)``, ``run_aws_credentials(argv)``, ``run_api(argv)``, ``run_ship(argv)``,
+``run_bots(argv)``,
 ``reroute_hint(...)``,
 ``WINDOWS_PIPELINE_MESSAGE``.
 """
@@ -155,6 +159,14 @@ def run_inbox(argv: "list[str]") -> int:
     one they sent (core/inbox/submit.py). There is no HTTP route for it."""
     from core.inbox.submit import main as inbox_main
     return inbox_main(argv)
+
+
+def run_bots(argv: "list[str]") -> int:
+    """``bots change ...``: an agent names a Bot setting change; the person approves it on
+    the approval card in their chat, and only then does the daemon apply it
+    (core/bots/chat_change.py)."""
+    from core.bots.chat_change import main as bots_main
+    return bots_main(argv)
 
 
 def run_ship(argv: "list[str]") -> int:
@@ -609,6 +621,8 @@ commands:
                                  call the local daemon's API with this session's credential
   ship now | hold | release | status [--repo P]
                                  push landed work now, or hold / release a landing
+  bots change [<bot-id>] --brain B=internal-ok | --read-brain +B | --policy-json J | --own-changes on
+                                 propose a Bot setting change; applied only once the person approves its card
 """
 
 
@@ -636,6 +650,7 @@ _SUBCOMMANDS = {
     "inbox": lambda rest: run_inbox(rest),
     "api": lambda rest: run_api(rest),
     "ship": lambda rest: run_ship(rest),
+    "bots": lambda rest: run_bots(rest),
 }
 
 

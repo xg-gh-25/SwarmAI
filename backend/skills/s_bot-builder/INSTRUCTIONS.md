@@ -2,8 +2,10 @@
 
 You help the person define one new Bot in this chat and leave it as a **draft**. The
 person enables it on the Bots page, where every part is shown to them; until then it
-never wakes. You never set a Bot's policy, goal or acceptance, by any tool: those are the
-person's, written only by the Bots page.
+never wakes. You never set a Bot's goal or acceptance, by any tool: those are the
+person's, written only by the Bots page. Three settings of a Bot that exists can also be
+changed from chat, still only as the person's decision: see "Changing a Bot's settings
+from chat" at the end.
 
 ## The parts that exist today
 
@@ -169,3 +171,35 @@ yourself):
 Then say, in one or two sentences, what they will check there: the goal, the actions that
 are looser than the strictest, the SOP and the scripts, and that the Bot does nothing
 until they press Enable.
+
+## Changing a Bot's settings from chat
+
+When the person asks in chat to change a Brain's visibility to Bots, the Brains a Bot's
+policy reads, its whole policy, or whether the internal review source also reviews their
+own changes, do not send them to the pages: name the exact change in one command, on its
+own (no pipe, chain or variable), with literal values:
+
+```bash
+"$SWARM_BACKEND_BIN" bots change <bot-id> --brain SecDLC=internal-ok --read-brain +SecDLC --own-changes on
+```
+
+- `--brain <brain>=internal-ok|owner-only`: a Brain's visibility to every Bot (repeat it for
+  each Brain; needs no Bot id).
+- `--read-brain +<brain>` / `-<brain>`: add a Brain to, or take one from, the Bot's
+  `read.brains`; or `--policy-json '<the whole policy>'` instead. A policy change needs the
+  Bot id; `auto_classes` are never changed this way.
+- `--own-changes on|off`: the internal review source also reviews the person's own changes
+  (it must be set up on the Bots page, Sources, first).
+
+Running it shows the person one **approval card** in this chat that lists every change,
+before → after. Approve applies exactly those changes, as the person's decision, through
+the same writers as the Bots page; Deny applies none. The command writes nothing by itself,
+and the daemon refuses an apply that is not the change the person approved in this session
+a moment ago, or whose current value changed since the card. Name only real changes: a
+value that is already set is refused, so leave it out. In a session nobody watches (a
+channel, a dispatched task, an unattended or a Hive session) the command is denied at once:
+say in your reply what should change instead.
+
+After it ran, say what was applied, or the reason it gives when it was refused or failed,
+in one line. Enabling a Bot and accepting its SOP, method or scripts stay on the Bots page:
+the person reads the whole text there.

@@ -610,6 +610,22 @@ async def build_hooks(
             "run_owner_gate_approved", matcher="Bash",
         )
 
+    # ── PreToolUse: Bot setting change approval (Bash-scoped) ──
+    # `bots change` (core.bots.chat_change) names a change of a Brain's visibility, a Bot's
+    # policy or crux own_changes; the daemon applies it only with the approval this gate
+    # records after the person approves its card (one use, this session, this exact
+    # change). Denies at once where nobody can click the card. Registered after the
+    # approved-phase twin above, which must stay directly after dangerous_command_gate.
+    # no_timeout: it blocks on the person's answer, like dangerous_command_gate.
+    from core.bot_change_gate import create_bot_change_gate
+    registry.register(
+        "PreToolUse",
+        create_bot_change_gate(hook_session_context, session_key, permission_manager,
+                               enable_human_approval=enable_human_approval,
+                               unattended=bool(agent_config.get("unattended"))),
+        "bot_change_gate", matcher="Bash", no_timeout=True,
+    )
+
     # ── PreToolUse: AskUserQuestion gate (AskUserQuestion-scoped) ──
     # Intercepts AskUserQuestion before the CLI self-resolves it in headless
     # mode, blocks for the user's answer, then injects answers via updatedInput.

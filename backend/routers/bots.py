@@ -52,6 +52,14 @@ reply, or no longer wants the class: it stops at once). Each one is the person's
 agent CLI, job or script SwarmAI started can change what a Bot may do, and a route that
 records who decided passes the caller's label (``person``) to the executor. What they
 write is the protected store (``core.bots.store``), which no session can write either.
+Each save of a Brain's visibility, a policy or the crux options is logged, and so is its
+refusal, so a save that never arrived can be told from one that was refused.
+
+Three of them can also be changed from chat, still only as the person's decision:
+``POST /chat-change`` (an agent session's caller) applies a Brain visibility, policy or
+crux ``own_changes`` change only with the approval the person gave on the approval card in
+that same session for exactly that change, through the same writers
+(``core.bots.chat_change``, ``core.bot_change_gate``).
 
 One route is a chat session's, not the person's: ``POST /{id}/draft`` (the skill
 ``s_bot-builder`` asks for the draft of the Bot it wrote in the workspace,
@@ -153,10 +161,6 @@ class CruxSourceIn(BaseModel):
     #: also read the person's own queue page (``crux`` module docstring, Queue); off
     #: until the person turns it on, and a body without it keeps the saved choice
     own_changes: Optional[bool] = None
-
-
-#: the longest refusal reason the page is sent (a server's error answer can be long)
-_REASON_CHARS = 300
 
 
 def _workspace() -> Path:
@@ -657,8 +661,59 @@ async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request)
     try:
         value = await _nav(store.set_brain_visibility, _workspace(), brain, body.visibility)
     except ValueError as exc:
+        logger.info("bots: a Brain visibility save was refused (%s)", exc)
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
+    logger.info("bots: Brain %s set %s on the page", brain, value)
     return {"brain": brain, "visibility": value}
+
+
+class ChatChangeIn(BaseModel):
+    #: the words after ``bots change`` (core.bots.chat_change.parse_args reads them)
+    argv: list[str] = Field(..., max_length=64)
+
+
+def _rebuild(spec):
+    """The approved change as it is now: a value that moved is kept (the stale refusal)."""
+    from core.bots import chat_change
+    return chat_change.build_change(_workspace(), spec, allow_noop=True)
+
+
+@router.post("/chat-change")
+async def apply_chat_change(body: ChatChangeIn, request: Request) -> dict:
+    """An agent session applies a Bot setting change its person approved on the card in
+    that session (``core.bots.chat_change``, ``core.bot_change_gate``): only an agent
+    session's caller (not a restricted one); the session is the credential's, never the
+    body's. The change is built again from the settings as they are now and applied only
+    with that session's unused, fresh approval of exactly it, through the page's writers;
+    the decider is the person. A refusal is 409 (no, another, a used or an old approval;
+    a value that changed since the card) or 422 (invalid now, the crux read failed) with
+    the reason and what was applied before it (``applied``)."""
+    caller = caller_identity.of_request(request)
+    if caller.kind != "agent" or not caller.id or caller.restricted:
+        raise caller_identity.CallerRefused(
+            "a Bot setting change from chat is applied only for the chat session whose person "
+            "approved it; the person changes it on the Bots page")
+    from core.bots import chat_change
+    session = caller.id
+    try:
+        spec = chat_change.parse_args(body.argv)
+        change = await _nav(_rebuild, spec)
+    except chat_change.ChangeError as exc:
+        chat_change.log_apply(session, body.argv, "refused", str(exc))
+        raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc),
+                                                     "applied": []})
+    sha = chat_change.change_sha(change)
+    try:
+        approved = chat_change.take_approval(session, spec, change)
+        applied = await chat_change.apply_change(_workspace(), approved)
+    except chat_change.ChangeRefused as exc:
+        chat_change.log_apply(session, body.argv, "refused", str(exc), sha)
+        logger.info("bots: a chat change was refused (%s): %s", exc.code, exc)
+        raise HTTPException(status_code=exc.status, detail={
+            "code": exc.code, "message": str(exc), "applied": exc.applied})
+    chat_change.log_apply(session, body.argv, "applied", "; ".join(chat_change.describe(approved)), sha)
+    logger.info("bots: a chat change the person approved was applied (%s)", sha[:12])
+    return {"applied": applied, "decided_by": "person", "change": sha}
 
 
 def _review_sources() -> list[dict]:
@@ -687,30 +742,6 @@ async def list_review_sources_route() -> list[dict]:
     return await _nav(_review_sources)
 
 
-def _refusal(exc: BaseException) -> str:
-    """What the page says when the crux set-up is refused: the reason crux wrote (a value
-    it refuses, an expired login with its fix, a queue it cannot read), cut to
-    ``_REASON_CHARS``; a server that cannot start or answered with an error, and anything
-    unexpected, in fixed words (the log has the detail)."""
-    from core.bots.review_sources.crux import ServerError
-    from core.inbox.sources.base import SourceAuthError
-    from core.inbox.sources.common import SourceUnavailable
-    from core.mcp_stdio_client import McpUnavailable
-    if isinstance(exc, SourceAuthError):
-        text = f"{exc} ({exc.fix})" if exc.fix else str(exc)
-    elif isinstance(exc.__cause__, McpUnavailable):
-        # its words name local paths and commands: the log keeps them
-        text = "the review system's MCP server could not be started: check it in the MCP settings"
-    elif isinstance(exc, ServerError):
-        text = "the review system answered the queue read with an error: check the alias and host"
-    elif isinstance(exc, (ValueError, PermissionError, SourceUnavailable)):
-        text = str(exc)
-    else:
-        text = "the review system could not be read with this alias and host"
-    text = " ".join(text.split())
-    return text if len(text) <= _REASON_CHARS else text[:_REASON_CHARS - 1] + "…"
-
-
 @router.put("/review-sources/crux")
 async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
     """The person sets the internal review system's alias and host, and whether their own
@@ -719,18 +750,16 @@ async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
     is on), and the live source takes them at once. A refused value or a read
     that fails is 422 with the reason; nothing is saved then."""
     _the_person(request, "setting up the code-review source")
-    from core.bots import inputs
-    from core.bots.review_sources import crux
+    from core.bots import settings
     try:
-        options = await crux.set_alias(body.alias, host=body.host, own_changes=body.own_changes)
+        options = await settings.set_crux_source(body.alias, body.host, body.own_changes)
     except Exception as exc:  # noqa: BLE001 — any failure is a refusal the page says, never a 500
         logger.info("bots: the crux set-up was refused (%s: %s)", type(exc).__name__, exc,
                     exc_info=not isinstance(exc, (ValueError, PermissionError, RuntimeError)))
-        raise HTTPException(status_code=422, detail={"code": "not_saved", "message": _refusal(exc)})
-    # the read just made worked: the live source is healthy (a login failure reported
-    # earlier is over; a poll still running with the old options reports none, triggers)
-    if isinstance(inputs.review_sources().get(crux.SOURCE), crux.CruxReviewSource):
-        inputs.report_health(inputs.CODE_REVIEW, crux.SOURCE, True)
+        raise HTTPException(status_code=422, detail={"code": "not_saved",
+                                                     "message": settings.crux_refusal(exc)})
+    logger.info("bots: the crux source was saved on the page (own_changes %s)",
+                options.get("own_changes") is True)
     return {"alias": options["alias"], "host": options["host"],
             "own_changes": options.get("own_changes") is True, "configured": True}
 
@@ -788,7 +817,9 @@ async def put_policy(bot_id: str, body: PolicyIn, request: Request) -> dict:
     try:
         policy = await _nav(store.set_policy, bot_id, body.policy)
     except PolicyError as exc:
+        logger.info("bots: a policy save of %s was refused (%s)", bot_id, exc)
         raise HTTPException(status_code=422, detail={"code": "invalid_policy", "message": str(exc)})
+    logger.info("bots: the policy of %s was saved on the page", bot_id)
     return {"policy": policy_to_dict(policy)}
 
 

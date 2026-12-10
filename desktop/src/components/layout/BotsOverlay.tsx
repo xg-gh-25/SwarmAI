@@ -380,14 +380,25 @@ function BotPage({ bot, page, onPage }: {
     }
   };
 
+  // what the last policy save came to, said next to its button: the page's error line is
+  // at the top, out of sight while the person edits the policy far below it
+  const [policyNote, setPolicyNote] = useState<{ saved: true } | { error: string } | null>(null);
   const savePolicy = () => run(async () => {
+    setPolicyNote(null);
     let parsed: unknown;
     try {
       parsed = JSON.parse(policyText);
     } catch {
+      setPolicyNote({ error: t('ui.BotsOverlay.policyNotJson') });
       throw new Error(t('ui.BotsOverlay.policyNotJson'));
     }
-    await botsService.setPolicy(bot.id, parsed);
+    try {
+      await botsService.setPolicy(bot.id, parsed);
+    } catch (e) {
+      setPolicyNote({ error: t('ui.BotsOverlay.policyNotSaved', { reason: errorText(e) }) });
+      throw e;
+    }
+    setPolicyNote({ saved: true });
   });
 
   // a failing Bot waits for a resume, like a paused one
@@ -781,6 +792,9 @@ function BotPage({ bot, page, onPage }: {
               value={policyText} onChange={(e) => setPolicyText(e.target.value)} aria-label={t('ui.BotsOverlay.policy')} data-testid="bot-policy-input" />
             <button type="button" className="btn-sm btn-ghost self-start" disabled={busy || !policyText.trim()} data-testid="bot-policy-save"
               onClick={() => { void savePolicy(); }}>{t('ui.BotsOverlay.savePolicy')}</button>
+            {policyNote && ('error' in policyNote
+              ? <span className="text-small text-[var(--color-status-error)]" data-testid="bot-policy-note">{policyNote.error}</span>
+              : <span className={`text-small ${muted}`} data-testid="bot-policy-note">{t('ui.BotsOverlay.policySaved')}</span>)}
           </div>
           <div className="flex flex-col gap-1" data-testid="bot-watch">
             <SectionLabel>{t('ui.BotsOverlay.watch')}</SectionLabel>

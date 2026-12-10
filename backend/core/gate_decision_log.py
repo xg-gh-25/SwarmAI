@@ -19,10 +19,17 @@ Every row says who decided (``decided_by``) and where the decision came from
   denied at once: nobody is asked there (``prompted: false``).
 - ``approval_disabled`` -- a session whose human approval is off, denied at once
   (``prompted: false``).
+- ``unwatched`` -- a session nobody can answer a card in (a Hive run, an unattended or a
+  channel session), denied at once (``prompted: false``): ``bot_change_gate``.
 - ``gate`` -- the gate decided by itself: a deny (``decided_by: "gate"``), a call let
   through after its target was saved (``decision: "preserved"``), or a save that failed
   (``decision: "unpreserved"``). A gate's ``ask`` handed to the CLI's own prompt has
   ``decided_by: null``.
+
+A Bot setting change from chat adds ``change_sha`` (the sha256 of the exact change the
+card listed) to its ``bot_change_gate`` rows, and its apply writes one ``bot_change_apply``
+row (``applied`` with ``decided_by: "person"``, or ``refused`` with the reason;
+``core.bots.chat_change.log_apply``).
 
 Key public symbols:
 

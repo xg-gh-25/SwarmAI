@@ -234,7 +234,12 @@ implementations in `security_hooks.py`). By category:
    `external_approval_gate` (non-Bash off-machine side effects) route risky calls through
    `PermissionManager` (`permission_manager.py`): an SSE approval dialog, approvals tracked
    per session by command hash, pending requests persisted to
-   `~/.swarm-ai/pending_approvals.json`, 4h answer timeout. Besides its pattern list,
+   `~/.swarm-ai/pending_approvals.json`, 4h answer timeout. `bot_change_gate`
+   (`core/bot_change_gate.py`) uses the same prompt for `bots change` (a Brain's visibility
+   to Bots, a Bot's policy, crux `own_changes`): one card lists every change before →
+   after, only the person's approve records an approval (daemon memory, this session, the
+   change's sha256, one use, 120 s), `POST /api/bots/chat-change` applies only that, and a
+   session nobody watches is denied without a prompt. Besides its pattern list,
    `dangerous_command_gate` lets a git command that discards uncommitted changes
    (`reset --hard`, `checkout --`, `restore`, `clean -f`) or drops stash entries (`stash
    drop` / `clear`) through without asking when it runs in the session's own directory, after

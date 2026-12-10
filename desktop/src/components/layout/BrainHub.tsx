@@ -34,6 +34,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { botsService, type Visibility } from '../../services/bots';
+import { isApiError } from '../../services/api';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
 import { Tabs } from '../overlay';
@@ -530,26 +531,40 @@ export function BrainVisibilityControl({ name }: { name: string }) {
   const q = useQuery({ queryKey: ['overlay', 'bots', 'visibility'] as const,
                        queryFn: () => botsService.brainVisibility(), staleTime: 30_000 });
   const [saving, setSaving] = useState(false);
+  // a save that failed is said next to the control (it used to be dropped silently, and
+  // the select snapped back to the stored value with nothing on screen)
+  const [error, setError] = useState<string | null>(null);
   const value: Visibility = q.data?.[name] ?? 'owner-only';
   const change = async (next: Visibility) => {
     setSaving(true);
+    setError(null);
     try {
       await botsService.setBrainVisibility(name, next);
       await qc.invalidateQueries({ queryKey: ['overlay', 'bots'] });
+    } catch (e) {
+      const reason = isApiError(e) && e.message.trim() ? e.message : String((e as Error)?.message ?? e);
+      setError(t('ui.BrainHub.visibilityNotSaved', { reason }));
     } finally {
       setSaving(false);
     }
   };
   return (
-    <label className="flex items-center gap-2 text-small text-[var(--color-text-muted)]" data-testid="brain-bot-visibility">
-      <span>{t('ui.BrainHub.botVisibility')}</span>
-      <select value={value} disabled={saving || !q.data} onChange={(e) => { void change(e.target.value as Visibility); }}
-        className="h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2 text-small text-[var(--color-text)]"
-        data-testid="brain-bot-visibility-select">
-        <option value="owner-only">{t('ui.BrainHub.visibilityOwner')}</option>
-        <option value="internal-ok">{t('ui.BrainHub.visibilityInternal')}</option>
-      </select>
-    </label>
+    <div className="flex flex-col gap-1">
+      <label className="flex items-center gap-2 text-small text-[var(--color-text-muted)]" data-testid="brain-bot-visibility">
+        <span>{t('ui.BrainHub.botVisibility')}</span>
+        <select value={value} disabled={saving || !q.data} onChange={(e) => { void change(e.target.value as Visibility); }}
+          className="h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2 text-small text-[var(--color-text)]"
+          data-testid="brain-bot-visibility-select">
+          <option value="owner-only">{t('ui.BrainHub.visibilityOwner')}</option>
+          <option value="internal-ok">{t('ui.BrainHub.visibilityInternal')}</option>
+        </select>
+      </label>
+      {error && (
+        <span role="alert" className="text-small text-[var(--color-status-error)]" data-testid="brain-bot-visibility-error">
+          {error}
+        </span>
+      )}
+    </div>
   );
 }
 

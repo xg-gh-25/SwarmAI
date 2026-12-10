@@ -1,6 +1,6 @@
 ---
 name: bot-builder
-description: "Build a new Bot with the person in chat, one question at a time, and leave it as a draft they enable on the Bots page. TRIGGER: \"build a Bot\", \"make me a Bot that\", \"建个 Bot\", \"帮我建一个 Bot\". NOT FOR: changing a running Bot."
+description: "Build a new Bot in chat as a draft; propose Brain visibility, policy or own_changes changes the person approves on a card. TRIGGER: \"build a Bot\", \"建个 Bot\", \"mark this Brain internal-ok\". NOT FOR: enabling a Bot or accepting its SOP."
 input_type: text
 output_type: text
 tier: lazy
@@ -16,4 +16,6 @@ together: what needs a new input or a new action is code to write first, never a
 
 It writes `Bots/<id>/bot.yaml`, `SOP.md` and `scripts/<measure>.py` in the workspace, then
 asks the daemon for the draft. It never writes a policy, a goal or an acceptance: the
-person does that on the Bots page when they enable the draft.
+person does that on the Bots page when they enable the draft. For a Bot that exists, it
+proposes a Brain visibility, policy or crux `own_changes` change with `bots change`, which
+the person approves on the approval card in the chat (INSTRUCTIONS.md, the last section).

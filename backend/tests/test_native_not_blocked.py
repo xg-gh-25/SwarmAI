@@ -37,6 +37,9 @@ GATE_CLASS = {
     "symlink_target_guard": SAFETY,
     # a push of an auto-shipped repository's bound branch goes through SHIP (off-machine)
     "ship_gate": SAFETY,
+    # a Bot setting change (`bots change`) is the person's: asked on their card, denied where
+    # nobody can click it; any other command passes
+    "bot_change_gate": SAFETY,
     # an agent write to a context file read into every prompt is staged for the person
     "governance_file_gate": SAFETY,
     "background_command_guard": SESSION, "image_read_dedup_guard": SESSION,

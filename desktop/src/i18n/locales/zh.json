@@ -4009,7 +4009,8 @@
       "emitNotPublish": "<strong>输出 ≠ 发布：</strong><mono>internal</mono> 的 DDD 可以输出一个包用于私有安装，但在 <mono>visibility</mono> 明确设为 <mono>external</mono> 之前，公开发布会被拒绝 — 这需要所有者在 <mono>aim.json</mono> 里有意修改，绝不是 UI 开关。",
       "botVisibility": "Bot 可以把这个 Brain 的知识用在",
       "visibilityOwner": "只对你",
-      "visibilityInternal": "你和组织内的人"
+      "visibilityInternal": "你和组织内的人",
+      "visibilityNotSaved": "没有保存：{{reason}}"
     },
     "AboutTab": {
       "checking": "检查中...",
@@ -6500,6 +6501,8 @@
       "noPolicy": "还没有 policy：有之前 Bot 不会启动。",
       "savePolicy": "保存 policy",
       "policyNotJson": "policy 不是有效的 JSON。",
+      "policySaved": "策略已保存。",
+      "policyNotSaved": "没有保存：{{reason}}",
       "sop": "SOP 和指标脚本",
       "acceptedAt": "{{time}} 已接受。",
       "notAccepted": "还没接受。",

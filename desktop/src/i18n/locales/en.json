@@ -4009,7 +4009,8 @@
       "emitNotPublish": "<strong>emit ≠ publish:</strong> an <mono>internal</mono> DDD can EMIT a package for a private install, but public publish is refused until <mono>visibility</mono> is explicitly <mono>external</mono> — a deliberate owner edit in <mono>aim.json</mono>, never a UI toggle.",
       "botVisibility": "Bots may bring this Brain to",
       "visibilityOwner": "only you",
-      "visibilityInternal": "you and people inside your organisation"
+      "visibilityInternal": "you and people inside your organisation",
+      "visibilityNotSaved": "Not saved: {{reason}}"
     },
     "AboutTab": {
       "checking": "Checking...",
@@ -6500,6 +6501,8 @@
       "noPolicy": "No policy yet: until it has one the Bot does not start.",
       "savePolicy": "Save the policy",
       "policyNotJson": "The policy is not valid JSON.",
+      "policySaved": "Policy saved.",
+      "policyNotSaved": "Not saved: {{reason}}",
       "sop": "SOP and measure scripts",
       "acceptedAt": "Accepted {{time}}.",
       "notAccepted": "Not accepted yet.",
