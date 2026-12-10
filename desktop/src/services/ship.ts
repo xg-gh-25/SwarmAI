@@ -7,12 +7,15 @@
  *                                         (part E4 adds ci_command and scanners)
  *   PUT  /ship/grant {repo, ship}         the person only
  *   PUT  /ship/ci-command {repo, command} the person only (part E4)
+ *   PUT  /ship/delivery {repo, method, deliver_command, readback_command}
+ *                                         the person only: git push, or a code review by
+ *                                         the two commands the person sets
  *   GET  /swarm-out/ship/status[?repo=]   every bound repository's ledger, open reds and the
  *                                         pushed shas waiting on CI
  *
  * Both reads answer only the person or an agent session, so they carry the person's caller
  * key (``callerKeyOnRead``, services/callerKey.ts). They are read when a card opens, never
- * polled. The two writes are the person's decisions: call them only from a click.
+ * polled. The writes are the person's decisions: call them only from a click.
  *
  * ``repo`` is any checkout of a bound repository; the routes answer with the bound one.
  */
@@ -53,6 +56,14 @@ export interface UnshippedLanding {
   commits: number;
 }
 
+/** How SHIP delivers the repository's landings (backend core/ship_policy.delivery):
+ *  git push, a code review by the person's two commands, or a stored setting SHIP cannot
+ *  use (then it delivers nothing at all, and ``why`` says what is wrong). */
+export type ShipDelivery =
+  | { method: 'push' }
+  | { method: 'command'; deliver_command: string; readback_command: string }
+  | { method: 'invalid'; why: string };
+
 export interface ShipStatus {
   repo: string;
   branch: string;
@@ -63,6 +74,8 @@ export interface ShipStatus {
   ci_command?: string | null;
   /** part E4: whether the scan programs SHIP needs can run here; absent on an older daemon */
   scanners?: { ok: boolean; missing: string[] };
+  /** how landings are delivered; absent on a daemon without command delivery */
+  delivery?: ShipDelivery;
 }
 
 export interface CiLanding {
@@ -94,6 +107,17 @@ export interface CiStatus {
   repos: CiRepo[];
 }
 
+/** The route's ``delivery``; a shape this client does not know reads as invalid (with no
+ *  why), never as git push: SHIP itself delivers nothing for such a setting. */
+export function asDelivery(v: unknown): ShipDelivery {
+  const d = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+  if (d.method === 'push') return { method: 'push' };
+  if (d.method === 'command' && typeof d.deliver_command === 'string' && typeof d.readback_command === 'string') {
+    return { method: 'command', deliver_command: d.deliver_command, readback_command: d.readback_command };
+  }
+  return { method: 'invalid', why: typeof d.why === 'string' ? d.why : '' };
+}
+
 function asStatus(d: Record<string, unknown>): ShipStatus {
   const sc = d.scanners as { ok?: unknown; missing?: unknown } | undefined;
   return {
@@ -105,6 +129,7 @@ function asStatus(d: Record<string, unknown>): ShipStatus {
     ...('ci_command' in d ? { ci_command: typeof d.ci_command === 'string' ? d.ci_command : null } : {}),
     ...(sc && typeof sc === 'object' && typeof sc.ok === 'boolean'
       ? { scanners: { ok: sc.ok, missing: Array.isArray(sc.missing) ? sc.missing.map(String) : [] } } : {}),
+    ...('delivery' in d ? { delivery: asDelivery(d.delivery) } : {}),
   };
 }
 
@@ -133,5 +158,18 @@ export const shipService = {
   /** The person's CI reader command, null for GitHub Actions (a click only; part E4). */
   async setCiCommand(repo: string, command: string | null): Promise<void> {
     await api.put('/ship/ci-command', { repo, command });
+  },
+
+  /** The person's delivery (a click only): git push, or a code review by the deliver and
+   *  readback commands (null for git push, which clears them). Answers the stored setting
+   *  as status reads it. */
+  async setDelivery(repo: string, method: 'push' | 'command',
+    deliverCommand: string | null, readbackCommand: string | null): Promise<ShipDelivery> {
+    const { data } = await api.put<{ delivery?: unknown }>('/ship/delivery', {
+      repo, method,
+      deliver_command: method === 'command' ? deliverCommand : null,
+      readback_command: method === 'command' ? readbackCommand : null,
+    });
+    return asDelivery(data?.delivery);
   },
 };
