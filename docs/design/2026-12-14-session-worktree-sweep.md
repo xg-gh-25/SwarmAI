@@ -2,7 +2,7 @@
 title: "session worktree 自动清理：每小时的 sweep 也收 session worktree"
 created: 2026-12-14
 updated: 2026-12-14
-status: 已定（所有者 2026-12-14 要求自动清理；本稿交 pipeline direct 实现）
+status: 已定（所有者 2026-12-14：自动清理，不留给人判断）
 related:
   - docs/design/pipeline-run-worktree.md
   - docs/design/2026-12-14-build-workspace-provider.md
@@ -16,9 +16,9 @@ pipeline run 的 worktree 有每小时一次的 sweep（`jobs/handlers/worktree_
 
 本设计把同一个每小时 sweep 扩展到 session 根目录，做四件事：
 - 已经落地的 session worktree：先存档，再删除。
-- 落地证明不了的：保留，列进 Needs You。
-- 不是 worktree 的东西：隔离起来。
-- 存档和隔离区：都有明确的保留期限。
+- 落地证明不了、闲置满 7 天的：同样先存档，再删除，存档留得更久。
+- 不是 worktree 的东西：隔离起来，到期删除。
+- 存档和隔离区：都有明确的保留期限，到期由 sweep 自己清掉，不交给人判断。
 
 **判断"已落地"换一种方式**：现在 `remove` 用三方合并结果是否等于 main 来判断，main 后来只要改过同几行，这个判断就永远失败。新的判断不受这个影响（§3.2）。
 
@@ -39,8 +39,8 @@ pipeline run 的 worktree 有每小时一次的 sweep（`jobs/handlers/worktree_
 ## 2. 不做
 
 - 不在 `land` 时自动删除 worktree：落地之后 session 常常还要接着改。
-- 证明不了已落地的，不自动删除：只列给人看。
-- 不删除隔离区和存档之外任何人的文件。
+- 不把"该不该删"交给人：人看到的也只是同一条分支和几个提交标题，判断不出比代码更多的东西（所有者 2026-12-14）。删除可以挽回，靠的是存档引用，而不是人工确认。
+- 有未提交改动的 worktree 不会在没有快照的情况下删除：它们闲置更久才收（§3.1），而且删除前，未提交的改动会先连同分支一起做成快照提交，写进存档引用。
 
 ## 3. 设计
 
@@ -57,7 +57,9 @@ pipeline run 的 worktree 有每小时一次的 sweep（`jobs/handlers/worktree_
 
 五条都满足，才删（§3.3）。
 
-只满足前 4 条、§3.2 证明不了已落地，并且已经闲置 7 天以上的，记一条 Needs You，每个 worktree 只记一次。条目写明路径、分支、领先 main 的提交数、最后一个提交的标题，以及手动处理的命令。不删。
+**未提交的改动**：只有第 2 条不满足（有未提交改动，或有未跟踪的非忽略文件），属主不在线，并且已经闲置 30 天以上的，也收。用 run worktree 已有的快照做法（`run_worktree.snapshot_to_ledger` 的临时 index：`add -A`、`write-tree`、`commit-tree -p tip`），把工作区做成一个快照提交，存档写在 `unlanded/` 下，指向这个快照提交，并且先验证它的树和工作区一致，再删除。快照失败就保留这个 worktree，下一轮再试。
+
+只满足前 4 条、§3.2 证明不了已落地，并且已经闲置 7 天以上的，也删（§3.3），只是存档放在 `unlanded/` 下，保留得更久（§3.5）。worktree 干净，说明它的全部内容都在提交里，存档引用就能完整保住它们；删掉的只有被忽略的文件（日志、venv 一类）。
 
 ### 3.2 "已落地"的判断（任一成立即可）
 
@@ -74,7 +76,7 @@ pipeline run 的 worktree 有每小时一次的 sweep（`jobs/handlers/worktree_
 
 ### 3.3 删除：先存档，再删
 
-1. 在主仓库写 `refs/swarm-preserved/session-worktrees/<UTC 日期>/<name>-<repo key>`，指向 `tip`。
+1. 在主仓库写存档引用，指向 `tip`：已落地的写 `refs/swarm-preserved/session-worktrees/landed/<UTC 日期>/<name>-<repo key>`，证明不了的写 `refs/swarm-preserved/session-worktrees/unlanded/<UTC 日期>/<name>-<repo key>`。
 2. 执行与 `remove` 相同的删除路径：先摘掉依赖链接，再 `worktree remove`，最后删除分支。分支在判断之后被移动过（来了新提交），就放弃这一项，与 `remove` 现有的检查一致。
 3. 记一行日志，并在 sweep 的报告里计数。
 
@@ -86,8 +88,8 @@ session 根目录下，凡是不满足 §3.1 第 1 条的条目，比如一个 s
 
 ### 3.5 保留期限
 
-- **存档引用**：日期早于 30 天的，由 sweep 删掉。这时内容早已在 main 里，存档只用于兜底。
-- **隔离区（run 和 session 两个根目录）**：里面的条目超过 30 天后，记一条 Needs You，写明有哪些、各占多大，以及删除命令。sweep 不自动删除，因为隔离区里可能是人自己的东西。
+- **存档引用**：`landed/` 下早于 30 天的由 sweep 删掉，这时内容早已在 main 里。`unlanded/` 下早于 90 天的也删掉：三个月里没有人回头找过的提交，就当作是放弃了。
+- **隔离区（run 和 session 两个根目录）**：条目进隔离区超过 30 天，由 sweep 删掉。进隔离区的时间按目录名里的时间戳算。worktree 根目录是 SwarmAI 自己的目录（`core/worktree_base` 只接受空的，或者带 SwarmAI 标记的），里面不是 worktree 的东西只能是 session 留下的草稿。
 
 ### 3.6 锁和开销
 
@@ -99,8 +101,7 @@ session 根目录下，凡是不满足 §3.1 第 1 条的条目，比如一个 s
 
 **最终测试集：**
 1. 删除条件：干净、已落地、属主不在线、闲置超过 24 小时的 worktree 会被删，删之前存档引用已经写好，指向 `tip`。下面每一种都会被保留：
-   - 有未提交改动；
-   - 有未跟踪的非忽略文件；
+   - 有未提交改动或未跟踪的非忽略文件，而且闲置不足 30 天；
    - 属主在线；
    - router 不可用；
    - 24 小时内有过活动；
@@ -111,9 +112,9 @@ session 根目录下，凡是不满足 §3.1 第 1 条的条目，比如一个 s
    - 改写后落地，之后 main 又改了同几行；
    - squash 落地，之后 main 在别的文件有改动。
    一个真没合并的分支判成"证明不了"。
-3. 证明不了且闲置 7 天以上的 worktree，只出一条 Needs You，并且不被删除；下一轮不会再出一条重复的。
+3. 有未提交改动、闲置 30 天以上的 worktree：先做快照提交，快照的树与工作区（包括未跟踪文件）一致，再删除；快照失败时保留。证明不了已落地、闲置 7 天以上的 worktree 会被删除，存档引用写在 `unlanded/` 下、指向 `tip`；闲置不足 7 天的保留。整个过程不产生 Needs You 条目。
 4. 不是 worktree、超过 24 小时的条目被移进 `.quarantine/`；24 小时内的、以 `.` 开头的都不动。
-5. 30 天以前的存档引用被删掉，较新的保留；隔离区超过 30 天的条目只出 Needs You，不删。
+5. `landed/` 下超过 30 天、`unlanded/` 下超过 90 天的存档引用被删掉，较新的保留；隔离区里超过 30 天的条目被删掉，较新的保留。
 6. `session_worktree remove` 用同一个判断：之前被拒的"改写后落地"分支现在能删，并且留下存档引用。
 7. 现有的 run sweep、`session_worktree` 测试全部保持通过。
 
@@ -126,4 +127,4 @@ session 根目录下，凡是不满足 §3.1 第 1 条的条目，比如一个 s
 
 ## 5. 执行
 
-一个 pipeline `direct` run，派到 Elastic。改动集中在 `jobs/handlers/worktree_sweep.py`、`scripts/session_worktree.py`，可能再加一个新模块 `core/session_worktree_sweep.py`、`core/run_worktree.py`（只涉及隔离区的保留期限）以及 Needs You 的一个来源。
+一个 pipeline `direct` run，派到 Elastic。改动集中在 `jobs/handlers/worktree_sweep.py`、`scripts/session_worktree.py`，可能再加一个新模块 `core/session_worktree_sweep.py`、`core/run_worktree.py`（只涉及隔离区的保留期限）以及隔离区的清理。不需要新的 Needs You 来源。
