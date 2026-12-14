@@ -74,7 +74,13 @@ order. Each thread:
    ``blocking``, the ``ref`` its draft got or None when nothing was written, ``published``),
    which the Bots page's table reads (``core.bots.review_table``); the change's cursor (``cursor``: the last revision
    reviewed per ``<source>:<change>``) advances only with a ``done`` one, so a review that
-   failed is the only one tried again.
+   failed is the only one tried again. A failure in a wake where another review was done
+   is the change's own (the Bot works) and uses up one of its ``REVIEW_TRIES`` tries since
+   the Bot last resumed or was accepted (``failed_tries``); after the last the change is
+   not tried again and the person is told (``given_up``, a ``review_told`` line). A wake
+   where reviews failed and none was done is a failed wake (``wake_failed``: a lapsed
+   login, the model out of reach) and uses up no try. So one bad change never stops the
+   Bot, and a Bot that cannot review anything still stops.
 
 **The review bar** (``bot.yaml`` ``review``, ``core.bots.definition.ReviewBar``) is applied
 here, never by a prompt: a finding below its ``min_confidence`` is never a comment (at
@@ -247,6 +253,46 @@ def _review_records(records: list[dict]) -> list[dict]:
     return [r for r in records if r.get("kind") == "review"]
 
 
+#: a thread whose review failed this many times (counted tries, ``failed_tries``) since the
+#: Bot last resumed or was accepted is not tried again (module docstring, 6.): a change
+#: that cannot be fetched or reviewed fails the same way every time, and must not hold the
+#: Bot
+REVIEW_TRIES = 3
+
+
+def failed_tries(records: list[dict], thread_id: Any, since: Optional[str] = None) -> int:
+    """How many reviews of *thread_id* in *records* finished ``failed`` after *since* in a
+    wake where another review was done: only then is the failure the change's own (the Bot
+    could fetch and review). A failure in a wake where nothing was done (a lapsed login,
+    the model out of reach) is the Bot's, and uses up no try."""
+    reviews = _review_records(records)
+    working = {r.get("wake") for r in reviews if r.get("stage") == "done" and r.get("outcome") == "done"}
+    return sum(1 for r in reviews
+               if r.get("thread") == thread_id and r.get("stage") == "done"
+               and r.get("outcome") == "failed" and r.get("wake") in working
+               and not (since and str(r.get("at") or "") <= since))
+
+
+def wake_failed(rows: list[dict]) -> bool:
+    """Whether this wake's review *rows* make the wake a failed one (``ledger``'s failure
+    streak stops the Bot): a review failed and none was done. Nothing working at all is
+    the Bot's problem; a change that fails while others are reviewed is that change's,
+    and uses up one of its tries (``failed_tries``)."""
+    return any(r.get("outcome") == "failed" for r in rows) \
+        and not any(r.get("outcome") == "done" for r in rows)
+
+
+def given_up(rows: list[dict], records: list[dict], since: Optional[str] = None) -> list[dict]:
+    """The failed *rows* of this wake that used up their last try: a review was done beside
+    them and they had failed ``REVIEW_TRIES - 1`` counted times before (*records*: the
+    ledger before this wake). They are not tried again until the Bot is resumed or accepted
+    again, and the person is told."""
+    if wake_failed(rows):
+        return []
+    return [r for r in rows if r.get("outcome") == "failed"
+            and failed_tries(records, r.get("thread"), since) + 1 >= REVIEW_TRIES]
+
+
 def cursor(records: list[dict]) -> Optional[dict]:
     """``{"<source>:<change>": last revision reviewed}`` from the finished reviews of
     *records*; None when there is none yet (the input's first run)."""
@@ -261,10 +307,11 @@ def cursor(records: list[dict]) -> Optional[dict]:
 
 
 def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
-               scope_now: Optional[list[str]] = None) -> list[BotThread]:
+               scope_now: Optional[list[str]] = None, since: Optional[str] = None) -> list[BotThread]:
     """The threads a wake reviews (module docstring, 1.), in change and revision order: a
     follow-up once, while its change is followed and its revision is the last reviewed; no
-    revision newer than the one its change merged at.
+    revision newer than the one its change merged at; none whose review already failed
+    ``REVIEW_TRIES`` counted times after *since* (the Bot's last resume or acceptance).
     *scope_now*: what the policy's Brains bind now (``method.review_scope``); the accepted
     scope narrowed to it, never widened (a Brain the policy no longer reads takes its
     packages out at once; one bound since waits for the person's acceptance)."""
@@ -289,6 +336,10 @@ def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
             continue
         key, rev = change_key(t), _revision(t)
         if t.id in seen:
+            continue
+        if failed_tries(records, t.id, since) >= REVIEW_TRIES:
+            logger.warning("bots review: %s failed %d times; not tried again until the Bot is "
+                           "resumed or accepted again", t.id, REVIEW_TRIES)
             continue
         if is_follow_up(t):
             # once, for the last revision reviewed, while the change is followed
@@ -1162,10 +1213,13 @@ def _row(thread: BotThread, **fields: Any) -> dict:
 
 
 async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepted: dict,
-                         goal: str, records: list[dict], visibility) -> tuple[list[dict], list[str]]:
+                         goal: str, records: list[dict], visibility,
+                         since: Optional[str] = None) -> tuple[list[dict], list[str]]:
     """Review each of *threads* (``reviewable``'s), one at a time (module docstring).
     Returns ``(rows for the wake record, why each failed one failed)``. Never raises for a
-    thread's failure: that thread's record says why and the next thread goes on."""
+    thread's failure: that thread's record says why and the next thread goes on. A failed
+    one that used up its last try (``given_up``, *since* as for ``reviewable``) is marked
+    ``given_up`` in its row and told to the person."""
     from core import executors
     from core.bots.research import brain_catalog
     catalog = await executors.run_in("bots", brain_catalog, ctx.workspace) if threads else {}
@@ -1193,6 +1247,12 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
         rows.append(row)
         if row.get("outcome") == "failed":
             failures.append(f"{thread.id}: {row.get('reason')}")
+    for row in given_up(rows, records, since):
+        row["given_up"] = True
+        thread = ctx.threads[row["thread"]]
+        ctx.review_told.append({"thread": thread.id, "author": (thread.facts or {}).get("author") or "",
+                                "change": (thread.ref or {}).get("change"), "revision": _revision(thread),
+                                "given_up": REVIEW_TRIES, "why": str(row.get("reason") or "")})
     return rows, failures
 
 

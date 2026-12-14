@@ -517,12 +517,83 @@ def test_9_only_the_failed_change_is_tried_again(tmp_path, monkeypatch, session,
     ready(ws)
     src = install(monkeypatch, FakeReview(threads=[change("CR-1", 1), change("CR-2", 1)],
                                           fail_fetch={"crux:CR-2@1"}))
-    assert wake(ws) == "failed"
+    # one change failing while another is reviewed is that change's problem, not the Bot's
+    assert wake(ws) == "done"
     assert [r["outcome"] for r in reviews()] == ["done", "failed"]
+    assert "1 change(s) reviewed; 1 could not be reviewed: crux:CR-2@1" in last_wake()["reason"]
+    assert ledger.summary_for(BOT)["failure_streak"] == 0
     src.fail_fetch = set()
     assert wake(ws) == "done"
     assert [tid for tid, _f in src.fetched] == ["crux:CR-1@1", "crux:CR-2@1"]
     assert [tid for tid, _c in src.posted] == ["crux:CR-1@1", "crux:CR-2@1"]
+
+
+def test_9b_a_change_that_always_fails_never_stops_the_bot(tmp_path, monkeypatch, session, recall):
+    """A change that fails the same way on every try (a file the source cannot read) while
+    other changes are reviewed is tried ``REVIEW_TRIES`` times, then left and the person
+    told; the Bot is never stopped by it."""
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws)
+    src = install(monkeypatch, FakeReview(threads=[change("CR-2", 1), change("CR-1", 1)],
+                                          fail_fetch={"crux:CR-2@1"}))
+    assert review.REVIEW_TRIES == 3
+    for n in (3, 4):                             # a new change beside it on each wake
+        assert wake(ws) == "done"
+        src.threads.append(change(f"CR-{n}", 1))
+    assert wake(ws) == "done"                    # its third counted try: its last
+    assert "not tried again: crux:CR-2@1" in last_wake()["reason"]
+    gave_up = [a for a in last_wake()["actions"] if a.get("thread") == "crux:CR-2@1"]
+    assert gave_up and gave_up[0]["given_up"] is True
+    assert "crux:CR-2@1" in (last_wake()["dm"] or {}).get("reviews", []), "the person is told"
+    from core.bots.executor import _REVIEW_EN
+    assert "not tried again" in _REVIEW_EN["given_up"]
+    assert ledger.summary_for(BOT)["failure_streak"] == 0
+    assert runner.bot_status(ws, BOT).code == "idle"
+    assert wake(ws) == "quiet"
+    assert sum(1 for r in reviews() if r["thread"] == "crux:CR-2@1") == 3, "not tried a fourth time"
+    # resuming the Bot gives the change its tries again
+    store.set_paused(BOT, True)
+    store.set_paused(BOT, False)
+    src.fail_fetch = set()
+    assert wake(ws) == "done"
+    assert reviews()[-1]["thread"] == "crux:CR-2@1" and reviews()[-1]["outcome"] == "done"
+
+
+def test_9c_a_bot_that_can_review_nothing_still_stops_and_loses_no_change(
+        tmp_path, monkeypatch, session, recall):
+    """Every review failing (the model out of reach, a lapsed login) is the Bot's problem:
+    the wakes fail, the streak stops the Bot, and no change used up a try."""
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws)
+    src = install(monkeypatch, FakeReview(threads=[change("CR-1", 1), change("CR-2", 1)],
+                                          fail_fetch={"crux:CR-1@1", "crux:CR-2@1"}))
+    assert [wake(ws) for _ in range(3)] == ["failed"] * 3
+    assert runner.bot_status(ws, BOT).code == "failing"
+    records = ledger.read_ledger(BOT)
+    assert review.failed_tries(records, "crux:CR-1@1") == 0
+    store.set_paused(BOT, True)
+    store.set_paused(BOT, False)
+    src.fail_fetch = set()
+    assert wake(ws) == "done"
+    assert {r["thread"] for r in reviews() if r["outcome"] == "done"} == {"crux:CR-1@1", "crux:CR-2@1"}
+
+
+def test_9d_tries_count_only_beside_a_done_review_and_after_since():
+    def rec(thread, outcome, wake, day):
+        return {"kind": "review", "stage": "done", "thread": thread, "outcome": outcome,
+                "wake": wake, "at": f"2026-12-0{day}T00:00:00+00:00"}
+    records = [rec("a", "failed", "w1", 1), rec("b", "done", "w1", 1),
+               rec("a", "failed", "w2", 2),                       # nothing done in w2
+               rec("a", "failed", "w3", 3), rec("c", "done", "w3", 3)]
+    assert review.failed_tries(records, "a") == 2
+    assert review.failed_tries(records, "a", since="2026-12-02T00:00:00+00:00") == 1
+    failed, done = {"thread": "a", "outcome": "failed"}, {"thread": "b", "outcome": "done"}
+    assert review.wake_failed([failed]) is True
+    assert review.wake_failed([failed, done]) is False
+    assert review.wake_failed([done]) is False and review.wake_failed([]) is False
+    assert review.given_up([failed, done], records) == [failed], "2 counted + this one"
+    assert review.given_up([failed], records) == [], "nothing done: no try used"
+    assert review.given_up([failed, done], records, since="2026-12-02T00:00:00+00:00") == []
 
 
 def test_10_nothing_pending_wakes_nothing(tmp_path, monkeypatch):
@@ -612,7 +683,7 @@ def test_12_the_review_folder_is_deleted_and_gitignored(tmp_path, monkeypatch, s
             raise RuntimeError("the session broke")
         return block(finding(), cid="CR-1", rev=1)
     session.answer = answer
-    assert wake(ws) == "failed"
+    assert wake(ws) == "done"                    # CR-1 reviewed: CR-2's failure is its own
     assert seen == [True, True]
     assert all(not f.exists() for _t, f in src.fetched), "deleted, after a failure too"
     (done,) = [r for r in reviews() if r["outcome"] == "done"]
@@ -1045,3 +1116,27 @@ def test_11c_a_source_not_set_up_never_fails_a_wake_or_hides_another(tmp_path, m
     finally:
         inputs.register_review_source("aaa", None)
         inputs.forget_health("code_review", "aaa")
+
+
+def test_a_method_in_the_internal_toolkit_is_found_before_a_built_in_copy(tmp_path, monkeypatch):
+    """An internal skill lives in the person's internal toolkit, not in the built-in skills
+    (core.internal_toolkit): its method is read there, and the toolkit's copy serves before
+    an older built-in one, as for sessions (core.skill_manager)."""
+    from core.skill_manager import skill_manager
+    roots = {name: tmp_path / name for name in ("toolkit", "builtin", "user", "plugin")}
+    for root in roots.values():
+        root.mkdir()
+    monkeypatch.setattr(skill_manager, "_toolkit_skills_path", roots["toolkit"])
+    monkeypatch.setattr(skill_manager, "builtin_path", roots["builtin"])
+    monkeypatch.setattr(skill_manager, "user_skills_path", roots["user"])
+    monkeypatch.setattr(skill_manager, "plugin_skills_path", roots["plugin"])
+
+    def put(root, text):
+        folder = root / "s_team-review" / "references"
+        folder.mkdir(parents=True)
+        (folder.parent / "SKILL.md").write_text("---\nname: s_team-review\n---\n", encoding="utf-8")
+        (folder / "bot-mode.md").write_text(text, encoding="utf-8")
+    put(roots["toolkit"], "# the toolkit's method\n")
+    assert method.read_method("s_team-review/references/bot-mode.md")["text"] == "# the toolkit's method\n"
+    put(roots["builtin"], "# an older built-in copy\n")
+    assert method.read_method("s_team-review/references/bot-mode.md")["text"] == "# the toolkit's method\n"

@@ -1121,6 +1121,38 @@ def test_blob_line_count_accepts_either_convention():
         crux.strip_blob_header("File: u\nLines: 1\nChars: 4\n\na\nb\n")
 
 
+async def test_fetch_lists_a_binary_file_and_never_reads_it(source, server, tmp_path):
+    """A changed image (measured 2026-12-14: its diff on the review page is exactly
+    ``Cannot show diff: BINARY``) read as text never matches its header: it is named in
+    ``change.json`` and not read, so the rest of the change is still reviewed."""
+    server.add_change("CR-100000001", 2, files=(("PkgA", "src/x.py", "MODIFIED"),
+                                                ("PkgA", "docs/a.png", "ADDED")))
+    server.pages["CR-100000001"]["packageDiffs"]["PkgA"][1]["diff"] = "Cannot show diff: BINARY"
+    server.blobs[blob_url("PkgA", SHA_A, "src/x.py")] = "x = 1\n"
+    server.raw_blobs[blob_url("PkgA", SHA_A, "docs/a.png")] = "File: u\nLines: 3\nChars: 99\n\n\x89PNG"
+    written = await source.fetch(thread_for(files=("PkgA:src/x.py", "PkgA:docs/a.png")), tmp_path / "r")
+    assert "files/PkgA/src/x.py" in written and not any("a.png" in w for w in written)
+    meta = json.loads((tmp_path / "r/change.json").read_text())
+    assert meta["binary_files"] == ["PkgA:docs/a.png"]
+    assert meta["files"] == ["PkgA:src/x.py", "PkgA:docs/a.png"]
+    assert not any("a.png" in a["urls"][0] for n, a in server.calls if n == "ReadInternalWebsites")
+    # a change with no binary file has no such key
+    server.add_change("CR-100000002", 1)
+    server.blobs[blob_url("PkgA", SHA_A, "src/x.py")] = "x = 1\n"
+    await source.fetch(thread_for("CR-100000002", 1), tmp_path / "r2")
+    assert "binary_files" not in json.loads((tmp_path / "r2/change.json").read_text())
+
+
+def test_binary_file_diffs():
+    assert crux._is_binary("Cannot show diff: BINARY")
+    assert crux._is_binary("Cannot show diff: BINARY\n")
+    assert crux._is_binary("diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n")
+    assert crux._is_binary("diff --git a/x.png b/x.png\nGIT binary patch\nliteral 5\n")
+    assert not crux._is_binary("--- a.py\n+++ a.py\n@@ -1 +1 @@\n-Cannot show diff: BINARY\n+x\n")
+    assert not crux._is_binary("--- a.md\n+++ a.md\n@@ -1 +1 @@\n+Binary files are listed, not read\n")
+    assert not crux._is_binary("")
+
+
 def test_deleted_file_diffs():
     assert crux._is_deleted("--- a.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n")
     assert crux._is_deleted("--- a.py\t2026-12-01\n+++ /dev/null\t1970-01-01 00:00:00\n@@ -1 +0,0 @@\n-x\n")

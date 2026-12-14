@@ -595,10 +595,16 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     if events:
         base["events"] = events
     review_todo: list = []
+    # a change's review tries count from the Bot's last resume or acceptance, whichever is
+    # later: either is the person saying "try again" (core.bots.review.failed_tries)
+    resumed = await executors.run_in("bots", store.resumed_at, bot_id)
+    tries_since = max((x for x in (resumed, (accepted or {}).get("at")) if isinstance(x, str) and x),
+                      default=None)
     if review_found:
         from core.bots import method as review_method
         scope_now = await executors.run_in("bots", review_method.review_scope, workspace, policy)
-        review_todo = review_work.reviewable(review_found, accepted, records, scope_now)
+        review_todo = review_work.reviewable(review_found, accepted, records, scope_now,
+                                             since=tries_since)
     if read_kinds and all(work_of(adapter_for(k)) == REVIEW for k in read_kinds) \
             and not review_todo and not input_errors and trigger.get("kind") != "timer" \
             and await executors.run_in("bots", _no_report_due, records, defn, now):
@@ -653,10 +659,21 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             await executors.run_in("bots", store.all_visibility)
         review_rows, review_failures = await review_work.review_threads(
             ctx, review_todo, adapter=review_adapter, accepted=accepted, goal=goal,
-            records=records, visibility=visibility_of(snapshot0))
+            records=records, visibility=visibility_of(snapshot0), since=tries_since)
+
+    # one change that fails while others are reviewed never fails the wake: it uses up one
+    # of its tries, and its own record says why (core.bots.review.wake_failed)
+    review_broke = review_work.wake_failed(review_rows)
 
     def review_reason() -> str:
-        return (f"{len(review_rows)} change(s) reviewed" if review_rows else "")
+        done = sum(1 for r in review_rows if r.get("outcome") != "failed")
+        parts = [f"{done} change(s) reviewed"] if done else []
+        if review_failures and not review_broke:
+            parts.append(f"{len(review_failures)} could not be reviewed: " + "; ".join(review_failures)[:200])
+        stopped = [r["thread"] for r in review_rows if r.get("given_up")]
+        if stopped:
+            parts.append("not tried again: " + ", ".join(stopped)[:200])
+        return "; ".join(parts)
 
     def review_failed() -> str:
         return "a review failed: " + "; ".join(review_failures)[:250]
@@ -672,7 +689,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if dm and not told:
             reason += f"; the message was not sent ({str(dm.get('why') or 'not delivered')[:120]})"
-        if review_failures:
+        if review_broke:
             outcome, reason = "failed", review_failed()
         if input_errors:
             outcome, reason = "failed", _input_failure(input_errors)
@@ -725,7 +742,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                   "measures changed" if changed else "no open-loop change")
         if not_done:
             reason += f"; {not_done} not done"
-        if review_failures:
+        if review_broke:
             outcome, reason = "failed", review_failed()
         if input_errors:
             outcome, reason = "failed", _input_failure(input_errors)
@@ -841,9 +858,9 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     # ⑤ executor (the wake's message goes out at its end), then the reminders it carried
     rows = await executor.execute_actions(ctx, proposals)
     loop_rows.extend(await executor.settle_reminders(ctx))
-    failed_now = bool(input_errors or review_failures)
+    failed_now = bool(input_errors or review_broke)
     reason = _input_failure(input_errors) if input_errors else \
-        review_failed() if review_failures else \
+        review_failed() if review_broke else \
         "; ".join(x for x in (f"{len(threads)} thread(s)", review_reason()) if x)
     await write("wake", **base, outcome="failed" if failed_now else "done", reason=reason,
                 threads=thread_rows, facts=ctx.facts, brains=sorted({b for g in groups for b in g.brains}),

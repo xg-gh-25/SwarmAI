@@ -86,8 +86,9 @@ needs the person today, design §8.2 A), then the open-loop reminders due
 (``WakeContext.reminders``: who, what, due, the action and a link; no draft, and no Send
 button, since a waiting loop's follow-up draft is made after the message), then the reviews
 that wait for the person (``WakeContext.review_told``: the change, how many comments were
-drafted or published, the findings only for them, why nothing was published; numbers and
-ids, never a comment's text), then each thread
+drafted or published, the findings only for them, why nothing was published, or that its
+review failed its last try and is not tried again; numbers and ids, never a comment's
+text), then each thread
 to know: the replies the Bot sent itself, the ones ``notify_self`` named and the ones the
 person watches (``WakeContext.watched``, §8.2 D). A thread is told
 once per set of its facts (``facts_sha``; ``WakeContext.told``, from the ledger's earlier
@@ -347,11 +348,11 @@ def _review_dm_items(ctx: WakeContext, reviews: list[dict]) -> list:
     from core.ui_language import text
     items = []
     for r in reviews:
-        state = "published" if r.get("published") else "drafted" if r.get("drafted") else \
-            "kept" if r.get("kept") else "none"
+        state = "given_up" if r.get("given_up") else "published" if r.get("published") else \
+            "drafted" if r.get("drafted") else "kept" if r.get("kept") else "none"
         what = text(_REVIEW_EN, _REVIEW_ZH, state,
                     change=_dm_text(r.get("change")), rev=r.get("revision"),
-                    n=int(r.get("comments") or 0))
+                    n=int(r.get("given_up") or r.get("comments") or 0))
         if r.get("for_you"):
             what += text(_REVIEW_EN, _REVIEW_ZH, "for_you", n=int(r["for_you"]))
         if r.get("resolve_held"):
@@ -368,6 +369,8 @@ _REVIEW_EN = {"drafted": "review of {change} rev {rev}: {n} comment(s) drafted",
               "published": "review of {change} rev {rev}: {n} comment(s) published",
               "kept": "review of {change} rev {rev}: {n} comment(s) kept for you, not drafted",
               "none": "review of {change} rev {rev}: no comment written",
+              "given_up": "review of {change} rev {rev}: failed {n} times, not tried again "
+                          "until you resume the Bot",
               "for_you": "; {n} finding(s) for you only (lower confidence)",
               "resolve_held": "; {n} of its own comment(s) look fixed: resolve them yourself",
               "action": "look at it in the review system and on the Bot page"}
@@ -375,6 +378,7 @@ _REVIEW_ZH = {"drafted": "{change} 第 {rev} 版的评审：写好 {n} 条草稿
               "published": "{change} 第 {rev} 版的评审：已发布 {n} 条评论",
               "kept": "{change} 第 {rev} 版的评审：{n} 条评论留给你，没写成草稿",
               "none": "{change} 第 {rev} 版的评审：没写评论",
+              "given_up": "{change} 第 {rev} 版的评审：失败 {n} 次，恢复 Bot 之前不再重试",
               "for_you": "；另有 {n} 条只给你看（置信度较低）",
               "resolve_held": "；它自己的 {n} 条评论看来已解决，请你去标为已解决",
               "action": "在评审系统和 Bot 页上看"}

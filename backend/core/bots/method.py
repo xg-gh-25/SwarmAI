@@ -4,8 +4,9 @@
 ``core.bots.definition``): the review's dimensions, its confidence scale and the shape of
 its ``REVIEW`` block, written for a session nobody watches. ``read_method`` reads it from
 the skill as it is now: the skill folder is looked up in the product's built-in skills,
-then the person's own and the installed plugins' (``skill_roots``, the order
-``core.skill_manager`` gives them), the file must be a plain file inside that folder (no
+the internal toolkit's (whose copy of a private skill serves before a built-in one, as
+for sessions), then the person's own and the installed plugins' (``skill_roots``, the
+order ``core.skill_manager`` gives them), the file must be a plain file inside that folder (no
 link, nothing outside it), at most ``MAX_METHOD_BYTES``. When the person accepts the Bot
 its text is copied into the protected acceptance with its sha (``core.bots.store.accept``);
 every wake runs that copy. A later change upstream shows on the Bots page as a newer
@@ -45,10 +46,12 @@ class MethodError(ValueError):
 
 
 def skill_roots() -> list[Path]:
-    """Where skill folders are looked for, in order: built-in, the person's, plugins'."""
+    """Where skill folders are looked for, in order: the internal toolkit's (it holds only
+    private skills, whose toolkit copy serves before an older built-in one:
+    ``core.skill_manager``), built-in, the person's, plugins'."""
     from core.skill_manager import skill_manager
-    return [Path(p) for p in (skill_manager.builtin_path, skill_manager.user_skills_path,
-                              skill_manager.plugin_skills_path)]
+    return [Path(p) for p in (skill_manager.toolkit_skills_path, skill_manager.builtin_path,
+                              skill_manager.user_skills_path, skill_manager.plugin_skills_path)]
 
 
 def read_method(name: str) -> dict:

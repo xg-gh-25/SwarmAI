@@ -117,7 +117,8 @@ before the first character of data), so a wrapper tag inside data is inert.
 
 **Fetch** writes exactly §8's layout under *into*: ``change.json``, ``diff.patch`` (the
 packages' diffs joined in page order), ``files/<package>/<path>`` (every changed file but
-a deleted one, at the tip commit), ``standards/<package>/AGENTS.md`` and
+a deleted one or a binary one, at the tip commit; a binary file, whose diff the page
+cannot show, is named in ``change.json``'s ``binary_files`` and never read), ``standards/<package>/AGENTS.md`` and
 ``standards/<package>/.kiro/steering/**`` read at the package's base commit, never at the
 tip, so nothing the author wrote in any revision is a standard (both optional: absent is
 skipped, and a package without a base commit gets none; the author's edit of one is under
@@ -230,6 +231,9 @@ LINES_PAGE = 1000
 _WRAP_TAG = re.compile(r"<untrusted_content(?:_[A-Za-z0-9]+)?(?=[\s>/])", re.I)
 _DATA_START = re.compile(r"[{\[|]")
 _DELETED = re.compile(r"(?m)^\+\+\+ /dev/null(?:[\t ].*)?\r?$")
+#: a file diff the review page cannot show as text (measured 2026-12-14: a changed PNG's
+#: ``diff`` is exactly ``Cannot show diff: BINARY``), or git's own binary forms
+_BINARY = re.compile(r"(?m)\ACannot show diff: BINARY\s*\Z|^(?:Binary files .* differ|GIT binary patch)\r?$")
 
 
 class CallRefused(PermissionError):
@@ -1338,11 +1342,13 @@ class CruxReviewSource:
             written.append(PurePosixPath(*rel).as_posix())
 
         files = [f"{p.name}:{path}" for p in page.packages for path, _ in p.files]
+        binary = [f"{p.name}:{path}" for p in page.packages for path, d in p.files if _is_binary(d)]
         put(("change.json",), json.dumps({
             "change": change, "revision": revision, "summary": info.summary,
             "description": info.description, "author": info.author,
             "status": "merged" if info.merged else "open",
             "packages": [p.name for p in page.packages], "files": files,
+            **({"binary_files": binary} if binary else {}),
             "url": review_url(self.host, change),
         }, indent=2, ensure_ascii=False))
         put(("diff.patch",), "".join(d if d.endswith("\n") or not d else d + "\n"
@@ -1351,7 +1357,7 @@ class CruxReviewSource:
         with self._scope(_FETCH_SCOPE, scope):
             for pkg in page.packages:
                 for path, diff in pkg.files:
-                    if _is_deleted(diff):
+                    if _is_deleted(diff) or _is_binary(diff):
                         continue
                     parts = _safe_parts(path)
                     if parts is None:
@@ -1610,6 +1616,12 @@ def _is_deleted(diff: str) -> bool:
     before the first hunk."""
     head = re.split(r"(?m)^@@", diff, maxsplit=1)[0]
     return bool(_DELETED.search(head))
+
+
+def _is_binary(diff: str) -> bool:
+    """The file is binary (``_BINARY``): a blob read gives no text to review, and read as
+    text its length never matches its header, so it is listed and not read."""
+    return bool(_BINARY.search(diff or ""))
 
 
 def _without_header(text: str) -> str:
