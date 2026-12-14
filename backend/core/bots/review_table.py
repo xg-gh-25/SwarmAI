@@ -100,7 +100,7 @@ LIVE_WAIT_S = 20.0
 CACHE_S = 60.0
 CACHE_MAX = 256
 #: what the record keeps of a finding the person only heard of
-_FOR_YOU_KEYS = ("severity", "title", "file", "line", "end_line", "body")
+_FOR_YOU_KEYS = ("severity", "confidence", "title", "file", "line", "end_line", "body")
 _COMMENT_KEYS = ("severity", "title", "file", "line", "end_line", "body", "blocking", "ref")
 
 #: the change's facts a live read may give a row that lacks them

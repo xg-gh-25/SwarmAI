@@ -762,3 +762,15 @@ def test_the_measures_read_fixed_from_comment_details(client, monkeypatch):
     got = asyncio.run(review.input_measures(BOT, now=now))
     assert got["fixed_share_open"] == 0.5
     assert asked == [False], "the measures ask for the states only"
+
+
+def test_a_finding_kept_for_the_person_carries_its_confidence():
+    """The Work page says why a finding was not written on the change: its confidence."""
+    from core.bots import review_table
+    kept = {"severity": "non-blocking", "confidence": 6, "title": "t", "file": "P:a.py", "line": 1,
+            "end_line": 2, "body": "b"}
+    record = {"kind": "review", "stage": "done", "outcome": "done", "key": "crux:CR-1", "change": "CR-1",
+              "source": "crux", "revision": 1, "status": "merged", "at": "2026-12-14T00:00:00+00:00",
+              "for_you": [kept]}
+    row = review_table._row(record, [record], None, "")
+    assert row["for_you"] == [kept]
