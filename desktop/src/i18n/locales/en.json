@@ -1304,6 +1304,25 @@
       "saved": "Saved",
       "error": "Could not save the folder"
     },
+    "inplace": {
+      "title": "In-place editing",
+      "description": "Repositories that match a marker are edited in place by a pipeline run, not in their own worktree. Use it for a build system's workspace that a run cannot copy.",
+      "parent": "Parent folder (optional)",
+      "marker": "Marker path",
+      "parentRow": "Parent folder, row {{n}}",
+      "parentPlaceholder": "optional",
+      "markerRow": "Marker path, row {{n}}",
+      "markerPlaceholder": "../../packageInfo",
+      "remove": "Remove",
+      "removeRow": "Remove row {{n}}",
+      "rowProblem": "Row {{n}}: {{why}}",
+      "add": "Add",
+      "save": "Save",
+      "saved": "Saved",
+      "error": "Could not save the markers",
+      "loadError": "Could not read the current markers",
+      "empty": "No markers: every pipeline run works in its own worktree."
+    },
     "accent": {
       "title": "Accent Color",
       "description": "Personalize the primary color used across buttons, links, and highlights."

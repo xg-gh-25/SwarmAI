@@ -1304,6 +1304,25 @@
       "saved": "已保存",
       "error": "目录没能保存"
     },
+    "inplace": {
+      "title": "就地编辑",
+      "description": "与标记匹配的仓库由 pipeline run 就地编辑，不放进它自己的 worktree。用于 run 无法复制的构建系统工作区。",
+      "parent": "上级目录（可选）",
+      "marker": "标记路径",
+      "parentRow": "上级目录，第 {{n}} 行",
+      "parentPlaceholder": "可选",
+      "markerRow": "标记路径，第 {{n}} 行",
+      "markerPlaceholder": "../../packageInfo",
+      "remove": "移除",
+      "removeRow": "移除第 {{n}} 行",
+      "rowProblem": "第 {{n}} 行：{{why}}",
+      "add": "添加",
+      "save": "保存",
+      "saved": "已保存",
+      "error": "标记没能保存",
+      "loadError": "没能读取当前的标记",
+      "empty": "没有标记：每个 pipeline run 都在自己的 worktree 里工作。"
+    },
     "accent": {
       "title": "强调色",
       "description": "设置按钮、链接和高亮使用的主色调。"

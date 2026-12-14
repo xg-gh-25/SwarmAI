@@ -4,8 +4,11 @@
  * backend's value and saves the trimmed one through PUT /settings.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import GeneralTab from '../GeneralTab';
+
+// Scoped to this section: other sections of the tab have their own Save.
+const saveIn = (input: HTMLElement) => within(input.closest('section') as HTMLElement).getByText('Save');
 
 const mockGet = vi.fn();
 const mockUpdate = vi.fn();
@@ -33,7 +36,7 @@ describe('GeneralTab repository workspace', () => {
     const input = await screen.findByLabelText('Repository workspace');
     await waitFor(() => expect((input as HTMLInputElement).value).toBe('~/SwarmAI-Repos'));
     fireEvent.change(input, { target: { value: '  ~/Desktop/SwarmAI-Workspace ' } });
-    fireEvent.click(screen.getByText('Save'));
+    fireEvent.click(saveIn(input));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith({ reposDir: '~/Desktop/SwarmAI-Workspace' }));
     expect(await screen.findByText('Saved')).toBeTruthy();
   });
@@ -45,11 +48,11 @@ describe('GeneralTab repository workspace', () => {
     const input = await screen.findByLabelText('Repository workspace');
     await waitFor(() => expect((input as HTMLInputElement).value).toBe('~/elsewhere'));
     fireEvent.change(input, { target: { value: '' } });
-    fireEvent.click(screen.getByText('Save'));
+    fireEvent.click(saveIn(input));
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith({ reposDir: '' }));
     await waitFor(() => expect((input as HTMLInputElement).value).toBe('~/SwarmAI-Repos'));
     fireEvent.change(input, { target: { value: '~/.swarm-ai/SwarmWS' } });
-    fireEvent.click(screen.getByText('Save'));
+    fireEvent.click(saveIn(input));
     expect(await screen.findByText('Could not save the folder')).toBeTruthy();
   });
 });
