@@ -29,9 +29,11 @@
  * "＋ Add a Bot" lists the templates and "build one in chat" (BotTemplatesPane: a fixed request
  * into the chat's input, never sent); a draft's page is its enable form (BotDraftPage), not
  * unfolded (design 2026-12-01-bots-entry §4, §4A.3; closeout §5.5).
- * A collapsed Bot row says, under its name, how many things wait for the person and its
- * headline measure against the baseline or last week (the card's `attention_count` and
- * `headline`, computed by the backend, core/bots/cards; closeout §5.3).
+ * Each Bot is one line in the left list: a status dot (its words on hover; grey when it is
+ * simply not running, green when it works, amber when it cannot run here, red when
+ * something needs a look), its name and how many things wait for the person (the card's
+ * `attention_count`, computed by the backend, core/bots/cards). Why a Bot is not working is
+ * said once, on its page; its headline measure is on 周报 (redesign 2026-12-14).
  * 周报 has a week picker: this week, live, or one of the reports the Bot sent (at most 12,
  * `report.history`), shown as it was sent (closeout §5.4); switching reads nothing.
  * Opening a Bot from outside (a Need You row, a draft card, a swarmai:// link: `target`)
@@ -89,7 +91,7 @@ import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
 import { SectionLabel, StatusBadge, Hint, tableHeadClass, type Tone } from '../overlay';
 import { parseApiError } from '../../services/api';
-import { botsService, isReviewRow, type BotCard, type BotDetail, type BotHeadline, type WakeAction, type WakeRecord,
+import { botsService, isReviewRow, type BotCard, type BotDetail, type WakeAction, type WakeRecord,
   type WeeklyRow } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
 import { BotKeptComments } from './BotKeptComments';
@@ -162,36 +164,22 @@ function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, delta = false): s
   }
 }
 
-/** A headline's change in its unit: a share in points (current - compared), else as fmtMeasure. */
-function headlineDelta(h: BotHeadline, t: T): string | null {
-  if (h.delta === null) return null;
-  const d = h.unit === 'share'
-    ? t('ui.BotsOverlay.points', { delta: `${h.delta >= 0 ? '+' : ''}${Math.round(h.delta * 100)}` })
-    : fmtMeasure(h.unit, h.delta, true);
-  return h.compare === 'last_week' ? t('ui.BotsOverlay.headlineVsLastWeek', { delta: d })
-    : t('ui.BotsOverlay.headlineVsBaseline', { delta: d });
-}
 
-/** A collapsed Bot row's second line: its status and, when it has one, its headline
- *  measure (the name may be cut, never the numbers), coloured by its trend. */
-function RowSummary({ bot, t }: { bot: BotCard; t: T }) {
-  const h = bot.headline;
-  const change = h ? headlineDelta(h, t) : null;
-  const label = h ? (h.unit ? t(`ui.BotsOverlay.measure_${h.measure}`, { defaultValue: h.measure }) : h.measure) : '';
+/** The colour of a Bot's status dot: grey when nothing is wrong but it does not run
+ *  (not started, paused), green when it works, amber when it cannot run here, red when
+ *  something needs looking at. */
+const DOT_VAR: Record<BotCard['status'], string> = {
+  idle: '--color-status-success', paused: '--color-text-dim', not_started: '--color-text-dim',
+  cant_run: '--color-status-warning', failing: '--color-status-error', changed: '--color-status-error',
+};
+
+/** A Bot's status in the left list: one dot before its name, its words on hover. */
+function StatusDot({ bot, t }: { bot: BotCard; t: T }) {
+  const words = bot.draft ? t('ui.BotDrafts.draftToEnable') : t(`ui.BotsOverlay.state_${bot.status}`);
+  const v = bot.draft ? '--color-status-warning' : DOT_VAR[bot.status] ?? '--color-text-dim';
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-small" data-testid={`bots-row-summary-${bot.id}`}>
-      <StatusBadge tone={STATE_TONE[bot.status] ?? 'neutral'}>{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
-      {h && (
-        <span className="flex min-w-0 items-baseline gap-1" data-testid={`bots-row-headline-${bot.id}`}>
-          <span className={`min-w-0 truncate ${muted}`} title={label}>{label}</span>
-          <span className="shrink-0 tabular-nums">{fmtMeasure(h.unit, h.current)}</span>
-          {change && (
-            <span className={`shrink-0 tabular-nums ${TREND_CLASS[h.trend ?? 'none']}`} data-testid={`bots-row-change-${bot.id}`}
-              data-trend={h.trend ?? 'none'}>· {change}</span>
-          )}
-        </span>
-      )}
-    </span>
+    <span className="h-[7px] w-[7px] shrink-0 rounded-full" role="img" aria-label={words} title={words}
+      style={{ background: `var(${v})` }} data-testid={`bots-row-dot-${bot.id}`} data-status={bot.draft ? 'draft' : bot.status} />
   );
 }
 
@@ -271,6 +259,8 @@ function BotInputsPane({ names }: { names: Record<string, string> }) {
 /** A scrolling page panel and its column (the Inbox Bot's lanes fill the pane instead). */
 const SCROLL_PANEL = 'flex-1 min-h-0 overflow-y-auto px-6 pt-5 pb-6';
 const PANEL_BODY = 'flex flex-col gap-7 max-w-3xl';
+/** A review Bot's Work page: its rows use the whole width (up to a readable limit). */
+const WIDE_BODY = 'flex flex-col gap-7 max-w-[1400px]';
 
 /** A Bot's pages, chosen in the left list (design 2026-12-01-bots-entry §5A): the Inbox
  *  Bot's are its lanes (and 等你决定 while something waits), every other Bot's is 工作;
@@ -405,8 +395,8 @@ function BotPage({ bot, page, onPage }: {
     setPolicyNote({ saved: true });
   });
 
-  // a failing Bot waits for a resume, like a paused one
-  const resumable = bot.paused || bot.status === 'failing';
+  // only the person's own pause waits for them: a failing Bot tries again by itself
+  const resumable = bot.paused;
   // Pause / Resume whenever the Bot could run: a policy, a goal and an acceptance (a
   // machine that is off, or a home that cannot run it, does not take it away)
   const canPause = !!bot.policy && !!bot.goal && !!bot.accepted.at && !bot.draft;
@@ -643,7 +633,7 @@ function BotPage({ bot, page, onPage }: {
         // a review Bot: the changes it reviewed, by what the person should do (BotReviewTable);
         // its wakes stay one click away, for failures and diagnostics
         <div className={SCROLL_PANEL} data-testid="bot-panel-work">
-          <div className={PANEL_BODY}>
+          <div className={WIDE_BODY}>
             {waitingCount > 0 && waitingSection}
             <BotReviewTable botId={bot.id} lastWake={bot.last_wake_at} />
             <TrackedItems items={trackedOf(bot)} busy={busy} t={t}
@@ -1069,30 +1059,25 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
   };
 
   const card_ = (key: string) => bots.find((b) => b.id === key);
-  const item = (key: string, name: string, badge: ReactNode) => (
+  const item = (key: string, name: string, lead: ReactNode) => (
     <div key={key}>
       <button type="button" onClick={() => choose(key)} aria-pressed={key === id}
         aria-expanded={key === INPUTS || key === ADD || bots.find((b) => b.id === key)?.draft ? undefined : key === id}
         aria-controls={key === id && pageRows() ? `bots-pages-${key}` : undefined}
         data-testid={key === INPUTS ? 'bots-item-inputs' : key === ADD ? 'bots-item-add' : `bots-item-${key}`}
-        className={`w-full text-left px-4 py-2 flex flex-col gap-0.5 ${key === id && (key === INPUTS || key === ADD || draftCard)
+        className={`w-full text-left px-4 py-2 flex items-center gap-2 ${key === id && (key === INPUTS || key === ADD || draftCard)
           ? 'bg-[color-mix(in_srgb,var(--color-text)_6%,transparent)]' : ''}`}>
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 text-body font-semibold truncate">{name}</span>
-          {/* collapsed: how many things wait for the person (the open Bot shows its pages' counts) */}
-          {key !== id && card_(key) && !card_(key)?.draft && <RowCount bot={card_(key)!} t={t} />}
-        </span>
-        {badge}
+        {/* one line per Bot: its status is the dot (named on hover), the page says why */}
+        {lead}
+        <span className="min-w-0 flex-1 text-body font-semibold truncate">{name}</span>
+        {/* collapsed: how many things wait for the person (the open Bot shows its pages' counts) */}
+        {key !== id && card_(key) && !card_(key)?.draft && <RowCount bot={card_(key)!} t={t} />}
       </button>
       {pagesOf(key)}
     </div>
   );
   const ordered = [...bots.filter((b) => b.id === INBOX_BOT), ...bots.filter((b) => b.id !== INBOX_BOT)];
-  const badgeOf = (b: BotCard) => (b.draft
-    ? <StatusBadge tone="warning">{t('ui.BotDrafts.draftToEnable')}</StatusBadge>
-    // collapsed: the status and the headline measure; open: the status (its pages say the rest)
-    : b.id !== id ? <RowSummary bot={b} t={t} />
-    : <StatusBadge tone={STATE_TONE[b.status] ?? 'neutral'}>{t(`ui.BotsOverlay.state_${b.status}`)}</StatusBadge>);
+  const badgeOf = (b: BotCard) => <StatusDot bot={b} t={t} />;
 
   // the Inbox, on screen for the Inbox's lanes; mounted once shown, kept (hidden) after
   const showInbox = isInbox && !draftCard && isLane(page);
@@ -1144,7 +1129,7 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
         {listed && bots.length === 0 && <div className="px-4 py-2"><Hint testid="bots-empty">{t('ui.BotsOverlay.empty')}</Hint></div>}
         {item(ADD, t('ui.BotDrafts.addBot'), null)}
         <div className="mt-2 border-t border-[var(--color-border)] pt-2">
-          {item(INPUTS, t('ui.BotsOverlay.inputsPage'), <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.inputsPageHint')}</span>)}
+          {item(INPUTS, t('ui.BotsOverlay.inputsPage'), null)}
         </div>
       </nav>
       <div className="flex-1 min-h-0 flex flex-col">

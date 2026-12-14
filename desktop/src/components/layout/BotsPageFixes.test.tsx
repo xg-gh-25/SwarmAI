@@ -318,7 +318,7 @@ describe('a Bot whose machine is off (fix 8)', () => {
     expect(within(strip).getByTestId('bot-status-badge').textContent).toBe("Can't run now");
     expect(strip.textContent).toContain('Cloud Desktop office cannot run it now: Cloud Desktop office does not answer now');
     expect(screen.getByTestId('bot-pause-toggle').textContent).toBe('Pause');
-    expect(within(screen.getByTestId('bots-item-mail-bot')).getByText("Can't run now")).toBeTruthy();
+    expect(screen.getByTestId('bots-row-dot-mail-bot').getAttribute('aria-label')).toBe("Can't run now");
   });
 });
 

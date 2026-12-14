@@ -1,26 +1,28 @@
 /**
- * A review Bot's Work page table (BotReviewTable; design
- * docs/design/2026-12-08-bots-review.md §3.11) against a mocked Bots service answering
- * GET /bots/{id}/reviews. Made-up changes, packages and people only.
+ * A review Bot's Work page (BotReviewTable; design docs/design/2026-12-08-bots-review.md
+ * §3.11, redesigned from Knowledge/Designs/2026-12-14-bots-work-page-mock.html) against a
+ * mocked Bots service answering GET /bots/{id}/reviews. Made-up changes and people only.
  *
  * Invariants under test:
- *   - the rows are grouped by the backend's advice: 需要你处理 (fix_after_merge, wait,
- *     dont_approve), 可以 approve (approve), 已合入 · 没有问题 (none), in that order, the last
- *     collapsed with its count; an empty group is not shown;
- *   - only the advice tags of the first group are strong colours; every other one is muted;
- *     the direction is coloured only for concern, conflict and duplicate;
- *   - every group's table is fixed-layout with the same column widths;
- *   - a row with findings has a detail row with each finding's title, `file Lline`, state;
- *   - the summary line counts reviewed, need you, can approve, done; a row not read live says so;
- *   - a review Bot's Work page shows the table with its wakes under a disclosure; a reply
- *     Bot's Work page has no table.
+ *   - the answer on top says whether anything needs the person: a blocking comment not
+ *     addressed (merged without the fix, or waiting for the author); then the week's counts;
+ *   - every blocking comment the Bot wrote is listed with its state tag, the ones that need
+ *     the person first; only those two tags are strong; addressed ones say whether replied;
+ *   - opening a comment shows its text and every reply under it;
+ *   - findings kept for the person, and review-level summaries, have their own sections;
+ *     a section with nothing in it is not shown;
+ *   - the changes reviewed with no comment are one count until opened;
+ *   - an older backend (no `kind`) still sorts blocking and summary comments right;
+ *   - rows not read live are said once, not per row;
+ *   - a review Bot's Work page shows it with its wakes under a disclosure; a reply Bot's
+ *     Work page has none.
  */
 process.env.TZ = 'UTC';
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { render, screen, cleanup, within, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { BotCard, BotDetail, ReviewedChange, ReviewTable, ReviewAdvice } from '../../services/bots';
+import type { BotCard, BotDetail, ReviewedChange, ReviewFinding, ReviewTable } from '../../services/bots';
 import reviewPage from './__fixtures__/bot-page-review.json';
 import replyPage from './__fixtures__/bot-page.json';
 
@@ -37,36 +39,39 @@ vi.mock('../../services/bots', async (importOriginal) => {
 });
 vi.mock('../../utils/openExternal', () => ({ openExternal: vi.fn(() => Promise.resolve()) }));
 
-import { BotReviewTable, adviceTone, groupReviews, shortTime } from './BotReviewTable';
+import { BotReviewTable, blockingTag, isBlocking, isSummary, shortTime, sortBlocking } from './BotReviewTable';
 import { BotsContent } from './BotsOverlay';
 
-function row(change: string, advice: ReviewAdvice, extra: Partial<ReviewedChange> = {}): ReviewedChange {
+function row(change: string, extra: Partial<ReviewedChange> = {}): ReviewedChange {
   return {
     change, source: 'crux', url: `https://reviews.example.com/r/${change}`, revision: 2,
     created_at: '2026-12-08T09:05:00+00:00', reviewed_at: '2026-12-08T10:00:00+00:00',
     title: `Title of ${change}`, packages: ['PkgA'], author: 'bob', what: `What ${change} does.`,
-    decisions: ['Bound the cache'], direction: { fit: 'aligned', why: 'Fits the bounded-cache decision.' },
-    summary: '', view: 'looks-good', findings: [], for_you: [], blocking_open: 0,
-    status: advice === 'approve' || advice === 'wait' || advice === 'dont_approve' ? 'open' : 'merged',
-    approved: false, live: true, live_error: '', advice, ...extra,
+    decisions: [], direction: null, summary: '', view: 'looks-good', findings: [], for_you: [], blocking_open: 0,
+    status: 'merged', approved: false, live: true, live_error: '', advice: 'none', ...extra,
   };
 }
 
+function comment(extra: Partial<ReviewFinding> = {}): ReviewFinding {
+  return { severity: 'blocking', title: 'Unbounded cache', file: 'PkgA:src/x.py', line: 3, end_line: 3,
+    body: 'The cache never evicts.', blocking: true, ref: 'r2p2', revision: 2, state: 'open', kind: 'blocking',
+    replies: [], ...extra };
+}
+
 const ROWS: ReviewedChange[] = [
-  row('CR-1', 'approve'),
-  row('CR-2', 'wait', {
-    view: 'has-blocking', blocking_open: 1,
-    findings: [{ severity: 'blocking', title: 'Unbounded cache', file: 'PkgA:src/x.py', line: 3, end_line: 3,
-      body: 'The cache never evicts. '.repeat(20), blocking: true, ref: 'r2p2', revision: 2, state: 'open' },
-    { severity: 'blocking', title: 'Old bug', file: 'PkgA:src/y.py', line: 9, end_line: 9,
-      body: 'Still there.', blocking: true, ref: 'r1p2', revision: 1, state: 'unknown' }],
-  }),
-  row('CR-3', 'none'),
-  row('CR-4', 'dont_approve', { direction: { fit: 'duplicate', why: 'Does what CR-1 does.' } }),
-  row('CR-5', 'fix_after_merge', { blocking_open: 2, live: false, live_error: 'the review source did not answer in time' }),
-  row('CR-6', 'approve', { direction: { fit: 'concern', why: 'May not fit the plan.' } }),
+  row('CR-1'),                                                                   // silent
+  row('CR-2', { status: 'open', findings: [comment()] }),                         // waiting for the author
+  row('CR-3', { findings: [comment({ ref: 'r2p3', title: 'Leaks the token', state: 'open' }),   // merged, not fixed
+    comment({ ref: 'r2p1', kind: 'summary', blocking: false, file: '', line: null, end_line: null, title: "The Bot's view: has blocking issues" })] }),
+  row('CR-4', { findings: [comment({ ref: 'r2p4', title: 'Wrong owner', state: 'fixed',
+    replies: [{ author: 'alice', text: 'Fixed in CR-9.' }] })] }),                // addressed, replied
+  row('CR-5', { findings: [comment({ ref: 'r1p5', kind: 'summary', blocking: false, file: '', line: null, end_line: null,
+    title: "The Bot's view: looks good", body: 'Reviewed, no problems found.' })] }),
+  row('CR-6', { for_you: [{ severity: 'non-blocking', title: 'Partial tools on a failed page', file: 'PkgA:src/m.py',
+    line: 4, end_line: 9, body: 'A later page failing leaves tools behind.' }] }),
+  row('CR-7', { live: false, live_error: 'the review source did not answer in time' }),
 ];
-const TABLE: ReviewTable = { days: 7, rows: ROWS, counts: { reviewed: 6, need_you: 3, approve: 2, done: 1 } };
+const TABLE: ReviewTable = { days: 7, rows: ROWS, counts: { reviewed: 7, need_you: 2, approve: 0, done: 5 } };
 
 function renderTable() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -75,107 +80,112 @@ function renderTable() {
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-describe('groupReviews and the advice tags', () => {
-  it('puts each advice in its group, in the backend order', () => {
-    const g = groupReviews(ROWS);
-    expect(g.needYou.map((r) => r.change)).toEqual(['CR-2', 'CR-4', 'CR-5']);
-    expect(g.approve.map((r) => r.change)).toEqual(['CR-1', 'CR-6']);
-    expect(g.done.map((r) => r.change)).toEqual(['CR-3']);
+describe('the comments and their state', () => {
+  it('tags each blocking comment by what it means for the person', () => {
+    expect(blockingTag(ROWS[1], ROWS[1].findings[0])).toBe('waiting');
+    expect(blockingTag(ROWS[2], ROWS[2].findings[0])).toBe('merged_open');
+    expect(blockingTag(ROWS[3], ROWS[3].findings[0])).toBe('fixed_replied');
+    expect(blockingTag(row('X'), comment({ state: 'fixed' }))).toBe('fixed');
+    expect(blockingTag(row('X'), comment({ state: 'unknown' }))).toBe('unknown');
+    expect(blockingTag(row('X', { status: 'abandoned' }), comment())).toBe('fixed');
   });
 
-  it('gives a strong tone only to the advices that need the person', () => {
-    expect(adviceTone('fix_after_merge')).toBe('error');
-    expect(adviceTone('dont_approve')).toBe('error');
-    expect(adviceTone('wait')).toBe('warning');
-    expect(adviceTone('approve')).toBe('neutral');
-    expect(adviceTone('none')).toBe('neutral');
+  it('lists the ones that need the person first', () => {
+    const items = ROWS.flatMap((r) => r.findings.filter(isBlocking).map((f) => ({ row: r, f })));
+    expect(sortBlocking(items).map((i) => i.row.change)).toEqual(['CR-3', 'CR-2', 'CR-4']);
   });
 
-  it('says a time as MM/DD HH:mm, local', () => {
+  it('reads an older backend without kind by the blocking flag and the missing file', () => {
+    const old = { ...comment(), kind: undefined };
+    expect(isBlocking(old)).toBe(true);
+    const top = { ...comment({ blocking: false, file: '', ref: 'r1p4' }), kind: undefined };
+    expect(isBlocking(top)).toBe(false);
+    expect(isSummary(top)).toBe(true);
+    expect(isSummary({ ...comment({ blocking: false }), kind: undefined })).toBe(false);
+  });
+
+  it('writes times as MM/DD HH:mm in local time', () => {
     expect(shortTime('2026-12-08T09:05:00+00:00')).toBe('12/08 09:05');
-    expect(shortTime(null)).toBe('—');
+    expect(shortTime(null)).toBe('');
   });
 });
 
-describe('the table', () => {
-  it('shows the summary and the three groups in order, the last collapsed', async () => {
+describe('the page', () => {
+  it('answers first whether anything needs the person, then counts the week', async () => {
     svc.reviews.mockResolvedValue(TABLE);
     renderTable();
-    const section = await screen.findByTestId('bot-reviews-summary');
-    expect(section.textContent).toBe('6 changes reviewed in 7 days · 3 need you · 2 can be approved · 1 done');
-    const root = screen.getByTestId('bot-reviews');
-    const groups = [...root.querySelectorAll('[data-testid^="bot-reviews-group-"]')].map((g) => g.getAttribute('data-testid'));
-    expect(groups).toEqual(['bot-reviews-group-need-you', 'bot-reviews-group-approve', 'bot-reviews-group-done']);
-    const done = screen.getByTestId('bot-reviews-group-done') as HTMLDetailsElement;
-    expect(done.tagName).toBe('DETAILS');
-    expect(done.open).toBe(false);
-    expect(done.querySelector('summary')!.textContent).toBe('Merged · no problem (1)');
-    const need = screen.getByTestId('bot-reviews-table-need-you');
-    expect([...need.querySelectorAll('tbody tr[data-advice]')].map((r) => r.getAttribute('data-advice')))
-      .toEqual(['wait', 'dont_approve', 'fix_after_merge']);
+    const answer = await screen.findByTestId('bot-reviews-answer');
+    expect(answer.textContent).toBe('2 comments are not addressed yet.');
+    expect(screen.getByTestId('bot-reviews-summary').textContent).toContain(
+      'In 7 days it reviewed 7 changes: 3 blocking comments (1 addressed), 1 review summaries, 1 kept for you only; 2 had no problem');
   });
 
-  it('colours only the first group\'s advice tags and the directions that do not fit', async () => {
+  it('says nothing needs the person when every blocking comment is addressed', async () => {
+    svc.reviews.mockResolvedValue({ ...TABLE, rows: [ROWS[0], ROWS[3]] });
+    renderTable();
+    expect((await screen.findByTestId('bot-reviews-answer')).textContent).toBe('Nothing needs you now.');
+  });
+
+  it('shows every blocking comment with its tag; only the ones that need the person are strong', async () => {
     svc.reviews.mockResolvedValue(TABLE);
     renderTable();
-    await screen.findByTestId('bot-reviews-summary');
-    const tone = (c: string) => screen.getByTestId(`bot-reviews-advice-${c}`).getAttribute('data-tone');
-    expect(['CR-2', 'CR-4', 'CR-5'].map(tone)).toEqual(['warning', 'error', 'error']);
-    expect(['CR-1', 'CR-6', 'CR-3'].map(tone)).toEqual(['neutral', 'neutral', 'neutral']);
-    expect(screen.getByTestId('bot-reviews-advice-CR-2').textContent).toBe('Wait for the comments to be fixed before approving');
-    expect(screen.getByTestId('bot-reviews-advice-CR-5').textContent).toBe('Merged: add a ToDo to fix it');
-    const dir = (c: string) => screen.getByTestId(`bot-reviews-direction-${c}`);
-    expect(dir('CR-1').getAttribute('style')).toBeNull();
-    expect(dir('CR-4').getAttribute('style')).toContain('--color-status-error');
-    expect(dir('CR-6').getAttribute('style')).toContain('--color-status-warning');
+    const group = await screen.findByTestId('bot-reviews-group-blocking');
+    const rows = within(group).getAllByTestId(/^bot-reviews-blocking-/);
+    expect(rows.map((r) => r.getAttribute('data-tag'))).toEqual(['merged_open', 'waiting', 'fixed_replied']);
+    expect(screen.getByTestId('bot-reviews-tag-CR-3').textContent).toBe('Merged, not fixed');
+    expect(screen.getByTestId('bot-reviews-tag-CR-3').className).toContain('font-semibold');
+    expect(screen.getByTestId('bot-reviews-tag-CR-4').textContent).toBe('Addressed · replied');
+    expect(screen.getByTestId('bot-reviews-tag-CR-4').className).not.toContain('font-semibold');
+    expect(within(rows[0]).getByText('PkgA:src/x.py L3')).toBeTruthy();
+    expect(within(rows[0]).getByText('Title of CR-3')).toBeTruthy();
   });
 
-  it('keeps the same fixed column widths in every group', async () => {
+  it('opens a comment to its text and the replies under it', async () => {
     svc.reviews.mockResolvedValue(TABLE);
     renderTable();
-    await screen.findByTestId('bot-reviews-summary');
-    const widths = ['need-you', 'approve', 'done'].map((g) => {
-      const table = screen.getByTestId(`bot-reviews-table-${g}`);
-      expect(table.className).toContain('table-fixed');
-      return [...table.querySelectorAll('col')].map((c) => (c as HTMLElement).style.width).join(',');
-    });
-    expect(new Set(widths).size).toBe(1);
-    expect(widths[0].split(',')).toHaveLength(7);
-    const heads = [...screen.getByTestId('bot-reviews-table-need-you').querySelectorAll('th')].map((h) => h.textContent);
-    expect(heads).toEqual(['Created', 'CR', 'What · key decisions', 'Author', 'Fits the direction?', "Bot's verdict", 'Advice for you']);
+    const addressed = await screen.findByTestId('bot-reviews-blocking-CR-4');
+    const opened = within(addressed).getByTestId('bot-reviews-opened');
+    expect(opened.textContent).toContain('The cache never evicts.');
+    expect(within(opened).getByTestId('bot-reviews-reply').textContent).toBe('alice repliedFixed in CR-9.');
   });
 
-  it('lists a row\'s findings under it and says when a state was not read live', async () => {
+  it('has its own sections for what was kept for the person and for the summaries', async () => {
     svc.reviews.mockResolvedValue(TABLE);
     renderTable();
-    await screen.findByTestId('bot-reviews-summary');
-    const details = screen.getByTestId('bot-reviews-details-CR-2');
-    const [finding, older] = within(details).getAllByTestId('bot-reviews-finding');
-    expect(older.textContent).toContain('from revision 1');
-    expect(older.textContent).toContain('state unknown');
-    expect(finding.textContent).not.toContain('from revision');
-    expect(finding.textContent).toContain('Unbounded cache');
-    expect(finding.textContent).toContain('PkgA:src/x.py L3');
-    expect(finding.textContent).toContain('blocking · open');
-    expect(finding.textContent).toContain('show all');
-    expect(screen.queryByTestId('bot-reviews-details-CR-1')).toBeNull();
-    const cr2 = screen.getByTestId('bot-reviews-row-CR-2');
-    expect(within(cr2).getByTestId('bot-reviews-view-CR-2').textContent).toBe('has blocking issues1 blocking open');
-    expect(within(cr2).getByTestId('bot-reviews-status-CR-2').textContent).toBe('open · PkgA');
-    expect(cr2.textContent).toContain('12/08 09:05');
-    expect(cr2.textContent).toContain('What CR-2 does.');
-    expect(cr2.textContent).toContain('Bound the cache');
-    expect(screen.getByTestId('bot-reviews-stale-CR-5').getAttribute('title')).toBe('the review source did not answer in time');
-    expect(screen.queryByTestId('bot-reviews-stale-CR-2')).toBeNull();
+    const forYou = await screen.findByTestId('bot-reviews-group-for-you');
+    expect(within(forYou).getByText('Partial tools on a failed page')).toBeTruthy();
+    expect(within(forYou).getByText('not written on the change')).toBeTruthy();
+    const summaries = screen.getByTestId('bot-reviews-group-summaries');
+    // CR-3's summary is not listed again: CR-3 is listed for its blocking comment
+    expect(within(summaries).getAllByTestId(/^bot-reviews-summary-/).map((r) => r.getAttribute('data-testid')))
+      .toEqual(['bot-reviews-summary-CR-5']);
   });
 
-  it('shows no empty group and says when nothing was reviewed', async () => {
-    svc.reviews.mockResolvedValue({ days: 7, rows: [row('CR-1', 'approve')], counts: { reviewed: 1, need_you: 0, approve: 1, done: 0 } });
+  it('leaves out a section with nothing in it', async () => {
+    svc.reviews.mockResolvedValue({ ...TABLE, rows: [ROWS[0], ROWS[1]] });
     renderTable();
-    await screen.findByTestId('bot-reviews-group-approve');
-    expect(screen.queryByTestId('bot-reviews-group-need-you')).toBeNull();
-    expect(screen.queryByTestId('bot-reviews-group-done')).toBeNull();
-    cleanup();
+    await screen.findByTestId('bot-reviews-group-blocking');
+    expect(screen.queryByTestId('bot-reviews-group-for-you')).toBeNull();
+    expect(screen.queryByTestId('bot-reviews-group-summaries')).toBeNull();
+  });
+
+  it('keeps the changes with no comment to a count until opened', async () => {
+    svc.reviews.mockResolvedValue(TABLE);
+    renderTable();
+    const silent = await screen.findByTestId('bot-reviews-group-silent');
+    expect(within(silent).queryAllByTestId(/^bot-reviews-silent-CR-/)).toHaveLength(0);
+    fireEvent.click(within(silent).getByTestId('bot-reviews-silent-show'));
+    expect(within(silent).getAllByTestId(/^bot-reviews-silent-CR-/).map((r) => r.getAttribute('data-testid')))
+      .toEqual(['bot-reviews-silent-CR-1', 'bot-reviews-silent-CR-7']);
+  });
+
+  it('says once that some rows were not read live', async () => {
+    svc.reviews.mockResolvedValue(TABLE);
+    renderTable();
+    expect((await screen.findByTestId('bot-reviews-not-live')).textContent).toContain('could not be read just now');
+  });
+
+  it('says when nothing was reviewed', async () => {
     svc.reviews.mockResolvedValue({ days: 7, rows: [], counts: { reviewed: 0, need_you: 0, approve: 0, done: 0 } });
     renderTable();
     expect((await screen.findByTestId('bot-reviews-none')).textContent).toBe('No change reviewed in the last 7 days.');

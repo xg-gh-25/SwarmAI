@@ -11,7 +11,7 @@ test('the Inbox Bot starts once its goal is written in Settings', { tag: '@start
     await page.getByTestId('nav-bots').click();
     await expect(page.getByTestId('bots-overlay')).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId('bot-status')).toBeHidden();
-    await expect(page.getByTestId('bots-item-inbox')).toContainText('Working');
+    await expect(page.getByTestId('bots-row-dot-inbox')).toHaveAttribute('aria-label', 'Working');
     return;
   }
   await page.getByTestId('nav-bots').click();
@@ -28,5 +28,5 @@ test('the Inbox Bot starts once its goal is written in Settings', { tag: '@start
   await expect(page.getByTestId('bot-goal-current')).toHaveText('Everyone who waits on my reply gets one.');
   // working: no status line, and the left list says so
   await expect(page.getByTestId('bot-status')).toBeHidden();
-  await expect(page.getByTestId('bots-item-inbox')).toContainText('Working');
+  await expect(page.getByTestId('bots-row-dot-inbox')).toHaveAttribute('aria-label', 'Working');
 });

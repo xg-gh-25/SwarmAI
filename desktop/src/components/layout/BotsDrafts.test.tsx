@@ -90,7 +90,7 @@ describe('adding a Bot from a template', () => {
     fireEvent.click(within(meet).getByTestId('bot-template-add-meeting-prep'));
     await waitFor(() => expect(bots.addFromTemplate).toHaveBeenCalledWith('meeting-prep'));
     expect(await screen.findByTestId('bot-draft-meeting-prep')).toBeTruthy();
-    expect(screen.getByTestId('bots-item-meeting-prep').textContent).toContain('Draft');
+    expect(screen.getByTestId('bots-row-dot-meeting-prep').getAttribute('aria-label')).toContain('Draft');
   });
 });
 

@@ -3,8 +3,8 @@
  * mocked Bots and Inbox services.
  *
  * Invariants under test:
- *   - a collapsed Bot row shows what waits (attention_count) and its headline measure with
- *     its change, coloured by trend; a row without them shows only its status;
+ *   - a collapsed Bot row is one line: a status dot coloured by what the status means, its
+ *     name and what waits (attention_count); its headline is on 周报, not in the list;
  *   - 周报's week picker shows a sent report's own rows and when it was sent, without a
  *     read, and goes back to the live table;
  *   - the Add page's "build one in chat" puts the fixed request (in the UI language) into
@@ -101,8 +101,8 @@ const serve = (cards: BotCard[], ...pages: BotDetail[]) => {
   bots.detail.mockImplementation(async (id) => pages.find((p) => p.id === id) ?? pages[0]);
 };
 
-describe('a collapsed Bot row says what waits and how its headline moved', () => {
-  it('shows the count and the headline with its change, coloured by trend', async () => {
+describe('a collapsed Bot row is one line: its status dot, its name and what waits', () => {
+  it('shows the count beside the name and no headline (that is the weekly report\'s)', async () => {
     serve([card(INBOX_BOT), card(OTHER, {
       attention_count: 3,
       headline: { measure: 'handled_by_hand_share', unit: 'share', baseline: 0.93, current: 0.61,
@@ -111,34 +111,23 @@ describe('a collapsed Bot row says what waits and how its headline moved', () =>
     renderBots();
     const row = await screen.findByTestId('bots-item-mail-bot');
     expect(within(row).getByTestId('bots-row-count-mail-bot').textContent).toBe('3');
-    const line = within(row).getByTestId('bots-row-headline-mail-bot');
-    expect(line.textContent).toContain('61%');
-    const change = within(row).getByTestId('bots-row-change-mail-bot');
-    expect(change.textContent).toContain('-32 pts vs baseline');
-    expect(change.getAttribute('data-trend')).toBe('better');
-    expect(change.className).toContain('--color-status-success');
+    expect(row.textContent).toBe('Mail Bot3');
+    expect(within(row).getByTestId('bots-row-dot-mail-bot').getAttribute('data-status')).toBe('idle');
   });
 
-  it('a row without them shows only its status; an unknown count shows no number', async () => {
+  it('an unknown count shows no number', async () => {
     serve([card(INBOX_BOT), card(OTHER, { attention_count: null, headline: null })], INBOX_BOT, OTHER);
     renderBots();
     const row = await screen.findByTestId('bots-item-mail-bot');
     expect(within(row).queryByTestId('bots-row-count-mail-bot')).toBeNull();
-    expect(within(row).queryByTestId('bots-row-headline-mail-bot')).toBeNull();
-    expect(within(row).getByTestId('bots-row-summary-mail-bot').textContent).toContain('Working');
+    expect(within(row).getByTestId('bots-row-dot-mail-bot').getAttribute('aria-label')).toBe('Working');
   });
 
-  it('a last-week comparison of a duration says so, in its unit', async () => {
-    serve([card(INBOX_BOT), card(OTHER, {
-      attention_count: 0,
-      headline: { measure: 'stored_p90_s', unit: 'seconds', baseline: null, current: 300, compare: 'last_week',
-        delta: 60, trend: 'worse' },
-    })], INBOX_BOT, OTHER);
+  it('colours the dot by what the status means: grey when it is simply not running', async () => {
+    serve([card(INBOX_BOT), card(OTHER, { status: 'not_started' })], INBOX_BOT, OTHER);
     renderBots();
-    const change = await screen.findByTestId('bots-row-change-mail-bot');
-    expect(change.textContent).toContain('+60 s vs last week');
-    expect(change.className).toContain('--color-status-error');
-    expect(screen.queryByTestId('bots-row-count-mail-bot')).toBeNull();
+    const dot = await screen.findByTestId('bots-row-dot-mail-bot');
+    expect(dot.getAttribute('style')).toContain('--color-text-dim');
   });
 });
 

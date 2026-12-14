@@ -97,7 +97,9 @@ describe('BotsOverlay', () => {
 
     // a working Bot has no status line (the left list says it works); no tabs on the page
     expect(within(page).queryByTestId('bot-status')).toBeNull();
-    expect(screen.getByTestId('bots-item-inbox-bot').textContent).toContain('Working');
+    // one line per Bot: its status is the dot, named for a screen reader and on hover
+    expect(screen.getByTestId('bots-row-dot-inbox-bot').getAttribute('aria-label')).toBe('Working');
+    expect(screen.getByTestId('bots-item-inbox-bot').textContent).toBe('Inbox Bot');
     expect(within(page).queryAllByRole('tab')).toHaveLength(0);
 
     // its pages in the left list, 工作 first and open; only the open page is shown
@@ -433,20 +435,19 @@ describe('BotsOverlay — what waits for the person', () => {
     await waitFor(() => expect(svc.setGoal).toHaveBeenCalledWith('inbox-bot', 'Everyone waiting on me gets an answer.'));
   });
 
-  it('a failing Bot offers Resume', async () => {
-    const failing: BotDetail = { ...PAGE, status: 'failing', status_reason: 'its last 3 wakes failed: it waits until you resume it',
-      status_code: '', status_params: {} };
+  it('a failing Bot says why and that it retries by itself: nothing to resume', async () => {
+    const failing: BotDetail = { ...PAGE, status: 'failing', status_reason: 'its last 3 wakes failed',
+      status_code: 'failing', status_params: { streak: 3, last_reason: 'the model could not be reached' } };
     svc.list.mockResolvedValue([card(failing)]);
     svc.detail.mockResolvedValue(failing);
     svc.setPaused.mockResolvedValue(card(PAGE));
     renderBots();
-    // the status line says it failed and leads to the settings, where Resume is
-    expect((await screen.findByTestId('bot-status')).textContent).toContain('its last 3 wakes failed');
+    const status = await screen.findByTestId('bot-status');
+    expect(status.textContent).toContain('Its last 3 wakes failed (the model could not be reached). It tries again by itself');
+    expect(screen.getByTestId('bots-row-dot-inbox-bot').getAttribute('data-status')).toBe('failing');
     fireEvent.click(screen.getByTestId('bot-status-settings'));
-    const toggle = await screen.findByTestId('bot-pause-toggle');
-    expect(toggle.textContent).toBe('Resume');
-    fireEvent.click(toggle);
-    await waitFor(() => expect(svc.setPaused).toHaveBeenCalledWith('inbox-bot', false));
+    // only the person's own pause waits for them: a failing Bot offers Pause, not Resume
+    expect((await screen.findByTestId('bot-pause-toggle')).textContent).toBe('Pause');
   });
 
   it('a refetch with the same policy keeps what the person is typing', async () => {

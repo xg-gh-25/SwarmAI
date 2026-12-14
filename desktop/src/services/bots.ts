@@ -148,6 +148,11 @@ export interface ReviewFinding {
   /** the revision it was written on (a finding of an earlier revision may still be open) */
   revision: number | null;
   state: FindingState;
+  /** what the Bot wrote: a blocking comment, its review-level summary, or another comment
+   *  (absent from an older backend: the page falls back on `blocking`) */
+  kind?: 'blocking' | 'summary' | 'comment';
+  /** the replies under the comment, oldest first; null when they were not read */
+  replies?: Array<{ author: string; text: string }> | null;
 }
 
 /** One change a review Bot reviewed lately (GET /bots/{id}/reviews), its latest review. */
@@ -180,7 +185,8 @@ export interface ReviewedChange {
 export interface ReviewTable {
   days: number;
   rows: ReviewedChange[];
-  counts: { reviewed: number; need_you: number; approve: number; done: number };
+  counts: { reviewed: number; need_you: number; approve: number; done: number;
+    blocking?: number; blocking_open?: number; for_you?: number; summaries?: number; silent?: number };
 }
 
 export interface WakeRecord {
