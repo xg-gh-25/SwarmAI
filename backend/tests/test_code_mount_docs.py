@@ -345,3 +345,41 @@ def test_a_docs_mount_still_reads_every_text_file(tmp_path, store):
     assert _mount_keys(mid) == {f"mount:{mid}/plan.md", f"mount:{mid}/script.py",
                                 f"mount:{mid}/deck.html"}
     assert store.get_mount(mid)["index_version"] == lm.DOCS_INDEX_VERSION
+
+
+def test_a_docs_mount_reads_no_symlink_nor_a_file_under_a_linked_folder(tmp_path, store):
+    docs = tmp_path / "notes"
+    (docs / "sub").mkdir(parents=True)
+    (docs / "real.md").write_text("# Real\n\nordinary notes\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.md").write_text(f"TOKEN={SKIPPED_WORD}\n")
+    (docs / "linked.md").symlink_to(outside / "secret.md")
+    (docs / "sub" / "far").symlink_to(outside, target_is_directory=True)
+    mid = store.add_mount(scope="GLOBAL", path=str(docs), kind="docs")
+    index_docs_mount(store, mid)
+    assert _mount_keys(mid) == {f"mount:{mid}/real.md"}
+
+
+@pytest.mark.parametrize("change", ["disable", "unmount", "disable-enable"])
+def test_a_docs_mount_disabled_or_unmounted_while_indexing_leaves_no_chunk(tmp_path, store, monkeypatch, change):
+    import core.knowledge_store as ks
+    docs = tmp_path / "notes"
+    docs.mkdir()
+    (docs / "a.md").write_text("# A\n\nordinary notes\n")
+    mid = store.add_mount(scope="GLOBAL", path=str(docs), kind="docs")
+    real = ks.index_text_items
+
+    def racing(kstore, prefix, items):
+        out = real(kstore, prefix, items)
+        if change == "unmount":
+            store.delete_mount(mid)
+        else:
+            store.set_enabled(mid, False)
+            if change == "disable-enable":
+                store.set_enabled(mid, True)
+        return out
+    monkeypatch.setattr(ks, "index_text_items", racing)
+    out = index_docs_mount(store, mid)
+    assert out["status"] == ("unmounted" if change == "unmount" else "disabled")
+    assert _mount_keys(mid) == set()

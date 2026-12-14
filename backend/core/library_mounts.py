@@ -1247,6 +1247,16 @@ def _skipped_in_mount(rel: Path) -> bool:
     return any(part in _DOCS_SKIP_DIRS for part in rel.parts) or _not_content(rel.name)
 
 
+def _through_link(root: Path, rel: Path) -> bool:
+    """Whether *rel* under *root*, or any folder between them, is a symbolic link."""
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
 def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
     """Index a docs-kind mount's REAL text content into the shared Knowledge FTS5,
     at mount time — no LLM, no chat, no briefing step (run_3f837bdd, option B1).
@@ -1271,7 +1281,9 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
       is cheap and idempotent; stale files' chunks are pruned via remove_mount_chunks
       for keys no longer present.
     - bounded walk (skip vendored dirs, dotfiles, lock files and backup copies —
-      ``_not_content`` — and cap files) so a huge dir can't hang.
+      ``_not_content`` — and cap files) so a huge dir can't hang; a symbolic link, or
+      a file under a linked folder, is never read (it can point at a secret outside
+      the mount).
     - mark_synced ONLY when chunks were written (honesty, run_139d7652): an
       empty/all-binary dir returns 'indexed_empty' WITHOUT stamping last_synced, so
       the UI badge reads it as not-recall-reachable.
@@ -1295,9 +1307,12 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
     def _items():
         walked = 0
         for p in sorted(src.rglob("*")):
-            if _skipped_in_mount(p.relative_to(src)):
+            rel_path = p.relative_to(src)
+            if _skipped_in_mount(rel_path):
                 continue
-            if not p.is_file():
+            # a link (or a file reached through a linked folder) is never read: it can
+            # point anywhere, a secret outside the mount included (the code mount's rule)
+            if _through_link(src, rel_path) or not p.is_file():
                 continue
             walked += 1
             if walked > _DOCS_SCAN_CAP:
@@ -1335,6 +1350,7 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
         if row is None or row["kind"] != "docs":
             return {"status": "skipped_non_docs", "chunks": 0}
         started = _index_started_stamp()
+        toggles = row["enabled_changes"]
         # Each document is read in a process of its own (seconds each), so one read
         # before is not read again while its mtime is unchanged: documents.json holds
         # each one's mtime and whether it gave text. A different DOCS_INDEX_VERSION
@@ -1355,6 +1371,17 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
             stats = index_text_items(kstore, key_prefix, _items())
         documents_path.parent.mkdir(parents=True, exist_ok=True)
         documents_path.write_text(json.dumps(documents), encoding="utf-8")
+        # Unmount and disable clear a mount's chunks without this lock: one that landed
+        # while this index ran left the chunks above behind (index_code_mount's check).
+        now = store.get_mount(mount_id)
+        if (now is None or not now["enabled"] or now["kind"] != "docs"
+                or now["enabled_changes"] != toggles):
+            _remove_mount_knowledge_chunks(mount_id)
+            if now is not None:
+                store.forget_index(mount_id)
+            return {"status": "unmounted" if now is None
+                    else "skipped_non_docs" if now["kind"] != "docs" else "disabled",
+                    "chunks": 0}
     total_chunks, seen_keys = stats["written"], stats["files"]
 
     if total_chunks > 0 or seen_keys:
