@@ -1813,8 +1813,11 @@ async def lifespan(app: FastAPI):
         async def _startup_worktree_sweep() -> None:
             await asyncio.sleep(25)
             try:
+                from core.executors import run_nav_action
                 from jobs.handlers.worktree_sweep import run_worktree_sweep
-                await asyncio.to_thread(run_worktree_sweep)
+                # minutes of git (bundles, the session worktrees' landed checks): off the
+                # default pool the event loop schedules /health on
+                await run_nav_action(run_worktree_sweep)
             except Exception:  # noqa: BLE001
                 logger.warning("startup worktree sweep failed", exc_info=True)
         asyncio.create_task(_startup_run_recovery())

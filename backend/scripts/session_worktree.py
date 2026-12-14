@@ -30,9 +30,15 @@ When another session has uncommitted edits in the same checkout
   A branch whose content is already in the base (``_content_in_base``: a squash landing
   such as a Hive run's return-land put it there as a new commit) is not rebased: land
   answers ``landed: false, already_landed: true`` and moves nothing.
-- remove: removes the worktree and deletes its branch, only once the branch is merged
-  into the main checkout's branch (land first), or its content is already there
-  (``_content_in_base``). Never deletes unmerged work.
+- remove: removes the worktree and deletes its branch, only once ``landed`` proves the
+  branch's change is in the main checkout's branch (land first): its tip is an ancestor,
+  merging it changes nothing (``_content_in_base``), every commit's patch is there under
+  another SHA (``git cherry``), or the reverse of its whole diff applies to the base (a
+  squash landing the base changed elsewhere since). Before anything is removed the tip is
+  kept under ``refs/swarm-preserved/session-worktrees/landed/<UTC date>/<name>-<repo>``
+  in the main checkout (``preserve``), so a removal can be undone; the daemon's hourly
+  sweep removes worktrees the same way (core/session_worktree_sweep, ``retire``). Never
+  deletes work no ref holds.
 
 Output is one JSON object on stdout; exit 0 on success, 1 on a refusal, 2 on bad use.
 Not ``<worktree base>/worktrees``: that tree belongs to pipeline runs and its sweeper
@@ -45,7 +51,9 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -248,34 +256,224 @@ def _content_in_base(main: Path, branch: str, base: str) -> bool:
     return q.returncode == 0 and tree[0] == q.stdout.strip()
 
 
-def remove(path: str) -> dict:
-    wt, main, branch = _own_worktree(path)
-    base = _branch_of_main(main)
-    # the tip judged below: a squashed branch is deleted only at this tip (a commit made
-    # meanwhile keeps the branch)
-    tip = _out(main, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
-    # squashed: not an ancestor, so ``branch -d`` would refuse it; its content was checked
-    squashed = not _is_ancestor(main, tip, base)
-    if squashed and not _content_in_base(main, tip, base):
-        raise Refused(f"{branch} is not merged into {base}; land it first (nothing removed)")
+def _cherry_all_in_base(main: Path, tip: str, base: str) -> bool:
+    """Every commit of *tip* not in *base* has its patch in *base* under another SHA:
+    ``git cherry base tip`` prints only ``-`` lines (a branch rebased or cherry-picked
+    onto the base, then landed). No line, or git unable to answer, is False."""
+    p = _git(main, "cherry", base, tip)
+    lines = [ln for ln in (p.stdout or "").splitlines() if ln.strip()]
+    return p.returncode == 0 and bool(lines) and all(ln.startswith("- ") for ln in lines)
+
+
+def _reverse_applies(main: Path, tip: str, base: str) -> bool:
+    """The base already holds the branch's whole change: the reverse of ``git diff
+    <merge-base> <tip>`` applies cleanly to the base's tree, checked in a temporary index
+    (``read-tree base`` + ``apply --cached -R --check``), so no checkout, index or file
+    is touched. A squash landing the base changed elsewhere since passes; a change the
+    base lacks does not. An empty diff (the branch changes nothing) is True."""
+    mb = _git(main, "merge-base", base, tip)
+    if mb.returncode != 0 or not mb.stdout.strip():
+        return False
+    tmp = tempfile.mkdtemp(prefix="swarm-landed-")
+    try:
+        patch, idx = os.path.join(tmp, "change.patch"), os.path.join(tmp, "index")
+        d = _git(main, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
+                 "--no-textconv", f"--output={patch}", mb.stdout.strip(), tip)
+        if d.returncode != 0:
+            return False
+        if os.path.getsize(patch) == 0:
+            return True
+        env = {"GIT_INDEX_FILE": idx}
+        if _git(main, "read-tree", base, env=env).returncode != 0:
+            return False
+        return _git(main, "apply", "--cached", "-R", "--check", patch, env=env).returncode == 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+#: the proofs ``landed`` tries, in order
+PROOFS = ("ancestor", "merge", "cherry", "reverse")
+
+
+def landed(main: Path, tip: str, base: str) -> "str | None":
+    """Which proof shows the change of the commit *tip* is in the commit *base* (design
+    docs/design/2026-12-14-session-worktree-sweep.md §3.2): ``ancestor`` (tip is in the
+    base's history), ``merge`` (``_content_in_base``), ``cherry`` (every commit's patch is
+    in the base under another SHA), ``reverse`` (the reverse of the branch's whole diff
+    applies to the base). None when none holds: the branch counts as not landed. The one
+    judgment of "landed" for ``remove`` and the daemon's sweep."""
+    if _is_ancestor(main, tip, base):
+        return "ancestor"
+    if _content_in_base(main, tip, base):
+        return "merge"
+    if _cherry_all_in_base(main, tip, base):
+        return "cherry"
+    if _reverse_applies(main, tip, base):
+        return "reverse"
+    return None
+
+
+PRESERVED_PREFIX = "refs/swarm-preserved/session-worktrees/"
+_REF_PART = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def _ref_part(text: str) -> str:
+    """A name from disk as one safe ref component (no dot, slash or ``..``)."""
+    return (_REF_PART.sub("-", text).strip("-") or "x")[:80]
+
+
+def _state_dir() -> Path:
+    """``<app data dir>/session-worktree-sweep``: the sweep's lock and the list of main
+    checkouts that hold preserved refs (``recorded_repos``)."""
+    return rw._data_dir() / "session-worktree-sweep"
+
+
+def _repos_dir() -> Path:
+    return _state_dir() / "repos"
+
+
+def recorded_repos() -> "list[str]":
+    """The main checkouts ``preserve`` wrote a ref into (the sweep expires them there)."""
+    try:
+        text = (_repos_dir() / "list").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return sorted({ln.strip() for ln in text.splitlines() if ln.strip()})
+
+
+def _record_repo(main: Path) -> None:
+    from core.run_lock import RunLockTimeout, run_lock
+    d = _repos_dir()
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        with run_lock(d, timeout=30.0):
+            if str(main) in recorded_repos():
+                return
+            with open(d / "list", "a", encoding="utf-8") as f:
+                f.write(str(main) + "\n")
+    except (OSError, RunLockTimeout):
+        # the ref is written; only its expiry waits until the sweep sees this checkout
+        # again through one of its worktrees
+        pass
+
+
+def preserve(main: Path, commit: str, kind: str, name: str, repo: str,
+             now: "float | None" = None) -> str:
+    """Keep *commit* under ``refs/swarm-preserved/session-worktrees/<kind>/<UTC
+    date>/<name>-<repo>`` in *main* (*kind*: ``landed`` | ``unlanded``) → the ref. A ref
+    of that name holding another commit is never overwritten: a short SHA is added to the
+    name. Raises Refused when git cannot write it (nothing may be removed then)."""
+    if kind not in ("landed", "unlanded"):
+        raise ValueError(kind)
+    day = time.strftime("%Y-%m-%d", time.gmtime(time.time() if now is None else now))
+    ref = f"{PRESERVED_PREFIX}{kind}/{day}/{_ref_part(name)}-{_ref_part(repo)}"
+    for cand in (ref, f"{ref}-{commit[:12]}"):
+        have = _git(main, "rev-parse", "--verify", "-q", cand)
+        if have.returncode == 0:
+            if have.stdout.strip() == commit:
+                break
+            continue
+        if _git(main, "update-ref", cand, commit, "0" * len(commit)).returncode == 0:
+            break
+    else:
+        raise Refused(f"could not keep {commit[:12]} under {ref}; nothing removed")
+    _record_repo(Path(os.path.realpath(main)))
+    return cand
+
+
+def _work_tree_tree(wt: Path, tip: str) -> str:
+    """The tree of every unignored file of *wt* (tracked edits and untracked files; the
+    dependency links left out), built in a temporary index from *tip*
+    (``read-tree`` + ``add -A`` + ``write-tree``): the worktree's own index is untouched."""
+    fd, idx = tempfile.mkstemp(prefix="swarm-sw-idx-")
+    os.close(fd)
+    os.unlink(idx)
+    env = {"GIT_INDEX_FILE": idx}
+    try:
+        _out_env(wt, env, "read-tree", tip)
+        links = [d for d in rw.dep_links(wt) if os.path.lexists(wt / d) and not rw._ignored(wt, d)]
+        _out_env(wt, env, "add", "-A", "--", ".", *(f":(exclude){d}" for d in links))
+        return _out_env(wt, env, "write-tree")
+    finally:
+        if os.path.exists(idx):
+            os.unlink(idx)
+
+
+def _out_env(cwd, env, *args) -> str:
+    p = _git(cwd, *args, env=env)
+    if p.returncode != 0:
+        raise Refused((p.stderr or p.stdout).strip()[:500] or f"git {args[0]} failed")
+    return p.stdout.strip()
+
+
+def snapshot(wt: Path, tip: str) -> "tuple[str, str]":
+    """A commit of the worktree as it is on disk (its uncommitted edits and untracked
+    unignored files), whose parent is *tip* → (commit, tree), as
+    ``run_worktree.snapshot_to_ledger`` makes one. The commit is checked to hold that
+    tree. Raises Refused when it cannot be made."""
+    tree = _work_tree_tree(wt, tip)
+    commit = _out_env(wt, rw.RUN_SNAPSHOT_ID, "commit-tree", tree, "-p", tip,
+                      "-m", f"swarm: snapshot of session worktree {wt.parent.name}/{wt.name} "
+                            "before the sweep removed it")
+    if _out(wt, "rev-parse", "--verify", f"{commit}^{{tree}}") != tree:
+        raise Refused(f"the snapshot of {wt} does not hold its tree")
+    return commit, tree
+
+
+def _current_tip(main: Path, wt: Path, branch: "str | None") -> str:
+    ref = f"refs/heads/{branch}^{{commit}}" if branch else "HEAD^{commit}"
+    p = _git(main if branch else wt, "rev-parse", "--verify", "-q", ref)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def retire(main: Path, wt: Path, branch: "str | None", tip: str, kind: str, *,
+           keep: "str | None" = None, tree: "str | None" = None,
+           now: "float | None" = None) -> dict:
+    """Remove the session worktree *wt* and delete *branch* (None: a detached worktree),
+    judged at *tip*: the one removal path of ``remove`` and the sweep. In order: a branch
+    (or detached HEAD) that moved since it was judged is left alone (Refused); the commit
+    (*keep*, the snapshot commit, else *tip*) is kept under a preserved ref
+    (``preserve``); for a snapshot (*tree* its tree) the worktree must still hold exactly
+    that tree, checked this late so a file written since the snapshot stops the removal;
+    the dependency links are taken out without following them; then ``git worktree
+    remove`` (``--force`` only for a snapshot, whose every unignored file the snapshot
+    holds) and the branch is deleted only at *tip*."""
+    if _current_tip(main, wt, branch) != tip:
+        raise Refused(f"{branch or wt} moved since it was judged (a new commit); nothing removed")
+    ref = preserve(main, keep or tip, kind, wt.parent.name, wt.name, now=now)
+    if tree is not None and _work_tree_tree(wt, tip) != tree:
+        raise Refused(f"{wt} changed since its snapshot; nothing removed (the snapshot is "
+                      f"kept under {ref})")
     for rel in rw.dep_links(main):          # our links, so the worktree reads clean
         rw.unlink_entries(wt / rel, main / rel)
-    p = _git(main, "worktree", "remove", str(wt))
+    p = _git(main, "worktree", "remove", *(["--force"] if keep else []), str(wt))
     if p.returncode != 0:
         raise Refused((p.stderr or p.stdout).strip()[:500])
-    if squashed:
+    out = {"removed": str(wt), "preserved": ref}
+    if branch:
         p = _git(main, "update-ref", "-d", f"refs/heads/{branch}", tip)
         if p.returncode != 0:
             raise Refused(f"{branch} moved while it was being removed (a new commit): the worktree "
                           f"is removed, the branch is kept; land it, then remove it with "
                           f"`git branch -d {branch}`")
-    else:
-        _out(main, "branch", "-d", "-q", branch)
+        out["branch_deleted"] = branch
     try:
         wt.parent.rmdir()
     except OSError:
         pass
-    return {"removed": str(wt), "branch_deleted": branch}
+    return out
+
+
+def remove(path: str) -> dict:
+    wt, main, branch = _own_worktree(path)
+    base = _branch_of_main(main)
+    # the commits judged below: the branch is deleted only at this tip (a commit made
+    # meanwhile keeps it), and landed is asked against one pinned base commit
+    tip = _out(main, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+    target = _out(main, "rev-parse", "--verify", f"refs/heads/{base}^{{commit}}")
+    if landed(main, tip, target) is None:
+        raise Refused(f"{branch} is not merged into {base}; land it first (nothing removed)")
+    return retire(main, wt, branch, tip, "landed")
 
 
 def main(argv=None) -> int:

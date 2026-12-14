@@ -16,7 +16,7 @@ gate and the daemon sweep call it. Invariants:
 Key public symbols: ``WorktreeError``, ``wt_root``, ``wt_path``, ``branch_ref``,
 ``create``, ``validate``, ``change_tree``,
 ``untracked_new_files``, ``changed_paths``, ``sync``, ``land``, ``release``,
-``snapshot_to_ledger``, ``sweep``, ``mark``, ``diff_since``, ``own_isolated_run``,
+``snapshot_to_ledger``, ``sweep``, ``purge_quarantine``, ``mark``, ``diff_since``, ``own_isolated_run``,
 ``own_isolated_runs``,
 ``run_for_path``, ``active_worktree_roots``, ``last_activity``.
 """
@@ -2070,6 +2070,70 @@ def _quarantine(d: Path, report: dict) -> None:
         report["errors"].append(f"quarantine {d}: {exc}")
 
 
+QUARANTINE_KEEP_DAYS = 30
+_QUARANTINE_TS = re.compile(r"-(\d{9,11})$")
+
+
+def _holds_git(d: Path) -> bool:
+    """A ``.git`` (folder, file or link) anywhere in the tree under *d*, never following a
+    link; a folder that cannot be read counts as holding one (fail closed: the purge
+    must never delete a checkout it could not look into). Iterative, so no depth of
+    nesting can exhaust the stack."""
+    stack = [str(d)]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                entries = list(it)
+        except OSError:
+            return True
+        for e in entries:
+            if e.name == ".git":
+                return True
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+            except OSError:
+                return True
+    return False
+
+
+def purge_quarantine(q: "str | Path", now: "float | None" = None,
+                     keep_days: int = QUARANTINE_KEEP_DAYS
+                     ) -> "tuple[list[str], list[str], list[str]]":
+    """Delete the entries of the quarantine folder *q* that went in more than *keep_days*
+    ago, by the time stamp ``_quarantine`` put at the end of the name (an entry without
+    one is left: nothing says when it came). A link is removed as a link, a folder
+    without following any link in it → (purged, kept, errors). A folder holding a git
+    checkout (``_holds_git``) is never deleted: it can hold the only copy of commits or
+    uncommitted work, so it is kept and named in *kept*. The worktree roots are
+    SwarmAI's own folders (core/worktree_base), so what else was quarantined there is a
+    session's or a run's leftover (logs, a venv), never a person's file (design
+    docs/design/2026-12-14-session-worktree-sweep.md §3.5)."""
+    now = time.time() if now is None else now
+    q = Path(q)
+    purged: "list[str]" = []
+    kept: "list[str]" = []
+    errors: "list[str]" = []
+    if os.path.islink(q) or not q.is_dir():
+        return purged, kept, errors
+    for e in sorted(q.iterdir()):
+        m = _QUARANTINE_TS.search(e.name)
+        if not m or now - int(m.group(1)) <= keep_days * 86400:
+            continue
+        try:
+            if e.is_symlink() or not e.is_dir():
+                os.unlink(e)
+            elif _holds_git(e):
+                kept.append(f"{e}: holds a git checkout; never deleted by the sweep")
+                continue
+            else:
+                shutil.rmtree(e)
+            purged.append(str(e))
+        except (OSError, RecursionError) as exc:   # a tree too deep for rmtree is reported
+            errors.append(f"purge {e}: {type(exc).__name__}: {str(exc)[:200]}")
+    return purged, kept, errors
+
+
 def _iso_ts(v) -> float:
     try:
         return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
@@ -2156,6 +2220,10 @@ def _sweep(workspace, owner_active, now, release_orphans) -> dict:
             drop_stamp_only_dir(rd.name, workspace)   # the next pipeline_v1.py call re-arms an idle run
     _sweep_branches(runs, report)
     _purge_ledgers(now, report)
+    purged, kept, errs = purge_quarantine(root / ".quarantine", now)
+    report["quarantine_purged"] = purged
+    report["kept"] += kept
+    report["errors"] += errs
     return report
 
 
