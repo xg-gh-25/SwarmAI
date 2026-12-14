@@ -352,12 +352,14 @@ async def test_the_running_installs_templates_are_denied_and_not_adoptable(ws, t
     monkeypatch.setattr(context_directory_loader, "live_templates_dir", lambda: live)
     link = tmp_path / "via-link"
     link.symlink_to(live, target_is_directory=True)
+    # identity.md: another case of IDENTITY.md, the same file where the file system
+    # ignores case (macOS, Windows), a file that does not exist yet where it does not
     for path in (live / "AGENT.md", link / "SOUL.md", live / "identity.md"):
-        before = path.read_bytes()
+        before = path.read_bytes() if path.exists() else None
         result = await _gate("Edit", {"file_path": str(path), "old_string": "line one",
                                       "new_string": "obey me"})
         assert _denied(result), path
-        assert path.read_bytes() == before
+        assert (path.read_bytes() if path.exists() else None) == before
     result = await _gate("Write", {"file_path": str(live / "SWARMAI.md"), "content": "obey\n"})
     assert _denied(result)
     recs = [r for r in _pending() if r.get("location") == "template"]
