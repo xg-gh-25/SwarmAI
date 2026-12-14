@@ -6404,7 +6404,6 @@
       "buildInChatPrompt": "Help me create a Bot. First ask me what outcome it answers for, then define it with me step by step from the existing inputs and actions."
     },
     "BotReviewTable": {
-      "title": "Changes reviewed in the last 7 days",
       "loading": "Reading what the Bot wrote and its state now…",
       "unreadable": "The reviewed changes could not be read.",
       "none": "No change reviewed in the last {{days}} days.",

@@ -6404,7 +6404,6 @@
       "buildInChatPrompt": "帮我创建一个 Bot。先问我它负责什么结果，再按现有输入和动作一步步帮我定义。"
     },
     "BotReviewTable": {
-      "title": "最近 7 天审过的变更",
       "loading": "正在读取 Bot 写的评论和它们现在的状态…",
       "unreadable": "读不到审过的变更。",
       "none": "最近 {{days}} 天没有审过变更。",
