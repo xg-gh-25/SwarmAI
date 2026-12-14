@@ -2875,7 +2875,8 @@
       "user_race": "看改动",
       "writer_unknown": "看改动",
       "context_staged": "采纳或丢弃",
-      "brain_skill_copy": "保留还是放弃"
+      "brain_skill_copy": "保留还是放弃",
+      "ship_hold": "放行或撤回"
     },
     "notLanded": "没能送进对话：先打开一个对话再试。",
     "staged": {

@@ -103,7 +103,7 @@ describe('NeedYouOverlay — data', () => {
 
 describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
   beforeEach(() => fetchAttention.mockReset());
-  const PERSON = { ...ITEM, id: 'p1', source: 'governance', title: 'A rule proposal', summary: 'One dispatch for independent work',
+  const PERSON = { ...ITEM, id: 'p1', source: 'governance', title: 'One dispatch for independent work', summary: 'Seen 3 times · SwarmAI suggests a new rule',
     detail: 'Seen 3 times', handler: 'person', since: null, dispatch: { message: 'explain the rule', context: { kind: 'governance' } } };
   const AGENT = { ...ITEM, id: 'g1', handler: 'agent', summary: 'Evening scan · failed 3 runs in a row', detail: 'timeout',
     dispatch: { message: 'fix the job', context: { kind: 'job' } } };

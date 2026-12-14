@@ -125,8 +125,11 @@ export function NeedYouContent({ onDispatch: dispatchPrompt, close, onContinue }
 }
 
 /** The thing an item is about: its summary (which thing), else its title; a summary that
- *  only repeats the detail (a CDF stall) gives way to the title. */
+ *  only repeats the detail (a CDF stall) gives way to the title, and so does a rule
+ *  proposal's (its summary is how often it was seen). */
 function thingOf(it: AttentionEntry): string {
+  // a rule proposal's title is the rule; its summary only says how often it was seen
+  if (it.dispatch?.context?.kind === 'governance') return it.title;
   return it.summary && it.summary !== it.detail ? it.summary : it.title;
 }
 

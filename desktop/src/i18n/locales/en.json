@@ -2875,7 +2875,8 @@
       "user_race": "Check the change",
       "writer_unknown": "Check the change",
       "context_staged": "Adopt or discard",
-      "brain_skill_copy": "Keep or let go"
+      "brain_skill_copy": "Keep or let go",
+      "ship_hold": "Let it be pushed or revert"
     },
     "notLanded": "Couldn't reach a chat tab: open one and try again.",
     "staged": {

@@ -128,6 +128,20 @@ describe('escalation', () => {
   });
 });
 
+describe('card titles and asks', () => {
+  it("a rule proposal's card is titled by the rule, not by how often it was seen", async () => {
+    show(item('governance:GC2', 'governance', { kind: 'governance', proposal_id: 'GC2' },
+      { title: 'Read the config first', summary: 'Seen 3 times · SwarmAI suggests a new rule', detail: 'checked' }));
+    const card = await screen.findByTestId('needs-you-card');
+    expect(card.querySelector('span[title]')).toHaveTextContent('Read the config first');
+  });
+
+  it('a held push says what it needs', async () => {
+    show(item('ship:ship_hold:l2', 'ship', { kind: 'ship_hold', repo: '/r', branch: 'main', landing: 'l2' }));
+    expect(await screen.findByTestId('needs-you-ask')).toHaveTextContent(en.needYou.ask.ship_hold);
+  });
+});
+
 describe('governance', () => {
   const GOV = item('governance:GC1', 'governance', { kind: 'governance', proposal_id: 'GC1', rule: 'Read before writing',
     checked: 'AGENT R15', evidence: ['e1', 'e2', 'e3'] }, { brain: null });
