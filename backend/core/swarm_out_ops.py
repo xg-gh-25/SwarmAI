@@ -264,6 +264,9 @@ _STATIC: "tuple[Op, ...]" = (
     _op("hive.serve.brain_install", "PUT", f"{_HV}/brains/{{brain}}", (HOST,), "change"),
     _op("hive.serve.brain_list", "GET", f"{_HV}/brains", (HOST,), "read"),
     _op("hive.serve.repo", "PUT", f"{_HV}/repos", (HOST,), "change"),
+    # the toolkit's build workspace providers, pushed to an SSH machine Hive (core/toolkit_sync)
+    _op("hive.serve.toolkit_install", "PUT", f"{_HV}/toolkit", (HOST,), "change"),
+    _op("hive.serve.toolkit_state", "GET", f"{_HV}/toolkit", (HOST,), "read"),
     _op("hive.serve.work", "POST", f"{_HV}/work", (HOST,), "change"),
     _op("hive.serve.work_order", "GET", f"{_HV}/work/{{work_id}}", (HOST,), "read"),
     # a work order's check record (scripts/task_checks), read by the Host for the

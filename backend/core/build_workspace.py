@@ -29,21 +29,36 @@ directory, with a bound against a hang: ``prepare`` 900 s, ``list`` / ``remove``
   failure (the provider refuses when ``src/`` holds anything that is not a link).
 
 Owners: ``r-<run id>`` for a run; ``s-<name>-<repo key>-<8 hex>`` for a session worktree,
-one per repository (``<root>/<name>/<repo key>``; the hex keeps two of them apart).
+one per repository (``<root>/<name>/<repo key>``; the hex keeps two of them apart);
+``t-<work id>`` for a dispatched task's clones on a Hive and ``t-<work id>-b<n>`` for the
+clones its failed checks run on once more at the base (scripts/task_checks; design
+docs/design/2026-12-14-build-workspace-on-ssh-hives.md §2.3).
+
+On a Hive the repositories are the work order's: each entry of the order carries its
+binding's contract as the Host wrote it (core/task_spec ``contract``), and ``ensure_task``
+(a task's clones) and a pipeline run made on one of those clones use that contract, never
+a binding looked up on the Hive (two Brains may bind one repository). A provider there
+gets only ``PATH``, ``HOME`` and ``LANG`` of the daemon's environment (``_provider_env``):
+the toolkit came from the Host (core/toolkit_sync) and needs nothing of the daemon's own.
 
 Entry points: ``ensure_engine`` / ``ensure_run`` / ``ensure_session`` (the one entry,
-``scripts/build_workspace.py ensure``), which hold no run lock (only a per-owner try-lock,
+``scripts/build_workspace.py ensure``) and ``ensure_task`` (scripts/task_checks), which
+hold no run lock (only a per-owner try-lock,
 so two ensures of one owner never run prepare at once and a sweep never removes an owner
 while its prepare runs). Results go to the run's ``artifacts/build-dirs.json`` or
 ``<app data>/build-dirs/<owner>.json``; they are for the agent only (``next`` shows them,
 nothing decides on them) and never under ``WT_ROOT/<run>/``, which the sweep quarantines.
 ``reconcile`` is the one cleanup, called by the daemon's worktree sweep outside every lock:
-an owner with no live run (a run record and a worktree under ``WT_ROOT/<run>/``) or no
-session worktree left is removed, and its results file deleted; a remove that fails is
+an owner with no live run (a run record and a worktree under ``WT_ROOT/<run>/``), no
+session worktree left or no work order left (a ``t-`` owner: the order's release, or the
+order sweep after its retention, removed it) is removed, and its results file deleted
+(a task's lives in the order's checks directory, which the release removed); a base's
+owner is also removed by the check run that made it, at its end (``remove_owner``); a remove that fails is
 recorded for Needs You (``remove_failures``), and nothing here deletes a provider's folder
 itself.
 
 Public: ``providers()``, ``ensure_engine``, ``ensure_run``, ``ensure_session``,
+``ensure_task``, ``task_matched``, ``task_owner``, ``remove_owner``, ``read_build_dirs``,
 ``run_needs_ensure``, ``run_build_dirs``, ``reconcile``, ``remove_failures``,
 ``RESULT_FILE``, ``OWNER_RE``, ``AUTO_ATTEMPTS_PER_STAGE``.
 """
@@ -69,7 +84,11 @@ REASON_MAX = 200
 OUTPUT_MAX = 2000
 RESULT_FILE = "build-dirs.json"
 FAILURES_FILE = "remove-failures.json"
-OWNER_RE = re.compile(r"^[rs]-[A-Za-z0-9._-]{1,200}$")
+OWNER_RE = re.compile(r"^[rst]-[A-Za-z0-9._-]{1,200}$")
+#: a task's owner, ``t-<work id>`` or a base's ``t-<work id>-b<n>``
+_TASK_OWNER_RE = re.compile(r"^t-(so_[0-9a-f]{12})(?:-b[0-9]{1,20})?$")
+#: the daemon's variables a provider on a Hive gets (``_provider_env``)
+PROVIDER_ENV_KEEP = ("PATH", "HOME", "LANG")
 _RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_]{1,64}$")
 _PATH_MAX = 4096
 
@@ -173,13 +192,22 @@ def _toolkit_cwd() -> Optional[str]:
         return None
 
 
+def _provider_env() -> Optional[dict[str, str]]:
+    """The environment a provider runs with: on a Hive only ``PROVIDER_ENV_KEEP`` of the
+    daemon's (none of its own credentials or settings reach a program of the toolkit),
+    elsewhere None (the person's own daemon, the person's own toolkit: as it is)."""
+    if os.environ.get("SWARMAI_MODE") != "hive":
+        return None
+    return {k: os.environ[k] for k in PROVIDER_ENV_KEEP if k in os.environ}
+
+
 def _exec(argv: list[str], stdin: str, timeout: float) -> "tuple[Optional[int], str, str]":
     """Run *argv* (no shell) with *stdin*: (exit code, stdout, stderr), or (None, "", why)
     when it could not start or did not end within *timeout* (its process group is killed)."""
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, cwd=_toolkit_cwd(),
-                                start_new_session=True)
+                                env=_provider_env(), start_new_session=True)
     except (OSError, ValueError) as exc:
         return None, "", f"could not start: {type(exc).__name__}: {exc}"
     try:
@@ -331,6 +359,22 @@ def run_owner(run_id: str) -> str:
     return f"r-{run_id}"
 
 
+def _order_contract(project_dir: Path, main: "str | Path") -> Optional[dict]:
+    """On a Hive: the contract the work order sent for the clone *main* (a pipeline run's
+    repository is one the task carried), else None."""
+    from core import hive_workspace
+    try:
+        return hive_workspace.contract_of_clone(Path(project_dir).parent.parent, main)
+    except Exception as exc:  # noqa: BLE001 — an unreadable order gives no contract
+        logger.debug("build workspace: order contract of %s unread (%s)", main, exc)
+        return None
+
+
+def _run_contract(project_dir: Path, main: "str | Path") -> Optional[dict]:
+    c = _order_contract(project_dir, main)
+    return c if c is not None else _contract_in(project_dir, main)
+
+
 def _run_entries(run_id: str, project_dir: Path, repos: Mapping[str, str],
                  with_contract: bool = True) -> list[dict]:
     from core.run_worktree import WorktreeError, wt_path
@@ -348,7 +392,7 @@ def _run_entries(run_id: str, project_dir: Path, repos: Mapping[str, str],
         if prof is None:
             continue
         out.append({"name": name, "worktree": wt, "profile": prof,
-                    "contract": _contract_in(project_dir, main) if with_contract else None})
+                    "contract": _run_contract(project_dir, main) if with_contract else None})
     return out
 
 
@@ -487,6 +531,90 @@ def ensure_session(path: "str | Path") -> dict:
     return _ensure(owner, entries, session_result_file(owner))
 
 
+# ── a dispatched task's clones on a Hive ─────────────────────────────────────
+def task_owner(work_id: str, base: Optional[int] = None) -> str:
+    """``t-<work id>``, or ``t-<work id>-b<n>`` for the base clones of one check call."""
+    return f"t-{work_id}" if base is None else f"t-{work_id}-b{int(base)}"
+
+
+def _task_entries(repos: list[dict]) -> list[dict]:
+    """The entries of *repos* (``{"name", "worktree", "contract"}``) a provider builds:
+    one that carries a contract (a JSON object) and whose clone's origin a profile with a
+    ``workspace`` provider matches."""
+    if not providers():
+        return []
+    out = []
+    for r in repos:
+        if not isinstance(r.get("contract"), dict) or not Path(str(r.get("worktree"))).is_dir():
+            continue
+        prof = _profile_for(r["worktree"])
+        if prof is not None:
+            out.append({"name": r["name"], "worktree": Path(r["worktree"]), "profile": prof,
+                        "contract": r["contract"]})
+    return out
+
+
+def task_matched(repos: list[dict]) -> list[str]:
+    """The names of *repos* ``ensure_task`` makes a build dir for."""
+    return [e["name"] for e in _task_entries(repos)]
+
+
+def ensure_task(*, owner: str, repos: list[dict], result: "str | Path") -> dict:
+    """``prepare`` for a dispatched task's clones on a Hive (*repos*: ``{"name",
+    "worktree", "contract"}``, the contract as the work order carries it, never a binding
+    read here); results in *result*. ``profiles``: the providers it called (what
+    ``remove_owner`` removes the owner from). Nothing runs for a repository without a
+    contract or that no provider matches."""
+    if not OWNER_RE.fullmatch(owner or "") or not owner.startswith("t-"):
+        raise ValueError(f"{owner!r} is not a task's owner")
+    entries = _task_entries(repos)
+    out = _ensure(owner, entries, Path(result))
+    out["profiles"] = sorted({e["profile"].name for e in entries})
+    return out
+
+
+def read_build_dirs(result: "str | Path", worktrees: Mapping[str, "str | Path"]) -> dict[str, dict]:
+    """{name: {"build_dir"} | {"reason"}} recorded in *result* for each of *worktrees*
+    (name -> the worktree or clone), each build dir checked again now; a name with no row
+    is left out."""
+    rows = _read(Path(result)).get("repos")
+    if not isinstance(rows, dict):
+        return {}
+    out: dict[str, dict] = {}
+    for name, wt in worktrees.items():
+        row = rows.get(name)
+        if not isinstance(row, dict):
+            continue
+        if "build_dir" in row:
+            out[name] = ({"build_dir": row["build_dir"]} if valid_build_dir(row["build_dir"], wt)
+                         else {"reason": "its build directory is no longer a link to the clone"})
+        else:
+            out[name] = {"reason": clean_line(row.get("reason")) or "unknown"}
+    return out
+
+
+def remove_owner(owner: str, profiles: Optional[list[str]] = None) -> Optional[str]:
+    """``remove --owner`` of *owner* by each provider named in *profiles* (all of them
+    with None); why one failed, or None. An owner whose ensure runs at the moment is
+    left (said); ``reconcile`` removes what is left once the owner is no longer live."""
+    from core.run_lock import try_run_lock
+    if not OWNER_RE.fullmatch(owner or ""):
+        return f"{owner!r} is not an owner"
+    failed = []
+    for prof in providers():
+        if profiles is not None and prof.name not in profiles:
+            continue
+        with try_run_lock(_lock_dir(owner)) as got:
+            if not got:
+                failed.append(f"{prof.name}: an ensure of {owner} is running")
+                continue
+            rc, out, err = _exec([*shlex.split(prof.workspace.remove), "--owner", owner], "",
+                                 REMOVE_TIMEOUT_S)
+        if rc != 0:
+            failed.append(f"{prof.name}: " + _failed("remove", rc, out, err))
+    return clean_line("; ".join(failed), OUTPUT_MAX) or None
+
+
 # ── reconcile (the daemon sweep) ─────────────────────────────────────────────
 def _failures_path() -> Path:
     return state_dir() / FAILURES_FILE
@@ -528,7 +656,27 @@ def _live_session_owners() -> set[str]:
     return out
 
 
+def _live_task_ids() -> set[str]:
+    """The work ids of the orders this Hive holds (none elsewhere): their ``t-`` owners
+    are live (core/hive_workspace: an order's release or its retention sweep ends it)."""
+    from core import hive_workspace
+    try:
+        return set(hive_workspace.order_ids())
+    except Exception as exc:  # noqa: BLE001 — unreadable orders: every task owner is kept
+        logger.warning("build workspace: work orders not read (%s); task owners kept", exc)
+        return {"*"}
+
+
+def _task_live(owner: str, ids: set[str]) -> bool:
+    m = _TASK_OWNER_RE.fullmatch(owner)
+    if m is None:
+        return False                    # not a task's owner shape: no order can hold it
+    return "*" in ids or m.group(1) in ids
+
+
 def _drop_result(owner: str, run_dirs: Mapping[str, Path]) -> None:
+    if owner.startswith("t-"):
+        return                          # in the order's checks directory, gone with it
     if owner.startswith("r-"):
         d = run_dirs.get(owner[2:])
         target = result_file(d) if d is not None else None
@@ -572,8 +720,9 @@ def reconcile(workspace: "str | Path") -> dict:
             failures.pop(key)               # removed some other way since
         live_runs, run_dirs = _live_run_owners(workspace)     # judged after the list
         live = live_runs | _live_session_owners()
+        tasks = _live_task_ids() if any(o.startswith("t-") for o in owners) else set()
         for owner in owners:
-            if owner in live:
+            if owner in live or (owner.startswith("t-") and _task_live(owner, tasks)):
                 report["kept"].append(owner)
                 continue
             with try_run_lock(_lock_dir(owner)) as got:

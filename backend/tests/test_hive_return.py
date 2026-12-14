@@ -447,17 +447,48 @@ def _upstream_moves(w, tmp_path) -> str:
     return up
 
 
-def test_commits_built_on_upstream_work_the_host_has_not_pulled_are_refused(world, monkeypatch, tmp_path):
+def test_commits_built_on_upstream_work_the_host_has_not_pulled_fast_forward_a_clean_main(world, monkeypatch,
+                                                                                          tmp_path):
+    """A task sent from a checkout that lagged starts from the remote's branch (design
+    2026-12-14-build-workspace-on-ssh-hives §2.4): commits built on the upstream's tip,
+    taken back into a main that is only behind it, clean and in no operation, are reviewed
+    against that tip and land after main is fast-forwarded there. Nothing moves before they
+    land (prepare only checks); with uncommitted changes they are refused as before."""
     from core import hive_return
     _no_network(monkeypatch, world)
     up = _upstream_moves(world, tmp_path)
     _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
     _hive_bundle(world)
+    before = git(world["host"], "rev-parse", "main")
+    (world["host"] / "src" / "a.py").write_text("an edit of the person's\n")
     with pytest.raises(hive_return.ReturnError, match="bring main up to date"):
         asyncio.run(hive_return.prepare(DID, URL))
-    git(world["host"], "merge", "-q", "--ff-only", "origin/main")
+    git(world["host"], "checkout", "--", "src/a.py")
     st = asyncio.run(hive_return.prepare(DID, URL))
+    assert git(world["host"], "rev-parse", "main") == before                  # prepare moves nothing
+    assert st["catch_up"] == {"from": before, "to": up}
     assert st["base"] == up and [f["path"] for f in st["files"]] == ["src/a.py"]   # not the upstream file
+    out = hive_return.land(DID, st["key"], st["tip"])
+    assert out["landed"] and git(world["host"], "rev-parse", "main^") == up
+    assert (world["host"] / "src" / "b.py").read_text() == "b = 1\n"          # the upstream's file came along
+    assert (world["host"] / "src" / "a.py").read_text() == "a = 2\n"
+
+
+def test_a_main_that_got_uncommitted_changes_after_prepare_is_not_fast_forwarded(world, monkeypatch, tmp_path):
+    """The fast-forward to the upstream is judged again when the commits land: a main
+    that got an uncommitted change since prepare is refused, and moves nothing."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    _upstream_moves(world, tmp_path)
+    _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    _hive_bundle(world)
+    before = git(world["host"], "rev-parse", "main")
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    (world["host"] / "src" / "a.py").write_text("an edit of the person's\n")
+    with pytest.raises(hive_return.ReturnError, match="could not be fast-forwarded there"):
+        hive_return.land(DID, st["key"], st["tip"])
+    assert git(world["host"], "rev-parse", "main") == before
+    assert (world["host"] / "src" / "a.py").read_text() == "an edit of the person's\n"
 
 
 def test_the_checkout_must_be_the_runs_branch_in_a_main_checkout(world, monkeypatch, tmp_path):
@@ -1153,15 +1184,17 @@ def test_a_rewritten_base_that_is_not_the_runs_start_is_refused_as_before(world,
     assert git(host, "rev-parse", "main") == before and hive_return.load(DID, _key_of_dir()) is None
 
 
-def test_a_base_main_is_merely_behind_is_still_refused(world, monkeypatch):
+def test_a_base_main_is_merely_behind_is_still_refused_while_main_has_uncommitted_changes(world, monkeypatch):
     """The Hive built on a commit origin's main has and this machine's main does not yet
-    (main is behind, not rewritten): refused as before, nothing fetched or recorded."""
+    (main is behind, not rewritten) and main has an uncommitted change, so it is not
+    fast-forwarded: refused as before, nothing fetched or recorded."""
     from core import hive_return
     _no_network(monkeypatch, world)
     host, hive = world["host"], world["hive"]
     ahead = _commit(host, "src/b.py", "b = 1\n", "sent from elsewhere")
     git(host, "push", "-q", "origin", "main")
     git(host, "reset", "-q", "--hard", "main~1")                          # main lags behind origin
+    (host / "src" / "a.py").write_text("an edit of the person's\n")
     git(hive, "remote", "set-url", "origin", str(world["origin"]))
     git(hive, "pull", "-q", "--ff-only", "origin", "main")
     git(hive, "remote", "set-url", "origin", URL)

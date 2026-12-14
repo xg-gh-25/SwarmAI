@@ -137,8 +137,32 @@ def _same_repo(a: str, b: str) -> bool:
 _WORK_DIR_RE = re.compile(rf"Hive/work/so_[0-9a-f]{{12}}/repos/{_SEG}")
 
 
+#: the largest delivery contract a work order carries for a repository (its JSON text)
+MAX_CONTRACT_CHARS = 4096
+
+
+def contract_value(v: Any) -> Optional[dict[str, Any]]:
+    """A repository's ``contract`` (its binding's ``delivery_contract`` as written, which a
+    Hive's build workspace provider gets on stdin, core/build_workspace ``ensure_task``)
+    as kept in a work order: None for none; a JSON object of at most
+    ``MAX_CONTRACT_CHARS`` with string keys, its values plain JSON. Nothing here reads
+    what it says (the provider checks the values). Raises TaskRepoError otherwise."""
+    import json
+    if v is None:
+        return None
+    if not isinstance(v, dict) or not all(isinstance(k, str) for k in v):
+        raise TaskRepoError("a repository's contract is not an object")
+    try:
+        text = json.dumps(v, ensure_ascii=False, allow_nan=False, sort_keys=True)
+    except (TypeError, ValueError):
+        raise TaskRepoError("a repository's contract is not plain JSON") from None
+    if len(text) > MAX_CONTRACT_CHARS:
+        raise TaskRepoError(f"a repository's contract is longer than {MAX_CONTRACT_CHARS} characters")
+    return json.loads(text)
+
+
 def parse(items: Any) -> list[dict[str, Optional[str]]]:
-    """Validated ``[{url, ref, dir[, sha, name, access]}]`` (``ref`` None = the remote's
+    """Validated ``[{url, ref, dir[, sha, name, access, contract]}]`` (``ref`` None = the remote's
     default branch; ``sha``: the host's commit, its bundle kept on the Hive,
     core/hive_repo_inbox), one entry per directory. ``dir``: the shared clone's
     (``repo_dir``), or a work order's worktree when the entry names one
@@ -172,6 +196,7 @@ def parse(items: Any) -> list[dict[str, Optional[str]]]:
             raise TaskRepoError("a repository's base is not a sha (or it has no commit)")
         if sha is not None and ref is None:
             raise TaskRepoError("a repository with a commit needs its branch")
+        contract = contract_value(item.get("contract"))
         d = repo_dir(url)
         work = item.get("dir")
         if work == d:
@@ -190,6 +215,8 @@ def parse(items: Any) -> list[dict[str, Optional[str]]]:
             entry["sha"] = sha
         if base is not None:
             entry["base"] = base
+        if contract is not None:
+            entry["contract"] = contract
         if work is not None:
             entry["name"], entry["access"] = item["name"], item["access"]
         else:

@@ -380,13 +380,19 @@ def _parse(work_id: str, repos: Any) -> list[dict[str, Any]]:
             raise WorkError(ERR_BAD_ORDER)
         if base is not None and not (isinstance(base, str) and _SHA_RE.fullmatch(base) and d.get("sha")):
             raise WorkError(ERR_BAD_ORDER)               # a base goes with the round's own start
+        try:
+            contract = task_repos.contract_value(r.get("contract"))
+        except task_repos.TaskRepoError:
+            raise WorkError(ERR_BAD_ORDER) from None
         names.add(name)
         # ``base``: the commit the run started from when this round starts elsewhere (an
         # Elastic Workers correction round starts at the previous round's tip): where the
         # round's commits count from (core/task_repos) and ``base_clone`` runs a failed
         # check again
+        # ``contract``: the binding's delivery contract as the Host sent it, for this Hive's
+        # build workspace provider (core/build_workspace ``ensure_task``); never read here
         out.append({"name": name, "url": d["url"], "ref": d["ref"], "sha": d.get("sha"), "access": access,
-                    **({"base": base} if base else {})})
+                    **({"base": base} if base else {}), **({"contract": contract} if contract is not None else {})})
     return out
 
 
@@ -687,6 +693,31 @@ def order_for_repo(workspace: Path, root: Any) -> Optional[str]:
                for r in order.get("repos") or []):
         return None
     return rel[2]
+
+
+def contract_of_clone(workspace: Path, root: Any) -> Optional[dict[str, Any]]:
+    """The ``contract`` the work order sent for the repository whose clone is *root*
+    (``Hive/work/<work_id>/repos/<name>`` of *workspace*, listed in the order under that
+    name), else None: what a pipeline run created on that clone gives its build workspace
+    provider (core/build_workspace). Blocking (one read)."""
+    ws = Path(workspace)
+    try:
+        rel = Path(os.path.realpath(str(root))).relative_to(os.path.realpath(str(ws))).parts
+    except (TypeError, ValueError, OSError):
+        return None
+    if len(rel) != 5 or rel[:2] != WORK_ROOT or rel[3] != "repos" or not WORK_ID_RE.fullmatch(rel[2]):
+        return None
+    order = load(ws, rel[2])
+    want = repo_rel(rel[2], rel[4])
+    for r in (order or {}).get("repos") or []:
+        if isinstance(r, dict) and r.get("name") == rel[4] and r.get("dir") == want:
+            return r["contract"] if isinstance(r.get("contract"), dict) else None
+    return None
+
+
+def order_ids() -> list[str]:
+    """The ids of the work orders this Hive holds now (prepared, not released)."""
+    return _orders()
 
 
 def load(workspace: Path, work_id: str) -> Optional[dict[str, Any]]:

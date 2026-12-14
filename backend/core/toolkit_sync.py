@@ -1,0 +1,383 @@
+"""toolkit_sync — the internal toolkit's build workspace providers, synced to an SSH machine
+Hive (design docs/design/2026-12-14-build-workspace-on-ssh-hives.md §2.2).
+
+A dispatched task on an internal repository runs on the person's SSH machine Hive inside
+their network (core/carriers/ssh), and its build needs the toolkit's build workspace
+provider (core/build_workspace). The Brain package cannot carry it: it carries only a
+Brain's own files and writes each one 0644 (core/brain_sync). So the toolkit travels as a
+sync unit of its own, with its own digest and its own install record:
+
+- **What travels** (``collect``): every ``code-host-profiles/*.yaml`` of the toolkit
+  (core/internal_toolkit), and the files each profile's ``workspace`` command lines name
+  inside the toolkit (the program, and an argument that is a toolkit-relative file, such
+  as a script an interpreter runs), read through their resolved paths. Nothing else of
+  the toolkit: not ``bin/``'s other programs, not its skills, gates or terms. A profile's
+  ``delivery`` (SHIP's, which is off on a Hive) and ``inplace_markers`` (the layout of the
+  person's own machine) are left out of the copy, so a profile whose delivery program does
+  not travel still loads there. Profile files are 0644, the command files 0755.
+- **The digest** (``digest``): sha256 over the sorted (path, mode, sha256(bytes)), so a
+  changed file, a new one or a program that became executable is a new digest, however it
+  is packed.
+- **Who receives it** (``sync``, the Host): only a Hive this Host's own record says is an
+  SSH machine whose settings say ``reaches_private: true`` (core/brain_sync_host
+  ``receives_internal``, the rule the internal toolchain skills follow); an EC2 Hive,
+  Elastic Workers, a record that says nothing or cannot be read: nothing is sent (fail
+  closed). It is pushed when the Hive's recorded digest differs (``GET`` first), once per
+  dispatch. A failure never stops the dispatch: the task's checks then say they had no
+  build dir (scripts/task_checks ``no_build_dir``).
+- **Install** (``install``, the Hive, ``PUT /api/hive/toolkit``): only on a Hive that is an
+  SSH machine itself (core/hive_ssh_mode). Into ``<app data>/internal``, the default of
+  ``core.internal_toolkit.toolkit_dir()``; a Hive whose config names another toolkit
+  directory is refused. A directory there that is not SwarmAI's (no ``MARKER`` in the
+  version a link of SwarmAI's points to: a toolkit the person installed themselves) is
+  never overwritten (409, said). A new version is written whole into
+  ``<app data>/toolkit-versions/<digest>-<n>/`` (files created exclusively, never through a
+  link, the marker last), then ``<app data>/internal`` is pointed at it by replacing a
+  symlink in one step (``os.replace``), so a reader, a provider the sweep runs among them,
+  sees the old version or the new one, each whole. The version before stays (a provider
+  started from it finishes), older ones are removed. One install at a time (a file lock).
+
+The toolkit is the person's own code: a provider on the Hive runs as the same user as the
+Hive's agent, which could change that directory anyway (no permission is added); it gets
+only ``PATH``, ``HOME`` and ``LANG`` of the daemon's environment (core/build_workspace
+``_provider_env``).
+
+Public: ``MARKER``, ``ToolkitError``, ``collect``, ``digest``, ``pack``, ``unpack``,
+``install``, ``state``, ``sync``.
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import logging
+import os
+import re
+import shlex
+import shutil
+import tarfile
+import time
+import zlib
+from pathlib import Path
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+MARKER = ".swarmai-toolkit.json"
+VERSIONS = "toolkit-versions"
+PROFILES = "code-host-profiles"
+MAX_PACKAGE_BYTES = 20 * 1024 * 1024
+MAX_UNPACKED_BYTES = 64 * 1024 * 1024
+MAX_MEMBERS = 500
+SYNC_TIMEOUT_S = 120.0
+_PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+class ToolkitError(ValueError):
+    """The toolkit cannot be packed or installed; ``status`` is the HTTP answer."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+# ── what travels ─────────────────────────────────────────────────────────────
+def _plain_rel(rel: str) -> bool:
+    parts = rel.split("/")
+    return 0 < len(parts) <= 8 and all(_PART.fullmatch(p) for p in parts) and rel != MARKER
+
+
+def _hive_profiles(raw: bytes, name: str) -> bytes:
+    """A profile file as it travels: each profile without ``delivery`` and
+    ``inplace_markers`` (module doc), everything else as written."""
+    import yaml
+    try:
+        doc = yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ToolkitError(f"{PROFILES}/{name} cannot be read: {type(exc).__name__}") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("profiles"), list):
+        raise ToolkitError(f"{PROFILES}/{name} has no profiles list")
+    doc = {**doc, "profiles": [{k: v for k, v in p.items() if k not in ("delivery", "inplace_markers")}
+                               if isinstance(p, dict) else p for p in doc["profiles"]]}
+    return yaml.safe_dump(doc, sort_keys=True, allow_unicode=True).encode("utf-8")
+
+
+def _command_files(root: str, line: str) -> list[str]:
+    """The toolkit-relative paths of the files the (resolved) command *line* names inside
+    the toolkit at *root* (its realpath): its first word, and any later word that is a
+    relative path naming a file there (the provider runs from the toolkit directory)."""
+    words = shlex.split(line)
+    out = []
+    for i, w in enumerate(words):
+        if i == 0 and os.path.isabs(w):
+            target = os.path.realpath(w)
+        elif i > 0 and "/" in w and not os.path.isabs(w) and not w.startswith("-"):
+            target = os.path.realpath(os.path.join(root, w))
+        else:
+            continue
+        if target.startswith(root.rstrip(os.sep) + os.sep) and os.path.isfile(target):
+            out.append(os.path.relpath(target, root).replace(os.sep, "/"))
+    return out
+
+
+def collect() -> Optional[dict[str, tuple[bytes, int]]]:
+    """``{path: (bytes, mode)}`` of the sync unit (module doc), or None when this machine
+    has no toolkit profiles. Raises ToolkitError when they cannot be read (a profile file
+    the product refuses: nothing travels until it is fixed)."""
+    from core import code_host_profiles as chp
+    from core.internal_toolkit import toolkit_dir
+    tk = toolkit_dir()
+    pdir = tk / PROFILES
+    if not pdir.is_dir():
+        return None
+    root = os.path.realpath(str(tk))
+    try:
+        profiles = chp.load_profiles()
+    except chp.ProfileError as exc:
+        raise ToolkitError(f"the toolkit's profiles cannot be used: {exc}") from None
+    files: dict[str, tuple[bytes, int]] = {}
+    for f in sorted(pdir.glob("*.yaml")):
+        if not f.is_file() or not _PART.fullmatch(f.name):
+            continue
+        files[f"{PROFILES}/{f.name}"] = (_hive_profiles(f.read_bytes(), f.name), 0o644)
+    for p in profiles:
+        if p.workspace is None or any(p is q for q in chp.PUBLIC_PROFILES):
+            continue
+        for _what, line in p.workspace.lines():
+            for rel in _command_files(root, line):
+                if not _plain_rel(rel):
+                    raise ToolkitError(f"the provider's file {rel[:80]!r} has a name that does not travel")
+                files[rel] = (Path(root, rel).read_bytes(), 0o755)
+    if sum(len(b) for b, _m in files.values()) > MAX_UNPACKED_BYTES:
+        raise ToolkitError("the toolkit's providers are larger than a Hive accepts", 413)
+    return files
+
+
+def digest(files: dict[str, tuple[bytes, int]]) -> str:
+    rows = [[rel, oct(mode), hashlib.sha256(body).hexdigest()] for rel, (body, mode) in sorted(files.items())]
+    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def pack(files: dict[str, tuple[bytes, int]]) -> bytes:
+    """A deterministic tar.gz of *files* (sorted, no times or owners; the mode kept)."""
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            for rel in sorted(files):
+                body, mode = files[rel]
+                info = tarfile.TarInfo(rel)
+                info.size, info.mtime, info.mode = len(body), 0, mode
+                tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+def unpack(data: bytes, want: str) -> dict[str, tuple[bytes, int]]:
+    """The files of a package (Hive side) after every check: size, regular files only,
+    plain relative names, profile files only as ``code-host-profiles/<name>.yaml``, and
+    the digest *want*. Raises ToolkitError."""
+    if not _HEX64.fullmatch(want or ""):
+        raise ToolkitError("the package names no digest")
+    if len(data) > MAX_PACKAGE_BYTES:
+        raise ToolkitError("the package is larger than 20 MB", 413)
+    try:
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        raw = d.decompress(data, MAX_UNPACKED_BYTES + MAX_MEMBERS * 1536)
+        if d.unconsumed_tail or not d.eof:
+            raise ToolkitError("the package unpacks to more than a Hive accepts", 413)
+    except zlib.error:
+        raise ToolkitError("the package is not a tar.gz") from None
+    files: dict[str, tuple[bytes, int]] = {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+            for i, m in enumerate(tar):
+                if i >= MAX_MEMBERS:
+                    raise ToolkitError("the package has too many files", 413)
+                rel = m.name
+                if not m.isreg() or not _plain_rel(rel) or rel in files \
+                        or (rel.startswith(PROFILES + "/") and not (rel.count("/") == 1 and rel.endswith(".yaml"))):
+                    raise ToolkitError(f"the package has a member that is not accepted: {rel[:120]!r}")
+                f = tar.extractfile(m)
+                body = f.read() if f is not None else b""
+                if len(body) != m.size:
+                    raise ToolkitError(f"the package member {rel!r} is malformed")
+                files[rel] = (body, 0o755 if m.mode & 0o111 and not rel.startswith(PROFILES + "/") else 0o644)
+    except (tarfile.TarError, EOFError, OSError, gzip.BadGzipFile, zlib.error):
+        raise ToolkitError("the package is not a tar.gz") from None
+    if digest(files) != want:
+        raise ToolkitError("the package does not match its digest")
+    return files
+
+
+# ── Hive: install ────────────────────────────────────────────────────────────
+def _data_dir() -> Path:
+    from config import get_app_data_dir
+    return Path(get_app_data_dir())
+
+
+def _target() -> Path:
+    from core.internal_toolkit import DEFAULT_NAME
+    return _data_dir() / DEFAULT_NAME
+
+
+def _store() -> Path:
+    return _data_dir() / VERSIONS
+
+
+def _ours(target: Path) -> Optional[Path]:
+    """The version dir *target* points to when it is SwarmAI's: a link into the versions
+    store (where only this module writes; its version holds the marker); else None
+    (absent, a directory or a link the person made: their own toolkit)."""
+    if not target.is_symlink():
+        return None
+    real = Path(os.path.realpath(str(target)))
+    store = Path(os.path.realpath(str(_store())))
+    return real if real.parent == store else None
+
+
+def _refusal() -> Optional[str]:
+    """Why this daemon does not take a toolkit (None: it does)."""
+    from core import hive_ssh_mode
+    from core.internal_toolkit import toolkit_dir
+    if not hive_ssh_mode.active():
+        return "only an SSH machine Hive takes the toolkit"
+    if os.path.abspath(str(toolkit_dir())) != os.path.abspath(str(_target())):
+        return "this Hive's config names another toolkit directory; it is not replaced"
+    t = _target()
+    if os.path.lexists(t) and _ours(t) is None:
+        return "this Hive has a toolkit SwarmAI did not install; it is not overwritten"
+    return None
+
+
+def state() -> dict[str, Any]:
+    """``{"accepts", "digest", "installed_at", "reason"}``: whether this daemon takes a
+    toolkit, and the one SwarmAI installed (``MARKER``)."""
+    why = _refusal()
+    real = _ours(_target())
+    rec: dict[str, Any] = {}
+    if real is not None:
+        try:
+            rec = json.loads((real / MARKER).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rec = {}
+    d = rec.get("digest") if isinstance(rec, dict) else None
+    return {"accepts": why is None, "reason": why,
+            "digest": d if isinstance(d, str) and _HEX64.fullmatch(d) else None,
+            "installed_at": rec.get("installed_at") if isinstance(rec, dict) else None}
+
+
+def _write_new(d: Path, files: dict[str, tuple[bytes, int]]) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    for rel in sorted(files):
+        body, mode = files[rel]
+        p = d / rel
+        p.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+        fd = os.open(str(p), flags, mode)
+        try:
+            os.write(fd, body)
+            os.fchmod(fd, mode)              # whatever the umask did
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def install(files: dict[str, tuple[bytes, int]], want: str) -> dict[str, Any]:
+    """Install the unpacked *files* of digest *want* (module doc); the record. Raises
+    ToolkitError (409 when this daemon does not take it)."""
+    from utils.file_lock import flock_exclusive_nb, flock_unlock
+    why = _refusal()
+    if why:
+        raise ToolkitError(why, 409)
+    store = _store()
+    store.mkdir(parents=True, exist_ok=True)
+    with open(store / ".lock", "a+", encoding="utf-8") as handle:
+        try:
+            flock_exclusive_nb(handle)
+        except OSError:
+            raise ToolkitError("another install of the toolkit is running; sync again in a moment", 423) from None
+        try:
+            why = _refusal()                  # judged again under the lock
+            if why:
+                raise ToolkitError(why, 409)
+            target = _target()
+            before = _ours(target)
+            now = state()
+            if now["digest"] == want:
+                return {"digest": want, "installed_at": now["installed_at"], "files": len(files),
+                        "unchanged": True}
+            new = store / f"{want[:16]}-{time.time_ns()}"
+            new.mkdir(mode=0o755)
+            try:
+                _write_new(new, files)
+                at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                record = {"digest": want, "installed_at": at,
+                          "files": {rel: hashlib.sha256(b).hexdigest() for rel, (b, _m) in sorted(files.items())}}
+                _write_new(new, {MARKER: (json.dumps(record, indent=1).encode("utf-8"), 0o644)})
+                link = target.parent / f".{target.name}.{os.getpid()}.{time.time_ns()}.tmp"
+                os.symlink(str(new), str(link))
+                try:
+                    os.replace(str(link), str(target))
+                finally:
+                    if os.path.lexists(link):
+                        os.unlink(link)
+            except BaseException:
+                shutil.rmtree(new, ignore_errors=True)
+                raise
+            for old in store.iterdir():
+                if old.is_dir() and not old.is_symlink() and old != new and (before is None or old != before):
+                    shutil.rmtree(old, ignore_errors=True)
+            logger.info("toolkit sync: installed %s (%d files)", want[:12], len(files))
+            return {"digest": want, "installed_at": at, "files": len(files)}
+        finally:
+            flock_unlock(handle)
+
+
+# ── Host: push ───────────────────────────────────────────────────────────────
+async def sync(inst: dict[str, Any]) -> dict[str, Any]:
+    """Push the toolkit's providers to the Hive *inst* when it is an SSH machine that
+    reaches the private network and its copy differs (module doc). Never raises:
+    ``{"status": "synced" | "up to date" | "skipped", "reason"?, "digest"?}``."""
+    import asyncio
+    from core.brain_sync_host import receives_internal
+    if not receives_internal(inst):
+        return {"status": "skipped", "reason": "not an SSH machine that reaches the private network"}
+    try:
+        files = await asyncio.to_thread(collect)
+    except (ToolkitError, OSError) as exc:
+        return {"status": "skipped", "reason": f"the toolkit could not be packed: {exc}"}
+    if not files:
+        return {"status": "skipped", "reason": "this machine has no toolkit profiles"}
+    want = digest(files)
+    data = await asyncio.to_thread(pack, files)
+    if len(data) > MAX_PACKAGE_BYTES:
+        return {"status": "skipped", "reason": "the toolkit's providers are larger than a Hive accepts"}
+    from core.carriers import registry
+    try:
+        async with registry.client_for(inst, SYNC_TIMEOUT_S) as client:
+            r = await client.get("/api/hive/toolkit")
+            if r.status_code == 404:
+                return {"status": "skipped", "reason": "this Hive's version cannot receive the toolkit"}
+            have = r.json() if r.status_code == 200 else {}
+            if not isinstance(have, dict):
+                have = {}
+            if have.get("accepts") is False:
+                # one of the fixed reasons ``_refusal`` gives, else not shown
+                why = have.get("reason")
+                return {"status": "skipped", "reason": why if why in _REASONS else "the Hive does not take it"}
+            if have.get("digest") == want:
+                return {"status": "up to date", "digest": want}
+            r = await client.put("/api/hive/toolkit", content=data,
+                                 headers={"X-Toolkit-Digest": want, "Content-Type": "application/gzip"})
+            body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    except Exception as exc:  # noqa: BLE001 — a failed push never stops the dispatch
+        return {"status": "skipped", "reason": f"the Hive did not answer ({type(exc).__name__})"}
+    if r.status_code != 200 or not isinstance(body, dict) or body.get("digest") != want:
+        return {"status": "skipped", "reason": f"the Hive did not install it (HTTP {r.status_code})"}
+    return {"status": "synced", "digest": want}
+
+
+#: the Hive's reasons for not taking a toolkit, the only text of its answer shown here
+_REASONS = ("only an SSH machine Hive takes the toolkit",
+            "this Hive's config names another toolkit directory; it is not replaced",
+            "this Hive has a toolkit SwarmAI did not install; it is not overwritten")

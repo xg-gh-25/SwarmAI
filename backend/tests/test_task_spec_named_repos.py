@@ -153,8 +153,10 @@ def test_a_named_dispatch_sends_only_that_repository_and_its_checks(ws, monkeypa
     asyncio.run(so.dispatch_spec("hive3", "t", "Big", "fix pkg05", "its tests pass", execution="native",
                                  returns="commits", seen_revision=rev, repos=["pkg05"], dispatched_by="person"))
     d = calls["dispatch"][-1]
+    # the binding's delivery contract goes with it, for the Hive's build workspace provider
     assert d["repos"] == [{"url": "https://github.com/acme/pkg05.git", "ref": "main", "name": "pkg05",
-                           "access": "write"}]
+                           "access": "write", "contract": {"remote_kind": "github-pr", "branch": "main",
+                                        "review_path": "github-pr", "auto_send": "manual-push"}}]
     assert d["agent"]["validations"] == [{"id": "pkg05-tests", "command": "npm test"}]
     assert d["agent"]["validations_not_carried"] == [{"id": "pkg01-tests", "repo": "pkg01"}]
     assert [c["repo"] for c in d["checks"]["validations"]] == ["pkg05"]

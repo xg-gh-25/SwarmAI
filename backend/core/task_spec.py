@@ -365,7 +365,10 @@ def _brain_repos(d: Path, mid: str, mode_repos: list[str],
     binds, in bindings.yaml's order), else every one the Brain binds, whatever the mode (a
     mode's ``repos`` only says where its setup and checks run). With a checkout on this machine: its branch and HEAD
     commit (``sha``, what the Hive works on, core/repo_ship) and how many paths have
-    uncommitted changes (not sent); without one: the remote at the delivery branch.
+    uncommitted changes (not sent); without one, or with one that has nothing its remote
+    branch lacks (``_only_behind``, ``from_remote``): the remote at the branch, so the Hive
+    starts from the latest code. ``contract``: the binding's ``delivery_contract`` as
+    written, for a Hive's build workspace provider.
     ``checkout_kind``: the kind of checkout (core.repo_placement), which admission reads for a
     task that returns commits. (design 2026-10-30-hive-task-repos-from-host §2)
     *bases*: a repository given a base starts at that commit (``sha``; ``base`` keeps the
@@ -407,7 +410,10 @@ def _brain_repos(d: Path, mid: str, mode_repos: list[str],
         b = bindings[name]
         row: dict[str, Any] = {"name": name, "url": b.clone, "ref": b.delivery_contract.branch or None,
                                "sha": None, "dirty": None, "checkout": None, "error": None,
-                               "checkout_kind": kinds.get(name)}
+                               "checkout_kind": kinds.get(name),
+                               # the binding's delivery contract as written: a Hive's build
+                               # workspace provider gets it (core/build_workspace ensure_task)
+                               "contract": b.delivery_contract.model_dump(mode="json", exclude_unset=True)}
         if name in roots:
             try:
                 st = repo_ship.state(roots[name])
@@ -415,12 +421,34 @@ def _brain_repos(d: Path, mid: str, mode_repos: list[str],
                 if name in bases:
                     row.update(base=bases[name], sha=repo_ship.resolve(roots[name], bases[name]), dirty=0)
                     row["base_on_branch"] = repo_ship.contains(roots[name], row["sha"], st["branch"])
+                elif _only_behind(roots[name], st, b.clone):
+                    # nothing here the remote lacks: the Hive starts from the remote's branch,
+                    # the latest code, as with no checkout (design 2026-12-14
+                    # build-workspace-on-ssh-hives §2.4)
+                    row.update(sha=None, from_remote=True)
             except repo_ship.ShipError as e:
                 row["error"] = str(e)
         elif name in bases:
             row["error"] = f"a base needs this machine's checkout of {name}, and there is none"
         out.append(row)
     return out
+
+
+def _only_behind(checkout: Path, st: dict[str, Any], clone: str) -> bool:
+    """The checkout has nothing its remote branch lacks: no uncommitted change to a
+    tracked file (``dirty`` 0), no operation in progress, an upstream on the binding's
+    remote under the same branch name (``<branch>@{upstream}``, else ``origin/<branch>``),
+    and HEAD an ancestor of (or the same as) that upstream's tip as this machine last
+    fetched it. No fetch runs here: a stale upstream only means HEAD is in it already."""
+    from core import upstream_start
+    from core.task_repos import _same_repo
+    if st.get("dirty") or upstream_start.follow_refusal(checkout) is not None:
+        return False
+    up = upstream_start.upstream(checkout, st["branch"])
+    if up is None or up["branch"] != st["branch"]:
+        return False
+    url = upstream_start.remote_url(checkout, up["remote"])
+    return bool(url and _same_repo(url, clone) and upstream_start.behind_only(checkout, st["sha"], up["ref"]))
 
 
 def _whole_line(v: Any) -> str:

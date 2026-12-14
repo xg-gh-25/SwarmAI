@@ -1672,6 +1672,7 @@
       "notSeen": "没看到",
       "notAffected": "改动不涉及",
       "notCarried": "所在仓库没带上",
+      "noBuildDir": "没有构建目录",
       "line": "校验：{{list}}",
       "linePartial": "校验：{{list}}（只读了最近的轮次）"
     },
@@ -2069,6 +2070,7 @@
         "checks_errored": "报错：{{list}}",
         "checks_pre_existing": "基线上就已失败：{{list}}",
         "checks_unknown": "跑了但没有结果：{{list}}",
+        "checks_no_build_dir": "没有构建目录，没跑：{{list}}",
         "inferred": "按命令文本推断",
         "fromRecord": "Hive 自己的记录"
       },

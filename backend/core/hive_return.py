@@ -9,8 +9,13 @@ here, trusting nothing the Hive reported beyond "there is a bundle with this sha
   directory this host sent (core/hive_bundle.key);
 - the bundle's bytes have the sha256 the run's outcome named, within the size limit;
 - ``git bundle verify`` passes, it has exactly one ref, and every prerequisite is an
-  ancestor of this repository's main branch (the branch itself, not its upstream: a
-  prerequisite only the upstream has is refused until main is brought up to date), or
+  ancestor of this repository's main branch (the branch itself, not its upstream; a
+  checkout that is only behind its upstream, with no uncommitted change and in no
+  operation, takes commits built on the upstream's tip, after one bounded fetch of it:
+  they are reviewed against that tip and the checkout is fast-forwarded there only when
+  they land, ``_catch_up`` / ``land``, as a task sent from a lagging checkout starts from
+  the remote's branch; any other prerequisite only the upstream has is refused until main
+  is brought up to date), or
   it has its equivalent there, as when main's history was rewritten since the
   dispatch: the prerequisite is still on this machine and exactly one commit of main
   makes the same change (``git patch-id --stable``, among the newest
@@ -548,6 +553,45 @@ def _behind_upstream(repo: Path, sha: str, branch: str) -> bool:
             and _git(repo, "merge-base", "--is-ancestor", branch, up).returncode == 0)
 
 
+def _catch_up(repo: Path, branch: str, prereq: list[str], also: tuple[str, ...] = ()) -> Optional[dict[str, str]]:
+    """Whether the commits build on what only the upstream has while the branch is only
+    behind it (``_behind_upstream``), with no uncommitted change and no operation in
+    progress (core/upstream_start ``follow_refusal``): a task sent from a checkout that
+    lagged starts from the remote's branch (core/task_spec), so its commits build on the
+    upstream's tip. ``{"from": the branch's tip, "to": the upstream's tip}`` then, else
+    None (the checks that follow say what is missing, as before). Moves no branch and no
+    file: one bounded fetch of the upstream (its remote-tracking ref only) when a
+    prerequisite is not on this machine or not in the upstream here. The checkout is
+    fast-forwarded to ``to`` only when the commits land (``land``), after every check."""
+    from core import upstream_start
+    if not prereq:
+        return None
+    pending = [sha for sha in prereq
+               if _git(repo, "merge-base", "--is-ancestor", sha, branch).returncode != 0
+               and not any(_git(repo, "merge-base", "--is-ancestor", sha, ref).returncode == 0
+                           for ref in also)]
+    if not pending:
+        return None
+    up = upstream_start.upstream(repo, branch)
+    if up is None or upstream_start.follow_refusal(repo) is not None:
+        return None
+    if any(_git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0
+           or not upstream_start.behind_only(repo, sha, up["ref"]) for sha in pending):
+        upstream_start.fetch(repo, up)
+    if not all(_git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+               and _behind_upstream(repo, sha, branch) for sha in pending):
+        return None
+    return {"from": _out(repo, "rev-parse", "--verify", f"{branch}^{{commit}}"),
+            "to": _out(repo, "rev-parse", "--verify", f"{up['ref']}^{{commit}}")}
+
+
+def _landing_lock(repo: Path):
+    """The lock every landing into this repository holds (core/run_worktree's, one per git
+    common dir): a run's landing and this one never move the branch at the same time."""
+    from core import run_worktree as rw
+    return rw._integrate_lock({"git_common_dir": rw._common_dir(repo)})
+
+
 def _hive_ref(local_ref: str) -> str:
     """Where the Hive's own commits are kept when they were replayed (never shipped)."""
     return f"{local_ref}-hive"
@@ -906,9 +950,16 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
         if len(refs) == 1 and refs[0][0] != result_head(swarm_out_results.load(dispatch_id), b["key"]):
             raise ReturnError("the bundle's commit is not the head the run's result names for this "
                               "repository; refresh the result, then take the commits back")
-        tip, base, mapped, stranded = _verify_and_fetch(repo, branch, bundle, local_ref, lead,
+        # a branch only behind the upstream the commits build on: reviewed against the
+        # upstream's tip, and fast-forwarded there when they land (``land``)
+        catch_up = _catch_up(repo, branch, _prereq, lead)
+        tip, base, mapped, stranded = _verify_and_fetch(repo, branch, bundle, local_ref,
+                                                        (*lead, catch_up["to"]) if catch_up else lead,
                                                         declared.get("sha"))
         hive_tip, replayed, moved, ref = tip, {}, {}, local_ref
+        if catch_up and not (mapped or stranded):
+            base = _out(repo, "merge-base", tip, catch_up["to"])
+            moved["catch_up"] = catch_up
         rewritten: Optional[dict[str, Any]] = None
         short = branch.replace("refs/heads/", "")
         if stranded:
@@ -1321,7 +1372,9 @@ def _summary(summary: Optional[str]) -> Optional[str]:
 
 def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
          summary: Optional[str] = None, reviewed: Optional[list[str]] = None) -> dict[str, Any]:
-    """Land the prepared tip the person or the dispatching agent reviewed: landing is the
+    """Land the prepared tip the person or the dispatching agent reviewed (a branch that was
+    only behind the upstream the commits build on, ``catch_up``, is fast-forwarded there
+    first, under the repository's landing lock): landing is the
     judgment, so protected paths need no approval of their own (the landed commit's
     message names them). The agent's landing (the route passes ``allow_git_exec`` False
     for it: design 2026-11-02-hive-run-decision-record §2) lands the person-only paths
@@ -1337,7 +1390,6 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
     (``merge-tree --write-tree`` of the branch and the tip over the reviewed base, then
     ``commit-tree``): no working tree holds the Hive's files and no hook runs until the
     main checkout fast-forwards to it, which runs no hook either."""
-    from core import swarm_out
     summary = _summary(summary)
     state = _prepared(dispatch_id, key, tip)
     repo = Path(state["repo"])
@@ -1357,7 +1409,35 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
         raise ReturnError(f"the commits change {state['files_total']} files, more than the review shows; "
                           f"land them by hand from {state['ref']}{by_hand}")
     branch = _target_branch(repo, state["branch"].replace("refs/heads/", ""))
+    from core.run_lock import RunLockTimeout
+    try:
+        with _landing_lock(repo):
+            return _land_locked(dispatch_id, key, tip, state, repo, branch, held, allow_git_exec,
+                                summary, by_hand)
+    except RunLockTimeout:
+        raise ReturnError("another landing into this repository is running; land again in a moment") from None
+
+
+def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], repo: Path, branch: str,
+                 held: list[str], allow_git_exec: bool, summary: Optional[str], by_hand: str) -> dict[str, Any]:
+    """``land``'s steps that move the branch, under the repository's landing lock."""
+    from core import swarm_out, upstream_start
     head = _out(repo, "rev-parse", "--verify", f"{branch}^{{commit}}")
+    cu = state.get("catch_up")
+    if isinstance(cu, dict) and isinstance(cu.get("to"), str) and _SHA_RE.fullmatch(cu["to"]) \
+            and _git(repo, "merge-base", "--is-ancestor", cu["to"], head).returncode != 0:
+        # the commits build on the upstream's tip the branch was only behind when they were
+        # prepared: the checkout goes there first, as a pull would (commits the person's
+        # own remote has), then the reviewed change lands on it
+        why = upstream_start.fast_forward(repo, branch, cu["to"])
+        if why:
+            short = branch.replace("refs/heads/", "")
+            raise ReturnError(f"the commits build on {cu['to'][:12]} of {short}'s upstream, which {short} is "
+                              f"behind, and it could not be fast-forwarded there ({why}): bring {short} up "
+                              "to date (git pull --ff-only), then land again")
+        logger.info("hive_return: %s fast-forwarded %s %s..%s to its upstream", repo, branch, head[:12],
+                    cu["to"][:12])
+        head = cu["to"]
     mt = _git(repo, *_SAFE, "merge-tree", "--write-tree", "--no-messages", f"--merge-base={state['base']}",
               head, tip)
     tree = mt.stdout.decode().strip().splitlines()[0] if mt.stdout else ""

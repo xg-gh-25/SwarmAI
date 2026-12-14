@@ -23,6 +23,12 @@ task's repository (body = a git bundle from core/repo_ship) as
 ``Hive/incoming/<sha>.bundle`` (core/hive_repo_inbox). No git runs for this request; the
 backend fetches it when it prepares the task's workspace (``POST /api/hive/work``).
 
+``PUT /api/hive/toolkit`` / ``GET /api/hive/toolkit``: the internal toolkit's build
+workspace providers, a sync unit of its own (core/toolkit_sync): header
+``X-Toolkit-Digest`` = its digest; installed only on an SSH machine Hive, never over a
+toolkit SwarmAI did not install (409, with the fixed reason). The GET answers whether this
+daemon takes one, why not, and the digest it holds.
+
 ``POST /api/hive/work`` / ``POST /api/hive/work/{id}/release``: prepare a dispatched
 task's workspace before its session starts, and remove it when the Host settled the
 task (core/hive_workspace).
@@ -153,6 +159,30 @@ async def put_brain(brain: str, request: Request) -> dict:
     logger.info("hive brains: installed %s (%s, %d files)", brain, digest[:12], len(files))
     return {"brain": brain, "digest": record["digest"], "revision": record["revision"],
             "installed_at": record["installed_at"], "files": len(files)}
+
+
+@router.get("/toolkit")
+async def toolkit_state() -> dict:
+    """Whether this daemon takes the toolkit and the digest it holds (core/toolkit_sync).
+    Hive only."""
+    _hive_only()
+    from core import toolkit_sync
+    return await asyncio.to_thread(toolkit_sync.state)
+
+
+@router.put("/toolkit")
+async def put_toolkit(request: Request) -> dict:
+    """Install the toolkit's build workspace providers (core/toolkit_sync ``install``),
+    checked before anything is written. Hive only."""
+    _hive_only()
+    from core import toolkit_sync
+    want = request.headers.get("x-toolkit-digest", "")
+    data = await _read_body(request)
+    try:
+        files = await asyncio.to_thread(toolkit_sync.unpack, data, want)
+        return await asyncio.to_thread(toolkit_sync.install, files, want)
+    except toolkit_sync.ToolkitError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
 
 
 @router.put("/repos")

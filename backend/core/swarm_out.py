@@ -656,7 +656,9 @@ def _work_repos(declared: list[dict]) -> list[dict[str, Any]]:
             name += "-2"
         names.add(name)
         out.append({"url": r["url"], "ref": r["ref"], **({"sha": r["sha"]} if r.get("sha") else {}),
-                    "name": name, "access": r.get("access") if r.get("access") in ("read", "write") else "write"})
+                    "name": name, "access": r.get("access") if r.get("access") in ("read", "write") else "write",
+                    # the binding's delivery contract, for the Hive's build workspace provider
+                    **({"contract": r["contract"]} if isinstance(r.get("contract"), dict) else {})})
     return out
 
 
@@ -1652,6 +1654,24 @@ async def _sync_brain(deadline: "_Deadline", inst: dict[str, Any], brain: str, w
     return synced
 
 
+async def _sync_toolkit(deadline: "_Deadline", inst: dict[str, Any]) -> Optional[str]:
+    """Push the toolkit's build workspace providers to the run's machine when it is an SSH
+    machine that reaches the private network (core/toolkit_sync ``sync``); what was done,
+    as one line, or None for a machine that does not take them. Never raises."""
+    from core import toolkit_sync
+    from core.brain_sync_host import receives_internal
+    if not receives_internal(inst):
+        return None
+    try:
+        got = await _within(deadline, f"syncing the toolkit to Hive {inst['name']}",
+                            toolkit_sync.SYNC_TIMEOUT_S, lambda: toolkit_sync.sync(inst))
+    except Exception as e:  # noqa: BLE001 — a toolkit not synced never stops the dispatch
+        return f"not synced ({type(e).__name__})"
+    if got.get("status") == "skipped":
+        return f"not synced: {got.get('reason')}"
+    return str(got.get("status"))
+
+
 async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: RunHandle, placement: Any,
                           spec: dict[str, Any], frozen: Optional[dict[str, Any]],
                           brain: str, title: str, origin: str, brief: str,
@@ -1689,6 +1709,10 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
             raise SwarmOutError(f"Swarm Run {lead.run_id}'s frozen Brain is gone; nothing was sent")
         return local["digest"], package
     synced = await _sync_brain(deadline, inst, brain, ws, local_of)
+    # the toolkit's build workspace providers, to an SSH machine that reaches the private
+    # network only (core/toolkit_sync); never stops the dispatch: without them the task's
+    # checks say they had no build directory
+    toolkit = await _sync_toolkit(deadline, inst)
     agent = {k: spec[k] for k in ("brain", "mode", "revision", "profile", "acceptance", "gates")}
     agent["policies"] = list(spec.get("policies") or [])
     run_id = pipeline_run_id(dispatch_id) if spec["execution"]["how"] == "pipeline" else None
@@ -1723,7 +1747,8 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     # the round placement opened (``deadline.opened``), addressed through its carrier
     row = await dispatch(placement.offer.name, title, spec["task"], origin,
                          [{"url": r["url"], "ref": r["ref"], **({"sha": r["sha"]} if r.get("sha") else {}),
-                           "name": r["name"], "access": r["access"]}
+                           "name": r["name"], "access": r["access"],
+                           **({"contract": r["contract"]} if isinstance(r.get("contract"), dict) else {})}
                           for r in spec["repos"]],
                          segment=task_spec.segment(spec, run_id, work_id=work_id),
                          agent=agent, dispatch_id=dispatch_id, deadline=deadline,
@@ -1733,6 +1758,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
                                 # why this location, the card's word, and the whole choice
                                 "hive_reason": placement.reason, "placement": placement.record(),
                                 "brain_sync": synced,
+                                **({"toolkit_sync": toolkit} if toolkit else {}),
                                 # the agent session that follows the run (agent-owns-its-runs §2.1)
                                 "dispatched_from": _session_or_none(dispatched_from),
                                 **({"dispatched_person": person} if person else {}),

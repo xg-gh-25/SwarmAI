@@ -520,9 +520,14 @@ def _link_dependencies(main: Path, wt: Path) -> "list[str]":
 def create(run_id: str, repo_name: str, main: "str | Path",
            workspace: "str | Path | None" = None, at: "str | None" = None) -> dict:
     """Create ``WT_ROOT/<run_id>/<repo_name>`` on a new ``run/<run_id>`` branch at the
-    main checkout's HEAD (other sessions' uncommitted edits stay out), or at commit
-    *at* (a ledger restore). Returns the run.json ``worktrees[]`` entry. Raises
-    WorktreeError; the v1 engine then pauses the run, it never falls back to shared."""
+    latest code (core/upstream_start ``start_point``: the tip of the main checkout's
+    upstream, after one bounded fetch, when the checkout has no uncommitted change to a
+    tracked file, no commit its upstream lacks and is in no operation; else its HEAD; the
+    main checkout itself is not moved, and other sessions' uncommitted edits stay out), or
+    at commit *at* (a ledger restore). A run that starts ahead of the main checkout lands
+    by fast-forwarding it (``sync``, ``land``). Returns the run.json ``worktrees[]`` entry
+    (``start``: where it started from and why). Raises WorktreeError; the v1 engine then
+    pauses the run, it never falls back to shared."""
     main = Path(os.path.realpath(str(main)))
     head_ref = _symbolic_head(main)
     if not head_ref or not head_ref.startswith("refs/heads/"):
@@ -535,7 +540,13 @@ def create(run_id: str, repo_name: str, main: "str | Path",
         raise WorktreeError("worktree_invalid", f"{path} already exists")
     if not _no_symlinks(path.parent.parent):
         raise WorktreeError("worktree_invalid", f"a component of {path.parent.parent} is a symlink")
-    head = _rev(main, "HEAD" if at is None else at)
+    start = None
+    if at is None:
+        from core import upstream_start
+        start = upstream_start.start_point(main)
+        head = start["sha"] or _rev(main, "HEAD")
+    else:
+        head = _rev(main, at)
     path.parent.mkdir(parents=True, exist_ok=True)
     if workspace is not None:
         stamp_workspace(run_id, workspace)
@@ -554,9 +565,12 @@ def create(run_id: str, repo_name: str, main: "str | Path",
     common = _common_dir(main)
     links = _link_dependencies(main, path)
     _exclude_paths(common, links)
-    return {"repo_name": repo_name, "main": str(main), "git_common_dir": common,
-            "integration_branch": head_ref, "base": head, "pre_sync_tip": None,
-            "state": "active", "created_at": _now_iso(), "dep_links": links}
+    entry = {"repo_name": repo_name, "main": str(main), "git_common_dir": common,
+             "integration_branch": head_ref, "base": head, "pre_sync_tip": None,
+             "state": "active", "created_at": _now_iso(), "dep_links": links}
+    if start is not None:
+        entry["start"] = {"from": start["from"], "why": start["why"]}
+    return entry
 
 
 def adopt(run_id: str, repo_name: str, main: "str | Path") -> dict:
@@ -775,11 +789,26 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
     target = _rev(main, entry["integration_branch"])
     if target == old_base:
         return {"status": "noop", "base": old_base, "patch_changed": False}
+    if git(wt, "merge-base", "--is-ancestor", target, old_base).returncode == 0 \
+            and _on_upstream(main, entry, old_base):
+        # the run started from the upstream's tip and the main checkout is only behind
+        # it (``create``): nothing to rebase onto; ``land`` fast-forwards main first. A
+        # base the upstream does not have (main was reset behind a run that started at
+        # its own HEAD) is not that: it is refused below, as a rewritten branch
+        return {"status": "noop", "base": old_base, "patch_changed": False, "main_behind": True}
     folded = _fold_hand_commits(run_id, wt, old_base)
     if _symbolic_head(wt) != branch_ref(run_id) or _rev(wt, "HEAD") != old_base:
         raise WorktreeError("worktree_invalid", "worktree HEAD is not the run's base "
                             "(was something committed by hand?)")
     if git(wt, "merge-base", "--is-ancestor", old_base, target).returncode != 0:
+        from core import upstream_start
+        up = upstream_start.upstream(main, entry["integration_branch"])
+        if up is not None and _on_upstream(main, entry, old_base):
+            short = entry["integration_branch"].replace("refs/heads/", "")
+            raise WorktreeError("worktree_invalid", f"the run started from {old_base[:12]} on "
+                                f"{up['remote']}/{up['branch']}, and the main checkout's {short} has "
+                                "commits its upstream lacks: bring it up to date with its upstream "
+                                "(git pull --rebase), then land again")
         raise WorktreeError("worktree_invalid", "base is not an ancestor of the integration "
                             "branch (was it rewritten?)")
     tree = change_tree(wt, run_id)
@@ -820,6 +849,15 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
     if folded:
         result["folded_commits"] = folded
     return result
+
+
+def _on_upstream(main: Path, entry: dict, base: str) -> bool:
+    """*base* is a commit the main checkout's branch's upstream has (core/upstream_start):
+    a run that started there may fast-forward a main only behind it to it, since that
+    brings only the upstream's own commits; any other commit main lacks is not moved to."""
+    from core import upstream_start
+    up = upstream_start.upstream(main, entry["integration_branch"])
+    return up is not None and upstream_start.behind_only(main, base, up["ref"])
 
 
 def _fold_hand_commits(run_id: str, wt: Path, base: str) -> int:
@@ -1064,9 +1102,14 @@ def land(run_id: str, entry: dict, main: "str | Path", message: str, expect_tree
     """Final commit N in the worktree (parent C == base, full git hooks) + native
     ``git merge --ff-only N`` in the main checkout. Uncommitted edits in main to the
     run's files (another session's) are carried over by a clean 3-way merge (backed up
-    to the ledger first), else the landing is refused (_dirty_merge_plan). On ANY
-    failure the worktree goes back to HEAD == base, main's HEAD is unchanged and those
-    edits are back as they were. Mutates *entry* on success (state integrated). Returns
+    to the ledger first), else the landing is refused (_dirty_merge_plan). A main that is
+    only behind the run's base, a commit its upstream has (the run started from its
+    upstream's tip, ``create``; ``_on_upstream``), is fast-forwarded to that base first (core/upstream_start ``fast_forward``: on its
+    branch, no operation in progress, and git refusing to overwrite an uncommitted change;
+    else needs_resync, saying why). On ANY
+    failure the worktree goes back to HEAD == base, main's HEAD is unchanged (but for that
+    fast-forward to commits its upstream already has) and those edits are back as they
+    were. Mutates *entry* on success (state integrated). Returns
     {"sha", "files", "commit_s", "merge_s", "carried_uncommitted", "carried_backup"};
     raises WorktreeError
     with code changed_since_review | needs_resync | main_checkout_busy |
@@ -1086,6 +1129,25 @@ def land(run_id: str, entry: dict, main: "str | Path", message: str, expect_tree
     if tree != expect_tree:
         raise WorktreeError("changed_since_review", "the change differs from the tree that "
                             "was tested and reviewed")
+    tip = _rev(main, entry["integration_branch"])
+    if tip != base and git(main, "merge-base", "--is-ancestor", tip, base).returncode == 0 \
+            and _on_upstream(main, entry, base):
+        # the run started from the upstream's tip (``create``) and main is only behind it:
+        # main is fast-forwarded to that start first, as a pull would (the commits are the
+        # upstream's own); a main that may not follow it is left as it is, and said
+        from core import upstream_start
+        from core.run_lock import RunLockTimeout
+        try:
+            with _integrate_lock(entry):
+                why = upstream_start.fast_forward(main, entry["integration_branch"], base,
+                                                  uncommitted_ok=True)
+        except RunLockTimeout as exc:
+            raise WorktreeError("busy", "another run is landing into this repo") from exc
+        if why:
+            raise WorktreeError("needs_resync", f"the run started from {base[:12]} on the main "
+                                f"checkout's upstream, which the main checkout is behind, and it "
+                                f"could not be fast-forwarded there: {why}; bring it up to date "
+                                "(git pull --ff-only), then land again")
     if _rev(main, entry["integration_branch"]) != base:
         raise WorktreeError("needs_resync", "the integration branch moved since the last sync")
     why = _main_busy(main, entry)

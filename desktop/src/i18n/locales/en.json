@@ -1672,6 +1672,7 @@
       "notSeen": "not seen",
       "notAffected": "not affected by the change",
       "notCarried": "repository not carried",
+      "noBuildDir": "no build directory",
       "line": "Checks: {{list}}",
       "linePartial": "Checks: {{list}} (only the latest turns were read)"
     },
@@ -2069,6 +2070,7 @@
         "checks_errored": "Errored: {{list}}",
         "checks_pre_existing": "Already failing on the base: {{list}}",
         "checks_unknown": "No result: {{list}}",
+        "checks_no_build_dir": "Not run, no build directory: {{list}}",
         "inferred": "inferred from command text",
         "fromRecord": "as recorded on the Hive"
       },

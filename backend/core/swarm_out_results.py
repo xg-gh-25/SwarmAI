@@ -180,7 +180,13 @@ def _is_turn_start(row: dict) -> bool:
 #: ``not_carried``: a check the mode declares in a repository the task does not carry (it
 #: named the repositories it needs, core/task_spec ``validations_not_carried``): never
 #: sent to the Hive, so not run, and not a failure; it does not stop an agent landing.
-_CHECK_STATUSES = ("ran", "errored", "pre_existing", "unknown", "not_seen", "not_affected", "not_carried")
+#: ``no_build_dir``: the Hive's record says task_checks did not run it because its
+#: repository is one a build workspace provider builds and it has no build dir there (the
+#: reason is in the record, scripts/task_checks ``no_build_dir``): not a result of the
+#: code, shown as its own status (never ``not_seen``, which says the Host saw nothing);
+#: like ``not_seen`` it does not stop an agent landing, and the card counts it as missed.
+_CHECK_STATUSES = ("ran", "errored", "pre_existing", "unknown", "not_seen", "not_affected", "not_carried",
+                   "no_build_dir")
 
 
 def check_status(v: Any) -> str:
@@ -238,6 +244,8 @@ def _checks(blocks: list[dict], agent: Optional[dict],
     "command not found", or none, stays ``errored``),
     ``not_affected`` for a line with ``not_affected`` and no exit (task_checks did not
     run it: the change touches nothing under its directory nor its declared reads),
+    ``no_build_dir`` for a line with ``no_build_dir`` and no exit (task_checks did not run
+    it: its repository has no build dir on the Hive),
     ``unknown`` for a check started and never ended, ``not_seen`` for a check with no line. The record is written
     by the program that ran the check, so how the session's Bash calls were written and
     what the agent's reply claims no longer decide the status. It is the Hive's record,
@@ -286,6 +294,7 @@ def _checked(blocks: list[dict], wanted: list[dict], tests: Optional[list[dict]]
             base = line.get("base_exit") if line else None
             status = ("not_seen" if line is None
                       else "not_affected" if code is None and isinstance(line.get("not_affected"), dict)
+                      else "no_build_dir" if code is None and isinstance(line.get("no_build_dir"), str)
                       else "unknown" if not isinstance(code, int) or isinstance(code, bool)
                       else "ran" if code == 0
                       else "pre_existing" if isinstance(base, int) and not isinstance(base, bool) and base == code

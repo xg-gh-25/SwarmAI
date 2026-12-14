@@ -142,6 +142,23 @@ describe('the review strip names each check by what the Host saw', () => {
     expect(en.swarmOut.review.check.checks_not_affected).toContain('Not affected by the change');
   });
 
+  it('no_build_dir reads as its own status, and as missed', async () => {
+    const { machineChecks } = await import('./runReview');
+    const { checkStatus, checksIncomplete } = await import('./live');
+    expect(checkStatus('no_build_dir')).toBe('no_build_dir');
+    const checks = [{ id: 'tests', status: 'ran' as const }, { id: 'build', status: 'no_build_dir' as const }];
+    // the card's checks line: its own word, never "not seen"
+    expect(checksLine(res({ checks }))).toBe('校验：tests 跑了 · build 没有构建目录');
+    // the check did not run: amber, and the review strip names it and is not ✓
+    expect(checksIncomplete(res({ checks }))).toBe(true);
+    const line = machineChecks({ result: res({ ended: 'completed', checks }) } as never).find((c) => c.key === 'checks');
+    expect(line?.ok).toBe(false);
+    expect(line?.text).toBe('没有构建目录，没跑：build');
+    const en = (await import('../../i18n/locales/en.json')).default as Record<string, any>;
+    expect(en.swarmOut.check.noBuildDir).toBe('no build directory');
+    expect(en.swarmOut.review.check.checks_no_build_dir).toContain('no build directory');
+  });
+
   it('not_carried (a check of a repository the task did not carry) is decided, not missed', async () => {
     const { machineChecks } = await import('./runReview');
     const { checkStatus, checksIncomplete } = await import('./live');

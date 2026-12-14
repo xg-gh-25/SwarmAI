@@ -440,7 +440,11 @@ numbered text options ("reply with a number"). Only this question.
      touches a file the check reads that the declaration does not list, run that check here
      before landing, and add the path to the declaration. One that reads `not_carried`
      belongs to a repository the task did not carry (it named its repositories with
-     `--repos`), so it was never sent and does not refuse.
+     `--repos`), so it was never sent and does not refuse. One that reads `no_build_dir`
+     was not run: its repository is built in a build workspace the toolkit's provider makes
+     on the Hive, and it had none there (the card says why). It does not refuse, but nothing
+     verified the change: run that check here, in the repository's build directory
+     (`scripts.build_workspace ensure --session-worktree`), before landing.
      When the change is about speed or size, or reads a store whose size differs from
      machine to machine (an index, a database, a corpus), also run the changed path on
      this machine's own data before landing: a Hive's data is smaller, so its timings and

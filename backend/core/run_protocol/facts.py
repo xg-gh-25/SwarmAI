@@ -41,7 +41,10 @@ def _git(root: str | Path, *args: str) -> str | None:
 
 def resolve_base(root: str | Path, main: str | Path | None, branch: str | None) -> str:
     """The base of one run repo. *main* is the contract's repo root for it; *branch*
-    the integration branch recorded when its worktree was created."""
+    the integration branch recorded when its worktree was created: where the worktree
+    forked from that branch, or from the branch's upstream when it forked later there (a
+    run started from the upstream's tip while main lagged behind it, core/run_worktree
+    ``create``): the run's own change never holds the upstream's commits."""
     if not main or Path(main).resolve() == Path(root).resolve():
         head = _git(root, "rev-parse", "HEAD")
         if head and SHA40.fullmatch(head):
@@ -54,6 +57,12 @@ def resolve_base(root: str | Path, main: str | Path | None, branch: str | None) 
     base = _git(root, "merge-base", head, target) if target and head else None
     if not base or not SHA40.fullmatch(base):
         raise FactError(f"{root}: cannot find where the worktree forked from {branch}")
+    from core import upstream_start
+    up = upstream_start.upstream(main, branch)
+    later = _git(root, "merge-base", head, up["ref"]) if up is not None else None
+    if (later and SHA40.fullmatch(later) and later != base
+            and upstream_start.is_ancestor(root, base, later)):
+        return later
     return base
 
 

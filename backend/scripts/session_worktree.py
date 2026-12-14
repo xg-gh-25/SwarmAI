@@ -9,8 +9,11 @@ When another session has uncommitted edits in the same checkout
     "$SWARM_BACKEND_BIN" py -m scripts.session_worktree remove <worktree path>
 
 - create: a new branch ``session/<key>-<name>`` (``session/<name>`` without a session
-  id; ``<key>`` = core.app_session_id.session_key) at the main checkout's HEAD, checked
-  out in ``<worktree base>/session-worktrees/<name>/<repo dir name>`` (``root()``;
+  id; ``<key>`` = core.app_session_id.session_key) at the latest code (core/upstream_start
+  ``start_point``: the tip of the main checkout's upstream after one bounded fetch when the
+  checkout has no uncommitted change to a tracked file, no commit its upstream lacks and
+  is in no operation, else its HEAD; ``start`` says which and why; the main checkout
+  is not moved), checked out in ``<worktree base>/session-worktrees/<name>/<repo dir name>`` (``root()``;
   core/worktree_base: ``~/SwarmAI`` by default); the dirs the repo declares in
   ``.swarmai/pipeline.toml`` ``[worktree] link`` are symlinked in (core/run_worktree).
   The other session's uncommitted edits stay in the main checkout. When a toolkit code
@@ -18,7 +21,10 @@ When another session has uncommitted edits in the same checkout
   (core/build_workspace ``ensure_session``) and given as ``build_dirs``; build there.
   The daemon sweep removes that workspace once the worktree is gone (``land`` keeps it).
 - land: the worktree must have no uncommitted changes; its branch is rebased onto the
-  main checkout's current branch, then ``merge --ff-only`` there. A refusal (a conflict,
+  main checkout's current branch (not when it holds that branch's tip already: one that
+  started from the upstream's tip fast-forwards the main checkout to it; refused when
+  the branch started there and the main checkout has commits its upstream lacks, as a
+  rebase would copy the upstream's commits), then ``merge --ff-only`` there. A refusal (a conflict,
   named with its unmerged files; a rebase git stopped for another reason, with git's
   reason; or the main checkout has uncommitted edits to the same files) is printed as is
   and nothing is forced. Before the merge, a branch that puts a file back to where the
@@ -129,13 +135,15 @@ def create(repo: str, name: "str | None") -> dict:
     key = _attribution()[0]
     branch = BRANCH_PREFIX + (f"{key}-{name}" if key != "none" else name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    p = _git(main, "worktree", "add", "-q", "-b", branch, str(path), "HEAD")
+    from core import upstream_start
+    start = upstream_start.start_point(main)
+    p = _git(main, "worktree", "add", "-q", "-b", branch, str(path), start["sha"] or "HEAD")
     if p.returncode != 0:
         raise Refused((p.stderr or p.stdout).strip()[:500])
     links = rw._link_dependencies(main, path)
     rw._exclude_paths(rw._common_dir(main), links)
     out = {"path": str(path), "branch": branch, "base_branch": base, "main": str(main),
-           "dep_links": links}
+           "dep_links": links, "start": start}
     built = _build_dirs(path)
     if built:
         out["build_dirs"] = built
@@ -183,6 +191,9 @@ def land(path: str) -> dict:
     # another session landing in between cannot make the check judge a tip the branch
     # was never rebased onto (it would call that session's files our reverts).
     target = _out(main, "rev-parse", "--verify", f"refs/heads/{base}^{{commit}}")
+    started_upstream = _started_on_upstream(main, branch, base, target)
+    if started_upstream:
+        raise Refused(started_upstream)
     if not _is_ancestor(main, branch, target) and _content_in_base(main, branch, target):
         # squash-landed (return-land's single commit): a rebase would replay commits whose
         # change is already there and stop on a conflict; nothing is left to land
@@ -190,8 +201,10 @@ def land(path: str) -> dict:
         return {"landed": False, "already_landed": True, "landed_branch": branch, "into": base,
                 "main": str(main), "head": _out(wt, "rev-parse", "HEAD")[:12],
                 "attribution": {"session": key, "turn": turn}}
-    p = _git(wt, "rebase", "-q", target)
-    if p.returncode != 0:
+    # a branch that already holds the base's tip (it started from the upstream's tip,
+    # which main is behind) needs no rebase: one would flatten the upstream's merges
+    p = _git(wt, "rebase", "-q", target) if not _is_ancestor(main, target, branch) else None
+    if p is not None and p.returncode != 0:
         # a conflict only when git left unmerged files; any other stop (no committer
         # identity, ...) is said with git's reason, so the fix is the right one
         unmerged = [f for f in _git(wt, "diff", "--name-only", "--diff-filter=U", "-z")
@@ -205,7 +218,11 @@ def land(path: str) -> dict:
                       "git's reason and run land again: " + rw._stopped(p))
     # ff-only checks that the branch continues the base, not what it does to files:
     # a squash from an old tree passes it and undoes what others landed meanwhile.
-    reverted = check_no_revert.reverted_paths(str(main), branch, target)
+    start = check_no_revert.branch_start(str(main), branch)
+    # a base the branch's start already holds (it started from the upstream's tip, which
+    # main is behind) changed nothing since the branch began: nothing it holds can be undone
+    reverted = [] if start and _is_ancestor(main, target, start) else \
+        check_no_revert.reverted_paths(str(main), branch, target, start)
     if reverted:
         raise Refused(f"{branch} puts {len(reverted)} file(s) back to where it began, "
                       f"undoing what {base} changed since: {', '.join(reverted[:10])}"
@@ -239,6 +256,26 @@ def land(path: str) -> dict:
 
 def _is_ancestor(main: Path, branch: str, base: str) -> bool:
     return _git(main, "merge-base", "--is-ancestor", branch, base).returncode == 0
+
+
+def _started_on_upstream(main: Path, branch: str, base: str, target: str) -> "str | None":
+    """Why *branch* cannot land: it started from commits of *base*'s upstream that *base*
+    does not have, and *base* has commits of its own besides (a rebase would copy the
+    upstream's commits into *base* as new commits); else None. A *base* only behind that
+    start is fast-forwarded by the landing itself."""
+    if _is_ancestor(main, target, branch):
+        return None
+    from core import upstream_start
+    up = upstream_start.upstream(main, base)
+    if up is None:
+        return None
+    fork = _git(main, "merge-base", branch, up["ref"])
+    fork_sha = fork.stdout.strip() if fork.returncode == 0 else ""
+    if not fork_sha or _is_ancestor(main, fork_sha, target):
+        return None
+    return (f"{branch} started from {fork_sha[:12]} on {up['remote']}/{up['branch']}, and {base} has "
+            f"commits its upstream lacks: bring {base} up to date with its upstream (git pull "
+            "--rebase), then land again; nothing merged")
 
 
 def _content_in_base(main: Path, branch: str, base: str) -> bool:

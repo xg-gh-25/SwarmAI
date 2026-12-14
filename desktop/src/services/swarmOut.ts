@@ -378,8 +378,10 @@ export interface SwarmOutAgent {
  *  because the change touches no file under the directory the check is declared in
  *  (decided from git on the Hive, never by its agent); not_carried: the check belongs to a
  *  repository the task did not carry (it named the repositories it needs), so it was never
- *  sent: not a failure. Never "passed". */
-export type SwarmOutCheckStatus = 'ran' | 'errored' | 'pre_existing' | 'unknown' | 'not_seen' | 'not_affected' | 'not_carried';
+ *  sent: not a failure; no_build_dir: the Hive's task_checks did not run it because its
+ *  repository has no build directory there (a build workspace provider builds it): not
+ *  a result of the code. Never "passed". */
+export type SwarmOutCheckStatus = 'ran' | 'errored' | 'pre_existing' | 'unknown' | 'not_seen' | 'not_affected' | 'not_carried' | 'no_build_dir';
 
 export type SwarmOutExecutionDiff = 'made_a_run' | 'no_run' | 'other_profile' | 'other_run';
 

@@ -128,6 +128,24 @@ workspace package link into the clone) makes a check on the worktree verify the 
 code, and its pass is then reused after the landing: such a repository links or
 installs that part in the worktree, as for any test run there (the TEST card says so).
 
+**Build dirs** (design docs/design/2026-12-14-build-workspace-on-ssh-hives.md §2.3). A
+repository whose work-order entry carries its binding's ``contract`` and whose clone's
+origin a toolkit profile with a ``workspace`` provider matches (core/build_workspace
+``task_matched``; the toolkit came from the Host, core/toolkit_sync) is built in a build
+dir the provider makes: ``setup`` calls ``ensure_task`` for the order's clones (owner
+``t-<work id>``, results in the checks directory's ``build-dirs.json``) before its first
+line, and that repository's setup lines and checks run in ``<build dir>/<cwd>``. ``run``
+makes them too when one is missing. With ``--run``, a check in the run's worktree runs in
+the run's build dir (core/build_workspace ``run_build_dirs``, after its ``ensure_engine``
+when one is missing). A check of such a repository that has no build dir is not run: its
+end line has ``no_build_dir`` (the reason) and no ``exit``, the call's exit is 1, and the
+Host shows it as a status of its own (core/swarm_out_results). Its setup lines run in the
+clone, as before build dirs existed. The base below makes its own (owner ``t-<work
+id>-b<n>``) for its clones, and removes it before the clones at the call's end; a check
+of a repository the base has no build dir for records ``base_error``, never
+``base_exit``. Every other repository runs as before. The daemon's sweep removes a
+task's workspaces once the order is gone (core/build_workspace ``reconcile``).
+
 A check that exits non-zero is run once more on the commit the run started from (the
 order's ``base`` of each repository when it names one: a correction round starts at an
 earlier round's tip, and a check that round broke is the run's own failure; else its
@@ -252,18 +270,28 @@ class _BadDir(SystemExit):
 
 
 def _dir(ws: Path, order: dict[str, Any], repo: str, cwd: str, base: Optional[str] = None,
-         roots: Optional[dict[str, Path]] = None) -> Path:
+         roots: Optional[dict[str, Path]] = None, build: Optional[dict[str, Path]] = None) -> Path:
     """Where a line runs: the order's clone of *repo*, then *cwd* inside it. Both come
     from the order the daemon wrote (core/hive_workspace ``_parse_checks``); this
     checks again that the path stays plain and inside the clone. *base*: the directory
     (relative to the workspace) holding the base clones (``_Base``), whose clone of
     *repo* is used instead. *roots*: the run worktrees ``--run`` names (``_run_roots``,
     already proved to be the order's): the one of *repo*, when there is one, is used
-    instead of its clone."""
+    instead of its clone. *build*: the build dir of each repository that has one where
+    the line runs (``_build_roots``, ``_Base``: a link the provider made back to that
+    clone or worktree, checked when it was read), used instead of it."""
     from core import hive_workspace
     match = [r for r in order.get("repos") or [] if isinstance(r, dict) and r.get("name") == repo]
     if not match or not isinstance(match[0].get("dir"), str):
         raise _BadDir(f"task_checks: repository {repo!r} is not in work order {order['work_id']}")
+    if build and repo in build:
+        root = build[repo]
+        if not hive_workspace._plain_rel(cwd) or (cwd and not hive_workspace._plain(root, cwd)):
+            raise _BadDir(f"task_checks: {cwd} is not a plain directory of {root}")
+        d = root / cwd if cwd else root
+        if not d.is_dir():
+            raise _BadDir(f"task_checks: {d} does not exist")
+        return d
     if roots and repo in roots and not base:
         root = roots[repo]
         if not hive_workspace._plain_rel(cwd) or (cwd and not hive_workspace._plain(root, cwd)):
@@ -540,6 +568,9 @@ def _stop_child(signum, _frame) -> None:
 
 def _run_one(command: str, cwd: Path, env: dict[str, str], log: Path) -> int:
     global _child
+    # the directory as given, not its resolved path: a build dir is a link whose own path
+    # is where a build system looks for its workspace, as after ``cd <build dir>``
+    env = {**env, "PWD": str(cwd)}
     with open(log, "wb") as out:
         # a group of its own: ending it ends the check's whole tree and nothing else
         _child = subprocess.Popen(["bash", "-e", "-c", command], cwd=str(cwd), env=env,
@@ -565,16 +596,17 @@ def _tail(log: Path) -> str:
 
 def _setup_lines(ws: Path, order: dict[str, Any], files: Path, prefix: str,
                  base: Optional[str] = None, recorded: bool = True,
-                 on_line=None) -> tuple[int, int, dict[str, Any]]:
+                 on_line=None, build: Optional[dict[str, Path]] = None) -> tuple[int, int, dict[str, Any]]:
     """Run the order's setup lines in order, each in its directory (of the base clones
     when *base* is given, ``_dir``), and stop at the first that fails: (its exit or 0,
     its line number or 0, the PATH and environment collected). Each line's
     ``$GITHUB_PATH`` / ``$GITHUB_ENV`` files and log are ``<prefix><n>.*`` in *files*.
     *recorded*: write each line to ``SETUP_FILE`` (the task's own setup, never the
-    base's). *on_line*: called with the state after each line that passes."""
+    base's). *on_line*: called with the state after each line that passes. *build*: the
+    build dirs the lines of their repositories run in (``_dir``)."""
     state = {"path": [str(PACKAGE_BIN)] if PACKAGE_BIN.is_dir() else [], "env": {}}
     for n, item in enumerate(order["checks"].get("setup") or [], 1):
-        cwd = _dir(ws, order, item["repo"], item.get("cwd") or "", base)
+        cwd = _dir(ws, order, item["repo"], item.get("cwd") or "", base, build=build)
         gh_path, gh_env = files / f"{prefix}{n}.path", files / f"{prefix}{n}.env"
         gh_path.write_text("")
         gh_env.write_text("")
@@ -741,6 +773,98 @@ def _clean(roots: dict[str, Path], made: dict[str, Any]) -> tuple[list[str], dic
     return removed, left
 
 
+def _task_repos(ws: Path, order: dict[str, Any], base_root: Optional[Path] = None) -> list[dict[str, Any]]:
+    """``{"name", "worktree", "contract"}`` of each repository of the order: its clone
+    (in *base_root* for the base clones, ``_Base``) with the contract the work order
+    carries for it (core/build_workspace ``ensure_task``)."""
+    from core import hive_workspace
+    out = []
+    for r in order.get("repos") or []:
+        if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not isinstance(r.get("dir"), str):
+            continue
+        if base_root is not None:
+            wt = base_root / r["name"]
+        elif hive_workspace._plain(ws, r["dir"]):
+            wt = ws / r["dir"]
+        else:
+            continue
+        out.append({"name": r["name"], "worktree": wt, "contract": r.get("contract")})
+    return out
+
+
+#: why a repository a provider builds has no build dir when nothing says more
+NO_BUILD_DIR = "no build directory was made for it"
+
+
+def _build_dirs_of(result: Path, owner: str, repos: list[dict[str, Any]]
+                   ) -> tuple[dict[str, Path], dict[str, str], list[str]]:
+    """(build dir, reason it has none) of each of *repos* a provider builds
+    (core/build_workspace ``task_matched``), and the providers called: read from
+    *result*, after one ``ensure_task`` of *owner* when one of them has no valid build
+    dir recorded there. A repository no provider builds is in neither."""
+    from core import build_workspace as bw
+    matched = bw.task_matched(repos)
+    if not matched:
+        return {}, {}, []
+    wanted = [r for r in repos if r["name"] in matched]
+    clones = {r["name"]: r["worktree"] for r in wanted}
+    rows = bw.read_build_dirs(result, clones)
+    note, profiles = "", []
+    if any("build_dir" not in rows.get(n, {}) for n in matched):
+        try:
+            got = bw.ensure_task(owner=owner, repos=wanted, result=result)
+            profiles = list(got.get("profiles") or [])
+            note = got.get("note") or "" if got.get("busy") else ""
+        except Exception as exc:  # noqa: BLE001 — no build dir: the reason says why
+            note = bw.clean_line(f"the provider could not be run: {type(exc).__name__}: {exc}")
+        rows = bw.read_build_dirs(result, clones)
+    build = {n: Path(rows[n]["build_dir"]) for n in matched if "build_dir" in rows.get(n, {})}
+    missing = {n: (rows.get(n) or {}).get("reason") or note or NO_BUILD_DIR
+               for n in matched if n not in build}
+    return build, missing, profiles
+
+
+def _build_roots(ws: Path, order: dict[str, Any], cdir: Path) -> tuple[dict[str, Path], dict[str, str]]:
+    """The build dirs of the order's clones (owner ``t-<work id>``, recorded in the checks
+    directory's ``build-dirs.json``), made now when one is missing; and the reason of each
+    repository a provider builds that has none."""
+    from core import build_workspace as bw
+    build, missing, _ = _build_dirs_of(cdir / bw.RESULT_FILE, bw.task_owner(order["work_id"]),
+                                       _task_repos(ws, order))
+    return build, missing
+
+
+def _run_build_roots(ws: Path, order: dict[str, Any], roots: dict[str, Path], run_id: str
+                     ) -> tuple[dict[str, Path], dict[str, str]]:
+    """``--run``: the build dirs of the run's worktrees in *roots* that a provider builds
+    (core/build_workspace ``run_build_dirs`` of the run, after its ``ensure_engine`` when
+    one is missing), and the reason of each such worktree that has none."""
+    from core import build_workspace as bw
+    repos = [r for r in _task_repos(ws, order) if r["name"] in roots]
+    matched = bw.task_matched(repos)
+    if not matched:
+        return {}, {}
+    try:
+        engine = _run_engine(ws, run_id)
+        rows = bw.run_build_dirs(engine)
+        if any("build_dir" not in rows.get(n, {}) for n in matched):
+            bw.ensure_engine(engine)
+            rows = bw.run_build_dirs(engine)
+    except Exception as exc:  # noqa: BLE001 — no build dir: the reason says why
+        why = bw.clean_line(f"the run's build directories could not be read: {type(exc).__name__}: {exc}")
+        return {}, {n: why for n in matched}
+    build = {n: Path(rows[n]["build_dir"]) for n in matched if "build_dir" in rows.get(n, {})}
+    return build, {n: (rows.get(n) or {}).get("reason") or NO_BUILD_DIR for n in matched if n not in build}
+
+
+def _run_engine(ws: Path, run_id: str) -> Any:
+    """The pipeline run *run_id* of this workspace (its project read from where it is)."""
+    from config import get_app_data_dir
+    from core.run_protocol.engine import RunEngine, find_run_dir
+    project = find_run_dir(ws, run_id).parents[2].name
+    return RunEngine.load(data_dir=get_app_data_dir(), workspace=ws, project=project, run_id=run_id)
+
+
 def setup(work_id: str, again: bool = False) -> int:
     ws = _workspace()
     order = _order(ws, work_id)
@@ -807,6 +931,14 @@ def _setup(ws: Path, order: dict[str, Any], cdir: Path, work_id: str, again: boo
         print("the earlier setup was cut off before it recorded what it made: the ignored paths "
               "new since it started were counted as its own ("
               + ", ".join(f"{n}/{r}" for n, rels in recovered.items() for r in rels) + ")")
+    # the build dirs first: setup's lines of a repository a provider builds run there
+    build, missing = _build_roots(ws, order, cdir)
+    for name, d in sorted(build.items()):
+        print(f"build directory of {name}: {d} (its setup lines and checks run there; build "
+              "and test by hand there too)")
+    for name, why in sorted(missing.items()):
+        print(f"no build directory for {name}: {why}; its setup lines run in its clone, and its "
+              "checks are not run")
     before = {name: _untracked(root) for name, root in roots.items()}
     succeeded = st.get("succeeded") is True
     # what was there before it, kept while it runs: a call cut off can still be cleaned
@@ -822,7 +954,8 @@ def _setup(ws: Path, order: dict[str, Any], cdir: Path, work_id: str, again: boo
     code, n = 1, 0
     try:
         # a successful setup's environment is never replaced by a call that fails
-        code, n, state = _setup_lines(ws, order, cdir, "setup-", on_line=None if succeeded else save)
+        code, n, state = _setup_lines(ws, order, cdir, "setup-", on_line=None if succeeded else save,
+                                      build=build)
         if code == 0:
             if not order["checks"].get("setup"):
                 print("no setup lines")
@@ -882,6 +1015,13 @@ class _Base:
         self.made = False
         self.error: Optional[str] = None
         self.state: dict[str, Any] = {"path": [], "env": {}}
+        # the base clones' own build dirs (owner ``t-<work id>-b<n>``), when a provider
+        # builds one of the repositories; ``missing``: why one it builds has none
+        self.build: dict[str, Path] = {}
+        self.missing: dict[str, str] = {}
+        self.owner: Optional[str] = None
+        self.profiles: list[str] = []
+        self.result: Optional[Path] = None
 
     def _make(self) -> None:
         import tempfile
@@ -898,12 +1038,26 @@ class _Base:
                 hive_workspace.base_clone(self.ws, self.order, name, self.root / str(name))
             except hive_workspace.WorkError as exc:
                 raise _NoBase(f"{name}: {exc}") from None
+        self._build()
         # its logs beside the checks' own (``base-setup-<n>.log``), kept after the clones go
         code, n, self.state = _setup_lines(self.ws, self.order, self.cdir, "base-setup-", base=self.rel,
-                                           recorded=False)
+                                           recorded=False, build=self.build)
         if code != 0:
             raise _NoBase(f"setup line {n} exited {code} on the base (log "
                           f"{(self.cdir / f'base-setup-{n}.log').relative_to(self.ws)})")
+
+    def _build(self) -> None:
+        """The base clones' build dirs: their own owner, so the base never shares the
+        task's workspace (its links point at the task's clones)."""
+        from core import build_workspace as bw
+        repos = _task_repos(self.ws, self.order, base_root=self.root)
+        if not bw.task_matched(repos):
+            return
+        global _BASES
+        _BASES += 1
+        self.owner = bw.task_owner(self.order["work_id"], os.getpid() * 1000 + _BASES)
+        self.result = self.cdir / f"{self.root.name}.{bw.RESULT_FILE}"
+        self.build, self.missing, self.profiles = _build_dirs_of(self.result, self.owner, repos)
 
     def run(self, item: dict[str, Any], cid: str) -> dict[str, Any]:
         """``{"base_exit", "base_log"}`` of *item* run on the base, or ``{"base_error"}``."""
@@ -915,8 +1069,12 @@ class _Base:
                     raise _NoBase(str(exc)) from None
             if self.error:
                 raise _NoBase(self.error)
+            if item["repo"] in self.missing:          # this check's repository only
+                return {"base_error": f"no build directory on the base for {item['repo']}: "
+                                      f"{self.missing[item['repo']]}"}
             try:
-                cwd = _dir(self.ws, self.order, item["repo"], item.get("cwd") or "", self.rel)
+                cwd = _dir(self.ws, self.order, item["repo"], item.get("cwd") or "", self.rel,
+                           build=self.build)
             except _BadDir as exc:
                 return {"base_error": str(exc)}       # this check's directory only
             log = self.cdir / f"{cid}.base.log"
@@ -930,8 +1088,24 @@ class _Base:
             return {"base_error": self.error}
 
     def remove(self) -> None:
+        """The base's build workspace first (its links point into the clones), then the
+        clones. A workspace that could not be removed is left to the daemon's sweep, which
+        removes it once the order is gone (core/build_workspace ``reconcile``)."""
+        if self.owner is not None:
+            from core import build_workspace as bw
+            why = bw.remove_owner(self.owner, self.profiles or None)
+            if why:
+                print(f"task_checks: the base's build workspace {self.owner} was not removed ({why}); "
+                      "the sweep removes it once the work order is gone", file=sys.stderr)
+            self.owner = None
+        if self.result is not None:
+            self.result.unlink(missing_ok=True)
         if self.root is not None:
             shutil.rmtree(self.root, ignore_errors=True)
+
+
+#: base build owners this process made (``_Base._build``): with the pid, each one's own
+_BASES = 0
 
 
 class _NoBase(Exception):
@@ -1216,6 +1390,17 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
             return 2
     cdir = _checks_dir(ws, work_id)
     state = _load_env(cdir)
+    # where each check runs: the build dir of its repository's clone (or, with --run, of
+    # the run's worktree) when a provider builds it; one it builds that has none records
+    # ``no_build_dir`` and is not run
+    build, missing = _build_roots(ws, order, cdir)
+    if roots:
+        run_build, run_missing = _run_build_roots(ws, order, roots, run_id)
+        for name in roots:
+            build.pop(name, None)
+            missing.pop(name, None)
+        build.update(run_build)
+        missing.update(run_missing)
     base = _Base(ws, order, cdir)
     env_sha = _env_sha(state)
     worst = 0
@@ -1226,7 +1411,8 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
     try:
         for cid in ids or list(by_id):
             item = by_id[cid]
-            cwd = _dir(ws, order, item["repo"], item.get("cwd") or "", roots=roots)
+            cwd = None if item["repo"] in missing else \
+                _dir(ws, order, item["repo"], item.get("cwd") or "", roots=roots, build=build)
             log = cdir / f"{cid}.log"
             record = cdir / hive_workspace.CHECKS_FILE
             # read before it runs: what a later call compares
@@ -1260,6 +1446,13 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
                                  "log": last.get("log"), **code_of, "reused_from": since})
                 print(f"{cid}: passed on this same code at {since} (log {last.get('log')}); "
                       "not run again")
+                continue
+            if cwd is None:
+                now = _now()
+                _append(record, {"id": cid, "no_build_dir": missing[item["repo"]], "started_at": now,
+                                 "ended_at": now, **code_of})
+                print(f"{cid}: not run: {item['repo']} has no build directory ({missing[item['repo']]})")
+                worst = 1
                 continue
             started = _now()
             _append(record, {"id": cid, "started_at": started})

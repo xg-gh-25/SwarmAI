@@ -130,6 +130,8 @@ def test_the_spec_comes_from_the_definition(ws):
         "code-change", "the default mode", {"how": "native", "profile": None}, None)
     assert s["repos"] == [{"name": "lib", "url": "https://github.com/acme/lib.git", "ref": "main",
                            "sha": None, "dirty": None, "checkout": None, "error": None, "checkout_kind": "mirror",
+                           "contract": {"remote_kind": "github-pr", "branch": "main", "review_path": "github-pr",
+                                        "auto_send": "manual-push"},
                            "access": "write"}]
     # every repository of the Brain goes, whatever the mode (research declares none)
     assert [r["name"] for r in _build(ws, "Lib", "why", "an answer", mode="research", execution="pipeline:research")["repos"]] == ["lib"]
@@ -358,7 +360,10 @@ def test_a_dispatch_syncs_an_out_of_date_brain_and_pins_the_session(ws, monkeypa
     out = asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native", returns="commits", seen_revision=rev, dispatched_by="person"))
     assert calls["sync"] == ["Lib"] and out["brain_sync"] == "synced"
     d = calls["dispatch"][0]
-    assert d["repos"] == [{"url": "https://github.com/acme/lib.git", "ref": "main", "name": "lib", "access": "write"}]
+    # the binding's delivery contract goes with it, for the Hive's build workspace provider
+    assert d["repos"] == [{"url": "https://github.com/acme/lib.git", "ref": "main", "name": "lib", "access": "write",
+                           "contract": {"remote_kind": "github-pr", "branch": "main",
+                                        "review_path": "github-pr", "auto_send": "manual-push"}}]
     assert d["agent"]["brain"] == "Lib" and d["agent"]["mode"] == "code-change" and d["agent"]["revision"]
     # how it runs is the dispatch's choice, recorded on the row (not the mode's profile: bugfix)
     assert (d["agent"]["execution"], d["agent"]["profile"], d["agent"]["execution_why"]) == ("native", None, "")
