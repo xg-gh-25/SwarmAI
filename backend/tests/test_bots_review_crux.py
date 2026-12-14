@@ -501,6 +501,23 @@ async def test_pending_leaves_a_change_whose_page_moved_on(source, server):
     assert [t.id for t in threads] == ["crux:CR-100000003@1"]
 
 
+async def test_a_page_too_large_to_read_holds_back_no_other_change(source, server, tmp_path):
+    """builder-mcp cuts a reply over 1,000,000 characters to its first part (measured
+    2026-12-14): that change is listed without its page and cannot be fetched, with the
+    reason; the other changes are read as ever."""
+    server.add_change("CR-100000002", 1, merged=True, updated=NOW - 60)
+    server.add_change("CR-100000003", 1, merged=True, updated=NOW - 60)
+    whole = json.dumps(server.pages["CR-100000002"])
+    server.pages["CR-100000002"] = {"type": "json", "chunk": 1, "totalChunks": 4, "content": whole[:50]}
+    server.queue = page([row("CR-100000002", 1, "SHIPPED"), row("CR-100000003", 1, "SHIPPED")])
+    threads, _ = await source.pending("bot1", None)
+    assert [t.id for t in threads] == ["crux:CR-100000002@1", "crux:CR-100000003@1"]
+    assert threads[0].facts["files"] == [] and threads[0].ref["packages"] == ["PkgA"]
+    assert threads[1].facts["files"] == ["PkgA:src/x.py"]
+    with pytest.raises(crux.ItemUnreadable, match="too large to read .*1 of its 4 parts"):
+        await source.fetch(threads[0], tmp_path / "r")
+
+
 async def test_tip_commit_is_the_snapshot_entry_named_for_the_package(source, server, tmp_path):
     server.add_change("CR-100000001", 2, packages=("PkgA", "PkgB"),
                       files=(("PkgA", "a.txt", "MODIFIED"), ("PkgB", "b.txt", "MODIFIED")))

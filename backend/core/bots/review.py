@@ -229,11 +229,17 @@ _REVIEW_LINE = re.compile(r"^\s*REVIEW\s*:?\s*$", re.MULTILINE)
 
 
 class ReviewFailed(Exception):
-    """A review that could not be finished; ``why`` is recorded."""
+    """A review that could not be finished; ``why`` is recorded. ``unreadable``: the change
+    can never be read as it is (the source's ``ItemUnreadable``), so it is given up at once."""
 
-    def __init__(self, why: str) -> None:
+    def __init__(self, why: str, *, unreadable: bool = False) -> None:
         super().__init__(why)
         self.why = why
+        self.unreadable = unreadable
+
+    def fields(self) -> dict:
+        """What a failed record and row carry."""
+        return {"reason": self.why[:300], **({"unreadable": True} if self.unreadable else {})}
 
 
 # ── which threads ────────────────────────────────────────────────────────────
@@ -264,13 +270,16 @@ def failed_tries(records: list[dict], thread_id: Any, since: Optional[str] = Non
     """How many reviews of *thread_id* in *records* finished ``failed`` after *since* in a
     wake where another review was done: only then is the failure the change's own (the Bot
     could fetch and review). A failure in a wake where nothing was done (a lapsed login,
-    the model out of reach) is the Bot's, and uses up no try."""
+    the model out of reach) is the Bot's, and uses up no try. A change that can never be
+    read as it is (a record marked ``unreadable``) has used them all."""
     reviews = _review_records(records)
     working = {r.get("wake") for r in reviews if r.get("stage") == "done" and r.get("outcome") == "done"}
-    return sum(1 for r in reviews
-               if r.get("thread") == thread_id and r.get("stage") == "done"
-               and r.get("outcome") == "failed" and r.get("wake") in working
-               and not (since and str(r.get("at") or "") <= since))
+    mine = [r for r in reviews
+            if r.get("thread") == thread_id and r.get("stage") == "done" and r.get("outcome") == "failed"
+            and not (since and str(r.get("at") or "") <= since)]
+    if any(r.get("unreadable") for r in mine):
+        return REVIEW_TRIES           # it can never be read as it is: no try is left
+    return sum(1 for r in mine if r.get("wake") in working)
 
 
 def wake_failed(rows: list[dict]) -> bool:
@@ -278,7 +287,7 @@ def wake_failed(rows: list[dict]) -> bool:
     streak stops the Bot): a review failed and none was done. Nothing working at all is
     the Bot's problem; a change that fails while others are reviewed is that change's,
     and uses up one of its tries (``failed_tries``)."""
-    return any(r.get("outcome") == "failed" for r in rows) \
+    return any(r.get("outcome") == "failed" and not r.get("unreadable") for r in rows) \
         and not any(r.get("outcome") == "done" for r in rows)
 
 
@@ -286,11 +295,12 @@ def given_up(rows: list[dict], records: list[dict], since: Optional[str] = None)
     """The failed *rows* of this wake that used up their last try: a review was done beside
     them and they had failed ``REVIEW_TRIES - 1`` counted times before (*records*: the
     ledger before this wake). They are not tried again until the Bot is resumed or accepted
-    again, and the person is told."""
-    if wake_failed(rows):
-        return []
+    again, and the person is told. One that can never be read as it is (``unreadable``) is
+    given up at once, whatever else the wake did."""
+    broke = wake_failed(rows)
     return [r for r in rows if r.get("outcome") == "failed"
-            and failed_tries(records, r.get("thread"), since) + 1 >= REVIEW_TRIES]
+            and (r.get("unreadable") or not broke
+                 and failed_tries(records, r.get("thread"), since) + 1 >= REVIEW_TRIES)]
 
 
 def cursor(records: list[dict]) -> Optional[dict]:
@@ -1129,8 +1139,11 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     from core.bots.definition import bot_dir
     from core.bots.research import _read_brain, recall
     from core.project_agent_session import brain_dir
+    from core.inbox.sources.common import ItemUnreadable
     try:
         await adapter.fetch(thread, folder)
+    except ItemUnreadable as exc:     # its own words: it says what about the change
+        raise ReviewFailed(f"the change cannot be read: {exc}", unreadable=True) from None
     except Exception as exc:  # noqa: BLE001 — recorded; this change is tried again
         raise ReviewFailed(f"the change could not be fetched ({type(exc).__name__})") from None
     files = await executors.run_in("bots", _inventory, folder)
@@ -1458,8 +1471,8 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
         try:
             folder = await _folder(ctx, thread)
         except ReviewFailed as exc:
-            await _final(ctx, thread, outcome="failed", reason=exc.why[:300], first_seen=first_seen)
-            return _row(thread, outcome="failed", reason=exc.why[:300])
+            await _final(ctx, thread, outcome="failed", first_seen=first_seen, **exc.fields())
+            return _row(thread, outcome="failed", **exc.fields())
         try:
             run, context, files, shown, settled = await _session(
                 ctx=ctx, thread=thread, adapter=adapter, goal=goal, accepted=accepted,
@@ -1473,9 +1486,9 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
                 bot_name=ctx.definition.name, tickets=tickets, bar=bar,
                 open_refs=[c["ref"] for c in shown]))
         except ReviewFailed as exc:
-            await _final(ctx, thread, outcome="failed", reason=exc.why[:300], files=files,
+            await _final(ctx, thread, outcome="failed", **exc.fields(), files=files,
                          context=context, first_seen=first_seen)
-            return _row(thread, outcome="failed", reason=exc.why[:300])
+            return _row(thread, outcome="failed", **exc.fields())
         finally:
             await _remove_async(folder)
         record = {"units": context.get("units") or [],

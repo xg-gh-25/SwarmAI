@@ -63,6 +63,12 @@ class SourceUnavailable(RuntimeError):
     """The source cannot work as configured (no server, no mapping, unreadable output)."""
 
 
+class ItemUnreadable(SourceUnavailable):
+    """One item cannot be read, and never will be as it is (a page larger than one reply of
+    the reading tool): the item's own fault, not the source's. A caller stops trying it at
+    once instead of counting tries."""
+
+
 class BudgetExhausted(TimeoutError):
     """The pull's time budget ran out before every call was made."""
 

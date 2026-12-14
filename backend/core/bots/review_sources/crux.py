@@ -171,7 +171,7 @@ from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
 from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_review_source, review_sources
 from core.inbox.sources.base import SourceAuthError
-from core.inbox.sources.common import SourceUnavailable, looks_like_auth_failure
+from core.inbox.sources.common import ItemUnreadable, RateLimited, SourceUnavailable, looks_like_auth_failure
 
 logger = logging.getLogger(__name__)
 
@@ -543,6 +543,12 @@ def _parse_page(obj: Any, change: str, revision: int) -> _Page:
     content = obj
     if isinstance(obj, dict) and "crId" not in obj:
         content = obj.get("content")
+    parts = content.get("totalChunks") if isinstance(content, dict) else None
+    if isinstance(parts, int) and not isinstance(parts, bool) and parts > 1 and "crId" not in content:
+        # builder-mcp cuts a reply over 1,000,000 characters to its first part and offers
+        # no way to read the others (measured 2026-12-14: a change of built bundles)
+        raise ItemUnreadable(f"review page {change}: too large to read (the reading tool returns "
+                             f"1 of its {parts} parts)")
     if not isinstance(content, dict) or content.get("crId") != change:
         raise SourceUnavailable(f"review page {change}: not a review page of this change")
     shown = content.get("revision")
@@ -1292,12 +1298,23 @@ class CruxReviewSource:
                 threads.append(await self._thread(info, rev))
             except RevisionMoved as exc:
                 logger.info("crux: %s left for a later read (%s)", info.change, exc)
+            except RateLimited:
+                raise
+            except SourceUnavailable as exc:
+                # one change's page is that change's problem: the others go on, and its
+                # review fails with the reason (a review counts its tries, and gives up)
+                logger.warning("crux: %s listed without its page (%s)", info.change, exc)
+                threads.append(self._thread_of(info, rev, None))
         return threads, cursor
 
     async def _thread(self, info: _Change, revision: int) -> BotThread:
-        page = await self._review_page(info.change, revision)
-        files = [f"{p.name}:{path}" for p in page.packages for path, _ in p.files]
-        names = [p.name for p in page.packages] or list(info.packages)
+        return self._thread_of(info, revision, await self._review_page(info.change, revision))
+
+    def _thread_of(self, info: _Change, revision: int, page: Optional[_Page]) -> BotThread:
+        """The change's thread; without its *page*, no files and the change's own packages."""
+        files = [f"{p.name}:{path}" for p in page.packages for path, _ in p.files] if page else []
+        names = [p.name for p in page.packages] if page else []
+        names = names or list(info.packages)
         created = _iso(info.created_at) if info.created_at else None
         return BotThread(
             id=f"{SOURCE}:{info.change}@{revision}", input="code_review", title=info.summary,
