@@ -41,8 +41,9 @@ function useFleetWhileShown(hidden: boolean): SwarmOutFleet | null {
  *  one), and Elastic Workers statuses that take one (ready, or updating back to ready). */
 const EC2_TAKES = new Set(['running', 'stopped', 'stopping', 'starting', 'updating']);
 const ELASTIC_TAKES = new Set(['ready', 'upgrading']);
-/** an SSH machine takes a task while it runs (the Host never starts or stops it) */
-const SSH_TAKES = new Set(['running', 'updating']);
+/** an SSH machine takes a task while it runs (the Host never starts or stops it; it only
+ *  starts its stopped Hive again: 'restarting') */
+const SSH_TAKES = new Set(['running', 'updating', 'restarting']);
 
 /** Whether there is anywhere to send a task: a Hive that runs or can be started, or
  *  Elastic Workers that is ready. Nothing waits on the person to start a machine. */

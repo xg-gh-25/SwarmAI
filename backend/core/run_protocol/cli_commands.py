@@ -307,16 +307,18 @@ HIVE_LIST_TIMEOUT_S = 5
 
 def _running_hives() -> list[str] | None:
     """Names of the person's Hives that can take a run now, from the list ``swarm_out
-    hives`` reads (the local daemon's /api/swarm-out/hives): a running Hive, or Elastic
-    Workers on standby (carrier ``agentcore``, status ``ready``: placement takes it first);
-    None when the list cannot be read."""
+    hives`` reads (the local daemon's /api/swarm-out/hives): a running Hive that is not
+    blocked (``blocked``: an SSH machine that does not answer, or whose disk, Hive or
+    certificate keeps it from a task, core/carriers/ssh.machine_reason), or Elastic Workers on
+    standby (carrier ``agentcore``, status ``ready``: placement takes it first); None when the
+    list cannot be read."""
     from core.run_protocol import child_cli
     out = child_cli._http("GET", "/hives", timeout=HIVE_LIST_TIMEOUT_S)
     rows = out.get("hives") if isinstance(out, dict) else None
     if not isinstance(rows, list):
         return None
     return [str(r["name"]) for r in rows
-            if isinstance(r, dict) and r.get("name")
+            if isinstance(r, dict) and r.get("name") and not r.get("blocked")
             and (r.get("status") == "running"
                  or (r.get("carrier") == "agentcore" and r.get("status") == "ready"))]
 

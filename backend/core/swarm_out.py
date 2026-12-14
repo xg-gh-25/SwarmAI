@@ -389,11 +389,13 @@ async def hives() -> dict[str, Any]:
         rows = [{"id": r[0], "name": r[1], "status": r[2], "region": r[3], "carrier": r[4] or "ec2",
                  "error_message": r[5] if (r[4] or "ec2") == "ec2" else None}
                 for r in await cur.fetchall()]
-    # an SSH machine's own reason it takes no task (core/carriers/ssh.health_reason: its disk
-    # nearly full, its Hive in a restart loop), from its last health look; None otherwise
+    # why a running SSH machine takes no task now (core/carriers/ssh.machine_reason: from its last
+    # probe and health look, never the stored status alone: one that stopped answering stays
+    # 'running' in its row), None otherwise or when not known yet; the dispatch hint
+    # (run_protocol cli_commands._running_hives) leaves such a machine out
     from core.carriers import ssh as ssh_carrier
     for r in rows:
-        r["blocked"] = ssh_carrier.health_reason(r["id"]) if r["carrier"] == "ssh" and r["status"] == "running" else None
+        r["blocked"] = ssh_carrier.machine_reason(r["id"]) if r["carrier"] == "ssh" and r["status"] == "running" else None
     # Elastic Workers' standby (hive/agentcore_provisioner.reconcile): whether the Host
     # keeps it on, and what its last round did or why not (e.g. no image for this version)
     from hive import agentcore_provisioner as elastic
@@ -3625,7 +3627,7 @@ FLEET_KEYS = ("name", "status", "version", "region", "instance_type",
               # when it has none (core/carriers/ssh; the panel says "certificate expired")
               "cert_valid_until",
               # an SSH machine's own reason it takes no task: "disk_full" or "crash_loop" from its
-              # last health look (core/carriers/ssh.health_reason), None otherwise
+              # last health look, or "cert_unreadable" (core/carriers/ssh.shown_reason), None otherwise
               "blocked",
               # whether a running Hive reports this Host's build (core/build_identity): True,
               # False (another build, or none), None when not known (not running, not
@@ -3699,7 +3701,7 @@ async def fleet() -> dict[str, Any]:
             row.update({"reachable": None, "streaming": None, "saturated": None, "memory_percent": None,
                         "capable": None, "cert_valid_until": None, "on_host_build": None})
         from core.carriers import ssh as ssh_carrier
-        row["blocked"] = ssh_carrier.health_reason(str(h["id"])) \
+        row["blocked"] = ssh_carrier.shown_reason(str(h["id"])) \
             if row["carrier"] == "ssh" and h["status"] == "running" else None
         out.append({k: row[k] for k in FLEET_KEYS})
     return {"hives": out, "running": len(running)}

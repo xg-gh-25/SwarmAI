@@ -27,7 +27,22 @@ sync. What differs, and lives here:
   machine itself rather than its Hive's answer, and win over ``unreachable`` because they say
   why it does not answer: ``disk_full`` (its home's or docker's disk has less than
   ``ssh_provisioner.MIN_FREE_GB`` free) and ``crash_loop`` (the Hive's container died
-  ``ssh_provisioner.LOOP_RESTARTS`` times in ``LOOP_WINDOW_S``).
+  ``ssh_provisioner.LOOP_RESTARTS`` times in ``LOOP_WINDOW_S``). ``cert_unreadable``: the
+  machine has SSH certificate files but none it can use (one is empty or damaged, none is
+  readable and valid: core/hive_ssh_mode ``cert_state``); a Hive from before that field never
+  says so and is not blocked by it.
+- **What the machine is now** (``machine_reason``): its fault, whatever the task (all but
+  ``not_general`` and ``saturated``), from its last probe (``_LAST``, with why it did not answer:
+  ``no_answer``, the tunnel down or its Hive silent behind a tunnel that is up) and its last
+  health look. ``swarm_out.hives``, the dispatch hint (run_protocol ``_running_hives``) and
+  ``private_reach`` read it, never the stored ``status`` alone: a machine that stopped
+  answering stays ``running`` in its row. hive_idle.check_once probes every running machine
+  each round (``probe_all``), so it is never older than a round.
+- **How long it has been blocked** (``blocked_for``): this Host's own count of the time it
+  saw the machine blocked, read at each probe; a gap between two reads longer than
+  BLOCKED_GAP_S (the Host slept, or its daemon was down) adds nothing, nor does the time the
+  machine was not ``running`` (an update, a restart: ``pause``). Past BLOCKED_AFTER_S the
+  machine is a Needs You item (core/attention_authority) with ``attention_words``.
 - **Its health look** (``look_soon``): whenever its admission probe runs with the tunnel up,
   the machine is also looked at over SSH (``ssh_provisioner.machine_health``: its disks' free
   space, the container's state) in the background, never holding the probe: every
@@ -60,6 +75,8 @@ logger = logging.getLogger(__name__)
 #: an SSH offer's blocked reasons beyond the EC2 ones (core/carriers/ec2)
 UNREACHABLE, OUT_OF_DATE, SATURATED = "unreachable", "out_of_date", "saturated"
 CERT_EXPIRED, NOT_GENERAL = "cert_expired", "not_general"
+#: the machine's certificate files are there, but none can be used (core/hive_ssh_mode)
+CERT_UNREADABLE = "cert_unreadable"
 #: ... and the two the machine's own health look finds (``health_reason``)
 DISK_FULL, CRASH_LOOP = "disk_full", "crash_loop"
 
@@ -141,6 +158,8 @@ def parse_admission(d: Any) -> Optional[dict[str, Any]]:
         return None
     v = d.get("ssh_cert_valid_until")
     got["cert_valid_until"] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    # only a Hive that says so: one from before the field is not blocked by it
+    got["cert_unreadable"] = d.get("ssh_cert_unreadable") is True
     got["bot_inputs"] = bot_inputs(d)
     return got
 
@@ -173,6 +192,18 @@ def blocked(probe: Optional[dict[str, Any]], cfg: dict[str, Any], needs: Needs,
     now = _now() if now is None else now
     if not needs.private and needs.named is None and not cfg["general_tasks"]:
         return NOT_GENERAL
+    why = fault(probe, now, health)
+    if why is not None:
+        return why
+    if (probe or {}).get("saturated"):
+        return SATURATED
+    return None
+
+
+def fault(probe: Optional[dict[str, Any]], now: float, health: Optional[str] = None) -> Optional[str]:
+    """What is wrong with the machine itself, whatever the task (``blocked`` without the
+    person's settings and the load): its health reason, ``unreachable`` (*probe* None),
+    ``cert_expired``, ``cert_unreadable`` or ``out_of_date``; None when nothing is."""
     if health in (DISK_FULL, CRASH_LOOP):
         return health
     if probe is None:
@@ -180,23 +211,24 @@ def blocked(probe: Optional[dict[str, Any]], cfg: dict[str, Any], needs: Needs,
     until = probe.get("cert_valid_until")
     if isinstance(until, (int, float)) and until <= now:
         return CERT_EXPIRED
+    if probe.get("cert_unreadable") is True:
+        return CERT_UNREADABLE
     if probe.get("capable") is not True:
         return OUT_OF_DATE
-    if probe.get("saturated"):
-        return SATURATED
     return None
 
 
 async def private_reach() -> bool:
-    """Whether a running SSH machine says it reaches a private network (``/spec`` tells the
-    agent so: a task with private needs is placed there, design §4.4). Never raises."""
+    """Whether a running SSH machine that is not blocked now (``machine_reason``) says it
+    reaches a private network (``/spec`` tells the agent so: a task with private needs is
+    placed there, design §4.4). Never raises."""
     try:
         rows = await _rows()
     except Exception as e:  # noqa: BLE001 — unreadable: none known
         logger.info("carriers.ssh: machines unreadable (%s)", type(e).__name__)
         return False
     for r in rows:
-        if r.get("status") != "running":
+        if r.get("status") != "running" or machine_reason(str(r["id"])) is not None:
             continue
         try:
             if config(r)["reaches_private"]:
@@ -280,20 +312,34 @@ class SshLocation:
         looks: a tunnel that is not up is started in the background and this answers None,
         so a dead machine never holds a probe for the tunnel's wait. *build*: wait for the
         tunnel first (a caller about to use the machine). Every answer is kept with its time
-        (``last_admission``): the settings list shows it without probing again."""
+        (``last_admission``), with why there was none (``no_answer``): the settings list shows
+        it without probing again, and the machine's blocked clock reads it (``observe``)."""
         self._starting = False
         self._look: Optional[str] = None
+        self._why: Optional[str] = None
         got = await self._admission(build)
-        _LAST[self.id] = (_now(), got, self._starting)
+        now = _now()
+        if self._why == NOT_RUNNING:              # updating, restarting: nothing known of it now
+            _LAST.pop(self.id, None)
+            _WHY.pop(self.id, None)
+            pause(self.id, now)
+            return got
+        _LAST[self.id] = (now, got, self._starting)
+        _WHY[self.id] = None if got is not None else self._why
         if self._look:
             look_soon(self.id, self.name, self._look, answered=got is not None)
+        if got is not None or self._why in (TUNNEL_DOWN, HIVE_SILENT):
+            observe(self.id, now)
         return got
 
     async def _admission(self, build: bool) -> Optional[dict[str, Any]]:
         from core import swarm_out
         try:
             row, acct, cfg = await self._row()
+            if row.get("status") != "running":
+                self._why = NOT_RUNNING
             rec = self._record(row, acct, cfg)
+            self._why = TUNNEL_DOWN
             if build:
                 await ssh_tunnel.ensure(self.id, cfg["ssh_host"], cfg["local_port"], cfg["remote_port"])
             elif not await asyncio.to_thread(ssh_tunnel.alive, self.id, cfg["local_port"]):
@@ -302,6 +348,7 @@ class SshLocation:
                 # came up since) it is one: unreachable, with ssh's error, while it retries
                 self._starting = not ssh_tunnel.build_failed(self.id)
                 return None
+            self._why = HIVE_SILENT
             self._look = cfg["ssh_host"]           # the tunnel is up: the machine is looked at too
             async with swarm_out._client(rec, swarm_out.PROBE_TIMEOUT_S) as client:
                 r = await client.get("/api/chat/sessions/admission-state")
@@ -325,7 +372,7 @@ class SshLocation:
         out["reachable"] = p is not None
         if p is not None:
             out.update(p)
-        out["blocked"] = health_reason(self.id)
+        out["blocked"] = shown_reason(self.id)
         return out
 
     async def open_run(self, dispatch_id: str, round: int, deadline: Any = None,
@@ -358,6 +405,10 @@ class SshLocation:
             raise swarm_out.HiveUnavailable(
                 f"SSH machine {self.name}'s SSH certificate has expired; renew it on the machine; nothing was sent",
                 CERT_EXPIRED)
+        if body.get("ssh_cert_unreadable") is True:
+            raise swarm_out.HiveUnavailable(
+                f"SSH machine {self.name}'s SSH certificate cannot be read (a certificate file in ~/.ssh is "
+                "empty or damaged); renew it on the machine; nothing was sent", CERT_UNREADABLE)
         logger.info("carriers.ssh: opened round %s of %s on %s", round, dispatch_id, self.name)
         return RunHandle(carrier=SSH, location_id=rec["id"], round=int(round), run_ref=None,
                          address=None, auth_ref=f"hive_instances:{rec['id']}", opened_at=_now())
@@ -576,6 +627,9 @@ class SshCarrier:
 #: machine id -> (when, its last admission state, whether its tunnel was only being started),
 #: from every probe; a state of None with the tunnel answering means it did not answer
 _LAST: dict[str, tuple[float, Optional[dict[str, Any]], bool]] = {}
+#: why the last probe of each machine got no answer (``no_answer``), None when it got one
+TUNNEL_DOWN, HIVE_SILENT, NOT_RUNNING = "tunnel", "hive", "not_running"
+_WHY: dict[str, Optional[str]] = {}
 #: a last answer older than this is refreshed in the background (the fleet polls every 30 s)
 PROBE_FRESH_S = 30.0
 #: ... and a probe that found no answer, or a tunnel still being started, after this
@@ -588,6 +642,128 @@ def last_admission(location_id: str) -> Optional[tuple[float, Optional[dict[str,
     """(when, the admission state, whether the tunnel was only being started) of the
     machine's last probe, or None when this Host never probed it."""
     return _LAST.get(str(location_id))
+
+
+def no_answer(location_id: str) -> Optional[str]:
+    """Why the machine's last probe got no answer: TUNNEL_DOWN (this Host's tunnel to it is not
+    up: ssh's error is ``ssh_tunnel.last_error``), HIVE_SILENT (the tunnel is up, the Hive
+    behind it did not answer), or None (it answered, or was never probed)."""
+    return _WHY.get(str(location_id))
+
+
+def machine_reason(location_id: str, now: Optional[float] = None) -> Optional[str]:
+    """What is wrong with the machine now (``fault``: its health reason, else what its last
+    probe found), or None when nothing is or it is not known: never probed, its last probe
+    older than HEALTH_MAX_AGE_S or caught its tunnel being built for the first time."""
+    return _reason(location_id, now)[1]
+
+
+def _reason(location_id: str, now: Optional[float] = None) -> tuple[bool, Optional[str]]:
+    """(known, ``machine_reason``)."""
+    lid = str(location_id)
+    now = _now() if now is None else now
+    health = health_reason(lid, now)
+    if health is not None:
+        return True, health
+    last = _LAST.get(lid)
+    if last is None or now - last[0] > HEALTH_MAX_AGE_S or (last[1] is None and last[2]):
+        return False, None
+    return True, fault(last[1], now)
+
+
+#: the reasons a machine's row names itself (``shown_reason``): what the machine lacks beside
+#: an answer (the panel says ``unreachable`` and ``cert_expired`` from the probe's fields)
+SHOWN = (DISK_FULL, CRASH_LOOP, CERT_UNREADABLE)
+
+
+def shown_reason(location_id: str) -> Optional[str]:
+    """``machine_reason`` when it is one of SHOWN, else None (the fleet's and the settings
+    row's ``blocked``)."""
+    why = machine_reason(location_id)
+    return why if why in SHOWN else None
+
+
+# -- how long a machine has been blocked (module doc) ------------------------------------------
+
+#: a gap between two reads of a machine longer than this adds nothing to its blocked time: the
+#: Host slept or its daemon was down (two rounds of hive_idle.check_once, which probes every
+#: running machine; the fleet probes more often while the panel is open)
+BLOCKED_GAP_S = 600.0
+#: how long a machine must have been seen blocked before it is a Needs You item: the read clock
+#: of a silent run (core/swarm_out_silence SILENT_AFTER_S)
+BLOCKED_AFTER_S = 15 * 60.0
+#: how long before a machine's SSH certificate ends the panel says so, and Needs You too while a
+#: task runs or is being sent there (core/attention_authority): as for this computer's own
+CERT_WARN_S = 3600.0
+#: machine id -> {reason, since, last, counted, paused} while it is blocked
+_BLOCKED: dict[str, dict[str, Any]] = {}
+
+
+def observe(location_id: str, now: Optional[float] = None) -> None:
+    """One read of a running machine (each probe): its blocked time grows by the time since the
+    last read when it was blocked then and now, that read was not a pause and the gap is at most
+    BLOCKED_GAP_S; a machine found not blocked loses its clock; one not known now keeps it as it
+    is."""
+    lid = str(location_id)
+    now = _now() if now is None else now
+    known, why = _reason(lid, now)
+    if not known:
+        return
+    if why is None:
+        _BLOCKED.pop(lid, None)
+        return
+    e = _BLOCKED.get(lid)
+    if e is None or now < e["last"]:               # new, or the clock moved back
+        _BLOCKED[lid] = {"reason": why, "since": now, "last": now, "counted": 0.0, "paused": False}
+        return
+    gap = now - e["last"]
+    if not e["paused"] and gap <= BLOCKED_GAP_S:
+        e["counted"] += gap
+    e.update(reason=why, last=now, paused=False)
+
+
+def pause(location_id: str, now: Optional[float] = None) -> None:
+    """The machine is not ``running`` (an update, a restart, an error): the time until its next
+    read as running is not counted."""
+    e = _BLOCKED.get(str(location_id))
+    if e is not None:
+        e.update(last=_now() if now is None else now, paused=True)
+
+
+def blocked_for(location_id: str, now: Optional[float] = None) -> Optional[tuple[str, float]]:
+    """(reason, seconds this Host saw it blocked) of a machine blocked now, or None: not
+    blocked, paused, or its last read older than BLOCKED_GAP_S (a clock from before the Host
+    slept says nothing about now)."""
+    e = _BLOCKED.get(str(location_id))
+    now = _now() if now is None else now
+    if e is None or e["paused"] or now - e["last"] > BLOCKED_GAP_S:
+        return None
+    return str(e["reason"]), float(e["counted"])
+
+
+async def probe_all() -> list[str]:
+    """Probe every running SSH machine at once (hive_idle.check_once, each round, whether or
+    not it needs an update): its answer, why it gave none and its blocked clock; a machine not
+    running has its clock paused. The ids of the machines whose Hive did not answer behind a
+    tunnel that is up (HIVE_SILENT: hive/ssh_provisioner.restart looks at them). Never raises."""
+    try:
+        rows = await _rows()
+    except Exception as e:  # noqa: BLE001 — unreadable: next round
+        logger.info("carriers.ssh: machines unreadable (%s)", type(e).__name__)
+        return []
+    now = _now()
+    for r in rows:
+        if r.get("status") != "running":
+            pause(str(r["id"]), now)
+
+    async def one(r: dict[str, Any]) -> None:
+        try:
+            await SshLocation(str(r["id"]), str(r["name"])).admission(build=False)
+        except Exception as e:  # noqa: BLE001 — admission records what it can
+            logger.info("carriers.ssh: probe of %s failed (%s)", r.get("name"), type(e).__name__)
+    running = [r for r in rows if r.get("status") == "running"]
+    await asyncio.gather(*(one(r) for r in running))
+    return [str(r["id"]) for r in running if _WHY.get(str(r["id"])) == HIVE_SILENT]
 
 
 def probe_soon(location_id: str, name: str) -> None:
@@ -660,12 +836,98 @@ def health_words(location_id: str) -> str:
     why = health_reason(location_id)
     h = (_HEALTH.get(str(location_id)) or (0.0, {}))[1]
     if why == DISK_FULL:
+        used = usage_words(h)
         return (f"its disk is nearly full ({ssh_provisioner.low_disk(h)} GB free, a task needs "
-                f"{ssh_provisioner.MIN_FREE_GB} GB); updating it clears the Hive's build cache, or free space there")
+                f"{ssh_provisioner.MIN_FREE_GB} GB); updating it clears the Hive's build cache, or free space there"
+                + (f"; {used}" if used else ""))
     if why == CRASH_LOOP:
         return (f"its Hive keeps restarting ({_restarts(h)} restarts); "
                 "its log is on the machine: docker logs swarmai-hive; updating it puts a new container in place")
     return ""
+
+
+def usage_words(h: dict[str, Any]) -> str:
+    """What takes the nearly full disk, when the look measured it (ssh_provisioner ``_usage``):
+    the Hive's part and the rest; '' when it was not measured."""
+    u = h.get("usage") if isinstance(h, dict) else None
+    if not isinstance(u, dict):
+        return ""
+    return (f"of the {u.get('used_gb', 0)} GB in use, the Hive takes {u.get('hive_gb', 0)} GB (its folder "
+            f"~/.swarmai-hive and its images), docker's build cache {u.get('build_cache_gb', 0)} GB, and other "
+            f"files {u.get('other_gb', 0)} GB (the machine's own: SwarmAI never removes them)")
+
+
+def record_disk(location_id: str, home_free_gb: Any, docker_free_gb: Any) -> None:
+    """Keep free space SwarmAI measured on the machine itself (an update's or a restart's
+    check, hive/ssh_provisioner) as its last health look: a disk under MIN_FREE_GB is then
+    ``disk_full`` at once. Nothing else of the last look is kept but what took the disk."""
+    def num(v: Any) -> Optional[int]:
+        return int(v) if isinstance(v, str) and v.isdigit() else (v if isinstance(v, int) and not isinstance(v, bool) else None)
+    lid = str(location_id)
+    old = (_HEALTH.get(lid) or (0.0, {}))[1]
+    got: dict[str, Any] = {"home_free_gb": num(home_free_gb), "docker_free_gb": num(docker_free_gb), "state": None,
+                           "restarting": False, "restarts": None, "uptime_s": None, "deaths": None}
+    if isinstance(old.get("usage"), dict):
+        got["usage"] = old["usage"]
+    _HEALTH[lid] = (_now(), got)
+
+
+def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any],
+                    host_cert_ended: bool = False) -> tuple[str, str]:
+    """(title, what to do) of a machine blocked for BLOCKED_AFTER_S, for its Needs You item
+    (core/attention_authority). *host_cert_ended*: ssh refused this computer's login and this
+    computer's own SSH certificate has ended, so what to renew is here, not on the machine.
+    Fixed words, numbers and the person's own settings only, never text read from the machine
+    (ssh's error, a failed start's output): the item's message goes into a chat as the
+    person's, and a task on the machine can write what ssh prints there."""
+    from hive import ssh_provisioner as sp
+    lid = str(location_id)
+    hint = str(cfg.get("cert_renew_hint") or "").strip()
+    on_machine = f"on the machine, run {hint}" if hint else "renew it on the machine"
+    if reason == UNREACHABLE and no_answer(lid) == HIVE_SILENT:
+        note = (sp.last_restart(lid) or (0.0, ""))[1]
+        did = {sp.LIMIT: f"SwarmAI started it again {sp.RESTARTS_PER_HOUR} times in the last hour and does not "
+                         "start it again by itself.",
+               sp.STOPPED_BY_PERSON: "Its container was stopped on the machine (not by a crash), so SwarmAI leaves "
+                                     "it stopped: start it there with docker start swarmai-hive.",
+               sp.LOW_DISK: f"SwarmAI does not start it again while the machine has less than {sp.MIN_FREE_GB} GB "
+                            "free: free space there.",
+               sp.MISSING: "Its container is gone from the machine: update it in Swarm Out settings to put a "
+                           "new one in place.",
+               sp.LEAVE: "docker is starting its container again.",
+               sp.RUNNING: "Its container runs, but the Hive in it does not answer: restart it on the machine "
+                           "(docker restart swarmai-hive).",
+               sp.RESTARTED: "SwarmAI started it again, and it still does not answer.",
+               sp.FAILED: "SwarmAI could not start it again (why is in this computer's SwarmAI log)."}.get(note, "")
+        return (f"{name}'s Hive does not answer",
+                " ".join(x for x in ("The machine answers over SSH, but its Hive does not.", did,
+                                     "Its log on the machine: docker logs swarmai-hive, or the Hive's own "
+                                     "~/.swarmai-hive/data/logs/backend.log.") if x))
+    if reason == UNREACHABLE and host_cert_ended:
+        login = str(cfg.get("login_renew_hint") or "").strip()
+        return (f"Renew this computer's SSH certificate to reach {name}",
+                f"ssh refused this computer's login to {name}, and this computer's own SSH certificate has ended: "
+                + (f"run {login} here" if login else "renew it on this computer")
+                + ". The machine is fine; it is reached again by itself once you have.")
+    if reason == UNREACHABLE:
+        return (f"{name} cannot be reached",
+                "This computer cannot reach it over SSH (ssh's error is on its row in Swarm Out settings). "
+                "Check that the machine is running and reachable from this computer.")
+    if reason == DISK_FULL:
+        return f"{name}'s disk is nearly full", f"It takes no task: {health_words(lid)}."
+    if reason == CRASH_LOOP:
+        return f"{name}'s Hive keeps restarting", f"It takes no task: {health_words(lid)}."
+    if reason == CERT_EXPIRED:
+        return (f"Renew {name}'s SSH certificate",
+                f"Its SSH certificate on the machine has expired, so it takes no task: {on_machine}.")
+    if reason == CERT_UNREADABLE:
+        return (f"{name}'s SSH certificate cannot be read",
+                "A certificate file in ~/.ssh on the machine is empty or damaged (a renewal on a full disk leaves "
+                f"it so) and no valid one is left, so it takes no task: {on_machine}.")
+    if reason == OUT_OF_DATE:
+        return (f"{name}'s Hive is too old to take tasks",
+                "It does not offer what a task needs: update it in Swarm Out settings.")
+    return f"{name} takes no task", f"It is blocked ({reason})."
 
 
 def _restarts(h: dict[str, Any]) -> int:

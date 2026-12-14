@@ -62,6 +62,14 @@ gives a machine whose certificate has less than ten days left a new key and cert
 and Roles Anywhere profile, the role and the added profile, and the row; the Hive's data
 (``~/.swarmai-hive/data``) stays on the machine.
 
+``restart`` (design 2026-12-14-persistent-ssh-machine-hive §3 F): a running machine whose
+Hive does not answer behind a tunnel that is up (hive_idle.check_once) is claimed (running →
+restarting, so never during an update) and its container started again only when it stopped by
+itself, both disks have room and it was restarted fewer than RESTARTS_PER_HOUR times in the last
+hour; with only an interrupted update's ``swarmai-hive-old`` there, that one is started
+(ROLLBACK_SH). An ``update`` on a machine short of room does not start (``short_of_room``, the
+install's check, after the Hive's own build cache and unused images are removed).
+
 ``machine_health`` is the Host's look at a running machine besides its Hive's answer (HEALTH_SH,
 read-only): the free space of its home's and docker's disks and the Hive container's state.
 core/carriers/ssh turns it into the blocked reasons ``disk_full`` (``low_disk``: under
@@ -193,6 +201,30 @@ async def claim_update(machine_id: str) -> None:
         await conn.commit()
     if cur.rowcount == 0:
         raise RuntimeError("the SSH machine is not running")
+
+
+async def claim_restart(machine_id: str) -> None:
+    """running → restarting, atomically (as ``claim_update``: the two never run at once);
+    RuntimeError when the machine is not running."""
+    import aiosqlite
+    async with aiosqlite.connect(_db_path()) as conn:
+        await conn.execute("PRAGMA busy_timeout = 3000")
+        cur = await conn.execute(
+            "UPDATE hive_instances SET status = 'restarting', updated_at = datetime('now') "
+            "WHERE id = ? AND carrier = ? AND status = 'running'", (machine_id, CARRIER))
+        await conn.commit()
+    if cur.rowcount == 0:
+        raise RuntimeError("the SSH machine is not running")
+
+
+async def release_restart_claim(machine_id: str) -> None:
+    """restarting → running (a Host that stopped in the middle: ``release_stale_updates``)."""
+    import aiosqlite
+    async with aiosqlite.connect(_db_path()) as conn:
+        await conn.execute("PRAGMA busy_timeout = 3000")
+        await conn.execute("UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
+                           "WHERE id = ? AND carrier = ? AND status = 'restarting'", (machine_id, CARRIER))
+        await conn.commit()
 
 
 async def release_update_claim(machine_id: str) -> None:
@@ -385,6 +417,8 @@ echo "uid=$(id -u)"; echo "gid=$(id -g)"; echo "user=$(id -un)"; echo "home=$hom
 echo "arch=$(uname -m)"; echo "cores=$(nproc 2>/dev/null || echo 0)"
 echo "mem_gb=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 0)"
 echo "disk_free_gb=$(free_gb "$home")"
+root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
+[ -n "$root" ] && echo "docker_free_gb=$(free_gb "$root")"
 if docker info >/dev/null 2>&1; then echo "docker=ok"
 elif ! command -v docker >/dev/null 2>&1; then echo "docker=missing"
 elif docker info 2>&1 | grep -qi "permission denied"; then echo "docker=denied"
@@ -444,6 +478,18 @@ _OLD_IMAGES_SH = r'''
 for img in $(docker images --format '{{.Repository}}:{{.Tag}}' swarmai-hive-ssh); do
   [ "$img" = "swarmai-hive-ssh:$keep" ] || docker rmi "$img" >/dev/null 2>&1 || true
 done
+'''
+
+# A machine short of room before an update (``update``): the Hive's own build cache and every
+# image of the Hive no container uses go (docker refuses one in use), then both disks are
+# measured again as the preflight measures them. Nothing else of the person's is touched.
+ROOM_SH = r'''
+set -u
+keep="$1"
+''' + _CACHE_SH + _OLD_IMAGES_SH + _FREE_GB_FN + r'''
+echo "disk_free_gb=$(free_gb "$HOME")"
+root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
+[ -n "$root" ] && echo "docker_free_gb=$(free_gb "$root")"
 '''
 
 # every script that names the image is given its tag (``_tag``: the version and the helper's).
@@ -557,7 +603,10 @@ awk -v b="$begin" -v e="$end" 'index($0, b) == 1 {skip = 1; next} skip && index(
 '''
 
 # The Hive container, the same for an install and an update. A mount 'path:ro' becomes
-# '-v path:path:ro'. The environment file (it decides how the Hive process starts) comes from
+# '-v path:path:ro'. Its stdout goes to docker's json-file log, capped at 3 files of 10 MB (it
+# had no cap, and a full disk left it unreadable); the driver is named because --log-opt fails
+# the start under another one, which a machine's daemon.json may make the default (journald).
+# A container made before this keeps its log as it is until its next update. The environment file (it decides how the Hive process starts) comes from
 # the Host on stdin and lives only for this script, in a private temporary directory outside
 # the home: the home is mounted writable and a run has the Hive's own uid, so a file kept
 # there could be changed by a run (a PYTHONPATH or a password hash that holds across
@@ -577,6 +626,7 @@ for m in "$@"; do
 done
 # shellcheck disable=SC2086
 docker run -d --name swarmai-hive --restart unless-stopped --network host -u "$(id -u):$(id -g)" \
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
   -v "$HOME:$HOME" $mounts --env-file "$env" -e HOME="$HOME" ${attempt:+--label swarmai.attempt=$attempt} \
   "swarmai-hive-ssh:$ver" >/dev/null
 '''
@@ -642,6 +692,19 @@ set -u
 echo "home_free_gb=$(free_gb "$HOME")"
 root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
 [ -n "$root" ] && echo "docker_free_gb=$(free_gb "$root")"
+# a disk under "$2" GB free (MIN_FREE_GB): what takes it, the Hive's part and the rest (read-only;
+# du is bounded, docker's sizes are its own numbers)
+low="${2:-0}"; hf="$(free_gb "$HOME")"; df_="$( [ -n "$root" ] && free_gb "$root" )"
+if { [ -n "$hf" ] && [ "$hf" -lt "$low" ]; } || { [ -n "$df_" ] && [ "$df_" -lt "$low" ]; }; then
+  echo "used_gb=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {printf "%d", $3/1048576}')"
+  echo "hive_dir_gb=$(timeout 20 du -sk "$HOME/.swarmai-hive" 2>/dev/null | awk '{printf "%d", $1/1048576}')"
+  imgs="$(docker images -q swarmai-hive-ssh 2>/dev/null | sort -u | tr '\n' ' ')"
+  # shellcheck disable=SC2086
+  [ -n "$imgs" ] && echo "hive_images_gb=$(docker image inspect -f '{{.Size}}' $imgs 2>/dev/null | awk '{s += $1} END {printf "%d", s/1073741824}')"
+  echo "docker_df=$(docker system df --format '{{.Type}}={{.Size}}' 2>/dev/null | tr -d ' ' | tr '\n' ';')"
+  if [ -n "$root" ] && [ "$(df -P "$HOME" 2>/dev/null | awk 'NR==2 {print $1}')" = "$(df -P "$root" 2>/dev/null | awk 'NR==2 {print $1}')" ]; then
+    echo "same_disk=yes"; else echo "same_disk=no"; fi
+fi
 now="$(date -u +%s)"; echo "now=$now"
 echo "container=$(docker inspect -f '{{.State.Status}} {{.State.Restarting}} {{.RestartCount}} {{.State.StartedAt}}' swarmai-hive 2>/dev/null || echo missing)"
 # how often the Hive's container died in the last LOOP_WINDOW_S (docker's own event log, kept
@@ -673,13 +736,15 @@ echo removed
 LOOP_RESTARTS = 3
 LOOP_WINDOW_S = 600
 LOOP_UPTIME_S = 120
-HEALTH_TIMEOUT_S = 30
+#: hang guard of one health look (HEALTH_SH); its own name: ``_health`` waits HEALTH_TIMEOUT_S
+LOOK_TIMEOUT_S = 30
 
 
 def parse_health(text: str) -> dict[str, Any]:
     """HEALTH_SH's answer: ``home_free_gb`` / ``docker_free_gb`` (None when not read), the
     container's ``state`` (``missing`` when there is none), ``restarting``, ``restarts``,
-    ``uptime_s`` and ``deaths`` (in the last LOOP_WINDOW_S; None when not known)."""
+    ``uptime_s`` and ``deaths`` (in the last LOOP_WINDOW_S; None when not known); and, when a
+    disk was nearly full, ``usage`` (``_usage``): what takes it."""
     kv = _parse_kv(text)
 
     def num(v: Any) -> Optional[int]:
@@ -700,7 +765,39 @@ def parse_health(text: str) -> dict[str, Any]:
             started = None
         if now is not None and started is not None and started > 0:
             out["uptime_s"] = max(0, int(now - started))
+    usage = _usage(kv)
+    if usage is not None:
+        out["usage"] = usage
     return out
+
+
+_SIZE_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)([kMGT]?)B$")
+_SIZE_UNITS = {"": 1, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}
+
+
+def _gb(v: Any) -> Optional[float]:
+    """docker's own size (``13.32GB``, ``512MB``, ``0B``) in GB, or None."""
+    m = _SIZE_RE.fullmatch(v) if isinstance(v, str) else None
+    return float(m.group(1)) * _SIZE_UNITS[m.group(2)] / 1e9 if m else None
+
+
+def _usage(kv: dict[str, str]) -> Optional[dict[str, Any]]:
+    """What takes a nearly full disk (HEALTH_SH, read-only): the home disk's ``used_gb``, the
+    Hive's own part (``hive_gb``: its folder ``~/.swarmai-hive``, its images, and docker's
+    build cache, which the Hive cleans of its own steps at each update), and ``other_gb``, the
+    rest of the home disk (the person's files: never touched). None when it was not measured."""
+    if "used_gb" not in kv:
+        return None
+
+    def whole(k: str) -> int:
+        v = kv.get(k)
+        return int(v) if isinstance(v, str) and v.isdigit() else 0
+    docker = {k: _gb(v) for k, _, v in (item.partition("=") for item in (kv.get("docker_df") or "").split(";")) if k}
+    cache = round(docker.get("BuildCache") or 0.0, 1)
+    hive = whole("hive_dir_gb") + whole("hive_images_gb")
+    same = kv.get("same_disk") == "yes"
+    other = max(0, whole("used_gb") - whole("hive_dir_gb") - (whole("hive_images_gb") + int(cache) if same else 0))
+    return {"used_gb": whole("used_gb"), "hive_gb": hive, "build_cache_gb": cache, "other_gb": other}
 
 
 def low_disk(h: Optional[dict[str, Any]]) -> Optional[int]:
@@ -724,10 +821,22 @@ def restart_loop(h: Optional[dict[str, Any]]) -> bool:
     return h.get("state") == "running" and isinstance(up, int) and up < LOOP_UPTIME_S
 
 
+def short_of_room(facts: dict[str, str]) -> Optional[int]:
+    """The smaller free space (GB) of the home's disk and docker's that the preflight measured
+    (``disk_free_gb``, ``docker_free_gb``), when below MIN_FREE_GB; None otherwise. The one
+    check an install, an update and a restart make. ValueError when the home's was not said."""
+    home = facts.get("disk_free_gb")
+    if not isinstance(home, str) or not home.isdigit():
+        raise ValueError("the machine did not say how much disk is free")
+    docker = facts.get("docker_free_gb")
+    return low_disk({"home_free_gb": int(home),
+                     "docker_free_gb": int(docker) if isinstance(docker, str) and docker.isdigit() else None})
+
+
 async def machine_health(host: str) -> dict[str, Any]:
     """One HEALTH_SH look at the machine (``parse_health``); SshInstallError when ssh fails."""
-    return parse_health(await _run(host, _bash(HEALTH_SH, str(LOOP_WINDOW_S)), timeout=HEALTH_TIMEOUT_S,
-                                   step="health", tries=1))
+    return parse_health(await _run(host, _bash(HEALTH_SH, str(LOOP_WINDOW_S), str(MIN_FREE_GB)),
+                                   timeout=LOOK_TIMEOUT_S, step="health", tries=1))
 
 
 def _forget_health(machine_id: str) -> None:
@@ -1033,11 +1142,12 @@ async def _install(machine_id: str) -> None:
         raise SshInstallError(f"preflight: port {cfg['remote_port']} is taken on the machine by another program; "
                               "free it there, then Retry")
     try:
-        if int(facts.get("disk_free_gb") or 0) < MIN_FREE_GB:
-            raise SshInstallError(f"preflight: less than {MIN_FREE_GB} GB free in the home directory; free some "
-                                  "space there, then Retry")
+        short = short_of_room(facts)
     except ValueError:
         raise SshInstallError("preflight: the machine did not say how much disk is free") from None
+    if short is not None:
+        raise SshInstallError(f"preflight: less than {MIN_FREE_GB} GB free in the home directory or on docker's "
+                              "disk; free some space there, then Retry")
     uid, gid, user, home = _who(facts)
     desc = f"{facts.get('arch', '?')} · {facts.get('cores', '?')} vCPU · {facts.get('mem_gb', '?')} GB"
     found: dict[str, Any] = {"_home": home}
@@ -1300,6 +1410,18 @@ async def update(machine_id: str, version: str) -> bool:
         host, name = cfg["ssh_host"], row["name"]
         facts = _parse_kv(await _run(host, _bash(PREFLIGHT_SH, str(cfg["remote_port"])), step="preflight"))
         uid, gid, user, home = _who(facts)
+        # room for the new image beside the running one (it builds before the old one goes):
+        # the install's check, after the Hive's own build cache and unused images are gone
+        try:
+            if short_of_room(facts) is not None:
+                facts.update(_parse_kv(await _run(host, _bash(ROOM_SH, cfg["image_tag"] or ""), step="update room")))
+                short = short_of_room(facts)
+            else:
+                short = None
+        except ValueError:
+            raise SshInstallError("preflight: the machine did not say how much disk is free") from None
+        if short is not None:
+            return await _no_room(machine_id, version, facts, short)
         if cfg["mounts_auto"]:                 # a directory added to the machine since is mounted now
             cfg["mounts"] = _found_mounts(facts, home)
         acct = await _account(row["account_ref"])
@@ -1381,6 +1503,22 @@ async def update(machine_id: str, version: str) -> bool:
         await beat
 
 
+async def _no_room(machine_id: str, version: str, facts: dict[str, str], short: int) -> bool:
+    """An update that does not start for want of room: the claim given back (the machine runs as
+    before), why on its row, and the disks recorded as the machine's health (``disk_full``:
+    placement skips it and Needs You says so after BLOCKED_AFTER_S). False: the next follow
+    tries again, once room was made."""
+    from core.carriers import ssh as ssh_carrier
+    why = (f"update to v{version} not started: only {short} GB free on the machine, an update needs "
+           f"{MIN_FREE_GB} GB (the Hive's own build cache and unused images are already removed); "
+           "free space there and it updates by itself")
+    logger.warning("ssh_provisioner: %s", why)
+    await release_update_claim(machine_id)
+    await _set(machine_id, error_message=why[:500])
+    ssh_carrier.record_disk(machine_id, facts.get("disk_free_gb"), facts.get("docker_free_gb"))
+    return False
+
+
 async def _finish_move(machine_id: str) -> None:
     """The end of a machine's move to its own identity, once its new container is kept: the
     role trusts only the certificate, the person's profile block goes. Run again by
@@ -1393,6 +1531,174 @@ async def _finish_move(machine_id: str) -> None:
     await _set_role_trust(acct, region, row["name"], ssh_identity.trust_policy(cfg["anchor_arn"], cfg["cn"]))
     await _run(cfg["ssh_host"], _bash(UNPROFILE_SH, row["name"]), step="update profile")
     await _merge_config(machine_id, _drop=("source_profile", "move_pending"))
+
+
+# -- a stopped Hive started again (design 2026-12-14-persistent-ssh-machine-hive §3 F) ----------
+
+#: at most this many restarts of one machine's Hive in RESTART_WINDOW_S, counted in its
+#: ``carrier_config`` (``restarts``: their times), so a Host restart does not reset it; past it
+#: the machine is left as it is and Needs You says so (core/carriers/ssh ``attention_words``)
+RESTARTS_PER_HOUR = 3
+RESTART_WINDOW_S = 3600
+
+# What ``restart`` reads before it acts, read-only: both disks' free space as the preflight
+# measures it, the Hive container's state and exit code, whether docker recorded an error for
+# it, and whether an update's old container is there.
+RESTART_CHECK_SH = r'''
+set -u
+''' + _FREE_GB_FN + r'''
+echo "disk_free_gb=$(free_gb "$HOME")"
+root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
+[ -n "$root" ] && echo "docker_free_gb=$(free_gb "$root")"
+echo "current=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' swarmai-hive 2>/dev/null || echo missing)"
+if [ -n "$(docker inspect -f '{{.State.Error}}' swarmai-hive 2>/dev/null)" ]; then echo "error=yes"; else echo "error=no"; fi
+if docker inspect swarmai-hive-old >/dev/null 2>&1; then echo "old=yes"; else echo "old=no"; fi
+'''
+
+# The Hive's own container started again (docker keeps its environment and settings).
+START_AGAIN_SH = r'''
+set -eu
+docker start swarmai-hive >/dev/null
+echo started
+'''
+
+#: what ``restart_plan`` decides, and what ``restart`` did (``last_restart``)
+START, ROLLBACK = "start", "rollback"
+LOW_DISK, STOPPED_BY_PERSON, LEAVE, MISSING, LIMIT = "low_disk", "stopped", "leave", "missing", "limit"
+#: its container runs, and the Hive in it does not answer: not started again (nothing stopped)
+RUNNING = "running"
+RESTARTED, FAILED = "restarted", "failed"
+
+
+def restart_plan(facts: dict[str, str]) -> str:
+    """What to do with a machine whose Hive does not answer behind a tunnel that is up
+    (RESTART_CHECK_SH's answer): LOW_DISK when a disk has less than MIN_FREE_GB (or it was not
+    said: nothing is started on a disk not known); for its container ``swarmai-hive``: RUNNING
+    while it runs (the Hive in it hangs: nothing to start), LEAVE while docker restarts it, START
+    when it stopped by itself (docker recorded an error,
+    or it exited with a code other than 0 and 143: a person's ``docker stop`` ends it with 143,
+    or 0 when it shuts down cleanly), STOPPED_BY_PERSON otherwise; with none, ROLLBACK when an
+    interrupted update left ``swarmai-hive-old``, else MISSING."""
+    try:
+        if short_of_room(facts) is not None:
+            return LOW_DISK
+    except ValueError:
+        return LOW_DISK
+    state, _, code = (facts.get("current") or "missing").partition(" ")
+    if state == "missing":
+        return ROLLBACK if facts.get("old") == "yes" else MISSING
+    if state in ("running", "paused"):
+        return RUNNING
+    if state not in ("exited", "dead", "created"):
+        return LEAVE
+    if facts.get("error") == "yes" or code.strip() not in ("0", "143"):
+        return START
+    return STOPPED_BY_PERSON
+
+
+def recent_restarts(raw: dict[str, Any], now: float) -> list[float]:
+    """The times of the machine's restarts within the last RESTART_WINDOW_S (``carrier_config``)."""
+    got = raw.get("restarts") if isinstance(raw, dict) else None
+    return sorted(float(t) for t in (got if isinstance(got, list) else [])
+                  if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= now - t < RESTART_WINDOW_S)
+
+
+#: machine id -> (when, what its last ``restart`` did: one of the outcomes above), for the Needs
+#: You words; never text read from the machine (why a start failed is in the Host's log)
+_RESTART_NOTE: dict[str, tuple[float, str]] = {}
+#: machines whose restart is under way here
+_RESTARTING: set[str] = set()
+
+
+def last_restart(machine_id: str) -> Optional[tuple[float, str]]:
+    return _RESTART_NOTE.get(str(machine_id))
+
+
+async def restart(machine_id: str) -> str:
+    """Start the Hive of a running machine again when it stopped by itself (``restart_plan``),
+    at most RESTARTS_PER_HOUR times an hour (counted in ``carrier_config`` before the start, so
+    one that hangs counts too); then ``/health`` is waited for. The machine is looked at first
+    without a claim; only a plan to start it claims it (running → restarting: never while an
+    update runs, and no update starts while it does) and looks again under the claim, so what
+    an update changed in between is never acted on. What it did (``last_restart``); a claim
+    taken is always given back. RuntimeError when the machine is not running."""
+    from core.carriers.ssh import config
+    row = await _row(machine_id)
+    if row.get("status") != "running":
+        raise RuntimeError("the SSH machine is not running")
+    cfg = config(row)
+
+    def limited(r: dict[str, Any]) -> list[float] | None:
+        times = recent_restarts(json.loads(r.get("carrier_config") or "{}"), time.time())
+        return None if len(times) >= RESTARTS_PER_HOUR else times
+    if limited(row) is None:
+        _RESTART_NOTE[str(machine_id)] = (time.time(), LIMIT)
+        return LIMIT
+
+    async def look() -> tuple[str, dict[str, str]]:
+        facts = _parse_kv(await _run(cfg["ssh_host"], _bash(RESTART_CHECK_SH), step="restart check", tries=1))
+        return restart_plan(facts), facts
+    outcome, claimed = FAILED, False
+    try:
+        plan, facts = await look()
+        if plan in (START, ROLLBACK):
+            try:
+                await claim_restart(machine_id)
+            except RuntimeError:                 # an update took it meanwhile: it puts a container in place
+                outcome = LEAVE
+                return outcome
+            claimed = True
+            times = limited(await _row(machine_id))
+            if times is None:
+                outcome = LIMIT
+                return outcome
+            plan, facts = await look()
+        if plan not in (START, ROLLBACK):
+            outcome = plan
+            if plan == LOW_DISK:
+                from core.carriers import ssh as ssh_carrier
+                ssh_carrier.record_disk(machine_id, facts.get("disk_free_gb"), facts.get("docker_free_gb"))
+            return outcome
+        await _merge_config(machine_id, restarts=[*times, time.time()])
+        logger.warning("ssh_provisioner: the Hive on %s stopped (%s): starting it again (%s)", row["name"],
+                       facts.get("current") or "missing", plan)
+        # once only (tries=1): ROLLBACK_SH run a second time would remove what the first restored
+        await _run(cfg["ssh_host"], _bash(START_AGAIN_SH if plan == START else ROLLBACK_SH), timeout=120,
+                   step="restart", tries=1)
+        await _health(machine_id)
+        outcome = RESTARTED
+        return outcome
+    except Exception as e:  # noqa: BLE001 — logged here; Needs You says it in fixed words
+        outcome = FAILED
+        logger.warning("ssh_provisioner: restarting the Hive on %s failed (%s)", machine_id,
+                       str(e)[:200] or type(e).__name__)
+        return outcome
+    finally:
+        _RESTART_NOTE[str(machine_id)] = (time.time(), outcome)
+        if claimed:
+            try:
+                await release_restart_claim(machine_id)
+            except Exception as e:  # noqa: BLE001 — released by release_stale_updates
+                logger.warning("ssh_provisioner: releasing the restart claim of %s failed (%s)", machine_id,
+                               type(e).__name__)
+
+
+def restart_soon(machine_id: str) -> bool:
+    """``restart`` in the background, one at a time per machine; whether one started."""
+    mid = str(machine_id)
+    if mid in _RESTARTING:
+        return False
+    _RESTARTING.add(mid)
+
+    async def go() -> None:
+        try:
+            await restart(mid)
+        except RuntimeError:              # not running (an update claimed it): nothing to do
+            pass
+        finally:
+            _RESTARTING.discard(mid)
+    _keep(go(), f"ssh-restart-{mid[:8]}")
+    return True
 
 
 # -- the machine's certificate, renewed (design §4.4) ---------------------------------------

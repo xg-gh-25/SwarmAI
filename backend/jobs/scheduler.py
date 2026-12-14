@@ -91,8 +91,12 @@ def _warn_retired_config_keys(job_id: str, config: dict, safety: "dict | None" =
         )
 
 
-#: the system jobs a worker Hive runs (core/app_role); an allowlist, so a new job is off there
-WORKER_SYSTEM_JOBS = frozenset({"worktree-sweep", "log-patrol", "session-health-probe", "records-sweep"})
+#: the system jobs a worker Hive runs (core/app_role); an allowlist, so a new job is off there.
+#: Not ``log-patrol`` (it reads backend-daemon.log, which a Hive does not write) nor
+#: ``session-health-probe`` (its alert needs notify-channels.yaml, which a Hive does not have;
+#: the stalled streams and memory pressure it looks for are in the Hive's admission-state, which
+#: the Host reads): on any worker Hive, EC2 or SSH machine alike
+WORKER_SYSTEM_JOBS = frozenset({"worktree-sweep", "records-sweep"})
 
 
 def load_jobs() -> list[Job]:

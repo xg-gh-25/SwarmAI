@@ -4,7 +4,7 @@ date: 2026-12-14
 created: 2026-12-14
 updated: 2026-12-14
 project: SwarmAI
-status: r3（§6 三点 XG 2026-12-14 按建议定：自动拉起、15 分钟、提前 1 小时；待 W3 落地后开工）
+status: r3（§6 三点 XG 2026-12-14 按建议定：自动拉起、15 分钟、提前 1 小时）；B-G 已实现（§7）
 related:
   - docs/design/2026-11-24-swarm-out-ssh-machine.md
   - docs/design/2026-11-24-ssh-machine-roles-anywhere.md
@@ -107,3 +107,14 @@ SSH 机器（例如 Cloud Desktop）上的 Hive，是一个常年活着、会积
 1. **F① 自动拉起容器**：只在"磁盘够、而且不是你自己停的"这两个条件下，自动拉起，每小时最多 3 次，超过就提醒你。还是每次都先提醒你、等你点？我建议自动拉起：这是我们自己的容器，EC2 那边 systemd 也是这么做的。
 2. **D 的提醒门槛**：被挡住 15 分钟才提醒（和"运行无动静"的提醒用同一套时钟），还是一被挡住就提醒？我建议 15 分钟。
 3. **E 的提前量**：证书剩 1 小时时提醒（和本机证书一样），还是更早？
+
+## 7. 落地（2026-12-14）
+
+B-G 按 §3 实现，§5 的 8 条各有一个测试（`backend/tests/test_ssh_machine_persistent.py`，前端 `SshMachineCertAndRestart.test.tsx`），每条都做过回退检查：把修复去掉，测试变红。实现时定下的几处，§3 没写到：
+
+- **阻塞原因只有一套**：`core/carriers/ssh.fault()` 给出机器自身的原因，`blocked()` 在它前后加上 `not_general`、`saturated`；`machine_reason()` 是 `hives()`、`_running_hives`、`private_reach()` 和 Needs You 读的那一个。`_running_hives` 读的就是 `hives()` 的 `blocked`。
+- **15 分钟怎么数**：只累加 Host 自己连续看到的被挡时间。两次读之间隔了超过 `BLOCKED_GAP_S`（600 秒，`check_once` 两轮）就不算，所以本机睡眠的时间不计入，醒来后要重新看满 15 分钟；状态不是 running 时暂停。时钟放在内存里，Host 重启后从头数（最多晚 15 分钟提醒）；拉起次数照 §6 记在 `carrier_config`。
+- **G 先清自己的缓存**：剩余空间不够时，`update()` 先删 Hive 自己的构建缓存和没有容器在用的 Hive 镜像（`ROOM_SH`），再量一次；还不够才放回认领、不构建，并返回 False，下一轮再试。不然 W3 面板上给磁盘满开的"立即更新"就没用了。
+- **提醒放在 Swarm Out 名下**：Needs You 条目的 `source` 是 `swarm_out`，点开去 Swarm Out 设置；有任务在那台机器上时是 blocking，否则 review。证书 1 小时内到期的面板提示总是显示，Needs You 只在有任务在跑或正在派过去时出现。
+- **顺带修掉 W3 的一处遮蔽**：W3 给健康查看加的 `HEALTH_TIMEOUT_S = 30` 盖掉了 `/health` 等待用的 120 秒，安装和更新只等 30 秒。查看的上限改名 `LOOK_TIMEOUT_S`。
+

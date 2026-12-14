@@ -13,7 +13,13 @@ What the mode changes, and where:
 - ``routers/chat`` ``admission-state``: ``ssh_cert_valid_until``, the end of the latest SSH
   certificate in ``~/.ssh/*-cert.pub`` (``cert_valid_until``). The Host does not give this
   machine new tasks once it has passed (on a Cloud Desktop the certificate is Midway's: git
-  and brazil stop working with it). No certificate: None, nothing is blocked.
+  and brazil stop working with it). No certificate: None, nothing is blocked. And
+  ``ssh_cert_unreadable`` (``cert_unreadable``): a certificate file is there but none can be
+  used, because one at least is empty or damaged (a renewal on a full disk wrote an empty
+  file) and no other is readable and still valid; the Host then blocks the machine
+  (``cert_unreadable``, core/carriers/ssh). An ``ssh-keygen`` that timed out or could not run
+  says nothing about a file, so it never counts as damaged: a busy machine does not block
+  itself.
 """
 from __future__ import annotations
 
@@ -24,7 +30,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -32,14 +38,21 @@ CARRIER = "ssh"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
 BUCKET_RE = re.compile(r"^[a-z0-9.-]{3,63}$")
 REGION_RE = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
-#: ``Valid: from 2026-11-24T01:33:52 to 2026-11-24T13:33:52`` (local time of the machine)
-_VALID_RE = re.compile(r"Valid:\s+(?:from\s+\S+\s+)?to\s+(\S+)")
+#: ``ssh-keygen -L``'s validity, in its four forms (local time of the machine): ``Valid: from
+#: 2026-11-24T01:33:52 to 2026-11-24T13:33:52``, ``Valid: before <t>`` (no start), ``Valid: after
+#: <t>`` (no end) and ``Valid: forever``
+_VALID_RE = re.compile(r"Valid:\s+(?:forever|after\s+\S+|before\s+(\S+)|from\s+\S+\s+to\s+(\S+))")
+#: any validity line at all: a certificate ssh-keygen read (its form may be one not read here)
+_VALID_LINE_RE = re.compile(r"^\s*Valid:", re.MULTILINE)
 #: hang guard for one ``ssh-keygen -L``
 KEYGEN_TIMEOUT_S = 5
 
 _cache_lock = threading.Lock()
-#: path -> (mtime_ns, size, valid-to or None)
-_cache: dict[str, tuple[int, int, Optional[float]]] = {}
+#: path -> (mtime_ns, size, valid-to, DAMAGED, or None when not known)
+_cache: dict[str, tuple[int, int, Any]] = {}
+#: what ``_read_one`` answers for a file that is not a certificate ssh-keygen can read: empty,
+#: or ssh-keygen ran and refused it, or printed no validity
+DAMAGED = "damaged"
 
 
 def active() -> bool:
@@ -58,13 +71,14 @@ def identity() -> Optional[tuple[str, str, str]]:
 
 
 def _valid_to(text: str) -> Optional[float]:
-    """The ``to`` of ``ssh-keygen -L``'s Valid line as Unix seconds: ``forever`` is
-    infinity; anything else that is not a local ``YYYY-MM-DDTHH:MM:SS`` is None."""
+    """The end of ``ssh-keygen -L``'s Valid line as Unix seconds: ``forever`` and ``after <t>``
+    (no end) are infinity, ``before <t>`` and ``from <s> to <t>`` are *t*; an end that is not a
+    local ``YYYY-MM-DDTHH:MM:SS``, or no such line, is None."""
     m = _VALID_RE.search(text)
     if not m:
         return None
-    to = m.group(1)
-    if to == "forever":
+    to = m.group(1) or m.group(2)
+    if to is None or to == "forever":
         return float("inf")
     try:
         return time.mktime(time.strptime(to, "%Y-%m-%dT%H:%M:%S"))
@@ -72,7 +86,13 @@ def _valid_to(text: str) -> Optional[float]:
         return None
 
 
-def _read_one(path: Path) -> Optional[float]:
+def _read_one(path: Path) -> Any:
+    """The end of the certificate in *path* (Unix seconds, infinity when it has none), DAMAGED
+    when the file is empty or ``ssh-keygen`` read it and found no certificate in it (it exited
+    non-zero, or printed no Valid line at all), None when not known: the file could not be
+    looked at, ``ssh-keygen`` timed out or could not run (that says nothing about the file), or
+    its Valid line has a form not read here. Cached by the file's mtime and size, except a
+    timeout or a failure to run ``ssh-keygen``, which is asked again next time."""
     try:
         st = path.stat()
     except OSError:
@@ -82,29 +102,55 @@ def _read_one(path: Path) -> Optional[float]:
         hit = _cache.get(key)
         if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
             return hit[2]
-    try:
-        out = subprocess.run(["ssh-keygen", "-L", "-f", str(path)], capture_output=True, text=True,  # noqa: S603,S607 — fixed command
-                             timeout=KEYGEN_TIMEOUT_S, check=False).stdout
-    except (OSError, subprocess.TimeoutExpired) as e:
-        logger.info("hive_ssh_mode: reading %s failed (%s)", path.name, type(e).__name__)
-        return None
-    got = _valid_to(out)
+    if st.st_size == 0:
+        got: Any = DAMAGED
+    else:
+        try:
+            res = subprocess.run(["ssh-keygen", "-L", "-f", str(path)], capture_output=True, text=True,  # noqa: S603,S607 — fixed command
+                                 timeout=KEYGEN_TIMEOUT_S, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            logger.info("hive_ssh_mode: reading %s failed (%s)", path.name, type(e).__name__)
+            return None
+        if res.returncode != 0 or not _VALID_LINE_RE.search(res.stdout or ""):
+            got = DAMAGED
+        else:
+            got = _valid_to(res.stdout)
     with _cache_lock:
         _cache[key] = (st.st_mtime_ns, st.st_size, got)
     return got
+
+
+def _reads(home: Optional[Path]) -> Optional[list[Any]]:
+    """What ``_read_one`` says of each ``~/.ssh/*-cert.pub``; None when the folder cannot be read."""
+    d = (home or Path.home()) / ".ssh"
+    try:
+        paths = sorted(d.glob("*-cert.pub"))
+    except OSError:
+        return None
+    return [_read_one(p) for p in paths]
 
 
 def cert_valid_until(home: Optional[Path] = None) -> Optional[float]:
     """The latest end among the SSH certificates in ``~/.ssh/*-cert.pub`` (Unix seconds;
     a certificate valid forever counts as far in the future), or None when there is none
     or none can be read. Blocking (``ssh-keygen``, cached by file): call it off the loop."""
-    d = (home or Path.home()) / ".ssh"
-    try:
-        paths = sorted(d.glob("*-cert.pub"))
-    except OSError:
-        return None
-    ends = [v for v in (_read_one(p) for p in paths) if v is not None]
+    return _latest([v for v in (_reads(home) or []) if isinstance(v, float)])
+
+
+def _latest(ends: list[float]) -> Optional[float]:
     if not ends:
         return None
     best = max(ends)
     return 4102444800.0 if best == float("inf") else best      # 2100-01-01: JSON has no infinity
+
+
+def cert_state(home: Optional[Path] = None, now: Optional[float] = None) -> dict[str, Any]:
+    """``admission-state``'s certificate fields: ``ssh_cert_valid_until`` (``cert_valid_until``)
+    and ``ssh_cert_unreadable``, True when at least one certificate file is DAMAGED and no
+    certificate is readable and still valid at *now*. A file not known (``ssh-keygen`` timed
+    out) is neither. Blocking: call it off the loop."""
+    reads = _reads(home) or []
+    ends = [v for v in reads if isinstance(v, float)]
+    now = time.time() if now is None else now
+    unreadable = any(v == DAMAGED for v in reads) and not any(e > now for e in ends)
+    return {"ssh_cert_valid_until": _latest(ends), "ssh_cert_unreadable": unreadable}

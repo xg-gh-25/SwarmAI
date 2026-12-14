@@ -61,10 +61,11 @@ STOPPED = "stopped"                 # a stopped EC2 Hive: the Host starts none f
 CERT_EXPIRED = "cert_expired"
 DISK_FULL = "disk_full"             # an SSH machine's disk is nearly full (core/carriers/ssh)
 CRASH_LOOP = "crash_loop"           # an SSH machine's Hive restarts in a loop
+CERT_UNREADABLE = "cert_unreadable"  # an SSH machine's certificate files are there, none usable
 
 #: what a check could not decide now: it says nothing about whether the place can meet
 #: the Bot's needs (core/bots/hosting leaves a Bot hosted there alone on these)
-TRANSIENT = frozenset({NO_ANSWER, CERT_EXPIRED, OUT_OF_DATE, STOPPED, DISK_FULL, CRASH_LOOP})
+TRANSIENT = frozenset({NO_ANSWER, CERT_EXPIRED, OUT_OF_DATE, STOPPED, DISK_FULL, CRASH_LOOP, CERT_UNREADABLE})
 
 #: what one carrier's offers may take (as Swarm Out's ``OFFERS_TIMEOUT_S``)
 OFFERS_TIMEOUT_S = 15.0
@@ -176,6 +177,8 @@ def words(code: str, place: str) -> str:
         return f"{label} is stopped"
     if code == CERT_EXPIRED:
         return f"{label}'s SSH certificate has expired (renew it on the machine)"
+    if code == CERT_UNREADABLE:
+        return f"{label}'s SSH certificate cannot be read (renew it on the machine)"
     if code == DISK_FULL:
         return f"{label}'s disk is nearly full (update it to clear the Hive's build cache, or free space there)"
     if code == CRASH_LOOP:
@@ -227,7 +230,7 @@ def _obstacles(offer: Offer, hosting: dict[str, Optional[int]]) -> list[str]:
         return [NOT_RESIDENT]
     if offer.tier == TIER_COLD:
         return [STOPPED]
-    if offer.blocked in (CERT_EXPIRED, DISK_FULL, CRASH_LOOP):
+    if offer.blocked in (CERT_EXPIRED, DISK_FULL, CRASH_LOOP, CERT_UNREADABLE):
         return [str(offer.blocked)]
     version = hosting.get(offer.location_id)
     if offer.blocked == "unreachable" or version is None:

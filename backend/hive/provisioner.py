@@ -2051,6 +2051,8 @@ class HiveProvisioner:
         """End rows no background work can still be on (SwarmAI quit or crashed in the
         middle), so the card offers its actions again. Returns how many rows changed.
 
+        - an SSH machine 'restarting' older than *max_age_s* → 'running' (a restart takes a
+          few minutes at most: hive/ssh_provisioner.restart);
         - 'updating' older than *max_age_s* → 'running' (an update's waits refresh
           updated_at at every poll: the SSM update script's (up to UPDATE_WAIT_POLLS x
           UPDATE_WAIT_INTERVAL_S) and the origin-secret step's, up to 20 minutes for
@@ -2068,6 +2070,15 @@ class HiveProvisioner:
                  "unknown, check it before updating again.", f"-{int(max_age_s)} seconds"),
             )
             n = cursor.rowcount
+            # an SSH machine's restart (hive/ssh_provisioner.restart; no other row is ever
+            # stored 'restarting') that the Host left: its container is as the restart left it,
+            # and the next round looks again
+            cursor = await conn.execute(
+                "UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
+                "WHERE status = 'restarting' AND updated_at < datetime('now', ?)",
+                (f"-{int(max_age_s)} seconds",),
+            )
+            n += cursor.rowcount
             cursor = await conn.execute(
                 "UPDATE hive_instances SET status = 'error', error_message = "
                 "'Interrupted (SwarmAI stopped during it). Last step: ' || "

@@ -450,6 +450,22 @@ async def _renew_ssh_identities() -> list[str]:
         return []
 
 
+async def _look_at_ssh_machines() -> list[str]:
+    """Every running SSH machine is probed (core/carriers/ssh.probe_all: what it is now, read by
+    ``swarm_out.hives``, the dispatch hint, ``private_reach`` and Needs You), whether or not it
+    needs an update; one whose Hive does not answer behind a tunnel that is up gets
+    ``ssh_provisioner.restart`` in the background, which starts it again only when it stopped by
+    itself and has room (design 2026-12-14-persistent-ssh-machine-hive §3 C, F). The ids whose
+    restart started. Never raises."""
+    try:
+        from core.carriers import ssh
+        from hive import ssh_provisioner
+        return [mid for mid in await ssh.probe_all() if ssh_provisioner.restart_soon(mid)]
+    except Exception as e:  # noqa: BLE001 — tried again next round
+        logger.warning("hive_idle: the SSH machine look failed (%s)", type(e).__name__)
+        return []
+
+
 async def check_once(now: Optional[float] = None) -> list[str]:
     """One look at every running Hive: update each idle one behind the Host's build,
     stop each other one idle for its idle time (its own, else the default; never one set
@@ -458,10 +474,12 @@ async def check_once(now: Optional[float] = None) -> list[str]:
     manages); without that carrier nothing more is looked at (design
     2026-11-20-swarm-out-multi-carrier §4.5). First, a carrier that updates its own
     locations (``follow_host``) gets its look (``_follow_other_carriers``), and each SSH machine
-    whose identity certificate is due is renewed (``_renew_ssh_identities``)."""
+    whose identity certificate is due is renewed (``_renew_ssh_identities``); before them, every
+    running SSH machine is probed (``_look_at_ssh_machines``)."""
     from core import swarm_out
     from core.carriers import registry
     from core.carriers.base import EC2, IDLE_STOP
+    await _look_at_ssh_machines()
     await _follow_other_carriers()
     await _renew_ssh_identities()
     default_s = idle_after_s()             # None: no stop by default, the Hives still follow the Host

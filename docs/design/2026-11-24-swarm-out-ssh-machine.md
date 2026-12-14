@@ -128,7 +128,11 @@ Host 调的还是同一套 Hive HTTP API，区别是：地址是 Host 本机的�
 | `disk_full` | Host 经 SSH 看机器（`ssh_provisioner.machine_health`，隧道在时随探测在后台做）：家目录或 docker 所在的盘可用空间低于 `MIN_FREE_GB`（5 GB，和安装预检同一条线：任务要在家目录里克隆和装依赖，更新要在 docker 的盘上建新镜像）；排在 `unreachable` 前面，Hive 还在回答时也挡；面板说剩多少、更新会清掉 Hive 的构建缓存 |
 | `crash_loop` | 同一次查看：Hive 容器在最近 `LOOP_WINDOW_S`（600 秒）里死了至少 `LOOP_RESTARTS`（3）次（docker 的事件日志；一次更新或重启机器只算一次）；读不到事件日志时，看容器状态：正在重启或起来不到 120 秒，且重启计数至少 3；排在 `unreachable` 前面，因为它说的就是 Hive 为什么不回答；面板说重启了几次、日志在 `docker logs swarmai-hive` |
 
+| `cert_unreadable` | 机器上 `~/.ssh` 里有 `*-cert.pub`，至少一个是空的或坏的（`ssh-keygen` 读了说不是证书），而且没有一张可读又没过期的；`ssh-keygen` 超时或跑不起来不算。Hive 在 `admission-state` 里报 `ssh_cert_unreadable`，旧版本的 Hive 不报，就不挡（docs/design/2026-12-14-persistent-ssh-machine-hive.md §3 E） |
+
 （2026-12-14 补：一台 Cloud Desktop 的根盘被 Hive 每次更新留下的 BuildKit 构建缓存占满（13 GB），Hive 因 ENOSPC 反复重启，`hives` 却还说它 running。`open_run` 也按这两条拒收，等正在进行的那次查看结束再判；安装、更新成功和移除时丢掉这台机器上一次的查看结果。）
+
+（同日再补，docs/design/2026-12-14-persistent-ssh-machine-hive.md：`swarm_out hives`、派发提示和 `private_reach` 不再只看存下来的 `status`，读机器此刻的原因 `machine_reason`（上面除 `not_general`、`saturated` 以外的各条）；`hive_idle.check_once` 每轮探测每台 running 的机器；被挡住 15 分钟进 Needs You；Hive 自己停了、通道还通时，Host 认领 `running → restarting` 后把它拉起来，每小时最多 3 次。）
 
 **D5 的含义。** 只在派发那一刻看证书，剩余时间多少都照常派。run 跑到一半证书过期，run 里的 git/brazil 命令会失败，agent 按现有方式
 提问（经 bridge 问派它的人或 agent），人刷新证书后回答，run 接着做。证书过期这件事本身不进 Needs You：面板上这台机器显示
@@ -362,6 +366,8 @@ Swarm Out › 设置今天有三块：账户、Elastic Workers、常驻 Hive（`
 | 机器上的证书过期 | 新任务不派过去（`cert_expired`）；在跑的 run 按 D5 |
 | 机器的盘快满了 | 新任务不派过去（`disk_full`），机器那一行说剩多少；更新会先清掉 Hive 的构建缓存再构建 |
 | Hive 容器反复重启 | 新任务不派过去（`crash_loop`），机器那一行说重启了几次和日志在哪 |
+| Hive 容器停了起不来 | 通道通、Hive 不回答时，Host 查过磁盘够、不是人自己停的（`.State.Error` 非空或退出码不是 0/143），就把它拉起来（只剩 `swarmai-hive-old` 时走回滚），每小时最多 3 次，次数记在 `carrier_config`；其余情况交给 Needs You |
+| 机器上的证书文件空了或坏了 | 新任务不派过去（`cert_unreadable`），面板和 Needs You 说到机器上续期 |
 | 机器关机或断网 | `unreachable`；派发换别的位置（需要私有网络的就拒收，原因写这台机器连不上）；不拖慢 EC2 和 AgentCore 的 offer（§4.3） |
 | 机器重启 | 容器自己起来；隧道下次用时重建，端口不变 |
 | Host 重启 | 旧隧道按 pid 文件结束，用时重建 |

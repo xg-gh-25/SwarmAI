@@ -1035,12 +1035,14 @@ def _bots_hosting() -> int:
 
 async def _ssh_machine_state() -> dict:
     """On an SSH machine's Hive only (core/hive_ssh_mode): the end of its latest SSH
-    certificate, which the Host reads before it sends a task (design
-    2026-11-24-swarm-out-ssh-machine §5.2). Nothing elsewhere."""
+    certificate, and whether its certificate files are there but none can be used
+    (``ssh_cert_unreadable``), which the Host reads before it sends a task (design
+    2026-11-24-swarm-out-ssh-machine §5.2, 2026-12-14-persistent-ssh-machine-hive §3 E).
+    Nothing elsewhere."""
     from core import hive_ssh_mode
     if not hive_ssh_mode.active():
         return {}
-    return {"ssh_cert_valid_until": await asyncio.to_thread(hive_ssh_mode.cert_valid_until)}
+    return await asyncio.to_thread(hive_ssh_mode.cert_state)
 
 
 from core.session_state import session_state_entry, bg_snapshot as _bg_snapshot  # noqa: E402,F401

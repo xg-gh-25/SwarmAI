@@ -42,7 +42,7 @@ const base = {
     identity: 'rolesanywhere' as string | null, not_after: now + 20 * 86400 as number | null, renew_error: null as string | null },
 };
 const MACHINES = [
-  { ...base, id: 'm1', name: 'ok-box', status: 'running', reachable: true, cert_valid_until: now + 3600 },
+  { ...base, id: 'm1', name: 'ok-box', status: 'running', reachable: true, cert_valid_until: now + 6 * 3600 },
   { ...base, id: 'm2', name: 'expired-box', status: 'running', reachable: true, cert_valid_until: now - 60 },
   { ...base, id: 'm3', name: 'gone-box', status: 'running', reachable: false, cert_valid_until: null, tunnel_error: 'Permission denied (publickey).' },
   { ...base, id: 'm4', name: 'broken-box', status: 'error', reachable: null, cert_valid_until: null, error_message: 'image: docker did not build',

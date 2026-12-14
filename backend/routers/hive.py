@@ -1395,10 +1395,11 @@ async def ssh_machines():
     None). ``host_cert_valid_until``: the end of THIS computer's latest SSH certificate
     (``~/.ssh/*-cert.pub``, the one ssh logs in to a machine with), or None when it has none:
     a login certificate that ended is why a machine stops answering. ``blocked``: ``disk_full``
-    or ``crash_loop`` when the machine's last health look found it so (core/carriers/ssh
-    ``health_reason``; placement sends it no task), with ``blocked_detail`` in words,
+    or ``crash_loop`` when the machine's last health look found it so, or ``cert_unreadable``
+    when its Hive says its certificate files cannot be used (core/carriers/ssh
+    ``shown_reason``; placement sends it no task), with ``blocked_detail`` in words,
     ``free_gb`` (the smaller free space of its home's and docker's disks) and ``restarts``
-    (how often its Hive died lately) from that look; None when not looked at yet."""
+    (how often its Hive died lately) from the last look; None when not known yet."""
     _require_desktop()
     from core import hive_ssh_mode
     from core.carriers import ssh as ssh_carrier
@@ -1418,8 +1419,9 @@ async def ssh_machines():
             look = ssh_carrier.last_health(r["id"])
             if look is not None:
                 free = [v for v in (look[1].get("home_free_gb"), look[1].get("docker_free_gb")) if isinstance(v, int)]
-                item.update(blocked=ssh_carrier.health_reason(r["id"]), blocked_detail=ssh_carrier.health_words(r["id"]),
+                item.update(blocked_detail=ssh_carrier.health_words(r["id"]),
                             free_gb=min(free) if free else None, restarts=ssh_carrier._restarts(look[1]))
+            item["blocked"] = ssh_carrier.shown_reason(r["id"])
             got = ssh_carrier.last_admission(r["id"])
             fresh = ssh_carrier.PROBE_FRESH_S if got is not None and got[1] is not None else ssh_carrier.PROBE_RETRY_S
             if got is None or time.time() - got[0] > fresh:

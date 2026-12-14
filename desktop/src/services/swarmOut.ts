@@ -635,9 +635,10 @@ export interface SwarmOutFleetHive extends SwarmOutHive {
   /** an SSH machine's latest SSH certificate end (Unix seconds); null otherwise or when it
    *  has none */
   cert_valid_until?: number | null;
-  /** an SSH machine's own reason it takes no task (backend core/carriers/ssh.health_reason):
-   *  its disk nearly full, or its Hive restarting in a loop; null otherwise */
-  blocked?: 'disk_full' | 'crash_loop' | null;
+  /** an SSH machine's own reason it takes no task (backend core/carriers/ssh.shown_reason):
+   *  its disk nearly full, its Hive restarting in a loop, or its certificate files there but
+   *  none usable; null otherwise */
+  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | null;
 }
 
 export interface SwarmOutFleet {

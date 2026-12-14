@@ -1559,7 +1559,8 @@
       "deploying": "Deploying",
       "provisioning": "Deploying",
       "error": "Error",
-      "failed": "Error"
+      "failed": "Error",
+      "restarting": "Restarting"
     },
     "error": {
       "questions": "Can't read the questions of {{sources}}: \"Waiting for you\" may be incomplete",
@@ -2268,6 +2269,10 @@
       "certExpired": "certificate expired",
       "diskFull": "disk nearly full",
       "crashLoop": "Hive keeps restarting",
+      "certUnreadable": "certificate unreadable",
+      "certUnreadableDetail": "A certificate file in ~/.ssh on the machine is empty or damaged (a renewal on a full disk leaves it so) and no valid one is left, so the machine takes no task. Renew it on the machine.",
+      "certEnds": "Its SSH certificate ends at {{time}}: renew it on the machine before then, or its tasks lose git and sign-in access.",
+      "certEndsWith": "Its SSH certificate ends at {{time}}: on the machine, run {{hint}} before then.",
       "diskFullDetail": "Only {{free}} GB free on the machine, so it takes no task. Update now clears the Hive's build cache; or free space there.",
       "crashLoopDetail": "The Hive's container restarts in a loop ({{count}} restarts), so the machine takes no task. Its log on the machine: docker logs swarmai-hive. Update now puts a new container in place.",
       "updateNow": "Update now",
@@ -6625,6 +6630,7 @@
       "unmet_cert_expired": "{{place}}'s SSH certificate has expired (renew it on the machine)",
       "unmet_disk_full": "{{place}}'s disk is nearly full (update it in Swarm Out settings to clear the Hive's build cache, or free space there)",
       "unmet_crash_loop": "{{place}}'s Hive keeps restarting (see docker logs swarmai-hive on the machine)",
+      "unmet_cert_unreadable": "{{place}}'s SSH certificate cannot be read (renew it on the machine)",
       "loadWhat_list": "the Bots",
       "loadWhat_bot": "this Bot",
       "loadWhat_draft": "this draft",

@@ -59,7 +59,7 @@ const select = 'border border-[var(--color-border)] rounded-md px-2 py-1 bg-[var
 const heading = `m-0 mb-2 text-small font-semibold ${muted}`;
 const IDLE_CHOICES = [...IDLE_MINUTES, 0];
 const DEFAULT_TYPE = 'm7g.xlarge';
-const CHANGING = ['pending', 'provisioning', 'installing', 'deleting', 'updating', 'starting', 'stopping'];
+const CHANGING = ['pending', 'provisioning', 'installing', 'deleting', 'updating', 'starting', 'stopping', 'restarting'];
 
 /** What the tab read last: a reopened tab (the dashboard mounts each view anew) starts from it
  *  and refreshes underneath, and every read replaces its own part. Only this file reads it. */
@@ -174,6 +174,14 @@ export const hostCertEnded = (m: SshMachine, now: number) =>
 
 /** How long before this computer's certificate ends the row says so. */
 const HOST_CERT_WARN_S = 3600;
+/** How long before the machine's own SSH certificate ends the row says so (backend
+ *  core/carriers/ssh CERT_WARN_S: Needs You says it too while a task runs there). */
+export const CERT_WARN_S = 3600;
+
+/** The machine's own SSH certificate ends within CERT_WARN_S (and has not ended). */
+export const certEndsSoon = (m: SshMachine, now: number) =>
+  m.status === 'running' && typeof m.cert_valid_until === 'number'
+  && m.cert_valid_until * 1000 > now && m.cert_valid_until * 1000 - now < CERT_WARN_S * 1000;
 
 /** An SSH machine's tone and state word (design 2026-11-24-swarm-out-ssh-machine §8). */
 
@@ -185,10 +193,13 @@ export function sshTone(m: SshMachine, now: number, t: (k: string, o?: Record<st
   if (m.blocked === 'disk_full') return { tone: 'error', word: t('swarmOut.ssh.diskFull') };
   if (m.blocked === 'crash_loop') return { tone: 'error', word: t('swarmOut.ssh.crashLoop') };
   if (typeof m.cert_valid_until === 'number' && m.cert_valid_until * 1000 <= now) return { tone: 'error', word: t('swarmOut.ssh.certExpired') };
+  if (m.blocked === 'cert_unreadable') return { tone: 'error', word: t('swarmOut.ssh.certUnreadable') };
   // this computer cannot log in: its own certificate ended (only said while the machine does
   // not answer: a computer may hold an unrelated old certificate)
   if (hostCertEnded(m, now)) return { tone: 'error', word: t('swarmOut.ssh.hostCertExpired') };
   if (m.reachable === false) return { tone: 'error', word: t('swarmOut.fleet.unreachable') };
+  // its certificate ends within the hour: still taking tasks, to be renewed soon
+  if (m.reachable && certEndsSoon(m, now)) return { tone: 'attention', word: hiveStatusLabel(m.status) };
   return { tone: m.reachable ? 'ok' : 'unknown', word: hiveStatusLabel(m.status) };
 }
 
@@ -336,9 +347,10 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
               action={m.status === 'error' ? (
                 <button type="button" className="btn-sm border border-[var(--color-border)] hover:bg-[var(--color-hover)] disabled:opacity-50" disabled={busy}
                   data-testid="so-ssh-retry" onClick={(ev) => { ev.stopPropagation(); void act(() => hiveService.retrySsh(m.id)); }}>{t('common.button.retry')}</button>
-              ) : m.status === 'running' && m.blocked ? (
+              ) : m.status === 'running' && (m.blocked === 'disk_full' || m.blocked === 'crash_loop') ? (
                 // a full disk or a Hive in a restart loop: an update clears the Hive's build
-                // cache first and puts a new container in place
+                // cache first and puts a new container in place (a certificate is renewed on
+                // the machine: no update helps)
                 <button type="button" className="btn-sm border border-[var(--color-border)] hover:bg-[var(--color-hover)] disabled:opacity-50" disabled={busy}
                   data-testid="so-ssh-update" onClick={(ev) => { ev.stopPropagation(); void act(() => hiveService.updateSsh(m.id)); }}>{t('swarmOut.ssh.updateNow')}</button>
               ) : undefined} />
@@ -399,13 +411,16 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
               );
             })()}
             {/* the one thing to do, without opening the row, and the way to do it from here */}
-            {expired && (() => {
+            {/* ... and one ending within the hour: renewed the same way, before it ends */}
+            {(expired || certEndsSoon(m, now)) && (() => {
               const hint = (m.config.cert_renew_hint ?? '').trim();
               const started = startedHere(m.id);
+              const end = m.cert_valid_until as number;
               return (
                 <div className={`${detailPad(compact)} pr-[18px] pb-3 -mt-1 text-small flex flex-col gap-2`} data-testid="so-ssh-renew-box">
-                  <div style={{ color: TONE_VAR.error }} data-testid="so-ssh-renew">
-                    {hint ? t('swarmOut.ssh.renewWith', { hint }) : t('swarmOut.ssh.renew')}
+                  <div style={{ color: expired ? TONE_VAR.error : TONE_VAR.attention }} data-testid={expired ? 'so-ssh-renew' : 'so-ssh-cert-soon'}>
+                    {expired ? (hint ? t('swarmOut.ssh.renewWith', { hint }) : t('swarmOut.ssh.renew'))
+                      : hint ? t('swarmOut.ssh.certEndsWith', { time: clock(end), hint }) : t('swarmOut.ssh.certEnds', { time: clock(end) })}
                   </div>
                   {m.config.ssh_host && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                     <button type="button" className={started ? 'btn-sm border border-[var(--color-border)] hover:bg-[var(--color-hover)]' : 'btn-sm btn-primary'}
@@ -448,7 +463,8 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                     data-testid="so-ssh-blocked">
                     {m.blocked === 'disk_full'
                       ? t('swarmOut.ssh.diskFullDetail', { free: m.free_gb ?? 0 })
-                      : t('swarmOut.ssh.crashLoopDetail', { count: m.restarts ?? 0 })}
+                      : m.blocked === 'cert_unreadable' ? t('swarmOut.ssh.certUnreadableDetail')
+                        : t('swarmOut.ssh.crashLoopDetail', { count: m.restarts ?? 0 })}
                   </div>
                 )}
                 {m.status === 'running' && m.reachable === false && m.tunnel_error && (
@@ -562,7 +578,8 @@ export function machineCounts(ec2: HiveInstance[], ssh: SshMachine[], fleet: Swa
   for (const m of ssh) {
     const { tone } = sshTone(m, now, t);
     if (tone === 'error') broken += 1;
-    else if (tone === 'ok') ready += 1;
+    // answering and not blocked: it takes work, also while its certificate ends within the hour
+    else if (m.status === 'running' && m.reachable === true) ready += 1;
     // a stopped SSH machine is not started by a task (unlike an EC2 Hive): it counts nowhere
   }
   return { ready, off, broken };

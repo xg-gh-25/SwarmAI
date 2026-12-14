@@ -98,7 +98,7 @@ export interface HiveAccessGrant {
 }
 
 /** Transitional statuses that require polling */
-export const TRANSITIONAL_STATUSES = ['pending', 'provisioning', 'installing', 'deleting', 'updating'];
+export const TRANSITIONAL_STATUSES = ['pending', 'provisioning', 'installing', 'deleting', 'updating', 'restarting'];
 
 /** True when release `latest` is newer than `current` by major.minor.patch. A suffix
  *  (a local build such as 2.3.0-hive1) is ignored, so the same core is never "newer";
@@ -406,10 +406,11 @@ export interface SshMachine {
   cert_valid_until: number | null;
   /** ssh's last line when its tunnel could not be built */
   tunnel_error: string;
-  /** why the machine itself takes no task, from the Host's last look at it over SSH
-   *  (backend core/carriers/ssh.health_reason): its disk nearly full, or its Hive container
-   *  restarting in a loop; null when nothing is wrong or it was not looked at yet */
-  blocked?: 'disk_full' | 'crash_loop' | null;
+  /** why the machine itself takes no task (backend core/carriers/ssh.shown_reason): from the
+   *  Host's last look at it over SSH, its disk nearly full or its Hive container restarting in a
+   *  loop; from its Hive, its certificate files there but none usable; null when nothing is
+   *  wrong or it was not looked at yet */
+  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | null;
   /** the smaller free space (GB) of its home's and docker's disks, from that look */
   free_gb?: number | null;
   /** how often its Hive container restarted, from that look */

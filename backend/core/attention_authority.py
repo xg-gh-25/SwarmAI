@@ -1712,6 +1712,103 @@ def _collect_aws_account() -> list[AttentionItem]:
     return items
 
 
+#: ssh's own words when it refused this computer's login (as the settings row reads them)
+_LOGIN_REFUSED = re.compile(r"permission denied|publickey|certificate", re.IGNORECASE)
+
+
+def _ssh_machine_rows() -> list[dict]:
+    """The running SSH machines' rows (id, name, settings), read-only."""
+    import json
+    import sqlite3
+    from core import swarm_out
+    if not Path(swarm_out._db_path()).exists():
+        return []
+    conn = sqlite3.connect(swarm_out._db_path(), timeout=3)
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(hive_instances)")}
+        if "carrier" not in cols:
+            return []
+        rows = conn.execute("SELECT id, name, carrier_config FROM hive_instances "
+                            "WHERE carrier = 'ssh' AND status = 'running' ORDER BY name").fetchall()
+    finally:
+        conn.close()
+    out = []
+    for hid, name, raw in rows:
+        try:
+            cfg = json.loads(raw or "{}")
+        except ValueError:
+            cfg = {}
+        out.append({"id": str(hid), "name": str(name), "config": cfg if isinstance(cfg, dict) else {}})
+    return out
+
+
+def _collect_ssh_machines() -> list[AttentionItem]:
+    """SSH machines of the person's that cannot take a task (design
+    2026-12-14-persistent-ssh-machine-hive §3 D, E): one item per running machine this Host has
+    seen blocked for ``ssh.BLOCKED_AFTER_S`` (its own count: time the Host slept or the machine
+    was updating is not in it, core/carriers/ssh ``blocked_for``), with why and what to do
+    (``ssh.attention_words``: renewing this computer's certificate when ssh refused its login
+    and that certificate has ended); it leaves once a probe finds the machine well. And a
+    machine whose SSH certificate ends within ``ssh.CERT_WARN_S`` while a task runs or is being
+    sent there. BLOCKING while tasks are there, REVIEW otherwise (placement takes another
+    place). A click opens Swarm Out's settings, where the machine is. Read-only; fail-soft."""
+    items: list[AttentionItem] = []
+    try:
+        from core import aws_account
+        if aws_account.is_hive_mode():
+            return []
+        rows = _ssh_machine_rows()
+        if not rows:
+            return []
+        import time
+        from datetime import datetime, timezone
+
+        from core import hive_ssh_mode, swarm_out
+        from core.carriers import ssh, ssh_tunnel
+        now = time.time()
+        runs = swarm_out.open_runs_by_hive() or {}
+        host_cert: dict[str, Any] = {}
+
+        def host_cert_ended() -> bool:
+            if "end" not in host_cert:
+                host_cert["end"] = hive_ssh_mode.cert_valid_until()
+            end = host_cert["end"]
+            return isinstance(end, (int, float)) and end <= now
+
+        def item(r: dict, key: str, tier: str, title: str, detail: str, since: Optional[str]) -> AttentionItem:
+            return AttentionItem(
+                id=f"ssh_machine:{r['id']}{key}", source="swarm_out", tier=tier, brain=None, title=title,
+                summary=f"SSH machine {r['name']}", detail=_one_line(detail, 600), since=since,
+                dispatch={"message": _prompt("Open Swarm Out → Settings: " + title[0].lower() + title[1:] + ".",
+                                             [("What to do", detail)], [f"SSH machine {r['name']}"]),
+                          "context": {"kind": "swarm_out", "view": "settings"}})
+        for r in rows:
+            waiting = int(runs.get(r["name"], 0) or 0) + swarm_out.in_flight_at(r["id"], r["name"])
+            tier = TIER_BLOCKING if waiting else TIER_REVIEW
+            got = ssh.blocked_for(r["id"], now)
+            if got is not None and got[1] >= ssh.BLOCKED_AFTER_S:
+                reason = got[0]
+                login = (reason == ssh.UNREACHABLE and ssh.no_answer(r["id"]) == ssh.TUNNEL_DOWN
+                         and bool(_LOGIN_REFUSED.search(ssh_tunnel.last_error(r["id"]) or "")) and host_cert_ended())
+                title, detail = ssh.attention_words(r["id"], r["name"], reason, r["config"], login)
+                items.append(item(r, "", tier, title, detail,
+                                  datetime.fromtimestamp(now - got[1], timezone.utc).isoformat()))
+                continue
+            last = ssh.last_admission(r["id"])
+            until = ((last[1] or {}) if last else {}).get("cert_valid_until")
+            if waiting and isinstance(until, (int, float)) and now < until <= now + ssh.CERT_WARN_S:
+                hint = str(r["config"].get("cert_renew_hint") or "").strip()
+                left = max(1, int((until - now) // 60))
+                items.append(item(
+                    r, ":cert_soon", TIER_BLOCKING, f"Renew {r['name']}'s SSH certificate within {left} minutes",
+                    f"Its SSH certificate on the machine ends in {left} minutes, and {waiting} task"
+                    f"{'s' if waiting != 1 else ''} there would lose git and sign-in access: "
+                    + (f"on the machine, run {hint}." if hint else "renew it on the machine."), None))
+    except Exception as exc:
+        logger.warning("attention: ssh_machine source failed: %s", exc)
+    return items
+
+
 def _inbox_source_items(rows: list[dict]) -> list[AttentionItem]:
     """The Needs You items of ``inbox_sources`` rows (enabled, health auth_failed or error;
     ``_collect_inbox_sources``)."""
@@ -2122,6 +2219,7 @@ def collect(
     items += _collect_ship()         # a red CI line no session takes (core/ship_ci)
     items += _collect_stale_todos()  # open ToDos nobody touched for long
     items += _collect_aws_account()  # the SwarmAI account's sign-in, and the Hive count
+    items += _collect_ssh_machines()  # an SSH machine blocked for a while, or its certificate ending
     items += _collect_inbox_sources()  # Inbox channels whose sign-in expired or that stalled
     items += _collect_bots(workspace_root)  # a Bot's open decision, or its failure streak
     items += _collect_ship_holds()  # an owner's hold on a push: its question to the person
