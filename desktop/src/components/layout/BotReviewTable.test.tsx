@@ -225,7 +225,7 @@ describe('the page', () => {
 });
 
 describe('the Work page', () => {
-  const card = (id: string): BotCard => ({ id, name: id, keeps: '', status: 'idle', status_reason: '', runtime: 'local',
+  const card = (id: string): BotCard => ({ id, name: id, keeps: '', status: 'online', status_reason: '', runtime: 'local',
     last_wake_at: null, open_escalations: 0 } as BotCard);
   const renderBots = () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

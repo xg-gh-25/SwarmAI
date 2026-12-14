@@ -527,12 +527,13 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     triaged = await _triage(sid, candidates, quiet) if candidates else 0
     new_items = sum(1 for _i, ins in stored.values() if ins)
     if new_items or closed or triaged or handed:
-        # the Bots that wake on the Inbox (core.bots.triggers; design 2026-11-27-bots §4):
         # new items, items the person answered, or items a triage answer moved (an item a
-        # failed triage left behind is triaged at a later pull). Returns at once, the wake
-        # runs in its own task
-        from core.bots.triggers import input_event
-        input_event("inbox")
+        # failed triage left behind is triaged at a later pull): the Bots on the Inbox are
+        # checked now (core.bots.triggers.check_now), a hint only. What wakes a Bot is what
+        # is past its own cursor, so an item no wake finished wakes it at a later check
+        # whether or not this hint ran. Returns at once, the check runs in its own task
+        from core.bots.triggers import check_now
+        check_now("inbox")
     return {"stored": new_items, "closed": closed, "triaged": triaged, "own": len(own)}
 
 

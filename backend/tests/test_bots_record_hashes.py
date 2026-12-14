@@ -83,7 +83,7 @@ async def test_store_writes_record_their_hashes(tmp_path, monkeypatch):
     after = _rows("policy")
     assert [v for _k, v, _s in after] == [*[v for _k, v, _s in before], before[-1][1] + 1]
     assert after[-1][2] == store.sha256_file(record_hashes.record_path(ib.BOT, "policy"))
-    assert _status(ws).state == runner.IDLE
+    assert _status(ws).state == runner.ONLINE
 
 
 async def test_a_record_written_another_way_stops_the_bot(tmp_path, monkeypatch):
@@ -114,7 +114,7 @@ async def test_an_older_record_put_back_is_a_change(tmp_path, monkeypatch):
     path = record_hashes.record_path(ib.BOT, "accepted")
     old = path.read_bytes()
     store.accept(ws, ib.BOT)                                 # a newer acceptance, from the page
-    assert _status(ws).state == runner.IDLE
+    assert _status(ws).state == runner.ONLINE
     path.write_bytes(old)                                    # the older one put back
     assert _status(ws).state == runner.CHANGED
     # the goal file too: one more line written by hand
@@ -140,8 +140,8 @@ async def test_the_persons_confirm_lets_it_wake_again(tmp_path, monkeypatch):
         who["caller"] = PERSON
         r = await c.post(url)
         assert r.status_code == 200 and r.json() == {"confirmed": ["policy"]}
-        assert (await c.get(f"/api/bots/{ib.BOT}")).json()["status"] == "idle"
-    assert _status(ws).state == runner.IDLE
+        assert (await c.get(f"/api/bots/{ib.BOT}")).json()["status"] == "online"
+    assert _status(ws).state == runner.ONLINE
     assert await _wake(ws) in ("quiet", "done")
 
 
@@ -154,7 +154,7 @@ async def test_a_record_with_no_row_waits_for_the_persons_confirm(tmp_path, monk
     assert status.state == runner.CHANGED and "its policy" in status.reason
     assert await _wake(ws) == runner.CHANGED and _rows() == [], "a wake writes no row"
     assert record_hashes.confirm(ib.BOT) == ["policy", "goal", "accepted", "state", "definition"]
-    assert _status(ws).state == runner.IDLE
+    assert _status(ws).state == runner.ONLINE
 
 
 async def test_a_row_that_cannot_be_written_is_the_safe_side(tmp_path, monkeypatch):

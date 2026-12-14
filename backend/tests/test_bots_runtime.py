@@ -195,7 +195,7 @@ def test_cloud_desktop_check_feeds_the_status(tmp_path, monkeypatch):
     offers["value"] = [_ssh(private_context=True)]
     asyncio.run(runtime.check_home(BOT, defn, store.get_policy(BOT)))
     status = runner.bot_status(ws, BOT)
-    assert status.state == runner.IDLE and status.home.remote
+    assert status.state == runner.ONLINE and status.home.remote
     # a changed policy makes the old check not count
     store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
     assert runner.bot_status(ws, BOT).reason.startswith("checking whether")

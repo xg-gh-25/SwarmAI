@@ -9,8 +9,8 @@
  * A review Bot's view of a change (`view` of a review row, design 2026-12-08-bots-review §3.2)
  * is said the same way: by its code, else as the backend sent it.
  *
- * @exports placeLabel, statusReason, unmetWords, botsLoadError, reviewViewWords, KNOWN_STATUS_CODES,
- *   REVIEW_INPUT
+ * @exports placeLabel, statusReason, failureWords, unmetWords, botsLoadError, reviewViewWords,
+ *   KNOWN_STATUS_CODES, REVIEW_INPUT
  */
 import { isApiError } from '../../services/api';
 import type { BotCard } from '../../services/bots';
@@ -29,8 +29,8 @@ export function placeLabel(place: string | null | undefined, t: T): string {
 
 /** The status codes the page translates (core/bots/runner.STATUS_CODES). */
 export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unchecked', 'changed', 'no_policy',
-  'no_goal', 'no_sop', 'no_method', 'home_checking', 'home_unavailable', 'home_cannot', 'paused', 'failing',
-  'idle'] as const;
+  'no_sop', 'no_method', 'home_checking', 'home_unavailable', 'home_cannot', 'paused', 'connecting',
+  'online', 'working', 'offline', 'no_input'] as const;
 /** The unmet-need codes of a home check (core/bots/runtime); `personal_channels:<kind>` aside. */
 const KNOWN_UNMET = ['private', 'private_context', 'always_on', 'not_resident', 'no_answer', 'out_of_date',
   'not_found', 'stopped', 'cert_expired', 'disk_full', 'crash_loop', 'cert_unreadable'];
@@ -52,14 +52,41 @@ export function unmetWords(unmet: readonly string[] | undefined, reasons: readon
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 
+/** Its failed wakes in words, or '' (`status_params.failed` and `last_reason`, under any
+ *  state: backend core/bots/runner.failure_params). */
+export function failureWords(p: Record<string, unknown>, t: T): string {
+  const count = Number(p.failed ?? 0);
+  if (!count) return '';
+  return p.last_reason
+    ? t('ui.BotsOverlay.reason_failed', { count, reason: String(p.last_reason) })
+    : t('ui.BotsOverlay.reason_failedBare', { count });
+}
+
+const join = (...parts: string[]) => parts.filter(Boolean).join(' ');
+
 /** Why a Bot is in its status, in the person's language (`status_reason` for a code the
- *  page does not know, or a card without one). '' for a Bot that is simply working. */
+ *  page does not know, or a card without one). '' for a Bot that is simply online. */
 export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' | 'status_reason'>, t: T): string {
   const code = bot.status_code ?? '';
   const p = bot.status_params ?? {};
   if (!(KNOWN_STATUS_CODES as readonly string[]).includes(code)) return bot.status_reason;
   switch (code) {
-    case 'idle': return '';
+    case 'online': return failureWords(p, t);
+    case 'connecting': return join(t('ui.BotsOverlay.reason_connecting'), failureWords(p, t));
+    case 'working':
+      return join(t('ui.BotsOverlay.reason_working', { count: Number(p.left ?? 0), left: Number(p.left ?? 0), total: Number(p.total ?? 0) }),
+        failureWords(p, t));
+    case 'offline': {
+      const sources = Array.isArray(p.sources) ? (p.sources as Array<Record<string, unknown>>) : [];
+      const each = sources.map((s) => t('ui.BotsOverlay.reason_offlineSource', {
+        what: String(s.source || '') || t(`ui.BotsOverlay.input_${String(s.kind ?? '')}`, { defaultValue: String(s.kind ?? '') }),
+        fix: String(s.fix || '') || t('ui.BotsOverlay.reason_offlineFixDefault') }));
+      return join(t('ui.BotsOverlay.reason_offline', { sources: each.join('; ') }), failureWords(p, t));
+    }
+    case 'no_input':
+      return join(t('ui.BotsOverlay.reason_no_input', {
+        inputs: strings(p.inputs).map((k) => t(`ui.BotsOverlay.input_${k}`, { defaultValue: k })).join(', ') }),
+        failureWords(p, t));
     case 'changed':
       return t('ui.BotsOverlay.reason_changed', {
         kinds: strings(p.kinds).map((k) => t(`ui.BotsOverlay.record_${k}`, { defaultValue: k })).join(', ') });
@@ -72,10 +99,6 @@ export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' 
       return t(`ui.BotsOverlay.reason_${code}`, {
         place: placeLabel(String(p.place ?? ''), t),
         reasons: unmetWords(strings(p.unmet), strings(p.reasons), String(p.place ?? ''), t).join('; ') });
-    case 'failing':
-      return p.last_reason
-        ? t('ui.BotsOverlay.reason_failing', { count: Number(p.streak ?? 0), reason: String(p.last_reason) })
-        : t('ui.BotsOverlay.reason_failingBare', { count: Number(p.streak ?? 0) });
     case 'no_method':
       return t('ui.BotsOverlay.reason_no_method', { method: String(p.method ?? '') });
     default:

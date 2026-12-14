@@ -98,9 +98,9 @@ describe('BotsOverlay', () => {
     // a working Bot has no status line (the left list says it works); no tabs on the page
     expect(within(page).queryByTestId('bot-status')).toBeNull();
     // one line per Bot: its status is the dot, named for a screen reader and on hover
-    expect(screen.getByTestId('bots-row-dot-inbox-bot').getAttribute('aria-label')).toBe('Working');
+    expect(screen.getByTestId('bots-row-dot-inbox-bot').getAttribute('aria-label')).toBe('Online');
     expect(screen.getByTestId('bots-item-inbox-bot').textContent).toBe('Inbox Bot');
-    expect(screen.getByTestId('bots-item-inbox-bot').getAttribute('title')).toBe('Working');
+    expect(screen.getByTestId('bots-item-inbox-bot').getAttribute('title')).toBe('Online');
     expect(within(page).queryAllByRole('tab')).toHaveLength(0);
 
     // its pages in the left list, 工作 first and open; only the open page is shown
@@ -226,8 +226,7 @@ describe('BotsOverlay', () => {
   });
 
   it('a Bot without a goal takes the person’s words', async () => {
-    const noGoal: BotDetail = { ...PAGE, goal: null, status: 'not_started', status_reason: 'it has no goal yet',
-      status_code: 'no_goal', status_params: {} };
+    const noGoal: BotDetail = { ...PAGE, goal: null, goal_default: PAGE.keeps };
     svc.list.mockResolvedValue([card(noGoal)]);
     svc.detail.mockResolvedValue(noGoal);
     svc.setGoal.mockResolvedValue(undefined);
@@ -262,21 +261,21 @@ describe('BotsOverlay — Settings, one row per decision', () => {
     expect(screen.getByTestId('bot-acts').textContent).not.toMatch(/[a-z]+_[a-z]+/);
   });
 
-  it('a Bot without a goal says only the goal is missing and offers its own sentence', async () => {
-    const noGoal: BotDetail = { ...PAGE, goal: null, status: 'not_started', status_reason: 'it has no goal yet',
-      status_code: 'no_goal', status_params: {} };
+  it('a Bot without a goal of the person\'s works to its default goal, and their own replaces it', async () => {
+    // design 2026-12-14-bots-restart-reconcile D1: no goal is no missing setting
+    const noGoal: BotDetail = { ...PAGE, goal: null, goal_default: PAGE.keeps };
     svc.list.mockResolvedValue([card(noGoal)]);
     svc.detail.mockResolvedValue(noGoal);
     svc.setGoal.mockResolvedValue(undefined);
     renderBots();
     await openTab('settings');
-    expect((await screen.findByTestId('bot-settings-no-goal')).textContent).toContain('Everything else is set');
-    fireEvent.click(screen.getByTestId('bot-goal-suggest-use'));
-    expect((screen.getByTestId('bot-goal-input') as HTMLTextAreaElement).value).toBe(PAGE.keeps);
-    expect(screen.queryByTestId('bot-goal-suggest')).toBeNull();
-    expect(screen.getByTestId('bot-goal-save').textContent).toBe('Save and start');
+    expect((await screen.findByTestId('bot-goal-default')).textContent).toContain(PAGE.keeps);
+    expect(screen.queryByTestId('bot-settings-no-goal')).toBeNull();
+    expect(screen.getByTestId('bot-pause-toggle').textContent).toBe('Pause');
+    fireEvent.change(screen.getByTestId('bot-goal-input'), { target: { value: 'Nobody who writes to me waits a day.' } });
+    expect(screen.getByTestId('bot-goal-save').textContent).toBe('Set the goal');
     fireEvent.click(screen.getByTestId('bot-goal-save'));
-    await waitFor(() => expect(svc.setGoal).toHaveBeenCalledWith('inbox-bot', PAGE.keeps));
+    await waitFor(() => expect(svc.setGoal).toHaveBeenCalledWith('inbox-bot', 'Nobody who writes to me waits a day.'));
   });
 
   it('Accept stands out only when what is on disk is not what was accepted', async () => {
@@ -499,16 +498,17 @@ describe('BotsOverlay — what waits for the person', () => {
     await waitFor(() => expect(svc.setGoal).toHaveBeenCalledWith('inbox-bot', 'Everyone waiting on me gets an answer.'));
   });
 
-  it('a failing Bot says why and that it retries by itself: nothing to resume', async () => {
-    const failing: BotDetail = { ...PAGE, status: 'failing', status_reason: 'its last 3 wakes failed',
-      status_code: 'failing', status_params: { streak: 3, last_reason: 'the model could not be reached' } };
+  it('a Bot whose wakes failed says why and that it retries by itself: nothing to resume', async () => {
+    // failed wakes are a fact under the state (online here), never a state of their own
+    const failing: BotDetail = { ...PAGE, status: 'online', status_reason: 'online; its last 3 wakes failed',
+      status_code: 'online', status_params: { failed: 3, last_reason: 'the model could not be reached' } };
     svc.list.mockResolvedValue([card(failing)]);
     svc.detail.mockResolvedValue(failing);
     svc.setPaused.mockResolvedValue(card(PAGE));
     renderBots();
     const status = await screen.findByTestId('bot-status');
     expect(status.textContent).toContain('Its last 3 wakes failed (the model could not be reached). It tries again by itself');
-    expect(screen.getByTestId('bots-row-dot-inbox-bot').getAttribute('data-status')).toBe('failing');
+    expect(screen.getByTestId('bots-row-dot-inbox-bot').getAttribute('data-status')).toBe('online');
     fireEvent.click(screen.getByTestId('bot-status-settings'));
     // only the person's own pause waits for them: a failing Bot offers Pause, not Resume
     expect((await screen.findByTestId('bot-pause-toggle')).textContent).toBe('Pause');

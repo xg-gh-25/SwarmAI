@@ -2394,12 +2394,13 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
     - REVIEW, at most one per Bot, while it has an open escalation (something only the
       person can decide, an SOP or policy change it proposes): the oldest is named and
       the rest counted;
-    - BLOCKING when its last ``ledger.FAILURE_STREAK`` wakes since the person last resumed
-      it failed (it keeps waking and trying again; the item goes once a wake succeeds);
+    - BLOCKING when its last ``ledger.FAILURE_STREAK`` finished wakes since the person last
+      resumed it failed (a wake a restart killed is none; it keeps waking on its
+      outstanding work and trying again; the item goes once a wake succeeds);
     - BLOCKING when its policy, goal or acceptance holds what the Bots page did not write
       (``core.bots.record_hashes.changed``; the Bot waits for the person's confirm).
     - BLOCKING, one per input source, when a source a Bot reads could not be read at its
-      last poll (``core.bots.inputs.unhealthy``: a login that expired, with its fix).
+      last read (``core.bots.inputs.unhealthy``: a login that expired, with its fix).
 
     The escalation's words were written by the Bot's research step, which saw facts read
     from other people's messages: they are shown in ``detail`` and never put into the
@@ -2461,8 +2462,8 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
                         "find the cause and tell me what to change.", [("bot", bot_id)]),
                         "context": {"kind": "bot_failing", "bot": bot_id}}))
         # an input source a Bot reads that could not be read (its login expired, its queue
-        # unreadable): one item per source, with its fix; the Bots on it are not woken
-        # meanwhile, so none of them fails for it (core.bots.triggers.poll_inputs)
+        # unreadable): one item per source, with its fix; the Bots on it are not woken for
+        # that input meanwhile, so none of them fails for it (core.bots.triggers)
         for h in unhealthy():
             if h["kind"] not in used:
                 continue

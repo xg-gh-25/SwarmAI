@@ -38,7 +38,8 @@ person types the goal.
 ``enable(ws, bot_id, policy, goal, sop_sha, scripts, goal_from)`` (the person, ``POST
 /api/bots/{id}/enable``) in order: the policy (the form's, which the person may have
 edited), the goal (the person's words typed in the form, or a chat draft's checked
-again against its message), the acceptance of the SOP and
+again against its message; left empty, none is written and the Bot works to its
+default goal, the ``keeps`` line of its definition: ``research.goal_line``), the acceptance of the SOP and
 scripts the form showed (a file changed since then is refused) and of the definition's
 inputs -- each through ``core.bots.store``, so each records its hash
 (``core.bots.record_hashes``). All of it under ``record_hashes.WRITE_LOCK``; the
@@ -695,7 +696,8 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
     *goal_from* ``"chat"``: the goal is a chat draft's ``goal_said`` (*goal* must be it),
     set only when it is whole sentences of its ``goal_event``, a message the person wrote
     in its ``owner_session`` (refused otherwise: the person types it); ``"typed"``: *goal*
-    is what the person typed in the form. Holds
+    is what the person typed in the form, and an empty one writes no goal (the Bot works
+    to its default, ``research.goal_line``). Holds
     ``record_hashes.WRITE_LOCK`` throughout, so no other write of a protected record
     through the store interleaves; the acceptance is written last, after checking the SOP
     and scripts against what the form showed (``store.accept(expect=...)``), so the Bot is
@@ -713,10 +715,11 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
         view = draft_view(ws, bot_id)
         if view["problems"]:
             raise DraftError("the draft has problems: " + "; ".join(view["problems"]))
-        if not (goal or "").strip():
-            raise DraftError("a Bot needs its goal in your words before it is enabled")
         if goal_from not in GOAL_FROM:
             raise DraftError(f"goal_from is one of {', '.join(GOAL_FROM)}")
+        own_goal = bool((goal or "").strip())
+        if not own_goal and goal_from == "chat":
+            raise DraftError("the goal from the chat is empty: type it yourself, or leave it empty")
         goal_args: dict[str, Any] = {}
         if goal_from == "chat":
             draft = view["draft"] or {}
@@ -727,7 +730,8 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
                                  "type it yourself")
             goal_args = {"session_id": draft["owner_session"], "event_id": draft["goal_event"]}
         try:
-            store.check_goal(goal, **goal_args)
+            if own_goal:
+                store.check_goal(goal, **goal_args)
         except store.GoalError as exc:
             if goal_from == "chat":
                 raise DraftError("the goal could not be checked against your message in the "
@@ -765,7 +769,8 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
                 marked[brain] = store.brain_visibility(brain)
                 store.set_brain_visibility(ws, brain, INTERNAL_OK)
             store.set_policy(bot_id, policy)
-            store.set_goal(bot_id, goal, **goal_args)
+            if own_goal:
+                store.set_goal(bot_id, goal, **goal_args)
             store.accept(ws, bot_id, inputs=view["inputs"], expect=(sop_sha, shown),
                          method_sha=shown_method)
         except BaseException as exc:

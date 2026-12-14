@@ -21,6 +21,9 @@ model is called and no event text goes anywhere but the person's own digest line
   that the person organised or answered with nobody waiting, or whose response the server
   did not say, is not one. Each item is the event's local start time (``HH:MM``, or
   ``MM-DD HH:MM`` tomorrow) and title only;
+- ``connect()``: one read of today's and tomorrow's events; ``outstanding(bot_id,
+  cursor)``: how many of those events are new or changed since the cursor, the same
+  comparison as ``pending`` (0 while Outlook cannot be read: see below);
 - ``personal_facts`` gives none; ``draft_reply`` and ``close_item`` do nothing (an event
   has no reply or Inbox item here).
 
@@ -124,21 +127,44 @@ class CalendarAdapter:
                 "response": ev.response, "accepted": ev.response in ("accepted", "organiser"),
                 "location": ev.location, "thread": ev.conversation, "source": source}
 
-    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
-        read = await self._events()
-        if read is None:
-            return [], cursor       # nothing seen: the next readable wake compares with the old cursor
-        events, owner, source = read
+    async def connect(self) -> None:
+        """One read of the events (module docstring). An Outlook that cannot be read is
+        the mail source's to report, never the calendar input's."""
+        self._cache = None
+        await self._events()
+
+    def _changed(self, events: list, source: str, cursor: Any) -> tuple[list, dict[str, str]]:
+        """``(the events new or changed since *cursor*, with their facts and thread id),
+        {thread id: facts sha} of every event now``."""
         seen = cursor if isinstance(cursor, dict) else {}
         current: dict[str, str] = {}
-        threads = []
+        out = []
         for ev in events:
             tid = event_thread_id(ev.id)
             facts = self._facts(ev, source)
             sha = hashlib.sha256(json.dumps(facts, sort_keys=True).encode("utf-8")).hexdigest()[:12]
             current[tid] = sha
-            if seen.get(tid) == sha:
-                continue
+            if seen.get(tid) != sha:
+                out.append((ev, tid, facts))
+        return out, current
+
+    async def outstanding(self, bot_id: str, cursor: Any) -> int:
+        """How many events are new or changed since *cursor* (module docstring); 0 while
+        Outlook cannot be read (the next readable check compares with the same cursor)."""
+        read = await self._events()
+        if read is None:
+            return 0
+        events, _owner, source = read
+        return len(self._changed(events, source, cursor)[0])
+
+    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+        read = await self._events()
+        if read is None:
+            return [], cursor       # nothing seen: the next readable wake compares with the old cursor
+        events, owner, source = read
+        changed, current = self._changed(events, source, cursor)
+        threads = []
+        for ev, tid, facts in changed:
             people = [Participant(id=a, external=False) for a in
                       dict.fromkeys([ev.organiser, *ev.attendees]) if a and a not in owner]
             threads.append(BotThread(

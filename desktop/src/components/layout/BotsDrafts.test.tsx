@@ -41,7 +41,7 @@ import { BotsContent } from './BotsOverlay';
 
 const PAGE = pageFixture as unknown as BotDetail;
 const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
-  name: d.id, keeps: '', status: 'idle', status_reason: '', runtime: 'local', last_wake_at: null,
+  name: d.id, keeps: '', status: 'online', status_reason: '', runtime: 'local', last_wake_at: null,
   open_escalations: 0, ...d,
 });
 const TEMPLATES: BotTemplate[] = [
@@ -151,7 +151,9 @@ describe('enabling a draft', () => {
     const loose = within(page).getAllByTestId('bot-draft-loosened');
     expect(loose.map((x) => x.textContent)).toEqual(['act.create_todo: auto']);
     const enable = within(page).getByTestId('bot-draft-enable') as HTMLButtonElement;
-    expect(enable.disabled).toBe(true);                              // no goal yet
+    // no goal yet is no missing setting: left empty, it works to its default goal
+    expect(enable.disabled).toBe(false);
+    expect(within(page).getByText(/Leave it empty and it works to its default goal/)).toBeTruthy();
     fireEvent.change(within(page).getByTestId('bot-draft-goal'), { target: { value: 'I walk into every meeting prepared.' } });
     expect(enable.disabled).toBe(false);
     // the table follows the policy being edited; a policy that is not JSON cannot be sent
@@ -223,7 +225,7 @@ describe('enabling a draft', () => {
     const box = within(page).getByTestId('bot-draft-goal') as HTMLTextAreaElement;
     expect(box.value).toBe('');
     expect(within(page).getByTestId('bot-draft-goal-unchecked').textContent).toContain('not one you wrote');
-    expect((within(page).getByTestId('bot-draft-enable') as HTMLButtonElement).disabled).toBe(true);
+    expect((within(page).getByTestId('bot-draft-enable') as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(box, { target: { value: SAID } });
     fireEvent.click(within(page).getByTestId('bot-draft-enable'));
     await waitFor(() => expect(bots.enable).toHaveBeenCalledWith('meeting-prep',

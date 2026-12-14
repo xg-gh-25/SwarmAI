@@ -77,7 +77,7 @@ def test_every_status_carries_a_code_and_its_parameters(tmp_path, monkeypatch):
     def code():
         s = runner.bot_status(ws, BOT)
         codes.append(s.code)
-        assert s.reason or s.code == "idle", "the English words stay, as the fallback"
+        assert s.reason, "the English words stay, as the fallback"
         return s
     assert code().params == {}
     store.set_policy(BOT, bf.POLICY)
@@ -85,15 +85,18 @@ def test_every_status_carries_a_code_and_its_parameters(tmp_path, monkeypatch):
     store.set_goal(BOT, "Nobody who needs my reply is missed.")
     code()
     store.accept(ws, BOT)
-    assert code().state == runner.IDLE
+    assert code().state == runner.ONLINE
     store.set_paused(BOT, True)
     code()
     store.set_paused(BOT, False)
     for i in range(ledger.FAILURE_STREAK):
         executor.record(BOT, "wake", wake=f"w{i}", outcome="failed", reason="x")
     failing = code()
-    assert failing.params == {"streak": ledger.FAILURE_STREAK, "last_reason": "x"}
-    assert codes == ["no_policy", "no_goal", "no_sop", "idle", "paused", "failing"]
+    # failed wakes are a fact under the state, never a state of their own
+    assert failing.state == runner.ONLINE
+    assert failing.params == {"failed": ledger.FAILURE_STREAK, "last_reason": "x"}
+    # no goal of the person's is no missing setting: it works to its default goal
+    assert codes == ["no_policy", "no_sop", "no_sop", "online", "paused", "online"]
     # a record changed outside the page names its kinds
     (store.bot_store_dir(BOT) / "goal.jsonl").write_text("", encoding="utf-8")
     changed = runner.bot_status(ws, BOT)
@@ -124,12 +127,12 @@ def test_the_card_and_the_page_name_a_failing_bots_last_reason(tmp_path, monkeyp
         executor.record(BOT, "wake", wake=f"w{i}", outcome="failed", reason=f"the model was unreachable {i}")
     app, _who = _app()
     c = TestClient(app)
-    want = {"streak": ledger.FAILURE_STREAK, "last_reason": f"the model was unreachable {ledger.FAILURE_STREAK - 1}"}
+    want = {"failed": ledger.FAILURE_STREAK, "last_reason": f"the model was unreachable {ledger.FAILURE_STREAK - 1}"}
     card = c.get("/api/bots").json()[0]
-    assert card["status_code"] == "failing" and card["status_params"] == want
+    assert card["status"] == "online" and card["status_code"] == "online" and card["status_params"] == want
     assert "tries again" in card["status_reason"]
     page = c.get(f"/api/bots/{BOT}").json()
-    assert page["status_code"] == "failing" and page["status_params"] == want
+    assert page["status_code"] == "online" and page["status_params"] == want
 
 
 # ── a home that cannot run the Bot now ───────────────────────────────────────

@@ -124,22 +124,34 @@ const LAST_WAKES = 8;
 const CHECKING_POLL_MS = 3000;
 
 const STATE_TONE: Record<BotCard['status'], Tone> = {
-  idle: 'success', paused: 'neutral', failing: 'error', not_started: 'warning', changed: 'error',
-  cant_run: 'warning',
+  online: 'success', working: 'success', connecting: 'neutral', offline: 'warning', paused: 'neutral',
+  not_started: 'warning', changed: 'error', cant_run: 'warning',
 };
 
 /** The colour of a Bot's status dot: grey when nothing is wrong but it does not run
- *  (not started, paused), green when it works, amber when it cannot run here, red when
- *  something needs looking at. */
+ *  (not started, paused) or its inputs are still coming online, green when it is online
+ *  or working, amber when it cannot run here or an input it needs does not answer, red
+ *  when something needs looking at: its records changed, or its last wakes failed
+ *  (``status_params.failed``, under any state: ``dotVar``). */
 const DOT_VAR: Record<BotCard['status'], string> = {
-  idle: '--color-status-success', paused: '--color-text-dim', not_started: '--color-text-dim',
-  cant_run: '--color-status-warning', failing: '--color-status-error', changed: '--color-status-error',
+  online: '--color-status-success', working: '--color-status-success', connecting: '--color-text-dim',
+  offline: '--color-status-warning', paused: '--color-text-dim', not_started: '--color-text-dim',
+  cant_run: '--color-status-warning', changed: '--color-status-error',
 };
+
+/** Whether its last wakes failed (``status_params.failed``, backend runner.failure_params). */
+const failedWakes = (bot: Pick<BotCard, 'status_params'>) => Number((bot.status_params ?? {}).failed ?? 0) > 0;
+const dotVar = (bot: BotCard) => (failedWakes(bot) ? '--color-status-error' : DOT_VAR[bot.status]);
+const toneOf = (bot: BotCard): Tone => (failedWakes(bot) ? 'error' : STATE_TONE[bot.status]);
+
+/** Whether a Bot is simply online: the left list's dot says it, no status line is drawn. */
+const simplyOnline = (bot: Pick<BotCard, 'status' | 'status_params'>) =>
+  bot.status === 'online' && !Number((bot.status_params ?? {}).failed ?? 0);
 
 /** A Bot's status in the left list: one dot before its name, its words on hover. */
 function StatusDot({ bot, t }: { bot: BotCard; t: T }) {
   const words = bot.draft ? t('ui.BotDrafts.draftToEnable') : t(`ui.BotsOverlay.state_${bot.status}`);
-  const v = bot.draft ? '--color-text-muted' : DOT_VAR[bot.status] ?? '--color-text-dim';
+  const v = bot.draft ? '--color-text-muted' : dotVar(bot) ?? '--color-text-dim';
   // a draft is a hollow ring: not a state of a running Bot, so not a colour of one
   return (
     <span className="h-[7px] w-[7px] shrink-0 rounded-full" role="img" aria-label={words}
@@ -292,7 +304,7 @@ function BotPage({ bot, page, onPage }: {
   // the Inbox Bot's lanes are drawn below this page (BotsContent): here only its status
   const lanePage = isInbox && isLane(page);
   const tab = lanePage ? 'lane' : page;
-  // the status line's "write the goal" lands on the goal box: focused once 设置 shows
+  // the report page's "write your own goal" lands on the goal box: focused once 设置 shows
   const goalRef = useRef<HTMLTextAreaElement | null>(null);
   const [goalFocus, setGoalFocus] = useState(0);
   useEffect(() => {
@@ -313,13 +325,13 @@ function BotPage({ bot, page, onPage }: {
     }
   };
 
-  // Pause / Resume whenever the Bot could run: a policy, a goal and an acceptance (a
-  // machine that is off, or a home that cannot run it, does not take it away)
-  const canPause = !!bot.policy && !!bot.goal && !!bot.accepted.at && !bot.draft;
-  const verdict = bot.status === 'idle'
+  // Pause / Resume whenever the Bot could run: a policy and an acceptance (it always has a
+  // goal: the person's, else its default; a machine that is off, or a home that cannot run
+  // it, does not take it away)
+  const canPause = !!bot.policy && !!bot.accepted.at && !bot.draft;
+  const verdict = simplyOnline(bot)
     ? (bot.last_wake_at ? t('ui.BotsOverlay.workingSince', { time: fmtTs(bot.last_wake_at) }) : t('ui.BotsOverlay.workingNoWake'))
     : statusReason(bot, t);
-  const noGoal = bot.status_code === 'no_goal' || (!bot.goal && bot.status === 'not_started' && !bot.status_code);
   // a Bot that reads the code-review input: its Work page is the reviewed-changes table
   const reviewsChanges = (bot.accepted.inputs ?? bot.definition.inputs).includes(REVIEW_INPUT);
   const wakes = bot.summary.last_wakes;
@@ -416,16 +428,15 @@ function BotPage({ bot, page, onPage }: {
   return (
     <div className={lanePage ? 'shrink-0 flex flex-col' : 'flex-1 min-h-0 flex flex-col'}
       data-testid={`bot-page-${bot.id}`} data-page={page}>
-      {/* the status, only when the Bot is not simply working (the left list says that) */}
-      {bot.status !== 'idle' && tab !== 'settings' && (
+      {/* the status, only when the Bot is not simply online (the left list says that) */}
+      {!simplyOnline(bot) && tab !== 'settings' && (
         <div className="shrink-0 flex items-center gap-2 border-b border-[var(--color-border)] px-6 py-2 text-body" data-testid="bot-status"
-          style={{ background: `color-mix(in srgb, var(${STATE_TONE[bot.status] === 'neutral' ? '--color-text' : `--color-status-${STATE_TONE[bot.status]}`}) 8%, transparent)` }}>
-          <StatusBadge tone={STATE_TONE[bot.status]} testid="bot-status-badge">{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
+          style={{ background: `color-mix(in srgb, var(${toneOf(bot) === 'neutral' ? '--color-text' : `--color-status-${toneOf(bot)}`}) 8%, transparent)` }}>
+          <StatusBadge tone={toneOf(bot)} testid="bot-status-badge">{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
           {/* wraps: the reason and when it tries again are the point of this line */}
           <span className="min-w-0 flex-1">{verdict}</span>
           <button type="button" className="btn-sm btn-ghost ml-auto shrink-0" data-testid="bot-status-settings"
-            onClick={() => { onPage('settings'); if (noGoal) setGoalFocus((n) => n + 1); }}>
-            {noGoal ? t('ui.BotsOverlay.goWriteGoal') : t('ui.BotsOverlay.goSettings')}</button>
+            onClick={() => onPage('settings')}>{t('ui.BotsOverlay.goSettings')}</button>
         </div>
       )}
       {error && <div className="shrink-0 px-6 pt-2 text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-error">{error}</div>}

@@ -1,6 +1,7 @@
-"""When a Bot wakes (core/bots/triggers.py): on its input's events (the Inbox runner
-calls the hook after storing new items) and at its local-time timer; one wake per Bot at
-a time, a trigger during a wake running it once more after (design §4)."""
+"""When a Bot wakes (core/bots/triggers.py, the one Bot runtime): on work outstanding past
+its cursor (checked on every tick, at once when the Inbox runner hints after storing new
+items) and at its local-time timer; one wake per Bot at a time, a trigger during a wake
+running it once more after (design §4; 2026-12-14-bots-restart-reconcile R1)."""
 from __future__ import annotations
 
 import asyncio
@@ -14,8 +15,12 @@ from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
 
 
-def test_an_input_event_wakes_the_bots_on_that_input(tmp_path, monkeypatch):
-    bf.make_workspace(tmp_path, monkeypatch)
+def test_a_hint_checks_the_bots_on_that_input_and_wakes_those_with_work(tmp_path, monkeypatch):
+    ws = bf.make_workspace(tmp_path, monkeypatch)
+    bf.ready_bot(ws)
+    adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[bf.thread()]))
+    monkeypatch.setitem(triggers._state, "ready", True)
+    monkeypatch.setattr(triggers, "_checked", {})
     woken = []
 
     async def wake(bot_id, trigger, **kw):
@@ -24,12 +29,18 @@ def test_an_input_event_wakes_the_bots_on_that_input(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "wake", wake)
 
     async def scenario():
-        task = triggers.input_event("inbox")
+        task = triggers.check_now("inbox")
         await task
         await asyncio.gather(*list(triggers._tasks - {task}))
     asyncio.run(scenario())
     assert woken == [(BOT, {"kind": "input", "value": "inbox"})]
-    assert triggers.input_event("inbox") is None, "no running loop: nothing, never an error"
+    # nothing past the Bot's cursor: the hint wakes nobody (it is never the record)
+    from core.bots import executor
+    executor.record(BOT, "wake", wake="w1", outcome="done", cursors={"inbox": adapter.cursor})
+    woken.clear()
+    asyncio.run(scenario())
+    assert woken == []
+    assert triggers.check_now("inbox") is None, "no running loop: nothing, never an error"
 
 
 def test_one_wake_at_a_time_and_a_trigger_during_it_runs_once_more(monkeypatch):
@@ -102,7 +113,7 @@ def test_the_timer_loop_wakes_through_request_wake(tmp_path, monkeypatch):
 def test_the_inbox_runner_calls_the_hook_after_storing_and_main_starts_the_timer():
     src = (Path(__file__).resolve().parents[1] / "core" / "inbox" / "runner.py").read_text()
     store_at = src.index("stored = await db.inbox_insert_items(")
-    hook_at = src.index('input_event("inbox")')
+    hook_at = src.index('check_now("inbox")')
     assert hook_at > store_at
     main = (Path(__file__).resolve().parents[1] / "main.py").read_text()
     start = main.index("from core.bots.triggers import run_timer_loop")
@@ -140,7 +151,7 @@ def test_only_a_hive_wakes_hosted_bots():
         assert triggers.hosted_mode(mode) is False
 
 
-async def test_ingest_wakes_the_inbox_bots(monkeypatch):
+async def test_ingest_hints_the_inbox_bots(monkeypatch):
     from core.bots import triggers as trig
     from core.inbox import runner as inbox_runner, triage
     from core.inbox.models import Identity, Lane, SourceCategory
@@ -150,7 +161,7 @@ async def test_ingest_wakes_the_inbox_bots(monkeypatch):
     fx.install(fx.FakeSource())
     await fx.add_source()
     events = []
-    monkeypatch.setattr(trig, "input_event", lambda kind: events.append(kind))
+    monkeypatch.setattr(trig, "check_now", lambda kind: events.append(kind))
     monkeypatch.setattr(triage, "rule_lane",
                         lambda msg, me, category, quiet=frozenset(): triage.RuleVerdict(Lane.REPLY, None))
 
@@ -162,4 +173,4 @@ async def test_ingest_wakes_the_inbox_bots(monkeypatch):
     await inbox_runner.ingest(row, me, SourceCategory.CONVERSATION, [fx.msg("e9")])
     assert events == ["inbox"]
     await inbox_runner.ingest(row, me, SourceCategory.CONVERSATION, [fx.msg("e9")])
-    assert events == ["inbox"], "nothing new stored: no wake"
+    assert events == ["inbox"], "nothing new stored: no hint"

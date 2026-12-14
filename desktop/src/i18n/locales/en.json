@@ -6636,7 +6636,8 @@
       "buildInChat": "Build one in chat",
       "buildInChatNoChat": "Open a chat first: the request goes into its input.",
       "buildInChatBusy": "No chat can take it now (each one is busy or has a draft). Try again in a moment.",
-      "buildInChatPrompt": "Help me create a Bot. First ask me what outcome it answers for, then define it with me step by step from the existing inputs and actions."
+      "buildInChatPrompt": "Help me create a Bot. First ask me what outcome it answers for, then define it with me step by step from the existing inputs and actions.",
+      "goalOptional": "Leave it empty and it works to its default goal, what its definition says it keeps."
     },
     "BotReviewTable": {
       "loading": "Reading what the Bot wrote and its state now…",
@@ -6746,9 +6747,7 @@
     },
     "BotsOverlay": {
       "empty": "No Bots yet. A Bot lives in Bots/<id>/bot.yaml in your workspace: draft one with Swarm in a chat.",
-      "state_idle": "Working",
       "state_paused": "Paused",
-      "state_failing": "Failing",
       "state_changed": "Changed elsewhere",
       "recordsChanged": "Changed outside the Bots page",
       "recordsChangedHint": "Look at what it holds now: here, and the policy below. If you keep it as it is, confirm; otherwise set it again on this page.",
@@ -6760,7 +6759,6 @@
       "pause": "Pause",
       "resume": "Resume",
       "goal": "Goal",
-      "noGoal": "No goal yet. Write it in your own words: the Bot works toward exactly these words.",
       "saveGoal": "Set the goal",
       "noMeasures": "This Bot has no measures.",
       "col_measure": "Measure",
@@ -6840,7 +6838,6 @@
       "reason_records_unchecked": "Its records cannot be checked right now: it tries again at its next wake.",
       "reason_changed": "Changed outside the Bots page: {{kinds}}. It stopped until you look at it and confirm on this page.",
       "reason_no_policy": "It has no policy yet: set one in Settings.",
-      "reason_no_goal": "It has no goal yet: write it in your own words in Settings. Until then it never wakes.",
       "reason_no_sop": "Its SOP is not accepted yet: accept it in Settings.",
       "reason_no_method": "Its review method ({{method}}) is not accepted yet: accept it in Settings.",
       "keptTitle": "Comments kept for you",
@@ -6852,8 +6849,6 @@
       "reason_home_unavailable": "{{place}} cannot run it now: {{reasons}}. It runs again once the machine can.",
       "reason_home_cannot": "{{place}} cannot run it: {{reasons}}",
       "reason_paused": "You paused it.",
-      "reason_failing_one": "Its last wake failed ({{reason}}). It tries again by itself at its next wake.",
-      "reason_failing_other": "Its last {{count}} wakes failed ({{reason}}). It tries again by itself at its next wake.",
       "record_policy": "its policy",
       "record_goal": "its goal",
       "record_accepted": "what you accepted (SOP, scripts, sources)",
@@ -6878,7 +6873,6 @@
       "loadUnavailable": "Could not load {{what}}: the backend may be unavailable.",
       "listLoading": "Loading the Bots…",
       "notFound": "There is no Bot {{id}} on this machine.",
-      "goWriteGoal": "Write the goal →",
       "changeGoal": "Change the goal",
       "declineProposal": "Decline",
       "removeInputAsk": "Take {{input}} away from this Bot? Its triggers on it go too; you can add it back.",
@@ -6906,8 +6900,22 @@
       "trackedDue": "due {{date}}",
       "sandboxOn": "Measure scripts run in the product's sandbox here: no network, reads of this Bot's folder only.",
       "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it.",
-      "reason_failingBare_one": "Its last wake failed. It tries again by itself at its next wake.",
-      "reason_failingBare_other": "Its last {{count}} wakes failed. It tries again by itself at its next wake."
+      "state_connecting": "Connecting",
+      "state_online": "Online",
+      "state_working": "Working",
+      "state_offline": "Offline",
+      "reason_connecting": "Its inputs are coming online after the start.",
+      "reason_working_one": "Working: {{left}} of {{total}} item left.",
+      "reason_working_other": "Working: {{left}} of {{total}} items left.",
+      "reason_offline": "An input it needs cannot be read: {{sources}}.",
+      "reason_offlineSource": "{{what}} ({{fix}})",
+      "reason_offlineFixDefault": "check its sign-in and settings",
+      "reason_no_input": "None of its inputs is set up on this machine: {{inputs}}. Set one up to bring it online.",
+      "reason_failed_one": "Its last wake failed ({{reason}}). It tries again by itself at its next check.",
+      "reason_failed_other": "Its last {{count}} wakes failed ({{reason}}). It tries again by itself at its next check.",
+      "reason_failedBare_one": "Its last wake failed. It tries again by itself at its next check.",
+      "reason_failedBare_other": "Its last {{count}} wakes failed. It tries again by itself at its next check.",
+      "goWriteOwnGoal": "Write your own goal →"
     },
     "BotSettings": {
       "act_draft_review": "Write draft comments on a change",
@@ -6931,16 +6939,10 @@
       "add": "Add",
       "timerDaily": "Every day at {{time}}",
       "wakeOnInput": "Wakes when {{input}} has something new",
-      "noGoalTitle": "Not started: it has no goal.",
-      "noGoalReady": "Everything else is set (the way it works is accepted, its rights are set). Write the one thing it should own; it starts when you save.",
-      "noGoalBody": "Write the one thing it should own.",
       "goalHint": "Why it exists, in your words",
       "goalWritten": "Written {{time}}",
       "change": "Change",
       "goalPlaceholder": "In your own words: the one thing it should own",
-      "suggest": "Suggestion:",
-      "suggestHint": "(click to fill it in, then make it yours and save)",
-      "saveAndStart": "Save and start",
       "running": "Running",
       "runsOn": "On {{place}}",
       "mayDo": "What it may do itself",
@@ -6968,7 +6970,8 @@
       "fullText": "Show the full text",
       "advanced": "Advanced",
       "policyJson": "Raw rights (JSON)",
-      "publishedFold": "Comments it published in your name"
+      "publishedFold": "Comments it published in your name",
+      "goalDefault": "You have not written one: it works to its default goal, “{{goal}}”. Write your own to replace it."
     },
     "BotReport": {
       "dur_s": "{{s}} s",
@@ -6996,7 +6999,8 @@
       "week": "This week: {{parts}}.",
       "sep": ", ",
       "firstWeek": "This is its first week, so there is no last week to compare.",
-      "goal": "Goal: {{goal}}"
+      "goal": "Goal: {{goal}}",
+      "goalDefault": "Its default goal (you have not written one): {{goal}}"
     }
   },
   "sessionRuns": {

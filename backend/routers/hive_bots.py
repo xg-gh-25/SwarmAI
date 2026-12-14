@@ -66,9 +66,13 @@ async def put_bot(bot_id: str, request: Request) -> dict:
     except ValueError:
         raise HTTPException(status_code=422, detail="the package is not JSON") from None
     try:
-        return await _run(hosted.store_package, bot_id, raw)
+        out = await _run(hosted.store_package, bot_id, raw)
     except hosted.PackageError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    if out.pop("resumed", False):
+        from core.bots import triggers
+        triggers.check_now(bot_id=bot_id)      # the person resumed it: no start's hold stands
+    return out
 
 
 @router.delete("/bots/{bot_id}")

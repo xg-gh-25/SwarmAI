@@ -43,16 +43,22 @@ async def test_connecting_conversation_source_seeds_inbox_bot(tmp_path, monkeypa
     assert (second / "Bots" / INBOX_BOT / "bot.yaml").is_file()
 
 
-def test_seeded_bot_without_goal_does_not_wake(tmp_path, monkeypatch):
+def test_a_seeded_bot_without_the_persons_goal_runs_to_its_default_goal(tmp_path, monkeypatch):
+    """Design 2026-12-14-bots-restart-reconcile D1: a Bot has a goal from the moment it is
+    made, its definition's keeps line, read when needed and never written."""
+    from core.bots.definition import load_bot
     ws = ib.make_workspace(tmp_path, monkeypatch)
     assert seed_inbox_bot(ws) == "created"
     status = runner.bot_status(ws, INBOX_BOT)
-    assert status.state == runner.NOT_STARTED and "goal" in status.reason
-    assert asyncio.run(runner.wake(INBOX_BOT, {"kind": "timer", "value": "08:30"}, workspace=ws,
-                                   today=date(2026, 11, 29))) == runner.NOT_STARTED
-    assert ledger.read_ledger(INBOX_BOT) == []
+    assert status.state == runner.ONLINE and status.code == "online"
+    assert store.get_goal(INBOX_BOT) is None, "nothing is copied or backfilled"
+    from core.bots import research
+    assert load_bot(ws, INBOX_BOT).keeps and runner._load(ws, INBOX_BOT).goal == ""
+    assert research.goal_line("") == research.DEFAULT_GOAL_LINE, "it works to its keeps line"
     store.set_goal(INBOX_BOT, ib.GOAL)
-    assert runner.bot_status(ws, INBOX_BOT).state == runner.IDLE, "the goal is all it waits for"
+    assert runner._load(ws, INBOX_BOT).goal == ib.GOAL, "the person's goal replaces the default"
+    assert research.goal_line(ib.GOAL) == f"Its goal, in the person's words: {ib.GOAL}"
+    assert ledger.read_ledger(INBOX_BOT) == [] and date is not None and asyncio is not None
 
 
 def test_seeding_changes_nothing_when_bot_exists(tmp_path, monkeypatch):

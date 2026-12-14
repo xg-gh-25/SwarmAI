@@ -40,7 +40,7 @@ const SILENT: ReviewBar = { min_confidence: 9, severities: ['blocking', 'non-blo
 const DEFAULT: ReviewBar = { min_confidence: 7, severities: ['blocking', 'non-blocking', 'suggestion', 'nitpick'],
   when_clean: 'summary', stable_after_s: 600 };
 const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
-  name: d.id, keeps: '', status: 'idle', status_reason: '', runtime: 'local', last_wake_at: null,
+  name: d.id, keeps: '', status: 'online', status_reason: '', runtime: 'local', last_wake_at: null,
   open_escalations: 0, ...d,
 });
 

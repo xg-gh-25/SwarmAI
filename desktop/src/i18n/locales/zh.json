@@ -6636,7 +6636,8 @@
       "buildInChat": "在聊天里创建",
       "buildInChatNoChat": "先打开一个聊天：这条请求会放进它的输入框。",
       "buildInChatBusy": "现在没有聊天能接收（都在忙或有未发的草稿），稍后再试。",
-      "buildInChatPrompt": "帮我创建一个 Bot。先问我它负责什么结果，再按现有输入和动作一步步帮我定义。"
+      "buildInChatPrompt": "帮我创建一个 Bot。先问我它负责什么结果，再按现有输入和动作一步步帮我定义。",
+      "goalOptional": "留空的话，它按默认目标工作，也就是它的定义里写的它负责的事。"
     },
     "BotReviewTable": {
       "loading": "正在读取 Bot 写的评论和它们现在的状态…",
@@ -6746,9 +6747,7 @@
     },
     "BotsOverlay": {
       "empty": "还没有 Bot。Bot 放在工作区的 Bots/<id>/bot.yaml：在聊天里和 Swarm 一起起草一个。",
-      "state_idle": "在工作",
       "state_paused": "已暂停",
-      "state_failing": "连续失败",
       "state_changed": "被改过",
       "recordsChanged": "有记录不是经 Bots 页改的",
       "recordsChangedHint": "先看看现在的内容：这里，和下面的 policy。按现在的样子留着就点确认；不对就在这一页重新设一次。",
@@ -6760,7 +6759,6 @@
       "pause": "暂停",
       "resume": "恢复",
       "goal": "目标",
-      "noGoal": "还没有目标。用你自己的话写：Bot 就朝着这句话干活。",
       "saveGoal": "设定目标",
       "noMeasures": "这个 Bot 没有指标。",
       "col_measure": "指标",
@@ -6840,7 +6838,6 @@
       "reason_records_unchecked": "现在核对不了它的记录：下次醒来时再试。",
       "reason_changed": "{{kinds}}不是经 Bots 页改的。它已停下，等你在这页看过并确认。",
       "reason_no_policy": "还没有 policy：在“设置”里设一个。",
-      "reason_no_goal": "还没有目标：在“设置”里用你自己的话写下来。写之前它不会醒。",
       "reason_no_sop": "SOP 还没接受：在“设置”里接受。",
       "reason_no_method": "审查方法（{{method}}）还没接受：在“设置”里接受。",
       "keptTitle": "留给你的评论",
@@ -6852,8 +6849,6 @@
       "reason_home_unavailable": "{{place}} 现在跑不了它：{{reasons}}。那台机器能跑时它会接着跑。",
       "reason_home_cannot": "{{place}} 跑不了它：{{reasons}}",
       "reason_paused": "你暂停了它。",
-      "reason_failing_one": "它上一次醒来失败了（{{reason}}）。下一次醒来时会自己重试。",
-      "reason_failing_other": "它最近 {{count}} 次醒来都失败了（{{reason}}）。下一次醒来时会自己重试。",
       "record_policy": "它的 policy",
       "record_goal": "它的目标",
       "record_accepted": "你接受过的内容（SOP、脚本、Source）",
@@ -6878,7 +6873,6 @@
       "loadUnavailable": "{{what}}没能读出来：后端可能没在运行。",
       "listLoading": "正在读 Bot 列表…",
       "notFound": "这台机器上没有 Bot {{id}}。",
-      "goWriteGoal": "去写目标 →",
       "changeGoal": "改目标",
       "declineProposal": "不接受",
       "removeInputAsk": "从这个 Bot 去掉 {{input}}？以它为条件的触发也一起去掉；之后还能加回来。",
@@ -6906,8 +6900,22 @@
       "trackedDue": "{{date}} 到期",
       "sandboxOn": "指标脚本在这台机器上的沙箱里运行：不联网，只能读这个 Bot 的文件夹。",
       "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。",
-      "reason_failingBare_one": "它上一次醒来失败了。下一次醒来时会自己重试。",
-      "reason_failingBare_other": "它最近 {{count}} 次醒来都失败了。下一次醒来时会自己重试。"
+      "state_connecting": "连接中",
+      "state_online": "在线",
+      "state_working": "工作中",
+      "state_offline": "离线",
+      "reason_connecting": "启动后它的输入正在上线。",
+      "reason_working_one": "工作中：还剩 {{left}} / {{total}} 项。",
+      "reason_working_other": "工作中：还剩 {{left}} / {{total}} 项。",
+      "reason_offline": "它需要的输入读不到：{{sources}}。",
+      "reason_offlineSource": "{{what}}（{{fix}}）",
+      "reason_offlineFixDefault": "检查它的登录和设置",
+      "reason_no_input": "这台机器上它的输入都还没设置：{{inputs}}。设置一个，它就会上线。",
+      "reason_failed_one": "它上一次醒来失败了（{{reason}}）。下一次检查时会自己重试。",
+      "reason_failed_other": "它最近 {{count}} 次醒来都失败了（{{reason}}）。下一次检查时会自己重试。",
+      "reason_failedBare_one": "它上一次醒来失败了。下一次检查时会自己重试。",
+      "reason_failedBare_other": "它最近 {{count}} 次醒来都失败了。下一次检查时会自己重试。",
+      "goWriteOwnGoal": "写下你自己的目标 →"
     },
     "BotSettings": {
       "act_draft_review": "在 CR 上写评论草稿",
@@ -6931,16 +6939,10 @@
       "add": "添加",
       "timerDaily": "每天 {{time}}",
       "wakeOnInput": "{{input}}有新内容时醒来",
-      "noGoalTitle": "它还没启动：缺一个目标。",
-      "noGoalReady": "其余都已就绪（做法已接受、权限已定）。写下你要它负责的一件事，存下就开始工作。",
-      "noGoalBody": "写下你要它负责的一件事。",
       "goalHint": "它为什么存在，你的原话",
       "goalWritten": "{{time}} 写的",
       "change": "修改",
       "goalPlaceholder": "用你自己的话写它要负责的一件事",
-      "suggest": "建议：",
-      "suggestHint": "（点一下填进去，改成你的话再存）",
-      "saveAndStart": "保存并启动",
       "running": "运行",
       "runsOn": "在{{place}}",
       "mayDo": "它能自己做什么",
@@ -6968,7 +6970,8 @@
       "fullText": "查看全文",
       "advanced": "高级",
       "policyJson": "原始权限配置（JSON）",
-      "publishedFold": "以你的名义发布的评论"
+      "publishedFold": "以你的名义发布的评论",
+      "goalDefault": "你还没写：它按默认目标工作——“{{goal}}”。写下你自己的目标就会替换它。"
     },
     "BotReport": {
       "dur_s": "{{s}} 秒",
@@ -6996,7 +6999,8 @@
       "week": "本周：{{parts}}。",
       "sep": "，",
       "firstWeek": "这是第一周，还没有上周可比。",
-      "goal": "目标：{{goal}}"
+      "goal": "目标：{{goal}}",
+      "goalDefault": "它的默认目标（你还没写自己的）：{{goal}}"
     }
   },
   "sessionRuns": {

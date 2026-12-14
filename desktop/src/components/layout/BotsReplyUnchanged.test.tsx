@@ -32,7 +32,7 @@ import { BotsContent } from './BotsOverlay';
 // not the Inbox Bot (its work page is the Inbox): a reply Bot whose work page is drawn here
 const PAGE = { ...(pageFixture as unknown as BotDetail), id: 'mail-bot', name: 'Mail Bot' };
 const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
-  name: d.id, keeps: '', status: 'idle', status_reason: '', runtime: 'local', last_wake_at: null,
+  name: d.id, keeps: '', status: 'online', status_reason: '', runtime: 'local', last_wake_at: null,
   open_escalations: 0, ...d,
 });
 const POLICY = { read: { brains: [], personal: [] }, act: { draft_reply: 'auto', send_reply: 'person' },

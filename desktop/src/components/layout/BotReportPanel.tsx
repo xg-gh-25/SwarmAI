@@ -112,10 +112,11 @@ export function BotReportPanel({ bot, onWriteGoal, t }: { bot: BotDetail; onWrit
     <div className="flex max-w-4xl flex-col gap-6" data-testid="bot-report-page">
       <div className="flex items-start gap-4">
         {!bot.goal ? (
-          <span className="flex flex-1 items-center gap-2 text-body" data-testid="bot-goal">
-            <Hint>{t('ui.BotsOverlay.noGoal')}</Hint>
+          // no goal of the person's: it works to its default, its definition's keeps line
+          <span className="flex flex-1 items-center gap-2 text-small" data-testid="bot-goal">
+            <span className={muted}>{t('ui.BotReport.goalDefault', { goal: bot.goal_default ?? bot.keeps })}</span>
             <button type="button" className="btn-sm btn-ghost" data-testid="bot-goal-edit" onClick={onWriteGoal}>
-              {t('ui.BotsOverlay.goWriteGoal')}</button>
+              {t('ui.BotsOverlay.goWriteOwnGoal')}</button>
           </span>
         ) : (
           // what the measures are for, in the person's words (written and changed in 设置)

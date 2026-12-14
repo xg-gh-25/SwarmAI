@@ -238,7 +238,7 @@ def _card(bot_id: str, checking: frozenset = frozenset(),
         except Exception as exc:  # noqa: BLE001 — no headline then; the row still shows
             logger.warning("bots: the weekly table of %s could not be computed (%s)", bot_id, type(exc).__name__)
             rows = None
-        # the newest wake too: a failing status names its reason (runner.failing_status)
+        # the newest wake too: a status names the reason of a failed one (runner.failure_params)
         return {"summary": {**{k: summary_[k] for k in ("failure_streak", "open_escalations", "last_wake_at")},
                             "last_wakes": summary_["last_wakes"][:1]},
                 "rows": rows, "asked": _asked(records)}
@@ -557,6 +557,9 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
                        "measures": defn.measures, "report": defn.report,
                        "problems": defn.problems},
         "goal": store.get_goal(bot_id),
+        # what it works to while the person has set no goal: its definition's keeps line
+        # (research.goal_line; never written as the person's)
+        "goal_default": defn.keeps,
         "policy": policy_to_dict(policy) if policy else None,
         "accepted": {"sop_sha": (accepted.get("sop") or {}).get("sha"),
                      "at": accepted.get("at"), "scripts": accepted.get("scripts") or {},
@@ -1197,19 +1200,15 @@ async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
 
 
 async def _catch_up(bot_id: str) -> None:
-    """Wake a resumed Bot once on each input it wakes on: what came in while it was
-    paused was reported by the inputs then and is not reported again, so without this it
-    waits for the next new item. A wake reads its own
-    cursor, so one with nothing new is quiet. Never raises: the resume stands."""
+    """Ask the Bot runtime to check a resumed Bot now (``triggers.check_now``): what came
+    in while it was paused is past its cursor, so it is outstanding and wakes it; nothing
+    outstanding wakes nothing. A hint only: the runtime's next check finds the same work.
+    Never raises: the resume stands."""
     from core.bots import triggers
-    from core.bots.definition import load_bot
     try:
-        defn = await _nav(load_bot, _workspace(), bot_id)
-        for kind in defn.inputs:
-            if defn.wakes_on_input(kind):
-                triggers.request_wake(bot_id, {"kind": "input", "value": kind})
-    except Exception:  # noqa: BLE001 — a Bot that cannot be read is not woken; it was resumed
-        logger.warning("bots: %s resumed, not woken", bot_id, exc_info=True)
+        triggers.check_now(bot_id=bot_id)
+    except Exception:  # noqa: BLE001 — the next check wakes it; it was resumed
+        logger.warning("bots: %s resumed, not checked now", bot_id, exc_info=True)
 
 
 @router.post("/{bot_id}/pause")

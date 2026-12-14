@@ -110,7 +110,7 @@ def test_wake_writes_off_event_loop(tmp_path, monkeypatch):
         "every ledger record is written off the event loop"
     assert threads["scan"] and loop_thread not in threads["scan"], "the wake's scans too"
     kinds = [r["kind"] for r in ledger.read_ledger(BOT)]
-    assert kinds == ["open", "wake"]
+    assert kinds == ["started", "open", "wake"], "the wake's started record first"
 
 
 

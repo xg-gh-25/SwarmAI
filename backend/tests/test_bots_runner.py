@@ -92,14 +92,13 @@ def test_not_ready_and_paused_bots_do_not_wake(tmp_path, monkeypatch, no_model):
     adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[bf.thread()]))
     assert "no policy" in runner.bot_status(ws, BOT).reason
     store.set_policy(BOT, bf.POLICY)
-    assert "no goal" in runner.bot_status(ws, BOT).reason
-    store.set_goal(BOT, "Nobody who needs my reply is missed.")
+    # no goal of the person's is no missing setting (it works to its default goal)
     assert "SOP" in runner.bot_status(ws, BOT).reason
     store.accept(ws, BOT)
     store.set_paused(BOT, True)
     assert _wake(ws) == runner.PAUSED and adapter.pending_calls == 0
     store.set_paused(BOT, False)
-    assert runner.bot_status(ws, BOT).state == runner.IDLE
+    assert runner.bot_status(ws, BOT).state == runner.ONLINE
 
 
 def _setup_full(tmp_path, monkeypatch, *, threads, research_text, reads=None, personal=()):
@@ -233,7 +232,8 @@ def test_research_failure_fails_the_wake(tmp_path, monkeypatch):
         "what the failed research's context held is recorded too"
     assert ledger.summary(BOT)["cursors"] == {}, "the cursor is not saved: the threads come again"
     status = runner.bot_status(ws, BOT)
-    assert status.state == runner.FAILING and status.params["last_reason"] == rec["reason"][:200]
+    assert status.state == runner.ONLINE and status.params["last_reason"] == rec["reason"][:200]
+    assert status.params["failed"] == ledger.FAILURE_STREAK
     assert adapter.drafts == []
     # a failing Bot is not waiting for the person: its next trigger wakes it and it tries again
     calls_before = adapter.pending_calls
@@ -244,7 +244,7 @@ def test_research_failure_fails_the_wake(tmp_path, monkeypatch):
     assert _wake(ws) == runner.PAUSED and adapter.pending_calls == calls_before
     # resuming starts the streak again
     store.set_paused(BOT, False)
-    assert runner.bot_status(ws, BOT).state == runner.IDLE
+    assert runner.bot_status(ws, BOT).state == runner.ONLINE
 
 
 def test_unaccepted_measure_does_not_run(tmp_path, monkeypatch, no_model):
@@ -295,12 +295,13 @@ def test_measures_run_the_hashed_bytes_with_an_allowlisted_environment(tmp_path,
     assert "SOME_NEW_SECRET_TOKEN" not in seen["env"] and "AWS_ACCESS_KEY_ID" not in seen["env"]
 
 
-def test_failing_status_names_the_last_failed_wakes_reason_capped():
+def test_failed_wakes_name_the_last_failed_wakes_reason_capped():
     summary = {"failure_streak": 3, "last_wakes": [{"outcome": "failed", "reason": "y" * 500},
                                                    {"outcome": "failed", "reason": "older"}]}
-    status = runner.failing_status(summary)
-    assert status.state == runner.FAILING and status.code == "failing"
-    assert status.params == {"streak": 3, "last_reason": "y" * runner.LAST_REASON_MAX}
+    status = runner.running_status("b", summary, None, False)
+    assert status.state == runner.ONLINE and status.code == "online"
+    assert status.params == {"failed": 3, "last_reason": "y" * runner.LAST_REASON_MAX}
     assert runner.LAST_REASON_MAX == 200
-    assert "tries again at its next wake" in status.reason and "resume" not in status.reason
-    assert runner.failing_status({"failure_streak": 3, "last_wakes": []}).params == {"streak": 3, "last_reason": ""}
+    assert "tries again at its next check" in status.reason and "resume" not in status.reason
+    assert runner.failure_params({"failure_streak": 3, "last_wakes": []}) == {"failed": 3, "last_reason": ""}
+    assert runner.failure_params({"failure_streak": 2, "last_wakes": []}) == {}

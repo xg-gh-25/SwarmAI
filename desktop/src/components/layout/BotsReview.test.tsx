@@ -55,7 +55,7 @@ const PAGE = reviewPage as unknown as BotDetail;
 const DRAFT = reviewDraft as unknown as DraftView;
 const COMMENTS = published.comments as PublishedComment[];
 const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
-  name: d.id, keeps: '', status: 'idle', status_reason: '', runtime: 'local', last_wake_at: null,
+  name: d.id, keeps: '', status: 'online', status_reason: '', runtime: 'local', last_wake_at: null,
   open_escalations: 0, ...d,
 });
 

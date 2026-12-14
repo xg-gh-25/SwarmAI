@@ -9,6 +9,7 @@ Bot's loop with its own inputs (its own sign-ins), from a **package** the Host s
     {"v": 1, "bot", "lease_until",                 # epoch seconds: renewed by each sync
      "definition": {"name", "keeps", "inputs", "triggers": [{"kind", "value"}]},
      "policy", "goal", "sop", "paused", "failing",
+     "resumed_at",                                 # when the person last resumed it ("" never)
      "state": {"open_items", "open_escalations", "cursors",    # from the Host's ledger
                "reminds"},     # its recent open-loop reminders (one a loop a day, either side)
      "after"}                                      # the last outbox seq the Host appended
@@ -20,8 +21,11 @@ to its own ledger. An SOP the Bot proposes travels on its escalation record
 (``proposal_text``); the Host stores it. Nothing else is written.
 
 A package past its lease is never woken (a Bot moved away from this machine while its
-Host could not tell it stops by itself); a paused one is not woken either, and a failing
-one wakes and tries again, as at home.
+Host could not tell it stops by itself); a paused one is not woken either, and one whose
+wakes failed wakes and tries again, as at home. The one Bot runtime (core/bots/triggers,
+``hosted=True``) checks, resumes and wakes these Bots as it does a Bot at home; a wake
+here writes its ``started`` record to the outbox too, and the Host takes only the kinds it
+pulls (core/bots/hosting ``PULLED_KINDS``).
 No measure runs here (the scripts stay with the Host), no step is delegated, and no step of
 the permission ladder runs (no reply class is proposed, demoted or sent automatically:
 that evidence and those classes are the Host's). The wake
@@ -158,6 +162,7 @@ def validate(bot_id: str, raw: Any) -> dict:
         "goal": _text(raw.get("goal"), "goal", MAX_GOAL_CHARS),
         "sop": _text(raw.get("sop"), "sop", MAX_SOP_CHARS),
         "paused": bool(raw.get("paused", False)), "failing": bool(raw.get("failing", False)),
+        "resumed_at": _text(raw.get("resumed_at") or "", "resumed_at", 64),
         "state": {"open_items": _rows(state.get("open_items") or [], "state.open_items"),
                   "open_escalations": _rows(state.get("open_escalations") or [], "state.open_escalations"),
                   "cursors": cursors,
@@ -186,12 +191,17 @@ def _write_json(path: Path, value: Any) -> None:
 
 def store_package(bot_id: str, raw: Any) -> dict:
     """Keep the Host's package (replacing the one before) and drop the outbox records
-    it says it has. Raises PackageError; then nothing changes. Blocking."""
+    it says it has. ``resumed`` is True when the package says the person resumed the Bot
+    since the package before (the caller ends a start's hold on it then,
+    ``triggers.check_now``). Raises PackageError; then nothing changes. Blocking."""
     pkg = validate(bot_id, raw)
     with _LOCK:
+        before = get_package(bot_id)
         _write_json(_dir(bot_id) / "package.json", pkg)
         _prune(bot_id, pkg["after"])
-    return {"bot": bot_id, "lease_until": pkg["lease_until"], "after": pkg["after"]}
+    resumed = bool(pkg["resumed_at"]) and (before or {}).get("resumed_at") != pkg["resumed_at"]
+    return {"bot": bot_id, "lease_until": pkg["lease_until"], "after": pkg["after"],
+            "resumed": resumed}
 
 
 def get_package(bot_id: str) -> Optional[dict]:
@@ -349,7 +359,7 @@ def load_state(workspace: Path, bot_id: str) -> Any:
     from core.bots import ledger
     from core.bots.definition import BotDefinition, Trigger
     from core.bots.policy import parse_policy
-    from core.bots.runner import IDLE, NOT_STARTED, PAUSED, Status, WakeState, failing_status
+    from core.bots.runner import NOT_STARTED, ONLINE, PAUSED, Status, WakeState, failure_params
     pkg = get_package(bot_id)
     if pkg is None:
         return WakeState(definition=BotDefinition(id=bot_id, problems=["not kept here"]),
@@ -368,11 +378,10 @@ def load_state(workspace: Path, bot_id: str) -> Any:
         status = Status(NOT_STARTED, "its Host has not renewed it here")
     elif pkg["paused"]:
         status = Status(PAUSED, "the person paused it")
-    elif _streak(pkg, records, summary) >= ledger.FAILURE_STREAK:
-        # it still wakes and tries again (runner._wake): the status only says so
-        status = failing_status(summary, streak=_streak(pkg, records, summary))
     else:
-        status = Status(IDLE)
+        # it wakes whatever its last wakes did (runner._wake); the status names a failure
+        status = Status(ONLINE, "", code="online",
+                        params=failure_params(summary, streak=_streak(pkg, records, summary)))
     return WakeState(definition=defn, status=status, summary=summary, policy=parse_policy(pkg["policy"]),
                      goal=pkg["goal"], accepted={"sop": {"text": pkg["sop"]}}, record_fn=append,
                      proposal_fn=add_proposal, measures=False, delegate=False, ladder=False,

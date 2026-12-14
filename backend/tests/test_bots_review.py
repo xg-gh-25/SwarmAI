@@ -19,7 +19,8 @@ runner, executor checks, policy and ledger, and a fake review session:
 8. one revision is drafted once, deduplicated by the refs in the ledger, after a crash too;
    a new revision is reviewed again;
 9. only a failed change is tried again;
-10. nothing pending: no wake, no model call, no ledger record;
+10. nothing outstanding: the runtime wakes nothing, no model call, no ledger record; a
+    change outside the scope is left once (``review.LEFT``) and wakes nothing after;
 11. an expired login: one Needs You item, no failure streak;
 12. the review folder is deleted after the review and gitignored;
 13. (the existing tests/test_bots_* stay green: run with them.)
@@ -59,7 +60,7 @@ def _clean(monkeypatch):
     bf.reset_home_checks(monkeypatch)
     monkeypatch.setattr(inputs, "_REVIEW_SOURCES", {})
     monkeypatch.setattr(inputs, "_HEALTH", {})
-    monkeypatch.setattr(triggers, "_polled", {})
+    monkeypatch.setattr(triggers, "_checked", {})
     # a copy, restored after the test: delitem of an absent key records no undo, so the
     # code_review adapter a test registers would stay for every later test module
     monkeypatch.setattr(inputs, "_ADAPTERS", {k: a for k, a in inputs._ADAPTERS.items() if k != "code_review"})
@@ -147,12 +148,18 @@ class FakeReview:
     def approve(self, *a, **k):         # §6 item 5: nothing may ever call it
         self.approved.append(a)
 
-    async def poll(self):
-        self.polls.append(True)
-        result = getattr(self, "poll_answer", False)
-        if isinstance(result, Exception):
-            raise result
-        return result
+    async def connect(self):
+        self.polls.append("connect")
+        if isinstance(getattr(self, "read_error", None), Exception):
+            raise self.read_error
+
+    async def outstanding(self, bot_id, cursor, *, follow=None, stable_after_s=None):
+        """What ``pending`` would give, counted (core.bots.inputs: the wake decision)."""
+        self.polls.append(cursor)
+        if isinstance(getattr(self, "read_error", None), Exception):
+            raise self.read_error
+        done = cursor or {}
+        return sum(1 for t in self.threads if done.get(review.change_key(t), 0) < t.ref["revision"])
 
     async def comment_details(self, thread, refs, *, text=True):
         return {r: {"fixed": self.states.get(r, False), "content": "", "location": None, "replies": []}
@@ -510,7 +517,7 @@ def test_8_one_revision_is_drafted_once_after_a_crash_too(tmp_path, monkeypatch,
     assert len(src.posted) == 1 and len(session.calls) == 1
     done = reviews()[-1]
     assert done["outcome"] == "done" and done["refs"] == src.drafts["crux:CR-1@2"]
-    assert wake(ws) == "quiet" and len(src.posted) == 1, "reviewed: not again"
+    assert wake(ws) != "failed" and len(src.posted) == 1, "reviewed: not again"
     assert src.cursors[-1] == {"crux:CR-1": 2}
     # a new revision after it stabilised is reviewed again
     src.threads = [change("CR-1", 3)]
@@ -554,8 +561,8 @@ def test_9b_a_change_that_always_fails_never_stops_the_bot(tmp_path, monkeypatch
     from core.bots.executor import _REVIEW_EN
     assert "not tried again" in _REVIEW_EN["given_up"]
     assert ledger.summary_for(BOT)["failure_streak"] == 0
-    assert runner.bot_status(ws, BOT).code == "idle"
-    assert wake(ws) == "quiet"
+    assert runner.bot_status(ws, BOT).code == "online"
+    assert wake(ws) != "failed"
     assert sum(1 for r in reviews() if r["thread"] == "crux:CR-2@1") == 3, "not tried a fourth time"
     # resuming the Bot gives the change its tries again
     store.set_paused(BOT, True)
@@ -577,8 +584,9 @@ def test_9c_a_bot_that_can_review_nothing_is_failing_keeps_waking_and_loses_no_c
                                           fail_fetch={"crux:CR-1@1", "crux:CR-2@1"}))
     assert [wake(ws) for _ in range(3)] == ["failed"] * 3
     status = runner.bot_status(ws, BOT)
-    assert status.state == runner.FAILING and status.code == "failing"
-    assert status.params["streak"] == 3 and status.params["last_reason"] == last_wake()["reason"][:200]
+    # failed wakes are a fact under the Bot's state, never a state of their own
+    assert status.state == runner.ONLINE and status.code == "online"
+    assert status.params["failed"] == 3 and status.params["last_reason"] == last_wake()["reason"][:200]
     assert status.params["last_reason"] and "resume" not in status.reason and "tries again" in status.reason
     records = ledger.read_ledger(BOT)
     assert review.failed_tries(records, "crux:CR-1@1") == 0
@@ -589,11 +597,12 @@ def test_9c_a_bot_that_can_review_nothing_is_failing_keeps_waking_and_loses_no_c
     # the failing Bot, not resumed (the pause's resume reset the streak: fail it again)
     store.set_paused(BOT, False)
     assert [wake(ws) for _ in range(3)] == ["failed"] * 3
-    assert runner.bot_status(ws, BOT).state == runner.FAILING
+    assert runner.bot_status(ws, BOT).params["failed"] == 3
     src.fail_fetch = set()
-    assert wake(ws) == "done", "a failing Bot wakes on its next trigger and runs the review"
+    assert wake(ws) == "done", "a Bot whose wakes failed wakes on its next trigger and runs the review"
     assert {r["thread"] for r in reviews() if r["outcome"] == "done"} == {"crux:CR-1@1", "crux:CR-2@1"}
-    assert runner.bot_status(ws, BOT).state == runner.IDLE
+    status = runner.bot_status(ws, BOT)
+    assert status.state == runner.ONLINE and "failed" not in status.params
 
 
 def test_9d_tries_count_only_beside_a_done_review_and_after_since():
@@ -627,8 +636,8 @@ def test_9e_a_change_that_can_never_be_read_is_given_up_at_once(tmp_path, monkey
     assert "too large to read" in row["reason"]
     assert "crux:CR-2@1" in (last_wake()["dm"] or {}).get("reviews", []), "the person is told"
     assert ledger.summary_for(BOT)["failure_streak"] == 0
-    assert runner.bot_status(ws, BOT).code == "idle"
-    assert wake(ws) == "quiet" and len([f for f in reviews() if f["thread"] == "crux:CR-2@1"]) == 1, \
+    assert runner.bot_status(ws, BOT).code == "online"
+    assert wake(ws) != "failed" and len([f for f in reviews() if f["thread"] == "crux:CR-2@1"]) == 1, \
         "not tried again"
 
 
@@ -659,27 +668,31 @@ def test_10_nothing_pending_wakes_nothing(tmp_path, monkeypatch):
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
     src = install(monkeypatch, FakeReview(threads=[]))
-    assert wake(ws) == "quiet"
-    assert ledger.read_ledger(BOT) == [] and rows == [] and src.cursors == [None]
-    # a poll that finds nothing wakes nobody
     woken = []
     monkeypatch.setattr(triggers, "request_wake", lambda *a, **k: woken.append(a))
-    assert asyncio.run(triggers.poll_inputs(0.0)) == [] and woken == []
-    # a change outside the accepted review scope is not one to review either
+    # a check that finds nothing outstanding wakes nobody and writes nothing
+    assert asyncio.run(triggers.check(force=True)) == {} and woken == []
+    assert ledger.read_ledger(BOT) == [] and rows == [] and src.polls == [None]
+    # a change outside the accepted review scope is outstanding by the source's list: the
+    # wake leaves it on purpose, says so in its record, and it wakes nothing after
     src.threads = [change(packages=("PkgNew",), files=("PkgNew:a.py",))]
-    assert wake(ws) == "quiet" and ledger.read_ledger(BOT) == []
+    assert asyncio.run(triggers.check(force=True)) == {BOT: {"kind": "input", "value": "code_review"}}
+    assert wake(ws) != "failed" and rows == []
+    assert last_wake()[review.LEFT] == {"crux:CR-1": 2} and reviews() == []
+    woken.clear()
+    assert asyncio.run(triggers.check(force=True)) == {} and woken == []
 
 
 def test_11_an_expired_login_is_one_needs_you_and_no_streak(tmp_path, monkeypatch):
     from core.attention_authority import _collect_bots
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
-    src = install(monkeypatch, FakeReview(threads=[]))
-    src.poll_answer = SourceAuthError("the session expired", fix="run mwinit -f")
+    src = install(monkeypatch, FakeReview(threads=[change()]))
+    src.read_error = SourceAuthError("the session expired", fix="run mwinit -f")
     woken = []
     monkeypatch.setattr(triggers, "request_wake", lambda *a, **k: woken.append(a))
     for t in (0.0, 301.0, 602.0, 903.0):
-        assert asyncio.run(triggers.poll_inputs(t)) == []
+        assert asyncio.run(triggers.check(now=t)) == {}
     assert woken == [] and len(src.polls) == 4
     items = [i for i in _collect_bots(ws) if i.id.startswith("bot-input:")]
     assert len(items) == 1 and "run mwinit -f" in items[0].title
@@ -690,33 +703,35 @@ def test_11_an_expired_login_is_one_needs_you_and_no_streak(tmp_path, monkeypatc
     async def expired(bot_id, cursor):
         raise SourceAuthError("expired", fix="run mwinit -f")
     monkeypatch.setattr(src, "pending", expired)
-    assert wake(ws) == "quiet" and ledger.read_ledger(BOT) == []
-    # signed in again: healthy, the item goes, and the poll that finds a change wakes the Bot
-    src.poll_answer = True
-    assert asyncio.run(triggers.poll_inputs(2000.0)) == ["code_review"]
+    assert wake(ws) != "failed" and ledger.summary_for(BOT)["failure_streak"] == 0
+    assert reviews() == []
+    # signed in again: healthy, the item goes, and the change still outstanding wakes the Bot
+    src.read_error = None
+    assert asyncio.run(triggers.check(now=2000.0)) == {BOT: {"kind": "input", "value": "code_review"}}
     assert woken and woken[0][0] == BOT
     assert [i for i in _collect_bots(ws) if i.id.startswith("bot-input:")] == []
 
 
-def test_11b_a_source_no_bot_reads_or_not_set_up_is_never_polled(tmp_path, monkeypatch):
+def test_11b_a_source_no_bot_reads_or_not_set_up_is_never_read(tmp_path, monkeypatch):
     from core.attention_authority import _collect_bots
-    monkeypatch.setattr(triggers, "_polled", {})
     ws = make_workspace(tmp_path, monkeypatch)
     src = install(monkeypatch, FakeReview(threads=[]))
-    src.poll_answer = SourceAuthError("the session expired", fix="run mwinit -f")
-    # no Bot names the input: not polled, nothing reported
+    src.read_error = SourceAuthError("the session expired", fix="run mwinit -f")
+    # no Bot names the input: not connected or checked, nothing reported
     away = tmp_path / "bot-away"
     (ws / "Bots" / BOT).rename(away)
-    assert asyncio.run(triggers.poll_inputs(0.0)) == [] and src.polls == []
+    assert asyncio.run(triggers.connect_inputs()) == [] and src.polls == []
+    assert asyncio.run(triggers.check(now=0.0)) == {} and src.polls == []
     away.rename(ws / "Bots" / BOT)
     ready(ws)
-    # a Bot reads it, but the source is not set up here: still not polled
+    # a Bot reads it, but the source is not set up here: still not read
     monkeypatch.setattr(src, "configured", lambda: False, raising=False)
-    assert asyncio.run(triggers.poll_inputs(301.0)) == [] and src.polls == []
+    assert asyncio.run(triggers.connect_inputs()) == [] and src.polls == []
+    assert asyncio.run(triggers.check(now=301.0)) == {} and src.polls == []
     assert [i for i in _collect_bots(ws) if i.id.startswith("bot-input:")] == []
-    # set up: polled
+    # set up: read
     monkeypatch.setattr(src, "configured", lambda: True, raising=False)
-    assert asyncio.run(triggers.poll_inputs(602.0)) == [] and len(src.polls) == 1
+    assert asyncio.run(triggers.check(now=602.0)) == {} and len(src.polls) == 1
 
 
 def test_12_the_review_folder_is_deleted_and_gitignored(tmp_path, monkeypatch, session, recall):
@@ -767,7 +782,7 @@ def test_the_method_copy_is_what_runs_and_upstream_drift_only_shows(tmp_path, mo
         "# A newer method\n", encoding="utf-8")
     drift = method.drift(store.get_accepted(BOT), "s_review/references/bot-mode.md")
     assert drift["newer"] is True
-    assert record_hashes.changed(BOT) == [] and runner.bot_status(ws, BOT).state == runner.IDLE
+    assert record_hashes.changed(BOT) == [] and runner.bot_status(ws, BOT).state == runner.ONLINE
     install(monkeypatch, FakeReview(threads=[change()]))
     assert wake(ws) == "done"
     ((message, _kw),) = session.calls
@@ -872,7 +887,8 @@ def test_the_multiplexer_routes_by_source(monkeypatch):
                    ref={"source": "github", "change": "o/r#1", "revision": 1, "packages": ["o/r"]})
     asyncio.run(inputs.REVIEW_SOURCES.post_drafts(gh, [ReviewComment(body="x")]))
     assert b.posted and not a.posted
-    assert {(k, s) for k, s, _a in inputs.pollers()} == {("code_review", "crux"), ("code_review", "github")}
+    assert inputs.health_sources("code_review") == ["crux", "github"]
+    assert inputs.check_every(inputs.REVIEW_SOURCES) == 300
     with pytest.raises(LookupError):
         asyncio.run(inputs.REVIEW_SOURCES.publish_drafts(
             BotThread(id="x", input="code_review", ref={"source": "nope"}), []))
@@ -917,8 +933,9 @@ def test_a_wake_kept_for_another_machine_reviews_nothing(tmp_path, monkeypatch, 
     out = asyncio.run(runner._wake(BOT, {"kind": "input", "value": "code_review"}, ws, TODAY,
                                    datetime.now().astimezone(), loader, {}))
     assert out == "failed" and src.cursors == [] and src.posted == [] and session.calls == []
-    ((kind, rec),) = written
-    assert kind == "wake" and "own machine" in rec["reason"]
+    assert [k for k, _r in written] == ["started", "wake"]
+    rec = written[-1][1]
+    assert "own machine" in rec["reason"]
 
 
 def test_the_person_hears_of_drafts_waiting_for_them(tmp_path, monkeypatch, session, recall):
@@ -1014,7 +1031,7 @@ def test_the_scope_narrows_with_the_policy(tmp_path, monkeypatch, session, recal
     store.set_policy(BOT, {**POLICY, "read": {"brains": ["Alpha"], "personal": []}})
     src = install(monkeypatch, FakeReview(threads=[change("CR-B", 1, packages=("PkgB",),
                                                           files=("PkgB:b.py",))]))
-    assert wake(ws) == "quiet" and src.fetched == []
+    assert wake(ws) != "failed" and src.fetched == []
     src.threads = [change("CR-A", 1)]
     assert wake(ws) == "done" and [t for t, _f in src.fetched] == ["crux:CR-A@1"]
 
@@ -1025,7 +1042,7 @@ def test_a_source_read_again_is_healthy_again(tmp_path, monkeypatch):
     src = install(monkeypatch, FakeReview(threads=[]))
     inputs.report_health("code_review", "crux", False, "run mwinit -f")
     assert inputs.unhealthy()
-    assert wake(ws) == "quiet"
+    assert wake(ws) != "failed"
     assert inputs.unhealthy() == [] and src.cursors == [None]
 
 
@@ -1035,7 +1052,7 @@ def test_a_timer_wake_of_a_review_bot_is_recorded_as_any_wake(tmp_path, monkeypa
     install(monkeypatch, FakeReview(threads=[]))
     out = asyncio.run(runner.wake(BOT, {"kind": "timer", "value": "08:00"}, workspace=ws, today=TODAY))
     # a timer wake goes on as any wake with nothing new (its measures are taken, its report
-    # would go out): recorded; an input wake with nothing pending is not (item 10)
+    # would go out): recorded, as every wake that got past its status
     assert out in ("quiet", "done") and last_wake()["trigger"]["kind"] == "timer"
     assert set(last_wake()["measures"]) >= {"reviewed_share", "review_ready_p90_s"}
 
@@ -1105,15 +1122,18 @@ def test_a_review_bot_whose_weekly_report_is_due_still_wakes(tmp_path, monkeypat
     # the wake took the review measures and built the week's report: the no-threads path
     assert out == wakes[-1]["outcome"] == "done" and wakes[-1]["reason"] == "measures changed"
     assert set(wakes[-1]["measures"]) >= {"reviewed_share", "review_ready_p90_s"}
-    # the same wake without a report due writes nothing (item 10)
+    # the same wake without a report due is recorded too: a wake that got past its status
+    # writes its started record first and always ends with its own record (a review Bot is
+    # woken only when something is outstanding, so there is no silent early return)
     ws2 = make_workspace(tmp_path / "b", monkeypatch, report="none")
     from core.bots import record_hashes
     record_hashes.confirm(BOT)
-    # the Bot is idle (no other early return is in play): only the report decides
-    assert runner.bot_status(ws2, BOT).state == runner.IDLE
+    assert runner.bot_status(ws2, BOT).state == runner.ONLINE
     assert asyncio.run(runner.wake(BOT, {"kind": "input", "value": "code_review"}, workspace=ws2,
-                                   today=later.date(), now=later)) == "quiet"
-    assert len([r for r in ledger.read_ledger(BOT) if r["kind"] == "wake"]) == 2
+                                   today=later.date(), now=later)) != "failed"
+    records = ledger.read_ledger(BOT)
+    assert len([r for r in records if r["kind"] == "wake"]) == 3
+    assert records[-2]["kind"] == "started" and records[-2]["wake"] == records[-1]["wake"]
 
 
 def test_the_comments_kept_for_the_person_are_read_by_the_page(tmp_path, monkeypatch, session, recall):
@@ -1145,8 +1165,11 @@ class _NotSetUp:
     async def pending(self, bot_id, cursor):
         raise AssertionError("a source not set up was asked for its threads")
 
-    async def poll(self):
-        raise AssertionError("a source not set up was polled")
+    async def connect(self):
+        raise AssertionError("a source not set up was connected")
+
+    async def outstanding(self, bot_id, cursor, **kw):
+        raise AssertionError("a source not set up was asked what waits")
 
 
 def test_11c_a_source_not_set_up_never_fails_a_wake_or_hides_another(tmp_path, monkeypatch):
@@ -1154,15 +1177,16 @@ def test_11c_a_source_not_set_up_never_fails_a_wake_or_hides_another(tmp_path, m
     ready(ws)
     inputs.report_health("code_review", "aaa", False, "set it up", why="old failure")
     inputs.register_review_source("aaa", _NotSetUp())      # sorts before "crux"
-    monkeypatch.setattr(triggers, "_polled", {})
     try:
         src = install(monkeypatch, FakeReview(threads=[change()]))
         threads, _ = asyncio.run(inputs.REVIEW_SOURCES.pending(BOT, None))
         assert [t.id for t in threads] == ["crux:CR-1@2"]               # crux's changes still come
         assert not [h for h in inputs.unhealthy() if h["source"] == "aaa"]  # the old failure is gone
         inputs.report_health("code_review", "aaa", False, "set it up", why="old failure")
-        asyncio.run(triggers.poll_inputs(0.0))                           # not polled either
+        asyncio.run(triggers.connect_inputs())                           # not connected either
         assert not [h for h in inputs.unhealthy() if h["source"] == "aaa"]
+        asyncio.run(triggers.check(force=True))                          # nor asked what waits
+        assert inputs.input_health("code_review")[0] == inputs.HEALTHY
     finally:
         inputs.register_review_source("aaa", None)
         inputs.forget_health("code_review", "aaa")
@@ -1192,59 +1216,28 @@ def test_a_method_in_the_internal_toolkit_is_found_before_a_built_in_copy(tmp_pa
     assert method.read_method("s_team-review/references/bot-mode.md")["text"] == "# the toolkit's method\n"
 
 
-def test_10b_a_bot_that_failed_on_its_input_is_woken_by_the_next_healthy_poll(tmp_path, monkeypatch):
-    """Its source reported what came in while the Bot failed, so a later poll finds nothing
-    new: the healthy poll wakes the Bot again anyway, and stops once a wake went through."""
+def test_10b_a_change_that_arrived_while_a_wake_failed_is_reviewed_at_the_next_healthy_check(
+        tmp_path, monkeypatch, session, recall):
+    """A change came while the Bot's wake failed on its input: no new change arrives, and the
+    next healthy check still wakes the Bot for it (it is past the Bot's cursor), the review
+    is done, and the check after wakes nobody."""
     from core.inbox.sources.common import SourceUnavailable
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
-    src = install(monkeypatch, FakeReview(threads=[]))
+    src = install(monkeypatch, FakeReview(threads=[change()]))
 
     async def unreadable(bot_id, cursor):
-        raise SourceUnavailable("review page CR-9: not a review page of this change")
+        raise SourceUnavailable("the queue did not answer")
     monkeypatch.setattr(src, "pending", unreadable)
     assert wake(ws) == "failed"
     assert "code_review" in (last_wake().get("input_errors") or {})
     woken = []
     monkeypatch.setattr(triggers, "request_wake", lambda *a, **k: woken.append(a))
-    from datetime import timedelta
-    failed_at = datetime.fromisoformat(last_wake()["at"])
-    # one poll interval has not passed since the failed wake: not yet
-    monkeypatch.setattr(triggers, "_utcnow", lambda: failed_at + timedelta(seconds=60))
-    assert asyncio.run(triggers.poll_inputs(0.0)) == [] and woken == []
-    monkeypatch.setattr(triggers, "_utcnow", lambda: failed_at + timedelta(seconds=301))
-    assert asyncio.run(triggers.poll_inputs(301.0)) == [], "nothing new on the input"
-    assert woken == [(BOT, {"kind": "input", "value": "code_review"})]
-    # the input reads again: the wake goes through, and the next healthy poll wakes nobody
+    # the input reads again; nothing new arrived since
     monkeypatch.setattr(src, "pending", FakeReview.pending.__get__(src))
-    assert wake(ws) == "quiet"
-    assert ledger.summary_for(BOT)["failure_streak"] == 0 and runner.bot_status(ws, BOT).code == "idle", \
-        "the quiet wake is recorded, so the Bot no longer says it is failing"
+    assert asyncio.run(triggers.check(now=301.0)) == {BOT: {"kind": "input", "value": "code_review"}}
+    assert woken == [(BOT, {"kind": "input", "value": "code_review"})]
+    assert wake(ws) == "done" and [r["thread"] for r in reviews()] == ["crux:CR-1@2"]
+    assert ledger.summary_for(BOT)["failure_streak"] == 0 and runner.bot_status(ws, BOT).code == "online"
     woken.clear()
-    assert asyncio.run(triggers.poll_inputs(602.0)) == [] and woken == []
-
-
-def test_10c_retries_of_a_bot_failing_on_its_input_space_out(tmp_path, monkeypatch):
-    """The n-th failure in a row waits 2**(n-1) poll intervals, at most RETRY_SPACING_MAX."""
-    from datetime import timedelta
-    at = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
-    wake_rec = {"kind": "wake", "outcome": "failed", "input_errors": {"code_review": "SourceUnavailable"},
-                "at": at.isoformat()}
-    monkeypatch.setattr(triggers, "_bots_on", lambda pred: [BOT])
-    monkeypatch.setattr(store, "is_paused", lambda b: False)
-    for streak, due_after in ((1, 300), (3, 1200), (9, 300 * triggers.RETRY_SPACING_MAX)):
-        monkeypatch.setattr(ledger, "summary_for", lambda b, s=streak: {"last_wakes": [wake_rec], "failure_streak": s})
-        assert triggers._failed_on_input("code_review", 300, at + timedelta(seconds=due_after - 1)) == []
-        assert triggers._failed_on_input("code_review", 300, at + timedelta(seconds=due_after)) == [BOT]
-    monkeypatch.setattr(ledger, "summary_for", lambda b: {"last_wakes": [wake_rec], "failure_streak": 1})
-    monkeypatch.setattr(store, "is_paused", lambda b: True)
-    assert triggers._failed_on_input("code_review", 300, at + timedelta(days=1)) == [], "a paused Bot is not woken"
-    monkeypatch.setattr(store, "is_paused", lambda b: False)
-    naive = dict(wake_rec, at=at.replace(tzinfo=None).isoformat())
-    monkeypatch.setattr(ledger, "summary_for", lambda b: {"last_wakes": [naive], "failure_streak": 1})
-    assert triggers._failed_on_input("code_review", 300, at + timedelta(seconds=300)) == [BOT], "an old record without a zone"
-    other = dict(wake_rec, input_errors={})
-    monkeypatch.setattr(ledger, "summary_for", lambda b: {"last_wakes": [other], "failure_streak": 1})
-    assert triggers._failed_on_input("code_review", 300, at + timedelta(days=1)) == [], \
-        "a failure that was not the input's waits for the next new item"
-
+    assert asyncio.run(triggers.check(now=602.0)) == {} and woken == []

@@ -229,7 +229,10 @@ def test_crashed_wake_records_failure(bot, monkeypatch):
     assert rec["outcome"] == "failed" and "RuntimeError" in rec["reason"]
 
 
-def test_cancelled_wake_records_failure(bot, monkeypatch):
+def test_a_cancelled_wake_is_killed_not_failed(bot, monkeypatch):
+    """A wake cancelled in the middle (the backend stopping) writes nothing more: its
+    started record stands, it is neither a failure nor a success, and the ledger says it
+    was interrupted (design 2026-12-14-bots-restart-reconcile R2)."""
     ws, _adapter, _sent = bot
 
     async def hang(*a, **k):
@@ -243,8 +246,11 @@ def test_cancelled_wake_records_failure(bot, monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await task
     asyncio.run(run())
-    (rec,) = _records("wake")
-    assert rec["outcome"] == "failed" and "cancelled" in rec["reason"]
+    assert _records("wake") == []
+    (started,) = _records("started")
+    summary = ledger.summary(BOT)
+    assert summary["interrupted"]["wake"] == started["wake"] and summary["failure_streak"] == 0
+    assert runner.bot_status(ws, BOT).state == runner.ONLINE and "failed" not in runner.bot_status(ws, BOT).params
 
 
 def test_cancel_while_the_record_is_written_records_one_wake(bot, monkeypatch):
@@ -324,7 +330,7 @@ def test_repeated_crash_reaches_failing_and_needs_you(bot, monkeypatch):
     _crash(monkeypatch)
     for _ in range(ledger.FAILURE_STREAK):
         asyncio.run(runner.wake(BOT, {"kind": "input", "value": "inbox"}, workspace=ws))
-    assert runner.bot_status(ws, BOT).state == runner.FAILING
+    assert runner.bot_status(ws, BOT).params["failed"] == ledger.FAILURE_STREAK
     items = [i for i in attention_authority._collect_bots(ws) if i.id == f"bot:{BOT}:failing"]
     assert len(items) == 1 and items[0].tier == attention_authority.TIER_BLOCKING
     assert "stopped" not in items[0].title and "tries again" in items[0].summary

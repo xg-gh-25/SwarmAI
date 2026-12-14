@@ -120,7 +120,7 @@ def test_push_wake_pull_roundtrip(machine, monkeypatch):
     out, adapter = _remote_wake(ws, monkeypatch, text)
     assert out == "done" and adapter.drafts and adapter.drafts[0][0] == "t1"
     assert ledger.read_ledger(BOT) == []
-    assert [r["kind"] for r in hosted.records_after(BOT, 0)] == ["open", "escalation", "wake"]
+    assert [r["kind"] for r in hosted.records_after(BOT, 0)] == ["started", "open", "escalation", "wake"]
 
     # 3. the Host pulls them into its own ledger, marked with where they ran
     asyncio.run(hosting.sync_all(ws))
@@ -136,7 +136,8 @@ def test_push_wake_pull_roundtrip(machine, monkeypatch):
     summary = ledger.summary_for(BOT)
     assert [i["what"] for i in summary["open_items"]] == ["send the plan"]
     # the next push told the machine what the Host has: its outbox keeps none of them
-    assert hosted.records_after(BOT, 0) == [] and hosted.get_package(BOT)["after"] == 3
+    # the machine's own started record is never taken; the three after it are
+    assert hosted.records_after(BOT, 0) == [] and hosted.get_package(BOT)["after"] == 4
     assert hosted.get_package(BOT)["state"]["open_items"][0]["what"] == "send the plan"
 
     # 4. a sync with nothing new takes nothing twice
@@ -148,7 +149,8 @@ def test_push_wake_pull_roundtrip(machine, monkeypatch):
     out, _ = _remote_wake(ws, monkeypatch, bf.actions_block(
         [{"action": "track_item", "thread": "t1", "args": {"what": "ask Priya again"}}]))
     # (the item tracked there is due: its one reminder of the day is a record there too)
-    assert out == "done" and [r["seq"] for r in hosted.records_after(BOT, 3)] == [4, 5, 6]
+    assert out == "done" and [r["kind"] for r in hosted.records_after(BOT, 4)] == \
+        ["started", "open", "remind", "wake"]
     yaml_path = ws / "Bots" / BOT / "bot.yaml"
     yaml_path.write_text(yaml_path.read_text().replace(f"home: {HOME}", "home: local"))
     record_hashes.confirm(BOT)          # the person changed its home and confirms it
@@ -156,19 +158,19 @@ def test_push_wake_pull_roundtrip(machine, monkeypatch):
     assert hosted.get_package(BOT) is None and hosting.read_hosting(BOT) is None
     assert ("DELETE", f"/api/hive/bots/{BOT}") in state["calls"]
     assert [(r["kind"], r["remote"]["seq"]) for r in ledger.read_ledger(BOT)][3:] == \
-        [("open", 4), ("remind", 5), ("wake", 6)]
+        [("open", 6), ("remind", 7), ("wake", 8)]
 
     # 6. hosted there again: its numbering goes on above what this ledger has, so the
     #    records of its next wake are taken
     yaml_path.write_text(yaml_path.read_text().replace("home: local", f"home: {HOME}"))
     record_hashes.confirm(BOT)
     asyncio.run(hosting.sync_all(ws))
-    assert hosted.get_package(BOT)["after"] == 6
+    assert hosted.get_package(BOT)["after"] == 8
     out, _ = _remote_wake(ws, monkeypatch, bf.actions_block([]))
     # the due item's reminder is tried again (no message can be built there: not done)
-    assert out == "done" and [r["seq"] for r in hosted.records_after(BOT, 6)] == [7, 8]
+    assert out == "done" and [r["kind"] for r in hosted.records_after(BOT, 8)] == ["started", "remind", "wake"]
     asyncio.run(hosting.sync_all(ws))
-    assert [r["remote"]["seq"] for r in ledger.read_ledger(BOT)][-1] == 8
+    assert [r["remote"]["seq"] for r in ledger.read_ledger(BOT)][-1] == 11
 
 
 def test_a_check_that_cannot_be_made_now_leaves_the_bot_there(machine, monkeypatch):
@@ -343,26 +345,25 @@ def test_lease_expired_or_paused_not_woken_and_failing_woken(tmp_path, monkeypat
     out = asyncio.run(runner.wake(BOT, {"kind": "timer", "value": "08:00"}, workspace=ws, hosted=True))
     assert out == runner.PAUSED and adapter.pending_calls == 0
     assert hosted.records_after(BOT, 0) == []
-    # failing on its Host: still woken here, and its status says it tries again
+    # failing on its Host: still woken here, and its status names the failed wakes
     hosted.store_package(BOT, {**pkg, "lease_until": time.time() + 3600, "failing": True})
     adapter.threads = []        # nothing new: the wake is quiet, a success
     state = hosted.load_state(ws, BOT)
-    assert state.status.state == runner.FAILING and state.status.code == "failing"
-    assert "tries again" in state.status.reason
+    assert state.status.state == runner.ONLINE and state.status.params["failed"] >= ledger.FAILURE_STREAK
     out = asyncio.run(runner.wake(BOT, {"kind": "timer", "value": "08:00"}, workspace=ws, hosted=True))
-    assert out not in (runner.FAILING, runner.PAUSED, runner.NOT_STARTED) and adapter.pending_calls == 1
+    assert out not in (runner.PAUSED, runner.NOT_STARTED) and adapter.pending_calls == 1
     adapter.pending_calls = 0
     # that wake succeeded here: no longer failing, though the package still says so
     assert [r["outcome"] for r in hosted.records_after(BOT, 0) if r["kind"] == "wake"][-1] != "failed"
-    assert hosted.load_state(ws, BOT).status.state == runner.IDLE
+    assert hosted.load_state(ws, BOT).status.state == runner.ONLINE
     # this machine's own failed wakes, not yet taken by the Host, add to the Host's streak
     hosted.append(BOT, "wake", wake="f1", outcome="failed", reason="boom")
-    assert hosted.load_state(ws, BOT).status.state == runner.IDLE, "one failure after a success"
+    assert hosted.load_state(ws, BOT).status.state == runner.ONLINE, "one failure after a success"
     pkg_after = hosted.records_after(BOT, 0)[-1]["seq"]
     hosted.store_package(BOT, {**pkg, "lease_until": time.time() + 3600, "failing": True, "after": pkg_after})
     hosted.append(BOT, "wake", wake="f2", outcome="failed", reason="boom again")
     st = hosted.load_state(ws, BOT).status
-    assert st.state == runner.FAILING and st.params == {"streak": 4, "last_reason": "boom again"}
+    assert st.state == runner.ONLINE and st.params == {"failed": 4, "last_reason": "boom again"}
     # a hosted Bot's timers come from its package
     from datetime import datetime
     hosted.store_package(BOT, {**pkg, "lease_until": time.time() + 3600})
@@ -430,7 +431,7 @@ def test_a_hosted_wake_reminds_open_loops_once_a_day_wherever_it_wakes(tmp_path,
     # the reminder is tried again
     assert out == "quiet"
     kinds = [r["kind"] for r in hosted.records_after(BOT, 0)]
-    assert kinds == ["remind", "wake"], kinds
+    assert kinds == ["started", "remind", "wake"], kinds
     (remind,) = [r for r in hosted.records_after(BOT, 0) if r["kind"] == "remind"]
     assert remind["item"] == "p-1" and remind["day"] == day
     assert remind["actions"][0]["result"].startswith("not done")
@@ -441,13 +442,13 @@ def test_a_hosted_wake_reminds_open_loops_once_a_day_wherever_it_wakes(tmp_path,
     # the Host reminded it today (delivered): the next package says so, and there it is not again
     executor.record(BOT, "remind", item="p-1", day=day, why="due",
                     actions=[{"action": "notify_self", "verdict": "allow", "result": "sent"}])
-    pkg = hosting.package(ws, BOT, 2, time.time() + 3600)
+    pkg = hosting.package(ws, BOT, 3, time.time() + 3600)
     assert [r["item"] for r in pkg["state"]["reminds"]] == ["p-1"]
     hosted.store_package(BOT, pkg)
     out = asyncio.run(runner.wake(BOT, {"kind": "timer", "value": "08:00"}, workspace=ws, now=now,
                                   hosted=True))
     assert out == "quiet"
-    assert [r["kind"] for r in hosted.records_after(BOT, 2)] == ["wake"]
+    assert [r["kind"] for r in hosted.records_after(BOT, 3)] == ["started", "wake"]
     loops.clear()
 
 
@@ -512,7 +513,7 @@ def test_the_permission_ladder_runs_only_on_the_bots_own_machine(tmp_path, monke
     closed = [r for r in ledger.read_ledger(BOT) if r["kind"] == "escalation_closed"]
     if hosted_wake:
         assert adapter.calls == []
-        assert closed == [] and [r["kind"] for r in hosted.records_after(BOT, 0)] == ["wake"]
+        assert closed == [] and [r["kind"] for r in hosted.records_after(BOT, 0)] == ["started", "wake"]
         assert [e["escalation"] for e in ledger.summary_for(BOT)["open_escalations"]] == ["ac-1"]
     else:
         assert "evidence" in adapter.calls and "class" in adapter.calls
@@ -538,3 +539,37 @@ def test_a_pulled_record_never_carries_the_permission_ladder():
     _, kind, fields, _ = hosting.clean_record(wake, 1)
     assert kind == "wake" and "ladder" not in fields
     assert [a["action"] for a in fields["actions"]] == ["draft_reply"]
+
+
+def test_the_persons_resume_ends_a_starts_hold_on_a_hosted_bot(tmp_path, monkeypatch):
+    """A Bot kept for a Host has no resume record on the Hive: the Host's package carries
+    when the person last resumed it, and a newer one ends a start's hold there (at once,
+    and at a later start, which reads the hold from the give-up record)."""
+    from datetime import datetime, timezone
+    from core.bots import triggers
+    ws = bf.make_workspace(tmp_path, monkeypatch)
+    bf.ready_bot(ws)
+    monkeypatch.setenv("SWARMAI_MODE", "hive")
+    monkeypatch.delenv("SWARMAI_CARRIER", raising=False)
+    monkeypatch.setattr(triggers, "_held", {})
+    store.set_paused(BOT, True)
+    store.set_paused(BOT, False)
+    pkg = hosting.package(ws, BOT, 0, time.time() + 3600)
+    assert pkg["resumed_at"] and pkg["resumed_at"] == store.resumed_at(BOT), "the Host sends it"
+    c = TestClient(_hive_app())
+    assert c.put(f"/api/hive/bots/{BOT}", json={**pkg, "resumed_at": ""}).status_code == 200
+    hosted.append(BOT, "wake", wake="w2", outcome="failed", gave_up=True,
+                  reason="the wake was stopped 2 times in a row before it ended: not resumed again")
+    assert triggers._still_held(hosted.load_state(ws, BOT), BOT, True) is not None
+    triggers._held[BOT] = 10 ** 12
+    r = c.put(f"/api/hive/bots/{BOT}", json={**pkg, "resumed_at": ""})
+    assert r.status_code == 200 and "resumed" not in r.json()
+    assert BOT in triggers._held, "a package that brings no new resume keeps the hold"
+    resumed = datetime.now(timezone.utc).isoformat()
+    assert c.put(f"/api/hive/bots/{BOT}", json={**pkg, "resumed_at": resumed}).status_code == 200
+    assert BOT not in triggers._held, "the person's resume ends the hold at once"
+    assert triggers._still_held(hosted.load_state(ws, BOT), BOT, True) is None, \
+        "and a later start reads no hold either"
+    triggers._held[BOT] = 10 ** 12
+    assert c.put(f"/api/hive/bots/{BOT}", json={**pkg, "resumed_at": resumed}).status_code == 200
+    assert BOT in triggers._held, "the same resume sent again is no new one"

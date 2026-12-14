@@ -3,10 +3,10 @@
  * Knowledge/Designs/2026-12-14-bots-settings-report-mock.html): one row per decision the
  * person makes about the Bot, its label on the left and the answer on the right, in this
  * order:
- * 1. 目标 — the goal in the person's words. Without one the page opens with a line saying
- *    that only the goal is missing (and what is already set), the goal box with the Bot's
- *    own "keeps" sentence offered to fill in, and 保存并启动. With one: the goal, its date
- *    and 修改, which opens the box.
+ * 1. 目标 — the goal in the person's words. Without one the Bot works to its default goal,
+ *    the "keeps" sentence of its definition (design 2026-12-14-bots-restart-reconcile D1):
+ *    the row says so, with the goal box to write their own, which replaces it. With one: the
+ *    goal, its date and 修改, which opens the box.
  * 2. 运行 — the status, where it runs and why it is not working, Pause / Resume (when it
  *    could run); a review Bot's published comments folded under it (what stops it).
  * 3. 它能自己做什么 — one 自己做 / 先问我 switch per action of the policy (each click saves the
@@ -49,8 +49,9 @@ function errorText(e: unknown): string {
 
 /** The colour of the status words in 运行 (the left list's dot, in words). */
 const STATE_VAR: Record<BotCard['status'], string> = {
-  idle: '--color-status-success', paused: '--color-text-muted', not_started: '--color-text-muted',
-  cant_run: '--color-status-warning', failing: '--color-status-error', changed: '--color-status-error',
+  online: '--color-status-success', working: '--color-status-success', connecting: '--color-text-muted',
+  offline: '--color-status-warning', paused: '--color-text-muted', not_started: '--color-text-muted',
+  cant_run: '--color-status-warning', changed: '--color-status-error',
 };
 
 /** One decision: its label (and what it means) left, the answer right; stacked when narrow. */
@@ -227,14 +228,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
 
   return (
     <div className="flex max-w-4xl flex-col @container" data-testid="bot-settings">
-      {noGoal && (
-        <div className="mb-2 rounded-lg border px-4 py-3 text-body" data-testid="bot-settings-no-goal"
-          style={{ borderColor: 'color-mix(in srgb, var(--color-status-warning) 40%, transparent)',
-                   background: 'color-mix(in srgb, var(--color-status-warning) 8%, transparent)' }}>
-          <span className="font-semibold text-[var(--color-status-warning)]">{t('ui.BotSettings.noGoalTitle')}</span>{' '}
-          <span className={muted}>{bot.policy && bot.accepted.at ? t('ui.BotSettings.noGoalReady') : t('ui.BotSettings.noGoalBody')}</span>
-        </div>
-      )}
       {bot.status === 'changed' && (
         <section className="mb-2 flex flex-col gap-2 rounded-lg p-3" data-testid="bot-records-changed"
           style={{ background: 'color-mix(in srgb, var(--color-status-error) 8%, transparent)' }}>
@@ -289,18 +282,15 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             <textarea ref={goalRef} className={`${field} max-w-2xl`} rows={2} value={goal}
               onChange={(e) => setGoal(e.target.value)} aria-label={t('ui.BotsOverlay.goal')}
               placeholder={t('ui.BotSettings.goalPlaceholder')} data-testid="bot-goal-input" />
-            {noGoal && bot.keeps && goal.trim() !== bot.keeps && (
-              <span className={`text-small ${muted}`} data-testid="bot-goal-suggest">
-                {t('ui.BotSettings.suggest')}{' '}
-                <button type="button" className="text-[var(--color-primary)] hover:underline" data-testid="bot-goal-suggest-use"
-                  onClick={() => { setGoal(bot.keeps); goalRef.current?.focus(); }}>{bot.keeps}</button>
-                {' '}{t('ui.BotSettings.suggestHint')}
+            {noGoal && (bot.goal_default ?? bot.keeps) && (
+              <span className={`text-small ${muted}`} data-testid="bot-goal-default">
+                {t('ui.BotSettings.goalDefault', { goal: bot.goal_default ?? bot.keeps })}
               </span>
             )}
             <span className="flex items-center gap-2">
               <button type="button" className="btn-sm btn-primary" disabled={busy || !goal.trim() || !goalChanged}
                 data-testid="bot-goal-save" onClick={() => run(() => botsService.setGoal(bot.id, goal))}>
-                {bot.goal ? t('ui.BotsOverlay.changeGoal') : t('ui.BotSettings.saveAndStart')}</button>
+                {bot.goal ? t('ui.BotsOverlay.changeGoal') : t('ui.BotsOverlay.saveGoal')}</button>
               {bot.goal && (
                 <button type="button" className="btn-sm btn-ghost" data-testid="bot-goal-edit-cancel"
                   onClick={() => { setGoal(bot.goal?.said ?? ''); setEditingGoal(false); }}>{t('ui.BotsOverlay.cancel')}</button>
@@ -312,10 +302,11 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
 
       <Row label={t('ui.BotSettings.running')} testid="bot-runtime">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body" data-testid="bot-pause">
-          <span className="font-medium" style={{ color: `var(${STATE_VAR[bot.status]})` }} data-testid="bot-run-state">
+          <span className="font-medium"
+            style={{ color: `var(${Number(bot.status_params?.failed ?? 0) > 0 ? '--color-status-error' : STATE_VAR[bot.status]})` }}
+            data-testid="bot-run-state">
             ● {t(`ui.BotsOverlay.state_${bot.status}`)}</span>
-          {/* without a goal the line above the rows says why it does not run */}
-          <span className={`min-w-0 text-small ${muted}`}>{noGoal ? t('ui.BotSettings.runsOn', { place }) : `${t('ui.BotSettings.runsOn', { place })} · ${verdict}`}</span>
+          <span className={`min-w-0 text-small ${muted}`}>{verdict ? `${t('ui.BotSettings.runsOn', { place })} · ${verdict}` : t('ui.BotSettings.runsOn', { place })}</span>
           {canPause && (
             <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid="bot-pause-toggle"
               onClick={() => run(() => botsService.setPaused(bot.id, !bot.paused))}>

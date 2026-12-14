@@ -13,7 +13,8 @@
  * - `BotDraftPage`: a draft's page is its enable form, no tabs, everything shown whole (GET
  *   /bots/{id}/draft): the goal in your words (a chat draft's sentence is offered, said to
  *   be checked, only when it is whole sentences of a message you wrote in that chat; else
- *   you type it, and why is shown), the inputs and triggers, bot.yaml itself, whole, the
+ *   you type it, and why is shown; left empty, the Bot works to its default goal, its
+ *   definition's keeps line), the inputs and triggers, bot.yaml itself, whole, the
  *   policy (each line looser than the strictest marked, editable as JSON), the SOP and
  *   every measure script (and whether they run sandboxed here, `SandboxNote`). Enable sends
  *   the form's policy and goal with the hashes of
@@ -280,7 +281,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
         )}
         <section className="flex flex-col gap-2">
           <SectionLabel>{t('ui.BotsOverlay.goal')}</SectionLabel>
-          <Hint>{t('ui.BotDrafts.goalHint')}</Hint>
+          <Hint>{t('ui.BotDrafts.goalHint')} {t('ui.BotDrafts.goalOptional')}</Hint>
           <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-body" rows={2}
             value={goal} onChange={(e) => setGoal(e.target.value)} aria-label={t('ui.BotsOverlay.goal')} data-testid="bot-draft-goal" />
           {goalCheck?.ok === true && (
@@ -358,7 +359,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
         </section>
         <div className="flex items-center gap-2">
           {view.problems.length === 0 && (
-            <button type="button" className="btn-md btn-primary" disabled={busy || reloading || !goal.trim() || edited === null}
+            <button type="button" className="btn-md btn-primary" disabled={busy || reloading || edited === null}
               data-testid="bot-draft-enable" onClick={() => { void enable(); }}>{t('ui.BotDrafts.enable')}</button>
           )}
           {editedForm && (

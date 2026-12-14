@@ -107,14 +107,15 @@ const serve = (...pages: BotDetail[]) => {
 const current = (key: string) => screen.getByTestId(`bots-page-${key}`).getAttribute('aria-current');
 
 describe('the goal is written and changed in Settings (fix 1)', () => {
-  it('the status line of a Bot without a goal lands on its goal box in Settings', async () => {
-    const noGoal: BotDetail = { ...INBOX_BOT, goal: null, status: 'not_started', status_code: 'no_goal', status_params: {},
-      status_reason: 'it has no goal yet: write it in your words on this page' };
+  it('a Bot without a goal shows its default goal, and "write your own" lands on the goal box', async () => {
+    // design 2026-12-14-bots-restart-reconcile D1: it runs to its keeps line meanwhile
+    const noGoal: BotDetail = { ...INBOX_BOT, goal: null, goal_default: INBOX_BOT.keeps };
     serve(noGoal);
     renderBots();
-    const strip = await screen.findByTestId('bot-status');
-    expect(strip.textContent).toContain('It has no goal yet');
-    fireEvent.click(within(strip).getByTestId('bot-status-settings'));
+    fireEvent.click(await screen.findByTestId('bots-page-report'));
+    const line = await screen.findByTestId('bot-goal');
+    expect(line.textContent).toContain(INBOX_BOT.keeps);
+    fireEvent.click(within(line).getByTestId('bot-goal-edit'));
     expect(current('settings')).toBe('page');
     const input = await screen.findByTestId('bot-goal-input');
     await waitFor(() => expect(document.activeElement).toBe(input));

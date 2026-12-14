@@ -28,7 +28,9 @@ Per Bot (``<bots>/<id>/``):
   ``goal_event``: a ``user_message`` event of that session), or the text the person typed on the Bot page
   (the caller check proves the desktop UI sent it). ``key`` is
   ``person_words.quote_key(said)``; a line whose key does not match its words is
-  never the goal;
+  never the goal. Without one the Bot works to its default goal, the ``keeps`` line of its
+  definition (design 2026-12-14-bots-restart-reconcile D1: read when a prompt is built,
+  ``core.bots.research.goal_line``, and never written here);
 - ``accepted.json`` ``{"sop": {"sha", "text", "at"}, "scripts": {measure: sha}, "inputs":
   [kind], "at"}`` and, for a Bot whose definition names a review ``method``, ``"method":
   {"name", "sha", "text", "at"}`` (a copy of the method's text, ``core.bots.method``) and
@@ -44,8 +46,9 @@ Per Bot (``<bots>/<id>/``):
   accepted (and the product template's seed, for the definition it wrote); only
   ``remove_input`` (the person, from the Bot's settings) takes one out of both;
 - ``state.json``    ``{"paused": bool, "at", "resumed_at"}`` — a Bot runs unless the person
-  paused it (one that failed ``ledger.FAILURE_STREAK`` wakes in a row since ``resumed_at``
-  is ``failing`` and still wakes);
+  paused it (one whose last ``ledger.FAILURE_STREAK`` wakes since ``resumed_at`` failed
+  has them named in its status and still wakes; a paused one stays paused through every
+  start of the backend);
   every acceptance writes one when there is none (not paused, no resume), so a removed
   ``state.json`` is seen as a change;
 - ``watch.json``    ``{"people": [...], "projects": [...], "at"}`` — the people (ids or
@@ -278,7 +281,8 @@ def remove_auto_class(bot_id: str, class_id: str) -> Optional[dict]:
 # ── goal ─────────────────────────────────────────────────────────────────────
 
 def get_goal(bot_id: str) -> Optional[dict]:
-    """The Bot's goal ``{said, source, at}``: the last line whose key matches its words."""
+    """The Bot's goal ``{said, source, at}``: the last line whose key matches its words.
+    None: the person set none, and the Bot works to its default goal (module docstring)."""
     from core.person_words import quote_key
     try:
         lines = (bot_store_dir(bot_id) / "goal.jsonl").read_text(encoding="utf-8").splitlines()
@@ -728,7 +732,7 @@ def is_paused(bot_id: str) -> bool:
 
 def set_paused(bot_id: str, paused: bool) -> None:
     """Pause the Bot, or resume it: resuming also starts its failure streak again
-    (``resumed_at``), so a failing Bot is no longer shown failing until it fails again."""
+    (``resumed_at``), so a Bot's failed wakes are no longer named until it fails again."""
     from core.bots import record_hashes
     with record_hashes.WRITE_LOCK:
         prev = _read_json(bot_store_dir(bot_id) / "state.json")

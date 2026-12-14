@@ -164,19 +164,20 @@ async def test_discovery_filters_by_accepted_repos_and_reviews_only_stable_heads
     assert (await src.pending("bot-1", {**done, "github:acme/widgets#8": 2}))[0] == []
 
 
-async def test_poll_reports_each_stable_head_once(tmp_path):
+async def test_outstanding_counts_each_stable_head_until_the_cursor_is_past_it(tmp_path):
     world = World()
     world.merged_hits = []
     clock = Clock()
     src = _source(world.fake(), tmp_path, clock)
-    assert await src.poll() is False             # seen, not yet stable
+    assert await src.outstanding("bot-1", {}) == 0           # seen, not yet stable
     clock.at = T0 + timedelta(minutes=10)
-    assert await src.poll() is True
-    assert await src.poll() is False             # already reported
+    assert await src.outstanding("bot-1", {}) == 1
+    assert await src.outstanding("bot-1", {}) == 1           # no wake handled it yet: still
+    assert await src.outstanding("bot-1", {"github:acme/widgets#8": 1}) == 0
     world.prs[8] = _pr(8, SHA2)
-    assert await src.poll() is False
+    assert await src.outstanding("bot-1", {"github:acme/widgets#8": 1}) == 0   # new head, not stable
     clock.at = T0 + timedelta(minutes=21)
-    assert await src.poll() is True
+    assert await src.outstanding("bot-1", {"github:acme/widgets#8": 1}) == 1
 
 
 async def test_first_run_looks_back_24_hours_only(tmp_path):
@@ -189,7 +190,7 @@ async def test_first_run_looks_back_24_hours_only(tmp_path):
     assert [t.id for t in threads] == ["github:acme/widgets#10@1"]
 
 
-async def test_a_lost_poll_state_numbers_a_new_head_above_the_cursor(tmp_path):
+async def test_a_lost_read_state_numbers_a_new_head_above_the_cursor(tmp_path):
     world = World()
     world.open_hits = []
     src = _source(world.fake(), tmp_path)
@@ -201,7 +202,7 @@ async def test_an_unrecognised_queue_raises_instead_of_reading_as_nothing_new(tm
     world = World()
     gh = world.fake({("GET", "search/issues?q=is:pr%20is:open%20review-requested"): {"message": "something else"}})
     with pytest.raises(SourceUnavailable):
-        await _source(gh, tmp_path).poll()
+        await _source(gh, tmp_path).outstanding("bot-1", {})
 
 
 @pytest.mark.parametrize("hostname,fix", [("", "gh auth login"),
@@ -209,7 +210,7 @@ async def test_an_unrecognised_queue_raises_instead_of_reading_as_nothing_new(tm
 async def test_expired_login_raises_source_auth_error_with_the_fix(tmp_path, hostname, fix):
     gh = FakeGh([("GET", "search/issues", (1, "gh: Bad credentials (HTTP 401)"))])
     with pytest.raises(SourceAuthError) as err:
-        await _source(gh, tmp_path, hostname=hostname).poll()
+        await _source(gh, tmp_path, hostname=hostname).outstanding("bot-1", {})
     assert err.value.fix == fix
     assert all(("--hostname" in c["argv"]) == bool(hostname) for c in gh.calls)
 

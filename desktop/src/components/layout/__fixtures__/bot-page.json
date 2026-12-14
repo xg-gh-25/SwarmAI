@@ -2,9 +2,9 @@
   "id": "inbox-bot",
   "name": "Inbox Bot",
   "keeps": "nobody who needs a reply is missed",
-  "status": "idle",
-  "status_reason": "",
-  "status_code": "idle",
+  "status": "online",
+  "status_reason": "online",
+  "status_code": "online",
   "status_params": {},
   "home_checking": false,
   "runtime": "local",
@@ -47,6 +47,7 @@
     "source": "typed",
     "at": "2026-11-24T10:00:00+00:00"
   },
+  "goal_default": "nobody who needs a reply is missed",
   "policy": {
     "read": {
       "brains": "all",

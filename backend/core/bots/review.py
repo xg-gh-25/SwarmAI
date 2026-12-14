@@ -74,7 +74,11 @@ order. Each thread:
    ``blocking``, the ``ref`` its draft got or None when nothing was written, ``published``),
    which the Bots page's table reads (``core.bots.review_table``); the change's cursor (``cursor``: the last revision
    reviewed per ``<source>:<change>``) advances only with a ``done`` one, so a review that
-   failed is the only one tried again. A failure in a wake where another review was done
+   failed is the only one tried again. What wakes the Bot for a review is what no wake
+   handled yet (``handled``: that cursor, the revisions whose tries ran out and the ones a
+   wake left on purpose, ``LEFT``), read by the one Bot runtime (``core.bots.triggers``)
+   through the input's ``outstanding``: a review a restart killed is taken up again, and
+   one already done is never done twice. A failure in a wake where another review was done
    is the change's own (the Bot works) and uses up one of its ``REVIEW_TRIES`` tries since
    the Bot last resumed or was accepted (``failed_tries``); after the last the change is
    not tried again and the person is told (``given_up``, a ``review_told`` line). A wake
@@ -121,11 +125,12 @@ and merged changes (``fixed_share_open`` / ``fixed_share_merged``, from the ``fi
 source's ``comment_details``).
 
 Public: ``REVIEW_PREAMBLE``, ``ReviewFailed``, ``ReviewOutcome``, ``change_key``,
-``cursor``, ``reviewable``, ``parse_review``, ``strip_links``, ``review_threads``,
+``cursor``, ``handled``, ``handled_follow``, ``LEFT``, ``LEFT_FOLLOW``, ``left_of``,
+``left_follow_ups``, ``reviewable``, ``parse_review``, ``strip_links``, ``review_threads``,
 ``review_dir``, ``measures``, ``input_measures``, ``published_comments``, ``kept_comments``,
 ``signature``, ``TicketQuotes``, ``source_facts``, ``other_changes``, ``record_ref``, ``fixed_states``,
 ``written_refs``, ``open_refs``, ``own_comments``, ``settled_refs``,
-``following``, ``stopped``, ``followed``, ``is_follow_up``, ``follow_up_id``,
+``following``, ``stopped``, ``is_follow_up``, ``follow_up_id``,
 ``COMMENT_MIN``, ``TELL_MIN``, ``QUOTE_WORDS``, ``STABLE_S``, ``SILENT_REASON``, ``FITS``.
 """
 from __future__ import annotations
@@ -316,6 +321,85 @@ def cursor(records: list[dict]) -> Optional[dict]:
     return out or None
 
 
+#: a wake record's field: ``{"<source>:<change>": revision}`` of the revisions the wake's
+#: input listed and it left on purpose (out of the accepted scope, newer than the revision
+#: their change merged at, or out of tries): handled until the person resumes or accepts
+#: the Bot again (``handled``)
+LEFT = "review_left"
+#: a wake record's field: the follow-up threads (``follow_up_id``) the wake's input listed
+#: and it left on purpose (out of tries, out of scope, no longer for the last revision
+#: reviewed): handled until the person resumes or accepts the Bot again (``handled_follow``)
+LEFT_FOLLOW = "review_left_follow"
+
+
+def handled(records: list[dict], since: Optional[str] = None) -> Optional[dict]:
+    """``{"<source>:<change>": last revision handled}``: the cursor (``cursor``), every
+    revision whose tries ran out after *since* (``failed_tries``) and every revision a wake
+    after *since* left on purpose (a wake record's ``LEFT``). What no wake takes up again
+    until the person resumes or accepts the Bot again (*since*), so what wakes a review Bot
+    is exactly what a wake would review. None when it is empty (the input's first run)."""
+    out: dict[str, int] = dict(cursor(records) or {})
+
+    def note(key: Any, rev: Any) -> None:
+        if isinstance(key, str) and ":" in key and _pos(rev):
+            out[key] = max(out.get(key, 0), int(rev))
+    failed: dict[str, dict] = {}
+    for r in records:
+        if since and str(r.get("at") or "") <= since:
+            continue
+        if r.get("kind") == "wake" and isinstance(r.get(LEFT), dict):
+            for key, rev in r[LEFT].items():
+                note(key, rev)
+        elif r.get("kind") == "review" and r.get("stage") == "done" and r.get("outcome") == "failed" \
+                and not _pos(r.get("follow")) and isinstance(r.get("thread"), str):
+            failed[r["thread"]] = r
+    for thread_id, r in failed.items():
+        if failed_tries(records, thread_id, since) >= REVIEW_TRIES:
+            note(r.get("key"), r.get("revision"))
+    return out or None
+
+
+def left_follow_ups(found: list[BotThread], taken: list[BotThread]) -> list[str]:
+    """The ids of the follow-up threads in *found* not in *taken* (``LEFT_FOLLOW``)."""
+    ids = {t.id for t in taken}
+    return sorted({t.id for t in found if is_follow_up(t) and t.id not in ids})
+
+
+def handled_follow(records: list[dict], since: Optional[str] = None) -> dict[str, dict]:
+    """The changes the Bot follows (``following``) whose next follow-up is still one a wake
+    would take: not left on purpose by a wake after *since* (``LEFT_FOLLOW``) and not out of
+    tries (``failed_tries``). What a review source counts as outstanding follow-ups, so a
+    follow-up no wake will review never wakes the Bot again."""
+    left: set[str] = set()
+    for r in records:
+        if r.get("kind") == "wake" and isinstance(r.get(LEFT_FOLLOW), list) \
+                and not (since and str(r.get("at") or "") <= since):
+            left.update(str(x) for x in r[LEFT_FOLLOW])
+    out: dict[str, dict] = {}
+    for key, info in following(records).items():
+        tid = follow_up_id(str(info.get("source") or ""), str(info.get("change") or ""),
+                           int(info.get("revision") or 0), int(info.get("next") or 1))
+        if tid in left or failed_tries(records, tid, since) >= REVIEW_TRIES:
+            continue
+        out[key] = info
+    return out
+
+
+def left_of(found: list[BotThread], taken: list[BotThread]) -> dict[str, int]:
+    """``{"<source>:<change>": revision}`` of the revisions in *found* (what an input
+    listed) that are not follow-ups and not in *taken* (``reviewable``'s): what a wake
+    leaves on purpose (``LEFT``)."""
+    ids = {t.id for t in taken}
+    out: dict[str, int] = {}
+    for t in found:
+        rev = _revision(t)
+        if t.id in ids or is_follow_up(t) or rev < 1:
+            continue
+        key = change_key(t)
+        out[key] = max(out.get(key, 0), rev)
+    return out
+
+
 def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
                scope_now: Optional[list[str]] = None, since: Optional[str] = None) -> list[BotThread]:
     """The threads a wake reviews (module docstring, 1.), in change and revision order: a
@@ -476,32 +560,6 @@ def following(records: list[dict]) -> dict[str, dict]:
                     "refs": refs, "url": head.get("url"),
                     "answered": sorted({str(x) for r in rows for x in r.get("replies_seen") or ()}),
                     "next": 1 + sum(1 for r in last if _pos(r.get("follow")))}
-    return out
-
-
-def followed(source: str) -> dict[str, dict]:
-    """What every Bot on this machine follows on review source *source*, by change:
-    ``{change: {"refs", "answered", "revision"}}`` (a source's ``poll`` checks their replies).
-    Blocking (ledger reads)."""
-    from core.bots import ledger, store
-    root = store.bots_root()
-    try:
-        ids = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
-    except OSError:
-        return {}
-    out: dict[str, dict] = {}
-    for bot_id in ids:
-        try:
-            records = ledger.read_ledger(bot_id)
-        except (ValueError, OSError):
-            continue
-        for info in following(records).values():
-            if info.get("source") != source or not isinstance(info.get("change"), str):
-                continue
-            entry = out.setdefault(info["change"], {"refs": [], "answered": [], "revision": 0})
-            entry["refs"] = sorted({*entry["refs"], *info["refs"]})
-            entry["answered"] = sorted({*entry["answered"], *info["answered"]})
-            entry["revision"] = max(entry["revision"], info["revision"])
     return out
 
 
@@ -1080,9 +1138,11 @@ def _top_comment(outcome: ReviewOutcome, bot_name: str) -> ReviewComment:
 # ── the session ──────────────────────────────────────────────────────────────
 
 def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: BotThread,
+             keeps: str = "",
              description: str, files: list[dict], units: list[dict], roots: list[str],
              folder: Path, today: Any, own: Optional[list[dict]] = None,
              others: Optional[list[dict]] = None) -> str:
+    from core.bots.research import goal_line
     from core.inbox.prompts import ExternalFence
     ref, facts = thread.ref or {}, thread.facts or {}
     change = json.dumps({"change": ref.get("change"), "revision": ref.get("revision"),
@@ -1092,14 +1152,14 @@ def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: Bo
                          "description": description}, ensure_ascii=False, indent=1, default=str)
     fetched = "\n".join(f"- {f['path']}" for f in files) or "(nothing)"
     unit_text = "\n\n".join(f"[Brain {u['brain']} · unit {u['unit']}]\n{u['text']}" for u in units)
-    bot_text = json.dumps({"name": bot_name}, ensure_ascii=False)
+    bot_text = json.dumps({"name": bot_name, **({"keeps": keeps} if keeps else {})}, ensure_ascii=False)
     own_text = json.dumps(own or [], ensure_ascii=False, indent=1)
     others_text = json.dumps(others or [], ensure_ascii=False, indent=1)
     fence = ExternalFence.for_texts([change, unit_text, fetched, bot_text, own_text, others_text])
     parts = [
         fence.preamble(),
         "The Bot, as its definition names it:\n" + fence.wrap(bot_text),
-        f"Its goal, in the person's words: {goal}",
+        goal_line(goal),
         ("The review method, accepted by the person:\n" + method_text.strip()) if method_text.strip()
         else "No review method was accepted: review by the SOP alone.",
         "Its SOP, accepted by the person:\n" + sop.strip(),
@@ -1164,9 +1224,12 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     roots.append(bot_root)
     method_text = str(((accepted or {}).get("method") or {}).get("text") or "")
     sop = str(((accepted or {}).get("sop") or {}).get("text") or "")
+    # no goal of the person's: the session sees its definition's keeps line, as data, and
+    # works to it (its default goal, research.goal_line)
     message = _message(bot_name=ctx.definition.name, goal=goal, sop=sop, method_text=method_text,
                        thread=thread, description=description, files=files, units=units,
-                       roots=roots, folder=folder, today=ctx.today, own=own, others=others)
+                       roots=roots, folder=folder, today=ctx.today, own=own, others=others,
+                       keeps="" if (goal or "").strip() else ctx.definition.keeps)
     context = {"brains": [{"brain": b, "visibility": visibility(b)} for b in brains],
                "units": [{k: u[k] for k in ("brain", "unit", "path", "line", "visibility")}
                          for u in units],

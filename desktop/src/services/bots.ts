@@ -18,11 +18,19 @@
  */
 import api from './api';
 
-/** ``changed``: its policy, goal or acceptance holds what the Bots page did not write
+/** A Bot's state, computed when read (backend core/bots/runner.bot_status; design
+ *  2026-12-14-bots-restart-reconcile O2). ``connecting``: its inputs are being brought
+ *  online since the backend started; ``online``: every input it reads answers, nothing to
+ *  do; ``working``: a wake runs (``status_params.left`` of ``total`` items left);
+ *  ``offline``: an input it needs does not answer (``status_params.sources``, each with
+ *  its fix) or none is set up here. Failed wakes are a fact under any of these
+ *  (``status_params.failed`` and ``last_reason``), never a state of their own.
+ *  ``changed``: its policy, goal or acceptance holds what the Bots page did not write
  *  (backend core/bots/record_hashes); it does not wake until the person confirms.
  *  ``cant_run``: its home cannot run it only for now (the machine is off or does not
  *  answer: status code ``home_unavailable``); it does not wake until the machine can. */
-export type BotState = 'not_started' | 'paused' | 'failing' | 'idle' | 'changed' | 'cant_run';
+export type BotState = 'not_started' | 'paused' | 'connecting' | 'online' | 'working' | 'offline'
+  | 'changed' | 'cant_run';
 export type Visibility = 'internal-ok' | 'owner-only';
 
 /** Where a Bot runs (backend core/bots/runtime.HomeCheck.to_dict): its declared home, the
@@ -414,7 +422,10 @@ export interface BotDetail extends BotCard {
     report: string;
     problems: string[];
   };
+  /** the person's goal, or null: the Bot then works to ``goal_default`` (its keeps line) */
   goal: { said: string; source: string; at: string } | null;
+  /** its default goal, the keeps line of its definition (design 2026-12-14 D1) */
+  goal_default?: string;
   policy: BotPolicy | null;
   accepted: { sop_sha: string | null; at: string | null; scripts: Record<string, string>; inputs?: string[] };
   /** Inputs the page can add with one click: every kind whose source is connected and

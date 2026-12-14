@@ -12,7 +12,9 @@ What is tested:
 - ``followups`` makes one follow-up thread when someone other than the person replied under
   an open ref, none for the person's own reply or one already answered, none when the
   change moved to a newer revision, and a stop for merged, abandoned and approved;
-- ``poll`` reports a reply under a followed comment once;
+- ``outstanding`` counts a reply under a followed comment until a finished review saw it
+  (the Bot's ``answered``), and each Bot's revisions by its own wait: the source keeps no
+  record of what it reported;
 - a smaller ``stable_after_s`` makes a revision pending sooner; merged stays pending at once;
 - GitHub: ``fetch`` writes ``comments.json`` with the refs ``post_drafts`` gives (replies
   linked by ``parentRef``, a pending review's comments unpublished), it has no
@@ -81,9 +83,8 @@ def clock():
     return Clock()
 
 
-def make(server, clock, tmp_path, followed=None):
-    return CruxReviewSource(OPTIONS, client=server, state_dir=tmp_path / "appdata", clock=clock,
-                            followed=followed)
+def make(server, clock, tmp_path):
+    return CruxReviewSource(OPTIONS, client=server, state_dir=tmp_path / "appdata", clock=clock)
 
 
 def comment(ref, *, author=ALIAS, parent=None, rev=2):
@@ -167,7 +168,7 @@ async def test_resolve_comments_tells_a_refusal_from_an_unknown_outcome(server, 
     assert len(server.calls) == before
 
 
-# -- followups and poll -----------------------------------------------------------
+# -- followups and outstanding -----------------------------------------------------------
 
 def _follow(refs=("r2p11",), answered=(), rev=2, n=1):
     return {f"crux:{CR}": {"source": "crux", "change": CR, "revision": rev, "refs": list(refs),
@@ -257,41 +258,42 @@ async def test_an_approval_answer_of_another_shape_keeps_following(server, clock
     assert stops == {} and [t.id for t in threads] == [f"crux:{CR}@2~1"]
 
 
-async def test_poll_reports_a_reply_once(server, clock, tmp_path):
+async def test_outstanding_counts_a_reply_until_a_review_saw_it(server, clock, tmp_path):
     server.add_change(CR, 2, updated=NOW - 5)
     server.queue = page([])
-    followed = {CR: {"refs": ["r2p11"], "answered": [], "revision": 2}}
-    src = make(server, clock, tmp_path, followed=lambda source: followed if source == "crux" else {})
+    src = make(server, clock, tmp_path)
     server.comments[(CR, 2)] = [comment("r2p11")]
-    assert await src.poll() is False
+    assert await src.outstanding("bot1", {}, follow=_follow()) == 0
     server.comments[(CR, 2)].append(comment("r2p12", author="someone", parent="r2p11"))
-    assert await src.poll() is True
-    assert await src.poll() is False                 # reported once
+    assert await src.outstanding("bot1", {}, follow=_follow()) == 1
+    assert await src.outstanding("bot1", {}, follow=_follow()) == 1       # no review saw it yet
+    seen = _follow(answered=["r2p12"])                                    # a finished review saw it
+    assert await src.outstanding("bot1", {}, follow=seen) == 0
     server.comments[(CR, 2)].append(comment("r2p15", author=ALIAS, parent="r2p11"))
-    assert await src.poll() is False                 # the person's own reply wakes nothing
+    assert await src.outstanding("bot1", {}, follow=seen) == 0            # the person's own reply
 
 
-async def test_each_wait_keeps_its_own_record(server, clock, tmp_path):
+async def test_each_bot_counts_by_its_own_wait(server, clock, tmp_path):
     """A Bot that waits longer is still woken when its own wait has passed."""
     server.add_change(CR, 2, updated=NOW - 120)
     server.queue = page([row(CR, 2)])
     src = make(server, clock, tmp_path)
-    assert await src.poll() is False
-    assert await src.poll(stable_after_s=90) is True       # the quick Bot's wait
-    assert await src.poll(stable_after_s=90) is False      # reported once for that wait
-    assert await src.poll() is False                       # not yet the default's
+    assert await src.outstanding("bot-default", {}) == 0                  # first sight
+    assert await src.outstanding("bot-quick", {}, stable_after_s=90) == 1   # the quick Bot's wait
+    assert await src.outstanding("bot-default", {}) == 0                  # not yet the default's
     clock.t += 600
-    assert await src.poll() is True                        # now the default's: reported for it
-    assert await src.poll() is False
+    assert await src.outstanding("bot-default", {}) == 1                  # now the default's
+    assert await src.outstanding("bot-quick", {}, stable_after_s=90) == 1   # until its cursor moves
+    assert await src.outstanding("bot-quick", {f"crux:{CR}": 2}, stable_after_s=90) == 0
 
 
 async def test_a_smaller_stable_after_s_reviews_sooner(server, clock, tmp_path):
     server.add_change(CR, 2, updated=NOW - 120)
     server.queue = page([row(CR, 2)])
     src = make(server, clock, tmp_path)
-    assert await src.poll() is False                 # first sight
-    assert await src.poll() is False                 # 2 minutes old: not stable by the default
-    assert await src.poll(stable_after_s=60) is True
+    assert await src.outstanding("bot-default", {}) == 0     # first sight
+    assert await src.outstanding("bot-default", {}) == 0     # 2 minutes old: not stable by the default
+    assert await src.outstanding("bot-quick", {}, stable_after_s=60) == 1
     # pending of a Bot that waits 60 s gets it; one on the default does not
     assert (await src.pending("bot-default", {}))[0] == []
     threads, _ = await src.pending("bot-quick", {}, stable_after_s=60)
@@ -356,16 +358,17 @@ async def test_github_pending_takes_stable_after_s(tmp_path):
     assert [t.id for t in threads] == ["github:acme/widgets#8@1"]
 
 
-async def test_github_poll_keeps_a_record_per_wait(tmp_path):
+async def test_github_outstanding_counts_by_each_bots_wait(tmp_path):
     from tests.test_bots_review_github import T0, Clock as GhClock, World, _source
     world = World()
     world.merged_hits, world.reviewed_merged_hits = [], []
     clock = GhClock()
     src = _source(world.fake(), tmp_path, clock)
-    assert await src.poll() is False                       # first sight
+    assert await src.outstanding("bot-1", {}) == 0                        # first sight
     clock.at = T0 + timedelta(minutes=2)
-    assert await src.poll(stable_after_s=60) is True       # the quick Bot's wait
-    assert await src.poll() is False                       # not yet the default's
+    assert await src.outstanding("bot-1", {}, stable_after_s=60) == 1    # the quick Bot's wait
+    assert await src.outstanding("bot-1", {}) == 0                        # not yet the default's
     clock.at = T0 + timedelta(minutes=11)
-    assert await src.poll() is True                        # the default's own wait passed
-    assert await src.poll(stable_after_s=60) is False
+    assert await src.outstanding("bot-1", {}) == 1                        # the default's own wait passed
+    assert await src.outstanding("bot-1", {}, stable_after_s=60) == 1    # until the cursor moves
+    assert await src.outstanding("bot-1", {"github:acme/widgets#8": 1}) == 0

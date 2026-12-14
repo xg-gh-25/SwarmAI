@@ -20,9 +20,10 @@ policy yet:
   person's own direct message automatic; ``send_reply`` the person's; both escalations),
   last: a seed that fails before it removes the folder it made, so the next one tries again.
 
-The goal is the person's words: until they write it on the Bot page the Bot is
-``not_started`` and never wakes (``runner.bot_status``). A Bot whose policy exists is the
-person's: deleting its folder does not bring the template back.
+The goal is the person's words when they write one on the Bot page; until then the Bot
+works to its default goal, its definition's ``keeps`` line (``research.goal_line``). A Bot
+whose policy exists is the person's: deleting its folder does not bring the template
+back.
 
 Public: ``INBOX_BOT``, ``DEFAULT_POLICY``, ``template_dir``, ``definition_bytes``,
 ``seed_inbox_bot``.
@@ -136,5 +137,5 @@ def seed_inbox_bot(workspace: Path, calendar: Optional[bool] = None) -> Optional
         except OSError:
             logger.warning("bots: the half-made Inbox Bot folder could not be removed")
         raise
-    logger.info("bots: the Inbox Bot was created from its template; it starts once its goal is set")
+    logger.info("bots: the Inbox Bot was created from its template")
     return "created"

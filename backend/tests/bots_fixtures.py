@@ -85,6 +85,13 @@ class FakeAdapter:
         self.pending_calls += 1
         return list(self.threads), self.cursor
 
+    async def connect(self):
+        return None
+
+    async def outstanding(self, bot_id, cursor):
+        """Its threads are outstanding until a wake saved the cursor ``pending`` gives."""
+        return 0 if cursor == self.cursor else len(self.threads)
+
     async def personal_facts(self, thread, kinds):
         return [p for p in self.personal if p.kind in kinds]
 

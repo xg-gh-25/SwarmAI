@@ -8,7 +8,7 @@ Server with ``options["hostname"]`` passed as ``--hostname``, request bodies on 
 shas, constant names). ``READ_TOOLS`` / ``WRITE_TOOLS`` name each endpoint family a call
 may use; anything else is refused by the adapter itself.
 
-**Discovery** (``poll`` and ``pending``): open and recently merged pull requests (the last
+**Discovery** (``outstanding`` and ``pending``): open and recently merged pull requests (the last
 ``merged_lookback_hours``, default 72) that are ``review-requested:@me`` or
 ``reviewed-by:@me`` (GitHub drops a reviewer from the first once they review, and a later
 push still needs its review), kept only for the repositories the person
@@ -19,7 +19,7 @@ raises: it never reads as "nothing new".
 
 **One thread per (pull request, head sha).** The change id is ``<owner>/<repo>#<n>``; the
 thread id ``github:<change>@<revision>``. The **revision** is an integer this adapter
-assigns, in its own poll state (app data, ``state/bots_review/github-<host>.json``), the
+assigns, in its own read state (app data, ``state/bots_review/github-<host>.json``), the
 first time ``pending`` hands out a head sha of that pull request: one more than the
 highest revision it gave that pull request before, and one more than the caller's cursor
 for it if that is higher (so a lost state file never numbers a new head at or below a
@@ -33,11 +33,13 @@ commit count repeats across a force-push, which would hide the new head. The hea
 travels in ``ref["sha"]`` and every later call works on exactly that sha.
 
 **Stable** (§3.7): a pull request is merged, or its head sha has not changed for
-``STABLE_AFTER_S`` (10 minutes) since this adapter first saw it as the head. ``poll``
-returns True when a stable head appeared that no earlier poll reported; ``pending``
-returns the stable heads whose revision is newer than the cursor's, and on a first run
+``STABLE_AFTER_S`` (10 minutes) since this adapter first saw it as the head. ``pending``
+returns the stable heads whose revision is newer than the cursor's, and ``outstanding``
+counts them (the same choice, without the file lists: design
+2026-12-14-bots-restart-reconcile R1; nothing here records what a Bot was woken for);
+``connect`` reads who ``gh`` is signed in as, and on a first run
 (cursor None) only pull requests merged or updated in the 24 hours before the Bot's
-first wake (its time is kept in the poll state, so a later wake with the cursor still
+first wake (its time is kept in the read state, so a later wake with the cursor still
 None measures from it too): an older head
 is recorded as that Bot's baseline, so a later wake skips it too until it changes.
 
@@ -281,7 +283,7 @@ class _Plan:
 
 def _accepted_scope(bot_id: Optional[str]) -> frozenset[str]:
     """The repositories accepted for review (lower-cased ``owner/repo``): one Bot's, or with
-    None every Bot's (``poll`` reads the queue once for all of them)."""
+    None every Bot's."""
     from core.bots import store
     if bot_id is not None:
         ids = [bot_id]
@@ -530,7 +532,7 @@ class GitHubReviewSource:
                     break
         return hits
 
-    # -- poll state -----------------------------------------------------------------
+    # -- read state -----------------------------------------------------------------
 
     def _state_file(self) -> Path:
         if self._state_path is None:
@@ -553,7 +555,7 @@ class GitHubReviewSource:
                 path.rename(path.with_name(f"{path.name}.corrupt-{stamp}"))
             except OSError:
                 pass
-            logger.warning("github review source: poll state unreadable (%s); starting a fresh one", type(exc).__name__)
+            logger.warning("github review source: read state unreadable (%s); starting a fresh one", type(exc).__name__)
             return {"prs": {}}
         if not isinstance(data, dict) or not isinstance(data.get("prs"), dict):
             return {"prs": {}}
@@ -605,24 +607,10 @@ class GitHubReviewSource:
 
     # -- the §8 contract ----------------------------------------------------------------
 
-    async def poll(self, stable_after_s: Optional[float] = None) -> bool:
-        wait = STABLE_AFTER_S if stable_after_s is None else float(stable_after_s)
-        scope = self._scope(None)
-        if not scope:
-            return False
-        async with self._lock:
-            state = await asyncio.to_thread(self._load_state)
-            observed = await self._observe(state, scope)
-            now = self._now()
-            new = False
-            # each wait keeps its own record: a Bot that waits longer is woken at its own wait
-            mark = "reported" if wait == STABLE_AFTER_S else f"reported_{int(wait)}"
-            for _change, snap, entry in observed:
-                if self._stable(snap, entry, now, wait) and entry.get(mark) != snap["sha"]:
-                    entry[mark] = snap["sha"]
-                    new = True
-            await asyncio.to_thread(self._save_state, state)
-        return new
+    async def connect(self) -> None:
+        """Read who ``gh`` is signed in as (module docstring): raises ``SourceAuthError``
+        with ``gh auth login`` as the fix when it is not."""
+        await self._whoami()
 
     async def _reviewed_by_me(self, repo: str, number: int, sha: str) -> bool:
         """Whether the person has a review (pending or submitted) on commit *sha*."""
@@ -630,20 +618,20 @@ class GitHubReviewSource:
         reviews = await self._paged("reviews", f"repos/{repo}/pulls/{number}/reviews")
         return any(r.get("commit_id") == sha and self._is_me(r.get("user")) for r in reviews)
 
-    async def pending(self, bot_id: str, cursor: Any, *,
-                      stable_after_s: Optional[float] = None) -> tuple[list[BotThread], Any]:
-        wait = STABLE_AFTER_S if stable_after_s is None else float(stable_after_s)
+    async def _chosen(self, bot_id: str, cursor: Any, wait: float) -> list[tuple[str, dict, int]]:
+        """``(change, snapshot, revision)`` of each stable head newer than *cursor*'s, for
+        this Bot (``pending``, ``outstanding``). Updates and saves the read state."""
         scope = self._scope(bot_id)
         if not scope:
-            return [], cursor
+            return []
         first = cursor is None
         marks = cursor if isinstance(cursor, dict) else {}
         chosen = []
         async with self._lock:
             state = await asyncio.to_thread(self._load_state)
             now = self._now()
-            # the first run's window is measured from this Bot's first wake, not from each
-            # wake while its cursor is still None (a wake can come a day later); a wake with
+            # the first run's window is measured from this Bot's first read, not from each
+            # read while its cursor is still None (a wake can come a day later); a read with
             # a cursor ends the first run, so a cursor back at None starts a new window
             first_runs = state.get("first_run")
             if not isinstance(first_runs, dict):
@@ -655,15 +643,18 @@ class GitHubReviewSource:
                 started = now
             observed = await self._observe(state, scope)
             for change, snap, entry in observed:
+                # what an earlier build kept of what it woke the Bots for: no longer read
+                for mark in [k for k in entry if k == "reported" or k.startswith("reported_")]:
+                    entry.pop(mark, None)
                 baseline = entry.setdefault("baseline", {})
                 reviewed = max(_int(marks.get(f"{SOURCE}:{change}")), _int(baseline.get(bot_id)))
                 if first:
                     at = parse_time(snap["merged_at"] if snap["merged"] else snap["updated_at"])
                     if at is None or (started - at).total_seconds() > FIRST_RUN_S:
                         # older than the first run looks: this head counts as seen by this
-                        # Bot, so a later wake (the cursor no longer None) skips it too. Checked
-                        # before stability: an open head is never stable on the wake that
-                        # first sees it, and that wake may be this Bot's only first run
+                        # Bot, so a later read (the cursor no longer None) skips it too. Checked
+                        # before stability: an open head is never stable on the read that
+                        # first sees it, and that read may be this Bot's only first run
                         baseline[bot_id] = max(_int(baseline.get(bot_id)),
                                                self._revision(entry, snap["sha"], reviewed))
                         continue
@@ -671,7 +662,7 @@ class GitHubReviewSource:
                     continue
                 if reviewed and not entry.get("revs") and \
                         await self._reviewed_by_me(snap["repo"], snap["number"], snap["sha"]):
-                    # the poll state was lost or forgotten, and this head already has the
+                    # the read state was lost or forgotten, and this head already has the
                     # person's review: it is the revision the cursor names, not a new one
                     entry["revs"] = {snap["sha"]: reviewed}
                 revision = self._revision(entry, snap["sha"], reviewed)
@@ -679,8 +670,20 @@ class GitHubReviewSource:
                     continue
                 chosen.append((change, snap, revision))
             await asyncio.to_thread(self._save_state, state)
+        return chosen
+
+    async def outstanding(self, bot_id: str, cursor: Any, *, follow: Optional[dict] = None,
+                          stable_after_s: Optional[float] = None) -> int:
+        """How many stable heads newer than *cursor*'s wait for this Bot (``_chosen``); this
+        source follows no comments, so *follow* adds none."""
+        wait = STABLE_AFTER_S if stable_after_s is None else float(stable_after_s)
+        return len(await self._chosen(bot_id, cursor, wait))
+
+    async def pending(self, bot_id: str, cursor: Any, *,
+                      stable_after_s: Optional[float] = None) -> tuple[list[BotThread], Any]:
+        wait = STABLE_AFTER_S if stable_after_s is None else float(stable_after_s)
         threads = []
-        for change, snap, revision in chosen:
+        for change, snap, revision in await self._chosen(bot_id, cursor, wait):
             files = await self._files(snap["repo"], snap["number"])
             threads.append(self._thread(change, snap, revision, files))
         return threads, cursor

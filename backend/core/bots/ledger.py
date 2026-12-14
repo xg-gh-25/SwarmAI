@@ -9,8 +9,13 @@ of another version is skipped by the reader, never fatal.
 
 Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
 
-- ``wake`` — one per wake that got past the status check:
-  ``wake`` (id), ``trigger`` ``{kind: input|timer|manual, value}``,
+- ``started`` — written by a wake that got past the status check before any of its work:
+  ``wake`` (id), ``trigger``. A ``started`` with no ``wake`` record of the same id after
+  it is a wake killed in the middle (the backend stopped): ``summary``'s ``interrupted``,
+  which the runtime wakes again at the next start (``{"kind": "resume"}``,
+  core/bots/triggers). It is neither a failure nor a success;
+- ``wake`` — one per wake that got past the status check, when it ends:
+  ``wake`` (id), ``trigger`` ``{kind: input|timer|manual|resume|loops, value}``,
   ``outcome`` ``quiet`` | ``done`` | ``failed``, ``reason`` (why it failed, or what was
   new), ``threads`` ``[{thread, input, external}]``, ``facts`` ``{thread: facts}``,
   ``context`` — what the research step's context held, every unit of it:
@@ -96,7 +101,9 @@ the same answers from the cache as from the whole file. A new reader of an old w
 field drops it from ``OLD_WAKE_DROPPED`` first.
 
 Public: ``VERSION``, ``ledger_path``, ``append_record``, ``read_ledger``, ``summary``,
-``snapshot``, ``derived``, ``summary_for``, ``FAILURE_STREAK``, ``OLD_WAKE_DROPPED``.
+``snapshot``, ``derived``, ``summary_for``, ``killed_in_a_row``, ``FAILURE_STREAK``,
+``KILLED_REASON``,
+``OLD_WAKE_DROPPED``.
 """
 from __future__ import annotations
 
@@ -114,9 +121,13 @@ logger = logging.getLogger(__name__)
 
 VERSION = 1
 KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed", "class_change",
-         "review", "follow")
-#: wakes failed in a row that make a Needs You BLOCKING item and the "failing" status
+         "review", "follow", "started")
+#: wakes failed in a row that make a Needs You BLOCKING item and the failure the Bot's
+#: status names (core.bots.runner)
 FAILURE_STREAK = 3
+#: the reason an earlier build recorded for a wake the backend's stop cancelled: such a wake
+#: was killed, not failed (``summary``'s streak skips it)
+KILLED_REASON = "the wake was cancelled before it ended"
 LAST_WAKES = 20
 
 
@@ -405,7 +416,9 @@ def summary(bot_id: str, records: Optional[list[dict]] = None,
             since: Optional[str] = None) -> dict:
     """What the page, the pre-check and Needs You read: the last wakes (newest first),
     each measure's series, the failure streak (failed wakes in a row, counting only those
-    after *since*: the person resuming the Bot starts it again), open items and
+    after *since*: the person resuming the Bot starts it again; a wake killed by a stop is
+    neither counted nor ends it), the wake a stop killed (``interrupted``: its ``started``
+    record, or None), open items and
     escalations, the saved input cursors, the last measured values, what the delivered
     messages told (``told``: thread -> facts sha), the last digest delivered and when the
     last timer wake was (``last_timer_at``)."""
@@ -428,10 +441,46 @@ def _copy(summary_: dict) -> dict:
     return out
 
 
+def _killed(record: dict) -> bool:
+    """A wake record an earlier build wrote for a wake the backend's stop cancelled."""
+    return record.get("outcome") == "failed" and record.get("reason") == KILLED_REASON
+
+
+def _interrupted(records: list[dict]) -> Optional[dict]:
+    """The newest ``started`` record when no ``wake`` record came after it and none has
+    its id: a wake a stop killed (module docstring)."""
+    started_at = wake_at = -1
+    ended: set = set()
+    for i, r in enumerate(records):
+        if r["kind"] == "started":
+            started_at = i
+        elif r["kind"] == "wake":
+            wake_at = i
+            ended.add(r.get("wake"))
+    if started_at < 0 or started_at < wake_at:
+        return None
+    started = records[started_at]
+    return None if started.get("wake") in ended else started
+
+
+def killed_in_a_row(records: list[dict]) -> int:
+    """How many wakes in a row were killed: the ``started`` records after the last ``wake``
+    record (one wake of a Bot runs at a time, so each one is a wake that never ended)."""
+    count = 0
+    for r in reversed(records):
+        if r["kind"] == "wake":
+            break
+        if r["kind"] == "started":
+            count += 1
+    return count
+
+
 def _summary(records: list[dict], since: Optional[str]) -> dict:
     wakes = [r for r in records if r["kind"] == "wake"]
     streak = 0
     for r in reversed(wakes):
+        if _killed(r):
+            continue        # killed, not failed: neither counted nor the streak's end
         if r.get("outcome") != "failed" or (since and str(r.get("at") or "") <= since):
             break
         streak += 1
@@ -470,6 +519,7 @@ def _summary(records: list[dict], since: Optional[str]) -> dict:
         "last_timer_at": next((r.get("at") for r in reversed(wakes)
                                if (r.get("trigger") or {}).get("kind") == "timer"), None),
         "last_wake_at": wakes[-1].get("at") if wakes else None,
+        "interrupted": _interrupted(records),
     }
 
 

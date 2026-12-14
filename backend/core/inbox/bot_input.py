@@ -6,6 +6,11 @@ backend that owns backend.json, never a Hive) registers three things with the Bo
 
 1. **The input adapter** (``core.bots.inputs``, kind ``inbox``), ``InboxAdapter``:
 
+   - ``connect()``: one read of the Inbox's store (the Inbox runner keeps its channels
+     connected and shows their health on their own cards);
+   - ``outstanding(bot_id, cursor)``: how many stored items are past the cursor, from the
+     items' ids and positions only (no excerpt, no model call): what wakes the Bot, so an
+     item a wake did not finish (it failed, or a restart killed it) wakes it again;
    - ``pending(bot_id, cursor)``: the threads with an item stored since the cursor (a
      ``{"at", "id"}`` position in the items' stored order; the first time, the last
      ``FIRST_LOOKBACK``), at most ``MAX_THREADS`` per wake, one ``BotThread`` per
@@ -205,11 +210,28 @@ def _automatic(meta: dict) -> bool:
 class InboxAdapter:
     """The Inbox's side of the Bot input contract (module docstring)."""
 
-    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+    async def connect(self) -> None:
+        """One read of the Inbox's store (module docstring); raises when it cannot be read."""
         from database import db
+        await db.inbox_items_seen_after(store.ts(store.now()), "", 1)
+
+    @staticmethod
+    def _position(cursor: Any) -> tuple[str, str]:
+        """Where the Bot's cursor stands: its saved position, or ``FIRST_LOOKBACK`` back."""
         after_at, after_id = _read_cursor(cursor)
         if after_at is None:
-            after_at, after_id = store.ts(store.now() - FIRST_LOOKBACK), ""
+            return store.ts(store.now() - FIRST_LOOKBACK), ""
+        return after_at, after_id
+
+    async def outstanding(self, bot_id: str, cursor: Any) -> int:
+        """How many items are past the Bot's cursor (module docstring)."""
+        from database import db
+        after_at, after_id = self._position(cursor)
+        return len(await db.inbox_items_seen_after(after_at, after_id, PENDING_ROWS))
+
+    async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]:
+        from database import db
+        after_at, after_id = self._position(cursor)
         rows = await db.inbox_items_seen_after(after_at, after_id, PENDING_ROWS)
         keys: list[tuple[str, str]] = []
         last: Optional[dict] = None

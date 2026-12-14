@@ -5,12 +5,13 @@ What is tested:
   ``SHIPPED __``, a change listed twice as reviewer and watcher), and raises on an unknown table, a row with the wrong cell count,
   a missing ``cr_count`` and a row count that differs from it; a page with no table is
   empty only when ``cr_count`` is 0;
-- ``poll``/``pending``: a revision is pending when merged, or unchanged since the previous
-  read and last updated >= 10 minutes ago; ``poll`` reports a stable revision once; a new
-  revision is pending again once stable; the cursor filters per change and comes back
-  unchanged; the first run looks back 24 hours, per Bot (a Bot enabled days after the
-  source started polling still gets nothing older); ``options.packages`` filters; the
-  poll state lives in the app data dir;
+- ``outstanding``/``pending``: a revision is pending when merged, or unchanged since the
+  previous read and last updated >= 10 minutes ago; ``outstanding`` counts a stable
+  revision until the Bot's cursor is past it (it keeps no record of what it reported); a
+  new revision is pending again once stable; the cursor filters per change and comes back
+  unchanged; the first run looks back 24 hours, per Bot (a Bot enabled days after another
+  Bot's first read still gets nothing older); ``options.packages`` filters; the read
+  state lives in the app data dir and drops what an earlier build reported;
 - ``fetch`` writes exactly §8's layout from the review page (§9.1): ``diff.patch`` from
   ``packageDiffs``, each package's files at the tip commit of the snapshot entry named
   for it, ``comments.json`` from ``allComments`` of the reviewed revision and earlier
@@ -40,7 +41,7 @@ What is tested:
 - the person's own changes (``own_changes``): the own queue page's table (no Author
   column) parses; off, only the reviewer queue is read (no own-page call, and the call
   check refuses one); on, both pages are read and a change in both is one thread; an own
-  page that cannot be parsed or is a login page raises in ``poll`` and ``pending``; the
+  page that cannot be parsed or is a login page raises in ``outstanding`` and ``pending``; the
   call check admits the own page only with the options' alias and host and exactly the
   queue's query parameters; ``set_alias`` with it on reads both pages before saving.
 Methodology: a fake MCP client answering in §9 / §9.1's shapes, with made-up ids and the
@@ -308,7 +309,7 @@ def test_queue_count_mismatch_raises():
 async def test_unknown_queue_page_is_an_error_not_nothing_new(source, server):
     server.queue = "<html>maintenance</html>"
     with pytest.raises(QueueFormatError):
-        await source.poll()
+        await source.outstanding("bot1", None)
     with pytest.raises(QueueFormatError):
         await source.pending("bot1", None)
 
@@ -318,10 +319,11 @@ async def test_unknown_queue_page_is_an_error_not_nothing_new(source, server):
 async def test_open_revision_becomes_pending_once_stable(source, server, clock):
     server.add_change("CR-100000001", 2, updated=NOW - 1200)
     server.queue = page([row("CR-100000001", 2)])
-    assert await source.poll() is False             # first sight: not yet seen unchanged
+    assert await source.outstanding("bot1", None) == 0      # first sight: not yet seen unchanged
     clock.t += 300
-    assert await source.poll() is True              # same revision, 25 minutes old
-    assert await source.poll() is False             # reported once
+    assert await source.outstanding("bot1", None) == 1      # same revision, 25 minutes old
+    assert await source.outstanding("bot1", None) == 1      # still: no wake handled it yet
+    assert await source.outstanding("bot1", {"crux:CR-100000001": 2}) == 0   # past the cursor
     threads, cursor = await source.pending("bot1", None)
     assert [t.id for t in threads] == ["crux:CR-100000001@2"]
     t = threads[0]
@@ -336,11 +338,11 @@ async def test_open_revision_becomes_pending_once_stable(source, server, clock):
 async def test_recently_updated_revision_is_not_stable(source, server, clock):
     server.add_change("CR-100000001", 1, updated=NOW - 120)
     server.queue = page([row("CR-100000001", 1)])
-    await source.poll()
+    await source.outstanding("bot1", None)
     clock.t += 300                                   # seen twice, but updated 7 minutes ago
-    assert await source.poll() is False
+    assert await source.outstanding("bot1", None) == 0
     clock.t += 300
-    assert await source.poll() is True
+    assert await source.outstanding("bot1", None) == 1
 
 
 async def test_merged_is_pending_at_once_and_cursor_filters(source, server):
@@ -356,9 +358,9 @@ async def test_merged_is_pending_at_once_and_cursor_filters(source, server):
 async def test_new_revision_is_reviewed_again_after_it_settles(source, server, clock):
     server.add_change("CR-100000001", 1, updated=NOW - 1200)
     server.queue = page([row("CR-100000001", 1)])
-    await source.poll()
+    await source.outstanding("bot1", None)
     clock.t += 300
-    assert await source.poll() is True
+    assert await source.outstanding("bot1", None) == 1
     cursor = {"crux:CR-100000001": 1}
     server.add_change("CR-100000001", 2, updated=clock.t)
     server.queue = page([row("CR-100000001", 2)])
@@ -401,12 +403,18 @@ async def test_package_filter(server, clock, tmp_path):
     assert [t.id for t in threads] == ["crux:CR-100000007@1"]
 
 
-async def test_poll_state_lives_in_app_data(source, server, tmp_path):
+async def test_read_state_lives_in_app_data_and_drops_what_was_reported(source, server, tmp_path):
+    path = tmp_path / "appdata" / f"crux-state-{ALIAS}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # what an earlier build kept of what it woke the Bots for
+    path.write_text(json.dumps({"reported": {"CR-100000001": 1}, "replied": {"CR-1": ["r1p1"]},
+                                "since": NOW, "seen": {}}))
     server.add_change("CR-100000001", 1, updated=NOW - 1200)
     server.queue = page([row("CR-100000001", 1)])
-    await source.poll()
-    state = json.loads((tmp_path / "appdata" / f"crux-state-{ALIAS}.json").read_text())
+    await source.outstanding("bot1", None)
+    state = json.loads(path.read_text())
     assert state["seen"] == {"CR-100000001": 1}
+    assert not {"reported", "replied", "since", "reported_by_wait"} & set(state)
     from config import get_app_data_dir
     assert crux._default_state_dir() == get_app_data_dir() / "bots" / "review_sources"
 
@@ -755,7 +763,9 @@ async def test_write_scope_pins_the_threads_revision_and_drafts_only(source, ser
 async def test_expired_login_is_a_source_auth_error_with_the_fix(source, server):
     server.auth_expired = True
     with pytest.raises(SourceAuthError) as err:
-        await source.poll()
+        await source.outstanding("bot1", None)
+    with pytest.raises(SourceAuthError):
+        await source.connect()
     assert err.value.fix == AUTH_FIX == "run mwinit -f"
 
 
@@ -771,7 +781,7 @@ async def test_server_error_status_with_expired_token_is_an_auth_error(source, s
         return wrap({"content": {"status": "error", "content": "401 Unauthorized: token expired"}})
     monkeypatch.setattr(server, "call_tool", expired)
     with pytest.raises(SourceAuthError) as err:
-        await source.poll()
+        await source.outstanding("bot1", None)
     assert err.value.fix == "run mwinit -f"
 
 
@@ -784,7 +794,9 @@ async def test_alias_and_host_come_from_the_options_only(server, tmp_path, monke
         src = CruxReviewSource(options, client=server, state_dir=tmp_path)
         assert src.configured() is False
         with pytest.raises(SourceUnavailable, match="alias or review host"):
-            await src.poll()
+            await src.outstanding("bot1", None)
+        with pytest.raises(SourceUnavailable, match="alias or review host"):
+            await src.connect()
     assert server.calls == []
     assert CruxReviewSource(OPTIONS, client=server, state_dir=tmp_path).configured() is True
 
@@ -842,7 +854,7 @@ async def test_watcher_duplicate_is_one_thread(source, server):
 async def test_first_run_floor_is_per_bot(source, server, clock):
     server.add_change("CR-100000004", 1, merged=True, updated=NOW + 24 * 3600)    # 96 h before the wake
     server.queue = page([])
-    await source.poll()                              # the source has been polling since NOW
+    await source.outstanding("bot1", None)           # another Bot has been reading since NOW
     clock.t = NOW + 5 * 86400
     server.queue = page([row("CR-100000004", 1, "SHIPPED")])
     threads, _ = await source.pending("new-bot", None)
@@ -1491,7 +1503,7 @@ async def test_own_changes_off_reads_the_reviewer_queue_only(source, server):
     server.add_change("CR-100000011", 1, merged=True, updated=NOW - 60)
     server.own_queue = own_page([own_row("CR-100000011", 1)])
     assert (await source.pending("bot1", None))[0] == []
-    await source.poll()
+    await source.outstanding("bot1", None)
     reads = _queue_reads(server)
     assert len(reads) == 2 and all("/reviews/to-user/" in u for u in reads)
     # anything but a true value leaves it off
@@ -1525,9 +1537,9 @@ async def test_own_rows_follow_the_package_filter_and_stability(server, clock, t
     server.add_change("CR-100000014", 1, updated=NOW - 1200, packages=("PkgB",),
                       files=(("PkgB", "a.txt", "MODIFIED"),))
     server.own_queue = own_page([own_row("CR-100000013", 1), own_row("CR-100000014", 1, "OPEN")])
-    assert await src.poll() is False                  # first sight of an open revision
+    assert await src.outstanding("bot1", None) == 0   # first sight of an open revision
     clock.t += 300
-    assert await src.poll() is True
+    assert await src.outstanding("bot1", None) == 1
     threads, _ = await src.pending("bot1", None)
     assert [t.id for t in threads] == ["crux:CR-100000014@1"]
 
@@ -1543,7 +1555,7 @@ async def test_an_own_page_that_cannot_be_read_raises(server, clock, tmp_path, b
     server.queue = page([row("CR-100000010", 1, "SHIPPED")])
     server.own_queue = bad
     with pytest.raises(error):
-        await src.poll()
+        await src.outstanding("bot1", None)
     with pytest.raises(error):
         await src.pending("bot1", None)
 

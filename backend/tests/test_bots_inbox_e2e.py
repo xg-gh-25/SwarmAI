@@ -61,7 +61,11 @@ async def test_dm_from_colleague_wakes_bot_drafts_and_sends_one_self_dm(tmp_path
     research_calls = bf.install_research(monkeypatch, research)
     drafter_prompts = ib.fake_drafter(monkeypatch)
 
-    # the pull stores the DM: the Inbox Bot wakes on its own
+    # the pull stores the DM: with the Bot runtime up, its hint checks the Inbox Bot, whose
+    # cursor the new item is past, and the Bot wakes on its own
+    from core.bots import triggers
+    monkeypatch.setitem(triggers._state, "ready", True)
+    monkeypatch.setattr(triggers, "_checked", {})
     counts = await inbox_runner.ingest(row, ib.ME, SourceCategory.CONVERSATION, [colleague_msg])
     assert counts["stored"] == 1
     await ib.settle()

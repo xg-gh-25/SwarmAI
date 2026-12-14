@@ -75,12 +75,12 @@ def test_the_person_changes_a_bot_and_reads_its_page(client):
     assert r.status_code == 200 and set(r.json()["scripts"]) == {"handled_share"}
     executor.record(BOT, "wake", wake="w1", outcome="done", measures={"handled_share": 0.4})
     page = c.get(f"/api/bots/{BOT}").json()
-    assert page["status"] == "idle" and page["runtime"] == "local"
+    assert page["status"] == "online" and page["runtime"] == "local"
     assert page["goal"]["said"].startswith("Nobody") and page["policy"]["act"]["send_reply"] == "person"
     assert page["summary"]["measures"]["handled_share"][0]["value"] == 0.4
     assert page["summary"]["last_wakes"][0]["wake"] == "w1"
     assert c.post(f"/api/bots/{BOT}/pause").json()["status"] == "paused"
-    assert c.post(f"/api/bots/{BOT}/resume").json()["status"] == "idle"
+    assert c.post(f"/api/bots/{BOT}/resume").json()["status"] == "online"
     assert c.get("/api/bots").json()[0]["id"] == BOT
     assert c.get("/api/bots/no-such").status_code == 404
     # Brain visibility, default owner-only
@@ -92,25 +92,21 @@ def test_the_person_changes_a_bot_and_reads_its_page(client):
     assert c.put("/api/bots/brain-visibility/Alpha", json={"visibility": "public"}).status_code == 422
 
 
-def test_resuming_a_bot_wakes_it_once_on_each_input_it_wakes_on(client, monkeypatch):
-    """What came in while a Bot was paused or stopped was reported by its inputs then and
-    is not reported again: resuming wakes it once per input it wakes on, pausing never."""
+def test_resuming_a_bot_asks_the_runtime_to_check_it_now(client, monkeypatch):
+    """What came in while a Bot was paused is past its cursor: resuming asks the runtime to
+    check that Bot at once (a hint; its next check finds the same work), pausing never."""
     from core.bots import triggers
-    from core.bots.definition import load_bot
     c, ws = client
-    woken = []
-    monkeypatch.setattr(triggers, "request_wake", lambda bot_id, trigger, hosted=False: woken.append((bot_id, trigger)))
-    defn = load_bot(ws, BOT)
-    expected = [(BOT, {"kind": "input", "value": k}) for k in defn.inputs if defn.wakes_on_input(k)]
-    assert expected, "the fixture Bot wakes on an input"
+    asked = []
+    monkeypatch.setattr(triggers, "check_now", lambda kind=None, bot_id=None: asked.append((kind, bot_id)))
     assert c.post(f"/api/bots/{BOT}/pause").status_code == 200
-    assert woken == []
+    assert asked == []
     assert c.post(f"/api/bots/{BOT}/resume").status_code == 200
-    assert woken == expected
-    # a wake that cannot be requested leaves the resume standing
+    assert asked == [(None, BOT)]
+    # a check that cannot be asked for leaves the resume standing
     def broken(*_a, **_k):
         raise RuntimeError("no loop")
-    monkeypatch.setattr(triggers, "request_wake", broken)
+    monkeypatch.setattr(triggers, "check_now", broken)
     c.post(f"/api/bots/{BOT}/pause")
     assert c.post(f"/api/bots/{BOT}/resume").status_code == 200 and not store.is_paused(BOT)
 

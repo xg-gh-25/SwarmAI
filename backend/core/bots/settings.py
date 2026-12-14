@@ -53,7 +53,8 @@ async def set_crux_source(alias: str, host: str, own_changes: Optional[bool]) ->
     from core.bots.review_sources import crux
     options = await crux.set_alias(alias, host=host, own_changes=own_changes)
     # the read just made worked: the live source is healthy (a login failure reported
-    # earlier is over; a poll still running with the old options reports none, triggers)
+    # earlier is over; a read still running with the old options reports none,
+    # inputs.is_registered)
     if isinstance(inputs.review_sources().get(crux.SOURCE), crux.CruxReviewSource):
         inputs.report_health(inputs.CODE_REVIEW, crux.SOURCE, True)
     return options

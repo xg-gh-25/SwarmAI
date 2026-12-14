@@ -13,7 +13,7 @@ What is tested:
   cannot read, an expired login (its fix in the reason) and an unexpected error all answer
   422 with a reason, never 500, and save nothing; a server that cannot start or answers with
   an error is said in fixed words, never its local paths or its answer's text;
-- a poll still running on the replaced adapter reports no health over the new options;
+- a read still running on the replaced adapter reports no health over the new options;
 - ``GET /api/bots/review-sources`` lists every registered source with whether it is set up
   and its last health report, and never an option such as the alias or host (the crux
   row's ``own_changes`` is the one option it reports).
@@ -196,14 +196,11 @@ def test_a_server_error_answer_is_said_in_fixed_words(client, server, state, mon
     assert "/srv/x" not in r.json()["detail"]["message"]
 
 
-def test_a_poll_replaced_while_it_ran_reports_nothing(registered, monkeypatch):
-    """set_alias re-registers crux while a poll with the old options may still run: that
-    poll's failure must not come back over the new options' health."""
+def test_a_read_replaced_while_it_ran_reports_nothing(registered, monkeypatch):
+    """set_alias re-registers crux while a read with the old options may still run: that
+    read's failure must not come back over the new options' health."""
     import asyncio
-    from core.bots import triggers
     from core.inbox.sources.base import SourceAuthError
-    monkeypatch.setattr(triggers, "_polled", {})
-    monkeypatch.setattr(triggers, "_inputs_read", lambda: {inputs.CODE_REVIEW})
     monkeypatch.setattr(github.shutil, "which", lambda name: None)
 
     class New:
@@ -213,26 +210,18 @@ def test_a_poll_replaced_while_it_ran_reports_nothing(registered, monkeypatch):
             return True
 
     class Old(New):
-        async def poll(self):
+        async def outstanding(self, bot_id, cursor, **kw):
             inputs.register_review_source(crux.SOURCE, New())     # replaced meanwhile
             raise SourceAuthError("login expired", fix=crux.AUTH_FIX)
 
     inputs.register_review_source(crux.SOURCE, Old())
-    assert asyncio.run(triggers.poll_inputs(0.0)) == []
+    assert asyncio.run(inputs.REVIEW_SOURCES.outstanding("bot", {})) == 0
     assert [h for h in inputs.health() if h["source"] == crux.SOURCE] == []
 
 
-def test_a_poll_replaced_while_it_ran_still_wakes_on_what_it_found(registered, monkeypatch):
+def test_a_read_replaced_while_it_ran_still_counts_what_it_found(registered, monkeypatch):
     import asyncio
-    from core.bots import triggers
-    monkeypatch.setattr(triggers, "_polled", {})
-    monkeypatch.setattr(triggers, "_inputs_read", lambda: {inputs.CODE_REVIEW})
     monkeypatch.setattr(github.shutil, "which", lambda name: None)
-    woken = []
-
-    async def wake_input(kind):
-        woken.append(kind)
-    monkeypatch.setattr(triggers, "_wake_input", wake_input)
 
     class New:
         POLL_EVERY_S = 300
@@ -241,13 +230,12 @@ def test_a_poll_replaced_while_it_ran_still_wakes_on_what_it_found(registered, m
             return True
 
     class Old(New):
-        async def poll(self):
+        async def outstanding(self, bot_id, cursor, **kw):
             inputs.register_review_source(crux.SOURCE, New())     # replaced meanwhile
-            return True                                         # and it found a new revision
+            return 1                                            # and it found a new revision
 
     inputs.register_review_source(crux.SOURCE, Old())
-    assert asyncio.run(triggers.poll_inputs(0.0)) == [inputs.CODE_REVIEW]
-    assert woken == [inputs.CODE_REVIEW]
+    assert asyncio.run(inputs.REVIEW_SOURCES.outstanding("bot", {})) == 1
     assert [h for h in inputs.health() if h["source"] == crux.SOURCE] == []
 
 

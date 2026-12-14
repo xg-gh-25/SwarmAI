@@ -59,6 +59,9 @@ TIMEOUT_S = 20.0
 #: a pulled record larger than this is not taken
 MAX_RECORD_BYTES = 64 * 1024
 PULLED_KINDS = ("wake", "open", "close", "remind", "escalation")
+#: the records a hosted wake keeps for itself: its ``started`` record (the machine resumes a
+#: wake it killed, core/bots/triggers), never taken and never a warning
+LOCAL_KINDS = ("started",)
 #: how many days of open-loop reminders the package carries (``state.reminds``)
 REMIND_DAYS = 2
 #: fields a pulled record may not set: this machine's own
@@ -76,8 +79,8 @@ def _workspace() -> Path:
 # ── the package ──────────────────────────────────────────────────────────────
 
 def package(workspace: Path, bot_id: str, after: int, lease_until: float) -> Optional[dict]:
-    """The package for the machine, or None when the Bot cannot be sent (no policy,
-    goal or accepted SOP, or a protected record -- its definition's runtime included --
+    """The package for the machine, or None when the Bot cannot be sent (no policy or
+    accepted SOP, or a protected record -- its definition's runtime included --
     holds what the Bots page did not write, ``record_hashes.changed``: read after the
     files, so what is sent was checked). Blocking."""
     from core.bots import ledger, record_hashes, store
@@ -85,9 +88,11 @@ def package(workspace: Path, bot_id: str, after: int, lease_until: float) -> Opt
     from core.bots.policy import policy_to_dict
     defn = load_bot(workspace, bot_id)
     policy = store.get_policy(bot_id)
-    goal = store.get_goal(bot_id)
+    # the person's goal, or "" when they set none: the Bot works to its definition's keeps
+    # line there too (research.goal_line)
+    goal = (store.get_goal(bot_id) or {}).get("said", "")
     sop = (store.get_accepted(bot_id).get("sop") or {}).get("text")
-    if defn.problems or policy is None or goal is None or not sop:
+    if defn.problems or policy is None or not sop:
         return None
     paused = store.is_paused(bot_id)
     try:
@@ -100,8 +105,11 @@ def package(workspace: Path, bot_id: str, after: int, lease_until: float) -> Opt
         "v": 1, "bot": bot_id, "lease_until": float(lease_until),
         "definition": {"name": defn.name, "keeps": defn.keeps, "inputs": list(defn.inputs),
                        "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers]},
-        "policy": policy_to_dict(policy), "goal": goal["said"], "sop": sop,
+        "policy": policy_to_dict(policy), "goal": goal, "sop": sop,
         "paused": paused,
+        # when the person last resumed it: the machine ends a start's hold on it then
+        # (core/bots/triggers ``_still_held``)
+        "resumed_at": store.resumed_at(bot_id) or "",
         "failing": summary["failure_streak"] >= ledger.FAILURE_STREAK,
         "state": {"open_items": [_strip(r) for r in summary["open_items"]],
                   "open_escalations": [_strip(r) for r in summary["open_escalations"]],
@@ -243,6 +251,8 @@ def _append_pulled(workspace: Path, bot_id: str, rows: list, after: int, locatio
     known_here = {str(r.get("item")) for r in opened} - opened_there
     for raw in sorted((r for r in rows if isinstance(r, dict) and isinstance(r.get("seq"), int)),
                       key=lambda r: r["seq"]):
+        if raw.get("kind") in LOCAL_KINDS:
+            continue
         got = clean_record(raw, top, opened_there)
         if got is not None and got[1] == "open" and str(got[2].get("item")) in known_here:
             got = None
@@ -426,7 +436,7 @@ async def sync_all(workspace: Optional[Path] = None) -> list[dict]:
             if not defn.problems and defn.runtime_home not in ("", "local") and policy is not None:
                 got = await runtime.check_home(bot_id, defn, policy)
                 status = await executors.run_in("bots", runner.bot_status, ws, bot_id, defn)
-                if status.state in (runner.IDLE, runner.PAUSED, runner.FAILING):
+                if status.state in (*runner.RUNNABLE, runner.PAUSED):
                     check = status.home
                 # a check that could not be made now says nothing about the place
                 hold = not got.accepted and bool(got.unmet) and set(got.unmet) <= runtime.TRANSIENT

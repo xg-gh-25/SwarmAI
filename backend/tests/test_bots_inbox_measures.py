@@ -93,7 +93,7 @@ async def test_bot_page_shows_report_and_all_measures(tmp_path, monkeypatch):
 
 async def test_owner_actions_write_feedback_with_facts(monkeypatch):
     from core.bots import triggers
-    monkeypatch.setattr(triggers, "input_event", lambda kind: None)
+    monkeypatch.setattr(triggers, "check_now", lambda kind: None)
     await fx.clear()
     fake = fx.install(fx.FakeSource())
     row = await fx.add_source()

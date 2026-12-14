@@ -112,7 +112,7 @@ describe('a collapsed Bot row is one line: its status dot, its name and what wai
     const row = await screen.findByTestId('bots-item-mail-bot');
     expect(within(row).getByTestId('bots-row-count-mail-bot').textContent).toBe('3');
     expect(row.textContent).toBe('Mail Bot3');
-    expect(within(row).getByTestId('bots-row-dot-mail-bot').getAttribute('data-status')).toBe('idle');
+    expect(within(row).getByTestId('bots-row-dot-mail-bot').getAttribute('data-status')).toBe('online');
   });
 
   it('an unknown count shows no number', async () => {
@@ -120,7 +120,7 @@ describe('a collapsed Bot row is one line: its status dot, its name and what wai
     renderBots();
     const row = await screen.findByTestId('bots-item-mail-bot');
     expect(within(row).queryByTestId('bots-row-count-mail-bot')).toBeNull();
-    expect(within(row).getByTestId('bots-row-dot-mail-bot').getAttribute('aria-label')).toBe('Working');
+    expect(within(row).getByTestId('bots-row-dot-mail-bot').getAttribute('aria-label')).toBe('Online');
   });
 
   it('colours the dot by what the status means: grey when it is simply not running', async () => {
@@ -128,6 +128,26 @@ describe('a collapsed Bot row is one line: its status dot, its name and what wai
     renderBots();
     const dot = await screen.findByTestId('bots-row-dot-mail-bot');
     expect(dot.getAttribute('style')).toContain('--color-text-dim');
+  });
+
+  it.each([
+    ['connecting', '--color-text-dim', 'Connecting'], ['online', '--color-status-success', 'Online'],
+    ['working', '--color-status-success', 'Working'], ['offline', '--color-status-warning', 'Offline'],
+  ] as const)('a Bot that is %s has its own dot and words', async (status, colour, words) => {
+    serve([card(INBOX_BOT), card(OTHER, { status })], INBOX_BOT, OTHER);
+    renderBots();
+    const dot = await screen.findByTestId('bots-row-dot-mail-bot');
+    expect(dot.getAttribute('style')).toContain(colour);
+    expect(dot.getAttribute('aria-label')).toBe(words);
+  });
+
+  it('a Bot whose last wakes failed has a red dot, whatever its state', async () => {
+    serve([card(INBOX_BOT), card(OTHER, { status: 'online', status_params: { failed: 3, last_reason: 'x' } })],
+      INBOX_BOT, OTHER);
+    renderBots();
+    const dot = await screen.findByTestId('bots-row-dot-mail-bot');
+    expect(dot.getAttribute('style')).toContain('--color-status-error');
+    expect(dot.getAttribute('aria-label')).toBe('Online');
   });
 });
 

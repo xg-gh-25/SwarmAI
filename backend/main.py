@@ -1732,12 +1732,13 @@ async def lifespan(app: FastAPI):
         _attention_auto_task = asyncio.create_task(
             _attention_auto_loop(_attention_ws), name="attention-auto")
 
-    # ── Bots: each Bot's local-time timer (an input's own events wake its Bots from
-    # where the input stores them) — core/bots/triggers. Only the backend that owns
-    # backend.json: on the person's own machine (like the Inbox; no second backend acts as
-    # the person) it wakes their Bots and syncs the ones whose home is another machine
-    # (core/bots/hosting); on a Hive that stays (not an Elastic Workers microVM) it wakes
-    # only the Bots kept for the Host (core/bots/hosted) ──
+    # ── Bots: the one Bot runtime — core/bots/triggers. It brings every input online,
+    # resumes the wakes a stop killed and wakes each Bot on its outstanding work and its
+    # local-time timers; its start sequence runs in a task of its own (chat never waits).
+    # Only the backend that owns backend.json: on the person's own machine (like the Inbox;
+    # no second backend acts as the person) it wakes their Bots and syncs the ones whose
+    # home is another machine (core/bots/hosting); on a Hive that stays (not an Elastic
+    # Workers microVM) it wakes only the Bots kept for the Host (core/bots/hosted) ──
     _bots_timer_task: asyncio.Task | None = None
     from core.bots.triggers import hosted_mode as _bots_hosted_mode
     from core.bots.triggers import should_run as _bots_should_run

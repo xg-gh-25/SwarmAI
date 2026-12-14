@@ -95,12 +95,12 @@ def msg(external_id: str, at: datetime, text: str, *, author: str = "U_PRIYA",
 
 async def ingest(monkeypatch, messages):
     """One Inbox pull of *messages* through ``runner.ingest`` (triage faked, the Bots'
-    wake trigger recorded, not run)."""
+    check hint recorded, not run)."""
     from core.bots import triggers
     from core.inbox import runner as inbox_runner, triage
     from database import db
     events: list[str] = []
-    monkeypatch.setattr(triggers, "input_event", lambda kind: events.append(kind))
+    monkeypatch.setattr(triggers, "check_now", lambda kind: events.append(kind))
 
     async def fake_triage(candidates, context):
         return []
@@ -486,7 +486,7 @@ def test_a_thread_the_reader_always_fails_on_is_dropped_and_never_fails_the_bot(
     assert len(calls) == loops.READ_ATTEMPTS
     assert [r["change"] for w in records("wake") for r in w.get("loops") or []] == \
         ["not read", "not read", "dropped"]
-    assert runner.bot_status(ws, BOT).state == runner.IDLE
+    assert runner.bot_status(ws, BOT).state == runner.ONLINE
     assert all(w["outcome"] != "failed" for w in records("wake"))
 
 

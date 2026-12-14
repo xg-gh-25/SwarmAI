@@ -1,18 +1,48 @@
-"""What an input gives a Bot (design §4, §9): the contract an input adapter fulfils.
+"""What an input gives a Bot (design §4, §9; docs/design/2026-12-14-bots-restart-reconcile.md R1): the
+contract an input adapter fulfils.
 
 The runner, reader, research and executor never know which channel a thread came
 from. An input kind is declared here (``INPUT_KINDS``, so a definition can be checked
-before any adapter is loaded) and its adapter is registered by the code that owns the
-channel (``core.inbox.bot_input.install`` registers the Inbox's). With no adapter registered an input has nothing
-pending, so a Bot on it stays quiet.
+before any adapter is loaded; a kind added later is declared with ``declare_kind``) and
+its adapter is registered by the code that owns the channel
+(``core.inbox.bot_input.install`` registers the Inbox's). With no adapter registered an
+input has nothing pending, so a Bot on it stays quiet.
 
-An adapter answers four things:
+**One runtime for every Bot** (``core.bots.triggers``): it brings each input online,
+asks it how much work is outstanding for each Bot, and wakes a Bot that has some. A new
+kind of input implements only the contract below and gets online-first, restart resume,
+the status model and the default goal without code of its own:
 
-- ``pending(bot_id, cursor)`` -> ``(threads, cursor)``: the threads with something new
-  since *cursor* (the value it returned last time, kept in the Bot's ledger, None the
-  first time). The runner saves the new cursor unless the wake failed in its reader or
-  research step (then the next wake sees the same threads again); a wake that failed only
-  because another input could not be read still saves it;
+- ``connect()``: start its server or client and read who it is signed in as (one read):
+  the runtime calls it at every backend start and again before it calls an unhealthy
+  input healthy. It raises when the input cannot be read
+  (``core.inbox.sources.base.SourceAuthError`` with its ``fix`` for a sign-in the person
+  must renew); returning is healthy;
+- ``outstanding(bot_id, cursor)`` -> int: how many items are past this Bot's *cursor*, read
+  from the source's own list only (ids and versions: no content, no model call, cheap).
+  It is the wake decision: any input with ``outstanding > 0`` wakes the Bot;
+- ``pending(bot_id, cursor)`` -> ``(threads, cursor)``: those items with their content, the
+  wake's own work: the threads with something new since *cursor* (the value it returned
+  last time, kept in the Bot's ledger, None the first time). The runner saves the new
+  cursor unless the wake failed in its reader or research step (then the next wake sees
+  the same threads again); a wake that failed only because another input could not be
+  read still saves it.
+
+**The cursor is the Bot's**, kept in its ledger and moved only after an item was handled:
+no adapter keeps its own record of what it already woke a Bot for, so a wake that failed,
+was skipped or was killed leaves its work outstanding and the next check wakes the Bot
+again. ``cursor_for(kind, adapter, view)`` reads it from a ``BotView`` (the Bot's ledger
+records and summary): the newest saved cursor of that input, or what an adapter's
+optional ``cursor_of(view)`` builds from the same records (a review input's per-change
+cursor, ``ReviewSources.cursor_of``). The runner and the runtime both read it there, so
+what a wake takes up and what wakes the Bot are one answer.
+
+How often the runtime asks: ``POLL_EVERY_S`` of the adapter when it has one, else
+``CHECK_EVERY_S``; the code that stores an input's new items may ask for a check at once
+(``triggers.check_now``), a hint that is never the record.
+
+An adapter also answers:
+
 - ``personal_facts(thread, kinds)`` -> ``[PersonalFact]``: the person's own facts about a
   thread (``org-chart``, ``counterpart-history``), only of the kinds the policy lists;
   each one the executor puts into the research context is recorded in the ledger;
@@ -56,7 +86,7 @@ says which. A review input's thread is one revision of one change
 url}``, ``facts = {author, status, files, source, created_at}``, ``created_at`` the change's
 creation time as an ISO time when the source gives it, and ``title`` the change's title) and its adapter has, besides
 ``pending``: ``fetch(thread, into)``, ``post_drafts(thread, comments)`` (a list of
-``ReviewComment``), ``publish_drafts(thread, refs)``, ``poll()`` with ``POLL_EVERY_S`` and
+``ReviewComment``), ``publish_drafts(thread, refs)``, ``POLL_EVERY_S`` and
 optionally ``comment_details(thread, refs, text=True)`` -> ``{ref: {"fixed": bool | None,
 "content": str, "location": str | None, "replies": [{"author", "text"}]}}`` (each of the
 Bot's comments the source lists: resolved or not, None when the source keeps no state for
@@ -74,28 +104,34 @@ comments; the executor gives only refs its ledger says the Bot wrote on that cha
 ``followups(bot_id, follow)`` -> ``(threads, stops)`` (for the changes the Bot follows,
 ``core.bots.review.following``: a follow-up thread per change someone replied on, and
 ``{key: {"why": "merged" | "abandoned" | "approved", "revision": the revision it was seen
-at}}`` for the ones no longer to follow). ``pending``
-and ``poll`` may take ``stable_after_s`` (a Bot's review bar: seconds a new revision stays
+at}}`` for the ones no longer to follow). A review source's ``outstanding(bot_id, done, *,
+follow, stable_after_s)`` counts the stable revisions newer than *done* and the follow-up
+threads of *follow*. ``pending``
+and ``outstanding`` may take ``stable_after_s`` (a Bot's review bar: seconds a new revision stays
 unchanged before it is pending), passed only when it is not the default. The runner owns a review input's cursor
-(``{"<source>:<change>": last reviewed revision}``, kept per change in the ledger's
-``review`` records) and never takes the one ``pending`` returns. The ``code_review`` input
+(``{"<source>:<change>": last revision handled}``, kept per change in the ledger's
+``review`` records and the revisions a wake left on purpose: ``core.bots.review.handled``)
+and never takes the one ``pending`` returns. The ``code_review`` input
 is served by one adapter of this module, ``ReviewSources``: each source adapter (the
 internal review system's, GitHub's) registers with ``register_review_source(source,
 adapter)`` and ``ReviewSources`` fans each call out by ``ref["source"]``.
 
 **Health** (§3.7): ``report_health(kind, source, ok, fix)`` records whether a source could
-be read (the poll loop, ``core.bots.triggers``, calls it on every poll; a source whose
-login expired raises ``core.inbox.sources.base.SourceAuthError`` there). ``unhealthy()``
-lists the sources that could not, each with its fix: Needs You shows one item per source
-(``attention_authority._collect_bots``). In memory: a new backend reads each source again
-at its first poll.
+be read (the runtime, ``core.bots.triggers``, calls it on every ``connect`` and
+``outstanding``; a source whose login expired raises
+``core.inbox.sources.base.SourceAuthError`` there). ``unhealthy()`` lists the sources
+that could not, each with its fix: Needs You shows one item per source
+(``attention_authority._collect_bots``). In memory: a new backend has none until its
+inputs came online (``input_health``: ``connecting`` until then).
 
-Public: ``INPUT_KINDS``, ``LEGACY_ACCEPTED_INPUTS``, ``accepted_inputs``, ``Participant``,
-``BotMessage``, ``BotThread``, ``PersonalFact``, ``DigestItem``, ``digest_rank``,
-``InputAdapter``, ``register``, ``adapter_for``, ``is_structured``, ``readable_kinds``,
-``READS_AS_OWNER``, ``INPUT_WORDS``, ``WORK``, ``REPLY``, ``REVIEW``, ``work_of``,
-``ReviewComment``, ``ReviewSources``, ``register_review_source``, ``review_sources``,
-``pollers``, ``report_health``, ``unhealthy``, ``health``.
+Public: ``INPUT_KINDS``, ``declare_kind``, ``LEGACY_ACCEPTED_INPUTS``, ``accepted_inputs``,
+``Participant``, ``BotMessage``, ``BotThread``, ``PersonalFact``, ``DigestItem``,
+``digest_rank``, ``InputAdapter``, ``BotView``, ``cursor_for``, ``check_every``,
+``CHECK_EVERY_S``, ``register``, ``adapter_for``, ``adapters``, ``is_structured``,
+``readable_kinds``, ``READS_AS_OWNER``, ``INPUT_WORDS``, ``WORK``, ``REPLY``, ``REVIEW``,
+``work_of``, ``ReviewComment``, ``ReviewSources``, ``register_review_source``,
+``review_sources``, ``report_health``, ``forget_health``, ``unhealthy``, ``health``,
+``health_sources``, ``input_health``, ``source_configured``, ``is_registered``.
 """
 from __future__ import annotations
 
@@ -106,7 +142,7 @@ from typing import Any, Optional, Protocol
 
 logger = logging.getLogger(__name__)
 
-#: the input kinds a Bot definition may name
+#: the input kinds a Bot definition may name (``declare_kind`` adds one)
 INPUT_KINDS = frozenset({"inbox", "calendar", "code_review"})
 #: what an acceptance recorded before acceptances listed their inputs accepted
 LEGACY_ACCEPTED_INPUTS = frozenset({"inbox"})
@@ -129,6 +165,23 @@ READS_AS_OWNER = frozenset({"inbox", "calendar", "code_review"})
 INPUT_WORDS = {"inbox": "your Inbox (your Slack and mail, read as you)",
                "calendar": "your calendar (read through your Outlook sign-in)",
                "code_review": "your code reviews (read as you)"}
+
+
+
+def declare_kind(kind: str, words: str = "", *, reads_as_owner: bool = True) -> None:
+    """Declare an input kind added after the built-in ones, so a definition may name it and
+    its adapter may register (``register``): *words* name it on the Bot page, and
+    *reads_as_owner* says whether it is read with the person's own identity
+    (``READS_AS_OWNER``)."""
+    global INPUT_KINDS, READS_AS_OWNER
+    if not isinstance(kind, str) or not kind.isidentifier():
+        raise ValueError(f"not an input kind name: {kind!r}")
+    INPUT_KINDS = INPUT_KINDS | {kind}
+    if reads_as_owner:
+        READS_AS_OWNER = READS_AS_OWNER | {kind}
+    if words:
+        INPUT_WORDS[kind] = str(words)
+
 
 #: the work an input brings (module docstring)
 REPLY = "reply"
@@ -230,6 +283,12 @@ def digest_rank(item: DigestItem) -> tuple:
 
 
 class InputAdapter(Protocol):
+    """The contract every input fulfils (module docstring)."""
+
+    async def connect(self) -> None: ...
+
+    async def outstanding(self, bot_id: str, cursor: Any) -> int: ...
+
     async def pending(self, bot_id: str, cursor: Any) -> tuple[list[BotThread], Any]: ...
 
     async def personal_facts(self, thread: BotThread, kinds: tuple[str, ...]) -> list[PersonalFact]: ...
@@ -237,6 +296,42 @@ class InputAdapter(Protocol):
     async def draft_reply(self, thread: BotThread, notes: list) -> str: ...
 
     async def close_item(self, thread: BotThread) -> str: ...
+
+
+#: how often the runtime asks an input without its own ``POLL_EVERY_S`` (seconds)
+CHECK_EVERY_S = 300
+
+
+def check_every(adapter: Any) -> float:
+    """Seconds between two checks of *adapter*'s outstanding work: its ``POLL_EVERY_S``,
+    else ``CHECK_EVERY_S``."""
+    try:
+        every = float(getattr(adapter, "POLL_EVERY_S", None) or CHECK_EVERY_S)
+    except (TypeError, ValueError):
+        every = float(CHECK_EVERY_S)
+    return every if every > 0 else float(CHECK_EVERY_S)
+
+
+@dataclass(frozen=True)
+class BotView:
+    """What an input reads a Bot's cursor from: its ledger records and their summary (the
+    streak counted from *since*, the person's last resume or acceptance), and its
+    definition."""
+    bot_id: str
+    definition: Any
+    records: list
+    summary: dict
+    since: Optional[str] = None
+
+
+def cursor_for(kind: str, adapter: Any, view: BotView) -> Any:
+    """The Bot's cursor on input *kind* (module docstring): what the adapter's optional
+    ``cursor_of(view)`` builds from the Bot's ledger, else the newest cursor its wakes
+    saved for *kind* (None the first time)."""
+    fn = getattr(adapter, "cursor_of", None)
+    if callable(fn):
+        return fn(view)
+    return (view.summary.get("cursors") or {}).get(kind)
 
 
 _ADAPTERS: dict[str, InputAdapter] = {}
@@ -254,6 +349,11 @@ def register(kind: str, adapter: Optional[InputAdapter]) -> None:
 
 def adapter_for(kind: str) -> Optional[InputAdapter]:
     return _ADAPTERS.get(kind)
+
+
+def adapters() -> dict[str, InputAdapter]:
+    """Every registered adapter by kind (a copy)."""
+    return dict(_ADAPTERS)
 
 
 def readable_kinds() -> list[str]:
@@ -315,6 +415,91 @@ class ReviewSources:
     names; a thread of a source that is not registered is refused."""
 
     WORK = REVIEW
+    #: each source's health is reported here, per source (``connect``, ``outstanding``)
+    REPORTS_HEALTH = True
+
+    def health_sources(self) -> list[str]:
+        """The review sources set up on this machine."""
+        return [src for src, a in sorted(_REVIEW_SOURCES.items()) if source_configured(a)]
+
+    @property
+    def POLL_EVERY_S(self) -> float:  # noqa: N802 — the adapter attribute the runtime reads
+        """The shortest ``POLL_EVERY_S`` of the registered sources (300 without one)."""
+        every = [float(getattr(a, "POLL_EVERY_S", 0) or 0) for a in _REVIEW_SOURCES.values()]
+        every = [e for e in every if e > 0]
+        return min(every) if every else 300.0
+
+    def cursor_of(self, view: BotView) -> dict:
+        """A review Bot's cursor, from its ledger (``core.bots.review``): ``done`` (each
+        change's last revision handled, ``review.handled``), ``follow`` (the changes it
+        follows whose next follow-up a wake would still take, ``review.handled_follow``)
+        and its ``stable_after_s`` when not the default."""
+        from core.bots import review
+        stable = getattr(getattr(view.definition, "review", None), "stable_after_s", review.STABLE_S)
+        return {"done": review.handled(view.records, view.since) or {},
+                "follow": review.handled_follow(view.records, view.since),
+                "stable_after_s": None if stable == review.STABLE_S else stable}
+
+    async def connect(self) -> None:
+        """Bring every set-up source online (its own ``connect()``), each reported on its
+        own (``report_health``); raises only when none of them could be read."""
+        from core.inbox.sources.base import SourceAuthError
+        tried = ok = 0
+        for source, adapter in sorted(_REVIEW_SOURCES.items()):
+            fn = getattr(adapter, "connect", None)
+            if not source_configured(adapter):
+                forget_health(CODE_REVIEW, source)
+                continue
+            tried += 1
+            try:
+                if callable(fn):
+                    await fn()
+            except SourceAuthError as exc:
+                if is_registered(CODE_REVIEW, source, adapter):
+                    report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "", why=str(exc))
+                continue
+            except Exception as exc:  # noqa: BLE001 — that source is offline; the others go on
+                logger.warning("bots inputs: review source %s did not connect", source, exc_info=True)
+                if is_registered(CODE_REVIEW, source, adapter):
+                    report_health(CODE_REVIEW, source, False, why=f"it could not be read ({type(exc).__name__})")
+                continue
+            if is_registered(CODE_REVIEW, source, adapter):
+                report_health(CODE_REVIEW, source, True)
+            ok += 1
+        if tried and not ok:
+            raise ConnectionError("no review source could be read")
+
+    async def outstanding(self, bot_id: str, cursor: Any) -> int:
+        """The revisions and follow-ups waiting for this Bot on every healthy set-up
+        source (each source's ``outstanding``), from *cursor* (``cursor_of``). A source
+        that cannot be read is reported unhealthy and counts none; another's count stands."""
+        from core.inbox.sources.base import SourceAuthError
+        cur = cursor if isinstance(cursor, dict) else {}
+        done = cur.get("done") if isinstance(cur.get("done"), dict) else {}
+        follow = cur.get("follow") if isinstance(cur.get("follow"), dict) else {}
+        stable = cur.get("stable_after_s")
+        total = 0
+        for source, adapter in sorted(_REVIEW_SOURCES.items()):
+            fn = getattr(adapter, "outstanding", None)
+            if not callable(fn) or not source_configured(adapter):
+                continue
+            mine = {k: v for k, v in follow.items() if isinstance(v, dict) and v.get("source") == source}
+            extra = {} if stable is None else {"stable_after_s": stable}
+            try:
+                n = int(await fn(bot_id, done or None, follow=mine, **extra))
+            except SourceAuthError as exc:
+                if is_registered(CODE_REVIEW, source, adapter):
+                    report_health(CODE_REVIEW, source, False, getattr(exc, "fix", "") or "", why=str(exc))
+                continue
+            except Exception as exc:  # noqa: BLE001 — that source is offline; the others go on
+                logger.warning("bots inputs: review source %s could not say what waits", source, exc_info=True)
+                if is_registered(CODE_REVIEW, source, adapter):
+                    report_health(CODE_REVIEW, source, False, why=f"it could not be read ({type(exc).__name__})")
+                continue
+            if is_registered(CODE_REVIEW, source, adapter):
+                report_health(CODE_REVIEW, source, True)
+            total += max(0, n)
+        return total
 
     def _source(self, thread: BotThread) -> Any:
         source = str((thread.ref or {}).get("source") or "")
@@ -476,20 +661,6 @@ def review_sources() -> dict[str, Any]:
     return dict(_REVIEW_SOURCES)
 
 
-def pollers() -> list[tuple[str, str, Any]]:
-    """``(kind, source, adapter)`` for every adapter that polls (``POLL_EVERY_S``): each
-    review source on its own, and any other input's adapter (source ``""``)."""
-    out = []
-    for kind in sorted(_ADAPTERS):
-        adapter = _ADAPTERS[kind]
-        if adapter is REVIEW_SOURCES:
-            out += [(kind, s, a) for s, a in sorted(_REVIEW_SOURCES.items())
-                    if getattr(a, "POLL_EVERY_S", None)]
-        elif getattr(adapter, "POLL_EVERY_S", None):
-            out.append((kind, "", adapter))
-    return out
-
-
 _HEALTH: dict[tuple[str, str], dict] = {}
 
 
@@ -513,9 +684,9 @@ def forget_health(kind: str, source: str) -> None:
 def source_configured(adapter: Any) -> bool:
     """Whether *adapter* says it is set up on this machine (an optional ``configured()``,
     in memory only); one without ``configured()`` counts as set up, one whose
-    ``configured()`` raises as not set up. A source not set up is never read: not polled
-    (``core.bots.triggers.poll_inputs``) and not asked for its pending threads
-    (``ReviewSources.pending``)."""
+    ``configured()`` raises as not set up. A source not set up is never read: not
+    connected or asked what waits (``core.bots.triggers``, ``ReviewSources.connect`` and
+    ``outstanding``) and not asked for its pending threads (``ReviewSources.pending``)."""
     configured = getattr(adapter, "configured", None)
     if not callable(configured):
         return True
@@ -535,7 +706,7 @@ def health() -> list[dict]:
 
 
 def is_registered(kind: str, source: str, adapter: Any) -> bool:
-    """Whether *adapter* still serves *kind* (and, for a review source, *source*): a poll
+    """Whether *adapter* still serves *kind* (and, for a review source, *source*): a read
     that ends after its adapter was replaced (``crux.set_alias`` re-registers it) reports
     nothing, so an old alias's failure never comes back over the new one's health."""
     if source:
@@ -546,3 +717,34 @@ def is_registered(kind: str, source: str, adapter: Any) -> bool:
 def unhealthy() -> list[dict]:
     """The sources whose last report says they could not be read."""
     return [h for h in health() if not h["ok"]]
+
+
+#: ``input_health`` answers
+CONNECTING = "connecting"
+HEALTHY = "ok"
+UNHEALTHY = "unhealthy"
+
+
+def health_sources(kind: str) -> list[str]:
+    """The sources whose health makes input *kind*'s: those an adapter that reports its own
+    sources' health lists (``REPORTS_HEALTH`` and ``health_sources()``: ``ReviewSources``,
+    each review source set up here), else the kind itself (source ``""``)."""
+    adapter = _ADAPTERS.get(kind)
+    fn = getattr(adapter, "health_sources", None)
+    if getattr(adapter, "REPORTS_HEALTH", False) and callable(fn):
+        return [str(x) for x in fn()]
+    return [""]
+
+
+def input_health(kind: str) -> tuple[str, list[dict]]:
+    """``(state, reports)`` of input *kind* on this backend: ``connecting`` while one of its
+    sources (``health_sources``) has no report yet since the backend started,
+    ``unhealthy`` with the reports that say it cannot be read, else ``ok``. In memory only."""
+    reports = dict(_HEALTH)
+    keys = [(kind, src) for src in health_sources(kind)]
+    bad = [dict(reports[k]) for k in keys if k in reports and not reports[k]["ok"]]
+    if bad:
+        return UNHEALTHY, bad
+    if any(k not in reports for k in keys):
+        return CONNECTING, []
+    return HEALTHY, []

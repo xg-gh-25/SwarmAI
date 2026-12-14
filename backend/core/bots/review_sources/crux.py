@@ -43,9 +43,10 @@ revision's review; otherwise a reply under one of the Bot's open refs (``parentR
 with ``get-cr-comments`` for each revision those refs name and the latest) by someone other
 than the person, that no finished review saw, makes one follow-up thread
 (``<source>:<change>@<revision>~<n>``); a comment already fixed has no replies to follow.
-``poll`` also checks those replies for every Bot's
-followed changes (``core.bots.review.followed``) and reports each reply once (``replied``
-in its state), so a reply alone wakes the Bots.
+``outstanding`` counts those follow-up threads with the Bot's stable revisions, so a
+reply alone wakes the Bot, and it keeps waking it until a finished review saw the reply
+(``answered`` in the Bot's own ledger): this source keeps no record of what it woke a Bot
+for.
 **The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``: the
 change's status (merged, abandoned or open, from ``get-cr-info``) and whether someone
 approved it (``get-approval-status``, as Following reads it), with its ``title``
@@ -80,13 +81,20 @@ user. The repository names no review host.
 
 **When a revision is pending** (§3.7): it is merged, or the change's ``lastUpdatedAt``
 is at least ``STABLE_S`` old and the previous queue read saw the same revision. The first
-run looks back ``FIRST_RUN_S`` (24 hours): for ``pending`` that floor is per Bot (24
-hours before its first wake, and never more than 24 hours back while its cursor is
-None); for ``poll`` it is 24 hours before this source's first read.
+run looks back ``FIRST_RUN_S`` (24 hours): for ``pending`` and ``outstanding`` that floor
+is per Bot (24 hours before its first read for that Bot, and never more than 24 hours
+back while its cursor is None).
 ``options["packages"]``, when given, keeps only changes touching one of those packages.
-The small poll state (the revision each change had at the last read, what ``poll``
-reported, each Bot's floor, the facts of each queued change) is kept in the app data dir
-(``state_dir``), never in the workspace.
+The small read state (the revision each change had at the last read, each Bot's floor,
+the facts of each queued change) is kept in the app data dir (``state_dir``), never in
+the workspace. It holds nothing about what a Bot was woken for or reviewed: that is the
+Bot's cursor, in its ledger (``core.bots.review.handled``).
+
+**Online and outstanding** (design 2026-12-14-bots-restart-reconcile R1): ``connect``
+starts the server and reads the queue once (a sign-in that expired raises
+``SourceAuthError``); ``outstanding(bot_id, done, follow=..., stable_after_s=...)`` counts
+the stable revisions newer than *done* and the follow-up threads of *follow*, from the
+queue, ``get-cr-info`` and the followed changes' comments only (no review page, no blob).
 
 **The review page** (§9.1) is the one read that carries the diff, the tip commits and the
 comments. It is not pinned to a revision (no query is known to pin it), so its
@@ -593,7 +601,7 @@ def _parse_page(obj: Any, change: str, revision: int) -> _Page:
 
 
 # ---------------------------------------------------------------------------
-# Options and poll state, in the app data dir
+# Options and read state, in the app data dir
 # ---------------------------------------------------------------------------
 
 def _default_state_dir() -> Path:
@@ -637,8 +645,7 @@ class CruxReviewSource:
     POLL_EVERY_S = 300
 
     def __init__(self, options: Optional[dict] = None, *, client: Any = None,
-                 state_dir: Optional[Path] = None, clock: Callable[[], float] = time.time,
-                 followed: Optional[Callable[[str], dict]] = None) -> None:
+                 state_dir: Optional[Path] = None, clock: Callable[[], float] = time.time) -> None:
         opts = dict(options or {})
         self.server_id = str(opts.get("server_id") or DEFAULT_SERVER)
         self.alias = _normal_alias(opts.get("alias"))
@@ -655,8 +662,6 @@ class CruxReviewSource:
         self._lock = asyncio.Lock()
         self._schemas: Optional[dict[str, dict]] = None
         self._replaced = False      # install replaced it: a server it starts now is stopped
-        #: what every Bot follows on this source (``core.bots.review.followed``)
-        self._followed = followed
 
     # -- the call list ----------------------------------------------------
 
@@ -1009,10 +1014,12 @@ class CruxReviewSource:
         data = _read_json(self._state_path())
         state = data if isinstance(data, dict) else {}
         state.setdefault("seen", {})
-        state.setdefault("reported", {})
         state.setdefault("known", {})
         state.setdefault("bots", {})
-        state.setdefault("replied", {})
+        # what an earlier build kept of what it woke the Bots for: no longer read (the
+        # Bot's own cursor is the record), dropped at the next save
+        for old in ("reported", "reported_by_wait", "replied", "since"):
+            state.pop(old, None)
         return state
 
     def _need_identity(self) -> tuple[str, str]:
@@ -1076,69 +1083,54 @@ class CruxReviewSource:
     def configured(self) -> bool:
         return bool(self.alias and self.host)
 
-    async def poll(self, stable_after_s: Optional[float] = None) -> bool:
-        """Read the queue; True when a stable revision appeared that no earlier poll with
-        the same wait reported (stable after *stable_after_s*, default ``STABLE_S``; each wait
-        keeps its own record, so a Bot that waits longer is woken when its own wait has
-        passed), or someone replied under a followed comment (module docstring, Following).
-        Its floor is this source's first read minus ``FIRST_RUN_S``."""
-        wait = STABLE_S if stable_after_s is None else float(stable_after_s)
+    async def connect(self) -> None:
+        """Start the server and read the queue once (module docstring, Online): raises
+        ``SourceAuthError`` for a sign-in that expired, ``SourceUnavailable`` when the
+        alias or host is not set or the queue cannot be read."""
+        alias, host = self._need_identity()
+        day = datetime.fromtimestamp(self._clock(), tz=timezone.utc)
+        await self._read_queue(alias, host, (day - timedelta(days=1)).strftime("%Y-%m-%d"),
+                               (day + timedelta(days=1)).strftime("%Y-%m-%d"))
+
+    def _floor(self, state: dict, bot_id: str, cursor: Any) -> float:
+        """The Bot's floor (module docstring, When a revision is pending); kept in *state*."""
+        now = self._clock()
+        bots: dict = state["bots"]
+        if not isinstance(bots.get(bot_id), (int, float)):
+            bots[bot_id] = now - FIRST_RUN_S
+        floor = float(bots[bot_id])
+        if cursor is None:
+            floor = max(floor, now - FIRST_RUN_S)
+        return floor
+
+    @staticmethod
+    def _done_at(cursor: Any) -> Callable[[str], int]:
+        done = cursor if isinstance(cursor, dict) else {}
+
+        def last(change: str) -> int:
+            try:
+                return int(done.get(f"{SOURCE}:{change}", 0))
+            except (TypeError, ValueError):
+                return 0
+        return last
+
+    async def outstanding(self, bot_id: str, cursor: Any, *, follow: Optional[dict] = None,
+                          stable_after_s: Optional[float] = None) -> int:
+        """How many stable revisions newer than *cursor*'s, and follow-up threads of
+        *follow*, wait for this Bot (module docstring, Online): what ``pending`` and
+        ``followups`` would give, read without a review page."""
+        last = self._done_at(cursor)
         async with self._lock:
             state = self._load_state()
-            if not isinstance(state.get("since"), (int, float)):
-                state["since"] = self._clock() - FIRST_RUN_S
-            if wait == STABLE_S:
-                reported: dict = state["reported"]
-            else:
-                by_wait = state.setdefault("reported_by_wait", {})
-                reported = by_wait.setdefault(str(int(wait)), {})
-            new = await self._scan(state, float(state["since"]), lambda c, r: int(reported.get(c, 0)) >= r, wait)
-            for info, rev in new:
-                reported[info.change] = rev
-            kept = {c: r for c, r in reported.items() if c in state["seen"]}
-            if wait == STABLE_S:
-                state["reported"] = kept
-            else:
-                state["reported_by_wait"][str(int(wait))] = kept
-            replied = await self._new_replies(state)
+            floor = self._floor(state, bot_id, cursor)
+            found = await self._scan(state, floor, lambda c, r: last(c) >= r,
+                                     STABLE_S if stable_after_s is None else float(stable_after_s))
             _write_json(self._state_path(), state)
-            return bool(new) or replied
-
-    def _following(self) -> dict:
-        if self._followed is not None:
-            return self._followed(SOURCE)
-        from core.bots.review import followed
-        return followed(SOURCE)
-
-    async def _new_replies(self, state: dict) -> bool:
-        """Whether someone other than the person replied under a followed comment since an
-        earlier poll reported it; each reply is reported once (``state["replied"]``)."""
-        try:
-            follow = await asyncio.to_thread(self._following)
-        except Exception:  # noqa: BLE001 — the ledgers unreadable: the queue's answer stands
-            logger.warning("crux: the followed changes could not be read", exc_info=True)
-            return False
-        replied: dict = state["replied"]
-        found = False
-        for change in sorted(follow):
-            info = follow[change]
-            if not _CHANGE.fullmatch(str(change)) or not isinstance(info, dict):
-                continue
-            try:
-                replies = await self._replies(change, list(info.get("refs") or ()),
-                                              int(info.get("revision") or 0))
-            except SourceAuthError:
-                raise
-            except SourceUnavailable as exc:
-                logger.info("crux: replies of %s not read (%s)", change, exc)
-                continue
-            known = {*map(str, replied.get(change) or ()), *map(str, info.get("answered") or ())}
-            fresh = sorted(r for r in replies if r not in known)
-            if fresh:
-                found = True
-                replied[change] = sorted({*map(str, replied.get(change) or ()), *fresh})
-        state["replied"] = {c: r for c, r in replied.items() if c in follow}
-        return found
+        count = len(found)
+        if follow:
+            threads, _stops = await self.followups(bot_id, follow)
+            count += len(threads)
+        return count
 
     async def _replies(self, change: str, refs: list[str], revision: int) -> list[str]:
         """The refs of the replies under *refs* (``parentRef``) by someone other than the
@@ -1269,26 +1261,13 @@ class CruxReviewSource:
     async def pending(self, bot_id: str, cursor: Any, *,
                       stable_after_s: Optional[float] = None) -> tuple[list[BotThread], Any]:
         """The stable revisions newer than *cursor*'s (§8). The floor is per Bot: on its
-        first run (cursor None) 24 hours back from now, kept in the poll state so its later
+        first run (cursor None) 24 hours back from now, kept in the read state so its later
         wakes, whose cursor is a dict, do not reach further back. A change whose review
         page already shows a newer revision is left for a later read."""
-        done = cursor if isinstance(cursor, dict) else {}
-
-        def last(change: str) -> int:
-            try:
-                return int(done.get(f"{SOURCE}:{change}", 0))
-            except (TypeError, ValueError):
-                return 0
-
+        last = self._done_at(cursor)
         async with self._lock:
             state = self._load_state()
-            now = self._clock()
-            bots: dict = state["bots"]
-            if not isinstance(bots.get(bot_id), (int, float)):
-                bots[bot_id] = now - FIRST_RUN_S
-            floor = float(bots[bot_id])
-            if cursor is None:
-                floor = max(floor, now - FIRST_RUN_S)
+            floor = self._floor(state, bot_id, cursor)
             found = await self._scan(state, floor, lambda c, r: last(c) >= r,
                                      STABLE_S if stable_after_s is None else float(stable_after_s))
             _write_json(self._state_path(), state)

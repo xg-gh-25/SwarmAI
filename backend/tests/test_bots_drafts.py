@@ -181,7 +181,8 @@ async def test_enable_refuses_and_leaves_a_draft(ws, monkeypatch):
         view = (await c.get(f"/api/bots/{BOT}/draft")).json()
         assert (await c.post(url, json=_body(view))).status_code == 403
         who["caller"] = PERSON
-        assert (await c.post(url, json=_body(view, goal="  "))).status_code == 422
+        # an empty goal from the chat is refused (a typed empty one is the default goal)
+        assert (await c.post(url, json=_body(view, goal="  ", goal_from="chat"))).status_code == 422
         bad = {**view["proposed_policy"], "act": {"send_reply": "auto"}}
         assert (await c.post(url, json=_body(view, policy=bad))).status_code == 422
         (ws / "Bots" / BOT / "SOP.md").write_text(SOP + "Also send every reply.\n", encoding="utf-8")
@@ -241,6 +242,25 @@ async def test_enable_sets_everything_with_its_hashes(ws):
     assert {k for k, *_ in record_hashes._connect().execute(
         "SELECT kind FROM bot_record_hashes WHERE bot_id = ?", (BOT,)).fetchall()} == \
         {"policy", "goal", "accepted", "definition", "state"}
+
+
+async def test_enable_without_a_goal_works_to_the_default_goal(ws):
+    """Design 2026-12-14-bots-restart-reconcile D1: the goal box left empty writes no goal
+    of the person's; the Bot works to its definition's keeps line from the first wake."""
+    from core.bots.definition import load_bot
+    drafts.add_from_template(ws, BOT)
+    app = _app()
+    with_caller(app, PERSON)
+    async with _client(app) as c:
+        view = (await c.get(f"/api/bots/{BOT}/draft")).json()
+        r = await c.post(f"/api/bots/{BOT}/enable", json=_body(view, goal=""))
+        assert r.status_code == 200 and r.json() == {"enabled": BOT}
+        page = (await c.get(f"/api/bots/{BOT}")).json()
+    assert store.get_goal(BOT) is None and page["goal"] is None
+    keeps = load_bot(ws, BOT).keeps
+    assert keeps and page["goal_default"] == keeps and runner._load(ws, BOT).goal == ""
+    # no goal of the person's is no missing setting: it can run as soon as it is enabled
+    assert page["status"] in ("connecting", "online", "working", "offline") and record_hashes.changed(BOT) == []
 
 
 async def test_a_chat_draft_without_its_goal_message_has_problems(ws):

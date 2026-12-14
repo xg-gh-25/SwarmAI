@@ -13,7 +13,8 @@ What is tested:
 - the draft view and the Bot page carry the bar, and the enable form lists none of it as
   looser;
 - ``stable_after_s`` reaches the input's ``pending`` only when it is not the default, and the
-  poll gets the smallest wait of the Bots on that input.
+  runtime asks each Bot's ``outstanding`` with its own wait; one review source that cannot
+  be read never hides another's work.
 Methodology: the fake review source, session and workspace of tests/test_bots_review.py.
 """
 from __future__ import annotations
@@ -187,9 +188,9 @@ class _Waits(FakeReview):
         self.kwargs.append(kw)
         return await super().pending(bot_id, cursor)
 
-    async def poll(self, **kw):
+    async def outstanding(self, bot_id, cursor, *, follow=None, **kw):
         self.poll_kwargs.append(kw)
-        return False
+        return await super().outstanding(bot_id, cursor)
 
 
 def test_stable_after_s_reaches_pending_only_when_it_is_not_the_default(tmp_path, monkeypatch, session, recall):
@@ -205,57 +206,39 @@ def test_stable_after_s_reaches_pending_only_when_it_is_not_the_default(tmp_path
     assert src.kwargs[-1] == {"stable_after_s": 60}
 
 
-def test_the_poll_waits_as_each_bot_asks(tmp_path, monkeypatch):
+def test_each_bot_is_asked_what_waits_with_its_own_wait(tmp_path, monkeypatch):
+    from core.bots import record_hashes
     ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws)
     src = install(monkeypatch, _Waits(threads=[]))
-    monkeypatch.setattr(triggers, "_workspace", lambda: ws)
-    asyncio.run(triggers.poll_inputs(10_000.0))
+    asyncio.run(triggers.check(force=True))
     assert src.poll_kwargs == [{}]
-    other = ws / "Bots" / "quick-bot"
-    other.mkdir()
-    (other / "bot.yaml").write_text((ws / "Bots" / BOT / "bot.yaml").read_text(encoding="utf-8")
-                                    + "review:\n  stable_after_s: 90\n", encoding="utf-8")
     _with_review(ws, "review:\n  stable_after_s: 120\n")
-    monkeypatch.setattr(triggers, "_polled", {})
-    asyncio.run(triggers.poll_inputs(20_000.0))
-    # once per wait the Bots ask for: each is woken at its own
-    assert src.poll_kwargs[1:] == [{"stable_after_s": 90}, {"stable_after_s": 120}]
-    assert triggers._stable_after() == {"code_review": [90, 120]}
-    # a Bot on the default beside a quick one: the default is polled too, without a keyword
-    _reset = (ws / "Bots" / BOT / "bot.yaml")
-    _reset.write_text(_reset.read_text(encoding="utf-8").split("review:\n")[0], encoding="utf-8")
-    monkeypatch.setattr(triggers, "_polled", {})
-    asyncio.run(triggers.poll_inputs(30_000.0))
-    assert src.poll_kwargs[3:] == [{"stable_after_s": 90}, {}]
+    record_hashes.confirm(BOT)
+    asyncio.run(triggers.check(force=True))
+    assert src.poll_kwargs[-1] == {"stable_after_s": 120}
     assert inputs.adapter_for("code_review") is inputs.REVIEW_SOURCES
     assert runner is not None
 
 
-class _HalfBroken(_Waits):
-    """The first wait's poll finds something; the second one fails."""
+class _Broken(_Waits):
+    """A review source whose queue cannot be read."""
 
-    async def poll(self, **kw):
-        self.poll_kwargs.append(kw)
-        if kw:
-            return True
+    async def outstanding(self, bot_id, cursor, **kw):
         raise RuntimeError("the queue page could not be read")
 
 
-def test_a_failed_poll_of_one_wait_still_wakes_for_what_another_found(tmp_path, monkeypatch):
+def test_a_source_that_cannot_be_read_never_hides_anothers_work(tmp_path, monkeypatch):
     ws = make_workspace(tmp_path, monkeypatch)
-    src = install(monkeypatch, _HalfBroken(threads=[]))
-    monkeypatch.setattr(triggers, "_workspace", lambda: ws)
-    other = ws / "Bots" / "quick-bot"
-    other.mkdir()
-    (other / "bot.yaml").write_text((ws / "Bots" / BOT / "bot.yaml").read_text(encoding="utf-8")
-                                    + "review:\n  stable_after_s: 90\n", encoding="utf-8")
+    ready(ws)
+    install(monkeypatch, _Broken(threads=[]))
+    inputs.register_review_source("github", _Waits(threads=[change("CR-7", 1)]))
     woke: list = []
-
-    async def wake_input(kind):
-        woke.append(kind)
-    monkeypatch.setattr(triggers, "_wake_input", wake_input)
-    assert asyncio.run(triggers.poll_inputs(40_000.0)) == ["code_review"]
-    assert src.poll_kwargs == [{"stable_after_s": 90}, {}]
-    assert woke == ["code_review"]
+    monkeypatch.setattr(triggers, "request_wake", lambda *a, **k: woke.append(a))
+    try:
+        assert asyncio.run(triggers.check(force=True)) == {BOT: {"kind": "input", "value": "code_review"}}
+        assert woke == [(BOT, {"kind": "input", "value": "code_review"})]
+    finally:
+        inputs.register_review_source("github", None)
     (health,) = inputs.unhealthy()            # the failure is still reported
     assert health["source"] == "crux"
