@@ -110,7 +110,7 @@ def test_one_needs_account_item(store, monkeypatch):
     store.commit()
 
     items = authority._collect_ingestion()
-    account = [i for i in items if i.title == authority.NEEDS_ACCOUNT_TITLE]
+    account = [i for i in items if i.id == "ingestion:needs_account"]
     assert len(account) == 1
     item = account[0]
     assert item.dispatch["context"] == {"kind": "aws_account", "settings_tab": "aws-account"}

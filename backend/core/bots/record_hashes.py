@@ -49,7 +49,7 @@ raised.
 
 Public: ``KINDS``, ``STORE_KINDS``, ``GLOBAL``, ``RecordsUnchecked``, ``WRITE_LOCK``,
 ``record_path``, ``note``, ``changed``, ``confirm``, ``baseline``, ``baseline_v32``,
-``WORDS``, ``UNREADABLE_BOUND_S``.
+``WORDS`` (``WORDS_EN``; ``WORDS_ZH`` the same words in Chinese), ``UNREADABLE_BOUND_S``.
 """
 from __future__ import annotations
 
@@ -77,11 +77,19 @@ _FILES = {"policy": "policy.json", "goal": "goal.jsonl", "accepted": "accepted.j
 #: ``state.json`` would resume a paused Bot; every acceptance writes one, ``store.accept``)
 _MISSING_IS_CHANGE = frozenset({"state"})
 #: how the Bot page and Needs You name a record
-WORDS = {"policy": "its policy", "goal": "its goal",
-         "accepted": "what you accepted (SOP, scripts, inputs)",
-         "state": "whether it is paused", "watch": "the people and projects it watches",
-         "definition": "its definition (bot.yaml)",
-         "visibility": "which Brains are internal-ok"}
+WORDS_EN = {"policy": "its policy", "goal": "its goal",
+            "accepted": "what you accepted (SOP, scripts, inputs)",
+            "state": "whether it is paused", "watch": "the people and projects it watches",
+            "definition": "its definition (bot.yaml)",
+            "visibility": "which Brains are internal-ok"}
+#: the same words in Chinese, for the Needs You item when the app runs in Chinese
+#: (core/ui_language; the Bot's own status reason stays English)
+WORDS_ZH = {"policy": "它的策略", "goal": "它的目标",
+            "accepted": "你接受过的内容（SOP、脚本、输入）",
+            "state": "它是否暂停", "watch": "它关注的人和项目",
+            "definition": "它的定义（bot.yaml）",
+            "visibility": "哪些 Brain 是 internal-ok"}
+WORDS = WORDS_EN
 #: how long a record file may be unreadable before it is reported as changed
 UNREADABLE_BOUND_S = 15 * 60
 

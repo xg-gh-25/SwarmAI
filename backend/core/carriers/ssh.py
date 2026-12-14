@@ -830,31 +830,131 @@ def health_reason(location_id: str, now: Optional[float] = None) -> Optional[str
     return None
 
 
-def health_words(location_id: str) -> str:
-    """The machine's health reason in words, with what to do; '' when it has none."""
+#: the words of a machine's health and of its Needs You item (``health_words``,
+#: ``usage_words``, ``attention_words``), in English and Chinese (core/ui_language: same
+#: keys, same placeholders). English unless a caller asks for another language: the Needs
+#: You card asks for the app's, its message and every other reader keep English.
+_WORDS_EN = {
+    "sentence_sep": " ",
+    "health_disk": ("its disk is nearly full ({free} GB free, a task needs {need} GB); updating it "
+                    "clears the Hive's build cache, or free space there"),
+    "health_disk_used": "{words}; {used}",
+    "health_crash": ("its Hive keeps restarting ({n} restarts); its log is on the machine: docker "
+                     "logs swarmai-hive; updating it puts a new container in place"),
+    "usage": ("of the {used} GB in use, the Hive takes {hive} GB (its folder ~/.swarmai-hive and "
+              "its images), docker's build cache {cache} GB, and other files {other} GB (the "
+              "machine's own: SwarmAI never removes them)"),
+    "on_machine_hint": "on the machine, run {hint}",
+    "on_machine": "renew it on the machine",
+    "did_limit": ("SwarmAI started it again {n} times in the last hour and does not start it "
+                  "again by itself."),
+    "did_stopped_by_person": ("Its container was stopped on the machine (not by a crash), so "
+                              "SwarmAI leaves it stopped: start it there with docker start "
+                              "swarmai-hive."),
+    "did_low_disk": ("SwarmAI does not start it again while the machine has less than {gb} GB "
+                     "free: free space there."),
+    "did_missing": ("Its container is gone from the machine: update it in Swarm Out settings to "
+                    "put a new one in place."),
+    "did_leave": "docker is starting its container again.",
+    "did_running": ("Its container runs, but the Hive in it does not answer: restart it on the "
+                    "machine (docker restart swarmai-hive)."),
+    "did_restarted": "SwarmAI started it again, and it still does not answer.",
+    "did_failed": "SwarmAI could not start it again (why is in this computer's SwarmAI log).",
+    "silent_title": "{name}'s Hive does not answer",
+    "silent_lead": "The machine answers over SSH, but its Hive does not.",
+    "silent_log": ("Its log on the machine: docker logs swarmai-hive, or the Hive's own "
+                   "~/.swarmai-hive/data/logs/backend.log."),
+    "host_cert_title": "Renew this computer's SSH certificate to reach {name}",
+    "host_cert_detail": ("ssh refused this computer's login to {name}, and this computer's own SSH "
+                         "certificate has ended: {fix}. The machine is fine; it is reached again "
+                         "by itself once you have."),
+    "host_fix_hint": "run {hint} here",
+    "host_fix": "renew it on this computer",
+    "unreachable_title": "{name} cannot be reached",
+    "unreachable_detail": ("This computer cannot reach it over SSH (ssh's error is on its row in "
+                           "Swarm Out settings). Check that the machine is running and reachable "
+                           "from this computer."),
+    "disk_title": "{name}'s disk is nearly full",
+    "no_task": "It takes no task: {why}.",
+    "crash_title": "{name}'s Hive keeps restarting",
+    "cert_title": "Renew {name}'s SSH certificate",
+    "cert_detail": "Its SSH certificate on the machine has expired, so it takes no task: {fix}.",
+    "unreadable_title": "{name}'s SSH certificate cannot be read",
+    "unreadable_detail": ("A certificate file in ~/.ssh on the machine is empty or damaged (a "
+                          "renewal on a full disk leaves it so) and no valid one is left, so it "
+                          "takes no task: {fix}."),
+    "old_title": "{name}'s Hive is too old to take tasks",
+    "old_detail": "It does not offer what a task needs: update it in Swarm Out settings.",
+    "other_title": "{name} takes no task",
+    "other_detail": "It is blocked ({reason}).",
+}
+_WORDS_ZH = {
+    "sentence_sep": "",
+    "health_disk": "它的磁盘快满了（剩 {free} GB，一个任务需要 {need} GB）；更新它会清掉 Hive 的构建缓存，也可以在那里腾出空间",
+    "health_disk_used": "{words}；{used}",
+    "health_crash": "它的 Hive 一直在重启（{n} 次重启）；日志在机器上：docker logs swarmai-hive；更新它会换上一个新容器",
+    "usage": "已用的 {used} GB 里，Hive 占 {hive} GB（它的文件夹 ~/.swarmai-hive 和镜像），docker 的构建缓存 {cache} GB，其他文件 {other} GB（机器自己的，SwarmAI 从不删除）",
+    "on_machine_hint": "在机器上运行 {hint}",
+    "on_machine": "在机器上续期它",
+    "did_limit": "SwarmAI 在过去一小时里重启了它 {n} 次，不会再自己重启。",
+    "did_stopped_by_person": "它的容器是在机器上被停掉的（不是崩溃），所以 SwarmAI 让它保持停止：在那里用 docker start swarmai-hive 启动它。",
+    "did_low_disk": "机器剩余空间不到 {gb} GB 时，SwarmAI 不会重启它：请在那里腾出空间。",
+    "did_missing": "它的容器已经不在机器上了：在 Swarm Out 设置里更新它，换上一个新的。",
+    "did_leave": "docker 正在重新启动它的容器。",
+    "did_running": "它的容器在运行，但里面的 Hive 没有回应：在机器上重启它（docker restart swarmai-hive）。",
+    "did_restarted": "SwarmAI 重启了它，它还是没有回应。",
+    "did_failed": "SwarmAI 没能重启它（原因在这台电脑的 SwarmAI 日志里）。",
+    "silent_title": "{name} 的 Hive 没有回应",
+    "silent_lead": "机器能通过 SSH 回应，但它的 Hive 不回应。",
+    "silent_log": "它在机器上的日志：docker logs swarmai-hive，或者 Hive 自己的 ~/.swarmai-hive/data/logs/backend.log。",
+    "host_cert_title": "续期这台电脑的 SSH 证书，才能连上 {name}",
+    "host_cert_detail": "ssh 拒绝了这台电脑登录 {name}，这台电脑自己的 SSH 证书已经到期：{fix}。机器本身没问题；你续期后会自动重新连上。",
+    "host_fix_hint": "在这里运行 {hint}",
+    "host_fix": "在这台电脑上续期它",
+    "unreachable_title": "连不上 {name}",
+    "unreachable_detail": "这台电脑无法通过 SSH 连上它（ssh 的报错在 Swarm Out 设置里它那一行）。请确认机器在运行，并且这台电脑能连到它。",
+    "disk_title": "{name} 的磁盘快满了",
+    "no_task": "它不接任务：{why}。",
+    "crash_title": "{name} 的 Hive 一直在重启",
+    "cert_title": "续期 {name} 的 SSH 证书",
+    "cert_detail": "它在机器上的 SSH 证书已过期，所以不接任务：{fix}。",
+    "unreadable_title": "{name} 的 SSH 证书读不出来",
+    "unreadable_detail": "机器上 ~/.ssh 里的一个证书文件是空的或坏了（在满了的磁盘上续期会这样），也没有剩下有效的，所以它不接任务：{fix}。",
+    "old_title": "{name} 的 Hive 太旧，接不了任务",
+    "old_detail": "它提供不了任务需要的东西：在 Swarm Out 设置里更新它。",
+    "other_title": "{name} 不接任务",
+    "other_detail": "它被挡住了（{reason}）。",
+}
+
+
+def _w(lang: str, key: str, /, **fmt: object) -> str:
+    from core.ui_language import text
+    return text(_WORDS_EN, _WORDS_ZH, key, lang, **fmt)
+
+
+def health_words(location_id: str, lang: str = "en") -> str:
+    """The machine's health reason in words, with what to do; '' when it has none. *lang*:
+    ``"zh"`` for Chinese, else English."""
     from hive import ssh_provisioner
     why = health_reason(location_id)
     h = (_HEALTH.get(str(location_id)) or (0.0, {}))[1]
     if why == DISK_FULL:
-        used = usage_words(h)
-        return (f"its disk is nearly full ({ssh_provisioner.low_disk(h)} GB free, a task needs "
-                f"{ssh_provisioner.MIN_FREE_GB} GB); updating it clears the Hive's build cache, or free space there"
-                + (f"; {used}" if used else ""))
+        used = usage_words(h, lang)
+        words = _w(lang, "health_disk", free=ssh_provisioner.low_disk(h), need=ssh_provisioner.MIN_FREE_GB)
+        return _w(lang, "health_disk_used", words=words, used=used) if used else words
     if why == CRASH_LOOP:
-        return (f"its Hive keeps restarting ({_restarts(h)} restarts); "
-                "its log is on the machine: docker logs swarmai-hive; updating it puts a new container in place")
+        return _w(lang, "health_crash", n=_restarts(h))
     return ""
 
 
-def usage_words(h: dict[str, Any]) -> str:
+def usage_words(h: dict[str, Any], lang: str = "en") -> str:
     """What takes the nearly full disk, when the look measured it (ssh_provisioner ``_usage``):
-    the Hive's part and the rest; '' when it was not measured."""
+    the Hive's part and the rest; '' when it was not measured. *lang* as for ``health_words``."""
     u = h.get("usage") if isinstance(h, dict) else None
     if not isinstance(u, dict):
         return ""
-    return (f"of the {u.get('used_gb', 0)} GB in use, the Hive takes {u.get('hive_gb', 0)} GB (its folder "
-            f"~/.swarmai-hive and its images), docker's build cache {u.get('build_cache_gb', 0)} GB, and other "
-            f"files {u.get('other_gb', 0)} GB (the machine's own: SwarmAI never removes them)")
+    return _w(lang, "usage", used=u.get("used_gb", 0), hive=u.get("hive_gb", 0),
+              cache=u.get("build_cache_gb", 0), other=u.get("other_gb", 0))
 
 
 def record_disk(location_id: str, home_free_gb: Any, docker_free_gb: Any) -> None:
@@ -873,61 +973,46 @@ def record_disk(location_id: str, home_free_gb: Any, docker_free_gb: Any) -> Non
 
 
 def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any],
-                    host_cert_ended: bool = False) -> tuple[str, str]:
+                    host_cert_ended: bool = False, lang: str = "en") -> tuple[str, str]:
     """(title, what to do) of a machine blocked for BLOCKED_AFTER_S, for its Needs You item
-    (core/attention_authority). *host_cert_ended*: ssh refused this computer's login and this
-    computer's own SSH certificate has ended, so what to renew is here, not on the machine.
+    (core/attention_authority: the card in the app's language, its message in English).
+    *host_cert_ended*: ssh refused this computer's login and this computer's own SSH
+    certificate has ended, so what to renew is here, not on the machine. *lang*: ``"zh"``
+    for Chinese, else English.
     Fixed words, numbers and the person's own settings only, never text read from the machine
     (ssh's error, a failed start's output): the item's message goes into a chat as the
     person's, and a task on the machine can write what ssh prints there."""
     from hive import ssh_provisioner as sp
     lid = str(location_id)
     hint = str(cfg.get("cert_renew_hint") or "").strip()
-    on_machine = f"on the machine, run {hint}" if hint else "renew it on the machine"
+    on_machine = _w(lang, "on_machine_hint", hint=hint) if hint else _w(lang, "on_machine")
     if reason == UNREACHABLE and no_answer(lid) == HIVE_SILENT:
         note = (sp.last_restart(lid) or (0.0, ""))[1]
-        did = {sp.LIMIT: f"SwarmAI started it again {sp.RESTARTS_PER_HOUR} times in the last hour and does not "
-                         "start it again by itself.",
-               sp.STOPPED_BY_PERSON: "Its container was stopped on the machine (not by a crash), so SwarmAI leaves "
-                                     "it stopped: start it there with docker start swarmai-hive.",
-               sp.LOW_DISK: f"SwarmAI does not start it again while the machine has less than {sp.MIN_FREE_GB} GB "
-                            "free: free space there.",
-               sp.MISSING: "Its container is gone from the machine: update it in Swarm Out settings to put a "
-                           "new one in place.",
-               sp.LEAVE: "docker is starting its container again.",
-               sp.RUNNING: "Its container runs, but the Hive in it does not answer: restart it on the machine "
-                           "(docker restart swarmai-hive).",
-               sp.RESTARTED: "SwarmAI started it again, and it still does not answer.",
-               sp.FAILED: "SwarmAI could not start it again (why is in this computer's SwarmAI log)."}.get(note, "")
-        return (f"{name}'s Hive does not answer",
-                " ".join(x for x in ("The machine answers over SSH, but its Hive does not.", did,
-                                     "Its log on the machine: docker logs swarmai-hive, or the Hive's own "
-                                     "~/.swarmai-hive/data/logs/backend.log.") if x))
+        did_key = {sp.LIMIT: "did_limit", sp.STOPPED_BY_PERSON: "did_stopped_by_person",
+                   sp.LOW_DISK: "did_low_disk", sp.MISSING: "did_missing", sp.LEAVE: "did_leave",
+                   sp.RUNNING: "did_running", sp.RESTARTED: "did_restarted",
+                   sp.FAILED: "did_failed"}.get(note)
+        did = _w(lang, did_key, n=sp.RESTARTS_PER_HOUR, gb=sp.MIN_FREE_GB) if did_key else ""
+        return (_w(lang, "silent_title", name=name),
+                _w(lang, "sentence_sep").join(
+                    x for x in (_w(lang, "silent_lead"), did, _w(lang, "silent_log")) if x))
     if reason == UNREACHABLE and host_cert_ended:
         login = str(cfg.get("login_renew_hint") or "").strip()
-        return (f"Renew this computer's SSH certificate to reach {name}",
-                f"ssh refused this computer's login to {name}, and this computer's own SSH certificate has ended: "
-                + (f"run {login} here" if login else "renew it on this computer")
-                + ". The machine is fine; it is reached again by itself once you have.")
+        fix = _w(lang, "host_fix_hint", hint=login) if login else _w(lang, "host_fix")
+        return (_w(lang, "host_cert_title", name=name), _w(lang, "host_cert_detail", name=name, fix=fix))
     if reason == UNREACHABLE:
-        return (f"{name} cannot be reached",
-                "This computer cannot reach it over SSH (ssh's error is on its row in Swarm Out settings). "
-                "Check that the machine is running and reachable from this computer.")
+        return _w(lang, "unreachable_title", name=name), _w(lang, "unreachable_detail")
     if reason == DISK_FULL:
-        return f"{name}'s disk is nearly full", f"It takes no task: {health_words(lid)}."
+        return _w(lang, "disk_title", name=name), _w(lang, "no_task", why=health_words(lid, lang))
     if reason == CRASH_LOOP:
-        return f"{name}'s Hive keeps restarting", f"It takes no task: {health_words(lid)}."
+        return _w(lang, "crash_title", name=name), _w(lang, "no_task", why=health_words(lid, lang))
     if reason == CERT_EXPIRED:
-        return (f"Renew {name}'s SSH certificate",
-                f"Its SSH certificate on the machine has expired, so it takes no task: {on_machine}.")
+        return _w(lang, "cert_title", name=name), _w(lang, "cert_detail", fix=on_machine)
     if reason == CERT_UNREADABLE:
-        return (f"{name}'s SSH certificate cannot be read",
-                "A certificate file in ~/.ssh on the machine is empty or damaged (a renewal on a full disk leaves "
-                f"it so) and no valid one is left, so it takes no task: {on_machine}.")
+        return _w(lang, "unreadable_title", name=name), _w(lang, "unreadable_detail", fix=on_machine)
     if reason == OUT_OF_DATE:
-        return (f"{name}'s Hive is too old to take tasks",
-                "It does not offer what a task needs: update it in Swarm Out settings.")
-    return f"{name} takes no task", f"It is blocked ({reason})."
+        return _w(lang, "old_title", name=name), _w(lang, "old_detail")
+    return _w(lang, "other_title", name=name), _w(lang, "other_detail", reason=reason)
 
 
 def _restarts(h: dict[str, Any]) -> int:
