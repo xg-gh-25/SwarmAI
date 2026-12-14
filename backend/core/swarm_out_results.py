@@ -58,7 +58,7 @@ MAX_SPANS = 50
 #: bumped whenever ``summarize`` changes what it derives: a kept result of another
 #: version is fetched again in full (no ETag), so it is re-summarised instead of
 #: staying as the older rules made it
-SUMMARY_VERSION = 17
+SUMMARY_VERSION = 18
 
 DISPATCH_ID_RE = re.compile(r"so_[0-9a-f]{12}")
 _SHA_RE = re.compile(r"[0-9a-f]{7,64}")
@@ -177,7 +177,10 @@ def _is_turn_start(row: dict) -> bool:
 #: change touches no file under the directory the check is declared in, nor any path its
 #: repository declares that directory's checks read (scripts/task_checks ``not_affected``,
 #: decided from git, never by the agent); it does not stop an agent landing.
-_CHECK_STATUSES = ("ran", "errored", "pre_existing", "unknown", "not_seen", "not_affected")
+#: ``not_carried``: a check the mode declares in a repository the task does not carry (it
+#: named the repositories it needs, core/task_spec ``validations_not_carried``): never
+#: sent to the Hive, so not run, and not a failure; it does not stop an agent landing.
+_CHECK_STATUSES = ("ran", "errored", "pre_existing", "unknown", "not_seen", "not_affected", "not_carried")
 
 
 def check_status(v: Any) -> str:
@@ -255,8 +258,22 @@ def _checks(blocks: list[dict], agent: Optional[dict],
     errored, not on what it found."""
     wanted = [v for v in (agent or {}).get("validations") or [] if isinstance(v, dict)
               and isinstance(v.get("id"), str) and _norm(v.get("command"))]
-    if not wanted:
-        return None
+    out = _checked(blocks, wanted, tests, records) if wanted else []
+    # the mode's checks of repositories the task did not carry: named, never run
+    out += [{"id": i, "status": "not_carried"} for i in _not_carried(agent)]
+    return out or None
+
+
+def _not_carried(agent: Optional[dict]) -> list[str]:
+    """The ids of the checks the dispatch left out with their repositories
+    (``agent.validations_not_carried``, the host's own list)."""
+    return [v["id"] for v in (agent or {}).get("validations_not_carried") or []
+            if isinstance(v, dict) and isinstance(v.get("id"), str)]
+
+
+def _checked(blocks: list[dict], wanted: list[dict], tests: Optional[list[dict]],
+             records: Optional[list[dict]]) -> list[dict]:
+    """``_checks`` of the checks the dispatch sent (*wanted*)."""
     if records is not None:
         last: dict[str, dict] = {}
         for line in records:
@@ -540,9 +557,14 @@ def summarize(messages: Any, has_more: bool = False, agent: Optional[dict] = Non
                 "deleted": e["deleted"], "landed": e["landed"][:20]} for e in bound.values()]
 
     repos = None
+    repos_omitted = 0
     for o in reversed(outcomes):
         if isinstance(o.get("repos"), list):
-            repos = [r for r in (_repo_fact(x, d) for x in o["repos"][:10]) if r]
+            # every repository the task carried (a task carries at most MAX_REPOS); a
+            # longer list from a Hive is kept to that, the rest counted, never dropped unsaid
+            from core.task_repos import MAX_REPOS
+            repos = [r for r in (_repo_fact(x, d) for x in o["repos"][:MAX_REPOS]) if r]
+            repos_omitted = max(0, len(o["repos"]) - MAX_REPOS)
             break
 
     tools: dict[str, int] = {}
@@ -655,7 +677,7 @@ def summarize(messages: Any, has_more: bool = False, agent: Optional[dict] = Non
         "report": report_full, "report_chars": len(report_full),
         "kinds": kinds,
         "work": {
-            "repos": repos, "changes": changes,
+            "repos": repos, "repos_omitted": repos_omitted, "changes": changes,
             "files": deliverables, "files_omitted": deliverables_omitted,
             "steps": {"total": steps_total, "failed": failed, "agents": agents, "by_tool": top},
             "human": {"approved": approved, "denied": denied, "unanswered": unanswered_perm + unanswered_q,
@@ -1377,7 +1399,10 @@ def _public_agent(res: dict, agent: Any, dispatch_id: Optional[str] = None) -> d
         return {"project_agent": None, "checks": None, "gate_refusals": None, "gate_refusals_partial": False,
                 "checks_partial": False, "checks_inferred": False, "checks_from_record": False, "execution_check": None}
     ids = [v.get("id") for v in agent.get("validations") or [] if isinstance(v, dict)]
+    not_carried = [i for i in _not_carried(agent) if i not in ids]
+    ids += not_carried
     got = {c.get("id"): c.get("status") for c in res.get("checks") or [] if isinstance(c, dict)}
+    got.update({i: "not_carried" for i in not_carried})
     names = {g for g in agent.get("gates") or [] if isinstance(g, str)}
     gates = names | {f"error:{g}" for g in names} | {"integrity"}
     ref = res.get("gate_refusals") if isinstance(res.get("gate_refusals"), dict) else None
@@ -1572,6 +1597,7 @@ def public(record: Optional[dict], declared: Any = None, agent: Any = None,
             "repos": [_public_repo(r, hosts[r["dir"]]) for r in repos
                       if isinstance(r, dict) and isinstance(r.get("dir"), str) and r["dir"] in hosts]
             if isinstance(repos, list) else None,
+            "repos_omitted": _int(work.get("repos_omitted")),
             "changes": [{"root": None, "repo": _one_of(c.get("repo"), names),
                          "files": _int(c.get("files")), "added": _int(c.get("added")),
                          "deleted": _int(c.get("deleted")),

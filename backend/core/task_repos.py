@@ -28,6 +28,8 @@ ref's reflog at the session's start (``_pulled_upstream``), so a task that pushe
 declared branch still shows its commits instead of moving its own base.
 
 - ``parse(items)``        — validated ``[{url, ref, dir}]``; raises ``TaskRepoError``.
+- ``hive_max_repos(state)`` — how many repositories a Hive takes in a task, from its
+  admission state.
 - ``repo_dir(url)``       — the workspace-relative directory of a repository.
 - ``task_text(order)``    — the paragraph the Host puts before the task, from the
   work order the Hive prepared (core/hive_workspace).
@@ -46,8 +48,20 @@ from typing import Any, Iterable, Optional
 
 logger = logging.getLogger(__name__)
 
-#: a task names at most this many repositories
-MAX_REPOS = 10
+#: a task carries at most this many repositories: a smoke alarm against a runaway list,
+#: never the size of a Brain. A Brain binds any number of repositories (bindings.yaml has
+#: no limit) and a task carries every one unless it names the ones it needs (``repos``,
+#: core/task_spec). 32: the largest Brain seen binds 22, and at each turn end the Hive
+#: records every carried repository's facts in one turn record (``repo_facts``, at most
+#: MAX_FILES paths of up to 300 characters and MAX_COMMITS commits each, about 19 kB at
+#: worst), which must stay under core/hive_records MAX_BYTES["turn"] (1 MiB): 32 at worst
+#: is about 600 kB, 64 would not fit. The Host and the Hive both enforce it: a Hive says its
+#: own in its admission state (``max_repos``), and one that says none takes LEGACY_MAX_REPOS.
+MAX_REPOS = 32
+#: what a Hive from before ``max_repos`` enforces (its MAX_REPOS was 10)
+LEGACY_MAX_REPOS = 10
+#: how a refusal tells the agent to narrow a task (the CLI flag and the package field)
+NARROW_HINT = "name the repositories the task needs (--repos A,B, or \"repos\" in a plan package)"
 #: per repository in a turn_outcome: commits and files listed (the totals are exact)
 MAX_COMMITS = 20
 MAX_FILES = 50
@@ -135,7 +149,8 @@ def parse(items: Any) -> list[dict[str, Optional[str]]]:
     if not isinstance(items, list):
         raise TaskRepoError("repos must be a list")
     if len(items) > MAX_REPOS:
-        raise TaskRepoError(f"a task names at most {MAX_REPOS} repositories")
+        raise TaskRepoError(f"a task carries at most {MAX_REPOS} repositories, and this one "
+                            f"carries {len(items)}: {NARROW_HINT}")
     out: list[dict[str, Optional[str]]] = []
     seen: set[str] = set()
     for item in items:
@@ -185,6 +200,26 @@ def parse(items: Any) -> list[dict[str, Optional[str]]]:
                 entry["access"] = item["access"]
         out.append(entry)
     return out
+
+
+def hive_max_repos(state: Any) -> int:
+    """How many repositories a Hive takes in one task, from its admission state
+    (``GET /api/chat/sessions/admission-state``, ``max_repos``): LEGACY_MAX_REPOS when it
+    says none (a Hive from before it), never more than this Host's own MAX_REPOS."""
+    v = state.get("max_repos") if isinstance(state, dict) else None
+    if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+        return LEGACY_MAX_REPOS
+    return min(v, MAX_REPOS)
+
+
+def too_many_for_hive(name: str, state: Any, carried: int) -> Optional[str]:
+    """Why a Hive cannot take a task that carries *carried* repositories (its version
+    takes fewer, ``hive_max_repos``), else None; the reason says nothing was sent."""
+    most = hive_max_repos(state)
+    if carried <= most:
+        return None
+    return (f"Hive {name}'s version takes at most {most} repositories in a task and this one carries "
+            f"{carried}: update the Hive, or {NARROW_HINT}; nothing was sent")
 
 
 def task_text(order: Optional[dict[str, Any]]) -> str:

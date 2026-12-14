@@ -17,7 +17,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
-from core import caller_identity, swarm_out
+from core import caller_identity, swarm_out, task_repos
 from core.caller_policy import ops_guard
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,8 @@ class DispatchBody(BaseModel):
     # the Brain whose Project Agent the task goes under ("General" = the Runner Agent),
     # the mode chosen from its definition, how this task runs (native or
     # pipeline:<profile>, core/task_spec.parse_execution) and why, and what done looks
-    # like. The repositories come from the definition (core/task_spec), not the caller.
+    # like. The repositories come from the definition (core/task_spec), not the caller:
+    # every one the Brain binds, or the ones ``repos`` names (each one it binds).
     brain: Optional[str] = Field(default=None, max_length=80)
     mode: Optional[str] = Field(default=None, max_length=80)
     execution: Optional[str] = Field(default=None, max_length=40)
@@ -59,6 +60,10 @@ class DispatchBody(BaseModel):
     # where the task starts instead of each checkout's HEAD: ["<ref>"] or
     # ["<repo>=<ref>", ...] (core/task_spec.build; design 2026-10-31-swarm-run §5.1)
     base: Optional[list[str]] = Field(default=None, max_length=8)
+    # the repositories the task needs, by their bindings.yaml names (core/task_spec.build);
+    # None: every one the Brain binds. Unknown names are refused, naming the bound ones; a
+    # list longer than a task carries (task_repos.MAX_REPOS) is refused here (422) as such
+    repos: Optional[list[str]] = Field(default=None, max_length=task_repos.MAX_REPOS)
     # a Swarm Run's child: the lead run and the work package (core/swarm_run; only the
     # session that drives the run may send them)
     parent_run: Optional[str] = Field(default=None, max_length=40)
@@ -118,6 +123,7 @@ class SpecBody(BaseModel):
     returns: Optional[str] = Field(default=None, max_length=20)
     needs_private: Optional[str] = Field(default=None, max_length=600)
     base: Optional[list[str]] = Field(default=None, max_length=8)
+    repos: Optional[list[str]] = Field(default=None, max_length=task_repos.MAX_REPOS)
     # a Swarm Run child's spec: its base may be off this machine's branch (its commits
     # are its lead run's material, never landed here: core/task_spec.build). Only
     # admission reads it; /dispatch checks the run and the session
@@ -196,7 +202,7 @@ def _dispatch_args(body: DispatchBody, request: Request) -> dict[str, Any]:
             "acceptance": body.acceptance or "", "mode": body.mode, "execution": body.execution,
             "origin": body.origin, "seen_revision": body.revision, "brief": body.brief or "",
             "why": body.why or "", "returns": body.returns, "needs_private": body.needs_private or "",
-            "dispatched_from": _session_of(request, body.session), "base": body.base,
+            "dispatched_from": _session_of(request, body.session), "base": body.base, "repos": body.repos,
             "parent_run": body.parent_run, "wp": body.wp, "again": bool(body.again), "plan": body.plan,
             "dispatched_by": _dispatched_by(request)}
 
@@ -404,7 +410,7 @@ async def spec(body: SpecBody) -> dict[str, Any]:
         s = await asyncio.to_thread(task_spec.build, get_swarmws(), body.brain, body.task,
                                     body.acceptance, body.mode, body.execution, body.why or "", "hive",
                                     returns=body.returns, needs_private=body.needs_private or "",
-                                    base=body.base, parent_run=body.parent_run)
+                                    base=body.base, parent_run=body.parent_run, repos=body.repos)
     except task_spec.SpecError as e:
         raise HTTPException(status_code=400, detail=str(e))
     # whether a machine that reaches a private network is set up and running (an SSH

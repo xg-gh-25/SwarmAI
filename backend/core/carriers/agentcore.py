@@ -109,7 +109,8 @@ import httpx
 
 from core.carriers.base import (AGENTCORE, DIAGNOSTICS, TIER_ELASTIC, LocationUnavailable,
                                 Needs, Offer, RunHandle, current_handle, rounds_of)
-from core.swarm_out import SwarmOutError
+from core.swarm_out import TOO_MANY_REPOS, SwarmOutError
+from core.task_repos import LEGACY_MAX_REPOS
 # the kept record's layout of rounds (re-exported: tests and readers name them here)
 from core.hive_records import ROUND_MARK, ROUNDS_DIR  # noqa: F401
 
@@ -1258,6 +1259,13 @@ class AgentCoreLocation:
             out["blocked"] = "image_version"
         elif out["active"] >= out["quota"]:
             out["blocked"] = "at_quota"
+        # the image is this Host's own build: it takes what this Host sends (``offers``). A
+        # Host that knows no build id has a version-only tag, which an earlier image of the
+        # same version also has: it is never taken for this Host's own build
+        from core import build_identity
+        host = _host_version()
+        out["host_build"] = (build_identity.display_version(host) != host
+                             and (out["image"] or "").removeprefix("v") == host)
         return out
 
     async def probe(self) -> dict[str, Any]:
@@ -1503,7 +1511,12 @@ class AgentCoreCarrier:
     async def offers(self, needs: Needs) -> list[Offer]:
         """One tier-2 offer per runtime in an account this Host can manage; blocked
         ``not_ready`` / ``image_version`` / ``at_quota`` / ``unreachable`` when it cannot
-        take a run now (placement decides, and records why). Off the default executor:
+        take a run now (placement decides, and records why), and ``too_many_repos`` when
+        the task carries more repositories than a Hive from before ``max_repos`` takes
+        (core/task_repos.LEGACY_MAX_REPOS) and the image is not this Host's own build: an
+        image of the same version built earlier passes ``image_behind`` and may take only
+        that many, and an elastic round cannot be asked before it starts, so placement
+        takes another location instead (an EC2 or SSH Hive says its own). Off the default executor:
         the session on elastic_session (kept), the runtime read on elastic_probe."""
         from core import executors
         out: list[Offer] = []
@@ -1522,10 +1535,13 @@ class AgentCoreCarrier:
                 continue
             self._names[loc.id] = loc.name
             got = await executors.run_in("elastic_probe", loc._readiness, session, inst, arn)
+            blocked = got["blocked"]
+            if blocked is None and needs.repos > LEGACY_MAX_REPOS and not got.get("host_build"):
+                blocked = TOO_MANY_REPOS
             out.append(Offer(carrier=AGENTCORE, location_id=loc.id, name=loc.name, tier=TIER_ELASTIC,
                              open_runs=got["active"] or 0, start_s=START_S, reaches_private=self.reaches_private,
                              brain_lock_scope=self.brain_lock_scope,
-                             blocked=got["blocked"]))
+                             blocked=blocked))
         return out
 
     def location(self, location_id: str) -> AgentCoreLocation:

@@ -828,6 +828,9 @@ def _setup(ws: Path, order: dict[str, Any], cdir: Path, work_id: str, again: boo
                 print("no setup lines")
             save(state)
             ok = True
+            linked = _link_into_runs(ws, order)
+            if linked:
+                print("linked what setup installed into the pipeline run's worktree: " + ", ".join(linked))
     finally:
         for name, root in roots.items():
             after = _untracked(root)
@@ -947,7 +950,7 @@ def _run_roots(ws: Path, order: dict[str, Any], run_id: str) -> dict[str, Path]:
     caller), and git must list that path as a linked worktree of the order's clone of
     the repository, with no link on the way. _BadRun when any of that fails, or the run
     has no worktree of any repository of the order."""
-    from core import hive_workspace, run_worktree
+    from core import run_worktree
     from core.swarm_out import pipeline_run_ids
     wid = order["work_id"]
     if run_id not in pipeline_run_ids(wid):
@@ -964,16 +967,62 @@ def _run_roots(ws: Path, order: dict[str, Any], run_id: str) -> dict[str, Path]:
         if not os.path.lexists(path):
             continue                            # a repository this run does not change
         clone = ws / r["dir"]
-        if not (hive_workspace._plain(ws, r["dir"]) and clone.is_dir() and run_worktree._no_symlinks(path)
-                and os.path.realpath(path) == str(path) and path.is_dir()
-                and run_worktree.is_listed(clone, path) is True):
+        if not _is_run_worktree(ws, r["dir"], path):
             raise _BadRun(f"task_checks: {path} is not run {run_id}'s worktree of {name} (a linked "
                           "worktree of the work order's clone); nothing was run")
+        _link_deps(clone, path)
         roots[name] = path
     if not roots:
         raise _BadRun(f"task_checks: run {run_id} has no worktree of work order {wid}'s repositories; "
                       "nothing was run")
     return roots
+
+
+def _is_run_worktree(ws: Path, rel: str, path: Path) -> bool:
+    """*path* (core/run_worktree ``wt_path``) is a linked worktree of the order's clone at
+    *rel*, with no link on the way."""
+    from core import hive_workspace, run_worktree
+    clone = ws / rel
+    return bool(hive_workspace._plain(ws, rel) and clone.is_dir() and run_worktree._no_symlinks(path)
+                and os.path.realpath(path) == str(path) and path.is_dir()
+                and run_worktree.is_listed(clone, path) is True)
+
+
+def _link_deps(clone: Path, path: Path) -> list[str]:
+    """The dependency dirs the repository declares for a run worktree (``.swarmai/
+    pipeline.toml`` ``[worktree] link``, core/run_worktree ``_link_dependencies``) made in
+    *path* now when it lacks them. A dispatched pipeline task's run worktree is made when
+    its session starts, before setup installs those dirs in the clone, and the worktree
+    links only what the clone has when it is made: without this, its tests and checks run
+    with no installed dependencies. One already there is left as it is."""
+    from core import run_worktree
+    try:
+        return run_worktree._link_dependencies(clone, path)
+    except Exception as exc:  # noqa: BLE001 — no link: the check then fails visibly, saying why
+        print(f"task_checks: the dependency links of {path} were not made ({type(exc).__name__})",
+              file=sys.stderr)
+        return []
+
+
+def _link_into_runs(ws: Path, order: dict[str, Any]) -> list[str]:
+    """``_link_deps`` for every pipeline run worktree of the order that exists now (its
+    runs' ids come from the work id: core/swarm_out ``pipeline_run_ids``), after setup
+    installed the dirs; the ``<run>/<repo>/<dir>`` linked."""
+    from core import run_worktree
+    from core.swarm_out import pipeline_run_ids
+    out: list[str] = []
+    for rid in sorted(pipeline_run_ids(order["work_id"])):
+        for r in order.get("repos") or []:
+            name = r.get("name") if isinstance(r, dict) else None
+            if not isinstance(name, str) or not isinstance(r.get("dir"), str):
+                continue
+            try:
+                path = run_worktree.wt_path(rid, name)
+            except run_worktree.WorktreeError:
+                continue
+            if os.path.lexists(path) and _is_run_worktree(ws, r["dir"], path):
+                out += [f"{rid}/{name}/{rel}" for rel in _link_deps(ws / r["dir"], path)]
+    return out
 
 
 #: where a pipeline landing writes the run's REPORT (core/run_worktree

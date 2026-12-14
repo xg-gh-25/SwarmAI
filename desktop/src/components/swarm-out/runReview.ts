@@ -350,10 +350,13 @@ export function machineChecks(r: SwarmOutRun, full?: SwarmOutResult | null): { k
     const missed = (['not_seen', 'errored', 'pre_existing', 'unknown'] as const)
       .map((st) => [st, of(st)] as const).filter(([, list]) => list)
       .map(([st, list]) => i18n.t(`swarmOut.review.check.checks_${st}`, { list }));
-    // a check the change cannot affect was decided on the Hive, not missed: named, never △
+    // a check the change cannot affect was decided on the Hive, and one of a repository
+    // the task did not carry was decided at dispatch: not missed, named, never △
     const skipped = of('not_affected');
+    const uncarried = of('not_carried');
     const parts = missed.length ? missed : of('ran') ? [t('checksRan')] : [];
     if (skipped) parts.push(t('checks_not_affected', { list: skipped }));
+    if (uncarried) parts.push(t('checks_not_carried', { list: uncarried }));
     out.push({ key: 'checks', ok: missed.length === 0, text: parts.join(' · ') });
   }
   // a file "came back" only when it is here or was sent back (local / not_placed); the

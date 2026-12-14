@@ -94,6 +94,25 @@ def test_a_check_runs_on_the_orders_own_run_worktree(rig):
     assert task_checks.main(["run", W1, "has-change"]) == 1
 
 
+def test_a_run_worktree_made_before_setup_gets_the_dependency_links(rig, monkeypatch, capsys):
+    """A dispatched pipeline task's run worktree is made when its session starts, before
+    setup installs the dirs the repository declares to link (``[worktree] link``): setup,
+    and a check run on the worktree, make those links, never over one already there."""
+    monkeypatch.setattr(run_worktree, "dep_links", lambda repo, rev="HEAD": ("deps",))
+    wt = rig.worktree()                                       # made first, as at session start
+    assert not (wt / "deps").exists()
+    (rig.clone / "deps" / "pkg").mkdir(parents=True)          # what setup installs in the clone
+    assert task_checks.main(["setup", W1]) == 0
+    assert f"into the pipeline run's worktree: {RUN}/lib/deps" in capsys.readouterr().out
+    assert (wt / "deps" / "pkg").is_symlink() and (wt / "deps" / "pkg").resolve() == (rig.clone / "deps" / "pkg")
+    assert task_checks._link_into_runs(rig.ws, task_checks._order(rig.ws, W1)) == []   # already there
+    # a check on the worktree makes them too, for a worktree made after setup ran
+    other = pipeline_run_id(W1, 1)
+    wt2 = rig.worktree(other)
+    assert task_checks.main(["run", W1, "has-change", "--run", other]) == 1     # no change there
+    assert (wt2 / "deps" / "pkg").is_symlink()
+
+
 @pytest.mark.parametrize("how", ["not_the_orders_run", "no_worktree", "plain_clone",
                                  "symlink", "another_repos_worktree"])
 def test_run_refuses_a_worktree_not_bound_to_the_order(rig, tmp_path, how, capsys):

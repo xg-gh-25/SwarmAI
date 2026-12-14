@@ -451,6 +451,26 @@ async def test_offers_ready_and_blocked(world):
     assert await world.carrier.offers(Needs()) == []
 
 
+async def test_a_task_with_more_than_ten_repositories_goes_only_to_this_hosts_own_build(world, monkeypatch):
+    """An image of the same version built before ``max_repos`` passes ``image_behind`` and
+    takes only 10 repositories; an elastic round cannot be asked before it starts, so a
+    task carrying more is offered only on this Host's own build (core/task_repos)."""
+    from core import task_repos
+    many = Needs(repos=task_repos.LEGACY_MAX_REPOS + 1)
+    build = "2.5.5-b0123456789abcdef"
+    world.control.image = world.control.image.replace(":2.5.5", ":" + build)
+    monkeypatch.setattr(ac, "_host_version", lambda: build)
+    assert (await world.carrier.offers(many))[0].blocked is None            # this Host's own build
+    # a Host that knows no build: a version-only tag is never taken for its own build
+    world.control.image = world.control.image.replace(":" + build, ":2.5.5")
+    monkeypatch.setattr(ac, "_host_version", lambda: "2.5.5")
+    assert (await world.carrier.offers(many))[0].blocked == ac.TOO_MANY_REPOS
+    monkeypatch.setattr(ac, "_host_version", lambda: "2.5.5-b" + "f" * 16)  # the same version, another build
+    assert (await world.carrier.offers(Needs()))[0].blocked is None
+    assert (await world.carrier.offers(Needs(repos=task_repos.LEGACY_MAX_REPOS)))[0].blocked is None
+    assert (await world.carrier.offers(many))[0].blocked == ac.TOO_MANY_REPOS
+
+
 def test_carrier_capabilities():
     c = ac.AgentCoreCarrier()
     assert (c.kind, c.reaches_private, c.max_run_s, c.brain_lock_scope) == ("agentcore", False, 28800, "run")

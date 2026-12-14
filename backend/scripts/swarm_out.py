@@ -10,8 +10,8 @@ backend builds from the dispatch log (core/swarm_out_card).
 
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <f> [--brain <B>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>]
-    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>] [--plan <pl_…> | --new]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits [--mode <m>] [--repos A,B] [--base <repo>=<ref>]
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title <t> --brief <one or two sentences> --brain <B> --task-file <f> --acceptance <a> --execution native|pipeline:<profile> --why <one sentence> --returns answer|document|commits --revision <r> [--hive <name>] [--mode <m>] [--repos A,B] [--base <repo>=<ref>] [--plan <pl_…> | --new]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title <the piece of work> --file <JSON list of tasks, or {"title", "items"}> [--plan <pl_…> | --new]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <JSON {"title", "packages": [{"wp", "title", "brain", "task", "acceptance", "execution", "returns", "after", ...}]}> [--plan <pl_…> | --new]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_…>]
@@ -58,7 +58,10 @@ core/swarm_out_plans.DONE_SHOWN_DAYS) and names neither is refused before anythi
 with those plans listed (``_which_plan``); a session with none needs neither.
 
 Every task goes under a Brain's Project Agent (``General`` = the Runner Agent, for a
-task that belongs to no Brain); its repositories come from the definition. How it runs
+task that belongs to no Brain); its repositories are every one the Brain binds, or the
+ones ``--repos`` names (``"repos"`` in a dispatch-many item or a plan package), each one
+the Brain binds: a task about one package of a Brain with many repositories carries that
+one, and a task carries at most core/task_repos.MAX_REPOS. How it runs
 (``--execution``) is chosen here for this request, not by the Project Agent.
 
 Nothing on the path waits for the person (design 2026-11-01-brain-to-hive-zero-touch).
@@ -200,7 +203,13 @@ def _http_error(e: urllib.error.HTTPError) -> dict:
 #: (core/dispatch_plan.SESSION_KEYS); a ``revision`` from an earlier ``spec`` is not
 #: needed (each package's spec is run here) and is left out
 _MANY_KEYS = ("wp", "title", "brief", "brain", "acceptance", "mode", "execution", "why", "returns",
-              "needs_private", "hive", "after")
+              "needs_private", "hive", "after", "repos")
+
+
+def _repo_list(text: str) -> list[str]:
+    """``A,B`` as a list of repository names (spaces around a name dropped, an empty
+    name left out: the daemon refuses an empty list, naming the bound repositories)."""
+    return [n.strip() for n in str(text).split(",") if n.strip()]
 
 
 def _refused(detail: str, **more) -> int:
@@ -255,6 +264,9 @@ def _many_packages(specs: list, brain: object, existing: "list[str] | None" = No
         if sp.get("base"):
             # a ref, or the list of them (anything else is the plan check's to refuse)
             pkg["base"] = [sp["base"]] if isinstance(sp["base"], str) else sp["base"]
+        if isinstance(sp.get("repos"), str):
+            # "A,B" as --repos takes it, or the list (anything else is the plan check's)
+            pkg["repos"] = _repo_list(sp["repos"])
         out.append(pkg)
     return out, None
 
@@ -450,7 +462,7 @@ def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> in
            "returns": body["returns"],
            **{k: v for k, v in (("brief", args.brief), ("why", body.get("why")), ("mode", body.get("mode")),
                                 ("needs_private", body.get("needs_private")), ("hive", args.hive),
-                                ("base", body.get("base"))) if v}}
+                                ("base", body.get("base")), ("repos", body.get("repos"))) if v}}
     while pkg["wp"] in {c["wp"] for c in kept}:
         pkg["wp"] = f"W{int(pkg['wp'][1:]) + 1}"
     try:
@@ -730,7 +742,12 @@ def _parser() -> argparse.ArgumentParser:
         d.add_argument("--needs-private", default="",
                        help="why the task needs a private network the checks cannot see (refuses it)")
         d.add_argument("--base", action="append", default=None,
-                       help="start from this commit instead of HEAD: <ref>, or <repo>=<ref> (repeat per repository)")
+                       help="start from this commit instead of HEAD: <ref>, or <repo>=<ref> (repeat per "
+                            "repository); it names a repository the task carries")
+        d.add_argument("--repos", type=_repo_list, default=None,
+                       help="the repositories the task needs, by their bindings.yaml names: A,B (left out: "
+                            "every one the Brain binds; a name it does not bind is refused, naming the bound "
+                            "ones). A task about one package of a Brain with many repositories names that one")
         if name == "dispatch":
             d.add_argument("--revision", required=True, help="the revision `spec` showed")
             _plan_flags(d, "the plan this task adds a package to (its id, pl_…): the next wave of its piece "
@@ -780,7 +797,8 @@ def _parser() -> argparse.ArgumentParser:
                       "work; its title and W numbering continue")
     many.add_argument("--file", required=True, help=(
         "a JSON list of tasks, or {\"title\", \"items\": [...]}: each with title, brief, brain, task or "
-        "task_file, acceptance, execution, why, returns [, wp, after, hive, mode, needs_private, base]"))
+        "task_file, acceptance, execution, why, returns [, wp, after, hive, mode, needs_private, base, "
+        "repos (a list of repository names, or \"A,B\")]"))
     sub.add_parser("runs")
     sub.add_parser("hives")
     sub.add_parser("elastic-standby", help="run one round of Elastic Workers' standby now "
@@ -1200,7 +1218,8 @@ def main(argv: list[str] | None = None) -> int:
         body = {"brain": args.brain, "task": _task(args), "acceptance": args.acceptance,
                 "mode": args.mode, "execution": args.execution, "why": args.why,
                 "returns": args.returns, "needs_private": args.needs_private,
-                **({"base": args.base} if args.base else {})}
+                **({"base": args.base} if args.base else {}),
+                **({"repos": args.repos} if args.repos is not None else {})}
         if args.cmd == "spec":
             return _call("POST", "/spec", body)
         # a dispatch may sync the Brain, send this machine's commits, wait for the Hive

@@ -48,19 +48,20 @@ export function brainLabel(r: SwarmOutRun): string {
   return b === 'General' ? i18n.t('swarmOut.brain.general') : b;
 }
 
-const CHECK_KEYS: Record<SwarmOutCheckStatus, string> = { ran: 'ran', errored: 'errored', pre_existing: 'preExisting', unknown: 'unknown', not_seen: 'notSeen', not_affected: 'notAffected' };
+const CHECK_KEYS: Record<SwarmOutCheckStatus, string> = { ran: 'ran', errored: 'errored', pre_existing: 'preExisting', unknown: 'unknown', not_seen: 'notSeen', not_affected: 'notAffected', not_carried: 'notCarried' };
 
 /** A check status as it is shown: a value from before `not_seen` (`not_run`) or any value
  *  outside the set reads as not seen. Every reader of a check's status goes through it. */
 export function checkStatus(s: string | null | undefined): SwarmOutCheckStatus {
-  return s === 'ran' || s === 'errored' || s === 'pre_existing' || s === 'unknown' || s === 'not_seen' || s === 'not_affected' ? s : 'not_seen';
+  return s === 'ran' || s === 'errored' || s === 'pre_existing' || s === 'unknown' || s === 'not_seen' || s === 'not_affected' || s === 'not_carried' ? s : 'not_seen';
 }
 const checkWord = (s: string): string => i18n.t(`swarmOut.check.${CHECK_KEYS[checkStatus(s)]}`);
 
 /** True when a run named checks and one of them did not run cleanly (the amber line). A
- *  check the change cannot affect (not_affected) was decided, not missed: it is not amber. */
+ *  check the change cannot affect (not_affected) or of a repository the task did not carry
+ *  (not_carried) was decided, not missed: it is not amber. */
 export const checksIncomplete = (res: SwarmOutResult): boolean =>
-  (res.checks ?? []).some((c) => { const st = checkStatus(c.status); return st !== 'ran' && st !== 'not_affected'; });
+  (res.checks ?? []).some((c) => { const st = checkStatus(c.status); return st !== 'ran' && st !== 'not_affected' && st !== 'not_carried'; });
 
 /** "校验：tests 跑了 · lint 没看到" for a run whose Project Agent named checks, else null. */
 export function checksLine(res: SwarmOutResult): string | null {

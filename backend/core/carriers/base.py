@@ -116,6 +116,9 @@ class Needs:
     named: Optional[str] = None                 # a location named by the person or agent
     held: frozenset = frozenset()               # ids or names a Swarm Run holds at another Brain version
     brain: Optional[str] = None                 # the Brain the task goes under (what ``held`` holds)
+    #: how many repositories the task carries: a Hive whose version takes fewer refuses
+    #: it when its round is opened (core/task_repos.too_many_for_hive)
+    repos: int = 0
     #: a Bot's needs (core/bots/runtime.bot_needs, from its definition and policy only):
     #: the input kinds it reads with the person's own identity, whether its policy reads
     #: the person's private context, whether a trigger needs a machine that is always up

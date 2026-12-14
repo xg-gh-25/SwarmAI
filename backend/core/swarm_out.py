@@ -807,6 +807,14 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
                 raise SwarmOutError(f"Hive {inst['name']} is busy; try again later")
             if r.json().get("work_orders") is not True:
                 raise SwarmOutError(f"Hive {inst['name']}'s version cannot prepare a task's workspace; update it once")
+            # an older Hive takes at most 10 repositories in a task: refused here, before
+            # anything is written to it. The EC2 and SSH carriers check it when they open the
+            # round, so placement fails over to another Hive; Elastic Workers offers a task
+            # with more than 10 only on an image of this Host's own build (core/carriers/
+            # agentcore ``offers``)
+            too_many = task_repos.too_many_for_hive(name, r.json(), len(declared))
+            if too_many:
+                raise SwarmOutError(too_many)
             # the task runs on the model this host runs on (core/swarm_out_model); only a
             # Hive that can take the task has its model set
             from core import swarm_out_model
@@ -1268,6 +1276,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
                         why: str = "", returns: Optional[str] = None,
                         needs_private: str = "", dispatched_from: Optional[str] = None,
                         base: Optional[list[str]] = None, parent_run: Optional[str] = None,
+                        repos: Optional[list[str]] = None,
                         wp: Optional[str] = None, again: bool = False,
                         deadline_s: Optional[float] = None, plan: Optional[str] = None,
                         dispatched_by: str) -> dict[str, Any]:
@@ -1282,7 +1291,8 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
     is a refusal recorded with every candidate's reason. ``brief``: one or two
     sentences of what the task is, for the dispatch card. The whole of it runs within one
     DISPATCH_DEADLINE_S, started here and passed to every step (``_Deadline``). ``base``:
-    where the task starts instead of each checkout's HEAD (core/task_spec.build).
+    where the task starts instead of each checkout's HEAD (core/task_spec.build); ``repos``:
+    the names of the repositories the task needs (None: every one the Brain binds).
     ``parent_run`` and ``wp``: the task is work package *wp* of that Swarm Run's lead run
     (core/swarm_run), refused unless *dispatched_from* drives the run now; ``again``: a
     new attempt at a package that went out (core/swarm_run.check_child_dispatch).
@@ -1307,7 +1317,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
         return await _dispatch_planned(plan, hive_ref, title, brain, task, acceptance, mode, execution, origin,
                                        seen_revision=seen_revision, brief=brief, why=why, returns=returns,
                                        needs_private=needs_private, dispatched_from=dispatched_from, base=base,
-                                       wp=wp or "", again=again, deadline_s=deadline_s,
+                                       repos=repos, wp=wp or "", again=again, deadline_s=deadline_s,
                                        dispatched_by=dispatched_by)
     deadline = _Deadline(DISPATCH_DEADLINE_S if deadline_s is None else deadline_s)
     ws = get_swarmws()
@@ -1325,7 +1335,7 @@ async def dispatch_spec(hive_ref: Optional[str], title: str, brain: str, task: s
         return await _dispatch_spec(deadline, ws, lead, hive_ref, title, brain, task, acceptance, mode,
                                     execution, origin, seen_revision=seen_revision, brief=brief, why=why,
                                     returns=returns, needs_private=needs_private,
-                                    dispatched_from=dispatched_from, base=base, wp=wp,
+                                    dispatched_from=dispatched_from, base=base, repos=repos, wp=wp,
                                     dispatched_by=dispatched_by)
     finally:
         if lead is not None:
@@ -1337,7 +1347,7 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
                             seen_revision: str, brief: str, why: str, returns: Optional[str],
                             needs_private: str, dispatched_from: Optional[str], base: Optional[list[str]],
                             wp: str, again: bool, deadline_s: Optional[float],
-                            dispatched_by: str) -> dict[str, Any]:
+                            dispatched_by: str, repos: Optional[list[str]] = None) -> dict[str, Any]:
     """``dispatch_spec`` for package *wp* of session plan *plan*: checked, counted and
     marked going out by core/swarm_out_plans before anything is asked of a Hive, the row
     naming the plan and the package. A dispatch that may have reached a Hive writes a row
@@ -1348,7 +1358,8 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
     from core import swarm_out_plans
     from core.project_registry import get_swarmws
     fields = {"brain": brain, "task": task, "acceptance": acceptance, "execution": execution,
-              "returns": returns, "mode": mode, "base": base, "needs_private": needs_private}
+              "returns": returns, "mode": mode, "base": base, "needs_private": needs_private,
+              "repos": repos}
     try:
         await asyncio.to_thread(swarm_out_plans.check_dispatch, plan, wp, _session_or_none(dispatched_from),
                                 fields, again=again, log=_read_log)
@@ -1360,7 +1371,7 @@ async def _dispatch_planned(plan: str, hive_ref: Optional[str], title: str, brai
         return await _dispatch_spec(deadline, get_swarmws(), None, hive_ref, title, brain, task, acceptance, mode,
                                     execution, origin, seen_revision=seen_revision, brief=brief, why=why,
                                     returns=returns, needs_private=needs_private,
-                                    dispatched_from=dispatched_from, base=base, wp=wp, plan=plan,
+                                    dispatched_from=dispatched_from, base=base, repos=repos, wp=wp, plan=plan,
                                     dispatched_by=dispatched_by)
     except SwarmOutMaybeSent:
         raise                                    # it may run: its row holds the mark
@@ -1378,12 +1389,12 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
                          why: str, returns: Optional[str], needs_private: str,
                          dispatched_from: Optional[str], base: Optional[list[str]],
                          wp: Optional[str], plan: Optional[str] = None,
-                         dispatched_by: str) -> dict[str, Any]:
+                         dispatched_by: str, repos: Optional[list[str]] = None) -> dict[str, Any]:
     from core import brain_sync_host, task_spec
     try:
         spec = await asyncio.to_thread(task_spec.build, ws, brain, task, acceptance, mode, execution, why,
                                        "hive", returns=returns, needs_private=needs_private, base=base,
-                                       parent_run=lead.run_id if lead else None)
+                                       parent_run=lead.run_id if lead else None, repos=repos)
     except task_spec.SpecError as e:
         raise SwarmOutError(str(e)) from None
     if not seen_revision or spec["revision"] != seen_revision:
@@ -1422,7 +1433,7 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
     held = frozenset(await asyncio.to_thread(lambda: swarm_run.held_hives(
         _read_log(), brain, digest, lead.run_id if lead else None)))
     needs = Needs(private=tuple(str(x) for x in spec.get("private") or ()), named=hive_ref or None,
-                  held=held, brain=brain)
+                  held=held, brain=brain, repos=len(spec["repos"]))
     # the dispatch layer (design 2026-11-20-swarm-out-multi-carrier §4.4): every carrier's
     # offers, one deterministic choice, then the chosen location opened, the next one
     # tried only when it was unavailable before anything was written to it
@@ -1687,6 +1698,10 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     # record when it runs them by id (checks_by_id below), else from its Bash calls
     # (core/swarm_out_results._checks)
     agent["validations"] = [{"id": v["id"], "command": v["command"]} for v in spec["validations"]]
+    # the mode's checks of repositories the task does not carry: shown as not carried
+    if spec.get("validations_not_carried"):
+        agent["validations_not_carried"] = [{"id": v["id"], "repo": v["repo"]}
+                                            for v in spec["validations_not_carried"]]
     # read from the Hive's check record instead (core/swarm_out_results._records_of)
     agent["checks_by_id"] = checks_by_id
     # this machine's commit of each repository, put on the Hive before the task starts
@@ -1768,9 +1783,10 @@ class HiveUnavailable(SwarmOutError, LocationUnavailable):
         self.why = why
 
 
-async def _require_work_orders(inst: dict[str, Any]) -> dict[str, Any]:
+async def _require_work_orders(inst: dict[str, Any], needs: Optional[Needs] = None) -> dict[str, Any]:
     """The Hive's admission state when it can take a Brain's task now; HiveUnavailable
-    when it did not answer, its version cannot (REQUIRED_CAPS), or it is full. Which
+    when it did not answer, its version cannot (REQUIRED_CAPS, or fewer repositories than
+    the task carries, *needs*.repos: core/task_repos.too_many_for_hive), or it is full. Which
     features.yaml schema it reads does not decide: a Hive that cannot read a repo's feature
     folder lists that in the run's feature check (core/feature_map/pipeline ``facts``)."""
     try:
@@ -1799,9 +1815,19 @@ async def _require_work_orders(inst: dict[str, Any]) -> dict[str, Any]:
         # task waits for nobody (design 2026-11-01-brain-to-hive-zero-touch)
         raise HiveUnavailable(f"Hive {inst['name']}'s version waits for a person on a dispatched "
                               "task; update it once", "out_of_date")
+    from core.task_repos import too_many_for_hive
+    too_many = too_many_for_hive(inst["name"], body, needs.repos) if needs is not None else None
+    if too_many:
+        # this task only: another task may still go there, so it is not remembered as
+        # out of date (core/carriers/ec2 remembers only saturated and out_of_date)
+        raise HiveUnavailable(too_many, TOO_MANY_REPOS)
     if body.get("saturated") is True:
         raise HiveUnavailable(f"Hive {inst['name']} is busy; try again later", "saturated")
     return body
+
+
+#: why a Hive cannot take this task: its version takes fewer repositories than it carries
+TOO_MANY_REPOS = "too_many_repos"
 
 
 #: what a Hive's admission state must say before it takes a Brain's task

@@ -19,8 +19,12 @@ docs/design/2026-10-28-project-agent-flow.md §7 ①–④, ⑥).
   §4). Everything else (revision, setup, checks, gates) comes from the definition (checks only
   for ``commits``: they verify a change, and the others make none); nothing in
   it is confirmed (design 2026-11-01-project-agent-simple): admission refuses what is
-  wrong and the agent fixes it. The repositories
-  are every one the Brain binds, at this machine's commit when it has a checkout.
+  wrong and the agent fixes it. The repositories are the ones the task names
+  (``repos``: each one the Brain binds), else every one the Brain binds, at this
+  machine's commit when it has a checkout. Setup lines and checks of a repository the
+  task does not carry are left out (the Hive refuses a work order whose command names a
+  repository it does not carry); those checks are listed in ``validations_not_carried``
+  and reported as not carried, never as failed.
 - ``parse_execution(text)``: ``{"how", "profile"}`` of an execution choice.
 - ``admit(spec)``: the deterministic admission checks; each refusal names its rule.
 - ``segment(spec)``: the project section put before the task text on the Hive.
@@ -148,11 +152,11 @@ def _clone_host(url: str) -> Optional[str]:
 
 
 def private_needs(d: Path, mid: str, view: dict[str, Any], task: str, acceptance: str,
-                  agent_reason: str = "") -> list[str]:
+                  agent_reason: str = "", carried: Optional[list[str]] = None) -> list[str]:
     """Why this task needs a private network (design 2026-10-30-dispatch-center §2.2), which
     only some locations reach (an SSH machine; placement keeps the task to those, design
-    2026-11-24-swarm-out-ssh-machine §4.4), from facts that decide it: its repositories (every
-    one the Brain binds, whatever the mode: the Hive is sent all of them, ``_brain_repos``)
+    2026-11-24-swarm-out-ssh-machine §4.4), from facts that decide it: its repositories (the
+    ones it carries, *carried*, ``_brain_repos``; None: every one the Brain binds)
     bound ``kind: internal`` or cloned from a private host (the Hive cannot get the code);
     a skill of the mode with ``network: private``; and the reason the agent gave when it
     knows the task needs an internal resource (it adds a reason, it never removes one).
@@ -164,7 +168,7 @@ def private_needs(d: Path, mid: str, view: dict[str, Any], task: str, acceptance
     patterns = private_hosts()
     out: list[str] = []
     bindings = _bindings(d)
-    for name in list(bindings):
+    for name in list(bindings) if carried is None else carried:
         b = bindings.get(name)
         if b is None:
             continue
@@ -213,13 +217,16 @@ def _hive_setup(view: dict[str, Any], repos: list[dict[str, Any]]) -> list[dict[
 def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optional[str] = None,
           execution: Optional[str] = None, why: str = "", placement: str = "hive", *,
           returns: Optional[str] = None, needs_private: str = "",
-          base: Optional[list[str]] = None, parent_run: Optional[str] = None) -> dict[str, Any]:
+          base: Optional[list[str]] = None, parent_run: Optional[str] = None,
+          repos: Optional[list[str]] = None) -> dict[str, Any]:
     """The Task Spec; raises SpecError when a choice does not fit (the mode against the
     definition, the execution against the product's profiles). ``base``: where the task
     starts instead of each checkout's HEAD, ``["<ref>"]`` for a Brain with one repository
     or ``["<repo>=<ref>", ...]`` (design 2026-10-31-swarm-run §5.1); ``parent_run``: the
     Swarm Run this task is a child of (its commits are material for that run, never
-    landed here, so a base off this machine's branch is fine for it)."""
+    landed here, so a base off this machine's branch is fine for it). ``repos``: the
+    names of the repositories the task needs, each one the Brain binds (None: every one
+    it binds); a base names one of them."""
     try:
         d = brain_dir(workspace, brain)
     except PinError as e:
@@ -240,7 +247,16 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
     ex = parse_execution(execution)
     if returns not in RETURNS:
         raise SpecError(f"say what comes back: one of {', '.join(RETURNS)} (got {str(returns)[:20]!r})")
-    repos = _brain_repos(d, mid, view["repos"], _bases(base))
+    named = _named_repos(repos)
+    repos = _brain_repos(d, mid, view["repos"], _bases(base), named)
+    carried = [r["name"] for r in repos]
+    # the setup lines and checks of a repository the task does not carry cannot run on
+    # the Hive (its work order refuses a command naming a repository it does not carry)
+    setup = [s for s in view["setup"] if not s.get("repo") or s["repo"] in carried]
+    checks = [v for v in view["validations"] if not v.get("repo") or v["repo"] in carried]
+    not_carried = [{"id": v["id"], "repo": v["repo"]} for v in view["validations"]
+                   if v.get("repo") and v["repo"] not in carried]
+    view = {**view, "setup": setup, "validations": checks}
     for r in repos:
         # only a task that delivers commits writes in a repository (§4.3)
         r["access"] = "write" if returns == "commits" else "read"
@@ -257,11 +273,15 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         "execution": ex, "profile": ex["profile"], "returns": returns, "parent_run": parent_run or None,
         # what makes this task need a private network (refused on a Hive, §2.2 of the
         # dispatch-center design); [] when nothing does
-        "private": private_needs(d, mid, view, task or "", acceptance or "", needs_private),
+        "private": private_needs(d, mid, view, task or "", acceptance or "", needs_private, carried),
         "execution_why": " ".join((why or "").split())[:MAX_WHY_CHARS],
         "task": (task or "").strip(), "acceptance": " ".join((acceptance or "").split()),
         # what comes back is decided by ``returns``; a bundle is the one delivery there is
         "placement": placement, "repos": repos,
+        # how the repositories were chosen: the task named them, or every one the Brain
+        # binds; ``repos_bound``: every name the Brain binds, for a refusal to name them
+        "repos_chosen": "named" if named is not None else "every bound repository",
+        "repos_bound": sorted(_bindings(d)),
         "revision": revision(d),
         "reserved": sorted(RESERVED_ACTIONS), "gates": view["gates"],
         "skills": usable, "skills_not_here": [s for s in view["skills"] if s not in usable],
@@ -270,6 +290,9 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         # (returns answer / document, read-only worktrees) would only re-check the
         # unchanged base, already green here, at most of the run's time
         "validations": view["validations"] if returns == "commits" else [],
+        # the mode's checks of repositories this task does not carry: not run, and
+        # reported as not carried (core/swarm_out_results), never as failed
+        "validations_not_carried": not_carried if returns == "commits" else [],
         # what the Brain is and the person's standing requirements for it, read from its
         # DDD here (design 2026-12-01-project-agent-from-ddd §4); a Hive gets them only
         # through this spec and its pin, never from its own copy
@@ -302,16 +325,46 @@ def _bases(base: Optional[list[str]]) -> dict[str, str]:
     return out
 
 
+#: a repository's name as a task names it (a bindings.yaml key is at most this long in
+#: practice; a longer one is refused as unknown, never cut)
+MAX_REPO_NAME_CHARS = 100
+
+
+def _named_repos(repos: Optional[list[str]]) -> Optional[list[str]]:
+    """The repository names a task gave (``--repos A,B`` / ``"repos": [...]``), each once,
+    in their order; None when it gave none. SpecError for a list that is not names."""
+    if repos is None:
+        return None
+    if not isinstance(repos, list) or not all(isinstance(n, str) for n in repos):
+        raise SpecError('repos: a list of repository names, like ["A", "B"]')
+    out: list[str] = []
+    for n in repos:
+        n = n.strip()
+        if not n or len(n) > MAX_REPO_NAME_CHARS:
+            raise SpecError(f"repos: {n[:40]!r} is not a repository name")
+        if n not in out:
+            out.append(n)
+    if not out:
+        raise SpecError("repos: name at least one repository, or leave repos out for every one the "
+                        "Brain binds")
+    return out
+
+
 def _brain_repos(d: Path, mid: str, mode_repos: list[str],
-                 bases: Optional[dict[str, str]] = None) -> list[dict[str, Any]]:
-    """Every repository the Brain binds, whatever the mode (a mode's ``repos`` only says
-    where its setup and checks run). With a checkout on this machine: its branch and HEAD
+                 bases: Optional[dict[str, str]] = None,
+                 named: Optional[list[str]] = None) -> list[dict[str, Any]]:
+    """The repositories the task carries: the ones it names (*named*, each one the Brain
+    binds, in bindings.yaml's order), else every one the Brain binds, whatever the mode (a
+    mode's ``repos`` only says where its setup and checks run). With a checkout on this machine: its branch and HEAD
     commit (``sha``, what the Hive works on, core/repo_ship) and how many paths have
     uncommitted changes (not sent); without one: the remote at the delivery branch.
     ``checkout_kind``: the kind of checkout (core.repo_placement), which admission reads for a
     task that returns commits. (design 2026-10-30-hive-task-repos-from-host §2)
     *bases*: a repository given a base starts at that commit (``sha``; ``base`` keeps the
-    ref as given) and its uncommitted changes do not concern the task (``dirty`` 0)."""
+    ref as given) and its uncommitted changes do not concern the task (``dirty`` 0); a
+    base names a repository the task carries (a bare ``<ref>`` when it carries one).
+    SpecError, naming the choices, for a name the Brain does not bind or a base on a
+    repository the task does not carry."""
     from core import repo_ship
     from core.project_agent import repo_roots
     bindings = _bindings(d)
@@ -321,16 +374,29 @@ def _brain_repos(d: Path, mid: str, mode_repos: list[str],
     roots = repo_roots(d)
     from core.repo_placement import placement
     kinds = {n: p["checkout"] for n, p in placement(d).items()}
+    bound = ", ".join(bindings) or "none"
+    if named is not None:
+        unknown = [n for n in named if n not in bindings]
+        if unknown:
+            raise SpecError(f"repos: {', '.join(repr(n) for n in unknown)} "
+                            f"{'is not a repository' if len(unknown) == 1 else 'are not repositories'} "
+                            f"this Brain binds (it binds: {bound})")
+    carried = [n for n in bindings if named is None or n in named]
     bases = dict(bases or {})
     if "" in bases:
-        if len(bindings) != 1:
-            raise SpecError("base: this Brain binds several repositories; say <repository>=<ref>")
-        bases = {next(iter(bindings)): bases[""]}
+        if len(carried) != 1:
+            raise SpecError("base: this task carries several repositories; say <repository>=<ref> "
+                            f"(it carries: {', '.join(carried)})")
+        bases = {carried[0]: bases[""]}
     for name in bases:
         if name not in bindings:
-            raise SpecError(f"base: {name!r} is not a repository this Brain binds")
+            raise SpecError(f"base: {name!r} is not a repository this Brain binds (it binds: {bound})")
+        if name not in carried:
+            raise SpecError(f"base: {name!r} is not a repository this task carries (it carries: "
+                            f"{', '.join(carried)}); add it to repos, or leave its base out")
     out = []
-    for name, b in bindings.items():
+    for name in carried:
+        b = bindings[name]
         row: dict[str, Any] = {"name": name, "url": b.clone, "ref": b.delivery_contract.branch or None,
                                "sha": None, "dirty": None, "checkout": None, "error": None,
                                "checkout_kind": kinds.get(name)}
@@ -370,6 +436,11 @@ def admit(spec: dict[str, Any]) -> list[str]:
         out.append(f"the Project Agent has problems: {'; '.join(spec['problems'][:3])}")
     if not spec["revision"]:
         out.append("the Project Agent has no revision (its file is missing or a link)")
+    from core.task_repos import MAX_REPOS, NARROW_HINT
+    if len(spec["repos"]) > MAX_REPOS:
+        # a smoke alarm, not a wall: a Brain may bind more; the task names what it needs
+        out.append(f"the task carries {len(spec['repos'])} repositories and a task carries at most "
+                   f"{MAX_REPOS}: {NARROW_HINT} (it binds: {', '.join(spec.get('repos_bound') or [])})")
     if spec["placement"] == "hive":
         # a task that needs a private network is not refused here: placement puts it only
         # on a location that reaches one (an SSH machine) and refuses it, as private, when
@@ -471,6 +542,16 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
         lines.append(f"How: run the task through the pipeline (s_autonomous-pipeline) with profile "
                      f"`{spec['profile']}`. It was decided when the task was dispatched; use no "
                      "other profile.")
+    if spec.get("repos_chosen") == "named" and not general:
+        # a task that names its repositories is not given the Brain's others: say so, so
+        # the agent does not look for them (and the checks of theirs it will not run)
+        carried = [r["name"] for r in spec["repos"]]
+        bound = spec.get("repos_bound") or []
+        lines.append(f"Repositories: this task carries {', '.join(carried) or 'none'}, named when it was "
+                     f"dispatched, of the {len(bound)} the Brain binds; the others are not in this workspace"
+                     + (". The checks of those others are not run for this task: "
+                        + ", ".join(f"{v['id']} ({v['repo']})" for v in spec.get("validations_not_carried") or [])
+                        if spec.get("validations_not_carried") else "") + ".")
     if work_id and (spec["setup"] or spec["validations"]):
         run = '"$SWARM_BACKEND_BIN" py -m scripts.task_checks'
         if spec["setup"]:

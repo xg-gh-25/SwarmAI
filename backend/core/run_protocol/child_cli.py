@@ -263,6 +263,27 @@ def worktree_base(engine: RunEngine) -> list[str]:
     return out
 
 
+def _carried_base(base: list[str], repos: Any, run_repos: list[str]) -> list[str]:
+    """``worktree_base``'s starts for a child that names the repositories it needs
+    (``repos``): only those repositories', each as ``<repo>=<ref>`` (a base names a
+    repository the task carries, core/task_spec); every one, as written, for a child that
+    names none. A bare ref is the start of the run's one repository (*run_repos*, the run's
+    worktree repositories: ``worktree_base`` writes no name when there is one), never of
+    another repository the child carries."""
+    if not isinstance(repos, list) or not repos:
+        return base
+    out = []
+    for b in base:
+        name, sep, ref = b.partition("=")
+        if not sep:
+            if len(run_repos) != 1:
+                continue
+            name, ref = run_repos[0], b
+        if name in repos:
+            out.append(f"{name}={ref}")
+    return out
+
+
 def dispatch(engine: RunEngine, wps: list[str], *, again: str = "", note: str = "") -> dict[str, Any]:
     plan = {c["wp"]: c for c in read_plan(engine)}
     if not plan:
@@ -298,7 +319,9 @@ def dispatch(engine: RunEngine, wps: list[str], *, again: str = "", note: str = 
             raise ChildError("the plan changed since this dispatch read it: run it again")
         _write_sent(engine, _read_sent(engine) | set(wps))
     if base is not None:           # once, for every child of this call that asks for it
-        plan = {w: ({**c, "base": base} if c.get("base") == [WORKTREE_BASE] else c) for w, c in plan.items()}
+        run_repos = list(engine.effective_repos())
+        plan = {w: ({**c, "base": _carried_base(base, c.get("repos"), run_repos)}
+                    if c.get("base") == [WORKTREE_BASE] else c) for w, c in plan.items()}
     from core import dispatch_plan
     # the run's packages under its project, in one batch naming the run and each package
     # (core/dispatch_plan.send_batch, the path a session plan's packages go out on too)

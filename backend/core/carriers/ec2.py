@@ -363,7 +363,8 @@ class Ec2Location:
         ``admission-state`` is read (``swarm_out._require_work_orders``, the step
         ``checking Hive <name>``): not answering, a version that cannot take the task, or
         full raise LocationUnavailable (``swarm_out.HiveUnavailable``, its ``why`` one of
-        ``unreachable``, ``out_of_date``, ``saturated``), before anything is written to the
+        ``unreachable``, ``out_of_date``, ``saturated``, or ``too_many_repos`` for a version
+        that takes fewer repositories than *needs* carries), before anything is written to the
         Hive. *deadline*: the dispatch's ``swarm_out._Deadline``."""
         from core import swarm_out
         deadline = deadline or swarm_out._Deadline(swarm_out.DISPATCH_DEADLINE_S)
@@ -376,7 +377,7 @@ class Ec2Location:
                                           "version; send it to another Hive, or when that run ends")
         try:
             await swarm_out._within(deadline, f"checking Hive {self.name}", 2 * swarm_out.PROBE_TIMEOUT_S,
-                                    lambda: swarm_out._require_work_orders(inst))
+                                    lambda: swarm_out._require_work_orders(inst, needs))
         except LocationUnavailable as e:
             why = getattr(e, "why", None)
             if why in (SATURATED, OUT_OF_DATE):

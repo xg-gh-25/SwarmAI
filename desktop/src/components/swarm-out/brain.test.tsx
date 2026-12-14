@@ -142,6 +142,22 @@ describe('the review strip names each check by what the Host saw', () => {
     expect(en.swarmOut.review.check.checks_not_affected).toContain('Not affected by the change');
   });
 
+  it('not_carried (a check of a repository the task did not carry) is decided, not missed', async () => {
+    const { machineChecks } = await import('./runReview');
+    const { checkStatus, checksIncomplete } = await import('./live');
+    expect(checkStatus('not_carried')).toBe('not_carried');
+    const checks = [{ id: 'pkg05-tests', status: 'ran' as const }, { id: 'pkg01-tests', status: 'not_carried' as const }];
+    expect(checksLine(res({ checks }))).toBe('校验：pkg05-tests 跑了 · pkg01-tests 所在仓库没带上');
+    expect(checksIncomplete(res({ checks }))).toBe(false);
+    const line = machineChecks({ result: res({ ended: 'completed', checks }) } as never).find((c) => c.key === 'checks');
+    expect(line?.ok).toBe(true);
+    expect(line?.text).toBe('检查都跑了 · 所在仓库没随任务带上：pkg01-tests');
+    expect(checksIncomplete(res({ checks: [checks[1], { id: 'types', status: 'errored' as const }] }))).toBe(true);
+    const en = (await import('../../i18n/locales/en.json')).default as Record<string, any>;
+    expect(en.swarmOut.check.notCarried).toBe('repository not carried');
+    expect(en.swarmOut.review.check.checks_not_carried).toContain('did not carry');
+  });
+
   it('has no "not run" word left in either language', async () => {
     const en = (await import('../../i18n/locales/en.json')).default as Record<string, any>;
     const zh = (await import('../../i18n/locales/zh.json')).default as Record<string, any>;

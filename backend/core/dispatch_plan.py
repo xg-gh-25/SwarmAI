@@ -2,7 +2,8 @@
 run's ``children.json`` (design docs/design/2026-11-30-session-dispatch-plan.md §4.1).
 
 A plan is a list of work packages, each ``{wp, title, brief, task, acceptance, execution,
-why, returns, mode, base, after}`` (a session's package adds ``brain``: the packages of one
+why, returns, mode, base, repos, after}`` (``repos``: the names of the repositories the
+package needs, core/task_spec; left out, every one the Brain binds) (a session's package adds ``brain``: the packages of one
 session plan may go under different Brains; a lead run's go under the run's project; and
 ``hive`` and ``needs_private``, what a dispatch takes of them: design
 docs/design/2026-11-30-runs-grouped-by-plan.md §4.1).
@@ -41,7 +42,7 @@ from typing import Any, Callable, Iterable, Optional
 
 #: a lead run's package (``children.json``)
 PLAN_KEYS = ("wp", "title", "brief", "task", "acceptance", "execution", "why", "returns", "mode",
-             "base", "after")
+             "base", "repos", "after")
 #: a session plan's package: the Brain it goes under too, the Hive it asks for (none: the
 #: dispatch layer places it) and why it needs a private network (core/task_spec)
 SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private")
@@ -49,7 +50,7 @@ SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private")
 #: given (a renamed or rewritten package would be a new one under an old count). A
 #: session package's ``needs_private`` is part of its work (it decides where the task may
 #: run); its ``hive`` is not: ``--again`` may send it to another one
-SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base")
+SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base", "repos")
 SESSION_SENT_KEYS = SENT_KEYS + ("brain", "needs_private")
 MAX_PACKAGES = 20
 MAX_TASK_CHARS = 20000
@@ -63,6 +64,9 @@ WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 FIELD_CAPS = {"acceptance": 2000, "why": 600, "brief": 800, "mode": 80, "execution": 40, "returns": 20,
               "needs_private": 600, "hive": 128}
 MAX_BASE_REFS = 8
+#: a package's ``repos``: what a task carries at most (core/task_repos.MAX_REPOS, the
+#: route's own limit; pinned equal by tests/test_task_spec_named_repos.py)
+MAX_PACKAGE_REPOS = 32
 #: dispatches of one work package, corrections and replacements included
 MAX_WP_DISPATCHES = 3
 #: dispatches of one plan in all: its packages and their corrections (a package renamed in
@@ -136,6 +140,13 @@ def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
             raise PlanError(f"{wp}: base names at most {MAX_BASE_REFS} starts", i)
         if session and base and "@worktree" in base:
             raise PlanError(f"{wp}: @worktree is a lead run's base; a session plan's base is a ref", i)
+        repos = c.get("repos")
+        if repos is not None and not (isinstance(repos, list) and repos
+                                      and all(isinstance(r, str) and r.strip() for r in repos)):
+            raise PlanError(f"{wp}: repos is a list of repository names like [\"A\", \"B\"] "
+                            "(left out: every one the Brain binds)", i)
+        if repos is not None and len(repos) > MAX_PACKAGE_REPOS:
+            raise PlanError(f"{wp}: repos names at most {MAX_PACKAGE_REPOS} repositories", i)
         for key in ("brief", "why", "mode") if session else ():
             if c.get(key) is not None and not isinstance(c[key], str):
                 raise PlanError(f"{wp}: {key} is a text", i)
@@ -551,6 +562,7 @@ def _body(item: dict[str, Any], brain: str, note: str) -> dict[str, Any]:
     return {"brain": brain, "task": corrected(item["task"], note), "acceptance": item["acceptance"],
             "mode": item.get("mode"), "execution": item["execution"], "why": item.get("why") or "",
             "returns": item["returns"], **({"base": item["base"]} if item.get("base") else {}),
+            **({"repos": item["repos"]} if item.get("repos") else {}),
             **({"needs_private": item["needs_private"]} if item.get("needs_private") else {})}
 
 

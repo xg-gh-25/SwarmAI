@@ -23,8 +23,8 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 ```bash
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out hives
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out route --task-file <file> [--brain <B>] [--file <path>] [--bound-project <P>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits [--mode <m>] [--needs-private <why>] [--base <ref>]
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--base <ref>] [--plan <pl_id> | --new]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out spec --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits [--mode <m>] [--needs-private <why>] [--repos A,B] [--base <ref>]
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch --title "<short title>" --brief "<one or two sentences>" --brain <B> --task-file <file> --acceptance "<done when>" --execution native|pipeline:<profile> --why "<one sentence>" --returns answer|document|commits --revision <revision from spec> [--needs-private <why>] [--hive <name>] [--mode <m>] [--repos A,B] [--base <ref>] [--plan <pl_id> | --new]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out dispatch-many --title "<the piece of work>" --file <JSON list of tasks> [--plan <pl_id> | --new]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan write --file <plan JSON> [--plan <pl_id> | --new]
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out plan show [--plan <pl_id>]
@@ -158,12 +158,20 @@ numbered text options ("reply with a number"). Only this question.
    naming the field (`body.task`) and the limit. Put long material (logs, data, a long
    design) in a repository the Brain binds or in the Brain itself, and name its path in
    the task: the Hive reads it there. The
-   repositories are every one the Brain binds, whatever the mode, at this machine's own
-   commit: the Hive prepares a worktree of each before the task starts and tells the
-   task where it is. Do not add them, and do not write clone, pull or checkout
-   instructions.
+   repositories are every one the Brain binds, whatever the mode, unless you name the
+   ones the task needs with `--repos A,B` (`"repos": ["A", "B"]` in a `dispatch-many`
+   item or a plan package), by their names in the Brain's `bindings.yaml`: a task about
+   one package of a Brain that binds many names that one, so the Hive clones and checks
+   only it. A name the Brain does not bind is refused, naming the bound ones. A task
+   carries a bounded number of repositories; `spec` refuses more and says to name them. Each goes
+   at this machine's own commit: the Hive prepares a worktree of each before the task
+   starts and tells the task where it is. Do not write clone, pull or checkout
+   instructions. The mode's setup lines and checks of a repository the task does not
+   carry are not sent (`spec.validations_not_carried` lists those checks); the result
+   shows them as not carried, never as failed.
    The task starts at this machine's HEAD of each repository; `--base <ref>` (or
-   `<repo>=<ref>` per repository) starts it at another commit of the checkout instead.
+   `<repo>=<ref>` per repository, a repository the task carries) starts it at another
+   commit of the checkout instead.
    Commits that come back must build on this machine's branch, so a base off the branch
    is refused for `--returns commits`. A pipeline run's own children go out with
    `pipeline-v1 child` (its BUILD card), not with this command.
@@ -423,7 +431,9 @@ numbered text options ("reply with a number"). Only this question.
      a contract test that reads another directory's schema), decided by the Hive's program,
      not its agent; it does not refuse either. It did not run anywhere: when the change
      touches a file the check reads that the declaration does not list, run that check here
-     before landing, and add the path to the declaration.
+     before landing, and add the path to the declaration. One that reads `not_carried`
+     belongs to a repository the task did not carry (it named its repositories with
+     `--repos`), so it was never sent and does not refuse.
      When the change is about speed or size, or reads a store whose size differs from
      machine to machine (an index, a database, a corpus), also run the changed path on
      this machine's own data before landing: a Hive's data is smaller, so its timings and

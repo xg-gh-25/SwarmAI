@@ -52,7 +52,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from core.caller_policy import ops_guard
 from pydantic import BaseModel, Field
 
-from core import brain_sync, brain_use, brain_versions
+from core import brain_sync, brain_use, brain_versions, task_repos
 
 logger = logging.getLogger(__name__)
 # who may call each route: core/swarm_out_ops, checked from the caller credential
@@ -195,7 +195,10 @@ async def put_repo(request: Request, url: str, branch: str, sha: str) -> dict:
 
 class WorkBody(BaseModel):
     work_id: str = Field(max_length=40)
-    repos: list[dict] = Field(default_factory=list, max_length=10)
+    # what this daemon takes in a task, as its admission state says (``max_repos``): a
+    # longer list is refused here (422); a Host refuses such a task before it sends it,
+    # saying how to narrow it (core/task_repos.too_many_for_hive)
+    repos: list[dict] = Field(default_factory=list, max_length=task_repos.MAX_REPOS)
     # the task's setup and checks by id (core/swarm_out work_checks); only a Host that
     # read task_checks in this daemon's admission state sends them
     checks: Optional[dict] = None
