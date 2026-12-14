@@ -179,7 +179,7 @@ export function BotReportPanel({ bot, onWriteGoal, t }: { bot: BotDetail; onWrit
                   </td>
                   <td className="py-2 pr-4 text-right font-semibold tabular-nums">{fmtMeasure(r.unit, r.this_week, t)}</td>
                   <td className={`py-2 pr-4 text-right tabular-nums ${r.last_week === null ? muted : ''}`}>{fmtMeasure(r.unit, r.last_week, t)}</td>
-                  <td className={`py-2 pr-4 text-right tabular-nums ${r.baseline === null ? muted : ''}`}>
+                  <td className={`whitespace-nowrap py-2 pr-4 text-right tabular-nums ${r.baseline === null ? muted : ''}`}>
                     {r.baseline === null ? t('ui.BotsOverlay.noBaseline') : fmtMeasure(r.unit, r.baseline, t)}</td>
                   <td className={`py-2 text-right tabular-nums ${TREND_CLASS[r.trend ?? 'none']}`} data-testid={`bot-measure-change-${r.measure}`}>
                     {r.delta === null ? '—' : changeWords(r, t)}</td>

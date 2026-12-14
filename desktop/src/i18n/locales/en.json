@@ -6811,6 +6811,12 @@
       "act_draft_reply": "Draft replies for you",
       "act_send_reply": "Send replies in your name",
       "act_close_aware_item": "Mark FYI messages as read",
+      "act_track_item": "Keep track of something open",
+      "act_close_item": "Close what it kept track of",
+      "act_escalate": "Ask you to decide",
+      "act_propose_sop_change": "Propose a change to how it works",
+      "act_propose_policy_change": "Propose a change to its rights",
+      "act_resolve_review": "Resolve its own comments once fixed",
       "mode_auto": "Do it",
       "mode_person": "Ask me",
       "removeName": "Remove {{name}}",
@@ -6831,7 +6837,6 @@
       "saveAndStart": "Save and start",
       "running": "Running",
       "runsOn": "On {{place}}",
-      "failingRetries": "When it fails it still wakes on time and tries again. You need to do nothing.",
       "mayDo": "What it may do itself",
       "mayDoHint": "It asks you for the rest",
       "alwaysAsks": "It always asks you about: {{items}}.",
@@ -6856,7 +6861,8 @@
       "howHint": "The way of working you accepted",
       "fullText": "Show the full text",
       "advanced": "Advanced",
-      "policyJson": "Raw rights (JSON)"
+      "policyJson": "Raw rights (JSON)",
+      "publishedFold": "Comments it published in your name"
     },
     "BotReport": {
       "dur_s": "{{s}} s",

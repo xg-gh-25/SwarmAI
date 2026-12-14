@@ -240,6 +240,65 @@ describe('BotsOverlay', () => {
   });
 });
 
+describe('BotsOverlay — Settings, one row per decision', () => {
+  it('one switch per action saves the policy with only that action changed', async () => {
+    const withClasses = { ...PAGE, policy: { ...PAGE.policy!, auto_classes: [] } } as BotDetail;
+    svc.list.mockResolvedValue([card(withClasses)]);
+    svc.detail.mockResolvedValue(withClasses);
+    svc.setPolicy.mockResolvedValue(undefined);
+    renderBots();
+    await openTab('settings');
+    const send = await screen.findByTestId('bot-act-send_reply');
+    expect(send.getAttribute('data-mode')).toBe('person');
+    expect((screen.getByTestId('bot-act-send_reply-person') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('bot-act-send_reply-auto'));
+    await waitFor(() => expect(svc.setPolicy).toHaveBeenCalledTimes(1));
+    const [id, saved] = svc.setPolicy.mock.calls[0] as [string, Record<string, unknown>];
+    expect(id).toBe('inbox-bot');
+    // the approved reply classes are not saved from here (approve / demote change them)
+    expect(saved).toEqual({ read: PAGE.policy!.read, escalate: PAGE.policy!.escalate,
+      act: { ...PAGE.policy!.act, send_reply: 'auto' } });
+    // every action is named in words
+    expect(screen.getByTestId('bot-acts').textContent).not.toMatch(/[a-z]+_[a-z]+/);
+  });
+
+  it('a Bot without a goal says only the goal is missing and offers its own sentence', async () => {
+    const noGoal: BotDetail = { ...PAGE, goal: null, status: 'not_started', status_reason: 'it has no goal yet',
+      status_code: 'no_goal', status_params: {} };
+    svc.list.mockResolvedValue([card(noGoal)]);
+    svc.detail.mockResolvedValue(noGoal);
+    svc.setGoal.mockResolvedValue(undefined);
+    renderBots();
+    await openTab('settings');
+    expect((await screen.findByTestId('bot-settings-no-goal')).textContent).toContain('Everything else is set');
+    fireEvent.click(screen.getByTestId('bot-goal-suggest-use'));
+    expect((screen.getByTestId('bot-goal-input') as HTMLTextAreaElement).value).toBe(PAGE.keeps);
+    expect(screen.queryByTestId('bot-goal-suggest')).toBeNull();
+    expect(screen.getByTestId('bot-goal-save').textContent).toBe('Save and start');
+    fireEvent.click(screen.getByTestId('bot-goal-save'));
+    await waitFor(() => expect(svc.setGoal).toHaveBeenCalledWith('inbox-bot', PAGE.keeps));
+  });
+
+  it('Accept stands out only when what is on disk is not what was accepted', async () => {
+    svc.list.mockResolvedValue([card(PAGE)]);
+    svc.detail.mockResolvedValue(PAGE);
+    renderBots();
+    await openTab('settings');
+    const fold = await screen.findByTestId('bot-sop-details');
+    expect(fold.contains(screen.getByTestId('bot-accept'))).toBe(true);
+    expect(screen.queryByTestId('bot-sop-differs')).toBeNull();
+    cleanup();
+    const changed = { ...PAGE, current: { ...PAGE.current!, sop: { text: '# SOP v2\n', sha: 'f'.repeat(64) } } } as BotDetail;
+    svc.list.mockResolvedValue([card(changed)]);
+    svc.detail.mockResolvedValue(changed);
+    renderBots();
+    await openTab('settings');
+    expect(await screen.findByTestId('bot-sop-differs')).toBeTruthy();
+    expect(screen.getByTestId('bot-sop-details').contains(screen.getByTestId('bot-accept'))).toBe(false);
+    expect(screen.getByTestId('bot-accept').className).toContain('btn-primary');
+  });
+});
+
 describe('BotsOverlay — the Inbox Bot (B3)', () => {
   const inbox: BotDetail = {
     ...PAGE,

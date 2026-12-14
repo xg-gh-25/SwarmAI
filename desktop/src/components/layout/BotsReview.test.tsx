@@ -239,9 +239,11 @@ describe('a review Bot page', () => {
     expect(first.textContent).toContain('2026-12-08 09:16');
     expect(within(first).getByTestId('bot-published-link-CR-100000001@2/r2p4').textContent).toBe('CR-100000001 · rev 2');
     expect(within(list).getByTestId('bot-published-link-CR-100000003@1/r1p1').tagName).toBe('SPAN');
-    // right after Pause: what it published, then what stops it
-    const pause = screen.getByTestId('bot-pause');
-    expect(pause.nextElementSibling).toBe(list);
+    // right after Pause (what stops it), folded: a busy Bot's list is long
+    const fold = screen.getByTestId('bot-published-fold');
+    expect(screen.getByTestId('bot-pause').nextElementSibling).toBe(fold);
+    expect(fold.contains(list)).toBe(true);
+    expect(fold.hasAttribute('open')).toBe(false);
   });
 
   it('reads them again when the page shows a later wake', async () => {

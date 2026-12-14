@@ -7,8 +7,8 @@
  *    that only the goal is missing (and what is already set), the goal box with the Bot's
  *    own "keeps" sentence offered to fill in, and 保存并启动. With one: the goal, its date
  *    and 修改, which opens the box.
- * 2. 运行 — the status, where it runs, Pause / Resume (when it could run), what a failing
- *    Bot does by itself; a review Bot's published comments under it (what stops it).
+ * 2. 运行 — the status, where it runs and why it is not working, Pause / Resume (when it
+ *    could run); a review Bot's published comments folded under it (what stops it).
  * 3. 它能自己做什么 — one 自己做 / 先问我 switch per action of the policy (each click saves the
  *    policy with that one change), what always goes to the person (``escalate``), and the
  *    reply classes it may send itself (BotReplyClasses).
@@ -98,7 +98,7 @@ function WatchList({ kind, names, busy, onSave, t }: {
   const label = kind === 'people' ? t('ui.BotsOverlay.watchPeople') : t('ui.BotsOverlay.watchProjects');
   return (
     <div className="flex flex-wrap items-center gap-1.5" data-testid={`bot-watch-${kind}-list`}>
-      <span className={`w-10 shrink-0 text-small ${muted}`}>{label}</span>
+      <span className={`w-16 shrink-0 text-small ${muted}`}>{label}</span>
       {names.map((n) => (
         <span key={n} className={chip} data-testid={`bot-watch-${kind}-${n}`}>
           {n}
@@ -314,7 +314,8 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body" data-testid="bot-pause">
           <span className="font-medium" style={{ color: `var(${STATE_VAR[bot.status]})` }} data-testid="bot-run-state">
             ● {t(`ui.BotsOverlay.state_${bot.status}`)}</span>
-          <span className={`min-w-0 text-small ${muted}`}>{t('ui.BotSettings.runsOn', { place })} · {verdict}</span>
+          {/* without a goal the line above the rows says why it does not run */}
+          <span className={`min-w-0 text-small ${muted}`}>{noGoal ? t('ui.BotSettings.runsOn', { place }) : `${t('ui.BotSettings.runsOn', { place })} · ${verdict}`}</span>
           {canPause && (
             <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid="bot-pause-toggle"
               onClick={() => run(() => botsService.setPaused(bot.id, !bot.paused))}>
@@ -322,7 +323,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             </button>
           )}
         </div>
-        {bot.status === 'failing' && <span className={`text-small ${muted}`}>{t('ui.BotSettings.failingRetries')}</span>}
         {runsAt && runsAt !== 'local' && (
           <span className={`text-small ${muted}`} data-testid="bot-runs-at">{t('ui.BotsOverlay.runsAt', { place: placeLabel(runsAt, t) })}</span>
         )}
@@ -334,8 +334,14 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
             {t(`ui.BotsOverlay.delegate_${step}`, { places: places.map((pl) => placeLabel(pl, t)).join(', ') })}
           </span>
         ))}
-        {/* what it published in the person's name, beside Pause: what stops it */}
-        {review && <PublishedComments bot={bot} t={t} />}
+        {/* what it published in the person's name, beside Pause (what stops it); folded:
+            a busy Bot's list is long */}
+        {review && (
+          <details data-testid="bot-published-fold">
+            <summary className={`cursor-pointer text-small ${muted}`}>{t('ui.BotSettings.publishedFold')}</summary>
+            <div className="pt-2"><PublishedComments bot={bot} t={t} /></div>
+          </details>
+        )}
       </Row>
 
       <Row label={t('ui.BotSettings.mayDo')} hint={t('ui.BotSettings.mayDoHint')} testid="bot-policy">
@@ -477,7 +483,7 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
         )}
       </Row>
 
-      {wakes && <Row label={t('ui.BotsOverlay.lastWakes')}>{wakes}</Row>}
+      {wakes && <div className="border-b border-[var(--color-border)] py-4">{wakes}</div>}
 
       <Row label={t('ui.BotSettings.advanced')} testid="bot-advanced">
         <details data-testid="bot-policy-advanced">

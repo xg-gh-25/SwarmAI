@@ -6811,6 +6811,12 @@
       "act_draft_reply": "替你写回复草稿",
       "act_send_reply": "用你的名义发出回复",
       "act_close_aware_item": "把「知道就行」的消息标为已读",
+      "act_track_item": "记下没办完的事",
+      "act_close_item": "把记下的事标为办完",
+      "act_escalate": "请你来决定",
+      "act_propose_sop_change": "提议改它的做法",
+      "act_propose_policy_change": "提议改它的权限",
+      "act_resolve_review": "意见被修好后把它自己的评论标为已解决",
       "mode_auto": "自己做",
       "mode_person": "先问我",
       "removeName": "去掉 {{name}}",
@@ -6831,7 +6837,6 @@
       "saveAndStart": "保存并启动",
       "running": "运行",
       "runsOn": "在{{place}}",
-      "failingRetries": "出错时它仍会按时醒来再试，你不用做什么。",
       "mayDo": "它能自己做什么",
       "mayDoHint": "其余的先问你",
       "alwaysAsks": "这些总是先问你：{{items}}。",
@@ -6856,7 +6861,8 @@
       "howHint": "你接受过的做法",
       "fullText": "查看全文",
       "advanced": "高级",
-      "policyJson": "原始权限配置（JSON）"
+      "policyJson": "原始权限配置（JSON）",
+      "publishedFold": "以你的名义发布的评论"
     },
     "BotReport": {
       "dur_s": "{{s}} 秒",
