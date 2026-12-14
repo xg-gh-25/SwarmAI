@@ -670,7 +670,13 @@ export interface SwarmOutReturn {
    *  replayed onto its equivalent (``to``, the same change) and are what lands; ``differs``:
    *  the paths where the two bases' trees differ (at most 50; ``differs_total`` counts all) */
   base_mapped?: { from: string; to: string; differs?: string[]; differs_total?: number };
-  status: 'prepared' | 'landed' | 'rejected';
+  /** ``taken_back``: the commits are kept on this machine but do not build on its branch
+   *  (the base they built on was rewritten here: ``no_equivalent``, or they do not replay
+   *  onto its equivalent ``to``: ``replay_refused``); they are not landed from here, only
+   *  by hand, re-run or discarded. ``next``: the backend's answer for the agent */
+  status: 'prepared' | 'taken_back' | 'landed' | 'rejected';
+  base_rewritten?: { reason: 'no_equivalent' | 'replay_refused'; from: string; to?: string; why?: string };
+  next?: string;
 }
 
 /** One changed file of a prepared review, both versions (backend

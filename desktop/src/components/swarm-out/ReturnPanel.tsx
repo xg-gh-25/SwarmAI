@@ -6,7 +6,9 @@
  * "Fetch and review" takes the bundle back and checks it (backend core/hive_return.prepare;
  * nothing lands). The review shows the files with their line counts, the commits (their
  * subjects are the Hive's text, shown as data), and the files under the repository's
- * protected paths, listed apart to be read with care. "Approve landing" lands exactly the tip
+ * protected paths, listed apart to be read with care. A take-back whose base this machine
+ * rewrote (``taken_back``) is shown with why and offers no landing, only "landed by hand".
+ * "Approve landing" lands exactly the tip
  * shown (landing them is accepting the run: the big card's command panel shows this
  * panel for each repository, ``autoPrepare``). Not good enough is a re-run with a
  * correction or a discard, on the card. Building and testing the change is the
@@ -59,6 +61,8 @@ export function ReturnPanel({ dispatchId, url, autoPrepare = false, onLanded, on
 
   if (done) return <div className="mt-1 text-[12px]" data-testid="swarm-out-return-done">{done}</div>;
   const protectedN = rev?.protected_files.length ?? 0;
+  // kept here but not landable as it is: the base it built on was rewritten on this machine
+  const rewritten = rev?.status === 'taken_back' ? rev.base_rewritten : undefined;
   return (
     <div className="mt-1.5" data-testid="swarm-out-return">
       {!rev ? (
@@ -80,6 +84,12 @@ export function ReturnPanel({ dispatchId, url, autoPrepare = false, onLanded, on
                     + ((rev.base_mapped.differs_total ?? 0) > rev.base_mapped.differs!.length ? ' …' : '') })}
                 </div>
               )}
+            </div>
+          )}
+          {rewritten && (
+            <div className="mt-1 text-[12px] text-[var(--color-status-warning)]" data-testid="swarm-out-return-rewritten">
+              {t(rewritten.reason === 'replay_refused' ? 'swarmOutReturnMapped.replayRefused' : 'swarmOutReturnMapped.baseRewritten',
+                { from: rewritten.from.slice(0, 12), to: (rewritten.to ?? '').slice(0, 12), branch: rev.branch.replace('refs/heads/', '') })}
             </div>
           )}
           {rev.checkout_dirty && (
@@ -111,8 +121,15 @@ export function ReturnPanel({ dispatchId, url, autoPrepare = false, onLanded, on
             {t('swarmOut.return.fullDiff')}<span className="font-mono select-all">git diff {rev.base.slice(0, 12)} {rev.ref}</span>
           </div>
           <div className="mt-2 flex gap-2">
-            <button type="button" className={btn} disabled={busy} onClick={() => { void land(); }}
-              data-testid="swarm-out-return-land">{t('swarmOut.return.land')}</button>
+            {rewritten ? (
+              onByHand && (
+                <button type="button" className={btn} disabled={busy} onClick={onByHand}
+                  data-testid="swarm-out-return-rewritten-by-hand">{t('swarmOut.return.byHand')}</button>
+              )
+            ) : (
+              <button type="button" className={btn} disabled={busy} onClick={() => { void land(); }}
+                data-testid="swarm-out-return-land">{t('swarmOut.return.land')}</button>
+            )}
           </div>
         </div>
       )}

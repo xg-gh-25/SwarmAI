@@ -6719,7 +6719,9 @@
   },
   "swarmOutReturnMapped": {
     "baseMapped": "这些 commit 原本基于 {{from}}，本机的 {{branch}} 已改写了这段历史；已把它们重放到做同样改动的 {{to}} 上。审阅和落地的是重放后的 commit。",
-    "baseDiffers": "两个基点不同的文件：{{files}}"
+    "baseDiffers": "两个基点不同的文件：{{files}}",
+    "baseRewritten": "这些 commit 基于 {{from}}，本机的 {{branch}} 已用不同的改动改写了它，{{branch}} 上没有做同样改动的 commit，所以无法原样落地。它们已保存在本机：请手动落地这个改动，或丢弃这次运行。",
+    "replayRefused": "这些 commit 基于 {{from}}，本机的 {{branch}} 已把它改写为 {{to}}，而它们无法重放到其上（有冲突、含合并或 commit 过多）。它们已保存在本机：请手动落地这个改动，或丢弃这次运行。"
   },
   "ship": {
     "question": "改动落地后，自动推送 {{name}}？",

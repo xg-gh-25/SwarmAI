@@ -82,6 +82,21 @@ describe('ReturnPanel', () => {
     expect(screen.queryByTestId('swarm-out-return-mapped')).toBeNull();
   });
 
+  it('a take-back whose base this machine rewrote says so and offers no landing, only by hand', async () => {
+    returnPrepare.mockResolvedValue({ ...REV, status: 'taken_back',
+      base_rewritten: { reason: 'no_equivalent', from: 'o'.repeat(40) } });
+    const onByHand = vi.fn();
+    render(<ReturnPanel dispatchId="so_1" url="u" onByHand={onByHand} />);
+    fireEvent.click(screen.getByTestId('swarm-out-return-prepare'));
+    const line = (await screen.findByTestId('swarm-out-return-rewritten')).textContent ?? '';
+    expect(line).toContain('o'.repeat(12));
+    expect(line).toContain('main');
+    expect(screen.queryByTestId('swarm-out-return-land')).toBeNull();
+    fireEvent.click(screen.getByTestId('swarm-out-return-rewritten-by-hand'));
+    expect(onByHand).toHaveBeenCalledTimes(1);
+    expect(returnLand).not.toHaveBeenCalled();
+  });
+
   it('shows why taking the commits back was refused', async () => {
     returnPrepare.mockRejectedValue({ detail: 'the bundle has 2 refs; one is expected' });
     render(<ReturnPanel dispatchId="so_1" url="u" />);

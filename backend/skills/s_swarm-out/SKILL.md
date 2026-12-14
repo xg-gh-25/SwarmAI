@@ -499,7 +499,22 @@ numbered text options ("reply with a number"). Only this question.
      worktree), then record it the same way; the daemon takes the newest bundle the run's
      rounds left on this machine into `refs/hive/...` and checks your commits against it
      (`--round <n>` names an earlier round when you landed that one's change), and the run
-     settles as accepted. When the commits were rewritten, or the
+     settles as accepted.
+     When `return-prepare` answers `status: taken_back`, the commit the run started from was
+     rewritten on this machine after the dispatch (`base_rewritten` says how: with a change
+     of content, so no commit of the branch makes the same change, or the commits do not
+     replay onto the one that does). The commits are kept here at the `ref` it names, but
+     they do not build on the branch, so `return-land` refuses them. Its `next` names the
+     ways on: take the change over by hand as above (`git cherry-pick <base>..<ref>` in a
+     session worktree, with the `base` and `ref` it printed), then `landed-by-hand`, which
+     checks your commits against that take-back as it does after a conflict; or `discard`
+     it saying why (its commits stay in `refs/hive/...`). A `rerun` continues only on a
+     Hive that keeps the run's session, on the old base, and comes back the same way;
+     Elastic Workers refuse to start a round from those commits, so the history the branch
+     rewrote is never sent out again. A base that the branch only lags behind (its
+     upstream has it) is still refused: bring the branch up to date, then take the commits
+     back again.
+     When the Hive rewrote commits that already landed, or the
      change no longer makes sense on the current code, `rerun` it there or take it over
      and `discard` it saying so (its commits stay in `refs/hive/...` here once prepared,
      so nothing is lost). Never hand an unlanded change to the person.

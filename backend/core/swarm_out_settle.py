@@ -257,9 +257,10 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
                        session: Optional[str], round: Optional[int] = None,
                        reviewed: Optional[list[str]] = None) -> dict[str, Any]:
     """The dispatching agent landed the run's commits by hand (``return-land`` answered a
-    conflict): checked from git here before anything is written. Every repository that
-    brought commits back is prepared here (``return-prepare``: its state is what the
-    check reads) or already landed, either of the commits the run's current result names
+    conflict, or its take-back is ``taken_back``: the base the Hive built on was rewritten
+    here and the commits do not build on the branch): checked from git here before
+    anything is written. Every repository that brought commits back is prepared or taken
+    back here (``return-prepare``: its state is what the check reads) or already landed, either of the commits the run's current result names
     (core/hive_return ``of_result``: an earlier turn's take-back would settle the run with
     a later turn's commits never reviewed or landed); the named commits pass
     ``hive_return.verify_hand_landing`` for each one still waiting. Then, in one update,
@@ -315,11 +316,13 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
         current = hive_return.of_result(state, r.get("head"))
         if state.get("status") in ("landed", "rejected") and current:
             continue                       # handled already (return-land)
-        if state.get("status") in ("prepared", "landed", "rejected") and not current:
+        if state.get("status") in ("prepared", "taken_back", "landed", "rejected") and not current:
             raise SettleError(f"the commits of {name} taken back here are an earlier turn's, not the ones the "
                               f"run's result names now: `swarm_out return-prepare {dispatch_id} --url {name}` "
                               "again, then land them")
-        if state.get("status") != "prepared" or not all(state.get(k) for k in ("repo", "branch", "base", "tip")):
+        # taken_back: the base was rewritten here; the hand landing is what lands it
+        if state.get("status") not in ("prepared", "taken_back") \
+                or not all(state.get(k) for k in ("repo", "branch", "base", "tip")):
             raise SettleError(f"the commits of {name} were not prepared on this machine: "
                               f"`swarm_out return-prepare {dispatch_id} --url {name}` first")
         waiting.append(state)
@@ -375,7 +378,7 @@ def _kept_round_states(dispatch_id: str, row: dict, round: Optional[int]) -> lis
             continue
         name = d.get("name") or d["url"]
         try:
-            got = hive_return.take_kept_bundle(dispatch_id, row, d, round)
+            got = hive_return.take_kept_bundle(dispatch_id, row, d, round, rewritten_ok=True)
         except hive_return.ReturnError as e:
             raise SettleError(f"the commits of {name} its rounds left here could not be taken back: {e}") from None
         if got is None:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -1087,13 +1088,62 @@ def test_a_rewritten_branch_brings_the_bundle_home_replayed_onto_the_mapped_base
     assert git(host, "diff", "--name-only", landed_head, "main") == "src/c.py"
 
 
-def test_a_rewritten_base_with_no_equivalent_is_refused_as_before(world, monkeypatch):
+def _no_equivalent(w, *, declared: bool = True) -> dict:
+    """``_rewritten``, then the feature itself rewritten with a change of content (a line
+    edited): the bundle's base is still on this machine, and no commit of main makes the
+    same change. main has diverged from origin's main (which has the old feature), so it is
+    not merely behind its upstream. *declared*: the dispatch row records that base as the
+    run's start (its ``sha``), as the host does when it sends a task."""
+    host = w["host"]
+    r = _rewritten(w)
+    if declared:
+        w["row"]["repos"][0]["sha"] = r["old"]
+    git(host, "reset", "-q", "--hard", "main~1")                           # the feature changed too
+    r["new"] = _commit(host, "src/b.py", "b = 2\n", "add the feature")
+    assert subprocess.run(["git", "cat-file", "-e", r["old"]], cwd=host).returncode == 0
+    return r
+
+
+def test_a_rewritten_base_with_no_equivalent_is_taken_back_but_not_landable(world, monkeypatch):
+    """The commits come into the run's -hive ref as the Hive made them (nothing is lost;
+    the run's own ref, which a next round is sent from, is not moved), reviewed from the
+    old base (only the Hive's change), recorded as taken back with why and what to do
+    next; return-land refuses them and main does not move."""
     from core import hive_return
     _no_network(monkeypatch, world)
     host = world["host"]
-    r = _rewritten(world)
-    git(host, "reset", "-q", "--hard", "main~1")                           # the feature changed too
-    _commit(host, "src/b.py", "b = 2\n", "add the feature")
+    r = _no_equivalent(world)
+    _hive_bundle(world)
+    before = git(host, "rev-parse", "main")
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    run_ref = f"refs/hive/{DID}/{_key_of_dir()}"
+    ref = f"{run_ref}-hive"
+    assert subprocess.run(["git", "rev-parse", "-q", "--verify", run_ref], cwd=host,
+                          capture_output=True).returncode != 0
+    assert st["status"] == "taken_back" and st["ref"] == ref
+    assert st["tip"] == r["hive_tip"] == git(host, "rev-parse", ref) and st["base"] == r["old"]
+    assert "hive_tip" not in st and "base_mapped" not in st
+    assert [f["path"] for f in st["files"]] == ["src/a.py"]
+    assert [c["subject"] for c in st["commits"]] == ["the Hive's fix"]
+    assert st["base_rewritten"]["reason"] == "no_equivalent" and st["base_rewritten"]["from"] == r["old"]
+    assert f"landed-by-hand {DID}" in st["next"] and f"discard {DID}" in st["next"]
+    assert "Elastic Workers refuse to start a round from them" in st["next"]
+    assert f"git cherry-pick {r['old'][:12]}..{ref}" in st["next"]
+    assert hive_return.load(DID, _key_of_dir())["status"] == "taken_back"
+    with pytest.raises(hive_return.ReturnError, match="return-land cannot land them"):
+        hive_return.land(DID, st["key"], st["tip"])
+    assert git(host, "rev-parse", "main") == before and git(host, "status", "--porcelain") == ""
+    # both versions of a listed file are still readable for the review
+    assert hive_return.file_versions(DID, URL, "src/a.py")["tip"] == "a = 2\n"
+
+
+def test_a_rewritten_base_that_is_not_the_runs_start_is_refused_as_before(world, monkeypatch):
+    """The bundle's base has no equivalent and is not the start this host recorded for the
+    dispatch: the Hive's word alone never makes a commit off main a base to take back."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    host = world["host"]
+    r = _no_equivalent(world, declared=False)
     _hive_bundle(world)
     before = git(host, "rev-parse", "main")
     with pytest.raises(hive_return.ReturnError) as e:
@@ -1101,6 +1151,161 @@ def test_a_rewritten_base_with_no_equivalent_is_refused_as_before(world, monkeyp
     assert str(e.value) == (f"the bundle builds on {r['old'][:12]}, which is not in this machine's main "
                             "(bring main up to date with its upstream, then take the commits back again)")
     assert git(host, "rev-parse", "main") == before and hive_return.load(DID, _key_of_dir()) is None
+
+
+def test_a_base_main_is_merely_behind_is_still_refused(world, monkeypatch):
+    """The Hive built on a commit origin's main has and this machine's main does not yet
+    (main is behind, not rewritten): refused as before, nothing fetched or recorded."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    host, hive = world["host"], world["hive"]
+    ahead = _commit(host, "src/b.py", "b = 1\n", "sent from elsewhere")
+    git(host, "push", "-q", "origin", "main")
+    git(host, "reset", "-q", "--hard", "main~1")                          # main lags behind origin
+    git(hive, "remote", "set-url", "origin", str(world["origin"]))
+    git(hive, "pull", "-q", "--ff-only", "origin", "main")
+    git(hive, "remote", "set-url", "origin", URL)
+    _commit(hive, "src/a.py", "a = 2\n", "the Hive's fix")
+    world["row"]["repos"][0]["sha"] = ahead            # the run's start, as a dispatch records it
+    _hive_bundle(world)
+    with pytest.raises(hive_return.ReturnError) as e:
+        asyncio.run(hive_return.prepare(DID, URL))
+    assert str(e.value) == (f"the bundle builds on {ahead[:12]}, which is not in this machine's main "
+                            "(bring main up to date with its upstream, then take the commits back again)")
+    assert hive_return.load(DID, _key_of_dir()) is None
+    assert subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/hive/{DID}/{_key_of_dir()}"],
+                          cwd=host, capture_output=True).returncode != 0
+
+
+def _settle_row(w) -> dict:
+    """The run's log row as core/swarm_out_settle reads it: a code-change run that returns
+    commits, dispatched by SID."""
+    return {**w["row"], "dispatched_from": SID,
+            "project_agent": {**w["row"]["project_agent"], "returns": "commits"}}
+
+
+def test_a_rewritten_base_landed_by_hand_settles_the_run(world, monkeypatch):
+    """The scenario end to end: the take-back is not landable, the agent cherry-picks the
+    run's commits onto the current main and records it: landed-by-hand checks the commits
+    against the take-back (every returned file holds the run's change) and records them."""
+    import core.swarm_out as so
+    from core import hive_return, swarm_out_settle as settle
+    _no_network(monkeypatch, world)
+    host = world["host"]
+    _no_equivalent(world)
+    _commit(world["hive"], "src/c.py", "c = 1\n", "the Hive's second commit")
+    _hive_bundle(world)
+    row = _settle_row(world)
+    monkeypatch.setattr(so, "_log_row_of", lambda did: row)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["status"] == "taken_back"
+    git(host, "cherry-pick", f"{st['base']}..{st['ref']}")                # the takeover by hand
+    first, last = git(host, "rev-parse", "main~1"), git(host, "rev-parse", "main")
+    assert git(host, "show", "main:src/b.py") == "b = 2"                  # main's rewrite is kept
+    with pytest.raises(settle.SettleError, match="src/c.py"):
+        settle.set_landed_by_hand(DID, [first], [], "took it over", SID)  # part of it only
+    assert settle.load(DID) == {}
+    out = settle.set_landed_by_hand(DID, [first, last], [], "cherry-picked onto the rewritten main and tested",
+                                    SID)
+    assert out["landed_by_hand"] and out["repos"][0]["commits"] == [first, last]
+    rec = settle.load(DID)
+    assert rec["manual_landed_by"] == "agent" and rec["manual_landed"]["repos"][0]["url"] == URL
+    assert settle._code(row, world["record"]["result"], rec) == "landed"
+
+
+def test_a_rewritten_base_landed_by_hand_is_refused_for_a_commit_that_does_not_land_it(world, monkeypatch):
+    """The hand landing is checked exactly as for a prepared take-back: main's own rewrite,
+    or an unrelated edit of a returned file, is refused and nothing is written."""
+    import core.swarm_out as so
+    from core import hive_return, swarm_out_settle as settle
+    _no_network(monkeypatch, world)
+    host = world["host"]
+    r = _no_equivalent(world)
+    _hive_bundle(world)
+    row = _settle_row(world)
+    monkeypatch.setattr(so, "_log_row_of", lambda did: row)
+    asyncio.run(hive_return.prepare(DID, URL))
+    with pytest.raises(settle.SettleError, match="changes none of the files the run returned"):
+        settle.set_landed_by_hand(DID, [r["new"]], [], "it is on main", SID)
+    other = _commit(host, "src/a.py", "a = 9\n", "an unrelated edit")
+    with pytest.raises(settle.SettleError, match="leaves none of them holding"):
+        settle.set_landed_by_hand(DID, [other], [], "it is on main", SID)
+    assert settle.load(DID) == {}
+
+
+def _kept_here_record(world, monkeypatch) -> None:
+    """The run's records keep the bundle prepare took (core/hive_records.kept_bundles)."""
+    from core import hive_records
+    b = world["record"]["result"]["work"]["repos"][0]["bundle"]
+    kept = world["tmp"] / "kept.bundle"
+    shutil.copyfile(_bundle_file(world), kept)
+    monkeypatch.setattr(hive_records, "kept_bundles", lambda did, key: [
+        {"round": 1, "seq": 1, "sha256": b["sha256"], "size": b["size"], "path": kept}])
+
+
+def test_a_next_round_is_never_started_from_a_rewritten_start(world, monkeypatch):
+    """A re-run on Elastic Workers starts from the run's ref (core/carriers/agentcore
+    ``_returned_starts``, ``import_newest``): it is refused for commits on a start main
+    rewrote with no equivalent, and the run's ref never names that history; a hand
+    landing's check (``rewritten_ok``) takes them at the -hive ref."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    host = world["host"]
+    r = _no_equivalent(world)
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    _kept_here_record(world, monkeypatch)
+    run_ref = f"refs/hive/{DID}/{_key_of_dir()}"
+    with pytest.raises(hive_return.ReturnError, match="a next round is not started from them"):
+        hive_return.import_newest(DID, world["row"], world["row"]["repos"][0])
+    assert subprocess.run(["git", "rev-parse", "-q", "--verify", run_ref], cwd=host,
+                          capture_output=True).returncode != 0
+    got = hive_return.take_kept_bundle(DID, world["row"], world["row"]["repos"][0], rewritten_ok=True)
+    assert got["ref"] == st["ref"] == f"{run_ref}-hive" and got["tip"] == r["hive_tip"]
+    assert hive_return.run_start(host, r["old"], got["tip"], "refs/heads/main") == r["old"]
+
+
+def test_a_rewritten_start_with_another_rewritten_base_is_refused_after_the_fetch(world, monkeypatch, tmp_path):
+    """The bundle builds on the run's start, rewritten with no equivalent, and on another
+    commit main rewrote (mapped to its equivalent): the review from the start would hold
+    that history too, so it is refused, with the commits kept at the -hive ref (a discard
+    then loses nothing)."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    host = world["host"]
+    r = _rewritten(world)
+    conf_old = git(host, "rev-parse", f"{r['old']}~1")          # the config commit main scrubbed
+    world["row"]["repos"][0]["sha"] = conf_old
+    tree = git(host, "rev-parse", f"{r['old']}^{{tree}}")
+    a = git(host, "commit-tree", tree, "-p", conf_old, "-m", "on the config")
+    b = git(host, "commit-tree", tree, "-p", r["old"], "-m", "on the feature")
+    m = git(host, "commit-tree", tree, "-p", a, "-p", b, "-m", "both")
+    git(host, "update-ref", "refs/tmp/two", m)
+    f = tmp_path / "two.bundle"
+    git(host, "bundle", "create", "-q", str(f), "refs/tmp/two", f"^{conf_old}", f"^{r['old']}")
+    git(host, "update-ref", "-d", "refs/tmp/two")
+    assert sorted(hive_return._bundle_header(f)[0]) == sorted([conf_old, r["old"]])
+    _hive_bundle(world, file=f)
+    ref = f"refs/hive/{DID}/{_key_of_dir()}"
+    with pytest.raises(hive_return.ReturnError, match=rf"1 more commit\(s\) main rewrote.*by hand from {ref}-hive"):
+        asyncio.run(hive_return.prepare(DID, URL))
+    assert git(host, "rev-parse", f"{ref}-hive") == m and hive_return.load(DID, _key_of_dir()) is None
+    assert hive_return.kept_here(DID, DIR)
+
+
+def test_a_rewritten_base_taken_back_lets_an_agent_discard(world, monkeypatch):
+    """Taken back is on this host: the discard check passes on the take-back alone (the
+    kept bundle file removed); without the tip at its ref it refuses again."""
+    from core import hive_return, swarm_out_actor as act
+    _no_network(monkeypatch, world)
+    _no_equivalent(world)
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    _bundle_file(world).unlink()
+    row = _discard_row(world)
+    assert act.commits_here(DID, row["result"]) and act.discard_blocker(row) is None
+    git(world["host"], "update-ref", "-d", st["ref"])
+    assert "not landed" in (act.discard_blocker(row) or "")
 
 
 def test_a_rewritten_base_with_two_equivalents_is_refused(world, monkeypatch):
@@ -1124,23 +1329,39 @@ def test_a_rewritten_base_with_two_equivalents_is_refused(world, monkeypatch):
     assert r["new"][:12] in str(e.value) and again[:12] in str(e.value)
 
 
-def test_a_replay_that_conflicts_is_refused_naming_the_file(world, monkeypatch):
-    from core import hive_return
+def test_a_replay_that_conflicts_is_taken_back_naming_the_file(world, monkeypatch):
+    """The replay conflicts: the Hive's commits stay at the -hive ref, recorded as taken
+    back (why names the file), reviewed from the old base; return-land refuses them, and a
+    hand landing records them as for a base with no equivalent."""
+    import core.swarm_out as so
+    from core import hive_return, swarm_out_settle as settle
     _no_network(monkeypatch, world)
     host = world["host"]
     r = _rewritten(world, hive_file="conf.txt", hive_text="host = real.example\nport = 2\n")
     _hive_bundle(world)
     before = git(host, "rev-parse", "main")
     ref = f"refs/hive/{DID}/{_key_of_dir()}"
-    with pytest.raises(hive_return.ReturnError,
-                       match=rf"conflicts in conf\.txt; take the change over by hand from {ref}-hive"):
-        asyncio.run(hive_return.prepare(DID, URL))
-    assert git(host, "rev-parse", f"{ref}-hive") == r["hive_tip"]           # kept for the takeover
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["status"] == "taken_back" and st["ref"] == f"{ref}-hive"
+    assert st["base_rewritten"]["reason"] == "replay_refused"
+    assert (st["base_rewritten"]["from"], st["base_rewritten"]["to"]) == (r["old"], r["new"])
+    assert re.search(rf"conflicts in conf\.txt; take the change over by hand from {ref}-hive",
+                     st["base_rewritten"]["why"])
+    assert st["tip"] == r["hive_tip"] == git(host, "rev-parse", f"{ref}-hive") and st["base"] == r["old"]
+    assert [f["path"] for f in st["files"]] == ["conf.txt"]
     # the run's ref (a next round starts from it) never names the history main rewrote
     assert subprocess.run(["git", "rev-parse", "-q", "--verify", ref], cwd=host,
                           capture_output=True).returncode != 0
-    assert hive_return.load(DID, _key_of_dir()) is None and git(host, "rev-parse", "main") == before
-    assert git(host, "status", "--porcelain") == ""
+    with pytest.raises(hive_return.ReturnError, match="return-land cannot land them"):
+        hive_return.land(DID, st["key"], st["tip"])
+    assert git(host, "rev-parse", "main") == before and git(host, "status", "--porcelain") == ""
+    # the takeover: main's scrubbed host line, the run's port
+    (host / "conf.txt").write_text("host = example.invalid\nport = 2\n")
+    git(host, "commit", "-q", "-am", "the Hive's port, by hand")
+    row = _settle_row(world)
+    monkeypatch.setattr(so, "_log_row_of", lambda did: row)
+    hand = git(host, "rev-parse", "main")
+    assert settle.set_landed_by_hand(DID, [hand], [], "resolved the replay conflict by hand", SID)["landed_by_hand"]
 
 
 def test_a_second_rewrite_after_a_replayed_landing_still_takes_the_next_turn(world, monkeypatch):
@@ -1205,8 +1426,10 @@ def test_a_merge_built_on_a_rewritten_base_is_refused(world, monkeypatch):
     git(hive, "checkout", "-q", "main")
     git(hive, "merge", "-q", "--no-edit", "side")
     _hive_bundle(world)
-    with pytest.raises(hive_return.ReturnError, match="include a merge"):
-        asyncio.run(hive_return.prepare(DID, URL))
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["status"] == "taken_back" and "include a merge" in st["base_rewritten"]["why"]
+    with pytest.raises(hive_return.ReturnError, match="return-land cannot land them"):
+        hive_return.land(DID, st["key"], st["tip"])
 
 
 def _host_has_hive_commits(r, w) -> None:
@@ -1270,14 +1493,20 @@ def _discard_row(w) -> dict:
             "settle": {"why_not": ["verdict", "code"]}}
 
 
-def _refused_by_a_replay_conflict(world, monkeypatch) -> dict:
+def _refused_by_the_review_after_a_mapped_fetch(world, monkeypatch) -> dict:
+    """A replay that conflicts, whose commits also write under a directory this checkout
+    ignores: the review refuses them after the fetch, so nothing is recorded and only the
+    kept bundle and the -hive ref say the commits are here."""
     from core import hive_return
     _no_network(monkeypatch, world)
     r = _rewritten(world, hive_file="conf.txt", hive_text="host = real.example\nport = 2\n")
+    (world["host"] / ".git" / "info").mkdir(exist_ok=True)
+    (world["host"] / ".git" / "info" / "exclude").write_text("junk/\n")
+    _commit(world["hive"], "junk/x.py", "x = 1\n", "into an ignored dir")
     _hive_bundle(world)
-    with pytest.raises(hive_return.ReturnError, match="conflicts in conf.txt"):
+    with pytest.raises(hive_return.ReturnError, match="write where they may not"):
         asyncio.run(hive_return.prepare(DID, URL))
-    assert hive_return.load(DID, _key_of_dir()) is None                  # not prepared
+    assert hive_return.load(DID, _key_of_dir()) is None                  # not taken back
     return r
 
 
@@ -1285,11 +1514,11 @@ def _bundle_file(world) -> Path:
     return world["tmp"] / "state" / "returns" / DID / f"{_key_of_dir()}.bundle"
 
 
-def test_after_a_replay_conflict_the_kept_bundle_lets_an_agent_discard(world, monkeypatch):
+def test_after_the_review_refused_a_fetched_take_back_the_kept_bundle_lets_an_agent_discard(world, monkeypatch):
     """The take-back was refused, but the verified bundle is kept here and its tip is at the
     ``-hive`` ref: discarding loses nothing. Without the tip here it refuses again."""
     from core import swarm_out_actor as act
-    r = _refused_by_a_replay_conflict(world, monkeypatch)
+    r = _refused_by_the_review_after_a_mapped_fetch(world, monkeypatch)
     row = _discard_row(world)
     assert act.commits_here(DID, row["result"]) and act.discard_blocker(row) is None
     git(world["host"], "update-ref", "-d", f"refs/hive/{DID}/{_key_of_dir()}-hive")
@@ -1300,7 +1529,7 @@ def test_after_a_replay_conflict_the_kept_bundle_lets_an_agent_discard(world, mo
 
 def test_a_kept_bundle_file_that_is_gone_refuses_the_discard(world, monkeypatch):
     from core import swarm_out_actor as act
-    _refused_by_a_replay_conflict(world, monkeypatch)
+    _refused_by_the_review_after_a_mapped_fetch(world, monkeypatch)
     row = _discard_row(world)
     assert act.discard_blocker(row) is None
     _bundle_file(world).unlink()
@@ -1311,7 +1540,7 @@ def test_a_kept_bundle_that_fails_verify_refuses_the_discard(world, monkeypatch)
     """The file is the one the result names (its sha256 and size), and its tip is here, but
     ``git bundle verify`` fails in the checkout (a prerequisite it names is not there)."""
     from core import swarm_out_actor as act
-    _refused_by_a_replay_conflict(world, monkeypatch)
+    _refused_by_the_review_after_a_mapped_fetch(world, monkeypatch)
     row = _discard_row(world)
     assert act.discard_blocker(row) is None
     f = _bundle_file(world)
@@ -1333,7 +1562,7 @@ def test_a_kept_bundle_of_an_earlier_turn_refuses_the_discard(world, monkeypatch
     """A later turn brought new commits and the result names its bundle now: the file kept
     from the refused take-back holds only the earlier turn's commits."""
     from core import swarm_out_actor as act
-    _refused_by_a_replay_conflict(world, monkeypatch)
+    _refused_by_the_review_after_a_mapped_fetch(world, monkeypatch)
     row = _discard_row(world)
     assert act.discard_blocker(row) is None
     _commit(world["hive"], "src/c.py", "c = 1\n", "turn 2")

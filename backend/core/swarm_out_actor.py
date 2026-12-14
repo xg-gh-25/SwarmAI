@@ -614,8 +614,9 @@ def commits_here(dispatch_id: str, res: Any) -> bool:
 
 
 def _taken_back(dispatch_id: str, rdir: str) -> bool:
-    """The repository's take-back is ``prepared`` or ``landed``, it is of the commits the
-    run's kept result names now (core/hive_return ``of_result``: a re-run whose later turn
+    """The repository's take-back is ``prepared``, ``taken_back`` (a base rewritten here:
+    the commits are at its ref all the same, core/hive_return.prepare) or ``landed``, it
+    is of the commits the run's kept result names now (core/hive_return ``of_result``: a re-run whose later turn
     sealed new commits that nobody took back is not "here" from the earlier turn's
     take-back), and its ref still names the tip it recorded. The result is the one
     ``prepare`` takes the bundle from (core/swarm_out_results), not the caller's copy, so
@@ -627,7 +628,7 @@ def _taken_back(dispatch_id: str, rdir: str) -> bool:
         st = hive_return.load(dispatch_id, key) or {}
     except hive_return.ReturnError:
         return False
-    if st.get("status") not in ("prepared", "landed") or not st.get("repo") or not st.get("ref"):
+    if st.get("status") not in ("prepared", "taken_back", "landed") or not st.get("repo") or not st.get("ref"):
         return False
     if not hive_return.of_result(st, hive_return.result_head(swarm_out_results.load(dispatch_id), key)):
         return False                 # an earlier turn's commits, or the result names none

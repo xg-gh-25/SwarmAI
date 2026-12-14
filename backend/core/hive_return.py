@@ -32,8 +32,25 @@ here, trusting nothing the Hive reported beyond "there is a bundle with this sha
   name them, so a next round that starts from that ref never ships the history main
   rewrote (the ``-hive`` ref is never shipped). The review says ``base_mapped``: the old
   base, its equivalent and the paths where the two bases' trees differ (what the Hive
-  built against that main no longer has). A replay that conflicts is refused naming the
-  files; the Hive's own commits stay at the ``-hive`` ref for a takeover by hand.
+  built against that main no longer has). A replay that conflicts (or holds a merge, or
+  too many commits: ``ReplayRefused``) keeps the Hive's own commits at the ``-hive`` ref;
+- the run's own start (the dispatch's ``sha``, as this host recorded it), still on this
+  machine, that main rewrote with a change of content (no equivalent, and main is not
+  merely behind its upstream: that is still refused, bring main up to date) is taken back
+  all the same: the Hive's commits go into ``refs/hive/<dispatch>/<key>-hive`` as they are
+  (nothing is lost; the run's own ref, which a next round on Elastic Workers is sent from,
+  never names the history main rewrote), reviewed from that start. That state, and the one a
+  refused replay leaves, is ``taken_back``, not ``prepared``, with ``base_rewritten``
+  (``reason`` ``no_equivalent`` or ``replay_refused``, the old base, why) and ``next`` (what
+  the agent can do: take the change over by hand and record it, discard, or rerun on a
+  Hive that keeps its session; ``import_newest`` refuses to start a round from it):
+  ``land`` refuses it (the commits do not build on main), while
+  core/swarm_out_settle ``set_landed_by_hand`` checks a hand landing against it and a
+  discard loses nothing (core/swarm_out_actor ``commits_here``). Still refused before
+  anything is fetched: a prerequisite not on this machine at all, one with several
+  equivalents, and one with none that is not the run's start; after the fetch (the
+  commits at the ``-hive`` ref): the run's start rewritten with no equivalent together
+  with another prerequisite main rewrote.
 
 ``kept_here(dispatch_id, dir)``: whether a take-back that ``prepare`` refused after it
 fetched the tip (a replay conflict, a merge) still left the commits on this host: the
@@ -62,7 +79,9 @@ record is moved under ``rounds/<n>/`` when the next one starts), fetched into
 the record's sha256 and size, verify, one ref, prerequisites in the main branch or with
 their one equivalent there, fsck; a mapped one is replayed as ``prepare`` replays it),
 whether or not a turn record names it: a round whose result never came, or that nobody
-took back, left it here all the same. ``import_newest`` is that for a re-run on Elastic
+took back, left it here all the same (with ``rewritten_ok``, for a hand landing: a run's
+start rewritten with no equivalent, the bundle's commits as they are at the ``-hive``
+ref). ``import_newest`` is that for a re-run on Elastic
 Workers (core/carriers/agentcore ``_returned_starts``), so the next round starts from it,
 unless a take-back state already holds its commit (that state's ref is the start then);
 core/swarm_out_settle ``set_landed_by_hand`` checks a hand landing against it when the
@@ -118,6 +137,12 @@ _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 
 class ReturnError(ValueError):
     """The commits cannot be taken back or landed (the message says why)."""
+
+
+class ReplayRefused(ReturnError):
+    """The Hive's commits, at the ``-hive`` ref, do not replay onto the equivalent of
+    their rewritten base (a conflict, a merge, too many commits): ``prepare`` keeps them as
+    taken back, for a takeover by hand (``_replay``)."""
 
 
 def _state_dir(dispatch_id: str) -> Path:
@@ -426,18 +451,33 @@ def _equivalents(repo: Path, sha: str, branch: str) -> list[str]:
 
 
 def _verify_and_fetch(repo: Path, branch: str, bundle: Path, local_ref: str,
-                      also: tuple[str, ...] = ()) -> tuple[str, str, dict[str, str]]:
-    """(tip, base, mapped) after every check; the tip is at *local_ref* only (when a
-    prerequisite was mapped: at ``<local_ref>-hive`` only, *local_ref* is not moved). Every
-    prerequisite must be in *branch* itself (not only in its upstream): the commits
-    are reviewed and landed against that branch. *also*: a Swarm Run child's commits
-    may build on its lead run's snapshot refs instead (they are material for that run,
-    never landed: design 2026-10-31-swarm-run §5.4). A prerequisite in neither, but on
-    this machine, with exactly one equivalent on *branch* (``_equivalents``: the branch's
-    history was rewritten since the dispatch) is accepted: *mapped* is {prerequisite:
-    equivalent}, and the caller replays the commits onto it (``_take_replayed``) before
-    anything is reviewed; *base* is then that equivalent (the caller takes the merge-base
-    of the replayed tip)."""
+                      also: tuple[str, ...] = (), start: Any = None) -> tuple[str, str, dict[str, str], list[str]]:
+    """(tip, base, mapped, stranded) after every check; the tip is at *local_ref* only
+    (when a prerequisite was mapped: at ``<local_ref>-hive`` only, *local_ref* is not
+    moved). Every prerequisite must be in *branch* itself (not only in its upstream): the
+    commits are reviewed and landed against that branch. *also*: a Swarm Run child's
+    commits may build on its lead run's snapshot refs instead (they are material for that
+    run, never landed: design 2026-10-31-swarm-run §5.4). A prerequisite in neither, but
+    on this machine, with exactly one equivalent on *branch* (``_equivalents``: the
+    branch's history was rewritten since the dispatch) is accepted: *mapped* is
+    {prerequisite: equivalent}, and the caller replays the commits onto it
+    (``_take_replayed``) before anything is reviewed; *base* is then that equivalent (the
+    caller takes the merge-base of the replayed tip). A prerequisite on this machine with
+    no equivalent on *branch* that is the dispatch's own start (*start*: the row's
+    ``sha``, which this host recorded when it sent the task, never the Hive's word), where
+    *branch* is not merely behind its upstream (``_behind_upstream``: that is refused,
+    bring the branch up to date), is the base the run started from, rewritten here with a
+    change of content: *stranded* is ``[start]``, nothing is mapped or replayed, the
+    Hive's commits are fetched into ``<local_ref>-hive`` as they are (nothing is lost;
+    *local_ref*, where a next round is sent from, is not moved) and *base* is *start*.
+    Such commits do not build on *branch*: the caller records them as taken back, not
+    prepared (``prepare``), and they are only landed by hand or discarded. Refused as
+    before: a prerequisite not on this machine at all, one with several equivalents, and
+    one with none that is not the dispatch's start (a commit only some other ref here has,
+    such as another Swarm Run's snapshot; *start* None: none is). Refused after the fetch
+    (the commits at the ``-hive`` ref, for a takeover by hand or a discard): the start
+    rewritten with no equivalent together with another prerequisite *branch* rewrote
+    (the review from the start would hold that history too)."""
     prereq, refs = _bundle_header(bundle)
     if len(refs) != 1:
         raise ReturnError(f"the bundle has {len(refs)} refs; one is expected")
@@ -445,6 +485,7 @@ def _verify_and_fetch(repo: Path, branch: str, bundle: Path, local_ref: str,
         raise ReturnError("the bundle carries a whole history, not commits on top of this repository")
     short = branch.replace("refs/heads/", "")
     mapped: dict[str, str] = {}
+    stranded: list[str] = []
     for sha in prereq:
         if _git(repo, "merge-base", "--is-ancestor", sha, branch).returncode == 0 or any(
                 _git(repo, "merge-base", "--is-ancestor", sha, ref).returncode == 0 for ref in also):
@@ -455,8 +496,11 @@ def _verify_and_fetch(repo: Path, branch: str, bundle: Path, local_ref: str,
                               f"and not on this machine at all, so no rewritten copy of it on {short} can "
                               f"be looked for either {behind}")
         eq = _equivalents(repo, sha, branch)
-        if not eq:
+        if not eq and (sha != start or _behind_upstream(repo, sha, branch)):
             raise ReturnError(f"the bundle builds on {sha[:12]}, which is not in this machine's {short} {behind}")
+        if not eq:
+            stranded.append(sha)       # the run's start, rewritten here with a change of content
+            continue
         if len(eq) > 1:
             raise ReturnError(f"the bundle builds on {sha[:12]}, which is not in this machine's {short}; "
                               f"{len(eq)} commits of {short} make the same change ("
@@ -466,19 +510,42 @@ def _verify_and_fetch(repo: Path, branch: str, bundle: Path, local_ref: str,
     if _git(repo, "bundle", "verify", "-q", str(bundle)).returncode != 0:
         raise ReturnError("git bundle verify failed")
     tip, ref = refs[0]
-    into = _hive_ref(local_ref) if mapped else local_ref
+    into = _hive_ref(local_ref) if (mapped or stranded) else local_ref
     _out(repo, "-c", "fetch.fsckObjects=true", "-c", "transfer.fsckObjects=true", "fetch", "-q",
          "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", str(bundle),
          f"+{ref}:{into}")
     if _out(repo, "rev-parse", "--verify", f"{into}^{{commit}}") != tip:
         raise ReturnError("the fetched tip is not the bundle's")
+    if stranded and mapped:
+        raise ReturnError(f"the bundle builds on {stranded[0][:12]}, the run's start, which this machine's {short} "
+                          f"rewrote with no commit making the same change, and on {len(mapped)} more commit(s) "
+                          f"{short} rewrote, so the run's change cannot be told apart from that history: take "
+                          f"the change over by hand from {into}, or discard the run")
+    if stranded:
+        return tip, stranded[0], {}, stranded
     if mapped:
         # the replay decides the base (a rewrite from the root shares no history with it)
-        return tip, next(iter(mapped.values())), mapped
+        return tip, next(iter(mapped.values())), mapped, []
     base = _out(repo, "merge-base", tip, branch)
     if not _SHA_RE.fullmatch(base):
         raise ReturnError("the commits share no history with the main branch")
-    return tip, base, mapped
+    return tip, base, mapped, []
+
+
+def _behind_upstream(repo: Path, sha: str, branch: str) -> bool:
+    """*sha* is in *branch*'s upstream (its configured one, else ``origin``'s branch of
+    the same name) and *branch* is an ancestor of that upstream: the branch only lags
+    behind it, so it is brought up to date, not taken over by hand. False when it has no
+    upstream here, or has commits the upstream lacks (rewritten here)."""
+    short = branch.replace("refs/heads/", "")
+    p = _git(repo, "rev-parse", "--symbolic-full-name", "--verify", "--quiet", f"{short}@{{upstream}}")
+    up = p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else ""
+    if not up.startswith("refs/"):
+        up = f"refs/remotes/origin/{short}"
+        if _git(repo, "rev-parse", "--verify", "--quiet", f"{up}^{{commit}}").returncode != 0:
+            return False
+    return (_git(repo, "merge-base", "--is-ancestor", sha, up).returncode == 0
+            and _git(repo, "merge-base", "--is-ancestor", branch, up).returncode == 0)
 
 
 def _hive_ref(local_ref: str) -> str:
@@ -528,7 +595,7 @@ def _replay(repo: Path, branch: str, hive_ref: str, tip: str, mapped: dict[str, 
     short = branch.replace("refs/heads/", "")
     merges = _out(repo, "rev-list", "--count", "--min-parents=2", tip, *(f"^{p}" for p in mapped))
     if merges != "0":
-        raise ReturnError(f"the commits build on a commit {short} rewrote and include a merge, which is not "
+        raise ReplayRefused(f"the commits build on a commit {short} rewrote and include a merge, which is not "
                           f"replayed here; take the change over by hand from {hive_ref}")
     if len(mapped) != 1:
         raise ReturnError(f"the commits build on {len(mapped)} commits {short} rewrote, which is not replayed "
@@ -536,7 +603,7 @@ def _replay(repo: Path, branch: str, hive_ref: str, tip: str, mapped: dict[str, 
     (old, new), = mapped.items()
     chain = _out(repo, "rev-list", "--reverse", "--topo-order", tip, f"^{old}").split()
     if len(chain) > MAX_REPLAY_COMMITS:
-        raise ReturnError(f"the commits build on a commit {short} rewrote and are {len(chain)} commits, more "
+        raise ReplayRefused(f"the commits build on a commit {short} rewrote and are {len(chain)} commits, more "
                           f"than the {MAX_REPLAY_COMMITS} replayed here; take the change over by hand "
                           f"from {hive_ref}")
     # The prerequisite comes from the bundle's header, which the Hive writes: the commits
@@ -562,7 +629,7 @@ def _replay(repo: Path, branch: str, hive_ref: str, tip: str, mapped: dict[str, 
         if mt.returncode == 1:
             files = sorted({f for f in fields[1:] if f})
             more = f" and {len(files) - 10} more" if len(files) > 10 else ""
-            raise ReturnError(f"the commits do not replay onto {new[:12]}, the commit of {short} that makes the "
+            raise ReplayRefused(f"the commits do not replay onto {new[:12]}, the commit of {short} that makes the "
                               f"same change as {old[:12]} they build on ({short}'s history was rewritten): "
                               f"{c[:12]} conflicts in " + ", ".join(files[:10]) + more
                               + f"; take the change over by hand from {hive_ref}")
@@ -777,14 +844,15 @@ def _is_bundle_named(path: Path, b: dict) -> bool:
 def kept_here(dispatch_id: str, rdir: str) -> bool:
     """Whether the commits the run's result names for the repository declared as *rdir*
     are on this host although taking them back was refused after ``_verify_and_fetch``
-    fetched the tip (a replay that conflicts, a merge, history shared with nothing, the
-    review refusing): the bundle ``prepare`` kept in the run's state dir is the one the
-    result names now (its size and sha256: a file from an earlier turn is not), ``git
+    fetched the tip (history shared with nothing, the review refusing; a replay that
+    conflicts is recorded as ``taken_back``): the bundle ``prepare`` kept in the run's
+    state dir is the one the result names now (its size and sha256: a file from an earlier turn is not), ``git
     bundle verify`` passes for it in the Brain's checkout, and its tip is the commit at
     ``refs/hive/<dispatch>/<key>`` or at its ``-hive`` ref. A refusal before the fetch
     (two equivalent bases, a prerequisite not here, the wrong branch checked out) leaves
     the tip at neither: False, as when any of the rest is not so or cannot be read
-    (a malformed record too). Blocking."""
+    (a malformed record too). A take-back recorded as ``taken_back`` (a rewritten base)
+    is found by core/swarm_out_actor ``_taken_back`` instead. Blocking."""
     from core import hive_bundle
     try:
         key = _key(hive_bundle.key(rdir))
@@ -838,22 +906,45 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
         if len(refs) == 1 and refs[0][0] != result_head(swarm_out_results.load(dispatch_id), b["key"]):
             raise ReturnError("the bundle's commit is not the head the run's result names for this "
                               "repository; refresh the result, then take the commits back")
-        tip, base, mapped = _verify_and_fetch(repo, branch, bundle, local_ref, lead)
-        hive_tip, replayed, moved = tip, {}, {}
-        if mapped:
+        tip, base, mapped, stranded = _verify_and_fetch(repo, branch, bundle, local_ref, lead,
+                                                        declared.get("sha"))
+        hive_tip, replayed, moved, ref = tip, {}, {}, local_ref
+        rewritten: Optional[dict[str, Any]] = None
+        short = branch.replace("refs/heads/", "")
+        if stranded:
+            # this machine's branch rewrote the run's start with a change of content: the
+            # commits are kept at the -hive ref as the Hive made them (never shipped to a
+            # next round), counted from that start; a takeover by hand or a discard settles them
+            ref = _hive_ref(local_ref)
+            rewritten = {"reason": "no_equivalent", "from": stranded[0],
+                         "why": f"the commits build on {stranded[0][:12]}, which this machine's {short} "
+                                f"rewrote: no commit of {short} makes the same change"}
+        elif mapped:
             # this machine's branch was rewritten since the dispatch: what is reviewed and
             # landed is the Hive's commits replayed onto the equivalent of their base
             # (the ref then names the replayed tip: every reader pairs it with ``tip``)
-            tip, replayed, mapping = _take_replayed(repo, branch, local_ref, hive_tip, mapped)
-            base = _out(repo, "merge-base", tip, branch)
-            moved = {"base_mapped": mapping, "hive_tip": hive_tip, "hive_ref": _hive_ref(local_ref)}
+            try:
+                tip, replayed, mapping = _take_replayed(repo, branch, local_ref, hive_tip, mapped)
+            except ReplayRefused as e:
+                if len(mapped) != 1:
+                    raise
+                # kept at the -hive ref, as the Hive made them (the run's ref, where a next
+                # round starts, never names the history the branch rewrote)
+                (old, new), = mapped.items()
+                base, ref = old, _hive_ref(local_ref)
+                rewritten = {"reason": "replay_refused", "from": old, "to": new, "why": str(e)}
+            else:
+                base = _out(repo, "merge-base", tip, branch)
+                moved = {"base_mapped": mapping, "hive_tip": hive_tip, "hive_ref": _hive_ref(local_ref)}
         # a Swarm Run child starts from a snapshot of its lead run's worktree, which may hold
         # the lead's own edits: what the child changed is what came after that snapshot
-        start = None if mapped else _child_base(repo, declared.get("sha"), lead, tip)
+        start = None if (mapped or stranded) else _child_base(repo, declared.get("sha"), lead, tip)
         if start is not None:
             base = start
         landed = before.get("landed_tip")
-        if landed:
+        if landed and rewritten is not None:
+            landed = before.get("landed_hive_tip") or landed     # the tip is the Hive's own commit
+        elif landed:
             # the Hive tip that landed is its replayed copy now (whatever it was replayed
             # onto when it landed: main may have been rewritten again since)
             landed = replayed.get(before.get("landed_hive_tip") or landed, landed)
@@ -863,20 +954,38 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
             # a later turn's commits: only what came after the landed tip is new
             if _git(repo, "merge-base", "--is-ancestor", landed, tip).returncode != 0:
                 raise ReturnError("the Hive rewrote the commits that already landed; review them by hand "
-                                  f"from {local_ref}")
+                                  f"from {ref}")
             base = landed
         review = _review(repo, base, tip, _protected(repo, branch))
         dirty = bool(_out(repo, "status", "--porcelain", "--untracked-files=no"))
         kept = ("landed_tip", "landed_hive_tip", "landed", "landed_at")
         state = {**{k: before[k] for k in kept if k in before},
                  "dispatch_id": dispatch_id, "url": url, "key": b["key"], "repo": str(repo),
-                 "branch": branch, "ref": local_ref, "tip": tip, "base": base, **moved, **review,
+                 "branch": branch, "ref": ref, "tip": tip, "base": base, **moved, **review,
                  # uncommitted edits in the checkout may make the landing refuse
                  "checkout_dirty": dirty,
                  "prepared_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "status": "prepared"}
+        if rewritten is not None:
+            # taken back, not prepared: ``land`` refuses it, a hand landing or a discard settles it
+            state.update({"status": "taken_back", "base_rewritten": rewritten,
+                          "next": taken_back_next(dispatch_id, short, rewritten["why"], base, ref)})
         _save(dispatch_id, b["key"], state)
         return state
     return await asyncio.to_thread(_work)
+
+
+def taken_back_next(dispatch_id: str, branch: str, why: str, base: str, ref: str) -> str:
+    """What a take-back that cannot be landed as it is (status ``taken_back``) answers:
+    why, and what the dispatching agent can do next. A rerun continues only on a Hive
+    that keeps its session (it comes back the same way): Elastic Workers start a round
+    from commits sent from here, and ``import_newest`` never sends these."""
+    return (f"{why}, so these commits do not build on {branch} and return-land cannot land them. "
+            f"They are kept here at {ref}. Next: take the change over by hand (in a session "
+            f"worktree, `git cherry-pick {base[:12]}..{ref}`, resolve, run the tests, land) and record "
+            f"it with `swarm_out landed-by-hand {dispatch_id} --commit <sha> --why <w>`; or `swarm_out "
+            f"discard {dispatch_id}` (its commits stay at {ref}). `swarm_out rerun {dispatch_id}` "
+            f"continues only on a Hive that keeps the run's session, on the old base, and its commits "
+            f"come back the same way; Elastic Workers refuse to start a round from them.")
 
 
 def _held(dispatch_id: str, key: str, repo: Path, local_ref: str, tip: str) -> bool:
@@ -894,7 +1003,7 @@ def _held(dispatch_id: str, key: str, repo: Path, local_ref: str, tip: str) -> b
 
 
 def take_kept_bundle(dispatch_id: str, row: dict, declared: dict, round: Optional[int] = None,
-                     *, unless_held: bool = False) -> Optional[dict[str, Any]]:
+                     *, unless_held: bool = False, rewritten_ok: bool = False) -> Optional[dict[str, Any]]:
     """The newest bundle of *declared* the run's records here keep, across its rounds
     (core/hive_records ``kept_bundles``: the current round's record, then each earlier
     round's; *round*: only that round's), fetched into ``refs/hive/<dispatch>/<key>`` of
@@ -906,7 +1015,11 @@ def take_kept_bundle(dispatch_id: str, row: dict, declared: dict, round: Optiona
     it here all the same. ``{repo, branch, ref, tip, key, url, round, seq}``; None when no
     record keeps a bundle of it, or (*unless_held*) a take-back state already holds that
     bundle's commit (``_held``: it is at the state's ref, nothing is fetched). ReturnError
-    when a check refuses. Nothing is shown or landed here. Blocking."""
+    when a check refuses. A bundle on the run's start that the branch rewrote with no
+    equivalent is taken into the ``-hive`` ref as it is; with *rewritten_ok* (a hand
+    landing's check, never a next round's start) ``ref`` names that, otherwise it is
+    refused saying so, so a next round is never sent the history the branch rewrote.
+    Nothing is shown or landed here. Blocking."""
     from core import hive_bundle, hive_records
     url, rdir = declared.get("url"), declared.get("dir")
     if not isinstance(url, str) or not isinstance(rdir, str) or not rdir:
@@ -936,8 +1049,17 @@ def take_kept_bundle(dispatch_id: str, row: dict, declared: dict, round: Optiona
             _prereq, refs = _bundle_header(dest)
             if len(refs) == 1 and _held(dispatch_id, k, repo, local_ref, refs[0][0]):
                 return None
-        tip, _base, mapped = _verify_and_fetch(repo, branch, dest, local_ref, _lead_refs(repo, row))
-        if mapped:
+        tip, _base, mapped, stranded = _verify_and_fetch(repo, branch, dest, local_ref, _lead_refs(repo, row),
+                                                         declared.get("sha"))
+        if stranded and not rewritten_ok:
+            short = branch.replace("refs/heads/", "")
+            raise ReturnError(f"the commits build on {stranded[0][:12]}, the run's start, which this machine's "
+                              f"{short} rewrote with no commit making the same change: a next round is not "
+                              f"started from them (the history {short} rewrote is never sent); take the change "
+                              f"over by hand from {_hive_ref(local_ref)}, or discard the run")
+        if stranded:
+            local_ref = _hive_ref(local_ref)      # the run's start rewritten: only a hand landing's check
+        elif mapped:
             # the next round starts from the ref: never from the history the branch rewrote
             tip, _done, _mapping = _take_replayed(repo, branch, local_ref, tip, mapped)
     finally:
@@ -995,6 +1117,9 @@ def _lead_refs(repo: Path, row: dict) -> tuple[str, ...]:
 def _prepared(dispatch_id: str, key: str, tip: str) -> dict[str, Any]:
     from core import swarm_out_results
     state = load(dispatch_id, key)
+    if state and state.get("status") == "taken_back":
+        raise ReturnError(str(state.get("next") or "these commits do not build on the branch: take the "
+                              "change over by hand and record it (landed-by-hand), rerun, or discard"))
     if not state or state.get("status") != "prepared":
         raise ReturnError("these commits were not prepared for review (take them back first)")
     if not tip or state.get("tip") != tip:
@@ -1117,7 +1242,7 @@ def file_versions(dispatch_id: str, url: str, path: str) -> dict[str, Any]:
     from core import hive_bundle
     declared = _declared(_row(dispatch_id), url)
     state = load(dispatch_id, hive_bundle.key(str(declared.get("dir"))))
-    if not state or state.get("status") not in ("prepared", "landed") or state.get("url") != url:
+    if not state or state.get("status") not in ("prepared", "taken_back", "landed") or state.get("url") != url:
         raise ReturnError("these commits were not taken back for review yet (take them back first)")
     if path not in {f.get("path") for f in state.get("files") or [] if isinstance(f, dict)}:
         raise ReturnPathError("that path is not one of the changed files")

@@ -6719,7 +6719,9 @@
   },
   "swarmOutReturnMapped": {
     "baseMapped": "These commits built on {{from}}, which this machine's {{branch}} rewrote; they were replayed onto {{to}}, the commit that makes the same change. Review and land the replayed commits.",
-    "baseDiffers": "The two bases differ in: {{files}}"
+    "baseDiffers": "The two bases differ in: {{files}}",
+    "baseRewritten": "These commits build on {{from}}, which this machine's {{branch}} rewrote with a different change: no commit of {{branch}} makes the same change, so they cannot land as they are. They are kept on this machine: land the change by hand, or discard the run.",
+    "replayRefused": "These commits build on {{from}}, which this machine's {{branch}} rewrote as {{to}}, and they do not replay onto it (a conflict, a merge, or too many commits). They are kept on this machine: land the change by hand, or discard the run."
   },
   "ship": {
     "question": "Push {{name}} automatically when a change lands?",

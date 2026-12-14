@@ -852,12 +852,14 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--decide", required=True, help="what the person decides (keep or revert, and the question)")
     ap.add_argument("--judgment", required=True, help="your own judgment of what landed")
     ap.add_argument("--why", required=True, help="why you cannot decide it yourself")
-    # return-land answered a conflict and you landed the change yourself (a session
-    # worktree): the daemon checks the commits with git before it records them
+    # return-land answered a conflict, or return-prepare took the commits back as
+    # taken_back (their base was rewritten here), and you landed the change yourself (a
+    # session worktree): the daemon checks the commits with git before it records them
     # no abbreviated options: run_owner_gate reads --reviewed from the command text
     lh = sub.add_parser("landed-by-hand", allow_abbrev=False,
                         help="record the commits you landed by hand on the run's "
-                             "branch after return-land answered a conflict")
+                             "branch after return-land answered a conflict, or after "
+                             "return-prepare said taken_back")
     lh.add_argument("dispatch_id", type=_dispatch_id)
     lh.add_argument("--commit", action="append", required=True,
                     help="a commit on the branch that landed the run's change (repeat; every repository)")
