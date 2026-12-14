@@ -322,7 +322,10 @@ def test_a_provider_on_a_hive_gets_only_path_home_and_lang(tmp_path, monkeypatch
     monkeypatch.setenv("SWARMAI_MODE", "hive")
     assert bw._exec([str(script)], "", 30)[0] == 0
     got = json.loads(out.read_text())
-    assert set(got) - {"LC_CTYPE"} <= set(bw.PROVIDER_ENV_KEEP)
+    # what the OS adds to every process it starts (Linux: LC_CTYPE from some shells;
+    # macOS: __CF_USER_TEXT_ENCODING) is not the daemon's environment
+    added_by_os = {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
+    assert set(got) - added_by_os <= set(bw.PROVIDER_ENV_KEEP)
     assert got["PATH"] == os.environ["PATH"] and got["HOME"] == os.environ["HOME"] and got["LANG"] == "C.UTF-8"
     monkeypatch.delenv("SWARMAI_MODE")                 # the person's own daemon: as it is
     assert bw._exec([str(script)], "", 30)[0] == 0
