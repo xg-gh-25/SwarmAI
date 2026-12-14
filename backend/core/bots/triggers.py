@@ -19,7 +19,9 @@
   ``core.bots.inputs.pollers``: each review source on its own) are read every that many
   seconds from the timer loop, in a task of its own. A poll that finds something new
   (``poll()`` True) wakes the Bots on that input (``input_event``); one that finds nothing
-  wakes nobody and writes nothing. A source whose Bots set ``review.stable_after_s`` is
+  writes nothing and wakes only the Bots whose newest wake failed because that input could
+  not be read (``_failed_on_input``): the poll already reported what came in while they
+  failed, so without this they would wait for the next new item. A source whose Bots set ``review.stable_after_s`` is
   polled once per wait they ask for (``_stable_after``), and keeps what it reported per
   wait. Every poll reports the source's health
   (``inputs.report_health``): a login that expired (``SourceAuthError``) or a queue that
@@ -63,7 +65,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -262,6 +264,7 @@ async def poll_inputs(now: float) -> list[str]:
     from core.bots.review import STABLE_S
     from core.inbox.sources.base import SourceAuthError
     woke: list[str] = []
+    retry: list[tuple[str, float]] = []
     pollers = inputs.pollers()
     if not pollers:
         return woke
@@ -318,6 +321,8 @@ async def poll_inputs(now: float) -> list[str]:
                 inputs.report_health(kind, source, True)
         if new and kind not in woke:
             woke.append(kind)
+        elif not failed and kind not in woke and all(k != kind for k, _ in retry):
+            retry.append((kind, every))
     for kind in woke:
         try:
             await _wake_input(kind)
@@ -325,7 +330,63 @@ async def poll_inputs(now: float) -> list[str]:
             raise
         except Exception:  # noqa: BLE001 — tried again at the next poll that finds something
             logger.warning("bots: input %s woke nobody", kind, exc_info=True)
+    # a readable input with nothing new still wakes the Bots whose last wake failed on it:
+    # this poll's source reported what arrived while they failed, so no later "new" would
+    # wake them for it
+    for kind, every in retry:
+        try:
+            ids = await executors.run_in("bots", _failed_on_input, kind, every)
+        except Exception:  # noqa: BLE001 — tried again at the next healthy poll
+            logger.warning("bots: the Bots that failed on %s could not be listed", kind, exc_info=True)
+            continue
+        for bot_id in ids:
+            request_wake(bot_id, {"kind": "input", "value": kind})
     return woke
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+#: the most a failing Bot's retries are spaced, in poll intervals (1, 2, 4, 8, then 16)
+RETRY_SPACING_MAX = 16
+
+
+def _failed_on_input(kind: str, every: float, now: Optional[datetime] = None) -> list[str]:
+    """The Bots of this machine on input *kind* whose newest wake failed because *kind*
+    could not be read (its ``input_errors`` name it), and whose retry is due. Only such a
+    failure is retried on a healthy poll: the poll shows the input readable again, while a
+    failure elsewhere waits for the next new item or timer. The poll's queue can read while
+    one change's page still cannot, so the retries space out: the *n*-th failure in a row
+    waits 2**(n-1) poll intervals of *every* seconds (at most ``RETRY_SPACING_MAX``) after
+    that wake; the streak counts from the person's last resume, as the Bot's status does.
+    A paused Bot is not listed (it is not woken, so its failed wake would stay newest and
+    be due at every poll), nor one kept for a Host. Blocking."""
+    if _hive():
+        return []
+    from core.bots import ledger, store
+    now = now or _utcnow()
+    out = []
+    for bot_id in _bots_on(lambda d: d.wakes_on_input(kind)):
+        if store.is_paused(bot_id):
+            continue
+        summary = ledger.summary_for(bot_id)
+        wakes = summary.get("last_wakes") or []
+        last = wakes[0] if wakes else None
+        if not (isinstance(last, dict) and last.get("outcome") == "failed"
+                and kind in (last.get("input_errors") or {})):
+            continue
+        try:
+            at = datetime.fromisoformat(str(last.get("at")))
+        except ValueError:
+            at = None
+        if at is not None and at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)   # an old record without a zone: UTC, as written
+        streak = max(1, int(summary.get("failure_streak") or 1))
+        spacing = every * min(2 ** (streak - 1), RETRY_SPACING_MAX)
+        if at is None or (now - at).total_seconds() >= spacing:
+            out.append(bot_id)
+    return out
 
 
 def due_timers(last: datetime, now: datetime, fired: set[tuple[str, str, str]]) -> list[tuple[str, str]]:

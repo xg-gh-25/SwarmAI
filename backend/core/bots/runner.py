@@ -627,9 +627,12 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                                              since=tries_since)
     if read_kinds and all(work_of(adapter_for(k)) == REVIEW for k in read_kinds) \
             and not review_todo and not input_errors and trigger.get("kind") != "timer" \
+            and not summary.get("failure_streak") \
             and await executors.run_in("bots", _no_report_due, records, defn, now):
         # a Bot that only reviews, with no stable revision to review: no record and no model
-        # call (design 2026-12-08-bots-review §3.7, §6 item 10)
+        # call (design 2026-12-08-bots-review §3.7, §6 item 10). After failed wakes (of any
+        # kind) it goes on to record its quiet wake: that record ends the failure streak, so
+        # a Bot that has nothing left to do no longer says it is failing
         logger.info("bots: %s has no change to review", bot_id)
         holder["not_woken"] = True
         return "quiet"

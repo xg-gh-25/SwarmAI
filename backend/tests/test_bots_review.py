@@ -1190,3 +1190,61 @@ def test_a_method_in_the_internal_toolkit_is_found_before_a_built_in_copy(tmp_pa
     assert method.read_method("s_team-review/references/bot-mode.md")["text"] == "# the toolkit's method\n"
     put(roots["builtin"], "# an older built-in copy\n")
     assert method.read_method("s_team-review/references/bot-mode.md")["text"] == "# the toolkit's method\n"
+
+
+def test_10b_a_bot_that_failed_on_its_input_is_woken_by_the_next_healthy_poll(tmp_path, monkeypatch):
+    """Its source reported what came in while the Bot failed, so a later poll finds nothing
+    new: the healthy poll wakes the Bot again anyway, and stops once a wake went through."""
+    from core.inbox.sources.common import SourceUnavailable
+    ws = make_workspace(tmp_path, monkeypatch)
+    ready(ws)
+    src = install(monkeypatch, FakeReview(threads=[]))
+
+    async def unreadable(bot_id, cursor):
+        raise SourceUnavailable("review page CR-9: not a review page of this change")
+    monkeypatch.setattr(src, "pending", unreadable)
+    assert wake(ws) == "failed"
+    assert "code_review" in (last_wake().get("input_errors") or {})
+    woken = []
+    monkeypatch.setattr(triggers, "request_wake", lambda *a, **k: woken.append(a))
+    from datetime import timedelta
+    failed_at = datetime.fromisoformat(last_wake()["at"])
+    # one poll interval has not passed since the failed wake: not yet
+    monkeypatch.setattr(triggers, "_utcnow", lambda: failed_at + timedelta(seconds=60))
+    assert asyncio.run(triggers.poll_inputs(0.0)) == [] and woken == []
+    monkeypatch.setattr(triggers, "_utcnow", lambda: failed_at + timedelta(seconds=301))
+    assert asyncio.run(triggers.poll_inputs(301.0)) == [], "nothing new on the input"
+    assert woken == [(BOT, {"kind": "input", "value": "code_review"})]
+    # the input reads again: the wake goes through, and the next healthy poll wakes nobody
+    monkeypatch.setattr(src, "pending", FakeReview.pending.__get__(src))
+    assert wake(ws) == "quiet"
+    assert ledger.summary_for(BOT)["failure_streak"] == 0 and runner.bot_status(ws, BOT).code == "idle", \
+        "the quiet wake is recorded, so the Bot no longer says it is failing"
+    woken.clear()
+    assert asyncio.run(triggers.poll_inputs(602.0)) == [] and woken == []
+
+
+def test_10c_retries_of_a_bot_failing_on_its_input_space_out(tmp_path, monkeypatch):
+    """The n-th failure in a row waits 2**(n-1) poll intervals, at most RETRY_SPACING_MAX."""
+    from datetime import timedelta
+    at = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+    wake_rec = {"kind": "wake", "outcome": "failed", "input_errors": {"code_review": "SourceUnavailable"},
+                "at": at.isoformat()}
+    monkeypatch.setattr(triggers, "_bots_on", lambda pred: [BOT])
+    monkeypatch.setattr(store, "is_paused", lambda b: False)
+    for streak, due_after in ((1, 300), (3, 1200), (9, 300 * triggers.RETRY_SPACING_MAX)):
+        monkeypatch.setattr(ledger, "summary_for", lambda b, s=streak: {"last_wakes": [wake_rec], "failure_streak": s})
+        assert triggers._failed_on_input("code_review", 300, at + timedelta(seconds=due_after - 1)) == []
+        assert triggers._failed_on_input("code_review", 300, at + timedelta(seconds=due_after)) == [BOT]
+    monkeypatch.setattr(ledger, "summary_for", lambda b: {"last_wakes": [wake_rec], "failure_streak": 1})
+    monkeypatch.setattr(store, "is_paused", lambda b: True)
+    assert triggers._failed_on_input("code_review", 300, at + timedelta(days=1)) == [], "a paused Bot is not woken"
+    monkeypatch.setattr(store, "is_paused", lambda b: False)
+    naive = dict(wake_rec, at=at.replace(tzinfo=None).isoformat())
+    monkeypatch.setattr(ledger, "summary_for", lambda b: {"last_wakes": [naive], "failure_streak": 1})
+    assert triggers._failed_on_input("code_review", 300, at + timedelta(seconds=300)) == [BOT], "an old record without a zone"
+    other = dict(wake_rec, input_errors={})
+    monkeypatch.setattr(ledger, "summary_for", lambda b: {"last_wakes": [other], "failure_streak": 1})
+    assert triggers._failed_on_input("code_review", 300, at + timedelta(days=1)) == [], \
+        "a failure that was not the input's waits for the next new item"
+
