@@ -535,15 +535,21 @@ function NavPage({ label, count, alert, on, onClick, testid }: {
 }
 
 const checkingPoll = (checking: boolean) => (checking ? CHECKING_POLL_MS : false);
+/** A status that changes by itself soon (inputs coming online after a start, a wake at
+ *  work): the page reads it again until it settles, or it would show it forever. */
+const SETTLING = new Set(['connecting', 'working']);
+const settling = (b: { status?: string; home_checking?: boolean } | undefined) =>
+  !!b && (!!b.home_checking || SETTLING.has(String(b.status)));
 
 const NO_DISPATCH: DispatchPrompt = () => false;
 
 export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  // read again while a machine home is checked: its answer arrives in the background
+  // read again while a machine home is checked (its answer arrives in the background) or a
+  // Bot's status is still settling (connecting, working)
   const listQ = useQuery({ ...overlayQuery.botsList(),
-    refetchInterval: (q) => checkingPoll((q.state.data ?? []).some((b) => b.home_checking)) });
+    refetchInterval: (q) => checkingPoll((q.state.data ?? []).some(settling)) });
   const listed = listQ.data !== undefined;
   const bots = useMemo(() => listQ.data ?? [], [listQ.data]);
   const [chosen, setChosen] = useState<string | null>(target?.bot ?? null);
@@ -600,7 +606,7 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
   // a draft's page is its enable form (BotDraftPage): no Bot page is read for it
   const draftCard = card?.draft ? card : undefined;
   const detailQ = useQuery({ ...overlayQuery.botDetail(id), enabled: !!card && !draftCard,
-    refetchInterval: (q) => checkingPoll(!!q.state.data?.home_checking) });
+    refetchInterval: (q) => checkingPoll(settling(q.state.data)) });
   const detail = detailQ.data?.id === id ? detailQ.data : undefined;
   // the Inbox Bot's page (its open loops, what waits) for the Inbox lanes, while it is mounted
   const [inboxMounted, setInboxMounted] = useState(isInbox);

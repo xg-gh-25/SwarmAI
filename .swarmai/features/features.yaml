@@ -323,9 +323,9 @@ features:
       - desktop/src/pages/chat/components/PlanCard.tsx
     spec: specs/plan-card-dag-p4c8.spec.ts
   - id: bots-inbox-bot-goal-r4wk
-    title: A new Inbox Bot starts once its goal is written in Settings
-    reach: Click Bots in the left nav; the Inbox Bot says Not started; Write the goal, save it
-    expect: The goal box in Settings is focused; once the goal is saved the Bot is Working and its status line is gone
+    title: A new Inbox Bot runs to its default goal, and to the person's once written
+    reach: Click Bots in the left nav; the Inbox Bot comes online without a goal; open its Settings, write a goal, save it
+    expect: The Inbox Bot is Online within a minute of the start with no status line; the saved goal is shown and the Bot stays Online
     target: app
     owns:
       - backend/core/bots/
