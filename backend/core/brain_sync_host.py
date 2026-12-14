@@ -12,6 +12,10 @@ push a Brain to a Hive and compare what each side has.
   (nothing is confirmed: design 2026-11-01-project-agent-simple).
 - ``status(hive_ref)``: the console's rows for one Hive, and ``sync_defaults`` (the
   SwarmAI and General Brains, synced when missing or out of date).
+- ``receives_internal(inst)``: whether this host's own record of the Hive says it is an
+  SSH machine that reaches the private network, the one kind of Hive a package with
+  internal toolchain skills goes to (``brain_sync`` module doc); ``sync`` refuses such a
+  package for any other Hive before anything is sent, whatever the Hive says of itself.
 
 Nothing the Hive writes is shown as text: only digests, ISO times and counts, each
 checked for its shape.
@@ -58,6 +62,41 @@ _REFUSALS = {
 }
 
 
+def receives_internal(inst: dict[str, Any]) -> bool:
+    """True when *inst* (a Hive's record, or a run's connection) is, by this host's own
+    record, an SSH machine whose settings say it reaches the private network: the one
+    kind of Hive a Brain's internal toolchain skills travel to. The settings must say so
+    (``reaches_private: true``, as hive/ssh_provisioner writes it): placement's default
+    for a record without the key (``carriers.ssh.config``) is not taken for this, so a
+    record that says nothing sends nothing. An EC2 Hive, an Elastic Workers round, or a
+    record whose settings cannot be read: False. Nothing the Hive answers is read."""
+    import json as _json
+    from core.carriers.base import RunHandle
+    from core.carriers.ssh import SSH, config
+    if not isinstance(inst, dict):
+        return False
+    round_of = inst.get("_handle")
+    if isinstance(round_of, RunHandle) and round_of.carrier != SSH:
+        return False
+    if inst.get("carrier") != SSH:
+        return False
+    raw = inst.get("carrier_config")
+    try:
+        cfg = _json.loads(raw) if isinstance(raw, str) else raw
+        config(inst)                        # a machine whose settings are not usable: False
+    except (ValueError, KeyError, TypeError):
+        return False
+    return isinstance(cfg, dict) and cfg.get("reaches_private") is True
+
+
+def internal_refusal(brain: str, inst: dict[str, Any], skills: list[str]) -> str:
+    """Why a package with internal toolchain skills does not go to *inst*."""
+    names = sorted({s.split("/")[1] for s in skills if s.count("/") >= 2}) or skills
+    return (f"{brain} carries internal toolchain skills ({', '.join(names[:5])}), which travel only "
+            f"to an SSH machine whose settings say it reaches the private network; Hive "
+            f"{inst.get('name')} is not one; nothing was sent")
+
+
 def _brain_dir(workspace: Path, brain: str) -> tuple[Path, bool]:
     return brain_sync.brain_root(workspace, brain)
 
@@ -75,7 +114,9 @@ def _agent(root: Path) -> dict[str, Any]:
 
 def local_brain(workspace: Path, brain: str) -> dict[str, Any]:
     root, general = _brain_dir(workspace, brain)
-    row: dict[str, Any] = {"brain": brain, **_agent(root), "digest": None, "files": 0, "error": None}
+    from core.project_agent import internal_skills
+    row: dict[str, Any] = {"brain": brain, **_agent(root), "digest": None, "files": 0, "error": None,
+                           "internal_skills": [] if general else internal_skills(root)}
     try:
         files = brain_sync.collect(root, general)
         row["digest"] = brain_sync.content_digest(files)
@@ -173,6 +214,12 @@ async def sync(inst: dict[str, Any], brain: str, workspace: Optional[Path] = Non
     ws = workspace or get_swarmws()
     try:
         data, digest, n = package or await asyncio.to_thread(_package, ws, brain, brain in DEFAULT_BRAINS)
+        # decided from the package itself (a frozen one may predate the Brain's current
+        # definition) and this host's record of the Hive, before anything is sent
+        if not receives_internal(inst):
+            internal = await asyncio.to_thread(brain_sync.internal_members, data)
+            if internal:
+                raise SyncRefused(internal_refusal(brain, inst, internal))
     except brain_sync.SyncError as exc:
         raise SyncRefused(str(exc)) from None
     lock = _push_lock(inst, brain)
@@ -223,15 +270,22 @@ async def _push(inst: dict[str, Any], brain: str, data: bytes, digest: str, n: i
             "installed_at": at if isinstance(at, str) and _ISO.fullmatch(at) else None}
 
 
-def _row(local: dict[str, Any], remote: Optional[dict[str, Any]], supported: bool) -> dict[str, Any]:
-    """One console row: the local version, the Hive's, and whether it can be sent."""
+def _row(local: dict[str, Any], remote: Optional[dict[str, Any]], supported: bool,
+         internal_ok: bool = False) -> dict[str, Any]:
+    """One console row: the local version, the Hive's, and whether it can be sent.
+    *internal_ok*: the Hive receives internal toolchain skills (``receives_internal``)."""
     hive_digest = remote.get("digest") if remote else None
     synced = bool(local["digest"]) and hive_digest == local["digest"]
     reasons = []
+    internal = list(local.get("internal_skills") or [])
+    blocked_internal = bool(internal) and not internal_ok
     if not supported:
         reasons.append("this Hive's version is too old to receive Brains")
     if local["status"] != "ready":
         reasons.append("it has no valid Project Agent")
+    if blocked_internal:
+        reasons.append(f"its Project Agent uses internal toolchain skills ({', '.join(internal[:5])}), "
+                       "which travel only to an SSH machine that reaches the private network")
     if supported and not synced:
         reasons.append("not synced" if remote is None else "out of date")
     modified = None
@@ -244,7 +298,8 @@ def _row(local: dict[str, Any], remote: Optional[dict[str, Any]], supported: boo
             "running": remote.get("running") if remote else None,
             "dispatchable": not reasons, "reasons": reasons,
             "default": local["brain"] in DEFAULT_BRAINS,
-            "syncable": supported and (local["brain"] in DEFAULT_BRAINS or local["status"] == "ready")}
+            "syncable": supported and not blocked_internal
+            and (local["brain"] in DEFAULT_BRAINS or local["status"] == "ready")}
 
 
 async def hive_of(hive_ref: str) -> dict[str, Any]:
@@ -266,7 +321,8 @@ async def status(hive_ref: str) -> dict[str, Any]:
     inst = await hive_of(hive_ref)
     local, remote = await asyncio.gather(asyncio.to_thread(local_brains, get_swarmws()), hive_brains(inst))
     return {"hive": inst["name"], "supported": remote["supported"],
-            "brains": [_row(b, remote["brains"].get(b["brain"]), remote["supported"]) for b in local]}
+            "brains": [_row(b, remote["brains"].get(b["brain"]), remote["supported"], receives_internal(inst))
+                       for b in local]}
 
 
 async def sync_defaults(hive_ref: str) -> dict[str, Any]:

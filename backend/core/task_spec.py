@@ -158,7 +158,9 @@ def private_needs(d: Path, mid: str, view: dict[str, Any], task: str, acceptance
     2026-11-24-swarm-out-ssh-machine §4.4), from facts that decide it: its repositories (the
     ones it carries, *carried*, ``_brain_repos``; None: every one the Brain binds)
     bound ``kind: internal`` or cloned from a private host (the Hive cannot get the code);
-    a skill of the mode with ``network: private``; and the reason the agent gave when it
+    a skill of the mode with ``network: private``; an internal toolchain skill any mode
+    names (``project_agent.internal_skills``: it travels only to such a location, and the
+    pin needs it); and the reason the agent gave when it
     knows the task needs an internal resource (it adds a reason, it never removes one).
     An address named in the task is not judged by its name: a name does not say whether
     a Hive can open it (``*.amazon.com`` holds both the public AWS site and internal
@@ -187,6 +189,12 @@ def private_needs(d: Path, mid: str, view: dict[str, Any], task: str, acceptance
     for s in view["skills"]:
         if s in dirs and skill_network(dirs[s] / "SKILL.md") == "private":
             out.append(f"skill {s} needs a private network")
+    # an internal toolchain skill named by any mode (the pin checks every mode's skills):
+    # only an SSH machine that reaches the private network receives it (core/brain_sync)
+    from core.project_agent import internal_skills
+    for s in internal_skills(d):
+        out.append(f"skill {s} is an internal toolchain skill, which only an SSH machine "
+                   "that reaches the private network receives")
     reason = " ".join((agent_reason or "").split())[:300]
     if reason:
         out.append(f"the agent says: {reason}")

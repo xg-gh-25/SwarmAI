@@ -175,6 +175,26 @@ def _skills(project_dir: Path) -> tuple[Optional[dict[str, str]], Optional[str]]
     return out, None
 
 
+def internal_skills(project_dir: Path) -> list[str]:
+    """The internal toolchain skills (``core.internal_toolkit.is_internal_skill``) any mode
+    of the Brain's Project Agent names, sorted ([] without a readable definition). The
+    pin checks every mode's skills and the revision hashes them, so a Brain that names one
+    can run only on a Hive that has it: an SSH machine that reaches the private network
+    (``core.brain_sync``); placement keeps its tasks there (``core.task_spec.private_needs``)."""
+    p = Path(project_dir) / PROJECT_AGENT_FILE
+    if not p.is_file() or p.is_symlink():
+        return []
+    try:
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return []
+    if not isinstance(doc, dict):
+        return []
+    from core.internal_toolkit import is_internal_skill
+    return sorted({s for m in _modes(normalize(doc)) for s in _str_list(m.get("skills"))
+                   if is_internal_skill(s)})
+
+
 def skill_network(skill_md: Path) -> str:
     """A skill's ``network:`` frontmatter (``private``: it needs a private network a
     Hive cannot reach, design 2026-10-30-dispatch-center §2.2); ``any`` without one."""
@@ -238,7 +258,9 @@ def _tree_files(root: Path, prefix: str, general: bool = False,
     """The files under *root* that travel to a Hive (``core.brain_sync.allowlisted`` of
     ``<prefix>/<rel>``, less those the Brain's ``.hive-ignore`` keeps home): the revision
     and the gates digest cover exactly what a Hive receives, so a Hive recomputes the
-    same values from its copy."""
+    same values from its copy. An internal toolchain skill counts: a Brain whose Project
+    Agent uses one travels with it, and only to an SSH machine that keeps it
+    (``core.brain_sync`` module doc)."""
     from core.brain_sync import allowlisted, is_ignored
     ignored = list(ignored)
     if not root.is_dir():
@@ -249,7 +271,7 @@ def _tree_files(root: Path, prefix: str, general: bool = False,
         if any(part in _GATE_SKIP_PARTS for part in rel.parts) or p.suffix == ".pyc":
             continue
         travel = f"{prefix}/{rel.as_posix()}"
-        if (p.is_file() and not p.is_symlink() and allowlisted(travel, general)
+        if (p.is_file() and not p.is_symlink() and allowlisted(travel, general, internal=True)
                 and not is_ignored(travel, ignored)):
             files.append(p)
     return files

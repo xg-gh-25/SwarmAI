@@ -462,13 +462,14 @@ async def chat_stream(request: Request):
     # enforce the definition from the first tool call.
     project_agent_pin = None
     if chat_request.project_agent and chat_request.session_id is None:
-        from core.project_agent_session import PinError, make_pin, request_policies
+        from core.project_agent_session import PIN_NO_REVISION, PinError, make_pin, request_policies
         from core.project_registry import get_swarmws
         pa = chat_request.project_agent
         if not isinstance(pa.get("revision"), str) or not pa.get("revision"):
             # a pin without the revision the host dispatched would skip the comparison
             raise ValidationException(message="Invalid Project Agent",
-                                      detail="the request names no revision of the Project Agent")
+                                      detail="the request names no revision of the Project Agent",
+                                      code=PIN_NO_REVISION)
         # a pipeline task's run is made on the order's writable clones (run-spec §4.2)
         run_repos = {r["name"]: str(get_swarmws() / r["dir"]) for r in task_repos
                      if work_id and r.get("access") == "write"}
@@ -479,7 +480,8 @@ async def chat_stream(request: Request):
                 pa.get("revision") if isinstance(pa.get("revision"), str) else None,
                 pa.get("execution"), run_repos, request_policies(pa))
         except PinError as e:
-            raise ValidationException(message="Invalid Project Agent", detail=str(e))
+            # ``code``: the kind, a fixed value the Host words itself (core/swarm_out)
+            raise ValidationException(message="Invalid Project Agent", detail=str(e), code=e.code)
     elif chat_request.project_agent and chat_request.session_id:
         # a correction of a pipeline task whose run ended (Swarm Out re-run): the next
         # run the Host named is made before the turn, so the correction goes through the
@@ -494,7 +496,7 @@ async def chat_stream(request: Request):
             advanced = await advance_pipeline_pin(chat_request.session_id,
                                                   chat_request.project_agent.get("execution"))
         except PinError as e:
-            raise ValidationException(message="Invalid Project Agent", detail=str(e))
+            raise ValidationException(message="Invalid Project Agent", detail=str(e), code=e.code)
         ctx = getattr(unit, "_hook_session_context", None) if unit is not None else None
         if advanced is not None and isinstance(ctx, dict) and ctx.get("sdk_session_id") == chat_request.session_id:
             set_pin(ctx, advanced)          # the live hooks read the new run, not a cached pin

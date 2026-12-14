@@ -58,8 +58,31 @@ _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 _REASON_MAX = 1000
 
 
+#: the fixed code of each kind of PinError, the ``code`` of the Hive's 400 answer to a
+#: chat request it cannot pin (routers/chat): the Host says the kind in its own words
+#: (core/swarm_out ``PIN_REFUSALS``) and never shows the Hive's text
+PIN_UNKNOWN_BRAIN = "PIN_UNKNOWN_BRAIN"            # no Brain of that name (or a bad name)
+PIN_UNREADABLE = "PIN_UNREADABLE"                  # no readable definition, or not a mapping
+PIN_DEFINITION = "PIN_DEFINITION_PROBLEMS"         # validate() found problems
+PIN_GATES_CHANGED = "PIN_GATES_CHANGED"            # 3-gates/ changed while pinning
+PIN_REVISION = "PIN_REVISION_MISMATCH"             # not the revision the host sent
+PIN_UNKNOWN_MODE = "PIN_UNKNOWN_MODE"              # the definition has no such mode
+PIN_EXECUTION = "PIN_BAD_EXECUTION"                # how the task runs cannot be taken
+PIN_NO_REVISION = "PIN_NO_REVISION"                # the request names no revision
+PIN_CORRECTION = "PIN_CORRECTION"                  # a correction's pipeline run (advance_pipeline_pin)
+PIN_CODES = frozenset({PIN_UNKNOWN_BRAIN, PIN_UNREADABLE, PIN_DEFINITION, PIN_GATES_CHANGED,
+                       PIN_REVISION, PIN_UNKNOWN_MODE, PIN_EXECUTION, PIN_NO_REVISION, PIN_CORRECTION})
+
+
 class PinError(ValueError):
-    """The session cannot be pinned to this Project Agent."""
+    """The session cannot be pinned to this Project Agent; ``code`` says which kind
+    (one of ``PIN_CODES``, or None for no kind)."""
+
+    def __init__(self, message: str, code: Optional[str] = None):
+        # None: no kind (the Hive's 400 then says VALIDATION_FAILED, which the Host reads
+        # as an older Hive's); every raise here names its kind
+        super().__init__(message)
+        self.code = code
 
 
 def brain_dir(workspace: Path, brain: str) -> Path:
@@ -68,13 +91,13 @@ def brain_dir(workspace: Path, brain: str) -> Path:
     if brain == GENERAL_BRAIN:
         return general_brain_dir(workspace)
     if not isinstance(brain, str) or not _NAME_RE.fullmatch(brain) or brain in (".", ".."):
-        raise PinError(f"not a Brain name: {brain!r}")
+        raise PinError(f"not a Brain name: {brain!r}", PIN_UNKNOWN_BRAIN)
     root = (Path(workspace) / "Projects").resolve()
     d = (root / brain).resolve()
     if d.parent != root or not d.is_dir() or brain not in os.listdir(root):
         # on a case-insensitive disk "swarmai" resolves to SwarmAI: the name must be
         # the one on disk, or a Hive (case-sensitive) gets a second copy
-        raise PinError(f"no Brain named {brain}")
+        raise PinError(f"no Brain named {brain}", PIN_UNKNOWN_BRAIN)
     return d
 
 
@@ -98,13 +121,13 @@ def pin_execution(value: Any, repos: Optional[dict[str, str]] = None) -> Optiona
         return None
     from core.run_protocol.lifecycle import PROFILE_STAGES
     if not isinstance(value, dict) or value.get("how") not in ("native", "pipeline"):
-        raise PinError("the dispatch says no valid way to run the task")
+        raise PinError("the dispatch says no valid way to run the task", PIN_EXECUTION)
     if value["how"] == "native":
         return {"how": "native"}
     prof, run_id, req = value.get("profile"), value.get("run_id"), value.get("requirement")
     if prof not in PROFILE_STAGES or not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id) \
             or not (req is None or isinstance(req, str)):
-        raise PinError("the dispatch names a pipeline run this Hive cannot create")
+        raise PinError("the dispatch names a pipeline run this Hive cannot create", PIN_EXECUTION)
     return {"how": "pipeline", "profile": prof, "run_id": run_id, "requirement": req,
             "repos": dict(repos or {})}
 
@@ -153,24 +176,25 @@ def make_pin(workspace: Path, brain: str, mode: Optional[str] = None,
         raw = target.read_text(encoding="utf-8")
         doc = yaml.safe_load(raw)
     except (OSError, UnicodeError, yaml.YAMLError):
-        raise PinError(f"{brain} has no readable Project Agent") from None
+        raise PinError(f"{brain} has no readable Project Agent", PIN_UNREADABLE) from None
     if not isinstance(doc, dict):
-        raise PinError(f"{brain}'s Project Agent is not a mapping")
+        raise PinError(f"{brain}'s Project Agent is not a mapping", PIN_UNREADABLE)
     problems = validate(doc, d)
     if problems:
-        raise PinError(f"{brain}'s Project Agent has problems: {'; '.join(problems[:3])}")
+        raise PinError(f"{brain}'s Project Agent has problems: {'; '.join(problems[:3])}", PIN_DEFINITION)
     before, _files = gates_snapshot(d)
     rev = revision(d)
     digest, _files = gates_snapshot(d)
     if before != digest:
-        raise PinError(f"{brain}'s gates changed while the session was being pinned; try again")
+        raise PinError(f"{brain}'s gates changed while the session was being pinned; try again",
+                       PIN_GATES_CHANGED)
     if seen_revision and rev != seen_revision:
-        raise PinError(f"{brain}'s Project Agent is not the revision the host sent")
+        raise PinError(f"{brain}'s Project Agent is not the revision the host sent", PIN_REVISION)
     n = normalize(doc)
     modes = {m.get("id"): m for m in _list_of_dicts(n.get("modes"))}
     mid = mode or n.get("default_mode")
     if mid not in modes:
-        raise PinError(f"{brain}'s Project Agent has no mode {mid!r}")
+        raise PinError(f"{brain}'s Project Agent has no mode {mid!r}", PIN_UNKNOWN_MODE)
     view = _mode_view(modes[mid], n)
     pin = {"brain": brain, "mode": mid, "revision": rev,
            "reserved": sorted(RESERVED_ACTIONS), "gates": view["gates"], "gates_digest": digest}
@@ -220,35 +244,35 @@ async def advance_pipeline_pin(session_id: str, execution: Any) -> Optional[dict
     try:
         row = await db.sessions.get(session_id)
     except Exception as exc:  # noqa: BLE001 — reported as a refusal
-        raise PinError("the session record cannot be read") from exc
+        raise PinError("the session record cannot be read", PIN_CORRECTION) from exc
     meta = (row or {}).get("metadata")
     stored = meta.get(PIN_KEY) if isinstance(meta, dict) else None
     pin = None if stored is None else _valid_pin(stored)
     old = pin.get("execution") if isinstance(pin, dict) and not pin.get("broken") else None
     if not isinstance(old, dict) or old.get("how") != "pipeline":
-        raise PinError("the session is not a pipeline session of a dispatched task")
+        raise PinError("the session is not a pipeline session of a dispatched task", PIN_CORRECTION)
     from config import get_app_data_dir
     from core.run_protocol.engine import logged_terminal
     if not await asyncio.to_thread(logged_terminal, get_app_data_dir(), old["run_id"]):
         return None
     ex = pin_execution(execution, old.get("repos"))
     if ex is None or ex["how"] != "pipeline" or ex["run_id"] == old["run_id"]:
-        raise PinError("the correction names no new pipeline run")
+        raise PinError("the correction names no new pipeline run", PIN_CORRECTION)
     if ex["profile"] != old["profile"]:
         # the profile is how much of the process the task gets: fixed at dispatch
-        raise PinError("a correction runs with the task's own profile")
+        raise PinError("a correction runs with the task's own profile", PIN_CORRECTION)
     new = {**pin, "execution": ex}
     # recorded first, as a first message is (session_router): a run never exists that
     # the session's record does not name
     if not await record_pin(session_id, new):
-        raise PinError("the session record could not be updated; nothing was created")
+        raise PinError("the session record could not be updated; nothing was created", PIN_CORRECTION)
     try:
         await asyncio.to_thread(create_pinned_run, session_id, new)
     except Exception as exc:  # noqa: BLE001 — the old pin is put back
         logger.error("project agent: the correction's run for %s was not created: %s", session_id, exc)
         if not await record_pin(session_id, pin):
             await record_pin(session_id, {"broken": "a correction's pipeline run could not be created"})
-        raise PinError("the correction's pipeline run could not be created") from exc
+        raise PinError("the correction's pipeline run could not be created", PIN_CORRECTION) from exc
     return new
 
 

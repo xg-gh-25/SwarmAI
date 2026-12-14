@@ -227,7 +227,10 @@ numbered text options ("reply with a number"). Only this question.
    and `--brief`, which records the refusal and shows the refusal card, and stop; tell
    the person it can be done on this machine in a chat tab. A task that needs a private
    network (`spec.private` not empty: an internal repository, one cloned from a private
-   host, a skill with `network: private`, or `--needs-private`) is not refused by `spec`:
+   host, a skill with `network: private`, an internal toolchain skill any mode of the
+   Project Agent names (such a skill travels with the Brain only to an SSH machine that
+   reaches the private network, never to an EC2 Hive or Elastic Workers), or
+   `--needs-private`) is not refused by `spec`:
    with `private_reach` false no SSH machine reaches one, so treat it as refused; with it
    true, `dispatch` places it on such a machine, and refuses it (the same card) only when
    none can take it now (for example its SSH certificate expired). Refused for one mode only:
@@ -249,7 +252,11 @@ numbered text options ("reply with a number"). Only this question.
    result says the task "may be running", do not send it again: tell the person to check
    the Hive's own page first (a second dispatch would run the task twice). A refusal
    saying the Brain could not be synced because the Hive is busy: send it again when
-   that Hive's runs under the Brain end.
+   that Hive's runs under the Brain end. A refusal saying the Hive did not pin the
+   Project Agent names its kind: a different revision (the Hive's version differs) →
+   `update-hive` it, then dispatch again; problems in the Hive's copy, no copy of the
+   Brain, or no such mode there → do not dispatch again unchanged: tell the person in one
+   line what it said; the Brain's gates changed while pinning → dispatch again.
 
    **Two tasks or more of one piece of work go out as one plan**, never as one
    `dispatch` after another (each waits for its Hive to come up). The plan keeps the

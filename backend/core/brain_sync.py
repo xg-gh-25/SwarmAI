@@ -12,11 +12,21 @@ one allowlist and one digest:
   file ``core.addressing`` reads into a DDD's unit table, so ``knowledge find`` on the Hive
   sees the same units (and the same ``unit_id`` values) as on the host; every
   file of ``3-gates/`` and of each domain skill under ``4-capabilities/`` (byte caches
-  and archives excluded; the internal toolchain skills,
-  ``internal_toolkit.is_internal_skill``, stay home: they need the host's own
-  sign-in). The General Brain is ``Knowledge/Library``: its ``**/*.md``
+  and archives excluded). The General Brain is ``Knowledge/Library``: its ``**/*.md``
   plus its definition. Private context, ``.artifacts/``, code graphs,
   binary assets and anything a secret-name rule matches never travel.
+- **Internal toolchain skills** (``stays_home``: ``internal_toolkit.is_internal_skill``)
+  need the private network and the person's own sign-in, which only an SSH machine has
+  (the person's own machine inside their network, design
+  docs/design/2026-11-24-swarm-out-ssh-machine.md): an EC2 Hive or Elastic Workers never
+  receives them. The ones a Brain's Project Agent names (``project_agent.internal_skills``)
+  travel in its package, the others stay home, so a Brain's package and digest are the
+  same whichever Hive it goes to; the host pushes such a package only to a Hive
+  its own record says is an SSH machine that reaches the private network
+  (``brain_sync_host.receives_internal``), and refuses it for any other. A Hive keeps
+  them only when it is such a machine itself (``keeps_internal_here``: the
+  ``SWARMAI_CARRIER=ssh`` the host's installer writes into its environment); any other
+  Hive drops them after the digest check, as it always did.
 - **What the person keeps home** (``HIVE_IGNORE_FILE``): a ``.hive-ignore`` at the
   Brain's root lists files that stay on this machine although the allowlist would send
   them (personal or internal documents). One glob per line, matched with ``fnmatch``
@@ -33,13 +43,14 @@ one allowlist and one digest:
 - **The digest** (``content_digest``): sha256 over the sorted (path, sha256(bytes))
   pairs, so the same content always has the same digest, however it is packed, and a
   Hive can recompute it from the files on its disk.
-- **Host** (``collect`` → ``pack``): read the allowlisted files; a document whose
+- **Host** (``collect`` → ``pack``): read the allowlisted files (and the internal
+  toolchain skills the Project Agent names); a document whose
   ``.md.lock`` is held (being written) stops the package; ``bindings.yaml`` travels
   without its machine-local ``worktree`` paths. ``pack`` is a deterministic tar.gz.
 - **Hive** (``unpack`` → ``install``): refuse a package over the size limits, with any
   member that is not a regular file, whose path leaves the allowlist, or
-  whose digest is not the one sent (an internal toolchain skill a host from before
-  ``stays_home`` still sends is dropped after the digest check, not refused, and install
+  whose digest is not the one sent (an internal toolchain skill sent to a Hive that is
+  not an SSH machine is dropped after the digest check, not refused, and install
   deletes the copies an earlier install wrote). Install writes each file through directory file
   descriptors opened without following links (a symlink placed in the Brain cannot
   redirect a write or a delete), deletes allowlisted files the package no longer has,
@@ -103,8 +114,22 @@ def _skipped(parts: list[str]) -> bool:
             or name.startswith(".") and name != ".project.json")
 
 
-def allowlisted(rel: str, general: bool) -> bool:
-    """True when *rel* (``/``-separated, relative to the Brain) travels to a Hive."""
+def keeps_internal_here() -> bool:
+    """True on a Hive that is an SSH machine (``core.hive_ssh_mode.active``): the one kind
+    of Hive that keeps a Brain's internal toolchain skills (``stays_home``). The host
+    decides from its own record whether to send them (``brain_sync_host``); this is the
+    Hive's own side of the same rule, so a cloud Hive drops them even if they are sent."""
+    from core import hive_ssh_mode
+    return hive_ssh_mode.active()
+
+
+def _internal(internal: Optional[bool]) -> bool:
+    return keeps_internal_here() if internal is None else bool(internal)
+
+
+def allowlisted(rel: str, general: bool, internal: bool = False) -> bool:
+    """True when *rel* (``/``-separated, relative to the Brain) travels to a Hive.
+    *internal*: the internal toolchain skills (``stays_home``) are included."""
     if not rel or rel.startswith("/") or "\\" in rel:
         return False
     parts = rel.split("/")
@@ -126,16 +151,18 @@ def allowlisted(rel: str, general: bool) -> bool:
     if head == "4-capabilities":
         from core.ddd_skill_registry import _is_enablement
         return (len(parts) >= 3 and not _is_enablement(parts[1])
-                and not stays_home(rel) and "-archive" not in parts[-1])
+                and (internal or not stays_home(rel)) and "-archive" not in parts[-1])
     return False
 
 
 def stays_home(rel: str) -> bool:
     """True when *rel* is a file of an internal toolchain skill
     (``core.internal_toolkit.is_internal_skill``: a private-prefixed name, which every skill
-    an internal toolkit gives a Brain has): it needs the host's own sign-in, which a Hive never has, so it
-    never travels. A host from before this rule still sends them: ``unpack`` drops them
-    instead of refusing the package."""
+    an internal toolkit gives a Brain has). It needs the private network and the person's
+    own sign-in, so it never travels to an EC2 Hive or Elastic Workers: only to an SSH
+    machine that reaches the private network, and only in the package of a Brain whose
+    Project Agent names it (see the module doc). A Hive that is not an SSH machine drops
+    such files from a package instead of refusing it (``unpack``)."""
     parts = rel.split("/")
     if len(parts) < 3 or parts[0] != "4-capabilities":
         return False
@@ -150,7 +177,7 @@ def content_digest(files: dict[str, bytes]) -> str:
     return h.hexdigest()
 
 
-def _walk(root: Path, general: bool) -> list[str]:
+def _walk(root: Path, general: bool, internal: bool = False) -> list[str]:
     """Allowlisted regular files under *root* (never through a symlink), sorted."""
     out: list[str] = []
     if not root.is_dir() or root.is_symlink():
@@ -161,14 +188,15 @@ def _walk(root: Path, general: bool) -> list[str]:
         for name in sorted(filenames):
             p = base / name
             rel = p.relative_to(root).as_posix()
-            if not p.is_symlink() and p.is_file() and allowlisted(rel, general):
+            if not p.is_symlink() and p.is_file() and allowlisted(rel, general, internal):
                 out.append(rel)
     return sorted(out)
 
 
 def _home_files(root: Path) -> list[str]:
-    """The files of internal toolchain skills (``stays_home``) in this copy of a Brain,
-    which an install from before that rule wrote; never through a symlink."""
+    """The files of internal toolchain skills (``stays_home``) in this copy of a Brain
+    (on a Hive that keeps none of them: written by an install from before that rule);
+    never through a symlink."""
     from core.internal_toolkit import is_internal_skill
     caps = root / "4-capabilities"
     out: list[str] = []
@@ -279,6 +307,28 @@ def _collect_lock(root: Path) -> threading.Lock:
         return _collect_locks.setdefault(key, threading.Lock())
 
 
+def internal_named(root: Path, general: bool) -> frozenset[str]:
+    """The internal toolchain skills (``stays_home``) the Brain at *root* travels with:
+    the ones its Project Agent names (``project_agent.internal_skills``), without which no
+    Hive could pin it; any other stays home. A package with any goes only to an SSH
+    machine that reaches the private network (``brain_sync_host``)."""
+    if general:
+        return frozenset()
+    from core.project_agent import internal_skills
+    return frozenset(internal_skills(Path(root)))
+
+
+def internal_members(data: bytes) -> list[str]:
+    """The internal toolchain skill files (``stays_home``) in a package (host side: what
+    ``brain_sync_host.sync`` checks before it pushes a package, a Swarm Run's frozen one
+    included, to a Hive). A package that cannot be read raises SyncError."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            return sorted(m.name for m in tar if m.isreg() and stays_home(m.name))
+    except (tarfile.TarError, EOFError, OSError, zlib.error):
+        raise SyncError("the package is not a tar.gz") from None
+
+
 def collect(root: Path, general: bool) -> dict[str, bytes]:
     """The files of the Brain at *root* that travel, as they travel (host side): the
     allowlisted ones, less those its ``.hive-ignore`` keeps home. Two packagings of one
@@ -297,8 +347,9 @@ def _collect(root: Path, general: bool) -> dict[str, bytes]:
     ignored = hive_ignore_patterns(Path(root))
     files: dict[str, bytes] = {}
     total = 0
-    for rel in _walk(Path(root), general):
-        if is_ignored(rel, ignored):
+    named = internal_named(Path(root), general)
+    for rel in _walk(Path(root), general, bool(named)):
+        if is_ignored(rel, ignored) or (stays_home(rel) and rel.split("/")[1] not in named):
             continue
         p = Path(root) / rel
         if rel.endswith(".md"):
@@ -317,11 +368,14 @@ def _collect(root: Path, general: bool) -> dict[str, bytes]:
     return files
 
 
-def installed_files(root: Path, general: bool) -> dict[str, bytes]:
+def installed_files(root: Path, general: bool, internal: Optional[bool] = None) -> dict[str, bytes]:
     """The allowlisted files a Hive has for a Brain, as they are on its disk (a file
-    that is not a regular file, or vanished, is left out: it counts as changed)."""
+    that is not a regular file, or vanished, is left out: it counts as changed).
+    *internal*: whether internal toolchain skills count (None: this Hive's own rule,
+    ``keeps_internal_here``)."""
+    internal = _internal(internal)
     out: dict[str, bytes] = {}
-    for rel in _walk(Path(root), general):
+    for rel in _walk(Path(root), general, internal):
         try:
             out[rel] = _read_plain(Path(root) / rel, MAX_UNPACKED_BYTES)
         except SyncError:
@@ -343,8 +397,11 @@ def pack(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
-    """The files of a package (Hive side), after every check; raises SyncError."""
+def unpack(data: bytes, general: bool, digest: str, internal: Optional[bool] = None) -> dict[str, bytes]:
+    """The files of a package (Hive side), after every check; raises SyncError.
+    *internal*: keep the internal toolchain skills it carries (None: this Hive's own
+    rule, ``keeps_internal_here``); otherwise they are dropped after the digest check."""
+    internal = _internal(internal)
     if len(data) > MAX_PACKAGE_BYTES:
         raise SyncError("the package is larger than 20 MB", 413)
     try:
@@ -355,7 +412,7 @@ def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
     except zlib.error:
         raise SyncError("the package is not a tar.gz") from None
     files: dict[str, bytes] = {}
-    home: set[str] = set()       # sent by an older host, never installed (stays_home)
+    home: set[str] = set()       # never installed on a Hive that keeps none (stays_home)
     total = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
@@ -363,10 +420,10 @@ def unpack(data: bytes, general: bool, digest: str) -> dict[str, bytes]:
                 if i >= MAX_MEMBERS:
                     raise SyncError("the package has too many files", 413)
                 rel = m.name               # allowlisted() refuses "", ".", "..", "/x", "a\\b"
-                if m.isreg() and not general and stays_home(rel) \
+                if m.isreg() and not general and not internal and stays_home(rel) \
                         and not any(x in ("", ".", "..") for x in rel.split("/")):
                     home.add(rel)
-                elif not m.isreg() or not allowlisted(rel, general):
+                elif not m.isreg() or not allowlisted(rel, general, internal):
                     raise SyncError(f"the package has a member that is not accepted: {m.name[:120]!r}")
                 total += m.size
                 if total > MAX_UNPACKED_BYTES:
@@ -489,9 +546,12 @@ def brain_root(workspace: Path, brain: str) -> tuple[Path, bool]:
     return projects / brain, False
 
 
-def install(workspace: Path, brain: str, files: dict[str, bytes], digest: str) -> dict[str, Any]:
+def install(workspace: Path, brain: str, files: dict[str, bytes], digest: str,
+            internal: Optional[bool] = None) -> dict[str, Any]:
     """Install a checked package into this Hive's copy of *brain*; returns the
-    ``.brain.json`` record. The caller holds the Brain's lock."""
+    ``.brain.json`` record. The caller holds the Brain's lock. *internal*: this Hive
+    keeps internal toolchain skills (None: its own rule, ``keeps_internal_here``)."""
+    internal = _internal(internal)
     root, general = brain_root(workspace, brain)
     parent = root.parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -513,13 +573,14 @@ def install(workspace: Path, brain: str, files: dict[str, bytes], digest: str) -
             os.close(dfd)
         for rel in sorted(files):
             _write(root_fd, rel, files[rel])
-        for rel in _walk(root, general):
+        for rel in _walk(root, general, internal):
             if rel not in files:
                 _remove(root_fd, rel)
         for rel in RETIRED_FILES:          # no longer shipped, so _walk no longer sees it
             _remove(root_fd, rel)
-        for rel in _home_files(root):      # sent before stays_home: no longer allowlisted
-            _remove(root_fd, rel)
+        if not internal:
+            for rel in _home_files(root):  # never kept on this Hive: not allowlisted here
+                _remove(root_fd, rel)
         from core.project_agent import revision
         record = {"digest": digest, "revision": revision(root),
                   "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -563,10 +624,10 @@ def _journal_install(root: Path) -> None:
         logger.exception("brain sync: recording the install of %s in the CDF journal failed", root.name)
 
 
-def installed_state(workspace: Path, brain: str) -> Optional[dict[str, Any]]:
+def installed_state(workspace: Path, brain: str, internal: Optional[bool] = None) -> Optional[dict[str, Any]]:
     """What this Hive has for *brain*: the recorded digest, revision and time, and
     how many allowlisted files differ from what was installed (changed, added or
-    missing). None when it was never installed."""
+    missing). None when it was never installed. *internal*: as ``installed_files``."""
     root, general = brain_root(workspace, brain)
     try:
         rec = json.loads(_read_plain(root / STATE_FILE, 4 << 20).decode("utf-8"))
@@ -575,7 +636,7 @@ def installed_state(workspace: Path, brain: str) -> Optional[dict[str, Any]]:
     if not isinstance(rec, dict):
         return None
     want = rec.get("files") if isinstance(rec.get("files"), dict) else {}
-    on_disk = installed_files(root, general)
+    on_disk = installed_files(root, general, internal)
     have = {rel: hashlib.sha256(data).hexdigest() for rel, data in on_disk.items()}
     changed = sum(1 for rel in set(want) | set(have) if want.get(rel) != have.get(rel))
     return {"brain": brain, "digest": rec.get("digest"), "revision": rec.get("revision"),

@@ -41,8 +41,9 @@ class ValidationException(AppException):
         detail: Optional[str] = None,
         fields: Optional[list[dict]] = None,
         suggested_action: Optional[str] = None,
+        code: Optional[str] = None,
     ):
-        super().__init__(message=message, detail=detail, suggested_action=suggested_action)
+        super().__init__(message=message, detail=detail, suggested_action=suggested_action, code=code)
         self.fields = fields or []
 
 

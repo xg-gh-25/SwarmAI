@@ -554,7 +554,8 @@ def test_the_host_reads_only_regular_files_without_following_links(tmp_path, mon
     secret.write_text("aws_secret_access_key=x\n")
     (b / "2-understanding" / "LINK.md").symlink_to(secret)
     real_walk = bs._walk
-    monkeypatch.setattr(bs, "_walk", lambda root, general: real_walk(root, general) + ["2-understanding/LINK.md"])
+    monkeypatch.setattr(bs, "_walk", lambda root, general, internal=False: real_walk(root, general, internal)
+                        + ["2-understanding/LINK.md"])
     with pytest.raises(bs.SyncError):
         bs.collect(b, general=False)
 

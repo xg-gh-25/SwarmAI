@@ -33,9 +33,11 @@ Brain. A copy is not frozen at its first bind: every sync refreshes a copy still
 copied when its source has changed, keeps one edited in the Brain and reports it, and never
 overwrites one with no record of what was copied (``core.internal_provisioning``). A missing or malformed manifest raises ``ToolkitError`` (the bind reports it). A
 manifest skill's name must start with ``s_internal-`` (``PRIVATE_SKILL_PREFIX``): that prefix
-alone decides that a skill never travels to a Hive nor ships in an external package
-(``is_internal_skill``), so a copy in a Brain stays home whatever later happens to the
-toolkit, and a host and a Hive always agree.
+alone decides that a skill never ships in an external package and never travels to a cloud
+Hive (EC2, Elastic Workers) (``is_internal_skill``), whatever later happens to the toolkit, so
+a host and a Hive always agree. It travels only to an SSH machine that reaches the private
+network, the person's own machine inside their network, and only when a Brain's Project
+Agent names it (``core.brain_sync``).
 
 What protects the toolkit: its directory, installed or not, is a control file
 (``core.protected_paths.toolkit_rules``). Every chat session's file tools are denied it, a
@@ -186,6 +188,8 @@ def gate_source(name: str) -> Optional[Path]:
 
 
 def is_internal_skill(name: str) -> bool:
-    """True for a skill that needs the host's own sign-in and never leaves it: a name with
-    the private prefix (every skill a toolkit's manifest gives a Brain has it)."""
+    """True for a skill that needs the private network and the person's own sign-in: a
+    name with the private prefix (every skill a toolkit's manifest gives a Brain has it).
+    It leaves this machine only for an SSH machine that reaches the private network
+    (``core.brain_sync.stays_home``)."""
     return name.startswith(PRIVATE_SKILL_PREFIX)

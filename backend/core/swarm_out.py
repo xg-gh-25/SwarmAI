@@ -1454,7 +1454,7 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
         except LocationUnavailable as e:
             mark.drop()
             raise await _placement_refused(brain, title, getattr(e, "placement", None) or placement,
-                                           str(e), bool(needs.private)) from None
+                                           str(e), bool(needs.private), needs.private) from None
         except SwarmOutError as e:
             # a failure on a later candidate (after a write, or out of time): no failover,
             # but what the earlier ones said is not lost
@@ -1533,11 +1533,12 @@ async def _open(offer: Any, dispatch_id: str, needs: Needs, deadline: "_Deadline
 
 
 async def _placement_refused(brain: str, title: str, placement: Any, message: str,
-                             private: bool = False) -> SwarmOutError:
+                             private: bool = False, why_private: tuple = ()) -> SwarmOutError:
     """No location could take the task: the refusal, recorded with every candidate's
     reason (``_record_refusal``), and the error that says them: each one tried and why
     it could not, each one passed over for want of time (``open_with_failover``'s
-    *message* says how much), each one placement left out."""
+    *message* says how much), each one placement left out. *why_private*: why the task
+    needs a private network (``task_spec.private_needs``), said in the refusal."""
     tried = {n for n, _ in placement.tried}
     passed = [f"{o.name}: not tried, too little of the dispatch's time was left"
               for o in (placement.offer, *placement.candidates) if o is not None and o.name not in tried]
@@ -1554,8 +1555,9 @@ async def _placement_refused(brain: str, title: str, placement: Any, message: st
         # a task that needs a private network and no location that reaches it can take it
         # now: refused as it was at intake before (the 422 ``private``, the "do it here" card,
         # the history's count; design docs/design/2026-11-24-swarm-out-ssh-machine.md §4.4)
-        return SwarmOutRefused(f"{brain}'s task needs a private network and no Hive that reaches it "
-                               f"can take it now ({'; '.join(reasons)}); nothing was sent", True)
+        why = f" ({'; '.join(why_private)})" if why_private else ""
+        return SwarmOutRefused(f"{brain}'s task needs a private network{why} and no Hive that reaches "
+                               f"it can take it now ({'; '.join(reasons)}); nothing was sent", True)
     return SwarmOutError(f"no Hive can take {brain}'s task now ({'; '.join(reasons)}); nothing was sent")
 
 
@@ -1911,6 +1913,65 @@ async def _put_repo(inst: dict[str, Any], r: dict[str, Any], path: Path, size: i
     return resp.status_code, detail
 
 
+def _pin_refusals() -> dict[str, str]:
+    """This host's words for each kind of pin a Hive refused (the fixed ``code`` of its
+    400, core/project_agent_session ``PIN_CODES``). The Hive's own text is never shown:
+    only a code found here picks the words, filled with this host's own values."""
+    from core import project_agent_session as pas
+    sent = "the task was not sent"
+    return {
+        pas.PIN_REVISION: "the Hive computes a different revision of {brain}'s Project Agent than this "
+                          f"host (its version differs): update the Hive; {sent}",
+        pas.PIN_DEFINITION: "the Hive's copy of {brain}'s Project Agent has problems there (a skill, gate "
+                            "or check it names is missing on that Hive, as an internal toolchain skill is "
+                            f"on any Hive but an SSH machine that reaches the private network); {sent}",
+        pas.PIN_UNKNOWN_BRAIN: f"the Hive has no copy of the Brain {{brain}}; {sent}",
+        pas.PIN_UNREADABLE: f"the Hive cannot read its copy of {{brain}}'s Project Agent; {sent}",
+        pas.PIN_UNKNOWN_MODE: f"the Hive's copy of {{brain}}'s Project Agent has no mode {{mode}}; {sent}",
+        pas.PIN_GATES_CHANGED: "{brain}'s gates changed on the Hive while the session was being pinned: "
+                               f"dispatch again; {sent}",
+        pas.PIN_EXECUTION: "the Hive cannot run the task the way this host decided (a pipeline run it "
+                           f"cannot create: its version may differ): update the Hive; {sent}",
+        pas.PIN_NO_REVISION: f"the Hive found no revision of {{brain}}'s Project Agent in the request; {sent}",
+    }
+
+
+#: what an older Hive's pin refusal (no code) says: the Brain was synced just before, so
+#: its copy is the host's, and the two most likely compute the revision differently
+PIN_REFUSED_UNCODED = ("the Hive computes a different revision of the Brain than this host (its "
+                       "version differs): update the Hive; the task was not sent")
+#: how much of a refusal's body is read for its code
+_REFUSAL_BODY_MAX = 64 * 1024
+
+
+async def _refusal_code(r: Any) -> Optional[str]:
+    """The ``code`` of a Hive's error answer, when it is one of the pin codes
+    (``PIN_CODES``); None otherwise (an older Hive, a body that cannot be read)."""
+    from core.project_agent_session import PIN_CODES
+    buf = b""
+    try:
+        async for chunk in r.aiter_bytes():
+            buf += chunk
+            if len(buf) > _REFUSAL_BODY_MAX:
+                return None
+        body = json.loads(buf.decode("utf-8"))
+    except (httpx.HTTPError, ValueError, UnicodeError):
+        return None
+    code = body.get("code") if isinstance(body, dict) else None
+    return code if isinstance(code, str) and code in PIN_CODES else None
+
+
+def pin_refusal(code: Optional[str], project_agent: dict[str, Any]) -> str:
+    """The host's message for a pin the Hive refused with *code* (``_refusal_code``),
+    with this host's own Brain and mode; an unknown or missing code: an older Hive's."""
+    words = _pin_refusals().get(code or "")
+    if words is None:
+        return PIN_REFUSED_UNCODED
+    brain = str(project_agent.get("brain") or "the Brain")
+    mode = project_agent.get("mode")
+    return words.format(brain=brain, mode=repr(mode) if isinstance(mode, str) else "(its default)")
+
+
 async def _start_session(client: httpx.AsyncClient, message: str,
                          work_id: Optional[str] = None,
                          project_agent: Optional[dict] = None,
@@ -1942,13 +2003,10 @@ async def _start_session(client: httpx.AsyncClient, message: str,
                                     f"{r.status_code}: the session is still working, or its run "
                                     "could not be made); nothing was sent")
             if project_agent and r.status_code in (400, 422):
-                # routers/chat.py refuses a pin it cannot make. The Brain was synced
-                # just before, so its copy is the host's: the two compute the revision
-                # differently, which sending again would only repeat. The Hive's own
-                # text is never shown
-                raise SwarmOutError("the Hive computes a different revision of the Brain than this "
-                                    "host (its version differs): update the Hive; the task was not "
-                                    "sent")
+                # routers/chat.py refuses a pin it cannot make, with a fixed code for its
+                # kind (core/project_agent_session PIN_CODES), worded here; the Hive's own
+                # text is never shown. An older Hive sends no code: PIN_REFUSED_UNCODED
+                raise SwarmOutError(pin_refusal(await _refusal_code(r), project_agent))
             raise SwarmOutError(f"the Hive refused the task (HTTP {r.status_code})")
         if on_accepted:
             on_accepted()
