@@ -4,8 +4,9 @@
 Thin CLI over the ALREADY-TESTED core.library_mounts engines (add_mount,
 judge_mount_kind, index_code_mount, index_docs_mount, recall_mounts) + recall_all.
 This skill reinvents NOTHING — it is the agent-facing entry to the same functions
-the +Add Folder API uses. Mounting indexes AT MOUNT TIME (code → graph, docs →
-shared Knowledge FTS5); there is no separate briefing step(B1).
+the +Add Folder API uses. Mounting indexes AT MOUNT TIME (code → graph plus its
+markdown/text documentation in the shared Knowledge FTS5, docs → shared Knowledge
+FTS5); there is no separate briefing step(B1).
 
 Locates backend/ by walking up (same pattern as s_estimate-tokens) so it works
 from the dev checkout, the projected .claude/skills copy, or the workspace.
@@ -81,10 +82,14 @@ def cmd_mount(args) -> None:
     mid = store.add_mount(scope=args.scope, path=str(src), kind=kind)
     if kind == "code":
         result = index_code_mount(store, mid)
+        symbols, chunks = result.get("symbols", 0), result.get("chunks", 0)
+        msg = (f"Mounted + indexed {symbols} symbols and {chunks} documentation chunks. "
+               f"Recall now reaches this code dir."
+               if result.get("status") == "indexed"
+               else "Mounted, but no parseable source or documentation found; "
+                    "recall can't reach it.")
         print(json.dumps({"id": mid, "kind": kind, "status": result.get("status"),
-                          "symbols": result.get("symbols", 0),
-                          "message": f"Mounted + indexed {result.get('symbols', 0)} symbols. "
-                                     f"Recall now reaches this code dir."}))
+                          "symbols": symbols, "chunks": chunks, "message": msg}))
     else:
         # docs → chunk its text content into the shared Knowledge FTS5 at mount time
         # (B1): recall-reachable immediately, no briefing step.

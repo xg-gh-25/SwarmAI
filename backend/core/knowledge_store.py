@@ -15,11 +15,12 @@ Public symbols:
 - ``chunk_markdown``          — Split markdown by heading into chunks
 - ``sync_knowledge_index``    — Top-level: scan dir, chunk, delta-sync
 - ``index_text_items``        — delta-sync (path, text) pairs under one key prefix
-                                (library docs mounts, a bound repo's docs)
+                                (library mounts, a bound repo's docs)
 
 Namespaces. Knowledge/ files are keyed by their relative path. Two other writers share
 the store under their own prefixes (``FOREIGN_KEY_PREFIXES``), each owning its keys:
-``mount:<id>/`` (a Library docs mount, ``library_mounts.index_docs_mount``) and
+``mount:<id>/`` (a Library mount: a docs mount's text, ``library_mounts.index_docs_mount``,
+or a code mount's documentation, ``library_mounts.index_code_mount``) and
 ``bind:<project>/<repo>/`` (a repo a project owns, indexed in place,
 ``brain_bootstrap.doc_index``). The Knowledge/ sync never prunes them. ``bind:`` chunks
 are returned only to a search scoped to that project (``fts5_search(bind_project=)``);
@@ -547,8 +548,9 @@ class KnowledgeStore:
         """Remove ALL chunks belonging to a library mount (source_file prefix
         ``mount:<id>/``). Returns count removed.
 
-        A docs mount indexes its files under mount-namespaced keys (index_docs_mount,
-        library_mounts.py); on unmount OR re-index this clears them so recall never
+        A docs mount indexes its files, a code mount its documentation, under
+        mount-namespaced keys (index_docs_mount / index_code_mount, library_mounts.py);
+        on unmount, disable or a kind switch this clears them so recall never
         hits an orphan chunk of a deleted/moved mount. Mirrors remove_file_entries'
         FTS5 external-content delete, but scoped by LIKE-prefix (one mount → many
         source_file keys). The prefix is anchored + '/'-terminated so mount 'ab' can
@@ -958,10 +960,11 @@ def sync_knowledge_index(
 
     # Remove entries for deleted files.
     # CRITICAL (run_3f837bdd Gate-2): library-MOUNT chunks live in this SAME store
-    # under 'mount:<id>/…' keys (index_docs_mount), but they are NOT in this Knowledge/
+    # under 'mount:<id>/…' keys (index_docs_mount, index_code_mount's documentation
+    # pass), but they are NOT in this Knowledge/
     # scan's current_files — so a naive prune would treat EVERY mount chunk as a
     # deleted file and wipe it on every session's health-hook sync, silently killing
-    # recall for all mounted docs dirs. Mount keys are owned by index_docs_mount /
+    # recall for all mounted dirs. Mount keys are owned by the two mount indexers /
     # delete_mount (their own delta-sync + unmount cleanup); this Knowledge/ sync must
     # NOT touch them. The same holds for a project's repo documents under 'bind:'
     # (brain_bootstrap.doc_index). Scope the prune to Knowledge/ keys.

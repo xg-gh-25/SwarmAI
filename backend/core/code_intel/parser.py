@@ -799,7 +799,12 @@ def is_indexed_path(rel_path: str | PurePath) -> bool:
     return PurePath(rel_path).suffix in LANGUAGE_MAP and not is_skipped_location(rel_path)
 
 
-def _gitignored_subset(repo_root: Path, paths: list[Path]) -> set[Path]:
+class GitCheckUnavailable(RuntimeError):
+    """``_gitignored_subset(fail_closed=True)``: git could not say which paths it ignores."""
+
+
+def _gitignored_subset(repo_root: Path, paths: list[Path], *,
+                       fail_closed: bool = False) -> set[Path]:
     """Return the subset of `paths` that the repo's .gitignore IGNORES, via ONE
     batched `git check-ignore --stdin` (DoD2, run_fe26ed6c).
 
@@ -813,8 +818,17 @@ def _gitignored_subset(repo_root: Path, paths: list[Path]) -> set[Path]:
 
     Fail-open (returns empty set) on: git binary missing, non-git dir, timeout,
     any non-{0,1} exit, or decode error. A repo we can't check is simply treated
-    as 'nothing extra ignored' — never crashes the walk, never drops source."""
+    as 'nothing extra ignored' — never crashes the walk, never drops source.
+
+    ``fail_closed``: a check that cannot run raises GitCheckUnavailable instead, for a
+    caller that reads local text into recall (a code mount's documentation), where an
+    ignored file is often a private one and "nothing ignored" must not be assumed."""
     if not paths:
+        return set()
+
+    def unknown(why: str) -> set[Path]:
+        if fail_closed:
+            raise GitCheckUnavailable(f"git check-ignore could not answer for {repo_root}: {why}")
         return set()
     rel_to_path = {p.relative_to(repo_root).as_posix(): p for p in paths}
     stdin_blob = "\n".join(rel_to_path.keys())
@@ -829,12 +843,12 @@ def _gitignored_subset(repo_root: Path, paths: list[Path]) -> set[Path]:
         )
     except (OSError, subprocess.SubprocessError) as e:
         logger.debug("git check-ignore unavailable for %s: %s", repo_root, e)
-        return set()
+        return unknown(str(e))
     # 0 = some ignored, 1 = none ignored (both normal). Anything else = error.
     if proc.returncode not in (0, 1):
         logger.debug("git check-ignore errored (rc=%s) for %s: %s",
                      proc.returncode, repo_root, proc.stderr[:200])
-        return set()
+        return unknown(f"exit {proc.returncode}")
     out: set[Path] = set()
     for line in proc.stdout.splitlines():
         line = line.strip()

@@ -231,7 +231,8 @@ def test_the_library_mount_is_rebuilt_without_routes_or_stamp(tmp_path, monkeypa
     import core.library_mounts as lm
     src = _repo(tmp_path / "lib", {"api/items.py": _ROUTER})
     store = MagicMock()
-    store.get_mount.return_value = {"kind": "code", "path": str(src)}
+    store.get_mount.return_value = {"kind": "code", "path": str(src), "enabled": 1,
+                                    "enabled_changes": 0}
     monkeypatch.setattr(lm, "_mount_db_path", lambda mid: tmp_path / "m" / f"{mid}.db")
     out = lm.index_code_mount(store, "m1")
     assert out["status"] == "indexed" and out["symbols"] > 0

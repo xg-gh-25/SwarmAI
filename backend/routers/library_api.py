@@ -163,7 +163,8 @@ async def register_mount(path: str = Query(...), scope: str = Query(default="GLO
     docs), registers it in library_mounts, then starts its index in a child process —
     recall-reachable once it lands, no chat/LLM (B1, run_3f837bdd); the response says
     ``indexing`` and the mount's last_synced follows:
-      - code → index_code_mount (per-mount code_intel graph)
+      - code → index_code_mount (per-mount code_intel graph, plus the repository's
+        markdown / plain-text documentation chunked into the shared Knowledge FTS5)
       - docs → index_docs_mount (the dir's text, pptx/docx/pdf included, chunked into
         the shared Knowledge FTS5)
     Never copies the directory's bytes into the registry (the FTS5 chunks ARE the
@@ -263,9 +264,10 @@ def _normalize_hit_source(domain: str, source: str) -> str:
     return source
 
 
-def _docs_mount_paths() -> dict:
-    """{mount_id: absolute source dir} for every docs mount — used to resolve a
-    'mount:<id>/<rel>' recall key back to its LIVE source file. Best-effort: a
+def _text_mount_paths() -> dict:
+    """{mount_id: absolute source dir} for every mount whose files are chunked into
+    the Knowledge FTS5 (a docs mount's text, a code mount's documentation) — used to
+    resolve a 'mount:<id>/<rel>' recall key back to its LIVE source file. Best-effort: a
     registry-open failure yields {} (mount hits then fall back to the raw key,
     never a crash)."""
     try:
@@ -279,11 +281,12 @@ def _docs_mount_paths() -> dict:
         try:
             store = LibraryMounts(conn)
             store.ensure_table()
-            return {r["id"]: r["path"] for r in store.list_mounts() if r["kind"] == "docs"}
+            return {r["id"]: r["path"] for r in store.list_mounts()
+                    if r["kind"] in ("docs", "code")}
         finally:
             conn.close()
     except Exception:  # noqa: BLE001
-        logger.debug("_docs_mount_paths: suppressed exception on a fail-safe path", exc_info=True)
+        logger.debug("_text_mount_paths: suppressed exception on a fail-safe path", exc_info=True)
         return {}
 
 
@@ -305,7 +308,8 @@ def _resolve_mount_source(raw_source: str, mount_paths: dict) -> tuple:
 @router.get("/search")
 async def library_search(q: str = Query(...), scope: str = Query(default="GLOBAL")) -> dict:
     """Search the library the SAME way recall does (the Guide tab's promise made
-    real): recall_all over the library (Native Knowledge/ + docs-mount cards) +
+    real): recall_all over the library (Native Knowledge/ + mounted files: a docs
+    mount's text, a code mount's documentation) +
     codeintel (project graph + code mounts) domains. Empty q → empty hits."""
     if not q.strip():
         return {"query": q, "hits": []}
@@ -321,12 +325,12 @@ async def library_search(q: str = Query(...), scope: str = Query(default="GLOBAL
         # "routers/ is STRICT no-blocking" guarantee was only half-true. Offload it.
         result = await executors.run_nav(recall_library_hits, q, scope)
         _latency_ms = (time.perf_counter() - _t0) * 1000.0
-        mount_paths = _docs_mount_paths()  # {mount_id: abs source dir} for key resolution
+        mount_paths = _text_mount_paths()  # {mount_id: abs source dir} for key resolution
         hits: list[dict] = []
         for domain in LIBRARY_DOMAINS:
             for h in (result.buckets.get(domain) or []):
                 raw_source = h.get("source") or h.get("file_path") or h.get("mount_path") or ""
-                # A docs-mount chunk carries a synthetic 'mount:<id>/<rel>' key. Resolve
+                # A mount's chunk carries a synthetic 'mount:<id>/<rel>' key. Resolve
                 # it to the LIVE source file (mount dir + rel) so clicking the hit opens
                 # the real file, not a non-existent virtual path (run_3f837bdd Gate-2).
                 resolved, mid = _resolve_mount_source(raw_source, mount_paths)

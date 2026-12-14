@@ -226,7 +226,8 @@ def test_the_mount_sweep_reindexes_an_outdated_code_mount(tmp_path, monkeypatch)
     db.parent.mkdir(parents=True)
     g = GraphStore(db)
     rebuild(g, src, head=None, routes=False, stamp=False)
-    store.mark_synced(mount_id, index_ref=str(db))       # an indexed mount, current
+    store.mark_synced(mount_id, index_ref=str(db),       # an indexed mount, current
+                      index_version=lm.CODE_INDEX_VERSION)
     spawned = []
     monkeypatch.setattr(build, "spawn_child", lambda args: spawned.append(args))
     lm.refresh_all_mounts(store, reindex=True)

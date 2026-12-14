@@ -4,9 +4,11 @@ The mount registry backs the Library overlay's Mounted section. A mount is a
 lightweight row {id, scope, path, kind, index_ref, last_synced, health,
 enabled, created_at} — a POINTER into the user's disk, indexed IN PLACE by the
 engine best suited to its kind (code → per-mount code_intel graph via
-index_code_mount; docs → content chunked into the shared Knowledge FTS5 via
-index_docs_mount, run_3f837bdd option B1). Both index AT MOUNT TIME — no chat, no
-LLM. This module owns the registry (CRUD + source-exists health) + the two indexers.
+index_code_mount, plus the repository's own documentation (README, docs/*.md, …)
+chunked into the shared Knowledge FTS5 under the same mount id; docs → content
+chunked into the shared Knowledge FTS5 via index_docs_mount, run_3f837bdd option
+B1). Both index AT MOUNT TIME — no chat, no LLM. This module owns the registry
+(CRUD + source-exists health) + the two indexers.
 
 Design: Knowledge/Designs/2026-08-02-library-mount-points-design.md (Cycle 2).
 
@@ -72,6 +74,16 @@ def _add_column(conn: sqlite3.Connection, name: str, decl: str) -> None:
 # 4: a pptx, docx or pdf is indexed as its text (_document_text); h1 splits a page
 #    like h2; a long text with no heading is cut into parts (_in_parts).
 DOCS_INDEX_VERSION = 4
+
+# What a code index writes, kept apart from DOCS_INDEX_VERSION (a code mount reads
+# only plain-text documentation, so a docs-reader change does not concern it, and a
+# bump of either never re-reads the other kind's mounts). Bump it with any change to
+# which documentation files a code mount indexes or how; every code mount indexed by
+# a lower version is re-indexed by the next sweep. Numbered above every
+# DOCS_INDEX_VERSION a code row can carry: before set_kind cleared index_version, a
+# mount switched from docs to code kept its docs version in the shared column.
+# 5: a code mount also indexes its documentation files (_code_doc_items).
+CODE_INDEX_VERSION = 5
 
 # A backup copy's suffix: x.bak, x.bak2, x.html.bak-1788432226, x.html.bak-title.
 _BACKUP_SUFFIX = re.compile(r"\.bak(?:\d*|[-_.][^/]*)$", re.IGNORECASE)
@@ -429,7 +441,10 @@ class LibraryMounts:
         # every sweep and be re-indexed forever. Added to tables made before it.
         # index_version: the DOCS_INDEX_VERSION a docs index was written with.
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(library_mounts)")}
-        for name, decl in (("indexed_empty_at", "TEXT"), ("index_version", "INTEGER")):
+        # enabled_changes: counts set_enabled calls, so an indexer can tell that its
+        # mount was disabled (and maybe enabled again) while it ran.
+        for name, decl in (("indexed_empty_at", "TEXT"), ("index_version", "INTEGER"),
+                           ("enabled_changes", "INTEGER NOT NULL DEFAULT 0")):
             if name not in cols:
                 _add_column(self._conn, name, decl)
         self._conn.commit()
@@ -483,23 +498,37 @@ class LibraryMounts:
         # Gate-2 #4 (HIGH): close+evict any cached GraphStore handle for this mount,
         # else a long-lived daemon leaks the sqlite connection across mount churn.
         _invalidate_mount_graph(mount_id)
-        # B1 (run_3f837bdd): a docs mount indexed its content into the shared
-        # Knowledge FTS5 under mount:<id>/ keys — clear them so recall never hits an
-        # orphan chunk of an unmounted dir. Best-effort: a store-open failure must
+        # B1 (run_3f837bdd): a docs mount indexed its content, a code mount its
+        # documentation, into the shared Knowledge FTS5 under mount:<id>/ keys —
+        # clear them so recall never hits an orphan chunk of an unmounted dir. Best-effort: a store-open failure must
         # not fail the unmount (the registry row is already gone).
         _remove_mount_knowledge_chunks(mount_id)
         return cur.rowcount > 0
 
     def set_enabled(self, mount_id: str, enabled: bool) -> bool:
-        cur = self._conn.execute(
-            "UPDATE library_mounts SET enabled = ? WHERE id = ?",
-            (1 if enabled else 0, mount_id),
-        )
+        """Toggle a mount. Disabling takes it out of recall: its cached graph handle is
+        evicted (recall_mounts reads enabled code mounts only) and its chunks leave the
+        shared Knowledge FTS5, which has no enabled filter (a docs mount's text, a code
+        mount's documentation). The index stamps and version are cleared with them, so
+        once the mount is enabled again the sweep reads it as never indexed and
+        rebuilds it. An indexer of the mount already running when it is disabled
+        checks the row again once it has written (index_code_mount): a change of
+        ``enabled_changes`` since it started means a disable came in between, even
+        when the mount was enabled again since."""
+        if enabled:
+            sql = ("UPDATE library_mounts SET enabled = 1, "
+                   "enabled_changes = enabled_changes + 1 WHERE id = ?")
+        else:
+            sql = ("UPDATE library_mounts SET enabled = 0, last_synced = NULL, "
+                   "indexed_empty_at = NULL, index_version = NULL, "
+                   "enabled_changes = enabled_changes + 1 WHERE id = ?")
+        cur = self._conn.execute(sql, (mount_id,))
         self._conn.commit()
         # Gate-2 #4 (HIGH): disabling evicts the cached handle (freed now, re-loaded
         # fresh if re-enabled) — no lingering open connection, no stale-graph serve.
         if not enabled:
             _invalidate_mount_graph(mount_id)
+            _remove_mount_knowledge_chunks(mount_id)
         return cur.rowcount > 0
 
     def mark_synced(self, mount_id: str, index_ref: Optional[str] = None,
@@ -535,13 +564,31 @@ class LibraryMounts:
 
     def set_kind(self, mount_id: str, kind: str) -> None:
         """Change a mount's kind (the sweep re-judges it; nobody picks a kind by hand).
-        Both index stamps are cleared: no index of the new kind exists yet, so the mount
-        reads not-indexed and every sweep tries again until one lands."""
+        Both index stamps and the index version are cleared: no index of the new kind
+        exists yet, so the mount reads not-indexed and every sweep tries again until
+        one lands (and a docs index never trusts a documents.json of an earlier docs
+        life of this mount by a version the other kind wrote)."""
         if kind not in VALID_KINDS:
             raise ValueError(f"invalid mount kind {kind!r}; must be one of {VALID_KINDS}")
         self._conn.execute(
-            "UPDATE library_mounts SET kind = ?, last_synced = NULL, indexed_empty_at = NULL "
-            "WHERE id = ?", (kind, mount_id))
+            "UPDATE library_mounts SET kind = ?, last_synced = NULL, indexed_empty_at = NULL, "
+            "index_version = NULL WHERE id = ?", (kind, mount_id))
+        self._conn.commit()
+
+    def set_index_version(self, mount_id: str, version: Optional[int]) -> None:
+        """Record the index version as given, NULL included (mark_synced keeps the
+        old one when given none): a code index whose documentation pass failed must
+        read as behind, so the next sweep tries it again."""
+        self._conn.execute("UPDATE library_mounts SET index_version = ? WHERE id = ?",
+                           (version, mount_id))
+        self._conn.commit()
+
+    def forget_index(self, mount_id: str) -> None:
+        """Clear the index stamps and version: the mount reads never indexed (what
+        set_kind and a disable leave), so an enabled one is indexed by the next sweep."""
+        self._conn.execute(
+            "UPDATE library_mounts SET last_synced = NULL, indexed_empty_at = NULL, "
+            "index_version = NULL WHERE id = ?", (mount_id,))
         self._conn.commit()
 
     # ── Health ────────────────────────────────────────────────────────────
@@ -683,8 +730,8 @@ def refresh_all_mounts(store: "LibraryMounts", scope: Optional[str] = None, *,
     With ``reindex`` (the library-freshness job) an enabled mount is also kept
     current: its kind is judged again (a mount registered before the judge changed
     keeps its old kind otherwise), and a mount whose source changed since its last
-    index, whose kind changed, or whose code graph an older parser wrote is
-    re-indexed in a child. Never raises on one bad mount (best-effort — a broken
+    index, whose kind changed, or whose index an older parser or index version wrote
+    is re-indexed in a child. Never raises on one bad mount (best-effort — a broken
     mount is counted, not fatal)."""
     summary = {"scanned": 0, "fresh": 0, "stale": 0, "missing": 0}
     try:
@@ -712,7 +759,8 @@ def refresh_all_mounts(store: "LibraryMounts", scope: Optional[str] = None, *,
 def _keep_current(store: "LibraryMounts", row, health: str, summary: dict) -> None:
     """Re-judge one mount's kind and start a re-index child when its index is behind:
     the source changed since the last index (``stale``), the kind changed, or the index
-    was written by an older parser (code) or an older DOCS_INDEX_VERSION (docs) —
+    was written by an older parser or CODE_INDEX_VERSION (code) or an older
+    DOCS_INDEX_VERSION (docs) —
     after a deploy that changes either nobody re-mounts (design
     2026-10-29-code-intel-auto D3)."""
     from core.code_intel.build import db_parser_outdated, spawn_child
@@ -731,15 +779,16 @@ def _keep_current(store: "LibraryMounts", row, health: str, summary: dict) -> No
             return
         store.set_kind(mid, judged)
         # The old index no longer answers for this mount: recall reads a code graph
-        # only for a code mount, and docs chunks are cleared here (the graph file is
-        # left on disk; it is rewritten if the mount turns back into code).
-        if kind == "docs":
-            _remove_mount_knowledge_chunks(mid)
-        else:
+        # only for a code mount, and the mount's chunks are cleared here, whichever
+        # kind wrote them (a docs mount's text, a code mount's documentation). The
+        # graph file is left on disk; it is rewritten if the mount turns back into code.
+        _remove_mount_knowledge_chunks(mid)
+        if kind == "code":
             _invalidate_mount_graph(mid)
         summary["rejudged"] = summary.get("rejudged", 0) + 1
         kind, need = judged, True
-    if kind == "code" and db_parser_outdated(_mount_db_path(mid)):
+    if kind == "code" and (db_parser_outdated(_mount_db_path(mid))
+                           or (row["index_version"] or 0) < CODE_INDEX_VERSION):
         need = True
     if kind == "docs" and (row["index_version"] or 0) < DOCS_INDEX_VERSION:
         need = True
@@ -825,7 +874,9 @@ def is_mount_indexable(
 # _graph_cache key → structurally impossible to contaminate a project's brain —
 # the run_1950e67e concern). Its symbols surface via recall_mounts(), which the
 # codeintel recall leg calls as an ADDITIVE pass (no signature change to
-# _codeintel_recall / recall_all — Gate-1 rev 3).
+# _codeintel_recall / recall_all — Gate-1 rev 3). Its documentation files are
+# chunked into the shared Knowledge FTS5 (index_code_mount → _index_code_mount_docs)
+# and surface through the library recall leg, like a docs mount's text.
 
 # Per-mount GraphStore cache, keyed by mount id (NOT project name — never touches
 # code_intel._graph_cache, so a mount can never collide with / evict a project).
@@ -983,9 +1034,10 @@ def _invalidate_mount_graph(mount_id: str) -> None:
 
 
 def _remove_mount_knowledge_chunks(mount_id: str) -> int:
-    """Clear a docs mount's chunks from the shared Knowledge FTS5 (best-effort).
+    """Clear a mount's chunks from the shared Knowledge FTS5 (best-effort): a docs
+    mount's text, a code mount's documentation.
 
-    Called on unmount (B1, run_3f837bdd). A store-open/DB failure is swallowed — the
+    Called on unmount and disable (B1, run_3f837bdd) and on a kind switch. A store-open/DB failure is swallowed — the
     registry row is already deleted, and a leftover chunk self-heals on the next
     re-index of a same-id mount (ids are uuid4, so collision is not a concern). Kept
     a free function (not a LibraryMounts method) because LibraryMounts holds the
@@ -1005,20 +1057,30 @@ def _remove_mount_knowledge_chunks(mount_id: str) -> int:
 
 
 def index_code_mount(store: "LibraryMounts", mount_id: str) -> dict:
-    """Index a code-kind mount into its own per-mount graph (repo_root=external).
+    """Index a code-kind mount into its own per-mount graph (repo_root=external),
+    and its documentation into the shared Knowledge FTS5.
 
     Uses code_intel's public parse API + GraphStore public API only — never
-    touches the CRITICAL shared _graph_cache or the project reindex loop. Returns
-    {status, symbols?} — status ∈ {indexed, indexed_empty, skipped_non_code, unknown, source_missing,
-    already_indexing}.
+    touches the CRITICAL shared _graph_cache or the project reindex loop. A person
+    mounting a repository wants its documentation too (how to install, use and
+    change it), which no symbol reaches: its markdown and plain-text files
+    (``_code_doc_items``) are chunked by the docs kind's own delta-sync
+    (``knowledge_store.index_text_items``) under the same ``mount:<id>/`` keys, so
+    recall shows them as this mount's hits and unmount, disable and a kind switch
+    clear them as they clear a docs mount's. Returns {status, symbols?, chunks?} —
+    status ∈ {indexed, indexed_empty, skipped_non_code, unknown, source_missing,
+    already_indexing, disabled, unmounted}: the last two when the mount was disabled
+    or removed while it was indexed (its chunks are then removed again).
 
     last_synced honesty (run_139d7652, Gate-2 HIGH): mark_synced is the signal the
     Library UI reads to claim "indexed — recall reaches it". A marker-bearing repo
-    with ZERO parseable source (e.g. a .git tree of only docs, or all-unknown
-    extensions) yields an EMPTY graph — recall can reach nothing in it. So we
-    mark_synced ONLY when the graph actually has symbols (total > 0); an empty
-    result returns 'indexed_empty' WITHOUT stamping last_synced, so the honesty
-    badge correctly reads it as not-recall-reachable rather than lying "indexed".
+    with ZERO parseable source and no documentation file yields an EMPTY graph and
+    no chunk — recall can reach nothing in it. So we mark_synced ONLY when the graph
+    has symbols or a documentation file was indexed; an empty result returns
+    'indexed_empty' WITHOUT stamping last_synced, so the honesty badge correctly
+    reads it as not-recall-reachable rather than lying "indexed". The index version
+    is recorded only when the documentation pass ran, so a store that could not be
+    opened is tried again by the next sweep.
     """
     row = store.get_mount(mount_id)
     if row is None:
@@ -1042,6 +1104,7 @@ def index_code_mount(store: "LibraryMounts", mount_id: str) -> dict:
         if row is None or row["kind"] != "code":
             return {"status": "skipped_non_code"}
         started = _index_started_stamp()
+        toggles = row["enabled_changes"]
         graph = GraphStore(db_path)
         # The one full rebuild, without routes (a library's routes have no reader) and
         # without the indexed stamp (a mount's freshness is its own last_synced). An
@@ -1050,23 +1113,138 @@ def index_code_mount(store: "LibraryMounts", mount_id: str) -> dict:
         built = rebuild(graph, src, head=None, routes=False, stamp=False,
                         meta={"repo_root": str(src), "mount_id": mount_id})
         total = 0 if built.empty else built.nodes
-    with _mount_cache_lock:
-        _mount_graph_cache[mount_id] = graph
-    if total > 0:
-        # Real symbols indexed → stamp last_synced (the UI's "recall reaches it" signal).
-        store.mark_synced(mount_id, index_ref=str(db_path), synced_at=started)
-        return {"status": "indexed", "symbols": total}
-    # Marker present but no parseable source → empty graph, recall reaches nothing.
-    # Do NOT stamp last_synced: the honesty badge must read this as not-indexed. The
-    # empty result is recorded, so the sweep re-indexes it only after the next change.
-    store.mark_indexed_empty(mount_id, at=started)
-    return {"status": "indexed_empty", "symbols": 0}
+        # A disabled mount's documentation stays out of recall (the Knowledge FTS5
+        # has no enabled filter); its graph is built, recall_mounts skips it.
+        docs = _index_code_mount_docs(src, mount_id) if row["enabled"] else None
+        with _mount_cache_lock:
+            _mount_graph_cache[mount_id] = graph
+        version = CODE_INDEX_VERSION if docs is not None else None
+        chunks = docs["written"] if docs else 0
+        if total > 0 or (docs and docs["files"]):
+            # Real symbols or documentation indexed → stamp last_synced (the UI's
+            # "recall reaches it" signal).
+            store.mark_synced(mount_id, index_ref=str(db_path), synced_at=started)
+            out = {"status": "indexed", "symbols": total, "chunks": chunks}
+        else:
+            # Marker present but no parseable source and no documentation → recall
+            # reaches nothing. Do NOT stamp last_synced: the honesty badge must read
+            # this as not-indexed. The empty result is recorded, so the sweep
+            # re-indexes it only after the next change.
+            store.mark_indexed_empty(mount_id, at=started)
+            out = {"status": "indexed_empty", "symbols": 0, "chunks": 0}
+        # Written as given: NULL after a failed documentation pass, so the next sweep
+        # tries again (mark_synced would keep an older, current-looking version).
+        store.set_index_version(mount_id, version)
+        # Unmount and disable clear a mount's chunks without this lock, and a kind
+        # switch is decided before it: one that landed while this index ran left the
+        # chunks above behind. Checked last, so a change after it clears what was
+        # written itself.
+        now = store.get_mount(mount_id)
+        if (now is None or not now["enabled"] or now["kind"] != "code"
+                or now["enabled_changes"] != toggles):
+            _remove_mount_knowledge_chunks(mount_id)
+            if now is not None:
+                store.forget_index(mount_id)
+            # (enabled again since: forget_index lets the next sweep rebuild it)
+            return {"status": "unmounted" if now is None
+                    else "skipped_non_code" if now["kind"] != "code" else "disabled",
+                    "symbols": total, "chunks": 0}
+    return out
+
+
+# A code mount's documentation: the files a person reads to install, use and change
+# the repository. Plain text only — a code mount's pptx, pdf or html is not its
+# documentation (a folder of those is judged docs and read whole by index_docs_mount).
+_CODE_DOC_SUFFIXES = (".md", ".mdx", ".markdown", ".rst", ".txt")
+# A text file larger than this is not read: the docs indexer reads a text file of any
+# size because a person picked the folder for its text, but in a repository a .txt
+# that big is a data fixture or a log, not documentation.
+_CODE_DOC_MAX_BYTES = 1024 * 1024
+
+
+def _code_doc_items(src: Path):
+    """``(rel, text)`` for every documentation file of a code mount at *src*.
+
+    The docs indexer's skip rules (vendored and build dirs, ``_DOCS_SKIP_DIRS``; dot
+    files, lock files and backup copies, ``_not_content``; ``_DOCS_SCAN_CAP`` files),
+    plus the code
+    scanner's (``parser.is_skipped_location``: tool caches and build output; files
+    the repository's .gitignore ignores), no file above ``_CODE_DOC_MAX_BYTES`` and no
+    symlink: a link's checks would judge its own path, not the file it reads (a
+    committed ``docs/setup.md -> ../.env`` would put a gitignored secret into recall).
+    Skipped directories are never descended (a repository's node_modules can hold
+    hundreds of thousands of files), nor a nested repository or submodule (a dir with
+    its own ``.git``: another repository's documentation, and git answers no ignore
+    question about a path inside one). The .gitignore check runs whenever the mount
+    lies inside a git work tree (its own ``.git`` or a parent's) and fails closed:
+    when git cannot answer, GitCheckUnavailable is raised before any file is yielded,
+    since an ignored file is often a private note. The cap counts the files left after
+    it."""
+    import os
+    from core.code_intel.parser import _gitignored_subset, is_skipped_location
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(src):
+        here = Path(dirpath)
+        # the dir rules of both walks (a dot dir such as .github is read, as the docs
+        # indexer reads it: CONTRIBUTING.md lives there)
+        dirnames[:] = [d for d in dirnames if d not in _DOCS_SKIP_DIRS
+                       and not is_skipped_location((here / d).relative_to(src))
+                       and not os.path.lexists(here / d / ".git")]
+        for name in filenames:
+            p = here / name
+            if p.suffix.lower() not in _CODE_DOC_SUFFIXES or _not_content(name):
+                continue
+            try:
+                if p.is_symlink() or not p.is_file() or p.stat().st_size > _CODE_DOC_MAX_BYTES:
+                    continue
+            except OSError:
+                continue
+            found.append(p)
+    found.sort()
+    if found and any(os.path.lexists(d / ".git") for d in (src, *src.parents)):
+        ignored = _gitignored_subset(src, found, fail_closed=True)
+        found = [p for p in found if p not in ignored]
+    for p in found[:_DOCS_SCAN_CAP]:
+        try:
+            content = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # binary or unreadable → skip, as the docs indexer does
+        yield p.relative_to(src).as_posix(), content
+
+
+def _index_code_mount_docs(src: Path, mount_id: str) -> Optional[dict]:
+    """Chunk a code mount's documentation into the shared Knowledge FTS5 under
+    ``mount:<id>/`` (index_text_items: changed chunks written, keys of files gone
+    since the last index pruned). None when the store could not be opened or
+    written, or git could not say which files it ignores: the symbol graph still
+    lands, the chunks already there stand (nothing was pruned), and the caller
+    records no index version, so the next sweep tries again."""
+    from core.code_intel.parser import GitCheckUnavailable
+    from core.knowledge_store import MOUNT_KEY_PREFIX, KnowledgeStore, index_text_items
+    from core.vec_db import open_vec_db
+    try:
+        with open_vec_db() as conn:
+            if conn is None:
+                return None
+            kstore = KnowledgeStore(conn)
+            kstore.ensure_tables()
+            return index_text_items(kstore, f"{MOUNT_KEY_PREFIX}{mount_id}/",
+                                    _code_doc_items(src))
+    except (sqlite3.Error, OSError, GitCheckUnavailable) as exc:
+        logger.warning("mount %s: indexing its documentation failed: %s", mount_id, exc)
+        return None
 
 
 # Dirs skipped by the docs-index walk — same vendored/build junk the kind judge
 # skips; indexing a node_modules tree as "docs" would be noise, not knowledge.
 _DOCS_SKIP_DIRS = _JUDGE_SKIP_DIRS
 _DOCS_SCAN_CAP = 5000  # max files walked before stopping (bounded, like the judge)
+
+
+def _skipped_in_mount(rel: Path) -> bool:
+    """A mount-relative path no mount index reads as text: under a vendored or build
+    dir (``_DOCS_SKIP_DIRS``), or a name that is not content (``_not_content``)."""
+    return any(part in _DOCS_SKIP_DIRS for part in rel.parts) or _not_content(rel.name)
 
 
 def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
@@ -1117,9 +1295,7 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
     def _items():
         walked = 0
         for p in sorted(src.rglob("*")):
-            if any(part in _DOCS_SKIP_DIRS for part in p.relative_to(src).parts):
-                continue
-            if _not_content(p.name):
+            if _skipped_in_mount(p.relative_to(src)):
                 continue
             if not p.is_file():
                 continue

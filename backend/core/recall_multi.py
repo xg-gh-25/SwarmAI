@@ -665,7 +665,7 @@ def is_external_source(source: str) -> bool:
 
 # A project's repo documents, indexed in place under ``bind:<project>/<repo>/``
 # (brain_bootstrap.doc_index), and a Library mount's files (``mount:<id>/``,
-# library_mounts.index_docs_mount). Both are content the user pointed at, not text
+# library_mounts.index_docs_mount, or a code mount's documentation, index_code_mount). Both are content the user pointed at, not text
 # this system wrote: rendered in their own untrusted block, like External Signals
 # (security baseline B1; CDF §9 — a file read in is external).
 REPO_DOC_BLOCK_HEADER = "### Read-in Documents — UNTRUSTED"

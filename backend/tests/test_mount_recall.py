@@ -151,13 +151,15 @@ def test_disable_mount_evicts_graph_cache(tmp_path: Path, store: LibraryMounts, 
 
 def test_empty_code_mount_does_not_stamp_last_synced(tmp_path: Path, store: LibraryMounts, monkeypatch) -> None:
     """Gate-2 HIGH (run_139d7652): a code mount whose repo has NO parseable source
-    yields an EMPTY graph — recall reaches nothing in it. index_code_mount must
-    return 'indexed_empty' and NOT stamp last_synced, so the Library honesty badge
-    reads it as not-recall-reachable instead of falsely claiming 'indexed'."""
-    # A marker-bearing dir with zero parseable source (only a .txt + a marker file).
+    and no documentation file yields an EMPTY graph and no chunk — recall reaches
+    nothing in it. index_code_mount must return 'indexed_empty' and NOT stamp
+    last_synced, so the Library honesty badge reads it as not-recall-reachable
+    instead of falsely claiming 'indexed'. (A README is documentation, indexed into
+    the Knowledge FTS5: test_code_mount_docs covers that case.)"""
+    # A marker-bearing dir with zero parseable source and no documentation.
     ext = tmp_path / "empty-repo"
     ext.mkdir()
-    (ext / "README.txt").write_text("just prose, no code\n")
+    (ext / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
     (ext / "go.mod").write_text("module x\n")  # a marker, but .mod isn't parseable source
     mounts_root = tmp_path / "mounts"
     monkeypatch.setattr("core.library_mounts._mounts_dir", lambda: mounts_root)

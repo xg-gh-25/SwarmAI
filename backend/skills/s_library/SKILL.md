@@ -30,13 +30,15 @@ All commands operate on the real `library_mounts` registry + the same
 ## Commands
 
 ### mount — register + index an external directory
-Judge the kind from the directory (code if it holds parseable source, else docs),
-register it, and index:
+Judge the kind from the directory (code if it carries a repo marker such as `.git`
+or `package.json`, else docs), register it, and index:
 ```bash
 "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/library.py mount --path ~/Desktop/AI-Native/some-repo --scope SwarmAI
 ```
-- **code dir** → builds a per-mount symbol graph (index in place). Done — symbols
-  are now recallable.
+- **code dir** → builds a per-mount symbol graph (index in place), and chunks the
+  repository's documentation (`*.md`, `*.mdx`, `*.markdown`, `*.rst`, `*.txt`,
+  outside vendored/build dirs and `.gitignore`d paths) into the shared Knowledge
+  FTS5 under the same mount. Done — symbols and docs are now recallable.
 - **docs dir** → chunks every UTF-8 text file straight into the shared Knowledge
   FTS5 (same engine as `Knowledge/` itself), so recall reaches it IMMEDIATELY.
   Binaries are skipped. No briefing step — mounting IS indexing.
@@ -55,9 +57,11 @@ Browse-tab search box shows.
 
 ## Workflow — "mount <path>"
 1. Run `mount --path <path>` → it judges kind, registers, AND indexes in one step
-   (code → symbol graph; docs → text chunked into the shared Knowledge FTS5).
+   (code → symbol graph + its documentation chunked into the shared Knowledge
+   FTS5; docs → text chunked into the shared Knowledge FTS5).
 2. Confirm to the user: what was mounted, its kind, and the count indexed
-   (symbols for code, chunks for docs) — recall reaches it immediately.
+   (symbols and documentation chunks for code, chunks for docs) — recall reaches it
+   immediately.
 
 ## Boundaries
 - **Never copy** an external directory into the workspace — mount = pointer + index.

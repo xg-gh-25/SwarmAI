@@ -167,10 +167,10 @@ def test_sweep_without_reindex_only_probes(tmp_path, store, spawned):
 def test_sweep_skips_a_disabled_mount(tmp_path, store, spawned):
     d = _docs(tmp_path)
     mid = store.add_mount(scope="S", path=str(d), kind="docs"); store.mark_synced(mid)
-    store.set_enabled(mid, False)
+    store.set_enabled(mid, False)                  # disabling takes its chunks out of recall
     _touch_after(d / "a.md")
     refresh_all_mounts(store, reindex=True)
-    assert spawned == []
+    assert spawned == [["rm", mid]]                # and no index child is started for it
 
 
 def test_sweep_does_not_start_a_second_index_behind_a_running_one(tmp_path, store, spawned):
@@ -205,7 +205,8 @@ def test_sweep_switches_a_mount_whose_kind_judges_differently(tmp_path, store, s
     summary = refresh_all_mounts(store, reindex=True)
     assert store.get_mount(mid)["kind"] == "docs"
     assert summary["rejudged"] == 1
-    assert spawned == [["-m", "core.library_mounts", "index-docs", mid]]
+    # code -> docs: the code mount's documentation chunks are cleared before the docs index
+    assert spawned == [["rm", mid], ["-m", "core.library_mounts", "index-docs", mid]]
     # docs -> code: the docs chunks are cleared before the code index
     spawned.clear()
     (d / "pyproject.toml").write_text("[project]\nname='x'\n")
@@ -368,7 +369,8 @@ def test_no_switch_under_a_running_indexer_of_the_old_kind(tmp_path, store, spaw
 def test_an_unsure_judge_never_switches_a_mount(tmp_path, store, spawned, monkeypatch):
     import core.library_mounts as lm
     d = _docs(tmp_path, "decks")
-    mid = store.add_mount(scope="S", path=str(d), kind="code"); store.mark_synced(mid)
+    mid = store.add_mount(scope="S", path=str(d), kind="code")
+    store.mark_synced(mid, index_version=lm.CODE_INDEX_VERSION)
     monkeypatch.setattr(lm, "_JUDGE_SCAN_CAP", 0)                   # the scan cannot finish
     assert lm._judge_kind(str(d)) is None and lm.judge_mount_kind(str(d)) == "docs"
     refresh_all_mounts(store, reindex=True)

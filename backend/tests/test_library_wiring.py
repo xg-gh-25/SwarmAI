@@ -102,6 +102,18 @@ def test_post_mount_docs_indexes_content_at_mount_time(client, tmp_path):
     assert [m["last_synced"] is not None for m in listed if m["id"] == body["id"]] == [True]
 
 
+def test_a_mounted_repos_readme_surfaces_in_search_as_its_live_file(client, tmp_path):
+    """A code mount's documentation is indexed with its symbol graph, and the search
+    hit resolves its mount:<id>/ key to the live README so a click opens it."""
+    ext = _make_code_dir(tmp_path)
+    (ext / "README.md").write_text("# ext-repo\n\nInstall it with the pelicanforge tool.\n")
+    r = client.post(f"/api/library/mounts?path={ext}&scope=SwarmAI")
+    assert r.status_code == 200 and r.json()["kind"] == "code", r.text
+    body = client.get("/api/library/search?q=pelicanforge&scope=SwarmAI").json()
+    sources = [h["source"] for h in body["hits"] if h["mount_id"] == r.json()["id"]]
+    assert str(ext / "README.md") in sources, body
+
+
 def test_mounted_docs_surfaces_in_search(client, tmp_path):
     """AC4 full loop: mount a docs dir via the endpoint, then GET /search finds its
     CONTENT through the real recall path — zero new recall code, no briefing."""
