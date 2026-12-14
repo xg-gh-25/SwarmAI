@@ -2159,6 +2159,38 @@ def _collect_toolkit_profiles() -> list[AttentionItem]:
                   "context": {"kind": "ship", "fact": "toolkit_profiles"}})]
 
 
+def _collect_build_workspaces() -> list[AttentionItem]:
+    """A build workspace the toolkit's provider would not remove (core/build_workspace
+    ``remove_failures``, recorded by the daemon sweep): one item per owner, naming it and
+    the provider's output. SwarmAI never deletes that folder itself, so it stays until the
+    person (or their provider) removes it. Read-only; the next sweep clears a fixed one."""
+    import hashlib
+    try:
+        from core.build_workspace import remove_failures
+        rows = remove_failures()
+    except Exception:  # noqa: BLE001 — fail-soft, like every collector
+        logger.debug("_collect_build_workspaces failed", exc_info=True)
+        return []
+    items = []
+    for row in rows:
+        owner, provider = str(row.get("owner")), str(row.get("provider") or "")
+        output = _one_line(str(row.get("output") or ""), _FACT_MAX)
+        digest = hashlib.sha256(f"{provider}:{owner}".encode("utf-8")).hexdigest()[:12]
+        ask = ("My toolkit's build workspace provider refused to remove a build workspace "
+               "SwarmAI no longer needs, so it stays on disk. Look at its output, then remove "
+               "it with the provider (SwarmAI never deletes it itself).")
+        items.append(AttentionItem(
+            id=f"build_workspace:{digest}", source="build_workspace", tier=TIER_REVIEW,
+            brain=None, title="A build workspace could not be removed",
+            summary=_one_line(f"{owner} ({provider})"), detail=output,
+            since=_iso(row.get("at")),
+            dispatch={"message": _prompt(ask, [("Owner", owner), ("Provider", provider),
+                                              ("Provider output", output)]),
+                      "context": {"kind": "build_workspace", "owner": owner,
+                                  "provider": provider}}))
+    return items
+
+
 def _collect_stale_todos() -> list[AttentionItem]:
     """Open ToDos nobody has touched for long (design 2026-10-31-continue-lookback-todo
     r3): they are no longer cancelled on a timer, so they are shown here, as one REVIEW
@@ -2253,6 +2285,7 @@ def collect(
     items += _collect_ship_holds()  # an owner's hold on a push: its question to the person
     items += _collect_ship_deliveries()  # a command delivery SHIP stopped
     items += _collect_toolkit_profiles()  # the internal toolkit's profiles cannot be read
+    items += _collect_build_workspaces()  # a build workspace its provider would not remove
 
     if brain is not None:
         # Per-brain query: only that brain's items. Governance (brain=None) is

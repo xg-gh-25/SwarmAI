@@ -1248,6 +1248,15 @@ async def lifespan(app: FastAPI):
     app_config.load()
     logger.info("AppConfigManager loaded (config.json)")
 
+    # The worktree base (core/worktree_base): the pointer moves to the base the setting
+    # names only here, at start, and only once the old roots hold no worktree. Before
+    # anything derives a worktree path. Best-effort: worktrees stay where they are.
+    try:
+        from core.worktree_base import switch_at_start
+        await asyncio.to_thread(switch_at_start)
+    except Exception:
+        logger.warning("worktree base switch skipped", exc_info=True)
+
     # First start only: remember the default model the governed files were
     # written for, so a later default-model change can prompt a prompt audit
     # (core/governance_audit.py). Best-effort; never blocks startup.

@@ -108,6 +108,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The repository workspace: where `artifact_cli bind --url` clones a Brain's code
     # repository, so it has one checkout the person can see and work in (core/repo_placement).
     "repos_dir": "~/SwarmAI-Repos",
+    # Where run worktrees (<base>/worktrees) and session worktrees (<base>/session-worktrees)
+    # live, outside any hidden folder (core/worktree_base). Takes effect at a daemon start
+    # once the roots in effect hold no worktree; routers/settings checks it on write.
+    "worktree_base": "~/SwarmAI",
     # The internal toolkit (core/internal_toolkit): the local directory of the person's own
     # private toolkit package (code host profiles, skills, Brain gates, push-scan terms).
     # Empty = <app data dir>/internal/. Set by the person in config.json by hand

@@ -105,7 +105,8 @@ SYSTEM_JOBS: list[Job] = [
     # --- Pipeline-run worktree sweep (docs/design/pipeline-run-worktree.md §8.3) ---
     # In-process (needs SessionRouter for owner liveness). Releases worktrees of ended
     # or long-idle runs (unintegrated work → verified ledger snapshot first), quarantines
-    # unregistered dirs. No-op (no git calls) while ~/.swarm-ai/worktrees is absent.
+    # unregistered dirs. No-op (no git calls) while the run worktree root
+    # (run_worktree.wt_root) is absent; then the build workspaces nobody needs are removed.
     Job(
         id="worktree-sweep",
         name="Pipeline worktree sweep",

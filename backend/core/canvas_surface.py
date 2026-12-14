@@ -147,8 +147,9 @@ def is_canvas_surfaceable(
         from core.needs_human_review import _has_dot_segment, _owning_tree
         from core.project_registry import get_swarmws
 
-        # 0') A native session's own worktree (<app data>/session-worktrees/<name>/
-        #     <repo>, design 2026-10-26-session-products.md §3.3). It lies inside
+        # 0') A native session's own worktree (<worktree base>/session-worktrees/<name>/
+        #     <repo>, design 2026-10-26-session-products.md §3.3). Before the worktree
+        #     base moves out of the app data dir (core/worktree_base) it lies inside
         #     ~/.swarm-ai, whose root canvas_noise denies, so it is judged here by the
         #     rules needs_human_review applies inside a known tree: the tree-relative
         #     dot-segment rule (a tracked .env never surfaces) and the noise shapes;

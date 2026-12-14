@@ -60,11 +60,32 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def worktree_roots() -> list[str]:
+    """The two worktree roots in effect: the run worktrees' (``run_worktree.wt_root``) and
+    the session worktrees' (``scripts/session_worktree.root``), which live under the
+    worktree base (core/worktree_base), outside the app data dir once it has switched."""
+    from core.run_worktree import wt_root
+    from scripts.session_worktree import root as session_root
+    return [str(wt_root()), str(session_root())]
+
+
+def owner_allowed_directories(working_directory: str, agent_config: dict) -> list[str]:
+    """The directories an owner session's file tools may reach: its working directory, the
+    agent's ``allowed_directories``, and the two worktree roots in effect
+    (``worktree_roots``; pipeline-run-worktree §6.1: a run's code lives there, and
+    worktree_write_gate keeps a session out of other runs' trees)."""
+    out = [working_directory]
+    out.extend(agent_config.get("allowed_directories", []) or [])
+    out.extend(worktree_roots())
+    return out
+
+
 def additional_dirs(config) -> list[str]:
     """The directories passed to the CLI as ``add_dirs``: the app data dir
     (``config.get_app_data_dir()``), always, then each path in the
     ``sandbox_additional_write_paths`` setting, ``~`` expanded (the CLI needs absolute
-    paths). The data dir comes from code, not the setting, so it follows
+    paths), then the two worktree roots in effect (``worktree_roots``) unless a directory
+    already listed holds them. The data dir comes from code, not the setting, so it follows
     SWARM_DATA_DIR and an existing install's saved ``"~/.swarm-ai/"`` only repeats it;
     a path listed twice is passed once."""
     from config import get_app_data_dir
@@ -76,6 +97,11 @@ def additional_dirs(config) -> list[str]:
                                          for s in (raw or "").split(",") if s.strip()]:
         key = os.path.normpath(p)
         if key not in seen:
+            seen.add(key)
+            out.append(p)
+    for p in worktree_roots():
+        key = os.path.normpath(p)
+        if not any(key == s or key.startswith(s.rstrip(os.sep) + os.sep) for s in seen):
             seen.add(key)
             out.append(p)
     return out
@@ -2633,15 +2659,8 @@ class PromptBuilder:
         elif global_user_mode:
             file_access_handler = None
         else:
-            allowed_directories = [working_directory]
-            extra_dirs = agent_config.get("allowed_directories", [])
-            if extra_dirs:
-                allowed_directories.extend(extra_dirs)
-            # Pipeline-run worktrees (pipeline-run-worktree §6.1): the run's code lives
-            # there; worktree_write_gate keeps a session out of other runs' trees.
-            from .run_worktree import wt_root
-            allowed_directories.append(str(wt_root()))
-            file_access_handler = create_file_access_permission_handler(allowed_directories)
+            file_access_handler = create_file_access_permission_handler(
+                owner_allowed_directories(working_directory, agent_config))
 
         # 4. Build MCP server configuration (file-based, tier-aware lazy loading)
         mcp_servers, mcp_disallowed_tools, deferred_mcps = self.build_mcp_config(

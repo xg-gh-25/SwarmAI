@@ -348,7 +348,8 @@ implementations in `security_hooks.py`). By category:
    `shared_checkout` / `shared_checkout_pre` (same matchers): the first time a session works
    in a repo where another live session has files it wrote that git still reports as
    uncommitted, a note names them and the session-worktree command
-   (`scripts/session_worktree.py` create / land / remove, under `<app data>/session-worktrees`);
+   (`scripts/session_worktree.py` create / land / remove, under `<worktree base>/session-worktrees`,
+   `core/worktree_base.py`);
    inject-only, once per session per repo (`core/shared_checkout.py`, design §3.8).
 
 Every PreToolUse deny / ask is recorded by `HookRegistry.register` (not by the gate) in
@@ -557,7 +558,8 @@ Co-Authored-By: Swarm <swarm@swarmai.dev>
 Never use Claude/Anthropic identity in commit trailers. This overrides any SDK or harness
 default. Every commit lands on `main` (project convention); never push a branch. Branches
 exist only as short-lived, local worktree branches, deleted once their commit is on `main`:
-an isolated pipeline run works on `run/<run_id>` in `~/.swarm-ai/worktrees/<run_id>/<repo>`
+an isolated pipeline run works on `run/<run_id>` in `<worktree base>/worktrees/<run_id>/<repo>`
+(`~/SwarmAI` by default, the app data dir until the base switches: `core/worktree_base.py`)
 and lands by `merge --ff-only` (`docs/design/pipeline-run-worktree.md` §11); any other agent
 follows "Code changes outside a pipeline run" below.
 
@@ -591,7 +593,7 @@ there blocks a run's `merge --ff-only` landing. All three happened on 2026-10-19
 
 ```bash
 git worktree add --lock --reason "<agent> session scratch" -b <agent>/<topic> <scratch>/wt-<topic> main
-#   NOT under ~/.swarm-ai/worktrees; --lock: see "Never prune" below
+#   NOT under the pipeline's worktree root (run_worktree.wt_root()); --lock: see "Never prune" below
 # edit + test inside the worktree; run tests with the main checkout's venv python
 #   (backend/.venv/bin/python, or a .venv symlink to it in the worktree);
 #   start pytest from the worktree's backend/: the venv's editable-install .pth puts the MAIN
@@ -626,7 +628,7 @@ git worktree remove <scratch>/wt-<topic> && git branch -d <agent>/<topic>
   commits in 30 files). `check_no_revert.py` refuses that branch: a file it changes back to
   the version it branched from while main changed it since (`session_worktree land` runs it).
 
-- `~/.swarm-ai/worktrees/` belongs to the pipeline: its hourly sweeper moves anything there
+- `<worktree base>/worktrees/` (`run_worktree.wt_root()`) belongs to the pipeline: its hourly sweeper moves anything there
   that is not a run's worktree into `.quarantine/`. Put yours in your agent's scratch dir.
 - `merge --ff-only` refused with "would be overwritten" means another session has an
   uncommitted edit to a file you changed. Never stash, restore or overwrite it. Wait for that

@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import logging
 import subprocess
 import os
 from pathlib import Path
@@ -392,6 +393,7 @@ def execute(args) -> dict[str, Any]:
         if hint:
             result["hive_hint"] = hint
         return _with_next(engine, result, previous_stage="", mutating=True)
+    _ensure_build_dirs(args)            # before any run lock (build workspace §4.3)
     if args.command == "child":
         # the run owner's, but never under the operation lock while a Hive is waited on
         # (a dispatch takes minutes): child_cli takes it only for its own short writes
@@ -446,6 +448,37 @@ def execute(args) -> dict[str, Any]:
                 engine.ensure_stage_worktrees()
     return _with_next(engine, _execute_loaded(args, engine), previous_stage=None,
                       mutating=False)
+
+
+#: commands that end a run, land it or only read its records: no build dir is made for them
+_NO_ENSURE = frozenset({"template", "create", "abandon", "land", "run-land", "landed-as",
+                        "discard-snapshot", "events", "findings", "base-tree", "build-handoff",
+                        "review-answer"})
+
+
+def _ensure_build_dirs(args) -> None:
+    """Before the command takes the run's operation lock: when a repository of the run
+    that a toolkit provider matches has its worktree but no valid build dir, make it
+    (core/build_workspace ``ensure``, design 2026-12-14-build-workspace-provider §4.3).
+    A ``prepare`` may take minutes, so it never runs under the lock: a Cancel or another
+    command is not held up by it. A worktree made by this very command (or by resume or
+    restore) is served by the next one. Never fails the command; only the run's own
+    session calls it, and not for the commands that end or only read a run
+    (``_NO_ENSURE``): a landing or an abandon never waits on a provider."""
+    if args.command in _NO_ENSURE or not getattr(args, "run_id", None) \
+            or not getattr(args, "project", None):
+        return
+    try:
+        from core import build_workspace
+        if not build_workspace.providers():
+            return
+        engine = _load(args, note=False)
+        if _not_owner(engine, args.run_id) or not build_workspace.run_needs_ensure(engine):
+            return
+        build_workspace.ensure_engine(engine, auto=True)
+    except Exception:  # noqa: BLE001 — a build dir is information, never the command's failure
+        logging.getLogger(__name__).warning("build workspace ensure failed for %s",
+                                            args.run_id, exc_info=True)
 
 
 # read the run, never write it: no operation lock (r6 §2.2)

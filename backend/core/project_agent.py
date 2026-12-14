@@ -632,10 +632,12 @@ class ModeError(ValueError):
 
 def mode_checks(project_dir: Path, mode: Optional[str] = None) -> Optional[tuple[str, list[dict[str, str]]]]:
     """The kind of work a pipeline run records (design 2026-11-09-project-agent-contract
-    §3.2) and its checks, ``(mode, [{"id", "command"}])``: *mode*, or the definition's
-    default mode when None. None when *mode* is None and the Brain has no readable
-    definition (or it names no mode). Raises ModeError when *mode* is given and the
-    definition is missing or has no such mode. Each check's id and command on one line."""
+    §3.2) and its checks, ``(mode, [{"id", "command"[, "repo"][, "cwd"]}])``: *mode*, or
+    the definition's default mode when None. None when *mode* is None and the Brain has no
+    readable definition (or it names no mode). Raises ModeError when *mode* is given and the
+    definition is missing or has no such mode. Each check's id and command on one line, and
+    the repo it runs in and its ``cwd`` there when the definition gives them (``next`` says
+    where each runs: design 2026-12-14-build-workspace-provider §4.4)."""
     view = load_project_agent(Path(project_dir))
     modes = {m["id"]: m for m in (view or {}).get("modes") or [] if m.get("id")}
     if mode is None:
@@ -647,8 +649,15 @@ def mode_checks(project_dir: Path, mode: Optional[str] = None) -> Optional[tuple
     elif mode not in modes:
         raise ModeError(f"--agent-mode {mode}: the Brain's modes are {', '.join(sorted(modes))}")
     # one line each, like every definition text put into a prompt or the REPORT
-    checks = [{"id": one_line(v["id"]), "command": one_line(v["command"])}
-              for v in modes[mode]["validations"] if one_line(v.get("id")) and one_line(v.get("command"))]
+    checks = []
+    for v in modes[mode]["validations"]:
+        if not (one_line(v.get("id")) and one_line(v.get("command"))):
+            continue
+        check = {"id": one_line(v["id"]), "command": one_line(v["command"])}
+        for key in ("repo", "cwd"):
+            if one_line(v.get(key)):
+                check[key] = one_line(v[key])
+        checks.append(check)
     return one_line(mode), checks
 
 

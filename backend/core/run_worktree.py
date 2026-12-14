@@ -91,9 +91,13 @@ def _data_dir() -> Path:
 
 
 def wt_root() -> Path:
-    """``<app data>/worktrees``, or $SWARM_WORKTREE_ROOT (tests)."""
+    """``<worktree base>/worktrees`` (core/worktree_base: the base the pointer file names,
+    else the app data dir), or $SWARM_WORKTREE_ROOT (tests)."""
     env = os.environ.get("SWARM_WORKTREE_ROOT")
-    return Path(os.path.realpath(env)) if env else _data_dir() / "worktrees"
+    if env:
+        return Path(os.path.realpath(env))
+    from core.worktree_base import run_root
+    return run_root()
 
 
 def ledger_root() -> Path:

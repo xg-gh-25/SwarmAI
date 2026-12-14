@@ -1,0 +1,602 @@
+"""build_workspace — a build workspace for a run's or a session's worktree, made by the
+person's own toolkit (design docs/design/2026-12-14-build-workspace-provider.md §4.1,
+§4.3, §4.5).
+
+Some build systems build a package only inside a workspace of their own (``src/<pkg>``
+under a registered workspace folder); a worktree is in none. A code host profile of the
+internal toolkit may then name a provider (core/code_host_profiles ``workspace``): three
+command lines of the toolkit that make, list and remove such workspaces. The worktree
+stays where it is; the provider makes a workspace whose ``src/<pkg>`` links back to the
+worktree and tells us each repository's **build dir** (that link path, the folder its
+builds and checks run in). The product knows nothing of the build system: what it passes
+is the binding's ``delivery_contract`` as written, and only on stdin, never in argv
+(the binding is a file an agent can edit; the provider checks the values before a build
+tool sees them).
+
+The contract with a provider (every command run as a list, no shell, from the toolkit
+directory, with a bound against a hang: ``prepare`` 900 s, ``list`` / ``remove`` 120 s):
+
+- ``prepare``: stdin ``{"owner", "repos": [{"name", "worktree", "contract"}]}``; stdout
+  ``{"repos": [{"name", "build_dir"} | {"name", "reason"}], "roots": [...]}``. Idempotent
+  per owner. Exit code not 0, a timeout or output that is not that JSON fails every repo
+  of the call. Each ``build_dir`` is kept only when it is an absolute, printable one-line
+  path that is a symlink (``os.path.islink``) whose ``realpath`` is the worktree's, lies
+  neither at the worktree nor inside it, and no other repository got the same one;
+  otherwise the repository has no build dir. A ``reason`` is kept as one printable line
+  of at most 200 characters.
+- ``list``: stdout ``{"owners": [...]}``, the owners it made that still exist.
+- ``remove --owner <owner>``: removes that owner's workspaces; exit code not 0 is a
+  failure (the provider refuses when ``src/`` holds anything that is not a link).
+
+Owners: ``r-<run id>`` for a run; ``s-<name>-<repo key>-<8 hex>`` for a session worktree,
+one per repository (``<root>/<name>/<repo key>``; the hex keeps two of them apart).
+
+Entry points: ``ensure_engine`` / ``ensure_run`` / ``ensure_session`` (the one entry,
+``scripts/build_workspace.py ensure``), which hold no run lock (only a per-owner try-lock,
+so two ensures of one owner never run prepare at once and a sweep never removes an owner
+while its prepare runs). Results go to the run's ``artifacts/build-dirs.json`` or
+``<app data>/build-dirs/<owner>.json``; they are for the agent only (``next`` shows them,
+nothing decides on them) and never under ``WT_ROOT/<run>/``, which the sweep quarantines.
+``reconcile`` is the one cleanup, called by the daemon's worktree sweep outside every lock:
+an owner with no live run (a run record and a worktree under ``WT_ROOT/<run>/``) or no
+session worktree left is removed, and its results file deleted; a remove that fails is
+recorded for Needs You (``remove_failures``), and nothing here deletes a provider's folder
+itself.
+
+Public: ``providers()``, ``ensure_engine``, ``ensure_run``, ``ensure_session``,
+``run_needs_ensure``, ``run_build_dirs``, ``reconcile``, ``remove_failures``,
+``RESULT_FILE``, ``OWNER_RE``, ``AUTO_ATTEMPTS_PER_STAGE``.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shlex
+import signal
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping, Optional
+
+logger = logging.getLogger(__name__)
+
+PREPARE_TIMEOUT_S = 900.0
+LIST_TIMEOUT_S = 120.0
+REMOVE_TIMEOUT_S = 120.0
+REASON_MAX = 200
+OUTPUT_MAX = 2000
+RESULT_FILE = "build-dirs.json"
+FAILURES_FILE = "remove-failures.json"
+OWNER_RE = re.compile(r"^[rs]-[A-Za-z0-9._-]{1,200}$")
+_RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_]{1,64}$")
+_PATH_MAX = 4096
+
+
+# ── where things live ────────────────────────────────────────────────────────
+def _data_dir() -> Path:
+    from config import get_app_data_dir
+    return Path(os.path.realpath(str(get_app_data_dir())))
+
+
+def state_dir() -> Path:
+    """``<app data>/build-dirs``: session results, per-owner locks, remove failures."""
+    return _data_dir() / "build-dirs"
+
+
+def _lock_dir(owner: str) -> Path:
+    return state_dir() / "locks" / owner
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def clean_line(text: Any, limit: int = REASON_MAX) -> str:
+    """*text* as one line of printable characters, whitespace collapsed, at most *limit*."""
+    s = "".join(ch if ch.isprintable() else " " for ch in str(text or ""))
+    return " ".join(s.split())[:limit]
+
+
+# ── profiles ─────────────────────────────────────────────────────────────────
+def providers() -> list:
+    """The toolkit's code host profiles that declare a ``workspace`` provider ([] with no
+    toolkit profiles, none that declares one, or profiles that cannot be read)."""
+    from core import code_host_profiles as chp
+    try:
+        if not chp.internal_profiles_dir().is_dir():
+            return []
+        return [p for p in chp.load_profiles()
+                if p.workspace is not None and not any(p is q for q in chp.PUBLIC_PROFILES)]
+    except Exception as exc:  # noqa: BLE001 — unreadable profiles provide nothing
+        logger.warning("build workspace providers not read: %s", exc)
+        return []
+
+
+def _profile_for(main: "str | Path") -> Any:
+    """The provider profile the repository at *main* (a main checkout) matches by its
+    origin, or None."""
+    from core import code_host_profiles as chp
+    from core.run_worktree import _origin_from_config
+    origin = _origin_from_config(Path(main))
+    if not origin:
+        return None
+    try:
+        prof = chp.for_origin(origin)
+    except Exception as exc:  # noqa: BLE001 — unreadable profiles provide nothing
+        logger.warning("build workspace profile of %s not read: %s", main, exc)
+        return None
+    return prof if prof is not None and prof.workspace is not None else None
+
+
+def _contract(binding: Any) -> Optional[dict]:
+    """The binding's ``delivery_contract`` with only the fields its file sets."""
+    return binding.delivery_contract.model_dump(mode="json", exclude_unset=True)
+
+
+def _contract_in(project_dir: Path, main: "str | Path") -> Optional[dict]:
+    """The ``delivery_contract`` (as written) of the binding of *project_dir* whose checkout
+    is *main*, or None."""
+    from core.project_agent import _bindings, repo_roots
+    real = os.path.realpath(str(main))
+    roots = repo_roots(Path(project_dir))
+    for name, binding in _bindings(Path(project_dir)).items():
+        if name in roots and os.path.realpath(str(roots[name])) == real:
+            return _contract(binding)
+    return None
+
+
+def _contract_anywhere(main: "str | Path") -> Optional[dict]:
+    """The contract of the first Brain (by name) that binds *main*, or None."""
+    try:
+        from config import get_swarmws
+        projects = Path(os.path.realpath(str(get_swarmws()))) / "Projects"
+        dirs = sorted(d for d in projects.iterdir() if d.is_dir())
+    except OSError:                 # no workspace: no binding
+        return None
+    for d in dirs:
+        c = _contract_in(d, main)
+        if c is not None:
+            return c
+    return None
+
+
+# ── running the provider ─────────────────────────────────────────────────────
+def _toolkit_cwd() -> Optional[str]:
+    try:
+        from core.internal_toolkit import toolkit_dir
+        d = toolkit_dir()
+        return str(d) if d.is_dir() else None
+    except Exception as exc:  # noqa: BLE001 — no toolkit dir: the provider runs from here
+        logger.debug("build workspace: toolkit dir unknown (%s)", exc)
+        return None
+
+
+def _exec(argv: list[str], stdin: str, timeout: float) -> "tuple[Optional[int], str, str]":
+    """Run *argv* (no shell) with *stdin*: (exit code, stdout, stderr), or (None, "", why)
+    when it could not start or did not end within *timeout* (its process group is killed)."""
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, cwd=_toolkit_cwd(),
+                                start_new_session=True)
+    except (OSError, ValueError) as exc:
+        return None, "", f"could not start: {type(exc).__name__}: {exc}"
+    try:
+        out, err = proc.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        killpg = getattr(os, "killpg", None)
+        try:
+            if killpg is not None:
+                killpg(proc.pid, signal.SIGKILL)
+            else:  # pragma: no cover — Windows has no process groups here
+                proc.kill()
+        except OSError:
+            proc.kill()
+        try:
+            proc.communicate(timeout=10)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        return None, "", f"did not finish within {timeout:.0f}s"
+    return proc.returncode, out or "", err or ""
+
+
+def _failed(what: str, rc: Optional[int], out: str, err: str) -> str:
+    if rc is None:
+        return clean_line(f"{what} failed: {err}")
+    tail = (err.strip() or out.strip()).splitlines()[-1:] or [""]
+    return clean_line(f"{what} exited {rc}: {tail[0]}")
+
+
+def _printable_path(value: Any) -> bool:
+    return (isinstance(value, str) and 0 < len(value) <= _PATH_MAX and os.path.isabs(value)
+            and all(ch.isprintable() for ch in value))
+
+
+def valid_build_dir(build_dir: Any, worktree: "str | Path") -> bool:
+    """Whether *build_dir* may be a build dir of *worktree* (the module doc's rules, all but
+    "no other repository got the same one", which needs every result)."""
+    if not _printable_path(build_dir) or not os.path.islink(build_dir):
+        return False
+    wt = os.path.realpath(str(worktree))
+    if os.path.realpath(build_dir) != wt:
+        return False
+    norm = os.path.normpath(build_dir)
+    where = os.path.join(os.path.realpath(os.path.dirname(norm)), os.path.basename(norm))
+    for loc in (norm, where):
+        for root in (wt, os.path.normpath(str(worktree))):
+            if loc == root or loc.startswith(root.rstrip(os.sep) + os.sep):
+                return False
+    return True
+
+
+def _validate(stdout: str, repos: list[dict]) -> "tuple[dict, list[str]]":
+    """{name: {"build_dir"} | {"reason"}} for each of *repos* and the roots, from a
+    prepare's stdout. Raises ValueError when it is not the contract's JSON."""
+    doc = json.loads(stdout)
+    if not isinstance(doc, dict) or not isinstance(doc.get("repos"), list):
+        raise ValueError("its output has no repos list")
+    wanted = {r["name"]: r for r in repos}
+    rows: dict[str, dict] = {}
+    for item in doc["repos"]:
+        if not isinstance(item, dict) or item.get("name") not in wanted or item["name"] in rows:
+            continue
+        if "build_dir" in item:
+            rows[item["name"]] = {"build_dir": item["build_dir"]}
+        else:
+            rows[item["name"]] = {"reason": clean_line(item.get("reason")) or
+                                  "the provider gave no build directory"}
+    seen: dict[str, int] = {}
+    for row in rows.values():
+        if _printable_path(row.get("build_dir")):
+            key = os.path.normpath(row["build_dir"])
+            seen[key] = seen.get(key, 0) + 1
+    out: dict[str, dict] = {}
+    for name, repo in wanted.items():
+        row = rows.get(name) or {"reason": "the provider returned nothing for this repository"}
+        bd = row.get("build_dir")
+        if "build_dir" in row:
+            if _printable_path(bd) and seen.get(os.path.normpath(bd), 0) > 1:
+                row = {"reason": "the provider gave this build directory to more than one "
+                                 "repository"}
+            elif not valid_build_dir(bd, repo["worktree"]):
+                row = {"reason": "the provider's build directory is not a link to this "
+                                 "repository's worktree"}
+        out[name] = {"worktree": str(repo["worktree"]), **row}
+    roots = [r for r in doc.get("roots") or [] if _printable_path(r)] \
+        if isinstance(doc.get("roots"), list) else []
+    return out, roots[:64]
+
+
+def _prepare(owner: str, entries: list[dict]) -> "tuple[dict, list[str]]":
+    """One ``prepare`` per provider profile among *entries*; {name: row}, roots."""
+    by_profile: dict[str, list[dict]] = {}
+    for e in entries:
+        by_profile.setdefault(e["profile"].name, []).append(e)
+    rows: dict[str, dict] = {}
+    roots: list[str] = []
+    for group in by_profile.values():
+        prof = group[0]["profile"]
+        payload = {"owner": owner, "repos": [
+            {"name": e["name"], "worktree": str(e["worktree"]), "contract": e["contract"]}
+            for e in group]}
+        rc, out, err = _exec(shlex.split(prof.workspace.prepare), json.dumps(payload),
+                             PREPARE_TIMEOUT_S)
+        reason = None
+        if rc != 0:
+            reason = _failed("prepare", rc, out, err)
+        else:
+            try:
+                got, got_roots = _validate(out, [{"name": e["name"], "worktree": e["worktree"]}
+                                                 for e in group])
+                rows.update(got)
+                roots += [r for r in got_roots if r not in roots]
+            except (ValueError, TypeError) as exc:
+                reason = clean_line(f"prepare's output is not the expected JSON: {exc}")
+        if reason is not None:
+            for e in group:
+                rows[e["name"]] = {"worktree": str(e["worktree"]), "reason": reason}
+    return rows, roots
+
+
+#: how many ``prepare`` calls one stage of a run makes on its own while a matched repo
+#: has no build dir: the first, and one retry (a provider that answers with a reason, or
+#: hangs to its bound, is not called again on every command); ``ensure`` by hand always runs
+AUTO_ATTEMPTS_PER_STAGE = 2
+
+
+def _ensure(owner: str, entries: list[dict], result: Path, stage: Optional[str] = None) -> dict:
+    from core.run_lock import atomic_write_json, try_run_lock
+    if not entries:
+        return {"ok": True, "owner": owner, "repos": {}}
+    with try_run_lock(_lock_dir(owner)) as got:
+        if not got:
+            return {"ok": True, "owner": owner, "repos": {}, "busy": True,
+                    "note": "another ensure of this owner is running; run ensure again"}
+        rows, roots = _prepare(owner, entries)
+        failed = any("build_dir" not in rows.get(e["name"], {}) for e in entries)
+        before = _read(result).get("attempts") if stage is not None else None
+        same = isinstance(before, dict) and before.get("stage") == stage
+        count = (int(before.get("failed") or 0) if same else 0) + 1 if failed else 0
+        doc = {"owner": owner, "at": _now(), "repos": rows, "roots": roots}
+        if stage is not None:
+            doc["attempts"] = {"stage": stage, "failed": count}
+        result.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(result, doc)
+    return {"ok": True, "owner": owner, "repos": rows, "roots": roots, "file": str(result)}
+
+
+# ── runs ─────────────────────────────────────────────────────────────────────
+def run_owner(run_id: str) -> str:
+    return f"r-{run_id}"
+
+
+def _run_entries(run_id: str, project_dir: Path, repos: Mapping[str, str],
+                 with_contract: bool = True) -> list[dict]:
+    from core.run_worktree import WorktreeError, wt_path
+    if not providers():
+        return []
+    out = []
+    for name, main in repos.items():
+        try:
+            wt = wt_path(run_id, name)
+        except WorktreeError:       # an unsafe name has no worktree
+            continue
+        if not wt.is_dir():
+            continue
+        prof = _profile_for(main)
+        if prof is None:
+            continue
+        out.append({"name": name, "worktree": wt, "profile": prof,
+                    "contract": _contract_in(project_dir, main) if with_contract else None})
+    return out
+
+
+def _engine_repos(engine: Any) -> dict[str, str]:
+    roots = engine.contract.get("repo_roots") or {}
+    return {n: str(roots[n]) for n in engine.contract.get("expected_repos") or [] if n in roots}
+
+
+def _engine_project_dir(engine: Any) -> Path:
+    return Path(engine.workspace) / "Projects" / str(engine.project)
+
+
+def result_file(run_dir: "str | Path") -> Path:
+    return Path(run_dir) / "artifacts" / RESULT_FILE
+
+
+def ensure_run(*, run_id: str, run_dir: "str | Path", project_dir: "str | Path",
+               repos: Mapping[str, str], stage: Optional[str] = None) -> dict:
+    """``prepare`` for the run's repositories that a provider matches and whose worktree
+    exists (*repos*: name -> main checkout); results in ``<run_dir>/artifacts/build-dirs.json``.
+    A run with no such repository: nothing runs, nothing is written. *stage*: the run's
+    stage, when the call is ``next``'s own (counted, ``AUTO_ATTEMPTS_PER_STAGE``)."""
+    entries = _run_entries(run_id, Path(project_dir), repos)
+    return _ensure(run_owner(run_id), entries, result_file(run_dir), stage)
+
+
+def _stage(engine: Any) -> Optional[str]:
+    try:
+        return str(engine.projection().get("stage") or "")
+    except Exception as exc:  # noqa: BLE001 — an unreadable state counts as no stage
+        logger.debug("build workspace: stage of %s unread (%s)", getattr(engine, "run_id", "?"), exc)
+        return None
+
+
+def ensure_engine(engine: Any, *, auto: bool = False) -> dict:
+    """``ensure_run`` for *engine*'s run; *auto*: the call is ``next``'s own."""
+    return ensure_run(run_id=engine.run_id, run_dir=engine.run_dir,
+                      project_dir=_engine_project_dir(engine), repos=_engine_repos(engine),
+                      stage=_stage(engine) if auto else None)
+
+
+def _read(path: Path) -> dict:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def run_needs_ensure(engine: Any) -> bool:
+    """Whether a repository of the run that a provider matches has its worktree but no
+    valid build dir recorded, and this stage has not made its ``AUTO_ATTEMPTS_PER_STAGE``
+    failed attempts yet (``next`` then calls ``ensure`` before its lock)."""
+    entries = _run_entries(engine.run_id, _engine_project_dir(engine), _engine_repos(engine),
+                           with_contract=False)
+    if not entries:
+        return False
+    doc = _read(result_file(engine.run_dir))
+    rows = doc.get("repos")
+    if isinstance(rows, dict) and all(
+            isinstance(rows.get(e["name"]), dict)
+            and valid_build_dir(rows[e["name"]].get("build_dir"), e["worktree"])
+            for e in entries):
+        return False
+    tried = doc.get("attempts")
+    return not (isinstance(tried, dict) and tried.get("stage") == _stage(engine)
+                and int(tried.get("failed") or 0) >= AUTO_ATTEMPTS_PER_STAGE)
+
+
+def run_build_dirs(engine: Any) -> dict[str, dict]:
+    """{repo: {"build_dir"} | {"reason"}} recorded for the run, each build dir checked
+    again now; {} when nothing was recorded (no provider matched)."""
+    from core.run_worktree import WorktreeError, wt_path
+    rows = _read(result_file(engine.run_dir)).get("repos")
+    if not isinstance(rows, dict):
+        return {}
+    out: dict[str, dict] = {}
+    for name in engine.contract.get("expected_repos") or []:
+        row = rows.get(name)
+        if not isinstance(row, dict):
+            continue
+        try:
+            wt = wt_path(engine.run_id, name)
+        except WorktreeError:
+            continue
+        if "build_dir" in row:
+            out[name] = ({"build_dir": row["build_dir"]} if valid_build_dir(row["build_dir"], wt)
+                         else {"reason": "its build directory is no longer a link to the "
+                                         "worktree"})
+        else:
+            out[name] = {"reason": clean_line(row.get("reason")) or "unknown"}
+    return out
+
+
+# ── session worktrees ────────────────────────────────────────────────────────
+def _repo_key(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "-", name)[:100] or "repo"
+
+
+def session_owner(name: str, repo_dir: str) -> str:
+    """``s-<name>-<repo key>-<8 hex>``: the hex is of the name and the repo dir, so two
+    session worktrees never share an owner (``a-b``/``c`` and ``a``/``b-c`` would)."""
+    import hashlib
+    digest = hashlib.sha256(f"{name}\0{repo_dir}".encode("utf-8")).hexdigest()[:8]
+    return f"s-{name}-{_repo_key(repo_dir)}-{digest}"
+
+
+def _session_root() -> Path:
+    from scripts.session_worktree import root
+    return Path(os.path.realpath(str(root())))
+
+
+def session_result_file(owner: str) -> Path:
+    return state_dir() / f"{owner}.json"
+
+
+def ensure_session(path: "str | Path") -> dict:
+    """``prepare`` for the session worktree at *path* (``<root>/<name>/<repo>``) when a
+    provider matches its repository; results in ``<app data>/build-dirs/<owner>.json``.
+    ValueError when *path* is not a session worktree."""
+    from core.run_worktree import _common_dir
+    wt = Path(os.path.realpath(str(path)))
+    try:
+        parts = wt.relative_to(_session_root()).parts
+    except ValueError:
+        raise ValueError(f"{wt} is not a session worktree (under {_session_root()})") from None
+    if len(parts) != 2 or not wt.is_dir():
+        raise ValueError(f"{wt} is not a session worktree (<root>/<name>/<repo>)")
+    owner = session_owner(parts[0], parts[1])
+    if not providers():
+        return {"ok": True, "owner": owner, "repos": {}}
+    main = Path(os.path.realpath(str(Path(_common_dir(wt)).parent)))
+    prof = _profile_for(main)
+    entries = [] if prof is None else [{"name": parts[1], "worktree": wt, "profile": prof,
+                                        "contract": _contract_anywhere(main)}]
+    return _ensure(owner, entries, session_result_file(owner))
+
+
+# ── reconcile (the daemon sweep) ─────────────────────────────────────────────
+def _failures_path() -> Path:
+    return state_dir() / FAILURES_FILE
+
+
+def remove_failures() -> list[dict]:
+    """The removes that failed and are not fixed yet: [{owner, provider, output, at}]."""
+    doc = _read(_failures_path())
+    return [v for v in doc.values() if isinstance(v, dict) and v.get("owner")]
+
+
+def _live_run_owners(workspace: "str | Path") -> "tuple[set[str], dict[str, Path]]":
+    """(owners of runs with a record and a worktree under WT_ROOT/<run>/, {run id: run dir})."""
+    from core.run_worktree import _WS_STAMP, _iter_runs, wt_root
+    dirs: dict[str, Path] = {}
+    for f, data in _iter_runs(workspace):
+        dirs[str(data.get("id") or f.parent.name)] = f.parent
+    live = set()
+    for rid in dirs:
+        d = wt_root() / rid
+        try:
+            if any(c.name != _WS_STAMP and c.is_dir() and (c / ".git").exists()
+                   for c in d.iterdir()):
+                live.add(run_owner(rid))
+        except OSError:
+            continue
+    return live, dirs
+
+
+def _live_session_owners() -> set[str]:
+    root = _session_root()
+    out = set()
+    try:
+        for name in root.iterdir():
+            if name.is_dir():
+                out |= {session_owner(name.name, w.name) for w in name.iterdir() if w.is_dir()}
+    except OSError:
+        pass
+    return out
+
+
+def _drop_result(owner: str, run_dirs: Mapping[str, Path]) -> None:
+    if owner.startswith("r-"):
+        d = run_dirs.get(owner[2:])
+        target = result_file(d) if d is not None else None
+    else:
+        target = session_result_file(owner)
+    if target is not None:
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning("build dirs file %s not removed: %s", target, exc)
+
+
+def reconcile(workspace: "str | Path") -> dict:
+    """For each provider: ``list`` its owners, and ``remove`` each one no live run or session
+    worktree has (the module doc). Called outside every lock; an owner whose ensure runs at
+    the moment is left for the next round."""
+    from core.run_lock import atomic_write_json, try_run_lock
+    report: dict = {"removed": [], "kept": [], "failed": [], "errors": []}
+    failures = {k: v for k, v in _read(_failures_path()).items() if isinstance(v, dict)}
+    provs = providers()
+    names = {p.name for p in provs}
+    for key in [k for k, v in failures.items() if v.get("provider") not in names]:
+        failures.pop(key)                   # its provider is gone: nothing can remove it now
+    run_dirs: dict[str, Path] = {}
+    for prof in provs:
+        rc, out, err = _exec(shlex.split(prof.workspace.list), "", LIST_TIMEOUT_S)
+        try:
+            if rc != 0:
+                raise ValueError(_failed("list", rc, out, err))
+            listed = json.loads(out).get("owners")
+            if not isinstance(listed, list):
+                raise ValueError("list printed no owners list")
+        except (ValueError, AttributeError) as exc:
+            report["errors"].append(clean_line(f"{prof.name}: {exc}", OUTPUT_MAX))
+            continue
+        owners = [o for o in listed if isinstance(o, str) and OWNER_RE.fullmatch(o)]
+        for key in [k for k, v in failures.items()
+                    if v.get("provider") == prof.name and v.get("owner") not in owners]:
+            failures.pop(key)               # removed some other way since
+        live_runs, run_dirs = _live_run_owners(workspace)     # judged after the list
+        live = live_runs | _live_session_owners()
+        for owner in owners:
+            if owner in live:
+                report["kept"].append(owner)
+                continue
+            with try_run_lock(_lock_dir(owner)) as got:
+                if not got:
+                    report["kept"].append(f"{owner} (an ensure is running)")
+                    continue
+                rc, out, err = _exec([*shlex.split(prof.workspace.remove), "--owner", owner],
+                                     "", REMOVE_TIMEOUT_S)
+                key = f"{prof.name}:{owner}"
+                if rc == 0:
+                    report["removed"].append(owner)
+                    failures.pop(key, None)
+                    _drop_result(owner, run_dirs)
+                else:
+                    output = clean_line(err.strip() or out.strip() or
+                                        _failed("remove", rc, out, err), OUTPUT_MAX)
+                    failures[key] = {"owner": owner, "provider": prof.name, "output": output,
+                                     "exit": rc, "at": _now()}
+                    report["failed"].append(owner)
+    try:
+        if failures or _failures_path().exists():
+            state_dir().mkdir(parents=True, exist_ok=True)
+            atomic_write_json(_failures_path(), failures)
+    except OSError as exc:
+        report["errors"].append(f"remove failures not recorded: {exc}")
+    return report

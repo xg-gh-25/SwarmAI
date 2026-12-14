@@ -115,6 +115,10 @@ class TestPathExpansion:
         """An install's saved default "~/.swarm-ai/" adds no second directory."""
         from core.prompt_builder import additional_dirs
         monkeypatch.delenv("SWARM_DATA_DIR", raising=False)
+        # worktree roots inside the data dir (as before a worktree base switch) add nothing
+        data = os.path.join(os.path.expanduser("~"), ".swarm-ai")
+        monkeypatch.setenv("SWARM_WORKTREE_ROOT", os.path.join(data, "worktrees"))
+        monkeypatch.setenv("SWARM_SESSION_WORKTREE_ROOT", os.path.join(data, "session-worktrees"))
         cfg = {"sandbox_additional_write_paths": DEFAULT_CONFIG["sandbox_additional_write_paths"]}
         assert additional_dirs(cfg) == [os.path.join(os.path.expanduser("~"), ".swarm-ai")]
 

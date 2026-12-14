@@ -1304,6 +1304,17 @@
       "saved": "Saved",
       "error": "Could not save the folder"
     },
+    "worktreeBase": {
+      "title": "Worktree folder",
+      "description": "Where SwarmAI keeps the separate copies of a repository that pipeline runs and session worktrees work in. It must not be inside a hidden folder, because some tools skip every file of a repository below one.",
+      "save": "Save",
+      "saved": "Saved. It takes effect at the next start of SwarmAI.",
+      "error": "Could not save the worktree folder",
+      "inEffect": "In use now: {{folder}}",
+      "problem": "The folder you set is not used: {{reason}}",
+      "pending": "The new folder takes effect at the next start of SwarmAI, once these {{count}} worktrees in the old folder are gone:",
+      "nextStart": "The new folder takes effect at the next start of SwarmAI."
+    },
     "inplace": {
       "parent": "Parent folder (optional)",
       "marker": "Marker path",

@@ -291,6 +291,15 @@ async def get_app_configuration():
     return _build_config_response(cfg)
 
 
+@router.get("/worktree-base")
+async def get_worktree_base() -> dict:
+    """Where worktrees live now and, while the setting names another base, why it has not
+    taken effect yet: the setting's problem, or the worktrees still in the old roots
+    (core/worktree_base.status)."""
+    from core.worktree_base import status
+    return await asyncio.to_thread(status)
+
+
 @router.get("/bedrock/models")
 async def list_bedrock_models():
     """Discover callable Claude models from Bedrock (auto-discovery, read-only).
@@ -361,6 +370,16 @@ async def update_app_configuration(request: Request):
         if why:
             raise HTTPException(status_code=422, detail=f"repos_dir: {why}")
         updates["repos_dir"] = value or DEFAULT_REPOS_DIR
+
+    # worktree_base: where worktrees live (core/worktree_base). Empty resets the default;
+    # a base the switch would refuse is refused here too, so the page says why at once.
+    if "worktree_base" in updates:
+        from core.worktree_base import DEFAULT as WT_DEFAULT, refusal as wt_refusal
+        value = (updates["worktree_base"] or "").strip() or WT_DEFAULT
+        why = wt_refusal(value)
+        if why:
+            raise HTTPException(status_code=422, detail=f"worktree_base: {why}")
+        updates["worktree_base"] = value
 
     # worktree_inplace_markers: repositories a pipeline run edits in place
     # (core/run_worktree.repo_for_write). A malformed entry is refused here, never stored

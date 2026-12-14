@@ -1304,6 +1304,17 @@
       "saved": "已保存",
       "error": "目录没能保存"
     },
+    "worktreeBase": {
+      "title": "Worktree 目录",
+      "description": "pipeline run 和 session worktree 各自工作的仓库副本放在这里。它不能在隐藏目录里，因为有些工具会跳过隐藏目录下仓库的全部文件。",
+      "save": "保存",
+      "saved": "已保存，SwarmAI 下次启动时生效。",
+      "error": "worktree 目录没能保存",
+      "inEffect": "现在使用：{{folder}}",
+      "problem": "你设的目录没有启用：{{reason}}",
+      "pending": "等旧目录里这 {{count}} 个 worktree 都收掉后，SwarmAI 下次启动时换到新目录：",
+      "nextStart": "新目录在 SwarmAI 下次启动时生效。"
+    },
     "inplace": {
       "parent": "上级目录（可选）",
       "marker": "标记路径",

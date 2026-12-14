@@ -577,6 +577,33 @@ class TestReposDir:
         assert reset.status_code == 200 and reset.json()["repos_dir"] == "~/SwarmAI-Repos"
 
 
+class TestWorktreeBase:
+    """worktree_base (design 2026-12-14-build-workspace-provider §4.2): checked on write as
+    the switch at start checks it; empty resets the default; GET /worktree-base says where
+    worktrees are now and why a new base has not taken effect."""
+
+    def test_a_bad_base_is_refused_and_empty_resets(self, client: TestClient, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        (tmp_path / "mine").mkdir()
+        bad = client.put("/api/settings", json={"worktree_base": str(tmp_path / ".hidden" / "w")})
+        assert bad.status_code == 422 and "hidden folder" in bad.json()["detail"]
+        assert client.put("/api/settings", json={"worktree_base": "rel/dir"}).status_code == 422
+        good = client.put("/api/settings", json={"worktree_base": str(tmp_path / "mine")})
+        assert good.status_code == 200 and good.json()["worktree_base"] == str(tmp_path / "mine")
+        reset = client.put("/api/settings", json={"worktree_base": ""})
+        assert reset.status_code == 200 and reset.json()["worktree_base"] == "~/SwarmAI"
+        for wrong in (5, ["~/x"]):                     # the type check answers first
+            assert client.put("/api/settings", json={"worktree_base": wrong}).status_code == 422
+
+    def test_the_status_names_the_worktrees_that_keep_the_old_root(self, client: TestClient, tmp_path,
+                                                                    monkeypatch):
+        from config import get_app_data_dir
+        monkeypatch.setenv("HOME", str(tmp_path))
+        (get_app_data_dir() / "worktrees" / "run_abc").mkdir(parents=True)
+        st = client.get("/api/settings/worktree-base").json()
+        assert st["active"] is False and st["pending"][0].endswith("worktrees/run_abc")
+
+
 class TestUiLanguage:
     """ui_language: the app's language, mirrored by the desktop for text the backend writes
     for the person (the Inbox's reason lines and trend titles)."""

@@ -107,7 +107,9 @@ def test_test_lists_the_checks_and_reports_name_them(tmp_path, monkeypatch):
     r.create()
     r.drive(until="test")
     step = r.v1("status")["next"]
-    assert step["brain_checks"] == [{"id": "unit", "command": "pytest -q"}, {"id": "lint", "command": "ruff check ."}]
+    # each named with the repo it runs in (the run's one repo; build workspace design §4.4)
+    assert step["brain_checks"] == [{"id": "unit", "command": "pytest -q", "repo": "repo"},
+                                    {"id": "lint", "command": "ruff check .", "repo": "repo"}]
     assert "unit: `pytest -q`" in step["why"] and '"validation"' in step["why"]
     out = r.v1("stage-complete", "--artifact", r.artifact("report", _rows(
         ("perl -e 'alarm 90; exec @ARGV' .venv/bin/python -m pytest -q", "pass", "unit"),

@@ -75,6 +75,7 @@ export const EXCEPTIONS = [
   { text: 'GB', reason: 'unit symbol after a number' },
   { text: 'v', reason: 'version prefix, as in v2.3.0' },
   { text: '~/SwarmAI-Repos', reason: 'a folder path (placeholder), the same in every language' },
+  { text: '~/SwarmAI', reason: 'the default worktree folder (placeholder), the same in every language' },
   { text: 'streamChat', reason: 'SSE log label in services/chat.ts (a function name in the console, never shown)' },
   { text: 'answer-question', reason: 'SSE log label in services/chat.ts (a route name in the console, never shown)' },
   { text: 'cmd-permission-continue', reason: 'SSE log label in services/chat.ts (a route name in the console, never shown)' },

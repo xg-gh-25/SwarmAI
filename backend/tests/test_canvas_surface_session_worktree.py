@@ -1,7 +1,8 @@
 """Session-worktree files in the Canvas rail (design docs/design/2026-10-26-session-products.md §3.3).
 
-A native session's own worktree lives under ``<app data>/session-worktrees/<name>/<repo>``,
-inside ``~/.swarm-ai``, which ``canvas_noise`` treats as app plumbing. Tested here:
+A native session's own worktree lives under ``<worktree base>/session-worktrees/<name>/<repo>``,
+inside ``~/.swarm-ai`` until the worktree base switches, which ``canvas_noise`` treats as
+app plumbing. Tested here:
 
 - a file in such a worktree gets the kind the same file gets in its main checkout
   (``needs_human_review._classify_kind`` with the repo): code and repo docs are

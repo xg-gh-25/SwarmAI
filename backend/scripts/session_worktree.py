@@ -10,9 +10,13 @@ When another session has uncommitted edits in the same checkout
 
 - create: a new branch ``session/<key>-<name>`` (``session/<name>`` without a session
   id; ``<key>`` = core.app_session_id.session_key) at the main checkout's HEAD, checked
-  out in ``<app data>/session-worktrees/<name>/<repo dir name>``; the dirs the repo
-  declares in ``.swarmai/pipeline.toml`` ``[worktree] link`` are symlinked in
-  (core/run_worktree). The other session's uncommitted edits stay in the main checkout.
+  out in ``<worktree base>/session-worktrees/<name>/<repo dir name>`` (``root()``;
+  core/worktree_base: ``~/SwarmAI`` by default); the dirs the repo declares in
+  ``.swarmai/pipeline.toml`` ``[worktree] link`` are symlinked in (core/run_worktree).
+  The other session's uncommitted edits stay in the main checkout. When a toolkit code
+  host profile matches the repo with a build workspace provider, its build dir is made
+  (core/build_workspace ``ensure_session``) and given as ``build_dirs``; build there.
+  The daemon sweep removes that workspace once the worktree is gone (``land`` keeps it).
 - land: the worktree must have no uncommitted changes; its branch is rebased onto the
   main checkout's current branch, then ``merge --ff-only`` there. A refusal (a conflict,
   named with its unmerged files; a rebase git stopped for another reason, with git's
@@ -31,7 +35,7 @@ When another session has uncommitted edits in the same checkout
   (``_content_in_base``). Never deletes unmerged work.
 
 Output is one JSON object on stdout; exit 0 on success, 1 on a refusal, 2 on bad use.
-Not ``<app data>/worktrees``: that tree belongs to pipeline runs and its sweeper
+Not ``<worktree base>/worktrees``: that tree belongs to pipeline runs and its sweeper
 quarantines anything else.
 """
 from __future__ import annotations
@@ -58,8 +62,13 @@ class Refused(Exception):
 
 
 def root() -> Path:
+    """``<worktree base>/session-worktrees`` (core/worktree_base), or
+    $SWARM_SESSION_WORKTREE_ROOT (tests)."""
     env = os.environ.get("SWARM_SESSION_WORKTREE_ROOT")
-    return Path(os.path.realpath(env)) if env else rw._data_dir() / "session-worktrees"
+    if env:
+        return Path(os.path.realpath(env))
+    from core.worktree_base import session_root
+    return session_root()
 
 
 def _git(cwd, *args, timeout=120.0, env=None):
@@ -117,8 +126,28 @@ def create(repo: str, name: "str | None") -> dict:
         raise Refused((p.stderr or p.stdout).strip()[:500])
     links = rw._link_dependencies(main, path)
     rw._exclude_paths(rw._common_dir(main), links)
-    return {"path": str(path), "branch": branch, "base_branch": base, "main": str(main),
-            "dep_links": links}
+    out = {"path": str(path), "branch": branch, "base_branch": base, "main": str(main),
+           "dep_links": links}
+    built = _build_dirs(path)
+    if built:
+        out["build_dirs"] = built
+    return out
+
+
+def _build_dirs(path: Path) -> "dict | None":
+    """The build dir the toolkit's provider made for the new worktree ({repo: {"build_dir"} |
+    {"reason"}}), or None when no provider matches its repo. Never fails create: a failure
+    is the repo's reason, and ``scripts.build_workspace ensure`` tries again."""
+    try:
+        from core import build_workspace
+        res = build_workspace.ensure_session(path)
+    except Exception as exc:  # noqa: BLE001 — the worktree is made either way
+        return {path.name: {"reason": f"no build directory: {type(exc).__name__}: {exc}"[:200]}}
+    if res.get("busy"):
+        return {path.name: {"reason": res.get("note") or "another ensure is running"}}
+    rows = res.get("repos") or {}
+    return {name: {k: v for k, v in row.items() if k in ("build_dir", "reason")}
+            for name, row in rows.items()} or None
 
 
 def _own_worktree(path: str) -> "tuple[Path, Path, str]":

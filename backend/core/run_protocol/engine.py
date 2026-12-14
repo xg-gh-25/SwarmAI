@@ -630,7 +630,11 @@ class RunEngine:
                         **({"project_agent": {"policies": [str(r) for r in project_agent.get("policies") or []],
                                               # the kind of work and its checks (TEST, REPORT)
                                               **({"mode": str(project_agent["mode"]),
-                                                  "checks": [{"id": str(c["id"]), "command": str(c["command"])}
+                                                  # repo / cwd: where each runs (build
+                                                  # workspace design §4.4)
+                                                  "checks": [{"id": str(c["id"]), "command": str(c["command"]),
+                                                              **{k: str(c[k]) for k in ("repo", "cwd")
+                                                                 if c.get(k)}}
                                                              for c in project_agent.get("checks") or []]}
                                                  if project_agent.get("mode") else {})}}
                            if isinstance(project_agent, Mapping) else {}),
@@ -2968,8 +2972,8 @@ class RunEngine:
 
     def brain_checks(self) -> list[dict[str, str]]:
         """The checks of the Brain's kind of work recorded at create (``[{"id",
-        "command"}]``); [] for a run without one (design 2026-11-09-project-agent-contract
-        §3.2)."""
+        "command"[, "repo"][, "cwd"]}]``, core/project_agent.mode_checks); [] for a run
+        without one (design 2026-11-09-project-agent-contract §3.2)."""
         agent = self.contract.get("project_agent")
         if not isinstance(agent, Mapping):
             return []

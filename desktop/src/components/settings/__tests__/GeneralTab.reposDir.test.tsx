@@ -18,6 +18,9 @@ vi.mock('../../../services/settings', () => ({
     updateAPIConfiguration: (...a: unknown[]) => mockUpdate(...a),
   },
 }));
+vi.mock('../../../services/worktreeBase', () => ({
+  worktreeBaseService: { status: () => new Promise(() => {}), save: vi.fn() },
+}));
 vi.mock('../../../contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: 'dark', setTheme: vi.fn(), accentColor: 'blue', setAccentColor: vi.fn() }),
   ACCENT_PRESETS: [],

@@ -22,6 +22,10 @@ A profile is data; the one command it may carry is its toolkit's own (``delivery
           readback: "bin/review-readback"
         inplace_markers:                   # optional: the shape of worktree_inplace_markers
           - {parent: src, marker: ../workspace.cfg}
+        workspace:                         # optional: a build workspace provider
+          prepare: "bin/ws-provider prepare"
+          list: "bin/ws-provider list"
+          remove: "bin/ws-provider remove"
 
 ``delivery`` is SHIP's command delivery for every repository whose origin matches the
 profile (core/ship_policy ``delivery``, core/ship_engine "Delivery by command"), so such a
@@ -34,9 +38,18 @@ used as written, as a person-set command is. Both lines are checked as the perso
 delivery commands are (``ship_policy._command_value``). ``inplace_markers`` makes a
 repository whose origin matches the profile edited in place exactly as the same markers in
 the app config's ``worktree_inplace_markers`` would (core/run_worktree ``_marker_hit``),
-checked by the same parser (``run_worktree.parse_inplace_markers``). Both are read when
-they are used, unlike ``kind`` and ``delivery_contract``: the toolkit is the person's and
-no agent writes it, so what it declares carries the person's decision.
+checked by the same parser (``run_worktree.parse_inplace_markers``). ``workspace`` names
+the toolkit's build workspace provider for every repository whose origin matches: three
+command lines (``prepare``, ``list``, ``remove``) resolved and checked exactly as
+``delivery``'s are, that ``core/build_workspace`` runs so a build system that wants its
+packages inside a workspace of its own can build a run's or a session's worktree (design
+docs/design/2026-12-14-build-workspace-provider.md). The product reads nothing of the
+build system: the binding's ``delivery_contract`` is passed to the provider as it is. A
+release that does not know ``workspace`` refuses the whole profile file (``extra``
+forbidden), so a toolkit writes it only once its installs run a release that knows it.
+All three are read when they are used, unlike ``kind`` and ``delivery_contract``: the
+toolkit is the person's and no agent writes it, so what it declares carries the person's
+decision.
 
 ``hosts`` is matched with the same rule as the user's private host patterns
 (``core.task_spec._private_host``: an fnmatch pattern, or a bare name covering itself and
@@ -67,7 +80,7 @@ a command line or leaves the toolkit, or an in-place marker the parser refuses, 
 no binding is written (bind reports why), since a binding written with the wrong delivery
 rule is worse than none.
 
-Public: ``Profile``, ``ProfileDelivery``, ``ProfileError``, ``internal_profiles_dir()``,
+Public: ``Profile``, ``ProfileDelivery``, ``ProfileWorkspace``, ``ProfileError``, ``internal_profiles_dir()``,
 ``PUBLIC_PROFILES``, ``load_profiles()``, ``match(clone) -> Profile``,
 ``for_origin(origin) -> Optional[Profile]``.
 """
@@ -123,6 +136,22 @@ class ProfileDelivery(BaseModel):
     readback: str = Field(min_length=1)
 
 
+class ProfileWorkspace(BaseModel):
+    """A build workspace provider a profile gives every repository it matches: its
+    ``prepare``, ``list`` and ``remove`` command lines (core/build_workspace runs them), as
+    written in the profile file; ``_internal_profiles`` resolves a toolkit-relative first
+    word as for ``delivery``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prepare: str = Field(min_length=1)
+    list: str = Field(min_length=1)
+    remove: str = Field(min_length=1)
+
+    def lines(self) -> "tuple[tuple[str, str], ...]":
+        return (("prepare", self.prepare), ("list", self.list), ("remove", self.remove))
+
+
 class Profile(BaseModel):
     """One code host profile. An empty ``hosts`` matches every clone (the default)."""
 
@@ -133,6 +162,7 @@ class Profile(BaseModel):
     kind: Literal["internal", "external"]
     delivery_contract: ContractTemplate
     delivery: Optional[ProfileDelivery] = None
+    workspace: Optional[ProfileWorkspace] = None
     #: ``{parent, marker}`` objects, the shape of ``worktree_inplace_markers``
     inplace_markers: list[dict] = Field(default_factory=list)
 
@@ -164,7 +194,8 @@ PUBLIC_PROFILES: tuple[Profile, ...] = (
 
 
 #: the last profiles a directory loaded to: (directory, each file's name, inode, mtime and
-#: size) -> (profiles, the state of each program their deliveries name). Only a load that
+#: size) -> (profiles, the state of each program their deliveries and workspace providers
+#: name). Only a load that
 #: worked is kept (a broken file is read again each time, so its fix is seen at once), and
 #: it is used only while every program it resolved is still the same file
 #: (``_programs``): a program removed or replaced reads the folder again, which refuses it.
@@ -188,8 +219,15 @@ def _signature(directory: Path) -> Optional[tuple]:
         return None
 
 
+def _command_lines(p: Profile) -> "list[str]":
+    """Every command line *p* carries: its delivery's and its workspace provider's."""
+    out = [] if p.delivery is None else [p.delivery.deliver, p.delivery.readback]
+    return out + ([] if p.workspace is None else [line for _w, line in p.workspace.lines()])
+
+
 def _programs(profiles: "list[Profile]", toolkit: Path) -> "Optional[tuple]":
-    """The state of each absolute program the profiles' deliveries start with, or None when
+    """The state of each absolute program the profiles' deliveries and workspace providers
+    start with, or None when
     one inside *toolkit* (a toolkit-relative program ``_toolkit_command`` resolved) is no
     longer a file at its own resolved path (removed, or it or a folder on its way became a
     link): such a load is never kept, so the next read checks it again. A program outside
@@ -199,9 +237,7 @@ def _programs(profiles: "list[Profile]", toolkit: Path) -> "Optional[tuple]":
     root = os.path.realpath(str(toolkit)).rstrip(os.sep) + os.sep
     out = []
     for p in profiles:
-        if p.delivery is None:
-            continue
-        for line in (p.delivery.deliver, p.delivery.readback):
+        for line in _command_lines(p):
             first = shlex.split(line)[0]
             if not os.path.isabs(first):
                 continue
@@ -273,19 +309,24 @@ def _check_markers(prof: Profile, fname: str) -> None:
 
 
 def _resolved(prof: Profile, fname: str, toolkit: Path) -> Profile:
-    """*prof* with its delivery's toolkit-relative first words made absolute (the module
-    doc's ``delivery``). ProfileError for a delivery on a profile that is not internal, a
-    line that is not a command line, or a path that leaves *toolkit* or names no file."""
-    if prof.delivery is None:
-        return prof
-    if prof.kind != "internal":
-        raise ProfileError(f"code host profile {prof.name!r} in {fname}: only a kind: internal "
-                           "profile may declare a delivery")
-    lines = {}
-    for what, line in (("deliver", prof.delivery.deliver), ("readback", prof.delivery.readback)):
-        lines[what] = _toolkit_command(line, f"{what} command", toolkit,
-                                       f"code host profile {prof.name!r} in {fname}")
-    return prof.model_copy(update={"delivery": ProfileDelivery(**lines)})
+    """*prof* with its delivery's and workspace provider's toolkit-relative first words made
+    absolute (the module doc's ``delivery`` and ``workspace``). ProfileError for a delivery
+    on a profile that is not internal, a line that is not a command line, or a path that
+    leaves *toolkit* or names no file."""
+    where = f"code host profile {prof.name!r} in {fname}"
+    update: dict = {}
+    if prof.delivery is not None:
+        if prof.kind != "internal":
+            raise ProfileError(f"{where}: only a kind: internal profile may declare a delivery")
+        update["delivery"] = ProfileDelivery(**{
+            what: _toolkit_command(line, f"{what} command", toolkit, where)
+            for what, line in (("deliver", prof.delivery.deliver),
+                               ("readback", prof.delivery.readback))})
+    if prof.workspace is not None:
+        update["workspace"] = ProfileWorkspace(**{
+            what: _toolkit_command(line, f"workspace {what} command", toolkit, where)
+            for what, line in prof.workspace.lines()})
+    return prof.model_copy(update=update) if update else prof
 
 
 def _toolkit_command(line: str, what: str, toolkit: Path, where: str) -> str:

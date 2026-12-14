@@ -5,13 +5,15 @@
  * workspace (`repos_dir`) is where `artifact_cli bind --url` clones a Brain's code
  * repository (backend core/repo_placement.py). The in-place markers
  * (`worktree_inplace_markers`) are edited in the Human settings tab with the other
- * settings only the person may change (HumanSettingsTab, InplaceMarkersEditor).
+ * settings only the person may change (HumanSettingsTab, InplaceMarkersEditor). The
+ * worktree folder (`worktree_base`) is its own section (WorktreeBaseSection).
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingsService } from '../../services/settings';
 import { useTheme, ACCENT_PRESETS } from '../../contexts/ThemeContext';
 import { LANGUAGE_STORAGE_KEY } from '../../i18n';
+import WorktreeBaseSection from './WorktreeBaseSection';
 
 export default function GeneralTab() {
   const { t, i18n } = useTranslation();
@@ -122,6 +124,9 @@ export default function GeneralTab() {
           </p>
         )}
       </section>
+
+      {/* Worktree folder */}
+      <WorktreeBaseSection />
 
       {/* Accent Color */}
       <section className="bg-[var(--color-card)] rounded-lg p-6 border border-[var(--color-border)]">

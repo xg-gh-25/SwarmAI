@@ -193,7 +193,76 @@ def next_step(engine, *, previous_stage: str | None = None,
     out = _next_step(engine, previous_stage=previous_stage, dispatched=dispatched)
     if out.get("status") == "active" and out.get("stage") in _CODE_STAGES:
         _note_left_out(engine, out)
+        _note_build_dirs(engine, out)
     return out
+
+
+def _build_dirs(engine) -> dict[str, dict]:
+    """{repo: {"build_dir"} | {"reason"}} the run's build workspace provider recorded
+    (core/build_workspace ``run_build_dirs``); {} when none is recorded or it cannot be read."""
+    if not hasattr(engine, "run_dir") or not hasattr(engine, "contract"):
+        return {}
+    try:
+        from core import build_workspace
+        return build_workspace.run_build_dirs(engine)
+    except Exception as exc:  # noqa: BLE001 — information, never the step's failure
+        logger.warning("next_step: build dirs of %s not read (%s)", getattr(engine, "run_id", "?"),
+                       type(exc).__name__)
+        return {}
+
+
+def _note_build_dirs(engine, out: dict[str, Any]) -> None:
+    """Each repository's build dir (design 2026-12-14-build-workspace-provider §4.3), or why
+    it has none. A repository without one blocks nothing: a check that needs it is
+    reported not run, with that reason; the next command tries ``ensure`` again."""
+    dirs = _build_dirs(engine)
+    if not dirs:
+        return
+    out["build_dirs"] = {name: row.get("build_dir") for name, row in sorted(dirs.items())}
+    for name, row in sorted(dirs.items()):
+        if row.get("build_dir"):
+            out["why"] = (out.get("why") or "") + (
+                f" {name}'s build directory is {row['build_dir']}: run its builds and checks "
+                "there (the build system finds its workspace only from that path).")
+        else:
+            out["why"] = (out.get("why") or "") + (
+                f" {name} has no build directory: {row.get('reason')}. A check that needs one "
+                "is reported not run with that reason. A pipeline command tries again (twice "
+                "per stage at most); to try now: "
+                f'`"$SWARM_BACKEND_BIN" py -m scripts.build_workspace ensure --run '
+                f"{engine.run_id} --project {engine.project}`.")
+
+
+def _placed_checks(engine, checks: list[dict[str, str]]) -> list[dict[str, str]]:
+    """*checks* with the repository each runs in (its declared ``repo``, else the run's only
+    repository) and, when that repository has a build dir, ``build_dir``: the check then
+    runs there and its ``cwd`` is taken from it (design 2026-12-14-build-workspace-provider
+    §4.4)."""
+    repos = list((getattr(engine, "contract", None) or {}).get("expected_repos") or [])
+    dirs = _build_dirs(engine)
+    out = []
+    for c in checks:
+        c = dict(c)
+        repo = c.get("repo") or (repos[0] if len(repos) == 1 else None)
+        if repo:
+            c["repo"] = repo
+            bd = (dirs.get(repo) or {}).get("build_dir")
+            if bd:
+                c["build_dir"] = bd
+        out.append(c)
+    return out
+
+
+def _check_text(c: dict[str, str]) -> str:
+    where = []
+    if c.get("repo"):
+        where.append(f"repo {c['repo']}")
+    if c.get("build_dir"):
+        where.append(f"run in {c['build_dir']}"
+                     + (f", cwd {c['cwd']} from there" if c.get("cwd") else ""))
+    elif c.get("cwd"):
+        where.append(f"cwd {c['cwd']}")
+    return f"{c['id']}: `{c['command']}`" + (f" ({'; '.join(where)})" if where else "")
 
 
 def _note_left_out(engine, out: dict[str, Any]) -> None:
@@ -522,6 +591,7 @@ def _note_test_checks(engine, out: dict[str, Any]) -> None:
     run's worktree (``_work_order``); else the Brain's checks for the run's kind of work
     (design 2026-11-09-project-agent-contract §3.2), listed, never required."""
     brain_checks = engine.brain_checks() if hasattr(engine, "brain_checks") else []
+    brain_checks = _placed_checks(engine, brain_checks) if brain_checks else []
     order = _work_order(engine)
     if order is not None:
         # the order's checks are the verification of record, run once on this tree (the
@@ -541,7 +611,7 @@ def _note_test_checks(engine, out: dict[str, Any]) -> None:
     elif brain_checks:
         out["brain_checks"] = brain_checks
         out["why"] += (f". The Brain's checks for {engine.brain_mode()}, run the ones this "
-                       "change touches: " + "; ".join(f"{c['id']}: `{c['command']}`" for c in brain_checks)
+                       "change touches: " + "; ".join(_check_text(c) for c in brain_checks)
                        + '. Give a command that runs one "validation": "<its id>"; the REPORT '
                        "lists each check as its result or not run")
 
