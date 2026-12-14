@@ -1185,11 +1185,29 @@ async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
     await _nav(_bot_or_404, bot_id)
     from core.bots import store
     await _nav(store.set_paused, bot_id, paused)
+    if not paused:
+        await _catch_up(bot_id)
     from core.bots.templates import INBOX_BOT
     checking = await _check_homes([bot_id])
     # the card answered is the list's card: the Inbox Bot's count reads the Inbox's replies
     replies = await _reply_threads() if bot_id == INBOX_BOT else []
     return await _nav(_card, bot_id, checking, _reply_keys(replies))
+
+
+async def _catch_up(bot_id: str) -> None:
+    """Wake a resumed Bot once on each input it wakes on: what came in while it was
+    paused or stopped for failing wakes was reported by the inputs then and is not
+    reported again, so without this it waits for the next new item. A wake reads its own
+    cursor, so one with nothing new is quiet. Never raises: the resume stands."""
+    from core.bots import triggers
+    from core.bots.definition import load_bot
+    try:
+        defn = await _nav(load_bot, _workspace(), bot_id)
+        for kind in defn.inputs:
+            if defn.wakes_on_input(kind):
+                triggers.request_wake(bot_id, {"kind": "input", "value": kind})
+    except Exception:  # noqa: BLE001 — a Bot that cannot be read is not woken; it was resumed
+        logger.warning("bots: %s resumed, not woken", bot_id, exc_info=True)
 
 
 @router.post("/{bot_id}/pause")

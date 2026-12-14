@@ -92,6 +92,29 @@ def test_the_person_changes_a_bot_and_reads_its_page(client):
     assert c.put("/api/bots/brain-visibility/Alpha", json={"visibility": "public"}).status_code == 422
 
 
+def test_resuming_a_bot_wakes_it_once_on_each_input_it_wakes_on(client, monkeypatch):
+    """What came in while a Bot was paused or stopped was reported by its inputs then and
+    is not reported again: resuming wakes it once per input it wakes on, pausing never."""
+    from core.bots import triggers
+    from core.bots.definition import load_bot
+    c, ws = client
+    woken = []
+    monkeypatch.setattr(triggers, "request_wake", lambda bot_id, trigger, hosted=False: woken.append((bot_id, trigger)))
+    defn = load_bot(ws, BOT)
+    expected = [(BOT, {"kind": "input", "value": k}) for k in defn.inputs if defn.wakes_on_input(k)]
+    assert expected, "the fixture Bot wakes on an input"
+    assert c.post(f"/api/bots/{BOT}/pause").status_code == 200
+    assert woken == []
+    assert c.post(f"/api/bots/{BOT}/resume").status_code == 200
+    assert woken == expected
+    # a wake that cannot be requested leaves the resume standing
+    def broken(*_a, **_k):
+        raise RuntimeError("no loop")
+    monkeypatch.setattr(triggers, "request_wake", broken)
+    c.post(f"/api/bots/{BOT}/pause")
+    assert c.post(f"/api/bots/{BOT}/resume").status_code == 200 and not store.is_paused(BOT)
+
+
 def test_a_non_local_bot_page_says_why(tmp_path, monkeypatch):
     bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
     app = FastAPI()
