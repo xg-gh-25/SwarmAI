@@ -1,7 +1,8 @@
 /**
  * Settings page tab layout wrapper (design docs/design/2026-11-01-settings-account-merge.md §3).
  *
- * 7 tabs: General, Swarm AWS Account (the one AWS account: sign-in, main region,
+ * 8 tabs: General, Human settings (every standing setting only the person may change, in
+ * one place: HumanSettingsTab), Swarm AWS Account (the one AWS account: sign-in, main region,
  * capabilities, Hive count, Hives left in other accounts), LLM Models (how the model is
  * called and which model), Channels, Backup, System, About. The old Hive Accounts tab moved
  * into Swarm AWS Account; Core Engine and the runtime Capabilities readout were removed
@@ -13,6 +14,7 @@ import { Tabs } from '../overlay';
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import GeneralTab from './GeneralTab';
+import HumanSettingsTab from './HumanSettingsTab';
 import AIModelsTab from './AIModelsTab';
 import ChannelsTab from './ChannelsTab';
 import SystemTab from './SystemTab';
@@ -28,6 +30,7 @@ import BackupTab from './BackupTab';
  */
 const ALL_TABS = [
   { id: 'general', labelKey: 'ui.SettingsTabs.general', icon: 'settings', width: '4xl' as const },
+  { id: 'human-settings', labelKey: 'settings.human.title', icon: 'person', width: '4xl' as const },
   { id: 'aws-account', labelKey: 'settings.awsAccount.title', icon: 'account_circle', width: '4xl' as const },
   { id: 'ai-models', labelKey: 'settings.modelProvider.heading', icon: 'smart_toy', width: '4xl' as const },
   { id: 'channels', labelKey: 'nav.channels', icon: 'forum', width: '4xl' as const },
@@ -82,6 +85,7 @@ export default function SettingsTabs({ initialTab }: SettingsTabsProps) {
           const content = (
             <>
               {activeTab === 'general' && <GeneralTab />}
+              {activeTab === 'human-settings' && <HumanSettingsTab />}
               {activeTab === 'aws-account' && <AwsAccountTab />}
               {activeTab === 'ai-models' && <AIModelsTab />}
               {activeTab === 'channels' && <ChannelsTab />}

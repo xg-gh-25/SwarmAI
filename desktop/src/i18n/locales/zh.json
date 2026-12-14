@@ -1305,14 +1305,12 @@
       "error": "目录没能保存"
     },
     "inplace": {
-      "title": "就地编辑",
-      "description": "与标记匹配的仓库由 pipeline run 就地编辑，不放进它自己的 worktree。用于 run 无法复制的构建系统工作区。",
       "parent": "上级目录（可选）",
       "marker": "标记路径",
       "parentRow": "上级目录，第 {{n}} 行",
       "parentPlaceholder": "可选",
       "markerRow": "标记路径，第 {{n}} 行",
-      "markerPlaceholder": "../../packageInfo",
+      "markerPlaceholder": "../../workspace.cfg",
       "remove": "移除",
       "removeRow": "移除第 {{n}} 行",
       "rowProblem": "第 {{n}} 行：{{why}}",
@@ -1320,8 +1318,139 @@
       "save": "保存",
       "saved": "已保存",
       "error": "标记没能保存",
-      "loadError": "没能读取当前的标记",
       "empty": "没有标记：每个 pipeline run 都在自己的 worktree 里工作。"
+    },
+    "human": {
+      "title": "只有你能改",
+      "intro": "这些只有你能改。SwarmAI 的 agent 能读，但永远改不了：它们决定 SwarmAI 能替你做什么。",
+      "loading": "正在读取你的设置…",
+      "loadError": "没能读取你的设置。",
+      "isDefault": "默认",
+      "fromToolkit": "来自你的内部工具包",
+      "change": "修改",
+      "save": "保存",
+      "cancel": "取消",
+      "fileNote": "在 {{file}} 里自己设置 {{key}}；没有按钮能改它。",
+      "groupProblem": "这一组有一部分没能读取：{{why}}",
+      "noRepositories": "还没有绑定到 Brain 或 SHIP 知道的仓库。",
+      "group": {
+        "delivery": {
+          "title": "交付和推送",
+          "description": "每个仓库：SwarmAI 是否自己把落地的改动发出去，以及怎么发。"
+        },
+        "running": {
+          "title": "运行工作",
+          "description": "内部仓库从哪里来，以及 pipeline run 怎么编辑它们。"
+        },
+        "hives": {
+          "title": "Hive",
+          "description": "接活的机器：Elastic Workers、常驻 Hive 和 SSH 机器。"
+        },
+        "aws": {
+          "title": "AWS 账号",
+          "description": "SwarmAI 登录的账号。"
+        },
+        "bots": {
+          "title": "Bot",
+          "description": "每个 Bot 能自己做什么，以及 Bot 能带上哪些 Brain。"
+        },
+        "inbox": {
+          "title": "收件箱",
+          "description": "收件箱替你读取的渠道。"
+        }
+      },
+      "row": {
+        "ship_grant": "自己发出",
+        "ci_command": "读取 CI",
+        "delivery": "交付方式",
+        "internal_toolkit_dir": "内部工具包",
+        "toolkit_profiles": "内部代码托管",
+        "worktree_inplace_markers": "就地编辑",
+        "hive_elastic_standby": "Elastic Workers 待命",
+        "hive_elastic_account": "Elastic Workers 账号",
+        "hive_agentcore_image": "Elastic Workers 镜像",
+        "hive_fleet": "常驻 Hive",
+        "ssh_machine": "接的活",
+        "aws_account": "账号",
+        "bot_policy": "自己做的事",
+        "bot_paused": "状态",
+        "brain_visibility": "Bot 可分享的 Brain",
+        "inbox_source": "读取"
+      },
+      "grant": {
+        "auto": "是，检查通过之后",
+        "off": "否",
+        "fromToolkit": "默认来自你的内部工具包：作为代码评审发出，由评审人批准。",
+        "switch": "自己发出 {{name}}"
+      },
+      "ci": {
+        "githubActions": "GitHub Actions",
+        "placeholder": "读取 CI 的命令（留空：GitHub Actions）"
+      },
+      "delivery": {
+        "push": "git push",
+        "command": "代码评审",
+        "invalid": "不交付：设置无法使用",
+        "invalidWhy": "修好之前 SwarmAI 不会交付任何内容：{{why}}",
+        "fromToolkit": "命令来自你的内部工具包。",
+        "person": "你为这个仓库设置的；它优先于工具包。",
+        "useToolkit": "改用工具包的交付方式"
+      },
+      "visibility": {
+        "label": "Bot 可以把 {{brain}} 带给谁",
+        "ownerOnly": "只对你",
+        "internalOk": "你和组织内的人",
+        "description": "Bot 回答你以外的人时，只用标记为组织内可用的 Brain。"
+      },
+      "toolkit": {
+        "installed": "已安装",
+        "notInstalled": "未安装",
+        "noProfiles": "没有声明",
+        "delivers": "作为代码评审交付",
+        "noDelivery": "没有声明交付方式",
+        "inPlace": "就地编辑",
+        "filesNote": "由 {{file}} 里的文件声明，只有你会编辑它们。"
+      },
+      "on": {
+        "hive_elastic_standby": "开",
+        "bot_paused": "已暂停",
+        "inbox_source": "是"
+      },
+      "off": {
+        "hive_elastic_standby": "关",
+        "bot_paused": "运行中",
+        "inbox_source": "否"
+      },
+      "elastic": {
+        "noAccount": "已连接的账号",
+        "releasedImage": "发布的镜像"
+      },
+      "fleet": {
+        "count_one": "保留 {{count}} 个 Hive",
+        "count_other": "保留 {{count}} 个 Hive",
+        "none": "不保留"
+      },
+      "ssh": {
+        "anyTask": "任何任务",
+        "onlyNamed": "只接需要内网或点名它的任务",
+        "private": "能访问内网"
+      },
+      "aws": {
+        "none": "未连接"
+      },
+      "bot": {
+        "noPolicy": "尚未启用",
+        "automatic": "自己做：",
+        "nothingAutomatic": "不自己做：每个动作都等你"
+      },
+      "open": {
+        "swarm-out-settings": "在 Swarm Out 里打开",
+        "aws-account": "打开 AWS 账号",
+        "bot-settings": "打开 Bot 的设置"
+      },
+      "markers": {
+        "note": "用于工具包没有声明的目录结构。内部代码托管上的仓库在这里什么都不用设。"
+      }
     },
     "accent": {
       "title": "强调色",
@@ -4042,7 +4171,7 @@
       "botVisibility": "Bot 可以把这个 Brain 的知识用在",
       "visibilityOwner": "只对你",
       "visibilityInternal": "你和组织内的人",
-      "visibilityNotSaved": "没有保存：{{reason}}"
+      "visibilityChange": "在“只有你能改”里修改"
     },
     "AboutTab": {
       "checking": "检查中...",
@@ -6791,8 +6920,6 @@
   },
   "ship": {
     "question": "改动落地后，自动推送 {{name}}？",
-    "yes": "是，自动发布",
-    "notNow": "暂不",
     "switch": "自动发布",
     "offState": "已关闭：SwarmAI 不会推送",
     "noPassYet": "还没推送过",
@@ -6823,21 +6950,8 @@
     "ciDefault": "CI：GitHub Actions",
     "ciCommand": "CI：{{command}}",
     "ciTitle": "读取 CI 的命令",
-    "ciPlaceholder": "读取 CI 的命令（留空：GitHub Actions）",
-    "save": "保存",
-    "cancel": "取消",
     "scannersMissing": "在这些扫描程序可用之前，SHIP 会暂停每次推送：{{names}}。",
     "scannersUnknown": "未知",
-    "deliveryTitle": "落地的改动如何交付",
-    "deliveryPush": "交付：git push",
-    "deliveryCommand": "交付：命令（代码评审）",
-    "deliveryInvalidShort": "交付：设置无效",
-    "deliveryOptionPush": "git push",
-    "deliveryOptionCommand": "命令（代码评审）",
-    "deliverPlaceholder": "交付命令",
-    "deliverHint": "会在末尾追加 <description file> <origin>..<tip>；最后一行标准输出打印评审的引用。",
-    "readbackPlaceholder": "回读命令",
-    "readbackHint": "会在末尾追加 <ref> <range>（评审的引用和 <origin>..<tip> 范围）；打印 JSON {state, description, commits}。",
     "deliveryInvalid": "交付设置无效，SHIP 不会交付任何内容：{{why}}",
     "deliveryInvalidNoWhy": "交付设置无效，SHIP 不会交付任何内容。",
     "chip": {
@@ -6848,6 +6962,10 @@
       "ci_running": "CI 运行中",
       "shipped": "CI 通过，已发布",
       "ci_red": "CI 失败（负责人在处理）"
-    }
+    },
+    "onState": "自动发布，检查通过之后",
+    "fromToolkit": "作为代码评审发出（你的内部工具包）",
+    "decide": "在“只有你能改”里决定",
+    "change": "在“只有你能改”里修改"
   }
 }

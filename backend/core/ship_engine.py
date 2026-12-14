@@ -125,8 +125,12 @@ a pass applies them (no model decides any of them):
   config and hooks (no ``core.hooksPath`` override: the ``pre-push`` hook runs), then
   ``ship_ledger.record_push``.
 - **Delivery by command** (``_deliver``), in place of floor 1 for a repository the person
-  set to ``delivery: command`` (core/ship_policy ``delivery``; a code host that takes a
-  code review, not a push). Every floor above still applies but ancestry: the landed
+  set to ``delivery: command``, or whose origin matches a code host profile of the person's
+  internal toolkit that declares a ``delivery`` and that the person set no delivery for
+  (core/ship_policy ``delivery``, core/code_host_profiles; a code host that takes a code
+  review, not a push). Such a toolkit repository's grant defaults to ``auto``
+  (``ship_policy.ship_grant``; the person's ``off`` wins), so ``ship_ledger.refresh_all``
+  passes over it with no setting at all. Every floor above still applies but ancestry: the landed
   work is rebased onto origin instead of waiting for a merge landing. Landings already
   delivered (``delivered`` in the ledger) are never delivered again. The grant and the
   delivery setting are read again right before anything is sent (a repository switched
@@ -146,7 +150,9 @@ a pass applies them (no model decides any of them):
   messages, oldest first, are written to a file, which must exist and hold text;
   (c) **deliver**: ``deliver_command <file> <origin>..<tip>`` runs in the person's
   checkout with the person's environment and prints the review's reference (one word) as
-  its last line. It creates the branch's review, or updates the open one it made before:
+  its last line. Its environment carries ``SWARM_DELIVERY_REVIEWERS`` (``_reviewers``):
+  the comma-separated reviewers of the repository's binding (``delivery_contract.reviewers``,
+  else its Brain's ``default_reviewers``); with none it is unset. It creates the branch's review, or updates the open one it made before:
   which review that is, is the command's own knowledge, never handed to it from a file
   (nothing SHIP read from its ledger, which a session can write, reaches a command); (d) **readback**: ``readback_command
   <ref> <origin>..<tip>`` prints one JSON object ``{state, description, commits}``,
@@ -1069,7 +1075,9 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     by_command = deliv["method"] == "command"
     if deliv["method"] == "invalid":
         # a setting SHIP cannot use delivers nothing, by any method (never a push instead)
-        why = f"the person's delivery setting for this repository cannot be used: {deliv['why']}"
+        whose = ("the internal toolkit's delivery" if deliv.get("source") == "toolkit"
+                 else "the person's delivery setting")
+        why = f"{whose} for this repository cannot be used: {deliv['why']}"
         facts.update(outcome="delivery_failed", why=why,
                      delivery=_failure("settings", why, facts, [], None))
         return _done(real, branch, facts)
@@ -1471,6 +1479,41 @@ def _readback_problem(out: bytes, written: str, desc: Path, commits: "list[str]"
     return None
 
 
+#: the deliver command's environment variable naming the review's reviewers
+REVIEWERS_ENV = "SWARM_DELIVERY_REVIEWERS"
+
+
+def _reviewers(real: Path) -> "list[str]":
+    """The reviewers of the binding whose worktree is *real* (the first Brain, by name, that
+    binds it): its ``delivery_contract.reviewers``, else its Brain's ``default_reviewers``;
+    [] when there are none or no binding names *real*. A Brain whose bindings.yaml cannot
+    be read is passed over. The binding is a file agents edit, so this decides only whom the
+    review asks: by design (core/ship_policy, "A toolkit default"), what is sent is a code
+    review that still waits on a person's approval on the code host, and an owner session
+    that could edit the binding can already run the deliver command itself."""
+    from config import get_swarmws
+    from core.ddd_bindings import load_bindings
+    projects = Path(os.path.realpath(str(get_swarmws()))) / "Projects"
+    if not projects.is_dir():
+        return []
+    for project in sorted(projects.iterdir()):
+        f = project / "bindings.yaml"
+        if not f.is_file():
+            continue
+        try:
+            doc = load_bindings(f)
+        except Exception as e:  # noqa: BLE001 — one bad Brain never stops the others
+            logger.debug("ship_engine: %s unreadable (%s)", f, type(e).__name__)
+            continue
+        for b in doc.bindings:
+            if not b.worktree or Path(os.path.realpath(os.path.expanduser(b.worktree))) != real:
+                continue
+            if b.delivery_contract.reviewers is not None:
+                return list(b.delivery_contract.reviewers)
+            return list(doc.default_reviewers or [])
+    return []
+
+
 def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dict:
     """Deliver ``origin..sha`` by the person's commands (module doc, steps a-d):
     ``{"ok": True, review, origin, tip, commits}`` or ``{"ok": False, step, why, review,
@@ -1519,6 +1562,10 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dic
             return fail("deliver", "the delivery commands are not command lines")
         # (c) deliver: the person's command, with the file and the range as its last words
         env = _env()
+        env.pop(REVIEWERS_ENV, None)
+        reviewers = _reviewers(real)
+        if reviewers:
+            env[REVIEWERS_ENV] = ",".join(reviewers)
         out_b, why = _run_command(deliver, real, DELIVER_TIMEOUT_S, env, base / "deliver.out")
         if why:
             return fail("deliver", f"the deliver command {why}", ran=True)
@@ -1528,7 +1575,9 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dic
             return fail("deliver", "the deliver command did not print the review's reference "
                                    "(one word) as its last line", ran=True)
         # (d) read it back: published, its description the text, every delivered commit
-        out_b, why = _run_command([*readback, ref, rng], real, READBACK_TIMEOUT_S, _env(),
+        rb_env = _env()
+        rb_env.pop(REVIEWERS_ENV, None)
+        out_b, why = _run_command([*readback, ref, rng], real, READBACK_TIMEOUT_S, rb_env,
                                   base / "readback.out")
         if why:
             return fail("readback", f"the readback command {why}", ref, True)
@@ -1767,7 +1816,8 @@ def set_delivery(caller: Caller, repo_hint: "str | Path", method: str,
                  readback_command: Optional[str] = None) -> dict:
     """The person sets how the bound repository *repo_hint*'s landings are delivered
     (``ship_policy.set_delivery``): ``push``, or ``command`` with the deliver and readback
-    commands (module doc, "Delivery by command")."""
+    commands (module doc, "Delivery by command"), or ``default`` to clear the person's
+    setting (the internal toolkit's delivery applies again where a profile declares one)."""
     caller_identity.require_person(caller, "setting how a repository's landings are delivered")
     real, branch = bound_for(repo_hint)
     ship_policy.set_delivery(caller, real, method, deliver_command, readback_command)
@@ -1775,8 +1825,9 @@ def set_delivery(caller: Caller, repo_hint: "str | Path", method: str,
 
 
 def status(repo_hint: "str | Path") -> dict:
-    """The grant, the person's CI reader command, how landings are delivered
-    (``delivery``: ``ship_policy.delivery``), whether the scan programs can start here
+    """The grant (``ship``) and where it comes from (``grant_source``:
+    ``ship_policy.grant_source``), the person's CI reader command, how landings are delivered
+    (``delivery``: ``ship_policy.delivery``; ``source: toolkit`` when a toolkit profile gives it), whether the scan programs can start here
     (``scanners``, cached), the last pass's facts, the passes in this daemon (``pass``:
     ``queued``, ``running_since``, ``last_ended``, ``last_error``, ``last_explicit``; see
     ``_PASSES``) and the landings above origin that the local branch still holds (read
@@ -1795,6 +1846,7 @@ def status(repo_hint: "str | Path") -> dict:
             for lg in mine]
     ship = "auto" if granted(real, branch) else "off"   # what a pass would act on
     return {"repo": str(real), "branch": branch, "ship": ship,
+            "grant_source": ship_policy.grant_source(real),
             "ci_command": ship_policy.ci_command(real), "delivery": ship_policy.delivery(real),
             "scanners": scanners(real, branch),
             "last_pass": (led.get("ship") or {}).get(branch), "pass": pass_state(real, branch),

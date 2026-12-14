@@ -5,8 +5,8 @@
  *  - caller key: do the two status reads (which answer only the person or an agent) carry
  *    the person's caller key, while every other GET still carries none?
  *  - do the person-only writes send the contract's bodies (grant, ci-command with null for
- *    empty, delivery with both commands for command and none for git push), and is there no
- *    call for confirming push rules?
+ *    empty, the delivery cleared with method default), and is there no call for confirming
+ *    push rules nor one setting delivery commands?
  *  - is a daemon without part E4 (no ci_command, no scanners) read as "not there", not as
  *    "no command" or "scanners missing"? Is a delivery shape this client does not know read
  *    as not valid, never as git push?
@@ -81,27 +81,20 @@ describe('writes', () => {
       ['put', '/ship/ci-command', { repo: '/r', command: null }, 'k-w'],
       ['put', '/ship/ci-command', { repo: '/r', command: 'scripts/ci.sh' }, 'k-w'],
     ]);
-    expect(Object.keys(ship.shipService).sort()).toEqual(['ciStatus', 'setCiCommand', 'setDelivery', 'setGrant', 'status']);
+    // the delivery's only client write clears the person's setting: an internal repository
+    // takes its delivery from the toolkit
+    await ship.shipService.clearDelivery('/r');
+    expect(sent.at(-1)).toMatchObject({ method: 'put', url: '/ship/delivery', data: { repo: '/r', method: 'default' }, key: 'k-w' });
+    expect(Object.keys(ship.shipService).sort()).toEqual(['ciStatus', 'clearDelivery', 'setCiCommand', 'setGrant', 'status']);
   });
+});
 
-  it('delivery: command sends both commands, git push sends none; answers the stored setting', async () => {
-    caller._setCallerKeyForTest('k-w');
-    const cmd = { method: 'command', deliver_command: 'd.sh', readback_command: 'r.sh' };
-    answer = () => ({ repo: '/r', branch: 'main', delivery: cmd });
-    expect(await ship.shipService.setDelivery('/r', 'command', 'd.sh', 'r.sh')).toEqual(cmd);
-    answer = () => ({ repo: '/r', branch: 'main', delivery: { method: 'push' } });
-    expect(await ship.shipService.setDelivery('/r', 'push', 'd.sh', 'r.sh')).toEqual({ method: 'push' });
-    expect(sent.map((s) => [s.method, s.url, s.data, s.key])).toEqual([
-      ['put', '/ship/delivery', { repo: '/r', method: 'command', deliver_command: 'd.sh', readback_command: 'r.sh' }, 'k-w'],
-      ['put', '/ship/delivery', { repo: '/r', method: 'push', deliver_command: null, readback_command: null }, 'k-w'],
-    ]);
-  });
-
-  it.each([400, 409])('delivery: a %i refusal reaches the caller with the route\'s detail as its message', async (code) => {
-    answer = () => new Refusal(code, 'the deliver command is not a valid command line');
-    const err = await ship.shipService.setDelivery('/r', 'command', 'd.sh "', 'r.sh').catch((e: unknown) => e);
+describe('refusals', () => {
+  it.each([400, 403])('a %i refusal of a grant reaches the caller with the route\'s detail as its message', async (code) => {
+    answer = () => new Refusal(code, 'granting automatic pushes is the person\'s decision (asked by: agent)');
+    const err = await ship.shipService.setGrant('/r', 'auto').catch((e: unknown) => e);
     const { extractErrorResponse } = await import('../api');
-    expect(extractErrorResponse(err).message).toBe('the deliver command is not a valid command line');
+    expect(extractErrorResponse(err).message).toBe('granting automatic pushes is the person\'s decision (asked by: agent)');
   });
 });
 
@@ -112,6 +105,15 @@ describe('status shape', () => {
     expect('ci_command' in s).toBe(false);
     expect(s.scanners).toBeUndefined();
     expect('delivery' in s).toBe(false);
+    expect('grant_source' in s).toBe(false);
+  });
+
+  it('the grant source as the route sends it; an unknown one is left out', async () => {
+    const base = { repo: '/r', branch: 'main', ship: 'auto', last_pass: null, unshipped: [] };
+    answer = () => ({ ...base, grant_source: 'toolkit' });
+    expect((await ship.shipService.status('/r')).grant_source).toBe('toolkit');
+    answer = () => ({ ...base, grant_source: 'elsewhere' });
+    expect('grant_source' in (await ship.shipService.status('/r'))).toBe(false);
   });
 
   it('delivery: each method as the route sends it; an unknown shape is not valid', async () => {
@@ -120,6 +122,8 @@ describe('status shape', () => {
     expect(await read({ method: 'push' })).toEqual({ method: 'push' });
     expect(await read({ method: 'command', deliver_command: 'd', readback_command: 'r' }))
       .toEqual({ method: 'command', deliver_command: 'd', readback_command: 'r' });
+    expect(await read({ method: 'command', deliver_command: 'd', readback_command: 'r', source: 'toolkit' }))
+      .toEqual({ method: 'command', deliver_command: 'd', readback_command: 'r', source: 'toolkit' });
     expect(await read({ method: 'invalid', why: 'bad' })).toEqual({ method: 'invalid', why: 'bad' });
     expect(await read({ method: 'command', deliver_command: 'd' })).toEqual({ method: 'invalid', why: '' });
     expect(await read(null)).toEqual({ method: 'invalid', why: '' });

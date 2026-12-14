@@ -64,7 +64,9 @@ class CiCommandBody(RepoBody):
 
 
 class DeliveryBody(RepoBody):
-    method: Literal["push", "command"]
+    # "default" clears the person's setting: the internal toolkit's delivery applies again
+    # where a code host profile declares one, else push (core/ship_policy CLEAR_DELIVERY)
+    method: Literal["push", "command", "default"]
     # both required for command; ignored (and cleared) for push (core/ship_policy)
     deliver_command: Optional[str] = Field(default=None, max_length=ship_policy.MAX_CI_COMMAND)
     readback_command: Optional[str] = Field(default=None, max_length=ship_policy.MAX_CI_COMMAND)

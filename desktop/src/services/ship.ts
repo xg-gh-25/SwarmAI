@@ -7,15 +7,17 @@
  *                                         (part E4 adds ci_command and scanners)
  *   PUT  /ship/grant {repo, ship}         the person only
  *   PUT  /ship/ci-command {repo, command} the person only (part E4)
- *   PUT  /ship/delivery {repo, method, deliver_command, readback_command}
- *                                         the person only: git push, or a code review by
- *                                         the two commands the person sets
+ *   PUT  /ship/delivery {repo, method: 'default'}
+ *                                         the person only: clears their own delivery setting
+ *                                         (the internal toolkit's delivery applies again); the
+ *                                         route's push/command forms have no editor here
  *   GET  /swarm-out/ship/status[?repo=]   every bound repository's ledger, open reds and the
  *                                         pushed shas waiting on CI
  *
  * Both reads answer only the person or an agent session, so they carry the person's caller
  * key (``callerKeyOnRead``, services/callerKey.ts). They are read when a card opens, never
- * polled. The writes are the person's decisions: call them only from a click.
+ * polled. The writes are the person's decisions: call them only from a click, in the
+ * Human settings tab (components/settings/HumanSettingsTab.tsx), their one editor.
  *
  * ``repo`` is any checkout of a bound repository; the routes answer with the bound one.
  */
@@ -61,13 +63,16 @@ export interface UnshippedLanding {
  *  use (then it delivers nothing at all, and ``why`` says what is wrong). */
 export type ShipDelivery =
   | { method: 'push' }
-  | { method: 'command'; deliver_command: string; readback_command: string }
+  | { method: 'command'; deliver_command: string; readback_command: string; source?: 'toolkit' }
   | { method: 'invalid'; why: string };
 
 export interface ShipStatus {
   repo: string;
   branch: string;
   ship: ShipGrant;
+  /** where the grant comes from: the person, the internal toolkit's default (a repository it
+   *  delivers as a code review) or the default off; absent on an older daemon */
+  grant_source?: 'person' | 'toolkit' | 'default';
   last_pass: ShipPass | null;
   unshipped: UnshippedLanding[];
   /** part E4: the stored CI reader command (null: GitHub Actions); absent on an older daemon */
@@ -113,7 +118,8 @@ export function asDelivery(v: unknown): ShipDelivery {
   const d = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
   if (d.method === 'push') return { method: 'push' };
   if (d.method === 'command' && typeof d.deliver_command === 'string' && typeof d.readback_command === 'string') {
-    return { method: 'command', deliver_command: d.deliver_command, readback_command: d.readback_command };
+    return { method: 'command', deliver_command: d.deliver_command, readback_command: d.readback_command,
+      ...(d.source === 'toolkit' ? { source: 'toolkit' as const } : {}) };
   }
   return { method: 'invalid', why: typeof d.why === 'string' ? d.why : '' };
 }
@@ -124,6 +130,8 @@ function asStatus(d: Record<string, unknown>): ShipStatus {
     repo: String(d.repo ?? ''),
     branch: String(d.branch ?? ''),
     ship: d.ship === 'auto' ? 'auto' : 'off',
+    ...(d.grant_source === 'person' || d.grant_source === 'toolkit' || d.grant_source === 'default'
+      ? { grant_source: d.grant_source } : {}),
     last_pass: (d.last_pass as ShipPass | null) ?? null,
     unshipped: Array.isArray(d.unshipped) ? (d.unshipped as UnshippedLanding[]) : [],
     ...('ci_command' in d ? { ci_command: typeof d.ci_command === 'string' ? d.ci_command : null } : {}),
@@ -155,21 +163,14 @@ export const shipService = {
     return data?.ship === 'auto' ? 'auto' : 'off';
   },
 
+  /** The person clears their own delivery setting (a click only): the internal toolkit's
+   *  delivery applies again where its code host profile declares one, else the default. */
+  async clearDelivery(repo: string): Promise<void> {
+    await api.put('/ship/delivery', { repo, method: 'default' });
+  },
+
   /** The person's CI reader command, null for GitHub Actions (a click only; part E4). */
   async setCiCommand(repo: string, command: string | null): Promise<void> {
     await api.put('/ship/ci-command', { repo, command });
-  },
-
-  /** The person's delivery (a click only): git push, or a code review by the deliver and
-   *  readback commands (null for git push, which clears them). Answers the stored setting
-   *  as status reads it. */
-  async setDelivery(repo: string, method: 'push' | 'command',
-    deliverCommand: string | null, readbackCommand: string | null): Promise<ShipDelivery> {
-    const { data } = await api.put<{ delivery?: unknown }>('/ship/delivery', {
-      repo, method,
-      deliver_command: method === 'command' ? deliverCommand : null,
-      readback_command: method === 'command' ? readbackCommand : null,
-    });
-    return asDelivery(data?.delivery);
   },
 };

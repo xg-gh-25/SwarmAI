@@ -358,17 +358,14 @@ describe('BotsOverlay calendar offer', () => {
 });
 
 describe('Brain visibility control (Brain Hub)', () => {
-  it('shows the stored mark, owner-only by default, and changes it through the route', async () => {
+  it('shows the stored mark, owner-only by default, read only', async () => {
     const { BrainVisibilityControl } = await import('./BrainHub');
     svc.brainVisibility.mockResolvedValue({ Alpha: 'internal-ok' });
-    svc.setBrainVisibility.mockResolvedValue(undefined);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={qc}><BrainVisibilityControl name="Beta" /></QueryClientProvider>);
-    const select = await screen.findByTestId('brain-bot-visibility-select') as HTMLSelectElement;
-    await waitFor(() => expect(select.disabled).toBe(false));
-    expect(select.value).toBe('owner-only');
-    fireEvent.change(select, { target: { value: 'internal-ok' } });
-    await waitFor(() => expect(svc.setBrainVisibility).toHaveBeenCalledWith('Beta', 'internal-ok'));
+    await waitFor(() => expect(screen.getByTestId('brain-bot-visibility-value').textContent).toBe('only you'));
+    expect(screen.queryByTestId('brain-bot-visibility-select')).toBeNull();
+    expect(screen.getByTestId('brain-bot-visibility-change').textContent).toBe('Change in Human settings');
   });
 });
 

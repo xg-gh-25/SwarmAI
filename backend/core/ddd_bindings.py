@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +62,29 @@ CONTRACT_VALUE = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 #: ``kind: internal`` profile may give one (``core.code_host_profiles``).
 EXTERNAL_REMOTE_KINDS = ("github-pr", "self-hosted-main")
 EXTERNAL_BUILD_SYSTEMS = ("none", "local-script")
+#: one reviewer as a code review takes it (a user or group name): no comma, space or
+#: control character, so a list of them joins into one comma-separated value
+REVIEWER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+:/-]{0,99}$")
+MAX_REVIEWERS = 50
+
+
+def _reviewer_list(value: object) -> Optional[list[str]]:
+    """A reviewer list as ``bindings.yaml`` may give it: a list of names, or one string of
+    comma-separated names; None (absent) stays None. ValueError for a name outside
+    ``REVIEWER`` or more than ``MAX_REVIEWERS``."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = [v.strip() for v in value.split(",") if v.strip()]
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ValueError("reviewers is a list of names (or one comma-separated string)")
+    names = list(dict.fromkeys(v.strip() for v in value if v.strip()))
+    bad = [v for v in names if not REVIEWER.match(v)]
+    if bad:
+        raise ValueError(f"{bad[0][:60]!r} is not a reviewer name (letters, digits and . _ @ + : / -)")
+    if len(names) > MAX_REVIEWERS:
+        raise ValueError(f"at most {MAX_REVIEWERS} reviewers")
+    return names
 
 
 def own_contract_value(contract) -> Optional[str]:
@@ -117,6 +140,15 @@ class DeliveryContract(BaseModel):
     refresh_policy: Optional[str] = None   # ⑤ policy: when ⑥ rebuilds the derived code graph
     review_path: str
     auto_send: str
+    #: who reviews what SHIP delivers as a code review (core/ship_engine passes them to the
+    #: deliver command as ``SWARM_DELIVERY_REVIEWERS``); absent: the Brain's
+    #: ``default_reviewers``
+    reviewers: Optional[list[str]] = None
+
+    @field_validator("reviewers", mode="before")
+    @classmethod
+    def _reviewers(cls, v: object) -> Optional[list[str]]:
+        return _reviewer_list(v)
 
 
 class Binding(BaseModel):
@@ -163,6 +195,14 @@ class BindingsDoc(BaseModel):
     for that reason. An explicit ``bindings:`` that is not an array is still invalid."""
 
     bindings: list[Binding] = Field(default_factory=list)
+    #: the reviewers of every binding whose delivery contract names none
+    #: (``DeliveryContract.reviewers``)
+    default_reviewers: Optional[list[str]] = None
+
+    @field_validator("default_reviewers", mode="before")
+    @classmethod
+    def _default_reviewers(cls, v: object) -> Optional[list[str]]:
+        return _reviewer_list(v)
 
 
 @dataclass

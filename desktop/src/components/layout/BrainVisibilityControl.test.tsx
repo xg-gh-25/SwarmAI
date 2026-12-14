@@ -1,9 +1,9 @@
 /**
  * Save errors are said where the person saves (the Bots settings changed from chat task):
  *
- * - Brain Hub's Bot visibility control shows the backend's reason when the save fails,
- *   next to the control, and clears it on the next try (it used to drop the error: the
- *   select snapped back and nothing was shown);
+ * - Brain Hub's Bot visibility control is read only: the value is changed in Settings >
+ *   Human settings, whose row says the backend's reason when a save fails
+ *   (HumanSettingsTab.test.tsx);
  * - the Bots page says next to "Save the policy" what the save came to: saved, or the
  *   reason it was not (the page's error line sits at the top, out of sight);
  * - the approval card keeps the reason's line breaks, so a card listing several Bot
@@ -55,23 +55,19 @@ const withQuery = (node: React.ReactNode) => {
 };
 
 describe('Brain Hub visibility control', () => {
-  it('shows the error when the save fails', async () => {
-    svc.brainVisibility.mockResolvedValue({});
-    svc.setBrainVisibility.mockRejectedValueOnce(
-      new ApiError({ code: 'not_found', message: 'there is no Brain "Beta"' }, 404));
+  it('is read only: it shows the stored value and links to Human settings', async () => {
+    svc.brainVisibility.mockResolvedValue({ Beta: 'internal-ok' });
+    const opened: unknown[] = [];
+    const onOpen = (e: Event) => opened.push((e as CustomEvent<{ tab?: string }>).detail?.tab);
+    window.addEventListener('swarm:open-settings', onOpen);
     withQuery(<BrainVisibilityControl name="Beta" />);
-    const select = await screen.findByTestId('brain-bot-visibility-select') as HTMLSelectElement;
-    await waitFor(() => expect(select.disabled).toBe(false));
-    fireEvent.change(select, { target: { value: 'internal-ok' } });
-    const error = await screen.findByTestId('brain-bot-visibility-error');
-    expect(error.textContent).toContain('there is no Brain "Beta"');
-    expect(error.getAttribute('role')).toBe('alert');
-    // the next try clears it, and a save that works says nothing
-    svc.setBrainVisibility.mockResolvedValueOnce(undefined);
-    await waitFor(() => expect(select.disabled).toBe(false));
-    fireEvent.change(select, { target: { value: 'internal-ok' } });
-    await waitFor(() => expect(svc.setBrainVisibility).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByTestId('brain-bot-visibility-error')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('brain-bot-visibility-value').textContent)
+      .toBe('you and people inside your organisation'));
+    expect(screen.queryByRole('combobox')).toBeNull();
+    fireEvent.click(screen.getByTestId('brain-bot-visibility-change'));
+    expect(opened).toEqual(['human-settings']);
+    expect(svc.setBrainVisibility).not.toHaveBeenCalled();
+    window.removeEventListener('swarm:open-settings', onOpen);
   });
 });
 

@@ -10,7 +10,12 @@ imports::
     <toolkit>/
       toolkit.toml              the manifest (below)
       code-host-profiles/*.yaml which hosts are internal and how they take delivery
-                                (core.code_host_profiles)
+                                (core.code_host_profiles): a profile's ``delivery`` is
+                                SHIP's command delivery for its repositories (their grant
+                                then defaults to auto) and its ``inplace_markers`` make them
+                                edited in place, with no per-repository setting
+      bin/                      the programs a profile's delivery names (any path inside
+                                the toolkit; a path that leaves it is refused)
       skills/<name>/SKILL.md    skills sessions load (core.skill_manager) and an internal
                                 Brain gets a copy of
       gates/<name>.py           Brain gates an internal Brain gets a copy of

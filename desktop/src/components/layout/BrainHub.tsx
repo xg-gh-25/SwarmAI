@@ -32,9 +32,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { botsService, type Visibility } from '../../services/bots';
-import { isApiError } from '../../services/api';
+import { openSettings } from '../common/settingsEvents';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
 import { Tabs } from '../overlay';
@@ -521,48 +521,25 @@ function BrainView(
 // ── Brain visibility for Bots (design docs/design/2026-11-27-bots.md §3, §4) ──────
 // Who a Bot may bring this Brain's knowledge to: only the person (owner-only, the
 // default) or also people inside the organisation (internal-ok). A Bot answering an
-// external or public thread uses only internal-ok Brains. The route refuses any caller
-// but this app.
+// external or public thread uses only internal-ok Brains. Shown here read only: it is
+// changed in Settings > Human settings (HumanSettingsTab), with every other setting only
+// the person may change, through the person's route.
 
 export function BrainVisibilityControl({ name }: { name: string }) {
   const { t } = useTranslation();
-  const qc = useQueryClient();
   const q = useQuery({ queryKey: ['overlay', 'bots', 'visibility'] as const,
                        queryFn: () => botsService.brainVisibility(), staleTime: 30_000 });
-  const [saving, setSaving] = useState(false);
-  // a save that failed is said next to the control (it used to be dropped silently, and
-  // the select snapped back to the stored value with nothing on screen)
-  const [error, setError] = useState<string | null>(null);
   const value: Visibility = q.data?.[name] ?? 'owner-only';
-  const change = async (next: Visibility) => {
-    setSaving(true);
-    setError(null);
-    try {
-      await botsService.setBrainVisibility(name, next);
-      await qc.invalidateQueries({ queryKey: ['overlay', 'bots'] });
-    } catch (e) {
-      const reason = isApiError(e) && e.message.trim() ? e.message : String((e as Error)?.message ?? e);
-      setError(t('ui.BrainHub.visibilityNotSaved', { reason }));
-    } finally {
-      setSaving(false);
-    }
-  };
   return (
-    <div className="flex flex-col gap-1">
-      <label className="flex items-center gap-2 text-small text-[var(--color-text-muted)]" data-testid="brain-bot-visibility">
-        <span>{t('ui.BrainHub.botVisibility')}</span>
-        <select value={value} disabled={saving || !q.data} onChange={(e) => { void change(e.target.value as Visibility); }}
-          className="h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2 text-small text-[var(--color-text)]"
-          data-testid="brain-bot-visibility-select">
-          <option value="owner-only">{t('ui.BrainHub.visibilityOwner')}</option>
-          <option value="internal-ok">{t('ui.BrainHub.visibilityInternal')}</option>
-        </select>
-      </label>
-      {error && (
-        <span role="alert" className="text-small text-[var(--color-status-error)]" data-testid="brain-bot-visibility-error">
-          {error}
-        </span>
-      )}
+    <div className="flex items-center gap-2 text-small text-[var(--color-text-muted)]" data-testid="brain-bot-visibility">
+      <span>{t('ui.BrainHub.botVisibility')}</span>
+      <span className="text-[var(--color-text)]" data-testid="brain-bot-visibility-value">
+        {q.data ? (value === 'internal-ok' ? t('ui.BrainHub.visibilityInternal') : t('ui.BrainHub.visibilityOwner')) : ''}
+      </span>
+      <button type="button" onClick={() => openSettings('human-settings')} data-testid="brain-bot-visibility-change"
+        className="text-meta text-[var(--color-primary)] hover:underline">
+        {t('ui.BrainHub.visibilityChange')}
+      </button>
     </div>
   );
 }
@@ -846,9 +823,9 @@ function BrainBrowse(
 // The decision: "should this Brain keep reading this checkout of mine?" A repository
 // declared on this machine is read at once; this card says which ones, who declared
 // them, and lets the person take one back. Nothing renders when the Brain has none.
-// A repository bound for pushing also carries the person's ship decision under its row
-// (components/ship/RepoShip: the one-time question, then the switch; design
-// 2026-12-01-ship-loop §5.1).
+// A repository bound for pushing also carries where its shipping stands under its row
+// (components/ship/RepoShip, read only: the grant and the CI reader are changed in
+// Settings > Human settings; design 2026-12-01-ship-loop §5.1).
 
 /** Who declared a local repository, as an i18n key. */
 const ROOT_SOURCE: Record<string, string> = {
@@ -911,7 +888,7 @@ function LocalRootsCard({ name }: { name: string }) {
           <div className="text-meta text-[var(--color-text-muted)] mt-0.5">
             {t('ui.BrainHub.rootNote', { source: t(ROOT_SOURCE[r.source ?? ''] ?? 'ui.BrainHub.rootFromMachine') })}
           </div>
-          {/* a repository bound for pushing: the person's ship switch (nothing otherwise) */}
+          {/* a repository bound for pushing: where its shipping stands (nothing otherwise) */}
           <RepoShip path={r.path} />
         </div>
       ))}

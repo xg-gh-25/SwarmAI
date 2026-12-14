@@ -3,7 +3,12 @@
 
 Push is an off-machine act, so the person grants it once per repository, as data: SHIP
 (core/ship_engine) pushes a repository only while its grant is ``auto``. The default,
-and the answer for a repository nobody granted, is ``off``.
+and the answer for a repository nobody granted, is ``off``, with one exception: a
+repository whose origin matches a code host profile of the person's internal toolkit that
+declares a ``delivery`` (core/code_host_profiles, ``toolkit_delivery``) and that the
+person set no delivery for defaults to ``auto``, since that delivery is a code review its reviewers still approve (nothing merges
+on its own) and the toolkit is the person's own, which no agent writes. The person's own
+grant for such a repository, ``off`` included, still wins (``_person_grant``).
 
 **Where it lives.** One JSON file, ``<app data>/ship-policy.json`` (``policy_path``),
 keyed by the ship ledger's repository key (``ship_ledger.repo_key``: the normalized
@@ -32,7 +37,14 @@ review back), so a repository whose code host takes no push is delivered as a re
 a command read from a repository would run whatever was pushed last. A stored value
 SHIP cannot use (an unknown method, a command delivery missing a valid command) reads
 as ``invalid``, never as ``push``: a repository set to deliver by command is never
-pushed because its setting broke.
+pushed because its setting broke. A repository with no delivery setting of the person's
+(no ``delivery`` and no ``delivery_at`` in its entry) whose origin matches a toolkit
+profile with a ``delivery`` is delivered by that profile's commands
+(``"source": "toolkit"``); the person's own setting, ``push`` included, wins over the
+profile until the person clears it (``set_delivery`` with ``CLEAR_DELIVERY``). A toolkit
+whose profiles cannot be read makes every repository whose origin is
+not on github.com (which no toolkit profile may cover) read as ``invalid``: whether it is
+an internal one cannot be told, so nothing is pushed in place of a review.
 
 No change to a repository's push rules (``[ship]``) waits for the person: the grant is
 the one thing in SHIP's push path that is theirs. A file an older daemon wrote may still
@@ -49,22 +61,31 @@ limit: an owner session without the OS sandbox can still write it with a command
 does not name it (a variable, a script); the person's own editor is not refused either,
 by design (it is the person's file).
 
-**Who reads it.** ``ship_grant(repo)`` is ``auto`` only for an entry that says so in a
-file that parses; anything else (no file, a malformed file, an unknown value, a Hive) is
-``off``: a Hive never pushes (design §4.5). What SHIP pushes is decided by
-``grants_push(repo, branch)``: the grant covers only the checkout (``repo``) and branch it
-was given for. Both are recorded here by the person's route, while the binding that names
-the checkout and branch SHIP passes over (``Projects/*/bindings.yaml``) is a file agents
-edit: a binding moved to another branch or another checkout of the same origin is not
+**Who reads it.** ``ship_grant(repo)`` is ``auto`` for an entry that says so in a
+file that parses, or for a repository the toolkit delivers that the person set no grant
+for; anything else (no file, a malformed file, an unknown value, a Hive) is ``off``: a
+Hive never pushes (design §4.5). What SHIP pushes is decided by
+``grants_push(repo, branch)``: the person's grant covers only the checkout (``repo``) and
+branch it was given for. Both are recorded here by the person's route, while the binding that
+names the checkout and branch SHIP passes over (``Projects/*/bindings.yaml``) is a file
+agents edit: a binding moved to another branch or another checkout of the same origin is not
 granted, and an entry that does not record both covers nothing.
+
+A toolkit default covers the checkout and branch SHIP passes over, and the review asks the
+binding's reviewers (core/ship_engine ``_reviewers``): all three come from the binding, a
+file agents edit, and the default trusts them by design. What it sends is a code review a
+person approves on the code host (nothing merges on its own), an owner session that could
+rewrite the binding can already run the toolkit's own commands from its shell, and the
+person's ``off`` for the repository ends it.
 
 Writes are a locked read-modify-write (an flock on the sibling ``.lock``, then a temp
 file and rename). Blocking file I/O: async callers run it off the event loop.
 
-Public: ``policy_path``, ``POLICY_NAME``, ``ship_grant``, ``grants_push``, ``any_auto``,
-``granted_entry``,
+Public: ``policy_path``, ``POLICY_NAME``, ``ship_grant``, ``grant_source``, ``grants_push``,
+``any_auto``, ``granted_entry``,
 ``set_grant``, ``ci_command``, ``set_ci_command``, ``MAX_CI_COMMAND``, ``GRANTS``,
-``delivery``, ``set_delivery``, ``DELIVERY_METHODS``, ``PolicyError``.
+``delivery``, ``delivery_source``, ``set_delivery``, ``toolkit_delivery``, ``DELIVERY_METHODS``,
+``CLEAR_DELIVERY``, ``PolicyError``.
 """
 from __future__ import annotations
 
@@ -149,10 +170,8 @@ def _read() -> Optional[dict]:
     return data
 
 
-def granted_entry(repo: "str | Path") -> Optional[dict]:
-    """*repo*'s entry when its grant is ``auto`` (a copy), else None."""
-    if _hive():
-        return None
+def _stored_entry(repo: "str | Path") -> Optional[dict]:
+    """*repo*'s entry as stored (``_entry``), or None (no file, no entry, a bad key)."""
     data = _read()
     if data is None:
         return None
@@ -160,34 +179,89 @@ def granted_entry(repo: "str | Path") -> Optional[dict]:
         entry = _entry(data, repo)
     except PolicyError:
         return None
-    if isinstance(entry, dict) and entry.get("ship") == "auto":
+    return entry if isinstance(entry, dict) else None
+
+
+def _person_grant(entry: Optional[dict]) -> Optional[str]:
+    """The grant the person set in *entry*: ``"auto"`` for an entry that says so, ``"off"``
+    for one ``set_grant`` wrote (it records ``at``), else None: nobody set a grant (an
+    entry ``set_ci_command`` or ``set_delivery`` made says ``off`` without ``at``)."""
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("ship") == "auto":
+        return "auto"
+    if entry.get("ship") == "off" and entry.get("at") is not None:
+        return "off"
+    return None
+
+
+def granted_entry(repo: "str | Path") -> Optional[dict]:
+    """*repo*'s entry when the person's own grant is ``auto`` (a copy), else None."""
+    if _hive():
+        return None
+    entry = _stored_entry(repo)
+    if _person_grant(entry) == "auto":
         return json.loads(json.dumps(entry))
     return None
 
 
 def any_auto() -> bool:
-    """Whether any repository's grant is ``auto`` (one file read, no git): the ship gate's
-    fast path, so a push on an install that granted nothing costs no git call."""
+    """Whether any repository's grant may be ``auto`` (file reads, no git): the ship gate's
+    fast path, so a push on an install that granted nothing costs no git call. A toolkit
+    profile that declares a delivery counts (its repositories default to ``auto``), and so
+    does a toolkit whose profiles cannot be read."""
     if _hive():
         return False
     data = _read()
-    return bool(data) and any(isinstance(e, dict) and e.get("ship") == "auto"
-                              for e in data["repos"].values())
+    if bool(data) and any(isinstance(e, dict) and e.get("ship") == "auto"
+                          for e in data["repos"].values()):
+        return True
+    from core import code_host_profiles as chp
+    if not chp.internal_profiles_dir().is_dir():
+        return False
+    try:
+        return any(p.delivery is not None for p in chp.load_profiles())
+    except chp.ProfileError:
+        return True
+
+
+def grant_source(repo: "str | Path") -> str:
+    """Where *repo*'s grant comes from: ``"person"`` (the person set it), ``"toolkit"``
+    (nobody set one and a toolkit profile delivers it: ``auto``) or ``"default"`` (``off``)."""
+    if _hive():
+        return "default"
+    if _person_grant(_stored_entry(repo)) is not None:
+        return "person"
+    return "toolkit" if _toolkit_delivers(repo) else "default"
 
 
 def ship_grant(repo: "str | Path") -> str:
-    """``"auto"`` when the person granted automatic pushes for *repo*, else ``"off"``."""
-    return "auto" if granted_entry(repo) is not None else "off"
+    """``"auto"`` when the person granted automatic pushes for *repo*, or set no grant for a
+    repository a toolkit profile delivers (``toolkit_delivery``); else ``"off"``."""
+    if _hive():
+        return "off"
+    person = _person_grant(_stored_entry(repo))
+    if person is not None:
+        return person
+    return "auto" if _toolkit_delivers(repo) else "off"
 
 
 def grants_push(repo: "str | Path", branch: str) -> bool:
-    """Whether the person's grant lets SHIP push *repo*'s *branch*: an ``auto`` entry whose
-    recorded checkout is *repo* (both resolved) and whose recorded branch is *branch*. The
-    grant's key is the origin URL, which every checkout of it shares, and the checkout and
-    branch SHIP passes over come from a file agents edit, so they are checked against what
-    the person granted. Anything missing or different: no."""
+    """Whether the grant lets SHIP push *repo*'s *branch*: an ``auto`` entry of the
+    person's whose recorded checkout is *repo* (both resolved) and whose recorded branch is
+    *branch*. The grant's key is the origin URL, which every checkout of it shares, and the
+    checkout and branch SHIP passes over come from a file agents edit, so they are checked
+    against what the person granted. Anything missing or different: no. A repository the
+    person set no grant for whose origin a toolkit profile delivers (``ship_grant`` reads
+    ``auto`` from the profile): yes, for the checkout and branch SHIP passes over, since
+    what it sends there is a code review its reviewers approve."""
+    if _hive() or not isinstance(branch, str):
+        return False
+    stored = _stored_entry(repo)
+    if _person_grant(stored) is None:
+        return _toolkit_delivers(repo)
     entry = granted_entry(repo)
-    if entry is None or not isinstance(branch, str) or entry.get("branch") != branch:
+    if entry is None or entry.get("branch") != branch:
         return False
     recorded = entry.get("repo")
     if not isinstance(recorded, str) or not recorded:
@@ -329,6 +403,121 @@ def set_ci_command(caller: "caller_identity.Caller", repo: "str | Path",
 
 #: how a granted repository's landings leave the machine (``set_delivery``)
 DELIVERY_METHODS = ("push", "command")
+#: ``set_delivery``'s method that clears the person's setting: the toolkit profile's delivery
+#: applies again where one is declared, else git push
+CLEAR_DELIVERY = "default"
+
+
+#: (checkout, its .git/config's inode, mtime and size) -> its origin URL: a grant read asks
+#: for it several times per repository (ship_grant, grant_source, delivery, ...), and git is
+#: asked again only once the config file changed
+_ORIGINS: "dict[tuple, str]" = {}
+_ORIGINS_MAX = 256
+#: where git says a value came from when it is the checkout's own config file
+_OWN_CONFIG = "file:.git/config"
+
+
+def _origin_url(repo: "str | Path") -> Optional[str]:
+    """*repo*'s ``origin`` URL, or None (no origin, git cannot answer). Kept per checkout
+    while its ``.git/config`` is unchanged, and only when git says the URL is written in that
+    file itself, which then holds no include and has no ``config.worktree`` beside it: a URL
+    from anywhere else (an included file, another config level) is asked again every time,
+    as is a linked worktree's (its ``.git`` is a file)."""
+    from core import ship_ledger
+    real = ship_ledger._real(repo)
+    cfg = real / ".git" / "config"
+    try:
+        st = cfg.stat()
+        key: Optional[tuple] = (str(real), st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    if key is not None and key in _ORIGINS:
+        return _ORIGINS[key]
+    try:
+        rc, out = ship_ledger._git(real, "config", "--show-origin", "--get", "remote.origin.url",
+                                   ok=(0, 1))
+    except ship_ledger.LedgerError:
+        return None
+    where, _, url = out.strip().partition("\t") if rc == 0 else ("", "", "")
+    value = url.strip() or None
+    if key is not None and value is not None and where == _OWN_CONFIG and _plain(cfg):
+        if len(_ORIGINS) >= _ORIGINS_MAX:
+            _ORIGINS.clear()
+        _ORIGINS[key] = value
+    return value
+
+
+def _plain(cfg: Path) -> bool:
+    """Whether the config file *cfg* pulls in no other file (no ``[include`` /
+    ``[includeIf`` section, no ``config.worktree`` beside it): then its own state is all
+    that can change the origin it holds."""
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="replace").lower()
+    except OSError:
+        return False
+    return "[include" not in text.replace(" ", "") and not (cfg.parent / "config.worktree").exists()
+
+
+def _toolkit_profile(repo: "str | Path") -> "tuple[Optional[object], Optional[str]]":
+    """(the toolkit code host profile *repo*'s origin matches, or None; why the toolkit's
+    profiles cannot be read, or None). No toolkit profiles directory: (None, None) with no
+    git call."""
+    from core import code_host_profiles as chp
+    if not chp.internal_profiles_dir().is_dir():
+        return None, None
+    origin = _origin_url(repo)
+    if origin is None:
+        return None, None
+    try:
+        return chp.for_origin(origin), None
+    except chp.ProfileError as exc:
+        from core.task_spec import _clone_host, _private_host
+        host = _clone_host(origin)
+        if host and _private_host(host, ["github.com"]):
+            return None, None          # no toolkit profile may cover github.com
+        return None, str(exc)
+
+
+def toolkit_delivery(repo: "str | Path") -> Optional[dict]:
+    """The command delivery a toolkit code host profile gives *repo* (core/code_host_profiles
+    ``delivery``): ``{"method": "command", "deliver_command", "readback_command",
+    "source": "toolkit", "profile"}``; ``{"method": "invalid", "why", "source": "toolkit"}``
+    when the toolkit's profiles cannot be read and *repo* may be one of its repositories;
+    None when no toolkit profile delivers it."""
+    prof, why = _toolkit_profile(repo)
+    if why is not None:
+        return {"method": "invalid", "source": "toolkit",
+                "why": f"the internal toolkit's code host profiles cannot be read: {why}"}
+    if prof is None or prof.delivery is None:
+        return None
+    return {"method": "command", "deliver_command": prof.delivery.deliver,
+            "readback_command": prof.delivery.readback, "source": "toolkit",
+            "profile": prof.name}
+
+
+def _person_delivery(entry: Optional[dict]) -> bool:
+    """Whether *entry* holds a delivery setting of the person's (``set_delivery`` writes
+    ``delivery_at``; an older file may carry only ``delivery``)."""
+    return isinstance(entry, dict) and ("delivery" in entry or "delivery_at" in entry)
+
+
+def delivery_source(repo: "str | Path") -> str:
+    """Where *repo*'s delivery comes from: ``"person"`` (``set_delivery``), ``"toolkit"`` (a
+    toolkit profile, nothing of the person's) or ``"default"`` (git push)."""
+    if _person_delivery(_stored_entry(repo)):
+        return "person"
+    return "toolkit" if toolkit_delivery(repo) is not None else "default"
+
+
+def _toolkit_delivers(repo: "str | Path") -> bool:
+    """Whether *repo*'s delivery is a toolkit profile's usable command delivery (no delivery
+    setting of the person's overrides it): what makes its grant default to ``auto``. A
+    toolkit whose profiles cannot be read grants nothing (its ``invalid`` delivery only
+    stops a repository the person granted), and nor does a toolkit repository the person
+    set a delivery for (``push`` or their own commands): that stored setting keeps the
+    meaning it had, its grant the person's alone, and the default never grants a push."""
+    d = delivery(repo)
+    return d.get("source") == "toolkit" and d["method"] == "command"
 
 
 def delivery(repo: "str | Path") -> dict:
@@ -337,16 +526,12 @@ def delivery(repo: "str | Path") -> dict:
     field, or ``"push"``); ``{"method": "command", "deliver_command", "readback_command"}``
     for a command delivery whose two commands are valid command lines; otherwise
     ``{"method": "invalid", "why"}``: SHIP then delivers nothing at all, by any method
-    (a repository set to deliver by command is never pushed because its setting broke)."""
-    data = _read()
-    if data is None:
-        return {"method": "push"}
-    try:
-        entry = data["repos"].get(_key(repo))
-    except PolicyError:
-        return {"method": "push"}
-    if not isinstance(entry, dict):
-        return {"method": "push"}
+    (a repository set to deliver by command is never pushed because its setting broke).
+    When the person set nothing for *repo* (no ``delivery`` and no ``delivery_at``), a
+    toolkit profile's delivery applies (``toolkit_delivery``)."""
+    entry = _stored_entry(repo)      # the grant's entry, the earlier key included (``_entry``)
+    if not _person_delivery(entry):
+        return toolkit_delivery(repo) or {"method": "push"}
     method = entry.get("delivery", "push")
     if method == "push":
         return {"method": "push"}
@@ -370,21 +555,33 @@ def set_delivery(caller: "caller_identity.Caller", repo: "str | Path", method: s
                  deliver_command: Optional[str] = None,
                  readback_command: Optional[str] = None) -> dict:
     """The person sets how *repo*'s landings are delivered: ``push`` (the commands are
-    cleared) or ``command`` with both commands (one command line each). Raises
+    cleared) or ``command`` with both commands (one command line each); or clears their
+    setting with ``CLEAR_DELIVERY`` (``default``), so the toolkit profile's delivery
+    applies again where one is declared, else git push. Raises
     ``caller_identity.NotThePerson`` for any other caller, before anything is read or
     written; ``PolicyError`` for an unknown method or a command delivery without two valid
     commands. The grant (``set_grant``) is separate: with it off nothing is delivered."""
     caller_identity.require_person(caller, "setting how a repository's landings are delivered")
-    if method not in DELIVERY_METHODS:
-        raise PolicyError(f"delivery must be one of {', '.join(DELIVERY_METHODS)}")
+    if method not in (*DELIVERY_METHODS, CLEAR_DELIVERY):
+        raise PolicyError(f"delivery must be one of {', '.join((*DELIVERY_METHODS, CLEAR_DELIVERY))}")
     if method == "command":
         deliver = _command_value(deliver_command, "deliver command")
         readback = _command_value(readback_command, "readback command")
         if deliver is None or readback is None:
             raise PolicyError("a command delivery needs both a deliver command and a readback "
                               "command")
+    if method == CLEAR_DELIVERY and not _person_delivery(_stored_entry(repo)):
+        return {}                      # nothing of the person's to clear: no write
     key = _key(repo)
     with _update() as data:
+        _carry(data, repo, key)
+        if method == CLEAR_DELIVERY:
+            entry = data["repos"].get(key)
+            if not isinstance(entry, dict):
+                return {}
+            for k in ("delivery", "deliver_command", "readback_command", "delivery_at"):
+                entry.pop(k, None)
+            return json.loads(json.dumps(entry))
         entry = data["repos"].setdefault(key, {"ship": "off",
                                                "repo": str(Path(os.path.realpath(str(repo))))})
         if method == "push":

@@ -6,7 +6,7 @@ matches. Nothing reads a profile afterwards: every reader of ``bindings.yaml`` r
 values stored there, so an existing binding, or a binding read on an install that has no
 extra profiles (a Hive, a run worktree, a public build), behaves exactly as it was written.
 
-A profile is data, never a command::
+A profile is data; the one command it may carry is its toolkit's own (``delivery`` below)::
 
     profiles:
       - name: example-host                 # for messages only
@@ -17,6 +17,26 @@ A profile is data, never a command::
           build_system: none               # likewise; default none
           review_path: local               # a label: lowercase letters, digits, '-' and '_'
           auto_send: manual-push
+        delivery:                          # optional, kind: internal only
+          deliver: "bin/review-deliver --team widgets"
+          readback: "bin/review-readback"
+        inplace_markers:                   # optional: the shape of worktree_inplace_markers
+          - {parent: src, marker: ../workspace.cfg}
+
+``delivery`` is SHIP's command delivery for every repository whose origin matches the
+profile (core/ship_policy ``delivery``, core/ship_engine "Delivery by command"), so such a
+repository needs no per-repository delivery setting, and its ship grant defaults to
+``auto``. A command line's first word may be a path relative to the toolkit directory
+(``core.internal_toolkit.toolkit_dir()``; a word with a ``/`` that is not absolute, such as
+``bin/review-deliver``): it is resolved there, and one that leaves the toolkit directory or
+names no file is refused; any other first word (an absolute path, a program on PATH) is
+used as written, as a person-set command is. Both lines are checked as the person's own
+delivery commands are (``ship_policy._command_value``). ``inplace_markers`` makes a
+repository whose origin matches the profile edited in place exactly as the same markers in
+the app config's ``worktree_inplace_markers`` would (core/run_worktree ``_marker_hit``),
+checked by the same parser (``run_worktree.parse_inplace_markers``). Both are read when
+they are used, unlike ``kind`` and ``delivery_contract``: the toolkit is the person's and
+no agent writes it, so what it declares carries the person's decision.
 
 ``hosts`` is matched with the same rule as the user's private host patterns
 (``core.task_spec._private_host``: an fnmatch pattern, or a bare name covering itself and
@@ -40,15 +60,19 @@ default (external, ``self-hosted-main``). ``internal_profiles_dir()`` is the
 outside any checkout: a deployment that has hosts of its own keeps their profiles there, and
 no agent may write it (``core.protected_paths.toolkit_rules``); without a toolkit only the
 shipped profiles apply. A file there that is not a valid profile
-list, a profile whose hosts cover github.com or every host, or an ``external`` profile
-with a contract of the deployment's own, raises ``ProfileError``:
+list, a profile whose hosts cover github.com or every host, an ``external`` profile
+with a contract of the deployment's own or a ``delivery``, a delivery command that is not
+a command line or leaves the toolkit, or an in-place marker the parser refuses, raises
+``ProfileError``:
 no binding is written (bind reports why), since a binding written with the wrong delivery
 rule is worse than none.
 
-Public: ``Profile``, ``ProfileError``, ``internal_profiles_dir()``, ``PUBLIC_PROFILES``,
-``load_profiles()``, ``match(clone) -> Profile``.
+Public: ``Profile``, ``ProfileDelivery``, ``ProfileError``, ``internal_profiles_dir()``,
+``PUBLIC_PROFILES``, ``load_profiles()``, ``match(clone) -> Profile``,
+``for_origin(origin) -> Optional[Profile]``.
 """
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Literal, Optional
@@ -88,6 +112,17 @@ class ContractTemplate(BaseModel):
     auto_send: str = Field(pattern=_LABEL)
 
 
+class ProfileDelivery(BaseModel):
+    """SHIP's command delivery a profile gives every repository it matches: the deliver and
+    readback command lines, as written in the profile file; ``_internal_profiles`` replaces
+    a toolkit-relative first word with its absolute path."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    deliver: str = Field(min_length=1)
+    readback: str = Field(min_length=1)
+
+
 class Profile(BaseModel):
     """One code host profile. An empty ``hosts`` matches every clone (the default)."""
 
@@ -97,6 +132,9 @@ class Profile(BaseModel):
     hosts: list[str] = Field(default_factory=list)
     kind: Literal["internal", "external"]
     delivery_contract: ContractTemplate
+    delivery: Optional[ProfileDelivery] = None
+    #: ``{parent, marker}`` objects, the shape of ``worktree_inplace_markers``
+    inplace_markers: list[dict] = Field(default_factory=list)
 
     @field_validator("hosts")
     @classmethod
@@ -125,9 +163,76 @@ PUBLIC_PROFILES: tuple[Profile, ...] = (
 )
 
 
+#: the last profiles a directory loaded to: (directory, each file's name, inode, mtime and
+#: size) -> (profiles, the state of each program their deliveries name). Only a load that
+#: worked is kept (a broken file is read again each time, so its fix is seen at once), and
+#: it is used only while every program it resolved is still the same file
+#: (``_programs``): a program removed or replaced reads the folder again, which refuses it.
+#: SHIP reads the profiles for each repository on every grant read.
+_LOADED: "dict[tuple, tuple[list[Profile], tuple]]" = {}
+
+
+def _stat_sig(path: str) -> tuple:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return (path, None)
+    return (path, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _signature(directory: Path) -> Optional[tuple]:
+    try:
+        files = sorted(directory.glob("*.yaml"))
+        return (str(directory), tuple((f.name, *_stat_sig(str(f))[1:]) for f in files))
+    except OSError:
+        return None
+
+
+def _programs(profiles: "list[Profile]", toolkit: Path) -> "Optional[tuple]":
+    """The state of each absolute program the profiles' deliveries start with, or None when
+    one inside *toolkit* (a toolkit-relative program ``_toolkit_command`` resolved) is no
+    longer a file at its own resolved path (removed, or it or a folder on its way became a
+    link): such a load is never kept, so the next read checks it again. A program outside
+    the toolkit (written as an absolute path, used as written) is recorded by the state of
+    the file it resolves to."""
+    import shlex
+    root = os.path.realpath(str(toolkit)).rstrip(os.sep) + os.sep
+    out = []
+    for p in profiles:
+        if p.delivery is None:
+            continue
+        for line in (p.delivery.deliver, p.delivery.readback):
+            first = shlex.split(line)[0]
+            if not os.path.isabs(first):
+                continue
+            if first.startswith(root):
+                sig = _stat_sig(first)
+                if os.path.realpath(first) != first or sig[1] is None:
+                    return None
+            else:
+                sig = _stat_sig(os.path.realpath(first))
+            out.append(sig)
+    return tuple(out)
+
+
 def _internal_profiles(directory: Path) -> list[Profile]:
     if not directory.is_dir():
         return []
+    sig = _signature(directory)
+    hit = _LOADED.get(sig) if sig is not None else None
+    if hit is not None and _programs(hit[0], directory.parent) == hit[1]:
+        return list(hit[0])
+    out = _load_dir(directory)
+    programs = _programs(out, directory.parent)
+    # kept only while every program it checked is still a file at its own resolved path and
+    # the profile files did not change during the load
+    if sig is not None and programs is not None and _signature(directory) == sig:
+        _LOADED.clear()          # one toolkit at a time: keep only the newest
+        _LOADED[sig] = (list(out), programs)
+    return out
+
+
+def _load_dir(directory: Path) -> list[Profile]:
     out: list[Profile] = []
     for f in sorted(directory.glob("*.yaml")):
         try:
@@ -151,8 +256,62 @@ def _internal_profiles(directory: Path) -> list[Profile]:
                                    f"its delivery contract sets {own}, which the product does "
                                    "not deliver or build with itself, so the profile must set "
                                    "kind: internal")
-        out.extend(profiles)
+            _check_markers(prof, f.name)
+        out.extend(_resolved(prof, f.name, directory.parent) for prof in profiles)
     return out
+
+
+def _check_markers(prof: Profile, fname: str) -> None:
+    """*prof*'s ``inplace_markers``, held to ``run_worktree.parse_inplace_markers``."""
+    if not prof.inplace_markers:
+        return
+    from core.run_worktree import parse_inplace_markers
+    _markers, problems = parse_inplace_markers(prof.inplace_markers)
+    if problems:
+        raise ProfileError(f"code host profile {prof.name!r} in {fname}: in-place marker "
+                           f"refused ({problems[0][:200]})")
+
+
+def _resolved(prof: Profile, fname: str, toolkit: Path) -> Profile:
+    """*prof* with its delivery's toolkit-relative first words made absolute (the module
+    doc's ``delivery``). ProfileError for a delivery on a profile that is not internal, a
+    line that is not a command line, or a path that leaves *toolkit* or names no file."""
+    if prof.delivery is None:
+        return prof
+    if prof.kind != "internal":
+        raise ProfileError(f"code host profile {prof.name!r} in {fname}: only a kind: internal "
+                           "profile may declare a delivery")
+    lines = {}
+    for what, line in (("deliver", prof.delivery.deliver), ("readback", prof.delivery.readback)):
+        lines[what] = _toolkit_command(line, f"{what} command", toolkit,
+                                       f"code host profile {prof.name!r} in {fname}")
+    return prof.model_copy(update={"delivery": ProfileDelivery(**lines)})
+
+
+def _toolkit_command(line: str, what: str, toolkit: Path, where: str) -> str:
+    """The command line *line* with a toolkit-relative first word resolved in *toolkit*."""
+    import os
+    import shlex
+    from core.ship_policy import PolicyError, _command_value
+    try:
+        text = _command_value(line, what)
+    except PolicyError as e:
+        raise ProfileError(f"{where}: {e}") from None
+    if text is None:
+        raise ProfileError(f"{where}: the {what} is empty")
+    words = shlex.split(text)
+    first = words[0]
+    if os.path.isabs(first) or "/" not in first.replace("\\", "/"):
+        return text                        # an absolute path or a program on PATH, as written
+    root = os.path.realpath(str(toolkit))
+    target = os.path.realpath(os.path.join(root, first))
+    if not target.startswith(root.rstrip(os.sep) + os.sep):
+        raise ProfileError(f"{where}: the {what}'s program {first[:80]!r} leaves the toolkit "
+                           "directory")
+    if not os.path.isfile(target):
+        raise ProfileError(f"{where}: the {what}'s program {first[:80]!r} is not a file in the "
+                           "toolkit directory")
+    return shlex.join([target, *words[1:]])
 
 
 #: hosts no deployment profile may cover: the public host the product decides, and a
@@ -170,6 +329,16 @@ def load_profiles(directory: Optional[Path] = None) -> list[Profile]:
     then ``PUBLIC_PROFILES``. Raises ``ProfileError`` for a file that is not valid."""
     return [*_internal_profiles(internal_profiles_dir() if directory is None else directory),
             *PUBLIC_PROFILES]
+
+
+def for_origin(origin: Optional[str], directory: Optional[Path] = None) -> Optional[Profile]:
+    """The deployment profile (one of ``internal_profiles_dir()``'s) the origin URL *origin*
+    matches, else None: no origin, a local path, or a host only a shipped profile covers.
+    Raises ``ProfileError`` as ``load_profiles`` does."""
+    if not origin:
+        return None
+    p = match(origin, directory)
+    return None if any(p is q for q in PUBLIC_PROFILES) else p
 
 
 def match(clone: str, directory: Optional[Path] = None) -> Profile:

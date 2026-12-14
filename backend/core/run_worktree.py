@@ -1826,8 +1826,60 @@ def _inplace_markers() -> "list[tuple[str | None, str]]":
     return markers
 
 
+def _origin_from_config(top: Path) -> "str | None":
+    """The ``origin`` URL in ``<top>/.git/config``, read as a file (no git call: this runs
+    inside the write gate's budget); None when there is none or the file cannot be read.
+    Only the plain ``[remote "origin"]`` section is read (an include, or a ``url.<x>.insteadOf``
+    rewrite, is not followed: such a repository simply gets no profile markers)."""
+    try:
+        text = (top / ".git" / "config").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            section = line.lower().replace(" ", "")
+            continue
+        if section == '[remote"origin"]' and "=" in line:
+            key, _, value = line.partition("=")
+            if key.strip().lower() == "url":
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] == '"':
+                    value = value[1:-1]
+                return value or None
+    return None
+
+
+def _profile_markers(top: Path) -> "list[tuple[str | None, str]]":
+    """The in-place markers of the internal toolkit's code host profile that the repo at
+    *top*'s origin matches (core/code_host_profiles ``inplace_markers``, checked by
+    ``parse_inplace_markers`` when the profiles are loaded); [] with no toolkit profiles,
+    no origin, no match, or profiles that cannot be read (then nothing is edited in place
+    because of them). The origin is read when a write is checked, not when the run started:
+    a run that points its checkout's origin at a profile's host, while the checkout already
+    sits in that profile's layout next to an older marker, gets it edited in place. Like the
+    moves ``_marker_hit`` leaves uncovered, that rearranges the person's own checkout; run
+    isolation keeps a run's writes in its worktree, it does not contain an adversarial
+    agent."""
+    from core import code_host_profiles as chp
+    try:
+        if not chp.internal_profiles_dir().is_dir():
+            return []
+        origin = _origin_from_config(top)
+        prof = chp.for_origin(origin) if origin else None
+    except Exception as exc:        # noqa: BLE001 — unreadable profiles: none of their markers
+        logger.warning("in-place markers of the code host profiles not read: %s", exc)
+        return []
+    if prof is None or not prof.inplace_markers:
+        return []
+    return parse_inplace_markers(prof.inplace_markers)[0]
+
+
 def _marker_hit(top: Path, before: "float | None" = None) -> bool:
-    """Whether a configured in-place marker matches the repo at *top*: its parent
+    """Whether an in-place marker matches the repo at *top* (one the person set in the app
+    config, or one of the toolkit code host profile its origin matches,
+    ``_profile_markers``, exactly as if it were in the app config): its parent
     directory has the marker's ``parent`` name (when it gives one) and the marker path,
     taken from *top*, exists. *before* (a run's start, epoch seconds): only a marker
     whose own inode last changed before it counts (``lstat`` ctime, which no write can
@@ -1842,7 +1894,7 @@ def _marker_hit(top: Path, before: "float | None" = None) -> bool:
     middle of a run. Those moves rearrange the person's own layouts, and a session
     edits main checkouts natively anyway: run isolation keeps a run's writes in its
     worktree, it does not contain an adversarial agent. File checks only."""
-    for parent, marker in _inplace_markers():
+    for parent, marker in [*_inplace_markers(), *_profile_markers(top)]:
         if parent is not None and top.parent.name != parent:
             continue
         target = os.path.normpath(os.path.join(str(top), marker))
@@ -1935,9 +1987,11 @@ def repo_for_write(path: "str | Path", workspace: "str | Path | None",
     A repository whose own tooling needs its checkout where it is (an internal build
     workspace, for one) is edited in place in one of two ways: it commits
     ``[worktree] isolate = false`` in its own ``.swarmai/pipeline.toml``
-    (``core.repo_pipeline_config``), or the person lists an in-place marker for its
-    layout in the app config (``worktree_inplace_markers``, ``parse_inplace_markers``),
-    which needs no commit to the repository. A committed ``isolate`` (true or false) wins
+    (``core.repo_pipeline_config``), or an in-place marker for its layout is listed: by the
+    person in the app config (``worktree_inplace_markers``, ``parse_inplace_markers``), or
+    by the code host profile of the person's internal toolkit that its origin matches
+    (``inplace_markers``, core/code_host_profiles; ``_profile_markers``). Neither needs a
+    commit to the repository. A committed ``isolate`` (true or false) wins
     over a marker. *markers_before*: the asking run's start; a marker that changed after
     it does not count (``_marker_hit``), so the run cannot set one itself. The markers'
     public default is empty: the product recognizes no layout by itself. The committed file is the only git read here, made once every file

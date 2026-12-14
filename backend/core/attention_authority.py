@@ -2131,6 +2131,34 @@ def _collect_ship_deliveries() -> list[AttentionItem]:
     return out
 
 
+def _collect_toolkit_profiles() -> list[AttentionItem]:
+    """The internal toolkit's code host profiles cannot be read (core/code_host_profiles
+    raises ``ProfileError``) while its profiles folder exists: one item for the person. Until
+    they are fixed no repository is bound (bind refuses), a repository the toolkit delivers is
+    delivered by nobody (its default grant is off) and one the person granted delivers
+    nothing (core/ship_policy ``toolkit_delivery``). Its id is the reason's hash, so the same
+    broken file raises one item. Read-only."""
+    import hashlib
+    try:
+        from core import code_host_profiles as chp
+        if not chp.internal_profiles_dir().is_dir():
+            return []
+        chp.load_profiles()
+        return []
+    except Exception as exc:  # noqa: BLE001 — a ProfileError, or a folder that cannot be read
+        why = _one_line(str(exc) or type(exc).__name__, _FACT_MAX)
+    digest = hashlib.sha256(why.encode("utf-8")).hexdigest()[:12]
+    ask = ("My internal toolkit's code host profiles cannot be read, so SwarmAI binds no new "
+           "repository and delivers none of the repositories the toolkit delivers. Look at why "
+           "and fix the profile file in my toolkit (I edit it myself; no agent may).")
+    return [AttentionItem(
+        id=f"ship:toolkit-profiles:{digest}", source="ship", tier=TIER_REVIEW, brain=None,
+        title="Your internal toolkit's code host profiles cannot be read",
+        summary=_one_line(why), detail=why,
+        dispatch={"message": _prompt(ask, [("Why", why)]),
+                  "context": {"kind": "ship", "fact": "toolkit_profiles"}})]
+
+
 def _collect_stale_todos() -> list[AttentionItem]:
     """Open ToDos nobody has touched for long (design 2026-10-31-continue-lookback-todo
     r3): they are no longer cancelled on a timer, so they are shown here, as one REVIEW
@@ -2224,6 +2252,7 @@ def collect(
     items += _collect_bots(workspace_root)  # a Bot's open decision, or its failure streak
     items += _collect_ship_holds()  # an owner's hold on a push: its question to the person
     items += _collect_ship_deliveries()  # a command delivery SHIP stopped
+    items += _collect_toolkit_profiles()  # the internal toolkit's profiles cannot be read
 
     if brain is not None:
         # Per-brain query: only that brain's items. Governance (brain=None) is

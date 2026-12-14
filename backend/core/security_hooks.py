@@ -7496,7 +7496,22 @@ def _pushes_to_origin(top: str, d: str, remote: "str | None", current: "str | No
 
 def _ship_deny_text(top: str, branch: str, why: str) -> str:
     from core.ship_cli import TIMEOUT_S   # how long `ship now` waits for its pass
+    from core import ship_policy
     name = os.path.basename(top.rstrip("/")) or top
+    try:
+        toolkit = ship_policy.grant_source(top) == "toolkit"
+    except Exception as exc:  # noqa: BLE001 — the text only; the deny stands either way
+        logger.warning("ship_gate: where the grant of %s comes from could not be read (%s)",
+                       name, type(exc).__name__)
+        toolkit = False
+    if toolkit:
+        # a repository the internal toolkit delivers: SHIP sends a code review, never a push
+        return (f"Not run: {why} {branch} of {name}, which your internal toolkit delivers as a "
+                "code review (its code host profile declares the delivery, so its landed work "
+                "goes out automatically, after SHIP's checks, as a review its reviewers approve). "
+                f"Run `\"$SWARM_BACKEND_BIN\" ship now --repo {shlex.quote(top)}` to deliver what "
+                "is ready now; it prints the review, or why not. To keep a landing back: `ship "
+                "hold --landing <id> --why \"...\"` (`ship status` lists the ids).")
     return (f"Not run: {why} {branch} of {name}, whose pushes are automatic (the person's "
             "ship grant): SwarmAI pushes landed work itself, after its checks (an owner's "
             "hold, the exposure scans, a red line, a change to [ship]). Run "

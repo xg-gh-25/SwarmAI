@@ -64,7 +64,8 @@ UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 OPEN_WRITE_PATHS = frozenset({"/api/caller/claim"})
 OPEN_WRITE_PREFIXES = ("/bedrock-gw/",)
 #: the owner's routes a restricted (non-owner channel) agent never reaches, any method
-OWNER_ONLY_PREFIXES = ("/api/swarm-out", "/api/hive", "/api/aws-account", "/api/system/auth-method")
+OWNER_ONLY_PREFIXES = ("/api/swarm-out", "/api/hive", "/api/aws-account", "/api/system/auth-method",
+                       "/api/human-settings")
 
 
 def _under(path: str, prefix: str) -> bool:
@@ -79,7 +80,8 @@ def refusal(method: str, path: str, caller: Caller) -> "tuple[int, str] | None":
                      f"({caller_identity.HEADER}). SwarmAI's CLIs send it from "
                      f"{caller_identity.ENV}; the desktop app sends its own.")
     if caller.restricted and any(_under(path, p) for p in OWNER_ONLY_PREFIXES):
-        return 403, "Swarm Out, the Hives and the AWS account are only available to the owner"
+        return 403, ("Swarm Out, the Hives, the AWS account and the person's settings are only "
+                     "available to the owner")
     return None
 
 

@@ -2165,6 +2165,9 @@ app.include_router(bots_router, tags=["bots"])  # prefix set in router
 # SHIP (core/ship_engine): the person's grant to push, an owner's hold / release / fix, ship now
 from routers.ship_push import router as ship_push_router  # noqa: E402
 app.include_router(ship_push_router, tags=["ship"])  # prefix /api/ship set in router
+# Human settings: every standing setting only the person may change, in one read
+from routers.human_settings import router as human_settings_router  # noqa: E402
+app.include_router(human_settings_router, tags=["human-settings"])  # prefix set in router
 
 # Register development-only router when DEBUG=true
 if settings.debug:
