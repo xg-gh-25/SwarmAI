@@ -597,3 +597,17 @@ def test_no_worker_hive_runs_log_patrol_or_session_health_probe(monkeypatch, tmp
     monkeypatch.delenv("SWARMAI_ROLE")
     assert {"log-patrol", "session-health-probe"} <= SYSTEM_JOB_IDS
     assert {"log-patrol", "session-health-probe"} <= {j.id for j in scheduler.load_jobs()}, "the desktop keeps them"
+
+
+def test_a_restarted_hive_is_probed_at_once_and_a_left_one_is_not(restartable, machines, monkeypatch):
+    # the probe that found it silent would otherwise keep it blocked until the next round
+    from core.carriers import ssh as ssh_carrier
+    probed: list = []
+    monkeypatch.setattr(ssh_carrier, "probe_soon", lambda mid, name: probed.append(mid))
+    restartable(_Machine(current="exited 137"))
+    assert asyncio.run(sp.restart("s1")) == sp.RESTARTED
+    assert probed == ["s1"]
+    probed.clear()
+    restartable(_Machine(current="exited 143"))
+    assert asyncio.run(sp.restart("s1")) == sp.STOPPED_BY_PERSON
+    assert probed == []

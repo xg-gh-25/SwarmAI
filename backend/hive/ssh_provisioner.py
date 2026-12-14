@@ -1621,7 +1621,8 @@ async def restart(machine_id: str) -> str:
     without a claim; only a plan to start it claims it (running → restarting: never while an
     update runs, and no update starts while it does) and looks again under the claim, so what
     an update changed in between is never acted on. What it did (``last_restart``); a claim
-    taken is always given back. RuntimeError when the machine is not running."""
+    taken is always given back, and a machine started again is probed at once (``probe_soon``).
+    RuntimeError when the machine is not running."""
     from core.carriers.ssh import config
     row = await _row(machine_id)
     if row.get("status") != "running":
@@ -1681,6 +1682,12 @@ async def restart(machine_id: str) -> str:
             except Exception as e:  # noqa: BLE001 — released by release_stale_updates
                 logger.warning("ssh_provisioner: releasing the restart claim of %s failed (%s)", machine_id,
                                type(e).__name__)
+        if outcome == RESTARTED:
+            # probed again now that it answers: until then the Host's last probe (the one that
+            # found it silent) would keep it blocked, and placement skipping it, until the next
+            # 5-minute round
+            from core.carriers import ssh as ssh_carrier
+            ssh_carrier.probe_soon(str(machine_id), str(row.get("name") or ""))
 
 
 def restart_soon(machine_id: str) -> bool:
