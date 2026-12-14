@@ -421,7 +421,8 @@ function BotPage({ bot, page, onPage }: {
         <div className="shrink-0 flex items-center gap-2 border-b border-[var(--color-border)] px-6 py-2 text-body" data-testid="bot-status"
           style={{ background: `color-mix(in srgb, var(${STATE_TONE[bot.status] === 'neutral' ? '--color-text' : `--color-status-${STATE_TONE[bot.status]}`}) 8%, transparent)` }}>
           <StatusBadge tone={STATE_TONE[bot.status]} testid="bot-status-badge">{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
-          <span className="min-w-0 truncate">{verdict}</span>
+          {/* wraps: the reason and when it tries again are the point of this line */}
+          <span className="min-w-0 flex-1">{verdict}</span>
           <button type="button" className="btn-sm btn-ghost ml-auto shrink-0" data-testid="bot-status-settings"
             onClick={() => { onPage('settings'); if (noGoal) setGoalFocus((n) => n + 1); }}>
             {noGoal ? t('ui.BotsOverlay.goWriteGoal') : t('ui.BotsOverlay.goSettings')}</button>
@@ -759,7 +760,9 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
           {item(INPUTS, t('ui.BotsOverlay.inputsPage'), null)}
         </div>
       </nav>
-      <div className="flex-1 min-h-0 flex flex-col">
+      {/* min-w-0: a flex item's default min width is its content's, so one long line (a
+          status sentence, a file path) widened this pane past the overlay and clipped it */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         {linkNote === id && (
           <div className="shrink-0 px-6 pt-3"><Hint testid="bot-link-note">{t('ui.BotsOverlay.linkOldThread')}</Hint></div>
         )}

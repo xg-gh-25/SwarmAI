@@ -32,6 +32,12 @@ test('a half-written reply survives a visit to Sources', { tag: '@start:home' },
     (route) => (route.request().method() === 'GET' ? json(route, [SOURCE]) : route.continue()));
   await page.goto('/');
   await page.getByTestId('nav-bots').click();
+  // the Inbox shows one pane at a time below 720 px (the overlay beside an open Canvas is
+  // narrower than that): open the message, which also selects it in the two-pane layout
+  await page.getByTestId('inbox-item').first().click();
+  // nothing runs off the overlay's right edge: the page beside the Bots list shrinks with it
+  const overlay = page.getByTestId('bots-overlay');
+  expect(await overlay.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
   const box = page.getByTestId('inbox-draft');
   await expect(box).toBeVisible();
   await expect(box).toHaveValue(DRAFT.text);
