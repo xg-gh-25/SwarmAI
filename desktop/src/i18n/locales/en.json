@@ -2817,7 +2817,9 @@
       "inbox": "Inbox",
       "bot": "Bot",
       "ship": "Ship",
-      "brain_skill": "Brain skill"
+      "brain_skill": "Brain skill",
+      "context_staging": "Context file",
+      "repeat_class": "Repeated mistake"
     },
     "fillHint": "Add to the chat input",
     "sendNow": "Send now",
@@ -2860,9 +2862,26 @@
       "todo": "Sort the ToDos",
       "local_root": "Keep or remove",
       "user_race": "Check the change",
-      "writer_unknown": "Check the change"
+      "writer_unknown": "Check the change",
+      "context_staged": "Adopt or discard",
+      "brain_skill_copy": "Keep or let go"
     },
-    "notLanded": "Couldn't reach a chat tab: open one and try again."
+    "notLanded": "Couldn't reach a chat tab: open one and try again.",
+    "staged": {
+      "open": "Open Needs You to adopt or discard it",
+      "loading": "Reading the change…",
+      "loadFailed": "The change could not be read. Close and open Needs You again.",
+      "none": "Nothing is waiting any more.",
+      "nth": "Change {{n}} of {{total}}",
+      "newest": "newest",
+      "proposed": "proposed {{ago}} ago",
+      "lines_one": "{{count}} changed line",
+      "lines_other": "{{count}} changed lines",
+      "adopt": "Adopt into {{file}}",
+      "adopting": "Adopting…",
+      "discard": "Discard",
+      "discarding": "Discarding…"
+    }
   },
   "cogLevel": {
     "title": "Is Swarm needing you less",

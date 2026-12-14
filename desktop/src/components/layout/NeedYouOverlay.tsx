@@ -5,9 +5,12 @@
  *
  * Four tabs: Needs you · Cognition flow · Health · How it works. The first one:
  *   - For you: one card per item only the person can answer (`handler` person, decided
- *     by the backend's handler_of). The title is the thing itself, an amber pill says
+ *     by the backend's handler_of). The title is the thing itself, amber text says
  *     once what it needs of the person, then how long it has waited; the card holds the
- *     reason and its actions. Nothing for the person → one calm line.
+ *     reason and its actions. Only buttons have a button's shape: what it needs, its
+ *     Brain and its source are plain text. A staged context change (StagedChanges) is
+ *     decided on the card itself (its change, Adopt, Discard); the others are handled in
+ *     chat or where they live. Nothing for the person → one calm line.
  *   - Swarm handles it: what Swarm can carry to done itself (a failing job, a fresh
  *     result, a stuck CDF). The backend starts each one by itself (core/attention_auto):
  *     a row with a run shows its state (on it / done) and a link to its session; a row
@@ -21,6 +24,8 @@
  * opens the place where it is handled (the Swarm Out tab, a settings page:
  * NeedsYouRow.itemOpener). The overlay closes once the prompt landed or the Swarm Out tab
  * opened; Settings is itself an overlay and takes this one's place (no close after it).
+ * A staged context change calls its own person-only routes from the card
+ * (services/contextStaging.ts) and stays open; the queue is read again after it.
  *
  * Data: `overlayQuery.needsYou()` (TanStack Query, the same cache as the badge and the
  * Welcome card); first-load states via OverlayState.
@@ -40,6 +45,7 @@ import { itemOpener, needsYouPrompt, runOpener } from './NeedsYouRow';
 import { getOverlayCtxBridge } from './overlayRegistry';
 import { chatService } from '../../services/chat';
 import { CARD, MUTED, ZoneLabel, agoText } from './needYouParts';
+import { StagedChanges, stagedIds } from './StagedChanges';
 import type { DispatchPrompt } from './overlayRegistry';
 
 interface NeedYouContentProps {
@@ -198,9 +204,10 @@ function Meta({ it }: { it: AttentionEntry }) {
   const { t } = useTranslation();
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-small">
-      <b className="font-semibold text-[var(--color-text)]">{it.brain ?? t('needYou.system')}</b>
-      <span className="rounded px-1.5 text-meta font-semibold text-[var(--color-text-secondary)] ring-1 ring-inset ring-[var(--color-border)]">
-        {t(`needYou.source.${it.source}`, { defaultValue: it.source })}
+      {/* plain text, never a pill: only buttons have a button's shape on these cards */}
+      <span className={MUTED}>
+        <b className="font-semibold text-[var(--color-text-secondary)]">{it.brain ?? t('needYou.system')}</b>
+        {' · '}{t(`needYou.source.${it.source}`, { defaultValue: it.source })}
       </span>
     </span>
   );
@@ -211,7 +218,8 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
   onOpenSession: (sessionId: string) => void;
 }) {
   const { t } = useTranslation();
-  const opener = itemOpener(it);
+  const staged = stagedIds(it);
+  const opener = staged ? null : itemOpener(it);
   const prompt = needsYouPrompt(it);
   const age = agoText(t, it.since);
   const thing = thingOf(it);
@@ -223,14 +231,16 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
       style={{ borderColor: 'color-mix(in srgb, var(--color-status-warning) 55%, var(--color-border))' }}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
         <span className="min-w-0 flex-1 truncate text-body font-semibold" title={thing}>{thing}</span>
-        <span className="so-pop whitespace-nowrap rounded-full px-2.5 py-0.5 text-meta font-semibold text-[var(--color-bg)]"
-          style={{ background: 'var(--color-status-warning)' }} data-testid="needs-you-ask">{askLabel(t, it)}</span>
+        <span className="whitespace-nowrap text-small font-semibold"
+          style={{ color: 'var(--color-status-warning)' }} data-testid="needs-you-ask">{askLabel(t, it)}</span>
         {age && <span className={`whitespace-nowrap text-small ${MUTED}`} data-testid="needs-you-age">{age}</span>}
       </div>
       <div className="mt-1.5"><Meta it={it} /></div>
       <div className="mt-3 rounded-lg px-3 py-2.5" style={{ background: 'color-mix(in srgb, var(--color-status-warning) 8%, transparent)' }}>
         {why && <p className="line-clamp-3 text-body text-[var(--color-text-secondary)]" title={why}>{why}</p>}
-        <div className={`flex flex-wrap items-center gap-2 ${why ? 'mt-2.5' : ''}`}>
+        {/* a staged context change is decided right here: its change, Adopt, Discard */}
+        {staged && <div className={why ? 'mt-2.5' : ''}><StagedChanges ids={staged} /></div>}
+        {!staged && <div className={`flex flex-wrap items-center gap-2 ${why ? 'mt-2.5' : ''}`}>
           {opener ? (
             <button type="button" className="btn-sm btn-primary" data-testid="needs-you-open"
               onClick={() => runOpener(opener, onOpened)}>
@@ -249,7 +259,7 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
             <button type="button" className="btn-sm btn-ghost" data-testid="needs-you-auto-session"
               onClick={() => onOpenSession(it.auto!.sessionId!)}>{t('needYou.auto.session')}</button>
           )}
-        </div>
+        </div>}
       </div>
     </article>
   );

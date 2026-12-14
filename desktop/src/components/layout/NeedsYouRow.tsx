@@ -19,7 +19,8 @@
  * closing after it would close Settings in the same tick. A Bot item (`kind` =
  * "bot_review" / "bot_failing", with its `bot`) opens that Bot in Bots on its Work tab
  * (OPEN_BOT_EVENT; design 2026-12-01-bots-entry §5); Bots is an overlay too, so it
- * replaces this one the same way.
+ * replaces this one the same way. A staged context change (`kind` = "context_staged") opens
+ * the Needs You overlay, where its card has Adopt / Discard (StagedChanges).
  *
  * @exports NeedsYouRow, needsYouPrompt, itemOpener, runOpener, opensBot
  */
@@ -84,9 +85,14 @@ export interface NeedsYouRowProps {
  *  would close Settings in the same tick); the Swarm Out tab is a chat tab under the
  *  overlay, so the caller closes. A Swarm Out item whose tab cannot be reached (no chat
  *  page published it) is an ordinary prompt. */
-export interface ItemOpener { kind: 'settings' | 'swarmOut' | 'bot'; open: () => void; replacesOverlay: boolean }
+export interface ItemOpener { kind: 'settings' | 'swarmOut' | 'bot' | 'needsYou'; open: () => void; replacesOverlay: boolean }
 
 export function itemOpener(it: AttentionEntry): ItemOpener | null {
+  if (it.dispatch?.context?.kind === 'context_staged') {
+    // decided on its Needs You card (Adopt / Discard: StagedChanges), not in a chat
+    return { kind: 'needsYou', replacesOverlay: true,
+      open: () => window.dispatchEvent(new CustomEvent('swarm:show-needs-you')) };
+  }
   const bot = opensBot(it);
   if (bot) {
     // Bots is an overlay, like Settings: it takes the place of the one the item is in
@@ -127,6 +133,7 @@ export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testi
         data-testid={`${testid}-fill`}
         onClick={() => (swarmOut ? openSwarmOut() : onFill(prompt))}
         title={settingsTab ? t('needYou.openSettings') : opener?.kind === 'bot' ? t('needYou.openBot')
+          : opener?.kind === 'needsYou' ? t('needYou.staged.open')
           : swarmOut ? t('needYou.openSwarmOut') : t('needYou.fillHint')}
         className="flex-1 min-w-0 w-full text-left flex items-start gap-2.5 pl-4 pr-2 py-2 hover:bg-[var(--color-hover)] transition-colors cursor-pointer"
       >
@@ -137,7 +144,8 @@ export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testi
             <span className="block truncate text-small text-[var(--color-text-secondary)]">{item.summary}</span>
           )}
         </span>
-        <span className="shrink-0 mt-[2px] text-meta text-[var(--color-text-muted)] px-[7px] py-px rounded-md bg-[var(--color-hover)]">
+        {/* plain text, never a pill: in this row only the ↑ is a button besides the row */}
+        <span className="shrink-0 mt-[2px] text-meta text-[var(--color-text-muted)]">
           {t(`needYou.source.${item.source}`, { defaultValue: item.source })}
         </span>
       </button>
