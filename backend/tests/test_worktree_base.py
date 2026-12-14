@@ -1,13 +1,14 @@
 """The worktree base (design docs/design/2026-12-14-build-workspace-provider.md §4.2, §6
 test 6): worktrees live under ``<base>/worktrees`` and ``<base>/session-worktrees``, the
-base in effect is the one ``<app data>/worktree-base`` names, and it moves only at daemon
-start once the old roots are empty.
+base in effect for each root is the one its pointer in the app data dir names, and each
+moves only at daemon start once its own old root is empty.
 
 What is tested, one question per test:
 - does each validation rule refuse its bad base, and pass a good one and the missing
   default?
-- does the pointer stay while an old root holds a run dir or a session worktree, also when
-  the base was set by a hand edit of config.json, and the page say why?
+- does each root's pointer stay while its own old root holds a run dir or a session
+  worktree (a folder that is no git worktree does not count), while the other root
+  switches, also when the base was set by a hand edit of config.json, and the page say why?
 - does the next start switch once the old roots are empty, and a new install switch at its
   first start to ``~/SwarmAI``?
 - after the switch, do ``wt_path()`` and ``session_worktree.root()`` hold no hidden folder,
@@ -81,16 +82,41 @@ def test_inside_swarmws_or_app_data_is_refused_even_without_a_hidden_folder(tmp_
     assert "SwarmWS" in wb.refusal(str(ws / "x"))
 
 
-def test_the_pointer_stays_while_an_old_root_holds_a_worktree(home, monkeypatch):
+def test_each_pointer_stays_while_its_own_old_root_holds_a_worktree(home, monkeypatch):
     data = home / ".swarm-ai"
-    for occupant in (data / "worktrees" / "run_abc", data / "session-worktrees" / "n1" / "repo"):
-        occupant.mkdir(parents=True)
-        st = wb.switch_at_start("~/SwarmAI")
-        assert not wb.pointer_file().exists() and wb.effective_base() is None
-        assert st["active"] is False and st["pending"] == [str(occupant)]
-        occupant.rmdir()
-    # a hand edit of config.json is read at start, and judged the same way
-    (data / "worktrees" / "run_abc").mkdir()
+    run_dir = data / "worktrees" / "run_abc"
+    run_dir.mkdir(parents=True)
+    st = wb.switch_at_start("~/SwarmAI")
+    # the run root is held; the session root, empty, switches on its own
+    assert not wb.pointer_file(wb.RUN_DIR).exists() and wb.effective_base() is None
+    assert wb.effective_base(wb.SESSION_DIR) == home / "SwarmAI"
+    assert st["active"] is False and st["pending"] == [str(run_dir)]
+    run_dir.rmdir()
+    assert wb.switch_at_start("~/SwarmAI")["active"] is True
+
+
+def test_a_left_session_worktree_holds_only_the_session_root(home):
+    data = home / ".swarm-ai"
+    left = data / "session-worktrees" / "n1" / "repo"
+    left.mkdir(parents=True)
+    (left / ".git").write_text("gitdir: /elsewhere\n", encoding="utf-8")
+    logs = data / "session-worktrees" / "n2" / "logs"     # a session's logs: no worktree
+    logs.mkdir(parents=True)
+    st = wb.switch_at_start("~/SwarmAI")
+    assert wb.effective_base(wb.RUN_DIR) == home / "SwarmAI"
+    assert wb.run_root() == home / "SwarmAI" / "worktrees"
+    assert wb.effective_base(wb.SESSION_DIR) is None
+    assert wb.session_root() == data / "session-worktrees"
+    assert st["active"] is False and st["pending"] == [str(left)]
+    (left / ".git").unlink()
+    left.rmdir()
+    st = wb.switch_at_start("~/SwarmAI")
+    assert st["active"] is True and wb.session_root() == home / "SwarmAI" / "session-worktrees"
+
+
+def test_a_hand_edited_config_is_judged_like_the_setting(home, monkeypatch):
+    data = home / ".swarm-ai"
+    (data / "worktrees" / "run_abc").mkdir(parents=True)
     (home / "mine").mkdir()
     cfg = data / "SwarmWS" / "config.json"
     cfg.parent.mkdir(parents=True)
@@ -101,7 +127,7 @@ def test_the_pointer_stays_while_an_old_root_holds_a_worktree(home, monkeypatch)
     monkeypatch.setattr(AppConfigManager, "instance", classmethod(lambda cls: manager))
     st = wb.switch_at_start()
     assert st["configured"] == str(home / "mine") and not wb.pointer_file().exists()
-    # the old roots empty: the next start switches
+    # the old run root empty: the next start switches it too
     (data / "worktrees" / "run_abc").rmdir()
     st = wb.switch_at_start()
     assert st["active"] is True and wb.effective_base() == home / "mine"
@@ -159,7 +185,8 @@ def test_a_pointer_naming_a_refused_base_is_ignored(home):
     wb.pointer_file().write_text(str(home / ".elsewhere") + "\n", encoding="utf-8")
     assert wb.effective_base() is None and wb.run_root() == data / "worktrees"
     (home / "ok").mkdir()
-    wb.pointer_file().write_text(str(home / "ok") + "\n", encoding="utf-8")
+    for sub in (wb.RUN_DIR, wb.SESSION_DIR):
+        wb.pointer_file(sub).write_text(str(home / "ok") + "\n", encoding="utf-8")
     assert wb.effective_base() == home / "ok"
     (home / "ok" / "worktrees").symlink_to(home)       # a root that became a link
     assert wb.run_root() == data / "worktrees" and wb.session_root() == home / "ok" / "session-worktrees"

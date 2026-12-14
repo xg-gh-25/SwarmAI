@@ -7,19 +7,23 @@ it, and can pass with "0 files, 0 errors"). So the worktrees live under a base f
 their own, the ``worktree_base`` setting (default ``~/SwarmAI``): run worktrees under
 ``<base>/worktrees``, session worktrees under ``<base>/session-worktrees``.
 
-The base in effect is the one a pointer file names, ``<app data>/worktree-base``;
-without a pointer it is the app data dir itself (the location before this setting
-existed). ``run_root()`` and ``session_root()`` read it, so every reader that derives a
-path from ``run_worktree.wt_root()`` or ``scripts/session_worktree.root()`` follows it
-without a change of its own.
+Each root has its own pointer file naming the base in effect for it:
+``<app data>/worktree-base`` for the run root, ``<app data>/session-worktree-base`` for
+the session root; without one it is the app data dir itself (the location before this
+setting existed). ``run_root()`` and ``session_root()`` read them, so every reader that
+derives a path from ``run_worktree.wt_root()`` or ``scripts/session_worktree.root()``
+follows it without a change of its own.
 
-The pointer moves only at daemon start (``switch_at_start``), and only when the base the
-setting names differs from the one in effect, passes ``refusal``, and neither root in
-effect holds a run dir or a session worktree (``occupants``). So a setting changed while
-worktrees exist, a hand edit of ``config.json``, or a session worktree nobody removed never
-makes an existing worktree vanish from the readers: the new base takes effect at the first
-start after the old roots are empty. A new install has none and switches at its first
-start. The check and the pointer write are not one atomic step against a CLI process that
+A pointer moves only at daemon start (``switch_at_start``), and only when the base the
+setting names differs from the one in effect for its root, passes ``refusal``, and that
+root in effect holds no run dir (the run root) or no git worktree (the session root;
+``occupants``). The two roots switch on their own: session worktrees are never swept, so
+one left behind keeps only the session root where it is, never the run root. So a
+setting changed while worktrees exist, a hand edit of ``config.json``, or a session
+worktree nobody removed never makes an existing worktree vanish from the readers: each
+root takes the new base at the first start after it is empty. A folder in the session
+root that is not a git worktree (a log a session left there) does not hold it. A new
+install has none and switches both at its first start. The check and the pointer write are not one atomic step against a CLI process that
 makes a worktree in the same instant of a daemon start; that window is accepted.
 
 ``SWARM_WORKTREE_ROOT`` / ``SWARM_SESSION_WORKTREE_ROOT`` (tests, other installs) still
@@ -41,9 +45,11 @@ logger = logging.getLogger(__name__)
 
 CONFIG_KEY = "worktree_base"
 DEFAULT = "~/SwarmAI"
-POINTER_NAME = "worktree-base"
 RUN_DIR = "worktrees"
 SESSION_DIR = "session-worktrees"
+#: the pointer file of each root, in the app data dir
+POINTER_NAMES = {RUN_DIR: "worktree-base", SESSION_DIR: "session-worktree-base"}
+POINTER_NAME = POINTER_NAMES[RUN_DIR]
 #: the file SwarmAI puts in each root it makes: a root holding other things is not taken
 #: (the run root's sweep quarantines every entry that is not a run's)
 ROOT_MARKER = ".swarmai-worktree-root"
@@ -55,8 +61,9 @@ def _data_dir() -> Path:
     return Path(os.path.realpath(str(get_app_data_dir())))
 
 
-def pointer_file() -> Path:
-    return _data_dir() / POINTER_NAME
+def pointer_file(sub: str = RUN_DIR) -> Path:
+    """The pointer file of the root *sub* (``RUN_DIR`` or ``SESSION_DIR``)."""
+    return _data_dir() / POINTER_NAMES[sub]
 
 
 #: (pointer path, its stat signature) -> the base it names; read again when the file changes
@@ -64,12 +71,12 @@ _CACHE: "dict[str, tuple[tuple, Optional[Path]]]" = {}
 _WARNED: "set[tuple]" = set()
 
 
-def effective_base() -> Optional[Path]:
-    """The base the pointer names, or None: no pointer, or one naming a base ``refusal``
+def effective_base(sub: str = RUN_DIR) -> Optional[Path]:
+    """The base the pointer of the root *sub* names, or None: no pointer, or one naming a base ``refusal``
     refuses (the pointer is a file in the app data dir, which sessions can write, so what
     it names is held to the same rules as the setting). The app data dir is then the
     base, as before the setting existed."""
-    p = pointer_file()
+    p = pointer_file(sub)
     try:
         st = os.stat(p)
     except OSError:
@@ -82,7 +89,7 @@ def effective_base() -> Optional[Path]:
         text = p.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
         return None
-    why = refusal(text, require_exists=False) if text and "\n" not in text \
+    why = refusal(text, require_exists=False, subs=(sub,)) if text and "\n" not in text \
         else "it names no path"
     if why is not None:   # not kept: judged again at the next call
         if (str(p), sig) not in _WARNED:
@@ -90,7 +97,6 @@ def effective_base() -> Optional[Path]:
             logger.warning("%s is not used (%s); worktrees stay in the app data dir", p, why)
         return None
     base = Path(text)
-    _CACHE.clear()
     _CACHE[str(p)] = (sig, base)
     return base
 
@@ -101,7 +107,7 @@ def _root(sub: str) -> Path:
     for a link after it was accepted, or the root made a link) leads the sweep or a
     session's write roots into another folder. The pointer holds a resolved path
     (``switch_at_start``), so a real base always passes. Otherwise the app data dir's."""
-    base = effective_base()
+    base = effective_base(sub)
     if base is not None:
         root = base / sub
         if os.path.realpath(str(root)) == str(root):
@@ -163,11 +169,11 @@ def _in_git_repo(real: str) -> Optional[str]:
         cur = parent
 
 
-def _roots_problem(real: str) -> Optional[str]:
+def _roots_problem(real: str, subs: "tuple[str, ...]" = (RUN_DIR, SESSION_DIR)) -> Optional[str]:
     """Why the roots under the base *real* cannot be SwarmAI's: one is a link or not a
     folder, or holds entries but not ``ROOT_MARKER`` (it was not made by SwarmAI, and the
     sweep would move its entries into quarantine). None: missing, empty or SwarmAI's."""
-    for sub in (RUN_DIR, SESSION_DIR):
+    for sub in subs:
         p = os.path.join(real, sub)
         if os.path.islink(p):
             return f"{p} is a link"
@@ -184,7 +190,8 @@ def _roots_problem(real: str) -> Optional[str]:
     return None
 
 
-def refusal(value: str, *, require_exists: bool = True) -> Optional[str]:
+def refusal(value: str, *, require_exists: bool = True,
+            subs: "tuple[str, ...]" = (RUN_DIR, SESSION_DIR)) -> Optional[str]:
     """Why *value* cannot be the worktree base (None: it can). The rules (§4.2): an
     absolute path (``~`` expanded), no folder on it hidden (a name starting with ``.``),
     no whitespace or control character; not inside a git repository, the SwarmWS or the
@@ -193,7 +200,8 @@ def refusal(value: str, *, require_exists: bool = True) -> Optional[str]:
     own choosing must already exist as a folder (its volume mounted; not judged with
     *require_exists* False, the pointer's check: an unmounted volume is not a reason to
     move the worktrees). Its ``worktrees`` and ``session-worktrees`` must be missing, empty
-    or SwarmAI's own (``_roots_problem``)."""
+    or SwarmAI's own (``_roots_problem``; *subs*: only those roots, the pointer of one root
+    judging its own)."""
     if not isinstance(value, str):
         return "the worktree base is a path"
     raw = value.strip() or DEFAULT
@@ -218,7 +226,7 @@ def refusal(value: str, *, require_exists: bool = True) -> Optional[str]:
     if repo:
         return f"the worktree base may not lie inside a git repository ({repo})"
     if os.path.isdir(real):
-        return _roots_problem(real)
+        return _roots_problem(real, subs)
     if os.path.lexists(real):
         return f"{path} is not a folder"
     if not require_exists:
@@ -229,30 +237,32 @@ def refusal(value: str, *, require_exists: bool = True) -> Optional[str]:
     return f"{path} does not exist; create the folder first (its volume must be mounted)"
 
 
-def occupants() -> list[str]:
-    """What the roots in effect still hold: each run dir (``<root>/<run id>``) and each
-    session worktree (``<root>/<name>/<repo>``), as paths. Quarantine and other dot
-    entries do not count."""
+def occupants(sub: Optional[str] = None) -> list[str]:
+    """What the roots in effect still hold (*sub*: only that root's): each run dir
+    (``<root>/<run id>``) and each session worktree (``<root>/<name>/<repo>`` holding a
+    ``.git``), as paths. Quarantine and other dot entries do not count, nor a folder in the
+    session root that is not a git worktree (a session's logs or scratch)."""
     out: list[str] = []
-    root = run_root()
-    try:
-        out += [str(d) for d in sorted(root.iterdir())
-                if _RUN_ID_RE.fullmatch(d.name) and (d.is_dir() or d.is_symlink())]
-    except OSError:
-        pass
-    root = session_root()
-    try:
-        for name in sorted(root.iterdir()):
-            if name.name.startswith(".") or not name.is_dir():
-                continue
-            out += [str(w) for w in sorted(name.iterdir()) if not w.name.startswith(".")]
-    except OSError:
-        pass
+    if sub in (None, RUN_DIR):
+        try:
+            out += [str(d) for d in sorted(run_root().iterdir())
+                    if _RUN_ID_RE.fullmatch(d.name) and (d.is_dir() or d.is_symlink())]
+        except OSError:
+            pass
+    if sub in (None, SESSION_DIR):
+        try:
+            for name in sorted(session_root().iterdir()):
+                if name.name.startswith(".") or not name.is_dir():
+                    continue
+                out += [str(w) for w in sorted(name.iterdir())
+                        if not w.name.startswith(".") and os.path.lexists(w / ".git")]
+        except OSError:
+            pass
     return out
 
 
-def _write_pointer(base: Path) -> None:
-    p = pointer_file()
+def _write_pointer(base: Path, sub: str) -> None:
+    p = pointer_file(sub)
     tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
     tmp.write_text(str(base) + "\n", encoding="utf-8")
     os.replace(tmp, p)
@@ -271,36 +281,42 @@ def _configured(value: "str | None") -> str:
 
 
 def switch_at_start(value: "str | None" = None) -> dict:
-    """At daemon start: move the pointer to the base the setting names (*value*, default the
-    app config's ``worktree_base``) when it differs from the base in effect, passes
-    ``refusal`` and the roots in effect hold nothing (``occupants``). Creates the default
-    base when it is missing, and both roots of the base in effect. Returns ``status``."""
+    """At daemon start: move each root's pointer to the base the setting names (*value*,
+    default the app config's ``worktree_base``) when it differs from that root's base in
+    effect, passes ``refusal`` and that root in effect holds nothing (``occupants``); each
+    root on its own. Creates the default base when it is missing, and the roots of the
+    base in effect. Returns ``status``."""
     configured = _configured(value)
-    current = _in_effect()
     target = Path(_real(_expand(configured)))
-    if current is not None and str(current) == str(target):
-        _make_roots(current)
-        return status(configured)
-    why = refusal(configured)
-    if why is None and not occupants():
+    why = None
+    for sub in (RUN_DIR, SESSION_DIR):
+        current = _in_effect(sub)
+        if current is not None and str(current) == str(target):
+            _make_root(current, sub)
+            continue
+        why = refusal(configured)
+        if why is not None:
+            break
+        if occupants(sub):
+            continue
         try:
             # makes the default base too (refusal lets only the default be missing)
-            for sub in (RUN_DIR, SESSION_DIR):
-                (target / sub).mkdir(parents=True, exist_ok=True)
-                (target / sub / ROOT_MARKER).touch()
-            _write_pointer(Path(os.path.realpath(str(target))))
-            logger.info("worktree base is now %s", target)
+            (target / sub).mkdir(parents=True, exist_ok=True)
+            (target / sub / ROOT_MARKER).touch()
+            _write_pointer(Path(os.path.realpath(str(target))), sub)
+            logger.info("%s now live under %s", sub, target)
         except OSError as exc:
-            logger.warning("worktree base %s not taken: %s", target, exc)
-    elif why:
+            logger.warning("worktree base %s not taken for %s: %s", target, sub, exc)
+    if why:
         logger.warning("worktree base %s not taken: %s", configured, why)
     return status(configured)
 
 
-def _in_effect() -> Optional[Path]:
-    """The pointer's base when it resolves to itself (no link on its path), else None:
-    ``_root`` does not use a base with a link on its path, so neither does anything else."""
-    base = effective_base()
+def _in_effect(sub: str = RUN_DIR) -> Optional[Path]:
+    """The base the pointer of *sub* names when it resolves to itself (no link on its
+    path), else None: ``_root`` does not use a base with a link on its path, so neither
+    does anything else."""
+    base = effective_base(sub)
     return base if base is not None and _resolves(base) else None
 
 
@@ -308,33 +324,36 @@ def _resolves(path: Path) -> bool:
     return os.path.realpath(str(path)) == str(path)
 
 
-def _make_roots(base: Path) -> None:
-    for sub in (RUN_DIR, SESSION_DIR):
-        if not _resolves(base / sub):
-            continue                       # a link on its path: never followed (``_root``)
-        try:
-            (base / sub).mkdir(parents=True, exist_ok=True)
-            (base / sub / ROOT_MARKER).touch()
-        except OSError as exc:
-            logger.warning("cannot create %s: %s", base / sub, exc)
+def _make_root(base: Path, sub: str) -> None:
+    if not _resolves(base / sub):
+        return                             # a link on its path: never followed (``_root``)
+    try:
+        (base / sub).mkdir(parents=True, exist_ok=True)
+        (base / sub / ROOT_MARKER).touch()
+    except OSError as exc:
+        logger.warning("cannot create %s: %s", base / sub, exc)
 
 
 def status(value: "str | None" = None) -> dict:
     """What the settings page shows: the base the setting names, the roots in effect, and
-    while the two differ why: the setting's ``problem`` (``refusal``), or the worktrees that
-    keep the old roots (``pending``, which must be removed first)."""
+    while a root is not yet under it why: the setting's ``problem`` (``refusal``), or the
+    worktrees that keep that root where it is (``pending``, which must be removed first).
+    ``active`` is true once both roots are under it."""
     configured = _configured(value)
-    named = effective_base()
-    current = _in_effect()
-    effective = str(current) if current is not None else str(_data_dir())
     target = _real(_expand(configured))
-    active = current is not None and str(current) == target
+    current = _in_effect(RUN_DIR)
+    effective = str(current) if current is not None else str(_data_dir())
+    waiting = [sub for sub in (RUN_DIR, SESSION_DIR)
+               if (_in_effect(sub) is None or str(_in_effect(sub)) != target)]
     out = {"configured": configured, "effective": effective,
            "run_root": str(run_root()), "session_root": str(session_root()),
-           "active": active, "problem": None, "pending": []}
-    if not active:
+           "active": not waiting, "problem": None, "pending": []}
+    if waiting:
+        linked = [sub for sub in waiting
+                  if effective_base(sub) is not None and _in_effect(sub) is None]
         out["problem"] = refusal(configured) or (
-            f"{named} does not resolve to itself (a link on its path), so worktrees stay in "
-            "the app data folder" if named is not None and current is None else None)
-        out["pending"] = occupants()
+            f"{effective_base(linked[0])} does not resolve to itself (a link on its path), so "
+            "worktrees stay in the app data folder" if linked else None)
+        for sub in waiting:
+            out["pending"] += occupants(sub)
     return out

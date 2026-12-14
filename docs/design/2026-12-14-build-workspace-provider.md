@@ -99,11 +99,12 @@ profiles:
 ### 4.2 P0：worktree 根目录
 
 - 新增设置 `worktree_base`，默认是 `~/SwarmAI`。run 的 worktree 放在 `<base>/worktrees`，session worktree 放在 `<base>/session-worktrees`。
-- **真正生效的根目录记在 app data 下的一个指针文件里**（`<app data>/worktree-base`）。`wt_root()` 和 `session_worktree.root()` 读这个指针；指针不存在时用旧位置，也就是 app data。读取方不用改。
-- **切换只在 daemon 启动时做**：设置里的值和指针不同，并且旧的两个根目录下都没有任何 run 目录和 session worktree 时，才把指针改到新位置。
+- **真正生效的根目录记在 app data 下的指针文件里，两个根目录各一个**：run 的是 `<app data>/worktree-base`，session 的是 `<app data>/session-worktree-base`。`wt_root()` 和 `session_worktree.root()` 各读自己的指针；指针不存在时用旧位置，也就是 app data。读取方不用改。
+- **切换只在 daemon 启动时做，两个根目录各自判断**：设置里的值和某个根目录的指针不同，并且这个根目录的旧位置已经空了（run 根目录下没有 run 目录；session 根目录下没有 git worktree），才把这个根目录的指针改到新位置。
+  - 两个根目录分开切换，是因为 session worktree 没有任何东西会去清理：只要有一个没收掉，就只让 session 根目录留在原处，不连累 run 根目录。session 根目录下不是 git worktree 的文件夹（比如某个 session 留下的日志）不算占用。
   - 所以，不管是手工改 `config.json`、改设置时正好有 worktree 在建，还是有人忘了收的 session worktree，都不会让现有的 worktree 消失，只是新位置晚一点生效。
-  - 新安装没有旧 worktree，第一次启动就会切到默认位置。
-  - 设置页显示当前生效的根目录；还没换过去时，显示"等旧 worktree 都收掉后生效"，并列出还剩哪些。
+  - 新安装没有旧 worktree，第一次启动两个根目录就都切到默认位置。
+  - 设置页显示当前生效的根目录；还没全部换过去时，显示"等旧 worktree 都收掉后生效"，并列出还剩哪些。
 - **校验 base**，在设置写入时和切换时各校验一次：
   - 必须是绝对路径，每一级都不是隐藏目录，不含空白和控制字符。
   - 不在任何 git 仓库、SwarmWS 或 app data 之内。
