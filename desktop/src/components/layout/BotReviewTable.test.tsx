@@ -117,13 +117,37 @@ describe('the page', () => {
     const answer = await screen.findByTestId('bot-reviews-answer');
     expect(answer.textContent).toBe('2 comments are not addressed yet.');
     expect(screen.getByTestId('bot-reviews-summary').textContent).toContain(
-      'In 7 days it reviewed 7 changes: 3 blocking comments (1 addressed), 1 review summaries, 1 kept for you only; 2 had no problem');
+      'Last 7 days: 7 reviewed · blocking comments: 3 (1 addressed) · other comments: 1 · only for you: 1 · no problem, no comment: 2.');
   });
 
   it('says nothing needs the person when every blocking comment is addressed', async () => {
     svc.reviews.mockResolvedValue({ ...TABLE, rows: [ROWS[0], ROWS[3]] });
     renderTable();
     expect((await screen.findByTestId('bot-reviews-answer')).textContent).toBe('Nothing needs you now.');
+  });
+
+  it('never says nothing needs the person while some states could not be read', async () => {
+    svc.reviews.mockResolvedValue({ ...TABLE, rows: [ROWS[3], row('CR-8', { findings: [comment({ ref: 'r2p8', state: 'unknown' })] })] });
+    renderTable();
+    expect((await screen.findByTestId('bot-reviews-answer')).textContent).toBe("1 comment's state could not be read just now.");
+  });
+
+  it('lists a non-blocking comment that is not a summary under the other comments', async () => {
+    svc.reviews.mockResolvedValue({ ...TABLE, rows: [row('CR-9', { findings: [comment({ ref: 'r2p9', kind: 'comment', blocking: false,
+      title: 'Consider a smaller page size', body: 'Not blocking.' })] })] });
+    renderTable();
+    const other = await screen.findByTestId('bot-reviews-group-summaries');
+    expect(within(other).getByText('Consider a smaller page size')).toBeTruthy();
+    expect(screen.queryByTestId('bot-reviews-group-silent')).toBeNull();
+  });
+
+  it('keeps the change link out of the row summary (no button inside a summary)', async () => {
+    svc.reviews.mockResolvedValue(TABLE);
+    renderTable();
+    const rowEl = await screen.findByTestId('bot-reviews-blocking-CR-3');
+    const link = within(rowEl).getByTestId('bot-reviews-link-CR-3');
+    expect(link.closest('summary')).toBeNull();
+    expect(rowEl.querySelectorAll('summary button')).toHaveLength(0);
   });
 
   it('shows every blocking comment with its tag; only the ones that need the person are strong', async () => {
@@ -177,6 +201,8 @@ describe('the page', () => {
     fireEvent.click(within(silent).getByTestId('bot-reviews-silent-show'));
     expect(within(silent).getAllByTestId(/^bot-reviews-silent-CR-/).map((r) => r.getAttribute('data-testid')))
       .toEqual(['bot-reviews-silent-CR-1', 'bot-reviews-silent-CR-7']);
+    fireEvent.click(within(silent).getByTestId('bot-reviews-silent-hide'));
+    expect(within(silent).queryAllByTestId(/^bot-reviews-silent-CR-/)).toHaveLength(0);
   });
 
   it('says once that some rows were not read live', async () => {

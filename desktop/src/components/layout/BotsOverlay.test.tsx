@@ -100,6 +100,7 @@ describe('BotsOverlay', () => {
     // one line per Bot: its status is the dot, named for a screen reader and on hover
     expect(screen.getByTestId('bots-row-dot-inbox-bot').getAttribute('aria-label')).toBe('Working');
     expect(screen.getByTestId('bots-item-inbox-bot').textContent).toBe('Inbox Bot');
+    expect(screen.getByTestId('bots-item-inbox-bot').getAttribute('title')).toBe('Working');
     expect(within(page).queryAllByRole('tab')).toHaveLength(0);
 
     // its pages in the left list, 工作 first and open; only the open page is shown

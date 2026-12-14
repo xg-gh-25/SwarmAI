@@ -176,10 +176,12 @@ const DOT_VAR: Record<BotCard['status'], string> = {
 /** A Bot's status in the left list: one dot before its name, its words on hover. */
 function StatusDot({ bot, t }: { bot: BotCard; t: T }) {
   const words = bot.draft ? t('ui.BotDrafts.draftToEnable') : t(`ui.BotsOverlay.state_${bot.status}`);
-  const v = bot.draft ? '--color-status-warning' : DOT_VAR[bot.status] ?? '--color-text-dim';
+  const v = bot.draft ? '--color-text-muted' : DOT_VAR[bot.status] ?? '--color-text-dim';
+  // a draft is a hollow ring: not a state of a running Bot, so not a colour of one
   return (
-    <span className="h-[7px] w-[7px] shrink-0 rounded-full" role="img" aria-label={words} title={words}
-      style={{ background: `var(${v})` }} data-testid={`bots-row-dot-${bot.id}`} data-status={bot.draft ? 'draft' : bot.status} />
+    <span className="h-[7px] w-[7px] shrink-0 rounded-full" role="img" aria-label={words}
+      style={bot.draft ? { boxShadow: `inset 0 0 0 1.5px var(${v})` } : { background: `var(${v})` }}
+      data-testid={`bots-row-dot-${bot.id}`} data-status={bot.draft ? 'draft' : bot.status} />
   );
 }
 
@@ -1062,6 +1064,7 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
   const item = (key: string, name: string, lead: ReactNode) => (
     <div key={key}>
       <button type="button" onClick={() => choose(key)} aria-pressed={key === id}
+        title={card_(key) ? (card_(key)!.draft ? t('ui.BotDrafts.draftToEnable') : t(`ui.BotsOverlay.state_${card_(key)!.status}`)) : undefined}
         aria-expanded={key === INPUTS || key === ADD || bots.find((b) => b.id === key)?.draft ? undefined : key === id}
         aria-controls={key === id && pageRows() ? `bots-pages-${key}` : undefined}
         data-testid={key === INPUTS ? 'bots-item-inputs' : key === ADD ? 'bots-item-add' : `bots-item-${key}`}

@@ -73,7 +73,9 @@ export function statusReason(bot: Pick<BotCard, 'status_code' | 'status_params' 
         place: placeLabel(String(p.place ?? ''), t),
         reasons: unmetWords(strings(p.unmet), strings(p.reasons), String(p.place ?? ''), t).join('; ') });
     case 'failing':
-      return t('ui.BotsOverlay.reason_failing', { count: Number(p.streak ?? 0), reason: String(p.last_reason ?? '') || '—' });
+      return p.last_reason
+        ? t('ui.BotsOverlay.reason_failing', { count: Number(p.streak ?? 0), reason: String(p.last_reason) })
+        : t('ui.BotsOverlay.reason_failingBare', { count: Number(p.streak ?? 0) });
     case 'no_method':
       return t('ui.BotsOverlay.reason_no_method', { method: String(p.method ?? '') });
     default:

@@ -6411,13 +6411,13 @@
       "answerNone": "现在没有需要你处理的。",
       "answerOpen_one": "{{count}} 条意见还没处理。",
       "answerOpen_other": "{{count}} 条意见还没处理。",
-      "week": "近 {{days}} 天审了 {{reviewed}} 个改动：提了 {{blocking}} 条 blocking 意见（{{fixed}} 条已解决），发了 {{summaries}} 条总评，另有 {{forYou}} 条只给你看；其余 {{silent}} 个没问题，没留言。",
+      "week": "近 {{days}} 天审了 {{reviewed}} 个改动：提了 {{blocking}} 条 blocking 意见（{{fixed}} 条已解决），发了 {{summaries}} 条总评和其他评论，另有 {{forYou}} 条只给你看；其余 {{silent}} 个没问题，没留言。",
       "notLive": "有些状态这会儿读不到：这些改动显示的是上次记录的状态。",
       "secBlocking": "Bot 提的意见",
       "secBlockingHint": "必须修的问题。状态取自 CRUX：已解决、等作者改，或已合入但没修。",
       "secForYou": "只给你看",
       "secForYouHint": "够不上必须修，没有发到 CR 上。",
-      "secSummaries": "Bot 发的总评",
+      "secSummaries": "Bot 发的总评和其他评论",
       "secSummariesHint": "早期的设置会在每个审过的 CR 上发一条总评；现在改成没问题就不留言。",
       "secSilent": "审过 · 没留言",
       "showSilent": "展开 {{count}} 个",
@@ -6436,7 +6436,13 @@
       "status_abandoned": "已放弃",
       "showAll": "展开全文",
       "showLess": "收起",
-      "wakes": "每次醒来"
+      "wakes": "每次醒来",
+      "answerUnknown_one": "{{count}} 条意见的状态这会儿读不到。",
+      "answerUnknown_other": "{{count}} 条意见的状态这会儿读不到。",
+      "refreshFailed": "这会儿没能重新读取：下面是上次读到的。",
+      "forYouNoteConfidence": "置信度 {{confidence}}，没有发到 CR 上",
+      "commentNote": "评论",
+      "hideSilent": "收起"
     },
     "BotsReview": {
       "scope": "审查范围",
@@ -6675,7 +6681,9 @@
       "trackedClose": "关掉",
       "trackedDue": "{{date}} 到期",
       "sandboxOn": "指标脚本在这台机器上的沙箱里运行：不联网，只能读这个 Bot 的文件夹。",
-      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。"
+      "sandboxOff": "这台机器上指标脚本不在沙箱里运行：{{why}}。接受前请逐个读脚本。",
+      "reason_failingBare_one": "它上一次醒来失败了。下一次醒来时会自己重试。",
+      "reason_failingBare_other": "它最近 {{count}} 次醒来都失败了。下一次醒来时会自己重试。"
     }
   },
   "sessionRuns": {

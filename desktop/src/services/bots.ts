@@ -172,7 +172,9 @@ export interface ReviewedChange {
   summary: string;
   view: string | null;
   findings: ReviewFinding[];
-  for_you: Array<{ severity: string; title: string; file: string; line: number; end_line: number; body: string }>;
+  for_you: Array<{ severity: string; title: string; file: string; line: number; end_line: number; body: string;
+    /** the Bot's confidence in it (0-10), when the backend sends it */
+    confidence?: number | null }>;
   blocking_open: number;
   status: 'open' | 'merged' | 'abandoned';
   approved: boolean;

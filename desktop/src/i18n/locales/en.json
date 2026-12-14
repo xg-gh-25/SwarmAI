@@ -6411,13 +6411,13 @@
       "answerNone": "Nothing needs you now.",
       "answerOpen_one": "{{count}} comment is not addressed yet.",
       "answerOpen_other": "{{count}} comments are not addressed yet.",
-      "week": "In {{days}} days it reviewed {{reviewed}} changes: {{blocking}} blocking comments ({{fixed}} addressed), {{summaries}} review summaries, {{forYou}} kept for you only; {{silent}} had no problem and got no comment.",
+      "week": "Last {{days}} days: {{reviewed}} reviewed · blocking comments: {{blocking}} ({{fixed}} addressed) · other comments: {{summaries}} · only for you: {{forYou}} · no problem, no comment: {{silent}}.",
       "notLive": "Some states could not be read just now: those changes show what was last recorded.",
       "secBlocking": "Comments the Bot made",
       "secBlockingHint": "Must be fixed. Their state comes from the review system: addressed, waiting for the author, or merged without the fix.",
       "secForYou": "Only for you",
       "secForYouHint": "Below the must-fix bar, so never written on the change.",
-      "secSummaries": "Review summaries the Bot posted",
+      "secSummaries": "Summaries and other comments the Bot posted",
       "secSummariesHint": "An earlier setting posted a summary on every change it reviewed; now a change with no problem gets no comment.",
       "secSilent": "Reviewed · no comment",
       "showSilent": "Show {{count}}",
@@ -6436,7 +6436,13 @@
       "status_abandoned": "abandoned",
       "showAll": "show all",
       "showLess": "show less",
-      "wakes": "Wakes"
+      "wakes": "Wakes",
+      "answerUnknown_one": "{{count}} comment's state could not be read just now.",
+      "answerUnknown_other": "{{count}} comments' state could not be read just now.",
+      "refreshFailed": "These could not be read again just now: they are as last read.",
+      "forYouNoteConfidence": "confidence {{confidence}}, not written on the change",
+      "commentNote": "comment",
+      "hideSilent": "Hide"
     },
     "BotsReview": {
       "scope": "What it reviews",
@@ -6675,7 +6681,9 @@
       "trackedClose": "Close",
       "trackedDue": "due {{date}}",
       "sandboxOn": "Measure scripts run in the product's sandbox here: no network, reads of this Bot's folder only.",
-      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it."
+      "sandboxOff": "Measure scripts are not sandboxed here: {{why}}. Read each script before you accept it.",
+      "reason_failingBare_one": "Its last wake failed. It tries again by itself at its next wake.",
+      "reason_failingBare_other": "Its last {{count}} wakes failed. It tries again by itself at its next wake."
     }
   },
   "sessionRuns": {
