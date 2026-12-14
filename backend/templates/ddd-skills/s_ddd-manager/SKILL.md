@@ -129,8 +129,9 @@ bindings:
   `internal`; else `external`) — never a stored flag. On SwarmAI, `artifact_cli bind`
   (`--url` / `--local`) writes each new binding's `kind` and `delivery_contract` from the code
   host profile its clone host matches, then installs the class's toolchain itself (an internal
-  repo gets the skills and ③ gates its internal toolkit's manifest lists, only those
-  missing): nothing to call. Without SwarmAI, an internal DDD carries its skills from a prior SwarmAI provision or
+  repo gets the skills and ③ gates its internal toolkit's manifest lists: missing ones are
+  copied, a copy left unmodified is refreshed when the toolkit's changes (the old copy kept
+  under `.artifacts/`), and one edited in the DDD is kept and reported): nothing to call. Without SwarmAI, an internal DDD carries its skills from a prior SwarmAI provision or
   the export.
 - **PULL + index:** clone the repo into a worktree OUTSIDE the DDD tree and build its code
   graph. On SwarmAI one command does both (`artifact_cli bind <project>`); without SwarmAI,

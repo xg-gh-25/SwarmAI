@@ -6,8 +6,9 @@ class needs (design 2026-12-07-brain-setup-systematic §3.1, §7 invariants 1-5)
    the shipped github.com and default profiles give today's values.
 2. Existing bindings read exactly as before: readers read stored values, never a profile.
 3. Once an internal binding is written, the Brain has the skills and gates the internal
-   toolkit's manifest lists (a temp toolkit with made-up names here); binding again neither
-   duplicates nor overwrites them.
+   toolkit's manifest lists (a temp toolkit with made-up names here); binding again
+   duplicates nothing and never overwrites a copy edited in the Brain (the refresh of
+   unmodified copies: tests/test_internal_provisioning_refresh.py).
 4. The internal toolchain skills never travel to a Hive and never ship in an external
    package.
 5. P6 ⑥ reports every bound repository's graph, matched by path (``-local`` names too).

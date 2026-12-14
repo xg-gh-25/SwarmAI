@@ -609,8 +609,9 @@ DDD_NATIVE_SKILLS: tuple[str, ...] = DEFAULT_NATIVE_SKILLS
 # the person's own internal toolkit (core.internal_toolkit), outside every checkout: its
 # toolkit.toml lists the skills and gates an internal Brain (one with a kind: internal
 # binding) is given, copied from <toolkit>/skills/ and <toolkit>/gates/ (a gate the toolkit
-# does not carry: the shipped template of that name). Without a toolkit nothing internal is
-# provisioned, as on any public install.
+# does not carry: the shipped template of that name) and refreshed while unmodified
+# (core.internal_provisioning). Without a toolkit nothing internal is provisioned, as on any
+# public install.
 
 
 def internal_toolchain_missing(project_dir: Path) -> list[str]:
@@ -637,30 +638,16 @@ def internal_toolchain_missing(project_dir: Path) -> list[str]:
 
 
 def _provision_internal(project_dir: Path, skills_root: Path) -> list[str]:
-    """Copy the internal toolkit's manifest skills and gates into an internal DDD, each
-    only if absent; the files copied. Raises ``internal_toolkit.ToolkitError`` for a
-    manifest that cannot be used (the bind reports it). No toolkit: nothing."""
-    import shutil
-    from core import internal_toolkit as tk
-    from core.gate_templates import install as install_gate
-    m = tk.manifest()
-    if m is None:
-        return []
-    created: list[str] = []
-    src_root = tk.skills_dir()
-    for skill_name in m.skills:
-        src = src_root / skill_name
-        dst = skills_root / skill_name
-        if src.is_dir() and not src.is_symlink() and not os.path.lexists(dst):
-            # ignore build/cache junk so a DDD never ships bytecode; links are copied as links
-            shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns(
-                "__pycache__", "*.pyc", ".DS_Store"))
-            created.append(f"4-capabilities/{skill_name}/ (internal)")
-    for gate in m.gates:
-        src = tk.gate_source(gate)
-        if src is not None:
-            created += [f"{f} (internal)" for f in install_gate(project_dir, gate, source=src)]
-    return created
+    """Bring an internal DDD's copies of the internal toolkit's manifest skills and gates
+    in step with the toolkit (``core.internal_provisioning.provision``): a missing one is
+    copied and its hash recorded; an unmodified copy whose source changed is refreshed,
+    the old copy kept under the Brain's ``.artifacts/``; a copy edited in the Brain, or one
+    with no record, is kept and reported. Returns one line per skill or gate it copied,
+    refreshed, kept or found dropped from the manifest. Raises
+    ``internal_toolkit.ToolkitError`` for a manifest that cannot be used (the bind reports
+    it). No toolkit: nothing."""
+    from core.internal_provisioning import provision
+    return provision(project_dir, skills_root)
 
 
 # Default SwarmAI project DDD content (richer than templates, serves as
@@ -1363,7 +1350,9 @@ class SwarmWorkspaceManager:
         Writes the ② 4 docs, ① manifests, ③④ section dirs and ⑥ marker. The
         default DDD-native skills are only declared in ``aim.json``: no copy goes
         into ``4-capabilities/`` (the packager reads the product templates).  Only
-        writes files that don't already exist (preserves user edits).
+        writes files that don't already exist (preserves user edits); the one exception
+        is ``internal=True``, whose toolkit copies are refreshed while unmodified
+        (``_provision_internal``; an edited copy is kept).
 
         Args:
             project_name: Name of the project (must already exist under Projects/).
@@ -1373,7 +1362,9 @@ class SwarmWorkspaceManager:
                 lists (``_provision_internal``).
 
         Returns:
-            List of filenames that were created (empty list if all existed).
+            List of filenames that were created (empty list if all existed); with
+            ``internal=True`` also one line per internal skill or gate copied,
+            refreshed, kept or no longer in the toolkit (``_provision_internal``).
 
         Raises:
             ValueError: If project directory doesn't exist.
@@ -1437,7 +1428,8 @@ class SwarmWorkspaceManager:
             skills_root = ddd_write_path(project_dir, "capabilities")
 
             # INTERNAL DDD (a kind: internal binding): ALSO copy the skills and gates
-            # the internal toolkit's manifest lists. only-if-absent.
+            # the internal toolkit's manifest lists, and refresh the unmodified copies
+            # whose source changed (core.internal_provisioning; an edited copy is kept).
             if internal:
                 created += _provision_internal(project_dir, skills_root)
 
@@ -1468,7 +1460,7 @@ class SwarmWorkspaceManager:
         created = await anyio.to_thread.run_sync(_create_ddd)
         if created:
             logger.info(
-                "Created DDD docs for project '%s': %s",
+                "Provisioned DDD of project '%s': %s",
                 project_name, ", ".join(created),
             )
         return created
@@ -1497,12 +1489,13 @@ class SwarmWorkspaceManager:
           2. **Prune legacy over-build** — a project scaffolded by the PRIOR
              (over-built) version has ``agents/README.md`` / ``agent-sops/README.md``
              and per-section README stubs that the corrected structure no longer
-             uses (D1/D2). ``provision_project_ddd`` is only-if-absent so it would
+             uses (D1/D2). ``provision_project_ddd`` never removes a file, so it would
              NEVER remove them — an explicit, SURGICAL prune of the known-legacy set
              is required (Gate-1 B1). It touches ONLY that closed set; ② docs,
              ``Knowledge/``, ⑤ ``bindings.yaml``, ③④ real content are never touched.
           3. Call ``provision_project_ddd`` to fill the ①⑥ skeleton + ③④ dirs — every
-             write is only-if-absent, so hand-authored content is preserved byte-for-byte.
+             write is only-if-absent (an internal toolkit copy is also refreshed while
+             it is unmodified), so hand-authored content is preserved byte-for-byte.
 
         Returns ``{"metadata_created": bool, "pruned": [...], "scaffolded": [...], "id": str}``.
         Other projects lacking ``.project.json`` can be backfilled the same way
@@ -1681,11 +1674,17 @@ class SwarmWorkspaceManager:
         writes bindings.yaml (`artifact_cli bind --local` / `--url`) and
         `ddd_bindings.bind_project` (`artifact_cli bind <project>`, for bindings written
         by hand), so the agent never has to call it. If
-        the project now classifies `internal` (any binding is kind:internal), it copies
-        the toolkit's skills and gates (idempotent — provision is only-if-absent, so re-bind /
-        already-internal is a safe no-op). An external or no-repo project is a no-op.
+        the project now classifies `internal` (any binding is kind:internal), it brings the
+        Brain's copies of the toolkit's skills and gates in step with the toolkit
+        (`_provision_internal`, `core.internal_provisioning`): a missing one is copied, an
+        unmodified copy whose source changed is refreshed (the old copy kept under the
+        Brain's `.artifacts/`), and a copy edited in the Brain or with no record of what was
+        copied is kept and reported; nothing changed means nothing written. An external or
+        no-repo project is a no-op.
 
-        Returns {"classification": <none|external|internal>, "provisioned": [...]}.
+        Returns {"classification": <none|external|internal>, "provisioned": [...]}, the
+        provisioned lines naming what was copied, refreshed, kept or dropped from the
+        manifest.
         """
         from core.ddd_bindings import classify_project
 
@@ -1694,7 +1693,7 @@ class SwarmWorkspaceManager:
         classification = classify_project(project_dir)
         provisioned: list[str] = []
         if classification == "internal":
-            # Idempotent: provision_project_ddd's internal copy is not-if-absent.
+            # Idempotent: a second sync with nothing changed in the toolkit changes nothing.
             provisioned = await self.provision_project_ddd(
                 project_name, workspace_path, internal=True,
             )

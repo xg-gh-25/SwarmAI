@@ -59,6 +59,12 @@ core/ingestion/pipeline_v2.py:requeue_missing_sections  # exempt: via store.conn
 core/ingestion/pipeline_v2.py:requeue_parked  # exempt: via store.connect_rw: ingestion.db, CDF's own store
 core/ingestion/pipeline_v2.py:requeue_units  # exempt: via store.connect_rw: ingestion.db, CDF's own store
 core/ingestion/usage.py:record_usage  # exempt: via store.connect_rw: ingestion.db unit_usage
+core/internal_provisioning.py:_copy_skill  # exempt: provisioning; copies a toolkit skill absent from the Brain into 4-capabilities/ through a staging dir under .artifacts/; never a governed doc
+core/internal_provisioning.py:_read_record  # exempt: renames an unreadable provenance record (.artifacts/internal-provisioning.json) aside; not a governed file
+core/internal_provisioning.py:_refresh_gate  # exempt: provisioning; replaces an unmodified gate copy in 3-gates/, its old files kept under .artifacts/ first
+core/internal_provisioning.py:_refresh_skill  # exempt: provisioning; replaces an unmodified skill copy in 4-capabilities/, the old copy moved under .artifacts/ first
+core/internal_provisioning.py:_write_record  # exempt: the provenance record .artifacts/internal-provisioning.json (atomic replace); not a governed file
+core/internal_provisioning.py:provision  # exempt: takes the Brain's provisioning lock file under .artifacts/ and runs _provision
 core/knowledge_graph.py:_locked_read_modify_write  # exempt: .knowledge-graph.yaml (derived relation graph) lock
 core/knowledge_graph.py:save_graph  # exempt: .knowledge-graph.yaml (derived relation graph)
 core/library_health.py:_archive_move  # exempt: moves raw logs (DailyActivity/JobResults, not governed corpus files) into Knowledge/Archives/
@@ -113,7 +119,6 @@ core/swarm_workspace_manager.py:SwarmWorkspaceManager.verify_integrity._append_g
 core/swarm_workspace_manager.py:_assert_ai_instruction_sentinels  # exempt: workspace CLAUDE.md / AGENTS.md sentinels
 core/swarm_workspace_manager.py:_batch_move_to_trash  # exempt: moves legacy items into the workspace .trash/legacy-<stamp>/ folder (one-time cleanup)
 core/swarm_workspace_manager.py:ensure_project_metadata  # exempt: .project.json
-core/swarm_workspace_manager.py:_provision_internal  # exempt: provisioning; copies the internal toolkit's manifest skills into an internal Brain only when absent
 core/turn_changes.py:_tree  # exempt: temp git index copy
 core/unattended.py:seal  # exempt: one sealed-session marker file per session under state/pipeline_agent_audit/sealed_sessions, where markers older than 30 days are removed; the module names USER.md etc. only to leave them out of a sealed prompt
 core/worker_reset.py:set_aside  # exempt: a worker Hive's first start moves (os.replace, never deletes or rewrites) the cognition it wrote as a full SwarmAI into Hive/pre-worker/, and writes its .context/.worker-role marker

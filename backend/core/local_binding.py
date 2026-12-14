@@ -14,7 +14,8 @@ is decided here, once, from the code host profile its clone host matches
 (``core.code_host_profiles``); every reader reads the stored values, so a binding already
 written never changes. Right after ``record`` writes the file, the Brain's toolchain is
 brought to its class (``SwarmWorkspaceManager.sync_internal_provisioning``: an internal
-binding gets the internal skills and gate, only those missing).
+binding gets the internal skills and gates it lacks, and its unmodified copies follow the
+toolkit, ``core.internal_provisioning``).
 
 Public: ``record(project_dir, root) -> repo name``, ``set_worktree(project_dir, repo, root)``.
 """
@@ -76,10 +77,13 @@ def record(project_dir: Path, root: Path) -> str:
 
 def provision(project_dir: Path) -> dict[str, Any]:
     """Install what the Brain's class needs (``sync_internal_provisioning``, which copies
-    only what is missing) and say so on stderr, one JSON line, as the bind CLI reports:
-    ``{"toolchain": {...}}`` for an internal Brain, with ``missing`` naming any internal
-    skill or gate the Brain still lacks (this install has no copy of it), and a
-    ``{"warning": ...}`` line when the install failed or left something missing. Every
+    what is missing, refreshes unmodified copies and keeps edited ones) and say so on
+    stderr, one JSON line, as the bind CLI reports: ``{"toolchain": {...}}`` for an
+    internal Brain, its ``provisioned`` lines naming each copy made, refreshed or kept
+    (``core.internal_provisioning``) and ``missing`` naming any internal skill or gate the
+    Brain still lacks (this install has no copy of it), and a ``{"warning": ...}`` line
+    when the install failed, a copy could not be checked or refreshed, or something is
+    left missing. Every
     bind runs it (``record``; ``ddd_bindings.bind_project`` for bindings written by
     hand). A failure never undoes a binding: binding again retries. Returns
     ``{"classification", "provisioned", "missing"[, "error"]}``."""
@@ -101,10 +105,13 @@ def provision(project_dir: Path) -> dict[str, Any]:
         out["missing"] = internal_toolchain_missing(project_dir)
     if out["classification"] == "internal":
         _say({"toolchain": out})
-    if "error" in out or out["missing"]:
+    from core.internal_provisioning import failures
+    failed = failures(out["provisioned"])
+    if "error" in out or out["missing"] or failed:
         _say({"warning": f"the internal toolchain of {project_dir.name} is not complete"
               + (f" ({out['error']})" if "error" in out else "")
               + (f"; missing: {', '.join(out['missing'])}" if out["missing"] else "")
+              + (f"; failed: {', '.join(failed)}" if failed else "")
               + "; bind again once it is available"})
     return out
 

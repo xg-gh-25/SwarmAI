@@ -14,7 +14,8 @@ it travels to a Hive with the Brain and its digest is pinned like any other gate
 says what it copied; enforcing it stays
 the definition's ``gates.enforce``. An internal Brain gets the gates its toolkit's
 manifest lists from here when the toolkit does not carry its own copy
-(``core.internal_toolkit.gate_source``).
+(``core.internal_toolkit.gate_source``); for those, ``core.internal_provisioning`` also
+refreshes a copy left unmodified when its source changes (``install`` itself never does).
 
 Public: ``templates_dir()``, ``names()``, ``template(name)``, ``install(project_dir, name,
 source=None)``.

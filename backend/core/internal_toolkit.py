@@ -29,7 +29,9 @@ A gate is taken from ``<toolkit>/gates/`` first, else from the gate templates th
 ships (``core.gate_templates``). Skills and gates are still copied into the Brain: a Project
 Agent definition is checked against the Brain's own skills and gates, a run's revision is
 the hash of the Brain's skill directories, and a Hive receives the Brain's gates with the
-Brain. A missing or malformed manifest raises ``ToolkitError`` (the bind reports it). A
+Brain. A copy is not frozen at its first bind: every sync refreshes a copy still as it was
+copied when its source has changed, keeps one edited in the Brain and reports it, and never
+overwrites one with no record of what was copied (``core.internal_provisioning``). A missing or malformed manifest raises ``ToolkitError`` (the bind reports it). A
 manifest skill's name must start with ``s_internal-`` (``PRIVATE_SKILL_PREFIX``): that prefix
 alone decides that a skill never travels to a Hive nor ships in an external package
 (``is_internal_skill``), so a copy in a Brain stays home whatever later happens to the

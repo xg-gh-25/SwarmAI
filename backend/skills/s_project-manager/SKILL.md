@@ -89,7 +89,9 @@ at startup when unchanged; an edited one is kept and shown to the person in Need
 > ships in a DDD's exported package. An **internal DDD** (bound to a repo on an enterprise host, e.g.
 > `<internal-repo>`) also gets the skills and gates its internal toolkit's manifest
 > (`toolkit.toml`) lists, copied in from the person's own toolkit directory — not shipped
-> with SwarmAI (a public install has no toolkit, and the copy is skipped). A gate the
+> with SwarmAI (a public install has no toolkit, and the copy is skipped). Every bind
+> refreshes a copy still as it was copied when the toolkit's has changed, and keeps (and
+> reports) a copy edited in the Brain. A gate the
 > toolkit does not carry comes from SwarmAI's neutral gate templates (`no_git_push`: this
 > repository is not pushed with git), which any Brain can add with
 > `python -m core.gate_templates add <Brain> <gate>` and enforce in `gates.enforce`.
