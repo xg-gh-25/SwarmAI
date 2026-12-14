@@ -240,3 +240,6 @@ f7522951dc12f7f4  # the same tuple, the second internal skill name
 3fb62efd9964c8de  # backend/tests/test_exposure_rules.py: a made-up home path (split so the file holds none) the rule test feeds in
 852fd7caf6552a22  # .aidlc/deliverables/run_1962cc52/REPORT.md: a placeholder home path (/Users/you) left by the leak cleanup
 6450318064b79c5d  # .aidlc/deliverables/run_1ec5ea9d/REPORT.md: a placeholder home path (/Users/you) left by the leak cleanup
+1ae32fa5581c2af8  # backend/tests/attention_text_cases.py (commit 0677f8ab9): a made-up commit id (abcdef1234567890) in a test case, replaced in a later commit
+17d3bbc461d9e2de  # backend/tests/attention_text_cases.py (commit 0677f8ab9): a made-up landing tip (abcdef123456789) in a test case, replaced in a later commit
+8bd209876cf21209  # backend/tests/attention_text_cases.py (commit 0677f8ab9): a made-up delivery tip (abcdef1234567) in a test case, replaced in a later commit
