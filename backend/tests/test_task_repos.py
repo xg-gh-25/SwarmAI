@@ -153,9 +153,13 @@ def test_an_origin_with_a_token_or_in_ssh_url_form_is_the_declared_repository(or
 # ── facts on real repositories ────────────────────────────────────────────────
 
 def _git(cwd, *args):
+    # hermetic: no system or global config, so a machine-wide git hook (some managed
+    # machines set core.hooksPath system-wide, and such a hook can rewrite the remote's
+    # url lines after a commit) never changes the repositories these tests build
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
                    env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-                        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+                        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+                        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
 
 
 @pytest.fixture
