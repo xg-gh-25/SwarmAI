@@ -204,8 +204,10 @@ def _client(env, monkeypatch):
     from fastapi.testclient import TestClient
     import routers.ddd_brain as mod
     monkeypatch.setattr(mod, "_resolve_brain_dir", lambda name: env["projects"] / name)
+    from tests.caller_helpers import with_caller
     app = FastAPI()
     app.include_router(mod.router, prefix="/api/ddd")
+    with_caller(app)              # the card's Remove is the person's (403 for anyone else)
     return TestClient(app)
 
 

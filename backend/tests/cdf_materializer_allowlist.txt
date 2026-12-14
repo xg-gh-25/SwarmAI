@@ -14,6 +14,11 @@ core/brain_sync.py:install  # exempt: Hive side; installs a host Brain's package
 core/brain_sync.py:pack  # exempt: builds the tar.gz in memory (BytesIO); writes no file
 core/brain_size_series.py:append_snapshot  # exempt: brain size series JSONL
 core/context_directory_loader.py:_atomic_write_bytes  # exempt: template seeding; governed context files are written only when absent (first run)
+core/data_safety.py:_move_with_sidecars  # exempt: renames an isolated data.db into place at start, on the person's recorded choice (app data dir)
+core/data_safety.py:_set_aside  # exempt: moves the data.db in use aside before a recovery (a rename, never a delete; app data dir)
+core/data_safety.py:_write_json  # exempt: the recovery marker and the person's recovery decisions JSON in the app data dir
+core/data_safety.py:_write_marker_raw  # exempt: recovery marker in the app data dir
+core/data_safety.py:check_recoverable  # exempt: a scratch copy of an isolated database in a temp folder, removed after its read check
 core/data_safety.py:isolate_store  # exempt: moves a damaged database aside
 core/data_safety.py:isolate_store._relocate  # exempt: moves a damaged database aside
 core/data_safety.py:write_recovery_marker  # exempt: recovery marker in the app data dir
@@ -45,6 +50,7 @@ core/eval_service.py:EvalService._write_inflight_marker  # exempt: eval in-fligh
 core/eval_service.py:EvalService._write_partition  # exempt: golden set partition file
 core/eval_service.py:EvalService._write_run_result  # exempt: eval run result under EvalHistory/
 core/eval_service.py:EvalService.record_calibration  # exempt: eval calibration JSONL
+core/eval_service.py:record_governance_defer  # exempt: the person's "Later" on governance proposals, JSON in the app data dir
 core/feature_map/ledger.py:append  # exempt: walk result ledger JSONL under app data, not a knowledge store
 core/feature_map/ledger.py:_locked  # exempt: the walk ledger's lock sidecar under app data
 core/feature_map/ledger.py:_remove_folder  # exempt: deletes a swept walk evidence folder under app data

@@ -53,6 +53,47 @@ def _run_time(run) -> float:
     return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
 
 
+# ── "Later" on a governance proposal (its Needs You card or the C&M dashboard) ──
+# The proposal stays in EVOLUTION.md; Needs You stops asking until it is seen again
+# (attention_authority._collect_governance skips it while its count is the one recorded).
+
+_GOVERNANCE_DEFER_FILE = "governance_deferred.json"
+
+
+def _governance_defer_path() -> Path:
+    from config import get_app_data_dir
+    return Path(get_app_data_dir()) / _GOVERNANCE_DEFER_FILE
+
+
+def governance_deferred() -> dict:
+    """``{proposal_id: occurrence_count at the defer}``; {} when none or unreadable."""
+    try:
+        data = json.loads(_governance_defer_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    rows = data.get("deferred") if isinstance(data, dict) else None
+    return {str(k): (v or {}).get("occurrence_count") for k, v in (rows or {}).items()
+            if isinstance(v, dict)}
+
+
+def record_governance_defer(proposal_id: str, occurrence_count) -> None:
+    """The person said "Later" on *proposal_id* at *occurrence_count* repeats."""
+    from utils.file_lock import md_lock
+    path = _governance_defer_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with md_lock(path):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        rows = data.get("deferred") if isinstance(data, dict) and isinstance(data.get("deferred"), dict) else {}
+        rows[str(proposal_id)] = {"occurrence_count": occurrence_count if isinstance(occurrence_count, int) else None,
+                                  "at": datetime.now(timezone.utc).isoformat()}
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"version": 1, "deferred": rows}, indent=1), encoding="utf-8")
+        tmp.replace(path)
+
+
 class EvalService:
     """In-memory cache of golden set cases and eval run history."""
 
@@ -1565,7 +1606,9 @@ class EvalService:
         accept / reject: write ✔ ACCEPTED / ✖ REJECTED into the GC row's Count cell,
                 so it is never proposed again. Writing the rule into a governance
                 file is the s_self-evolution path, on the user's approval.
-        defer:  leave the proposal in place (no-op on the file).
+        defer:  leave the proposal in place (no-op on EVOLUTION.md); its evidence count
+                is recorded (``record_governance_defer``), so Needs You stops asking
+                until the proposal is seen again (its count grows).
 
         NEVER writes SOUL/AGENT/STEERING (Gate-1 Check-7).
         """
@@ -1580,6 +1623,7 @@ class EvalService:
             return {"status": "not_found", "proposal_id": proposal_id}
 
         if decision == "defer":
+            record_governance_defer(proposal_id, target.get("occurrence_count"))
             return {"status": "deferred", "proposal_id": proposal_id}
 
         from core.evolution.governance_miner import GovernanceWriteRefused, mark_gc_decision

@@ -121,6 +121,22 @@ PERSON_ROUTES = [
     ("POST", "/api/bots/b1/pause", None),
     ("POST", "/api/tasks/t1/message", {"message": "yes"}),
     ("POST", "/shutdown", None),
+    # the Needs You cards' own decisions (design 2026-12-14-needs-you-direct-actions)
+    ("POST", "/api/escalations/P/esc_x/decide", {"option": "0"}),
+    ("PATCH", "/api/pipelines/run_x/cancel", None),
+    ("PATCH", "/api/pipelines/run_x/resume", None),
+    ("POST", "/api/context-template-drift/SELF.md/apply", None),
+    ("POST", "/api/context-template-drift/SELF.md/replace", {"template_sha256": "a" * 64}),
+    ("POST", "/api/context-template-drift/SELF.md/resolve", None),
+    ("POST", "/api/ddd/brains/B/kept-skill-copies/s_ddd-manager/keep", None),
+    ("POST", "/api/ddd/brains/B/kept-skill-copies/s_ddd-manager/let-go", None),
+    ("POST", "/api/ddd/brains/B/local-roots/remove", {"path": "/nowhere"}),
+    ("POST", "/api/ddd/brains/B/local-roots/keep", {"path": "/nowhere"}),
+    ("POST", "/api/ship/release/person", {"repo": "/nowhere", "landing": "l1"}),
+    ("POST", "/api/todos/t_x/keep", None),
+    ("POST", "/api/todos/t_x/mark-cancelled", None),
+    ("POST", "/api/db-recovery/recover", {"isolated_path": "/nowhere/data.db.corrupt-x"}),
+    ("POST", "/api/db-recovery/discard", {"isolated_path": "/nowhere/data.db.corrupt-x"}),
 ]
 
 
@@ -154,7 +170,9 @@ def test_the_person_gets_past_the_check(full_app, monkeypatch):
                     "/api/system/auth-method", "/api/settings", "/api/agents/default", "/api/bots/b1/pause",
                     "/api/eval/governance/decision", "/api/eval/calibration",
                     "/api/ingestion/cognition-health/verdicts/unit1", "/api/swarm-out/asks/h/s/r/answer",
-                    "/api/swarm-out/sessions/hand-over", "/api/ingestion/redact"):
+                    "/api/swarm-out/sessions/hand-over", "/api/ingestion/redact",
+                    "/api/context-template-drift/SELF.md/apply",
+                    "/api/context-template-drift/SELF.md/resolve"):
             continue   # these would act for real; their check is the same require_person
         r = full_app.request(method, path, headers={HEADER: person}, json=body)
         assert r.status_code != 403 or "person's decision" not in r.text, (path, r.text[:200])

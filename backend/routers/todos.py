@@ -226,17 +226,36 @@ async def mark_todo_handled(todo_id: str):
 
 
 @router.post("/{todo_id}/mark-cancelled")
-async def mark_todo_cancelled(todo_id: str):
+async def mark_todo_cancelled(todo_id: str, request: Request):
     """Mark a ToDo as cancelled (dismissed).
 
-    Used by frontend action buttons in the Radar sidebar.
+    The person's only (the ToDo overlay's and the stale-ToDo Needs You card's button;
+    ``caller_identity.require_person``: 403 for anyone else). An agent changes a ToDo's
+    status through s_radar-todo's todo_db.py, never this route.
     """
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "cancelling a ToDo")
     transitioned = await todo_manager.transition_status(
         todo_id, "cancelled", source="manual",
     )
     if transitioned is None:
         raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
     return {"status": "cancelled", "todo_id": todo_id}
+
+
+@router.post("/{todo_id}/keep")
+async def keep_todo(todo_id: str, request: Request):
+    """The person keeps an open ToDo nobody touched for long (the stale-ToDo Needs You
+    card): it is marked touched, so it is no longer stale (``todo_manager.keep``). The
+    person's only (403 for anyone else); 409 when it is no longer open."""
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "keeping a ToDo")
+    kept = await todo_manager.keep(todo_id)
+    if kept is None:
+        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
+    if not kept:
+        raise HTTPException(status_code=409, detail="This ToDo is no longer open")
+    return {"status": "kept", "todo_id": todo_id}
 
 
 class ReviewTodoRequest(BaseModel):

@@ -9,10 +9,13 @@
  * source and its `getStreamingState` poll are GONE (design principle 1: Need You
  * is decoupled from chat/streaming; a waiting tab is already obvious in its tab).
  *
- * Item action = the item's `dispatch.message` is injected into a chat tab via
- * the existing onItemClick mechanism (no /act endpoint, no new dispatch channel).
- * Each item says who it waits on (`handler`): only the person's items count as
- * needing the person.
+ * Item action: most of the person's items are decided on their Needs You card, each
+ * button calling its source's own person-only route with the ids in
+ * `dispatch.context` (services/needsYouActions.ts; design
+ * 2026-12-14-needs-you-direct-actions). `dispatch.message` is the prompt put into a
+ * chat tab (a card's "Ask Swarm in chat", or the only action of a card without its own
+ * buttons); there is no /act endpoint. Each item says who it waits on (`handler`):
+ * only the person's items count as needing the person.
  */
 import api from './api';
 

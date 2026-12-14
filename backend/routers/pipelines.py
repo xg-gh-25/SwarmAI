@@ -10,7 +10,7 @@ Key endpoints:
 - ``GET /{run_id}``        — one run: REPORT.md, reflect lessons, commits, decision
 - ``GET /{run_id}/view``   — everything the run's big card shows, with the commands its
   state offers (``actions``; design 2026-11-01-brain-eval-and-runs §4.2)
-- ``PATCH /{run_id}/cancel`` / ``/resume`` — signed abandon / resume events
+- ``PATCH /{run_id}/cancel`` / ``/resume`` — signed abandon / resume events (the person only)
 - ``POST /{run_id}/decision`` — a person answers a pending decision (human-only)
 - ``POST /{run_id}/confirm-landed`` — a person says an abandoned run's change is on main
   as these commits, where the engine could not show it (human-only)
@@ -153,12 +153,17 @@ def _load_v1_engine(run_id: str):
 
 
 @router.patch("/{run_id}/cancel")
-async def cancel_pipeline(run_id: str) -> dict:
+async def cancel_pipeline(run_id: str, request: Request) -> dict:
     """Cancel a v1 run by appending a signed ``abandon`` event.
 
-    A run without a v1 contract is not found.
+    The person's only (the dashboard's and the Needs You card's button;
+    ``caller_identity.require_person``: 403 for anyone else, before the run is read). An
+    agent ends its own run through the pipeline CLI, never this route. A run without a
+    v1 contract is not found.
     """
     from fastapi.responses import JSONResponse
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "cancelling a pipeline run")
 
     if not _valid_run_id(run_id):
         return JSONResponse(status_code=404, content={"status": "not_found", "run_id": run_id})
@@ -186,12 +191,16 @@ async def cancel_pipeline(run_id: str) -> dict:
 
 
 @router.patch("/{run_id}/resume")
-async def resume_pipeline(run_id: str) -> dict:
+async def resume_pipeline(run_id: str, request: Request) -> dict:
     """Resume a paused v1 run by appending a signed ``resume`` event.
 
-    A run without a v1 contract is not found.
+    The person's only (the dashboard's and the Needs You card's button;
+    ``caller_identity.require_person``: 403 for anyone else, before the run is read). A
+    run without a v1 contract is not found.
     """
     from fastapi.responses import JSONResponse
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(request), "resuming a pipeline run")
 
     if not _valid_run_id(run_id):
         return JSONResponse(status_code=404, content={"status": "not_found", "run_id": run_id})

@@ -31,9 +31,14 @@ Brain attribution (design §4 Gate-1 correction): every item carries the brain
 workspace-global OS-level rule/gate changes with NO project, so `brain=None`
 (rendered in an "OS-level" group; excluded from any per-brain count).
 
-Actions: NONE here. There is no /act endpoint. Each item carries a `dispatch`
-payload; the action is "inject into a chat tab" via the EXISTING onItemClick
-mechanism (design principle 3 — reuse, do not build a new dispatch channel).
+Actions: NONE here, and there is no /act endpoint. Each item carries a `dispatch`
+payload: `message` is the prompt a card puts in a chat ("ask Swarm in chat"), and
+`context` holds the structured facts a Needs You card decides on directly (design
+2026-12-14-needs-you-direct-actions): the options, ids and titles each kind's buttons
+need, so the card never parses the prompt. Each button calls its own source's
+person-only route (an escalation's decide, a governance decision, a run's decision,
+resume or cancel, ...); this module only reads. Fields taken from a source's own text
+(an option's label, a ToDo's title) are untrusted and are shown as plain text only.
 """
 
 from __future__ import annotations
@@ -139,8 +144,9 @@ class AttentionItem:
 
     `id` carries a source prefix (e.g. "escalation:esc_abc") so it is globally
     unique across the sources. `brain` is the owning project, or None for
-    OS-level (governance). `dispatch.message` is what gets injected into a chat
-    tab when the user clicks the item (reusing onItemClick).
+    OS-level (governance). `dispatch.message` is the prompt put into a chat tab
+    (the card's "Ask Swarm in chat", or its only action when the card has no buttons of
+    its own); `dispatch.context` holds the kind and the ids and options its buttons need.
     """
 
     id: str
@@ -180,6 +186,26 @@ class AttentionResult:
 # a partial channel with a logged gap beats a crashed one).
 
 
+def _escalation_options(esc: Any) -> "tuple[list[dict[str, str]], Optional[str]]":
+    """An escalation's options for its card, ``[{id, label}]``, and the id of SwarmAI's
+    pick (the option marked as the recommendation, else the one whose label is the
+    recommendation), or None. The id is the option's index in ``esc.options``: the
+    person-only decide route maps it back to the stored label, never to a sent one."""
+    picks: list[dict[str, str]] = []
+    recommended: Optional[str] = None
+    pick = getattr(esc, "recommendation", None)
+    for i, o in enumerate(getattr(esc, "options", None) or []):
+        label = getattr(o, "label", "")
+        if not isinstance(label, str) or not label:
+            continue
+        picks.append({"id": str(i), "label": _one_line(label, 200)})
+        if recommended is None and getattr(o, "is_recommendation", False):
+            recommended = str(i)
+    if recommended is None and isinstance(pick, str) and pick:
+        recommended = next((p["id"] for p in picks if p["label"] == _one_line(pick, 200)), None)
+    return picks, recommended
+
+
 def _collect_escalations(workspace_root: Path) -> list[AttentionItem]:
     """L2 BLOCK → BLOCKING ; L1 CONSULT → REVIEW. (L0 INFORM is auto-resolved on
     creation, never open, so it never appears here.)"""
@@ -204,6 +230,9 @@ def _collect_escalations(workspace_root: Path) -> list[AttentionItem]:
                         for o in (getattr(esc, "options", None) or []) if getattr(o, "label", "")
                     )
                     blocked = tier == TIER_BLOCKING
+                    # the card's buttons: one per option, by its index in esc.options (the
+                    # decide route maps the index back to the label, never trusts a label)
+                    picks, recommended = _escalation_options(esc)
                     items.append(AttentionItem(
                         id=f"escalation:{esc.id}",
                         source="escalation",
@@ -226,7 +255,8 @@ def _collect_escalations(workspace_root: Path) -> list[AttentionItem]:
                                 [f"escalation {esc.id}"],
                             ),
                             "context": {"kind": "escalation", "project": project,
-                                        "escalation_id": esc.id, "level": lvl},
+                                        "escalation_id": esc.id, "level": lvl,
+                                        "options": picks, "recommended": recommended},
                         },
                     ))
             except Exception as exc:  # per-project isolation
@@ -243,15 +273,21 @@ def _collect_governance() -> list[AttentionItem]:
     Checked cell says what it was checked against (core/evolution/governance_miner).
     Governance is NOT per-project: it changes SOUL/AGENT rules for the whole OS, so it
     has no project field → brain=None, excluded from per-brain counts and rendered in
-    the overlay's OS-level group. The verdict is given on the C&M dashboard; the item's
-    message asks the agent to explain the proposal so the person can decide.
+    the overlay's OS-level group. The verdict is given on the item's card (Approve /
+    Reject / Later, POST /api/eval/governance/decision) or on the C&M dashboard; the
+    item's message asks the agent to explain the proposal when the person asks in chat.
+    A proposal the person put off ("Later") is not raised again until it is seen again
+    (its occurrence count differs from the one recorded at the defer).
     """
     items: list[AttentionItem] = []
     try:
-        from core.eval_service import get_eval_service
+        from core.eval_service import get_eval_service, governance_deferred
 
+        later = governance_deferred()   # the person's "Later": asked again once seen again
         for gp in get_eval_service().get_pending_governance().get("proposals", []):
             gid = str(gp.get("id") or gp.get("gc_id") or "")
+            if gid in later and later[gid] == gp.get("occurrence_count"):
+                continue
             # producer fields are untrusted: only a string is shown (a list or dict
             # would str() to a Python repr)
             rule, checked, explicit = (v.strip() if isinstance(v, str) else ""
@@ -280,7 +316,11 @@ def _collect_governance() -> list[AttentionItem]:
                          ("Evidence", "".join(f"\n- {e}" for e in examples))],
                         [f"proposal {gid} (EVOLUTION.md Governance Candidates)"],
                     ),
-                    "context": {"kind": "governance", "proposal_id": gid},
+                    # the card shows the rule, what it was checked against and up to
+                    # three evidence lines (the same text the message carries)
+                    "context": {"kind": "governance", "proposal_id": gid,
+                                "rule": rule[:1000], "checked": checked[:1000],
+                                "evidence": examples},
                 },
             ))
     except Exception as exc:
@@ -336,6 +376,15 @@ def _collect_paused_runs(pipeline_runs: Optional[list[dict]] = None) -> list[Att
                 title, ask = _NEEDS_YOU_TEXT.get(state, _NEEDS_YOU_TEXT["abandoned"])
                 if state == "stopped" and reason == "user_stop":
                     title = "Resume or drop a pipeline run you stopped"
+                context: dict[str, Any] = {"kind": "paused_run", "project": project,
+                                           "run_id": run_id, "owner_session_id": owner,
+                                           "state": state}
+                if state in ("decision", "stopped", "idle"):
+                    # what the run's own session is told after the card's answer or resume
+                    from core.pipeline_human import continue_prompt
+                    context["continue_prompt"] = continue_prompt(run_id, project)
+                if state == "decision":
+                    context.update(_run_decision(run_id))
                 items.append(AttentionItem(
                     id=f"paused_run:{run_id}",
                     source="paused_run",
@@ -353,8 +402,7 @@ def _collect_paused_runs(pipeline_runs: Optional[list[dict]] = None) -> list[Att
                              ("Reason recorded", reason or "")],
                             [f"run {run_id}", f"its chat session {owner}" if owner else ""],
                         ),
-                        "context": {"kind": "paused_run", "project": project, "run_id": run_id,
-                                    "owner_session_id": owner},
+                        "context": context,
                     },
                 ))
             except Exception as exc:
@@ -362,6 +410,26 @@ def _collect_paused_runs(pipeline_runs: Optional[list[dict]] = None) -> list[Att
     except Exception as exc:
         logger.warning("attention: paused-run source failed: %s", exc)
     return items
+
+
+def _run_decision(run_id: str) -> dict[str, Any]:
+    """The pending decision of a v1 run, for its card: ``request_id``, ``question`` and
+    ``options`` (``[{id, label}]``, the option's own words), read from the run's signed
+    events as the dashboard reads them. Empty when it cannot be read (the card then only
+    offers the chat)."""
+    try:
+        from routers.pipelines import _load_v1_engine, _v1_decision
+        engine = _load_v1_engine(run_id)
+        decision = _v1_decision(engine) if engine is not None else None
+    except Exception as exc:  # noqa: BLE001 — the item still shows, with the chat only
+        logger.warning("attention: decision of %s not read: %s", run_id, exc)
+        return {}
+    if decision is None or not decision.options:
+        return {}
+    return {"request_id": decision.request_id,
+            "question": _one_line(decision.question or "", _FACT_MAX),
+            "options": [{"id": o.id, "label": _one_line(o.choice or o.id, 200)}
+                        for o in decision.options]}
 
 
 def _collect_jobs() -> list[AttentionItem]:
@@ -434,13 +502,36 @@ def _collect_jobs() -> list[AttentionItem]:
                             [("Last recorded error (raw)", _one_line(js.last_error or "", 400))],
                             [f"job {job_id}"],
                         ),
+                        # a job runs the model through the SwarmAI AWS account: its
+                        # sign-in is renewed on Settings → Swarm AWS Account
                         "context": {"kind": "job_auth", "job_id": job_id,
-                                    "consecutive_auth_failures": auth_fails},
+                                    "consecutive_auth_failures": auth_fails,
+                                    "settings_tab": "aws-account"},
                     },
                 ))
     except Exception as exc:
         logger.warning("attention: job source failed: %s", exc)
     return items
+
+
+def _isolated_facts(isolated: str, app_dir: Path) -> dict[str, Any]:
+    """What the card shows of a preserved file: its size, when it was last written, and
+    the person's recorded choice (``decision`` "recover": swapped in at the next backend
+    start, core.data_safety.apply_recovery_choices; read from the daemon-only decisions
+    file, never from the marker an agent can write), with why the last try failed."""
+    from datetime import datetime, timezone
+    from core.data_safety import recovery_choice
+    choice = recovery_choice(app_dir, isolated)
+    facts: dict[str, Any] = {"size": None, "modified_at": None,
+                             "decision": choice["decision"],
+                             "recover_error": _one_line(choice["recover_error"] or "", 400) or None}
+    try:
+        st = Path(isolated).stat()
+        facts["size"] = st.st_size
+        facts["modified_at"] = datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat()
+    except OSError:
+        pass
+    return facts
 
 
 def _collect_db_recovery() -> list[AttentionItem]:
@@ -451,8 +542,10 @@ def _collect_db_recovery() -> list[AttentionItem]:
     Its presence means the daemon is running on a FRESH store while the user's
     prior data sits preserved in a ``.corrupt-<ts>`` file, awaiting a
     recover-vs-discard decision. Surfacing it here is what makes option B
-    NON-SILENT — the decision reaches the user IN their chat at the next session
-    open (STEERING #20 'reach the human'), not just a passive log line.
+    NON-SILENT — the decision reaches the user in Needs You (STEERING #20 'reach
+    the human'), not just a passive log line. The card decides it
+    (routers/db_recovery.py): RECOVER is recorded and swapped in at the next start,
+    DISCARD moves the file to the Trash.
 
     The same marker also carries non-DB stores isolated by AppConfigManager
     (an unparseable ``config.json`` / ``secrets.json``); those get their own
@@ -463,7 +556,7 @@ def _collect_db_recovery() -> list[AttentionItem]:
     items: list[AttentionItem] = []
     try:
         from pathlib import Path as _Path
-        from core.data_safety import read_recovery_marker
+        from core.data_safety import isolated_store_kind, read_recovery_marker
         app_dir = get_app_data_dir()
         marker = read_recovery_marker(app_dir)
         if not marker:
@@ -472,7 +565,8 @@ def _collect_db_recovery() -> list[AttentionItem]:
         # accrues into the marker's `pending` list, so multiple isolated stores are
         # each surfaced, never orphaned). SELF-LIMITING (not a nag loop): an entry
         # surfaces WHILE its decision is pending and drops WHEN resolved — RECOVER
-        # moves the isolated file back to data.db, DISCARD deletes it, so a recorded
+        # moves the isolated file back to data.db (at the next backend start), DISCARD
+        # moves it to the Trash, so a recorded
         # isolated path that no longer exists == the user decided. Keyed on observable
         # state, not agent discipline. This reader never writes: resolved entries are
         # pruned by write_recovery_marker on its next write (collect() is read-only).
@@ -522,7 +616,9 @@ def _collect_db_recovery() -> list[AttentionItem]:
                             f"place, or move the file elsewhere — the next change re-checks it "
                             f"(or restart the app)."
                         ),
-                        "context": {"kind": "db_recovery", "isolated_path": isolated},
+                        # left in place: nothing to recover or discard from the card
+                        "context": {"kind": "db_recovery", "isolated_path": isolated,
+                                    "variant": "in_place", "store": store_name},
                     },
                 ))
                 continue
@@ -553,7 +649,11 @@ def _collect_db_recovery() -> list[AttentionItem]:
                             "DISCARD = delete the preserved file once you are sure nothing in "
                             "it is needed."
                         ),
-                        "context": {"kind": "db_recovery", "isolated_path": isolated},
+                        # a preserved settings file: discarding it is the card's; a
+                        # recover is a JSON repair, asked in chat
+                        "context": {"kind": "db_recovery", "isolated_path": isolated,
+                                    "variant": "file", "store": store_name,
+                                    **_isolated_facts(isolated, app_dir)},
                     },
                 ))
                 continue
@@ -579,7 +679,9 @@ def _collect_db_recovery() -> list[AttentionItem]:
                         "path and restart the daemon to adopt it.\n"
                         "DISCARD = delete the isolated file. Do NOT delete it until you decide."
                     ),
-                    "context": {"kind": "db_recovery", "isolated_path": isolated},
+                    "context": {"kind": "db_recovery", "isolated_path": isolated,
+                                "variant": isolated_store_kind(isolated), "store": "data.db",
+                                **_isolated_facts(isolated, app_dir)},
                 },
             ))
     except Exception as exc:
@@ -698,7 +800,9 @@ def _collect_local_roots() -> list[AttentionItem]:
     naming all of them: each is read at once with no Confirm (design
     2026-10-29-code-intel-auto D1), so the person is told, once, and can take any back
     from the Brain Hub card. Binding many repositories is one notice, not one per
-    repository (design 2026-12-07-brain-setup-systematic §3.2). Read-only; fail-soft."""
+    repository (design 2026-12-07-brain-setup-systematic §3.2). The card keeps or removes
+    each named root (``context.paths``); a kept one (``kept_at``, local_roots.keep) is no
+    longer named. Read-only; fail-soft."""
     items: list[AttentionItem] = []
     try:
         import json as _json
@@ -714,8 +818,8 @@ def _collect_local_roots() -> list[AttentionItem]:
         for brain, rows in (data.get("projects") or {}).items():
             fresh: list[tuple[datetime, str, str]] = []      # (at, root, added by)
             for r in rows if isinstance(rows, list) else []:
-                if not isinstance(r, dict) or r.get("state") != CONFIRMED:
-                    continue
+                if not isinstance(r, dict) or r.get("state") != CONFIRMED or r.get("kept_at"):
+                    continue          # a root the person kept on the card is no longer news
                 at_raw = r.get("confirmed_at") or r.get("added_at") or ""
                 try:
                     at = datetime.fromisoformat(str(at_raw))
@@ -752,8 +856,8 @@ def _local_roots_item(brain: str, fresh: list) -> AttentionItem:
                "me in two lines what it is and what reading it gives this Brain; "
                "I can remove it in Brain Hub if it should not be read.")
         facts = [("path", f"`{roots[0]}`"), ("added by", added_by)]
-        detail = (f"{roots[0]} is read into {brain}'s code graph. To stop, remove it "
-                  "on the Brain Hub card (Local repositories).")
+        detail = (f"{roots[0]} is read into {brain}'s code graph. Keep it, or remove it "
+                  "(here, or later on the Brain Hub card, Local repositories).")
     else:
         title = f"{brain} now reads {len(fresh)} new repositories"
         ask = (f"The Brain {brain} now reads {len(fresh)} new local repositories. Tell me "
@@ -763,8 +867,8 @@ def _local_roots_item(brain: str, fresh: list) -> AttentionItem:
         if more:
             listed += f"\n- and {more} older (Brain Hub, Local repositories)"
         facts = [("paths", listed), ("added by", added_by)]
-        detail = (f"{len(fresh)} repositories are read into {brain}'s code graph. To stop "
-                  "reading one, remove it on the Brain Hub card (Local repositories).")
+        detail = (f"{len(fresh)} repositories are read into {brain}'s code graph. Keep or "
+                  "remove each (here, or later on the Brain Hub card, Local repositories).")
     summary = ", ".join(names) + (f" and {more} older" if more else "")
     return AttentionItem(
         id=f"local_root:{brain}",
@@ -795,8 +899,10 @@ _DRIFT_TITLES = {
 def _collect_template_drift(workspace_root: Path) -> list[AttentionItem]:
     """A product-owned seeded context file (today SELF.md) whose template changed
     since it was copied → one REVIEW item per file (core.context_template_drift owns
-    the state; this only reads it). The message asks the agent to show the change and to write only on the
-    person's yes. OS-level (brain=None). Read-only; fail-soft."""
+    the state; this only reads it). The card shows the change and decides it
+    (routers/context_template_drift.py: apply, replace, resolve); the message, for the
+    chat, asks the agent to show the change and to write only on the person's yes.
+    OS-level (brain=None). Read-only; fail-soft."""
     items: list[AttentionItem] = []
     try:
         from core import context_template_drift as ctd
@@ -2195,8 +2301,8 @@ def _collect_stale_todos() -> list[AttentionItem]:
     """Open ToDos nobody has touched for long (design 2026-10-31-continue-lookback-todo
     r3): they are no longer cancelled on a timer, so they are shown here, as one REVIEW
     item per kind: pending untouched for TODO_LIFECYCLE["stale_pending_days"], overdue
-    untouched for ["stale_overdue_days"]. A click puts the list in a chat, where the
-    person keeps, updates or cancels each. Read-only (the ToDo table is opened read
+    untouched for ["stale_overdue_days"]. The card lists them (``context.todos``) and the
+    person keeps (touches) or cancels each there; asking Swarm puts the list in a chat. Read-only (the ToDo table is opened read
     only); fail-soft; a missing database is silent."""
     items: list[AttentionItem] = []
     try:
@@ -2214,14 +2320,15 @@ def _collect_stale_todos() -> list[AttentionItem]:
                                  ("overdue", TODO_LIFECYCLE["stale_overdue_days"])):
                 cutoff = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
                 rows = conn.execute(
-                    "SELECT id, title FROM todos WHERE status = ? AND review_state IS NULL "
+                    "SELECT id, title, COALESCE(updated_at, created_at) FROM todos "
+                    "WHERE status = ? AND review_state IS NULL "
                     "AND COALESCE(updated_at, created_at) < ? ORDER BY updated_at",
                     (status, cutoff)).fetchall()
                 if not rows:
                     continue
                 n = len(rows)
                 what = "pending" if status == "pending" else "overdue"
-                titles = "\n" + "\n".join(f"- {_one_line(t, 120)}" for _i, t in rows[:30])
+                titles = "\n" + "\n".join(f"- {_one_line(t, 120)}" for _i, t, _s in rows[:30])
                 if n > 30:
                     titles += f"\n- … and {n - 30} more"
                 items.append(AttentionItem(
@@ -2234,7 +2341,13 @@ def _collect_stale_todos() -> list[AttentionItem]:
                         "each, tell me whether it still matters, then I decide to keep, "
                         "update or cancel it.",
                         [("ToDos", titles)],
-                        [f"todo {i}" for i, _t in rows[:30]])}))
+                        [f"todo {i}" for i, _t, _s in rows[:30]]),
+                        # the card's rows: keep (touch) or cancel each, by its id; the
+                        # title is the ToDo's own text, shown as plain text
+                        "context": {"kind": "todo_stale", "status": status, "days": days,
+                                    "todos": [{"id": str(i), "title": _one_line(t, 120),
+                                               "since": _iso(since)}
+                                              for i, t, since in rows[:30]]}}))
         finally:
             conn.close()
     except Exception as exc:

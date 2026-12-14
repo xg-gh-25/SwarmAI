@@ -11,6 +11,8 @@ grant, and an owner's hold, release and ``ship now``.
     POST /api/ship/now                  {repo}                   person or agent session
     POST /api/ship/hold                 {repo, landing, why}     the landing's owner or the person
     POST /api/ship/release              {repo, landing}          the session that holds it or the person
+    POST /api/ship/release/person       {repo, landing}          the person only (403): the hold's
+                                                                 Needs You card
 
 ``repo`` is any checkout or worktree of a bound repository (the same origin). The grant
 and the CI reader command (the command core/ship_ci reads each pushed sha with; a
@@ -143,3 +145,13 @@ async def ship_release(body: LandingBody, request: Request):
     return await _run(ship_engine.owner_release, caller_identity.of_request(request), body.repo,
                       body.landing)
 
+
+
+@router.post("/release/person")
+async def ship_release_by_person(body: LandingBody, request: Request):
+    """The person lets a held landing be pushed, from the hold's Needs You card. The
+    person's only (``require_person``, before anything is read); ``/release`` stays the
+    route the holding session's CLI uses."""
+    caller = caller_identity.of_request(request)
+    caller_identity.require_person(caller, "releasing a held landing")
+    return await _run(ship_engine.owner_release, caller, body.repo, body.landing)

@@ -203,17 +203,20 @@ registerOverlay({
 
 // ── needs-you (unified Need You channel, 2026-08-08) ──────────────────────────
 // The AlertsPill's fullscreen view. Consumes GET /api/attention (backend
-// AttentionAuthority). Action = dispatch the item's message into chat via
-// dispatchPrompt (existing inject mechanism — no /act, no new channel).
+// AttentionAuthority). Most cards are decided on the card (each source's person-only
+// route, design 2026-12-14-needs-you-direct-actions); the rest dispatch the item's
+// message into chat via dispatchPrompt (existing inject mechanism — no /act, no new
+// channel). A paused run's card hands the run back to its own session (onContinue).
 // width 'xl' like the other overlays: it holds the Cognition flow view (where kept
 // knowledge landed on one scale, the six steps side by side, the flow diagram), which a
 // narrow column squeezes.
 registerOverlay({
   id: 'needs-you',
-  render: ({ close, dispatchPrompt }) => (
+  render: ({ close, dispatchPrompt, resumeSession }) => (
     <NeedYouContent
       onDispatch={(msg, opts) => (dispatchPrompt ? dispatchPrompt(msg, opts) : false)}
       close={close}
+      onContinue={(sessionId, prompt) => continueInSession(sessionId, prompt, resumeSession)}
     />
   ),
 });

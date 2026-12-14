@@ -38,10 +38,14 @@ file) to merge, and the file is never written:
   only while the live file still hashes to the baseline (re-checked under the file's
   ``md_lock``; a hand edit is not locked, so one landing between that re-check and
   the atomic replace is not excluded). An edited or unrecorded file is never overwritten: the person merges,
-  then ``resolve``. The person's yes is asked for in chat, as for every Need-You item
-  (the channel has no act endpoint); it is not a code gate. What apply can write is
-  bounded: the product's current template, over a file that is byte-equal to the
-  template it was copied from.
+  then ``resolve``. The person's yes is given on the item's Needs You card (person-only
+  routes, routers/context_template_drift.py) or in chat through the CLI below. What
+  apply can write is bounded: the product's current template, over a file that is
+  byte-equal to the template it was copied from.
+- ``replace_with_template`` — on an ``edited`` item's card the person chose the new
+  version over their own edits (after a confirm): their file goes to the Trash first,
+  then the template is written.
+- ``card_view`` — what that card shows: the diff from the live file to the new version.
 - ``resolve`` — the person kept their copy or merged by hand: the current template
   becomes the baseline and the item goes.
 
@@ -53,9 +57,9 @@ State lives beside the context files in ``.template-seeds.json``::
                                                              "kind": "untouched|edited|unrecorded",
                                                              "raised_at": "<iso>"}}}}
 
-``core.attention_authority._collect_template_drift`` reads it (read-only) and the
-CLI below is the confirm path: ``python -m core.context_template_drift
-{status,show,apply,resolve} [FILE ...]``.
+``core.attention_authority._collect_template_drift`` reads it (read-only). The person
+confirms on the card, or an agent runs the CLI below on their yes in chat: ``python -m
+core.context_template_drift {status,show,apply,resolve} [FILE ...]``.
 """
 
 from __future__ import annotations
@@ -410,7 +414,9 @@ def apply(context_dir: Path, filename: str,
         try:
             template_bytes = (templates_dir / filename).read_bytes()
         except OSError as exc:
-            return False, f"{filename}: cannot read the template: {exc}"
+            # the person's card shows this message: the path stays in the log
+            logger.warning("context_template_drift: template %s unreadable: %s", filename, exc)
+            return False, f"{filename}: the product's version could not be read; nothing changed."
         if _sha256(template_bytes) != pending.get("template_sha256"):
             return False, (f"{filename}: the template changed again since the item was raised; "
                            "restart SwarmAI so the check records the newer one.")
@@ -418,7 +424,8 @@ def apply(context_dir: Path, filename: str,
             try:
                 live_sha = _sha256(dest.read_bytes())
             except OSError as exc:
-                return False, f"{filename}: cannot read the live file: {exc}"
+                logger.warning("context_template_drift: %s unreadable: %s", filename, exc)
+                return False, f"{filename}: your file could not be read; nothing changed."
             if live_sha != rec.get("template_sha256"):
                 pending["kind"] = KIND_EDITED
                 _write_state(context_dir, state)
@@ -428,6 +435,84 @@ def apply(context_dir: Path, filename: str,
         _set_baseline(context_dir, rec, filename, template_bytes)
         _write_state(context_dir, state)
     return True, f"{filename}: updated to the new template."
+
+
+def card_view(context_dir: Path, filename: str,
+              templates_dir: Optional[Path] = None) -> Optional[dict[str, Any]]:
+    """What the person's Needs You card shows of one pending drift: its kind, the
+    template hash it was raised for, and the diff from the person's live file to the
+    product's new version (what taking the new version changes in their file). None when
+    nothing is pending for *filename*. Read-only; the text is shown as plain text."""
+    context_dir = Path(context_dir)
+    templates_dir = Path(templates_dir) if templates_dir else default_templates_dir()
+    row = next((r for r in pending_drifts(context_dir) if r["file"] == filename), None)
+    if row is None:
+        return None
+    live = _read_text(context_dir / filename) or ""
+    new = _read_text(templates_dir / filename)
+    return {"file": filename, "kind": row["kind"], "template_sha256": row["template_sha256"],
+            "diff": None if new is None else _diff(live, new, f"{filename} (yours)",
+                                                   f"{filename} (the product's new version)")}
+
+
+def replace_with_template(context_dir: Path, filename: str, template_sha256: str,
+                          templates_dir: Optional[Path] = None, *,
+                          trash: Optional[Any] = None) -> tuple[bool, str]:
+    """The person chose the product's new version over their own edits (an ``edited``
+    item, on its card after a confirm). A copy of the live file goes to the Trash first
+    (*trash*, default ``send2trash``); only then is the template written, so their text
+    is never lost without a way back. Refused, writing nothing: not a product-owned
+    file, nothing pending, an ``unrecorded`` item (the version it was copied from is not
+    known, so which text is the person's is not either), a template other than the
+    one the card showed (*template_sha256*), or a copy that could not be trashed."""
+    if filename not in tracked_files():
+        return False, f"{filename}: not a product-owned context file; nothing changed."
+    context_dir = Path(context_dir)
+    templates_dir = Path(templates_dir) if templates_dir else default_templates_dir()
+    if trash is None:
+        from send2trash import send2trash as trash
+    with md_lock(_state_path(context_dir)):
+        state = _read_state(context_dir, isolate_corrupt=True)
+        rec = state["files"].get(filename)
+        pending = rec.get("pending") if isinstance(rec, dict) else None
+        if not pending:
+            return False, f"{filename}: nothing pending."
+        if pending.get("kind") not in (KIND_EDITED, KIND_UNTOUCHED):
+            return False, (f"{filename}: the version it was copied from is not known, so it is "
+                           "never replaced from here; compare it in chat.")
+        try:
+            template_bytes = (templates_dir / filename).read_bytes()
+        except OSError as exc:
+            logger.warning("context_template_drift: template %s unreadable: %s", filename, exc)
+            return False, f"{filename}: the product's version could not be read; nothing changed."
+        if not (_sha256(template_bytes) == pending.get("template_sha256") == template_sha256):
+            return False, (f"{filename}: the product's version changed since this card was "
+                           "shown; nothing was written. Reopen Needs You.")
+        dest = context_dir / filename
+        with md_lock(dest):
+            try:
+                live = dest.read_bytes()
+            except FileNotFoundError:
+                live = None
+            except OSError as exc:
+                logger.warning("context_template_drift: %s unreadable: %s", filename, exc)
+                return False, f"{filename}: your file could not be read; nothing changed."
+            if live is not None:
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                copy = _snapshot_path(context_dir, filename).with_name(
+                    f"{filename} (yours, before the new version {stamp})")
+                try:
+                    copy.parent.mkdir(parents=True, exist_ok=True)
+                    copy.write_bytes(live)
+                    trash(str(copy))
+                except Exception as exc:  # noqa: BLE001 — no copy in the Trash: write nothing
+                    copy.unlink(missing_ok=True)
+                    return False, (f"{filename}: your version could not be put in the Trash "
+                                   f"({type(exc).__name__}); nothing was written.")
+            _atomic_write(dest, template_bytes, _SEEDED_PERM)
+        _set_baseline(context_dir, rec, filename, template_bytes)
+        _write_state(context_dir, state)
+    return True, f"{filename}: replaced by the new version; your version is in the Trash."
 
 
 def resolve(context_dir: Path, filename: str,
@@ -446,7 +531,9 @@ def resolve(context_dir: Path, filename: str,
         try:
             template_bytes = (templates_dir / filename).read_bytes()
         except OSError as exc:
-            return False, f"{filename}: cannot read the template: {exc}"
+            # the person's card shows this message: the path stays in the log
+            logger.warning("context_template_drift: template %s unreadable: %s", filename, exc)
+            return False, f"{filename}: the product's version could not be read; nothing changed."
         _set_baseline(context_dir, rec, filename, template_bytes)
         _write_state(context_dir, state)
     return True, f"{filename}: resolved; the live file was left as it is."

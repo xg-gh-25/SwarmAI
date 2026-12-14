@@ -1301,7 +1301,8 @@ async def brain_recall(name: str, q: str = "") -> dict:
 # ── Local repositories (design 2026-10-29-code-intel-auto D1) ─────────────────
 # The user's own checkouts a Brain reads into its code graph. Declared with
 # ``artifact_cli bind --local`` (an agent, or New Brain through it), owned at once;
-# here they are listed and removed. The daemon never parses.
+# here they are listed, and the person removes or keeps them (Brain Hub, Needs You).
+# The daemon never parses.
 
 
 class LocalRootBody(BaseModel):
@@ -1355,17 +1356,26 @@ async def get_starter_kind(path: str) -> dict:
     return await executors.run_nav(_work)
 
 
-@router.post("/brains/{name}/local-roots/remove")
-async def remove_local_root(name: str, body: LocalRootBody, request: Request) -> dict:
-    """Stop reading a local repository into this Brain (its graph file is left; the
-    removal is remembered). A JSON write with a caller credential (the middleware
-    answers 401 without one); 403 off the desktop."""
-    from core.code_intel.local_roots import LocalRootError, local_mode, remove
+def _local_root_write(request: Request, what: str) -> None:
+    """The checks every local-root write makes: the person's (403 for an agent, a job or
+    the system), a JSON body (a cross-site no-cors post is 415), and the desktop (403)."""
+    from core import caller_identity
+    from core.code_intel.local_roots import local_mode
+    caller_identity.require_person(caller_identity.of_request(request), what)
     ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if ctype != "application/json":
         raise HTTPException(status_code=415, detail="a JSON request is required")
     if not local_mode():
         raise HTTPException(status_code=403, detail="Local repositories are managed on the desktop")
+
+
+@router.post("/brains/{name}/local-roots/remove")
+async def remove_local_root(name: str, body: LocalRootBody, request: Request) -> dict:
+    """Stop reading a local repository into this Brain (its graph file is left; the
+    removal is remembered). The person's, from the Brain Hub card or the Needs You card
+    (``_local_root_write``); 403 off the desktop."""
+    from core.code_intel.local_roots import LocalRootError, remove
+    _local_root_write(request, "removing a Brain's local repository")
 
     def _work() -> dict:
         project_dir = _resolve_brain_dir(name)
@@ -1380,6 +1390,81 @@ async def remove_local_root(name: str, body: LocalRootBody, request: Request) ->
         return _local_roots_view(name, project_dir)
 
     return await executors.run_nav(_work)
+
+
+@router.post("/brains/{name}/local-roots/keep")
+async def keep_local_root(name: str, body: LocalRootBody, request: Request) -> dict:
+    """The person keeps a newly read repository (its Needs You card): it stays read, and
+    the notice about it goes (``local_roots.keep``). The person's only
+    (``_local_root_write``); 404 when it is not a root of this Brain."""
+    from core.code_intel.local_roots import LocalRootError, keep
+    _local_root_write(request, "keeping a Brain's local repository")
+
+    def _work() -> dict:
+        project_dir = _resolve_brain_dir(name)
+        if project_dir is None:
+            raise HTTPException(status_code=404, detail=f"No such DDD brain: {name}")
+        try:
+            kept = keep(name, body.path)
+        except LocalRootError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        if not kept:
+            raise HTTPException(status_code=404, detail=f"{body.path} is not a local root of {name}")
+        return _local_roots_view(name, project_dir)
+
+    return await executors.run_nav(_work)
+
+
+# ── A Brain's kept copy of an s_ddd-* skill (core.ddd_native_skills) ──────────
+# Its Needs You card reads the diff and keeps the copy or lets it go. The writes are the
+# person's (403 for anyone else); the copy's text is untrusted and shown as plain text.
+
+
+def _skill_copy_names(name: str, skill: str) -> None:
+    if not name or not skill or any(c in x for x in (name, skill) for c in ("/", "\\", "\0")) \
+            or ".." in (name, skill):
+        raise HTTPException(status_code=400, detail="invalid Brain or skill name")
+
+
+@router.get("/brains/{name}/kept-skill-copies/{skill}")
+async def get_kept_skill_copy(name: str, skill: str) -> dict:
+    """How the kept copy differs from the product's version (``differences``)."""
+    from core import ddd_native_skills as dns
+    _skill_copy_names(name, skill)
+    found = await executors.run_nav(dns.differences, name, skill)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No kept copy is waiting")
+    return found
+
+
+@router.post("/brains/{name}/kept-skill-copies/{skill}/keep")
+async def keep_kept_skill_copy(name: str, skill: str, request: Request) -> dict:
+    """Keep the copy as this Brain's own (``resolve``: it stays as it is, the item goes)."""
+    from core import caller_identity, ddd_native_skills as dns
+    caller_identity.require_person(caller_identity.of_request(request), "keeping a Brain's skill copy")
+    _skill_copy_names(name, skill)
+    if not await executors.run_nav(dns.resolve, name, skill):
+        raise HTTPException(status_code=404, detail="No kept copy is waiting")
+    return {"status": "kept"}
+
+
+@router.post("/brains/{name}/kept-skill-copies/{skill}/let-go")
+async def let_go_kept_skill_copy(name: str, skill: str, request: Request) -> dict:
+    """Let the copy go: it moves to the Trash, never deleted (``let_go``)."""
+    from core import caller_identity, ddd_native_skills as dns
+    caller_identity.require_person(caller_identity.of_request(request), "letting a Brain's skill copy go")
+    _skill_copy_names(name, skill)
+    brain_dir = await executors.run_nav(_resolve_brain_dir, name)
+    if brain_dir is None:
+        raise HTTPException(status_code=404, detail=f"No such DDD brain: {name}")
+    try:
+        moved = await executors.run_nav(dns.let_go, name, skill, brain_dir)
+    except Exception:
+        logger.warning("kept skill copy %s/%s not moved to the Trash", name, skill, exc_info=True)
+        raise HTTPException(status_code=500, detail="The copy could not be moved to the Trash; it was left as it is")
+    if not moved:
+        raise HTTPException(status_code=404, detail="No kept copy is waiting")
+    return {"status": "trashed"}
 
 
 @router.get("/runner-agent")

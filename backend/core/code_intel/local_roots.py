@@ -11,7 +11,8 @@ nothing syncs it.
   desktop was never a barrier to an agent (the daemon takes any loopback request
   without a token, and the registry is a user-owned file), so what stays is making
   the act visible — the Brain Hub card lists every root with its source and a
-  Remove, and a new root is a Need You item for a day (``attention_authority``).
+  Remove, and a new root is a Need You item for a day (``attention_authority``), whose
+  card keeps (``keep``: ``kept_at``, the notice goes) or removes each root.
 - A path is refused unless it is a git work-tree top, and it may not be ``$HOME`` or
   a parent of it, SwarmWS or a parent of it, anything inside SwarmWS, the app data
   directory or the bindings root, or a credential location (``~/.ssh``, ``~/.aws``…).
@@ -324,6 +325,7 @@ def declare(project: str, path: str | Path, *, source: str = "agent") -> tuple[d
                 if r.get("state") == CONFIRMED:
                     return dict(r), False
                 r.update(state=CONFIRMED, confirmed_at=_now())
+                r.pop("kept_at", None)        # declared again: news again (Needs You)
                 _write(reg, data)
                 return dict(r), True
         entry = {"path": real, "state": CONFIRMED, "added_at": _now(), "source": source}
@@ -333,6 +335,28 @@ def declare(project: str, path: str | Path, *, source: str = "agent") -> tuple[d
             dismissed.remove(real)
         _write(reg, data)
         return dict(entry), True
+
+
+def keep(project: str, path: str | Path) -> bool:
+    """The person keeps *path* as a root of *project* (its Needs You card): the entry is
+    stamped ``kept_at``, so the notice about it goes (attention_authority
+    ``_collect_local_roots``). Reading is unchanged. False when it is not a root of
+    *project*."""
+    _require_local()
+    given = str(path)
+    with _locked() as reg:
+        data = _read(reg)
+        rows = data["projects"].get(project) or []
+        if not isinstance(rows, list):
+            raise LocalRootError(f"the registry entry for {project} is not a list")
+        hit = [r for r in rows if isinstance(r, dict) and r.get("path") == given
+               and r.get("state") == CONFIRMED]
+        if not hit:
+            return False
+        for r in hit:
+            r["kept_at"] = _now()
+        _write(reg, data)
+        return True
 
 
 def remove(project: str, path: str | Path) -> bool:

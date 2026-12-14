@@ -7,10 +7,15 @@
  *   - For you: one card per item only the person can answer (`handler` person, decided
  *     by the backend's handler_of). The title is the thing itself, amber text says
  *     once what it needs of the person, then how long it has waited; the card holds the
- *     reason and its actions. Only buttons have a button's shape: what it needs, its
- *     Brain and its source are plain text. A staged context change (StagedChanges) is
- *     decided on the card itself (its change, Adopt, Discard); the others are handled in
- *     chat or where they live. Nothing for the person → one calm line.
+ *     reason and its actions. Only buttons have a button's shape (btn-primary, at most
+ *     one, and btn-secondary): what it needs, its Brain and its source are plain text.
+ *     Most items are decided on the card itself (design
+ *     2026-12-14-needs-you-direct-actions): a staged context change (StagedChanges), and
+ *     the kinds in NeedsYouDecisions (an escalation's options, a rule proposal, a paused
+ *     run, a held push, a job's sign-in, stale ToDos, a newly read repository, a context
+ *     file behind its template, a kept skill copy, a preserved database), each with its
+ *     own verbs and a secondary "Ask Swarm in chat". The others are handled in chat or
+ *     where they live. Nothing for the person → one calm line.
  *   - Swarm handles it: what Swarm can carry to done itself (a failing job, a fresh
  *     result, a stuck CDF). The backend starts each one by itself (core/attention_auto):
  *     a row with a run shows its state (on it / done) and a link to its session; a row
@@ -19,13 +24,15 @@
  *   - Under them, Swarm's cognition level (CognitionLevel).
  * The tab's count is the person's count, the same number as the left-nav badge.
  *
- * Actions reuse the existing paths (no /act endpoint): a card or row sends the item's
- * prompt to chat through the overlay ctx's `dispatchPrompt` (or fills the input), or
- * opens the place where it is handled (the Swarm Out tab, a settings page:
- * NeedsYouRow.itemOpener). The overlay closes once the prompt landed or the Swarm Out tab
- * opened; Settings is itself an overlay and takes this one's place (no close after it).
- * A staged context change calls its own person-only routes from the card
- * (services/contextStaging.ts) and stays open; the queue is read again after it.
+ * Actions reuse the sources' own routes (no /act endpoint): a card decided here calls its
+ * source's person-only route (services/needsYouActions.ts, services/contextStaging.ts)
+ * and stays open; the queue is read again after it, and a refused call shows its reason.
+ * A paused run's answer or resume then opens the run's own session with its continue
+ * prompt (`onContinue`). Any other card or row sends the item's prompt to chat through
+ * the overlay ctx's `dispatchPrompt` (or fills the input), or opens the place where it is
+ * handled (the Swarm Out tab, a settings page: NeedsYouRow.itemOpener). The overlay
+ * closes once the prompt landed or the Swarm Out tab opened; Settings is itself an
+ * overlay and takes this one's place (no close after it).
  *
  * Data: `overlayQuery.needsYou()` (TanStack Query, the same cache as the badge and the
  * Welcome card); first-load states via OverlayState.
@@ -46,6 +53,8 @@ import { getOverlayCtxBridge } from './overlayRegistry';
 import { chatService } from '../../services/chat';
 import { CARD, MUTED, ZoneLabel, agoText } from './needYouParts';
 import { StagedChanges, stagedIds } from './StagedChanges';
+import { Decision, decides } from './NeedsYouDecisions';
+import { AskSwarm, Buttons } from './needsYouDecideParts';
 import type { DispatchPrompt } from './overlayRegistry';
 
 interface NeedYouContentProps {
@@ -54,11 +63,14 @@ interface NeedYouContentProps {
   onDispatch: DispatchPrompt;
   /** Close the overlay (after dispatching). */
   close: () => void;
+  /** Open a session in a chat tab with *prompt* in its input (continueInSession): where a
+   *  paused run's card hands the run back to its own session. */
+  onContinue?: (sessionId: string, prompt: string) => Promise<boolean>;
 }
 
 type NeedYouTab = 'attention' | 'flow' | 'health' | 'guide';
 
-export function NeedYouContent({ onDispatch: dispatchPrompt, close }: NeedYouContentProps) {
+export function NeedYouContent({ onDispatch: dispatchPrompt, close, onContinue }: NeedYouContentProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<NeedYouTab>('attention');
   // a prompt that could not reach a chat tab says so, instead of a button that did nothing
@@ -73,7 +85,7 @@ export function NeedYouContent({ onDispatch: dispatchPrompt, close }: NeedYouCon
     const timer = setTimeout(() => setMissed(false), 6000);
     return () => clearTimeout(timer);
   }, [missed]);
-  const props = { onDispatch, close };
+  const props = { onDispatch, close, onContinue };
   const q = useQuery(overlayQuery.needsYou());
   const mine = q.data ? (q.data.counts.person ?? q.data.items.filter((i) => i.handler !== 'agent').length) : 0;
   return (
@@ -124,7 +136,7 @@ function askLabel(t: (k: string, o?: Record<string, unknown>) => string, it: Att
   return t(`needYou.ask.${kind}`, { defaultValue: t(`needYou.ask.${it.source}`, { defaultValue: t('needYou.ask.default') }) });
 }
 
-function AttentionQueueContent({ onDispatch, close }: NeedYouContentProps) {
+function AttentionQueueContent({ onDispatch, close, onContinue }: NeedYouContentProps) {
   const { t } = useTranslation();
   const q = useQuery(overlayQuery.needsYou());
   const items: AttentionEntry[] = q.data?.items ?? [];
@@ -178,7 +190,8 @@ function AttentionQueueContent({ onDispatch, close }: NeedYouContentProps) {
             <>
               <ZoneLabel count={mine.length}>{t('needYou.mine')}</ZoneLabel>
               <div className="flex flex-col gap-2.5">
-                {mine.map((it) => <PersonCard key={it.id} it={it} onFill={onFill} onSend={onSend} onOpened={close} onOpenSession={onOpenSession} />)}
+                {mine.map((it) => <PersonCard key={it.id} it={it} onFill={onFill} onSend={onSend} onOpened={close}
+                  onOpenSession={onOpenSession} onContinue={onContinue} />)}
               </div>
             </>
           )}
@@ -213,13 +226,16 @@ function Meta({ it }: { it: AttentionEntry }) {
   );
 }
 
-function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
+function PersonCard({ it, onFill, onSend, onOpened, onOpenSession, onContinue }: {
   it: AttentionEntry; onFill: (p: string) => void; onSend: (p: string) => void; onOpened: () => void;
   onOpenSession: (sessionId: string) => void;
+  onContinue?: (sessionId: string, prompt: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const staged = stagedIds(it);
-  const opener = staged ? null : itemOpener(it);
+  // decided on the card: its own verbs instead of the chat buttons (NeedsYouDecisions)
+  const decided = !staged && decides(it);
+  const opener = staged || decided ? null : itemOpener(it);
   const prompt = needsYouPrompt(it);
   const age = agoText(t, it.since);
   const thing = thingOf(it);
@@ -239,8 +255,14 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
       <div className="mt-3 rounded-lg px-3 py-2.5" style={{ background: 'color-mix(in srgb, var(--color-status-warning) 8%, transparent)' }}>
         {why && <p className="line-clamp-3 text-body text-[var(--color-text-secondary)]" title={why}>{why}</p>}
         {/* a staged context change is decided right here: its change, Adopt, Discard */}
-        {staged && <div className={why ? 'mt-2.5' : ''}><StagedChanges ids={staged} /></div>}
-        {!staged && <div className={`flex flex-wrap items-center gap-2 ${why ? 'mt-2.5' : ''}`}>
+        {staged && (
+          <div className={why ? 'mt-2.5' : ''}>
+            <StagedChanges ids={staged} />
+            <Buttons ask={<AskSwarm onAsk={() => onFill(prompt)} />}>{null}</Buttons>
+          </div>
+        )}
+        {decided && <Decision it={it} onSend={onSend} onFill={onFill} onContinue={onContinue} onClose={onOpened} />}
+        {!staged && !decided && <div className={`flex flex-wrap items-center gap-2 ${why ? 'mt-2.5' : ''}`}>
           {opener ? (
             <button type="button" className="btn-sm btn-primary" data-testid="needs-you-open"
               onClick={() => runOpener(opener, onOpened)}>
@@ -251,12 +273,12 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
             <>
               <button type="button" className="btn-sm btn-primary" data-testid="needs-you-send"
                 aria-label={t('needYou.sendNowLabel', { title: thing })} onClick={() => onSend(prompt)}>{t('needYou.handle')}</button>
-              <button type="button" className="btn-sm btn-ghost" data-testid="needs-you-fill" onClick={() => onFill(prompt)}>{t('needYou.fillHint')}</button>
+              <button type="button" className="btn-sm btn-secondary" data-testid="needs-you-fill" onClick={() => onFill(prompt)}>{t('needYou.fillHint')}</button>
             </>
           )}
           {/* Swarm already tried it: what it did is in its session */}
           {it.auto?.sessionId && (
-            <button type="button" className="btn-sm btn-ghost" data-testid="needs-you-auto-session"
+            <button type="button" className="btn-sm btn-secondary" data-testid="needs-you-auto-session"
               onClick={() => onOpenSession(it.auto!.sessionId!)}>{t('needYou.auto.session')}</button>
           )}
         </div>}
@@ -288,10 +310,9 @@ function SwarmRow({ it, onSend, onOpenSession }: {
       </div>
       {auto ? (
         <span className="flex items-center gap-2.5" data-testid="needs-you-auto" data-state={auto.state}>
-          <span className="inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-meta font-semibold"
-            style={auto.state === 'running'
-              ? { color: 'var(--color-zone-cognitive)', background: 'color-mix(in srgb, var(--color-zone-cognitive) 13%, transparent)' }
-              : { color: 'var(--color-status-success)', background: 'color-mix(in srgb, var(--color-status-success) 12%, transparent)' }}>
+          {/* plain coloured text, never a chip: only buttons have a button's shape */}
+          <span className="inline-flex items-center whitespace-nowrap text-small font-semibold"
+            style={{ color: auto.state === 'running' ? 'var(--color-zone-cognitive)' : 'var(--color-status-success)' }}>
             {auto.state === 'running' && (
               <span aria-hidden className="so-live mr-1.5 inline-block h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-zone-cognitive)' }} />
             )}
@@ -299,7 +320,7 @@ function SwarmRow({ it, onSend, onOpenSession }: {
             {agoText(t, auto.at) && <span className="font-normal"> · {agoText(t, auto.at)}</span>}
           </span>
           {auto.sessionId && (
-            <button type="button" className="btn-sm btn-ghost" data-testid="needs-you-auto-session"
+            <button type="button" className="btn-sm btn-secondary" data-testid="needs-you-auto-session"
               onClick={() => onOpenSession(auto.sessionId!)}>{t('needYou.auto.session')}</button>
           )}
         </span>

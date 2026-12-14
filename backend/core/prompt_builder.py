@@ -2476,11 +2476,14 @@ class PromptBuilder:
         # unsandboxed session included: its file tools are denied them here, in every
         # permission mode (a Bash command naming the grant: the ship gate). So are
         # SHIP's ledgers (core/ship_ledger), whose only writer is the daemon: a forged
-        # record changes what SHIP pushes or delivers.
-        from core.protected_paths import ship_ledger_rule, ship_policy_rule, toolkit_rules
+        # record changes what SHIP pushes or delivers. So are the person's database
+        # recovery choices (core/data_safety): a forged one swaps a store at the next start.
+        from core.protected_paths import (db_recovery_rule, ship_ledger_rule, ship_policy_rule,
+                                          toolkit_rules)
         deny = cli_settings.setdefault("permissions", {}).setdefault("deny", [])
         deny.extend(r for r in deny_rules(edit=[ship_policy_rule(), ship_ledger_rule(),
-                                                *toolkit_rules()]) if r not in deny)
+                                                db_recovery_rule(), *toolkit_rules()])
+                    if r not in deny)
         # Compaction summary rules: a PreCompact COMMAND hook whose stdout the CLI
         # appends to its summary prompt (core/compact_summary.py).
         from .compact_summary import precompact_settings_hooks

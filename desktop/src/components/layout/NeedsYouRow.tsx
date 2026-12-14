@@ -19,8 +19,11 @@
  * closing after it would close Settings in the same tick. A Bot item (`kind` =
  * "bot_review" / "bot_failing", with its `bot`) opens that Bot in Bots on its Work tab
  * (OPEN_BOT_EVENT; design 2026-12-01-bots-entry §5); Bots is an overlay too, so it
- * replaces this one the same way. A staged context change (`kind` = "context_staged") opens
- * the Needs You overlay, where its card has Adopt / Discard (StagedChanges).
+ * replaces this one the same way. An item decided on its Needs You card (a staged context
+ * change: StagedChanges; the kinds in NeedsYouDecisions: an escalation's options, a rule
+ * proposal, a paused run, ...) opens the Needs You overlay, where its card has its own
+ * buttons. A job that cannot sign in opens Settings on the page where the sign-in is
+ * renewed, as an account item does.
  *
  * @exports NeedsYouRow, needsYouPrompt, itemOpener, runOpener, opensBot
  */
@@ -29,6 +32,7 @@ import { useTranslation } from 'react-i18next';
 import type { AttentionEntry } from '../../services/attention';
 import { getOverlayCtxBridge } from './overlayRegistry';
 import { OPEN_SETTINGS_EVENT, openBot, openSwarmOutSettings } from '../common/settingsEvents';
+import { decides } from './NeedsYouDecisions';
 
 /** True for an item that opens the Swarm Out tab instead of filling the chat. */
 export function opensSwarmOut(it: AttentionEntry): boolean {
@@ -40,7 +44,8 @@ export function opensSwarmOut(it: AttentionEntry): boolean {
  *  Swarm Out tab's settings instead (``opensSwarmOut``, ``view`` settings). */
 export function opensSettingsTab(it: AttentionEntry): string | null {
   const ctx = it.dispatch?.context;
-  return ctx?.kind === 'aws_account' && typeof ctx.settings_tab === 'string' ? ctx.settings_tab : null;
+  return (ctx?.kind === 'aws_account' || ctx?.kind === 'job_auth') && typeof ctx.settings_tab === 'string'
+    ? ctx.settings_tab : null;
 }
 
 /** The Bot (and its tab) an item opens in Bots instead of filling the chat: a Bot that
@@ -88,8 +93,8 @@ export interface NeedsYouRowProps {
 export interface ItemOpener { kind: 'settings' | 'swarmOut' | 'bot' | 'needsYou'; open: () => void; replacesOverlay: boolean }
 
 export function itemOpener(it: AttentionEntry): ItemOpener | null {
-  if (it.dispatch?.context?.kind === 'context_staged') {
-    // decided on its Needs You card (Adopt / Discard: StagedChanges), not in a chat
+  if (it.dispatch?.context?.kind === 'context_staged' || (it.dispatch?.context?.kind !== 'job_auth' && decides(it))) {
+    // decided on its Needs You card (StagedChanges, NeedsYouDecisions), not in a chat
     return { kind: 'needsYou', replacesOverlay: true,
       open: () => window.dispatchEvent(new CustomEvent('swarm:show-needs-you')) };
   }
@@ -133,7 +138,7 @@ export function NeedsYouRow({ item, onFill, onSend, lead, divider = false, testi
         data-testid={`${testid}-fill`}
         onClick={() => (swarmOut ? openSwarmOut() : onFill(prompt))}
         title={settingsTab ? t('needYou.openSettings') : opener?.kind === 'bot' ? t('needYou.openBot')
-          : opener?.kind === 'needsYou' ? t('needYou.staged.open')
+          : opener?.kind === 'needsYou' ? (item.dispatch?.context?.kind === 'context_staged' ? t('needYou.staged.open') : t('needYou.openToDecide'))
           : swarmOut ? t('needYou.openSwarmOut') : t('needYou.fillHint')}
         className="flex-1 min-w-0 w-full text-left flex items-start gap-2.5 pl-4 pr-2 py-2 hover:bg-[var(--color-hover)] transition-colors cursor-pointer"
       >

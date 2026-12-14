@@ -2892,6 +2892,77 @@
       "adopting": "Adopting…",
       "discard": "Discard",
       "discarding": "Discarding…"
+    },
+    "askSwarm": "Ask Swarm in chat",
+    "openToDecide": "Open Needs You to decide it on its card",
+    "decide": {
+      "sure": "Sure?",
+      "cancel": "Cancel",
+      "escalation": {
+        "recommended": " (Swarm's pick)"
+      },
+      "governance": {
+        "accept": "Approve",
+        "reject": "Reject",
+        "defer": "Later",
+        "checked": "Checked against: {{checked}}"
+      },
+      "run": {
+        "resume": "Resume the run",
+        "cancel": "Drop this run",
+        "cancelConfirm": "A dropped run does not go on, and its change does not land.",
+        "continueThere": "Done. Its chat could not be opened: continue run {{id}} in its own chat."
+      },
+      "ship": {
+        "release": "Let it be pushed",
+        "revert": "Revert these commits",
+        "revertConfirm": "This sends your decision to chat, where Swarm reverts the commits instead of pushing them.",
+        "revertChoice": "My decision: revert these commits; do not push them."
+      },
+      "jobAuth": {
+        "signIn": "Sign in",
+        "where": "Opens Settings → Swarm AWS Account, the account scheduled jobs sign in with"
+      },
+      "todo": {
+        "keep": "Keep",
+        "cancel": "Cancel",
+        "untouched": "untouched for {{ago}}"
+      },
+      "root": {
+        "keep": "Keep",
+        "remove": "Remove",
+        "removeConfirm": "{{name}} is no longer read into this Brain's code graph."
+      },
+      "drift": {
+        "merge": "Let Swarm merge, then I review",
+        "takeNewDropMine": "Use the new version, drop my changes",
+        "takeNew": "Use the new version",
+        "keepMine": "Keep my version",
+        "dropConfirm": "Your version goes to the Trash first, then the new version is written.",
+        "loading": "Reading the difference…",
+        "loadFailed": "The difference could not be read.",
+        "diffLabel": "Your file → the product's new version"
+      },
+      "skill": {
+        "summary_one": "Compared with the product's version: {{count}} file, {{lines}} lines changed",
+        "summary_other": "Compared with the product's version: {{count}} files, {{lines}} lines changed",
+        "showDiff": "See the difference",
+        "hideDiff": "Hide the difference",
+        "keep": "Keep it as this Brain's skill",
+        "letGo": "Let this copy go",
+        "letGoConfirm": "The copy moves to the Trash.",
+        "loadFailed": "The copy's difference could not be read."
+      },
+      "db": {
+        "file": "Preserved file",
+        "modified": "last written {{ago}} ago",
+        "recover": "Try to recover",
+        "checking": "Checking…",
+        "discard": "Discard this old data",
+        "discardConfirm": "The file moves to the Trash.",
+        "recorded": "Recorded: it takes effect after you restart the SwarmAI backend. This data is put back in use; the store in use now is set aside, not deleted.",
+        "lastTryFailed": "The last recovery did not work: {{why}}"
+      }
     }
   },
   "cogLevel": {

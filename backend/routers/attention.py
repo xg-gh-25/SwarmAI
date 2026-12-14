@@ -7,8 +7,10 @@ Design: Knowledge/Designs/2026-08-08-unified-need-you-channel-design.md
 
 Single source of truth behind BOTH the frontend needs-you overlay AND agent
 SENSE ("show me / handle Need You"). Read-only, fail-soft (a broken source logs
-+ returns [] rather than blanking the channel). No /act endpoint — an item's
-action is dispatched into a chat tab via the existing onItemClick mechanism.
++ returns [] rather than blanking the channel). No /act endpoint: a card the person
+decides on calls its source's own person-only route with the ids in the item's
+``dispatch.context`` (design 2026-12-14-needs-you-direct-actions); any other item's
+``dispatch.message`` is put into a chat tab.
 """
 from __future__ import annotations
 

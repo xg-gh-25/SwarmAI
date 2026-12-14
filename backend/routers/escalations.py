@@ -3,7 +3,11 @@
 Provides REST endpoints for managing escalations:
 
 - ``GET  /api/escalations/{project}``          — list open escalations
-- ``POST /api/escalations/{project}/{id}/resolve`` — resolve an escalation
+- ``POST /api/escalations/{project}/{id}/resolve`` — resolve an escalation (any caller;
+  who resolved it is the caller's identity: the person, or the agent session that relays
+  the person's answer from chat)
+- ``POST /api/escalations/{project}/{id}/decide``  — the person picks one of its options on
+  the Needs You card (``{option}``: the option's index); the person's only (403)
 - ``GET  /api/escalations/{project}/{id}``     — get a single escalation
 
 Requirements: escalation-protocol-v2
@@ -14,7 +18,7 @@ import logging
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from jobs.paths import SWARMWS
 from core.escalation import (
@@ -33,6 +37,13 @@ router = APIRouter(prefix="/api/escalations", tags=["escalations"])
 def _get_workspace_root() -> Path:
     """Resolve SwarmWS path. Function (not constant) for testability."""
     return SWARMWS
+
+
+class DecideRequest(BaseModel):
+    """The person's pick on the Needs You card: the option's index in the escalation's
+    options (``attention_authority._escalation_options``). The resolution recorded is the
+    stored option's label, never text from the request."""
+    option: str = Field(min_length=1, max_length=8)
 
 
 class ResolveRequest(BaseModel):
@@ -117,3 +128,32 @@ async def resolve_escalation(project: str, escalation_id: str, body: ResolveRequ
         "status": "resolved",
         "escalation": build_sse_event(resolved_esc),
     }
+
+
+@router.post("/{project}/{escalation_id}/decide")
+async def decide_escalation(project: str, escalation_id: str, body: DecideRequest,
+                            http: Request):
+    """The person answers an open escalation on its Needs You card with one of its own
+    options. The person's only (``caller_identity.require_person``: 403 for an agent, a
+    job or the system, checked before anything is read); ``/resolve`` stays the path an
+    agent uses to record an answer the person gave in chat."""
+    from core import caller_identity
+    caller = caller_identity.of_request(http)
+    caller_identity.require_person(caller, "answering an escalation")
+    project = _validate_project(project)
+    if not escalation_id or not all(c.isalnum() or c in "_-" for c in escalation_id):
+        raise HTTPException(status_code=400, detail="Invalid escalation id")
+    esc = load_escalation(_get_workspace_root(), project, escalation_id)
+    if esc is None:
+        raise HTTPException(status_code=404, detail=f"Escalation {escalation_id} not found")
+    if esc.status != "open":
+        raise HTTPException(status_code=409, detail=f"Escalation {escalation_id} is already {esc.status}")
+    options = list(esc.options or [])
+    if not (body.option.isascii() and body.option.isdigit()) or int(body.option) >= len(options) \
+            or not getattr(options[int(body.option)], "label", ""):
+        raise HTTPException(status_code=422, detail="That option is not one of this question's options")
+    label = options[int(body.option)].label
+    resolved_esc = resolve(esc, resolution=label, resolved_by=caller_identity.journal_actor(caller))
+    save_escalation(_get_workspace_root(), resolved_esc)
+    logger.info("escalation.decided id=%s option=%s project=%s", escalation_id, body.option, project)
+    return {"status": "resolved", "escalation": build_sse_event(resolved_esc)}

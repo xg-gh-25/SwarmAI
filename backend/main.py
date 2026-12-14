@@ -1077,6 +1077,14 @@ async def lifespan(app: FastAPI):
 
     # Ensure database exists (copy seed DB if needed)
     # Validates: Requirements 2.1, 2.2, 2.5, 2.6, 3.1
+    # The person chose on a Needs You card to recover an isolated data.db: swapped in now,
+    # before the store is opened (core.data_safety.apply_recovery_choices; the store in
+    # use is set aside, never deleted). Never blocks boot.
+    try:
+        from core.data_safety import apply_recovery_choices
+        apply_recovery_choices(get_app_data_dir(), get_app_data_dir() / "data.db")
+    except Exception as _rc_exc:  # noqa: BLE001 — a failed recovery leaves both stores as they are
+        logger.error("Recovering a preserved data.db failed (non-blocking): %s", _rc_exc)
     skip_init_pipeline = _ensure_database_initialized()
 
     if skip_init_pipeline:
@@ -2112,6 +2120,11 @@ app.include_router(escalations_router, tags=["escalations"])
 app.include_router(attention_router, tags=["attention"])  # prefix /api/attention set in router
 from routers.context_staging import router as context_staging_router  # noqa: E402
 app.include_router(context_staging_router, tags=["context-staging"])  # prefix set in router
+# the person's decisions on Needs You cards (design 2026-12-14-needs-you-direct-actions)
+from routers.context_template_drift import router as context_template_drift_router  # noqa: E402
+app.include_router(context_template_drift_router, tags=["context-template-drift"])  # prefix set in router
+from routers.db_recovery import router as db_recovery_router  # noqa: E402
+app.include_router(db_recovery_router, tags=["db-recovery"])  # prefix set in router
 app.include_router(ingestion_router, tags=["ingestion"])  # prefix /api/ingestion set in router
 app.include_router(ingestion_redact_router, tags=["ingestion"])
 app.include_router(cognition_health_router, tags=["ingestion"])

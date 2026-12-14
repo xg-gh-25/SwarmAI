@@ -2892,6 +2892,77 @@
       "adopting": "正在采纳…",
       "discard": "丢弃",
       "discarding": "正在丢弃…"
+    },
+    "askSwarm": "在对话里问 Swarm",
+    "openToDecide": "打开 Needs You，在卡片上决定",
+    "decide": {
+      "sure": "确定吗？",
+      "cancel": "取消",
+      "escalation": {
+        "recommended": "（Swarm 建议）"
+      },
+      "governance": {
+        "accept": "批准",
+        "reject": "驳回",
+        "defer": "以后再说",
+        "checked": "对照过：{{checked}}"
+      },
+      "run": {
+        "resume": "继续运行",
+        "cancel": "放弃这次运行",
+        "cancelConfirm": "放弃后这次运行不再继续，它的改动不会落地。",
+        "continueThere": "已完成。打不开它的对话：到运行 {{id}} 自己的对话里继续它。"
+      },
+      "ship": {
+        "release": "放行推送",
+        "revert": "撤回这些提交",
+        "revertConfirm": "会把这个决定发到对话里，由 Swarm 撤回这些提交，不推送。",
+        "revertChoice": "我的决定：撤回这些提交，不要推送。"
+      },
+      "jobAuth": {
+        "signIn": "去登录",
+        "where": "打开设置 → Swarm AWS 账号，定时任务用这个账号登录"
+      },
+      "todo": {
+        "keep": "保留",
+        "cancel": "取消",
+        "untouched": "{{ago}}没动"
+      },
+      "root": {
+        "keep": "保留",
+        "remove": "移除",
+        "removeConfirm": "{{name}} 不再读进这个 Brain 的代码图。"
+      },
+      "drift": {
+        "merge": "让 Swarm 合并，我再看",
+        "takeNewDropMine": "用新版，丢掉我的改动",
+        "takeNew": "用新版",
+        "keepMine": "保留我的版本",
+        "dropConfirm": "你的版本会先放进废纸篓，再写入新版。",
+        "loading": "正在读取差异…",
+        "loadFailed": "读不到差异。",
+        "diffLabel": "你的文件 → 产品的新版"
+      },
+      "skill": {
+        "summary_one": "和产品版本相比，改了 {{count}} 个文件、{{lines}} 行",
+        "summary_other": "和产品版本相比，改了 {{count}} 个文件、{{lines}} 行",
+        "showDiff": "看差异",
+        "hideDiff": "收起差异",
+        "keep": "保留为这个 Brain 的技能",
+        "letGo": "放弃这份副本",
+        "letGoConfirm": "这份副本会移到废纸篓。",
+        "loadFailed": "读不到这份副本的差异。"
+      },
+      "db": {
+        "file": "保留下来的文件",
+        "modified": "最后写入在 {{ago}}前",
+        "recover": "尝试恢复",
+        "checking": "正在检查…",
+        "discard": "丢弃这份旧数据",
+        "discardConfirm": "这个文件会移到废纸篓。",
+        "recorded": "已记下：重启 SwarmAI 后台后生效，这份数据换回使用；现在用的那份会另存，不会删除。",
+        "lastTryFailed": "上次恢复没有成功：{{why}}"
+      }
     }
   },
   "cogLevel": {
