@@ -1394,7 +1394,11 @@ async def ssh_machines():
     machine never probed, or whose tunnel was still starting, is not known yet (reachable
     None). ``host_cert_valid_until``: the end of THIS computer's latest SSH certificate
     (``~/.ssh/*-cert.pub``, the one ssh logs in to a machine with), or None when it has none:
-    a login certificate that ended is why a machine stops answering."""
+    a login certificate that ended is why a machine stops answering. ``blocked``: ``disk_full``
+    or ``crash_loop`` when the machine's last health look found it so (core/carriers/ssh
+    ``health_reason``; placement sends it no task), with ``blocked_detail`` in words,
+    ``free_gb`` (the smaller free space of its home's and docker's disks) and ``restarts``
+    (how often its Hive died lately) from that look; None when not looked at yet."""
     _require_desktop()
     from core import hive_ssh_mode
     from core.carriers import ssh as ssh_carrier
@@ -1408,8 +1412,14 @@ async def ssh_machines():
         item = {k: r.get(k) for k in ("id", "name", "status", "version", "instance_type", "error_message",
                                       "updated_at")}
         item["config"] = {k: cfg.get(k) for k in _SSH_SHOWN}
-        item.update(reachable=None, cert_valid_until=None, tunnel_error="")
+        item.update(reachable=None, cert_valid_until=None, tunnel_error="", blocked=None, blocked_detail="",
+                    free_gb=None, restarts=None)
         if r.get("status") == "running":
+            look = ssh_carrier.last_health(r["id"])
+            if look is not None:
+                free = [v for v in (look[1].get("home_free_gb"), look[1].get("docker_free_gb")) if isinstance(v, int)]
+                item.update(blocked=ssh_carrier.health_reason(r["id"]), blocked_detail=ssh_carrier.health_words(r["id"]),
+                            free_gb=min(free) if free else None, restarts=ssh_carrier._restarts(look[1]))
             got = ssh_carrier.last_admission(r["id"])
             fresh = ssh_carrier.PROBE_FRESH_S if got is not None and got[1] is not None else ssh_carrier.PROBE_RETRY_S
             if got is None or time.time() - got[0] > fresh:

@@ -234,3 +234,15 @@ def test_a_declared_home_is_never_moved():
     # this machine as home, a need it cannot meet: refused, not sent to an always-on place
     got = runtime.check("local", Needs(always_on=True), [_ssh()], {"id-dev": 1})
     assert not got.accepted and got.reasons == ("this machine is not always on",)
+
+
+def test_a_cloud_desktop_that_cannot_keep_a_task_is_no_home_now():
+    """An SSH machine whose disk is nearly full, or whose Hive restarts in a loop
+    (core/carriers/ssh health_reason), cannot be a Bot's home now; it is a check that could
+    not be decided (TRANSIENT), so a Bot already hosted there is left alone."""
+    home = "cloud-desktop:dev"
+    for code, words in ((runtime.DISK_FULL, "disk is nearly full"), (runtime.CRASH_LOOP, "keeps restarting")):
+        offer = _ssh(blocked=code)
+        got = runtime.check(home, INBOX, [offer], _hosting(offer))
+        assert not got.accepted and got.unmet == (code,) and words in got.reasons[0]
+        assert code in runtime.TRANSIENT

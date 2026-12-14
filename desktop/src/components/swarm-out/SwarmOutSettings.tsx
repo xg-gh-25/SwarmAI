@@ -180,6 +180,10 @@ const HOST_CERT_WARN_S = 3600;
 export function sshTone(m: SshMachine, now: number, t: (k: string, o?: Record<string, unknown>) => string): { tone: Tone; word: string } {
   if (m.status === 'error' || m.status === 'failed') return { tone: 'error', word: hiveStatusLabel(m.status) };
   if (m.status !== 'running') return { tone: CHANGING.includes(m.status) ? 'attention' : 'unknown', word: hiveStatusLabel(m.status) };
+  // what the machine itself lacks (the Host's look at it over SSH): it says why its Hive does
+  // not answer, and a nearly full disk takes no task even while the Hive answers
+  if (m.blocked === 'disk_full') return { tone: 'error', word: t('swarmOut.ssh.diskFull') };
+  if (m.blocked === 'crash_loop') return { tone: 'error', word: t('swarmOut.ssh.crashLoop') };
   if (typeof m.cert_valid_until === 'number' && m.cert_valid_until * 1000 <= now) return { tone: 'error', word: t('swarmOut.ssh.certExpired') };
   // this computer cannot log in: its own certificate ended (only said while the machine does
   // not answer: a computer may hold an unrelated old certificate)
@@ -332,6 +336,11 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
               action={m.status === 'error' ? (
                 <button type="button" className="btn-sm border border-[var(--color-border)] hover:bg-[var(--color-hover)] disabled:opacity-50" disabled={busy}
                   data-testid="so-ssh-retry" onClick={(ev) => { ev.stopPropagation(); void act(() => hiveService.retrySsh(m.id)); }}>{t('common.button.retry')}</button>
+              ) : m.status === 'running' && m.blocked ? (
+                // a full disk or a Hive in a restart loop: an update clears the Hive's build
+                // cache first and puts a new container in place
+                <button type="button" className="btn-sm border border-[var(--color-border)] hover:bg-[var(--color-hover)] disabled:opacity-50" disabled={busy}
+                  data-testid="so-ssh-update" onClick={(ev) => { ev.stopPropagation(); void act(() => hiveService.updateSsh(m.id)); }}>{t('swarmOut.ssh.updateNow')}</button>
               ) : undefined} />
             {/* this computer cannot log in (its certificate ended), or will soon: renew it here */}
             {(() => {
@@ -433,6 +442,14 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                 {(m.status === 'error' && m.error_message) && (
                   <div className="px-2.5 py-2 rounded-md break-words" style={{ color: TONE_VAR.error, background: `color-mix(in srgb, ${TONE_VAR.error} 7%, transparent)` }}
                     data-testid="so-ssh-error">{m.error_message}</div>
+                )}
+                {m.status === 'running' && m.blocked && (
+                  <div className="px-2.5 py-2 rounded-md break-words" style={{ color: TONE_VAR.error, background: `color-mix(in srgb, ${TONE_VAR.error} 7%, transparent)` }}
+                    data-testid="so-ssh-blocked">
+                    {m.blocked === 'disk_full'
+                      ? t('swarmOut.ssh.diskFullDetail', { free: m.free_gb ?? 0 })
+                      : t('swarmOut.ssh.crashLoopDetail', { count: m.restarts ?? 0 })}
+                  </div>
                 )}
                 {m.status === 'running' && m.reachable === false && m.tunnel_error && (
                   <div className="break-words" style={{ color: TONE_VAR.error }} data-testid="so-ssh-tunnel">{m.tunnel_error}</div>

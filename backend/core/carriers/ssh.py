@@ -23,7 +23,20 @@ sync. What differs, and lives here:
 - **Its blocked reasons.** ``unreachable`` (no tunnel or no answer), ``cert_expired`` (the
   machine's latest SSH certificate ended: on a Cloud Desktop, Midway; the person renews it),
   ``out_of_date``, ``saturated``, and ``not_general`` when the person narrowed it to tasks that
-  need a private network (``general_tasks`` off; it is on by default, D8).
+  need a private network (``general_tasks`` off; it is on by default, D8). Two come from the
+  machine itself rather than its Hive's answer, and win over ``unreachable`` because they say
+  why it does not answer: ``disk_full`` (its home's or docker's disk has less than
+  ``ssh_provisioner.MIN_FREE_GB`` free) and ``crash_loop`` (the Hive's container died
+  ``ssh_provisioner.LOOP_RESTARTS`` times in ``LOOP_WINDOW_S``).
+- **Its health look** (``look_soon``): whenever its admission probe runs with the tunnel up,
+  the machine is also looked at over SSH (``ssh_provisioner.machine_health``: its disks' free
+  space, the container's state) in the background, never holding the probe: every
+  HEALTH_FRESH_S while its Hive answers and the last look found nothing, every HEALTH_RETRY_S
+  otherwise. A look older than HEALTH_MAX_AGE_S blocks nothing. Placement reads the last look
+  (``health_reason``) and ``open_run`` refuses the machine on it (waiting for a look in flight),
+  so a task is never sent to a machine that cannot keep it; the settings list, the fleet and
+  ``hives`` show the reason on the machine's row. An install, update or removal drops the
+  machine's last look (``forget_health``): it describes a container no longer there.
 - **Updates itself when idle** (``follow_host``): the new image is built and swapped by
   hive/ssh_provisioner.
 """
@@ -47,6 +60,8 @@ logger = logging.getLogger(__name__)
 #: an SSH offer's blocked reasons beyond the EC2 ones (core/carriers/ec2)
 UNREACHABLE, OUT_OF_DATE, SATURATED = "unreachable", "out_of_date", "saturated"
 CERT_EXPIRED, NOT_GENERAL = "cert_expired", "not_general"
+#: ... and the two the machine's own health look finds (``health_reason``)
+DISK_FULL, CRASH_LOOP = "disk_full", "crash_loop"
 
 #: the defaults of a machine's settings (``config``)
 REMOTE_PORT = 18321
@@ -150,12 +165,16 @@ def _bot_fields(cfg: dict[str, Any], probe: Optional[dict[str, Any]]) -> dict[st
 
 
 def blocked(probe: Optional[dict[str, Any]], cfg: dict[str, Any], needs: Needs,
-            now: Optional[float] = None) -> Optional[str]:
-    """Why the machine cannot take this task now, or None (design §4.2). No certificate
-    reported does not block: not every machine uses SSH certificates."""
+            now: Optional[float] = None, health: Optional[str] = None) -> Optional[str]:
+    """Why the machine cannot take this task now, or None (design §4.2). *health*: the reason
+    its last health look found (``health_reason``), before ``unreachable``: it says why the
+    Hive does not answer, and a nearly full disk blocks a Hive that still answers. No
+    certificate reported does not block: not every machine uses SSH certificates."""
     now = _now() if now is None else now
     if not needs.private and needs.named is None and not cfg["general_tasks"]:
         return NOT_GENERAL
+    if health in (DISK_FULL, CRASH_LOOP):
+        return health
     if probe is None:
         return UNREACHABLE
     until = probe.get("cert_valid_until")
@@ -263,8 +282,11 @@ class SshLocation:
         tunnel first (a caller about to use the machine). Every answer is kept with its time
         (``last_admission``): the settings list shows it without probing again."""
         self._starting = False
+        self._look: Optional[str] = None
         got = await self._admission(build)
         _LAST[self.id] = (_now(), got, self._starting)
+        if self._look:
+            look_soon(self.id, self.name, self._look, answered=got is not None)
         return got
 
     async def _admission(self, build: bool) -> Optional[dict[str, Any]]:
@@ -280,6 +302,7 @@ class SshLocation:
                 # came up since) it is one: unreachable, with ssh's error, while it retries
                 self._starting = not ssh_tunnel.build_failed(self.id)
                 return None
+            self._look = cfg["ssh_host"]           # the tunnel is up: the machine is looked at too
             async with swarm_out._client(rec, swarm_out.PROBE_TIMEOUT_S) as client:
                 r = await client.get("/api/chat/sessions/admission-state")
             if r.status_code != 200:
@@ -302,13 +325,15 @@ class SshLocation:
         out["reachable"] = p is not None
         if p is not None:
             out.update(p)
+        out["blocked"] = health_reason(self.id)
         return out
 
     async def open_run(self, dispatch_id: str, round: int, deadline: Any = None,
                        needs: Optional[Needs] = None) -> RunHandle:
-        """Make the machine ready for a run: its tunnel (at most READY_TIMEOUT_S), then its
-        ``admission-state`` as an EC2 Hive's is read (``swarm_out._require_work_orders``),
-        then its certificate. Each of these failing is LocationUnavailable, before anything is
+        """Make the machine ready for a run: its tunnel (at most READY_TIMEOUT_S), its health
+        (``health_reason``, after the look in flight: a nearly full disk or a Hive in a restart
+        loop), then its ``admission-state`` as an EC2 Hive's is read
+        (``swarm_out._require_work_orders``), then its certificate. Each of these failing is LocationUnavailable, before anything is
         written to the machine. A machine another Swarm Run holds the task's Brain on is
         refused (SwarmOutError)."""
         from core import swarm_out
@@ -322,6 +347,10 @@ class SshLocation:
             raise swarm_out.HiveUnavailable(f"SSH machine {self.name}: {e}; nothing was sent", UNREACHABLE) from None
         if rec["id"] in held or rec["name"] in held:
             raise swarm_out._held_refusal(rec["name"])
+        await _look_done(rec["id"], min(30.0, max(0.0, deadline.left())))
+        why = health_reason(rec["id"])
+        if why is not None:
+            raise swarm_out.HiveUnavailable(f"SSH machine {self.name}: {health_words(rec['id'])}; nothing was sent", why)
         body = await swarm_out._within(deadline, f"checking SSH machine {self.name}", 2 * swarm_out.PROBE_TIMEOUT_S,
                                        lambda: swarm_out._require_work_orders(rec))
         until = body.get("ssh_cert_valid_until")
@@ -416,7 +445,8 @@ class SshCarrier:
                              streaming=probe["streaming"] if probe else 0,
                              memory_percent=probe["memory_percent"] if probe else None,
                              reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope,
-                             blocked=blocked(probe, cfg, needs), **_bot_fields(cfg, probe)))
+                             blocked=blocked(probe, cfg, needs, health=health_reason(loc.id)),
+                             **_bot_fields(cfg, probe)))
         return out
 
     def location(self, location_id: str, name: Optional[str] = None) -> SshLocation:
@@ -573,6 +603,119 @@ def probe_soon(location_id: str, name: str) -> None:
         except Exception as e:  # noqa: BLE001 — admission records what it can; the next read retries
             logger.info("carriers.ssh: background probe of %s failed (%s)", name, type(e).__name__)
     _PROBING[str(location_id)] = asyncio.get_running_loop().create_task(go(), name=f"ssh-probe-{location_id}")
+
+
+#: machine id -> (when, what its last health look found: hive/ssh_provisioner.parse_health)
+_HEALTH: dict[str, tuple[float, dict[str, Any]]] = {}
+#: a machine whose Hive answers, and whose last look found nothing wrong, is looked at again
+#: after this (a disk fills over hours, and each look is an SSH login) ...
+HEALTH_FRESH_S = 300.0
+#: ... one whose Hive does not answer, or whose last look found it blocked, after this (so a
+#: machine that recovered is offered again within a minute)
+HEALTH_RETRY_S = 60.0
+#: a look older than this blocks nothing: the machine is not known now
+HEALTH_MAX_AGE_S = 900.0
+#: the look in flight for each machine
+_LOOKING: dict[str, asyncio.Task] = {}
+#: how often each machine's looks were forgotten (``forget_health``): what a look created
+#: before the latest forget finds is discarded
+_FORGOTTEN: dict[str, int] = {}
+
+
+def forget_health(location_id: str) -> None:
+    """Drop the machine's last health look (hive/ssh_provisioner: after an install, update or
+    removal), and what a look in flight now finds (it began before the change); the next probe
+    looks again."""
+    lid = str(location_id)
+    _HEALTH.pop(lid, None)
+    _FORGOTTEN[lid] = _FORGOTTEN.get(lid, 0) + 1
+    # the look in flight no longer counts as one: the next probe starts a fresh look at once,
+    # and open_run waits for that one, not for the one whose finding is discarded
+    _LOOKING.pop(lid, None)
+
+
+def last_health(location_id: str) -> Optional[tuple[float, dict[str, Any]]]:
+    """(when, what it found) of the machine's last health look, or None."""
+    return _HEALTH.get(str(location_id))
+
+
+def health_reason(location_id: str, now: Optional[float] = None) -> Optional[str]:
+    """``disk_full`` or ``crash_loop`` when the machine's last health look, younger than
+    HEALTH_MAX_AGE_S, found it so; None otherwise (no look, an old one, nothing wrong)."""
+    from hive import ssh_provisioner
+    got = _HEALTH.get(str(location_id))
+    now = _now() if now is None else now
+    if got is None or now - got[0] > HEALTH_MAX_AGE_S:
+        return None
+    if ssh_provisioner.low_disk(got[1]) is not None:
+        return DISK_FULL
+    if ssh_provisioner.restart_loop(got[1]):
+        return CRASH_LOOP
+    return None
+
+
+def health_words(location_id: str) -> str:
+    """The machine's health reason in words, with what to do; '' when it has none."""
+    from hive import ssh_provisioner
+    why = health_reason(location_id)
+    h = (_HEALTH.get(str(location_id)) or (0.0, {}))[1]
+    if why == DISK_FULL:
+        return (f"its disk is nearly full ({ssh_provisioner.low_disk(h)} GB free, a task needs "
+                f"{ssh_provisioner.MIN_FREE_GB} GB); updating it clears the Hive's build cache, or free space there")
+    if why == CRASH_LOOP:
+        return (f"its Hive keeps restarting ({_restarts(h)} restarts); "
+                "its log is on the machine: docker logs swarmai-hive; updating it puts a new container in place")
+    return ""
+
+
+def _restarts(h: dict[str, Any]) -> int:
+    """How often the Hive died lately (``deaths``), or its container's restart count when the
+    event log was not read."""
+    d = h.get("deaths")
+    return d if isinstance(d, int) else int(h.get("restarts") or 0)
+
+
+def look_soon(location_id: str, name: str, host: str, answered: bool) -> None:
+    """Look at the machine's health in the background (at most one look at a time), unless
+    its last look is younger than HEALTH_FRESH_S (its Hive *answered* and nothing was wrong)
+    or HEALTH_RETRY_S. A look that fails keeps the last one, which ages out."""
+    lid = str(location_id)
+    last = _HEALTH.get(lid)
+    every = HEALTH_FRESH_S if answered and health_reason(lid) is None else HEALTH_RETRY_S
+    if last is not None and _now() - last[0] < every:
+        return
+    running = _LOOKING.get(lid)
+    if running is not None and not running.done():
+        return
+
+    gen = _FORGOTTEN.get(lid, 0)           # when the look is created, not when it first runs
+
+    async def go() -> None:
+        from hive import ssh_provisioner
+        try:
+            got = await ssh_provisioner.machine_health(host)
+        except Exception as e:  # noqa: BLE001 — not known now: the last look ages out
+            logger.info("carriers.ssh: health look at %s failed (%s)", name, str(e)[:160])
+            return
+        if _FORGOTTEN.get(lid, 0) != gen:      # forgotten while it ran: it saw the machine before
+            return
+        _HEALTH[lid] = (_now(), got)
+        if health_reason(lid) is not None:
+            logger.warning("carriers.ssh: SSH machine %s takes no task: %s", name, health_words(lid))
+    _LOOKING[lid] = asyncio.get_running_loop().create_task(go(), name=f"ssh-health-{lid}")
+
+
+async def _look_done(location_id: str, timeout: float = 30.0) -> None:
+    """Wait (at most *timeout*) for the machine's health look in flight, if one is: a task is
+    then judged on what it finds. Never raises."""
+    running = _LOOKING.get(str(location_id))
+    if running is None or running.done():
+        return
+    try:
+        if running.get_loop() is asyncio.get_running_loop():
+            await asyncio.wait({running}, timeout=timeout)
+    except Exception as e:  # noqa: BLE001 — judged on the last look
+        logger.debug("carriers.ssh: waiting for the health look failed (%s)", type(e).__name__)
 
 
 def _again(task: asyncio.Task, key: tuple[str, str]) -> None:

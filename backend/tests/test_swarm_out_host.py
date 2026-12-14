@@ -379,13 +379,14 @@ def test_hives_lists_names_and_status_without_addresses_or_credentials(monkeypat
     out = asyncio.run(swarm_out.hives())
     # the id is the row's key, which an agent updates a Hive by (agent-owns-its-runs P4); a
     # row from before the carrier column was filled is an EC2 Hive; error_message is what its
-    # card says went wrong last (update-hive reports it)
+    # card says went wrong last (update-hive reports it); blocked is a running SSH machine's own
+    # reason it takes no task (tests/test_ssh_machine_health.py)
     assert out == {"hives": [{"id": "h2", "name": "alpha", "status": "stopped", "region": "us-west-2",
-                              "carrier": "ec2", "error_message": "Update to v2.6.0 failed"},
+                              "carrier": "ec2", "error_message": "Update to v2.6.0 failed", "blocked": None},
                              {"id": INST["id"], "name": "worker-1", "status": "running",
-                              "region": "us-east-1", "carrier": "ec2", "error_message": None},
+                              "region": "us-east-1", "carrier": "ec2", "error_message": None, "blocked": None},
                              {"id": "h3", "name": "zeta", "status": "error", "region": "us-east-1",
-                              "carrier": "ssh", "error_message": None}],
+                              "carrier": "ssh", "error_message": None, "blocked": None}],
                    "running": 1, "elastic_standby": {"on": True, "at": None, "did": None}}
     text = json.dumps(out)
     assert "s3cret-pass" not in text and "cloudfront" not in text and "dev-dsk-alice" not in text

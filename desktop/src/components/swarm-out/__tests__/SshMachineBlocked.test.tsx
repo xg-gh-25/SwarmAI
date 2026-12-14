@@ -1,0 +1,100 @@
+/**
+ * An SSH machine that cannot keep a task (backend core/carriers/ssh health_reason: its disk
+ * nearly full, or its Hive restarting in a loop) says so on its row, the way an expired
+ * certificate does: in the settings list (../SwarmOutSettings SshMachinesSection, with what to do
+ * when opened) and on its place in the Swarm Out header (../FleetPills).
+ *
+ * Questions: (1) is each such machine red with its own word, does opening it say how much
+ * disk is free (and that an update clears the Hive's build cache) or how often the Hive
+ * restarted, and does its Update now button start the machine's update; (2) is the reason said before "unreachable", which it explains; (3) is a machine
+ * with nothing wrong still green, and is its place in the header red with the same word?
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+
+const mocks = { list: vi.fn(), update: vi.fn() };
+vi.mock('../../../services/hive', async (orig) => ({
+  ...(await orig<typeof import('../../../services/hive')>()),
+  hiveService: {
+    listSsh: (...a: unknown[]) => mocks.list(...a), addSsh: vi.fn(), retrySsh: vi.fn(),
+    setSshOptions: vi.fn(), removeSsh: vi.fn(), updateSsh: (...a: unknown[]) => mocks.update(...a),
+  },
+}));
+vi.mock('../../settings/HiveBrains', () => ({ HiveBrains: () => null }));
+vi.mock('../../../services/tauri', () => ({ isDesktop: () => true }));
+vi.mock('../../../services/awsAccount', () => ({ awsAccountService: { get: vi.fn(async () => ({ hive: null })) } }));
+
+import { SshMachinesSection, forgetSettingsForTests, sshTone } from '../SwarmOutSettings';
+import { FleetPills } from '../FleetPills';
+import type { SshMachine } from '../../../services/hive';
+import type { SwarmOutFleetHive } from '../../../services/swarmOut';
+import i18n from '../../../i18n';
+
+const now = Date.now() / 1000;
+const base = {
+  version: '2.7.0', instance_type: 'x86_64 · 4 vCPU · 15 GB', error_message: null, tunnel_error: '',
+  cert_valid_until: now + 3600, free_gb: 40, restarts: 0, blocked: null,
+  config: { ssh_host: 'dev-dsk.example.com', reaches_private: true, general_tasks: true, mounts: ['/workplace'],
+    mounts_auto: true, cert_renew_hint: '', identity: 'rolesanywhere', not_after: now + 20 * 86400, renew_error: null },
+};
+const MACHINES = [
+  { ...base, id: 'm1', name: 'ok-box', status: 'running', reachable: true },
+  { ...base, id: 'm2', name: 'full-box', status: 'running', reachable: false, blocked: 'disk_full', free_gb: 0,
+    tunnel_error: '' },
+  { ...base, id: 'm3', name: 'loop-box', status: 'running', reachable: true, blocked: 'crash_loop', restarts: 5 },
+];
+
+beforeEach(() => {
+  forgetSettingsForTests();
+  mocks.list.mockReset();
+  mocks.list.mockResolvedValue(MACHINES);
+  mocks.update.mockReset();
+  mocks.update.mockResolvedValue(undefined);
+});
+
+const row = (name: string) => screen.getAllByTestId('so-ssh-row').find((r) => r.textContent?.includes(name))!;
+
+describe('an SSH machine that cannot keep a task', () => {
+  it('says why on its row, and what to do when opened', async () => {
+    render(<SshMachinesSection onError={vi.fn()} />);
+    await waitFor(() => expect(screen.getAllByTestId('so-ssh-row')).toHaveLength(3));
+    expect(row('ok-box').dataset.tone).toBe('ok');
+    expect(within(row('ok-box')).queryByTestId('so-ssh-blocked')).toBeNull();
+    expect(row('full-box').dataset.tone).toBe('error');
+    expect(row('full-box').textContent).toContain('disk nearly full');
+    expect(row('full-box').textContent).not.toContain('Unreachable');
+    fireEvent.click(within(row('full-box')).getByRole('button', { name: 'full-box' }));
+    const full = within(row('full-box')).getByTestId('so-ssh-blocked').textContent ?? '';
+    expect(full).toContain('Only 0 GB free');
+    expect(full).toContain("clears the Hive's build cache");
+    // what clears it is one click away: an update, which removes the Hive's build cache first
+    expect(within(row('ok-box')).queryByTestId('so-ssh-update')).toBeNull();
+    fireEvent.click(within(row('full-box')).getByTestId('so-ssh-update'));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith('m2'));
+    expect(row('loop-box').dataset.tone).toBe('error');
+    expect(row('loop-box').textContent).toContain('Hive keeps restarting');
+    fireEvent.click(within(row('loop-box')).getByRole('button', { name: 'loop-box' }));
+    expect(within(row('loop-box')).getByTestId('so-ssh-blocked').textContent).toContain('5 restarts');
+  });
+
+  it('the reason comes before an expired certificate and before unreachable', () => {
+    const t = (k: string) => i18n.t(k);
+    const m = (x: Partial<SshMachine>) => ({ ...MACHINES[0], ...x }) as unknown as SshMachine;
+    expect(sshTone(m({ blocked: 'disk_full', reachable: false, cert_valid_until: now - 60 }), Date.now(), t).word)
+      .toBe(i18n.t('swarmOut.ssh.diskFull'));
+    expect(sshTone(m({ blocked: 'crash_loop', reachable: false }), Date.now(), t).word).toBe(i18n.t('swarmOut.ssh.crashLoop'));
+    expect(sshTone(m({ blocked: null, reachable: false }), Date.now(), t).word).toBe(i18n.t('swarmOut.fleet.unreachable'));
+  });
+
+  it('its place in the header is red with the same word', async () => {
+    const hive = (name: string, blocked: SwarmOutFleetHive['blocked']): SwarmOutFleetHive => ({
+      name, status: 'running', region: 'us-east-1', version: '2.7.0', instance_type: null, reachable: true,
+      streaming: 0, saturated: false, memory_percent: 10, carrier: 'ssh', cert_valid_until: null, blocked });
+    render(<FleetPills fleet={{ running: 3, hives: [hive('ok-box', null), hive('full-box', 'disk_full'), hive('loop-box', 'crash_loop')] }}
+      failed={false} hidden />);
+    const pills = await screen.findAllByTestId('so-fleet-pill');
+    expect(pills.map((p) => p.dataset.tone)).toEqual(['ok', 'error', 'error']);
+    expect(pills[1].getAttribute('title')).toBe(i18n.t('swarmOut.ssh.diskFull'));
+    expect(pills[2].getAttribute('title')).toBe(i18n.t('swarmOut.ssh.crashLoop'));
+  });
+});

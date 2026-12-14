@@ -461,3 +461,60 @@ def test_settings_refuse_what_may_not_reach_the_machine():
     for bad in ("two\nlines", "`id`", "$(id)", "a\\b", "x" * 121):
         with pytest.raises(ValueError):
             sp.check_settings(**dict(ok, cert_renew_hint=bad))
+
+
+def test_install_and_update_clean_the_hives_build_cache(world):
+    """Against the commands the provisioner sends (tests/test_ssh_hive_build_cache.py runs the
+    scripts themselves): an install builds with the classic builder after the old cache goes
+    and its start removes the other images and the cache; an update does the same at its image
+    step and in the commit after its new container is kept, on every update, also one whose
+    image is already on the machine."""
+    m = Machine()
+    mid = _install(world, m)
+    by_step = lambda step: [c[1] for c in m.calls if c[0] == step]  # noqa: E731
+    clean = sp._CACHE_SH.strip()
+    image, start = by_step("image")[-1], by_step("start")[-1]
+    for sent in (image, start):
+        assert clean in _script(sent)
+    assert "DOCKER_BUILDKIT=0 docker build --force-rm" in _script(image)
+    assert sp._OLD_IMAGES_SH.strip() in _script(start)
+    for version in ("2.5.6", "2.5.6"):                     # the second finds its image kept: still cleaned
+        asyncio.run(sp.claim_update(mid))
+        asyncio.run(sp.update(mid, version))
+        assert store.status_of(world["db"], mid)[:3] == ("running", None, "2.5.6")
+        commit = by_step("update")[-1]
+        assert "swarmai-hive-old" in commit and clean in _script(commit)
+        assert sp._OLD_IMAGES_SH.strip() in _script(commit)
+        assert clean in _script(by_step("image")[-1])
+
+
+def _script(remote: str) -> str:
+    """The script of a ``bash -c <script> bash <args>`` command line _run sent."""
+    import shlex
+    return shlex.split(remote)[2]
+
+
+def test_install_update_and_removal_forget_the_machines_last_health_look(world):
+    """A look that found the disk full describes a machine an update just cleaned: it is dropped,
+    so the machine is offered again at the next look instead of after the old one ages out."""
+    import time
+
+    from core.carriers import ssh
+    m = Machine()
+    ssh._HEALTH["placeholder"] = (time.time(), {})
+    mid = _install(world, m)
+    full = (time.time(), {"home_free_gb": 1, "docker_free_gb": 1})
+    ssh._HEALTH[mid] = full
+    assert ssh.health_reason(mid) == ssh.DISK_FULL
+    asyncio.run(sp.claim_update(mid))
+    asyncio.run(sp.update(mid, "2.5.6"))
+    assert ssh.last_health(mid) is None and ssh.health_reason(mid) is None
+    # an update that did not go through leaves the look: the disk may still be full
+    ssh._HEALTH[mid] = full
+    world["healthy"]["ok"] = False
+    asyncio.run(sp.claim_update(mid))
+    asyncio.run(sp.update(mid, "2.5.7"))
+    assert ssh.last_health(mid) == full
+    asyncio.run(sp.remove(mid))
+    assert ssh.last_health(mid) is None and ssh.last_health("placeholder") is not None
+    ssh._HEALTH.pop("placeholder", None)

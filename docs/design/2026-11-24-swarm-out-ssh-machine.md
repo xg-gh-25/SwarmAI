@@ -2,7 +2,7 @@
 title: Swarm Out 第三种执行面：SSH 机器（首个实例：内部 Cloud Desktop）
 date: 2026-11-24
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-14
 project: SwarmAI
 status: 定稿（r3）：D1–D8 全部已定（XG 2026-11-24，D8 改为默认放开）；r3 在 pipeline THINK 时删掉了 r2 的“发布包按 GitHub 校验”（§7 第 3 条）；零上下文审查一轮，§14 记了改了什么；spike 已做完（§2）。下一步按 §12 落地
 related: docs/design/2026-11-20-swarm-out-multi-carrier.md（派发层、执行面契约，本设计在其上加第三种）；docs/design/2026-10-30-dispatch-center.md（准入、§2.2 私有网络）；Knowledge/Designs/2026-10-08-swarm-hive-mind-TECH-DESIGN.md（A2 载体 = 带身份的执行基座）
@@ -125,6 +125,10 @@ Host 调的还是同一套 Hive HTTP API，区别是：地址是 Host 本机的�
 | `out_of_date` | 版本没有 `REQUIRED_CAPS`（同 EC2，`swarm_out.py:1386-1420`） |
 | `saturated` | 机器忙（同 EC2） |
 | `not_general` | 任务不需要私有网络、也没点名到它，而人把这台机器的 `general_tasks` 关了（D8，默认开） |
+| `disk_full` | Host 经 SSH 看机器（`ssh_provisioner.machine_health`，隧道在时随探测在后台做）：家目录或 docker 所在的盘可用空间低于 `MIN_FREE_GB`（5 GB，和安装预检同一条线：任务要在家目录里克隆和装依赖，更新要在 docker 的盘上建新镜像）；排在 `unreachable` 前面，Hive 还在回答时也挡；面板说剩多少、更新会清掉 Hive 的构建缓存 |
+| `crash_loop` | 同一次查看：Hive 容器在最近 `LOOP_WINDOW_S`（600 秒）里死了至少 `LOOP_RESTARTS`（3）次（docker 的事件日志；一次更新或重启机器只算一次）；读不到事件日志时，看容器状态：正在重启或起来不到 120 秒，且重启计数至少 3；排在 `unreachable` 前面，因为它说的就是 Hive 为什么不回答；面板说重启了几次、日志在 `docker logs swarmai-hive` |
+
+（2026-12-14 补：一台 Cloud Desktop 的根盘被 Hive 每次更新留下的 BuildKit 构建缓存占满（13 GB），Hive 因 ENOSPC 反复重启，`hives` 却还说它 running。`open_run` 也按这两条拒收，等正在进行的那次查看结束再判；安装、更新成功和移除时丢掉这台机器上一次的查看结果。）
 
 **D5 的含义。** 只在派发那一刻看证书，剩余时间多少都照常派。run 跑到一半证书过期，run 里的 git/brazil 命令会失败，agent 按现有方式
 提问（经 bridge 问派它的人或 agent），人刷新证书后回答，run 接着做。证书过期这件事本身不进 Needs You：面板上这台机器显示
@@ -248,6 +252,9 @@ Swarm Out › 设置里加一台（§8），Host 在后台做，`status` 走 `pr
    `bridge/<name>/` 下的 `ask/`、`closed/`，只读自己的 `answer/`，`hive/provisioner.py:90-130`），打 `HiveName` 标签，
    信任人在机器上的 `source_profile` 所解析到的那个身份（由第 4 步读到的 ARN 决定）。
 3. **镜像**：Host 送构建上下文（Dockerfile + 从账户桶取到并按 `checksums.txt` 校验过的 Hive 包），机器上 `docker build`。
+   （2026-12-14 补：用经典构建器 `DOCKER_BUILDKIT=0`，它不留构建缓存；BuildKit 的缓存记录没有属主也没有标签，分不出是不是人自己的。
+   每次构建前、安装和更新成功后，删掉 Hive 自己留下的东西：带 `swarmai.hive-image` 标签的悬空镜像（失败构建的中间步骤），
+   和以前 BuildKit 构建留下的、描述是 Hive Dockerfile 步骤的缓存记录，逐条按 id 删；人的镜像、容器、卷和自己的构建缓存一概不动。）
 4. **凭据**：写 `~/.aws/config` 里的一个新 profile `swarmai-hive-<name>`（`role_arn` = 窄角色，`source_profile` = 上面找到的那个），
    只新增、不改别的 profile；在容器里用它调 `sts get-caller-identity`，**ARN 必须是这个窄角色**，不是就失败并说明。
 5. **环境**（只在启动脚本运行期间存在，见 §5.1）：`SWARMAI_MODE=hive`、`SWARMAI_CARRIER=ssh`、`SWARMAI_HIVE_NAME`、
@@ -353,6 +360,8 @@ Swarm Out › 设置今天有三块：账户、Elastic Workers、常驻 Hive（`
 |---|---|
 | Host 这边 SSH 证书过期 | 隧道建不起来，offer `unreachable`，面板显示 ssh 的错误；在跑的 run 不受影响，Host 暂时读不到它，回来后接上 |
 | 机器上的证书过期 | 新任务不派过去（`cert_expired`）；在跑的 run 按 D5 |
+| 机器的盘快满了 | 新任务不派过去（`disk_full`），机器那一行说剩多少；更新会先清掉 Hive 的构建缓存再构建 |
+| Hive 容器反复重启 | 新任务不派过去（`crash_loop`），机器那一行说重启了几次和日志在哪 |
 | 机器关机或断网 | `unreachable`；派发换别的位置（需要私有网络的就拒收，原因写这台机器连不上）；不拖慢 EC2 和 AgentCore 的 offer（§4.3） |
 | 机器重启 | 容器自己起来；隧道下次用时重建，端口不变 |
 | Host 重启 | 旧隧道按 pid 文件结束，用时重建 |

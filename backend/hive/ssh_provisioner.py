@@ -11,13 +11,14 @@ A machine is a ``hive_instances`` row with
 Steps of ``add`` / ``retry`` (``_install``):
 
 1. **preflight** (one ssh call, read-only): the machine answers in BatchMode, ``docker`` runs
-   for this user, the home's disk has room, the Hive's port is free; its uid, gid, user, home,
+   for this user, the home's disk has MIN_FREE_GB free, the Hive's port is free; its uid, gid, user, home,
    architecture, cores and memory are read for the image and the panel.
 2. **image**: the Host takes the release package of its own version from the account's bucket,
    checks it against the ``checksums.txt`` beside it (as an EC2 Hive's first boot does), and
    sends it with the Dockerfile (hive/ssh_image) and the IAM Roles Anywhere credential helper
    (hive/ssh_identity.helper_binary, checked against its SHA256) to the machine, which builds
-   ``swarmai-hive-ssh:<version>-h<helper version>-p<package digest>`` (``_tag``). The package is root's inside
+   ``swarmai-hive-ssh:<version>-h<helper version>-p<package digest>`` (``_tag``), with the
+   classic builder, after removing the Hive's build cache ("Build cache" below). The package is root's inside
    the image: the Hive's own gate code cannot be changed by a task running as the same uid.
 3. **identity** (hive/ssh_identity): the Host's CA and its trust anchor; the role (D4)
    ``SwarmAI-Hive-<name>`` with the EC2 Hive's policy and its ``HiveName`` tag (it reads
@@ -33,18 +34,39 @@ Steps of ``add`` / ``retry`` (``_install``):
    ``role_arn``, ``profile_arn``, ``identity_region``, ``cn``, ``not_after``, ``aws_profile``).
 5. **start**: the environment file (mode 600, sent on ssh's stdin, never on a command line)
    and the container (``--restart unless-stopped``, the machine's network, the person's
-   ``$HOME`` and the configured mounts), then ``/health`` through the tunnel.
+   ``$HOME`` and the configured mounts); every other image of the Hive and the build cache
+   removed; then ``/health`` through the tunnel.
 
-``update`` (D7) builds the new version's image, stops the old container, starts the new one and
-waits for ``/health`` and the new container's identity; when the new one does not come up, the
-old one is started again. A machine installed before its own identity (on a profile of the
+**Build cache.** Every install and update builds an image on the machine, and a BuildKit build
+leaves its steps in docker's build cache, which ``docker rmi`` of the old image never frees (a
+Cloud Desktop's disk filled with 13 GB of it, and the Hive crash-looped on ENOSPC). Docker
+cannot tell whose a BuildKit record is (it has no owner or label), so no BuildKit cache is
+kept: the image is built with the classic builder (``DOCKER_BUILDKIT=0``), whose steps are the
+image's own layers and go with it; every image it makes carries ``IMAGE_LABEL``, so the steps a
+failed build leaves are removed by that label alone (``docker image prune`` removes only
+untagged images no image or container uses). The BuildKit cache of the builds before this one
+is removed record by record, only a record whose description is a step of the Hive's
+Dockerfile (``_CACHE_SH``). This runs before each build (a machine already full has room again)
+and after each install and update; nothing else of the person's (their images, containers,
+volumes, their own build cache) is touched.
+
+``update`` (D7): the preflight, the new version's image (step 2), the old container stopped and
+the new one started, ``/health`` and the new container's identity awaited; when the new one does
+not come up, the old one is started again; once it is kept, the old container, every other
+image of the Hive and the build cache go (COMMIT_SH). A machine installed before its own identity (on a profile of the
 person's) moves to it in its update, and back with the old container when that fails. While
 it runs, ``updated_at`` is refreshed every minute, so ``release_stale_updates`` never takes it
 for an EC2 update stopped in the middle. ``renew_due`` (hive_idle.check_once, every round)
 gives a machine whose certificate has less than ten days left a new key and certificate.
-``remove`` deletes the container, the images, the machine's identity and Roles Anywhere
-profile, the role and the added profile, and the row; the Hive's data
+``remove`` deletes the container, the images and the Hive's build cache, the machine's identity
+and Roles Anywhere profile, the role and the added profile, and the row; the Hive's data
 (``~/.swarmai-hive/data``) stays on the machine.
+
+``machine_health`` is the Host's look at a running machine besides its Hive's answer (HEALTH_SH,
+read-only): the free space of its home's and docker's disks and the Hive container's state.
+core/carriers/ssh turns it into the blocked reasons ``disk_full`` (``low_disk``: under
+MIN_FREE_GB) and ``crash_loop`` (``restart_loop``: LOOP_RESTARTS deaths in LOOP_WINDOW_S). A
+successful install or update, and a removal, drop the machine's last look.
 
 Security: every value that reaches the machine's shell is checked against a strict pattern and
 quoted (``shlex.quote``); the scripts themselves are fixed text. The Hive's password never
@@ -53,6 +75,7 @@ leaves the Host: the machine gets its bcrypt hash, inside the environment file, 
 from __future__ import annotations
 
 import asyncio
+import calendar
 import hashlib
 import io
 import json
@@ -341,13 +364,27 @@ def _bash(script: str, *args: str) -> str:
     return "bash -c " + shlex.quote(script) + " bash " + " ".join(shlex.quote(a) for a in args)
 
 
+#: a machine with less than this free (GB) on its home's disk or on docker's takes no install and
+#: no task (``disk_full``, core/carriers/ssh): a task clones and sets up its repositories in the
+#: home (a full SwarmAI setup measured 5.2 GB), and an update builds the new image beside the
+#: running one on docker's disk. A floor in GB, not a percentage: what a task needs does not
+#: grow with the size of the disk (95% of a 1 TB disk still leaves 50 GB).
+MIN_FREE_GB = 5
+
+#: the free space (whole GB, the space this user may use: df's Available) of the disk holding $1;
+#: nothing when it cannot be read. The preflight and the health look measure it the same way.
+_FREE_GB_FN = r'''
+free_gb() { df -Pk "$1" 2>/dev/null | awk 'NR==2 {printf "%d", $4/1048576}'; }
+'''
+
 PREFLIGHT_SH = r'''
 set -u
 home="$HOME"; port="$1"
+''' + _FREE_GB_FN + r'''
 echo "uid=$(id -u)"; echo "gid=$(id -g)"; echo "user=$(id -un)"; echo "home=$home"
 echo "arch=$(uname -m)"; echo "cores=$(nproc 2>/dev/null || echo 0)"
 echo "mem_gb=$(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 0)"
-echo "disk_free_gb=$(df -Pk "$home" | awk 'NR==2 {printf "%d", $4/1048576}')"
+echo "disk_free_gb=$(free_gb "$home")"
 if docker info >/dev/null 2>&1; then echo "docker=ok"
 elif ! command -v docker >/dev/null 2>&1; then echo "docker=missing"
 elif docker info 2>&1 | grep -qi "permission denied"; then echo "docker=denied"
@@ -368,16 +405,70 @@ echo "topdirs=$dirs"
 echo "home_real=$(readlink -f "$home" 2>/dev/null || echo "$home")"
 '''
 
-# every script that names the image is given its tag (``_tag``: the version and the helper's)
+#: the label every image a build of the Hive makes carries (hive/ssh_image's LABEL, right after
+#: FROM, so each step's image of the classic builder has it too)
+IMAGE_LABEL = "swarmai.hive-image"
+
+# The build cache the Hive's own image builds leave (module docstring, "Build cache"). Never
+# fails, removes nothing of anyone else's:
+# 1. a classic build that failed leaves its finished steps as untagged images: those with the
+#    Hive's label that no other image builds on and no container uses (docker's "dangling"), and
+#    their untagged parents with them. A tagged image, the steps under one, and every image
+#    without the label stay.
+# 2. the BuildKit cache that builds of the Hive made before it was built with the classic
+#    builder: BuildKit's cache has no owner or label, so a record is taken only when its
+#    description is a step of the Hive's Dockerfile (it names the package, /opt/swarmai, the
+#    credential helper, a HIVE_ build argument, or is its dnf line), each by its own id; and
+#    without --all: a record an image still uses (shared) or a running build holds stays. The
+#    records that describe nothing of the Hive (the base image pulled, the build context
+#    loaded) stay: they cannot be told from the person's.
+_CACHE_SH = r'''
+docker image prune -f --filter "label=swarmai.hive-image" >/dev/null 2>&1 || true
+if docker buildx version >/dev/null 2>&1; then
+  docker buildx du --verbose 2>/dev/null | awk '
+    /^ID:/ { id = $2; next }
+    /^$/ { id = "" }
+    /^Description:/ {
+      d = $0; sub(/^Description:[ \t]*/, "", d)
+      hive = d ~ /swarmai-hive\.tar\.gz|\/opt\/swarmai|aws_signing_helper|HIVE_(UID|GID|USER|HOME)/
+      if (!hive && d ~ /dnf install/ && d ~ /libxcrypt-compat/ && d ~ /python3\.12-devel/) hive = 1
+      if (hive && id ~ /^[A-Za-z0-9]+$/) print id
+      id = ""
+    }' | while read -r id; do docker buildx prune -f --filter "id=$id" >/dev/null 2>&1 || true; done || true
+fi
+'''
+
+# Every image of the Hive but the one named "$keep" (none: all of them). An image a container
+# still uses (swarmai-hive-old during an update) is refused by docker and stays.
+_OLD_IMAGES_SH = r'''
+for img in $(docker images --format '{{.Repository}}:{{.Tag}}' swarmai-hive-ssh); do
+  [ "$img" = "swarmai-hive-ssh:$keep" ] || docker rmi "$img" >/dev/null 2>&1 || true
+done
+'''
+
+# every script that names the image is given its tag (``_tag``: the version and the helper's).
+# The cache earlier builds left goes first, so a machine whose disk they filled has room for this
+# one. The classic builder (DOCKER_BUILDKIT=0) keeps no build cache: its steps are the image's
+# own layers, removed with the image (_OLD_IMAGES_SH); --force-rm removes a failed step's
+# container, and a failed build's finished steps go with _CACHE_SH. The Dockerfile needs nothing
+# of BuildKit (hive/ssh_image).
 BUILD_SH = r'''
 set -eu
 ver="$1"; uid="$2"; gid="$3"; user="$4"; home="$5"
 dir="$HOME/.swarmai-hive"; mkdir -p "$dir"; chmod 700 "$dir"
+''' + _CACHE_SH + r'''
 if docker image inspect "swarmai-hive-ssh:$ver" >/dev/null 2>&1; then echo "image=kept"; exit 0; fi
 rm -rf "$dir/ctx"; mkdir -p "$dir/ctx"; tar -xf - -C "$dir/ctx"
-docker build -q -t "swarmai-hive-ssh:$ver" --build-arg HIVE_UID="$uid" --build-arg HIVE_GID="$gid" \
-  --build-arg HIVE_USER="$user" --build-arg HIVE_HOME="$home" "$dir/ctx" >/dev/null
-rm -rf "$dir/ctx"; echo "image=built"
+built=0
+DOCKER_BUILDKIT=0 docker build --force-rm -q -t "swarmai-hive-ssh:$ver" --build-arg HIVE_UID="$uid" \
+  --build-arg HIVE_GID="$gid" --build-arg HIVE_USER="$user" --build-arg HIVE_HOME="$home" "$dir/ctx" >/dev/null \
+  || built=$?
+rm -rf "$dir/ctx"
+if [ "$built" != 0 ]; then
+''' + _CACHE_SH + r'''
+  exit "$built"
+fi
+echo "image=built"
 '''
 
 IDENTITY_SH = r'''
@@ -490,12 +581,14 @@ docker run -d --name swarmai-hive --restart unless-stopped --network host -u "$(
   "swarmai-hive-ssh:$ver" >/dev/null
 '''
 
+# An install's start: the container of this image; then every other image of the Hive (an
+# earlier install's, a retry's) and the build cache, as an update's COMMIT_SH does.
 START_SH = r'''
 set -eu
-ver="$1"; shift; attempt=""
+ver="$1"; shift; attempt=""; keep="$ver"
 ''' + _ENV_IN + r'''
 docker rm -f swarmai-hive >/dev/null 2>&1 || true
-''' + _RUN_HIVE + r'''
+''' + _RUN_HIVE + _OLD_IMAGES_SH + _CACHE_SH + r'''
 echo started
 '''
 
@@ -530,23 +623,119 @@ if docker inspect swarmai-hive-old >/dev/null 2>&1; then
 fi
 '''
 
+# The new container kept: the old one and every other image of the Hive go, then the build cache
+# (the BuildKit records of an image built before the classic builder are only free once that
+# image is gone).
 COMMIT_SH = r'''
 set -eu
 keep="$1"
 docker rm -f swarmai-hive-old >/dev/null 2>&1 || true
-for img in $(docker images --format '{{.Repository}}:{{.Tag}}' swarmai-hive-ssh); do
-  [ "$img" = "swarmai-hive-ssh:$keep" ] || docker rmi "$img" >/dev/null 2>&1 || true
-done
+''' + _OLD_IMAGES_SH + _CACHE_SH
+
+# What the Host reads of a running machine besides its Hive's answer (``machine_health``): the
+# free space of the home's disk and of docker's (the same measure as the preflight's), and the
+# Hive container's state and how often it died in the last "$1" seconds. Read-only. ``now``: the
+# machine's own clock, against which the container's start is read (the Host's clock may differ).
+HEALTH_SH = r'''
+set -u
+''' + _FREE_GB_FN + r'''
+echo "home_free_gb=$(free_gb "$HOME")"
+root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
+[ -n "$root" ] && echo "docker_free_gb=$(free_gb "$root")"
+now="$(date -u +%s)"; echo "now=$now"
+echo "container=$(docker inspect -f '{{.State.Status}} {{.State.Restarting}} {{.RestartCount}} {{.State.StartedAt}}' swarmai-hive 2>/dev/null || echo missing)"
+# how often the Hive's container died in the last LOOP_WINDOW_S (docker's own event log, kept
+# since the daemon started): what a loop is, where RestartCount counts the container's whole life
+if deaths="$(docker events --since "$(( now - $1 ))" --until "$now" --filter container=swarmai-hive \
+    --filter event=die --format x 2>/dev/null)"; then
+  echo "deaths=$(printf '%s' "$deaths" | grep -c x)"
+fi
 '''
 
 REMOVE_SH = r'''
 set -u
+keep=""
 docker rm -f swarmai-hive swarmai-hive-old >/dev/null 2>&1 || true
-for img in $(docker images --format '{{.Repository}}:{{.Tag}}' swarmai-hive-ssh); do docker rmi "$img" >/dev/null 2>&1 || true; done
+''' + _OLD_IMAGES_SH + _CACHE_SH + r'''
+rm -rf "$HOME/.swarmai-hive/ctx"
 rm -f "$HOME/.swarmai-hive/hive.env"
 rm -rf "$HOME/.swarmai-hive/identity"
 echo removed
 '''
+
+
+#: the Hive's container is in a restart loop when it died at least LOOP_RESTARTS times in the
+#: last LOOP_WINDOW_S (docker's event log): a Hive that keeps failing at start (ENOSPC) dies
+#: every few seconds to a minute (docker's back-off doubles up to one minute), while an update
+#: stops it once and a reboot once. Where the event log cannot be read, the container's state
+#: stands in: "restarting", or up for less than LOOP_UPTIME_S, with RestartCount at least
+#: LOOP_RESTARTS (that count is the container's whole life, so it alone says nothing).
+LOOP_RESTARTS = 3
+LOOP_WINDOW_S = 600
+LOOP_UPTIME_S = 120
+HEALTH_TIMEOUT_S = 30
+
+
+def parse_health(text: str) -> dict[str, Any]:
+    """HEALTH_SH's answer: ``home_free_gb`` / ``docker_free_gb`` (None when not read), the
+    container's ``state`` (``missing`` when there is none), ``restarting``, ``restarts``,
+    ``uptime_s`` and ``deaths`` (in the last LOOP_WINDOW_S; None when not known)."""
+    kv = _parse_kv(text)
+
+    def num(v: Any) -> Optional[int]:
+        return int(v) if isinstance(v, str) and v.isdigit() else None
+    out: dict[str, Any] = {"home_free_gb": num(kv.get("home_free_gb")), "docker_free_gb": num(kv.get("docker_free_gb")),
+                           "state": None, "restarting": False, "restarts": None, "uptime_s": None,
+                           "deaths": num(kv.get("deaths"))}
+    parts = (kv.get("container") or "").split()
+    if parts and re.fullmatch(r"[a-z]{1,20}", parts[0]):
+        out["state"] = parts[0]
+    if len(parts) >= 4:
+        out["restarting"] = parts[1] == "true"
+        out["restarts"] = num(parts[2])
+        now = num(kv.get("now"))
+        try:                                   # RFC 3339 in UTC: 2026-12-14T02:30:01.123456789Z
+            started: Optional[int] = calendar.timegm(time.strptime(parts[3][:19], "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            started = None
+        if now is not None and started is not None and started > 0:
+            out["uptime_s"] = max(0, int(now - started))
+    return out
+
+
+def low_disk(h: Optional[dict[str, Any]]) -> Optional[int]:
+    """The smaller free space (GB) of the machine's home and docker disks when it is below
+    MIN_FREE_GB, else None."""
+    free = [v for v in ((h or {}).get("home_free_gb"), (h or {}).get("docker_free_gb")) if isinstance(v, int)]
+    return min(free) if free and min(free) < MIN_FREE_GB else None
+
+
+def restart_loop(h: Optional[dict[str, Any]]) -> bool:
+    """Whether the Hive's container is in a restart loop (LOOP_RESTARTS)."""
+    h = h or {}
+    deaths = h.get("deaths")
+    if isinstance(deaths, int):
+        return deaths >= LOOP_RESTARTS
+    restarts, up = h.get("restarts"), h.get("uptime_s")
+    if not isinstance(restarts, int) or restarts < LOOP_RESTARTS:
+        return False
+    if h.get("state") == "restarting" or h.get("restarting") is True:
+        return True
+    return h.get("state") == "running" and isinstance(up, int) and up < LOOP_UPTIME_S
+
+
+async def machine_health(host: str) -> dict[str, Any]:
+    """One HEALTH_SH look at the machine (``parse_health``); SshInstallError when ssh fails."""
+    return parse_health(await _run(host, _bash(HEALTH_SH, str(LOOP_WINDOW_S)), timeout=HEALTH_TIMEOUT_S,
+                                   step="health", tries=1))
+
+
+def _forget_health(machine_id: str) -> None:
+    """The carrier's last health look at the machine is dropped (core/carriers/ssh): after an
+    install or update that put a new container in place and cleared the cache, or a removal,
+    it describes a machine that is no longer there; the next probe looks again."""
+    from core.carriers import ssh as ssh_carrier
+    ssh_carrier.forget_health(machine_id)
 
 
 #: what the person does on the machine when docker is not usable there (the preflight's
@@ -844,9 +1033,9 @@ async def _install(machine_id: str) -> None:
         raise SshInstallError(f"preflight: port {cfg['remote_port']} is taken on the machine by another program; "
                               "free it there, then Retry")
     try:
-        if int(facts.get("disk_free_gb") or 0) < 5:
-            raise SshInstallError("preflight: less than 5 GB free in the home directory; free some space there, "
-                                  "then Retry")
+        if int(facts.get("disk_free_gb") or 0) < MIN_FREE_GB:
+            raise SshInstallError(f"preflight: less than {MIN_FREE_GB} GB free in the home directory; free some "
+                                  "space there, then Retry")
     except ValueError:
         raise SshInstallError("preflight: the machine did not say how much disk is free") from None
     uid, gid, user, home = _who(facts)
@@ -892,6 +1081,7 @@ async def _install(machine_id: str) -> None:
     await _health(machine_id, version=version)
     await _merge_config(machine_id, image_tag=tag)          # the image the container runs (renew)
     await _set(machine_id, status="running", version=version, error_message=None)
+    _forget_health(machine_id)
     logger.info("ssh_provisioner: %s runs the Hive v%s", name, version)
 
 
@@ -1153,6 +1343,7 @@ async def update(machine_id: str, version: str) -> bool:
             await _merge_config(machine_id, mounts=cfg["mounts"])
         await _merge_config(machine_id, image_tag=tag)      # the image the container runs (renew)
         await _set(machine_id, status="running", version=version, error_message=None)
+        _forget_health(machine_id)
         logger.info("ssh_provisioner: %s updated to v%s", name, version)
         from core import build_identity
         from hive import host_artifacts
@@ -1332,6 +1523,7 @@ async def remove(machine_id: str) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         left.append(f"in AWS: the role {role_name(row['name'])} ({str(e)[:160]})")
     ssh_tunnel.stop(machine_id)
+    _forget_health(machine_id)
     import aiosqlite
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("DELETE FROM hive_instances WHERE id = ? AND carrier = ?", (machine_id, CARRIER))

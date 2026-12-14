@@ -19,7 +19,7 @@ import sqlite3
 
 from hive import ssh_provisioner as sp
 from tests import _ssh_machine_store as store
-from tests.test_ssh_provisioner import VERSION, Machine, world  # noqa: F401 — the fixture
+from tests.test_ssh_provisioner import PACKAGE, VERSION, Machine, world  # noqa: F401 — the fixture
 
 TOPDIRS = "/apollo:ro,/bin:ro,/home:ro,/local:ro,/tmp:rw,/var:ro,/workplace:rw,/docker.sock:rw"
 
@@ -65,7 +65,7 @@ def test_host_only_install_finds_mounts_and_needs_no_aws_profile(world):  # noqa
     assert cfg["identity"] == "rolesanywhere" and "source_profile" not in cfg
     assert "identity" not in m.steps() and all("profiles" not in c[1] for c in m.calls)
     start = [c for c in m.calls if c[0] == "start"][-1][1]
-    assert start.endswith(f"bash {sp._tag(VERSION)} /apollo:ro /workplace")
+    assert start.endswith(f"bash {sp._tag(VERSION, PACKAGE)} /apollo:ro /workplace")
 
 
 def test_mount_rule():
@@ -119,7 +119,7 @@ def test_update_finds_mounts_again(world):  # noqa: F811
     assert _config(world["db"], mid)["mounts"] == ["/apollo:ro", "/data", "/workplace"]
     swap = [c for c in m.calls if c[0] == "update" and "swarmai-hive-old" in c[1] and "docker run" in c[1]][-1][1]
     import re
-    assert re.search(rf"bash {re.escape(sp._tag('2.5.6'))} [0-9a-f]{{16}} /apollo:ro /data /workplace$", swap), swap
+    assert re.search(rf"bash {re.escape(sp._tag('2.5.6', PACKAGE))} [0-9a-f]{{16}} /apollo:ro /data /workplace$", swap), swap
 
 
 def test_a_switch_turned_while_installing_is_kept(world):  # noqa: F811

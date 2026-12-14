@@ -35,8 +35,14 @@ DOCKERFILE = r"""# The SSH-machine Hive image (design docs/design/2026-11-24-swa
 # Built by hive/ssh_provisioner on the machine, from a context holding only this file and
 #   swarmai-hive.tar.gz  the release package, checked against its checksums.txt by the Host;
 #   aws_signing_helper   the helper, checked by the Host against the SHA256 in hive/ssh_identity.
-# COPY rather than a BuildKit bind mount: the machine's docker may not run BuildKit.
+# COPY rather than a BuildKit bind mount: the machine's docker may not run BuildKit, and the
+# image is built with the classic builder, which keeps no build cache (hive/ssh_provisioner
+# BUILD_SH).
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023
+
+# Every step's image carries it, so the finished steps a failed build leaves can be told from
+# anyone else's images and removed (hive/ssh_provisioner IMAGE_LABEL, _CACHE_SH).
+LABEL swarmai.hive-image=1
 
 RUN dnf install -y python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc make \
         tar gzip shadow-utils procps-ng util-linux iproute findutils which hostname \

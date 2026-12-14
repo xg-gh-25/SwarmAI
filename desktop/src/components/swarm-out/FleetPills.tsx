@@ -34,6 +34,11 @@ function placeOf(h: SwarmOutFleetHive, t: (k: string, o?: Record<string, unknown
     return { tone: h.status === 'ready' ? 'ok' : h.status === 'failed' ? 'error' : 'attention',
       tip: t(`swarmOut.fleet.elastic.${h.status}`, { defaultValue: h.status }) };
   }
+  // an SSH machine whose disk is nearly full or whose Hive restarts in a loop takes no task:
+  // the panel's settings say what to do
+  if (h.carrier === 'ssh' && h.status === 'running' && h.blocked) {
+    return { tone: 'error', tip: t(h.blocked === 'disk_full' ? 'swarmOut.ssh.diskFull' : 'swarmOut.ssh.crashLoop') };
+  }
   // an SSH machine whose SSH certificate ended takes no new task: the person renews it there
   if (h.carrier === 'ssh' && h.status === 'running' && typeof h.cert_valid_until === 'number'
       && h.cert_valid_until * 1000 <= Date.now()) {

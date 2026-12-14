@@ -356,6 +356,11 @@ export const hiveService = {
   async retrySsh(id: string): Promise<void> {
     await api.post(`/hive/ssh/${id}/retry`);
   },
+  /** Update a running machine to this Host's version now (it also follows the Host by itself
+   *  when idle); the update removes the Hive's build cache before it builds. */
+  async updateSsh(id: string): Promise<void> {
+    await api.post(`/hive/ssh/${id}/update`);
+  },
   async setSshOptions(id: string, body: { general_tasks?: boolean; reaches_private?: boolean; cert_renew_hint?: string; login_renew_hint?: string; bot_private_context?: boolean }): Promise<void> {
     await api.patch(`/hive/ssh/${id}`, body);
   },
@@ -401,6 +406,14 @@ export interface SshMachine {
   cert_valid_until: number | null;
   /** ssh's last line when its tunnel could not be built */
   tunnel_error: string;
+  /** why the machine itself takes no task, from the Host's last look at it over SSH
+   *  (backend core/carriers/ssh.health_reason): its disk nearly full, or its Hive container
+   *  restarting in a loop; null when nothing is wrong or it was not looked at yet */
+  blocked?: 'disk_full' | 'crash_loop' | null;
+  /** the smaller free space (GB) of its home's and docker's disks, from that look */
+  free_gb?: number | null;
+  /** how often its Hive container restarted, from that look */
+  restarts?: number | null;
   /** THIS computer's latest SSH certificate's end (Unix seconds), the one ssh logs in to the
    *  machine with; the same on every machine; null when this computer has none */
   host_cert_valid_until?: number | null;

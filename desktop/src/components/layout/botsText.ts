@@ -33,7 +33,7 @@ export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unch
   'idle'] as const;
 /** The unmet-need codes of a home check (core/bots/runtime); `personal_channels:<kind>` aside. */
 const KNOWN_UNMET = ['private', 'private_context', 'always_on', 'not_resident', 'no_answer', 'out_of_date',
-  'not_found', 'stopped', 'cert_expired'];
+  'not_found', 'stopped', 'cert_expired', 'disk_full', 'crash_loop'];
 
 /** Each unmet need of a home in words: by its code, else the backend's words for it. */
 export function unmetWords(unmet: readonly string[] | undefined, reasons: readonly string[] | undefined,
