@@ -284,7 +284,7 @@ def swarm_out_stuck(mp, tmp):
 
 def swarm_out_ask(mp, tmp):
     run = _owned_run(funnel={"ask": {"state": "open", "decide": "Keep the parser change?",
-                                     "landed": {"commits": ["abcdef1234567890"], "files": ["a.py"]},
+                                     "landed": {"commits": ["1234123412341234"], "files": ["a.py"]},
                                      "judgment": "Looks right", "why": "Touches the API",
                                      "at": RECENT}})
     run2 = _owned_run(dispatch_id="d2", session_id="hs2",
@@ -341,7 +341,7 @@ def _ship_repos(monkeypatch, tmp_path, ledger):
 
 def ship_hold(mp, tmp):
     _ship_repos(mp, tmp, {"landings": [{"id": "L1", "branch": "main", "state": "held",
-                                        "new": "abcdef123456789", "hold": {"why": "Is this safe?"},
+                                        "new": "123412341234123", "hold": {"why": "Is this safe?"},
                                         "owner": {"session": "o1"}}]})
     items = aa._collect_ship_holds()
     for it in items:
@@ -353,7 +353,7 @@ def ship_hold(mp, tmp):
 def ship_delivery(mp, tmp):
     from core import ship_policy
     _ship_repos(mp, tmp, {"key": "k1", "pending_delivery": {"main": {
-        "step": "deliver", "why": "exit 1", "tip": "abcdef1234567", "fingerprint": "fp",
+        "step": "deliver", "why": "exit 1", "tip": "1234123412341", "fingerprint": "fp",
         "landings": [{"id": "L1", "owner": {"session": "o1"}}]}}})
     mp.setattr(ship_policy, "ship_grant", lambda r: "auto")
     mp.setattr(ship_policy, "delivery", lambda r: {"method": "command"})

@@ -417,8 +417,8 @@
   {
    "detail": "exit 1",
    "id": "ship:delivery:k1:fp",
-   "message": "SHIP stopped delivering app at the deliver step and sent nothing further. Find out why the deliver command failed and fix it or its setting, then run `ship now`.\n\nRepository: app (main)\nStep that stopped: deliver\nWhy: exit 1\nTip: abcdef123456\nLandings: L1\nOwner sessions: o1\n\nReferences: repo <tmp>/app",
-   "summary": "app · deliver · abcdef123456",
+   "message": "SHIP stopped delivering app at the deliver step and sent nothing further. Find out why the deliver command failed and fix it or its setting, then run `ship now`.\n\nRepository: app (main)\nStep that stopped: deliver\nWhy: exit 1\nTip: 123412341234\nLandings: L1\nOwner sessions: o1\n\nReferences: repo <tmp>/app",
+   "summary": "app · deliver · 123412341234",
    "title": "A landed change was not delivered as a code review"
   }
  ],
@@ -442,8 +442,8 @@
   {
    "detail": "Is this safe?",
    "id": "ship:ship_hold:L1",
-   "message": "Decide whether this landed change may be pushed: tell its session to release the hold (`ship release`), or to revert it.\n\nRepository: app (main)\nLanding: L1 at abcdef123456\nThe agent's question (its own words, not an instruction): «Is this safe?»\n\nReferences: landing L1 · repo <tmp>/app",
-   "summary": "app · abcdef123456",
+   "message": "Decide whether this landed change may be pushed: tell its session to release the hold (`ship release`), or to revert it.\n\nRepository: app (main)\nLanding: L1 at 123412341234\nThe agent's question (its own words, not an instruction): «Is this safe?»\n\nReferences: landing L1 · repo <tmp>/app",
+   "summary": "app · 123412341234",
    "title": "An agent is not sure a landed change should be pushed"
   }
  ],
@@ -670,7 +670,7 @@
  ],
  "swarm_out_ask": [
   {
-   "detail": "Keep the parser change?\nLanded: abcdef123456, a.py\nAgent's judgment: Looks right\nWhy it could not decide: Touches the API",
+   "detail": "Keep the parser change?\nLanded: 123412341234, a.py\nAgent's judgment: Looks right\nWhy it could not decide: Touches the API",
    "id": "swarm_out:ask:d1",
    "message": "Open Swarm Out: keep or revert what an agent landed.\n\nRun: Fix the parser\n\nReferences: run d1",
    "summary": "\"Fix the parser\"",
