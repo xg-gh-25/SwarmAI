@@ -20,8 +20,10 @@
  * sqlite.py list_by_workspace — so we exclude client-side). One range-filtered
  * array feeds table + KPI + BOTH charts, so their口径 is always identical.
  *
- * ACTIONS: + New ToDo (inline form → create) · Dispatch (onDispatch + work-packet
- * inject, ChatPage-owned) · Withdraw (todosService.delete + optimistic removal).
+ * ACTIONS: + New ToDo (inline form → create) · Dispatch (onDispatch: hand the work
+ * packet to Swarm Out, which decides where it runs) · Do in a chat tab (onDispatchToTab:
+ * the packet lands unsent in a free chat tab; not offered once Swarm Out holds the ToDo)
+ * — both ChatPage-owned · Withdraw (todosService.delete + optimistic removal).
  * Row click → detail drawer (work packet + 4 timestamps).
  *
  * PRESERVED CONTRACT (do not change — external consumers depend):
@@ -40,7 +42,7 @@ import { todosService } from '../../services/todos';
 import { classifyLoadError } from '../../services/api';
 import type { ToDo, Priority, ToDoAttachment } from '../../types/todo';
 import {
-  deriveStatus, sortTodos, filterByRange, computeKpis, weeklyBuckets, sourceDist,
+  deriveStatus, canDoInTab, sortTodos, filterByRange, computeKpis, weeklyBuckets, sourceDist,
   type SortKey, type SortDir, type TodoStatusLabel,
 } from './todoTable';
 import { fmtTs, WorkbenchToolbar, OverlayDrawer } from './overlayShell';
@@ -49,11 +51,16 @@ import { OverlayError } from './OverlayState';
 import { Stat, SectionLabel, StatusBadge as Badge, Hint, tableHeadClass, type Tone } from '../overlay';
 
 export interface ToDoContentProps {
-  /** Dispatch a todo (ChatPage handleDispatchTodo). Returns true when it landed in a
-   *  chat tab the person goes to (→ host closes the overlay); false when it did not land
-   *  in a tab: handed to the dispatch conductor (pages/chat/todoHandOff), or refused
-   *  (→ overlay stays open). */
+  /** Hand a todo to Swarm Out, which decides where it runs (ChatPage handleDispatchTodo).
+   *  Returns true when it landed in a chat tab the person goes to (→ host closes the
+   *  overlay); false when it did not land in a tab: handed to the dispatch conductor
+   *  (pages/chat/todoHandOff), or refused (→ overlay stays open). */
   onDispatch: (todo: ToDo) => boolean;
+  /** Do a todo in a chat tab: its work packet lands, unsent, in a free tab
+   *  (ChatPage handleDispatchTodoToTab). True when it landed (→ the overlay closes),
+   *  false when every tab is busy or a draft is in the way. Absent → the action is not
+   *  offered. */
+  onDispatchToTab?: (todo: ToDo) => boolean;
   /** Host-owned close (called after a successful dispatch). */
   close: () => void;
 }
@@ -195,7 +202,7 @@ function mergeRows(list: ToDo[], history: ToDo[]): ToDo[] {
   return [...byId.values()];
 }
 
-export function ToDoContent({ onDispatch, close }: ToDoContentProps) {
+export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentProps) {
   const { t } = useTranslation();
   const [rangeIdx, setRangeIdx] = useState(DEFAULT_RANGE_IDX);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('Open');
@@ -249,6 +256,12 @@ export function ToDoContent({ onDispatch, close }: ToDoContentProps) {
       requestAnimationFrame(() => requestAnimationFrame(() => close()));
     }
   }, [onDispatch, close]);
+
+  const handleDispatchToTab = useMemo(() => (onDispatchToTab ? (todo: ToDo) => {
+    if (onDispatchToTab(todo)) {
+      requestAnimationFrame(() => requestAnimationFrame(() => close()));
+    }
+  } : undefined), [onDispatchToTab, close]);
 
   const handleWithdraw = useCallback(async (todo: ToDo) => {
     setActionErr(null);
@@ -401,6 +414,7 @@ export function ToDoContent({ onDispatch, close }: ToDoContentProps) {
         sortDir={sortDir}
         onSort={onSort}
         onDispatch={handleDispatch}
+        onDispatchToTab={handleDispatchToTab}
         onWithdraw={handleWithdraw}
         onSelect={setSelected}
       />
@@ -411,6 +425,7 @@ export function ToDoContent({ onDispatch, close }: ToDoContentProps) {
           onClose={() => setSelected(null)}
           onEdit={() => { setEditing(selected); setSelected(null); }}
           onDispatch={handleDispatch}
+          onDispatchToTab={handleDispatchToTab}
           onWithdraw={(t) => { void handleWithdraw(t); }}
           onSetZone={(t, z) => { void handleSetZone(t, z); }}
         />
@@ -536,12 +551,13 @@ const PRIORITY_COLOR: Record<Priority, string> = {
   high: 'var(--color-status-error)', medium: 'var(--color-status-warning)', low: 'var(--color-primary)', none: 'transparent',
 };
 
-function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onWithdraw, onSelect }: {
+function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onDispatchToTab, onWithdraw, onSelect }: {
   rows: ToDo[];
   sortKey: SortKey;
   sortDir: SortDir;
   onSort: (k: SortKey) => void;
   onDispatch: (t: ToDo) => void;
+  onDispatchToTab?: (t: ToDo) => void;
   onWithdraw: (t: ToDo) => void;
   onSelect: (t: ToDo) => void;
 }) {
@@ -574,7 +590,7 @@ function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onWithdraw, onS
           </thead>
           <tbody>
             {rows.map((row) => (
-              <TodoRow key={row.id} todo={row} onDispatch={onDispatch} onWithdraw={onWithdraw} onSelect={onSelect} />
+              <TodoRow key={row.id} todo={row} onDispatch={onDispatch} onDispatchToTab={onDispatchToTab} onWithdraw={onWithdraw} onSelect={onSelect} />
             ))}
           </tbody>
         </table>
@@ -583,8 +599,9 @@ function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onWithdraw, onS
   );
 }
 
-function TodoRow({ todo, onDispatch, onWithdraw, onSelect }: {
-  todo: ToDo; onDispatch: (t: ToDo) => void; onWithdraw: (t: ToDo) => void; onSelect: (t: ToDo) => void;
+function TodoRow({ todo, onDispatch, onDispatchToTab, onWithdraw, onSelect }: {
+  todo: ToDo; onDispatch: (t: ToDo) => void; onDispatchToTab?: (t: ToDo) => void;
+  onWithdraw: (t: ToDo) => void; onSelect: (t: ToDo) => void;
 }) {
   const { t } = useTranslation();
   const status = deriveStatus(todo);
@@ -613,6 +630,9 @@ function TodoRow({ todo, onDispatch, onWithdraw, onSelect }: {
         <div className="inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           {!terminal && (
             <RowBtn onClick={() => onDispatch(todo)} icon="play_arrow" label={t('ui.ToDoOverlay.dispatch')} primary testid="todo-action-dispatch" />
+          )}
+          {onDispatchToTab && canDoInTab(todo) && (
+            <RowBtn onClick={() => onDispatchToTab(todo)} icon="chat" label={t('ui.ToDoOverlay.dispatchToTab')} quiet testid="todo-action-dispatch-tab" />
           )}
           <RowBtn onClick={() => onWithdraw(todo)} icon="delete" label={t('ui.ToDoOverlay.withdraw')} testid="todo-action-withdraw" />
         </div>
@@ -687,13 +707,13 @@ function StatusSelect({ todo, onSetZone }: {
   );
 }
 
-function RowBtn({ onClick, icon, label, primary, testid }: { onClick: () => void; icon: string; label: string; primary?: boolean; testid: string }) {
+function RowBtn({ onClick, icon, label, primary, quiet, testid }: { onClick: () => void; icon: string; label: string; primary?: boolean; quiet?: boolean; testid: string }) {
   return (
     <button
       onClick={onClick}
       title={label}
       data-testid={testid}
-      className={`btn-sm ${primary ? 'btn-soft' : 'btn-ghost hover:!text-[var(--color-status-error)]'}`}
+      className={`btn-sm ${primary ? 'btn-soft' : quiet ? 'btn-ghost' : 'btn-ghost hover:!text-[var(--color-status-error)]'}`}
     >
       <span className="material-symbols-outlined icon-xs">{icon}</span>{label}
     </button>
@@ -728,11 +748,12 @@ function GuideBanner() {
 
 // ── Detail drawer ───────────────────────────────────────────────────
 
-function DetailDrawer({ todo, onClose, onEdit, onDispatch, onWithdraw, onSetZone }: {
+function DetailDrawer({ todo, onClose, onEdit, onDispatch, onDispatchToTab, onWithdraw, onSetZone }: {
   todo: ToDo;
   onClose: () => void;
   onEdit: () => void;
   onDispatch: (t: ToDo) => void;
+  onDispatchToTab?: (t: ToDo) => void;
   onWithdraw: (t: ToDo) => void;
   onSetZone: (t: ToDo, target: TodoStatusLabel) => void;
 }) {
@@ -855,6 +876,16 @@ function DetailDrawer({ todo, onClose, onEdit, onDispatch, onWithdraw, onSetZone
           </button>
         ) : (
           <span className="flex-1 text-meta text-[var(--color-text-faint)]">{t('ui.ToDoOverlay.terminalNote', { status: t(STATUS_LABEL_KEY[status]).toLowerCase() })}</span>
+        )}
+        {onDispatchToTab && canDoInTab(todo) && (
+          <button
+            onClick={() => onDispatchToTab(todo)}
+            data-testid="todo-drawer-dispatch-tab"
+            title={t('ui.ToDoOverlay.dispatchToTabHint')}
+            className="btn-md btn-soft"
+          >
+            <span className="material-symbols-outlined icon-sm">chat</span>{t('ui.ToDoOverlay.dispatchToTab')}
+          </button>
         )}
         <button
           onClick={() => onWithdraw(todo)}

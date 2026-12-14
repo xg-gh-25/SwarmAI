@@ -193,8 +193,8 @@ The desktop app IS my body; I have proprioception over it (sense my live state +
   - **Cognition** — C&M · Library · Brain Hub (my brain, above; New Brain opens from Brain Hub).
   - **Work** — **Inbox** (the person's own messages from Slack, mail and GitHub plus the
     watched feeds, triaged; a reply I draft is sent only on their click) · **ToDo**
-    (self-contained work packets: drag one into a chat tab and I have all the context to
-    start) · **Workspace** (the SwarmWS file explorer) · **Pipeline** (run dashboard) ·
+    (self-contained work packets: hand one to Swarm Out, which decides where it runs, or
+    put it into a chat tab; either way I have all the context to start) · **Workspace** (the SwarmWS file explorer) · **Pipeline** (run dashboard) ·
     **Pollinate** (content engine).
   - **System** (lower-frequency OS surfaces): **Jobs & Runs** (scheduled background jobs + their
     runs — NOT pipeline runs, those live in the Pipeline card) · **Capabilities** ("what my AI

@@ -118,6 +118,69 @@ describe('ToDoOverlay (flat table)', () => {
     expect(screen.queryByTestId('todo-detail-drawer')).toBeNull();
   });
 
+  // Two ways to start a ToDo: hand it to Swarm Out (onDispatch) or do it in a chat tab
+  // (onDispatchToTab). Each button calls its own handler, and only a landing closes.
+  it('row: "do in a chat tab" calls onDispatchToTab, not onDispatch, and closes once it lands', async () => {
+    const onDispatch = vi.fn(() => false);
+    const onDispatchToTab = vi.fn(() => true);
+    const close = vi.fn();
+    renderQ(<ToDoContent onDispatch={onDispatch} onDispatchToTab={onDispatchToTab} close={close} />);
+    const row = await screen.findByTestId('todo-row');
+    fireEvent.click(within(row).getByTestId('todo-action-dispatch-tab'));
+    expect(onDispatchToTab).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
+    expect(onDispatch).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('todo-detail-drawer')).toBeNull();
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  });
+
+  it('row: a refused tab landing keeps the overlay open', async () => {
+    const close = vi.fn();
+    renderQ(<ToDoContent onDispatch={() => false} onDispatchToTab={() => false} close={close} />);
+    const row = await screen.findByTestId('todo-row');
+    fireEvent.click(within(row).getByTestId('todo-action-dispatch-tab'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('drawer: both actions are offered and each calls its own handler', async () => {
+    const onDispatch = vi.fn(() => false);
+    const onDispatchToTab = vi.fn(() => false);
+    renderQ(<ToDoContent onDispatch={onDispatch} onDispatchToTab={onDispatchToTab} close={() => {}} />);
+    fireEvent.click(await screen.findByTestId('todo-row'));
+    const drawer = await screen.findByTestId('todo-detail-drawer');
+    fireEvent.click(within(drawer).getByTestId('todo-drawer-dispatch-tab'));
+    expect(onDispatchToTab).toHaveBeenCalledTimes(1);
+    expect(onDispatch).not.toHaveBeenCalled();
+    fireEvent.click(within(drawer).getByTestId('todo-drawer-dispatch'));
+    expect(onDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('no tab action for a ToDo Swarm Out already holds, nor without a tab handler', async () => {
+    // Both rows are In Progress; only the one in a chat tab (not Swarm Out's) offers it,
+    // so the absence below is the Swarm Out rule, not the filter.
+    mockList([
+      mkTodo({ id: 'so', title: 'With Swarm Out', dispatchedTabLabel: 'Swarm Out', dispatchedAt: RECENT }),
+      mkTodo({ id: 'tb', title: 'In a tab', dispatchedTabLabel: 'Tab 2', dispatchedAt: RECENT }),
+    ]);
+    const { unmount } = renderQ(<ToDoContent onDispatch={() => false} onDispatchToTab={() => true} close={() => {}} />);
+    await screen.findByTestId('todo-overlay');
+    fireEvent.click(screen.getByTestId('todo-chip-In-Progress'));
+    await screen.findByText('In a tab');
+    const rows = screen.getAllByTestId('todo-row');
+    const row = rows.find((r) => within(r).queryByText('With Swarm Out'))!;
+    const tabRow = rows.find((r) => within(r).queryByText('In a tab'))!;
+    expect(within(tabRow).getByTestId('todo-action-dispatch-tab')).toBeTruthy();
+    expect(within(row).queryByTestId('todo-action-dispatch-tab')).toBeNull();
+    fireEvent.click(row);
+    const drawer = await screen.findByTestId('todo-detail-drawer');
+    expect(within(drawer).queryByTestId('todo-drawer-dispatch-tab')).toBeNull();
+    unmount();
+    mockList([mkTodo()]);
+    renderQ(<ToDoContent onDispatch={() => false} close={() => {}} />);
+    const row2 = await screen.findByTestId('todo-row');
+    expect(within(row2).queryByTestId('todo-action-dispatch-tab')).toBeNull();
+  });
+
   it('clicking the row BODY opens the detail drawer with work packet', async () => {
     renderQ(<ToDoContent onDispatch={() => false} close={() => {}} />);
     await screen.findByTestId('todo-overlay');

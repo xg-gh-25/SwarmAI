@@ -1529,35 +1529,12 @@ export default function ChatPage() {
   // ToDo ids whose hand-off to the conductor is in flight (pages/chat/todoHandOff).
   const todoHandOffsRef = useRef<Set<string>>(new Set());
 
-  const handleDispatchTodo = useCallback((todo: ToDo): boolean => {
-    // Dispatch hands the ToDo to the dispatch conductor, the Swarm Out session, which
-    // decides where it runs (pages/chat/todoHandOff, backend core/todo_handoff): no tab
-    // has to be free, and the overlay stays open. Only with no Swarm Out tab at all
-    // (it is pinned, so not in the app) does the packet land in a chat tab as before.
-    const handedOff = handOffTodo(todo, tabMapRef.current.get(SWARM_OUT_TAB_ID)?.sessionId, {
-      handOff: (id, sid, packet) => todosService.handOff(id, sid, packet),
-      packet: buildDispatchPrompt,
-      done: (queued) => { systemToasts.todoHandedOff(queued); void invalidateOverlay(queryClient, 'todo'); },
-      failed: (already) => systemToasts.todoHandOffFailed(already),
-      inFlight: todoHandOffsRef.current,
-    });
-    if (handedOff !== null) return handedOff;
-    // The Swarm Out tab has no session yet: the packet goes into its input, after what
-    // is typed there, for the person to send (it starts the session). Written into the
-    // tab's stored draft before switching, which the switch restores; no other tab used.
-    if (tabMapRef.current.has(SWARM_OUT_TAB_ID)) {
-      const text = conductorDraft(todo, buildDispatchPrompt(todo));
-      if (activeTabIdRef.current === SWARM_OUT_TAB_ID) {
-        dispatchInjectChatInput({ text, focus: true, append: true });
-      } else {
-        const draft = (inputValueMapRef.current.get(SWARM_OUT_TAB_ID) ?? '').replace(/\s+$/, '');
-        inputValueMapRef.current.set(SWARM_OUT_TAB_ID, draft ? `${draft}\n\n${text}` : text);
-        void handleTabSelect(SWARM_OUT_TAB_ID);
-      }
-      void todosService.dispatch(todo.id, 'Swarm Out').catch(() => {/* non-fatal */});
-      return true;   // the person is taken to Swarm Out to send it
-    }
-
+  // A ToDo the person chose to do in a chat tab themselves (the ToDo page's second
+  // action, next to handing it to Swarm Out): the full work packet lands in a free chat
+  // tab's input, unsent, and the tab is recorded on the ToDo. Refused (false, a toast)
+  // when every tab is busy or a draft is in the way. Also the last fallback of
+  // handleDispatchTodo when there is no Swarm Out tab at all.
+  const handleDispatchTodoToTab = useCallback((todo: ToDo): boolean => {
     // Sentinel key never matches an open session → focus branch unreachable (a todo
     // is new work). Dispatch opts INTO the draft guard (reuse would clobber a draft).
     const verdict = classifyWorkLanding(
@@ -1592,7 +1569,41 @@ export default function ChatPage() {
     }
     return true;
   }, [tabsSnapshot, maxTabsInfo.chatMax, activeTabIdRef, activeTabHasDraft, tabHasDraft, landingToast,
-    setupDispatchTarget, tabMapRef, systemToasts, queryClient, handleTabSelect, inputValueMapRef]);
+    setupDispatchTarget, tabMapRef]);
+
+  const handleDispatchTodo = useCallback((todo: ToDo): boolean => {
+    // Dispatch hands the ToDo to the dispatch conductor, the Swarm Out session, which
+    // decides where it runs (pages/chat/todoHandOff, backend core/todo_handoff): no tab
+    // has to be free, and the overlay stays open. Only with no Swarm Out tab at all
+    // (it is pinned, so not in the app) does the packet land in a chat tab
+    // (handleDispatchTodoToTab, also the person's own "do it in a chat tab" action).
+    const handedOff = handOffTodo(todo, tabMapRef.current.get(SWARM_OUT_TAB_ID)?.sessionId, {
+      handOff: (id, sid, packet) => todosService.handOff(id, sid, packet),
+      packet: buildDispatchPrompt,
+      done: (queued) => { systemToasts.todoHandedOff(queued); void invalidateOverlay(queryClient, 'todo'); },
+      failed: (already) => systemToasts.todoHandOffFailed(already),
+      inFlight: todoHandOffsRef.current,
+    });
+    if (handedOff !== null) return handedOff;
+    // The Swarm Out tab has no session yet: the packet goes into its input, after what
+    // is typed there, for the person to send (it starts the session). Written into the
+    // tab's stored draft before switching, which the switch restores; no other tab used.
+    if (tabMapRef.current.has(SWARM_OUT_TAB_ID)) {
+      const text = conductorDraft(todo, buildDispatchPrompt(todo));
+      if (activeTabIdRef.current === SWARM_OUT_TAB_ID) {
+        dispatchInjectChatInput({ text, focus: true, append: true });
+      } else {
+        const draft = (inputValueMapRef.current.get(SWARM_OUT_TAB_ID) ?? '').replace(/\s+$/, '');
+        inputValueMapRef.current.set(SWARM_OUT_TAB_ID, draft ? `${draft}\n\n${text}` : text);
+        void handleTabSelect(SWARM_OUT_TAB_ID);
+      }
+      void todosService.dispatch(todo.id, 'Swarm Out').catch(() => {/* non-fatal */});
+      return true;   // the person is taken to Swarm Out to send it
+    }
+
+    return handleDispatchTodoToTab(todo);
+  }, [systemToasts, queryClient, handleTabSelect, inputValueMapRef, tabMapRef, activeTabIdRef,
+    handleDispatchTodoToTab]);
 
   // Land an arbitrary prompt into a chat tab (Jobs & Runs overlay: create/pause/
   // edit/delete → chat, since s_job-manager owns user-jobs.yaml integrity).
@@ -1809,12 +1820,13 @@ export default function ChatPage() {
     setOverlayCtxBridge({
       dispatchPrompt: handleDispatchJobPrompt,
       dispatchTodo: (todo) => handleDispatchTodo(todo as ToDo),
+      dispatchTodoToTab: (todo) => handleDispatchTodoToTab(todo as ToDo),
       resumeSession: (s) => handleResumeSession(s as ChatSession),
       deleteSession: (s) => startDeleteSession(s as ChatSession),
       openHiveSession,
       showSwarmOut: () => { void handleTabSelect(SWARM_OUT_TAB_ID); },
     });
-  }, [handleDispatchJobPrompt, handleDispatchTodo, handleResumeSession, openHiveSession, handleTabSelect, startDeleteSession]);
+  }, [handleDispatchJobPrompt, handleDispatchTodo, handleDispatchTodoToTab, handleResumeSession, openHiveSession, handleTabSelect, startDeleteSession]);
 
   // agentId is published REACTIVELY through OverlayContext (not the non-reactive ref
   // bridge): an OPEN History overlay must re-render its ['chatSessions', agentId] query

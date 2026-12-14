@@ -60,6 +60,16 @@ export function deriveStatus(t: ToDo): TodoStatusLabel {
   return 'Pending';
 }
 
+/** Whether the person may still take a ToDo into a chat tab themselves: it is open and
+ *  not already with Swarm Out. Once Swarm Out holds it (the hand-off records
+ *  dispatchedTabLabel = "Swarm Out"), a tab dispatch would overwrite that record, and the
+ *  ToDo could then be handed to Swarm Out a second time while it is still working on it;
+ *  retreat it first. */
+export function canDoInTab(t: ToDo): boolean {
+  const status = deriveStatus(t);
+  return status !== 'Completed' && status !== 'Cancelled' && t.dispatchedTabLabel !== 'Swarm Out';
+}
+
 /** Primary comparator value for a sort key (higher = later in a `desc` sort). */
 function primaryValue(t: ToDo, key: SortKey): number | string {
   switch (key) {

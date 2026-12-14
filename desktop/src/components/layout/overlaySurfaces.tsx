@@ -190,14 +190,19 @@ registerOverlay({
 // The 4 D3 "mirror" overlays, migrated off useExclusiveOverlay+<Modal fullscreen> to the
 // registry. Each keeps its own views/board/drawer/forms; the shared frame (toolbar +
 // right-drawer + fmtTs) is overlayShell. All route writes through the ctx bridge:
-//   • ToDo dispatches a ToDo work-packet (dispatchTodo);
+//   • ToDo hands a ToDo work-packet to Swarm Out (dispatchTodo) or lands it in a chat
+//     tab (dispatchTodoToTab);
 //   • Jobs/Pipeline/Pollinate dispatch a chat prompt (dispatchPrompt).
 // Fresh-mount-per-open (host) gives them fetch-on-mount + clean transient state.
 
 registerOverlay({
   id: 'todo',
-  render: ({ close, dispatchTodo }) => (
-    <ToDoContent onDispatch={(t: ToDo) => (dispatchTodo ? dispatchTodo(t) : false)} close={close} />
+  render: ({ close, dispatchTodo, dispatchTodoToTab }) => (
+    <ToDoContent
+      onDispatch={(t: ToDo) => (dispatchTodo ? dispatchTodo(t) : false)}
+      onDispatchToTab={(t: ToDo) => (dispatchTodoToTab ? dispatchTodoToTab(t) : false)}
+      close={close}
+    />
   ),
 });
 

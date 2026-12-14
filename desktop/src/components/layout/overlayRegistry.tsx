@@ -34,8 +34,10 @@ export interface OverlayRenderCtx {
   /** Land a prompt in a chat tab (ChatPage.handleDispatchJobPrompt). Returns true if
    *  it landed, false if all tabs busy / draft blocks it. undefined pre-bridge. */
   dispatchPrompt?: DispatchPrompt;
-  /** Land a ToDo work-packet in a chat tab (ChatPage.handleDispatchTodo). */
+  /** Hand a ToDo to Swarm Out, which decides where it runs (ChatPage.handleDispatchTodo). */
   dispatchTodo?: (todo: unknown) => boolean;
+  /** Land a ToDo work-packet in a chat tab for the person (ChatPage.handleDispatchTodoToTab). */
+  dispatchTodoToTab?: (todo: unknown) => boolean;
   /** Open a workspace file in the Canvas (ChatPage useCanvasHost / swarm:open-file). */
   openFile?: (file: unknown, autoDiff?: boolean) => void;
   /** Resume a session in a chat tab (ChatPage.handleResumeSession). Returns true if
@@ -63,6 +65,7 @@ export interface OverlayRenderCtx {
 export interface OverlayCtxBridge {
   dispatchPrompt?: DispatchPrompt;
   dispatchTodo?: (todo: unknown) => boolean;
+  dispatchTodoToTab?: (todo: unknown) => boolean;
   openFile?: (file: unknown, autoDiff?: boolean) => void;
   resumeSession?: (session: unknown) => boolean;
   deleteSession?: (session: unknown) => void;
@@ -80,6 +83,7 @@ const _bridge: OverlayCtxBridge = {};
 export function setOverlayCtxBridge(b: OverlayCtxBridge): void {
   _bridge.dispatchPrompt = b.dispatchPrompt;
   _bridge.dispatchTodo = b.dispatchTodo;
+  _bridge.dispatchTodoToTab = b.dispatchTodoToTab;
   _bridge.openFile = b.openFile;
   _bridge.resumeSession = b.resumeSession;
   _bridge.deleteSession = b.deleteSession;

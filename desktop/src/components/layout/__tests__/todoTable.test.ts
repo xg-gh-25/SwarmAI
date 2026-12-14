@@ -8,6 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   deriveStatus,
+  canDoInTab,
   sortTodos,
   filterByRange,
   computeKpis,
@@ -177,4 +178,25 @@ describe('sourceDist', () => {
 it('SortKey covers all sortable columns', () => {
   const keys: SortKey[] = ['priority', 'title', 'source', 'status', 'created', 'updated', 'completed'];
   expect(keys).toHaveLength(7);
+});
+
+describe('canDoInTab', () => {
+  const base = {
+    id: 'c1', workspaceId: 'swarmws', title: 't', description: null, source: null,
+    sourceType: 'manual', status: 'pending', priority: 'none', dueDate: null,
+    linkedContext: null, taskId: null, reviewState: null, reviewKind: null,
+    dispatchedSessionId: null, dispatchedTabLabel: null, dispatchedAt: null,
+    completedAt: null, reviewedAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+  } as unknown as ToDo;
+  it('offers an open ToDo, and one already in a chat tab', () => {
+    expect(canDoInTab(base)).toBe(true);
+    expect(canDoInTab({ ...base, dispatchedTabLabel: 'Tab 2', dispatchedAt: '2026-12-02T00:00:00Z' })).toBe(true);
+  });
+  it('refuses a ToDo Swarm Out holds (a tab dispatch would let it be handed twice)', () => {
+    expect(canDoInTab({ ...base, dispatchedTabLabel: 'Swarm Out', dispatchedAt: '2026-12-02T00:00:00Z' })).toBe(false);
+  });
+  it('refuses a closed ToDo', () => {
+    expect(canDoInTab({ ...base, status: 'handled' } as ToDo)).toBe(false);
+    expect(canDoInTab({ ...base, status: 'cancelled' } as ToDo)).toBe(false);
+  });
 });
