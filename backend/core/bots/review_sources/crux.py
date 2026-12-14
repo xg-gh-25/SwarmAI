@@ -48,8 +48,11 @@ followed changes (``core.bots.review.followed``) and reports each reply once (``
 in its state), so a reply alone wakes the Bots.
 **The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``: the
 change's status (merged, abandoned or open, from ``get-cr-info``) and whether someone
-approved it (``get-approval-status``, as Following reads it), and ``comment_states`` (the
-Bot's comments fixed or not, from ``get-cr-comments``). A thread's facts carry the change's
+approved it (``get-approval-status``, as Following reads it), with its ``title``
+(``summary``), ``author`` (its id) and ``created_at`` when ``get-cr-info`` gives them, and
+``comment_details`` (each of the Bot's comments: fixed or not, its ``content`` and
+``location``, and the replies under it, the rows whose ``parentRef`` is its ref, from
+``get-cr-comments``). A thread's facts carry the change's
 ``created_at`` (``get-cr-info``'s ``createdAt``, epoch seconds, as an ISO UTC time) when
 the answer has it.
 **Queue.** The queue is the person's reviewer queue page (``to-user``) and, when
@@ -166,7 +169,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterator, Optional
 from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 
-from core.bots.inputs import BotThread, ReviewComment, register_review_source, review_sources
+from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_review_source, review_sources
 from core.inbox.sources.base import SourceAuthError
 from core.inbox.sources.common import SourceUnavailable, looks_like_auth_failure
 
@@ -1309,11 +1312,16 @@ class CruxReviewSource:
         """The change's state now, for the Bots page's table (``core.bots.review_table``):
         ``{"status": "open" | "merged" | "abandoned", "approved": bool}`` from ``get-cr-info``
         and ``get-approval-status`` (``_approved``: someone approved), the two reads that
-        following already makes. Raises what those reads raise."""
+        following already makes, and when ``get-cr-info`` gives them ``title`` (its
+        ``summary``), ``author`` (its author id) and ``created_at`` (``createdAt`` as an ISO
+        UTC time). Raises what those reads raise."""
         change, _revision = self._target(thread)
         info = await self._cr_info(change)
         status = "merged" if info.merged else "abandoned" if info.status in ABANDONED_STATUSES else "open"
-        return {"status": status, "approved": False if status == "abandoned" else await self._approved(change)}
+        created = _iso(info.created_at) if info.created_at else None
+        facts = {k: v for k, v in (("title", info.summary), ("author", info.author), ("created_at", created)) if v}
+        return {"status": status, "approved": False if status == "abandoned" else await self._approved(change),
+                **facts}
 
     @staticmethod
     def _target(thread: BotThread) -> tuple[str, int]:
@@ -1572,11 +1580,36 @@ class CruxReviewSource:
             return f"unknown: publish-comments on {change} revision {revision} ran, but {why}"
         return "published"
 
-    async def comment_states(self, thread: BotThread, refs: list[str]) -> dict[str, bool]:
+    async def comment_details(self, thread: BotThread, refs: list[str], *, text: bool = True) -> dict[str, dict]:
+        """``{ref: {"fixed", "content", "location", "replies"}}`` for each of *refs* the
+        thread's revision's ``get-cr-comments`` lists (one read, whatever *text* says: it
+        carries the text too): ``fixed`` its flag,
+        ``content`` its text, ``location`` as the source gives it (``TOP`` for the change's
+        top, None when it has none), ``replies`` the rows whose ``parentRef`` is the ref,
+        oldest first (by ``createdAt`` when every one has it, else as listed), each
+        ``{"author", "text"}`` with at most ``REPLY_MAX`` characters of text."""
         change, revision = self._target(thread)
         wanted = {str(r) for r in refs}
-        return {str(c.get("ref")): bool(c.get("fixed")) for c in await self._comments(change, revision)
-                if str(c.get("ref")) in wanted}
+        rows = await self._comments(change, revision)
+        under: dict[str, list[dict]] = {}
+        for c in rows:
+            parent = c.get("parentRef") or c.get("parent_ref")
+            if isinstance(parent, str) and parent:
+                under.setdefault(parent, []).append(c)
+        out: dict[str, dict] = {}
+        for c in rows:
+            ref = str(c.get("ref"))
+            if ref not in wanted or ref in out:
+                continue
+            replies = under.get(ref, [])
+            if replies and all(_number(r.get("createdAt")) for r in replies):
+                replies = sorted(replies, key=lambda r: float(r["createdAt"]))
+            location = c.get("location")
+            out[ref] = {"fixed": bool(c.get("fixed")), "content": str(c.get("content") or ""),
+                        "location": location if isinstance(location, str) and location else None,
+                        "replies": [{"author": str(r.get("author") or ""),
+                                     "text": str(r.get("content") or "")[:REPLY_MAX]} for r in replies]}
+        return out
 
     async def validate_identity(self, alias: str, host: str) -> tuple[str, str]:
         """*alias* and *host* normalised, when one read of the queue with them succeeds
@@ -1591,6 +1624,10 @@ class CruxReviewSource:
             await self._read_queue(name, where, (day - timedelta(days=1)).strftime("%Y-%m-%d"),
                                    (day + timedelta(days=1)).strftime("%Y-%m-%d"))
         return name, where
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _iso(epoch: float) -> Optional[str]:

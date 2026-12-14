@@ -7,7 +7,8 @@
   the backend was down is made up that day;
 - a due tracked item is reminded once a day and starts no research; it can be closed;
 - a wake that crashes or is cancelled records a failure, and repeated crashes reach
-  ``failing`` and Needs You; a re-run wake does not write the same escalation twice;
+  ``failing`` and Needs You, and a failing Bot is still woken; a re-run wake does not
+  write the same escalation twice;
 - a wake whose message did not go out is not recorded as done for it.
 """
 from __future__ import annotations
@@ -326,7 +327,11 @@ def test_repeated_crash_reaches_failing_and_needs_you(bot, monkeypatch):
     assert runner.bot_status(ws, BOT).state == runner.FAILING
     items = [i for i in attention_authority._collect_bots(ws) if i.id == f"bot:{BOT}:failing"]
     assert len(items) == 1 and items[0].tier == attention_authority.TIER_BLOCKING
-    assert asyncio.run(runner.wake(BOT, {"kind": "input", "value": "inbox"}, workspace=ws)) == runner.FAILING
+    assert "stopped" not in items[0].title and "tries again" in items[0].summary
+    # still woken: the next wake crashes again and is recorded as failed
+    n = ledger.summary(BOT)["failure_streak"]
+    asyncio.run(runner.wake(BOT, {"kind": "input", "value": "inbox"}, workspace=ws))
+    assert ledger.summary(BOT)["failure_streak"] == n + 1
 
 
 def test_escalation_not_duplicated_on_rerun(bot, monkeypatch):

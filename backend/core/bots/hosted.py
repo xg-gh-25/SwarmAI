@@ -20,7 +20,8 @@ to its own ledger. An SOP the Bot proposes travels on its escalation record
 (``proposal_text``); the Host stores it. Nothing else is written.
 
 A package past its lease is never woken (a Bot moved away from this machine while its
-Host could not tell it stops by itself); a paused or failing one is not woken either.
+Host could not tell it stops by itself); a paused one is not woken either, and a failing
+one wakes and tries again, as at home.
 No measure runs here (the scripts stay with the Host), no step is delegated, and no step of
 the permission ladder runs (no reply class is proposed, demoted or sent automatically:
 that evidence and those classes are the Host's). The wake
@@ -332,12 +333,23 @@ def _summary(bot_id: str, pkg: dict) -> dict:
     return ledger.summary(bot_id, records=_records(bot_id, pkg))
 
 
+def _streak(pkg: dict, records: list[dict], summary: dict) -> int:
+    """The failed wakes in a row: the Host's (``failing``: at least ``FAILURE_STREAK``, at
+    its last push) followed by this machine's wakes it has not taken yet, all failed;
+    once one of those succeeded, only this machine's own streak after it."""
+    from core.bots import ledger
+    mine = [r for r in records if r.get("kind") == "wake" and "seq" in r]
+    if pkg["failing"] and all(r.get("outcome") == "failed" for r in mine):
+        return ledger.FAILURE_STREAK + len(mine)
+    return summary["failure_streak"]
+
+
 def load_state(workspace: Path, bot_id: str) -> Any:
     """A hosted Bot's ``runner.WakeState``. Blocking."""
     from core.bots import ledger
     from core.bots.definition import BotDefinition, Trigger
     from core.bots.policy import parse_policy
-    from core.bots.runner import FAILING, IDLE, NOT_STARTED, PAUSED, Status, WakeState
+    from core.bots.runner import IDLE, NOT_STARTED, PAUSED, Status, WakeState, failing_status
     pkg = get_package(bot_id)
     if pkg is None:
         return WakeState(definition=BotDefinition(id=bot_id, problems=["not kept here"]),
@@ -356,8 +368,9 @@ def load_state(workspace: Path, bot_id: str) -> Any:
         status = Status(NOT_STARTED, "its Host has not renewed it here")
     elif pkg["paused"]:
         status = Status(PAUSED, "the person paused it")
-    elif pkg["failing"] or summary["failure_streak"] >= ledger.FAILURE_STREAK:
-        status = Status(FAILING, "its last wakes failed")
+    elif _streak(pkg, records, summary) >= ledger.FAILURE_STREAK:
+        # it still wakes and tries again (runner._wake): the status only says so
+        status = failing_status(summary, streak=_streak(pkg, records, summary))
     else:
         status = Status(IDLE)
     return WakeState(definition=defn, status=status, summary=summary, policy=parse_policy(pkg["policy"]),

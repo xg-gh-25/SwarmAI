@@ -6,7 +6,7 @@ it, run the wake there and keep its records in its outbox, and the Host pull the
 own ledger (the only writer), proposals stored here, nothing taken twice, and the package
 removed once the Bot no longer runs there; (2) is a Bot whose home is elsewhere never
 woken here; (3) is a pulled record that may not be taken skipped; (4) does a package past
-its lease, or paused, not wake; (5) do the machine's routes serve only a Hive that stays
+its lease, or paused, not wake, while a failing one still wakes; (5) do the machine's routes serve only a Hive that stays
 and keep only a valid package?
 """
 from __future__ import annotations
@@ -331,7 +331,7 @@ def test_pull_rejects_bad_records(tmp_path, monkeypatch):
     assert [(r["kind"], r["remote"]["seq"]) for r in ledger.read_ledger(BOT)] == [("open", 2)]
 
 
-def test_lease_expired_or_paused_not_woken(tmp_path, monkeypatch):
+def test_lease_expired_or_paused_not_woken_and_failing_woken(tmp_path, monkeypatch):
     ws = bf.make_workspace(tmp_path, monkeypatch)
     bf.ready_bot(ws)
     pkg = hosting.package(ws, BOT, 0, time.time() - 1)
@@ -343,6 +343,26 @@ def test_lease_expired_or_paused_not_woken(tmp_path, monkeypatch):
     out = asyncio.run(runner.wake(BOT, {"kind": "timer", "value": "08:00"}, workspace=ws, hosted=True))
     assert out == runner.PAUSED and adapter.pending_calls == 0
     assert hosted.records_after(BOT, 0) == []
+    # failing on its Host: still woken here, and its status says it tries again
+    hosted.store_package(BOT, {**pkg, "lease_until": time.time() + 3600, "failing": True})
+    adapter.threads = []        # nothing new: the wake is quiet, a success
+    state = hosted.load_state(ws, BOT)
+    assert state.status.state == runner.FAILING and state.status.code == "failing"
+    assert "tries again" in state.status.reason
+    out = asyncio.run(runner.wake(BOT, {"kind": "timer", "value": "08:00"}, workspace=ws, hosted=True))
+    assert out not in (runner.FAILING, runner.PAUSED, runner.NOT_STARTED) and adapter.pending_calls == 1
+    adapter.pending_calls = 0
+    # that wake succeeded here: no longer failing, though the package still says so
+    assert [r["outcome"] for r in hosted.records_after(BOT, 0) if r["kind"] == "wake"][-1] != "failed"
+    assert hosted.load_state(ws, BOT).status.state == runner.IDLE
+    # this machine's own failed wakes, not yet taken by the Host, add to the Host's streak
+    hosted.append(BOT, "wake", wake="f1", outcome="failed", reason="boom")
+    assert hosted.load_state(ws, BOT).status.state == runner.IDLE, "one failure after a success"
+    pkg_after = hosted.records_after(BOT, 0)[-1]["seq"]
+    hosted.store_package(BOT, {**pkg, "lease_until": time.time() + 3600, "failing": True, "after": pkg_after})
+    hosted.append(BOT, "wake", wake="f2", outcome="failed", reason="boom again")
+    st = hosted.load_state(ws, BOT).status
+    assert st.state == runner.FAILING and st.params == {"streak": 4, "last_reason": "boom again"}
     # a hosted Bot's timers come from its package
     from datetime import datetime
     hosted.store_package(BOT, {**pkg, "lease_until": time.time() + 3600})

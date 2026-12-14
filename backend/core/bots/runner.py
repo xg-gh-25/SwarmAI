@@ -11,9 +11,11 @@
    write (``core.bots.record_hashes``) is ``changed`` until the person confirms it (a
    wake reads those records before they are checked); one the person paused is
    ``paused``; one whose last
-   ``ledger.FAILURE_STREAK`` wakes since the person's last resume failed is ``failing``.
-   None of them wakes (a failing Bot would read the same threads again on every
-   trigger), and none writes the ledger. A Bot whose home is another machine is not
+   ``ledger.FAILURE_STREAK`` wakes since the person's last resume failed is ``failing``
+   (``failing_status``: the streak and the last failed wake's reason). A ``not_started``,
+   ``changed`` or ``paused`` Bot is not woken and writes no ledger record; a failing Bot
+   still wakes on its triggers and tries again (only the person's own pause stops a Bot
+   that can run until they resume it). A Bot whose home is another machine is not
    woken here (``ELSEWHERE``): it wakes there (core/bots/hosted) and this machine appends
    what it did (core/bots/hosting).
 2. **Pre-check, no model call**: the threads each input has new since its saved cursor
@@ -110,11 +112,12 @@ or research failure saves no cursor, so the next wake sees the same threads; a w
 failed only because an input could not be read keeps the new cursors of the inputs it
 did read (the broken one keeps its old one). The day's digest and the open-loop reminders
 need no model and still go out, alone, on a failed wake. Failed
-wakes in a row make the Bot ``failing`` (``ledger.FAILURE_STREAK``): it stops waking until
-the person resumes it, and shows one BLOCKING Needs You item
-(``attention_authority._collect_bots``).
+wakes in a row make the Bot ``failing`` (``ledger.FAILURE_STREAK``): it keeps waking on its
+triggers and tries again at each, and shows one BLOCKING Needs You item
+(``attention_authority._collect_bots``) until a wake succeeds.
 
-Public: ``Status``, ``WakeState``, ``bot_status``, ``wake``, ``NOT_STARTED``, ``PAUSED``,
+Public: ``Status``, ``WakeState``, ``bot_status``, ``failing_status``, ``wake``,
+``NOT_STARTED``, ``PAUSED``,
 ``FAILING``, ``IDLE``, ``ELSEWHERE``, ``CHANGED``.
 """
 from __future__ import annotations
@@ -256,11 +259,27 @@ def _running_status(bot_id: str, summary: Optional[dict], home: Any, paused: boo
     """``paused`` / ``failing`` / ``idle`` for a Bot that can start."""
     if paused:
         return Status(PAUSED, "you paused it", home, code="paused")
-    streak = (summary if summary is not None else ledger.summary_for(bot_id))["failure_streak"]
-    if streak >= ledger.FAILURE_STREAK:
-        return Status(FAILING, f"its last {streak} wakes failed: it waits until you resume it", home,
-                      code="failing", params={"streak": streak})
+    summary = summary if summary is not None else ledger.summary_for(bot_id)
+    if summary["failure_streak"] >= ledger.FAILURE_STREAK:
+        return failing_status(summary, home)
     return Status(IDLE, "", home, code="idle")
+
+
+#: the longest ``last_reason`` a failing status names
+LAST_REASON_MAX = 200
+
+
+def failing_status(summary: dict, home: Any = None, streak: Optional[int] = None) -> Status:
+    """``failing``: its last wakes failed (*streak*, default the summary's), and it tries
+    again at its next wake; ``params`` carry ``streak`` and ``last_reason`` (the newest
+    failed wake's reason in *summary*'s ``last_wakes``, at most ``LAST_REASON_MAX``
+    characters; empty when none is there)."""
+    streak = summary["failure_streak"] if streak is None else streak
+    last = next((w for w in summary.get("last_wakes") or () if w.get("outcome") == "failed"), {})
+    reason = str(last.get("reason") or "")[:LAST_REASON_MAX]
+    words = f"its last {streak} wakes failed: it tries again at its next wake"
+    return Status(FAILING, words + (f" (last: {reason})" if reason else ""), home,
+                  code="failing", params={"streak": streak, "last_reason": reason})
 
 
 def _load(workspace: Path, bot_id: str) -> WakeState:
@@ -512,7 +531,8 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     state = await executors.run_in("bots", loader or _load, workspace, bot_id)
     defn, status, summary, policy = state.definition, state.status, state.summary, state.policy
     goal, accepted, watch, records = state.goal, state.accepted, state.watch, state.records
-    if status.state in (NOT_STARTED, PAUSED, FAILING, CHANGED) or policy is None:
+    # a failing Bot wakes (it tries again); only the person's pause stops it until resumed
+    if status.state in (NOT_STARTED, PAUSED, CHANGED) or policy is None:
         logger.info("bots: %s not woken (%s: %s)", bot_id, status.state, status.reason)
         holder["not_woken"] = True
         return status.state

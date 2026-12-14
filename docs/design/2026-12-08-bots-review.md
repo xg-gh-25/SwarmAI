@@ -1,7 +1,7 @@
 ---
 title: "Bots 的第二种活：审一个变更"
 created: 2026-12-08
-updated: 2026-12-10
+updated: 2026-12-14
 project: SwarmAI
 status: r5（r1 经一次零上下文审查，r2 一次改完；r3 加入"直接发布"开关；r4 加入评审门槛和跟进，§3.10；r5 加入以变更为中心的工作页表和建议规则，§3.11）
 related:
@@ -189,7 +189,7 @@ Bot 仍然不批准任何变更。
 
 **记录**（`core/bots/review.py`）：每条完成的 `review` 记录都带上源给的事实（`source_facts`：`title`、`author`、`created_at`（crux `get-cr-info` 的 `createdAt`，GitHub 的 `created_at`）、`packages`、整个线程 ref `thread_ref`），失败的也带。完成的（包括 `when_clean: silent` 什么都没写的）还带 REVIEW 块的三个只进记录、从不写到变更上的字段 `what`（一句话）、`decisions`（最多 5 条）、`direction`（`{"fit": aligned|concern|conflict|duplicate, "why"}`），以及 `summary` 和写过的评论 `comments`（severity、title、file、line、body、草稿拿到的 ref，没写到变更上时为 null，是否已发布）。这三个字段和别的文本一样去链接、断 @、限长、过凭据检查；不过工单引用检查（它们不离开本人的记录）。为了判断 duplicate，审查 prompt 列出同一来源、至少共享一个包的其他变更（这个 Bot 最近 7 天审过的和这次醒来要审的，最多 30 个，id、标题、what），围栏里，不可信数据；别的包可能是另一个受众（公开仓库旁边的私有仓库），所以不列。
 
-**读取**：`GET /api/bots/{id}/reviews?days=7`，只有本人（`require_person`，页面在这次读上带 caller key）。每个变更取最近一条完成的审查（跟进不算），新的在前。实时状态经源已有的允许读取：crux `get-cr-info` + `get-approval-status`（`allApprovals` 有人才算 approved），GitHub `pulls/<n>` + `reviews`（某人最近一次决定性 review 是 approved；关闭未合入算 abandoned）；评论状态用 `comment_states`。有界：最多 60 行实时读，同时 4 个，整体最多等 20 秒；成功的读缓存 60 秒。读失败、超时或超出上限的行显示记录里的状态（之后的 `follow` 停止记录优先于审查自己的），`live: false` 并说明原因，它的评论状态为 unknown。
+**读取**：`GET /api/bots/{id}/reviews?days=7`，只有本人（`require_person`，页面在这次读上带 caller key）。每个变更取最近一条完成的审查（跟进不算），新的在前。实时状态经源已有的允许读取：crux `get-cr-info` + `get-approval-status`（`allApprovals` 有人才算 approved），GitHub `pulls/<n>` + `reviews`（某人最近一次决定性 review 是 approved；关闭未合入算 abandoned）；评论用 `comment_details`（是否已修、正文、位置、下面的回复），变更的标题、作者、创建时间在记录缺少时取 `change_state` 的。只实时读还会变的行（记录里没合入也没放弃）或有 Bot 评论的行；合入或放弃且没有 Bot 评论的行按记录就是最终状态，不读，`live: true`。有界：最多 60 行实时读，同时 6 个，整体最多等 20 秒；成功的读缓存 60 秒。读失败、超时或超出上限的行显示记录里的状态（之后的 `follow` 停止记录优先于审查自己的），`live: false` 并说明原因，它的评论状态为 unknown。
 
 **建议**（`core/bots/review_table.advice`，按规则，从不由模型）：依次第一个成立的——
 1. 有未解决的 blocking Bot 评论且已合入 → `fix_after_merge`（已合入：建 ToDo 跟进修复）；
@@ -263,7 +263,7 @@ blocking 评论除了 `fixed` 以外的状态（open、draft、kept、unknown）
   - `post_drafts(thread, comments: list[ReviewComment]) -> list[str]`: unpublished comments on exactly `thread.ref`'s change and revision; returns each comment's ref in order. No other target argument.
   - `publish_drafts(thread, refs: list[str]) -> str`: reads the revision's comments; publishes only when the person's own unpublished comments there are exactly `refs` (as a set); otherwise does nothing and returns `"not done: <why>"`; returns `"published"` on success; an unknown outcome returns `"unknown: <why>"` and is never retried.
   - `poll() -> bool` and class attribute `POLL_EVERY_S` (CRUX 300): reads the queue, returns True when a stable revision appeared that no earlier poll reported; on expired login raises `core.inbox.sources.base.SourceAuthError(msg, fix=...)`.
-  - optional `comment_states(thread, refs) -> dict[ref, bool]` (resolved/fixed per ref) for the `fixed_share` measure.
+  - optional `comment_details(thread, refs, text=True) -> dict[ref, {fixed, content, location, replies}]` (resolved/fixed per ref, None when the source keeps no state; the comment's text, place and replies for the Work page; `text=False` for the `fixed_share` measure, which needs only `fixed`).
 - Registration: each adapter module has `install()` calling `inputs.register("code_review", ...)`; with two sources configured, a small multiplexer adapter in core (package W1) fans out by `ref["source"]`; each source adapter registers with `core.bots.inputs.register_review_source(source: str, adapter)` (W1 adds this; `register("code_review", ...)` is W1's multiplexer).
 - Health: W1 adds `core.bots.inputs.report_health(kind, source, ok: bool, fix: str = "")`; the poll loop calls it on `SourceAuthError` and on success; an unhealthy source makes one Needs You item (same collector as other Bot items) naming the fix, and does not wake the Bot.
 - Policy: `policy.ACTIONS` gains `"draft_review"` and `"publish_review"` (both thread actions); `STRICTEST` for both new keys: `draft_review: auto`, `publish_review: person`.

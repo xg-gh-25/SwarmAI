@@ -29,7 +29,8 @@ What is tested:
 - ``publish_drafts`` publishes only when the person's own unpublished comments are
   exactly the refs (one that does not say whether it is published refuses), returns
   ``unknown`` on an unclear outcome or when a draft the Bot did not write went out too;
-  ``comment_states`` maps refs to fixed;
+  ``comment_details`` maps refs to fixed, content, location and the replies under them
+  (``parentRef``, oldest first, each text capped);
 - the MCP client: one server for concurrent first calls, closed by ``set_alias``'s probe
   and when ``install`` replaces an adapter;
 - the call allowlist: anything else raises ``CallRefused`` before any I/O;
@@ -966,7 +967,8 @@ async def test_a_wrapper_tag_in_a_description_or_comment_is_inert(source, server
     c = _comment("r2p1")
     c["content"] = tag
     server.comments[("CR-100000001", 2)] = [c]
-    assert await source.comment_states(thread_for(), ["r2p1"]) == {"r2p1": False}
+    got = await source.comment_details(thread_for(), ["r2p1"])
+    assert got["r2p1"]["fixed"] is False and got["r2p1"]["content"] == tag
 
 
 async def test_a_reply_the_wrapper_opens_is_unwrapped_after_any_notice(source, server, monkeypatch):
@@ -1240,11 +1242,34 @@ async def test_publish_reports_a_draft_written_after_the_check(source, server):
     assert out.startswith("unknown:") and "r2p8" in out
 
 
-async def test_comment_states_maps_refs_to_fixed(source, server):
+async def test_comment_details_maps_refs_to_fixed(source, server):
     fixed = _comment("r2p2")
     fixed["fixed"] = True
     server.comments[("CR-100000001", 2)] = [_comment("r2p1"), fixed, _comment("r2p3")]
-    assert await source.comment_states(thread_for(), ["r2p1", "r2p2"]) == {"r2p1": False, "r2p2": True}
+    got = await source.comment_details(thread_for(), ["r2p1", "r2p2"])
+    assert {r: d["fixed"] for r, d in got.items()} == {"r2p1": False, "r2p2": True}
+    assert got["r2p1"] == {"fixed": False, "content": "c", "location": "TOP", "replies": []}
+
+
+async def test_comment_details_gives_the_replies_under_each_ref(source, server):
+    """The measured get-cr-comments rows: a reply carries ``parentRef``; replies come oldest
+    first by ``createdAt`` whatever their order in the answer, each text capped."""
+    line = {**_comment("r2p2"), "location": "v4:PkgA:src/x.py::3::5:",
+            "content": "**[blocking] Unbounded cache**\nThe cache never evicts."}
+    late = {**_comment("r2p4", author="carol"), "parentRef": "r2p2", "content": "Fixed in rev 3.",
+            "createdAt": NOW + 60}
+    early = {**_comment("r2p3", author="bob"), "parentRef": "r2p2", "content": "x" * 900, "createdAt": NOW}
+    other = {**_comment("r2p5", author="bob"), "parentRef": "r2p1", "content": "On the summary."}
+    server.comments[("CR-100000001", 2)] = [_comment("r2p1"), line, late, early, other]
+    got = await source.comment_details(thread_for(), ["r2p1", "r2p2"])
+    assert set(got) == {"r2p1", "r2p2"}, "a reply is not one of the refs asked"
+    assert got["r2p2"]["location"] == "v4:PkgA:src/x.py::3::5:"
+    assert got["r2p2"]["content"].startswith("**[blocking]")
+    assert got["r2p2"]["replies"] == [{"author": "bob", "text": "x" * inputs.REPLY_MAX},
+                                      {"author": "carol", "text": "Fixed in rev 3."}]
+    assert got["r2p1"]["replies"] == [{"author": "bob", "text": "On the summary."}]
+    reads = [a for n, a in server.calls if n == "CodeReviewReadActions"]
+    assert [a["action"] for a in reads] == ["get-cr-comments"], "one read, as before"
 
 
 class _ClosingClient(FakeServer):

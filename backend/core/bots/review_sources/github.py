@@ -69,7 +69,12 @@ a follow-up could resolve nothing here.
 
 **The Bots page's table** (``core.bots.review_table``) asks ``change_state(thread)``
 (``pulls/<n>``: merged, closed without merging as abandoned, or open; its ``reviews``:
-approved when someone's latest deciding review approved it) and ``comment_states``. A
+approved when someone's latest deciding review approved it; and its ``title``, ``author``
+(the user's login) and ``created_at``) and ``comment_details``: an inline comment's thread
+resolved or not (the review-threads read), its body, place and the replies under it (the
+pull request's review comments whose ``in_reply_to_id`` is it, oldest first); a ref of the
+review's body gets that body, location ``TOP`` and no state (``fixed`` None: it has no
+thread); the measures ask for the states only (the review-threads read alone). A
 thread's facts carry the pull request's ``created_at``.
 
 **post_drafts**: one review created without an ``event``, which GitHub keeps PENDING
@@ -87,7 +92,7 @@ one the refs name, holding exactly the refs' comments (its body counts as
 ``review:<id>``); then it is submitted with ``event=COMMENT``. No code path can send
 another event: ``_api`` refuses any write body whose ``event`` is not ``COMMENT``, and a
 review creation that carries an ``event`` at all; GraphQL is sent only as the one
-constant review-threads read (``comment_states``).
+constant review-threads read (``comment_details``).
 
 ``public`` is True unless the repository is known to be private. An expired or missing
 login raises ``SourceAuthError(fix="gh auth login")`` (with ``--hostname`` on GHES).
@@ -103,13 +108,14 @@ import logging
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Optional
 from urllib.parse import quote, urlparse
 
-from core.bots.inputs import BotThread, ReviewComment, register_review_source
+from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_review_source
 from core.inbox.sources.base import SendFailed, SourceAuthError
 from core.inbox.sources.common import RateLimited, SourceUnavailable, ToolGate, parse_time, rate_limit_from_text
 from core.inbox.sources.github import Runner, _run_gh
@@ -123,6 +129,10 @@ _EVENT = "COMMENT"
 STABLE_AFTER_S = 600
 FIRST_RUN_S = 24 * 3600
 MAX_PAGES = 10
+#: seconds one pull request's comment lists are reused by ``comment_details`` (a change
+#: reviewed at several revisions is asked once per revision, and its lists are per PR)
+LISTS_REUSE_S = 15.0
+LISTS_MAX = 64
 MAX_FILE_PAGES = 30          # GitHub lists at most 3000 files of a pull request
 MAX_FILES = 300
 MAX_FILE_BYTES = 1_000_000
@@ -332,6 +342,8 @@ class GitHubReviewSource:
         self._gate = ToolGate(f"review:{SOURCE}:{host or 'github.com'}", self.READ_TOOLS, self.WRITE_TOOLS)
         self._lock = asyncio.Lock()
         self._me: Optional[tuple[str, Optional[int]]] = None
+        #: ``{(kind, repo, number): (monotonic time read, list)}`` (``_reused``)
+        self._lists: dict[tuple, tuple[float, Any]] = {}
 
     def configured(self) -> bool:
         return shutil.which("gh") is not None
@@ -690,7 +702,8 @@ class GitHubReviewSource:
 
     async def change_state(self, thread: BotThread) -> dict:
         """The pull request's state now, for the Bots page's table (module docstring):
-        ``{"status": "open" | "merged" | "abandoned", "approved": bool}`` from ``pulls/<n>``
+        ``{"status": "open" | "merged" | "abandoned", "approved": bool}`` and the pull
+        request's ``title``, ``author`` and ``created_at`` when it has them, from ``pulls/<n>``
         (closed without merging is abandoned) and its reviews (someone's latest deciding
         review approved it; states compared lower-cased, so this module names no review event
         it could send). Only the change is read, never its head: any revision's thread of the
@@ -721,7 +734,8 @@ class GitHubReviewSource:
                 if who and state in ("approved", "changes_requested", "dismissed"):
                     latest[who.lower()] = state
             approved = "approved" in latest.values()
-        return {"status": status, "approved": approved}
+        facts = {k: snap[k] for k in ("title", "author", "created_at") if snap.get(k)}
+        return {"status": status, "approved": approved, **facts}
 
     def _target(self, thread: BotThread) -> tuple[str, int, str]:
         ref = thread.ref or {}
@@ -1031,10 +1045,82 @@ class GitHubReviewSource:
         state = out.get("state") if isinstance(out, dict) else None
         return "published" if state == "COMMENTED" else f"unknown: GitHub answered the submit with state {state!r}"
 
-    async def comment_states(self, thread: BotThread, refs: list[str]) -> dict[str, bool]:
-        """Whether each inline comment's thread is resolved (``fixed_share``, design §3.8).
-        A ref of the review's body has no thread and gets no entry."""
+    async def comment_details(self, thread: BotThread, refs: list[str], *, text: bool = True) -> dict[str, dict]:
+        """``{ref: {"fixed", "content", "location", "replies"}}`` (module docstring, the Bots
+        page's table) for *refs*: an inline comment's ``fixed`` is whether its thread is
+        resolved (``fixed_share``, design §3.8; None when no thread lists it), its body,
+        its place (``<repo>:<path>::<start>::<line>:``, None when not known) and the replies
+        under it, oldest first, at most ``REPLY_MAX`` characters each; a ref of the review's
+        body has no thread (``fixed`` None, no replies), its content is the review's body and
+        its location ``TOP``. A ref the pull request does not list gets no entry. With
+        *text* False only the review-threads read is made: the inline refs it lists get
+        their ``fixed`` (no text, place or replies), a body ref none. The pull request's
+        lists are reused for ``LISTS_REUSE_S`` while they hold every id asked (``_reused``)."""
         repo, number, _sha = self._target(thread)
+        inline: dict[str, int] = {}
+        bodies: dict[str, int] = {}
+        for ref in dict.fromkeys(str(r) for r in refs):
+            match = _REF.match(ref)
+            if match and match.group(2):
+                inline[ref] = int(match.group(2))
+            elif match:
+                bodies[ref] = int(match.group(1))
+        out: dict[str, dict] = {}
+        if inline:
+            ids = set(inline.values())
+            resolved = await self._reused("threads", repo, number, lambda: self._resolved(repo, number),
+                                          lambda got: ids <= set(got))
+            if not text:
+                return {ref: {"fixed": resolved[cid], "content": "", "location": None, "replies": []}
+                        for ref, cid in inline.items() if cid in resolved}
+            listed = await self._reused("comments", repo, number, lambda: self._paged(
+                "pull_comments", f"repos/{repo}/pulls/{number}/comments"),
+                lambda got: ids <= {c.get("id") for c in got})
+            listed = [c for c in listed if _int(c.get("id"))]
+            by_id = {c["id"]: c for c in listed}
+            for ref, cid in inline.items():
+                c = by_id.get(cid)
+                if c is None and cid not in resolved:
+                    continue
+                c = c or {}
+                path = c.get("path") if isinstance(c.get("path"), str) and not _CONTROL.search(c["path"]) else ""
+                line = _int(c.get("line")) or _int(c.get("original_line"))
+                start = _int(c.get("start_line")) or line
+                replies = sorted((r for r in listed if r.get("in_reply_to_id") == cid),
+                                 key=lambda r: (str(r.get("created_at") or ""), r["id"]))
+                out[ref] = {"fixed": resolved.get(cid),
+                            "content": str(c.get("body") or ""),
+                            "location": f"{repo}:{path}::{start}::{line}:" if path and line else None,
+                            "replies": [{"author": str((r.get("user") or {}).get("login") or ""),
+                                         "text": str(r.get("body") or "")[:REPLY_MAX]} for r in replies]}
+        if bodies and text:
+            listed = await self._reused("reviews", repo, number, lambda: self._paged(
+                "reviews", f"repos/{repo}/pulls/{number}/reviews"),
+                lambda got: set(bodies.values()) <= {r.get("id") for r in got})
+            reviews = {r.get("id"): r for r in listed}
+            for ref, rid in bodies.items():
+                if rid in reviews:
+                    out[ref] = {"fixed": None, "content": str(reviews[rid].get("body") or ""),
+                                "location": "TOP", "replies": []}
+        return out
+
+    async def _reused(self, kind: str, repo: str, number: int, read: Callable[[], Any],
+                      holds: Callable[[Any], bool]) -> Any:
+        """*read()*'s answer, reused for ``LISTS_REUSE_S`` per (kind, pull request) while it
+        *holds* every id asked (a comment written since, here or on another machine, makes
+        it read again); a read that raises is not kept."""
+        key = (kind, repo, number)
+        hit = self._lists.get(key)
+        if hit is not None and time.monotonic() - hit[0] < LISTS_REUSE_S and holds(hit[1]):
+            return hit[1]
+        got = await read()
+        self._lists[key] = (time.monotonic(), got)
+        while len(self._lists) > LISTS_MAX:
+            self._lists.pop(next(iter(self._lists)))
+        return got
+
+    async def _resolved(self, repo: str, number: int) -> dict[int, bool]:
+        """``{comment id: its review thread resolved}`` from the review-threads read."""
         owner, name = repo.split("/", 1)
         resolved: dict[int, bool] = {}
         after = None
@@ -1052,12 +1138,7 @@ class GitHubReviewSource:
             if not info.get("hasNextPage") or not isinstance(info.get("endCursor"), str):
                 break
             after = info["endCursor"]
-        out = {}
-        for ref in refs:
-            match = _REF.match(str(ref))
-            if match and match.group(2) and int(match.group(2)) in resolved:
-                out[ref] = resolved[int(match.group(2))]
-        return out
+        return resolved
 
 
 def install(options: Optional[dict] = None) -> GitHubReviewSource:

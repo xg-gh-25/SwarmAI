@@ -44,7 +44,8 @@ Per Bot (``<bots>/<id>/``):
   accepted (and the product template's seed, for the definition it wrote); only
   ``remove_input`` (the person, from the Bot's settings) takes one out of both;
 - ``state.json``    ``{"paused": bool, "at", "resumed_at"}`` — a Bot runs unless the person
-  paused it, or it failed ``ledger.FAILURE_STREAK`` wakes in a row since ``resumed_at``;
+  paused it (one that failed ``ledger.FAILURE_STREAK`` wakes in a row since ``resumed_at``
+  is ``failing`` and still wakes);
   every acceptance writes one when there is none (not paused, no resume), so a removed
   ``state.json`` is seen as a change;
 - ``watch.json``    ``{"people": [...], "projects": [...], "at"}`` — the people (ids or
@@ -727,7 +728,7 @@ def is_paused(bot_id: str) -> bool:
 
 def set_paused(bot_id: str, paused: bool) -> None:
     """Pause the Bot, or resume it: resuming also starts its failure streak again
-    (``resumed_at``), so a Bot stopped for failing wakes once more."""
+    (``resumed_at``), so a failing Bot is no longer shown failing until it fails again."""
     from core.bots import record_hashes
     with record_hashes.WRITE_LOCK:
         prev = _read_json(bot_store_dir(bot_id) / "state.json")

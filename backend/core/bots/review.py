@@ -117,13 +117,13 @@ revision newer than the one a change merged at is not reviewed.
 
 The measures of §3.8 (``measures``) are computed from these records: ``reviewed_share``,
 ``review_ready_p90_s`` and the share of published comments later resolved, apart for open
-and merged changes (``fixed_share_open`` / ``fixed_share_merged``, from the source's
-``comment_states``).
+and merged changes (``fixed_share_open`` / ``fixed_share_merged``, from the ``fixed`` of the
+source's ``comment_details``).
 
 Public: ``REVIEW_PREAMBLE``, ``ReviewFailed``, ``ReviewOutcome``, ``change_key``,
 ``cursor``, ``reviewable``, ``parse_review``, ``strip_links``, ``review_threads``,
 ``review_dir``, ``measures``, ``input_measures``, ``published_comments``, ``kept_comments``,
-``signature``, ``TicketQuotes``, ``source_facts``, ``other_changes``, ``record_ref``,
+``signature``, ``TicketQuotes``, ``source_facts``, ``other_changes``, ``record_ref``, ``fixed_states``,
 ``written_refs``, ``open_refs``, ``own_comments``, ``settled_refs``,
 ``following``, ``stopped``, ``followed``, ``is_follow_up``, ``follow_up_id``,
 ``COMMENT_MIN``, ``TELL_MIN``, ``QUOTE_WORDS``, ``STABLE_S``, ``SILENT_REASON``, ``FITS``.
@@ -1712,7 +1712,8 @@ def measures(records: list[dict], states: dict[str, bool], now: datetime) -> dic
 
 async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict:
     """``measures`` for *bot_id* from its ledger, the comment states read from each
-    source (``comment_states``, optional; a source that cannot say gives none)."""
+    source (the ``fixed`` of its ``comment_details``, optional; a source that cannot say,
+    or keeps no state for a comment, gives none)."""
     from core import executors
     from core.bots import ledger
     from core.bots.inputs import REVIEW_SOURCES, BotThread as _T
@@ -1727,12 +1728,25 @@ async def input_measures(bot_id: str, *, now: Optional[datetime] = None) -> dict
         refs = [str(x) for x in r.get("refs") or []]
         thread = _T(id=str(r.get("thread") or ""), input="code_review", ref=record_ref(r))
         try:
-            got = await REVIEW_SOURCES.comment_states(thread, refs)
+            # only the states: a source skips the reads the text and replies take
+            got = await REVIEW_SOURCES.comment_details(thread, refs, text=False)
         except Exception:  # noqa: BLE001 — that change's comments are not counted
             logger.warning("bots review: comment states of %s unreadable", thread.id, exc_info=True)
             continue
-        states.update({str(k): bool(v) for k, v in got.items() if str(k) in refs})
+        states.update(fixed_states(got, refs))
     return measures(records, states, now)
+
+
+def fixed_states(details: Any, refs: list[str]) -> dict[str, bool]:
+    """``{ref: fixed}`` of a source's ``comment_details`` answer for *refs*: a ref whose
+    entry is not a mapping, or whose ``fixed`` is not a bool (the source keeps no state
+    for it), gets none."""
+    wanted = {str(r) for r in refs}
+    out: dict[str, bool] = {}
+    for ref, d in dict(details or {}).items():
+        if str(ref) in wanted and isinstance(d, dict) and isinstance(d.get("fixed"), bool):
+            out[str(ref)] = d["fixed"]
+    return out
 
 
 def record_ref(record: dict) -> dict:

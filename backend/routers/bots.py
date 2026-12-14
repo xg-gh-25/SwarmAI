@@ -238,7 +238,9 @@ def _card(bot_id: str, checking: frozenset = frozenset(),
         except Exception as exc:  # noqa: BLE001 — no headline then; the row still shows
             logger.warning("bots: the weekly table of %s could not be computed (%s)", bot_id, type(exc).__name__)
             rows = None
-        return {"summary": {k: summary_[k] for k in ("failure_streak", "open_escalations", "last_wake_at")},
+        # the newest wake too: a failing status names its reason (runner.failing_status)
+        return {"summary": {**{k: summary_[k] for k in ("failure_streak", "open_escalations", "last_wake_at")},
+                            "last_wakes": summary_["last_wakes"][:1]},
                 "rows": rows, "asked": _asked(records)}
     got = ledger.derived(bot_id, {("card", since, measures): facts_of})[("card", since, measures)]
     summary = got["summary"]
@@ -1196,8 +1198,8 @@ async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:
 
 async def _catch_up(bot_id: str) -> None:
     """Wake a resumed Bot once on each input it wakes on: what came in while it was
-    paused or stopped for failing wakes was reported by the inputs then and is not
-    reported again, so without this it waits for the next new item. A wake reads its own
+    paused was reported by the inputs then and is not reported again, so without this it
+    waits for the next new item. A wake reads its own
     cursor, so one with nothing new is quiet. Never raises: the resume stands."""
     from core.bots import triggers
     from core.bots.definition import load_bot

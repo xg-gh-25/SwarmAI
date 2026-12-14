@@ -57,9 +57,16 @@ url}``, ``facts = {author, status, files, source, created_at}``, ``created_at`` 
 creation time as an ISO time when the source gives it, and ``title`` the change's title) and its adapter has, besides
 ``pending``: ``fetch(thread, into)``, ``post_drafts(thread, comments)`` (a list of
 ``ReviewComment``), ``publish_drafts(thread, refs)``, ``poll()`` with ``POLL_EVERY_S`` and
-optionally ``comment_states(thread, refs)``, ``change_state(thread)`` -> ``{"status":
-"open" | "merged" | "abandoned", "approved": bool}`` (the change now, for the Bots page's
-table, ``core.bots.review_table``), ``own_drafts(thread)`` (the refs of the
+optionally ``comment_details(thread, refs, text=True)`` -> ``{ref: {"fixed": bool | None,
+"content": str, "location": str | None, "replies": [{"author", "text"}]}}`` (each of the
+Bot's comments the source lists: resolved or not, None when the source keeps no state for
+it; its text; where it sits, ``TOP`` for the change's top, None when not known; the replies
+under it, oldest first, each text at most ``REPLY_MAX`` characters; with ``text=False``
+only ``fixed`` is needed, and a source may skip the reads the rest takes),
+``change_state(thread)`` -> ``{"status": "open" | "merged" | "abandoned",
+"approved": bool}`` and, when the source gives them, ``title``, ``author`` and
+``created_at`` (the change now, for the Bots page's table, ``core.bots.review_table``),
+``own_drafts(thread)`` (the refs of the
 person's unpublished comments there, checked against the Bot's before it publishes),
 ``package_links(thread)`` (links a comment may keep), ``resolve_comments(thread, refs)`` ->
 ``{ref: "resolved" | "not done: <why>" | "unknown: <why>"}`` (resolve the Bot's own
@@ -287,6 +294,8 @@ class ReviewComment:
 
 #: the input kind every review source serves
 CODE_REVIEW = "code_review"
+#: the most characters of one reply a source's ``comment_details`` gives
+REPLY_MAX = 600
 
 _REVIEW_SOURCES: dict[str, Any] = {}
 
@@ -406,11 +415,13 @@ class ReviewSources:
                     stops[key] = _stop(why)
         return threads, stops
 
-    async def comment_states(self, thread: BotThread, refs: list[str]) -> dict:
-        fn = getattr(self._source(thread), "comment_states", None)
+    async def comment_details(self, thread: BotThread, refs: list[str], *, text: bool = True) -> dict:
+        """The thread's source's ``comment_details`` (module docstring) for *refs*; ``{}``
+        when the source has none. *text* False: only ``fixed`` is read."""
+        fn = getattr(self._source(thread), "comment_details", None)
         if not callable(fn):
             return {}
-        return dict(await fn(thread, refs))
+        return dict(await fn(thread, refs, text=text))
 
     async def change_state(self, thread: BotThread) -> Optional[dict]:
         """The change's state now from the thread's source (an optional

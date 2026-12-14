@@ -149,8 +149,9 @@ class FakeReview:
             raise result
         return result
 
-    async def comment_states(self, thread, refs):
-        return {r: self.states.get(r, False) for r in refs}
+    async def comment_details(self, thread, refs, *, text=True):
+        return {r: {"fixed": self.states.get(r, False), "content": "", "location": None, "replies": []}
+                for r in refs}
 
     def package_links(self, thread):
         return ["https://code.example.com/packages/PkgA"]
@@ -559,23 +560,35 @@ def test_9b_a_change_that_always_fails_never_stops_the_bot(tmp_path, monkeypatch
     assert reviews()[-1]["thread"] == "crux:CR-2@1" and reviews()[-1]["outcome"] == "done"
 
 
-def test_9c_a_bot_that_can_review_nothing_still_stops_and_loses_no_change(
+def test_9c_a_bot_that_can_review_nothing_is_failing_keeps_waking_and_loses_no_change(
         tmp_path, monkeypatch, session, recall):
     """Every review failing (the model out of reach, a lapsed login) is the Bot's problem:
-    the wakes fail, the streak stops the Bot, and no change used up a try."""
+    the wakes fail, the streak makes the Bot failing (with the last reason), and no change
+    used up a try. A failing Bot still wakes on its next trigger and reviews, with no
+    resume; only the person's pause stops it."""
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
     src = install(monkeypatch, FakeReview(threads=[change("CR-1", 1), change("CR-2", 1)],
                                           fail_fetch={"crux:CR-1@1", "crux:CR-2@1"}))
     assert [wake(ws) for _ in range(3)] == ["failed"] * 3
-    assert runner.bot_status(ws, BOT).code == "failing"
+    status = runner.bot_status(ws, BOT)
+    assert status.state == runner.FAILING and status.code == "failing"
+    assert status.params["streak"] == 3 and status.params["last_reason"] == last_wake()["reason"][:200]
+    assert status.params["last_reason"] and "resume" not in status.reason and "tries again" in status.reason
     records = ledger.read_ledger(BOT)
     assert review.failed_tries(records, "crux:CR-1@1") == 0
+    # paused by the person: not woken, nothing written
     store.set_paused(BOT, True)
+    n = len(ledger.read_ledger(BOT))
+    assert wake(ws) == runner.PAUSED and len(ledger.read_ledger(BOT)) == n
+    # the failing Bot, not resumed (the pause's resume reset the streak: fail it again)
     store.set_paused(BOT, False)
+    assert [wake(ws) for _ in range(3)] == ["failed"] * 3
+    assert runner.bot_status(ws, BOT).state == runner.FAILING
     src.fail_fetch = set()
-    assert wake(ws) == "done"
+    assert wake(ws) == "done", "a failing Bot wakes on its next trigger and runs the review"
     assert {r["thread"] for r in reviews() if r["outcome"] == "done"} == {"crux:CR-1@1", "crux:CR-2@1"}
+    assert runner.bot_status(ws, BOT).state == runner.IDLE
 
 
 def test_9d_tries_count_only_beside_a_done_review_and_after_since():

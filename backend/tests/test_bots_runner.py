@@ -232,14 +232,17 @@ def test_research_failure_fails_the_wake(tmp_path, monkeypatch):
     assert {u["brain"] for u in rec["context"]["units"]} == {"Alpha", "Beta"}, \
         "what the failed research's context held is recorded too"
     assert ledger.summary(BOT)["cursors"] == {}, "the cursor is not saved: the threads come again"
-    assert runner.bot_status(ws, BOT).state == runner.FAILING
+    status = runner.bot_status(ws, BOT)
+    assert status.state == runner.FAILING and status.params["last_reason"] == rec["reason"][:200]
     assert adapter.drafts == []
-    # a failing Bot waits for the person: no further wake, no further model call
-    from core.bots import reader
+    # a failing Bot is not waiting for the person: its next trigger wakes it and it tries again
     calls_before = adapter.pending_calls
-    monkeypatch.setattr(reader, "_ask", lambda *a: (_ for _ in ()).throw(AssertionError("called")))
-    assert _wake(ws) == runner.FAILING and adapter.pending_calls == calls_before
-    # the person resumes it: it wakes again
+    assert _wake(ws) == "failed" and adapter.pending_calls > calls_before
+    # the person's pause stops it: no wake, no read
+    store.set_paused(BOT, True)
+    calls_before = adapter.pending_calls
+    assert _wake(ws) == runner.PAUSED and adapter.pending_calls == calls_before
+    # resuming starts the streak again
     store.set_paused(BOT, False)
     assert runner.bot_status(ws, BOT).state == runner.IDLE
 
@@ -290,3 +293,14 @@ def test_measures_run_the_hashed_bytes_with_an_allowlisted_environment(tmp_path,
     assert values == {"handled_share": 0.5}
     assert seen["cmd"][-1] == "-" and seen["input"] == b"print(0.5)\n", "the hashed bytes run"
     assert "SOME_NEW_SECRET_TOKEN" not in seen["env"] and "AWS_ACCESS_KEY_ID" not in seen["env"]
+
+
+def test_failing_status_names_the_last_failed_wakes_reason_capped():
+    summary = {"failure_streak": 3, "last_wakes": [{"outcome": "failed", "reason": "y" * 500},
+                                                   {"outcome": "failed", "reason": "older"}]}
+    status = runner.failing_status(summary)
+    assert status.state == runner.FAILING and status.code == "failing"
+    assert status.params == {"streak": 3, "last_reason": "y" * runner.LAST_REASON_MAX}
+    assert runner.LAST_REASON_MAX == 200
+    assert "tries again at its next wake" in status.reason and "resume" not in status.reason
+    assert runner.failing_status({"failure_streak": 3, "last_wakes": []}).params == {"streak": 3, "last_reason": ""}

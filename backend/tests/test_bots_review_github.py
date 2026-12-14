@@ -627,11 +627,17 @@ async def test_graphql_is_only_the_constant_threads_read_and_it_pages(tmp_path):
             "pageInfo": {"hasNextPage": False, "endCursor": None},
             "nodes": [{"isResolved": False, "comments": {"nodes": [{"databaseId": 901}]}}]}}}}},
     ]
-    gh = FakeGh([("POST", "graphql", lambda body: pages.pop(0))])
+    gh = FakeGh([("POST", "graphql", lambda body: pages.pop(0)),
+                 ("GET", f"repos/{REPO}/pulls/8/comments", []),
+                 ("GET", f"repos/{REPO}/pulls/8/reviews", [{"id": 500, "state": "COMMENTED", "body": "Summary"}])])
     src = _source(gh, tmp_path)
-    states = await src.comment_states(_thread(), ["review:500", "review:500/comment:900", "review:500/comment:901"])
-    assert states == {"review:500/comment:900": True, "review:500/comment:901": False}
-    assert [c["body"]["variables"]["after"] for c in gh.calls] == [None, "c1"]
+    got = await src.comment_details(_thread(), ["review:500", "review:500/comment:900", "review:500/comment:901"])
+    assert {r: d["fixed"] for r, d in got.items()} == \
+        {"review:500": None, "review:500/comment:900": True, "review:500/comment:901": False}
+    assert got["review:500"] == {"fixed": None, "content": "Summary", "location": "TOP", "replies": []}
+    graphql = [c for c in gh.calls if c["path"] == "graphql"]
+    assert [c["body"]["variables"]["after"] for c in graphql] == [None, "c1"]
+    gh.calls[:] = graphql
     # a document that starts as a query but holds a mutation is refused before gh runs
     sneaky = "query A{viewer{login}} mutation M{addPullRequestReview(input:{}){clientMutationId}}"
     with pytest.raises(ValueError):
@@ -713,3 +719,70 @@ async def test_a_malformed_first_run_record_does_not_stop_every_wake(tmp_path):
     threads, _ = await _source(world.fake(), tmp_path).pending("bot-1", None)
     assert [t.id for t in threads] == ["github:acme/widgets#10@1"]
     assert isinstance(json.loads((tmp_path / "state.json").read_text())["first_run"], dict)
+
+
+async def test_comment_details_gives_each_inline_comment_its_body_place_and_replies(tmp_path):
+    """An inline comment: its thread's resolved flag, its body, its place and the replies
+    under it (``in_reply_to_id``), oldest first, each text capped; the review's body has no
+    thread; a ref the pull request does not list gets no entry."""
+    from core.bots.inputs import REPLY_MAX
+    threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None},
+        "nodes": [{"isResolved": False, "comments": {"nodes": [{"databaseId": 900}, {"databaseId": 902}]}}]}}}}}
+    listed = [
+        {"id": 900, "pull_request_review_id": 500, "path": "src/x.py", "line": 7, "start_line": 5,
+         "body": "**Blocking:** Unbounded cache\nIt never evicts.", "user": {"login": "octo-person"},
+         "created_at": "2026-12-08T09:00:00Z"},
+        {"id": 902, "pull_request_review_id": 501, "in_reply_to_id": 900, "body": "Done now.",
+         "user": {"login": "dana"}, "created_at": "2026-12-08T11:00:00Z"},
+        {"id": 903, "pull_request_review_id": 501, "in_reply_to_id": 900, "body": "y" * 700,
+         "user": {"login": "erin"}, "created_at": "2026-12-08T10:00:00Z"},
+        {"id": 901, "pull_request_review_id": 500, "path": "src/y.py", "line": 2, "body": "Rename it.",
+         "user": {"login": "octo-person"}, "created_at": "2026-12-08T09:00:00Z"},
+        {"id": 904, "pull_request_review_id": 501, "in_reply_to_id": 901, "body": "Renamed.",
+         "user": {"login": "dana"}, "created_at": "2026-12-08T12:00:00Z"},
+    ]
+    gh = FakeGh([("POST", "graphql", threads), ("GET", f"repos/{REPO}/pulls/8/comments", listed)])
+    src = _source(gh, tmp_path)
+    got = await src.comment_details(_thread(), ["review:500/comment:900", "review:500/comment:999",
+                                                "review:500/comment:901"])
+    assert list(got) == ["review:500/comment:900", "review:500/comment:901"]
+    assert got["review:500/comment:901"]["replies"] == [{"author": "dana", "text": "Renamed."}]
+    assert got["review:500/comment:901"]["fixed"] is None, "no thread lists it: no state"
+    assert got["review:500/comment:901"]["location"] == f"{REPO}:src/y.py::2::2:"
+    assert got["review:500/comment:900"] == {
+        "fixed": False, "content": "**Blocking:** Unbounded cache\nIt never evicts.",
+        "location": f"{REPO}:src/x.py::5::7:",
+        "replies": [{"author": "erin", "text": "y" * REPLY_MAX}, {"author": "dana", "text": "Done now."}]}
+    # no body ref asked: the reviews are not read
+    assert {c["path"].split("?")[0] for c in gh.calls} == {"graphql", f"repos/{REPO}/pulls/8/comments"}
+
+
+async def test_comment_details_for_the_states_only_makes_the_threads_read_and_reuses_the_lists(tmp_path):
+    """The measures ask with ``text=False``: only the review-threads read, a body ref gets
+    no state. A pull request asked again within ``LISTS_REUSE_S`` (the table asks once per
+    revision the Bot reviewed) reads its lists once."""
+    threads = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None},
+        "nodes": [{"isResolved": True, "comments": {"nodes": [{"databaseId": 900}]}}]}}}}}
+    gh = FakeGh([("POST", "graphql", threads),
+                 ("GET", f"repos/{REPO}/pulls/8/comments", [{"id": 900, "body": "x", "path": "a.py", "line": 1}]),
+                 ("GET", f"repos/{REPO}/pulls/8/reviews", [{"id": 500, "body": "Summary"}])])
+    src = _source(gh, tmp_path)
+    refs = ["review:500", "review:500/comment:900"]
+    got = await src.comment_details(_thread(), refs, text=False)
+    assert got == {"review:500/comment:900": {"fixed": True, "content": "", "location": None, "replies": []}}
+    assert [c["path"] for c in gh.calls] == ["graphql"]
+    await src.comment_details(_thread(), refs)
+    await src.comment_details(_thread(revision=2), refs)
+    assert sorted(c["path"].split("?")[0] for c in gh.calls) == \
+        sorted(["graphql", f"repos/{REPO}/pulls/8/comments", f"repos/{REPO}/pulls/8/reviews"])
+    # a comment the kept lists do not hold (written since): read again at once
+    n = len(gh.calls)
+    await src.comment_details(_thread(), ["review:500/comment:901"])
+    assert {c["path"].split("?")[0] for c in gh.calls[n:]} == {"graphql", f"repos/{REPO}/pulls/8/comments"}
+    # past the reuse window: read again
+    src._lists = {k: (t - gh_review.LISTS_REUSE_S - 1, v) for k, (t, v) in src._lists.items()}
+    n = len(gh.calls)
+    await src.comment_details(_thread(), refs, text=False)
+    assert [c["path"] for c in gh.calls[n:]] == ["graphql"]

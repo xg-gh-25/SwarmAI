@@ -1900,7 +1900,7 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
       person can decide, an SOP or policy change it proposes): the oldest is named and
       the rest counted;
     - BLOCKING when its last ``ledger.FAILURE_STREAK`` wakes since the person last resumed
-      it failed (the Bot then waits for that resume);
+      it failed (it keeps waking and trying again; the item goes once a wake succeeds);
     - BLOCKING when its policy, goal or acceptance holds what the Bots page did not write
       (``core.bots.record_hashes.changed``; the Bot waits for the person's confirm).
     - BLOCKING, one per input source, when a source a Bot reads could not be read at its
@@ -1954,8 +1954,8 @@ def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
                 last = (summary["last_wakes"] or [{}])[0]
                 items.append(AttentionItem(
                     id=f"bot:{bot_id}:failing", source="bot", tier=TIER_BLOCKING, brain=None,
-                    title=f"{name} stopped working: its last {summary['failure_streak']} wakes failed",
-                    summary=f"Bot · {name}",
+                    title=f"{name} keeps failing: its last {summary['failure_streak']} wakes failed",
+                    summary=f"Bot · {name} · tries again at its next wake",
                     detail=_one_line(str(last.get("reason") or ""), 400),
                     since=_iso(last.get("at")),
                     dispatch={"message": _prompt(
