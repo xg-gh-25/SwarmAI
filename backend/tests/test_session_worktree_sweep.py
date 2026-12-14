@@ -22,6 +22,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 import subprocess
 import time
 from pathlib import Path
@@ -638,17 +639,24 @@ def test_the_purge_keeps_a_folder_it_cannot_read_and_survives_any_depth(tmp_path
     deep = q / f"deep-{stamp}"
     cur = str(deep)
     os.makedirs(cur)
-    for _ in range(1200):                               # deeper than the recursion limit
+    # deeper than the recursion limit; the limit is lowered so the path stays within
+    # every platform's path length (macOS: 1024 bytes)
+    limit = sys.getrecursionlimit()
+    depth = 300
+    for _ in range(depth):
         cur = os.path.join(cur, "d")
         os.mkdir(cur)
+    sys.setrecursionlimit(depth - 100)
     try:
         rep = _sweep(now=now)
+        sys.setrecursionlimit(limit)
         assert (q / f"locked-{stamp}").is_dir()
         assert any(k.startswith(str(q / f"locked-{stamp}")) for k in rep["kept"]), rep["kept"]
         # the round went on past the deep folder: the expired ref was still purged
         assert len(rep["refs_purged"]) == 1, rep
         assert str(deep) in rep["quarantine_purged"] or any(str(deep) in e for e in rep["errors"])
     finally:
+        sys.setrecursionlimit(limit)
         os.chmod(locked, 0o755)
         if deep.exists():
             _remove_tree(deep)
