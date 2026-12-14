@@ -146,7 +146,8 @@ describe('the weekly report keeps the weeks it sent', () => {
     serve([card(INBOX_BOT), card(withHistory)], INBOX_BOT, withHistory);
     renderBots({ target: { bot: 'mail-bot', tab: 'report' } });
     const picker = await screen.findByTestId('bot-report-week') as HTMLSelectElement;
-    const cell = () => within(screen.getByTestId('bot-measure-misrouted')).getAllByRole('cell')[3].textContent;
+    // its one measure is a big number at the top of the page
+    const cell = () => screen.getByTestId('bot-measure-value-misrouted').textContent;
     expect(cell()).toBe('3');
     expect([...picker.options].map((o) => o.value)).toEqual(['', '2026-W49', '2026-W48']);
     const reads = bots.detail.mock.calls.length;
@@ -163,7 +164,7 @@ describe('the weekly report keeps the weeks it sent', () => {
   it('no sent week yet: no picker', async () => {
     serve([card(INBOX_BOT), card(OTHER)], INBOX_BOT, { ...OTHER, report: { ...withHistory.report!, history: [] } });
     renderBots({ target: { bot: 'mail-bot', tab: 'report' } });
-    await screen.findByTestId('bot-measures');
+    await screen.findByTestId('bot-kpis');
     expect(screen.queryByTestId('bot-report-week')).toBeNull();
   });
 });

@@ -61,9 +61,14 @@ DAYS = 7
 PUSH_AT = time(8, 30)
 #: which way is better for the measures the product computes (an input's own)
 DIRECTIONS = {"handled_by_hand_share": "down", "misrouted": "down", "stored_p90_s": "down",
-              "draft_ready_p90_s": "down", "sent_unedited_share": "up"}
+              "draft_ready_p90_s": "down", "sent_unedited_share": "up",
+              # a review Bot's (core/bots/review.measures)
+              "reviewed_share": "up", "review_ready_p90_s": "down",
+              "fixed_share_open": "up", "fixed_share_merged": "up"}
 UNITS = {"handled_by_hand_share": "share", "sent_unedited_share": "share", "misrouted": "count",
-         "stored_p90_s": "seconds", "draft_ready_p90_s": "seconds"}
+         "stored_p90_s": "seconds", "draft_ready_p90_s": "seconds",
+         "reviewed_share": "share", "review_ready_p90_s": "seconds",
+         "fixed_share_open": "share", "fixed_share_merged": "share"}
 #: ledger records of things a Bot did (core/bots/ledger.KINDS without its wakes)
 _ACTION_KINDS = frozenset({"open", "close", "remind", "escalation", "escalation_closed",
                            "class_change"})

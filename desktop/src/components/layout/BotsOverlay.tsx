@@ -12,10 +12,11 @@
  * 1. Is it working, or does it need me? — a status line only when it is not simply
  *    working, with an action leading to 设置 (to its goal box when it has no goal);
  *    Pause / Resume is in 设置 whenever it has a policy, a goal and an acceptance.
- * 2. Is it getting there? — its goal in the person's words, the weekly table (each
- *    measure's baseline, last week, this week and the change, green when better and red
- *    when worse, as core/bots/report.rows built it; its line beside the name), and the
- *    week in one sentence. The goal is written and changed in 设置.
+ * 2. Is it getting there? — 周报 (BotReportPanel): its first measures as big numbers with
+ *    their change, the others in a table, as core/bots/report.rows built them, and the week
+ *    in one sentence. The goal is written and changed in 设置 (BotSettingsPanel: one row per
+ *    decision — goal, running, what it may do itself, what it reviews, watches and reads,
+ *    how it works, the raw policy under 高级); the status line is not repeated there.
  * 3. What did it do lately? — its last wakes that did something (quiet wakes counted).
  * 4. What waits for me? — the decisions it asked for, one row per SOP it proposed
  *    (Accept / Decline; the escalation asking for it is that row) and the reply classes it
@@ -24,8 +25,8 @@
  *    and its automatic replies, each demotable (BotReplyClasses).
  * 6. What is still open? — what you promised and what you wait for (BotOpenLoops).
  * Policy, the watch list, runtime and the SOP are in 设置: they change rarely. The SOP and
- * measure scripts are shown as they are now before Accept, which sends their hashes (a file
- * changed since is refused).
+ * measure scripts are shown as they are now (folded) before Accept, which sends their hashes
+ * (a file changed since is refused).
  * "＋ Add a Bot" lists the templates and "build one in chat" (BotTemplatesPane: a fixed request
  * into the chat's input, never sent); a draft's page is its enable form (BotDraftPage), not
  * unfolded (design 2026-12-01-bots-entry §4, §4A.3; closeout §5.5).
@@ -86,19 +87,19 @@ import { InboxContent, type InboxLane } from './InboxOverlay';
 import { useOverlayCrumbs, type Crumb } from './overlayCrumbs';
 import { ChannelSettings, type SourceUse } from '../inbox/ChannelSettings';
 import { StatusLine } from '../inbox/parts';
-import { BotDraftPage, BotTemplatesPane, SandboxNote } from './BotDrafts';
+import { BotDraftPage, BotTemplatesPane } from './BotDrafts';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { fmtTs } from './overlayShell';
-import { SectionLabel, StatusBadge, Hint, tableHeadClass, type Tone } from '../overlay';
+import { SectionLabel, StatusBadge, Hint, type Tone } from '../overlay';
 import { parseApiError } from '../../services/api';
-import { botsService, isReviewRow, type BotCard, type BotDetail, type WakeAction, type WakeRecord,
-  type WeeklyRow } from '../../services/bots';
+import { botsService, isReviewRow, type BotCard, type BotDetail, type WakeAction, type WakeRecord } from '../../services/bots';
 import { BotOpenLoops } from './BotOpenLoops';
 import { BotKeptComments } from './BotKeptComments';
-import { BotReplyClasses } from './BotReplyClasses';
-import { botsLoadError, placeLabel, statusReason, unmetWords, REVIEW_INPUT, type T } from './botsText';
+import { botsLoadError, placeLabel, statusReason, REVIEW_INPUT, type T } from './botsText';
 import { BotReviewTable } from './BotReviewTable';
-import { PublishedComments, ReviewBarLine, ReviewRows, isReviewBot } from './BotsReview';
+import { BotReportPanel } from './BotReportPanel';
+import { BotSettingsPanel } from './BotSettingsPanel';
+import { ReviewBarLine, ReviewRows } from './BotsReview';
 import { ReviewSourcesGroup } from './BotReviewSources';
 
 export { placeLabel };
@@ -126,44 +127,6 @@ const STATE_TONE: Record<BotCard['status'], Tone> = {
   idle: 'success', paused: 'neutral', failing: 'error', not_started: 'warning', changed: 'error',
   cant_run: 'warning',
 };
-
-/** A small line of a measure's values, oldest to newest (no axes: the number beside it
- *  is the reading, the line only its direction). */
-function Sparkline({ values, testid }: { values: number[]; testid?: string }) {
-  if (values.length < 2) return <span className="w-24" data-testid={testid} />;
-  const min = Math.min(...values);
-  const span = Math.max(...values) - min || 1;
-  const pts = values.map((v, i) => `${(i / (values.length - 1)) * 96},${22 - ((v - min) / span) * 20}`).join(' ');
-  return (
-    <svg width="96" height="24" viewBox="0 0 96 24" aria-hidden="true" data-testid={testid}>
-      <polyline points={pts} fill="none" stroke="var(--color-primary)" strokeWidth="1.5" />
-    </svg>
-  );
-}
-
-function fmtValue(v: number): string {
-  return Number.isInteger(v) ? String(v) : v.toFixed(2);
-}
-
-/** The change cell's colour: better green, worse red, within the grey band muted, a
- *  measure of unknown direction plain. */
-const TREND_CLASS: Record<NonNullable<WeeklyRow['trend']> | 'none', string> = {
-  better: 'text-[var(--color-status-success)]', worse: 'text-[var(--color-status-error)]',
-  same: muted, none: '',
-};
-
-/** A measure's value in its unit (the row's ``unit``, from core/bots/report.UNITS); a
- *  measure script's value has no known unit and is shown as it is. */
-function fmtMeasure(unit: WeeklyRow['unit'], v: number | null, delta = false): string {
-  if (v === null) return '—';
-  const sign = delta && v >= 0 ? '+' : '';
-  switch (unit) {
-    case 'share': return `${sign}${Math.round(v * 100)}%`;
-    case 'seconds': return Math.abs(v) < 120 ? `${sign}${Math.round(v)} s` : `${sign}${Math.round(v / 60)} min`;
-    default: return `${sign}${fmtValue(v)}`;
-  }
-}
-
 
 /** The colour of a Bot's status dot: grey when nothing is wrong but it does not run
  *  (not started, paused), green when it works, amber when it cannot run here, red when
@@ -285,8 +248,6 @@ export function resolvePage(page: BotPageKey | undefined, isInbox: boolean, wait
   return p;
 }
 
-const splitNames = (text: string) => text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
-
 /** A wake in one line: how many changes it reviewed (a review Bot's rows), then what its
  *  actions came to; a failed wake, or one that did nothing, says its reason. */
 function wakeSummary(w: WakeRecord, t: T): string {
@@ -331,12 +292,6 @@ function BotPage({ bot, page, onPage }: {
   // the Inbox Bot's lanes are drawn below this page (BotsContent): here only its status
   const lanePage = isInbox && isLane(page);
   const tab = lanePage ? 'lane' : page;
-  const [goal, setGoal] = useState('');
-  const [policyText, setPolicyText] = useState('');
-  const [people, setPeople] = useState('');
-  const [projects, setProjects] = useState('');
-  // the input whose Remove waits for the person's confirmation
-  const [removing, setRemoving] = useState<string | null>(null);
   // the status line's "write the goal" lands on the goal box: focused once 设置 shows
   const goalRef = useRef<HTMLTextAreaElement | null>(null);
   const [goalFocus, setGoalFocus] = useState(0);
@@ -345,24 +300,6 @@ function BotPage({ bot, page, onPage }: {
     goalRef.current.focus();
     goalRef.current.scrollIntoView?.({ block: 'center' });
   }, [goalFocus, tab]);
-  // reset the editors only when the stored values change (a refetch builds new objects
-  // with the same content, which must not wipe what the person is typing)
-  // the approved reply classes are not edited here (approve / demote, BotReplyClasses):
-  // left out of the editor, and the backend keeps them when a saved policy has none
-  const storedPolicy = bot.policy
-    ? JSON.stringify(Object.fromEntries(Object.entries(bot.policy).filter(([k]) => k !== 'auto_classes')), null, 2)
-    : '';
-  const storedPeople = (bot.watch?.people ?? []).join(', ');
-  const storedProjects = (bot.watch?.projects ?? []).join(', ');
-  useEffect(() => {
-    setGoal(bot.goal?.said ?? '');
-    setPolicyText(storedPolicy);
-    setPeople(storedPeople);
-    setProjects(storedProjects);
-    setError(null);
-    setRemoving(null);
-  }, [bot.id, bot.goal?.said, storedPolicy, storedPeople, storedProjects]);
-
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -376,29 +313,6 @@ function BotPage({ bot, page, onPage }: {
     }
   };
 
-  // what the last policy save came to, said next to its button: the page's error line is
-  // at the top, out of sight while the person edits the policy far below it
-  const [policyNote, setPolicyNote] = useState<{ saved: true } | { error: string } | null>(null);
-  const savePolicy = () => run(async () => {
-    setPolicyNote(null);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(policyText);
-    } catch {
-      setPolicyNote({ error: t('ui.BotsOverlay.policyNotJson') });
-      throw new Error(t('ui.BotsOverlay.policyNotJson'));
-    }
-    try {
-      await botsService.setPolicy(bot.id, parsed);
-    } catch (e) {
-      setPolicyNote({ error: t('ui.BotsOverlay.policyNotSaved', { reason: errorText(e) }) });
-      throw e;
-    }
-    setPolicyNote({ saved: true });
-  });
-
-  // only the person's own pause waits for them: a failing Bot tries again by itself
-  const resumable = bot.paused;
   // Pause / Resume whenever the Bot could run: a policy, a goal and an acceptance (a
   // machine that is off, or a home that cannot run it, does not take it away)
   const canPause = !!bot.policy && !!bot.goal && !!bot.accepted.at && !bot.draft;
@@ -414,17 +328,6 @@ function BotPage({ bot, page, onPage }: {
   const asks = asksOf(bot);
   // what waits for the person: first on the work page (the Inbox Bot: its 等你决定 page)
   const waitingCount = waitingOf(bot);
-  const report = bot.report;
-  // the week shown: null for this week (live), else a sent report's week (report.history)
-  const [week, setWeek] = useState<string | null>(null);
-  const history = report?.history ?? [];
-  const sent = week ? history.find((h) => h.week === week) ?? null : null;
-  // the weekly table as the backend built it (the definition's measures first, then every
-  // other measure the ledger records), or as it was sent; the page computes nothing
-  const rows = sent ? sent.rows : report?.rows ?? [];
-  const runsAt = bot.home?.accepted ? bot.home.runs_at : null;
-  const showRunsAt = !!runsAt && (runsAt !== 'local' || bot.runtime !== 'local');
-  const delegated = Object.entries(bot.delegate ?? {});
   const current = bot.current;
   const shownScripts = Object.fromEntries((current?.scripts ?? []).map((s) => [s.measure, s.sha ?? '']));
   // a script that cannot be read cannot be accepted (shown nor hashed): Accept waits
@@ -510,119 +413,26 @@ function BotPage({ bot, page, onPage }: {
       })}
     </section>
   );
-  // what a wake reads: the accepted inputs (the page's answer), not what bot.yaml names
-  const inputsHere = bot.accepted.inputs ?? bot.definition.inputs;
-  // named in bot.yaml (a session can write it) but never accepted: a wake does not read them
-  const notAccepted = bot.definition.inputs.filter((k) => !inputsHere.includes(k));
-  const offers = bot.offers ?? [];
-  const inputName = (k: string) => t(`ui.BotsOverlay.input_${k}`, { defaultValue: k });
-  const changedKinds = bot.records_changed ?? [];
-  const goalChanged = goal.trim() !== (bot.goal?.said ?? '').trim();
-  const homeReasons = unmetWords(bot.home?.unmet, bot.home?.reasons, bot.home?.home ?? bot.runtime, t);
-
   return (
     <div className={lanePage ? 'shrink-0 flex flex-col' : 'flex-1 min-h-0 flex flex-col'}
       data-testid={`bot-page-${bot.id}`} data-page={page}>
       {/* the status, only when the Bot is not simply working (the left list says that) */}
-      {bot.status !== 'idle' && (
+      {bot.status !== 'idle' && tab !== 'settings' && (
         <div className="shrink-0 flex items-center gap-2 border-b border-[var(--color-border)] px-6 py-2 text-body" data-testid="bot-status"
           style={{ background: `color-mix(in srgb, var(${STATE_TONE[bot.status] === 'neutral' ? '--color-text' : `--color-status-${STATE_TONE[bot.status]}`}) 8%, transparent)` }}>
           <StatusBadge tone={STATE_TONE[bot.status]} testid="bot-status-badge">{t(`ui.BotsOverlay.state_${bot.status}`)}</StatusBadge>
           <span className="min-w-0 truncate">{verdict}</span>
-          {(page !== 'settings' || noGoal) && (
-            <button type="button" className="btn-sm btn-ghost ml-auto shrink-0" data-testid="bot-status-settings"
-              onClick={() => { onPage('settings'); if (noGoal) setGoalFocus((n) => n + 1); }}>
-              {noGoal ? t('ui.BotsOverlay.goWriteGoal') : t('ui.BotsOverlay.goSettings')}</button>
-          )}
+          <button type="button" className="btn-sm btn-ghost ml-auto shrink-0" data-testid="bot-status-settings"
+            onClick={() => { onPage('settings'); if (noGoal) setGoalFocus((n) => n + 1); }}>
+            {noGoal ? t('ui.BotsOverlay.goWriteGoal') : t('ui.BotsOverlay.goSettings')}</button>
         </div>
       )}
       {error && <div className="shrink-0 px-6 pt-2 text-small text-[var(--color-status-error)]" role="alert" data-testid="bot-error">{error}</div>}
 
       {tab === 'report' && (
-      <div className={SCROLL_PANEL} data-testid="bot-panel-report">
-      <div className={PANEL_BODY}>
-      <section className="flex flex-col gap-2" data-testid="bot-goal">
-        <SectionLabel>{t('ui.BotsOverlay.goal')}</SectionLabel>
-        {bot.goal ? (
-          <p className="text-body border-l-2 border-[var(--color-primary)] pl-3">{bot.goal.said}</p>
-        ) : <Hint>{t('ui.BotsOverlay.noGoal')}</Hint>}
-        {/* written and changed in 设置 (the mockup's place for it) */}
-        <button type="button" className="btn-sm btn-ghost self-start" data-testid="bot-goal-edit"
-          onClick={() => { onPage('settings'); setGoalFocus((n) => n + 1); }}>
-          {bot.goal ? t('ui.BotsOverlay.changeGoalInSettings') : t('ui.BotsOverlay.goWriteGoal')}</button>
-        <p className={`text-small ${muted}`}>{t('ui.BotsOverlay.keeps', { keeps: bot.keeps })}</p>
-      </section>
-
-      <section className="flex flex-col gap-2" data-testid="bot-measures">
-        <SectionLabel right={history.length > 0 ? (
-          <select className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2 py-0.5 text-small"
-            aria-label={t('ui.BotsOverlay.reportWeekPicker')} data-testid="bot-report-week"
-            value={week ?? ''} onChange={(e) => setWeek(e.target.value || null)}>
-            <option value="">{t('ui.BotsOverlay.reportThisWeek')}</option>
-            {history.map((h) => (
-              <option key={h.week} value={h.week}>{t('ui.BotsOverlay.reportPastWeek', { week: h.week, time: fmtTs(h.until) })}</option>
-            ))}
-          </select>
-        ) : undefined}>{t('ui.BotsOverlay.measures')}</SectionLabel>
-        {sent && (
-          <p className={`text-small ${muted}`} data-testid="bot-report-sent">
-            {t('ui.BotsOverlay.reportSentAt', { time: fmtTs(sent.until), since: fmtTs(sent.since), until: fmtTs(sent.until) })}</p>
-        )}
-        {rows.length === 0 ? <Hint>{t('ui.BotsOverlay.noMeasures')}</Hint> : (
-          <table className="w-full text-body" data-testid="bot-weekly-table">
-            <thead>
-              <tr>
-                {(['measure', 'baseline', 'lastWeek', 'thisWeek', 'change'] as const).map((h) => (
-                  <th key={h} className={`${tableHeadClass} py-1.5 pr-4`}>{t(`ui.BotsOverlay.col_${h}`)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const m = r.measure;
-                const change = fmtMeasure(r.unit, r.delta, true);
-                return (
-                  <tr key={m} data-testid={`bot-measure-${m}`}>
-                    <td className="py-1.5 pr-4">
-                      <span className="flex items-center gap-3">
-                        <span className={`${r.unit ? 'text-small' : 'font-mono text-small'} w-56 truncate`} title={m}>
-                          {r.unit ? t(`ui.BotsOverlay.measure_${m}`) : m}
-                        </span>
-                        {!sent && <Sparkline values={(bot.summary.measures[m] ?? []).map((p) => p.value)} testid={`bot-measure-line-${m}`} />}
-                      </span>
-                    </td>
-                    <td className={`py-1.5 pr-4 tabular-nums ${r.baseline === null ? muted : ''}`}>
-                      {r.baseline === null ? t('ui.BotsOverlay.noBaseline') : fmtMeasure(r.unit, r.baseline)}
-                    </td>
-                    <td className="py-1.5 pr-4 tabular-nums">{fmtMeasure(r.unit, r.last_week)}</td>
-                    <td className="py-1.5 pr-4 tabular-nums font-semibold">{fmtMeasure(r.unit, r.this_week)}</td>
-                    <td className={`py-1.5 tabular-nums ${TREND_CLASS[r.trend ?? 'none']}`} data-testid={`bot-measure-change-${m}`}>
-                      {r.delta !== null && r.compare === 'last_week' ? t('ui.BotsOverlay.vsLastWeek', { delta: change }) : change}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-        {report && !sent && (
-          <p className={`text-small ${muted}`} data-testid="bot-report">
-            {t('ui.BotsOverlay.reportWeek', {
-              wakes: report.wakes.quiet + report.wakes.done + report.wakes.failed,
-              drafts: report.drafts, messages: report.messages, digests: report.digests,
-            })}
-            {report.wakes.failed > 0 && ` ${t('ui.BotsOverlay.reportFailed', { count: report.wakes.failed })}`}
-          </p>
-        )}
-        {/* a review Bot's reviews, on their own line (backend report.reviews) */}
-        {report && !sent && report.reviews && (isReviewBot(bot) || report.reviews.reviewed > 0) && (
-          <p className={`text-small ${muted}`} data-testid="bot-report-reviews">
-            {t('ui.BotsOverlay.reportReviews', report.reviews)}
-          </p>
-        )}
-      </section>
-      </div>
-      </div>
+        <div className={SCROLL_PANEL} data-testid="bot-panel-report">
+          <BotReportPanel bot={bot} t={t} onWriteGoal={() => { onPage('settings'); setGoalFocus((n) => n + 1); }} />
+        </div>
       )}
 
       {tab === 'decide' && (
@@ -669,194 +479,8 @@ function BotPage({ bot, page, onPage }: {
 
       {tab === 'settings' && (
         <div className={SCROLL_PANEL} data-testid="bot-panel-settings">
-          <div className={PANEL_BODY}>
-          {/* the goal first: a Bot without one never wakes (design §2.2, the mockup's 设置) */}
-          <section className="flex flex-col gap-2" data-testid="bot-settings-goal">
-            <SectionLabel>{t('ui.BotsOverlay.goal')}</SectionLabel>
-            {bot.goal ? (
-              <p className="text-body border-l-2 border-[var(--color-primary)] pl-3" data-testid="bot-goal-current">{bot.goal.said}</p>
-            ) : <Hint testid="bot-goal-none">{t('ui.BotsOverlay.noGoal')}</Hint>}
-            <textarea ref={goalRef} className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-body" rows={2}
-              value={goal} onChange={(e) => setGoal(e.target.value)} aria-label={t('ui.BotsOverlay.goal')} data-testid="bot-goal-input" />
-            <button type="button" className="btn-sm btn-primary self-start" disabled={busy || !goal.trim() || !goalChanged}
-              data-testid="bot-goal-save" onClick={() => run(() => botsService.setGoal(bot.id, goal))}>
-              {bot.goal ? t('ui.BotsOverlay.changeGoal') : t('ui.BotsOverlay.saveGoal')}</button>
-          </section>
-          {canPause && (
-            // pause / resume: here since the status line shows only when something is off
-            <div className="flex items-center gap-3" data-testid="bot-pause">
-              <span className="text-body flex-1">{verdict}</span>
-              <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid="bot-pause-toggle"
-                onClick={() => run(() => botsService.setPaused(bot.id, !resumable))}>
-                {resumable ? t('ui.BotsOverlay.resume') : t('ui.BotsOverlay.pause')}
-              </button>
-            </div>
-          )}
-          {/* what it published in the person's name, beside Pause: what stops it */}
-          {isReviewBot(bot) && <PublishedComments bot={bot} t={t} />}
-          {bot.status === 'changed' && (
-            <section className="flex flex-col gap-2 rounded-lg p-3" data-testid="bot-records-changed"
-              style={{ background: 'color-mix(in srgb, var(--color-status-error) 8%, transparent)' }}>
-              <SectionLabel>{t('ui.BotsOverlay.recordsChanged')}</SectionLabel>
-              <p className="text-body">{statusReason(bot, t)}</p>
-              <p className={`text-small ${muted}`}>{t('ui.BotsOverlay.recordsChangedHint')}</p>
-              {/* what a confirm would keep, shown whole where it is not elsewhere on the page */}
-              {changedKinds.includes('goal') && (
-                <div className="flex flex-col gap-2" data-testid="bot-changed-goal">
-                  <span className="text-small font-semibold">{t('ui.BotsOverlay.goal')}</span>
-                  <p className="text-body border-l-2 border-[var(--color-primary)] pl-3">{bot.goal?.said ?? '—'}</p>
-                  <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-body" rows={2}
-                    value={goal} onChange={(e) => setGoal(e.target.value)} aria-label={t('ui.BotsOverlay.goal')} data-testid="bot-changed-goal-input" />
-                  <button type="button" className="btn-sm btn-ghost self-start" disabled={busy || !goal.trim()} data-testid="bot-changed-goal-save"
-                    onClick={() => run(() => botsService.setGoal(bot.id, goal))}>{t('ui.BotsOverlay.saveGoal')}</button>
-                </div>
-              )}
-              {changedKinds.includes('accepted') && (
-                <div className="flex flex-col gap-1" data-testid="bot-changed-accepted">
-                  <span className="text-small font-semibold">{t('ui.BotsOverlay.sop')}</span>
-                  <pre className={pre}>{bot.accepted_sop ?? '—'}</pre>
-                  <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.changedScripts', {
-                    scripts: Object.keys(bot.accepted.scripts).join(', ') || '—',
-                    inputs: (bot.accepted.inputs ?? []).map(inputName).join(', ') || '—',
-                  })}</span>
-                </div>
-              )}
-              {changedKinds.includes('definition') && (
-                <div className="flex flex-col gap-1" data-testid="bot-changed-definition">
-                  <span className="text-small font-semibold">{t('ui.BotsOverlay.changedDefinition')}</span>
-                  <pre className={pre}>{bot.definition_text ?? '—'}</pre>
-                </div>
-              )}
-              <button type="button" className="btn-sm btn-primary self-start" disabled={busy} data-testid="bot-records-confirm"
-                onClick={() => run(() => botsService.confirmRecords(bot.id))}>{t('ui.BotsOverlay.confirmRecords')}</button>
-            </section>
-          )}
-          <BotReplyClasses classes={bot.reply_classes} sends={bot.auto_sends} busy={busy}
-            onDemote={(classId, why, send) => { void run(() => botsService.demoteClass(bot.id, classId, why, send)); }} />
-          {/* a Bot with its own work area (the Inbox) shows what it did here, by its runtime */}
-          {isInbox && wakesSection}
-          <div className="flex flex-col gap-1" data-testid="bot-runtime">
-            <SectionLabel>{t('ui.BotsOverlay.runtime')}</SectionLabel>
-            <span className="font-mono text-small">{bot.runtime || '—'}</span>
-            {showRunsAt && (
-              <span className={`text-small ${muted}`} data-testid="bot-runs-at">{t('ui.BotsOverlay.runsAt', { place: placeLabel(runsAt, t) })}</span>
-            )}
-            {homeReasons.map((r) => (
-              <span key={r} className="text-small text-[var(--color-status-error)]" data-testid="bot-unmet-need">{r}</span>
-            ))}
-            {delegated.map(([step, places]) => (
-              <span key={step} className={`text-small ${muted}`} data-testid={`bot-delegate-${step}`}>
-                {t(`ui.BotsOverlay.delegate_${step}`, { places: places.map((pl) => placeLabel(pl, t)).join(', ') })}
-              </span>
-            ))}
-            {/* the inputs the person accepted, each one taken away here after a confirmation
-                (never the last: that is Pause; never the Inbox Bot's Inbox: that Bot is the
-                Inbox); their channels are on the Sources page */}
-            <ul className="flex flex-col gap-1" data-testid="bot-inputs">
-              {inputsHere.map((k) => (
-                <li key={k} className="flex flex-wrap items-center gap-3 text-small" data-testid={`bot-input-${k}`}>
-                  <span className="min-w-0 flex-1">{inputName(k)}</span>
-                  {removing === k ? (
-                    <span className="flex items-center gap-2" data-testid={`bot-input-remove-ask-${k}`}>
-                      <span>{t('ui.BotsOverlay.removeInputAsk', { input: inputName(k) })}</span>
-                      <button type="button" className="btn-sm btn-danger" disabled={busy} data-testid={`bot-input-remove-confirm-${k}`}
-                        onClick={() => { setRemoving(null); void run(() => botsService.removeInput(bot.id, k)); }}>
-                        {t('ui.BotsOverlay.removeInput')}</button>
-                      <button type="button" className="btn-sm btn-ghost" data-testid={`bot-input-remove-cancel-${k}`}
-                        onClick={() => setRemoving(null)}>{t('ui.BotsOverlay.cancel')}</button>
-                    </span>
-                  ) : !(isInbox && k === 'inbox') && (
-                    <button type="button" className="btn-sm btn-ghost" disabled={busy || inputsHere.length < 2}
-                      title={inputsHere.length < 2 ? t('ui.BotsOverlay.lastInput') : undefined}
-                      data-testid={`bot-input-remove-${k}`}
-                      onClick={() => setRemoving(k)}>{t('ui.BotsOverlay.removeInput')}</button>
-                  )}
-                </li>
-              ))}
-              {notAccepted.map((k) => (
-                <li key={k} className="flex flex-wrap items-center gap-3 text-small" data-testid={`bot-input-unaccepted-${k}`}>
-                  <span className={`min-w-0 flex-1 ${muted}`}>{t('ui.BotsOverlay.inputNotAccepted', { input: inputName(k) })}</span>
-                  {offers.includes(k) && (
-                    <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-add-${k}`}
-                      onClick={() => run(() => botsService.addInput(bot.id, k))}>{t('ui.BotsOverlay.addInput', { input: inputName(k) })}</button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {offers.filter((k) => !notAccepted.includes(k)).map((k) => (
-              <div key={k} className="flex flex-col gap-1" data-testid={`bot-offer-${k}`}>
-                <span className={`text-small ${muted}`}>{t(`ui.BotsOverlay.addHint_${k}`, { defaultValue: '' })}</span>
-                <button type="button" className="btn-sm btn-ghost self-start" disabled={busy} data-testid={`bot-add-${k}`}
-                  onClick={() => run(() => botsService.addInput(bot.id, k))}>{t('ui.BotsOverlay.addInput', { input: inputName(k) })}</button>
-              </div>
-            ))}
-            <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.triggers', {
-              triggers: bot.definition.triggers.map((x) => (x.kind === 'timer' ? x.value : `${x.value} ↯`)).join(', '),
-            })}</span>
-            {bot.definition.problems.map((p) => <span key={p} className="text-small text-[var(--color-status-error)]">{p}</span>)}
-          </div>
-          <div className="flex flex-col gap-1" data-testid="bot-policy">
-            <SectionLabel>{t('ui.BotsOverlay.policy')}</SectionLabel>
-            {bot.policy ? (
-              <table className="text-small">
-                <tbody>
-                  {Object.entries(bot.policy.act).map(([a, mode]) => (
-                    <tr key={a}><td className="font-mono pr-4">{a}</td><td>{t(`ui.BotsOverlay.mode_${mode}`)}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : <Hint>{t('ui.BotsOverlay.noPolicy')}</Hint>}
-            <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 font-mono text-small" rows={8}
-              value={policyText} onChange={(e) => setPolicyText(e.target.value)} aria-label={t('ui.BotsOverlay.policy')} data-testid="bot-policy-input" />
-            <button type="button" className="btn-sm btn-ghost self-start" disabled={busy || !policyText.trim()} data-testid="bot-policy-save"
-              onClick={() => { void savePolicy(); }}>{t('ui.BotsOverlay.savePolicy')}</button>
-            {policyNote && ('error' in policyNote
-              ? <span className="text-small text-[var(--color-status-error)]" data-testid="bot-policy-note">{policyNote.error}</span>
-              : <span className={`text-small ${muted}`} data-testid="bot-policy-note">{t('ui.BotsOverlay.policySaved')}</span>)}
-          </div>
-          <div className="flex flex-col gap-1" data-testid="bot-watch">
-            <SectionLabel>{t('ui.BotsOverlay.watch')}</SectionLabel>
-            <span className={`text-small ${muted}`}>{t('ui.BotsOverlay.watchHint')}</span>
-            <input className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-small"
-              value={people} onChange={(e) => setPeople(e.target.value)} aria-label={t('ui.BotsOverlay.watchPeople')}
-              placeholder={t('ui.BotsOverlay.watchPeople')} data-testid="bot-watch-people" />
-            <input className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-small"
-              value={projects} onChange={(e) => setProjects(e.target.value)} aria-label={t('ui.BotsOverlay.watchProjects')}
-              placeholder={t('ui.BotsOverlay.watchProjects')} data-testid="bot-watch-projects" />
-            <button type="button" className="btn-sm btn-ghost self-start" disabled={busy} data-testid="bot-watch-save"
-              onClick={() => run(() => botsService.setWatch(bot.id, { people: splitNames(people), projects: splitNames(projects) }))}>
-              {t('ui.BotsOverlay.saveWatch')}</button>
-          </div>
-          <div className="flex flex-col gap-2" data-testid="bot-accepted">
-            <SectionLabel>{t('ui.BotsOverlay.sop')}</SectionLabel>
-            <span className={`text-small ${muted}`}>{bot.accepted.at ? t('ui.BotsOverlay.acceptedAt', { time: fmtTs(bot.accepted.at) }) : t('ui.BotsOverlay.notAccepted')}</span>
-            {/* what Accept accepts, as it is on disk now: the SOP and every measure script */}
-            {current && current.sop.sha && current.sop.sha !== bot.accepted.sop_sha && bot.accepted.sop_sha && (
-              <span className="text-small text-[var(--color-status-warning)]" data-testid="bot-sop-differs">{t('ui.BotsOverlay.sopDiffers')}</span>
-            )}
-            {current && (
-              <pre className={pre} data-testid="bot-current-sop">{current.sop.text ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-            )}
-            {(current?.scripts ?? []).map((s) => (
-              <div key={s.measure} className="flex flex-col gap-1">
-                <span className="font-mono text-small">{s.measure}</span>
-                <pre className={pre} data-testid={`bot-current-script-${s.measure}`}>{s.code ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-              </div>
-            ))}
-            {(current?.scripts ?? []).length > 0 && <SandboxNote sandbox={bot.measure_sandbox} t={t} />}
-            {current?.method && (
-              <div className="flex flex-col gap-1">
-                <span className="font-mono text-small">{t('ui.BotDrafts.method', { name: current.method.name })}</span>
-                <pre className={pre} data-testid="bot-current-method">{current.method.text ?? current.method.why ?? t('ui.BotsOverlay.sopUnreadable')}</pre>
-              </div>
-            )}
-            <button type="button" className="btn-sm btn-ghost self-start" data-testid="bot-accept"
-              disabled={busy || !current?.sop.sha || !scriptsReadable}
-              onClick={() => run(() => botsService.accept(bot.id, { sop_sha: current?.sop.sha ?? '', scripts: shownScripts,
-                ...(current?.method?.sha ? { method_sha: current.method.sha } : {}) }))}>
-              {t('ui.BotsOverlay.accept')}</button>
-          </div>
-          </div>
+          <BotSettingsPanel bot={bot} busy={busy} run={run} goalRef={goalRef} verdict={verdict}
+            canPause={canPause} isInbox={isInbox} wakes={isInbox ? wakesSection : null} t={t} />
         </div>
       )}
     </div>
@@ -1010,7 +634,7 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
   const closeTracked = (item: string) => closeOpen(() => botsService.closeTracked(INBOX_BOT, item));
 
   const pageLabel = (p: BotPageKey) => (isLane(p) ? t(`ui.InboxOverlay.tabs.${p}`)
-    : t(`ui.BotsOverlay.${p === 'decide' ? 'page_decide' : `tab_${p}`}`));
+    : p === 'decide' ? t('ui.BotsOverlay.page_decide') : t(`ui.BotsOverlay.tab_${p}`));
   const inboxName = card && isInbox ? card.name : t('ui.navTable.inbox');
   const crumbs: Crumb[] | null = inputsPage ? [{ label: t('ui.BotsOverlay.inputsPage'), testid: 'bots-crumb-page' }]
     : addPage ? [{ label: t('ui.BotDrafts.addBotTitle'), testid: 'bots-crumb-page' }]

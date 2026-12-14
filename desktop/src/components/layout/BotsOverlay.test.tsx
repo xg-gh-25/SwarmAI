@@ -151,9 +151,10 @@ describe('BotsOverlay', () => {
     await openTab('settings');
     const settings = within(page).getByTestId('bot-panel-settings');
     expect(within(page).queryByTestId('bot-setup')).toBeNull();
-    expect(within(settings).getByTestId('bot-runtime').textContent).toContain('local');
-    expect(within(settings).getByTestId('bot-policy').textContent).toContain('send_reply');
-    expect(within(settings).getByTestId('bot-policy').textContent).toContain('prepares it for you');
+    expect(within(settings).getByTestId('bot-runtime').textContent).toContain('this machine');
+    // one switch per action, in words: sending a reply in your name asks you first
+    expect(within(settings).getByTestId('bot-policy').textContent).toContain('Send replies in your name');
+    expect(within(settings).getByTestId('bot-act-send_reply').getAttribute('data-mode')).toBe('person');
     expect(within(settings).getByTestId('bot-watch')).toBeTruthy();
     expect(within(settings).getByTestId('bot-accepted')).toBeTruthy();
 
@@ -274,26 +275,28 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox-bot');
     await openTab('report');
+    const value = (m: string) => within(page).getByTestId(`bot-measure-value-${m}`).textContent;
+    const change = (m: string) => within(page).getByTestId(`bot-measure-change-${m}`);
     const cells = (m: string) => Array.from(within(page).getByTestId(`bot-measure-${m}`).querySelectorAll('td'))
       .map((td) => td.textContent);
-    // measure | baseline | last week | this week | change
-    expect(cells('handled_by_hand_share')).toEqual(['Handled by hand (no Bot draft)', '90%', '70%', '60%', '-30%']);
-    expect(within(page).getByTestId('bot-measure-change-handled_by_hand_share').className).toContain('--color-status-success');
-    // no baseline: said, and the change is against last week, said too
-    const stored = cells('stored_p90_s');
-    expect(stored[1]).toBe('No baseline');
-    expect(stored.slice(2, 4)).toEqual(['13 min', '14 min']);
-    expect(stored[4]).toBe('+60 s vs last week');
-    expect(within(page).getByTestId('bot-measure-change-stored_p90_s').className).toContain('--color-status-error');
+    // the first two measures are big numbers, each with its change in words
+    expect(within(page).getAllByTestId(/^bot-measure-value-/).map((x) => x.getAttribute('data-testid')))
+      .toEqual(['bot-measure-value-handled_share', 'bot-measure-value-handled_by_hand_share']);
+    expect(value('handled_by_hand_share')).toBe('60%');
+    expect(change('handled_by_hand_share').textContent).toBe('-30% vs baseline');
+    expect(change('handled_by_hand_share').className).toContain('--color-status-success');
+    // a script measure: its own name, its raw value, no colour, its line beside it
+    expect(value('handled_share')).toBe('0.20');
+    expect(change('handled_share').textContent).toBe('+0.13 vs baseline');
+    expect(change('handled_share').className).not.toContain('--color-status-');
+    // the others in the table: measure | this week | last week | baseline | change
+    expect(cells('stored_p90_s')).toEqual(['Arrival → in the Inbox (p90)', '14 min', '13 min', 'No baseline', '+1 min vs last week']);
+    expect(change('stored_p90_s').className).toContain('--color-status-error');
     // within the grey band: muted, neither colour
-    const same = within(page).getByTestId('bot-measure-change-sent_unedited_share').className;
-    expect(same).not.toContain('--color-status-');
+    expect(change('sent_unedited_share').className).not.toContain('--color-status-');
     expect(cells('sent_unedited_share')[2]).toBe('—');
     // nothing measured yet
-    expect(cells('misrouted').slice(1)).toEqual(['No baseline', '—', '—', '—']);
-    // a script measure: raw values, no colour, its line beside the name
-    expect(cells('handled_share').slice(1)).toEqual(['0.07', '—', '0.20', '+0.13']);
-    expect(within(page).getByTestId('bot-measure-change-handled_share').className).not.toContain('--color-status-');
+    expect(cells('misrouted').slice(1)).toEqual(['—', '—', 'No baseline', '—']);
   });
 
   it('shows every recorded measure with its label and the week in one sentence', async () => {
@@ -310,9 +313,7 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     expect(within(page).getByTestId('bot-measure-sent_unedited_share').textContent).toContain('52%');
     // a script measure keeps its raw value
     expect(within(page).getByTestId('bot-measure-handled_share').textContent).toContain('0.20');
-    const report = within(page).getByTestId('bot-report');
-    expect(report.textContent).toContain('This week — wakes: 6, drafts prepared: 1, messages to you: 0');
-    expect(report.textContent).toContain('1 wake failed.');
+    expect(within(page).getByTestId('bot-report').textContent).toBe('This week: woke 6 times (1 failed), drafted 1 reply.');
   });
 
   it('saves the watch list from the setup', async () => {
@@ -321,13 +322,18 @@ describe('BotsOverlay — the Inbox Bot (B3)', () => {
     svc.setWatch.mockResolvedValue(undefined);
     renderBots();
     await openTab('settings');
+    // each name is a chip; one added in its box is saved at once, beside the others
     const people = await screen.findByTestId('bot-watch-people') as HTMLInputElement;
-    expect(people.value).toBe('Sam');
-    fireEvent.change(people, { target: { value: 'Sam, U0LEE0004' } });
+    expect(screen.getByTestId('bot-watch-people-Sam')).toBeTruthy();
+    fireEvent.change(people, { target: { value: 'U0LEE0004, Sam' } });
+    fireEvent.keyDown(people, { key: 'Enter' });
+    await waitFor(() => expect(svc.setWatch).toHaveBeenCalledWith('inbox-bot', { people: ['Sam', 'U0LEE0004'], projects: [] }));
     fireEvent.change(screen.getByTestId('bot-watch-projects'), { target: { value: 'Alpha' } });
-    fireEvent.click(screen.getByTestId('bot-watch-save'));
-    await waitFor(() => expect(svc.setWatch).toHaveBeenCalledWith('inbox-bot',
-      { people: ['Sam', 'U0LEE0004'], projects: ['Alpha'] }));
+    fireEvent.click(screen.getByTestId('bot-watch-add-projects'));
+    await waitFor(() => expect(svc.setWatch).toHaveBeenLastCalledWith('inbox-bot', { people: ['Sam'], projects: ['Alpha'] }));
+    // one taken away the same way
+    fireEvent.click(screen.getByTestId('bot-watch-remove-people-Sam'));
+    await waitFor(() => expect(svc.setWatch).toHaveBeenLastCalledWith('inbox-bot', { people: [], projects: [] }));
   });
 });
 
@@ -394,8 +400,9 @@ describe('BotsOverlay — what waits for the person', () => {
     svc.confirmRecords.mockResolvedValue(undefined);
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox-bot');
-    expect(within(page).getByTestId('bot-status-badge').getAttribute('data-tone')).toBe('error');
     expect(screen.getByTestId('bots-page-settings').getAttribute('aria-current')).toBe('page');
+    // its state in 运行, in red (the status line is not repeated on 设置)
+    expect(within(page).getByTestId('bot-run-state').getAttribute('style')).toContain('--color-status-error');
     const block = within(page).getByTestId('bot-records-changed');
     expect(block.textContent).toContain('its policy');
     // what to look at is right below it: the policy

@@ -37,6 +37,9 @@ describe('ui.* locale keys', () => {
   it('every ui.* key is read by a source file', () => {
     const code = sources(SRC).join('\n');
     const families = new Set(Array.from(code.matchAll(/(ui\.[A-Za-z0-9_]+\.[A-Za-z0-9_]*)\$\{/g), (m) => m[1]));
+    // a family with no name part (`ui.X.${...}`) would count every key of ui.X as read:
+    // name the family (`ui.X.tab_${...}`) or read each key whole
+    expect([...families].filter((f) => f.endsWith('.'))).toEqual([]);
     const ui = (en as Record<string, unknown>).ui as Record<string, unknown>;
     const keys = leaves(ui, 'ui.');
     expect(keys.length).toBeGreaterThan(1000); // the namespace was read at all

@@ -128,6 +128,9 @@ describe('the goal is written and changed in Settings (fix 1)', () => {
     renderBots();
     fireEvent.click(await screen.findByTestId('bots-page-settings'));
     expect((await screen.findByTestId('bot-goal-current')).textContent).toBe(INBOX_BOT.goal!.said);
+    // the goal is shown; 修改 opens its box with it in
+    expect(screen.queryByTestId('bot-goal-input')).toBeNull();
+    fireEvent.click(screen.getByTestId('bot-goal-edit-open'));
     const input = screen.getByTestId('bot-goal-input') as HTMLTextAreaElement;
     expect(input.value).toBe(INBOX_BOT.goal!.said);
     const save = screen.getByTestId('bot-goal-save') as HTMLButtonElement;
@@ -314,9 +317,11 @@ describe('a Bot whose machine is off (fix 8)', () => {
         reasons: ['Cloud Desktop office does not answer now'], checked_at: 1764400000 } };
     serve(off);
     renderBots({ target: { bot: 'mail-bot', tab: 'settings' } });
-    const strip = await screen.findByTestId('bot-status');
-    expect(within(strip).getByTestId('bot-status-badge').textContent).toBe("Can't run now");
-    expect(strip.textContent).toContain('Cloud Desktop office cannot run it now: Cloud Desktop office does not answer now');
+    // on 设置 the state and its reason are in 运行 (the status line is not repeated there)
+    const running = await screen.findByTestId('bot-pause');
+    expect(screen.queryByTestId('bot-status')).toBeNull();
+    expect(within(running).getByTestId('bot-run-state').textContent).toBe("● Can't run now");
+    expect(running.textContent).toContain('Cloud Desktop office cannot run it now: Cloud Desktop office does not answer now');
     expect(screen.getByTestId('bot-pause-toggle').textContent).toBe('Pause');
     expect(screen.getByTestId('bots-row-dot-mail-bot').getAttribute('aria-label')).toBe("Can't run now");
   });
@@ -331,9 +336,9 @@ describe('reasons in the page’s language (fix 9)', () => {
         last_change: { change: 'demoted', why: 'you recalled an automatic reply', why_code: 'recalled', at: '2026-11-28T08:00:00+00:00', by: 'person' } }] };
     serve(paused);
     renderBots({ target: { bot: 'mail-bot', tab: 'settings' } });
-    expect((await screen.findByTestId('bot-status')).textContent).toContain('你暂停了它');
+    expect((await screen.findByTestId('bot-pause')).textContent).toContain('你暂停了它');
     expect(screen.getByTestId('bot-class-demoted-c1').textContent).toContain('你撤回了一条自动回复');
-    expect(screen.getByTestId('bot-status').textContent).not.toContain('you paused it');
+    expect(screen.getByTestId('bot-pause').textContent).not.toContain('you paused it');
     cleanup();
     bots.list.mockRejectedValue(new ApiError({ code: 'x', message: 'x' } as never, 422));
     renderBots();
