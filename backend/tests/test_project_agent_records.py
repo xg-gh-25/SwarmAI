@@ -74,9 +74,9 @@ def test_the_fetch_summarises_with_the_rows_agent(monkeypatch, tmp_path):
     seen = {}
     real = sor.summarize
 
-    def spy(body, has_more=False, agent=None, dispatch_id=None):
+    def spy(body, has_more=False, agent=None, dispatch_id=None, check_records=None):
         seen["agent"], seen["dispatch_id"] = agent, dispatch_id
-        return real(body, has_more, agent, dispatch_id)
+        return real(body, has_more, agent, dispatch_id, check_records)
     monkeypatch.setattr(sor, "summarize", spy)
     import httpx
     import core.swarm_out as so
