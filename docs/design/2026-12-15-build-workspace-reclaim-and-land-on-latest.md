@@ -82,6 +82,26 @@ workspace:
 - fetch 失败、主 checkout 有上游没有的提交、或者不满足条件时，照现在的做法以主 checkout 的 HEAD 为准，并在 `next` 里说明原因。rebase 冲突时走已有的 `merge_conflict` 路径。
 - 实现时要先核对：在已有的"主 checkout 落后"路径上，LG-4 的 `landing_bases` 和 `run_bases`（`checks.py:653-663`）是怎么对上的；新的 `onto` 也要按同一个规则对上。
 
+### 2.5 本机原生改动（session worktree）：落地时同样以最新的上游为准（所有者 2026-12-15 追加）
+
+本机的原生改动是最常用的一条路径，规则和 §2.2 一致，但不设关口：
+- `session_worktree land` 在检查完没有未提交改动之后，调用 `upstream_start.landing_point`：fetch 一次，判断能不能用上游的最新提交。条件和 §2.2 相同：
+  - 主 checkout 在它的分支上，不在任何操作中；
+  - 主 checkout 只是落后，没有上游没有的提交；
+  - fetch 成功；
+  - 不在 Hive 上。
+- 能用时，rebase 的目标就是上游的最新提交，而不是落后的本地 main。分支已经包含这个提交时，不做 rebase。之后 `merge --ff-only` 一步就把人的 checkout 快进到落地后的提交。revert 检查用这个目标。"main 在落地过程中被移动过"的检查，比的是开始时记下的本地 main，而不是这个目标。
+- 不能用时，行为和现在一样，输出里写明原因（`upstream`）。
+- **重新构建的提示**（不拦截）：rebase 带进来的上游提交如果改到了这次改动自己的文件，并且这个 session worktree 有构建目录，`land` 的输出里就写明这些文件和构建目录，并说明"SHIP 发 CR 之前，在这里重新构建"。没有改到，就按 E2 不要求。
+- 冲突时照现在的做法中止 rebase，说明冲突的文件，main 不动。
+
+测试（每条都做 mutation check）：
+- 上游改的是别的文件：落地到上游的最新提交之上，人的 checkout 停在落地后的提交，没有重建提示。
+- 上游改了这次改动的文件、但没有冲突，并且有构建目录：有重建提示，列出那些文件。
+- 下面这些情况，行为和现在一样，并写明原因：fetch 失败；main 有自己的提交；在 Hive 上。
+- 冲突：main 不动，worktree 回到原样。
+- 现有的 session_worktree 测试全绿。
+
 ### 2.3 Hive 原生任务：这一版不追上游
 
 r1 让 `task_checks run` 在 clone 都已提交干净时自己 fetch 并 rebase。审查对照代码，否定了这个做法：
