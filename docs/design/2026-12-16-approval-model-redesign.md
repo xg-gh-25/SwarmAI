@@ -3,7 +3,7 @@ title: 审批模型重设计 — 人只被问一张固定的小清单；其余�
 created: 2026-12-16
 updated: 2026-12-16
 project: SwarmAI
-status: 已定 r3（D1 接受；会话信任不做；补齐 P7 三处：代码托管、受保护目录、全部问人的门）
+status: 已定 r4（D1 接受；会话信任不做；补齐 P7：代码托管、受保护目录；Bot 不另设权限）
 supersedes-direction-of: docs/design/2026-10-26-approval-prompt-false-positives.md, docs/design/2026-11-25-approval-prompt-false-positives-r2.md
 ---
 
@@ -78,13 +78,14 @@ supersedes-direction-of: docs/design/2026-10-26-approval-prompt-false-positives.
 | 6 | 删除或移走整个 Brain / store 根 | `rm` / `mv` 的字面目标是 `Projects/<Brain>`、`Projects`、`Knowledge`、`Knowledge/Library`、`.context` |
 | 7 | 系统级危险命令 | 默认 pattern（`sudo`、`chmod 777`、`kill -9`、`curl\|sh`、`mkfs`、`dd if=`、`> /dev/<disk>`、fork bomb）+ 用户在 `dangerous_commands.json` 自加的 |
 | 8 | 消耗一次 Pipeline v1 人工授权 | `v1_authorization`（不变） |
-| 9 | 改只有人能改的设置 | `bot_change_gate`（Bot 策略等，不变） |
 
 第 2、3 项的具体命令由**代码托管 profile 声明**（已有机制，声明一个仓库怎么交付）：每份 profile 列出它那个 CLI 的删除、可见性、转移、协作者动词。
 产品自带 GitHub 那份（`gh <noun> delete` / `delete-asset`、`gh api -X DELETE`、`gh repo edit --visibility`、`gh api` 写 `visibility=` 或路径含 `collaborators` / `transfer`，即今天的代码），
 GitLab、内部代码托管各自声明，不在 gate 里硬写。
 
-这张表是**所有会问人的门的全集**：`dangerous_command_gate`、`external_approval_gate`、`bot_change_gate` 之外，不再有别的门弹审批卡。清单外不问人。和今天相比，`gh api -X PUT/PATCH` 的其余路径（环境配置、告警状态等）不再问：它们改的是可再改回的配置。
+这张表是**所有会问人的门的全集**：`dangerous_command_gate` 与 `external_approval_gate` 之外，不再有别的门弹审批卡。清单外不问人。
+
+**Bot 不另设权限（XG 2026-12-16）。** Bot 是 SwarmAI 内置的、代表人做事的会话，直接继承这张清单和 L1/L2，不再有自己的一套。唯一和人工会话不同的事实是没人看着：它碰到清单项时没人能点卡片，于是像今天任何无人值守的会话一样被拒绝，或把那一步留成草稿给人。这不是 Bot 的规则，是无人值守会话的既有行为。和今天相比，`gh api -X PUT/PATCH` 的其余路径（环境配置、告警状态等）不再问：它们改的是可再改回的配置。
 命令解析不了时，只有字面出现上面某个签名才按命中处理（今天 `_IRREVERSIBLE_FALLBACK_RE` 的做法）。
 
 卡片说人话：做什么、对哪个目标、能不能撤回。按钮只有"拒绝 / 批准"，每次都问：清单项一周不到一次（8 周回放约 6 次），记忆和会话信任不值得它们的机制。
@@ -139,6 +140,7 @@ shim 只管 agent 直接调用的那一层：父进程是 git（`GIT_INDEX_FILE`
 | 发布类 | 只对派发任务保留 | 对所有会话问（§3.1 第 4 项） |
 | `external_approval_gate`、默认 pattern、v1 | 问 | 不变 |
 | 只拒绝 agent 的 gate（`run_owner_gate` 等） | 拒 | 不动 |
+| Bot 权限层：policy 的 `read` / `act` / `escalate`、权限阶梯 `auto_classes`、Brain 对 Bot 的可见性、`own_changes`、`bot_change_gate` 与 `bots change` | 问 / 由人在 Bot 页设置 | 删除；Bot 用同一张清单（§3.1） |
 
 **Hive**：`rm_unresolved_target` 与两条 discard 规则属于 `hive_local` 类（`approval_class.py:63-66`），今天由派发方 agent 回答。
 Hive 上同样装 shim，这些等待随之消失，结论变成确定的"放行 / 拒绝"。§3.1 清单在 pinned 会话上照旧立刻拒绝。
@@ -158,6 +160,8 @@ Hive 上同样装 shim，这些等待随之消失，结论变成确定的"放行
   不能整体删：`_known_vars` 仍服务 store 规则（`security_hooks.py:1616`），`_gate_shell_segments`、`_cd_segment_target`、`_unwrap_program`
   被 `worktree_write_gate`、`symlink_target_guard`、`disk_scan_guard`、`run_owner_gate`、`pipeline_command` 共用。
 
+**与已记录决定的冲突（以本次为准，旧决定撤销）：** Bots 设计 2026-11-27 的 policy 与权限阶梯（§6）；"每个只有人能改的设置只有一个编辑处"里的 Brain 对 Bot 可见性一项；bot-builder 技能里"提议 Brain 可见性、policy、own_changes 变更由人在卡片上批准"。Bot 量度脚本的沙箱（`bots/sandbox.py`）不在此列：它复用的是系统对无人值守代码的同一套隔离。
+
 ## 7. 验证计划与执行计划
 
 | 部分 | 内容 | 等什么 | 在哪跑 |
@@ -169,6 +173,7 @@ Hive 上同样装 shim，这些等待随之消失，结论变成确定的"放行
 | P4 | 卡片说人话；删精确命令哈希记忆 | 不等 | 并入 P3 |
 | P5 | owner 会话 OS sandbox 试运行（curl / Keychain / brazil / finch） | 不等，但最长 | 本机 |
 | P6 | 测试与探针不写生产日志（统一设 `SWARM_GATE_LOG`）；被取消的提示写日志 | 不等 | 并入 P3 |
+| P7 | Bot 权限层并入系统规则：删 §4 所列，Bot 页与 Human settings 去掉对应设置，改 bot-builder 技能 | 不等 | Hive（前后端，单独一个 run） |
 
 P0、P2a、P5 可以同时开始。
 
