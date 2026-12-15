@@ -195,7 +195,21 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
     getSession.mockRestore();
   });
 
-  it('a run that did not work is the person’s card, with what Swarm tried and its session', async () => {
+  it('a run that did not work stays Swarm’s: its row keeps Hand to Swarm and "all" includes it', async () => {
+    const failed = { ...AGENT, id: 'g4', summary: 'Canary', detail: 'Swarm tried this itself and it did not work: needs a file write',
+      dispatch: { message: 'fix the canary job', context: { kind: 'job' } },
+      auto: { state: 'failed', at: new Date().toISOString(), note: 'needs a file write', sessionId: 'sess-3' } };
+    fetchAttention.mockResolvedValue({ items: [failed], counts: { blocking: 1, review: 0, person: 0, agent: 1 } });
+    const onDispatch = vi.fn((_p: string, _o: { autoSend: boolean }) => true);
+    render(<NeedYouContent onDispatch={onDispatch} close={() => {}} />, { wrapper: wrap(freshQc()) });
+    expect(await screen.findByTestId('needs-you-calm')).toBeInTheDocument();   // nothing is the person's
+    expect(screen.getAllByTestId('needs-you-hand')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('needs-you-hand-all'));
+    const [msg] = onDispatch.mock.calls[onDispatch.mock.calls.length - 1];
+    expect(msg).toContain('fix the canary job');
+  });
+
+  it('an item handed to the person shows what Swarm’s run tried and its session', async () => {
     const failed = { ...AGENT, handler: 'person', detail: 'Swarm tried this itself and it did not work: the token expired',
       auto: { state: 'failed', at: new Date().toISOString(), note: 'the token expired', sessionId: 'sess-2' } };
     fetchAttention.mockResolvedValue({ items: [failed], counts: { blocking: 1, review: 0, person: 1, agent: 0 } });

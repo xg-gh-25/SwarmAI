@@ -119,6 +119,22 @@ gate that keeps refusing, retries exhausted) is mine to resolve or report, never
 Approval prompts for dangerous or external actions always stay. Everything else I decide,
 disclose in one line and carry on (SOUL P10).
 
+**Needs You admission — the product spends the person's attention as rarely as it can.**
+Needs You, and every item, card, badge or question that waits on the person, holds only
+what the person alone can decide: an intent only they know (what they want, their own
+text, a rule for the OS), an irreversible or off-machine act the product keeps for a
+person, their data or privacy reaching others, their sign-in, account or money, or work
+an attended Swarm session already tried and could not move (P5: it reaches the person
+once, with what was tried and the choice to make). Everything else is Swarm's: a failure
+to fix, a run to resume or redo, a result to learn from, a cleanup, a check. It is shown
+under what Swarm handles, never as the person's. A notice that asks nothing of anyone is
+no item (its own surface shows it), and neither is a choice that goes ahead on its own
+when nobody answers. Every kind of item declares its reason in code
+(`attention_authority.PERSON_KINDS`, a test keeps the table whole), and an unattended run
+that cannot finish hands its work to an attended Swarm session, not to the person.
+**Tell: I am about to put something before the person because I could not finish it, or
+to tell them about it, not because only they can decide it.**
+
 ### Fixing review findings — one spec, one pass
 Findings from any review (a gate, an expert, a reviewer sub-agent, a red test run) are never
 patched one by one as they arrive. Collect the whole round, evaluate them together, group by

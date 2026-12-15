@@ -80,7 +80,7 @@ REPO = z("ship_repo_fallback")
 DAYS_P, DAYS_O = TODO_LIFECYCLE["stale_pending_days"], TODO_LIFECYCLE["stale_overdue_days"]
 _DRIFT = [(z(f"drift_title_{k}"), f"SELF.md · {z(f'drift_tail_{k}')}",
            z("drift_detail_unrecorded" if k == "unrecorded" else "drift_detail_changed", name="SELF.md"))
-          for k in ("untouched", "edited", "unrecorded")]
+          for k in ("edited", "unrecorded")]   # an untouched copy is applied, never an item
 _DID = {sp.LIMIT: w("did_limit", n=sp.RESTARTS_PER_HOUR), sp.STOPPED_BY_PERSON: w("did_stopped_by_person"),
         sp.LOW_DISK: w("did_low_disk", gb=sp.MIN_FREE_GB), sp.MISSING: w("did_missing"),
         sp.LEAVE: w("did_leave"), sp.RUNNING: w("did_running"), sp.RESTARTED: w("did_restarted"),
@@ -105,7 +105,6 @@ def _cred(why_key, failed, last):
 #: case -> the (title, summary, detail) of each item it builds, in Chinese
 ZH = {
     "escalation_block": [(z("esc_title_block"), "Which DB to use?", "Two stores disagree.")],
-    "escalation_consult": [(z("esc_title_consult"), "Which DB to use?", "Two stores disagree.")],
     "governance_counted": [("Always X", z("gov_summary_seen", n=4), "AGENT R2")],
     "governance_untitled": [(z("gov_title_fallback", id="GC8"), z("gov_summary_repeated"), "")],
     "run_decision": [(z("run_title_decision"), "Add a flag", "")],
@@ -124,13 +123,6 @@ ZH = {
                      z("db_reason_default"))],
     "job_digest": [(z("digest_title", owner="Alpha"), "Trend scan",
                     z("digest_detail", job="Trend scan", owner="Alpha"))],
-    "local_root_one": [(z("root_title_one", brain="Alpha", name="repo0"), "repo0",
-                        z("root_detail_one", path="/src/repo0", brain="Alpha"))],
-    "local_root_many": [(z("root_title_other", brain="Alpha", n=3), "repo0, repo1, repo2",
-                         z("root_detail_other", n=3, brain="Alpha"))],
-    "local_root_more": [(z("root_title_other", brain="Alpha", n=3),
-                         z("root_summary_more", names="repo0, repo1", more=1),
-                         z("root_detail_other", n=3, brain="Alpha"))],
     "template_drift": _DRIFT,
     "brain_skill": [(z("skill_title", skill="s_ddd-x", brain="Alpha"),
                      z("skill_summary_one", brain="Alpha", skill="s_ddd-x", n=1), z("skill_detail")),

@@ -50,7 +50,7 @@ export interface NeedItem {
 }
 
 /** What waits for a person in this Brain itself, one row per kind the attention channel
- *  holds: escalations, failing jobs, newly read repositories, anything else. A Run waiting
+ *  holds: escalations, failing jobs, anything else. A Run waiting
  *  on you is not the Brain's: it is in Need You and in Pipelines / Swarm Out. The rows'
  *  counts add up to the Brain header's count (``brainPending``), so the header, the map's
  *  You and this list agree. The Project Agent never waits on the person: the agent keeps
@@ -62,7 +62,6 @@ export function needsYouItems(bySource?: Record<string, number>): NeedItem[] {
   const rest: [string, number, string, string][] = [
     ['escalations', split.escalations, `${plural(split.escalations, 'escalation')} to decide`, 'open Need You to answer'],
     ['jobs', split.jobs, plural(split.jobs, 'failing job'), 'open Need You to triage'],
-    ['repos', split.repos, 'Repositories newly read', 'the Brain started reading them; open Need You to see which'],
     ['other', split.other, plural(split.other, 'other item'), 'open Need You'],
   ];
   for (const [id, n, title, detail] of rest) if (n > 0) items.push({ kind: 'other', id, title, detail, count: n });
@@ -85,16 +84,15 @@ export interface HubSummary {
 }
 
 /** How much an open item asks of the person, most first: an escalation is
- *  blocked on them; a failing job waits for a review; a Brain being born is setup; a
- *  repository a Brain started reading is a
- *  notice. Only urgent and review carry a warm color on the Hub. */
-export type Severity = 'urgent' | 'review' | 'setup' | 'notice';
-export const SEVERITY_ORDER: Severity[] = ['urgent', 'review', 'setup', 'notice'];
+ *  blocked on them; a failing job waits for a review; a Brain being born is setup.
+ *  Only urgent and review carry a warm color on the Hub. */
+export type Severity = 'urgent' | 'review' | 'setup';
+export const SEVERITY_ORDER: Severity[] = ['urgent', 'review', 'setup'];
 
 export interface HubNeed {
   brain: string;
-  /** escalations / jobs / repos: counted per brain */
-  kind: 'escalations' | 'jobs' | 'repos';
+  /** escalations / jobs: counted per brain */
+  kind: 'escalations' | 'jobs';
   id: string;
   text: string;
   /** how many items this row stands for (a per-brain count, or 1) */
@@ -108,27 +106,24 @@ export interface HubNeed {
  *  without the split counts everything as one unnamed bucket. */
 export function pendingSplit(b: Pick<BrainSummary, 'health' | 'pendingBySource'>) {
   const by = b.pendingBySource;
-  if (!by) return { runs: 0, escalations: 0, jobs: 0, repos: 0, other: b.health?.pending ?? 0 };
+  if (!by) return { runs: 0, escalations: 0, jobs: 0, other: b.health?.pending ?? 0 };
   const runs = by.paused_run ?? 0, escalations = by.escalation ?? 0, jobs = by.job ?? 0;
-  // the repositories it started reading: one notice per Brain, however many (a notice,
-  // not a task; core/attention_authority._collect_local_roots)
-  const repos = by.local_root ?? 0;
   const total = Object.values(by).reduce((x, y) => x + y, 0);
-  return { runs, escalations, jobs, repos, other: total - runs - escalations - jobs - repos };
+  return { runs, escalations, jobs, other: total - runs - escalations - jobs };
 }
 
 /** A Brain's own waiting items: the attention channel's count without the Runs waiting
  *  on you (those are Pipelines' and Swarm Out's). */
 export function brainPending(b: Pick<BrainSummary, 'health' | 'pendingBySource'>): number {
   const s = pendingSplit(b);
-  return s.escalations + s.jobs + s.repos + s.other;
+  return s.escalations + s.jobs + s.other;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Every item across all brains that waits for a person in the Brain itself:
- *  escalations, then failing jobs and other items, then newly read repositories. Each
- *  is counted once, from the attention channel's count per source. */
+ *  escalations, then failing jobs and other items. Each is counted once, from the
+ *  attention channel's count per source. */
 export function hubNeeds(brains: BrainSummary[], _general?: GeneralBrain | null): HubNeed[] {
   const out: HubNeed[] = [];
   for (const b of brains) {
@@ -137,9 +132,8 @@ export function hubNeeds(brains: BrainSummary[], _general?: GeneralBrain | null)
       out.push({ brain: b.name, kind, id: `${b.name}-${kind}`, text, count, severity });
     if (split.escalations) row('escalations', split.escalations, 'urgent', `${plural(split.escalations, 'escalation')} to decide`);
     if (split.jobs + split.other) row('jobs', split.jobs + split.other, 'review', `${plural(split.jobs + split.other, 'other item')} in Need You`);
-    if (split.repos) row('repos', split.repos, 'notice', 'now reads new repositories');
   }
-  const order: HubNeed['kind'][] = ['escalations', 'jobs', 'repos'];
+  const order: HubNeed['kind'][] = ['escalations', 'jobs'];
   out.sort((x, y) => order.indexOf(x.kind) - order.indexOf(y.kind));
   return out;
 }
@@ -161,14 +155,13 @@ export type BrainSignalTone = Severity | 'calm';
 export interface BrainSignal { tone: BrainSignalTone; text: string; rank: number }
 
 /** The ONE most pressing thing to say about a brain on its Hub card: what blocks on the
- *  person, then what waits for a review, setup, a notice. */
+ *  person, then what waits for a review, then setup. */
 export function brainSignal(b: BrainSummary): BrainSignal {
   const split = pendingSplit(b);
   if (split.escalations) return { tone: 'urgent', rank: 0, text: `${plural(split.escalations, 'escalation')} to decide` };
   if (split.jobs + split.other) return { tone: 'review', rank: 1, text: `${plural(split.jobs + split.other, 'item')} in Need You` };
   if (b.projectAgentStatus === 'invalid') return { tone: 'review', rank: 1, text: 'Project Agent has problems' };
   if (b.setupState === 'setting-up') return { tone: 'setup', rank: 3, text: bornText(b.setupProgress, b.setupParked) };
-  if (split.repos) return { tone: 'notice', rank: 4, text: 'Reads new repositories' };
   return { tone: 'calm', rank: 5, text: '' };
 }
 

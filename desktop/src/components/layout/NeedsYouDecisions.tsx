@@ -10,15 +10,13 @@
  *   - escalation: one button per option, SwarmAI's pick primary and marked;
  *   - governance: the rule, what it was checked against, up to three evidence lines;
  *     Approve / Reject / Later;
- *   - paused_run: a decision's options (then the run's own session continues it); a
- *     stopped or idle run: Resume / Drop (confirmed). Worktree and abandoned runs: chat;
+ *   - paused_run: a decision's options (then the run's own session continues it); a run
+ *     the person stopped: Resume / Drop (confirmed). Every other run is Swarm's;
  *   - ship_hold: Let it be pushed / Revert these commits (confirmed; reverting is code
  *     work, so the choice goes to chat with the item's prompt);
  *   - job_auth: Sign in, on Settings → Swarm AWS Account (a job runs the model through
  *     that account);
- *   - todo_stale: one row per ToDo, Keep (touched) / Cancel;
- *   - local_root: one row per repository, Keep / Remove (confirmed);
- *   - template_drift, brain_skill_copy, db_recovery: NeedsYouFileDecisions.tsx.
+ *   - template_drift, db_recovery: NeedsYouFileDecisions.tsx.
  * A staged context change is StagedChanges. Every other kind keeps the chat buttons.
  *
  * Every card keeps a secondary "Ask Swarm in chat" (fills the input with the item's
@@ -32,11 +30,11 @@ import { useTranslation } from 'react-i18next';
 import type { AttentionEntry } from '../../services/attention';
 import { needsYouActions } from '../../services/needsYouActions';
 import { openSettings } from '../common/settingsEvents';
-import { MUTED, agoText } from './needYouParts';
+import { MUTED } from './needYouParts';
 import {
   AskSwarm, BTN_PRIMARY, BTN_SECONDARY, Buttons, Confirm, ErrorLine, ctxOf, list, promptOf, str, useAct,
 } from './needsYouDecideParts';
-import { DbRecoveryDecision, DriftDecision, SkillCopyDecision, fileDecides } from './NeedsYouFileDecisions';
+import { DbRecoveryDecision, DriftDecision, fileDecides } from './NeedsYouFileDecisions';
 
 export interface DecisionProps {
   it: AttentionEntry;
@@ -50,7 +48,7 @@ export interface DecisionProps {
   onClose: () => void;
 }
 
-const RUN_STATES_DECIDED = new Set(['decision', 'stopped', 'idle']);
+const RUN_STATES_DECIDED = new Set(['decision', 'stopped']);
 
 /** Whether the item is decided on its card (its kind, with the context its buttons need). */
 export function decides(it: AttentionEntry): boolean {
@@ -63,8 +61,6 @@ export function decides(it: AttentionEntry): boolean {
       return str(c.state) !== 'decision' || (!!str(c.request_id) && list(c.options).length > 0);
     case 'ship_hold': return !!str(c.repo) && !!str(c.landing);
     case 'job_auth': return !!str(c.settings_tab);
-    case 'todo_stale': return list(c.todos).length > 0;
-    case 'local_root': return !!str(c.brain) && Array.isArray(c.paths) && c.paths.length > 0;
     default: return fileDecides(it);
   }
 }
@@ -79,10 +75,7 @@ export function Decision(props: DecisionProps) {
     paused_run: () => <RunDecision {...props} ask={ask} />,
     ship_hold: () => <ShipHoldDecision {...props} ask={ask} />,
     job_auth: () => <JobAuthDecision {...props} ask={ask} />,
-    todo_stale: () => <StaleTodosDecision {...props} ask={ask} />,
-    local_root: () => <LocalRootsDecision {...props} ask={ask} />,
     template_drift: () => <DriftDecision it={it} onSend={props.onSend} ask={ask} />,
-    brain_skill_copy: () => <SkillCopyDecision it={it} ask={ask} />,
     db_recovery: () => <DbRecoveryDecision it={it} ask={ask} />,
   };
   return <div data-testid="needs-you-decision" data-kind={kind}>{body[kind]?.() ?? null}</div>;
@@ -174,7 +167,6 @@ function RunDecision({ it, ask, onContinue, onClose }: Part) {
   };
   const resume = () => {
     void run('resume', async () => {
-      if (state === 'idle') { await goOn(null, str(c.continue_prompt)); return; }  // active: only its session drives it
       const { ownerSessionId } = await needsYouActions.resumeRun(runId);
       await goOn(ownerSessionId, str(c.continue_prompt));
     });
@@ -247,78 +239,3 @@ function JobAuthDecision({ it, ask }: Part) {
     </Buttons>
   );
 }
-
-/** One row per ToDo nobody touched for long: Keep (touched, no longer stale) / Cancel. */
-function StaleTodosDecision({ it, ask }: Part) {
-  const c = ctxOf(it);
-  return (
-    <>
-      <ul className="mt-2 divide-y divide-[var(--color-border)]" data-testid="needs-you-todos">
-        {list(c.todos).map((todo) => <StaleTodoRow key={str(todo.id)} todo={todo} />)}
-      </ul>
-      <Buttons ask={ask}>{null}</Buttons>
-    </>
-  );
-}
-
-function StaleTodoRow({ todo }: { todo: Record<string, unknown> }) {
-  const { t } = useTranslation();
-  const { busy, error, run } = useAct();
-  const id = str(todo.id);
-  const ago = agoText(t, str(todo.since) || null);
-  return (
-    <li className="py-1.5" data-testid="needs-you-todo" data-id={id}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-body" title={str(todo.title)}>{str(todo.title)}</span>
-        {ago && <span className={`whitespace-nowrap text-small ${MUTED}`}>{t('needYou.decide.todo.untouched', { ago })}</span>}
-        <button type="button" className={BTN_PRIMARY} disabled={busy !== null} data-testid="needs-you-todo-keep"
-          onClick={() => { void run('keep', () => needsYouActions.keepTodo(id)); }}>{t('needYou.decide.todo.keep')}</button>
-        <button type="button" className={BTN_SECONDARY} disabled={busy !== null} data-testid="needs-you-todo-cancel"
-          onClick={() => { void run('cancel', () => needsYouActions.cancelTodo(id)); }}>{t('needYou.decide.todo.cancel')}</button>
-      </div>
-      <ErrorLine error={error} />
-    </li>
-  );
-}
-
-/** One row per repository a Brain started reading: Keep / Remove (confirmed). */
-function LocalRootsDecision({ it, ask }: Part) {
-  const c = ctxOf(it);
-  const brain = str(c.brain);
-  const paths = (Array.isArray(c.paths) ? c.paths : []).filter((p): p is string => typeof p === 'string' && !!p);
-  return (
-    <>
-      <ul className="mt-2 divide-y divide-[var(--color-border)]" data-testid="needs-you-roots">
-        {paths.map((p) => <LocalRootRow key={p} brain={brain} path={p} />)}
-      </ul>
-      <Buttons ask={ask}>{null}</Buttons>
-    </>
-  );
-}
-
-function LocalRootRow({ brain, path }: { brain: string; path: string }) {
-  const { t } = useTranslation();
-  const { busy, error, run } = useAct();
-  const [confirming, setConfirming] = useState(false);
-  const name = path.split(/[\\/]/).filter(Boolean).pop() || path;
-  return (
-    <li className="py-1.5" data-testid="needs-you-root" data-path={path}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-body" title={path}>
-          <b className="font-semibold">{name}</b> <span className={`text-small ${MUTED}`}>{path}</span>
-        </span>
-        <button type="button" className={BTN_PRIMARY} disabled={busy !== null || confirming} data-testid="needs-you-root-keep"
-          onClick={() => { void run('keep', () => needsYouActions.keepLocalRoot(brain, path)); }}>{t('needYou.decide.root.keep')}</button>
-        <button type="button" className={BTN_SECONDARY} disabled={busy !== null || confirming} data-testid="needs-you-root-remove"
-          onClick={() => setConfirming(true)}>{t('needYou.decide.root.remove')}</button>
-      </div>
-      {confirming && (
-        <Confirm testid="needs-you-root-remove" what={t('needYou.decide.root.remove')} consequence={t('needYou.decide.root.removeConfirm', { name })}
-          busy={busy !== null} onCancel={() => setConfirming(false)}
-          onConfirm={() => { void run('remove', () => needsYouActions.removeLocalRoot(brain, path)).then(() => setConfirming(false)); }} />
-      )}
-      <ErrorLine error={error} />
-    </li>
-  );
-}
-

@@ -30,8 +30,13 @@ it fixed fails again), or is still queued unchanged ``STALE_DONE_S`` later (a CD
 or ``STALE_JOB_DONE_S`` later (a job, whose next run may be up to a day away).
 ``apply_records``
 (called by ``attention_authority.collect``) shows each record on its item as ``auto``,
-and hands every item whose automatic run did not work back to the person
-(``handler = person``) with a note saying what was tried and where it stopped.
+with a note saying what was tried and where it stopped. An item whose automatic run did
+not work stays Swarm's (``handler`` stays ``agent``): an unattended run that could not
+write a file or reach a tool says what an attended Swarm session must do, which is not a
+decision of the person's (AGENT.md § Escalation, Needs You admission). A run's own words
+never hand an item to the person: a sign-in the person must renew has its own kinds,
+raised from what the code observed (a job's auth streak, an Inbox or Bot source's login,
+the SwarmAI account), not from what a model reported.
 
 State: one JSON file in the app data dir (``RECORDS_FILE``), written only by this
 module's loop (single writer; ``collect`` only reads it). A record is keyed by item id,
@@ -39,8 +44,8 @@ which names what the item is (a job, a CDF kind, a poison's reason), never one
 occurrence of it, and
 carries the item's state fingerprint (``fingerprint``: the id and its
 ``dispatch.context``, which hold kinds and ids, never text that changes by the hour) and
-that context. A new state of an item whose run did not work (or came back) stays the
-person's. The item leaving the queue does not end its record: a run's own requeue
+that context. A new state of an item whose run did not work (or came back) is never
+run again unattended: it waits for an attended Swarm session. The item leaving the queue does not end its record: a run's own requeue
 resolves a CDF event while its cause stays, the scheduler's 24-hour reset clears a
 job's streak with no good run, and a source that fails to read shows no item at all.
 A record leaves only when its item is gone and a read shows the cause fixed
@@ -74,6 +79,8 @@ RUNNING = "running"
 DONE = "done"
 FAILED = "failed"
 INTERRUPTED = "interrupted"
+#: the states after which an item is never run again unattended
+_ENDED_BADLY = (FAILED, INTERRUPTED)
 
 #: a run still going after this long never finishes: it is cancelled and failed
 HANG_GUARD_S = 2 * 60 * 60
@@ -108,7 +115,7 @@ PREAMBLE = (
     "End your reply with exactly one last line, either\n"
     "RESULT: resolved\n"
     "or\n"
-    "RESULT: not resolved — <what is wrong and what the person must do>\n\n"
+    "RESULT: not resolved — <what is wrong and what is still needed>\n\n"
     "The task:\n\n"
 )
 
@@ -219,9 +226,9 @@ def _parse_time(value: Any) -> Optional[datetime]:
 
 
 def apply_records(items: list, now: Optional[datetime] = None) -> None:
-    """Show each item's automatic-handling record on it (``item.auto``) and hand the
-    ones whose run did not work back to the person. Read-only; fail-soft."""
-    from core.attention_authority import HANDLER_AGENT, HANDLER_PERSON, handler_of
+    """Show each item's automatic-handling record on it (``item.auto``), with what was
+    tried on the ones whose run did not work (they stay Swarm's). Read-only; fail-soft."""
+    from core.attention_authority import HANDLER_AGENT, handler_of
 
     records = load_records()
     if not records:
@@ -243,9 +250,9 @@ def apply_records(items: list, now: Optional[datetime] = None) -> None:
         it.auto = {"state": state, "at": rec.get("at"), "note": note,
                    "session_id": rec.get("session_id")}
         if state in (FAILED, INTERRUPTED):
-            it.handler = HANDLER_PERSON
-            tried = f"Swarm tried this itself and it did not work: {note}" if note else \
-                "Swarm tried this itself and it did not work."
+            # the note is the run's own words (a model's report), shown as that
+            tried = (f"Swarm tried this itself and it did not work. Its run reported: {note}"
+                     if note else "Swarm tried this itself and it did not work.")
             it.detail = f"{tried}\n\n{it.detail}".strip() if it.detail else tried
 
 
@@ -413,10 +420,11 @@ async def run_pass(workspace_root: Path) -> Optional[str]:
         if rec is not None and rec.get("fingerprint") == fp:
             continue
         now = _now().isoformat()
-        if rec is not None and (rec.get("state") in (FAILED, INTERRUPTED)
+        if rec is not None and (rec.get("state") in _ENDED_BADLY
                                 or (rec.get("state") == DONE and kind in _CLEARED_BY_FIX)):
             # A new state of an item whose run did not work, or that came back after
-            # Swarm said it was fixed: it stays the person's, never a second run.
+            # Swarm said it was fixed: never a second unattended run; it waits for an
+            # attended Swarm session ("Hand to Swarm").
             note = str(rec.get("note") or "")
             if rec.get("state") == DONE:
                 note = ("Swarm said it fixed this, but it came back. "
@@ -449,7 +457,7 @@ async def _run_item(item: Any, fp: str) -> None:
         _update(key, fp, state=INTERRUPTED,
                 note="SwarmAI stopped while Swarm was working on this.")
         raise
-    except Exception as exc:  # noqa: BLE001 — recorded; the person takes the item over
+    except Exception as exc:  # noqa: BLE001 — recorded; an attended session takes it over
         logger.warning("attention_auto: %s could not be carried out", key, exc_info=True)
         state, note = FAILED, f"The automatic run could not be carried out ({type(exc).__name__})."
     _update(key, fp, state=state, note=note)

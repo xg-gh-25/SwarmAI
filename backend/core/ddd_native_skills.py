@@ -19,8 +19,10 @@ files are product text:
   ``core.ddd_native_shipped``, or the current template), line endings aside: the copy
   holds nothing of the person's and is moved into the workspace trash;
 - otherwise (a changed or extra file, a symlink) it is kept as it is, recorded once
-  here (``record_kept``) and shown as one Needs You item
-  (``attention_authority._collect_brain_skill_copies``) until the person resolves it.
+  here (``record_kept``) and shown as one Needs You item Swarm carries
+  (``attention_authority._collect_brain_skill_copies``): keeping the copy loses nothing,
+  so nothing is asked of the person; Swarm carries what is worth keeping into a skill of
+  the Brain and resolves it.
 
 Only directories whose name the product shipped as a template are looked at: a
 person's own ``s_ddd-<x>`` skill is never touched or reported. That includes the
@@ -36,10 +38,7 @@ State, in the app data dir (``ddd_native_copies.json``)::
         "differing": [<relative paths>], "reported_at": "<iso>",
         "resolved_at": null | "<iso>"}}}
 
-The person decides on the item's Needs You card (person-only routes in
-routers/ddd_brain.py: ``differences`` shows the diff, keep is ``resolve``, letting it go
-is ``let_go``, which moves the copy to the Trash), or in chat, where an agent runs the
-CLI on their yes::
+Nothing here deletes a kept copy. The CLI the agent runs::
 
     python -m core.ddd_native_skills status
     python -m core.ddd_native_skills show <brain> <skill>
@@ -348,71 +347,6 @@ def show(brain: str, skill: str) -> str:
                                                     f"{as_data(brain)}/{skill}/{as_data(rel)}")))
     out.append(f"----- end kept copy content {marker} -----")
     return "\n".join(out)
-
-
-def differences(brain: str, skill: str) -> Optional[dict[str, Any]]:
-    """What the person's Needs You card shows of the kept copy of *skill* in *brain*:
-    ``{"path", "files": [{"file", "diff" | None, "note" | None}], "changed_lines"}``, a
-    unified diff per differing file against the product's current template (a file the
-    template does not have, or that is not a regular file, gets a note instead), and how
-    many lines the diffs add or remove. None when no copy is waiting. The copy's text is
-    untrusted: the card shows it as plain text only."""
-    recs = _match(brain, skill)
-    if not recs:
-        return None
-    tdir = template_dir(skill)
-    copy = Path(recs[0]["path"])
-    files: list[dict[str, Any]] = []
-    changed = 0
-    for rel in classify_copy(copy).differing:
-        mine = copy / rel
-        theirs = tdir / rel if tdir else None
-        if mine.is_symlink() or not mine.is_file():
-            files.append({"file": rel, "diff": None, "note": "not a regular file"})
-            continue
-        b = mine.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-        if theirs is None or not theirs.is_file():
-            files.append({"file": rel, "diff": None,
-                          "note": f"not in the product's version ({len(b)} lines)"})
-            changed += len(b)
-            continue
-        a = theirs.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-        diff = "".join(difflib.unified_diff(a, b, f"product/{rel}", f"{brain}/{rel}"))
-        changed += sum(1 for line in diff.splitlines()
-                       if line[:1] in "+-" and not line.startswith(("+++ ", "--- ")))
-        files.append({"file": rel, "diff": diff, "note": None})
-    return {"path": str(copy), "files": files, "changed_lines": changed}
-
-
-def let_go(brain: str, skill: str, brain_dir: Path, *, trash: Optional[Any] = None) -> int:
-    """The person let the kept copy of *skill* in *brain* go (on its card, after a
-    confirm): the copy's directory is moved to the Trash (*trash*, default
-    ``send2trash``), never unlinked, then the record is resolved so the item goes.
-    Only a directory named *skill* (a template the product shipped) inside *brain_dir*,
-    the Brain's own folder, is moved: the record sits in a file an agent can write, so a
-    planted path is never trashed. Returns how many copies were moved (0: nothing
-    waiting). A copy that cannot be trashed raises and stays in place, its record still
-    pending."""
-    if trash is None:
-        from send2trash import send2trash as trash
-    root = Path(brain_dir).resolve()
-    moved: list[str] = []
-    for rec in _match(brain, skill):
-        copy = Path(rec["path"])
-        if copy.is_symlink() or not copy.is_dir() or copy.name != skill \
-                or skill not in shipped_names() or root not in copy.resolve().parents:
-            continue
-        trash(str(copy))
-        moved.append(rec["path"])
-    if moved:
-        # by key: pending() no longer lists a copy whose directory is gone
-        with md_lock(_state_path()):
-            kept = _load()
-            for key in moved:
-                if key in kept and not kept[key].get("resolved_at"):
-                    kept[key]["resolved_at"] = _now()
-            _save(kept)
-    return len(moved)
 
 
 def main(argv: Optional[list[str]] = None) -> int:

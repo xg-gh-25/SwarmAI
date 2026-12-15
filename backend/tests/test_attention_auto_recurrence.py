@@ -157,7 +157,7 @@ def test_five_events_of_one_cause_start_one_run(auto, tmp_path, outcome):
     assert auto["started"] == [LANE]
     shown = _shown(auto, "poison")
     assert shown.id == LANE
-    assert shown.handler == authority.HANDLER_PERSON
+    assert shown.handler == authority.HANDLER_AGENT
     assert shown.auto["state"] == aa.FAILED
     assert shown.detail.startswith("Swarm tried this itself")
 
@@ -223,7 +223,7 @@ def test_a_stall_that_flaps_with_its_cause_starts_one_run(auto, tmp_path):
         assert _records(auto)["ingestion:stalled"]["state"] == aa.FAILED
         _stalled(auto, True)
         await _pass_and_settle(tmp_path)
-        assert _shown(auto, "stalled").handler == authority.HANDLER_PERSON
+        assert _shown(auto, "stalled").handler == authority.HANDLER_AGENT
         _stalled(auto, False)                    # fixed: a unit gets through
         with sqlite3.connect(auto["db"]) as rw:
             rw.execute("INSERT INTO ingestion_units(unit_id,candidate_id,claim_group,state,"
@@ -280,7 +280,7 @@ def test_a_read_failure_does_not_reset_a_failed_job_record(auto, tmp_path):
         await _pass_and_settle(tmp_path)
     asyncio.run(scenario())
     assert auto["started"] == ["job:digest"]
-    assert _shown(auto, "job").handler == authority.HANDLER_PERSON
+    assert _shown(auto, "job").handler == authority.HANDLER_AGENT
 
     # the 24-hour breaker reset clears the streak without a good run: still not fixed
     _job_state(auto, fails=0)

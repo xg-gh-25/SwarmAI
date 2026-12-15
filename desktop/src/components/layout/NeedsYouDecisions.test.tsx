@@ -177,10 +177,10 @@ describe('paused run', () => {
     expect(close).toHaveBeenCalled();
   });
 
-  it('a stopped run resumes, then continues in its session; Drop asks first, then cancels', async () => {
+  it('a run the person stopped resumes, then continues in its session; Drop asks first, then cancels', async () => {
     http.patch.mockImplementation(async (url: string) => ({ data: url.endsWith('/resume') ? { owner_session_id: 'sess-1' } : {} }));
     const onContinue = vi.fn(async () => false);
-    show(item('paused_run:run_1', 'paused_run', { ...base, state: 'stopped' }), { onContinue });
+    show(item('paused_run:run_1', 'paused_run', { ...base, state: 'stopped', user_stopped: true }), { onContinue });
     await decidedHere();
     fireEvent.click(screen.getByTestId('needs-you-run-cancel'));
     expect(http.patch).not.toHaveBeenCalled();
@@ -194,14 +194,6 @@ describe('paused run', () => {
     fireEvent.click(screen.getByTestId('needs-you-run-cancel'));
     fireEvent.click(screen.getByTestId('needs-you-run-cancel-confirm-yes'));
     await waitFor(() => expect(http.patch).toHaveBeenCalledWith('/pipelines/run_1/cancel'));
-  });
-
-  it('an idle run (active, nobody driving it) continues in its session without a resume', async () => {
-    const onContinue = vi.fn(async () => true);
-    show(item('paused_run:run_1', 'paused_run', { ...base, state: 'idle' }), { onContinue });
-    fireEvent.click(await screen.findByTestId('needs-you-run-resume'));
-    await waitFor(() => expect(onContinue).toHaveBeenCalledWith('sess-1', 'Continue pipeline run run_1 (project P).'));
-    expect(http.patch).not.toHaveBeenCalled();
   });
 
   it('a run whose working copy could not be made keeps the chat buttons', async () => {
@@ -232,60 +224,10 @@ describe('template drift', () => {
     await waitFor(() => expect(http.post).toHaveBeenCalledWith('/context-template-drift/SELF.md/resolve'));
   });
 
-  it('an untouched copy takes the new version or keeps mine; nothing to merge', async () => {
-    answerGet('/context-template-drift/SELF.md', { file: 'SELF.md', kind: 'untouched', template_sha256: 'f'.repeat(64), diff: DIFF });
-    show(item('template_drift:SELF.md:abc', 'template_drift', { kind: 'template_drift', file: 'SELF.md', drift: 'untouched' }));
-    await decidedHere();
-    expect(screen.queryByTestId('needs-you-drift-merge')).toBeNull();
-    fireEvent.click(screen.getByTestId('needs-you-drift-apply'));
-    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/context-template-drift/SELF.md/apply'));
-    await reread();
-  });
-
   it('an unrecorded copy is compared in chat only', async () => {
     show(item('template_drift:SELF.md:abc', 'template_drift', { kind: 'template_drift', file: 'SELF.md', drift: 'unrecorded' }));
     expect(await screen.findByTestId('needs-you-send')).toBeInTheDocument();
     expect(screen.queryByTestId('needs-you-decision')).toBeNull();
-  });
-});
-
-describe('a kept skill copy', () => {
-  it('says how much it changes, shows the diff on demand, keeps it, or lets it go after a confirm', async () => {
-    answerGet('/ddd/brains/A/kept-skill-copies/s_ddd-manager', { path: '/ws/Projects/A/4-capabilities/s_ddd-manager', changed_lines: 4,
-      files: [{ file: 'SKILL.md', diff: '--- a\n+++ b\n@@ -1 +1 @@\n-old\n+<b>mine</b>', note: null },
-        { file: 'extra.md', diff: null, note: 'not in the product\'s version (3 lines)' }] });
-    show(item('brain_skill:A:s_ddd-manager', 'brain_skill', { kind: 'brain_skill_copy', brain: 'A', skill: 's_ddd-manager' }));
-    await decidedHere();
-    expect(await screen.findByTestId('needs-you-skill-summary')).toHaveTextContent('2 files, 4 lines changed');
-    expect(http.get).toHaveBeenCalledWith('/ddd/brains/A/kept-skill-copies/s_ddd-manager');
-    expect(screen.queryByTestId('needs-you-skill-file')).toBeNull();
-    fireEvent.click(screen.getByTestId('needs-you-skill-diff'));
-    // untrusted text stays text: the tag is shown, never rendered
-    expect(screen.getAllByTestId('needs-you-skill-file')[0]).toHaveTextContent('+<b>mine</b>');
-    expect(document.querySelector('[data-testid="needs-you-skill-file"] b')).toBeNull();
-    fireEvent.click(screen.getByTestId('needs-you-skill-let-go'));
-    expect(http.post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId('needs-you-skill-let-go-confirm-yes'));
-    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/ddd/brains/A/kept-skill-copies/s_ddd-manager/let-go'));
-    fireEvent.click(screen.getByTestId('needs-you-skill-keep'));
-    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/ddd/brains/A/kept-skill-copies/s_ddd-manager/keep'));
-  });
-});
-
-describe('newly read repositories', () => {
-  it('one row per path: Keep, or Remove after a confirm', async () => {
-    show(item('local_root:Demo', 'local_root', { kind: 'local_root', brain: 'Demo', paths: ['/code/app', '/code/lib'] }));
-    await decidedHere();
-    const rows = screen.getAllByTestId('needs-you-root');
-    expect(rows.map((r) => r.getAttribute('data-path'))).toEqual(['/code/app', '/code/lib']);
-    fireEvent.click(within(rows[0]).getByTestId('needs-you-root-keep'));
-    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/ddd/brains/Demo/local-roots/keep', { path: '/code/app' },
-      { headers: { 'Content-Type': 'application/json' } }));
-    fireEvent.click(within(rows[1]).getByTestId('needs-you-root-remove'));
-    expect(http.post).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(rows[1]).getByTestId('needs-you-root-remove-confirm-yes'));
-    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/ddd/brains/Demo/local-roots/remove', { path: '/code/lib' },
-      { headers: { 'Content-Type': 'application/json' } }));
   });
 });
 
@@ -323,21 +265,6 @@ describe('a job that cannot sign in', () => {
     } finally {
       window.removeEventListener(OPEN_SETTINGS_EVENT, on);
     }
-  });
-});
-
-describe('stale ToDos', () => {
-  it('one row per ToDo: Keep touches it, Cancel cancels it', async () => {
-    show(item('todo:stale_pending', 'todo', { kind: 'todo_stale', status: 'pending', days: 30,
-      todos: [{ id: 't1', title: 'Write the report', since: '2026-10-01T00:00:00Z' }, { id: 't2', title: 'Old idea', since: null }] },
-      { brain: null }));
-    await decidedHere();
-    const rows = screen.getAllByTestId('needs-you-todo');
-    expect(rows[0]).toHaveTextContent('Write the report');
-    fireEvent.click(within(rows[0]).getByTestId('needs-you-todo-keep'));
-    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/todos/t1/keep'));
-    fireEvent.click(within(rows[1]).getByTestId('needs-you-todo-cancel'));
-    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/todos/t2/mark-cancelled'));
   });
 });
 

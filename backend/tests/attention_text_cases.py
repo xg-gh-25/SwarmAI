@@ -36,10 +36,6 @@ def escalation_block(mp, tmp):
     return _escalations(mp, "BLOCK")
 
 
-def escalation_consult(mp, tmp):
-    return _escalations(mp, "CONSULT")
-
-
 def _governance(monkeypatch, proposals):
     import core.eval_service as es
     monkeypatch.setattr(es, "governance_deferred", lambda: {})
@@ -158,24 +154,6 @@ def job_digest(mp, tmp):
     for it in items:
         it.since = None
     return items
-
-
-def _roots(n):
-    at = NOW - timedelta(minutes=5)
-    return [(at - timedelta(minutes=i), f"/src/repo{i}", "agent") for i in range(n)]
-
-
-def local_root_one(mp, tmp):
-    return [aa._local_roots_item("Alpha", _roots(1))]
-
-
-def local_root_many(mp, tmp):
-    return [aa._local_roots_item("Alpha", _roots(3))]
-
-
-def local_root_more(mp, tmp):
-    mp.setattr(aa, "_LOCAL_ROOTS_NAMED", 2)
-    return [aa._local_roots_item("Alpha", _roots(3))]
 
 
 def template_drift(mp, tmp):

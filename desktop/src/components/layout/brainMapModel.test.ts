@@ -31,13 +31,13 @@ describe('brainMapModel', () => {
 
   it('needsYouItems: the Brain\'s own waiting items, one counted row per kind; a waiting Run is not one', () => {
     expect(needsYouItems()).toEqual([]);
-    const by = { paused_run: 2, escalation: 2, job: 1, local_root: 1, other_source: 1 };
+    const by = { paused_run: 2, escalation: 2, job: 1, other_source: 1 };
     const items = needsYouItems(by);
-    expect(items.map((i) => `${i.id}:${i.count}`)).toEqual(['escalations:2', 'jobs:1', 'repos:1', 'other:1']);
+    expect(items.map((i) => `${i.id}:${i.count}`)).toEqual(['escalations:2', 'jobs:1', 'other:1']);
     // the rows add up to the Brain header's count, which leaves the Runs out
-    const b = { health: { pending: 7 }, pendingBySource: by } as never;
+    const b = { health: { pending: 6 }, pendingBySource: by } as never;
     expect(needsCount(items)).toBe(brainPending(b));
-    expect(brainPending(b)).toBe(5);
+    expect(brainPending(b)).toBe(4);
   });
 
   const brain = (name: string, o: Record<string, unknown> = {}, h: Record<string, unknown> = {}) => ({
@@ -61,7 +61,7 @@ describe('brainMapModel', () => {
     expect(hubSummary(brains, general).learned).toBe(7);
   });
 
-  it('hubNeeds: each brain\'s escalations, jobs and repositories; never a Run or a Project Agent', () => {
+  it('hubNeeds: each brain\'s escalations and jobs; never a Run or a Project Agent', () => {
     const items = hubNeeds([
       brain('A', { projectAgentStatus: 'ready', pendingBySource: { paused_run: 3 } }, { pending: 3 }),
       brain('B', { projectAgentStatus: 'ready', pendingBySource: { escalation: 2, job: 1 } }, { pending: 3 }),
@@ -72,14 +72,7 @@ describe('brainMapModel', () => {
     expect(hubSummary([brain('B', { projectAgentStatus: 'invalid' }), brain('C', { projectAgentStatus: 'ready' })]).needsYou).toBe(0);
   });
 
-  it('hubNeeds: the repositories a Brain started reading are one notice, not "other items"', () => {
-    // one Need You item per Brain, however many repositories it lists
-    const items = hubNeeds([brain('R', { pendingBySource: { local_root: 1 } }, { pending: 1 })]);
-    expect(items).toEqual([expect.objectContaining({ kind: 'repos', count: 1, severity: 'notice',
-      text: 'now reads new repositories' })]);
-  });
-
-  it('brainSignal picks the one most pressing thing of the Brain: blocked > review > setup > notice', () => {
+  it('brainSignal picks the one most pressing thing of the Brain: blocked > review > setup', () => {
     // a Run waiting or going is not the Brain's status
     expect(brainSignal(brain('A', { pendingBySource: { paused_run: 2 } }, { pending: 2, liveRun: true })))
       .toMatchObject({ tone: 'calm', text: '' });
@@ -104,8 +97,6 @@ describe('brainMapModel', () => {
       .toBe('Being born · 1 learned item waiting');
     expect(brainSignal(brain('D7', { setupState: 'setting-up', setupParked: 0 })).text).toBe('Being born');
     expect(brainSignal(brain('H', { projectAgentStatus: 'invalid' }))).toMatchObject({ tone: 'review', text: 'Project Agent has problems' });
-    expect(brainSignal(brain('J', { pendingBySource: { local_root: 1 } }, { pending: 1 })))
-      .toMatchObject({ tone: 'notice', text: 'Reads new repositories' });
     expect(brainSignal(brain('F'))).toMatchObject({ tone: 'calm', rank: 5 });
   });
 });

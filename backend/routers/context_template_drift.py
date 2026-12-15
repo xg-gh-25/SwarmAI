@@ -2,13 +2,12 @@
 person's Needs You card reads the change and decides it.
 
     GET  /api/context-template-drift/{file}          → {file, kind, template_sha256, diff} | 404
-    POST /api/context-template-drift/{file}/apply    → take the new version (an untouched copy)
     POST /api/context-template-drift/{file}/replace  {template_sha256}
                                                      → take the new version over the person's
                                                        edits (theirs goes to the Trash first)
     POST /api/context-template-drift/{file}/resolve  → keep the person's version
 
-The three POSTs are the person's (``caller_identity.require_person``: 403 for an agent, a
+The two POSTs are the person's (``caller_identity.require_person``: 403 for an agent, a
 job or the system, checked before anything is read); an agent acting on the person's yes
 in chat runs the module's CLI instead. A refusal (nothing pending, the file was edited,
 a newer template) is 409 with the module's own message. The diff holds the person's own
@@ -61,12 +60,6 @@ async def _decide(request: Request, what: str, fn, *args) -> dict:
     if not ok:
         raise HTTPException(status_code=409, detail=message)
     return {"ok": True, "message": message}
-
-
-@router.post("/{filename}/apply")
-async def apply_drift(filename: str, request: Request):
-    return await _decide(request, "taking a context file's new version", ctd.apply,
-                         _context_dir(), _known(filename))
 
 
 @router.post("/{filename}/replace")

@@ -14,14 +14,16 @@ of what was copied, a later product change to such a template never reached an
 existing install and nobody was told: an install kept injecting a months-old SELF.md
 that named mechanisms the code no longer has.
 
-This module keeps that record and turns a template change into ONE Need-You item per
-file. It never writes a context file on its own. Where it runs: ``ensure_directory``
+This module keeps that record. A template change over a copy nobody edited is applied
+at startup right after the check (``apply_untouched``), without asking: the file is byte-equal to the product version it was
+copied from, so writing the newer product version loses nothing and there is nothing for
+the person to decide (AGENT.md § Escalation, Needs You admission). A change over an
+edited copy becomes ONE Need-You item per file, and that file is never written. Where it
+runs: ``ensure_directory``
 records the seed when it copies a product-owned template;
-``initialization_manager.refresh_context_files`` runs ``check`` at every startup (on
+``initialization_manager.refresh_context_files`` runs ``check`` then ``apply_untouched`` at every startup (on
 the io pool, off the event loop); ``attention_authority._collect_template_drift``
-shows the pending drifts as review-tier items (brain=None). An unedited copy's item
-carries the template diff and the file is written only when the person confirms; an
-edited copy's item offers a three-way view (template when copied, new template, live
+shows the pending drifts as review-tier items (brain=None). An edited copy's item offers a three-way view (template when copied, new template, live
 file) to merge, and the file is never written:
 
 - ``record_seed`` — ``ensure_directory`` calls it when it copies a template: the
@@ -34,12 +36,12 @@ file) to merge, and the file is never written:
   recorded — an install older than this module — and live differs from the template).
   A drift already pending for the same template hash and kind is left as it is, so
   the same drift never raises a second item; a newer template replaces it.
-- ``apply`` — the person said yes to an ``untouched`` item: write the new template,
+- ``apply`` — an ``untouched`` drift (``apply_untouched`` at startup): write the new template,
   only while the live file still hashes to the baseline (re-checked under the file's
   ``md_lock``; a hand edit is not locked, so one landing between that re-check and
   the atomic replace is not excluded). An edited or unrecorded file is never overwritten: the person merges,
-  then ``resolve``. The person's yes is given on the item's Needs You card (person-only
-  routes, routers/context_template_drift.py) or in chat through the CLI below. What
+  then ``resolve`` (on the item's Needs You card, person-only routes in
+  routers/context_template_drift.py, or in chat through the CLI below). What
   apply can write is bounded: the product's current template, over a file that is
   byte-equal to the template it was copied from.
 - ``replace_with_template`` — on an ``edited`` item's card the person chose the new
@@ -243,8 +245,9 @@ def check(context_dir: Path, templates_dir: Optional[Path] = None) -> list[dict[
     """Compare every product-owned seeded file (``tracked_files``) with its template and
     record at most one pending drift per file. Entries for any other file (left by an
     earlier version that tracked every seeded file) are dropped from the state. Writes
-    only the state file (and a baseline snapshot), never a context file. Returns the
-    drifts pending after the check."""
+    only the state file (and a baseline snapshot), never a context file
+    (``apply_untouched`` is the step that writes). Returns the drifts pending after the
+    check."""
     context_dir = Path(context_dir)
     templates_dir = Path(templates_dir) if templates_dir else default_templates_dir()
     with md_lock(_state_path(context_dir)):
@@ -297,6 +300,54 @@ def check(context_dir: Path, templates_dir: Optional[Path] = None) -> list[dict[
         if changed:
             _write_state(context_dir, state)
     return pending_drifts(context_dir)
+
+
+def _trash_a_copy(context_dir: Path, filename: str, data: bytes, label: str, trash: Any) -> None:
+    """Put a copy of *data* (the live file's bytes) in the Trash as "<file> (<label> <ts>)";
+    raises when it cannot, leaving nothing behind."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    copy = _snapshot_path(context_dir, filename).with_name(f"{filename} ({label} {stamp})")
+    try:
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(data)
+        trash(str(copy))
+    except Exception:
+        copy.unlink(missing_ok=True)
+        raise
+
+
+def apply_untouched(context_dir: Path, templates_dir: Optional[Path] = None, *,
+                    trash: Optional[Any] = None) -> list[str]:
+    """Apply every pending ``untouched`` drift (``apply``), right after ``check`` at
+    startup: the live file is byte-equal to the product version it was copied from, so
+    the newer product version replaces nothing of the person's and there is nothing to
+    ask (AGENT.md § Escalation, Needs You admission). "Untouched" is judged against the
+    baseline in the state file, which sits beside the context files where an agent can
+    write it, so the file being replaced is put in the Trash first (*trash*, default
+    ``send2trash``): a forged baseline can never lose the person's text. A file whose copy
+    cannot be trashed, or that cannot be written, stays pending and is tried again at the
+    next startup (it is never shown in Needs You); one file never stops the others.
+    Returns the files written."""
+    if trash is None:
+        from send2trash import send2trash as trash
+    context_dir = Path(context_dir)
+    written = []
+    for row in pending_drifts(context_dir):
+        if row.get("kind") != KIND_UNTOUCHED:
+            continue
+        name = row["file"]
+        try:
+            _trash_a_copy(context_dir, name, (context_dir / name).read_bytes(),
+                          "before the product update", trash)
+            ok, message = apply(context_dir, name, templates_dir)
+        except Exception as exc:  # noqa: BLE001 — this file waits for the next startup
+            logger.warning("template drift: %s not updated (%s); tried again at the next start",
+                           name, type(exc).__name__)
+            continue
+        logger.info("template drift: %s", message)
+        if ok:
+            written.append(name)
+    return written
 
 
 def pending_drifts(context_dir: Path) -> list[dict[str, Any]]:
@@ -394,8 +445,9 @@ def view(context_dir: Path, filename: str, templates_dir: Optional[Path] = None)
 
 def apply(context_dir: Path, filename: str,
           templates_dir: Optional[Path] = None) -> tuple[bool, str]:
-    """Write the new template over an UNTOUCHED live file, on the person's yes. Only a
-    product-owned file (``tracked_files``) is ever written."""
+    """Write the new template over an UNTOUCHED live file (``apply_untouched`` calls it
+    at startup; the CLI can too). Only a product-owned file (``tracked_files``) is ever
+    written."""
     if filename not in tracked_files():
         return False, f"{filename}: not a product-owned context file; nothing changed."
     context_dir = Path(context_dir)
@@ -498,15 +550,9 @@ def replace_with_template(context_dir: Path, filename: str, template_sha256: str
                 logger.warning("context_template_drift: %s unreadable: %s", filename, exc)
                 return False, f"{filename}: your file could not be read; nothing changed."
             if live is not None:
-                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-                copy = _snapshot_path(context_dir, filename).with_name(
-                    f"{filename} (yours, before the new version {stamp})")
                 try:
-                    copy.parent.mkdir(parents=True, exist_ok=True)
-                    copy.write_bytes(live)
-                    trash(str(copy))
+                    _trash_a_copy(context_dir, filename, live, "yours, before the new version", trash)
                 except Exception as exc:  # noqa: BLE001 — no copy in the Trash: write nothing
-                    copy.unlink(missing_ok=True)
                     return False, (f"{filename}: your version could not be put in the Trash "
                                    f"({type(exc).__name__}); nothing was written.")
             _atomic_write(dest, template_bytes, _SEEDED_PERM)

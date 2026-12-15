@@ -121,7 +121,7 @@ async def test_mcp_timeouts_past_threshold_make_one_blocking_item_with_fix(env):
     assert common.source_text("mcp_mwinit") in item.dispatch["message"]
     assert item.detail == f'MCP server "{SERVER}" did not answer in time'
     assert item.since == since.isoformat()
-    assert aa.handler_of(item) == aa.HANDLER_PERSON
+    assert aa.handler_of(item) == aa.HANDLER_AGENT   # a stalled channel is Swarm's to fix
 
 
 async def test_next_successful_pull_clears_the_item(env):

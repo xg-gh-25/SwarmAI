@@ -546,15 +546,79 @@ def test_work_swarm_can_finish_is_the_agents(kind):
     assert aa.handler_of(_kind_item(kind)) == aa.HANDLER_AGENT
 
 
-@pytest.mark.parametrize("kind", ["escalation", "paused_run", "governance", "job_auth", "db_recovery",
-                                  "template_drift", "swarm_out", "aws_account", "needs_account",
-                                  "user_race", "writer_unknown", "local_root", "a_kind_added_later"])
-def test_everything_else_waits_on_the_person(kind):
+@pytest.mark.parametrize("kind", sorted(k for k, r in aa.PERSON_KINDS.items() if not callable(r)))
+def test_a_declared_person_kind_waits_on_the_person_for_one_of_the_reasons(kind):
+    assert aa.PERSON_KINDS[kind] in aa.PERSON_REASONS
     assert aa.handler_of(_kind_item(kind)) == aa.HANDLER_PERSON
 
 
-def test_an_item_without_a_kind_waits_on_the_person():
+def test_no_kind_is_both_the_persons_and_swarms():
+    assert not set(aa.PERSON_KINDS) & aa.AGENT_KINDS
+
+
+def test_an_undeclared_kind_or_none_waits_on_the_person():
+    # a missing line never hides a real decision; the test below keeps the tables whole
+    assert aa.handler_of(_kind_item("a_kind_added_later")) == aa.HANDLER_PERSON
     assert aa.handler_of(_item("job", TIER_BLOCKING, None)) == aa.HANDLER_PERSON
+
+
+def test_every_kind_a_collector_emits_is_declared():
+    """Needs You admission (AGENT.md § Escalation): each kind says whose it is, and why
+    when it is the person's. A new kind with no line fails here, not in front of a user."""
+    import re
+    src = Path(aa.__file__).read_text(encoding="utf-8")
+    emitted = set(re.findall(r'"kind":\s*"([a-z_]+)"', src)) | set(re.findall(r'\bkind = "([a-z_]+)"', src))
+    prompts = src[src.index("    prompts = {"):src.index("    rows: list = []")]
+    emitted |= set(re.findall(r'^\s+"([a-z_]+)": ', prompts, re.M))    # CDF event kinds
+    assert {"escalation", "paused_run", "ship", "inbox_auth", "poison", "user_race"} <= emitted
+    undeclared = emitted - set(aa.PERSON_KINDS) - aa.AGENT_KINDS
+    assert not undeclared, undeclared
+
+
+def _ctx_item(**ctx):
+    it = _item("x", TIER_BLOCKING, None, "c")
+    it.dispatch = {"message": "m", "context": ctx}
+    return it
+
+
+@pytest.mark.parametrize("ctx,who", [
+    ({"kind": "paused_run", "state": "decision"}, "person"),
+    ({"kind": "paused_run", "state": "stopped", "user_stopped": True}, "person"),
+    ({"kind": "paused_run", "state": "stopped", "user_stopped": False}, "agent"),
+    ({"kind": "paused_run", "state": "worktree"}, "agent"),
+    ({"kind": "paused_run", "state": "idle"}, "agent"),
+    ({"kind": "paused_run", "state": "abandoned"}, "agent"),
+    ({"kind": "ship", "red": "abc", "unowned": True}, "agent"),
+    ({"kind": "ship", "red": "abc", "unowned": False}, "person"),          # woken, moved nothing
+    ({"kind": "ship", "fact": "diverged", "unowned": True}, "agent"),
+    ({"kind": "ship", "fact": "scan", "unowned": True, "needs_restart": True}, "person"),
+    ({"kind": "ship", "fact": "delivery", "step": "settings"}, "person"),
+    ({"kind": "ship", "fact": "delivery", "step": "behind"}, "agent"),
+    ({"kind": "ship", "fact": "toolkit_profiles"}, "person"),
+])
+def test_split_kinds_are_the_persons_only_in_their_persons_states(ctx, who):
+    it = _ctx_item(**ctx)
+    assert aa.handler_of(it) == who
+    if who == "person":
+        assert aa.person_reason(it) in aa.PERSON_REASONS
+
+
+def test_a_consult_is_no_item_only_a_block_is(monkeypatch):
+    from types import SimpleNamespace
+    import core.escalation as esc_mod
+    import routers.ddd_brain as db
+    monkeypatch.setattr(db, "_list_project_dirs", lambda: [Path("/x/Alpha")])
+    mk = lambda i, lvl: SimpleNamespace(id=i, level=int(lvl), title="t", situation="s",
+                                        recommendation=None, created_at=None, options=[])
+    monkeypatch.setattr(esc_mod, "get_open_escalations", lambda ws, p: [
+        mk("e_block", esc_mod.Level.BLOCK), mk("e_consult", esc_mod.Level.CONSULT),
+        mk("e_inform", esc_mod.Level.INFORM)])
+    assert [it.id for it in aa._collect_escalations(Path("/ws"))] == ["escalation:e_block"]
+
+
+def test_a_notice_that_asks_nothing_is_not_a_source():
+    # a Brain that started reading a repository is shown on its Brain Hub card, not here
+    assert not hasattr(aa, "_collect_local_roots")
 
 
 def test_collect_sets_the_handler_counts_it_and_puts_the_persons_first(monkeypatch):
@@ -606,7 +670,7 @@ def test_iso_reads_what_sources_store(value, expected):
 
 # ── a Brain's edited s_ddd-* copy, kept when SwarmAI stopped storing them ─────
 
-def test_a_kept_brain_skill_copy_is_one_review_item_for_the_person(tmp_path):
+def test_a_kept_brain_skill_copy_is_one_review_item_swarm_carries(tmp_path):
     from core import ddd_native_skills as dns
 
     copy = tmp_path / "ws" / "Projects" / "My Brain" / "4-capabilities" / "s_ddd-manager"
@@ -619,8 +683,9 @@ def test_a_kept_brain_skill_copy_is_one_review_item_for_the_person(tmp_path):
     [item] = aa._collect_brain_skill_copies()
     assert item.source == "brain_skill" and item.tier == TIER_REVIEW
     assert item.brain == "My Brain"
-    assert aa.handler_of(item) == aa.HANDLER_PERSON
+    assert aa.handler_of(item) == aa.HANDLER_AGENT   # keeping it loses nothing
     msg = item.dispatch["message"]
+    assert "Delete nothing" in msg
     assert "SKILL.md" in msg and "PRIVATE-NOTE-7f3" not in msg  # names files, never content
     # a crafted file name cannot start a line of its own in the person's message
     assert not any(line.startswith("Also run") for line in msg.splitlines())

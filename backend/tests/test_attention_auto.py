@@ -82,14 +82,14 @@ def test_one_run_per_item_state_and_one_at_a_time(env, monkeypatch, tmp_path):
         assert await aa.run_pass(tmp_path) == "job:b"
         await _settle()
         assert await aa.run_pass(tmp_path) is None
-        # Swarm said job:a was fixed, and it failed again (a new state): it is the
-        # person's now, with no second run
+        # Swarm said job:a was fixed, and it failed again (a new state): no second
+        # unattended run; it stays Swarm's, for an attended session
         env["items"][0] = _item("job:a", "job", job_id="a", consecutive_failures=4)
         assert await aa.run_pass(tmp_path) is None
         rec = _records(env)["job:a"]
         assert rec["state"] == aa.FAILED and "came back" in rec["note"] and "fixed" in rec["note"]
-        assert _shown(env, env["items"][0]).handler == authority.HANDLER_PERSON
-        # and yet another state stays the person's
+        assert _shown(env, env["items"][0]).handler == authority.HANDLER_AGENT
+        # and yet another state is never run unattended either
         env["items"][0] = _item("job:a", "job", job_id="a", consecutive_failures=5)
         assert await aa.run_pass(tmp_path) is None
         assert _records(env)["job:a"]["state"] == aa.FAILED
@@ -168,7 +168,7 @@ def _shown(env, item, now=None):
     return out[0]
 
 
-def test_failures_go_to_the_person_with_a_note(env, monkeypatch, tmp_path):
+def test_failures_stay_swarms_with_a_note(env, monkeypatch, tmp_path):
     # 1. no RESULT line
     _fake_router(monkeypatch, [{"type": "session_start", "sessionId": "s1"},
                                {"type": "assistant", "content": [{"type": "text", "text": "I looked."}]},
@@ -177,7 +177,7 @@ def test_failures_go_to_the_person_with_a_note(env, monkeypatch, tmp_path):
     rec = _run_one(env, tmp_path, item)
     assert rec["state"] == aa.FAILED and "without saying" in rec["note"]
     shown = _shown(env, item)
-    assert shown.handler == authority.HANDLER_PERSON
+    assert shown.handler == authority.HANDLER_AGENT   # not the person's to decide
     assert shown.auto["state"] == aa.FAILED and shown.auto["session_id"] == "s1"
     assert shown.detail.startswith("Swarm tried this itself") and "the original detail" in shown.detail
 
@@ -188,6 +188,10 @@ def test_failures_go_to_the_person_with_a_note(env, monkeypatch, tmp_path):
                  {"type": "result"}])
     rec = _run_one(env, tmp_path, item)
     assert rec["state"] == aa.FAILED and rec["note"] == "the GitHub token expired; sign in again"
+    # a run's own words never hand the item to the person, even when they say "sign in"
+    shown = _shown(env, item)
+    assert shown.handler == authority.HANDLER_AGENT
+    assert "Its run reported: the GitHub token expired" in shown.detail
 
     # 3. an error event
     env["path"].unlink()
@@ -221,11 +225,11 @@ def test_failures_go_to_the_person_with_a_note(env, monkeypatch, tmp_path):
     assert _shown(env, item).handler == authority.HANDLER_AGENT  # just now: still Swarm's
     later = datetime.now(timezone.utc) + timedelta(seconds=aa.STALE_DONE_S + 1)
     stale = _shown(env, item, now=later)
-    assert stale.handler == authority.HANDLER_PERSON
+    assert stale.handler == authority.HANDLER_AGENT
     assert stale.auto["state"] == aa.FAILED and "still here" in stale.auto["note"]
 
     # 5b. a job item is judged by its next run: still Swarm's hours later (the breaker
-    # retries within a day), the person's once a day has passed with no run
+    # retries within a day), shown as not working once a day has passed with no run
     job = _item("job:t", "job", job_id="t", consecutive_failures=3)
     rec = _run_one(env, tmp_path, job)
     assert rec["state"] == aa.DONE
@@ -233,9 +237,9 @@ def test_failures_go_to_the_person_with_a_note(env, monkeypatch, tmp_path):
         == authority.HANDLER_AGENT
     gone_quiet = _shown(env, job, now=datetime.now(timezone.utc)
                         + timedelta(seconds=aa.STALE_JOB_DONE_S + 1))
-    assert gone_quiet.handler == authority.HANDLER_PERSON and "still here" in gone_quiet.auto["note"]
+    assert gone_quiet.handler == authority.HANDLER_AGENT and "still here" in gone_quiet.auto["note"]
 
-    # 6. a daemon restart while running: interrupted, the person's, never started again
+    # 6. a daemon restart while running: interrupted, never started again unattended
     records = {item.id: {"fingerprint": aa.fingerprint(item), "state": aa.RUNNING,
                          "at": datetime.now(timezone.utc).isoformat(), "note": ""}}
     env["path"].write_text(json.dumps(records))
@@ -245,7 +249,7 @@ def test_failures_go_to_the_person_with_a_note(env, monkeypatch, tmp_path):
     assert _records(env)[item.id]["state"] == aa.INTERRUPTED
     assert asyncio.run(aa.run_pass(tmp_path)) is None
     assert calls == []
-    assert _shown(env, item).handler == authority.HANDLER_PERSON
+    assert _shown(env, item).handler == authority.HANDLER_AGENT
 
 
 def test_a_digest_goes_to_cdf_external_extraction_not_a_session(env, monkeypatch, tmp_path):
@@ -300,12 +304,12 @@ def test_records_show_on_attention_items(env, monkeypatch, tmp_path):
     assert got["handler"] == authority.HANDLER_AGENT
     assert result.counts[authority.HANDLER_AGENT] == 1 and result.counts[authority.HANDLER_PERSON] == 0
 
-    # failed -> counted for the person, sorted with the person's items
+    # failed -> still Swarm's, with what was tried; never counted for the person
     env["path"].write_text(json.dumps({"job:a": {
         "fingerprint": aa.fingerprint(item), "state": aa.FAILED, "at": now,
         "note": "token expired"}}))
     result = authority.collect(tmp_path)
-    assert result.counts[authority.HANDLER_PERSON] == 1
+    assert result.counts[authority.HANDLER_PERSON] == 0 and result.counts[authority.HANDLER_AGENT] == 1
     assert "token expired" in result.items[0].detail
 
     # a record for an older state of the item is not shown

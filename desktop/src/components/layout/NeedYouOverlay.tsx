@@ -161,8 +161,9 @@ function AttentionQueueContent({ onDispatch, close, onContinue }: NeedYouContent
   // anything not explicitly Swarm's waits on the person (the client's own default)
   const mine = items.filter((i) => i.handler !== 'agent');
   const swarm = items.filter((i) => i.handler === 'agent');
-  // what Swarm has not started on yet: only those are handed over by hand
-  const waiting = swarm.filter((i) => !i.auto);
+  // what no automatic run is on or has finished: never started, or its unattended run
+  // did not work (it stays Swarm's, for an attended session) — those are handed over by hand
+  const waiting = swarm.filter((i) => !i.auto || (i.auto.state !== 'running' && i.auto.state !== 'done'));
   const handAll = () => onSend(t('needYou.handAllPrompt', {
     count: waiting.length,
     items: waiting.map((it, i) => `${i + 1}. ${needsYouPrompt(it)}`).join('\n\n'),

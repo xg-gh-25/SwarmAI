@@ -243,21 +243,6 @@ async def mark_todo_cancelled(todo_id: str, request: Request):
     return {"status": "cancelled", "todo_id": todo_id}
 
 
-@router.post("/{todo_id}/keep")
-async def keep_todo(todo_id: str, request: Request):
-    """The person keeps an open ToDo nobody touched for long (the stale-ToDo Needs You
-    card): it is marked touched, so it is no longer stale (``todo_manager.keep``). The
-    person's only (403 for anyone else); 409 when it is no longer open."""
-    from core import caller_identity
-    caller_identity.require_person(caller_identity.of_request(request), "keeping a ToDo")
-    kept = await todo_manager.keep(todo_id)
-    if kept is None:
-        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
-    if not kept:
-        raise HTTPException(status_code=409, detail="This ToDo is no longer open")
-    return {"status": "kept", "todo_id": todo_id}
-
-
 class ReviewTodoRequest(BaseModel):
     """Request body for reviewing a completed-awaiting-review todo."""
     action: str  # "confirm" | "reject"

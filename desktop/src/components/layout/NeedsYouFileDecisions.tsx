@@ -3,12 +3,9 @@
  *   - template_drift: the diff from the person's file to the product's new version (GET
  *     /context-template-drift/{file}). An edited copy: Let Swarm merge, then I review
  *     (primary: sends the item's prompt) / Use the new version, drop my changes
- *     (confirmed; their file goes to the Trash first) / Keep my version. An untouched copy
- *     (nothing of theirs to merge or lose): Use the new version / Keep my version. A copy
- *     whose origin is unknown ("unrecorded") is compared in chat only;
- *   - brain_skill_copy: how many files and lines the kept copy changes against the
- *     product's version, its diff on "See the difference"; Keep it as this Brain's skill /
- *     Let this copy go (confirmed; it moves to the Trash);
+ *     (confirmed; their file goes to the Trash first) / Keep my version. A copy whose
+ *     origin is unknown ("unrecorded") is compared in chat only (an untouched copy is
+ *     never an item: the backend applies the new version at startup);
  *   - db_recovery: the preserved file, its size and when it was last written. A database:
  *     Try to recover (recorded; it takes effect after the person restarts the backend: the
  *     route never swaps a live database) / Discard this old data (confirmed; to the
@@ -16,7 +13,7 @@
  *     in chat). A file left in place is handled in chat.
  * Diffs and file names are untrusted: plain text only.
  *
- * @exports fileDecides, DriftDecision, SkillCopyDecision, DbRecoveryDecision, sizeText
+ * @exports fileDecides, DriftDecision, DbRecoveryDecision, sizeText
  */
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -32,8 +29,7 @@ import {
 /** Whether a file item is decided on its card. */
 export function fileDecides(it: AttentionEntry): boolean {
   const c = ctxOf(it);
-  if (c.kind === 'template_drift') return !!str(c.file) && (c.drift === 'edited' || c.drift === 'untouched');
-  if (c.kind === 'brain_skill_copy') return !!str(c.brain) && !!str(c.skill);
+  if (c.kind === 'template_drift') return !!str(c.file) && c.drift === 'edited';
   if (c.kind === 'db_recovery') return !!str(c.isolated_path) && (c.variant === 'db' || c.variant === 'file');
   return false;
 }
@@ -57,7 +53,6 @@ export function DriftDecision({ it, onSend, ask }: { it: AttentionEntry; onSend:
   const { t } = useTranslation();
   const c = ctxOf(it);
   const file = str(c.file);
-  const edited = c.drift === 'edited';
   const q = useQuery({ queryKey: ['overlay', 'needs-you', 'drift', file], queryFn: () => needsYouActions.readDrift(file), staleTime: 0 });
   const { busy, error, run } = useAct();
   const [confirming, setConfirming] = useState(false);
@@ -74,17 +69,10 @@ export function DriftDecision({ it, onSend, ask }: { it: AttentionEntry; onSend:
         </div>
       )}
       <Buttons ask={ask}>
-        {edited ? (
-          <>
-            <button type="button" className={BTN_PRIMARY} disabled={off} data-testid="needs-you-drift-merge"
-              onClick={() => onSend(promptOf(it))}>{t('needYou.decide.drift.merge')}</button>
-            <button type="button" className={BTN_SECONDARY} disabled={off} data-testid="needs-you-drift-replace"
-              onClick={() => setConfirming(true)}>{t('needYou.decide.drift.takeNewDropMine')}</button>
-          </>
-        ) : (
-          <button type="button" className={BTN_PRIMARY} disabled={off} data-testid="needs-you-drift-apply"
-            onClick={() => { void run('apply', () => needsYouActions.applyDrift(file)); }}>{t('needYou.decide.drift.takeNew')}</button>
-        )}
+        <button type="button" className={BTN_PRIMARY} disabled={off} data-testid="needs-you-drift-merge"
+          onClick={() => onSend(promptOf(it))}>{t('needYou.decide.drift.merge')}</button>
+        <button type="button" className={BTN_SECONDARY} disabled={off} data-testid="needs-you-drift-replace"
+          onClick={() => setConfirming(true)}>{t('needYou.decide.drift.takeNewDropMine')}</button>
         <button type="button" className={BTN_SECONDARY} disabled={off} data-testid="needs-you-drift-keep"
           onClick={() => { void run('keep', () => needsYouActions.keepMyDrift(file)); }}>{t('needYou.decide.drift.keepMine')}</button>
       </Buttons>
@@ -92,52 +80,6 @@ export function DriftDecision({ it, onSend, ask }: { it: AttentionEntry; onSend:
         <Confirm testid="needs-you-drift-replace" what={t('needYou.decide.drift.takeNewDropMine')}
           consequence={t('needYou.decide.drift.dropConfirm')} busy={busy !== null} onCancel={() => setConfirming(false)}
           onConfirm={() => { void run('replace', () => needsYouActions.replaceDrift(file, sha)).then(() => setConfirming(false)); }} />
-      )}
-      <ErrorLine error={error} />
-    </>
-  );
-}
-
-export function SkillCopyDecision({ it, ask }: { it: AttentionEntry; ask: ReactNode }) {
-  const { t } = useTranslation();
-  const c = ctxOf(it);
-  const brain = str(c.brain);
-  const skill = str(c.skill);
-  const q = useQuery({ queryKey: ['overlay', 'needs-you', 'skill-copy', brain, skill],
-    queryFn: () => needsYouActions.readSkillCopy(brain, skill), staleTime: 0 });
-  const { busy, error, run } = useAct();
-  const [open, setOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const off = busy !== null || confirming;
-  const files = q.data?.files ?? [];
-  return (
-    <>
-      {q.isError && <p className="mt-2 text-small" style={WARN_TEXT}>{t('needYou.decide.skill.loadFailed')}</p>}
-      {q.data && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="text-small" data-testid="needs-you-skill-summary">
-            {t('needYou.decide.skill.summary', { count: files.length, lines: q.data.changed_lines })}
-          </span>
-          <button type="button" className={BTN_SECONDARY} data-testid="needs-you-skill-diff" aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}>{open ? t('needYou.decide.skill.hideDiff') : t('needYou.decide.skill.showDiff')}</button>
-        </div>
-      )}
-      {open && files.map((f) => (
-        <div key={f.file} className="mt-2" data-testid="needs-you-skill-file">
-          <p className={`text-small ${MUTED}`}>{f.file}{f.note ? ` · ${f.note}` : ''}</p>
-          {f.diff && <DiffBlock diff={f.diff} testid="needs-you-skill-file-diff" />}
-        </div>
-      ))}
-      <Buttons ask={ask}>
-        <button type="button" className={BTN_PRIMARY} disabled={off} data-testid="needs-you-skill-keep"
-          onClick={() => { void run('keep', () => needsYouActions.keepSkillCopy(brain, skill)); }}>{t('needYou.decide.skill.keep')}</button>
-        <button type="button" className={BTN_SECONDARY} disabled={off} data-testid="needs-you-skill-let-go"
-          onClick={() => setConfirming(true)}>{t('needYou.decide.skill.letGo')}</button>
-      </Buttons>
-      {confirming && (
-        <Confirm testid="needs-you-skill-let-go" what={t('needYou.decide.skill.letGo')} consequence={t('needYou.decide.skill.letGoConfirm')}
-          busy={busy !== null} onCancel={() => setConfirming(false)}
-          onConfirm={() => { void run('let-go', () => needsYouActions.letGoSkillCopy(brain, skill)).then(() => setConfirming(false)); }} />
       )}
       <ErrorLine error={error} />
     </>

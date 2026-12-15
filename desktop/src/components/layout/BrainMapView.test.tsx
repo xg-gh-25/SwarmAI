@@ -157,12 +157,12 @@ describe('BrainMapView', () => {
     window.removeEventListener('swarm:show-needs-you', listen);
   });
 
-  it('one needs count: a newly read repository counts on the map and in the panel, a waiting Run does not', () => {
-    (DETAIL as Record<string, unknown>).pendingBySource = { paused_run: 1, escalation: 1, local_root: 1 };
+  it('one needs count: a failing job counts on the map and in the panel, a waiting Run does not', () => {
+    (DETAIL as Record<string, unknown>).pendingBySource = { paused_run: 1, escalation: 1, job: 1 };
     render(<BrainMapView name="P" onGoTo={vi.fn()} />);
-    expect(screen.getByTestId('bm-need-count').textContent).toBe('2');   // the escalation, the repository
+    expect(screen.getByTestId('bm-need-count').textContent).toBe('2');   // the escalation, the job
     expect(screen.getByTestId('bm-you').textContent).toContain('2');
-    expect(screen.getByTestId('bm-need-repos').textContent).toContain('Repositories newly read');
+    expect(screen.getByTestId('bm-need-jobs').textContent).toContain('1 failing job');
   });
 
   it('each map part opens its tab', () => {
@@ -423,17 +423,6 @@ describe('BrainHubHome', () => {
     render(<BrainHubHome brains={[brain('T', { projectAgentStatus: 'invalid' })] as never} onOpen={onOpen} />);
     expect(screen.queryByTestId('hub-open-count')).toBeNull();
     expect(screen.getByTestId('hub-signal-T').textContent).toBe('Project Agent has problems');
-  });
-
-  it('a repository a Brain started reading is a notice that opens the Brain', () => {
-    const onOpen = vi.fn();
-    // one notice per Brain, however many repositories it started reading
-    render(<BrainHubHome brains={[brain('T', { pendingBySource: { local_root: 1 } }, { pending: 1 })] as never} onOpen={onOpen} />);
-    expect(screen.getByTestId('hub-chip-repos').textContent).toBe('1 Brain reads new repositories');
-    expect(screen.getByTestId('hub-signal-T').getAttribute('data-tone')).toBe('notice');
-    fireEvent.click(screen.getByTestId('hub-needs-toggle'));
-    fireEvent.click(screen.getByTestId('hub-need-go-T-repos'));
-    expect(onOpen).toHaveBeenLastCalledWith('T', { view: 'map' });
   });
 
   it('nothing open: no band. A whole card opens its brain; New Brain is the one page action', () => {

@@ -31,9 +31,11 @@ def refresh_context_files(workspace_path: str) -> list[dict]:
     """Refresh ``<workspace>/.context`` from the templates, then check every
     product-owned seeded file (``ContextFileSpec.template_owned``, today SELF.md)
     against its template (``core.context_template_drift.check``): a template that
-    changed since its file was copied is recorded once as a pending drift, which the
-    Need-You channel shows. Never writes a seeded file. Returns the pending drifts.
-    Blocking: run it off the event loop."""
+    changed since its file was copied is recorded once as a pending drift. Over a copy
+    nobody edited the new version is written at once (``apply_untouched``: nothing of
+    the person's is replaced, so nothing is asked); over an edited copy the drift stays
+    pending and the Need-You channel shows it, and that file is never written. Returns
+    the drifts still pending. Blocking: run it off the event loop."""
     from pathlib import Path
     from core.context_directory_loader import ContextDirectoryLoader
     from core import context_template_drift
@@ -41,7 +43,9 @@ def refresh_context_files(workspace_path: str) -> list[dict]:
     context_dir = Path(workspace_path) / ".context"
     templates_dir = Path(__file__).resolve().parent.parent / "context"
     ContextDirectoryLoader(context_dir=context_dir, templates_dir=templates_dir).ensure_directory()
-    return context_template_drift.check(context_dir, templates_dir)
+    context_template_drift.check(context_dir, templates_dir)
+    context_template_drift.apply_untouched(context_dir, templates_dir)
+    return context_template_drift.pending_drifts(context_dir)
 
 
 async def retry_with_backoff(
@@ -459,7 +463,7 @@ class InitializationManager:
             logger.info("Context directory refreshed during refresh")
             if pending:
                 logger.warning(
-                    "Context templates changed since they were copied (Need-You): %s",
+                    "Context templates changed since they were copied: %s",
                     ", ".join(f"{p['file']} ({p['kind']})" for p in pending),
                 )
         except Exception as e:

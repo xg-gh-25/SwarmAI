@@ -2797,7 +2797,6 @@
       "job_digest": "任务结果",
       "db_recovery": "数据恢复",
       "ingestion": "认知沉淀",
-      "local_root": "代码仓库",
       "swarm_out": "Swarm Out",
       "todo": "待办",
       "aws_account": "账号",
@@ -2847,12 +2846,9 @@
       "aws_account": "重新登录",
       "needs_account": "重新登录",
       "inbox": "重新登录",
-      "todo": "整理待办",
-      "local_root": "保留还是移除",
       "user_race": "看改动",
       "writer_unknown": "看改动",
       "context_staged": "采纳或丢弃",
-      "brain_skill_copy": "保留还是放弃",
       "ship_hold": "放行或撤回"
     },
     "notLanded": "没能送进对话：先打开一个对话再试。",
@@ -2901,35 +2897,14 @@
         "signIn": "去登录",
         "where": "打开设置 → Swarm AWS 账号，定时任务用这个账号登录"
       },
-      "todo": {
-        "keep": "保留",
-        "cancel": "取消",
-        "untouched": "{{ago}}没动"
-      },
-      "root": {
-        "keep": "保留",
-        "remove": "移除",
-        "removeConfirm": "{{name}} 不再读进这个 Brain 的代码图。"
-      },
       "drift": {
         "merge": "让 Swarm 合并，我再看",
         "takeNewDropMine": "用新版，丢掉我的改动",
-        "takeNew": "用新版",
         "keepMine": "保留我的版本",
         "dropConfirm": "你的版本会先放进废纸篓，再写入新版。",
         "loading": "正在读取差异…",
         "loadFailed": "读不到差异。",
         "diffLabel": "你的文件 → 产品的新版"
-      },
-      "skill": {
-        "summary_one": "和产品版本相比，改了 {{count}} 个文件、{{lines}} 行",
-        "summary_other": "和产品版本相比，改了 {{count}} 个文件、{{lines}} 行",
-        "showDiff": "看差异",
-        "hideDiff": "收起差异",
-        "keep": "保留为这个 Brain 的技能",
-        "letGo": "放弃这份副本",
-        "letGoConfirm": "这份副本会移到废纸篓。",
-        "loadFailed": "读不到这份副本的差异。"
       },
       "db": {
         "file": "保留下来的文件",
@@ -4044,8 +4019,6 @@
       "chipEscalations_other": "{{count}} 个上报待决定",
       "chipJobs_one": "{{count}} 个其他事项",
       "chipJobs_other": "{{count}} 个其他事项",
-      "chipRepos_one": "{{count}} 个 Brain 新读取了仓库",
-      "chipRepos_other": "{{count}} 个 Brain 新读取了仓库",
       "runnerAgentProblems": "Runner Agent 有问题",
       "noRunnerAgent": "还没有 Runner Agent",
       "factEntries_one": "{{n}} 条",

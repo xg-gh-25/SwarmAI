@@ -362,20 +362,6 @@ class ToDoManager:
         logger.info("ToDo %s: %s -> %s (source=%s)", todo_id[:8], current, new_status, source)
         return True
 
-    async def keep(self, todo_id: str) -> Optional[bool]:
-        """The person keeps an open ToDo nobody touched for long (its Needs You card):
-        ``updated_at`` becomes now, so it is no longer stale (attention_authority
-        ``_collect_stale_todos``); nothing else changes. None when it does not exist,
-        False when it is not open (pending or overdue)."""
-        existing = await db.todos.get(todo_id)
-        if not existing:
-            return None
-        if existing.get("status") not in (ToDoStatus.PENDING.value, ToDoStatus.OVERDUE.value):
-            return False
-        await db.todos.update(todo_id, {"updated_at": datetime.now(timezone.utc).isoformat()})
-        logger.info("ToDo %s kept by the person (touched)", todo_id[:8])
-        return True
-
     async def update(self, todo_id: str, data: ToDoUpdate) -> Optional[ToDoResponse]:
         """Update an existing ToDo.
 

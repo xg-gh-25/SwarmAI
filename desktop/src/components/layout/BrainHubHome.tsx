@@ -70,7 +70,6 @@ function Dot({ tone }: { tone: BrainSignalTone }) {
     urgent: 'bg-[var(--color-status-error)]',
     review: 'bg-[var(--color-status-warning)]',
     setup: 'border-[1.5px] border-[var(--color-text-muted)]',
-    notice: 'bg-[var(--color-text-faint)]',
     calm: '',
   };
   return <span aria-hidden="true" className={`inline-block shrink-0 w-[7px] h-[7px] rounded-full ${cls[tone]}`} />;
@@ -80,7 +79,6 @@ function Dot({ tone }: { tone: BrainSignalTone }) {
 const CHIP: Record<string, { label: (n: number) => string }> = {
   escalations: { label: (n) => i18n.t('ui.BrainHubHome.chipEscalations', { count: n }) },
   jobs: { label: (n) => i18n.t('ui.BrainHubHome.chipJobs', { count: n }) },
-  repos: { label: (n) => i18n.t('ui.BrainHubHome.chipRepos', { count: n }) },
 };
 
 function chipsOf(needs: HubNeed[]) {
@@ -196,11 +194,9 @@ export function BrainHubHome({ brains, selfName, general = null, onOpenGeneral, 
   const hasCounts = brains.some((b) => b.typeCounts);
 
   const openNewBrain = () => window.dispatchEvent(new CustomEvent('swarm:show-new-brain'));
-  /** Each open item opens where it is handled: a newly read repository on the Brain's
-   *  map, the rest (escalations, failing jobs) in Need You. */
+  /** Each open item opens where it is handled: escalations and failing jobs in Need You. */
   const goNeed = (n: HubNeed) => {
     if (n.builtin) onOpenGeneral?.();
-    else if (n.kind === 'repos') onOpen(n.brain, { view: 'map' });
     else window.dispatchEvent(new CustomEvent('swarm:show-needs-you'));
   };
   /** A Projects/ Brain that carries the built-in General Brain's name (made before the
