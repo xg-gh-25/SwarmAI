@@ -7,7 +7,7 @@
  * which way chat reaches the model, read from the one reader (`chat_via`, backend
  * aws_account.get_chat_via). Anthropic keys are not supported (an old setup is moved onto
  * Bedrock at startup, backend aws_account.retire_anthropic_direct).
- *   - account: `awsAccountService.useForChat` (use_bedrock + the record's sign-in method).
+ *   - account: `awsAccountService.useForChat` (the record's sign-in method).
  *     Without an account record chat on Bedrock still works, on this computer's own AWS
  *     credentials: the row says so as it is, and picking it opens the account page to
  *     connect one (design 2026-11-01 §3).

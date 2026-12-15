@@ -535,7 +535,6 @@
       "pluginsOptional": "Plugin（可选）",
       "enabledPlugins": "已启用的 Plugin",
       "selectPlugins": "选择 Plugin...",
-      "thirdPartyModelsNote": "第三方模型（MiniMax、Qwen）仅在使用 API Proxy 模式时可用。",
       "systemAgentNameReadonly": "系统 Agent 名称无法更改"
     }
   },

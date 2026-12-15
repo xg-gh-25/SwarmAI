@@ -228,7 +228,7 @@ export const awsAccountService = {
   /** Chat goes through this account's Bedrock again (from a Bedrock API key). */
   async useForChat(account: NonNullable<AwsAccountView['account']>): Promise<AwsAccountView> {
     const method = account.source === 'ada' ? 'ada' : 'sso';
-    await settingsService.updateAPIConfiguration({ use_bedrock: true, auth_method: method });
+    await settingsService.updateAPIConfiguration({ auth_method: method });
     await systemService.setAuthMethod(method, account.context ?? undefined);
     return this.get();
   },

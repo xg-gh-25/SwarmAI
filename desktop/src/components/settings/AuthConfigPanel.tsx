@@ -88,7 +88,6 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
       // ONLY after a successful verify. A failed verify must leave config
       // untouched (otherwise a wrong region/method silently persists).
       const configUpdate: Record<string, unknown> = {
-        use_bedrock: true,
         aws_region: region,
         // Always send the selected method so the backend's method-aware
         // verify-error remediation resolves the REAL method (not None →

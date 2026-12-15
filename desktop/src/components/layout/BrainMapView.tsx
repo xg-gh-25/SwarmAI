@@ -74,7 +74,7 @@ function useBrainData(name: string) {
 /** The Brain's runs under way, as the rows Pipelines shows (design §2.4). undefined
  *  until this machine's runs are loaded. */
 function useBrainLanes(name: string) {
-  const { data: analytics } = useQuery(overlayQuery.pipelineAnalytics('30d'));
+  const { data: analytics } = useQuery(overlayQuery.pipelineAnalytics());
   const hive = useRuns(false);
   return useMemo(() => {
     if (!analytics) return undefined;

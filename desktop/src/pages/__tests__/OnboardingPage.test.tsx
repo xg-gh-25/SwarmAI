@@ -257,7 +257,7 @@ describe('OnboardingPage — no dead-ends', () => {
     });
     await waitFor(() => expect(mockUpdateAPIConfiguration).toHaveBeenCalled());
     // verify was called with the attempted override body (stateless verify).
-    expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({ use_bedrock: true }));
+    expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({ auth_method: expect.any(String) }));
   });
 
   it('AC6: Step4 Ready shows the ACTUAL configured region, not hardcoded us-east-1', async () => {

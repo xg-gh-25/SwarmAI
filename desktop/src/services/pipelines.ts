@@ -219,7 +219,6 @@ export interface PipelineOverall {
 }
 
 export interface PipelineAnalytics {
-  window: string;
   overall: PipelineOverall;
   trend: PipelineTrendPoint[];
   byProject: PipelineProjectGroup[];
@@ -347,13 +346,12 @@ export const pipelinesService = {
   },
 
   /**
-   * Fetch the retro-analytics payload: overall rollup + weekly trend + by-project
-   * grouping. `window` is always '30d' (the run window). Returns a zeroed payload on any
-   * shape surprise — the dashboard must never crash on this.
+   * Fetch the retro-analytics payload over the 30-day run window: overall rollup +
+   * weekly trend + by-project grouping. Returns a zeroed payload on any shape
+   * surprise — the dashboard must never crash on this.
    */
-  async fetchAnalytics(window: '30d' = '30d'): Promise<PipelineAnalytics> {
+  async fetchAnalytics(): Promise<PipelineAnalytics> {
     const empty: PipelineAnalytics = {
-      window,
       overall: {
         totalRuns: 0, completed: 0, completionRate: 0, avgCycleMin: null,
         tokensActual: null, profileMix: {}, abortedCount: 0,
@@ -363,11 +361,10 @@ export const pipelinesService = {
     };
     try {
       const { data } = await api.get<Record<string, unknown>>(
-        `/pipelines/analytics?window=${window}`,
+        '/pipelines/analytics',
       );
       const o = (data?.overall as Record<string, unknown>) ?? {};
       return {
-        window: (data?.window as string) ?? window,
         overall: {
           totalRuns: (o.total_runs as number) ?? 0,
           completed: (o.completed as number) ?? 0,

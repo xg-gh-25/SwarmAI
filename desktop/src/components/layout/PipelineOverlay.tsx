@@ -58,7 +58,7 @@ const COMPACT_PX = 720;
 export function PipelineContent({ close, onContinue }: PipelineContentProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const analyticsQ = overlayQuery.pipelineAnalytics('30d');
+  const analyticsQ = overlayQuery.pipelineAnalytics();
   const aQuery = useQuery(analyticsQ);
   const analytics: PipelineAnalytics | null = aQuery.data ?? null;
   const loadErr: unknown = aQuery.isError && !aQuery.data ? aQuery.error : null;

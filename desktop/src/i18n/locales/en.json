@@ -535,7 +535,6 @@
       "pluginsOptional": "Plugins (Optional)",
       "enabledPlugins": "Enabled Plugins",
       "selectPlugins": "Select plugins...",
-      "thirdPartyModelsNote": "Third-party models (MiniMax, Qwen) are only available when using API Proxy mode.",
       "systemAgentNameReadonly": "System agent name cannot be changed"
     }
   },

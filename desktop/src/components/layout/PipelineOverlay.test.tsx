@@ -29,7 +29,7 @@ const answerDecision = vi.fn();
 const confirmLanded = vi.fn();
 vi.mock('../../services/pipelines', () => ({
   pipelinesService: {
-    fetchAnalytics: (w: string) => fetchAnalytics(w),
+    fetchAnalytics: () => fetchAnalytics(),
     fetchRunView: (id: string) => fetchRunView(id),
     fetchActivePipelines: () => Promise.resolve([]),
     resumeRun: (id: string) => resumeRun(id),
@@ -68,7 +68,7 @@ const run = (o: Record<string, unknown>) => ({
   landing: 'landed', notLandedReason: null, rework: 0, audit: [], ...o,
 });
 const ANALYTICS = {
-  window: '30d', overall: {}, trend: [],
+  overall: {}, trend: [],
   byProject: [
     { project: 'SwarmAI', runs: [
       run({ id: 'run_done', requirement: 'Ship feature X' }),

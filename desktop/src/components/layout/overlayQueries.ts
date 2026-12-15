@@ -96,9 +96,9 @@ export const overlayQuery = {
     queryFn: () => pollinateService.fetchEval(15),
     staleTime: OVERLAY_STALE_MS,
   }),
-  pipelineAnalytics: (window: '30d') => ({
-    queryKey: ['overlay', 'pipeline', 'analytics', window] as const,
-    queryFn: () => pipelinesService.fetchAnalytics(window),
+  pipelineAnalytics: () => ({
+    queryKey: ['overlay', 'pipeline', 'analytics'] as const,
+    queryFn: () => pipelinesService.fetchAnalytics(),
     staleTime: OVERLAY_STALE_MS,
   }),
   pipelineRunning: () => ({
@@ -328,7 +328,7 @@ export const NAV_PREFETCH: Partial<Record<OverlayId, (ctx: PrefetchCtx) => AnyOp
   'brain-hub': () => [brainsWithPinnedQuery()],
   todo: () => [overlayQuery.todo(TODO_DEFAULT_DAYS)],
   pollinate: () => [overlayQuery.pollinateWorks()],
-  pipeline: () => [overlayQuery.pipelineAnalytics('30d'), overlayQuery.pipelineRunning()],
+  pipeline: () => [overlayQuery.pipelineAnalytics(), overlayQuery.pipelineRunning()],
   jobs: () => [overlayQuery.jobsRoster(), overlayQuery.jobsOverview()],
   capabilities: () => [overlayQuery.capabilitiesApps()],
   'needs-you': () => [overlayQuery.needsYou()],

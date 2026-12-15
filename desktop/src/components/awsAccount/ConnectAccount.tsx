@@ -935,7 +935,7 @@ export function BedrockKeyForm({ region, context, onDone, compact = false }: {
   const [failed, setFailed] = useState<string | null>(null);
   const run = async () => {
     setBusy(true); setFailed(null);
-    const update: Record<string, unknown> = { use_bedrock: true, aws_region: region, auth_method: 'bedrock_api_key' };
+    const update: Record<string, unknown> = { aws_region: region, auth_method: 'bedrock_api_key' };
     try {
       const res = await systemService.verifyAuth({ ...update, aws_bearer_token_bedrock: key.trim() });
       if (!res.success) {

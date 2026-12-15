@@ -60,13 +60,12 @@ export default function AgentFormModal({
 
   const [isSaving, setIsSaving] = useState(false);
 
-  // Fetch API config to get model list and check if Bedrock is enabled
+  // Fetch API config to get the model list
   const { data: apiConfig } = useQuery({
     queryKey: ['apiConfig'],
     queryFn: settingsService.getAPIConfiguration,
     enabled: isOpen,
   });
-  const useBedrock = apiConfig?.useBedrock ?? false;
   const availableModels = useMemo(() => apiConfig?.availableModels ?? [], [apiConfig?.availableModels]);
   const defaultModelFromSettings = apiConfig?.defaultModel ?? '';
 
@@ -313,12 +312,6 @@ export default function AgentFormModal({
             onChange={setModel}
             placeholder={t('agents.form.modelPlaceholder')}
           />
-          {useBedrock && (
-            <p className="mt-1 text-xs text-amber-400">
-              <span className="material-symbols-outlined icon-xs align-middle mr-1">info</span>
-              {t('agents.form.thirdPartyModelsNote')}
-            </p>
-          )}
         </div>
 
         {/* Built-in Tools */}

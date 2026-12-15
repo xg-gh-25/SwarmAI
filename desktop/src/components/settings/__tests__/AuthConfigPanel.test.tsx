@@ -127,9 +127,9 @@ describe('AuthConfigPanel — AC2 context-filtered method cards', () => {
     await act(async () => { fireEvent.change(tokenInput, { target: { value: 'bearer-tok-xyz' } }); });
     await act(async () => { fireEvent.click(screen.getByText('Verify Connection').closest('button')!); });
     await waitFor(() => expect(mockPersistBearerToken).toHaveBeenCalledWith('bearer-tok-xyz'));
-    // verify sent the token + auth_method + stayed use_bedrock=true
+    // verify sent the token + auth_method
     expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({
-      use_bedrock: true, auth_method: 'bedrock_api_key', aws_bearer_token_bedrock: 'bearer-tok-xyz',
+      auth_method: 'bedrock_api_key', aws_bearer_token_bedrock: 'bearer-tok-xyz',
     }));
     expect(mockSetAuthMethod).toHaveBeenCalledWith('bedrock_api_key', 'external');
   });
@@ -147,7 +147,7 @@ describe('AuthConfigPanel — AC2 context-filtered method cards', () => {
     await act(async () => { fireEvent.click(screen.getByText('Verify Connection').closest('button')!); });
     await waitFor(() => expect(mockVerifyAuth).toHaveBeenCalled());
     expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({
-      use_bedrock: true, auth_method: 'sso',
+      auth_method: 'sso',
     }));
   });
 
@@ -244,6 +244,6 @@ describe('AuthConfigPanel — AC5 verify then persist', () => {
     await waitFor(() => screen.getByText('Verify Connection'));
     await act(async () => { fireEvent.click(screen.getByText('Verify Connection').closest('button')!); });
     await waitFor(() => expect(mockUpdateAPIConfiguration).toHaveBeenCalled());
-    expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({ use_bedrock: true }));
+    expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({ auth_method: 'sso' }));
   });
 });

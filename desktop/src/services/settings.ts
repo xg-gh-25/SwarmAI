@@ -44,7 +44,6 @@ function transformKeys<T>(
 // ---------------------------------------------------------------------------
 
 export interface SettingsConfig extends Record<string, unknown> {
-  useBedrock: boolean;
   awsRegion: string;
   defaultModel: string;
   availableModels: string[];
@@ -59,7 +58,6 @@ export interface SettingsConfig extends Record<string, unknown> {
   // runs with. Optional: absent on an older backend.
   readonly supportedThinkingModes?: Array<'adaptive' | 'enabled' | 'disabled'>;
   readonly effectiveThinkingMode?: 'adaptive' | 'enabled' | 'disabled';
-  anthropicBaseUrl: string | null;
   readonly awsCredentialsConfigured: boolean;
 }
 
