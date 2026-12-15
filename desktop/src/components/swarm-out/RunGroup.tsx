@@ -257,7 +257,9 @@ export function RunGroupView({ group, runs, now, from, renderCard, onOpenRun }: 
           <button type="button" className={`text-[11.5px] ${dim} hover:text-[var(--color-text-muted)]`} data-testid="so-group-fold"
             aria-expanded={!folded} onClick={() => setFold(!folded)}>{t(folded ? 'swarmOut.group.unfold' : 'swarmOut.group.fold')}</button>
         )}
-        {from && <span className={`ml-auto text-[11.5px] whitespace-nowrap truncate ${dim}`} data-testid="so-group-from">{t('swarmOut.group.from', { title: from })}</span>}
+        {/* shrinks eight times faster than the title: in a narrow dashboard "from …" gives
+            way first, so the group's own name stays readable */}
+        {from && <span className={`ml-auto min-w-0 shrink-[8] text-[11.5px] whitespace-nowrap truncate ${dim}`} data-testid="so-group-from">{t('swarmOut.group.from', { title: from })}</span>}
       </div>
       {said.length > 0 && (
         <div className="mb-2.5 text-[12.5px] text-[var(--color-text-secondary)]" data-testid="so-group-line-says">{said.join(' · ')}</div>

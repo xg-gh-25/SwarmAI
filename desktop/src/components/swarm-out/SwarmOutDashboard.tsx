@@ -33,6 +33,7 @@ import { OpenSessionContext, PanelHiddenContext } from './openSession';
 import { useFleet } from './live';
 import { FleetPills } from './FleetPills';
 import { RunBoard } from './RunBoard';
+import { SWARM_OUT_CHAT } from './SwarmOutChatResize';
 
 /** Below this panel width (CSS px) the dashboard uses its compact layout. */
 export const COMPACT_BELOW = 820;
@@ -113,7 +114,10 @@ export function SwarmOutDashboard({ hidden = false, onOpenSession, now }: {
     <div
       ref={rootRef}
       className="min-w-0 flex flex-col min-h-0 bg-[var(--color-bg)] text-body"
-      style={{ flex: '1 1 0', display: hidden ? 'none' : undefined }}
+      // the dashboard is what this tab is for: it keeps DASHBOARD_MIN (or half the row in
+      // a small window) and the chat column beside it shrinks instead. The chat's own
+      // max-width alone measured the row with the Canvas rail in it and left 370 px here.
+      style={{ flex: '1 1 0', minWidth: `min(${SWARM_OUT_CHAT.DASHBOARD_MIN}px, 50%)`, display: hidden ? 'none' : undefined }}
       data-testid="swarm-out-dashboard"
       data-compact={compact || undefined}
     >

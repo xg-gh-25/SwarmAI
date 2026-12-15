@@ -857,7 +857,7 @@ const InlineCode = memo(function InlineCode({ children }: { children: React.Reac
         tabIndex={0}
         // Drawn as a link (design 2026-10-26-session-products.md §3.4): a file the
         // answer names is clicked to open, so it must not look like plain code.
-        className="px-1 py-px bg-[var(--color-hover)] rounded-[3px] text-[11.5px] text-primary hover:text-primary-hover underline decoration-primary/50 hover:decoration-primary font-mono cursor-pointer transition-colors inline-flex items-center gap-1"
+        className="px-1 py-px bg-[var(--color-hover)] rounded-[3px] text-[11.5px] text-primary hover:text-primary-hover underline decoration-primary/50 hover:decoration-primary font-mono cursor-pointer transition-colors inline-flex max-w-full items-center gap-1 [overflow-wrap:anywhere]"
         title={t('ui.MarkdownRenderer.openInCanvas')}
       >
         {/* One file, one look: the same type icon as the Canvas OUTPUTS rail and
@@ -868,8 +868,10 @@ const InlineCode = memo(function InlineCode({ children }: { children: React.Reac
     );
   }
 
+  // overflow-wrap:anywhere: a long path or id in inline code breaks at the column's edge
+  // instead of running past it (a narrow chat column scrolled sideways for one path)
   return (
-    <code className={`px-1 py-px bg-[var(--color-hover)] rounded-[3px] text-[11.5px] text-[var(--color-inline-code)] font-mono ${hasNewlines ? 'whitespace-pre-wrap block my-2' : ''}`}>
+    <code className={`px-1 py-px bg-[var(--color-hover)] rounded-[3px] text-[11.5px] text-[var(--color-inline-code)] font-mono [overflow-wrap:anywhere] ${hasNewlines ? 'whitespace-pre-wrap block my-2' : ''}`}>
       {children}
     </code>
   );

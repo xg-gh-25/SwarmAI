@@ -261,8 +261,10 @@ export function DispatchCard({ block, sessionId }: {
           </Row>
         )}
       </ul>
-      <div className="flex items-center gap-3 border-t border-[var(--color-border)] px-3.5 py-[9px]">
-        <span className="text-[12.5px] text-[var(--color-text-muted)]">
+      {/* wraps: in a narrow chat column (Swarm Out's, beside an open Canvas) the buttons go
+          to a second line instead of running past the card's edge */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--color-border)] px-3.5 py-[9px]">
+        <span className="min-w-0 text-[12.5px] text-[var(--color-text-muted)]">
           {block.dispatchId ? <>{k('id', 'Dispatch')} <Mono>{block.dispatchId}</Mono></>
             : refused && block.needsPrivate ? (block.task ? k('doHereHint', 'It can be done on this machine')
               : k('doHereAsk', 'It can be done on this machine: say "do it here"'))

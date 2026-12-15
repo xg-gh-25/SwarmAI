@@ -283,9 +283,13 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
       className={`so-card so-card--click relative overflow-hidden rounded-xl border bg-[var(--color-card)] px-4 py-3.5 cursor-pointer min-w-0 ${you ? 'so-card--you' : ''} ${fresh ? 'so-enter' : ''}`}
       style={{ borderColor: you ? 'color-mix(in srgb, var(--color-status-warning) 55%, var(--color-border))' : 'var(--color-border)' }}
       data-testid="so-run-card" data-id={r.dispatch_id} data-kind={kind}>
-      <div className="flex items-center gap-2.5 min-w-0">
+      {/* wraps: in a narrow dashboard the start time and minutes go under the title
+          instead of squeezing it to nothing */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
         <span aria-hidden className="so-live w-2 h-2 rounded-full flex-none" style={{ background: dot }} />
-        <button type="button" className="flex-1 min-w-0 truncate text-left text-heading font-semibold hover:underline" title={r.title}
+        {/* up to two lines: one line beside the start time cut most titles to a few
+            characters in a narrow dashboard */}
+        <button type="button" className="flex-1 basis-[12rem] min-w-0 line-clamp-2 break-words text-left text-heading font-semibold hover:underline" title={r.title}
           aria-haspopup="dialog" data-testid="so-run-title" onClick={(e) => { e.stopPropagation(); onOpen(); }}>
           {head ? <><WpChip wp={head.wp} /> {stripWp(r.title, head.wp)}<AfterAndMark after={head.after} early={head.early} closedLater={head.closedLater} /></> : r.title}</button>
         {you && <span className="so-pop text-meta font-semibold px-2 py-0.5 rounded-full text-white whitespace-nowrap"
@@ -295,7 +299,7 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
         {!you && kind !== 'judge' && follows && r.needs_person === false && <span className="text-meta font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
           data-testid="so-follow-pill"
           style={{ color: AGENT_COLOR, background: `color-mix(in srgb, ${AGENT_COLOR} 13%, transparent)` }}>{t('sessionRuns.follows')}</span>}
-        <StartAndTime r={r} now={now} asks={asks} />
+        <span className="ml-auto min-w-0 max-w-full"><StartAndTime r={r} now={now} asks={asks} /></span>
       </div>
       <div className="mt-1.5 flex items-center gap-2 min-w-0">
         <div className="flex-1 min-w-0"><RunMeta r={r} fleet={fleet} /></div>

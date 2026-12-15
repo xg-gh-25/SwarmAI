@@ -203,7 +203,9 @@ function PlanCardView({ block, sessionId }: { block: SwarmOutPlanContent; sessio
         )}
       </div>
       {exceptions}
-      <div className="flex items-center gap-3 border-t border-[var(--color-border)] px-3.5 py-[9px]">
+      {/* wraps: in a narrow chat column (Swarm Out's, beside an open Canvas) the buttons go
+          to a second line instead of running past the card's edge */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--color-border)] px-3.5 py-[9px]">
         <span className={`text-[12.5px] ${muted}`}>{k('id', 'Plan')} <span className="font-mono text-[12.5px]">{block.planId}</span></span>
         <span className="flex-1" />
         {canCanvas && (
