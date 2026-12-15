@@ -2392,6 +2392,13 @@ def _sweep_branches(runs: dict, report: dict) -> None:
             head = _symbolic_head(main) or "HEAD"
         except WorktreeError:
             continue
+        # a run started from the upstream tip of a checkout that was only behind
+        # (core/upstream_start) holds commits the local branch does not have yet; they
+        # are on the remote, so a branch inside the upstream is as merged as one inside
+        # the local branch
+        from core.upstream_start import upstream
+        up = upstream(main, head) if head != "HEAD" else None
+        tips = [head] + ([up["ref"]] if up and git(main, "rev-parse", "--verify", "--quiet", up["ref"]).returncode == 0 else [])
         for ref in refs:
             rid = ref.rsplit("/", 1)[-1]
             if ref in listed or not RUN_ID_RE.fullmatch(rid):
@@ -2399,7 +2406,7 @@ def _sweep_branches(runs: dict, report: dict) -> None:
             data = runs.get(rid, (None, {}))[1]
             if data.get("status") in _LIVE:
                 continue
-            merged = git(main, "merge-base", "--is-ancestor", ref, head).returncode == 0
+            merged = any(git(main, "merge-base", "--is-ancestor", ref, t).returncode == 0 for t in tips)
             if not merged:
                 dest = ledger_root() / rid / "branch"
                 dest.mkdir(parents=True, exist_ok=True)

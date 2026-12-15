@@ -495,6 +495,32 @@ def test_sweep_releases_a_legacy_row_without_git_common_dir(env):
     assert subprocess.run(["git", "-C", str(env["main"]), "show-ref", "--verify", "-q", branch]).returncode != 0
 
 
+
+def test_sweep_deletes_a_run_branch_that_only_holds_upstream_commits(env):
+    """A run started from the upstream tip of a checkout that was only behind
+    (core/upstream_start) and was abandoned before it committed: its branch is in the
+    upstream but not in the local branch, and the sweep kept it, as "unmerged", forever."""
+    main = env["main"]
+    base = _g(main, "rev-parse", "HEAD")
+    up = _commit_main(main, "a.py", "a = 2\n", msg="upstream moves")
+    _g(main, "update-ref", "refs/remotes/origin/main", up)
+    _g(main, "reset", "-q", "--hard", base)            # the checkout is only behind
+    for k, v in (("remote.origin.url", str(env["tmp"] / "nowhere.git")),
+                 ("branch.main.remote", "origin"), ("branch.main.merge", "refs/heads/main")):
+        _g(main, "config", k, v)
+    _g(main, "branch", rw.branch_name(RUN), up)
+    ws = env["tmp"] / "ws"
+    rd = ws / "Projects" / "P" / ".artifacts" / "runs" / RUN
+    rd.mkdir(parents=True)
+    (rd / "run.json").write_text(json.dumps({"id": RUN, "status": "abandoned", "worktrees": [
+        {"repo_name": "swarmai", "state": "released",
+         "git_common_dir": os.path.realpath(str(main / ".git"))}]}))
+    rep = rw.sweep(ws, owner_active=lambda sid: False)
+    assert rep["errors"] == [], rep
+    branch = f"refs/heads/{rw.branch_name(RUN)}"
+    assert subprocess.run(["git", "-C", str(main), "show-ref", "--verify", "-q", branch]).returncode != 0, rep
+    assert _g(main, "rev-parse", "HEAD") == base         # the person's checkout is untouched
+
 def test_two_sweeps_at_once_do_not_fail_each_others_branch_bundle(env, monkeypatch):
     """Bugfix: on every daemon start the start-up sweep and the scheduled worktree-sweep
     job ran together; both ran ``git bundle create`` of the same unmerged run/* branch
