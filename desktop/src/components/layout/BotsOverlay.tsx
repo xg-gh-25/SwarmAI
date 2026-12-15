@@ -64,10 +64,11 @@
  * SOP), declining a proposed SOP, adding and removing an input, approving or demoting a
  * reply class. Nothing here writes the ledger: the Bot's executor is its only writer.
  *
- * A review Bot (design 2026-12-08-bots-review §3.9, §3.11, BotsReview): a Bot that reads the
- * code-review input has, as its 工作 page, the changes it reviewed in the last 7 days grouped by
- * what the person should do (BotReviewTable), then the comments kept for the person, and its
- * wakes under a 「Wakes」 disclosure (each wake that reviewed lists its changes under it,
+ * A review Bot (design 2026-12-08-bots-review §3.9, BotsReview; its Work page: design
+ * 2026-12-15-review-bot-work-page): a Bot that reads the code-review input has, as its 工作
+ * page, what needs the person in the changes it reviewed in the last 7 days (BotReviewTable:
+ * 可以批准, 合进去了没修, 只给你看, with the comments kept for the person in the last), and its
+ * wakes collapsed last on that page (each wake that reviewed lists its changes under it,
  * ReviewRows); 设置 lists, beside Pause, the comments it published in the person's name
  * (PublishedComments). A reply Bot's page is unchanged.
  *
@@ -459,17 +460,16 @@ function BotPage({ bot, page, onPage }: {
         <div className={SCROLL_PANEL} data-testid="bot-panel-work">
           <div className={WIDE_BODY}>
             {waitingCount > 0 && waitingSection}
-            <BotReviewTable botId={bot.id} lastWake={bot.last_wake_at} />
-            <TrackedItems items={trackedOf(bot)} busy={busy} t={t}
-              onClose={(item) => { void run(() => botsService.closeTracked(bot.id, item)); }} />
-            {bot.review_scope !== undefined && <BotKeptComments botId={bot.id} />}
-            <details data-testid="bot-wakes-disclosure">
-              <summary className={`cursor-pointer text-small ${muted}`}>{t('ui.BotReviewTable.wakes')}</summary>
-              <div className="flex flex-col gap-4 pt-3">
+            {/* the comments kept for the person: this week's in its 只给你看 group, and every one
+                of the last 30 days (all revisions) collapsed below (keptAll); its wakes last */}
+            <BotReviewTable botId={bot.id} lastWake={bot.last_wake_at} keptAll={bot.review_scope !== undefined} wakes={(
+              <div className="flex flex-col gap-4 pt-1">
                 {bot.review && <ReviewBarLine bar={bot.review} t={t} />}
                 {wakesSection}
               </div>
-            </details>
+            )} />
+            <TrackedItems items={trackedOf(bot)} busy={busy} t={t}
+              onClose={(item) => { void run(() => botsService.closeTracked(bot.id, item)); }} />
           </div>
         </div>
       )}

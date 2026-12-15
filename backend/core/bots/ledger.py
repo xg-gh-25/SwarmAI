@@ -67,6 +67,12 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   ``what``, ``decisions``, ``direction``, ``summary`` and ``comments``, which the Bots
   page's table reads, ``core.bots.review_table``); the change's cursor
   is the last revision with a ``done`` one (``review.cursor``);
+- ``review_choice`` ``{item, key, choice, by, todo}`` — what the person chose on a review
+  Bot's Work page about one comment or one item kept for them (``item``, the id the table
+  gives it, ``core.bots.review_table``; ``key`` its change): ``no_follow`` (a blocking
+  comment merged without the fix is not followed up), ``todo`` (followed up in a ToDo,
+  ``todo`` its id), ``ignore`` or ``sent`` (a kept item ignored, or taken to the change by
+  the person); ``by`` ``person``. The newest choice of an item is the one that holds;
 - ``class_change`` ``{class, change, why, by, entry, send}`` — a reply class became
   automatic (``change`` ``approved``, ``by`` ``person``) or stopped being so (``demoted``,
   ``by`` ``person`` | ``bot``, ``why`` what went wrong, ``send`` the automatic reply it was
@@ -121,7 +127,7 @@ logger = logging.getLogger(__name__)
 
 VERSION = 1
 KINDS = ("wake", "open", "close", "remind", "escalation", "escalation_closed", "class_change",
-         "review", "follow", "started")
+         "review", "follow", "started", "review_choice")
 #: wakes failed in a row that make a Needs You BLOCKING item and the failure the Bot's
 #: status names (core.bots.runner)
 FAILURE_STREAK = 3

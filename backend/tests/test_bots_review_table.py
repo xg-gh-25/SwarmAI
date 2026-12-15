@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.bots import executor, inputs, ledger, review, review_table
+from core.bots import executor, inputs, ledger, review, review_live, review_table
 from core.bots.inputs import BotThread
 from tests.caller_helpers import AGENT, NOT_PERSON, with_caller
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
@@ -30,8 +30,28 @@ EXTRA = {"what": "Adds an eviction bound to the cache.",
 
 
 @pytest.fixture(autouse=True)
-def _empty_cache(monkeypatch):
-    monkeypatch.setattr(review_table, "_CACHE", {})
+def _no_rounds(monkeypatch):
+    monkeypatch.setattr(review_live, "_rounds", {})
+    monkeypatch.setattr(review_live, "_started", {})
+
+
+def _row(rec: dict, records: list[dict], live, late: str = "") -> dict:
+    """One row from a live read *live* (``review_table.read_live``'s shape) stored just
+    now, or none (*live* None)."""
+    now = datetime.now(timezone.utc)
+    entry = None if live is None else {**live, "state_at": now.isoformat()}
+    return review_table._row(rec, records, entry, live=True, now=now, stale_s=900.0)
+
+
+def _refresh() -> dict:
+    """One round of the runtime's refresh of the stored live state (core/bots/review_live)."""
+    return asyncio.run(review_live.refresh(BOT))
+
+
+def _read(client, query: str = ""):
+    """The runtime's round, then the page's read (which reads no source itself)."""
+    _refresh()
+    return client.get(f"/api/bots/{BOT}/reviews{query}")
 
 
 def dated(cid: str = "CR-1", rev: int = 2, **kw) -> BotThread:
@@ -79,7 +99,7 @@ def test_a_blocking_comment_counts_as_open_in_every_state_but_fixed():
     live = {"state": {"status": "open", "approved": False}, "error": "", "facts": {},
             "details": {r: {"fixed": v, "content": "", "location": None, "replies": []}
                         for r, v in {"r2p2": True, "r2p4": False, "r2p5": False}.items()}}
-    row = review_table._row(rec, [rec], live, "")
+    row = _row(rec, [rec], live, "")
     # not fixed is open whether or not the record saw it published: the person may publish later
     assert [f["state"] for f in row["findings"]] == ["fixed", "unknown", "open", "open", "kept"]
     assert row["blocking_open"] == 3 and row["advice"] == "wait"
@@ -95,7 +115,7 @@ def test_a_blocking_comment_of_an_earlier_revision_still_counts():
                           {"blocking": True, "ref": "r1p3", "title": "Fixed since"}]}
     second = {**first, "revision": 2, "thread_ref": {"source": "crux", "change": "CR-1", "revision": 2},
               "comments": [], "settled": ["r1p3"]}
-    row = review_table._row(second, [first, second], None, "late")
+    row = _row(second, [first, second], None, "late")
     assert [(f["ref"], f["revision"]) for f in row["findings"]] == [("r1p2", 1)]
     assert row["blocking_open"] == 1 and row["advice"] == "wait"
     # each comment is read on the revision it was written on
@@ -340,7 +360,7 @@ def test_the_table_rows_live_state_and_counts(client, monkeypatch):
     _reviewed("CR-9", at=now - timedelta(days=8), blocking=False)         # outside the window
     _put("review", now, stage="done", outcome="done", thread="crux:CR-2@2~1", key="crux:CR-2",
          source="crux", change="CR-2", revision=2, follow=1)
-    r = client.get(f"/api/bots/{BOT}/reviews?days=7")
+    r = _read(client, "?days=7")
     assert r.status_code == 200
     body = r.json()
     assert [x["change"] for x in body["rows"]] == ["CR-3", "CR-2", "CR-1"], "newest first; follow-up left out"
@@ -353,15 +373,17 @@ def test_the_table_rows_live_state_and_counts(client, monkeypatch):
     assert first["live"] is True and first["advice"] == "wait"
     assert [x["advice"] for x in body["rows"]] == ["dont_approve", "approve", "wait"]
     assert body["counts"] == {"reviewed": 3, "need_you": 2, "approve": 1, "done": 0,
-                              "blocking": 1, "blocking_open": 1, "for_you": 0, "summaries": 1, "silent": 2}
-    # read again at once: nothing is read live a second time (the cache)
+                              "blocking": 1, "blocking_open": 1, "for_you": 0, "summaries": 1, "silent": 2,
+                              "fixed": 0, "wakes": 0}
+    assert [x["can_approve"] for x in body["rows"]] == [False, True, False]
+    assert first["stale"] is False and first["live_at"] and body["read_at"] and body["refreshing"] is False
+    # the page read again: nothing is read from the source (the store answers)
     n = len(live.calls)
     assert client.get(f"/api/bots/{BOT}/reviews").status_code == 200
     assert len(live.calls) == n
-    # the comment fixed and the change merged: done
-    review_table._CACHE.clear()
+    # the comment fixed and the change merged: done, at the runtime's next round
     live.status, live.fixed = "merged", {"r2p2": True}
-    rows = {x["change"]: x for x in client.get(f"/api/bots/{BOT}/reviews").json()["rows"]}
+    rows = {x["change"]: x for x in _read(client).json()["rows"]}
     assert _by_kind(rows["CR-1"], "blocking")[0]["state"] == "fixed" and rows["CR-1"]["advice"] == "none"
     assert rows["CR-1"]["status"] == "merged"
 
@@ -369,7 +391,7 @@ def test_the_table_rows_live_state_and_counts(client, monkeypatch):
 def test_an_open_blocking_comment_on_a_merged_change_is_fixed_after_merge(client):
     inputs.register_review_source("crux", LiveSource(status="merged"))
     _reviewed("CR-1", at=_now())
-    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    (row,) = _read(client).json()["rows"]
     assert row["advice"] == "fix_after_merge" and row["blocking_open"] == 1
 
 
@@ -382,45 +404,54 @@ def test_a_live_read_that_fails_shows_the_recorded_status(client):
     # the runner saw CR-1 merged after its review: that wins over the review's own status
     executor.record(BOT, "follow", stage="stopped", key="crux:CR-1", revision=2, why="merged")
     _reviewed("CR-3", at=now - timedelta(hours=2), blocking=False)
-    rows = {x["change"]: x for x in client.get(f"/api/bots/{BOT}/reviews").json()["rows"]}
+    rows = {x["change"]: x for x in _read(client).json()["rows"]}
     # merged with no comment of the Bot: final as recorded, never read
     assert rows["CR-1"]["live"] is True and rows["CR-1"]["live_error"] == ""
     assert rows["CR-1"]["status"] == "merged" and rows["CR-1"]["advice"] == "none"
     assert rows["CR-3"]["live"] is False and "could not be read" in rows["CR-3"]["live_error"]
-    assert rows["CR-3"]["status"] == "open"
+    assert rows["CR-3"]["status"] == "open" and rows["CR-3"]["stale"] is True
+    # never read: its advice says approve, yet it is not offered for approval
+    assert rows["CR-3"]["advice"] == "approve" and rows["CR-3"]["can_approve"] is False
     # its comment's state is unknown, so it still counts as open
     assert _by_kind(rows["CR-2"], "blocking")[0]["state"] == "unknown" and rows["CR-2"]["advice"] == "wait"
     assert _by_kind(rows["CR-2"], "blocking")[0]["replies"] is None, "not read: null"
-    # a failed read is not kept: the next open reads again
+    # the page reads nothing; the runtime's next round reads again
     n = len(live.calls)
     client.get(f"/api/bots/{BOT}/reviews")
+    assert len(live.calls) == n
+    _refresh()
     assert len(live.calls) > n
 
 
 def test_a_source_that_does_not_answer_in_time_shows_the_recorded_status(client, monkeypatch):
-    monkeypatch.setattr(review_table, "LIVE_WAIT_S", 0.2)
+    monkeypatch.setattr(review_live, "READ_TIMEOUT_S", 0.2)
     inputs.register_review_source("crux", LiveSource(hang=True))
     _reviewed("CR-1", at=_now(), blocking=False, status="open")
-    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
-    assert row["live"] is False and row["live_error"] == "the review source did not answer in time"
-    assert row["status"] == "open" and row["advice"] == "approve"
+    (row,) = _read(client).json()["rows"]
+    assert row["live"] is False and row["live_error"] == "the review source did not answer in 0.2 s"
+    assert row["status"] == "open" and row["advice"] == "approve" and row["can_approve"] is False
 
 
-def test_rows_over_the_live_bound_are_not_read(client, monkeypatch):
-    monkeypatch.setattr(review_table, "MAX_LIVE", 1)
+def test_rows_over_the_bound_of_a_round_are_read_by_the_next(client, monkeypatch):
+    monkeypatch.setattr(review_live, "MAX_PER_ROUND", 1)
     live = LiveSource()
     inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=1), blocking=False)
     _reviewed("CR-2", at=now, blocking=False)
-    rows = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    rows = _read(client).json()["rows"]
     assert [x["live"] for x in rows] == [True, False]
     assert {c[1] for c in live.calls} == {"CR-2"}
+    assert rows[1]["live_error"] == "the state of this change was not read yet"
+    # the next round takes the one never read first
+    live.calls.clear()
+    rows = _read(client).json()["rows"]
+    assert [x["live"] for x in rows] == [True, True] and {c[1] for c in live.calls} == {"CR-1"}
 
 
 def test_a_source_not_set_up_here_says_so(client):
     _reviewed("CR-1", at=_now(), blocking=False)
-    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    (row,) = _read(client).json()["rows"]
     assert row["live"] is False and row["live_error"] == "the review source is not set up here"
 
 
@@ -429,7 +460,7 @@ def test_a_record_from_before_the_table_still_has_its_blocking_comments(client):
     executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-4@2", key="crux:CR-4",
                     source="crux", change="CR-4", revision=2, status="open", view="has-blocking",
                     refs=["r2p1", "r2p2", "r2p3"], blocking_refs=["r2p3"], top_ref="r2p1", published=True)
-    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    (row,) = _read(client).json()["rows"]
     assert [(f["ref"], f["kind"], f["blocking"], f["state"]) for f in row["findings"]] == \
         [("r2p1", "summary", False, "open"), ("r2p2", "comment", False, "open"),
          ("r2p3", "blocking", True, "open")]
@@ -444,6 +475,11 @@ def test_only_the_person_reads_the_table(client, who):
     client.caller["caller"] = who
     r = client.get(f"/api/bots/{BOT}/reviews")
     assert r.status_code == 403 and live.calls == []
+    # nor asks for a refresh, nor records a choice
+    assert client.post(f"/api/bots/{BOT}/reviews/refresh").status_code == 403
+    assert client.post(f"/api/bots/{BOT}/reviews/choice",
+                       json={"item": "crux:CR-1#r2p2", "choice": "no_follow"}).status_code == 403
+    assert review_live._rounds == {} and not ledger.read_ledger(BOT, kinds=("review_choice",))
 
 
 def test_the_window_is_bounded(client):
@@ -531,9 +567,9 @@ def test_comment_details_read_while_the_change_state_fails_are_shown(client):
     live = Half(fixed={"r2p2": True})
     inputs.register_review_source("crux", live)
     _reviewed("CR-1", at=_now(), status="open")
-    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    (row,) = _read(client).json()["rows"]
     assert row["live"] is False and _by_kind(row, "blocking")[0]["state"] == "fixed"
-    assert row["status"] == "open" and row["advice"] == "approve"
+    assert row["status"] == "open" and row["advice"] == "approve" and row["can_approve"] is False
 
 
 def test_an_earlier_revisions_comment_is_read_on_its_revision(client):
@@ -544,23 +580,22 @@ def test_an_earlier_revisions_comment_is_read_on_its_revision(client):
     _put("review", now, stage="done", outcome="done", thread="crux:CR-1@3", key="crux:CR-1", source="crux",
          change="CR-1", revision=3, status="open", view="looks-good", refs=[], published=False, comments=[],
          thread_ref={"source": "crux", "change": "CR-1", "revision": 3}, title="Title of CR-1")
-    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    (row,) = _read(client).json()["rows"]
     assert row["revision"] == 3 and [(f["ref"], f["kind"]) for f in row["findings"]] == \
         [("r2p1", "summary"), ("r2p2", "blocking")]
     assert row["advice"] == "wait"
     assert ("comments", "CR-1", ("r2p1", "r2p2")) in live.calls
 
 
-def test_a_cancelled_request_cancels_its_live_reads(tmp_path, monkeypatch):
+def test_a_cancelled_round_cancels_its_reads_and_writes_nothing(tmp_path, monkeypatch):
     make_workspace(tmp_path, monkeypatch)
     inputs.register_review_source("crux", LiveSource(hang=True))
     _reviewed("CR-1", at=_now(), blocking=False)
     started: list = []
 
     async def go():
-        records = ledger.read_ledger(BOT)
-        task = asyncio.ensure_future(review_table.rows(records))
-        await asyncio.sleep(0.05)
+        task = asyncio.ensure_future(review_live.refresh(BOT))
+        await asyncio.sleep(0.2)
         started.extend(t for t in asyncio.all_tasks() if t is not task and t is not asyncio.current_task())
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -570,7 +605,8 @@ def test_a_cancelled_request_cancels_its_live_reads(tmp_path, monkeypatch):
         # checked inside the loop: asyncio.run cancels whatever is left when it ends
         return [t.done() for t in started]
     done = asyncio.run(go())
-    assert done and all(done), "a read left running after its request was cancelled"
+    assert done and all(done), "a read left running after its round was cancelled"
+    assert review_live.load(BOT) == {}
 
 
 def test_github_refuses_a_change_of_another_host(tmp_path):
@@ -608,29 +644,28 @@ def test_a_merged_row_without_bot_comments_is_final_and_never_read(client):
     _reviewed("CR-2", at=now - timedelta(hours=2), blocking=False, status="abandoned")  # final, no refs
     _reviewed("CR-3", at=now - timedelta(hours=1), blocking=False)                      # open
     _reviewed("CR-4", at=now, status="merged")                                          # merged, with refs
-    rows = {x["change"]: x for x in client.get(f"/api/bots/{BOT}/reviews").json()["rows"]}
+    rows = {x["change"]: x for x in _read(client).json()["rows"]}
     assert {c[1] for c in live.calls} == {"CR-3", "CR-4"}
     for cid, status in (("CR-1", "merged"), ("CR-2", "abandoned")):
         assert rows[cid]["live"] is True and rows[cid]["live_error"] == "" and rows[cid]["status"] == status
         assert rows[cid]["title"] == f"Title of {cid}" and rows[cid]["author"] == "bob"
     # a later follow stop makes an open record final too
-    review_table._CACHE.clear()
     live.calls.clear()
     executor.record(BOT, "follow", stage="stopped", key="crux:CR-3", revision=2, why="merged")
-    rows = {x["change"]: x for x in client.get(f"/api/bots/{BOT}/reviews").json()["rows"]}
+    rows = {x["change"]: x for x in _read(client).json()["rows"]}
     assert {c[1] for c in live.calls} == {"CR-4"} and rows["CR-3"]["status"] == "merged"
 
 
 def test_only_the_rows_to_read_count_toward_the_live_bound(client, monkeypatch):
-    monkeypatch.setattr(review_table, "MAX_LIVE", 1)
+    monkeypatch.setattr(review_live, "MAX_PER_ROUND", 1)
     live = LiveSource()
     inputs.register_review_source("crux", live)
     now = _now()
     _reviewed("CR-1", at=now - timedelta(hours=1), blocking=False)
     _reviewed("CR-2", at=now, blocking=False, status="merged")
-    rows = {x["change"]: x for x in client.get(f"/api/bots/{BOT}/reviews").json()["rows"]}
+    rows = {x["change"]: x for x in _read(client).json()["rows"]}
     assert rows["CR-1"]["live"] is True and {c[1] for c in live.calls} == {"CR-1"}
-    assert review_table.LIVE_AT_ONCE == 6
+    assert review_live.AT_ONCE == 6
 
 
 def test_a_legacy_record_gets_its_comments_text_place_and_replies_from_the_source(client):
@@ -646,7 +681,7 @@ def test_a_legacy_record_gets_its_comments_text_place_and_replies_from_the_sourc
     executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-4@2", key="crux:CR-4",
                     source="crux", change="CR-4", revision=2, status="open", view="has-blocking",
                     refs=["r2p1", "r2p2", "r2p3"], blocking_refs=["r2p2"], published=True)
-    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    (row,) = _read(client).json()["rows"]
     summary, blocking, comment = row["findings"]
     assert (summary["kind"], summary["ref"], summary["blocking"]) == ("summary", "r2p1", False)
     assert summary["title"] == "The Bot's view: has blocking" and summary["body"] == "One bug."
@@ -668,16 +703,16 @@ def test_a_legacy_ref_placed_on_a_line_is_not_the_summary():
     at_line = {"state": None, "facts": {}, "error": "",
                "details": {"r2p1": {**detail, "location": "PkgA:src/x.py::1::1:"},
                            "r2p2": {**detail, "location": "TOP"}}}
-    assert [f["kind"] for f in review_table._row(rec, [rec], at_line, "")["findings"]] == ["comment", "summary"]
+    assert [f["kind"] for f in _row(rec, [rec], at_line, "")["findings"]] == ["comment", "summary"]
     # not read: the drafts start with the review-level comment
-    assert [f["kind"] for f in review_table._row(rec, [rec], None, "late")["findings"]] == ["summary", "comment"]
+    assert [f["kind"] for f in _row(rec, [rec], None, "late")["findings"]] == ["summary", "comment"]
     # read, but the source could not say where the first sits: not known to be the top
     unplaced = {**at_line, "details": {"r2p1": {**detail, "location": None}}}
-    assert [f["kind"] for f in review_table._row(rec, [rec], unplaced, "")["findings"]] == ["comment", "comment"]
+    assert [f["kind"] for f in _row(rec, [rec], unplaced, "")["findings"]] == ["comment", "comment"]
     # a record that does not say which are blocking: every non-summary ref counts as blocking
     old = {**rec}
     del old["blocking_refs"]
-    row = review_table._row(old, [old], None, "late")
+    row = _row(old, [old], None, "late")
     assert [(f["kind"], f["blocking"]) for f in row["findings"]] == [("summary", False), ("blocking", True)]
 
 
@@ -689,7 +724,7 @@ def test_the_records_own_text_wins_over_the_source():
     live = {"state": None, "facts": {}, "error": "",
             "details": {"r2p2": {"fixed": True, "content": "Other\nText", "location": "PkgA:b.py::9::9:",
                                  "replies": []}}}
-    summary, bug = review_table._row(rec, [rec], live, "")["findings"]
+    summary, bug = _row(rec, [rec], live, "")["findings"]
     assert summary["kind"] == "summary" and summary["replies"] is None, "the summary was not read"
     assert (bug["title"], bug["body"], bug["file"], bug["line"], bug["state"]) == \
         ("Kept title", "Kept body", "PkgA:a.py", 2, "fixed")
@@ -701,7 +736,7 @@ def test_title_author_and_created_at_come_from_the_live_read_when_the_record_lac
     executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-4@2", key="crux:CR-4",
                     source="crux", change="CR-4", revision=2, status="open", refs=[])
     _reviewed("CR-5", at=_now() + timedelta(seconds=1), blocking=False)
-    rows = {x["change"]: x for x in client.get(f"/api/bots/{BOT}/reviews").json()["rows"]}
+    rows = {x["change"]: x for x in _read(client).json()["rows"]}
     assert (rows["CR-4"]["title"], rows["CR-4"]["author"], rows["CR-4"]["created_at"]) == \
         ("Live title", "dave", "2026-12-01T00:00:00+00:00")
     # the record's own values win
@@ -723,17 +758,15 @@ def test_the_counts_over_all_rows(monkeypatch):
          "for_you": [{"title": "one"}]},
     ]
     states = {"r2p1": False, "r2p2": True, "r2p3": False}
-
-    class Fixed:
-        async def change_state(self, thread):
-            return {"status": "merged", "approved": False}
-
-        async def comment_details(self, thread, refs, *, text=True):
-            return {r: {"fixed": states[r], "content": "", "location": None, "replies": []} for r in refs}
-    monkeypatch.setitem(inputs._REVIEW_SOURCES, "crux", Fixed())
-    got = asyncio.run(review_table.rows(records, now=now))
+    kept = {"crux:CR-1": {"state": {"status": "merged", "approved": False}, "state_at": now.isoformat(),
+                          "details": {r: {"fixed": v, "content": "", "location": None, "replies": []}
+                                      for r, v in states.items()}}}
+    records.append({"kind": "wake", "at": (now - timedelta(days=1)).isoformat(), "outcome": "done"})
+    records.append({"kind": "wake", "at": (now - timedelta(days=9)).isoformat(), "outcome": "done"})
+    got = review_table.rows(records, kept, now=now)
     assert got["counts"] == {"reviewed": 3, "need_you": 1, "approve": 0, "done": 2, "blocking": 2,
-                             "blocking_open": 1, "for_you": 3, "summaries": 1, "silent": 1}
+                             "blocking_open": 1, "for_you": 3, "summaries": 1, "silent": 1,
+                             "fixed": 1, "wakes": 1}
 
 
 def test_fixed_states_keep_only_a_known_state_of_the_refs_asked():
@@ -772,5 +805,291 @@ def test_a_finding_kept_for_the_person_carries_its_confidence():
     record = {"kind": "review", "stage": "done", "outcome": "done", "key": "crux:CR-1", "change": "CR-1",
               "source": "crux", "revision": 1, "status": "merged", "at": "2026-12-14T00:00:00+00:00",
               "for_you": [kept]}
-    row = review_table._row(record, [record], None, "")
-    assert row["for_you"] == [kept]
+    row = _row(record, [record], None, "")
+    assert row["for_you"] == [{**kept, "item": "crux:CR-1@1#y0", "choice": None}]
+
+
+# ── the Work page reads the store, the runtime keeps it fresh (design 2026-12-15) ──
+
+class NoCalls:
+    """A review source the page must never call: every call is counted (and raises, so a
+    caller that swallows errors still cannot pass for a page that read nothing)."""
+    def __init__(self):
+        self.calls: list = []
+
+    async def change_state(self, thread):
+        self.calls.append(("state", thread.ref.get("change")))
+        raise AssertionError("the page read the review source")
+
+    async def comment_details(self, thread, refs, *, text=True):
+        self.calls.append(("comments", thread.ref.get("change")))
+        raise AssertionError("the page read the review source")
+
+
+def _store(entries: dict) -> None:
+    from core.bots.store import _write_json
+    _write_json(review_live._path(BOT), {"v": review_live.VERSION, "changes": entries})
+
+
+def test_the_page_never_calls_the_source_and_answers_from_the_store(client):
+    source = NoCalls()
+    inputs.register_review_source("crux", source)
+    now = _now()
+    _reviewed("CR-1", at=now - timedelta(hours=3), blocking=False)                 # fresh, open
+    _reviewed("CR-2", at=now - timedelta(hours=2), blocking=False)                 # read long ago
+    _reviewed("CR-3", at=now - timedelta(hours=1), blocking=False)                 # never read
+    _reviewed("CR-4", at=now, blocking=False, status="open")                       # read long ago: merged
+    old = (now - timedelta(seconds=review_live.stale_after_s() + 60)).isoformat()
+    _store({"crux:CR-1": {"state": {"status": "open", "approved": False}, "state_at": now.isoformat(),
+                          "facts": {}, "details": {}, "error": ""},
+            "crux:CR-2": {"state": {"status": "open", "approved": False}, "state_at": old,
+                          "facts": {}, "details": {}, "error": ""},
+            "crux:CR-4": {"state": {"status": "merged", "approved": False}, "state_at": old,
+                          "facts": {}, "details": {}, "error": ""}})
+    r = client.get(f"/api/bots/{BOT}/reviews")
+    assert r.status_code == 200 and source.calls == []
+    rows = {x["change"]: x for x in r.json()["rows"]}
+    assert rows["CR-1"]["stale"] is False and rows["CR-1"]["can_approve"] is True
+    for cid in ("CR-2", "CR-3"):
+        assert rows[cid]["stale"] is True and rows[cid]["live"] is False
+        assert rows[cid]["advice"] == "approve" and rows[cid]["can_approve"] is False, cid
+    assert rows["CR-2"]["live_at"] == old and rows["CR-3"]["live_at"] is None
+    assert rows["CR-3"]["live_error"] == "the state of this change was not read yet"
+    # an old read of a final state still holds: a change does not leave merged, and one
+    # with no comment of the Bot open has nothing left to change (never stale)
+    assert rows["CR-4"]["status"] == "merged" and rows["CR-4"]["stale"] is False
+    assert rows["CR-4"]["advice"] == "none" and rows["CR-4"]["can_approve"] is False
+
+
+def test_a_failed_round_keeps_the_old_state_with_its_old_time(client):
+    live = LiveSource()
+    inputs.register_review_source("crux", live)
+    _reviewed("CR-1", at=_now())
+    _refresh()
+    first = review_live.load(BOT)["crux:CR-1"]
+    assert first["state"] == {"status": "open", "approved": False} and first["error"] == ""
+    assert set(first["details"]) == {"r2p1", "r2p2"} and first["refs"] == ["r2p1", "r2p2"]
+    live.fail = True
+    _refresh()
+    again = review_live.load(BOT)["crux:CR-1"]
+    assert again["state"] == first["state"] and again["state_at"] == first["state_at"]
+    assert again["details"] == first["details"] and again["details_at"] == first["details_at"]
+    assert "could not be read" in again["error"] and again["tried_at"] >= first["tried_at"]
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert row["live_at"] == first["state_at"] and "could not be read" in row["live_error"]
+
+
+def test_a_partial_comment_read_keeps_the_comments_it_missed():
+    rec = {"key": "crux:CR-1"}
+    got = {"crux:CR-1": (["a", "b"], {"state": None, "details": {"a": {"fixed": True}}, "whole": False,
+                                      "error": "the comments could not be read (RuntimeError)"})}
+    _store({"crux:CR-1": {"details": {"a": {"fixed": False}, "b": {"fixed": False}}, "state_at": "t0",
+                          "state": {"status": "open", "approved": False}}})
+    review_live._merge(BOT, got, {rec["key"]}, "t1")
+    entry = review_live.load(BOT)["crux:CR-1"]
+    assert entry["details"]["a"]["fixed"] is True and entry["details"]["b"]["fixed"] is False
+    assert entry["state_at"] == "t0", "the change's state was not read: its old time stays"
+    # a change no longer in the widest window is dropped
+    review_live._merge(BOT, {}, set(), "t2")
+    assert review_live.load(BOT) == {}
+
+
+def test_the_runtime_refreshes_each_review_bot_once_per_interval(client, monkeypatch):
+    from core.bots import triggers
+    live = LiveSource()
+    inputs.register_review_source("crux", live)
+    _reviewed("CR-1", at=_now())
+    started: list = []
+    monkeypatch.setattr(review_live, "start", lambda bot_id: started.append(bot_id))
+    every = review_live.interval()
+    assert asyncio.run(triggers.refresh_reviews(1000.0)) == [BOT]
+    assert asyncio.run(triggers.refresh_reviews(1000.0 + every - 1)) == []
+    assert asyncio.run(triggers.refresh_reviews(1000.0 + every)) == [BOT]
+    assert started == [BOT, BOT]
+    # no review source registered: nothing to read
+    inputs.register_review_source("crux", None)
+    assert asyncio.run(triggers.refresh_reviews(1000.0 + 3 * every)) == []
+
+
+def test_the_tick_starts_the_review_refresh_on_the_persons_machine_only(monkeypatch):
+    from core.bots import triggers
+    seen: list = []
+
+    async def nothing(*a, **k):
+        return {}
+
+    async def refresh(now):
+        seen.append(now)
+        return []
+    monkeypatch.setattr(triggers, "_reconnect", nothing)
+    monkeypatch.setattr(triggers, "check", nothing)
+    monkeypatch.setattr(triggers, "refresh_reviews", refresh)
+    asyncio.run(triggers._tick(5.0, False, datetime.now))
+    asyncio.run(triggers._tick(6.0, True, datetime.now))
+    assert seen == [5.0]
+
+
+def test_the_refresh_route_returns_at_once_and_the_table_says_it_runs(client, monkeypatch):
+    gate: dict = {}
+
+    async def slow(bot_id, *, now=None):
+        gate["ran"] = bot_id
+        await asyncio.sleep(30)
+    monkeypatch.setattr(review_live, "refresh", slow)
+
+    async def go():
+        task = review_live.start(BOT)
+        assert review_live.start(BOT) is task, "a second ask joins the round running"
+        await asyncio.sleep(0)
+        assert review_live.refreshing(BOT)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not review_live.refreshing(BOT)
+    asyncio.run(go())
+    assert gate["ran"] == BOT
+    r = client.post(f"/api/bots/{BOT}/reviews/refresh")
+    assert r.status_code == 200 and r.json() == {"refreshing": True}
+    assert client.post("/api/bots/no-such-bot/reviews/refresh").status_code == 404
+
+
+def test_the_persons_choices_are_recorded_and_fit_their_item(client):
+    inputs.register_review_source("crux", LiveSource(status="merged"))
+    _reviewed("CR-1", at=_now(), for_you=[{"title": "Maybe", "confidence": 6, "file": "PkgA:a.py",
+                                                  "line": 1, "end_line": 1, "body": "b"}])
+    (row,) = _read(client).json()["rows"]
+    (bug,) = _by_kind(row, "blocking")
+    assert row["advice"] == "fix_after_merge" and bug["item"] == "crux:CR-1#r2p2" and bug["choice"] is None
+    assert row["for_you"][0]["item"] == "crux:CR-1@2#y0" and row["for_you"][0]["choice"] is None
+    post = lambda item, choice, **kw: client.post(f"/api/bots/{BOT}/reviews/choice",  # noqa: E731
+                                                  json={"item": item, "choice": choice, **kw})
+    # a choice that does not fit its item, or an item the table does not show: refused, nothing recorded
+    assert post("crux:CR-1#r2p2", "ignore").status_code == 404
+    assert post("crux:CR-1@2#y0", "no_follow").status_code == 404
+    assert post("crux:CR-9#r2p2", "no_follow").status_code == 404
+    assert post("crux:CR-1#r2p1", "no_follow").status_code == 404, "a summary is not followed up"
+    assert not ledger.read_ledger(BOT, kinds=("review_choice",))
+    assert post("crux:CR-1#r2p2", "no_follow").json() == {"item": "crux:CR-1#r2p2", "choice": "no_follow"}
+    assert post("crux:CR-1@2#y0", "ignore").status_code == 200
+    (rec_a, rec_b) = ledger.read_ledger(BOT, kinds=("review_choice",))
+    assert (rec_a["item"], rec_a["key"], rec_a["choice"], rec_a["by"]) == \
+        ("crux:CR-1#r2p2", "crux:CR-1", "no_follow", "person")
+    assert rec_b["key"] == "crux:CR-1" and rec_b["choice"] == "ignore"
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert _by_kind(row, "blocking")[0]["choice"] == "no_follow" and row["for_you"][0]["choice"] == "ignore"
+    # a ToDo made to follow it up: its id is kept; the newest choice holds
+    assert post("crux:CR-1#r2p2", "todo", todo="todo-123").status_code == 200
+    assert ledger.read_ledger(BOT, kinds=("review_choice",))[-1]["todo"] == "todo-123"
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert _by_kind(row, "blocking")[0]["choice"] == "todo"
+
+
+def test_a_comment_kept_for_the_person_has_an_item_and_takes_ignore_or_sent(client):
+    executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-5@3", key="crux:CR-5",
+                    source="crux", change="CR-5", revision=3, status="open", refs=[],
+                    comments=[{"title": "Kept one", "body": "b", "blocking": True, "ref": None, "file": "PkgA:a.py",
+                               "line": 4, "end_line": 4}])
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    (kept,) = row["findings"]
+    assert kept["state"] == "kept" and kept["item"] == "crux:CR-5@3#c0"
+    r = client.post(f"/api/bots/{BOT}/reviews/choice", json={"item": "crux:CR-5@3#c0", "choice": "no_follow"})
+    assert r.status_code == 404
+    r = client.post(f"/api/bots/{BOT}/reviews/choice", json={"item": "crux:CR-5@3#c0", "choice": "sent"})
+    assert r.status_code == 200
+
+
+# ── review round 1 (correctness): keys, kinds, kept comments, order, stop ──────
+
+def test_a_choice_on_a_github_change_records_its_whole_key(client):
+    """A GitHub change key holds '#' (owner/repo#12): the key is the table's, never parsed
+    back from the item id."""
+    executor.record(BOT, "review", stage="done", outcome="done", thread="github:o/r#12@1", key="github:o/r#12",
+                    source="github", change="o/r#12", revision=1, status="merged", refs=["c1", "c2"],
+                    top_ref="c1", published=True,
+                    comments=[{"blocking": True, "ref": "c2", "title": "Bug", "body": "b"}],
+                    for_you=[{"title": "Maybe", "confidence": 5}])
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    assert row["key"] == "github:o/r#12"
+    assert _by_kind(row, "blocking")[0]["item"] == "github:o/r#12#c2"
+    for item, choice in (("github:o/r#12#c2", "no_follow"), ("github:o/r#12@1#y0", "ignore")):
+        assert client.post(f"/api/bots/{BOT}/reviews/choice", json={"item": item, "choice": choice}).status_code == 200
+    assert [r["key"] for r in ledger.read_ledger(BOT, kinds=("review_choice",))] == ["github:o/r#12"] * 2
+
+
+def test_the_choice_route_classifies_a_comment_as_the_page_does(client):
+    """A record from before top_ref: its first ref is the summary until the source places
+    it on a line; the stored state the page uses decides the route's check too."""
+    executor.record(BOT, "review", stage="done", outcome="done", thread="crux:CR-4@2", key="crux:CR-4",
+                    source="crux", change="CR-4", revision=2, status="open", refs=["r2p1", "r2p2"],
+                    published=True)
+    post = lambda item: client.post(f"/api/bots/{BOT}/reviews/choice",  # noqa: E731
+                                    json={"item": item, "choice": "no_follow"}).status_code
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    # not read yet: the drafts start with the review-level comment
+    assert [(f["item"], f["kind"]) for f in row["findings"]] == \
+        [("crux:CR-4#r2p1", "summary"), ("crux:CR-4#r2p2", "blocking")]
+    _store({"crux:CR-4": {"state": {"status": "merged", "approved": False}, "state_at": _now().isoformat(),
+                          "details": {"r2p1": {"fixed": False, "content": "x", "location": "PkgA:a.py::1::1:",
+                                               "replies": []},
+                                      "r2p2": {"fixed": False, "content": "y", "location": "TOP", "replies": []}}}})
+    (row,) = client.get(f"/api/bots/{BOT}/reviews").json()["rows"]
+    kinds = {f["item"]: f["kind"] for f in row["findings"]}
+    assert kinds == {"crux:CR-4#r2p1": "blocking", "crux:CR-4#r2p2": "summary"}
+    assert post("crux:CR-4#r2p2") == 404 and post("crux:CR-4#r2p1") == 200
+
+
+def test_comments_kept_on_an_earlier_revision_stay_on_the_page():
+    first = {"kind": "review", "stage": "done", "outcome": "done", "key": "crux:CR-1", "source": "crux",
+             "change": "CR-1", "revision": 1, "status": "open", "at": _now().isoformat(),
+             "comments": [{"title": "Kept on rev 1", "body": "a", "blocking": False, "ref": None}]}
+    second = {**first, "revision": 2, "comments": [{"title": "Kept on rev 2", "body": "b", "blocking": False,
+                                                     "ref": None}]}
+    row = _row(second, [first, second], None)
+    assert [(f["title"], f["item"], f["state"]) for f in row["findings"]] == \
+        [("Kept on rev 2", "crux:CR-1@2#c0", "kept"), ("Kept on rev 1", "crux:CR-1@1#c0", "kept")]
+    assert set(review_table.items([first, second])) == {"crux:CR-1@2#c0", "crux:CR-1@1#c0"}
+
+
+def test_a_round_reads_the_weeks_open_changes_first_and_skips_settled_ones(monkeypatch):
+    now = _now()
+    base = {"kind": "review", "stage": "done", "outcome": "done", "source": "crux", "revision": 2,
+            "comments": [{"blocking": True, "ref": "r2p2"}]}
+    rec = lambda cid, days, status: {**base, "key": f"crux:{cid}", "change": cid, "status": status,  # noqa: E731
+                                     "at": (now - timedelta(days=days)).isoformat()}
+    records = [rec("OLD-OPEN", 12, "open"), rec("WEEK-MERGED", 1, "merged"), rec("WEEK-OPEN", 2, "open"),
+               rec("WEEK-READ", 3, "open"), rec("DONE", 1, "merged")]
+    read_at = (now - timedelta(minutes=5)).isoformat()
+    kept = {"crux:WEEK-READ": {"state": {"status": "open", "approved": False}, "state_at": read_at, "details": {}},
+            "crux:DONE": {"state": {"status": "merged", "approved": False}, "state_at": read_at,
+                          "details": {"r2p2": {"fixed": True}}}}
+    order = [r["change"] for r, _g in review_live._due(records, kept, now)]
+    assert order == ["WEEK-OPEN", "WEEK-READ", "WEEK-MERGED", "OLD-OPEN"]
+    # nothing of the settled one can change: never read again, never stale
+    row = review_table._row(records[-1], records, kept["crux:DONE"], live=True, now=now + timedelta(days=1),
+                            stale_s=900.0)
+    assert row["stale"] is False and row["status"] == "merged" and row["advice"] == "none"
+    monkeypatch.setattr(review_live, "MAX_PER_ROUND", 2)
+    assert [r["change"] for r, _g in review_live._due(records, kept, now)] == ["WEEK-OPEN", "WEEK-READ"]
+
+
+def test_stopping_the_runtime_cancels_the_rounds(monkeypatch):
+    from core.bots import triggers
+
+    async def slow(bot_id, *, now=None):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(review_live, "refresh", slow)
+
+    async def never(*a, **k):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(triggers, "reconcile_at_start", never)
+
+    async def go():
+        task = review_live.start(BOT)
+        loop = asyncio.ensure_future(triggers.run_timer_loop())
+        await asyncio.sleep(0.05)
+        loop.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await loop
+        await asyncio.sleep(0)
+        return task.cancelled()
+    assert asyncio.run(go()) is True
+    assert not review_live.refreshing(BOT)

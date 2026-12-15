@@ -10,8 +10,9 @@ each last change with a reason code ``why_code``), ``GET /api/bots/brain-visibil
 (every Brain's mark), ``GET /api/bots/review-sources`` (each code-review source, whether
 it is set up here and its last health report, never an option or a secret). One read is
 the person's only: ``GET /api/bots/{id}/reviews?days=7`` (a review Bot's reviewed changes
-with their state read live from the review sources with the person's own logins, and the
-advice, ``core.bots.review_table``; 403 for anyone else). Each card says where the Bot runs (``home``: core/bots/runtime's
+with their state as the Bot runtime keeps it fresh in the background with the person's own
+logins, ``core.bots.review_live``, never read from the source when the page opens; the
+advice and the person's choices, ``core.bots.review_table``; 403 for anyone else). Each card says where the Bot runs (``home``: core/bots/runtime's
 check, every unmet need in words) and what it delegates. A read never waits on a machine:
 a Bot whose home is another place and whose last check is older than CHECK_FRESH_S gets
 a check started in the background (never on the event loop's pools), and the card shows
@@ -34,6 +35,9 @@ other files or text with 409), ``POST /{id}/escalations/{escalation}/close`` (th
 asked), ``POST /{id}/loops/{item}/close`` (the person closed an open loop, design §8.2 C),
 ``POST /{id}/tracked/{item}/close`` (the person closed something the Bot keeps track of
 that is not an open loop, ``executor.close_tracked``),
+``POST /{id}/reviews/refresh`` (read the reviewed changes' state now, in the background:
+it returns at once), ``POST /{id}/reviews/choice`` (the person's choice about one comment
+or kept item of the Work page, recorded in the ledger),
 ``POST /{id}/pause`` and ``/resume``, ``POST /{id}/inputs/{kind}`` (the person adds an
 input the Bot does not read, again after taking it away or one ``bot.yaml`` names that was
 never accepted: any input kind whose source is ready, the checks the seed makes, offered in
@@ -151,6 +155,14 @@ _WHY_CODES = {_DEMOTE_WHY["recalled"]: "recalled", _DEMOTE_WHY["edited"]: "edite
               "you approved it on the Bot page": "approved"}
 #: the card status of a Bot whose home cannot run it only for now (module docstring)
 CANT_RUN = "cant_run"
+
+
+class ReviewChoiceIn(BaseModel):
+    #: the item id the table gave (``core.bots.review_table``, choices)
+    item: str = Field(..., min_length=1, max_length=400)
+    choice: Literal["no_follow", "todo", "ignore", "sent"]
+    #: the ToDo made to follow it up (``todo`` only)
+    todo: Optional[str] = Field(None, max_length=100)
 
 
 class VisibilityIn(BaseModel):
@@ -816,17 +828,56 @@ async def kept_comments(bot_id: str) -> dict:
     return {"comments": review.kept_comments(records)}
 
 
+def _review_table(bot_id: str, days: int) -> dict:
+    from core.bots import ledger, review_live, review_table
+    return review_table.rows(ledger.read_ledger(bot_id), review_live.load(bot_id), days=days,
+                             stale_s=review_live.stale_after_s())
+
+
 @router.get("/{bot_id}/reviews")
 async def reviewed_changes(bot_id: str, request: Request, days: int = 7) -> dict:
     """The table on a review Bot's Work page (``core.bots.review_table``): one row per
     change it reviewed in the last *days* days (1-30), newest first, with the change's state
-    read live from its review source and the advice computed by rule. Only the person: it
-    reads with the person's own review-system logins (module docstring)."""
+    as the Bot runtime last read it (``core.bots.review_live``: kept fresh in the
+    background; this read never calls the review source), when it was read and whether
+    that is stale, the advice computed by rule and the person's choices. ``refreshing``:
+    a refresh of the stored state runs now. Only the person: the state was read with the
+    person's own review-system logins (module docstring)."""
     _the_person(request, "reading a Bot's reviewed changes")
     await _nav(_bot_or_404, bot_id)
-    from core.bots import ledger, review_table
-    records = await _nav(ledger.read_ledger, bot_id)
-    return await review_table.rows(records, days=days)
+    from core.bots import review_live
+    table = await _nav(_review_table, bot_id, days)
+    table["refreshing"] = review_live.refreshing(bot_id)
+    return table
+
+
+@router.post("/{bot_id}/reviews/refresh")
+async def refresh_reviewed_changes(bot_id: str, request: Request) -> dict:
+    """The person asks for the state of the reviewed changes now: one refresh round of the
+    store starts (or the one running is it) and this returns at once; the page reads the
+    table again while ``refreshing`` says so (``core.bots.review_live.start``)."""
+    _the_person(request, "refreshing a Bot's reviewed changes")
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import review_live
+    review_live.start(bot_id)
+    return {"refreshing": True}
+
+
+@router.post("/{bot_id}/reviews/choice")
+async def review_choice(bot_id: str, body: ReviewChoiceIn, request: Request) -> dict:
+    """The person's choice about one comment or kept item on the Work page (不跟进, a ToDo
+    made to follow it up, 忽略, 发到 CR), recorded in the Bot's ledger
+    (``executor.record_review_choice``); the page leaves the item out of its group from
+    then on. 404 for an item the table does not show, or a choice that does not fit it."""
+    by = _the_person(request, "recording a choice on a Bot's reviewed changes")
+    await _nav(_bot_or_404, bot_id)
+    from core.bots import executor
+    rec = await _nav(lambda: executor.record_review_choice(bot_id, body.item, body.choice, by=by,
+                                                           todo=body.todo))
+    if rec is None:
+        raise HTTPException(status_code=404, detail={"code": "not_found",
+                                                     "message": "no such item for that choice"})
+    return {"item": body.item, "choice": body.choice}
 
 
 @router.put("/{bot_id}/policy")

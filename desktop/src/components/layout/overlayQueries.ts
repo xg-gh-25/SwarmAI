@@ -273,8 +273,9 @@ export const overlayQuery = {
     queryFn: async () => (await bots()).templates(),
     staleTime: 0,
   }),
-  /** A review Bot's reviewed changes of the last 7 days, their state read live by the
-   *  backend: read again when the Bot woke since (a wake reviews more). */
+  /** A review Bot's reviewed changes of the last 7 days, with their state as the Bot
+   *  runtime keeps it fresh in the background (no review-source read when the page opens):
+   *  read again when the Bot woke since (a wake reviews more). */
   botReviews: (id: string, lastWake?: string | null) => ({
     queryKey: ['overlay', 'bots', 'reviews', id, lastWake ?? null] as const,
     queryFn: async () => (await bots()).reviews(id),

@@ -143,6 +143,10 @@ export type ReviewAdvice = 'fix_after_merge' | 'wait' | 'dont_approve' | 'approv
 /** A Bot comment's state now: fixed, open (the source says not fixed), kept (not written
  *  on the change) or unknown (no live state for it). */
 export type FindingState = 'open' | 'fixed' | 'kept' | 'unknown';
+/** What the person chose about a comment or kept item on the Work page (backend
+ *  core/bots/review_table.CHOICES, recorded in the Bot's ledger): not followed up, a ToDo
+ *  made to follow it up, ignored, or taken to the change by the person. */
+export type ReviewChoice = 'no_follow' | 'todo' | 'ignore' | 'sent';
 
 export interface ReviewFinding {
   severity: string | null;
@@ -161,10 +165,16 @@ export interface ReviewFinding {
   kind?: 'blocking' | 'summary' | 'comment';
   /** the replies under the comment, oldest first; null when they were not read */
   replies?: Array<{ author: string; text: string }> | null;
+  /** its id for the person's choice (absent from an older backend: no choice offered) */
+  item?: string;
+  /** the newest choice recorded for it */
+  choice?: ReviewChoice | null;
 }
 
 /** One change a review Bot reviewed lately (GET /bots/{id}/reviews), its latest review. */
 export interface ReviewedChange {
+  /** the change's ledger key (``<source>:<change>``) */
+  key?: string;
   change: string;
   source: string;
   url: string;
@@ -182,7 +192,7 @@ export interface ReviewedChange {
   findings: ReviewFinding[];
   for_you: Array<{ severity: string; title: string; file: string; line: number; end_line: number; body: string;
     /** the Bot's confidence in it (0-10), when the backend sends it */
-    confidence?: number | null }>;
+    confidence?: number | null; item?: string; choice?: ReviewChoice | null }>;
   blocking_open: number;
   status: 'open' | 'merged' | 'abandoned';
   approved: boolean;
@@ -190,13 +200,24 @@ export interface ReviewedChange {
   live: boolean;
   live_error: string;
   advice: ReviewAdvice;
+  /** the stored state is older than a few polls, or was never read: never offered for approval */
+  stale?: boolean;
+  /** when the Bot runtime last read the change's state (null: never; absent: a final row) */
+  live_at?: string | null;
+  /** open, not approved, advice approve and its state fresh: the only rows offered for approval */
+  can_approve?: boolean;
 }
 
 export interface ReviewTable {
   days: number;
   rows: ReviewedChange[];
   counts: { reviewed: number; need_you: number; approve: number; done: number;
-    blocking?: number; blocking_open?: number; for_you?: number; summaries?: number; silent?: number };
+    blocking?: number; blocking_open?: number; for_you?: number; summaries?: number; silent?: number;
+    fixed?: number; wakes?: number };
+  /** the newest state read of a shown row (null: none was read yet) */
+  read_at?: string | null;
+  /** a refresh of the stored state runs now: the page reads again until it ends */
+  refreshing?: boolean;
 }
 
 export interface WakeRecord {
@@ -589,8 +610,9 @@ export const botsService = {
     await api.post(`/bots/${enc(id)}/reply-classes/${enc(classId)}/demote`,
       send ? { why, send } : { why });
   },
-  /** A review Bot's changes of the last *days* days with their state read live (the
-   *  person's own read: it sends the caller key, services/callerKey.ts). */
+  /** A review Bot's changes of the last *days* days with their state as the Bot runtime
+   *  keeps it (never read from the review source on this call; the person's own read: it
+   *  sends the caller key, services/callerKey.ts). */
   async reviews(id: string, days = 7): Promise<ReviewTable> {
     const data = (await api.get<ReviewTable>(`/bots/${enc(id)}/reviews`,
       { params: { days }, callerKeyOnRead: true })).data;
@@ -598,7 +620,19 @@ export const botsService = {
       days: data?.days ?? days,
       rows: Array.isArray(data?.rows) ? data.rows : [],
       counts: data?.counts ?? { reviewed: 0, need_you: 0, approve: 0, done: 0 },
+      read_at: data?.read_at ?? null,
+      refreshing: data?.refreshing === true,
     };
+  },
+  /** The person asks for the reviewed changes' state now: the runtime reads it in the
+   *  background and this returns at once. */
+  async refreshReviews(id: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/reviews/refresh`, null);
+  },
+  /** The person's choice about one comment or kept item of the Work page (recorded in the
+   *  Bot's ledger); `todo`: the ToDo made to follow it up. */
+  async reviewChoice(id: string, item: string, choice: ReviewChoice, todo?: string): Promise<void> {
+    await api.post(`/bots/${enc(id)}/reviews/choice`, todo ? { item, choice, todo } : { item, choice });
   },
   /** The comments a review Bot published in the person's name, newest first, last 30 days. */
   async publishedComments(id: string): Promise<PublishedComment[]> {

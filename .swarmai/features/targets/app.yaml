@@ -66,6 +66,13 @@ start_states:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
       - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python, -c,
          "from config import get_swarmws; from core.bots.templates import seed_inbox_bot; ws = get_swarmws(); ws.mkdir(parents=True, exist_ok=True); assert seed_inbox_bot(ws, calendar=False) == 'created'"]
+  # a review Bot with a week of made-up reviews and the live state its runtime keeps
+  # (fixtures/review_bot/seed.py: the backend's own record and store shapes)
+  review-bot:
+    setup:
+      - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]
+      - [uv, run, --directory, "{checkout}/backend", --frozen, --no-sync, python,
+         "{checkout}/.swarmai/features/fixtures/review_bot/seed.py"]
   # signed in with a (fake) Bedrock API key, so chat reaches the stand-in; the last step
   # lets the backend's 10 s readiness sample see the key before a page loads
   chat:

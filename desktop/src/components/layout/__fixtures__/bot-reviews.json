@@ -1,0 +1,400 @@
+{
+ "days": 7,
+ "rows": [
+  {
+   "key": "crux:CR-1006",
+   "change": "CR-1006",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1006",
+   "revision": 2,
+   "created_at": "2026-12-14T20:59:49.155421+00:00",
+   "reviewed_at": "2026-12-14T22:59:49.155421+00:00",
+   "title": "Log the slow queries",
+   "packages": [
+    "OrderService"
+   ],
+   "author": "li",
+   "what": "Log the slow queries.",
+   "decisions": [],
+   "direction": {
+    "fit": "aligned",
+    "why": "Matches the service's design."
+   },
+   "summary": "",
+   "view": "looks-good",
+   "findings": [],
+   "for_you": [
+    {
+     "severity": "non-blocking",
+     "confidence": 6,
+     "title": "Log line holds the customer id",
+     "file": "OrderService:src/orders/log.py",
+     "line": 7,
+     "end_line": 7,
+     "body": "The id may count as personal data in this log.",
+     "item": "crux:CR-1006@2#y0",
+     "choice": null
+    }
+   ],
+   "blocking_open": 0,
+   "status": "open",
+   "approved": false,
+   "live": true,
+   "stale": false,
+   "live_error": "",
+   "live_at": "2026-12-15T01:56:49.155421+00:00",
+   "advice": "approve",
+   "can_approve": true
+  },
+  {
+   "key": "crux:CR-1005",
+   "change": "CR-1005",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1005",
+   "revision": 2,
+   "created_at": "2026-12-14T19:59:49.155421+00:00",
+   "reviewed_at": "2026-12-14T21:59:49.155421+00:00",
+   "title": "Read the price from the new table",
+   "packages": [
+    "OrderService"
+   ],
+   "author": "tom",
+   "what": "Read the price from the new table.",
+   "decisions": [],
+   "direction": {
+    "fit": "aligned",
+    "why": "Matches the service's design."
+   },
+   "summary": "",
+   "view": "has-blocking",
+   "findings": [
+    {
+     "severity": null,
+     "title": "",
+     "file": "",
+     "line": null,
+     "end_line": null,
+     "body": "",
+     "blocking": false,
+     "ref": "r2p1",
+     "revision": 2,
+     "item": "crux:CR-1005#r2p1",
+     "state": "open",
+     "kind": "summary",
+     "replies": [],
+     "choice": null
+    },
+    {
+     "severity": "blocking",
+     "title": "Price can be null",
+     "file": "OrderService:src/orders/cache.py",
+     "line": 88,
+     "end_line": 90,
+     "body": "Price can be null: the request path can fail here.",
+     "blocking": true,
+     "ref": "r2p2",
+     "revision": 2,
+     "item": "crux:CR-1005#r2p2",
+     "state": "open",
+     "kind": "blocking",
+     "replies": [],
+     "choice": null
+    }
+   ],
+   "for_you": [],
+   "blocking_open": 1,
+   "status": "open",
+   "approved": false,
+   "live": true,
+   "stale": false,
+   "live_error": "",
+   "live_at": "2026-12-15T01:56:49.155421+00:00",
+   "advice": "wait",
+   "can_approve": false
+  },
+  {
+   "key": "crux:CR-1001",
+   "change": "CR-1001",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1001",
+   "revision": 2,
+   "created_at": "2026-12-14T18:59:49.155421+00:00",
+   "reviewed_at": "2026-12-14T20:59:49.155421+00:00",
+   "title": "Add retry to the order lookup",
+   "packages": [
+    "OrderService"
+   ],
+   "author": "maria",
+   "what": "Add retry to the order lookup.",
+   "decisions": [],
+   "direction": {
+    "fit": "aligned",
+    "why": "Matches the service's design."
+   },
+   "summary": "No problems found.",
+   "view": "looks-good",
+   "findings": [],
+   "for_you": [],
+   "blocking_open": 0,
+   "status": "open",
+   "approved": false,
+   "live": true,
+   "stale": false,
+   "live_error": "",
+   "live_at": "2026-12-15T01:56:49.155421+00:00",
+   "advice": "approve",
+   "can_approve": true
+  },
+  {
+   "key": "crux:CR-1002",
+   "change": "CR-1002",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1002",
+   "revision": 2,
+   "created_at": "2026-12-13T17:59:49.155421+00:00",
+   "reviewed_at": "2026-12-13T19:59:49.155421+00:00",
+   "title": "Rename the cache metrics",
+   "packages": [
+    "OrderService"
+   ],
+   "author": "tom",
+   "what": "Rename the cache metrics.",
+   "decisions": [],
+   "direction": {
+    "fit": "aligned",
+    "why": "Matches the service's design."
+   },
+   "summary": "",
+   "view": "looks-good",
+   "findings": [],
+   "for_you": [],
+   "blocking_open": 0,
+   "status": "open",
+   "approved": false,
+   "live": false,
+   "stale": true,
+   "live_error": "the state of this change was not read lately",
+   "live_at": "2026-12-14T23:59:49.155421+00:00",
+   "advice": "approve",
+   "can_approve": false
+  },
+  {
+   "key": "crux:CR-1004",
+   "change": "CR-1004",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1004",
+   "revision": 2,
+   "created_at": "2026-12-12T23:59:49.155421+00:00",
+   "reviewed_at": "2026-12-13T01:59:49.155421+00:00",
+   "title": "Bound the session map",
+   "packages": [
+    "OrderService"
+   ],
+   "author": "maria",
+   "what": "Bound the session map.",
+   "decisions": [],
+   "direction": {
+    "fit": "aligned",
+    "why": "Matches the service's design."
+   },
+   "summary": "",
+   "view": "has-blocking",
+   "findings": [
+    {
+     "severity": null,
+     "title": "",
+     "file": "",
+     "line": null,
+     "end_line": null,
+     "body": "",
+     "blocking": false,
+     "ref": "r2p1",
+     "revision": 2,
+     "item": "crux:CR-1004#r2p1",
+     "state": "open",
+     "kind": "summary",
+     "replies": [],
+     "choice": null
+    },
+    {
+     "severity": "blocking",
+     "title": "Missing size bound",
+     "file": "OrderService:src/orders/cache.py",
+     "line": 12,
+     "end_line": 14,
+     "body": "Missing size bound: the request path can fail here.",
+     "blocking": true,
+     "ref": "r2p2",
+     "revision": 2,
+     "item": "crux:CR-1004#r2p2",
+     "state": "fixed",
+     "kind": "blocking",
+     "replies": [
+      {
+       "author": "maria",
+       "text": "Bounded at 1000."
+      }
+     ],
+     "choice": null
+    }
+   ],
+   "for_you": [],
+   "blocking_open": 0,
+   "status": "merged",
+   "approved": false,
+   "live": true,
+   "stale": false,
+   "live_error": "",
+   "live_at": "2026-12-15T01:56:49.155421+00:00",
+   "advice": "none",
+   "can_approve": false
+  },
+  {
+   "key": "crux:CR-1003",
+   "change": "CR-1003",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1003",
+   "revision": 2,
+   "created_at": "2026-12-12T21:59:49.155421+00:00",
+   "reviewed_at": "2026-12-12T23:59:49.155421+00:00",
+   "title": "Cache order totals",
+   "packages": [
+    "OrderService"
+   ],
+   "author": "li",
+   "what": "Cache order totals.",
+   "decisions": [],
+   "direction": {
+    "fit": "aligned",
+    "why": "Matches the service's design."
+   },
+   "summary": "",
+   "view": "has-blocking",
+   "findings": [
+    {
+     "severity": null,
+     "title": "",
+     "file": "",
+     "line": null,
+     "end_line": null,
+     "body": "",
+     "blocking": false,
+     "ref": "r2p1",
+     "revision": 2,
+     "item": "crux:CR-1003#r2p1",
+     "state": "open",
+     "kind": "summary",
+     "replies": [],
+     "choice": null
+    },
+    {
+     "severity": "blocking",
+     "title": "Cache never evicts",
+     "file": "OrderService:src/orders/cache.py",
+     "line": 40,
+     "end_line": 42,
+     "body": "Cache never evicts: the request path can fail here.",
+     "blocking": true,
+     "ref": "r2p2",
+     "revision": 2,
+     "item": "crux:CR-1003#r2p2",
+     "state": "open",
+     "kind": "blocking",
+     "replies": [],
+     "choice": null
+    }
+   ],
+   "for_you": [],
+   "blocking_open": 1,
+   "status": "merged",
+   "approved": false,
+   "live": true,
+   "stale": false,
+   "live_error": "",
+   "live_at": "2026-12-15T01:56:49.155421+00:00",
+   "advice": "fix_after_merge",
+   "can_approve": false
+  },
+  {
+   "key": "crux:CR-1007",
+   "change": "CR-1007",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1007",
+   "revision": 2,
+   "created_at": "2026-12-12T01:59:49.155421+00:00",
+   "reviewed_at": "2026-12-12T03:59:49.155421+00:00",
+   "title": "Bump the client library",
+   "packages": [
+    "OrderService"
+   ],
+   "author": "maria",
+   "what": "Bump the client library.",
+   "decisions": [],
+   "direction": {
+    "fit": "aligned",
+    "why": "Matches the service's design."
+   },
+   "summary": "",
+   "view": "looks-good",
+   "findings": [],
+   "for_you": [],
+   "blocking_open": 0,
+   "status": "merged",
+   "approved": false,
+   "live": true,
+   "stale": false,
+   "live_error": "",
+   "live_at": null,
+   "advice": "none",
+   "can_approve": false
+  },
+  {
+   "key": "crux:CR-1008",
+   "change": "CR-1008",
+   "source": "crux",
+   "url": "https://reviews.example.com/r/CR-1008",
+   "revision": 2,
+   "created_at": "2026-12-11T05:59:49.155421+00:00",
+   "reviewed_at": "2026-12-11T07:59:49.155421+00:00",
+   "title": "Fix a typo in the README",
+   "packages": [
+    "OrderService"
+   ],
+   "author": "tom",
+   "what": "Fix a typo in the README.",
+   "decisions": [],
+   "direction": {
+    "fit": "aligned",
+    "why": "Matches the service's design."
+   },
+   "summary": "",
+   "view": "looks-good",
+   "findings": [],
+   "for_you": [],
+   "blocking_open": 0,
+   "status": "merged",
+   "approved": false,
+   "live": true,
+   "stale": false,
+   "live_error": "",
+   "live_at": null,
+   "advice": "none",
+   "can_approve": false
+  }
+ ],
+ "counts": {
+  "reviewed": 8,
+  "need_you": 2,
+  "approve": 3,
+  "done": 3,
+  "blocking": 3,
+  "blocking_open": 2,
+  "for_you": 1,
+  "summaries": 3,
+  "silent": 4,
+  "fixed": 1,
+  "wakes": 2
+ },
+ "read_at": "2026-12-15T01:56:49.155421+00:00",
+ "refreshing": false
+}

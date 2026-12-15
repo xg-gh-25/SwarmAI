@@ -337,6 +337,19 @@ features:
       - desktop/src/components/layout/BotReplyClasses.tsx
       - desktop/src/components/layout/botsText.ts
     spec: specs/bots-inbox-bot-goal-r4wk.spec.ts
+  - id: bots-review-work-page-t6vn
+    title: A review Bot's Work page shows what needs the person at once
+    reach: Click Bots in the left nav, then the review Bot in the list; its Work page opens
+    expect: Within 2 s the three groups show (ready to approve, merged without the fix, only for you) with "4 things need you"; the change whose state is stale is not offered for approval
+    target: app
+    owns:
+      - backend/core/bots/review_table.py
+      - backend/core/bots/review_live.py
+      - backend/routers/bots.py
+      - desktop/src/components/layout/BotReviewTable.tsx
+      - desktop/src/components/layout/BotsOverlay.tsx
+      - .swarmai/features/fixtures/review_bot/
+    spec: specs/bots-review-work-page-t6vn.spec.ts
   - id: bots-inbox-while-slow-m8qd
     title: The Inbox shows while the Bots are slow to answer
     reach: Click Bots in the left nav while the Bots endpoints do not answer yet

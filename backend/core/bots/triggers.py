@@ -61,6 +61,12 @@ ledger has no timer wake today, marked ``made_up`` (design §8.2 A: the morning 
 still goes out that day).
 Hosted Bots are not made up here.
 
+**Review state.** On the person's machine each tick also starts, for each Bot that reads
+``code_review``, at most once per that input's check interval (the interval its source's
+list is polled at), a background round that reads the state now of the changes its Work
+page shows and stores it (``refresh_reviews``, ``core.bots.review_live``): the page answers
+from that store and never reads the review source itself. A Hive keeps none.
+
 One wake per Bot at a time (``request_wake``): a wake asked for while the Bot is awake
 marks it to wake once more when that wake ends, so it is never lost and never runs twice
 in parallel. The triggers queued meanwhile are merged into that one wake: a timer wins
@@ -83,7 +89,7 @@ workspace, and it has no owner resolver, so nothing there delivers as the person
 
 Public: ``should_run``, ``hosted_mode``, ``request_wake``, ``check_now``, ``check``,
 ``connect_inputs``, ``resume_interrupted``, ``reconcile_at_start``, ``run_timer_loop``,
-``running_here``, ``missed_timers``, ``due_timers``, ``TIMER_TICK_S``, ``RUN_MODES``,
+``running_here``, ``missed_timers``, ``due_timers``, ``refresh_reviews``, ``TIMER_TICK_S``, ``RUN_MODES``,
 ``POLL_TIMEOUT_S``, ``CONNECT_TIMEOUT_S``, ``RESUME_LIMIT``.
 """
 from __future__ import annotations
@@ -802,8 +808,39 @@ async def run_timer_loop(clock: Callable[[], datetime] = datetime.now, hosted: b
     finally:
         _state["running"] = _state["ready"] = _state["holds"] = False
         start.cancel()
+        from core.bots import review_live
+        review_live.cancel_all()
 
 
 async def _tick(now: float, hosted: bool, clock: Callable[[], datetime]) -> None:
     await _reconnect(now, hosted)
     await check(hosted, now=now, clock=clock)
+    if not hosted:
+        await refresh_reviews(now)
+
+
+def _definitions() -> list[Any]:
+    """Every Bot definition of the workspace. Blocking."""
+    from core.bots.definition import load_bot
+    ws = _workspace()
+    return [load_bot(ws, bot_id) for bot_id in _bot_ids(False)]
+
+
+async def refresh_reviews(now: float) -> list[str]:
+    """Start the background round of each review Bot due (module docstring, Review
+    state; ``core.bots.review_live``): the Bots started. Each round runs in a task of its
+    own, so a slow source never holds the next check back. Never raises but for a
+    cancellation."""
+    from core import executors
+    from core.bots import review_live
+    try:
+        defs = await executors.run_in("io", _definitions)
+        due = review_live.due_bots(defs, now)
+        for bot_id in due:
+            review_live.start(bot_id)
+        return due
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 — tried again at the next tick
+        logger.warning("bots: the review states could not be refreshed", exc_info=True)
+        return []

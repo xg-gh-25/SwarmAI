@@ -107,7 +107,8 @@ this machine has one (``core.bots.sandbox``; ``measure_sandbox`` says whether), 
 bytes that run are the bytes that were hashed; its last line of output is the value (a
 JSON number). The page's
 answers to an escalation (``close_escalation``, ``close_escalations_for_proposal``) are
-ledger records too, so they are written here.
+ledger records too, so they are written here, and so are the person's choices on a review
+Bot's Work page (``record_review_choice``).
 
 Public: ``WakeContext``, ``execute_actions``, ``send_wake_message``, ``facts_sha``,
 ``record``, ``run_measures``, ``close_escalation``, ``close_escalations_for_proposal``,
@@ -115,7 +116,8 @@ Public: ``WakeContext``, ``execute_actions``, ``send_wake_message``, ``facts_sha
 ``close_loop``, ``review_reply_classes``,
 ``approve_class``, ``proposal_holds``, ``demote_class``, ``demote_on_corrections``,
 ``reply_class_view``,
-``auto_origin``, ``measure_sandbox``, ``close_tracked``, ``MEASURE_TIMEOUT_S``.
+``auto_origin``, ``measure_sandbox``, ``close_tracked``, ``record_review_choice``,
+``MEASURE_TIMEOUT_S``.
 """
 from __future__ import annotations
 
@@ -920,6 +922,22 @@ def close_tracked(bot_id: str, item: str, why: str, *, by: str) -> bool:
         return False
     record(bot_id, "close", item=item, why=str(why)[:300], by=by)
     return True
+
+
+def record_review_choice(bot_id: str, item: str, choice: str, *, by: str,
+                         todo: Optional[str] = None) -> Optional[dict]:
+    """The person's choice about one comment or kept item of a review Bot's Work page
+    (``review_table`` module docstring, choices): a ``review_choice`` record with the
+    decider *by* (the route's caller label: ``person``). None when the table offers no
+    such item, or *choice* does not fit it (``no_follow`` and ``todo`` are for a blocking
+    comment, ``ignore`` and ``sent`` for an item kept for the person). Blocking."""
+    from core.bots import review_live, review_table
+    known = review_table.items(ledger.read_ledger(bot_id), review_live.load(bot_id)).get(item)
+    fits = {"blocking": ("no_follow", "todo"), "kept": ("ignore", "sent"), "for_you": ("ignore", "sent")}
+    if known is None or choice not in fits.get(known["kind"], ()):
+        return None
+    return record(bot_id, "review_choice", item=item, key=known["key"], choice=choice, by=by,
+                  todo=str(todo)[:100] if todo else None)
 
 
 def close_loop(bot_id: str, item: str, why: str, *, by: str) -> bool:
