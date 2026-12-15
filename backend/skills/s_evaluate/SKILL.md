@@ -1,6 +1,6 @@
 ---
 name: evaluate
-description: "Evaluate a request against the project's DDD: GO/DEFER/REJECT/ESCALATE with ROI, scope and acceptance criteria. TRIGGER: \"evaluate this request\", \"should we build this\", \"triage this\", \"值不值得做\". NOT FOR: open research (deep-research)."
+description: "Evaluate a request against the project's DDD: GO/DEFER/REJECT/ESCALATE with scores, scope and acceptance criteria. TRIGGER: \"evaluate this request\", \"should we build this\", \"triage this\", \"值不值得做\". NOT FOR: open research (deep-research)."
 consumes_artifacts:
 - research
 produces_artifact: evaluation
@@ -75,12 +75,9 @@ If the request is too vague to parse (e.g., "improve things"), ESCALATE immediat
 - 2: Nice to have
 - 1: Conflicts with / distracts from current work
 
-**ROI Formula:**
-```
-ROI = (Strategic * 0.35) + (Current_Priority * 0.25) + (Historical * 0.15) + (Feasibility * 0.25)
-```
-
-Range: [1.0, 5.0]. Higher feasibility = easier = higher ROI. All dimensions on 1-5 scale.
+The scores structure the judgment; they do not make it. Each one carries the evidence it
+rests on (the doc and section it came from), and the recommendation in Step 4 is argued from
+those four answers, not computed from them.
 
 ### Step 2.5: Thesis Alignment
 
@@ -107,7 +104,7 @@ Most requirements hit 1-2 theses, rarely all. Only report ALIGNS and CONTRADICTS
 
 ### Step 3.5: Pre-mortem (Mandatory for GO candidates)
 
-**If the initial ROI >= 3.2 (GO candidate), run a pre-mortem before confirming:**
+**If the four answers point to GO, run a pre-mortem before confirming:**
 
 > "It's 2 weeks later. This feature shipped but is considered a failure.
 > What are the 3 most likely reasons it failed?"
@@ -127,12 +124,12 @@ Most requirements hit 1-2 theses, rarely all. Only report ALIGNS and CONTRADICTS
 
 **Decision impact:**
 - If any reason has **likelihood=HIGH and no mitigation exists** → downgrade to **ESCALATE**, surface the risk to user
-- If pre-mortem reveals a scoring assumption was unverified → **reduce the specific dimension whose score relied on that assumption by 1** and recalculate ROI. (E.g., if Feasibility=4 assumed "existing pattern works" but pre-mortem shows it might not → Feasibility becomes 3.) If new ROI < 3.2 → DEFER
+- If pre-mortem reveals a scoring assumption was unverified → **lower the dimension whose score relied on it** and say so (e.g., Feasibility=4 assumed "existing pattern works" but the pre-mortem shows it might not → Feasibility becomes 3), then re-argue the recommendation
 - If all reasons are med/low with clear mitigations → GO confirmed
 
 **Why this exists:** EVALUATE has happy-path bias, seen three times. Pre-mortem (Gary Klein) generates 30% more specific failure reasons than "argue against" because "imagine it failed" is concrete, "argue why not" is abstract. Same agent, same pass, one extra section — zero architecture change.
 
-**Skip when:** ROI < 3.2 (already DEFER/REJECT — no need to argue against a NO).
+**Skip when:** the answers already point to DEFER/REJECT (no need to argue against a NO).
 
 ### Step 3: At L0 (No DDD Docs)
 
@@ -161,13 +158,13 @@ Skip scoring. Instead, structure the request:
 
 ### Step 4: Produce Recommendation
 
-Based on ROI score (L2) or structured analysis (L0):
+Based on the four answers (L2) or the structured analysis (L0):
 
 | Recommendation | When | Action |
 |---------------|------|--------|
-| **GO** | ROI >= 3.2, no blockers | Define scope + acceptance criteria. Advance pipeline to THINK. |
-| **DEFER** | ROI 2.0-3.1, or blocked by current priorities | Add to PROJECT.md backlog with reasoning. |
-| **REJECT** | ROI < 2.0, or conflicts with non-goals | Explain why. Suggest alternative if one exists. |
+| **GO** | Aligned, feasible, not contradicted by history, and worth doing now; no blockers | Define scope + acceptance criteria. Advance pipeline to THINK. |
+| **DEFER** | Worth doing but not now, or blocked by current priorities | Add to PROJECT.md backlog with reasoning. |
+| **REJECT** | Conflicts with non-goals, or the same approach already failed with nothing changed | Explain why. Suggest alternative if one exists. |
 | **ESCALATE** | Ambiguous scope, conflicting signals, or confidence < 0.6 | Surface specific questions to user. Don't guess. |
 
 ### Step 5: Output
@@ -184,7 +181,6 @@ Based on ROI score (L2) or structured analysis (L0):
 | Feasibility | 3/5 | Moderate — needs new pattern, ~3 sessions |
 | Historical | +1 | Similar approach worked for context loading |
 | Current Priority | 3/5 | Important but not blocking current focus |
-| **ROI** | **3.5** | |
 
 ### Thesis Alignment
 - T1 (memory moat): YES — <why>
@@ -224,8 +220,7 @@ Test: QA against acceptance criteria
     "strategic": 4,
     "feasibility": 3,
     "historical": 1,
-    "priority": 3,
-    "roi": 3.4
+    "priority": 3
   },
   "recommendation": "GO",
   "thesis_alignment": {"T1": "YES — adds persistent memory", "T3": "N/A"},
@@ -248,7 +243,7 @@ decision-making at every evaluation. Three levels, three outcomes:
 
 ### L0 INFORM — "Clear call, FYI"
 
-**When:** ROI >= 3.2 AND confidence is high AND no blockers.
+**When:** a clear call AND no blockers.
 
 Emit an INFORM annotation and continue the pipeline:
 
@@ -256,7 +251,7 @@ Emit an INFORM annotation and continue the pipeline:
 from core.escalation import inform, build_sse_event, save_escalation
 esc = inform(
     title="GO: Build payment retry",
-    situation="ROI 4.1, directly serves priority #1, proven pattern from IMPROVEMENT.md.",
+    situation="Directly serves priority #1, proven pattern from IMPROVEMENT.md, no blockers.",
     trigger="CLEAR_EVALUATION",
     pipeline_stage="evaluate",
     project="<PROJECT>",
@@ -269,7 +264,7 @@ save_escalation(WORKSPACE_ROOT, esc)
 
 ### L1 CONSULT — "I think X, override within 24h"
 
-**When:** ROI 2.5-3.1 (borderline) OR confidence medium OR non-obvious tradeoff.
+**When:** a borderline call OR confidence medium OR non-obvious tradeoff.
 
 Swarm proceeds with its recommendation. Human has 24h to override via Radar todo.
 
@@ -277,7 +272,7 @@ Swarm proceeds with its recommendation. Human has 24h to override via Radar todo
 from core.escalation import consult, Option, build_sse_event, save_escalation
 esc = consult(
     title="DEFER recommended: UI performance investigation",
-    situation="ROI 2.8 — aligned with priorities but effort is high (architectural). Historical: no prior attempt. Proceeding with DEFER unless overridden.",
+    situation="Aligned with priorities but effort is high (architectural). Historical: no prior attempt. Proceeding with DEFER unless overridden.",
     options=[
         Option(label="DEFER (recommended)", description="Add to backlog, revisit next sprint", risk="low", is_recommendation=True),
         Option(label="GO", description="Start research phase now", risk="medium"),
@@ -305,7 +300,6 @@ save_escalation(WORKSPACE_ROOT, esc)
 - **Ambiguous scope**: Can't determine what "done" looks like
 - **Conflicting requirements**: PRODUCT.md says X, TECH.md says not-X
 - **Missing information**: Can't answer 2+ of the 4 questions
-- **High-risk decision**: Architecture change, data migration, public API change
 - **Resource contention**: PROJECT.md shows too many open items
 
 Pipeline PAUSES. Surfaces as a high-priority BLOCKING item in the unified Need You channel.
@@ -337,7 +331,6 @@ save_escalation(WORKSPACE_ROOT, esc)
 
 ## Rules
 
-- **Never auto-GO on architectural changes** — always ESCALATE for human review
 - **Never REJECT without explaining why** — the user deserves reasoning
 - **DEFER is not REJECT** — deferred items get logged in PROJECT.md for future triage
 - **L0 evaluation is still valuable** — structuring a vague request IS the evaluation
@@ -368,10 +361,10 @@ the evaluation shown to the user is the whole hand-off.
 
 Before marking this task complete, show evidence for each:
 
-- [ ] **ROI score calculated** — numeric ROI shown (or T-shirt sizing at L0) with per-dimension scores and rationale
+- [ ] **Dimensions scored** — per-dimension scores with the evidence behind each (or T-shirt sizing at L0)
 - [ ] **Thesis alignment checked** — relevant theses from THESIS.md evaluated; conflicts flagged visibly (L2 only)
 - [ ] **Pre-mortem completed** — 3 specific failure reasons with likelihood and mitigation (for GO candidates; skip for DEFER/REJECT)
-- [ ] **Recommendation stated** — explicit GO / DEFER / REJECT / ESCALATE with reasoning tied to scores (and pre-mortem if applicable)
+- [ ] **Recommendation stated** — explicit GO / DEFER / REJECT / ESCALATE with reasoning tied to the four answers (and pre-mortem if applicable)
 - [ ] **Acceptance criteria defined** — numbered, testable criteria for what "done" looks like (GO) or clear rationale for deferral/rejection
 - [ ] **Scope boundaries set** — what is included and what is explicitly excluded from the scope
 - [ ] **Evaluation recorded** — the structured form shown in chat (L1+), or the structured output (L0)

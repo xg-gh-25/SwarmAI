@@ -58,7 +58,7 @@ TRIGGER_TYPES = frozenset({
     # EVALUATE stage
     "AMBIGUOUS_SCOPE",           # L2: can't determine what "done" looks like
     "CONFLICTING_PRIORITIES",    # L2: PRODUCT.md priorities contradict
-    "LOW_CONFIDENCE_ROI",        # L1: borderline ROI (2.5-3.5)
+    "LOW_CONFIDENCE_ROI",        # L1: a borderline evaluation call
     "MISSING_INFORMATION",       # L2: can't answer 2+ of 4 DDD questions
     "CLEAR_EVALUATION",          # L0: high-confidence go/defer/reject
 

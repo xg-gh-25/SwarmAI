@@ -1191,21 +1191,6 @@ class SwarmWorkspaceManager:
             # Ensure .artifacts/ (readers check that it exists)
             (project_dir / ".artifacts").mkdir(exist_ok=True)
 
-            # Ensure decision-strategy.json for ROI triage
-            strategy = project_dir / "decision-strategy.json"
-            if not strategy.exists():
-                strategy.write_text(json.dumps({
-                    "project": DEFAULT_PROJECT_NAME,
-                    "weights": {
-                        "strategic_alignment": 0.35,
-                        "current_priority": 0.25,
-                        "historical_leverage": 0.15,
-                        "inverse_feasibility": 0.25,
-                    },
-                    "thresholds": {"go": 3.5, "defer": 2.0},
-                    "calibration_history": [],
-                }, indent=2), encoding="utf-8")
-
             # Ensure .project.json metadata (for project CRUD compatibility)
             project_meta = project_dir / ".project.json"
             if not project_meta.exists():
@@ -1435,25 +1420,6 @@ class SwarmWorkspaceManager:
 
             # Ensure .artifacts/ (readers check that it exists)
             (project_dir / ".artifacts").mkdir(exist_ok=True)
-
-            # Ensure decision-strategy.json for ROI triage weights
-            strategy = project_dir / "decision-strategy.json"
-            if not strategy.exists():
-                strategy.write_text(json.dumps({
-                    "project": project_name,
-                    "weights": {
-                        "strategic_alignment": 0.35,
-                        "current_priority": 0.25,
-                        "historical_leverage": 0.15,
-                        "inverse_feasibility": 0.25,
-                    },
-                    "thresholds": {
-                        "go": 3.5,
-                        "defer": 2.0,
-                    },
-                    "calibration_history": [],
-                }, indent=2), encoding="utf-8")
-                created.append("decision-strategy.json")
 
             return created
 
