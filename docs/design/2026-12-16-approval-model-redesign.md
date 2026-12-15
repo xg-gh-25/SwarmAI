@@ -63,8 +63,8 @@ supersedes-direction-of: docs/design/2026-10-26-approval-prompt-false-positives.
 
 `protected_paths` 的 deny 规则对文件工具在任何权限模式下都生效；owner 会话的 Bash 不在 OS sandbox 里（`sandbox_enabled_default: False`），
 所以这些规则对 Bash 不生效。打开它的阻碍已记在 IMPROVEMENT：macOS sandbox 代理让 `curl https` 校验证书失败，`gh` / `git push` 走 Keychain 未测。
-单独实测（§7 P5）：网络 `allowedDomains: ["*"]`，写权限放宽到整个 home（deny 列表除外），实测会坏的命令进 `excludedCommands`。
-它是对抗边界，和 L2 / L3 解耦。
+实测（CLI 2.1.302，`allowedDomains: ["*"]`）：`curl https`、`git ls-remote`、读 `/Volumes` 通过；`gh`（macOS 证书校验被挡，报成 keyring 登录失败）、Python 网络（代理变量指向 `localhost`，沙箱里解析不了；改成 `127.0.0.1` 即通）、`finch`（读不到 `~/.finch`）、写工作目录以外（含代码仓库）失败。
+所以 L1 本期不打开；它是对抗边界，和 L2 / L3 解耦，后续单独处理这四类失败。
 
 ### 3.1 L3：问人的固定清单（全部按动词/工具识别）
 
@@ -94,9 +94,11 @@ GitLab、内部代码托管各自声明，不在 gate 里硬写。
 ### 3.2 L2：本地失误，系统确定性地处理，从不问人
 
 **执行时的薄包装。** agent Bash 的 `PATH` 最前面放 SwarmAI 的 shim 目录，`git` 和 `rm` 两个 POSIX `sh` 脚本（不起 Python）。
-注入用 `CLAUDE_ENV_FILE`（每条 Bash 命令前执行；CLI 的 shell snapshot 会用 `export PATH=…` 盖掉 settings `env`）。
+注入用 `CLAUDE_ENV_FILE`（每条 Bash 命令前执行，最后执行，所以它前置的目录在最前；CLI 2.1.302 实测：主会话、子 agent 都命中 shim，settings `env.PATH` 在它之下）。
 Hive 工作单已在用这个变量（`hive_workspace.py:761-814`）：做成一个总的 env 文件，先 source 工作单原有的那份，再前置 shim 目录。
-shim 只管 agent 直接调用的那一层：父进程是 git（`GIT_INDEX_FILE` / `GIT_DIR` 已被父 git 设置：pre-commit、hook、`gh pr checkout`、Brazil sync 内部）或标记变量已在 → 直接 `exec` 真程序。
+shim 只管 agent 直接调用的那一层。实测：git 跑 hook 时把自己的 `libexec/git-core`（内有真 git）放在 PATH 最前，hook 里的 `git` 天然到不了 shim；
+`rm` shim 仍会被 hook 调到，看到 `GIT_INDEX_FILE` 或 `GIT_EXEC_PATH`（hook 里一定有；`GIT_DIR` 在普通仓库里没有，不能用）就直接 `exec` 真 `rm`。
+开销实测：每次调用多约 19 ms（只用 shell 内建做 PATH 处理，不起其他进程）。
 
 - **`git` shim**，子命令是丢弃类（`reset --hard`、`checkout -- <path>` / `checkout <path>`、`restore`、`clean -f`、`stash drop` / `clear`、`worktree remove --force`）时，
   用同样的 `-C` / `GIT_DIR` / cwd 让 git 自己 `rev-parse --show-toplevel` 得到真实仓库，按顺序：
@@ -107,7 +109,7 @@ shim 只管 agent 直接调用的那一层：父进程是 git（`GIT_INDEX_FILE`
   受保护目录由后端在会话启动时按平台算好，写进一个列表文件，shim 只读这个文件，不自己判断平台：
   `/`、home、home 的直接子目录、所有真实挂载点（`os.path.ismount`：macOS 的 `/Volumes/*`、Linux 的 `/mnt` `/media` 下、Windows 的盘符根）、工作区根、它们的祖先、store 根与 Brain 目录（这两类走 §3.1 第 6 项）、
   有未提交改动或未推送提交的 git 顶层目录（`rm -rf <repo>` 会连 `refs/swarm-preserved` 一起删）。build、`node_modules`、容器目录、干净已推送的 worktree 照常删。
-- **注入只有一个入口**：shim 目录和 env 文件由一个所有会话共用的环境构造函数加入（owner 会话、子 agent、Hive、Elastic Workers、SSH 机器、另起的 CLI 如 `project_agent_session.py:369`），按 R27 列全所有起 CLI 的地方。
+- **注入只有一个入口**：shim 目录和 env 文件由一个所有 agent 会话共用的环境构造函数加入。实测列出的起 CLI 处：`prompt_builder.py:2522`（`gateway_env_for_session`）与 2895/2964、`with_task_env`（598，`hive_workspace.task_session_env` 已占用 `CLAUDE_ENV_FILE`，合并为一个文件）、`session_unit.py:206-208,2626-2631`、`jobs/executor.py` 的 `_build_cli_env`（1602，job 与 `s7_review` 共用）。预热、`--version`、`doctor`、`expert_bench` 不跑 agent 的 Bash，不注入。
 - **Windows**：Claude Code 的 Bash 跑在 Git Bash 里，同一个 `sh` shim 可用；纳入 P2a 实测，不排除。
 - **定位**：防失误的帮手，不是安全边界。`/usr/bin/git`、`env -i`、自己指定 PATH 的子进程会绕过；对这些，今天的文本 gate 保留作后备，
   但后备的结论同样只有"放行 / 拒绝并指路"，不再问人。
@@ -167,11 +169,11 @@ Hive 上同样装 shim，这些等待随之消失，结论变成确定的"放行
 | 部分 | 内容 | 等什么 | 在哪跑 |
 |---|---|---|---|
 | P0 | 快照预留改为固定 2 GB + 本次拷贝量 | 不等 | 本机原生（小改动） |
-| P2a | 实测 `CLAUDE_ENV_FILE` 前置 PATH 在 owner 会话、子 agent、Hive、Windows Git Bash 上都生效；与 Hive 工作单 env 文件合并；列全起 CLI 的地方 | 不等 | 本机（要真 CLI） |
+| P2a | 已完成：主会话、子 agent 生效，settings env 在其下，hook 不经 git shim，+19 ms；起 CLI 处已列（§3.2）。Windows Git Bash 未测，并入 P2 | — | — |
 | P2 | `git` / `rm` shim + 测试（含父进程是 git 时不介入） | P2a | Hive，pipeline `direct`（安全相关） |
 | P3 | gate 改造：§4 的去向；治理文件 Bash 写拒绝；清单收窄 | P2 | 同一 run 的后续 task |
 | P4 | 卡片说人话；删精确命令哈希记忆 | 不等 | 并入 P3 |
-| P5 | owner 会话 OS sandbox 试运行（curl / Keychain / brazil / finch） | 不等，但最长 | 本机 |
+| P5 | 已实测（§3.0）：本期不打开 sandbox | — | — |
 | P6 | 测试与探针不写生产日志（统一设 `SWARM_GATE_LOG`）；被取消的提示写日志 | 不等 | 并入 P3 |
 | P7 | Bot 权限层并入系统规则：删 §4 所列，Bot 页与 Human settings 去掉对应设置，改 bot-builder 技能 | 不等 | Hive（前后端，单独一个 run） |
 
