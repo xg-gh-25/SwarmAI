@@ -10,9 +10,18 @@ from pathlib import Path
 
 import pytest
 
-from core.bots import runner, triggers
+from core.bots import loops, runner, triggers
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
+
+
+@pytest.fixture(autouse=True)
+def _no_thread_activity_from_other_tests():
+    """The open loops' queue is in memory: activity another test module queued would be
+    outstanding work here."""
+    loops.clear()
+    yield
+    loops.clear()
 
 
 def test_a_hint_checks_the_bots_on_that_input_and_wakes_those_with_work(tmp_path, monkeypatch):

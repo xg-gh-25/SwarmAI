@@ -3,9 +3,11 @@
  * docs/design/2026-12-08-bots-review.md §3.9, §6 test 13: `reply` behaviour unchanged).
  *
  * The snapshots were recorded on the commit before the review pieces landed: the reply
- * Bot fixture's work, report and settings pages and a reply draft's enable form, as HTML.
- * A review field the page grew must not change one character of a reply Bot's page, and
- * the page must not read a review Bot's published comments for it.
+ * Bot fixture's work, report and settings pages and a reply draft's enable form, as HTML,
+ * and recorded again when the Bot's permission layer was removed (its policy rows and the
+ * enable form's policy section are gone; nothing else changed). A review field the page
+ * grew must not change one character of a reply Bot's page, and the page must not read a
+ * review Bot's published comments for it.
  */
 // fmtTs prints local time: one zone for every machine that runs the snapshots
 process.env.TZ = 'UTC';
@@ -35,15 +37,11 @@ const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
   name: d.id, keeps: '', status: 'online', status_reason: '', runtime: 'local', last_wake_at: null,
   open_escalations: 0, ...d,
 });
-const POLICY = { read: { brains: [], personal: [] }, act: { draft_reply: 'auto', send_reply: 'person' },
-  escalate: ['only-person-can-decide', 'policy-change-request'] };
 const REPLY_DRAFT: DraftView = {
   draft: { made_by: 'template' }, problems: [], definition: 'name: Mail Bot\ninputs: [inbox]\n', definition_sha: 'def-sha',
   inputs: ['inbox'], triggers: [{ kind: 'input', value: 'inbox' }],
   sop: { text: '# Mail\nPrepare each reply.', sha: 'sop-sha' },
   scripts: [{ measure: 'handled_share', code: 'print(0.5)', sha: 'script-sha' }],
-  proposed_policy: POLICY as unknown as DraftView['proposed_policy'],
-  strictest: POLICY as unknown as DraftView['strictest'], loosened: ['act.draft_reply: auto'],
 };
 
 function renderBots() {

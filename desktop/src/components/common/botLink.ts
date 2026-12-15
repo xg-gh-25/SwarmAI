@@ -38,7 +38,7 @@ const VALUE_MAX = 128;
 const PREFIX = 'swarmai://bots/';
 // a Bot id (backend core/bots/definition _ID_RE, never one of RESERVED_IDS)
 const BOT_ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
-const RESERVED = new Set(['inputs', 'templates', 'brain-visibility']);
+const RESERVED = new Set(['inputs', 'templates', 'review-sources']);
 const PAGES: readonly BotPage[] = ['work', 'report', 'settings'];
 const ITEM = /^[A-Za-z0-9_-]+$/;
 // a thread id: printable, no spaces (an old one may be `<source>:<thread>`)

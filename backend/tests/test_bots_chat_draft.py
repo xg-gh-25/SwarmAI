@@ -6,9 +6,8 @@ What is tested:
   caller's own (never the body's), the goal's message is found among what the person
   wrote in that chat, even when it is the first message and not the latest; the person,
   a job and a channel peer's session are refused; the Bot is a draft and not started;
-- nothing is written when the definition names an unknown input, the policy an unknown
-  action or an automatic send_reply, the goal is not whole sentences of the person's
-  message (or only of a message the product wrote), or the id has records already;
+- nothing is written when the definition names an unknown input, the goal is not whole
+  sentences of the person's message (or only of a message the product wrote), or the id has records already;
   only the chat that made a draft revises it (not another chat, not over a template's or
   an unreadable draft.json), and draft.json is never written through a folder link;
 - enabling with the goal from the chat sets it from that message (source "session", its
@@ -41,8 +40,6 @@ SESSION = AGENT.id
 YAML = ("name: Meeting prep\nkeeps: you walk into every meeting prepared\ninputs: [calendar]\n"
         "triggers:\n  - timer: \"07:45\"\nruntime:\n  home: local\nreport: weekly\n")
 SOP = "# Meeting prep\n\nBefore each meeting, list what you need to know.\n"
-POLICY = {"read": {"brains": [], "personal": []}, "act": {"create_todo": "auto", "send_reply": "person"},
-          "escalate": ["only-person-can-decide", "policy-change-request"]}
 GOAL = "I walk into every meeting knowing what it is for."
 FIRST = f"Help me build a Bot. {GOAL} It should be ready half an hour before."
 
@@ -125,8 +122,7 @@ async def test_the_skill_makes_a_draft_for_its_own_chat(ws, ledger):
     app, _ = _app()
     async with _client(app) as c:
         r = await c.post(f"/api/bots/{BOT}/draft",
-                         json={"goal_said": GOAL, "proposed_policy": POLICY,
-                               "owner_session": "sess-other", "goal_event": "ev3"})
+                         json={"goal_said": GOAL, "owner_session": "sess-other", "goal_event": "ev3"})
     assert r.status_code == 200, r.text
     assert r.json() == {"draft": BOT, "goal_event": first}
     doc = json.loads(_draft_file(ws).read_text(encoding="utf-8"))
@@ -145,7 +141,7 @@ async def test_only_an_owner_chat_session_makes_a_draft(ws, ledger, caller):
     ledger.say(FIRST, session=caller.id or SESSION)
     app, _ = _app(caller)
     async with _client(app) as c:
-        r = await c.post(f"/api/bots/{BOT}/draft", json={"goal_said": GOAL, "proposed_policy": POLICY})
+        r = await c.post(f"/api/bots/{BOT}/draft", json={"goal_said": GOAL})
     assert r.status_code == 403
     assert not _draft_file(ws).exists()
 
@@ -161,19 +157,8 @@ async def test_an_unknown_part_writes_no_draft(ws, ledger, change, why):
     change(ws)
     app, _ = _app()
     async with _client(app) as c:
-        r = await c.post(f"/api/bots/{BOT}/draft", json={"goal_said": GOAL, "proposed_policy": POLICY})
+        r = await c.post(f"/api/bots/{BOT}/draft", json={"goal_said": GOAL})
     assert r.status_code == 422 and why in r.json()["detail"]["message"], r.text
-    assert not _draft_file(ws).exists()
-
-
-@pytest.mark.parametrize("policy, why", [
-    ({**POLICY, "act": {"open_fix_run": "auto"}}, "unknown action 'open_fix_run'"),
-    ({**POLICY, "act": {"send_reply": "auto"}}, "send_reply cannot be auto"),
-])
-def test_an_unknown_or_forbidden_action_writes_no_draft(ws, ledger, policy, why):
-    ledger.say(FIRST)
-    with pytest.raises(drafts.DraftError, match=why):
-        drafts.make_chat_draft(ws, BOT, SESSION, GOAL, policy)
     assert not _draft_file(ws).exists()
 
 
@@ -185,7 +170,7 @@ def test_the_goal_must_be_whole_sentences_the_person_wrote_in_this_chat(ws, ledg
                  "Every meeting prepared, nothing owed forgotten.",  # the product's words
                  "Something else entirely is what I want here."):    # another chat's
         with pytest.raises(drafts.DraftError, match="whole sentences"):
-            drafts.make_chat_draft(ws, BOT, SESSION, said, POLICY)
+            drafts.make_chat_draft(ws, BOT, SESSION, said)
     assert not _draft_file(ws).exists()
 
 
@@ -193,13 +178,13 @@ def test_a_bot_with_records_is_not_made_a_draft(ws, ledger):
     ledger.say(FIRST)
     store.set_goal(BOT, GOAL)
     with pytest.raises(drafts.DraftError, match="records already"):
-        drafts.make_chat_draft(ws, BOT, SESSION, GOAL, POLICY)
+        drafts.make_chat_draft(ws, BOT, SESSION, GOAL)
     assert not _draft_file(ws).exists()
 
 
 def _enable(ws, goal=GOAL, goal_from="chat"):
     view = drafts.draft_view(ws, BOT)
-    return drafts.enable(ws, BOT, view["proposed_policy"], goal, view["sop"]["sha"],
+    return drafts.enable(ws, BOT, goal, view["sop"]["sha"],
                          {s["measure"]: s["sha"] for s in view["scripts"]}, goal_from,
                          definition_sha=view["definition_sha"])
 
@@ -208,12 +193,12 @@ async def test_enabling_takes_the_goal_from_its_message(ws, ledger):
     """§8 14: the first message of the chat, not the latest, passes the check."""
     first = ledger.say(FIRST)
     ledger.say("Calendar only, and ask me before anything.")
-    drafts.make_chat_draft(ws, BOT, SESSION, GOAL, POLICY)
+    drafts.make_chat_draft(ws, BOT, SESSION, GOAL)
     view = drafts.draft_view(ws, BOT)
     app, _ = _app(PERSON)
     async with _client(app) as c:
         r = await c.post(f"/api/bots/{BOT}/enable", json={
-            "policy": view["proposed_policy"], "goal": GOAL, "sop_sha": view["sop"]["sha"],
+            "goal": GOAL, "sop_sha": view["sop"]["sha"],
             "scripts": {}, "goal_from": "chat", "definition_sha": view["definition_sha"]})
     assert r.status_code == 200, r.text
     goal = store.get_goal(BOT)
@@ -235,7 +220,7 @@ def test_a_goal_that_does_not_check_is_refused_and_can_be_typed(ws, ledger, tamp
     """§8 14: draft.json changed after it was made to name another chat's message, a
     message the product wrote, or words that are not whole sentences of its message."""
     ledger.say(FIRST)
-    drafts.make_chat_draft(ws, BOT, SESSION, GOAL, POLICY)
+    drafts.make_chat_draft(ws, BOT, SESSION, GOAL)
     if tamper == "other session":
         _rewrite_draft(ws, goal_event=ledger.say(GOAL, session="sess-other"))
     elif tamper == "not the person":
@@ -254,7 +239,7 @@ def test_a_goal_that_does_not_check_is_refused_and_can_be_typed(ws, ledger, tamp
 
 def test_the_chat_goal_is_only_the_drafts(ws, ledger):
     ledger.say(FIRST)
-    drafts.make_chat_draft(ws, BOT, SESSION, GOAL, POLICY)
+    drafts.make_chat_draft(ws, BOT, SESSION, GOAL)
     with pytest.raises(drafts.DraftError, match="type it yourself"):
         _enable(ws, "Help me build a Bot.")               # whole sentence, but not the draft's
     with pytest.raises(drafts.DraftError, match="goal_from"):
@@ -276,20 +261,20 @@ def test_check_goal_by_event_needs_its_session(ledger):
 def test_only_the_chat_that_made_a_draft_revises_it(ws, ledger):
     ledger.say(FIRST)
     ledger.say(FIRST, session="sess-other")
-    drafts.make_chat_draft(ws, BOT, SESSION, GOAL, POLICY)
+    drafts.make_chat_draft(ws, BOT, SESSION, GOAL)
     before = _draft_file(ws).read_bytes()
     with pytest.raises(drafts.DraftError, match="made elsewhere"):
-        drafts.make_chat_draft(ws, BOT, "sess-other", GOAL, POLICY)
+        drafts.make_chat_draft(ws, BOT, "sess-other", GOAL)
     assert _draft_file(ws).read_bytes() == before
-    revised = drafts.make_chat_draft(ws, BOT, SESSION, GOAL, {**POLICY, "act": {"create_todo": "person"}})
-    assert revised["proposed_policy"]["act"]["create_todo"] == "person"
+    revised = drafts.make_chat_draft(ws, BOT, SESSION, GOAL)
+    assert revised["owner_session"] == SESSION and revised["goal_said"] == GOAL
     # a template's draft (no owner session) is not a chat's to replace
     _rewrite_draft(ws, made_by="template", owner_session=None)
     with pytest.raises(drafts.DraftError, match="made elsewhere"):
-        drafts.make_chat_draft(ws, BOT, SESSION, GOAL, POLICY)
+        drafts.make_chat_draft(ws, BOT, SESSION, GOAL)
     _draft_file(ws).write_text("{ not json", encoding="utf-8")
     with pytest.raises(drafts.DraftError, match="made elsewhere"):
-        drafts.make_chat_draft(ws, BOT, SESSION, GOAL, POLICY)
+        drafts.make_chat_draft(ws, BOT, SESSION, GOAL)
 
 
 def test_the_draft_is_never_written_through_a_link(ws, tmp_path):

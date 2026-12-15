@@ -48,27 +48,6 @@
     "at": "2026-11-24T10:00:00+00:00"
   },
   "goal_default": "nobody who needs a reply is missed",
-  "policy": {
-    "read": {
-      "brains": "all",
-      "personal": [
-        "counterpart-history"
-      ]
-    },
-    "act": {
-      "close_aware_item": "auto",
-      "close_item": "auto",
-      "create_todo": "auto",
-      "draft_reply": "auto",
-      "notify_self": "auto",
-      "send_reply": "person",
-      "track_item": "auto"
-    },
-    "escalate": [
-      "only-person-can-decide",
-      "policy-change-request"
-    ]
-  },
   "accepted": {
     "sop_sha": "90356221989dee7acb6c63a74dfcce87a427403302ddd3c2f55d75b9a9f5c8fe",
     "at": "2026-11-24T10:01:00+00:00",
@@ -465,9 +444,6 @@
     ]
   },
   "proposals": [],
-  "reply_classes": [],
-  "auto_sends": [],
-  "auto_evidence": 10,
   "attention_count": 1,
   "headline": {
     "measure": "handled_share",

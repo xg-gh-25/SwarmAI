@@ -10,7 +10,7 @@
  *   - 可以批准 lists only the rows the backend offers (`can_approve`): a stale row never;
  *     a stale row says so in plain text;
  *   - 合进去了，没修 lists the blocking comments merged without the fix; 只给你看 the items
- *     kept for the person (for-you findings and comments the policy kept);
+ *     kept for the person (for-you findings and comments kept as drafts);
  *   - each button calls its route or opens its link; 建 ToDo 跟进, 不跟进, 发到 CR and 忽略
  *     take the row out of its group; 去批准 only opens the change;
  *   - the summaries section is gone: a summary shows inside its row on 看 Bot 的总评;
@@ -95,7 +95,7 @@ describe('the groups', () => {
     expect(groupsOf(TABLE.rows, new Set(['crux:CR-1006@2#y0'])).forYou).toEqual([]);
   });
 
-  it('puts a comment the policy kept for the person under only for you', () => {
+  it('puts a comment kept for the person under only for you', () => {
     const kept: ReviewedChange = { ...TABLE.rows[0], change: 'CR-2000', for_you: [], findings: [{
       severity: 'blocking', title: 'Kept one', file: 'P:a.py', line: 4, end_line: 4, body: 'b', blocking: true,
       ref: null, revision: 2, state: 'kept', kind: 'blocking', replies: [], item: 'crux:CR-2000@2#c0', choice: null }] };

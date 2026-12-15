@@ -10,18 +10,17 @@ answer comes back, its ACTIONS block is parsed as a local research's is
 
 **What travels** (``payload``, filtered here, by the executor, before anything is sent):
 
-- per thread, the reader's structured facts only (``FACT_KEYS``: the Brain ids it names,
-  kept only when that Brain is ``internal-ok``; the participants' ids; the ask kind; the
-  due date; whether it needs a reply; each commitment's ``to`` and ``due``, never its
-  ``what``, the reader's words for the message) and whether its recipient is external or
-  public;
-- the units the executor recalled (``research.recall``) from the group's ``internal-ok``
-  Brains, each whole, as many as fit a Swarm Out task (``fit``), and those Brains' ids.
+- per thread, the reader's structured facts only (``FACT_KEYS``: the Brain ids it names
+  of the group's Brains; the participants' ids; the ask kind; the due date; whether it
+  needs a reply; each commitment's ``to`` and ``due``, never its ``what``, the reader's
+  words for the message) and whether its recipient is external or public;
+- the units the executor recalled (``research.recall``) from the group's Brains, each
+  whole, as many as fit a Swarm Out task (``fit``), and those Brains' ids.
 
 Never: a message's text, the thread's title, a participant's name, a personal fact, the
-Bot's goal, SOP or open items, anything from USER, MEMORY or another context file, and
-no unit, id or name of an ``owner-only`` Brain. The task goes under the first of the
-group's internal-ok Brains (a dispatch is under one Brain); a group with none falls back.
+Bot's goal, SOP or open items, anything from USER, MEMORY or another context file. The
+task goes under the first of the group's Brains (a dispatch is under one Brain); a group
+with none falls back.
 
 **When it does not go out.** A place that refuses or fails before the task is running
 (``SwarmOutError``: refused at intake, no location can take it, the dispatch failed, it
@@ -36,7 +35,7 @@ A finished task is accepted by the Bot (a pass verdict on the answer it read,
 ``core.swarm_out_settle.set_verdict``): whoever dispatches answers for the work, and the
 Hive's workspace is released.
 
-Public: ``FACT_KEYS``, ``internal_brains``, ``payload``, ``fit``, ``task_text``, ``run``,
+Public: ``FACT_KEYS``, ``payload``, ``fit``, ``task_text``, ``run``,
 ``WAIT_S``, ``POLL_S``.
 """
 from __future__ import annotations
@@ -46,9 +45,9 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
-from core.bots.policy import ACTIONS, INTERNAL_OK, REVIEW_ACTIONS
+from core.bots.actions import ACTIONS, REVIEW_ACTIONS
 from core.bots.research import _ACTION_HELP, Group, ResearchFailed, ResearchResult
 
 logger = logging.getLogger(__name__)
@@ -75,14 +74,9 @@ PREAMBLE = (
     '{"actions": [{"action": "<name>", "thread": "<thread id>", "args": {}}], '
     '"notes": [{"thread": "<thread id>", "text": "<a fact for the reply>", '
     '"brain": "<Brain id>", "unit": "<unit id>"}]}. '
-    "Propose nothing when nothing needs doing (empty lists). The person's SwarmAI decides "
-    "each action against the Bot's policy.\n\n"
+    "Propose nothing when nothing needs doing (empty lists). The person's SwarmAI carries "
+    "out each action; a reply is only prepared, the person sends it.\n\n"
 )
-
-
-def internal_brains(group: Group, visibility: Callable[[str], str]) -> tuple[str, ...]:
-    """The group's Brains that may travel: those marked ``internal-ok``."""
-    return tuple(b for b in group.brains if visibility(b) == INTERNAL_OK)
 
 
 def _fact(raw: Any, brains: tuple[str, ...]) -> dict:
@@ -103,7 +97,7 @@ def payload(group: Group, facts: dict[str, dict], units: list[dict],
         "threads": {t.id: {**_fact(facts.get(t.id), brains), "external_or_public": t.external}
                     for t in group.threads},
         "units": [{"brain": u["brain"], "unit": u["unit"], "text": u.get("text") or ""}
-                  for u in units if u.get("brain") in brains and u.get("visibility") == INTERNAL_OK],
+                  for u in units if u.get("brain") in brains],
         "brains": list(brains),
     }
 
@@ -216,23 +210,22 @@ async def _answer(dispatch_id: str, place: str, context: dict) -> dict:
 
 
 async def run(*, bot_id: str, places: list[str], group: Group, facts: dict[str, dict],
-              workspace: Path, visibility: Callable[[str], str],
-              group_index: int = 0) -> tuple[Optional[ResearchResult], dict]:
+              workspace: Path, group_index: int = 0) -> tuple[Optional[ResearchResult], dict]:
     """Research *group* at the first of *places* that takes it (module docstring):
     ``(result, research_at row)``; ``(None, row)`` when it falls back home. Raises
     ResearchFailed for a task that went out and failed."""
     from core import executors, swarm_out
     from core.bots import research
-    brains = internal_brains(group, visibility)
+    brains = group.brains
     if not brains:
         return None, {"group": group_index, "ran_at": "local", "fell_back": True, "tried": [],
-                      "why": "none of its Brains is marked internal-ok, so nothing it needs may leave"}
-    units, calls = await executors.run_in("bots", research.recall, brains, group.threads, visibility)
+                      "why": "it names no Brain to send the task under"}
+    units, calls = await executors.run_in("bots", research.recall, brains, group.threads)
     data = fit(payload(group, facts, units, brains), swarm_out.MAX_TASK_CHARS)
     task = task_text(data)
     sent = {(u["brain"], u["unit"]) for u in data["units"]}
     context: dict[str, Any] = {
-        "units": [{k: u[k] for k in ("brain", "unit", "path", "line", "visibility")} | {"group": group_index}
+        "units": [{k: u[k] for k in ("brain", "unit", "path", "line")} | {"group": group_index}
                   for u in units if (u.get("brain"), u.get("unit")) in sent],
         "personal": [],
         "cognition": [c | {"group": group_index} for c in calls],

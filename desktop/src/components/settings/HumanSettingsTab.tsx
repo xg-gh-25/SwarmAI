@@ -19,12 +19,11 @@
  *
  * Changing a setting:
  *  - inline, through the existing write route, where this tab is the setting's one
- *    editor: per repository the ship grant (PUT /ship/grant), and per Brain its visibility
- *    to Bots (PUT /bots/brain-visibility/<brain>). Brain Hub shows the visibility
- *    read-only with a link here. A refusal shows the route's own text under the row;
+ *    editor: per repository the ship grant (PUT /ship/grant). A refusal shows the route's
+ *    own text under the row;
  *  - through a link, where a richer editor already exists: Elastic Workers, resident Hives
  *    and SSH machines (Swarm Out settings), the AWS account (its Settings tab), a Bot's
- *    policy and pause and the Inbox channels (the Bot's settings page).
+ *    pause and the Inbox channels (the Bot's settings page).
  *
  * Approvals and answers that wait on the person (Needs You) are not settings and are not
  * here. Every write is a click; nothing is written on load.
@@ -38,7 +37,6 @@ import {
   humanSettingsService, type HumanRule, type HumanSetting, type HumanSettings,
 } from '../../services/humanSettings';
 import { shipService } from '../../services/ship';
-import { botsService, type Visibility } from '../../services/bots';
 import { openBot, openSettings, openSwarmOutSettings } from '../common/settingsEvents';
 import { closeOpenOverlays } from '../layout/useExclusiveOverlay';
 import { markAnswered } from '../ship/shipState';
@@ -170,38 +168,6 @@ function DeliveryRows({ rows, rule, reload }: { rows: HumanSetting[]; rule?: Hum
   );
 }
 
-// ── one Brain's visibility to Bots ─────────────────────────────────────────────
-
-function BrainVisibilityRow({ s, reload }: { s: HumanSetting; reload: () => void }) {
-  const { t } = useTranslation();
-  const brain = str(s.scope.name);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const change = async (next: Visibility) => {
-    setSaving(true); setError(null);
-    try {
-      await botsService.setBrainVisibility(brain, next);
-      reload();
-    } catch (e) {
-      setError(errMessage(e));
-    } finally { setSaving(false); }
-  };
-  return (
-    <Row testId={`human-visibility-${brain}`} label={brain}
-      value={
-        <select value={str(s.value) || 'owner-only'} disabled={saving} aria-label={t('settings.human.visibility.label', { brain })}
-          onChange={(e) => { void change(e.target.value as Visibility); }} data-testid={`human-visibility-select-${brain}`}
-          className="h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2 text-small text-[var(--color-text)]">
-          <option value="owner-only">{t('settings.human.visibility.ownerOnly')}</option>
-          <option value="internal-ok">{t('settings.human.visibility.internalOk')}</option>
-        </select>
-      }
-      note={s.is_default ? t('settings.human.isDefault') : undefined}>
-      {error && <div role="alert" className={`text-meta ${warn}`} data-testid={`human-visibility-error-${brain}`}>{error}</div>}
-    </Row>
-  );
-}
-
 // ── the other rows: a value, and a link to the editor that changes it ─────────
 
 function useValueText() {
@@ -232,13 +198,6 @@ function useValueText() {
         const o = obj(v);
         return <span><span className="font-mono">{str(o.account_id) || '—'}</span>{str(o.region) ? ` · ${str(o.region)}` : ''}</span>;
       }
-      case 'bot_policy': {
-        if (v === null) return t('settings.human.bot.noPolicy');
-        const auto = Array.isArray(obj(v).automatic) ? (obj(v).automatic as unknown[]).map(String) : [];
-        return auto.length
-          ? <span>{t('settings.human.bot.automatic')}{' '}<span className="font-mono">{auto.join(', ')}</span></span>
-          : t('settings.human.bot.nothingAutomatic');
-      }
       default:
         return typeof v === 'string' ? v : JSON.stringify(v);
     }
@@ -247,7 +206,7 @@ function useValueText() {
 
 function rowLabel(t: Translate, s: HumanSetting): string {
   const base = t(`settings.human.row.${s.key}`, { defaultValue: s.what });
-  const named = ['ssh_machine', 'bot_policy', 'bot_paused', 'inbox_source'].includes(s.key);
+  const named = ['ssh_machine', 'bot_paused', 'inbox_source'].includes(s.key);
   return named && s.scope.name ? `${s.scope.name} · ${base}` : base;
 }
 
@@ -303,7 +262,7 @@ export default function HumanSettingsTab() {
             ))}
             {g === 'delivery'
               ? <DeliveryRows rows={rows} rule={data.rules.ship_grant} reload={reload} />
-              : <GroupRows rows={rows} reload={reload} />}
+              : <GroupRows rows={rows} />}
           </section>
         );
       })}
@@ -311,19 +270,10 @@ export default function HumanSettingsTab() {
   );
 }
 
-function GroupRows({ rows, reload }: { rows: HumanSetting[]; reload: () => void }) {
-  const { t } = useTranslation();
-  const visibility = rows.filter((r) => r.key === 'brain_visibility');
+function GroupRows({ rows }: { rows: HumanSetting[] }) {
   return (
     <div>
-      {rows.filter((r) => r.key !== 'brain_visibility').map((s) => <OtherRow key={s.id} s={s} />)}
-      {visibility.length > 0 && (
-        <div className="mt-3" data-testid="human-visibility">
-          <div className="text-small font-semibold">{t('settings.human.row.brain_visibility')}</div>
-          <div className={`text-meta ${muted} mb-1`}>{t('settings.human.visibility.description')}</div>
-          {visibility.map((s) => <BrainVisibilityRow key={s.id} s={s} reload={reload} />)}
-        </div>
-      )}
+      {rows.map((s) => <OtherRow key={s.id} s={s} />)}
     </div>
   );
 }

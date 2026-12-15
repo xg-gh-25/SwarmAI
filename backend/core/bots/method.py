@@ -12,16 +12,14 @@ its text is copied into the protected acceptance with its sha (``core.bots.store
 every wake runs that copy. A later change upstream shows on the Bots page as a newer
 version (``drift``) and never changes what runs, nor makes the Bot ``changed``.
 
-**The review scope** is the packages or repositories a review Bot may review, recorded in
-the acceptance too (``review_scope``): every repository the Brains its policy reads bind
-(each Brain's ``bindings.yaml``: ``bindings[].repo``, the ``owner/name`` of a GitHub clone
-URL, and the ``name`` of each ``governed_assets`` entry of kind ``code-repo``). A package a
-Brain binds later is not reviewed until the person accepts again, and a Brain the policy
-stops reading takes its packages out at once (``review.reviewable`` narrows the accepted
-scope to what the policy's Brains bind at each wake); a change with a package outside the
-scope is not reviewed at all (``in_scope``). The scope follows the Brains the policy reads,
-whatever their visibility: an ``owner-only`` Brain's packages are reviewed, without that
-Brain's knowledge (a review reads ``internal-ok`` Brains only).
+**The review scope** is the packages or repositories a review Bot looks at, recorded in the
+acceptance too (``review_scope``): every repository the workspace's Brains bind (each
+Brain's ``bindings.yaml``: ``bindings[].repo``, the ``owner/name`` of a GitHub clone URL,
+and the ``name`` of each ``governed_assets`` entry of kind ``code-repo``). A package a
+Brain binds later is not reviewed until the person accepts again, and one no Brain binds
+any more is out at once (``review.reviewable`` narrows the accepted scope to what the
+Brains bind at each wake); a change with a package outside the scope is not reviewed at
+all (``in_scope``).
 
 Public: ``MethodError``, ``MAX_METHOD_BYTES``, ``skill_roots``, ``read_method``, ``drift``,
 ``review_scope``, ``in_scope``.
@@ -124,18 +122,14 @@ def _names_of(doc: Any) -> list[str]:
     return out
 
 
-def review_scope(workspace: Path, policy: Any) -> list[str]:
-    """The packages or repositories the Brains *policy* reads bind (module docstring),
-    sorted, each once. No policy, or one that reads no Brain: none. Blocking (file reads)."""
+def review_scope(workspace: Path) -> list[str]:
+    """The packages or repositories the workspace's Brains bind (module docstring), sorted,
+    each once. Blocking (file reads)."""
     import yaml
     from core.bots.research import brain_catalog
     from core.project_agent_session import brain_dir
-    if policy is None:
-        return []
     names: set[str] = set()
     for brain in sorted(brain_catalog(Path(workspace))):
-        if not policy.allows_brain(brain):
-            continue
         try:
             path = brain_dir(Path(workspace), brain) / "bindings.yaml"
             if path.is_symlink() or not path.is_file():

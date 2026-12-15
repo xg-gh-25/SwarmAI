@@ -9,9 +9,7 @@ instruction onward:
 - ``people`` ∈ the thread's participant ids;
 - ``ask_kind`` ∈ ``ASK_KINDS`` (question, review, decision, scheduling, notice,
   correction, other). ``correction``: the newest message says something the person sent
-  was wrong, or corrects it. It can only take automation away (``NEVER_AUTO_ASK_KINDS``:
-  never in an automatic reply class; after an automatic reply it demotes that reply's
-  class, ``core.bots.executor.demote_on_corrections``), never add it;
+  was wrong, or corrects it;
 - ``due``: a date ``YYYY-MM-DD`` or empty;
 - ``needs_reply``: a boolean;
 - ``commitments``: ``[{to, what, due}]`` — what the person promised in this thread,
@@ -20,7 +18,7 @@ instruction onward:
 ``sanitize`` is applied to every answer: a value outside its enum, a date that is not a
 date and an over-long text are dropped or cut, whatever the model wrote. The model's
 words reach research only as these facts; research then can only propose, and the
-executor decides (``core.bots.policy.decide``).
+executor decides (``core.bots.actions.decide``).
 
 ``read_own_messages`` reads the person's own messages in one thread for the open loops
 (``core.bots.loops``), the same way (one tool-less structured call, an enum schema,
@@ -33,7 +31,7 @@ executor decides (``core.bots.policy.decide``).
   before that day is dropped;
 - ``done`` ∈ the ids of the thread's open commitments these messages report as done.
 
-Public: ``ASK_KINDS``, ``NEVER_AUTO_ASK_KINDS``, ``CORRECTION``, ``FEATURE``, ``fact_schema``, ``sanitize``, ``read_thread``,
+Public: ``ASK_KINDS``, ``CORRECTION``, ``FEATURE``, ``fact_schema``, ``sanitize``, ``read_thread``,
 ``own_schema``, ``sanitize_own``, ``read_own_messages``.
 """
 from __future__ import annotations
@@ -47,8 +45,6 @@ from core.bots.inputs import BotThread
 FEATURE = "bots.reader"      # the usage ledger's name for these calls
 ASK_KINDS = ("question", "review", "decision", "scheduling", "notice", "correction", "other")
 CORRECTION = "correction"
-#: ask kinds no automatic reply class ever covers (core.bots.ladder)
-NEVER_AUTO_ASK_KINDS = frozenset({CORRECTION})
 COMMITMENT_CHARS = 200
 MAX_PROJECTS = 5
 MAX_COMMITMENTS = 10

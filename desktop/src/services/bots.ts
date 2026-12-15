@@ -2,16 +2,13 @@
  * Bots API client (backend routers/bots.py; design docs/design/2026-11-27-bots.md).
  *
  * Reads: the Bot list (each card's status with its reason code, whether its home is being
- * checked, what waits for the person and its headline measure), one Bot's page (definition, goal, policy, acceptance, the SOP and scripts
- * as they are now with their hashes, status, its ledger summary, open loops, its watch
- * list, its weekly report, and the reply classes it may send itself with their evidence
- * and its automatic replies), a review Bot's published comments and its reviewed changes
- * (the person's own read, sent with the caller key), and every Brain's
- * visibility mark. Changes (policy, goal,
- * the watch list, accept with the hashes shown, declining a proposed SOP, adding or
- * removing an input, closing what the Bot asked, an open loop or something it keeps track of,
- * approving or demoting a reply class, pause/resume, a Brain's visibility) are the person's:
- * the backend checks
+ * checked, what waits for the person and its headline measure), one Bot's page (definition,
+ * goal, acceptance, the SOP and scripts as they are now with their hashes, status, its ledger
+ * summary, open loops, its watch list and its weekly report), and a review Bot's published
+ * comments and its reviewed changes (the person's own read, sent with the caller key).
+ * Changes (goal, the watch list, accept with the hashes shown, declining a proposed SOP,
+ * adding or removing an input, closing what the Bot asked, an open loop or something it
+ * keeps track of, pause/resume) are the person's: the backend checks
  * that the caller is this desktop app (its caller key), not a process SwarmAI started.
  *
  * Types mirror the backend's JSON in snake_case.
@@ -25,13 +22,12 @@ import api from './api';
  *  ``offline``: an input it needs does not answer (``status_params.sources``, each with
  *  its fix) or none is set up here. Failed wakes are a fact under any of these
  *  (``status_params.failed`` and ``last_reason``), never a state of their own.
- *  ``changed``: its policy, goal or acceptance holds what the Bots page did not write
+ *  ``changed``: its goal or acceptance holds what the Bots page did not write
  *  (backend core/bots/record_hashes); it does not wake until the person confirms.
  *  ``cant_run``: its home cannot run it only for now (the machine is off or does not
  *  answer: status code ``home_unavailable``); it does not wake until the machine can. */
 export type BotState = 'not_started' | 'paused' | 'connecting' | 'online' | 'working' | 'offline'
   | 'changed' | 'cant_run';
-export type Visibility = 'internal-ok' | 'owner-only';
 
 /** Where a Bot runs (backend core/bots/runtime.HomeCheck.to_dict): its declared home, the
  *  place it runs when that home can run it, and every need it cannot meet, in words. */
@@ -235,50 +231,6 @@ export interface WakeRecord {
   research_at?: ResearchAt[];
 }
 
-export interface BotPolicy {
-  read: { brains: 'all' | string[]; personal: string[] };
-  act: Record<string, 'auto' | 'person'>;
-  escalate: string[];
-  /** The reply classes the person approved (changed only by approve / demote). */
-  auto_classes?: Array<{ source: string; counterpart: string; kind: 'dm' | 'thread'; public: boolean;
-    external: boolean; audience: string; ask_kinds?: string[] }>;
-  auto_evidence?: number;
-}
-
-/** One reply class (backend core/bots/ladder.py class_views): who a reply goes to, DM or
- *  thread, public or not, outside the organisation or not, which recipients; how many of its latest Bot drafts the person sent unedited (of
- *  ``needed``); whether the Bot sends it itself; its open proposal, if any. */
-export interface ReplyClass {
-  id: string;
-  source: string;
-  counterpart: string;
-  kind: 'dm' | 'thread';
-  public: boolean;
-  /** the counterpart is outside the organisation */
-  external: boolean;
-  /** who a reply reaches: a fingerprint of the target's recipients */
-  audience: string;
-  who: string;
-  automatic: boolean;
-  ask_kinds: string[];
-  unedited: number;
-  needed: number;
-  drafts: number;
-  proposal: string | null;
-  /** ``why_code``: the reason as a code the page translates (null: say ``why``) */
-  last_change: { change: 'approved' | 'demoted'; why: string; why_code?: string | null; at: string; by: string } | null;
-}
-
-/** A reply the Bot sent itself (backend core/bots/ladder.py auto_sends), newest first. */
-export interface AutoSend {
-  at: string;
-  thread: string;
-  class: string;
-  send: string;
-  draft: string | null;
-  who: string;
-}
-
 /** One open loop (backend core/bots/loops.py): something the person promised, or a
  *  thread where they wait for an answer. ``since`` is when it opened (ISO). */
 export interface OpenLoop {
@@ -308,11 +260,9 @@ export interface BotTemplate {
   inputs: Array<{ kind: string; ready: boolean }>;
   measures: string[];
   added: boolean;
-  /** Where its proposed policy allows more than the strictest. */
-  loosened: string[];
 }
 
-/** One comment a review kept for the person (its policy keeps drafting theirs; backend
+/** One comment a review kept for the person (a draft for them to publish; backend
  *  core/bots/review.kept_comments): where it goes and what it says. `file` '' is the
  *  review-level comment. */
 export interface KeptComment {
@@ -331,9 +281,6 @@ export interface DraftView {
   triggers: Array<{ kind: string; value: string }>;
   sop: { text: string; sha: string | null };
   scripts: Array<{ measure: string; code: string; sha: string | null }>;
-  proposed_policy: BotPolicy | null;
-  strictest: BotPolicy;
-  loosened: string[];
   /** a chat draft only: whether its goal_said is whole sentences of the message it names,
    *  one the person wrote in that chat (drafts.goal_check); null for a template's */
   goal_check?: { ok: boolean; reason: string | null } | null;
@@ -342,13 +289,10 @@ export interface DraftView {
   /** a review Bot's method (bot.yaml `method`): its text as the skill holds it now and its
    *  sha, which Enable sends back (only the text shown is accepted); null for none */
   method?: { name: string; text: string; sha: string } | null;
-  /** the packages or repositories a review Bot would review (its policy's Brains bind them) */
+  /** the packages or repositories a review Bot would review */
   review_scope?: string[];
   /** a review Bot's bar (bot.yaml `review`): enforced by SwarmAI, never looser than the default */
   review?: ReviewBar;
-  /** every Brain's mark (no mark: owner-only); the form lists the owner-only ones the
-   *  policy being edited reads, to let the Bot use them for people inside the organisation */
-  brain_visibility?: Record<string, Visibility>;
 }
 
 /** The Inputs view (backend core/bots/input_sources.input_map): per input kind the Bots
@@ -447,14 +391,13 @@ export interface BotDetail extends BotCard {
   goal: { said: string; source: string; at: string } | null;
   /** its default goal, the keeps line of its definition (design 2026-12-14 D1) */
   goal_default?: string;
-  policy: BotPolicy | null;
   accepted: { sop_sha: string | null; at: string | null; scripts: Record<string, string>; inputs?: string[] };
   /** Inputs the page can add with one click: every kind whose source is connected and
    *  that a wake does not read (taken away earlier, or named in bot.yaml, never accepted). */
   offers?: string[];
   paused: boolean;
   /** The protected records changed outside the Bots page (backend core/bots/record_hashes.KINDS). */
-  records_changed?: Array<'policy' | 'goal' | 'accepted' | 'state' | 'watch' | 'definition' | 'visibility'>;
+  records_changed?: Array<'goal' | 'accepted' | 'state' | 'watch' | 'definition'>;
   /** The accepted SOP whole, only when the acceptance is one of those records. */
   accepted_sop?: string | null;
   /** bot.yaml whole, only when the definition is one of those records. */
@@ -477,8 +420,6 @@ export interface BotDetail extends BotCard {
     /** what the Bot keeps track of; an open loop has ``loop`` (promised / waiting) */
     open_items: Array<{ item: string; thread: string; what: string; due: string; loop?: string }>;
     open_escalations: Array<{ escalation: string; asks: string; summary: string; at: string;
-      /** set on a reply-class proposal: approve it on this page */
-      auto_class?: { id: string; who: string };
       /** the SOP proposal it asks about: shown as that proposal's one row */
       proposal?: string | null }>;
   };
@@ -486,13 +427,7 @@ export interface BotDetail extends BotCard {
   proposals: Array<{ id: string; kind: string; at: string; text: string; sha: string }>;
   /** What the person promised and what they wait for, oldest first. */
   open_loops: { promised: OpenLoop[]; waiting: OpenLoop[] };
-  /** The permission ladder: classes, the Bot's automatic replies, N. */
-  reply_classes?: ReplyClass[];
-  auto_sends?: AutoSend[];
-  auto_evidence?: number | null;
 }
-
-export type DemoteWhy = 'recalled' | 'edited' | 'not wanted';
 
 const enc = encodeURIComponent;
 
@@ -509,9 +444,6 @@ export const botsService = {
   },
   async setGoal(id: string, said: string): Promise<void> {
     await api.put(`/bots/${enc(id)}/goal`, { said });
-  },
-  async setPolicy(id: string, policy: unknown): Promise<void> {
-    await api.put(`/bots/${enc(id)}/policy`, { policy });
   },
   async setWatch(id: string, watch: WatchList): Promise<void> {
     await api.put(`/bots/${enc(id)}/watch`, watch);
@@ -549,16 +481,14 @@ export const botsService = {
   async draft(id: string): Promise<DraftView> {
     return (await api.get<DraftView>(`/bots/${enc(id)}/draft`)).data;
   },
-  /** Enable a draft with the policy, goal and the SOP / script hashes the form showed. */
-  /** goal_from 'chat': the goal is the chat draft's goal_said, checked again against its
+  /** Enable a draft with the goal and the SOP / script hashes the form showed.
+   *  goal_from 'chat': the goal is the chat draft's goal_said, checked again against its
    *  message; 'typed': the words the person typed in the form. */
   async enable(id: string, body: {
-    policy: unknown; goal: string; sop_sha: string; scripts: Record<string, string>; goal_from: 'chat' | 'typed';
+    goal: string; sop_sha: string; scripts: Record<string, string>; goal_from: 'chat' | 'typed';
     definition_sha: string;
     /** a review Bot: the sha of the method text the form showed (required by the backend) */
     method_sha?: string;
-    /** Brains the policy reads that the person ticked: marked internal-ok before it enables */
-    brain_visibility?: Record<string, 'internal-ok'>;
   }): Promise<void> {
     await api.post(`/bots/${enc(id)}/enable`, body);
   },
@@ -601,15 +531,6 @@ export const botsService = {
   async closeLoop(id: string, item: string, why: 'done' | 'not needed' = 'done'): Promise<void> {
     await api.post(`/bots/${enc(id)}/loops/${enc(item)}/close`, { why });
   },
-  /** The person approves a reply-class proposal: the Bot sends that class itself from now on. */
-  async approveClass(id: string, escalation: string): Promise<void> {
-    await api.post(`/bots/${enc(id)}/reply-classes/approve`, { escalation });
-  },
-  /** The class stops being sent automatically, at once (a recalled or edited reply, or not wanted). */
-  async demoteClass(id: string, classId: string, why: DemoteWhy, send?: string): Promise<void> {
-    await api.post(`/bots/${enc(id)}/reply-classes/${enc(classId)}/demote`,
-      send ? { why, send } : { why });
-  },
   /** A review Bot's changes of the last *days* days with their state as the Bot runtime
    *  keeps it (never read from the review source on this call; the person's own read: it
    *  sends the caller key, services/callerKey.ts). */
@@ -638,12 +559,5 @@ export const botsService = {
   async publishedComments(id: string): Promise<PublishedComment[]> {
     const data = (await api.get<{ comments?: PublishedComment[] }>(`/bots/${enc(id)}/published-comments`)).data;
     return Array.isArray(data?.comments) ? data.comments : [];
-  },
-  async brainVisibility(): Promise<Record<string, Visibility>> {
-    const data = (await api.get<{ brains?: Record<string, Visibility> }>('/bots/brain-visibility')).data;
-    return data?.brains ?? {};
-  },
-  async setBrainVisibility(brain: string, visibility: Visibility): Promise<void> {
-    await api.put(`/bots/brain-visibility/${enc(brain)}`, { visibility });
   },
 };

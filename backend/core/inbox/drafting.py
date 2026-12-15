@@ -9,8 +9,8 @@ row as ``evidence`` (JSON ``[{text, brain, unit}]``), and the row's ``model`` na
 (``bots:<id>``). Either way it is an ordinary ``inbox_drafts`` row: the Inbox opens it and
 sends from it as from any other. The row also keeps the reply target the thread had when
 the draft was made (``target``, the ``ReplyTarget`` JSON, and ``target_sha``, its
-``models.target_sha``; empty when the source cannot reply there): a Bot's automatic send
-of the draft is bound to that sha (``core.inbox.send.send_prepared``). The thread is fetched fresh from the item's source; the
+``models.target_sha``; empty when the source cannot reply there), a record of what the
+draft was written for (every send checks the target fresh, ``core.inbox.send``). The thread is fetched fresh from the item's source; the
 only context is that thread and the person's own messages in it plus, when the source
 offers ``own_messages_to(thread)``, their recent messages to the one person a reply to
 this thread reaches (the source returns none when a reply reaches anyone else: a

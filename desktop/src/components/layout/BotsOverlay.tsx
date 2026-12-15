@@ -11,20 +11,17 @@
  * overlayCrumbs). Which page a Need You row's tab means: `resolvePage`.
  * 1. Is it working, or does it need me? — a status line only when it is not simply
  *    working, with an action leading to 设置 (to its goal box when it has no goal);
- *    Pause / Resume is in 设置 whenever it has a policy, a goal and an acceptance.
+ *    Pause / Resume is in 设置 whenever it has an acceptance.
  * 2. Is it getting there? — 周报 (BotReportPanel): its first measures as big numbers with
  *    their change, the others in a table, as core/bots/report.rows built them, and the week
  *    in one sentence. The goal is written and changed in 设置 (BotSettingsPanel: one row per
- *    decision — goal, running, what it may do itself, what it reviews, watches and reads,
- *    how it works, the raw policy under 高级); the status line is not repeated there.
+ *    decision — goal, running, what it reviews and watches, how it works); the status line
+ *    is not repeated there.
  * 3. What did it do lately? — its last wakes that did something (quiet wakes counted).
  * 4. What waits for me? — the decisions it asked for, one row per SOP it proposed
- *    (Accept / Decline; the escalation asking for it is that row) and the reply classes it
- *    proposes to send itself (Approve / Not now, beside the proposal).
- * 5. What may it send itself? — the reply classes, their evidence, which are automatic,
- *    and its automatic replies, each demotable (BotReplyClasses).
- * 6. What is still open? — what you promised and what you wait for (BotOpenLoops).
- * Policy, the watch list, runtime and the SOP are in 设置: they change rarely. The SOP and
+ *    (Accept / Decline; the escalation asking for it is that row).
+ * 5. What is still open? — what you promised and what you wait for (BotOpenLoops).
+ * The watch list, runtime and the SOP are in 设置: they change rarely. The SOP and
  * measure scripts are shown as they are now (folded) before Accept, which sends their hashes
  * (a file changed since is refused).
  * "＋ Add a Bot" lists the templates and "build one in chat" (BotTemplatesPane: a fixed request
@@ -60,9 +57,8 @@
  * another Bot or Sources is shown, so a half-written reply is kept.
  *
  * Changes go through the caller-checked Bot routes (services/bots): pause/resume, the
- * goal, the policy, the watch list, accepting the SOP and measure scripts (or a proposed
- * SOP), declining a proposed SOP, adding and removing an input, approving or demoting a
- * reply class. Nothing here writes the ledger: the Bot's executor is its only writer.
+ * goal, the watch list, accepting the SOP and measure scripts (or a proposed SOP),
+ * declining a proposed SOP, adding and removing an input. Nothing here writes the ledger: the Bot's executor is its only writer.
  *
  * A review Bot (design 2026-12-08-bots-review §3.9, BotsReview; its Work page: design
  * 2026-12-15-review-bot-work-page): a Bot that reads the code-review input has, as its 工作
@@ -326,10 +322,10 @@ function BotPage({ bot, page, onPage }: {
     }
   };
 
-  // Pause / Resume whenever the Bot could run: a policy and an acceptance (it always has a
-  // goal: the person's, else its default; a machine that is off, or a home that cannot run
-  // it, does not take it away)
-  const canPause = !!bot.policy && !!bot.accepted.at && !bot.draft;
+  // Pause / Resume whenever the Bot could run: an acceptance (it always has a goal: the
+  // person's, else its default; a machine that is off, or a home that cannot run it, does
+  // not take it away)
+  const canPause = !!bot.accepted.at && !bot.draft;
   const verdict = simplyOnline(bot)
     ? (bot.last_wake_at ? t('ui.BotsOverlay.workingSince', { time: fmtTs(bot.last_wake_at) }) : t('ui.BotsOverlay.workingNoWake'))
     : statusReason(bot, t);
@@ -390,17 +386,8 @@ function BotPage({ bot, page, onPage }: {
       {asks.map((e) => (
         <div key={e.escalation} className="flex items-baseline gap-3 text-body" data-testid={`bot-escalation-${e.escalation}`}>
           <span className="flex-1">{e.summary}<span className={`text-small ml-2 ${muted}`}>{fmtTs(e.at)}</span></span>
-          {e.auto_class ? (
-            <>
-              <button type="button" className="btn-sm btn-primary" disabled={busy} data-testid={`bot-class-approve-${e.escalation}`}
-                onClick={() => run(() => botsService.approveClass(bot.id, e.escalation))}>{t('ui.BotReplyClasses.approve')}</button>
-              <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-class-dismiss-${e.escalation}`}
-                onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation, 'dismissed'))}>{t('ui.BotReplyClasses.notNow')}</button>
-            </>
-          ) : (
-            <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-escalation-done-${e.escalation}`}
-              onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation))}>{t('ui.BotsOverlay.escalationDone')}</button>
-          )}
+          <button type="button" className="btn-sm btn-ghost" disabled={busy} data-testid={`bot-escalation-done-${e.escalation}`}
+            onClick={() => run(() => botsService.closeEscalation(bot.id, e.escalation))}>{t('ui.BotsOverlay.escalationDone')}</button>
         </div>
       ))}
       {bot.proposals.map((p) => {
@@ -482,7 +469,7 @@ function BotPage({ bot, page, onPage }: {
               onClose={(item) => { void run(() => botsService.closeTracked(bot.id, item)); }} />
             {/* a review Bot's bar, as bot.yaml sets it (enforced by SwarmAI) */}
             {bot.review && <ReviewBarLine bar={bot.review} t={t} />}
-            {/* a review Bot's comments its policy kept for the person (none: nothing shown) */}
+            {/* a review Bot's comments kept for the person (none: nothing shown) */}
             {bot.review_scope !== undefined && <BotKeptComments botId={bot.id} />}
             {wakesSection}
           </div>

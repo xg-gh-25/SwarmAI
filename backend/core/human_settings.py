@@ -6,9 +6,8 @@ narrowed on 2026-12-16 to the person's decisions only).
 **What is in it.** A standing setting is a value that stays until the person changes it and
 whose write is refused to every agent. Of those it lists only the ones that are the person's
 own decision about what SwarmAI may do on their behalf (``SETTINGS``): whether SwarmAI
-delivers a repository on its own (``ship_grant``), what each Bot may do and whether it is
-paused (``bot_policy``, ``bot_paused``), which Brains a Bot may bring along
-(``brain_visibility``), which Inbox channels it reads (``inbox_source``), the AWS account it
+delivers a repository on its own (``ship_grant``), whether each Bot is paused
+(``bot_paused``), which Inbox channels it reads (``inbox_source``), the AWS account it
 signs in to (``aws_account``) and the Hives it spends in (``hive_fleet``,
 ``hive_elastic_account``, ``hive_elastic_standby``, ``ssh_machine``). Not in it:
 
@@ -35,7 +34,7 @@ Delivery lists the repositories there are, and the AWS account is always listed.
 **Each row**: ``id`` (unique in the reply), ``key`` (the kind of setting, one of
 ``SETTINGS``), ``group`` (``GROUPS``), ``what`` (one plain sentence), ``scope``
 (``{"kind": "global"}``, or ``repository`` with its ``path`` / ``name`` / ``branch``,
-``bot`` / ``brain`` / ``ssh_machine`` / ``inbox_source`` with its ``id`` and ``name``),
+``bot`` / ``ssh_machine`` / ``inbox_source`` with its ``id`` and ``name``),
 ``value``, ``default``, ``is_default``, ``source`` (``person`` the person set it,
 ``toolkit`` the internal toolkit gives it, ``default`` nothing set) and ``change``: how to
 change it, one of ``{"kind": "endpoint", "method", "path", "body"}`` (the existing write
@@ -96,10 +95,7 @@ SETTINGS: "dict[str, tuple[str, str]]" = {
     "ssh_machine": ("hives", "What this SSH machine takes: any task, or only tasks that need "
                              "the private network or name it."),
     "aws_account": ("aws", "The AWS account SwarmAI signs in to for models, storage and Hives."),
-    "bot_policy": ("bots", "What this Bot may do on its own, and what waits for you."),
     "bot_paused": ("bots", "Whether this Bot is paused."),
-    "brain_visibility": ("bots", "Whether a Bot may bring this Brain's knowledge to people "
-                                 "other than you."),
     "inbox_source": ("inbox", "Whether the Inbox reads this channel."),
 }
 
@@ -287,7 +283,6 @@ def _bots() -> "list[dict]":
     from config import get_swarmws
     from core.bots import store
     from core.bots.definition import list_bots
-    from core.bots.research import brain_catalog
     ws = Path(get_swarmws())
     bots = list_bots(ws)
     if not bots:
@@ -295,25 +290,10 @@ def _bots() -> "list[dict]":
     rows: "list[dict]" = []
     for bot in bots:
         scope = {"kind": "bot", "id": bot, "name": bot}
-        policy = store.get_policy(bot)
-        value = None if policy is None else {
-            "automatic": sorted(a for a, mode in policy.act.items() if mode == "auto"),
-            "reads_brains": policy.brains if isinstance(policy.brains, str) else list(policy.brains),
-            "auto_reply_classes": len(policy.auto_classes)}
-        rows.append(_row("bot_policy", value, default=None, scope=scope, rid=f"bot_policy:{bot}",
-                         change=_editor("bot-settings", "PUT", f"/api/bots/{bot}/policy",
-                                        {"policy": "<the Bot's policy>"}, bot=bot)))
         rows.append(_row("bot_paused", store.is_paused(bot), default=False, scope=scope,
                          rid=f"bot_paused:{bot}",
                          change=_editor("bot-settings", "POST", f"/api/bots/{bot}/pause",
                                         {}, bot=bot, undo_path=f"/api/bots/{bot}/resume")))
-    stored = store.all_visibility()
-    for brain in brain_catalog(ws):
-        rows.append(_row("brain_visibility", stored.get(brain, store.OWNER_ONLY),
-                         default=store.OWNER_ONLY, scope={"kind": "brain", "id": brain, "name": brain},
-                         rid=f"brain_visibility:{brain}",
-                         change=_endpoint("PUT", f"/api/bots/brain-visibility/{brain}",
-                                          {"visibility": " | ".join(store.VISIBILITIES)})))
     return rows
 
 

@@ -66,9 +66,6 @@ def seed(now: datetime, *, accept: bool = True) -> list[dict]:
     (folder / "SOP.md").write_text("# SOP\n\nReview each change once; be specific.\n", encoding="utf-8")
     if accept:
         store.accept(ws, BOT, inputs=["code_review"])
-    store.set_policy(BOT, {"read": {"brains": "all"},
-                           "act": {"draft_review": "auto", "publish_review": "person", "notify_self": "auto"},
-                           "escalate": ["only-person-can-decide"]})
     h = lambda n: now - timedelta(hours=n)  # noqa: E731
     records = [
         _line("wake", h(30), wake="w1", trigger={"kind": "input", "value": "code_review"}, outcome="done"),

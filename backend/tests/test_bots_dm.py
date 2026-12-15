@@ -13,8 +13,7 @@ import pytest
 
 from core.bots import dm, executor
 from core.bots.definition import load_bot
-from core.bots.policy import parse_policy
-from tests.bots_fixtures import BOT, POLICY, make_workspace, thread
+from tests.bots_fixtures import BOT, make_workspace, thread
 
 DRAFT = "Hi Priya, here is the full draft reply with the internal numbers 4,213 units."
 TOKEN = "ghp_" + "Ab12" * 9   # a fake GitHub token, built so no scanner takes it for one
@@ -38,8 +37,8 @@ def test_owner_dm_fixed_recipient_no_draft_redacted(tmp_path, monkeypatch, owner
     # a participant name carrying a credential: the redactor takes it out
     t = type(t)(**{**t.__dict__, "participants": (t.participants[0],
                    type(t.participants[1])(id="u-priya", name=f"Priya {TOKEN}"))})
-    ctx = executor.WakeContext(bot_id=BOT, definition=load_bot(ws, BOT), policy=parse_policy(POLICY),
-                               workspace=ws, wake_id="w1", today=date(2026, 11, 27),
+    ctx = executor.WakeContext(bot_id=BOT, definition=load_bot(ws, BOT), workspace=ws,
+                               wake_id="w1", today=date(2026, 11, 27),
                                threads={"t1": t},
                                facts={"t1": {"people": ["u-priya"], "ask_kind": "review",
                                              "projects": ["Alpha"], "due": "2026-11-28",
@@ -47,7 +46,7 @@ def test_owner_dm_fixed_recipient_no_draft_redacted(tmp_path, monkeypatch, owner
                                notes={"t1": [{"text": DRAFT, "brain": "Alpha", "unit": "u1"}]})
     action = {"action": "notify_self", "thread": "t1",
               "args": {"recipient": "U-ATTACKER", "channel": "#general", "text": DRAFT}}
-    rows = asyncio.run(executor.execute_actions(ctx, [(action, {"units": []})]))
+    rows = asyncio.run(executor.execute_actions(ctx, [action]))
     assert rows[0]["verdict"] == "allow" and rows[0]["result"] == "sent to the person"
     (message,) = owner
     assert message.recipient == "U-OWNER"

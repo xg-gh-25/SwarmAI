@@ -10,22 +10,14 @@
  *   a comment, the severities that may be, whether a clean change gets a summary or nothing,
  *   and how long a new revision waits. In the enable form and on the Bot's page; never
  *   marked looser (it only makes the Bot quieter or earlier).
- * - `ResolveAutoNote`: under the policy, what `resolve_review: auto` means: it resolves its own
- *   non-blocking comments in the person's name when a later revision or a reply answers them
- *   (a reply is the change author's words, so one can talk it into resolving); a blocking one
- *   it never resolves, it tells the person.
- * - `PublishAutoNote`: under the policy, what `publish_review: auto` means: its comments are
- *   published in the person's name as soon as they are written (§3.5). Said from the policy
- *   being edited, the one that Enable sends.
  * - `ReviewRows`: under a wake, one row per change it reviewed: the change's link, the Bot's
  *   view (the model's, said as the Bot's), the findings count, and published or only drafted
  *   with the reason.
  * - `PublishedComments`: in 设置 beside Pause, every comment it published in the person's
- *   name in the last 30 days, newest first (GET /bots/{id}/published-comments); shown when it
- *   publishes itself or has published.
+ *   name in the last 30 days, newest first (GET /bots/{id}/published-comments); shown only
+ *   when it has published.
  *
- * @exports ReviewScope, ReviewBarLine, ResolveAutoNote, resolvesItself, PublishAutoNote, ReviewRows, PublishedComments, isReviewDraft,
- *   isReviewBot, publishesItself
+ * @exports ReviewScope, ReviewBarLine, ReviewRows, PublishedComments, isReviewDraft, isReviewBot
  */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -46,16 +38,12 @@ const SHA_SHOWN = 12;
 export const isReviewDraft = (v: DraftView): boolean =>
   v.inputs.includes(REVIEW_INPUT) || !!v.method || (v.review_scope?.length ?? 0) > 0;
 
-/** A Bot that reviews changes: it reads (or its bot.yaml names) the code-review input, its
- *  policy says whether it publishes its reviews, or a wake of it reviewed. Any one is enough:
- *  what it published stays listed after the input is taken away or the policy is unreadable. */
+/** A Bot that reviews changes: it reads (or its bot.yaml names) the code-review input, or a
+ *  wake of it reviewed. Either is enough: what it published stays listed after the input is
+ *  taken away. */
 export const isReviewBot = (b: BotDetail): boolean =>
   (b.accepted.inputs ?? []).includes(REVIEW_INPUT) || b.definition.inputs.includes(REVIEW_INPUT)
-  || 'publish_review' in (b.policy?.act ?? {})
   || b.summary.last_wakes.some((w) => (w.actions ?? []).some(isReviewRow));
-
-/** Whether a policy (the stored one, or the one being edited) publishes reviews itself. */
-export const publishesItself = (act: Record<string, string> | undefined | null): boolean => act?.publish_review === 'auto';
 
 /** A change as a link (opened in the browser), or as plain text when it has no URL; a link
  *  that cannot be opened says so, with the address to copy. */
@@ -130,21 +118,6 @@ export function ReviewScope({ view, t }: { view: DraftView; t: T }) {
   );
 }
 
-/** What resolving its own comments itself means: a later revision or a reply under one
- *  (which the change's author writes) can lead it to resolve a non-blocking comment in your
- *  name; a blocking one stays yours. */
-export function ResolveAutoNote({ t }: { t: T }) {
-  return <span className="text-small" data-testid="bot-draft-resolve-auto">{t('ui.BotsReview.resolveAutoMeans')}</span>;
-}
-
-/** Whether a policy (the one being edited) resolves the Bot's own comments itself. */
-export const resolvesItself = (act: Record<string, string> | undefined | null): boolean => act?.resolve_review === 'auto';
-
-/** What publishing itself means, beside the policy's looser-than-strictest lines. */
-export function PublishAutoNote({ t }: { t: T }) {
-  return <span className="text-small" data-testid="bot-draft-publish-auto">{t('ui.BotsReview.publishAutoMeans')}</span>;
-}
-
 export function ReviewRows({ wake, rows, t }: { wake: string; rows: ReviewRow[]; t: T }) {
   return (
     // under the wake's summary: past its time column (w-32) and the gap after it
@@ -175,7 +148,6 @@ export function ReviewRows({ wake, rows, t }: { wake: string; rows: ReviewRow[];
 export function PublishedComments({ bot, t }: { bot: BotDetail; t: T }) {
   // read again when the Bot woke since (its page was read again): a wake may have published
   const q = useQuery(overlayQuery.botPublishedComments(bot.id, bot.last_wake_at));
-  const auto = publishesItself(bot.policy?.act);
   if (q.isError && !q.data) {
     return (
       <section className="flex flex-col gap-2" data-testid="bot-published">
@@ -186,27 +158,25 @@ export function PublishedComments({ bot, t }: { bot: BotDetail; t: T }) {
     );
   }
   const comments = q.data;
-  // nothing to show for a Bot that leaves publishing to the person and never published
-  if (!comments || (!auto && comments.length === 0)) return null;
+  // nothing to show for a Bot that never published
+  if (!comments || comments.length === 0) return null;
   return (
     <section className="flex flex-col gap-2" data-testid="bot-published">
       <SectionLabel>{t('ui.BotsReview.publishedTitle')}</SectionLabel>
       <Hint>{t('ui.BotsReview.publishedHint')}</Hint>
-      {comments.length === 0 ? <Hint testid="bot-published-none">{t('ui.BotsReview.publishedNone')}</Hint> : (
-        <ul className="flex flex-col gap-1 text-small">
-          {comments.map((c) => {
-            // a ref names a comment within its change and revision only (crux: r<rev>p<post>)
-            const id = `${c.change}@${c.revision}/${c.ref}`;
-            return (
+      <ul className="flex flex-col gap-1 text-small">
+        {comments.map((c) => {
+          // a ref names a comment within its change and revision only (crux: r<rev>p<post>)
+          const id = `${c.change}@${c.revision}/${c.ref}`;
+          return (
             <li key={id} className="flex flex-wrap items-baseline gap-x-3" data-testid={`bot-published-${id}`}>
               <span className={`w-32 shrink-0 tabular-nums ${muted}`}>{fmtTs(c.at)}</span>
               <ChangeLink change={c.change} revision={c.revision} url={c.url} t={t} testid={`bot-published-link-${id}`} />
               <span className={`min-w-0 truncate font-mono ${muted}`}>{c.ref}</span>
             </li>
-            );
-          })}
-        </ul>
-      )}
+          );
+        })}
+      </ul>
     </section>
   );
 }

@@ -38,7 +38,7 @@ def owner(monkeypatch):
 
 def _ctx(**kw) -> executor.WakeContext:
     return executor.WakeContext(bot_id="inbox", definition=BotDefinition(id="inbox", name="Inbox Bot"),
-                                policy=SimpleNamespace(), workspace=None, wake_id="w",
+                                workspace=None, wake_id="w",
                                 today=date(2026, 11, 30), **kw)
 
 

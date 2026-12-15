@@ -212,7 +212,7 @@ ZH = {
               (z("inbox_stalled_fix", label="Slack", when="2026-01-02 03:04", fix="mwinit"), "Slack · slack-3",
                "timeout")],
     "bots": [(z("bot_review_title", name="Digest Bot"), z("bot_summary", name="Digest Bot"), "Approve the SOP?"),
-             (z("bot_changed_title", name="Digest Bot", what=_bot_words("policy", "goal")),
+             (z("bot_changed_title", name="Digest Bot", what=_bot_words("goal")),
               z("bot_summary", name="Digest Bot"), z("bot_changed_detail")),
              (z("bot_failing_title", name="Digest Bot", n=ledger.FAILURE_STREAK),
               z("bot_failing_summary", name="Digest Bot"), "model refused"),
@@ -223,7 +223,7 @@ ZH = {
     "bots_more": [(z("bot_review_title", name="Digest Bot"), z("bot_summary_more", name="Digest Bot", more=2),
                    "Approve the SOP?"),
                   (z("bot_changed_title", name="Digest Bot",
-                     what=_bot_words("accepted", "state", "watch", "definition", "visibility")),
+                     what=_bot_words("accepted", "state", "watch", "definition")),
                    z("bot_summary", name="Digest Bot"), z("bot_changed_detail"))],
     "ingestion_events": [(z("cdf_title_stalled"), "S2 queue has not moved for 3h", "S2 queue has not moved for 3h")]
                         + [(z(f"cdf_title_{k}"), f"about {k}",

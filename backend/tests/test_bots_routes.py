@@ -30,18 +30,14 @@ def client(tmp_path, monkeypatch):
 
 
 CHANGES = [
-    ("put", f"/api/bots/{BOT}/policy", {"policy": bf.POLICY}),
     ("put", f"/api/bots/{BOT}/goal", {"said": "Nobody who needs my reply is missed."}),
     ("put", f"/api/bots/{BOT}/watch", {"people": ["Sam"], "projects": []}),
     ("post", f"/api/bots/{BOT}/accept", {}),
     ("post", f"/api/bots/{BOT}/pause", None),
     ("post", f"/api/bots/{BOT}/resume", None),
-    ("put", "/api/bots/brain-visibility/Alpha", {"visibility": "internal-ok"}),
     ("post", f"/api/bots/{BOT}/inputs/calendar", None),
     ("post", f"/api/bots/{BOT}/escalations/e-ask/close", {}),
     ("post", f"/api/bots/{BOT}/loops/i-1/close", {}),
-    ("post", f"/api/bots/{BOT}/reply-classes/approve", {"escalation": "ac-1"}),
-    ("post", f"/api/bots/{BOT}/reply-classes/c-1/demote", {}),
 ]
 
 
@@ -56,16 +52,12 @@ def test_every_change_is_the_persons(client, who):
         assert r.status_code == 403, url
         assert "the person's decision" in r.json()["detail"] and who.kind in r.json()["detail"], url
     # nothing was written by any refused call
-    assert store.get_policy(BOT) is None and store.get_goal(BOT) is None
-    assert store.get_accepted(BOT) == {} and store.all_visibility() == {}
+    assert store.get_goal(BOT) is None and store.get_accepted(BOT) == {}
     assert not store.is_paused(BOT)
 
 
 def test_the_person_changes_a_bot_and_reads_its_page(client):
     c, ws = client
-    assert c.put(f"/api/bots/{BOT}/policy", json={"policy": bf.POLICY}).status_code == 200
-    bad = c.put(f"/api/bots/{BOT}/policy", json={"policy": {"act": {"send_reply": "auto"}}})
-    assert bad.status_code == 422
     assert c.put(f"/api/bots/{BOT}/goal", json={"said": "短"}).status_code == 422
     assert c.put(f"/api/bots/{BOT}/goal", json={"said": "Nobody who needs my reply is missed."}).status_code == 200
     # Accept sends the hashes of the SOP and scripts the page showed (``current``)
@@ -76,20 +68,13 @@ def test_the_person_changes_a_bot_and_reads_its_page(client):
     executor.record(BOT, "wake", wake="w1", outcome="done", measures={"handled_share": 0.4})
     page = c.get(f"/api/bots/{BOT}").json()
     assert page["status"] == "online" and page["runtime"] == "local"
-    assert page["goal"]["said"].startswith("Nobody") and page["policy"]["act"]["send_reply"] == "person"
+    assert page["goal"]["said"].startswith("Nobody")
     assert page["summary"]["measures"]["handled_share"][0]["value"] == 0.4
     assert page["summary"]["last_wakes"][0]["wake"] == "w1"
     assert c.post(f"/api/bots/{BOT}/pause").json()["status"] == "paused"
     assert c.post(f"/api/bots/{BOT}/resume").json()["status"] == "online"
     assert c.get("/api/bots").json()[0]["id"] == BOT
     assert c.get("/api/bots/no-such").status_code == 404
-    # Brain visibility, default owner-only
-    assert c.get("/api/bots/brain-visibility").json()["brains"] == {"Alpha": "owner-only",
-                                                                    "Beta": "owner-only"}
-    assert c.put("/api/bots/brain-visibility/Alpha", json={"visibility": "internal-ok"}).status_code == 200
-    assert c.get("/api/bots/brain-visibility").json()["brains"]["Alpha"] == "internal-ok"
-    assert c.put("/api/bots/brain-visibility/Nope", json={"visibility": "internal-ok"}).status_code == 404
-    assert c.put("/api/bots/brain-visibility/Alpha", json={"visibility": "public"}).status_code == 422
 
 
 def test_resuming_a_bot_asks_the_runtime_to_check_it_now(client, monkeypatch):
@@ -112,10 +97,14 @@ def test_resuming_a_bot_asks_the_runtime_to_check_it_now(client, monkeypatch):
 
 
 def test_a_non_local_bot_page_says_why(tmp_path, monkeypatch):
+    import asyncio
     bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
     app = FastAPI()
     app.include_router(bots_router.router)
-    page = TestClient(app).get(f"/api/bots/{BOT}").json()
+    with TestClient(app) as c:
+        c.get(f"/api/bots/{BOT}")
+        c.portal.call(asyncio.sleep, 0.05)      # the home check runs in the background
+        page = c.get(f"/api/bots/{BOT}").json()
     assert page["status"] == "not_started" and page["runtime"] == "cloud-desktop:office"
     # no such machine here: the home check says so in words (core/bots/runtime)
     assert page["home"]["accepted"] is False
@@ -123,16 +112,16 @@ def test_a_non_local_bot_page_says_why(tmp_path, monkeypatch):
 
 
 def test_a_page_read_checks_a_machine_home_again_for_new_needs(tmp_path, monkeypatch):
-    """A fresh check made for other needs (the policy changed) does not count: the page
+    """A fresh check made for other needs (an input was added) does not count: the page
     checks again instead of showing the Bot as not checked."""
     from core.bots import runtime
     ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
     bf.ready_bot(ws)
     calls = []
 
-    async def check_home(bot_id, defn, policy):
-        calls.append(policy.personal)
-        got = runtime.check("cloud-desktop:office", runtime.bot_needs(defn, policy), [], {})
+    async def check_home(bot_id, defn):
+        calls.append(tuple(defn.inputs))
+        got = runtime.check("cloud-desktop:office", runtime.bot_needs(defn), [], {})
         runtime._CHECKS[bot_id] = got
         return got
     monkeypatch.setattr(runtime, "check_home", check_home)
@@ -143,11 +132,11 @@ def test_a_page_read_checks_a_machine_home_again_for_new_needs(tmp_path, monkeyp
         c.get(f"/api/bots/{BOT}")
         c.portal.call(asyncio.sleep, 0.05)      # the check runs in the background
         c.get(f"/api/bots/{BOT}")
-        assert calls == [("counterpart-history",)], "a fresh check for the same needs is reused"
-        store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
+        assert calls == [("inbox",)], "a fresh check for the same needs is reused"
+        store.add_input(ws, BOT, "calendar")
         page = c.get(f"/api/bots/{BOT}").json()
         c.portal.call(asyncio.sleep, 0.05)
-        assert calls == [("counterpart-history",), ()]
+        assert calls == [("inbox",), ("inbox", "calendar")]
         assert page["home_checking"] is True, "the read did not wait for the new check"
         page = c.get(f"/api/bots/{BOT}").json()
     assert page["home"] is not None and page["home"]["reasons"] == ["Swarm Out has no Cloud Desktop office"]
@@ -156,7 +145,7 @@ def test_a_page_read_checks_a_machine_home_again_for_new_needs(tmp_path, monkeyp
 def test_a_slow_home_check_is_never_waited_for_nor_started_twice(tmp_path, monkeypatch):
     """The page never waits for a machine that does not answer: it shows the Bot as not
     checked yet (``home_checking``), and a second read while that check runs starts no
-    other one; a check for other needs (the policy changed) is started anew, and one past
+    other one; a check for other needs (an input was added) is started anew, and one past
     CHECK_DEADLINE_S is ended so the next read checks again."""
     import asyncio
     import time
@@ -165,8 +154,8 @@ def test_a_slow_home_check_is_never_waited_for_nor_started_twice(tmp_path, monke
     bf.ready_bot(ws)
     started = []
 
-    async def never_answers(bot_id, defn, policy):
-        started.append(policy.personal)
+    async def never_answers(bot_id, defn):
+        started.append(tuple(defn.inputs))
         await asyncio.Event().wait()
     monkeypatch.setattr(runtime, "check_home", never_answers)
     monkeypatch.setattr(bots_router, "_CHECKING", {})
@@ -180,21 +169,21 @@ def test_a_slow_home_check_is_never_waited_for_nor_started_twice(tmp_path, monke
         assert page["home_checking"] is True and page["status_code"] == "home_checking"
         assert c.get("/api/bots").status_code == 200
         c.portal.call(asyncio.sleep, 0.05)
-        assert started == [("counterpart-history",)], "the running check is left running, not started again"
+        assert started == [("inbox",)], "the running check is left running, not started again"
         first = bots_router._CHECKING[BOT][0]
-        store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
+        store.add_input(ws, BOT, "calendar")
         c.get(f"/api/bots/{BOT}")
         c.portal.call(asyncio.sleep, 0.05)
-        assert started == [("counterpart-history",), ()], "a check for other needs is started anew"
+        assert started == [("inbox",), ("inbox", "calendar")], "a check for other needs is started anew"
         # the check for the old needs is cancelled: its late answer never overwrites the new one
         assert c.portal.call(lambda: first.cancelled()) is True
         monkeypatch.setattr(bots_router, "CHECK_DEADLINE_S", 0.05)
-        store.set_policy(BOT, bf.POLICY)
+        store.remove_input(ws, BOT, "calendar")
         c.get(f"/api/bots/{BOT}")                         # started with the short deadline
         time.sleep(0.3)
         c.get(f"/api/bots/{BOT}")
         c.portal.call(asyncio.sleep, 0.05)
-        assert started[-2:] == [("counterpart-history",), ("counterpart-history",)], \
+        assert started[-2:] == [("inbox",), ("inbox",)], \
             "a check past its deadline was ended: the next read checks again"
         for task, _key in list(bots_router._CHECKING.values()):
             c.portal.call(lambda t=task: t.cancel())
@@ -210,7 +199,7 @@ def test_the_homes_of_several_bots_are_checked_at_once_and_late_failures_logged(
     shutil.copytree(ws / "Bots" / BOT, ws / "Bots" / "mail-bot")
     started = []
 
-    async def slow_then_fails(bot_id, defn, policy):
+    async def slow_then_fails(bot_id, defn):
         started.append(bot_id)
         await asyncio.sleep(0.4)
         raise RuntimeError("the machine went away")
@@ -263,7 +252,7 @@ def test_a_proposal_is_shown_whole_and_accepting_it_answers_its_escalation(clien
     c, ws = client
     bf.ready_bot(ws)
     pid = store.add_proposal(BOT, "# SOP v2\nAlso watch #launch.\n")
-    executor.record(BOT, "escalation", escalation="e-sop", asks="policy-change-request",
+    executor.record(BOT, "escalation", escalation="e-sop", asks="sop-change-request",
                     summary="a new SOP to accept", proposal=pid)
     executor.record(BOT, "escalation", escalation="e-ask", asks="only-person-can-decide",
                     summary="Acme wants a discount")

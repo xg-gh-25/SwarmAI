@@ -10,8 +10,7 @@ What is tested:
 - ``when_clean: silent``: a review where no finding passes writes nothing on the change (no
   post_drafts, no publish) and says why; one finding passing writes the review-level comment
   as before; ``summary`` (the default) still writes it on a clean change;
-- the draft view and the Bot page carry the bar, and the enable form lists none of it as
-  looser;
+- the draft view and the Bot page carry the bar;
 - ``stable_after_s`` reaches the input's ``pending`` only when it is not the default, and the
   runtime asks each Bot's ``outstanding`` with its own wait; one review source that cannot
   be read never hides another's work.
@@ -26,7 +25,7 @@ from pathlib import Path
 from core.bots import drafts, inputs, review, runner, triggers
 from core.bots.definition import ReviewBar, load_bot
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
-    AUTO, BOT, FakeReview, _clean, block, change, finding, install, make_workspace, ready,
+    BOT, FakeReview, _clean, block, change, finding, install, make_workspace, ready,
     recall, reviews, session, wake,
 )
 
@@ -106,7 +105,7 @@ def test_the_bar_decides_what_is_a_comment():
 def test_a_silent_bot_writes_nothing_on_a_clean_change(tmp_path, monkeypatch, session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
     _with_review(ws, "review:\n  when_clean: silent\n  min_confidence: 8\n")
-    ready(ws, AUTO)          # it would even publish itself: still nothing goes out
+    ready(ws)
     src = install(monkeypatch, FakeReview(threads=[change()]))
     # one finding below its bar (told to the person only), none passing it
     session.answer = block(finding(confidence=7, title="seven"), view="looks-good", summary="All fine.")
@@ -143,7 +142,7 @@ def test_the_default_still_writes_a_summary_on_a_clean_change(tmp_path, monkeypa
     assert len(comments) == 1 and comments[0].file == ""
 
 
-def test_the_bar_is_shown_and_never_looser(tmp_path, monkeypatch):
+def test_the_bar_is_shown(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -152,22 +151,15 @@ def test_the_bar_is_shown_and_never_looser(tmp_path, monkeypatch):
     _with_review(ws, "review:\n  min_confidence: 9\n  severities: [blocking]\n  when_clean: silent\n"
                      "  stable_after_s: 60\n")
     (ws / "Bots" / BOT / "draft.json").write_text(json.dumps({
-        "v": 1, "made_by": "template", "at": "2026-12-08T00:00:00+00:00",
-        "proposed_policy": {"read": {"brains": ["Alpha"], "personal": []},
-                            "act": {"draft_review": "auto", "publish_review": "person"},
-                            "escalate": []}}), encoding="utf-8")
+        "v": 1, "made_by": "template", "at": "2026-12-08T00:00:00+00:00"}), encoding="utf-8")
     view = drafts.draft_view(ws, BOT)
     want = {"min_confidence": 9, "severities": ["blocking"], "when_clean": "silent", "stable_after_s": 60}
     assert view["review"] == want
-    # the enable form marks none of the bar as looser: what it lists is the policy's alone
+    # without the mapping: the product's defaults
     path = ws / "Bots" / BOT / "bot.yaml"
     with_bar = path.read_text(encoding="utf-8")
     path.write_text(with_bar.split("review:\n")[0], encoding="utf-8")
-    plain = drafts.draft_view(ws, BOT)
-    assert plain["review"] == ReviewBar().to_dict()
-    assert view["loosened"] == plain["loosened"]
-    assert not any("review." in line or "min_confidence" in line or "when_clean" in line
-                   for line in view["loosened"])
+    assert drafts.draft_view(ws, BOT)["review"] == ReviewBar().to_dict()
     path.write_text(with_bar, encoding="utf-8")
     ready(ws)
     app = FastAPI()

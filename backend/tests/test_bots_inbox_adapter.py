@@ -194,7 +194,7 @@ async def test_retriaged_item_is_seen_again(monkeypatch):
 
 async def test_outside_authors_are_external(monkeypatch):
     """Review: a Slack Connect author, a shared channel, and mail with nothing to compare
-    with are outside the organisation (research then uses only internal-ok Brains)."""
+    with are outside the organisation."""
     from core.inbox import store
     from core.inbox.models import Identity, Lane
     from core.inbox.sources.base import SourceConfig

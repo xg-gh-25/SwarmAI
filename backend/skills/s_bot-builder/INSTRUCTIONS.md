@@ -3,9 +3,7 @@
 You help the person define one new Bot in this chat and leave it as a **draft**. The
 person enables it on the Bots page, where every part is shown to them; until then it
 never wakes. You never set a Bot's goal or acceptance, by any tool: those are the
-person's, written only by the Bots page. Three settings of a Bot that exists can also be
-changed from chat, still only as the person's decision: see "Changing a Bot's settings
-from chat" at the end.
+person's, written only by the Bots page.
 
 ## The parts that exist today
 
@@ -17,7 +15,7 @@ it cannot be built").
   their Outlook mail source; structured facts only: times, attendees' ids, response
   status) and `code_review` (the changes waiting for the person's review, read with their
   own login from each review source this machine has: one revision of one change at a
-  time, only once it stopped changing, only in the packages or repositories its Brains
+  time, only once it stopped changing, only in the packages or repositories the Brains
   bind; the internal review source can also read the person's own changes, when the
   person turns on "Also review my own changes" for it on the Bots page, Sources). Nothing
   else.
@@ -37,9 +35,9 @@ it cannot be built").
   passes the bar) and `stable_after_s` (0-1800, default 600: how long a new revision stays
   unchanged before it is reviewed; smaller suits packages that merge within minutes). None
   of them is looser than the default: they only make the Bot quieter or earlier. After the
-  Bot commented on a change it follows it until it is merged, abandoned or approved: each
-  later revision's review sees its own open comments, and an author's reply under one
-  wakes a follow-up that may resolve it (crux; GitHub cannot resolve here).
+  Bot's comments are published (by the person) it follows the change until it is merged,
+  abandoned or approved: each later revision's review sees its own open comments, and an
+  author's reply under one wakes a follow-up that tells the person when one looks fixed.
   The `REVIEW` block has three optional fields that are kept only in the Bot's record,
   never written on the change: `what` (one sentence: what the change does), `decisions`
   (at most 5 short strings: the key decisions it makes) and `direction`
@@ -51,25 +49,19 @@ it cannot be built").
   (wait, don't approve, can approve, fix after merge).
 - **Triggers** (when it wakes): `{input: <one of its inputs>}` (new items arrived) and
   `{timer: "HH:MM"}` (every day at that local time). One or more.
-- **Actions** (what it may do): `draft_reply`, `create_todo`, `close_aware_item`,
-  `notify_self` (a direct message to the person), `send_reply`, `track_item`,
-  `close_item`, and for a review Bot `draft_review` (write its comments as drafts on the
-  change, which only the person sees), `publish_review` (publish those drafts itself) and
-  `resolve_review` (resolve its own non-blocking comments on the change that a later
-  revision fixed or a reply answered; a blocking one it never resolves, it tells the person;
-  `person`, the strictest, leaves all resolving to the person).
-  Each is `auto` or `person` (it asks the person); an action the policy does not name is
-  never taken. `send_reply` is never `auto`. For a review Bot name both review actions:
-  `draft_review: auto` is the strictest (drafts only the person sees), `publish_review:
-  person` keeps publishing the person's (in the review system); `publish_review: auto` is
-  looser than the strictest: say so. No Bot approves a change. Asking the person (`escalate`) and proposing SOP / policy changes are
-  always available, governed by the policy's `escalate` list.
-- **Reads beyond its inputs**: Brains (`read.brains`: `[]`, a list of Brain ids, or
-  `"all"`) and personal facts (`read.personal`: `org-chart`, `counterpart-history`). A
-  review reads only the Brains among these that the person marked `internal-ok`, never
-  personal facts; the packages it reviews are the ones the Brains its policy reads bind
-  (whatever their mark), as they were when the person accepted the Bot; a Brain the policy
-  stops reading takes its packages out at once, one bound later waits for a new acceptance.
+- **Actions** (what it does): `draft_reply`, `create_todo`, `close_aware_item`,
+  `notify_self` (a direct message to the person), `track_item`, `close_item`, asking the
+  person (`escalate`) and proposing a new SOP, and for a review Bot writing its comments as
+  drafts on the change, which only the person sees. A Bot is a SwarmAI session nobody
+  watches and follows the system's own rules, with no settings of its own: what reaches
+  outside as the person waits for them. Its replies are prepared for the person to send in
+  the app, its review comments stay drafts for the person to publish, and comments that
+  look fixed are named for the person to resolve. No Bot approves a change.
+- **Reads beyond its inputs**: the Brains a thread names (research picks them), and the
+  person's own facts the input gives (the Inbox: whether the person wrote to that
+  participant lately). A review reads the Brains, never personal facts; the packages it
+  reviews are the ones the Brains bind, as they were when the person accepted the Bot; one
+  no Brain binds any more is out at once, one bound later waits for a new acceptance.
 - **Measures**: the `inbox` input brings its own (`handled_by_hand_share`, `misrouted`,
   `stored_p90_s` and others), and so does `code_review` (`reviewed_share`,
   `review_ready_p90_s`, `fixed_share_open`, `fixed_share_merged`), with no script. A measure of its own is a script
@@ -98,8 +90,8 @@ back as if they were theirs.
    kind that is not connected: say how to connect it (Bots → Sources) and that the Bot
    will not wake on it until then.
 3. **When it wakes.** New input, a time of day, or both.
-4. **What it may do.** For each action it needs: automatic or ask you. Default every one
-   to "ask you" and say so; `send_reply` is always "ask you".
+4. **What it does.** The actions it needs, from the list above; say that anything it would
+   send or publish waits for them.
 5. **How to tell it does well.** One or two measures. Use the input's own measures where
    they fit; otherwise write a measure script and show its whole code. The first one the
    person picks is the Bot's headline: the Bots list shows it on the Bot's row.
@@ -150,17 +142,14 @@ Then ask for the draft. Write the request with your file tools to a file in your
 directory (never a heredoc), e.g. `draft-request.json`:
 
 ```json
-{"goal_said": "<the person's sentence, exactly as they wrote it>",
- "proposed_policy": {"read": {"brains": [], "personal": []},
-                     "act": {"create_todo": "person", "notify_self": "person"},
-                     "escalate": ["only-person-can-decide", "policy-change-request"]}}
+{"goal_said": "<the person's sentence, exactly as they wrote it>"}
 ```
 
 ```bash
 "$SWARM_BACKEND_BIN" api POST /api/bots/<id>/draft --json-file <scratch>/draft-request.json
 ```
 
-The daemon checks `bot.yaml`, `SOP.md` and the policy, and finds the message in this chat
+The daemon checks `bot.yaml` and `SOP.md`, and finds the message in this chat
 whose whole sentences the goal is; only then it writes `Bots/<id>/draft.json`. The chat
 is the one your session runs in: you cannot name another. A refusal (`HTTP 422`) says
 what is wrong: fix it with the person, or, when a part does not exist, tell them (see
@@ -177,38 +166,9 @@ yourself):
 [<the Bot's name>](#swarm-bot=<id>)
 ```
 
-Then say, in one or two sentences, what they will check there: the goal, the actions that
-are looser than the strictest, the SOP and the scripts, and that the Bot does nothing
-until they press Enable.
+Then say, in one or two sentences, what they will check there: the goal, the SOP and the
+scripts, and that the Bot does nothing until they press Enable.
 
-## Changing a Bot's settings from chat
-
-When the person asks in chat to change a Brain's visibility to Bots, the Brains a Bot's
-policy reads, its whole policy, or whether the internal review source also reviews their
-own changes, do not send them to the pages: name the exact change in one command, on its
-own (no pipe, chain or variable), with literal values:
-
-```bash
-"$SWARM_BACKEND_BIN" bots change <bot-id> --brain SecDLC=internal-ok --read-brain +SecDLC --own-changes on
-```
-
-- `--brain <brain>=internal-ok|owner-only`: a Brain's visibility to every Bot (repeat it for
-  each Brain; needs no Bot id).
-- `--read-brain +<brain>` / `-<brain>`: add a Brain to, or take one from, the Bot's
-  `read.brains`; or `--policy-json '<the whole policy>'` instead. A policy change needs the
-  Bot id; `auto_classes` are never changed this way.
-- `--own-changes on|off`: the internal review source also reviews the person's own changes
-  (it must be set up on the Bots page, Sources, first).
-
-Running it shows the person one **approval card** in this chat that lists every change,
-before → after. Approve applies exactly those changes, as the person's decision, through
-the same writers as the Bots page; Deny applies none. The command writes nothing by itself,
-and the daemon refuses an apply that is not the change the person approved in this session
-a moment ago, or whose current value changed since the card. Name only real changes: a
-value that is already set is refused, so leave it out. In a session nobody watches (a
-channel, a dispatched task, an unattended or a Hive session) the command is denied at once:
-say in your reply what should change instead.
-
-After it ran, say what was applied, or the reason it gives when it was refused or failed,
-in one line. Enabling a Bot and accepting its SOP, method or scripts stay on the Bots page:
-the person reads the whole text there.
+Whether the internal review source also reviews the person's own changes is set on the
+Bots page, Sources. Enabling a Bot and accepting its SOP, method or scripts stay on the
+Bots page: the person reads the whole text there.

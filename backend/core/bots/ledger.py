@@ -50,16 +50,14 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   local day (``why`` due | waiting, ``actions`` ``[{action, verdict, result}]``; an action
   done, held or refused settles it for the day, ``loops.done_today``);
 - ``escalation`` ``{escalation, asks, summary, thread, proposal}`` (``asks``: the
-  escalation kind, ``policy.ESCALATIONS``) /
-  ``escalation_closed`` ``{escalation, why}`` — something only the person can decide. A
-  reply-class proposal (``core.bots.ladder``, B5) is an escalation with ``auto_class``
-  ``{id, source, counterpart, kind, public, ask_kinds, who}`` and ``sends`` (the drafts
-  sent unedited it rests on: ``[{draft, item, send, sent_at}]``); its close says
-  ``approved`` when the person approved it on the Bot page;
+  escalation kind, ``actions.ESCALATIONS``; an older ledger's SOP proposal says
+  ``policy-change-request``) / ``escalation_closed`` ``{escalation, why}`` — something only
+  the person can decide. An older version's reply-class proposal (an escalation with
+  ``auto_class``) is never open: nothing can approve it any more (``_open_escalations``);
 - ``review`` — one revision of one change a review Bot took up (core/bots/review):
   ``{thread, key, revision, stage}`` with ``stage`` ``drafted`` (the refs of the drafts just
-  written, before anything else), ``publishing`` (written right before the one publish
-  attempt) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``view``,
+  written, before anything else), ``publishing`` (an older version's, written right before
+  its one publish attempt) and ``done`` (``outcome`` ``done`` | ``failed``, ``reason``, ``refs``, ``view``,
   ``findings``, ``for_you``, ``published``, ``publish``, ``actions``, ``files`` (name and
   sha256 of each file fetched, never its text), ``context``, ``source``, ``change``,
   ``url``, ``status``, ``pending_at``, ``first_seen``, ``drafted_at``, the source's
@@ -73,11 +71,8 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   comment merged without the fix is not followed up), ``todo`` (followed up in a ToDo,
   ``todo`` its id), ``ignore`` or ``sent`` (a kept item ignored, or taken to the change by
   the person); ``by`` ``person``. The newest choice of an item is the one that holds;
-- ``class_change`` ``{class, change, why, by, entry, send}`` — a reply class became
-  automatic (``change`` ``approved``, ``by`` ``person``) or stopped being so (``demoted``,
-  ``by`` ``person`` | ``bot``, ``why`` what went wrong, ``send`` the automatic reply it was
-  about). A wake's automatic replies are its ``actions`` rows ``auto_send`` ``{thread,
-  class, draft, send, who}``.
+- an older version's ``class_change`` records and ``auto_send`` action rows (its
+  automatic replies) stay as they are: read as history, never written now.
 
 **Reading is incremental.** The file only grows (one writer, whole lines appended), but
 the Bot page, a wake, the Host's sync and Needs You read it many times, and a year of wakes
@@ -95,14 +90,13 @@ returns its own copy of every list and mapping in it. Both are thread-safe. Only
 **What the cache keeps of an old wake.** A wake older than the newest ``LAST_WAKES`` (the
 page shows those whole) is kept without the fields no reader of an old wake reads
 (``OLD_WAKE_DROPPED``: its research context, where research ran, measure notes, loops,
-Brains, notes), with only each thread's ``ask_kind`` of its facts (the permission
-ladder's ``draft_ask_kinds``) and without the cursors a later wake supersedes (the summary
+Brains, notes, facts) and without the cursors a later wake supersedes (the summary
 keeps the newest cursor of each input); its short repeated strings and its trigger are
 kept once. Every record
 after the oldest of the newest ``LAST_WAKES`` wakes, and every record that is not a wake,
 is kept whole. A busy Bot's year (``scripts/bench_bot_ledger.py``) then takes well under
 half the memory, at the same read speed; ``tests/test_bots_l_ledger.py`` holds every
-reader (summary, weekly report, ladder, loops, the Host's reminders, waiting proposals) to
+reader (summary, weekly report, loops, the Host's reminders, waiting proposals) to
 the same answers from the cache as from the whole file. A new reader of an old wake's
 field drops it from ``OLD_WAKE_DROPPED`` first.
 
@@ -177,7 +171,8 @@ class _Cached:
 
 #: the fields of a wake no reader of an old wake reads: the cache drops them from a wake
 #: older than the newest ``LAST_WAKES`` (module docstring)
-OLD_WAKE_DROPPED = frozenset({"context", "research_at", "measure_notes", "loops", "brains", "notes"})
+OLD_WAKE_DROPPED = frozenset({"context", "research_at", "measure_notes", "loops", "brains", "notes",
+                              "facts"})
 #: values many records repeat ("quiet", "local", "inbox", "nothing new"): kept once
 _SHARED_KEYS = ("bot", "kind", "outcome", "ran_at", "reason")
 _SHARED_MAX = 64
@@ -215,10 +210,6 @@ def _slim(record: dict, cursors_covered: bool = False) -> dict:
     cursors of has every input this one has a cursor for, so its own are never read."""
     out = {k: _shared(v) if k in _SHARED_KEYS else v
            for k, v in record.items() if k not in OLD_WAKE_DROPPED}
-    facts = record.get("facts")
-    if isinstance(facts, dict):
-        out["facts"] = {t: {"ask_kind": f["ask_kind"]} for t, f in facts.items()
-                        if isinstance(f, dict) and "ask_kind" in f}
     trigger = record.get("trigger")
     if isinstance(trigger, dict):
         out["trigger"] = _trigger(trigger)
@@ -411,7 +402,8 @@ def _open_items(records: list[dict]) -> list[dict]:
 def _open_escalations(records: list[dict]) -> list[dict]:
     opened: dict[str, dict] = {}
     for r in records:
-        if r["kind"] == "escalation" and isinstance(r.get("escalation"), str):
+        if r["kind"] == "escalation" and isinstance(r.get("escalation"), str) \
+                and "auto_class" not in r:      # an older version's reply-class proposal
             opened[r["escalation"]] = r
         elif r["kind"] == "escalation_closed":
             opened.pop(str(r.get("escalation")), None)

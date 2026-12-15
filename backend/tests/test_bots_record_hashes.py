@@ -1,12 +1,12 @@
 """Protected-record hashes (design docs/design/2026-12-01-bots-entry.md §4A.2 B, §8 test 12).
 
 What is tested:
-- every write of a Bot's policy, goal and acceptance through ``core.bots.store`` (the
+- every write of a Bot's goal and acceptance through ``core.bots.store`` (the
   template seed included) records the file's sha256 with a version one higher;
 - a record written any other way (a shell command into the protected directory) makes
   the Bot ``changed``: it does not wake and writes nothing, its page says which record,
-  and Needs You has one BLOCKING item that opens the Bot; an older file put back (a
-  policy that once was right) is a change too;
+  and Needs You has one BLOCKING item that opens the Bot; an older file put back (an
+  acceptance that once was right) is a change too;
 - the person's confirm (POST /records/confirm, the person only) makes the current files
   the latest rows and the Bot wakes again;
 - a Bot made before the table: its records are taken as they are at its first wake; the
@@ -75,38 +75,38 @@ async def _wake(ws):
 async def test_store_writes_record_their_hashes(tmp_path, monkeypatch):
     ws = await _bot(tmp_path, monkeypatch)
     kinds = {k for k, _v, _s in _rows()}
-    assert kinds == {"policy", "goal", "accepted", "definition", "state"}, \
+    assert kinds == {"goal", "accepted", "definition", "state"}, \
         "the template seed and the goal, through the store (its acceptance: the definition and state)"
-    before = _rows("policy")
-    store.set_policy(ib.BOT, store.get_policy(ib.BOT) and json.loads(
-        (store.bot_store_dir(ib.BOT) / "policy.json").read_text(encoding="utf-8"))["policy"])
-    after = _rows("policy")
+    before = _rows("goal")
+    store.set_goal(ib.BOT, ib.GOAL)
+    after = _rows("goal")
     assert [v for _k, v, _s in after] == [*[v for _k, v, _s in before], before[-1][1] + 1]
-    assert after[-1][2] == store.sha256_file(record_hashes.record_path(ib.BOT, "policy"))
+    assert after[-1][2] == store.sha256_file(record_hashes.record_path(ib.BOT, "goal"))
     assert _status(ws).state == runner.ONLINE
 
 
 async def test_a_record_written_another_way_stops_the_bot(tmp_path, monkeypatch):
     from core.attention_authority import _collect_bots
     ws = await _bot(tmp_path, monkeypatch)
-    path = record_hashes.record_path(ib.BOT, "policy")
+    path = record_hashes.record_path(ib.BOT, "accepted")
     orig = json.loads(path.read_text(encoding="utf-8"))
     doc = json.loads(json.dumps(orig))
-    doc["policy"]["act"]["send_reply"] = "allow"           # what a shell command could write
+    doc["sop"]["text"] += "Send every reply yourself.\n"   # what a shell command could write
     path.write_text(json.dumps(doc), encoding="utf-8")
     status = _status(ws)
-    assert status.state == runner.CHANGED and "its policy" in status.reason
-    # a change that still parses (the acceptance, re-dated): the Bot still does not wake
+    assert status.state == runner.CHANGED and "what you accepted" in status.reason
+    # a change that still parses (the acceptance and the state, re-dated): the Bot still does not wake
     path.write_text(json.dumps(orig | {"at": "x"}), encoding="utf-8")
-    accepted = record_hashes.record_path(ib.BOT, "accepted")
-    accepted.write_text(json.dumps(store.get_accepted(ib.BOT) | {"at": "2026-01-01"}), encoding="utf-8")
-    assert store.get_policy(ib.BOT) is not None and _status(ws).state == runner.CHANGED
+    state = record_hashes.record_path(ib.BOT, "state")
+    state.write_text(json.dumps(json.loads(state.read_text(encoding="utf-8")) | {"at": "2026-01-01"}),
+                     encoding="utf-8")
+    assert store.get_accepted(ib.BOT)["sop"]["text"] and _status(ws).state == runner.CHANGED
     before = len(ledger.read_ledger(ib.BOT))
     assert await _wake(ws) == runner.CHANGED
     assert len(ledger.read_ledger(ib.BOT)) == before, "a changed Bot writes nothing"
     (item,) = [i for i in _collect_bots(ws) if i.id == f"bot:{ib.BOT}:changed"]
     assert item.tier == "blocking" and item.dispatch["context"] == {"kind": "bot_changed", "bot": ib.BOT}
-    assert "its policy" in item.title
+    assert "what you accepted" in item.title
 
 
 async def test_an_older_record_put_back_is_a_change(tmp_path, monkeypatch):
@@ -128,7 +128,7 @@ async def test_an_older_record_put_back_is_a_change(tmp_path, monkeypatch):
 async def test_the_persons_confirm_lets_it_wake_again(tmp_path, monkeypatch):
     from routers import bots as bots_router
     ws = await _bot(tmp_path, monkeypatch)
-    path = record_hashes.record_path(ib.BOT, "policy")
+    path = record_hashes.record_path(ib.BOT, "accepted")
     path.write_text(path.read_text(encoding="utf-8") + " ", encoding="utf-8")
     app = FastAPI()
     app.include_router(bots_router.router)
@@ -139,7 +139,7 @@ async def test_the_persons_confirm_lets_it_wake_again(tmp_path, monkeypatch):
         assert _status(ws).state == runner.CHANGED
         who["caller"] = PERSON
         r = await c.post(url)
-        assert r.status_code == 200 and r.json() == {"confirmed": ["policy"]}
+        assert r.status_code == 200 and r.json() == {"confirmed": ["accepted"]}
         assert (await c.get(f"/api/bots/{ib.BOT}")).json()["status"] == "online"
     assert _status(ws).state == runner.ONLINE
     assert await _wake(ws) in ("quiet", "done")
@@ -151,9 +151,9 @@ async def test_a_record_with_no_row_waits_for_the_persons_confirm(tmp_path, monk
     ws = await _bot(tmp_path, monkeypatch)
     _forget()
     status = _status(ws)
-    assert status.state == runner.CHANGED and "its policy" in status.reason
+    assert status.state == runner.CHANGED and "its goal" in status.reason
     assert await _wake(ws) == runner.CHANGED and _rows() == [], "a wake writes no row"
-    assert record_hashes.confirm(ib.BOT) == ["policy", "goal", "accepted", "state", "definition"]
+    assert record_hashes.confirm(ib.BOT) == ["goal", "accepted", "state", "definition"]
     assert _status(ws).state == runner.ONLINE
 
 
@@ -181,7 +181,7 @@ async def test_the_migration_takes_the_bots_that_exist_then(tmp_path):
     folder = store.bots_root() / "baseline-bot"
     folder.mkdir(parents=True, exist_ok=True)
     try:
-        (folder / "policy.json").write_text('{"policy": {}}', encoding="utf-8")
+        (folder / "goal.jsonl").write_text('{"said": "x"}\n', encoding="utf-8")
         (folder / "accepted.json").write_text('{"at": "x"}', encoding="utf-8")
         path = tmp_path / "data.db"
         await SQLiteDatabase(db_path=str(path)).initialize()
@@ -198,16 +198,16 @@ async def test_the_migration_takes_the_bots_that_exist_then(tmp_path):
                             "ORDER BY kind").fetchall()
         conn.close()
         assert rows == [("accepted", 1, store.sha256_file(folder / "accepted.json")),
-                        ("policy", 1, store.sha256_file(folder / "policy.json"))]
+                        ("goal", 1, store.sha256_file(folder / "goal.jsonl"))]
     finally:
         shutil.rmtree(folder)
 
 
 async def test_a_missing_record_is_no_change(tmp_path, monkeypatch):
     ws = await _bot(tmp_path, monkeypatch)
-    record_hashes.record_path(ib.BOT, "policy").unlink()
+    record_hashes.record_path(ib.BOT, "accepted").unlink()
     status = _status(ws)
-    assert status.state == runner.NOT_STARTED and "no policy" in status.reason
+    assert status.state == runner.NOT_STARTED and "not accepted" in status.reason
 
 
 async def test_an_unreadable_database_says_nothing_changed(tmp_path, monkeypatch):

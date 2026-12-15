@@ -16,7 +16,7 @@ from core.bots import executor, inputs, ledger, review, review_live, review_tabl
 from core.bots.inputs import BotThread
 from tests.caller_helpers import AGENT, NOT_PERSON, with_caller
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
-    AUTO, BOT, POLICY, FakeReview, _clean, block, change, finding, install, make_workspace,
+    BOT, FakeReview, _clean, block, change, finding, install, make_workspace,
     ready, recall, reviews, session, wake,
 )
 
@@ -167,7 +167,7 @@ def test_a_silent_clean_review_records_what_the_table_needs(tmp_path, monkeypatc
     ws = make_workspace(tmp_path, monkeypatch)
     path = ws / "Bots" / BOT / "bot.yaml"
     path.write_text(path.read_text(encoding="utf-8") + "review:\n  when_clean: silent\n", encoding="utf-8")
-    ready(ws, AUTO)
+    ready(ws)
     src = install(monkeypatch, FakeReview(threads=[dated()]))
     session.answer = block(view="looks-good", summary="Nothing to fix.", extra=EXTRA)
     assert wake(ws) == "done"
@@ -195,29 +195,19 @@ def test_a_failed_review_records_the_source_facts(tmp_path, monkeypatch, session
 
 def test_written_comments_are_recorded_with_their_refs(tmp_path, monkeypatch, session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws, AUTO)
+    ready(ws)
     install(monkeypatch, FakeReview(threads=[dated()]))
     session.answer = block(finding(), finding(severity="suggestion", title="Name", line=1,
                                               body="A clearer name."), extra=EXTRA)
     assert wake(ws) == "done"
     (done,) = reviews()
-    assert done["published"] is True and done["refs"] == ["r2p1", "r2p2", "r2p3"]
+    assert done["published"] is False and done["refs"] == ["r2p1", "r2p2", "r2p3"]
     assert [(c["ref"], c["severity"], c["title"], c["blocking"], c["published"]) for c in done["comments"]] == [
-        ("r2p2", "blocking", "Unbounded cache", True, True), ("r2p3", "suggestion", "Name", False, True)]
+        ("r2p2", "blocking", "Unbounded cache", True, False), ("r2p3", "suggestion", "Name", False, False)]
     assert done["comments"][0]["file"] == "PkgA:src/x.py" and done["comments"][0]["line"] == 1
     assert done["what"] == EXTRA["what"]
     (drafted,) = reviews("drafted")
     assert [c["ref"] for c in drafted["comments"]] == ["r2p2", "r2p3"] and drafted["what"] == EXTRA["what"]
-
-
-def test_comments_kept_for_the_person_have_no_ref(tmp_path, monkeypatch, session, recall):
-    ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws, {**POLICY, "act": {"draft_review": "person", "publish_review": "person"}})
-    src = install(monkeypatch, FakeReview(threads=[dated()]))
-    assert wake(ws) == "done"
-    assert src.posted == []
-    (done,) = reviews()
-    assert [(c["ref"], c["published"], c["title"]) for c in done["comments"]] == [(None, False, "Unbounded cache")]
 
 
 def test_a_run_again_after_drafting_keeps_what_was_recorded(tmp_path, monkeypatch, session, recall):
@@ -227,9 +217,7 @@ def test_a_run_again_after_drafting_keeps_what_was_recorded(tmp_path, monkeypatc
     comments = [{"severity": "blocking", "title": "T", "file": "PkgA:src/x.py", "line": 1, "end_line": 1,
                  "body": "B", "blocking": True, "ref": "r2p2"}]
     executor.record(BOT, "review", stage="drafted", thread="crux:CR-1@2", key="crux:CR-1", revision=2,
-                    refs=["r2p1", "r2p2"], view="has-blocking", blocking_refs=["r2p2"], findings=1,
-                    for_you=[], decided_on={"units": [], "brains": [], "reads": [], "personal": []},
-                    resolve=[], replies_seen=[], top_ref="r2p1", comments=comments, **EXTRA,
+                    refs=["r2p1", "r2p2"], view="has-blocking", findings=1, for_you=[], resolve=[], replies_seen=[], top_ref="r2p1", comments=comments, **EXTRA,
                     summary="Drafted before.")
     assert wake(ws) == "done"
     assert src.posted == [] and session.calls == [], "drafted before: nothing reviewed again"

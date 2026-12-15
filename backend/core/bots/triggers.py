@@ -301,7 +301,7 @@ def _view(bot_id: str, hosted: bool) -> Any:
 
 def _can_wake(state: Any) -> bool:
     from core.bots import runner
-    return (state.status.state in runner.RUNNABLE and state.policy is not None
+    return (state.status.state in runner.RUNNABLE
             and not getattr(state.status.home, "remote", False))
 
 

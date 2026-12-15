@@ -89,12 +89,10 @@ comments GitHub lists back must be exactly those sent, in order; if they are not
 cannot be read, the pending review just created is deleted (``SendFailed``) so a retry
 is not refused, or, when even that fails, the outcome is unknown.
 
-**publish_drafts**: the person's pending review on the pull request must be exactly the
-one the refs name, holding exactly the refs' comments (its body counts as
-``review:<id>``); then it is submitted with ``event=COMMENT``. No code path can send
-another event: ``_api`` refuses any write body whose ``event`` is not ``COMMENT``, and a
-review creation that carries an ``event`` at all; GraphQL is sent only as the one
-constant review-threads read (``comment_details``).
+Nothing is published: the pending review is the person's to submit (a Bot leaves
+publishing to them, ``core.bots.actions.OUTWARD``). ``_api`` refuses any write body that
+carries a review ``event`` at all, so no code path submits one; GraphQL is sent only as the
+one constant review-threads read (``comment_details``).
 
 ``public`` is True unless the repository is known to be private. An expired or missing
 login raises ``SourceAuthError(fix="gh auth login")`` (with ``--hostname`` on GHES).
@@ -126,8 +124,6 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "github"
 _CALL_CAP_S = 30.0
-#: the only review event this module ever sends
-_EVENT = "COMMENT"
 STABLE_AFTER_S = 600
 FIRST_RUN_S = 24 * 3600
 MAX_PAGES = 10
@@ -323,7 +319,6 @@ class GitHubReviewSource:
     })
     WRITE_TOOLS: ClassVar[frozenset[str]] = frozenset({
         "review_create",     # POST repos/<r>/pulls/<n>/reviews (no event: PENDING)
-        "review_submit",     # POST repos/<r>/pulls/<n>/reviews/<id>/events (event=COMMENT)
         "review_discard",    # DELETE repos/<r>/pulls/<n>/reviews/<id>: only the pending review
                              # post_drafts itself just created, when it cannot return its refs
     })
@@ -380,12 +375,9 @@ class GitHubReviewSource:
                 raise ValueError(f"refusing an unsafe API path {path!r}")
             if not write and method != "GET":
                 raise ValueError("a read must be a GET")
-        if write:
-            event = (body or {}).get("event")
-            if tool == "review_create" and "event" in (body or {}):
-                raise ValueError("a review is created without an event, so it stays pending")
-            if event is not None and event != _EVENT:
-                raise ValueError(f"refusing to send a review event other than {_EVENT}")
+        if write and "event" in (body or {}):
+            # a review is created without an event, so it stays pending: never submitted here
+            raise ValueError("refusing to send a review event: the pending review is the person's to submit")
         stdin = json.dumps(body).encode("utf-8") if body is not None else None
         rc, out, err = await self._runner(self._argv(path, method, stdin is not None), stdin, _CALL_CAP_S)
         if rc != 0:
@@ -999,54 +991,6 @@ class GitHubReviewSource:
             raise RuntimeError(f"{why}; the pending review {review_id} could not be removed "
                                f"({type(exc).__name__}): delete it on GitHub") from exc
         raise SendFailed(f"{why}; the pending review was removed, nothing was posted")
-
-    async def publish_drafts(self, thread: BotThread, refs: list[str]) -> str:
-        try:
-            repo, number, _sha = self._target(thread)
-        except ValueError as exc:
-            return f"not done: {exc}"
-        wanted = set(refs or ())
-        if not wanted:
-            return "not done: there are no drafts to publish"
-        named = {m.group(1) if m else None for m in (_REF.match(str(r)) for r in wanted)}
-        if None in named or len(named) != 1:
-            return "not done: the refs do not name one review"
-        review_id = int(named.pop())
-        try:
-            mine = await self._my_pending(repo, number)
-            if not mine:
-                return "not done: you have no pending review on this pull request"
-            if len(mine) != 1 or mine[0].get("id") != review_id:
-                return "not done: your pending review on this pull request is not the one the Bot wrote"
-            listed = await self._review_comments(repo, number, review_id)
-        except SourceAuthError as exc:
-            return f"not done: {exc} ({exc.fix})"
-        except (_ApiError, SourceUnavailable) as exc:
-            return f"not done: could not read your pending review ({exc})"
-        review_body = str(mine[0].get("body") or "")
-        held = {f"review:{review_id}/comment:{c['id']}" for c in listed}
-        if review_body.strip():
-            held.add(f"review:{review_id}")
-        if held != wanted:
-            return (f"not done: your pending review holds {len(held - wanted)} comment(s) the Bot did not write "
-                    f"and lacks {len(wanted - held)} it did")
-        submit: dict = {"event": _EVENT}
-        if review_body.strip():
-            submit["body"] = review_body
-        try:
-            with self._gate.allow_writes("review_submit"):
-                out = await self._api("review_submit", f"repos/{repo}/pulls/{number}/reviews/{review_id}/events",
-                                      method="POST", body=submit, write=True)
-        except SourceAuthError as exc:
-            return f"not done: {exc} ({exc.fix})"
-        except _ApiError as exc:
-            if 400 <= exc.status < 500:
-                return f"not done: GitHub refused the submit (HTTP {exc.status}): {exc}"
-            return f"unknown: {exc}"
-        except Exception as exc:  # noqa: BLE001 - a timeout or a dead gh: it may have gone out
-            return f"unknown: {type(exc).__name__}: {exc}"
-        state = out.get("state") if isinstance(out, dict) else None
-        return "published" if state == "COMMENTED" else f"unknown: GitHub answered the submit with state {state!r}"
 
     async def comment_details(self, thread: BotThread, refs: list[str], *, text: bool = True) -> dict[str, dict]:
         """``{ref: {"fixed", "content", "location", "replies"}}`` (module docstring, the Bots

@@ -16,13 +16,10 @@ each Bot whose home check accepted another machine (core/bots/runtime) a sync
    this ledger knows from elsewhere is not taken either), and the text an ``open`` carries
    (``what``, ``title``, ``to_name``, ``to``) is cleaned as the data it is: control and
    direction-override characters out, whitespace collapsed, length bounded;
-   ``escalation_closed`` never is (only the person closes what a Bot asks), nor anything of
-   the permission ladder, which only this machine's own wake runs (design §20): a
-   reply-class proposal (an ``escalation`` with ``auto_class``) is not taken, and a
-   ``wake`` loses its ``ladder`` rows and ``auto_send`` actions. An SOP the
+   ``escalation_closed`` never is (only the person closes what a Bot asks). An SOP the
    Bot proposed there (``proposal_text``) is stored here as a proposal. The Bot's
    measures run here, once per sync that took a wake record, on the last one.
-2. **Pushes** the package (``package``: definition, policy, goal, accepted SOP, paused,
+2. **Pushes** the package (``package``: definition, goal, accepted SOP, paused,
    failing, the open items (open loops included), open escalations, input cursors and
    recent open-loop reminders of this ledger, and the
    last record number taken, so the machine drops what it sent) when it changed or half
@@ -43,7 +40,6 @@ Public: ``SYNC_EVERY_S``, ``LEASE_S``, ``package``, ``digest``, ``clean_record``
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -66,9 +62,6 @@ LOCAL_KINDS = ("started",)
 REMIND_DAYS = 2
 #: fields a pulled record may not set: this machine's own
 _OWN = frozenset({"v", "at", "bot", "bot_id", "kind", "seq", "remote", "ran_at", "proposal_text"})
-#: what only the Host's own wake writes (the permission ladder, design §20): never taken
-#: from a pulled record
-_LADDER_FIELDS = frozenset({"ladder", "auto_class", "sends"})
 
 
 def _workspace() -> Path:
@@ -79,20 +72,18 @@ def _workspace() -> Path:
 # ── the package ──────────────────────────────────────────────────────────────
 
 def package(workspace: Path, bot_id: str, after: int, lease_until: float) -> Optional[dict]:
-    """The package for the machine, or None when the Bot cannot be sent (no policy or
-    accepted SOP, or a protected record -- its definition's runtime included --
+    """The package for the machine, or None when the Bot cannot be sent (no accepted SOP,
+    or a protected record -- its definition's runtime included --
     holds what the Bots page did not write, ``record_hashes.changed``: read after the
     files, so what is sent was checked). Blocking."""
     from core.bots import ledger, record_hashes, store
     from core.bots.definition import load_bot
-    from core.bots.policy import policy_to_dict
     defn = load_bot(workspace, bot_id)
-    policy = store.get_policy(bot_id)
     # the person's goal, or "" when they set none: the Bot works to its definition's keeps
     # line there too (research.goal_line)
     goal = (store.get_goal(bot_id) or {}).get("said", "")
     sop = (store.get_accepted(bot_id).get("sop") or {}).get("text")
-    if defn.problems or policy is None or not sop:
+    if defn.problems or not sop:
         return None
     paused = store.is_paused(bot_id)
     try:
@@ -105,7 +96,7 @@ def package(workspace: Path, bot_id: str, after: int, lease_until: float) -> Opt
         "v": 1, "bot": bot_id, "lease_until": float(lease_until),
         "definition": {"name": defn.name, "keeps": defn.keeps, "inputs": list(defn.inputs),
                        "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers]},
-        "policy": policy_to_dict(policy), "goal": goal, "sop": sop,
+        "goal": goal, "sop": sop,
         "paused": paused,
         # when the person last resumed it: the machine ends a start's hold on it then
         # (core/bots/triggers ``_still_held``)
@@ -216,21 +207,13 @@ def clean_record(raw: Any, after: int, opened_there: Optional[set] = None
         return None
     if kind == "escalation" and not isinstance(raw.get("escalation"), str):
         return None
-    if kind == "escalation" and "auto_class" in raw:
-        # a reply-class proposal: only the Host's own wake makes one (a hosted wake runs no
-        # step of the permission ladder), so one from the machine is never taken
-        return None
     text = raw.get("proposal_text") if kind == "escalation" else None
     text = text[:MAX_PROPOSAL_CHARS] if isinstance(text, str) and text.strip() else ""
-    fields = {k: v for k, v in raw.items() if k not in _OWN and k not in _LADDER_FIELDS}
+    fields = {k: v for k, v in raw.items() if k not in _OWN}
     if kind == "open":
         for key, limit in _TEXT_FIELDS.items():
             if key in fields:
                 fields[key] = _clean_text(fields[key], limit)
-    if kind == "wake" and isinstance(fields.get("actions"), list):
-        # nor an automatic reply: the Bot page would list it as one the Host's Bot sent
-        fields["actions"] = [a for a in fields["actions"]
-                             if not (isinstance(a, dict) and a.get("action") == "auto_send")]
     return seq, kind, fields, text
 
 
@@ -405,17 +388,16 @@ async def sync(workspace: Path, bot_id: str, check: Any, hold: bool = False) -> 
     return out
 
 
-def _candidates(workspace: Path) -> list[tuple[str, Any, Any, bool]]:
-    """(bot, definition, policy, pushed before) of every Bot a sync is for: a home that
-    is not this machine, or a package pushed somewhere. Blocking."""
-    from core.bots import store
+def _candidates(workspace: Path) -> list[tuple[str, Any, bool]]:
+    """(bot, definition, pushed before) of every Bot a sync is for: a home that is not this
+    machine, or a package pushed somewhere. Blocking."""
     from core.bots.definition import list_bots, load_bot
     out = []
     for bot_id in list_bots(workspace):
         defn = load_bot(workspace, bot_id)
         pushed = read_hosting(bot_id) is not None
         if defn.runtime_home not in ("", "local") or pushed:
-            out.append((bot_id, defn, store.get_policy(bot_id), pushed))
+            out.append((bot_id, defn, pushed))
     return out
 
 
@@ -430,11 +412,11 @@ async def sync_all(workspace: Optional[Path] = None) -> list[dict]:
     except Exception:  # noqa: BLE001 — tried again next time
         logger.warning("bots hosting: the Bots could not be listed", exc_info=True)
         return done
-    for bot_id, defn, policy, _pushed in candidates:
+    for bot_id, defn, _pushed in candidates:
         try:
             check, hold = None, False
-            if not defn.problems and defn.runtime_home not in ("", "local") and policy is not None:
-                got = await runtime.check_home(bot_id, defn, policy)
+            if not defn.problems and defn.runtime_home not in ("", "local"):
+                got = await runtime.check_home(bot_id, defn)
                 status = await executors.run_in("bots", runner.bot_status, ws, bot_id, defn)
                 if status.state in (*runner.RUNNABLE, runner.PAUSED):
                     check = status.home

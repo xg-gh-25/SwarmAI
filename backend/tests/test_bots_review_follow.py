@@ -1,22 +1,19 @@
 """A review Bot follows a change it commented on (core/bots/review.py, design
 docs/design/2026-12-08-bots-review.md §3.10).
 
-What is tested, each through the real runner, executor checks, policy and ledger:
+What is tested, each through the real runner, executor checks, actions and ledger:
 - a later revision's review gets the Bot's own open comments (matched by ledger ref, never by
   text: another reviewer's comment, the person's own and the review-level summary are not
   shown) with the replies under each; ``resolved`` keeps only those refs, ``resolve_review``
-  decides it, and the input's ``resolve_comments`` gets exactly them;
-- ``resolve_review: person`` resolves nothing and tells the person; not listed: refused;
-- a resolve is tried once, recorded before the call: after an error or an unknown answer the
-  comment is never offered or tried again;
-- a source that cannot resolve gets "not supported" and the comment stays open;
+  holds them: nothing is resolved, the comment stays open and the person is told;
+- a ref an older record shows a resolve attempt for is never offered again;
 - a follow-up thread runs in the same sealed read-only session, adds no finding, writes no
-  comment, may resolve; it is reviewed once;
+  comment, keeps what it would resolve for the person; it is reviewed once;
 - a source's stop (merged / abandoned / approved) is recorded and the change is followed no
   more; a revision after a merge is not reviewed;
 - ``following`` / ``reviewable`` / ``open_refs`` from the ledger alone.
 Methodology: the fake review source, session and workspace of tests/test_bots_review.py
-(a fake source with comments.json, resolve_comments and followups added).
+(a fake source with comments.json and followups added).
 """
 from __future__ import annotations
 
@@ -26,12 +23,12 @@ from pathlib import Path
 from core.bots import ledger, review
 from core.bots.inputs import BotThread
 from tests.test_bots_review import (  # noqa: F401 — fixtures used by name
-    BOT, POLICY, FakeReview, _clean, block, change, finding, install, make_workspace, ready,
+    BOT, FakeReview, _clean, block, change, finding, install, make_workspace, ready,
     recall, reviews, session, wake,
 )
 
-RESOLVE = {**POLICY, "act": {**POLICY["act"], "resolve_review": "auto"}}
-HOLD = {**POLICY, "act": {**POLICY["act"], "resolve_review": "person"}}
+#: what a review records for a comment it would resolve
+KEPT = "kept for you: resolving is yours: the comments are kept for you"
 
 OWN = {"ref": "r2p2", "revision": 2, "author": "tester", "content": "BOT-COMMENT-TEXT",
        "location": "PkgA:src/x.py::1::1:", "importance": 0, "published": True, "fixed": False}
@@ -56,6 +53,7 @@ class Following(FakeReview):
         self.follow_calls: list = []
         self.follow_threads: list = []
         self.stops: dict = {}
+        self.resolve_calls: list = []
         #: the changed file stays the same from revision to revision (else it differs)
         self.same_file = False
         #: or exactly this text
@@ -74,17 +72,8 @@ class Following(FakeReview):
         self.follow_calls.append(json.loads(json.dumps(follow)))
         return list(self.follow_threads), dict(self.stops)
 
-
-class Resolving(Following):
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.resolve_calls: list = []
-        self.resolve_raises = False
-
-    async def resolve_comments(self, thread, refs):
+    async def resolve_comments(self, thread, refs):   # resolving is the person's: nothing may call it
         self.resolve_calls.append((thread.id, list(refs)))
-        if self.resolve_raises:
-            raise RuntimeError("no answer")
         return {r: "resolved" for r in refs}
 
 
@@ -103,13 +92,12 @@ def answer_by_revision(answers: dict):
     return pick
 
 
-def first_review(ws, monkeypatch, session, src, policy=RESOLVE, severity="non-blocking"):
-    """Revision 2 reviewed: drafts r2p1 (the review-level comment) and r2p2 (a finding,
-    non-blocking unless *severity* says otherwise)."""
-    ready(ws, policy)
+def first_review(ws, monkeypatch, session, src):
+    """Revision 2 reviewed: drafts r2p1 (the review-level comment) and r2p2 (a finding)."""
+    ready(ws)
     install(monkeypatch, src)
     src.threads = [change(rev=2)]
-    session.answer = block(finding(severity=severity), rev=2)
+    session.answer = block(finding(severity="non-blocking"), rev=2)
     assert wake(ws) == "done"
     assert src.drafts["crux:CR-1@2"] == ["r2p1", "r2p2"]
     src.comments = ALL
@@ -119,9 +107,10 @@ def records() -> list[dict]:
     return ledger.read_ledger(BOT)
 
 
-def test_a_later_revision_sees_and_resolves_its_own_open_comments(tmp_path, monkeypatch, session, recall):
+def test_a_later_revision_sees_its_own_open_comments_and_keeps_resolving_for_the_person(
+        tmp_path, monkeypatch, session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
-    src = Resolving()
+    src = Following()
     first_review(ws, monkeypatch, session, src)
     assert review.open_refs(records(), "crux:CR-1") == ["r2p2"]      # the summary is nothing to fix
     src.threads = [change(rev=3)]
@@ -134,106 +123,54 @@ def test_a_later_revision_sees_and_resolves_its_own_open_comments(tmp_path, monk
     assert "BOT-COMMENT-TEXT" in message and "AUTHOR-REPLY-TEXT" in message
     for other in ("FOREIGN-COMMENT-TEXT", "PERSON-OWN-COMMENT", "BOT-SUMMARY-TEXT"):
         assert other not in message
-    assert src.resolve_calls == [("crux:CR-1@3", ["r2p2"])]
+    assert src.resolve_calls == []
     done = reviews()[-1]
     assert done["resolved"] == [{"ref": "r2p2", "why": "revision 3 evicts the cache",
-                                 "result": "resolved", "attempted": True}]
+                                 "result": KEPT, "attempted": False}]
     assert done["dropped"]["resolves a comment that is not one of the Bot's open ones"] == 4
     assert done["replies_seen"] == ["r2p9"] and done["own_open"] == 1
-    assert {"action": "resolve_review", "verdict": "", "reason": "", "result": "1 of 1 resolved"} in done["actions"]
-    # resolved: no longer open, so the change is followed no more
-    assert review.open_refs(records(), "crux:CR-1") == []
-    assert review.following(records()) == {}
+    assert {"action": "resolve_review", "verdict": "", "reason": "", "result": "1 kept for you"} in done["actions"]
+    # not resolved: still open, still followed, and the person hears of it
+    assert review.open_refs(records(), "crux:CR-1") == ["r2p2"]
+    assert "crux:CR-1" in review.following(records())
+    wakes = [r for r in records() if r["kind"] == "wake"]
+    assert "crux:CR-1@3" in wakes[-1]["dm"]["reviews"]
 
 
 def test_the_executor_takes_only_ledger_refs_whatever_the_parser_kept(tmp_path, monkeypatch, session, recall):
     """The resolve step checks the ledger again: a plan naming a ref the Bot never wrote on
-    this change is never sent to the source."""
-    import asyncio
-
+    this change is left out."""
     from core.bots import executor
-    ws = make_workspace(tmp_path, monkeypatch)
-    src = Resolving()
-    first_review(ws, monkeypatch, session, src)
-    from core.bots.definition import load_bot
-    from core.bots.policy import parse_policy
-    thread = change(rev=3)
-    ctx = executor.WakeContext(bot_id=BOT, definition=load_bot(ws, BOT), policy=parse_policy(RESOLVE),
-                               workspace=ws, wake_id="w1", today=None, threads={thread.id: thread})
-    ctx.facts[thread.id] = {"work": "review"}
-    plan = [{"ref": "r1p5", "why": "x"}, {"ref": "r2p7", "why": "y"}, {"ref": "r2p2", "why": "z"}]
-    rows = asyncio.run(review._resolve(ctx, thread, src, plan, facts=ctx.decision_facts(),
-                                       record={}, records=records()))
-    assert [r["ref"] for r in rows] == ["r2p2"]
-    assert src.resolve_calls == [("crux:CR-1@3", ["r2p2"])]
-
-
-def test_resolving_is_the_persons_when_the_policy_says_so(tmp_path, monkeypatch, session, recall):
-    ws = make_workspace(tmp_path, monkeypatch)
-    src = Resolving()
-    first_review(ws, monkeypatch, session, src, policy=HOLD)
-    src.threads = [change(rev=3)]
-    session.answer = block(rev=3, extra={"resolved": [{"ref": "r2p2", "why": "fixed"}]})
-    assert wake(ws) == "done"
-    assert src.resolve_calls == []
-    (row,) = reviews()[-1]["resolved"]
-    assert row["result"].startswith("kept for you") and row["attempted"] is False
-    # not tried: still open, still followed
-    assert review.open_refs(records(), "crux:CR-1") == ["r2p2"]
-    # the person hears of it in the wake's message
-    wakes = [r for r in records() if r["kind"] == "wake"]
-    assert "crux:CR-1@3" in wakes[-1]["dm"]["reviews"]
-    # a policy that does not list resolve_review: refused
-    src.threads = [change(rev=4)]
-    from core.bots import store
-    store.set_policy(BOT, POLICY)
-    session.answer = block(rev=4, extra={"resolved": [{"ref": "r2p2", "why": "fixed"}]})
-    assert wake(ws) == "done"
-    (row,) = reviews()[-1]["resolved"]
-    assert row["result"].startswith("not done: the policy does not list") and src.resolve_calls == []
-
-
-def test_a_resolve_is_tried_once_whatever_its_outcome(tmp_path, monkeypatch, session, recall):
-    ws = make_workspace(tmp_path, monkeypatch)
-    src = Resolving()
-    first_review(ws, monkeypatch, session, src)
-    src.resolve_raises = True
-    src.threads = [change(rev=3)]
-    session.answer = block(rev=3, extra={"resolved": [{"ref": "r2p2", "why": "fixed"}]})
-    assert wake(ws) == "done"
-    (row,) = reviews()[-1]["resolved"]
-    assert row["result"] == "unknown: RuntimeError" and row["attempted"] is True
-    # recorded before the call
-    (attempt,) = reviews("resolving")
-    assert attempt["resolving"] == ["r2p2"] and attempt["key"] == "crux:CR-1"
-    # a later revision never shows it again, and nothing calls the source again
-    src.resolve_raises = False
-    src.threads = [change(rev=4)]
-    session.answer = block(rev=4, extra={"resolved": [{"ref": "r2p2", "why": "fixed"}]})
-    assert wake(ws) == "done"
-    assert "BOT-COMMENT-TEXT" not in session.calls[-1][0]
-    assert len(src.resolve_calls) == 1
-    # a crash after the attempt was recorded counts as tried as well
-    crashed = [{"kind": "review", "stage": "drafted", "key": "crux:CR-9", "refs": ["r1p1", "r1p2"]},
-               {"kind": "review", "stage": "resolving", "key": "crux:CR-9", "resolving": ["r1p2"]}]
-    assert review.open_refs(crashed, "crux:CR-9") == []
-
-
-def test_a_source_that_cannot_resolve_says_so(tmp_path, monkeypatch, session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
     src = Following()
     first_review(ws, monkeypatch, session, src)
-    src.threads = [change(rev=3)]
-    session.answer = block(rev=3, extra={"resolved": [{"ref": "r2p2", "why": "fixed"}]})
-    assert wake(ws) == "done"
-    (row,) = reviews()[-1]["resolved"]
-    assert row["result"].startswith("not supported") and row["attempted"] is False
-    assert review.open_refs(records(), "crux:CR-1") == ["r2p2"]
+    from core.bots.definition import load_bot
+    thread = change(rev=3)
+    ctx = executor.WakeContext(bot_id=BOT, definition=load_bot(ws, BOT),
+                               workspace=ws, wake_id="w1", today=None, threads={thread.id: thread})
+    ctx.facts[thread.id] = {"work": "review"}
+    plan = [{"ref": "r1p5", "why": "x"}, {"ref": "r2p7", "why": "y"}, {"ref": "r2p2", "why": "z"}]
+    rows = review._resolve(thread, plan, facts=ctx.decision_facts(), records=records())
+    assert rows == [{"ref": "r2p2", "why": "z", "result": KEPT, "attempted": False}]
 
 
-def test_a_follow_up_resolves_only_in_the_same_sealed_session(tmp_path, monkeypatch, session, recall):
+def test_a_ref_an_older_record_tried_to_resolve_is_never_offered_again():
+    drafted = {"kind": "review", "stage": "drafted", "key": "crux:CR-9", "refs": ["r1p1", "r1p2"]}
+    # an attempt recorded before the call (a crash after it counts as tried as well)
+    crashed = [drafted, {"kind": "review", "stage": "resolving", "key": "crux:CR-9", "resolving": ["r1p2"]}]
+    assert review.open_refs(crashed, "crux:CR-9") == []
+    # an attempt whose answer was recorded
+    answered = [drafted, {"kind": "review", "stage": "done", "key": "crux:CR-9", "thread": "crux:CR-9@2",
+                          "resolved": [{"ref": "r1p2", "result": "resolved", "attempted": True}]}]
+    assert review.open_refs(answered, "crux:CR-9") == []
+    # one kept for the person was never tried: still open
+    kept = [drafted, {**answered[1], "resolved": [{"ref": "r1p2", "result": KEPT, "attempted": False}]}]
+    assert review.open_refs(kept, "crux:CR-9") == ["r1p2"]
+
+
+def test_a_follow_up_runs_in_the_same_sealed_session(tmp_path, monkeypatch, session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
-    src = Resolving()
+    src = Following()
     first_review(ws, monkeypatch, session, src)
     src.threads = []
     src.follow_threads = [follow_up(1)]
@@ -248,16 +185,20 @@ def test_a_follow_up_resolves_only_in_the_same_sealed_session(tmp_path, monkeypa
     assert kw["tools"] == ("Read", "Grep", "Glob") and kw["sealed"] is True
     assert review.FOLLOW_UP_NOTE in message and "AUTHOR-REPLY-TEXT" in message
     assert len(src.posted) == posted_before and src.published == []
-    assert src.resolve_calls == [("crux:CR-1@2~1", ["r2p2"])]
+    assert src.resolve_calls == []
     done = reviews()[-1]
     assert done["thread"] == "crux:CR-1@2~1" and done["follow"] == 1
     assert done["dropped"] == {"a follow-up adds no finding": 1}
-    assert done["reason"] == "follow-up: 1 of 1 comment(s) resolved" and done["refs"] == []
+    assert done["reason"] == "follow-up: 1 comment(s) kept for you to resolve" and done["refs"] == []
+    assert done["resolved"] == [{"ref": "r2p2", "why": "the reply's reason holds", "result": KEPT,
+                                 "attempted": False}]
+    wakes = [r for r in records() if r["kind"] == "wake"]
+    assert "crux:CR-1@2~1" in wakes[-1]["dm"]["reviews"], "the person hears of it"
 
 
 def test_a_follow_up_is_reviewed_once(tmp_path, monkeypatch, session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
-    src = Following()       # cannot resolve: the comment stays open and the change followed
+    src = Following()
     first_review(ws, monkeypatch, session, src)
     src.threads = []
     src.follow_threads = [follow_up(1)]
@@ -366,8 +307,8 @@ def test_a_resolve_kept_for_the_person_is_told_even_on_a_silent_clean_review(tmp
     ws = make_workspace(tmp_path, monkeypatch)
     path = ws / "Bots" / BOT / "bot.yaml"
     path.write_text(path.read_text(encoding="utf-8") + "review:\n  when_clean: silent\n", encoding="utf-8")
-    src = Resolving()
-    first_review(ws, monkeypatch, session, src, policy=HOLD)
+    src = Following()
+    first_review(ws, monkeypatch, session, src)
     src.threads = [change(rev=3)]
     session.answer = block(rev=3, view="looks-good", extra={"resolved": [{"ref": "r2p2", "why": "fixed"}]})
     assert wake(ws) == "done"
@@ -412,59 +353,3 @@ def test_a_comment_fixed_or_gone_is_followed_no_more(tmp_path, monkeypatch, sess
     assert review.settled_refs(folder, ["r2p2"]) == ["r2p2"]
     # no readable list: nothing settled
     assert review.settled_refs(tmp_path / "missing", ["r2p2"]) == []
-
-
-def test_a_blocking_comment_is_never_the_bots_to_resolve(tmp_path, monkeypatch, session, recall):
-    """What a review reads to judge a blocking comment (a reply, the change's files) is the
-    author's, and an unresolved blocking comment can hold a change from merging: under
-    resolve_review: auto the Bot still never resolves one; it is kept for the person, who
-    hears of it, on a follow-up and on a newer revision whose file changed alike."""
-    import asyncio
-
-    from core.bots import executor
-    from core.bots.definition import load_bot
-    from core.bots.policy import parse_policy
-    ws = make_workspace(tmp_path, monkeypatch)
-    src = Resolving()
-    first_review(ws, monkeypatch, session, src, severity="blocking")
-    assert review._blocking(records(), "crux:CR-1") == {"r2p1": False, "r2p2": True}
-    # a follow-up: a reply alone
-    src.threads = []
-    src.follow_threads = [follow_up(1)]
-    session.answer = block(rev=2, extra={"resolved": [{"ref": "r2p2", "why": "the author says it is fine"}]})
-    assert wake(ws) == "done"
-    (row,) = reviews()[-1]["resolved"]
-    assert row["result"] == "kept for you: the Bot never resolves a blocking comment itself"
-    assert row["attempted"] is False
-    wakes = [r for r in records() if r["kind"] == "wake"]
-    assert "crux:CR-1@2~1" in wakes[-1]["dm"]["reviews"]
-    # a newer revision whose file changed: kept too
-    src.follow_threads = []
-    src.threads = [change(rev=3)]
-    session.answer = block(rev=3, extra={"resolved": [{"ref": "r2p2", "why": "fixed"}]})
-    assert wake(ws) == "done"
-    assert src.resolve_calls == []
-    assert reviews()[-1]["resolved"][0]["result"].startswith("kept for you: the Bot never resolves")
-    # still open: the person resolves it, and it stays followed until then
-    assert review.open_refs(records(), "crux:CR-1") == ["r2p2"]
-    # a record from before blocking was recorded (a crash re-run, an old ledger): not known,
-    # so held; and the fetched comment's own importance 1 holds it too
-    legacy = [{"kind": "review", "stage": "drafted", "key": "crux:CR-9", "thread": "crux:CR-9@1",
-               "refs": ["r1p1", "r1p2"]}]
-    assert review._blocking(legacy, "crux:CR-9") == {"r1p1": None, "r1p2": None}
-    thread = change("CR-9", rev=2)
-    ctx = executor.WakeContext(bot_id=BOT, definition=load_bot(ws, BOT), policy=parse_policy(RESOLVE),
-                               workspace=ws, wake_id="w1", today=None, threads={thread.id: thread})
-    ctx.facts[thread.id] = {"work": "review"}
-    calls = len(src.resolve_calls)
-    rows = asyncio.run(review._resolve(ctx, thread, src, [{"ref": "r1p2", "why": "x"}],
-                                       facts=ctx.decision_facts(), record={}, records=legacy))
-    assert rows[0]["result"].startswith("kept for you") and len(src.resolve_calls) == calls
-    said = [{**legacy[0], "blocking_refs": []}]
-    rows = asyncio.run(review._resolve(ctx, thread, src, [{"ref": "r1p2", "why": "x"}],
-                                       facts=ctx.decision_facts(), record={}, records=said,
-                                       shown=[{"ref": "r1p2", "blocking": True}]))
-    assert rows[0]["result"].startswith("kept for you") and len(src.resolve_calls) == calls
-    rows = asyncio.run(review._resolve(ctx, thread, src, [{"ref": "r1p2", "why": "x"}],
-                                       facts=ctx.decision_facts(), record={}, records=said))
-    assert rows[0]["result"] == "resolved" and src.resolve_calls[-1] == ("crux:CR-9@2", ["r1p2"])

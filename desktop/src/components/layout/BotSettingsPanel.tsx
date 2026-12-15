@@ -9,30 +9,22 @@
  *    goal, its date and 修改, which opens the box.
  * 2. 运行 — the status, where it runs and why it is not working, Pause / Resume (when it
  *    could run); a review Bot's published comments folded under it (what stops it).
- * 3. 它能自己做什么 — one 自己做 / 先问我 switch per action of the policy (each click saves the
- *    policy with that one change), what always goes to the person (``escalate``), and the
- *    reply classes it may send itself (BotReplyClasses).
- * 4. 它审什么 — a review Bot's packages (folded) and its bar (ReviewBarLine).
- * 5. 它看什么 — the accepted inputs (each removable after a confirmation, never the last,
+ * 3. 它审什么 — a review Bot's packages (folded) and its bar (ReviewBarLine).
+ * 4. 它看什么 — the accepted inputs (each removable after a confirmation, never the last,
  *    never the Inbox Bot's Inbox), inputs named but not accepted, inputs it can add, when it
  *    wakes, and the people and projects it watches (each added or removed in place).
- * 6. 它能读什么 — the Brains and personal facts its policy reads.
- * 7. 它怎么做 — when the SOP was accepted; its text, scripts and method folded under 查看全文.
+ * 5. 它怎么做 — when the SOP was accepted; its text, scripts and method folded under 查看全文.
  *    When what is on disk differs from what was accepted (or nothing was), that is said and
  *    Accept stands out; else Accept is inside the fold.
- * 8. 高级 — the policy as JSON, for what the switches do not cover.
  * A changed Bot's records come first (what a confirm keeps), and an Inbox Bot's wakes last.
  * Every change goes through services/bots (the caller-checked Bot routes), via ``run``.
  *
  * @exports BotSettingsPanel
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { AxiosError } from 'axios';
-import { parseApiError } from '../../services/api';
-import { botsService, type BotCard, type BotDetail, type BotPolicy } from '../../services/bots';
+import { useEffect, useState, type ReactNode } from 'react';
+import { botsService, type BotCard, type BotDetail } from '../../services/bots';
 import { fmtTs } from './overlayShell';
-import { Hint, SectionLabel } from '../overlay';
-import { BotReplyClasses } from './BotReplyClasses';
+import { SectionLabel } from '../overlay';
 import { SandboxNote } from './BotDrafts';
 import { PublishedComments, ReviewBarLine, isReviewBot } from './BotsReview';
 import { placeLabel, statusReason, unmetWords, type T } from './botsText';
@@ -41,11 +33,6 @@ const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
 const field = 'rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 text-body';
 const chip = 'inline-flex items-center gap-1 rounded-full border border-[var(--color-border)] px-2.5 py-px text-small';
-
-function errorText(e: unknown): string {
-  const axiosLike = (e as { isAxiosError?: boolean })?.isAxiosError;
-  return axiosLike ? parseApiError(e as AxiosError).message : String((e as Error)?.message ?? e);
-}
 
 /** The colour of the status words in 运行 (the left list's dot, in words). */
 const STATE_VAR: Record<BotCard['status'], string> = {
@@ -65,23 +52,6 @@ function Row({ label, hint, testid, children }: { label: string; hint?: string; 
       </div>
       <div className="flex min-w-0 flex-col gap-2">{children}</div>
     </div>
-  );
-}
-
-/** 自己做 / 先问我 for one action. */
-function ModeSwitch({ action, mode, busy, onSet, t }: {
-  action: string; mode: 'auto' | 'person'; busy: boolean; onSet: (m: 'auto' | 'person') => void; t: T;
-}) {
-  return (
-    <span className="inline-flex overflow-hidden rounded-md border border-[var(--color-border)] text-small" role="group"
-      aria-label={t(`ui.BotSettings.act_${action}`, { defaultValue: action })} data-testid={`bot-act-${action}`} data-mode={mode}>
-      {(['auto', 'person'] as const).map((m) => (
-        <button key={m} type="button" aria-pressed={mode === m} disabled={busy || mode === m}
-          className={`px-2.5 py-0.5 ${mode === m ? 'bg-[color-mix(in_srgb,var(--color-text)_12%,transparent)] text-[var(--color-text)]' : muted}`}
-          data-testid={`bot-act-${action}-${m}`} onClick={() => onSet(m)}>
-          {t(`ui.BotSettings.mode_${m}`)}</button>
-      ))}
-    </span>
   );
 }
 
@@ -147,48 +117,15 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
 }) {
   const [goal, setGoal] = useState('');
   const [editingGoal, setEditingGoal] = useState(false);
-  const [policyText, setPolicyText] = useState('');
   const [removing, setRemoving] = useState<string | null>(null);
   const [showScope, setShowScope] = useState(false);
-  // the approved reply classes are changed by approve / demote (BotReplyClasses), not here:
-  // left out of what is saved, and the backend keeps them when a saved policy has none
-  const editable = useMemo<Omit<BotPolicy, 'auto_classes'> | null>(() => {
-    if (!bot.policy) return null;
-    const { auto_classes: _kept, ...rest } = bot.policy;
-    return rest;
-  }, [bot.policy]);
-  const storedPolicy = editable ? JSON.stringify(editable, null, 2) : '';
   // reset the editors only when the stored values change (a refetch builds new objects with
   // the same content, which must not wipe what the person is typing)
   useEffect(() => {
     setGoal(bot.goal?.said ?? '');
     setEditingGoal(false);
-    setPolicyText(storedPolicy);
     setRemoving(null);
-  }, [bot.id, bot.goal?.said, storedPolicy]);
-
-  const [policyNote, setPolicyNote] = useState<{ saved: true } | { error: string } | null>(null);
-  const savePolicyText = () => run(async () => {
-    setPolicyNote(null);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(policyText);
-    } catch {
-      setPolicyNote({ error: t('ui.BotsOverlay.policyNotJson') });
-      throw new Error(t('ui.BotsOverlay.policyNotJson'));
-    }
-    try {
-      await botsService.setPolicy(bot.id, parsed);
-    } catch (e) {
-      setPolicyNote({ error: t('ui.BotsOverlay.policyNotSaved', { reason: errorText(e) }) });
-      throw e;
-    }
-    setPolicyNote({ saved: true });
-  });
-  const setMode = (action: string, mode: 'auto' | 'person') => {
-    if (!editable) return;
-    void run(() => botsService.setPolicy(bot.id, { ...editable, act: { ...editable.act, [action]: mode } }));
-  };
+  }, [bot.id, bot.goal?.said]);
 
   const noGoal = !bot.goal;
   const goalChanged = goal.trim() !== (bot.goal?.said ?? '').trim();
@@ -208,9 +145,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
   const sopDiffers = !!current?.sop.sha && !!bot.accepted.sop_sha && current.sop.sha !== bot.accepted.sop_sha;
   const scriptsDiffer = (current?.scripts ?? []).some((s) => !!s.sha && bot.accepted.scripts[s.measure] !== s.sha);
   const needsAccept = !!current && (!bot.accepted.at || sopDiffers || scriptsDiffer);
-  const act = editable ? Object.entries(editable.act) : [];
-  const brains = bot.policy?.read.brains;
-  const personal = bot.policy?.read.personal ?? [];
   const review = isReviewBot(bot);
   const scope = bot.review_scope ?? [];
   const watch = { people: bot.watch?.people ?? [], projects: bot.watch?.projects ?? [] };
@@ -335,28 +269,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
         )}
       </Row>
 
-      <Row label={t('ui.BotSettings.mayDo')} hint={t('ui.BotSettings.mayDoHint')} testid="bot-policy">
-        {editable ? (
-          <>
-            <div className="grid max-w-xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2" data-testid="bot-acts">
-              {act.map(([a, mode]) => (
-                <div key={a} className="contents">
-                  <span className="text-body">{t(`ui.BotSettings.act_${a}`, { defaultValue: a })}</span>
-                  <ModeSwitch action={a} mode={mode} busy={busy} onSet={(m) => setMode(a, m)} t={t} />
-                </div>
-              ))}
-            </div>
-            {editable.escalate.length > 0 && (
-              <span className={`text-small ${muted}`} data-testid="bot-escalate">{t('ui.BotSettings.alwaysAsks', {
-                items: editable.escalate.map((e) => t(`ui.BotSettings.escalate_${e}`, { defaultValue: e })).join(t('ui.BotSettings.listSep')),
-              })}</span>
-            )}
-          </>
-        ) : <Hint>{t('ui.BotsOverlay.noPolicy')}</Hint>}
-        <BotReplyClasses classes={bot.reply_classes} sends={bot.auto_sends} busy={busy}
-          onDemote={(classId, why, send) => { void run(() => botsService.demoteClass(bot.id, classId, why, send)); }} />
-      </Row>
-
       {review && (
         <Row label={t('ui.BotSettings.reviews')} testid="bot-settings-review">
           <span className="flex items-center gap-2 text-body">
@@ -425,23 +337,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
         </div>
       </Row>
 
-      {bot.policy && (
-        <Row label={t('ui.BotSettings.mayRead')} testid="bot-settings-read">
-          <span className={`text-small ${muted}`}>{t('ui.BotSettings.brains')}</span>
-          <div className="flex flex-wrap gap-1.5" data-testid="bot-read-brains">
-            {brains === 'all' ? <span className={chip}>{t('ui.BotSettings.allBrains')}</span>
-              : (brains ?? []).length ? (brains as string[]).map((b) => <span key={b} className={chip}>{b}</span>)
-                : <span className={`text-small ${muted}`}>{t('ui.BotSettings.none')}</span>}
-          </div>
-          <span className={`text-small ${muted}`}>{t('ui.BotSettings.personal')}</span>
-          <div className="flex flex-wrap gap-1.5" data-testid="bot-read-personal">
-            {personal.length ? personal.map((p) => (
-              <span key={p} className={chip}>{t(`ui.BotSettings.personal_${p}`, { defaultValue: p })}</span>
-            )) : <span className={`text-small ${muted}`}>{t('ui.BotSettings.none')}</span>}
-          </div>
-        </Row>
-      )}
-
       <Row label={t('ui.BotSettings.how')} hint={t('ui.BotSettings.howHint')} testid="bot-accepted">
         <span className="text-body">
           {bot.accepted.at ? t('ui.BotsOverlay.acceptedAt', { time: fmtTs(bot.accepted.at) }) : t('ui.BotsOverlay.notAccepted')}
@@ -475,21 +370,6 @@ export function BotSettingsPanel({ bot, busy, run, goalRef, verdict, canPause, i
       </Row>
 
       {wakes && <div className="border-b border-[var(--color-border)] py-4">{wakes}</div>}
-
-      <Row label={t('ui.BotSettings.advanced')} testid="bot-advanced">
-        <details data-testid="bot-policy-advanced">
-          <summary className={`cursor-pointer text-small ${muted}`}>{t('ui.BotSettings.policyJson')}</summary>
-          <div className="flex flex-col gap-2 pt-2">
-            <textarea className={`${field} font-mono text-small`} rows={10} value={policyText}
-              onChange={(e) => setPolicyText(e.target.value)} aria-label={t('ui.BotsOverlay.policy')} data-testid="bot-policy-input" />
-            <button type="button" className="btn-sm btn-ghost self-start" disabled={busy || !policyText.trim()} data-testid="bot-policy-save"
-              onClick={() => { void savePolicyText(); }}>{t('ui.BotsOverlay.savePolicy')}</button>
-            {policyNote && ('error' in policyNote
-              ? <span className="text-small text-[var(--color-status-error)]" data-testid="bot-policy-note">{policyNote.error}</span>
-              : <span className={`text-small ${muted}`} data-testid="bot-policy-note">{t('ui.BotsOverlay.policySaved')}</span>)}
-          </div>
-        </details>
-      </Row>
     </div>
   );
 }

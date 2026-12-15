@@ -2,12 +2,12 @@
 docs/design/2026-11-27-bots.md §7, B4).
 
 Questions: (1) does the task a delegated research sends carry only the structured facts
-and the internal-ok Brains: no message text, no thread title, no participant name, no
-personal fact, no goal or SOP, no unit, id or name of an owner-only Brain (asserted on
-the dispatch's own arguments, through a whole wake); (2) do the notes and actions that
-come back get decided and drafted at home, and is the run accepted; (3) does a delegation
-no place takes fall back to research at home, and say so in the ledger; (4) does a
-delegated run that ends without an answer fail the wake, as a local research does?
+and the group's Brains with their units: no message text, no thread title, no participant
+name, no personal fact, no goal or SOP (asserted on the dispatch's own arguments, through
+a whole wake); (2) do the notes and actions that come back get decided and drafted at
+home, and is the run accepted; (3) does a delegation no place takes, or a group naming no
+Brain, fall back to research at home, and say so in the ledger; (4) does a delegated run
+that ends without an answer fail the wake, as a local research does?
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from datetime import date
 import pytest
 
 from core import swarm_out, swarm_out_results, swarm_out_settle, task_spec
-from core.bots import delegate, ledger, runner, store
+from core.bots import delegate, ledger, runner
 from core.bots.inputs import PersonalFact
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT, FakeUnit
@@ -27,7 +27,7 @@ TODAY = date(2026, 11, 27)
 RAW = "PRIVATE-MESSAGE-BODY: can you send the Acme pricing sheet?"
 PERSONAL_TEXT = "PERSONAL-FACT: you wrote to Priya 6 times"
 GOAL = "Nobody who needs my reply is missed."
-OWNER_ONLY_UNIT = "Beta's private margin is 41 percent."
+BETA_UNIT = "Beta's margin is 41 percent."
 
 
 @pytest.fixture(autouse=True)
@@ -40,13 +40,12 @@ def _setup(tmp_path, monkeypatch, places="[elastic, cloud-desktop:dev-dsk]", com
     ws = bf.make_workspace(tmp_path, monkeypatch,
                            runtime_more=f"  delegate:\n    research: {places}\n")
     bf.ready_bot(ws)
-    store.set_brain_visibility(ws, "Alpha", "internal-ok")          # Beta stays owner-only
     adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(
         threads=[bf.thread("t1", text=RAW)],
         personal=[PersonalFact("counterpart-history", "u-priya", PERSONAL_TEXT)]))
     bf.install_recall(monkeypatch, {
         "Alpha": [FakeUnit("a1a1a1a1", str(ws / "Projects/Alpha/TECH.md"), 3, "Alpha launches 12-02.")],
-        "Beta": [FakeUnit("b2b2b2b2", str(ws / "Projects/Beta/TECH.md"), 7, OWNER_ONLY_UNIT)]})
+        "Beta": [FakeUnit("b2b2b2b2", str(ws / "Projects/Beta/TECH.md"), 7, BETA_UNIT)]})
     bf.install_reader(monkeypatch, {"projects": ["Alpha", "Beta"], "people": ["u-priya"],
                                     "ask_kind": "review", "due": "2026-11-28", "needs_reply": True,
                                     "commitments": list(commitments)})
@@ -96,13 +95,14 @@ def _last_wake():
 
 ANSWER = bf.actions_block([{"action": "draft_reply", "thread": "t1", "args": {}}],
                           [{"thread": "t1", "text": "Alpha launches on 12-02.", "brain": "Alpha", "unit": "a1a1a1a1"},
-                           {"thread": "t1", "text": "a margin", "brain": "Beta", "unit": "b2b2b2b2"}])
+                           {"thread": "t1", "text": "a margin", "brain": "Beta", "unit": "b2b2b2b2"},
+                           {"thread": "t1", "text": "a forged one", "brain": "Gamma", "unit": "c3c3c3c3"}])
 
 
-def test_payload_has_no_raw_text_personal_or_owner_only(tmp_path, monkeypatch):
+def test_payload_has_no_raw_text_or_personal_facts(tmp_path, monkeypatch):
     # a commitment the reader wrote in the message's own words (or an injected line made it)
     ws, _adapter = _setup(tmp_path, monkeypatch, commitments=[
-        {"to": "u-priya", "what": f"{RAW} {OWNER_ONLY_UNIT}", "due": "2026-11-28"}])
+        {"to": "u-priya", "what": RAW, "due": "2026-11-28"}])
     fake = Dispatch(monkeypatch, report=ANSWER)
     local = bf.install_research(monkeypatch, "should not run")
     assert _wake(ws) == "done"
@@ -110,30 +110,30 @@ def test_payload_has_no_raw_text_personal_or_owner_only(tmp_path, monkeypatch):
     (call,) = fake.calls
     sent = json.dumps(call, ensure_ascii=False)        # every argument of the dispatch
     sop = (ws / "Bots" / BOT / "SOP.md").read_text(encoding="utf-8").strip()
-    for never in (RAW, "Thread t1", "Priya", PERSONAL_TEXT, "counterpart-history", GOAL, sop,
-                  "Beta", "b2b2b2b2", OWNER_ONLY_UNIT, "owner-only"):
+    for never in (RAW, "Thread t1", "Priya", PERSONAL_TEXT, "counterpart-history", GOAL, sop):
         assert never not in sent, never
-    # what travels: the facts and the internal-ok Brain's units, under that Brain
+    # what travels: the facts and the group's Brains' units, under the first Brain
     assert call["brain"] == "Alpha" and call["hive_ref"] == "elastic-1"
     assert '"ask_kind": "review"' in call["task"] and '"u-priya"' in call["task"]
     assert '"due": "2026-11-28"' in call["task"], "a commitment travels as who and when only"
     assert "[Brain Alpha · unit a1a1a1a1]" in call["task"] and "Alpha launches 12-02." in call["task"]
+    assert "[Brain Beta · unit b2b2b2b2]" in call["task"] and BETA_UNIT in call["task"]
     assert call["returns"] == "answer" and call["execution"] == "native" and call["origin"] == f"bot:{BOT}"
 
 
 def test_payload_filter_is_pure_and_allowlisted():
     from core.bots.research import Group
     t = bf.thread("t1", text=RAW)
-    group = Group(brains=("Alpha", "Beta"), external=False, threads=[t])
+    group = Group(brains=("Alpha", "Beta"), threads=[t])
     facts = {"t1": {"projects": ["Alpha", "Beta"], "people": ["u-priya"], "ask_kind": "review",
                     "due": "", "needs_reply": True, "commitments": [], "summary": RAW, "title": "x"}}
-    units = [{"brain": "Alpha", "unit": "a1", "visibility": "internal-ok", "text": "ok"},
-             {"brain": "Beta", "unit": "b2", "visibility": "owner-only", "text": OWNER_ONLY_UNIT},
-             {"brain": "Alpha", "unit": "a2", "visibility": "owner-only", "text": "marked owner-only"}]
+    units = [{"brain": "Alpha", "unit": "a1", "text": "ok"},
+             {"brain": "Beta", "unit": "b2", "text": BETA_UNIT},
+             {"brain": "Alpha", "unit": "a2", "text": "also Alpha"}]
     data = delegate.payload(group, facts, units, ("Alpha",))
     assert set(data["threads"]["t1"]) == {*delegate.FACT_KEYS, "external_or_public"}
     assert data["threads"]["t1"]["projects"] == ["Alpha"]
-    assert [u["unit"] for u in data["units"]] == ["a1"] and data["brains"] == ["Alpha"]
+    assert [u["unit"] for u in data["units"]] == ["a1", "a2"] and data["brains"] == ["Alpha"]
     # units go whole or not at all to fit a Swarm Out task
     big = {**data, "units": [{"brain": "Alpha", "unit": f"u{i}", "text": "x" * 3000} for i in range(10)]}
     fitted = delegate.fit(big, swarm_out.MAX_TASK_CHARS)
@@ -150,12 +150,13 @@ def test_delegated_research_notes_come_back(tmp_path, monkeypatch):
     ((tid, notes),) = adapter.drafts
     assert tid == "t1"
     assert [(n.text, n.brain, n.unit) for n in notes] == [("Alpha launches on 12-02.", "Alpha", "a1a1a1a1"),
-                                                           ("a margin", "", "")]
+                                                           ("a margin", "Beta", "b2b2b2b2"),
+                                                           ("a forged one", "", "")]
     rec = _last_wake()
     assert rec["research_at"] == [{"group": 0, "ran_at": "elastic", "location": "elastic-1",
                                    "dispatch_id": "d1", "tried": []}]
     assert [a["verdict"] for a in rec["actions"]] == ["allow"]
-    assert {(u["brain"], u["visibility"]) for u in rec["context"]["units"]} == {("Alpha", "internal-ok")}
+    assert {u["brain"] for u in rec["context"]["units"]} == {"Alpha", "Beta"}
     assert rec["context"]["sessions"] == ["d1"] and rec["context"]["personal"] == []
     # the Bot accepted its run's answer, so the run settles
     assert fake.verdicts == [("d1", "pass", "the Bot took the research notes", "2026-11-27T09:30:00Z")]
@@ -169,7 +170,7 @@ def test_failed_placement_falls_back_home_in_ledger(tmp_path, monkeypatch):
     assert _wake(ws) == "done"
     assert [c["hive_ref"] for c in fake.calls] == ["elastic-1", "dev-dsk"]     # each place, in order
     assert len(local) == 1, "research ran at home"
-    assert PERSONAL_TEXT in local[0].message, "at home it has what the policy reads"
+    assert PERSONAL_TEXT in local[0].message, "at home it has the person's own facts"
     rec = _last_wake()
     (row,) = rec["research_at"]
     assert row["ran_at"] == "local" and row["fell_back"] is True
@@ -179,15 +180,16 @@ def test_failed_placement_falls_back_home_in_ledger(tmp_path, monkeypatch):
     assert adapter.drafts and rec["outcome"] == "done"
 
 
-def test_no_internal_ok_brain_falls_back_without_sending(tmp_path, monkeypatch):
+def test_a_group_naming_no_brain_falls_back_without_sending(tmp_path, monkeypatch):
     ws, _adapter = _setup(tmp_path, monkeypatch)
-    store.set_brain_visibility(ws, "Alpha", "owner-only")
+    bf.install_reader(monkeypatch, {"projects": [], "people": ["u-priya"], "ask_kind": "review",
+                                    "due": "", "needs_reply": True, "commitments": []})
     fake = Dispatch(monkeypatch, report=ANSWER)
     local = bf.install_research(monkeypatch, bf.actions_block([]))
     assert _wake(ws) == "done"
     assert fake.calls == [] and len(local) == 1
     (row,) = _last_wake()["research_at"]
-    assert row["fell_back"] is True and "internal-ok" in row["why"]
+    assert row["fell_back"] is True and row["why"] == "it names no Brain to send the task under"
 
 
 def test_following_a_sent_research_that_breaks_fails_the_wake(tmp_path, monkeypatch):
@@ -248,7 +250,7 @@ def test_a_delegated_research_carries_no_open_loop_and_no_input_facts(tmp_path, 
     for never in (LOOP_WHAT, LOOP_TITLE, "p-1", "p-2", "Secretname", '"lane"', '"input"'):
         assert never not in sent, never
     assert _last_wake()["research_at"][0]["ran_at"] == "elastic"
-    # a fallback home: the local research sees the loops (an internal group: all of them)
+    # a fallback home: the local research sees the loops (all of them)
     fake = Dispatch(monkeypatch, refuse=("elastic-1", "dev-dsk"))
     local = bf.install_research(monkeypatch, bf.actions_block([]))
     assert _wake(ws) == "done"

@@ -60,7 +60,7 @@ env:
 start_states:
   home: {setup: [[curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]]}
   # a new user's Inbox Bot, made from its template as connecting the first conversation
-  # channel makes it (core/bots/templates.seed_inbox_bot): policy and SOP set, no goal yet
+  # channel makes it (core/bots/templates.seed_inbox_bot): SOP accepted, no goal yet
   inbox-bot:
     setup:
       - [curl, -sf, -X, PUT, "http://127.0.0.1:{port.api}/api/system/onboarding-complete"]

@@ -28,7 +28,7 @@ export function placeLabel(place: string | null | undefined, t: T): string {
 }
 
 /** The status codes the page translates (core/bots/runner.STATUS_CODES). */
-export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unchecked', 'changed', 'no_policy',
+export const KNOWN_STATUS_CODES = ['draft', 'definition_problems', 'records_unchecked', 'changed',
   'no_sop', 'no_method', 'home_checking', 'home_unavailable', 'home_cannot', 'paused', 'connecting',
   'online', 'working', 'offline', 'no_input'] as const;
 /** The unmet-need codes of a home check (core/bots/runtime); `personal_channels:<kind>` aside. */

@@ -4,18 +4,15 @@
  *
  * Invariants under test, against a mocked Bots service:
  *   - the left list ends with "＋ Add a Bot", which lists the templates: what each does,
- *     its inputs (ready or not), whether it is added, and where its policy is looser than
- *     the strictest; an added one offers no Add;
+ *     its inputs (ready or not) and whether it is added; an added one offers no Add;
  *   - Add makes a draft through its route and opens it;
  *   - a draft is listed as a draft, and its page is the enable form, no tabs: the goal to
- *     type, the inputs and triggers, the policy with every loosened line marked, the SOP and
- *     each script whole; Enable sends the form's policy, goal and the hashes shown;
+ *     type, the inputs and triggers, the SOP and each script whole; Enable sends the form's
+ *     goal and the hashes shown;
  *   - a draft with problems lists them and offers no Enable; an empty goal cannot be sent;
  *   - a chat draft (§8 test 14) offers its goal only when it checked against the person's
  *     message, says so, and sends it as `goal_from: 'chat'` (edited: 'typed'); one that did
  *     not check starts empty with the reason, and sends what the person typed.
- *   - the owner-only Brains the policy being edited reads are listed, each with an unticked
- *     box (none: no list); Enable sends only the ticked ones still read, as internal-ok.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
@@ -46,18 +43,14 @@ const card = (d: Partial<BotCard> & { id: string }): BotCard => ({
 });
 const TEMPLATES: BotTemplate[] = [
   { id: 'inbox', name: 'Inbox Bot', keeps: 'everyone waiting on you gets an answer', inputs: [{ kind: 'inbox', ready: true }],
-    measures: [], added: true, loosened: ['act.draft_reply: auto'] },
+    measures: [], added: true },
   { id: 'meeting-prep', name: 'Meeting prep', keeps: 'you walk into every meeting prepared',
-    inputs: [{ kind: 'calendar', ready: false }], measures: ['agenda_ready'], added: false, loosened: ['act.create_todo: auto'] },
+    inputs: [{ kind: 'calendar', ready: false }], measures: ['agenda_ready'], added: false },
 ];
-const POLICY = { read: { brains: [], personal: [] }, act: { create_todo: 'auto', send_reply: 'person' },
-  escalate: ['only-person-can-decide', 'policy-change-request'] };
 const VIEW: DraftView = {
   draft: { made_by: 'template' }, problems: [], definition: 'name: Meeting prep\n', definition_sha: 'def-sha', inputs: ['calendar'],
   triggers: [{ kind: 'timer', value: '07:45' }], sop: { text: '# Meeting prep\nList what you need to know.', sha: 'sop-sha' },
   scripts: [{ measure: 'agenda_ready', code: "print('1')", sha: 'script-sha' }],
-  proposed_policy: POLICY as unknown as DraftView['proposed_policy'],
-  strictest: POLICY as unknown as DraftView['strictest'], loosened: ['act.create_todo: auto'],
 };
 
 function renderBots() {
@@ -84,7 +77,6 @@ describe('adding a Bot from a template', () => {
     const meet = within(pane).getByTestId('bot-template-meeting-prep');
     expect(meet.textContent).toContain('you walk into every meeting prepared');
     expect(within(meet).getByTestId('bot-template-input-calendar').getAttribute('data-ready')).toBe('false');
-    expect(meet.textContent).toContain('act.create_todo: auto');
     bots.list.mockResolvedValue([card({ id: 'mail-bot', name: 'Mail Bot' }),
       card({ id: 'meeting-prep', name: 'Meeting prep', status: 'not_started', draft: true })]);
     fireEvent.click(within(meet).getByTestId('bot-template-add-meeting-prep'));
@@ -97,47 +89,7 @@ describe('adding a Bot from a template', () => {
 describe('enabling a draft', () => {
   const draftCard = card({ id: 'meeting-prep', name: 'Meeting prep', status: 'not_started', draft: true });
 
-  it('lists only the owner-only Brains its policy reads, unticked, and sends the ticked ones', async () => {
-    const reads = { ...POLICY, read: { brains: ['Alpha', 'Beta'], personal: [] } };
-    bots.list.mockResolvedValue([draftCard]);
-    bots.draft.mockResolvedValue({ ...VIEW, proposed_policy: reads as unknown as DraftView['proposed_policy'],
-      brain_visibility: { Alpha: 'owner-only', Beta: 'internal-ok', Gamma: 'owner-only', Delta: 'owner-only' } });
-    bots.enable.mockResolvedValue(undefined);
-    renderBots();
-    const page = await screen.findByTestId('bot-draft-meeting-prep');
-    // Beta is marked for the organisation already; Gamma and Delta are not read
-    const list = within(page).getByTestId('bot-draft-brains');
-    expect(within(list).getAllByRole('checkbox')).toHaveLength(1);
-    const alpha = within(list).getByTestId('bot-draft-brain-let-Alpha') as HTMLInputElement;
-    expect(alpha.checked).toBe(false);
-    expect(within(list).getByTestId('bot-draft-brain-Alpha').textContent)
-      .toContain('let this Bot use it for people inside your organisation');
-    // the list follows the policy being edited: every Brain, then none
-    const editor = within(page).getByTestId('bot-draft-policy-input');
-    fireEvent.change(editor, { target: { value: JSON.stringify({ ...reads, read: { brains: 'all', personal: [] } }) } });
-    expect(within(page).getAllByRole('checkbox').map((c) => c.getAttribute('data-testid')))
-      .toEqual(['bot-draft-brain-let-Alpha', 'bot-draft-brain-let-Delta', 'bot-draft-brain-let-Gamma']);
-    fireEvent.change(editor, { target: { value: JSON.stringify(POLICY) } });
-    expect(within(page).queryByTestId('bot-draft-brains')).toBeNull();
-    // unticked: Enable sends no marks
-    fireEvent.change(editor, { target: { value: JSON.stringify(reads) } });
-    fireEvent.change(within(page).getByTestId('bot-draft-goal'), { target: { value: 'I walk into every meeting prepared.' } });
-    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
-    await waitFor(() => expect(bots.enable).toHaveBeenCalledTimes(1));
-    expect(bots.enable.mock.calls[0][1]).not.toHaveProperty('brain_visibility');
-    // ticked: Enable sends it as internal-ok
-    fireEvent.click(within(page).getByTestId('bot-draft-brain-let-Alpha'));
-    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
-    await waitFor(() => expect(bots.enable).toHaveBeenCalledTimes(2));
-    expect(bots.enable.mock.calls[1][1]).toMatchObject({ policy: reads, brain_visibility: { Alpha: 'internal-ok' } });
-    // a ticked Brain the edited policy no longer reads is not sent
-    fireEvent.change(editor, { target: { value: JSON.stringify(POLICY) } });
-    fireEvent.click(within(page).getByTestId('bot-draft-enable'));
-    await waitFor(() => expect(bots.enable).toHaveBeenCalledTimes(3));
-    expect(bots.enable.mock.calls[2][1]).not.toHaveProperty('brain_visibility');
-  });
-
-  it('shows everything, marks what is looser than the strictest, and sends what was shown', async () => {
+  it('shows everything and sends what was shown', async () => {
     bots.list.mockResolvedValue([draftCard]);
     bots.draft.mockResolvedValue(VIEW);
     bots.enable.mockResolvedValue(undefined);
@@ -148,26 +100,15 @@ describe('enabling a draft', () => {
     expect(within(page).getByTestId('bot-draft-sop').textContent).toContain('List what you need to know.');
     expect(within(page).getByTestId('bot-draft-script-agenda_ready').textContent).toContain("print('1')");
     expect(within(page).getByTestId('bot-draft-inputs').textContent).toContain('Calendar');
-    const loose = within(page).getAllByTestId('bot-draft-loosened');
-    expect(loose.map((x) => x.textContent)).toEqual(['act.create_todo: auto']);
     const enable = within(page).getByTestId('bot-draft-enable') as HTMLButtonElement;
     // no goal yet is no missing setting: left empty, it works to its default goal
     expect(enable.disabled).toBe(false);
     expect(within(page).getByText(/Leave it empty and it works to its default goal/)).toBeTruthy();
     fireEvent.change(within(page).getByTestId('bot-draft-goal'), { target: { value: 'I walk into every meeting prepared.' } });
     expect(enable.disabled).toBe(false);
-    // the table follows the policy being edited; a policy that is not JSON cannot be sent
-    const editor = within(page).getByTestId('bot-draft-policy-input');
-    fireEvent.change(editor, { target: { value: JSON.stringify({ ...POLICY, act: { create_todo: 'person', send_reply: 'person' } }) } });
-    expect(within(page).getByTestId('bot-draft-act-create_todo').textContent).toContain('prepares it for you');
-    expect(page.textContent).toContain('in the proposed policy');
-    fireEvent.change(editor, { target: { value: '{ not json' } });
-    expect(enable.disabled).toBe(true);
-    expect(within(page).getByTestId('bot-draft-policy-invalid')).toBeTruthy();
-    fireEvent.change(editor, { target: { value: JSON.stringify(POLICY, null, 2) } });
     fireEvent.click(enable);
     await waitFor(() => expect(bots.enable).toHaveBeenCalledWith('meeting-prep', {
-      policy: POLICY, goal: 'I walk into every meeting prepared.', sop_sha: 'sop-sha', scripts: { agenda_ready: 'script-sha' },
+      goal: 'I walk into every meeting prepared.', sop_sha: 'sop-sha', scripts: { agenda_ready: 'script-sha' },
       goal_from: 'typed', definition_sha: 'def-sha',
     }));
   });

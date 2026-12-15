@@ -517,14 +517,14 @@ def _bots(monkeypatch, tmp_path, *, esc=0, changed=(), streak=0, unhealthy=()):
 
 def bots(mp, tmp):
     from core.bots import ledger
-    return _bots(mp, tmp, esc=1, changed=["policy", "goal"], streak=ledger.FAILURE_STREAK,
+    return _bots(mp, tmp, esc=1, changed=["goal"], streak=ledger.FAILURE_STREAK,
                  unhealthy=[{"kind": "slack", "source": "workspace-a", "fix": "sign in again",
                              "why": "token expired", "at": RECENT},
                             {"kind": "slack", "source": "", "fix": "", "why": "", "at": None}])
 
 
 def bots_more(mp, tmp):
-    return _bots(mp, tmp, esc=3, changed=["accepted", "state", "watch", "definition", "visibility"])
+    return _bots(mp, tmp, esc=3, changed=["accepted", "state", "watch", "definition"])
 
 
 # ── CDF ──────────────────────────────────────────────────────────────────────

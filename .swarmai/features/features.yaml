@@ -334,7 +334,6 @@ features:
       - desktop/src/components/layout/BotsOverlay.tsx
       - desktop/src/components/layout/BotDrafts.tsx
       - desktop/src/components/layout/BotOpenLoops.tsx
-      - desktop/src/components/layout/BotReplyClasses.tsx
       - desktop/src/components/layout/botsText.ts
     spec: specs/bots-inbox-bot-goal-r4wk.spec.ts
   - id: bots-review-work-page-t6vn

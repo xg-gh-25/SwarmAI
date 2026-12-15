@@ -14,8 +14,7 @@ import pytest
 
 from core.bots import dm, executor
 from core.bots.definition import load_bot
-from core.bots.policy import parse_policy
-from tests.bots_fixtures import BOT, POLICY, make_workspace, thread
+from tests.bots_fixtures import BOT, make_workspace, thread
 
 
 def test_open_link_forms():
@@ -49,16 +48,14 @@ def test_wake_message_links_carry_item(tmp_path, monkeypatch, owner):
     without = thread("t2")
     # only to know (no reply waits): its item is not where the app would look for it
     to_know = replace(thread("t4"), ref={"item_id": "it_00000000000000c3"})
-    # the Bot replied itself: sent, nothing waits in the Inbox
-    auto = replace(thread("t5"), ref={"item_id": "it_00000000000000d4"})
     ctx = executor.WakeContext(
-        bot_id=BOT, definition=load_bot(ws, BOT), policy=parse_policy(POLICY), workspace=ws,
+        bot_id=BOT, definition=load_bot(ws, BOT), workspace=ws,
         wake_id="w1", today=date(2026, 11, 27),
-        threads={"t1": with_item, "t2": without, "t4": to_know, "t5": auto},
+        threads={"t1": with_item, "t2": without, "t4": to_know},
         facts={"t1": {"needs_reply": True, "ask_kind": "review"},
                "t2": {"needs_reply": True, "ask_kind": "question"},
                "t4": {"needs_reply": False, "ask_kind": "fyi"}},
-        notify=["t1", "t2", "t4"], auto_sent=["t5"],
+        notify=["t1", "t2", "t4"],
         digest={"kind": "morning", "day": "2026-11-27",
                 "items": [SimpleNamespace(thread="t3", who="Sam", reason="", due="", action="reply",
                                           reply_item="it_00000000000000b2", title="", at=""),
@@ -74,7 +71,6 @@ def test_wake_message_links_carry_item(tmp_path, monkeypatch, owner):
     assert dm.open_link(BOT, "t2") in links, "no item: the thread only"
     # a line about no waiting reply opens the Bot's work page, never an item
     assert dm.open_link(BOT, "t4") in links, "only to know"
-    assert dm.open_link(BOT, "t5") in links, "replied automatically: sent already"
     assert dm.open_link(BOT, "t6") in links, "a digest line to look at"
-    assert not any(i in " ".join(links) for i in ("it_00000000000000c3", "it_00000000000000d4", "it_00000000000000e5"))
+    assert not any(i in " ".join(links) for i in ("it_00000000000000c3", "it_00000000000000e5"))
     assert "page=work&item=it_00000000000000a1" in message.text.replace("&amp;", "&")

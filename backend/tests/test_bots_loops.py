@@ -307,23 +307,6 @@ def test_due_commitment_reminds_without_a_draft(bot, monkeypatch):
     assert len(sent) == 1 and len(records("remind")) == 1
 
 
-def test_a_policy_that_keeps_notify_for_the_person_sends_nothing(bot, monkeypatch):
-    from core.bots import store
-    ws, adapter, sent = bot
-    policy = json.loads(json.dumps(bf.POLICY))
-    policy["act"]["notify_self"] = "person"
-    del policy["act"]["draft_reply"]
-    store.set_policy(BOT, policy)
-    own_reader(monkeypatch, QUESTION)
-    note_own("Is the launch plan approved?", MON_10)
-    asyncio.run(wake(ws, MON_10 + timedelta(minutes=5)))
-    asyncio.run(wake(ws, datetime(2026, 12, 3, 9, 0, tzinfo=LOCAL)))
-    assert sent == [] and adapter.drafts == []
-    [remind] = records("remind")
-    assert [(a["action"], a["verdict"]) for a in remind["actions"]] == \
-        [("notify_self", "hold"), ("draft_reply", "refuse")]
-
-
 def test_working_seconds_counts_weekdays_only():
     fri_15 = datetime(2026, 12, 4, 15, 0, tzinfo=LOCAL)
     assert loops.working_seconds(fri_15, fri_15 + timedelta(days=3)) == 24 * 3600   # Fri 9 h + Mon 15 h
@@ -596,26 +579,6 @@ def test_unknown_recipient_class_counts_as_external(bot, monkeypatch):
     assert loops.loop_thread(loop).external, "the adapter is told: treat it as external"
 
 
-def test_research_for_an_external_thread_sees_no_private_loop(bot, monkeypatch):
-    ws, adapter, _sent = bot
-    own_reader(monkeypatch, {"ask_kind": "notice", "asked": "", "done": [],
-                             "commitments": [{"to": "U_PRIYA", "what": "send Priya the reorg list",
-                                              "due": ""}]})
-    note_own("I'll send you the reorg list", MON_10)
-    asyncio.run(wake(ws, MON_10 + timedelta(minutes=5)))
-    adapter.threads = [bf.thread("t-acme", external=True, text="Any news?")]
-    bf.install_reader(monkeypatch, {"projects": [], "people": [], "ask_kind": "question", "due": "",
-                                    "needs_reply": True, "commitments": []})
-    calls = bf.install_research(monkeypatch, bf.actions_block([]))
-    asyncio.run(wake(ws, MON_10 + timedelta(minutes=30)))
-    assert len(calls) == 1 and "reorg list" not in calls[0].message
-    # an internal thread's research still sees it
-    adapter.threads = [bf.thread("t-team", text="Status?")]
-    calls = bf.install_research(monkeypatch, bf.actions_block([]))
-    asyncio.run(wake(ws, MON_10 + timedelta(minutes=40)))
-    assert len(calls) == 1 and "reorg list" in calls[0].message
-
-
 def test_with_no_delivery_set_up_the_reminder_is_not_done(bot, monkeypatch):
     ws, adapter, sent = bot
     monkeypatch.setattr(dm, "_delivery", None)
@@ -660,25 +623,6 @@ def test_a_loop_only_wake_sends_exactly_one_message(bot, monkeypatch):
     assert all(r["actions"][0]["result"] == "sent to you" for r in records("remind"))
     assert len(adapter.drafts) == 1, "the waiting loop's follow-up draft, after the message"
     assert "→ follow up (a draft follows in SwarmAI)" in message.text
-
-
-def test_the_waiting_line_promises_no_draft_the_policy_does_not_allow(bot, monkeypatch):
-    from core.bots import store
-    ws, adapter, sent = bot
-    policy = json.loads(json.dumps(bf.POLICY))
-    del policy["act"]["draft_reply"]
-    store.set_policy(BOT, policy)
-    own_reader(monkeypatch, QUESTION)
-    note_own("Is the launch plan approved?", MON_10)
-    asyncio.run(wake(ws, MON_10 + timedelta(minutes=5)))
-    asyncio.run(wake(ws, datetime(2026, 12, 3, 9, 0, tzinfo=LOCAL)))
-    [message] = sent
-    assert "waiting for an answer" in message.text and "→ follow up" in message.text
-    assert "draft" not in message.text, "no draft is made, so the line promises none"
-    assert adapter.drafts == []
-    [remind] = records("remind")
-    assert [(a["action"], a["verdict"]) for a in remind["actions"]] == \
-        [("notify_self", "allow"), ("draft_reply", "refuse")]
 
 
 def test_a_reminder_with_no_room_in_the_message_is_not_done(bot):

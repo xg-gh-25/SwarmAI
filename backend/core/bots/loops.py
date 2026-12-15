@@ -35,7 +35,7 @@ reminder a day: one ``notify_self`` for all the loops due in the wake, each loop
 the wake's one message to the person (``executor.send_wake_message``, ``core.bots.dm``:
 fields and a link only) and, for each ``waiting`` loop, a follow-up draft through the
 input adapter's ``draft_reply`` (the person sends it), made after that message. Each is
-decided by the policy (``policy.decide``); a ``remind`` ledger record per attempt, written
+decided by ``actions.decide``; a ``remind`` ledger record per attempt, written
 after the message (``executor.settle_reminders``), says what was done: ``notify_self`` is
 done only when the message was delivered with the loop's line in it, else "not done" and
 why. An action that is done, held or refused is settled for the day; one that failed (an
@@ -309,7 +309,7 @@ def changed(rows: Iterable[dict]) -> list[dict]:
 
 
 def done_today(records: Iterable[dict], day: str) -> dict[str, set[str]]:
-    """{loop item: the reminder actions settled on *day*}: done, or decided by the policy
+    """{loop item: the reminder actions settled on *day*}: done, or decided by ``actions.decide``
     as held or refused; an allowed action that failed is not settled."""
     out: dict[str, set[str]] = {}
     for r in records:

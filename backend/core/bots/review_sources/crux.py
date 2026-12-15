@@ -23,14 +23,9 @@ before it starts a server or sends anything (``CallRefused``):
   ``CodeReviewWriteActions create-comment`` with ``importance: 1`` (a blocking draft: it is
   written unpublished; a file-level one names its place with ``packageName``, ``file``,
   ``line`` and ``endLine``, all four or none, as that tool takes no ``location``), only
-  inside ``post_drafts`` and only on the thread's own change and revision;
-- ``CodeReviewWriteActions publish-comments`` only inside ``publish_drafts``, after the
-  exact-refs check, on the thread's own change and revision;
-- ``CodeReviewWriteActions resolve-comment`` (exactly ``cr``, ``ref`` and ``fixed: true``;
-  a server whose schema does not take all three gets none) only inside ``resolve_comments``, and only for a ref of the
-  write scope it sets: the refs it was given (the executor takes them from the Bot's ledger
-  for this change, ``core.bots.review._resolve``) that name a revision of the thread's
-  change at or before the reviewed one. Never ``fixed: false``, never another change.
+  inside ``post_drafts`` and only on the thread's own change and revision. Nothing is
+  published or resolved: a Bot leaves both to the person (``core.bots.actions.OUTWARD``),
+  so every other ``CodeReviewWriteActions`` action is refused.
 
 **Following** (design §3.10). ``followups(bot_id, follow)`` looks at each change the Bot
 follows (``core.bots.review.following``): ``get-cr-info`` (merged, or abandoned: a status
@@ -140,7 +135,7 @@ change ids (at most ``MAX_TICKETS`` read; one that cannot be read is skipped), a
 ``ref``, ``revision``, ``author``, ``content``, ``location``, ``importance``,
 ``published``, ``fixed`` only, and ``parentRef`` on a reply). A comment repeating a run of
 a ticket's text is not this module's to stop: the core executor's ticket-quote check drops
-it before publishing (design §3.3). The steering folder is read through its blob page, whose links inside the
+it before drafting (design §3.3). The steering folder is read through its blob page, whose links inside the
 folder (absolute, host-relative or relative) name its entries; that page shape is
 assumed, and a page naming no entry is logged. No link in the description, the comments
 or anywhere else is followed.
@@ -148,11 +143,7 @@ or anywhere else is followed.
 **Failures.** An expired login raises ``SourceAuthError(fix=AUTH_FIX)``. A draft write
 that fails after a draft was written, or gets no clear answer, raises
 ``DraftsPartlyWritten`` carrying the refs written so far and whether a draft without a
-ref may exist (``unknown``). ``publish_drafts`` never raises for an outcome:
-``"published"``, ``"not done: <why>"`` or ``"unknown: <why>"`` (never retried here). As
-``publish-comments`` takes no refs, a draft the person writes between the check and the
-publish goes out too; ``publish_drafts`` re-reads the comments afterwards and returns
-``unknown`` naming it.
+ref may exist (``unknown``).
 
 Key public symbols: ``CruxReviewSource``, ``parse_queue``, ``QueueRow``,
 ``QueueFormatError``, ``RevisionMoved``, ``CallRefused``, ``DraftsPartlyWritten``,
@@ -265,9 +256,8 @@ class ServerError(SourceUnavailable):
 
 class DraftsPartlyWritten(RuntimeError):
     """A draft write failed after ``refs`` were written (possibly none). ``unknown``: the
-    failing write got no clear answer, so a draft without a ref may exist on the revision
-    (``publish_drafts`` then refuses until the person removes or publishes it); never
-    write the same comments again blindly."""
+    failing write got no clear answer, so a draft without a ref may exist on the revision;
+    never write the same comments again blindly."""
 
     def __init__(self, message: str, refs: list[str], *, unknown: bool) -> None:
         super().__init__(message)
@@ -316,9 +306,6 @@ class _Page:
 _FETCH_SCOPE: contextvars.ContextVar[Optional[dict[str, frozenset[str]]]] = contextvars.ContextVar("crux_fetch", default=None)
 _WRITE_SCOPE: contextvars.ContextVar[Optional[tuple[str, int, str]]] = contextvars.ContextVar("crux_write", default=None)
 _IDENTITY_TRIAL: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars.ContextVar("crux_identity", default=None)
-#: (change, the refs ``resolve_comments`` may resolve)
-_RESOLVE_SCOPE: contextvars.ContextVar[Optional[tuple[str, frozenset[str]]]] = contextvars.ContextVar(
-    "crux_resolve", default=None)
 
 
 # ---------------------------------------------------------------------------
@@ -704,18 +691,6 @@ class CruxReviewSource:
                     or not keys <= {"action", "cr", "revision", "content", "importance", "publish", *_BLOCKING_TARGET} \
                     or not whole_target or (args.get("cr"), args.get("revision")) != write[:2]:
                 raise CallRefused("crux: create-comment refused (blocking drafts only, on the thread's own revision)")
-            return
-        if action == "publish-comments":
-            if write is None or write[2] != "publish" or keys != {"action", "cr", "revision"} \
-                    or (args.get("cr"), args.get("revision")) != write[:2]:
-                raise CallRefused("crux: publish-comments refused outside publish_drafts")
-            return
-        if action == "resolve-comment":
-            scope = _RESOLVE_SCOPE.get()
-            if scope is None or keys != {"action", "cr", "ref", "fixed"} \
-                    or args.get("fixed") is not True or not isinstance(args.get("ref"), str) \
-                    or args["ref"] not in scope[1] or args.get("cr") != scope[0]:
-                raise CallRefused("crux: resolve-comment refused (only the Bot's own comments of this change)")
             return
         raise CallRefused(f"crux: CodeReviewWriteActions {action!r} refused")
 
@@ -1221,43 +1196,6 @@ class CruxReviewSource:
                 ref={**base.ref, "follow": n}, facts={**base.facts, "replies": replies}))
         return threads, stops
 
-    async def resolve_comments(self, thread: BotThread, refs: list[str]) -> dict[str, str]:
-        """Resolve the Bot's own comments *refs* on the thread's change (``fixed: true``),
-        each under the call check's resolve scope (module docstring, Calls):
-        ``{ref: "resolved" | "not done: <why>" | "unknown: <why>"}``, never retried here."""
-        change, revision = self._target(thread)
-        out: dict[str, str] = {}
-        valid: list[str] = []
-        for ref in dict.fromkeys(str(r) for r in refs):
-            m = _COMMENT_REF.fullmatch(ref)
-            if m is None or int(m.group(1)) > revision:
-                out[ref] = "not done: not a comment ref of this change's reviewed revisions"
-            else:
-                valid.append(ref)
-        if not valid:
-            return out
-        props = set((await self._schema("CodeReviewWriteActions")).get("properties") or {})
-        if not {"action", "ref", "fixed", "cr"} <= props:
-            # without cr nothing ties a ref (numbered per change) to this change: not sent
-            why = "not done: the server's CodeReviewWriteActions takes no cr, ref and fixed"
-            return {**out, **{r: why for r in valid}}
-        with self._scope(_RESOLVE_SCOPE, (change, frozenset(valid))):
-            for ref in valid:
-                args = {"action": "resolve-comment", "cr": change, "ref": ref, "fixed": True}
-                try:
-                    await self._call("CodeReviewWriteActions", args)
-                except CallRefused:
-                    raise
-                except SourceAuthError as exc:
-                    out[ref] = f"not done: login expired ({exc.fix})"
-                except ServerError as exc:
-                    out[ref] = f"not done: {str(exc)[:200]}"
-                except Exception as exc:  # noqa: BLE001 — the server may or may not have resolved it
-                    out[ref] = f"unknown: {type(exc).__name__}: {str(exc)[:200]}"
-                else:
-                    out[ref] = "resolved"
-        return out
-
     async def pending(self, bot_id: str, cursor: Any, *,
                       stable_after_s: Optional[float] = None) -> tuple[list[BotThread], Any]:
         """The stable revisions newer than *cursor*'s (§8). The floor is per Bot: on its
@@ -1522,59 +1460,6 @@ class CruxReviewSource:
                     raise DraftsPartlyWritten(f"crux: a draft on {change} returned no ref", refs, unknown=True)
                 refs.append(ref)
         return refs
-
-    async def publish_drafts(self, thread: BotThread, refs: list[str]) -> str:
-        change, revision = self._target(thread)
-        want = {str(r) for r in refs}
-        if not want:
-            return "not done: no drafts to publish"
-        if not self.alias:
-            return "not done: no alias set, so the person's own drafts cannot be told apart"
-        try:
-            comments = await self._comments(change, revision)
-        except SourceAuthError as exc:
-            return f"not done: login expired ({exc.fix})"
-        except SourceUnavailable as exc:
-            return f"not done: the revision's comments could not be read ({exc})"
-        own: set[str] = set()
-        before_published = {str(c.get("ref")) for c in comments
-                            if str(c.get("author") or "").lower() == self.alias and c.get("published") is True}
-        for c in comments:
-            if str(c.get("author") or "").lower() != self.alias or c.get("revision", revision) != revision:
-                continue
-            if c.get("published") is False:
-                own.add(str(c.get("ref")))
-        if own != want:
-            extra, missing = sorted(own - want), sorted(want - own)
-            why = "; ".join(x for x in (f"drafts the Bot did not write: {', '.join(extra)}" if extra else "",
-                                        f"drafts no longer unpublished: {', '.join(missing)}" if missing else "") if x)
-            return f"not done: your unpublished comments on this revision are not exactly the Bot's ({why})"
-        with self._scope(_WRITE_SCOPE, (change, revision, "publish")):
-            try:
-                await self._call("CodeReviewWriteActions", {"action": "publish-comments", "cr": change, "revision": revision})
-            except SourceAuthError as exc:
-                return f"not done: login expired ({exc.fix})"
-            except CallRefused:
-                raise
-            except Exception as exc:  # noqa: BLE001 — the server may or may not have published
-                return f"unknown: publish-comments on {change} revision {revision}: {type(exc).__name__}: {exc}"
-        # publish-comments takes no refs: a draft the person wrote between the check and
-        # the publish went out too. That gap cannot be closed here; it is reported.
-        try:
-            after = await self._comments(change, revision)
-        except (SourceAuthError, SourceUnavailable) as exc:
-            return (f"unknown: publish-comments on {change} revision {revision} ran, but its comments could not "
-                    f"be read again to check that only the Bot's drafts went out ({type(exc).__name__})")
-        mine = {str(c.get("ref")): c for c in after if str(c.get("author") or "").lower() == self.alias
-                and c.get("revision", revision) == revision}
-        extra = sorted(r for r, c in mine.items()
-                       if r not in want and r not in before_published and c.get("published") is True)
-        still = sorted(r for r in want if mine.get(r, {}).get("published") is not True)
-        if extra or still:
-            why = "; ".join(x for x in (f"also published drafts the Bot did not write: {', '.join(extra)}" if extra else "",
-                                        f"still unpublished: {', '.join(still)}" if still else "") if x)
-            return f"unknown: publish-comments on {change} revision {revision} ran, but {why}"
-        return "published"
 
     async def comment_details(self, thread: BotThread, refs: list[str], *, text: bool = True) -> dict[str, dict]:
         """``{ref: {"fixed", "content", "location", "replies"}}`` for each of *refs* the

@@ -4,14 +4,13 @@
 
 1. **Status** (``bot_status``, computed when read from facts: design
    2026-12-14-bots-restart-reconcile O2, R3): a draft the person has not enabled
-   (``core.bots.drafts``), a Bot whose definition has problems, that has no policy or no
-   accepted SOP, or whose home cannot meet its needs (or was not checked yet:
+   (``core.bots.drafts``), a Bot whose definition has problems, that has no accepted SOP,
+   or whose home cannot meet its needs (or was not checked yet:
    ``core.bots.runtime.home_status``; its page names what is missing) is ``not_started``
    (not set up: its code says which setting and where). It never lacks a goal: without
    the person's own it works to its default, the ``keeps`` line of its definition
-   (``research.goal_line``). One whose protected records -- policy, goal, acceptance, state,
-   watch list, its definition and the Brains' visibility -- hold what the Bots page did
-   not write (``core.bots.record_hashes``) is ``changed`` until the person confirms it (a
+   (``research.goal_line``). One whose protected records -- goal, acceptance, state,
+   watch list and its definition -- hold what the Bots page did not write (``core.bots.record_hashes``) is ``changed`` until the person confirms it (a
    wake reads those records before they are checked); one the person paused is
    ``paused``. Any other Bot is, from the live facts of this backend's one Bot runtime
    (``core.bots.triggers``): ``working`` while a wake of it runs (with how many items it
@@ -49,9 +48,6 @@
    went out, the same list again when a thread joined it or one left it (a structured
    input's item leaving by itself, a meeting that started, does not count). The inputs' own measures (``InputAdapter.measures``) are
    taken with the accepted ones.
-   The permission ladder's proposals (``executor.review_reply_classes``, design §6.3,
-   B5) are taken here too, from the input's records, without a model: a proposal written
-   makes the wake ``done``.
 2b. **Open loops** (``core.bots.loops``): the queued activity read and turned into loop
    changes (``executor.run_loop_activity``: one tool-less reader call per thread with
    the person's own messages), then each due loop's (and due tracked item's) one
@@ -63,12 +59,12 @@
    when one is due): no research (``quiet`` when it changed nothing: a read or reminder
    that failed and is tried again is no change; a thread given up on after
    ``loops.READ_ATTEMPTS`` is). A reader failure on a thread never fails the
-   wake. Research of an external group sees only the loops of its own threads.
+   wake.
 2c. **Reviews** (an input whose work is ``review``, ``inputs.work_of``; design
    2026-12-08-bots-review §3): its threads are revisions of changes, given to
    ``core.bots.review`` instead of ② → ④, one at a time: fetched into the Bot's
    ``.review/`` folder, one sealed read-only session each, the REVIEW block checked and
-   the review's two actions decided and taken, one ``review`` ledger record each. Such an
+   the review's actions decided (``core.bots.actions``) and taken, one ``review`` ledger record each. Such an
    input's cursor is the runner's (``inputs.cursor_for``, ``review.handled``: per change,
    from those records), so a review that failed is the only one tried again, and a review
    a stop killed is done at the next wake while the ones it finished stay done. The
@@ -89,25 +85,19 @@
    Brain whose ``intake.aliases`` names something in the thread is added to its
    ``projects`` (``research.alias_matches``), next to the reader's choice. Threads of the
    people and projects the person watches (``store.get_watch``) go into the wake's message.
-   A thread the Bot replied to automatically whose counterpart's later message reads as a
-   ``correction`` demotes that reply's class at once (``executor.demote_on_corrections``).
 4. **Research** (``core.bots.research``): one sealed read-only session per group of
-   threads sharing the same allowed Brains and recipient class, with the executor's
-   recall and the personal facts the policy lists (never for an external or public
-   thread). With ``runtime.delegate.research`` (this machine only), a group's research
-   is first sent to those places through Swarm Out (``core.bots.delegate``: only the
-   facts and the internal-ok Brains travel); one that no place takes runs here, and the
-   wake's record says so (``research_at``).
-5. **Executor** (``core.bots.executor``): every proposed action decided by the policy,
-   each against the context record of its research -- the units it was given, every
-   Brain its session could read and every file it read (``policy._owner_only_used``: an
-   owner-only one keeps a draft from going automatically); then one ``wake`` ledger
-   record with the facts, every context unit, the actions, the measures and the new
-   input cursors.
+   threads sharing the same Brains, with the executor's recall and the personal facts the
+   threads' inputs give (``inputs.PERSONAL_KINDS``). With ``runtime.delegate.research``
+   (this machine only), a group's research is first sent to those places through Swarm
+   Out (``core.bots.delegate``: only the facts and the group's Brains travel); one that no
+   place takes runs here, and the wake's record says so (``research_at``).
+5. **Executor** (``core.bots.executor``): every proposed action decided by
+   ``core.bots.actions.decide`` (what reaches outside as the person is prepared for the
+   person, the rest runs); then one ``wake`` ledger record with the facts, every context
+   unit, the actions, the measures and the new input cursors.
 
 Every record a wake writes, and every scan of its ledger, runs on the ``bots`` pool, never
-on the event loop. The Brains' visibility a wake's research uses is the one read with the
-other protected records, before they were checked.
+on the event loop.
 
 Where each wake ran and where each group's research ran is on its record (``ran_at``,
 ``research_at``), for the Bot page. A wake reads its state through a loader: this
@@ -115,8 +105,7 @@ machine's protected store and ledger (``_load``), or a hosted Bot's package and 
 (``core.bots.hosted.load_state``, with ``hosted=True``). Both run every step above,
 open loops included; a hosted wake writes its records (``open``, ``close``, ``remind``,
 ``wake``, ``escalation``) to its outbox, runs no measure script, delegates nothing and
-runs no step of the permission ladder (its evidence, approved classes and automatic sends
-are the Host's own Inbox and protected store).
+reviews nothing (a review's records are the Host's ledger).
 
 Any failure (an input whose ``pending`` cannot be read, the reader, research) ends the
 wake as ``failed`` with the reason and what the research context held so far. A wake
@@ -161,7 +150,7 @@ OFFLINE = "offline"
 RUNNABLE = (CONNECTING, ONLINE, WORKING, OFFLINE)
 #: a Bot made from a template or in chat that the person has not enabled (core/bots/drafts)
 DRAFT_REASON = "a draft: look at it and enable it on this page"
-#: a protected record (policy, goal, acceptance) holds what the Bots page did not write
+#: a protected record (goal, acceptance, ...) holds what the Bots page did not write
 #: (core/bots/record_hashes): not woken until the person confirms
 CHANGED = "changed"
 #: what ``wake`` returns for a Bot whose home is another machine
@@ -187,23 +176,19 @@ class WakeState:
     definition: BotDefinition
     status: Status
     summary: dict
-    policy: Any
     goal: str
     accepted: dict
     record_fn: Optional[Callable[..., dict]] = None     # None: this machine's ledger
     proposal_fn: Optional[Callable[[str, str, str], str]] = None
     measures: bool = True           # the measure scripts run (this machine only)
     delegate: bool = True           # runtime.delegate applies (this machine only)
-    ladder: bool = True             # the permission ladder runs (this machine only)
+    own_machine: bool = True        # the Bot's own machine (False: hosted for another)
     where: str = "local"            # recorded as the wake's ``ran_at``
     #: the people and projects the person watches (``store.get_watch``; none when hosted)
     watch: dict = field(default_factory=dict)
     #: the records the wake reads its open loops' reminders from (this ledger, or a
     #: hosted Bot's package and outbox)
     records: list = field(default_factory=list)
-    #: every Brain's visibility, read with the other protected records before they were
-    #: checked (``store.all_visibility``); None: read when research needs it (hosted)
-    visibility: Optional[dict] = None
 
     def record(self, bot_id: str, kind: str, **fields: Any) -> dict:
         from core.bots import executor
@@ -219,7 +204,7 @@ def _workspace() -> Path:
 
 #: ``bot_status`` codes (``Status.code``); the page translates each (en.json / zh.json,
 #: ``ui.BotsOverlay.reason_<code>``) with its params, and shows ``reason`` for any other
-STATUS_CODES = ("draft", "definition_problems", "records_unchecked", "changed", "no_policy",
+STATUS_CODES = ("draft", "definition_problems", "records_unchecked", "changed",
                 "no_sop", "no_method", "home_checking", "home_unavailable",
                 "home_cannot", "paused", "connecting", "online", "working", "offline",
                 "no_input")
@@ -249,9 +234,6 @@ def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition]
                       + ", ".join(record_hashes.WORDS[k] for k in kinds)
                       + ". It stopped until you look at it and confirm on this page",
                       code="changed", params={"kinds": list(kinds)})
-    policy = store.get_policy(bot_id)
-    if policy is None:
-        return Status(NOT_STARTED, "it has no policy yet: set one on this page", code="no_policy")
     if not (store.get_accepted(bot_id).get("sop") or {}).get("text"):
         return Status(NOT_STARTED, "its SOP is not accepted yet", code="no_sop")
     if defn.method and ((store.get_accepted(bot_id).get("method") or {}).get("name") != defn.method
@@ -260,7 +242,7 @@ def bot_status(workspace: Path, bot_id: str, definition: Optional[BotDefinition]
         return Status(NOT_STARTED, "its review method is not accepted yet: accept it on this page",
                       code="no_method", params={"method": defn.method})
     place = defn.runtime_home
-    home = runtime.home_status(bot_id, defn, policy)
+    home = runtime.home_status(bot_id, defn)
     if home is None:
         return Status(NOT_STARTED, f"checking whether {runtime.place_label(place)} can run it",
                       code="home_checking", params={"place": place})
@@ -398,12 +380,12 @@ def _load(workspace: Path, bot_id: str) -> WakeState:
     # either checked or makes it not wake
     # the person's goal, or "" when they set none: the Bot then works to its default goal,
     # its definition's keeps line (research.goal_line says so in every prompt)
-    policy, goal = store.get_policy(bot_id), (store.get_goal(bot_id) or {}).get("said", "")
+    goal = (store.get_goal(bot_id) or {}).get("said", "")
     accepted = store.get_accepted(bot_id)
-    watch, visibility = store.get_watch(bot_id), store.all_visibility()
+    watch = store.get_watch(bot_id)
     return WakeState(definition=defn, status=bot_status(workspace, bot_id, defn, summary),
-                     summary=summary, policy=policy, goal=goal, accepted=accepted,
-                     watch=watch, records=records, visibility=visibility)
+                     summary=summary, goal=goal, accepted=accepted,
+                     watch=watch, records=records)
 
 
 def tries_since_of(bot_id: str, accepted: Optional[dict]) -> Optional[str]:
@@ -635,20 +617,19 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     import functools
 
     from core import executors
-    from core.bots import executor, research, store
+    from core.bots import executor, research
     from core.bots import review as review_work
-    from core.bots.inputs import (REVIEW, BotView, accepted_inputs, adapter_for, cursor_for,
-                                  is_structured, work_of)
-    from core.bots.policy import OWNER_ONLY
+    from core.bots.inputs import (PERSONAL_KINDS, REVIEW, BotView, accepted_inputs, adapter_for,
+                                  cursor_for, is_structured, work_of)
     from core.bots.reader import read_thread
 
     holder = holder if holder is not None else {}
     state = await executors.run_in("bots", loader or _load, workspace, bot_id)
-    defn, status, summary, policy = state.definition, state.status, state.summary, state.policy
+    defn, status, summary = state.definition, state.status, state.summary
     goal, accepted, watch, records = state.goal, state.accepted, state.watch, state.records
     # a Bot whose wakes failed wakes (it tries again); only the person's pause stops it
     # until resumed
-    if status.state in (NOT_STARTED, PAUSED, CHANGED) or policy is None:
+    if status.state in (NOT_STARTED, PAUSED, CHANGED):
         logger.info("bots: %s not woken (%s: %s)", bot_id, status.state, status.reason)
         holder["not_woken"] = True
         return status.state
@@ -701,7 +682,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         adapters.append(adapter)
         read_kinds.append(kind)
         reviews = work_of(adapter) == REVIEW
-        if reviews and not state.ladder:
+        if reviews and not state.own_machine:
             # a review's records (its per-change cursor, the refs of its drafts) are this
             # machine's ledger: a wake kept for another machine reviews nothing, and says so
             input_errors[kind] = "reviews run only on the Bot's own machine"
@@ -742,7 +723,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     review_todo: list = []
     if review_found:
         from core.bots import method as review_method
-        scope_now = await executors.run_in("bots", review_method.review_scope, workspace, policy)
+        scope_now = await executors.run_in("bots", review_method.review_scope, workspace)
         review_todo = review_work.reviewable(review_found, accepted, records, scope_now,
                                              since=tries_since)
         # what the input listed and this wake does not take up, on purpose: recorded, so it
@@ -776,32 +757,21 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
     digest = await _digest(adapters, trigger, summary, today)
     by_id = {t.id: t for t in threads}
     weekly = await executors.run_in("bots", _weekly, records, measures, defn, now)
-    ctx = executor.WakeContext(bot_id=bot_id, definition=defn, policy=policy,
+    ctx = executor.WakeContext(bot_id=bot_id, definition=defn,
                                workspace=workspace, wake_id=wake_id, today=today,
                                threads=by_id, open_items=open_items,
                                digest=digest, told=dict(summary.get("told") or {}),
                                record_fn=state.record_fn, proposal_fn=state.proposal_fn,
-                               ladder=state.ladder, weekly=weekly,
+                               own_machine=state.own_machine, weekly=weekly,
                                open_escalations=list(summary.get("open_escalations") or []))
-    # the permission ladder: the reply-class proposals due now (no model call; this
-    # machine's own Bot only)
-    ladder_rows = (await executor.review_reply_classes(ctx, records, summary["open_escalations"])
-                   if state.ladder else [])
-    if ladder_rows:
-        base["ladder"] = ladder_rows
-
-    def visibility_of(snapshot: dict):
-        return lambda brain: snapshot.get(brain, OWNER_ONLY)
     # ③' the reviews, one change at a time: fetched, one sealed read-only session each, the
     # executor's checks and actions, one ledger record each (core.bots.review)
     review_rows: list[dict] = []
     review_failures: list[str] = []
     if review_todo:
-        snapshot0 = state.visibility if state.visibility is not None else \
-            await executors.run_in("bots", store.all_visibility)
         review_rows, review_failures = await review_work.review_threads(
             ctx, review_todo, adapter=review_adapter, accepted=accepted, goal=goal,
-            records=records, visibility=visibility_of(snapshot0), since=tries_since)
+            records=records, since=tries_since)
 
     # one change that fails while others are reviewed never fails the wake: it uses up one
     # of its tries, and its own record says why (core.bots.review.wake_failed)
@@ -824,9 +794,9 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         # a message counts only once it went out: one that was built and not delivered
         # changed nothing (its digest and report go out again at the next wake)
         told = bool(dm and dm.get("delivered"))
-        outcome = "done" if changed or told or events or ladder_rows or review_rows else "quiet"
+        outcome = "done" if changed or told or events or review_rows else "quiet"
         reason = review_reason() or ("the digest" if told and dm.get("digest") else "") or \
-            ("the week's report" if told else "") or ("a reply-class proposal" if ladder_rows else "") \
+            ("the week's report" if told else "") \
             or ("measures changed" if changed else "") or \
             (f"{len(events)} event(s) new or changed" if events else "nothing new")
         if dm and not told:
@@ -875,12 +845,11 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         not_done = len(loop_rows) - len(changes)
         told_digest = bool(dm and dm.get("digest"))
         told_weekly = bool(dm and dm.get("report_week"))
-        outcome = ("done" if changes or changed or told_digest or told_weekly or ladder_rows
+        outcome = ("done" if changes or changed or told_digest or told_weekly
                    or review_rows else "quiet")
         reason = review_reason() or (f"{len(changes)} open-loop change(s)" if changes else
                   "the digest" if told_digest else
                   "the week's report" if told_weekly else
-                  "a reply-class proposal" if ladder_rows else
                   "measures changed" if changed else "no open-loop change")
         if not_done:
             reason += f"; {not_done} not done"
@@ -913,27 +882,9 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
                 facts["needs_reply"] = True     # the reader never turns the input's off
         ctx.facts[t.id] = facts
     ctx.watched = [t.id for t in threads if _watched(t, ctx.facts[t.id], watch)]
-    demoted = await executor.demote_on_corrections(ctx, records) if state.ladder else []
-    if demoted:
-        base["ladder"] = [*base.get("ladder", []), *demoted]
 
-    # ③ research, one sealed session per group; the visibility read with the checked
-    # records (a hosted Bot reads its machine's)
-    snapshot = state.visibility if state.visibility is not None else \
-        await executors.run_in("bots", store.all_visibility)
-
-    def visibility(brain: str) -> str:
-        return snapshot.get(brain, OWNER_ONLY)
-
-    groups = research.groups_for(threads, ctx.facts, policy, visibility)
-
-    def open_for(group) -> list[dict]:
-        """What research of *group* sees it keeps track of: an open loop of a thread
-        outside an external group stays out of it (a private promise never reaches a
-        draft to an outsider)."""
-        ids = {t.id for t in group.threads}
-        return [i for i in ctx.open_items
-                if not i.get("loop") or not group.external or i.get("thread") in ids]
+    # ③ research, one sealed session per group
+    groups = research.groups_for(threads, ctx.facts)
     proposals: list[tuple[dict, dict]] = []
     sop = str((accepted.get("sop") or {}).get("text") or "")
     places = list(defn.delegate.get("research") or []) if state.delegate else []
@@ -944,7 +895,7 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             try:
                 result, row = await delegate.run(
                     bot_id=bot_id, places=places, group=group, facts=ctx.facts,
-                    workspace=workspace, visibility=visibility, group_index=index)
+                    workspace=workspace, group_index=index)
             except research.ResearchFailed as exc:
                 research_at.append({"group": index, "ran_at": exc.context.get("ran_at")})
                 for key in context:
@@ -953,25 +904,22 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
             research_at.append(row)
         if result is None:
             personal, personal_threads = [], []
-            if policy.personal:
-                for t in group.threads:
-                    if t.external:
-                        continue    # the person's own facts never go toward an outsider
-                    adapter = adapter_for(t.input)
-                    if adapter is None:
-                        continue
-                    for fact in await adapter.personal_facts(t, tuple(policy.personal)):
-                        if fact.kind in policy.personal:
-                            personal.append(fact)
-                            personal_threads.append(t.id)
+            for t in group.threads:
+                adapter = adapter_for(t.input)
+                if adapter is None:
+                    continue
+                for fact in await adapter.personal_facts(t, PERSONAL_KINDS):
+                    if fact.kind in PERSONAL_KINDS:
+                        personal.append(fact)
+                        personal_threads.append(t.id)
             if not places:
                 research_at.append({"group": index, "ran_at": state.where})
             try:
                 result = await research.run_research(
                     bot_id=bot_id, bot_name=defn.name, keeps=defn.keeps, goal=goal, sop=sop,
                     group=group, facts=ctx.facts, personal=personal,
-                    personal_threads=personal_threads, open_items=open_for(group),
-                    workspace=workspace, visibility=visibility, today=today, group_index=index)
+                    personal_threads=personal_threads, open_items=ctx.open_items,
+                    workspace=workspace, today=today, group_index=index)
             except research.ResearchFailed as exc:
                 for key in context:
                     context[key].extend(exc.context.get(key) or [])
@@ -982,20 +930,12 @@ async def _wake(bot_id: str, trigger: dict, workspace: Path, today: date, now: d
         for note in result.notes:
             if note.get("thread") in group_ids:
                 ctx.notes.setdefault(note["thread"], []).append(note)
-        # what a draft from this group may hold: the units it was given, every Brain its
-        # session could read, every file it read and the person's own facts it was given
-        # (kind, ref, thread; never the text) (policy._owner_only_used)
-        record = {"units": result.context.get("units") or [],
-                  "brains": [{"brain": b, "visibility": visibility(b)} for b in group.brains],
-                  "reads": result.context.get("reads") or [],
-                  "personal": [{"kind": p.get("kind"), "ref": p.get("ref"), "thread": p.get("thread")}
-                               for p in result.context.get("personal") or () if isinstance(p, dict)]}
         for action in result.actions:
             if action.get("thread") is not None and action["thread"] not in group_ids:
-                # an action on a thread of another group: decided against no context of
-                # its own, so it is refused as a thread the research was not shown
+                # an action on a thread of another group: refused as a thread the research
+                # was not shown
                 action = {**action, "thread": f"(not in this research) {action['thread']}"}
-            proposals.append((action, record))
+            proposals.append(action)
 
     # ⑤ executor (the wake's message goes out at its end), then the reminders it carried
     rows = await executor.execute_actions(ctx, proposals)

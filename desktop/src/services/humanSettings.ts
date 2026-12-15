@@ -16,18 +16,18 @@ export type HumanSettingKey =
   | 'ship_grant'
   | 'hive_elastic_standby' | 'hive_elastic_account' | 'hive_fleet' | 'ssh_machine'
   | 'aws_account'
-  | 'bot_policy' | 'bot_paused' | 'brain_visibility'
+  | 'bot_paused'
   | 'inbox_source';
 
 export interface HumanScope {
-  kind: 'global' | 'repository' | 'bot' | 'brain' | 'ssh_machine' | 'inbox_source';
+  kind: 'global' | 'repository' | 'bot' | 'ssh_machine' | 'inbox_source';
   /** repository: its checkout */
   path?: string;
   /** repository: the binding's branch (null: only the ship policy names it) */
   branch?: string | null;
   /** repository: the Brains that bind it */
   brains?: string[];
-  /** bot / brain / ssh_machine / inbox_source */
+  /** bot / ssh_machine / inbox_source */
   id?: string;
   name?: string;
 }

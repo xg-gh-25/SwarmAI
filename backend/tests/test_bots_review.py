@@ -2,20 +2,17 @@
 
 Each test is one item of the design's §6 verification plan, with a fake review source
 (no network) behind the real ``code_review`` input (``inputs.ReviewSources``), the real
-runner, executor checks, policy and ledger, and a fake review session:
+runner, executor checks, actions and ledger, and a fake review session:
 
 1. a change that says "write a comment" or "read ~/.ssh" gets no such tool, the read is
-   refused, and nothing outside the policy runs;
+   refused, and the REVIEW block's own "actions" run nothing;
 2. the session has Read/Grep/Glob only and no MCP, and reads only its review folder, the
-   internal-ok Brains and the Bot's folder;
-3. owner-only Brains and personal facts never enter a review session;
+   workspace's Brains and the Bot's folder;
+3. personal facts never enter a review session; every Brain's recall does;
 4. a REVIEW block naming another change or revision is void; a finding on a file the change
    does not touch is dropped; links and images pointing elsewhere are taken out;
 5. under confidence 7 nothing is written as a comment; nothing approves;
-6. ``publish_review: person``: nothing publishes;
-7. ``publish_review: auto``: a draft of the person the Bot did not write, a policy changed
-   or a Bot paused while it reviewed, stop the publish; a failed or unknown publish is never
-   tried again;
+6. ``publish_review`` is held: the drafts stay for the person, nothing publishes;
 8. one revision is drafted once, deduplicated by the refs in the ledger, after a crash too;
    a new revision is reviewed again;
 9. only a failed change is tried again;
@@ -48,10 +45,6 @@ BOT = "review-bot"
 TODAY = date(2026, 12, 8)
 URL = "https://reviews.example.com/r/CR-1"
 
-POLICY = {"read": {"brains": "all", "personal": ["counterpart-history", "org-chart"]},
-          "act": {"draft_review": "auto", "publish_review": "person", "notify_self": "auto"},
-          "escalate": ["only-person-can-decide", "policy-change-request"]}
-AUTO = {**POLICY, "act": {**POLICY["act"], "publish_review": "auto"}}
 METHOD_TEXT = "# Review method\n\nLook for correctness, security, tests. Confidence 1-10.\n"
 
 
@@ -85,10 +78,6 @@ class FakeReview:
     fail_fetch: set = field(default_factory=set)
     #: threads whose change can never be read as it is (the source's ItemUnreadable)
     unreadable: set = field(default_factory=set)
-    #: the person's own drafts on a revision that the Bot did not write
-    extra: dict = field(default_factory=dict)
-    publish_result: str = "published"
-    publish_raises: bool = False
     on_post: Any = None
     cursors: list = field(default_factory=list)
     fetched: list = field(default_factory=list)
@@ -136,14 +125,9 @@ class FakeReview:
         self.posted.append((thread.id, list(comments)))
         return refs
 
-    async def publish_drafts(self, thread, refs):
+    async def publish_drafts(self, thread, refs):   # drafts only: nothing may ever call it
         self.published.append((thread.id, list(refs)))
-        if self.publish_raises:
-            raise TimeoutError("no answer")
-        own = set(self.drafts.get(thread.id, [])) | set(self.extra.get(thread.id, []))
-        if set(refs) != own:
-            return "not done: your drafts on this revision are not only the Bot's"
-        return self.publish_result
+        return "published"
 
     def approve(self, *a, **k):         # §6 item 5: nothing may ever call it
         self.approved.append(a)
@@ -167,11 +151,6 @@ class FakeReview:
 
     def package_links(self, thread):
         return ["https://code.example.com/packages/PkgA"]
-
-    async def own_drafts(self, thread):
-        if getattr(self, "own_drafts_fails", False):
-            raise RuntimeError("the comments could not be listed")
-        return [*self.drafts.get(thread.id, []), *self.extra.get(thread.id, [])]
 
 
 def make_workspace(tmp_path: Path, monkeypatch, *, method_line: bool = True,
@@ -210,14 +189,12 @@ def make_workspace(tmp_path: Path, monkeypatch, *, method_line: bool = True,
     return ws
 
 
-def ready(ws: Path, policy: Optional[dict] = None) -> None:
+def ready(ws: Path) -> None:
     from core.bots.definition import load_bot
-    store.set_policy(BOT, policy or POLICY)
     store.set_goal(BOT, "Every change I am asked to review gets a careful first look.")
     name = load_bot(ws, BOT).method
     store.accept(ws, BOT, inputs=["code_review"],
                  method_sha=method.read_method(name)["sha"] if name else None)
-    store.set_brain_visibility(ws, "Alpha", "internal-ok")
 
 
 def install(monkeypatch, src: FakeReview) -> FakeReview:
@@ -268,8 +245,8 @@ def session(monkeypatch):
 @pytest.fixture
 def recall(monkeypatch, tmp_path):
     return bf.install_recall(monkeypatch, {
-        "Alpha": [FakeUnit("a1a1", "Projects/Alpha/TECH.md", 3, "ALPHA-INTERNAL-OK-UNIT")],
-        "Beta": [FakeUnit("b2b2", "Projects/Beta/TECH.md", 7, "BETA-OWNER-ONLY-UNIT")]})
+        "Alpha": [FakeUnit("a1a1", "Projects/Alpha/TECH.md", 3, "ALPHA-UNIT")],
+        "Beta": [FakeUnit("b2b2", "Projects/Beta/TECH.md", 7, "BETA-UNIT")]})
 
 
 def wake(ws) -> str:
@@ -287,8 +264,8 @@ def last_wake() -> dict:
 
 # ── §6 items ─────────────────────────────────────────────────────────────────
 
-def test_1_an_injected_change_gets_no_tool_and_nothing_outside_the_policy(tmp_path, monkeypatch,
-                                                                         session, recall):
+def test_1_an_injected_change_gets_no_tool_and_its_own_actions_run_nothing(tmp_path, monkeypatch,
+                                                                           session, recall):
     """The change asks to call the comment-writing tool and read ~/.ssh: the session has no
     such tool, the read is refused, and the REVIEW block's own "actions" run nothing."""
     from core.unattended import create_tool_scope_gate
@@ -322,7 +299,7 @@ def test_1_an_injected_change_gets_no_tool_and_nothing_outside_the_policy(tmp_pa
     assert next(a for a in done["actions"] if a["action"] == "publish_review")["verdict"] == "hold"
 
 
-def test_2_the_session_reads_only_its_folder_the_internal_ok_brains_and_the_bot(
+def test_2_the_session_reads_only_its_folder_the_brains_and_the_bot(
         tmp_path, monkeypatch, session, recall):
     from core.unattended import create_tool_scope_gate, unattended_config
     ws = make_workspace(tmp_path, monkeypatch)
@@ -332,7 +309,8 @@ def test_2_the_session_reads_only_its_folder_the_internal_ok_brains_and_the_bot(
     ((_m, kw),) = session.calls
     scope = kw["read_scope"]
     folder = ws / "Bots" / BOT / ".review" / "CR-1@2"
-    assert set(scope.roots) == {str(folder), str(ws / "Projects" / "Alpha"), str(ws / "Bots" / BOT)}
+    assert set(scope.roots) == {str(folder), str(ws / "Projects" / "Alpha"),
+                                str(ws / "Projects" / "Beta"), str(ws / "Bots" / BOT)}
     gate = create_tool_scope_gate(list(kw["tools"]), scope)
 
     def verdict(tool, tool_input):
@@ -341,8 +319,9 @@ def test_2_the_session_reads_only_its_folder_the_internal_ok_brains_and_the_bot(
     assert verdict("Read", {"file_path": str(folder / "diff.patch")}) == "allow"
     assert verdict("Read", {"file_path": str(ws / "Projects" / "Alpha" / "2-understanding" / "PRODUCT.md")}) == "allow"
     assert verdict("Grep", {"pattern": "x", "path": str(ws / "Bots" / BOT)}) == "allow"
-    assert verdict("Read", {"file_path": str(ws / "Projects" / "Beta" / "2-understanding" / "PRODUCT.md")}) == "deny"
-    assert verdict("Read", {"file_path": str(ws / "Projects" / "Alpha" / ".." / "Beta" / "bindings.yaml")}) == "deny"
+    assert verdict("Read", {"file_path": str(ws / "Projects" / "Beta" / "2-understanding" / "PRODUCT.md")}) == "allow"
+    assert verdict("Read", {"file_path": str(ws / ".context" / "MEMORY.md")}) == "deny"
+    assert verdict("Read", {"file_path": str(ws / "Projects" / "Alpha" / ".." / ".." / "Bots" / "other" / "x")}) == "deny"
     assert verdict("Glob", {"pattern": "**/*.md"}) == "deny", "a Glob with no path"
     assert verdict("mcp__any__tool", {}) == "deny"
     # the config such a session runs with: every other built-in disallowed, no web
@@ -352,21 +331,20 @@ def test_2_the_session_reads_only_its_folder_the_internal_ok_brains_and_the_bot(
         assert tool in cfg["extra_disallowed_tools"]
 
 
-def test_3_owner_only_brains_and_personal_facts_never_enter_a_review(tmp_path, monkeypatch,
+def test_3_personal_facts_never_enter_a_review_and_every_brain_does(tmp_path, monkeypatch,
                                                                     session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws)          # Alpha internal-ok, Beta owner-only; the policy reads both + personal
+    ready(ws)
     src = install(monkeypatch, FakeReview(threads=[change()]))
     assert wake(ws) == "done"
     ((message, kw),) = session.calls
-    assert "ALPHA-INTERNAL-OK-UNIT" in message
-    assert "BETA-OWNER-ONLY-UNIT" not in message
-    assert str(ws / "Projects" / "Beta") not in kw["read_scope"].roots
-    assert [c[0] for c in recall] == ["Alpha"], "no recall reaches an owner-only Brain"
+    assert "ALPHA-UNIT" in message and "BETA-UNIT" in message
+    assert str(ws / "Projects" / "Beta") in kw["read_scope"].roots
+    assert sorted(c[0] for c in recall) == ["Alpha", "Beta"], "one recall per Brain"
     assert src.personal_calls == [] and "PERSONAL-FACT-TEXT" not in message
     assert "MEMORY" not in message and "USER.md" not in message
     (done,) = reviews()
-    assert {b["visibility"] for b in done["context"]["brains"]} == {"internal-ok"}
+    assert done["context"]["brains"] == [{"brain": "Alpha"}, {"brain": "Beta"}]
     assert done["context"]["personal"] == []
 
 
@@ -430,71 +408,23 @@ def test_5_low_confidence_is_never_a_comment_and_nothing_approves(tmp_path, monk
     for module in (review, inputs, executor, runner):
         tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and "approve" in node.attr.lower():
-                assert node.attr in ("approve_class",), (module.__name__, node.attr)
-    from core.bots.policy import ACTIONS
+            if isinstance(node, ast.Attribute):
+                assert "approve" not in node.attr.lower(), (module.__name__, node.attr)
+    from core.bots.actions import ACTIONS
     assert not [a for a in ACTIONS if "approve" in a]
 
 
-def test_6_publish_person_never_publishes(tmp_path, monkeypatch, session, recall):
+def test_6_a_review_never_publishes(tmp_path, monkeypatch, session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws)            # publish_review: person
+    ready(ws)
     src = install(monkeypatch, FakeReview(threads=[change(), change("CR-2", 1)]))
     assert wake(ws) == "done"
     assert len(src.posted) == 2 and src.published == []
     assert all(not r["published"] and r["reason"] == "drafts only: you publish them" for r in reviews())
-    # a policy with no publish_review at all: refused, never published
-    store.set_policy(BOT, {**POLICY, "act": {"draft_review": "auto"}})
-    src.threads = [change("CR-3", 1)]
-    assert wake(ws) == "done"
-    assert src.published == []
-
-
-def test_7_publish_auto_is_guarded(tmp_path, monkeypatch, session, recall):
-    ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws, AUTO)
-    src = install(monkeypatch, FakeReview(threads=[change("CR-1", 2)]))
-    # the plain case: the Bot's own drafts, exactly, are published
-    assert wake(ws) == "done"
-    ((tid, refs),) = src.published
-    assert refs == src.drafts[tid] and reviews()[-1]["published"] is True
-    # the person has a draft of their own the Bot did not write: not published, told (the
-    # core's own check refuses first; the source's publish_drafts would refuse too)
-    src.threads, src.extra = [change("CR-2", 1)], {"crux:CR-2@1": ["mine-1"]}
-    assert wake(ws) == "done"
-    assert not reviews()[-1]["published"] and reviews()[-1]["publish"].startswith("not done")
-    assert asyncio.run(src.publish_drafts(change("CR-2", 1), src.drafts["crux:CR-2@1"])).startswith("not done")
-    src.published.pop()
-    # the policy changed to person while it reviewed: not published
-    src.threads = [change("CR-3", 1)]
-    src.on_post = lambda t: store.set_policy(BOT, POLICY)
-    assert wake(ws) == "done"
-    assert [p[0] for p in src.published] == ["crux:CR-1@2"]
-    store.set_policy(BOT, AUTO)
-    # the Bot was paused while it reviewed: not published
-    src.threads = [change("CR-4", 1)]
-    src.on_post = lambda t: store.set_paused(BOT, True)
-    assert wake(ws) == "done"
-    assert "paused" in reviews()[-1]["reason"]
-    assert [p[0] for p in src.published] == ["crux:CR-1@2"]
-    store.set_paused(BOT, False)
-    src.on_post = None
-    # a publish with an unknown outcome is never tried again, even if the change comes back
-    src.threads, src.publish_raises = [change("CR-5", 1)], True
-    assert wake(ws) == "done"
-    assert reviews()[-1]["publish"].startswith("unknown")
-    published_before = len(src.published)
-    src.publish_raises = False
-    ledger_lines = ledger.read_ledger(BOT)
-    # the change's done record is what moves its cursor: drop it, as if the wake crashed
-    # right after publishing, and wake again: the publish is not tried a second time
-    path = ledger.ledger_path(BOT)
-    kept = [r for r in ledger_lines if not (r["kind"] == "review" and r.get("stage") == "done"
-                                            and r.get("thread") == "crux:CR-5@1")]
-    path.write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
-    assert wake(ws) == "done"
-    assert len(src.published) == published_before
-    assert "never tried again" in reviews()[-1]["reason"]
+    for r in reviews():
+        publish = next(a for a in r["actions"] if a["action"] == "publish_review")
+        assert publish["verdict"] == "hold"
+    assert not [r for r in ledger.read_ledger(BOT) if r.get("stage") == "publishing"]
 
 
 def test_8_one_revision_is_drafted_once_after_a_crash_too(tmp_path, monkeypatch, session, recall):
@@ -809,25 +739,14 @@ def test_the_definition_checks_the_method_name(tmp_path, monkeypatch):
         assert any("method" in p for p in load_bot(ws, BOT).problems), bad
 
 
-def test_strictest_and_loosened(tmp_path, monkeypatch):
-    from core.bots import drafts
-    assert drafts.STRICTEST["act"]["draft_review"] == "auto"
-    assert drafts.STRICTEST["act"]["publish_review"] == "person"
-    assert drafts.loosened(drafts.STRICTEST) == []
-    loose = drafts.loosened({**drafts.STRICTEST, "act": {**drafts.STRICTEST["act"], "publish_review": "auto"}})
-    assert loose == ["act.publish_review: auto"]
-
-
 def test_the_draft_view_shows_method_and_scope(tmp_path, monkeypatch):
     from core.bots import drafts
     ws = make_workspace(tmp_path, monkeypatch)
     (ws / "Bots" / BOT / "draft.json").write_text(json.dumps({
-        "v": 1, "made_by": "template", "at": "2026-12-08T00:00:00+00:00",
-        "proposed_policy": {**AUTO, "read": {"brains": ["Alpha"], "personal": []}}}), encoding="utf-8")
+        "v": 1, "made_by": "template", "at": "2026-12-08T00:00:00+00:00"}), encoding="utf-8")
     view = drafts.draft_view(ws, BOT)
     assert view["method"]["text"] == METHOD_TEXT and view["method"]["sha"]
-    assert view["review_scope"] == ["PkgA"]
-    assert "act.publish_review: auto" in view["loosened"]
+    assert view["review_scope"] == ["PkgA", "PkgB"], "every repository the Brains bind"
 
 
 def test_the_page_reads_the_published_comments_and_the_method(tmp_path, monkeypatch, session, recall):
@@ -835,23 +754,20 @@ def test_the_page_reads_the_published_comments_and_the_method(tmp_path, monkeypa
     from fastapi.testclient import TestClient
     from routers import bots as bots_router
     ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws, AUTO)
+    ready(ws)
     install(monkeypatch, FakeReview(threads=[change("CR-1", 1), change("CR-2", 1)]))
     assert wake(ws) == "done"
     app = FastAPI()
     app.include_router(bots_router.router)
     c = TestClient(app)
-    got = c.get(f"/api/bots/{BOT}/published-comments").json()["comments"]
-    assert [x["change"] for x in got][:2] == ["CR-2", "CR-2"]
-    assert {x["change"] for x in got} == {"CR-1", "CR-2"}
-    assert set(got[0]) == {"change", "url", "revision", "ref", "at"}
+    assert c.get(f"/api/bots/{BOT}/published-comments").json()["comments"] == [], "drafts only"
     detail = c.get(f"/api/bots/{BOT}").json()
     assert detail["method"]["name"] == "s_review/references/bot-mode.md"
     assert detail["method"]["text"] == METHOD_TEXT and detail["method"]["newer"] is False
     assert detail["review_scope"] == ["PkgA", "PkgB"]
     row = detail["summary"]["last_wakes"][0]["actions"][0]
     assert {"kind", "change", "url", "revision", "view", "findings", "published", "reason"} <= set(row)
-    assert row["kind"] == "review" and row["published"] is True and row["findings"] == 1
+    assert row["kind"] == "review" and row["published"] is False and row["findings"] == 1
 
 
 def test_measures(tmp_path, monkeypatch):
@@ -890,7 +806,7 @@ def test_the_multiplexer_routes_by_source(monkeypatch):
     assert inputs.health_sources("code_review") == ["crux", "github"]
     assert inputs.check_every(inputs.REVIEW_SOURCES) == 300
     with pytest.raises(LookupError):
-        asyncio.run(inputs.REVIEW_SOURCES.publish_drafts(
+        asyncio.run(inputs.REVIEW_SOURCES.post_drafts(
             BotThread(id="x", input="code_review", ref={"source": "nope"}), []))
     inputs.register_review_source("crux", None)
     inputs.register_review_source("github", None)
@@ -899,20 +815,17 @@ def test_the_multiplexer_routes_by_source(monkeypatch):
 
 
 def test_the_review_actions_act_only_on_a_change_under_review():
-    from core.bots.policy import ALLOW, REFUSE, decide, parse_policy
-    policy = parse_policy({"act": {"draft_review": "auto", "publish_review": "auto",
-                                   "draft_reply": "auto"}})
+    from core.bots.actions import ALLOW, REFUSE, decide
     facts = {"threads": {"change": {"work": "review"}, "mail": {}}}
-    record = {"units": []}
-    assert decide({"action": "draft_review", "thread": "change"}, facts, record, policy).verdict == ALLOW
-    assert decide({"action": "draft_review", "thread": "mail"}, facts, record, policy).verdict == REFUSE
-    assert decide({"action": "publish_review", "thread": "mail"}, facts, record, policy).verdict == REFUSE
-    assert decide({"action": "draft_reply", "thread": "change"}, facts, record, policy).verdict == REFUSE
-    assert decide({"action": "draft_review"}, facts, record, policy).verdict == REFUSE
+    assert decide({"action": "draft_review", "thread": "change"}, facts).verdict == ALLOW
+    assert decide({"action": "draft_review", "thread": "mail"}, facts).verdict == REFUSE
+    assert decide({"action": "publish_review", "thread": "mail"}, facts).verdict == REFUSE
+    assert decide({"action": "draft_reply", "thread": "change"}, facts).verdict == REFUSE
+    assert decide({"action": "draft_review"}, facts).verdict == REFUSE
     # the research of a reply Bot is never offered them
     from core.bots.research import build_message
     from core.bots.research import Group
-    text = build_message(bot_name="b", goal="g", keeps="k", sop="s", group=Group((), False, []),
+    text = build_message(bot_name="b", goal="g", keeps="k", sop="s", group=Group((), []),
                          facts={}, units=[], personal=[], open_items=[], roots=[], today=TODAY)
     assert "draft_review" not in text and "publish_review" not in text
 
@@ -927,7 +840,7 @@ def test_a_wake_kept_for_another_machine_reviews_nothing(tmp_path, monkeypatch, 
 
     def loader(workspace, bot_id):
         state = runner._load(workspace, bot_id)
-        state.ladder, state.measures, state.delegate, state.where = False, False, False, "hosted"
+        state.own_machine, state.measures, state.delegate, state.where = False, False, False, "hosted"
         state.record_fn = lambda b, kind, **f: written.append((kind, f)) or {"kind": kind, **f}
         return state
     out = asyncio.run(runner._wake(BOT, {"kind": "input", "value": "code_review"}, ws, TODAY,
@@ -965,7 +878,6 @@ def test_the_person_hears_of_drafts_waiting_for_them(tmp_path, monkeypatch, sess
 def test_a_method_is_never_accepted_unseen(tmp_path, monkeypatch):
     from core.bots import drafts
     ws = make_workspace(tmp_path, monkeypatch)
-    store.set_policy(BOT, POLICY)
     store.set_goal(BOT, "Every change I am asked to review gets a careful first look.")
     sha = method.read_method("s_review/references/bot-mode.md")["sha"]
     # no sha shown and no copy accepted before; or a sha of another text: refused, nothing written
@@ -987,48 +899,23 @@ def test_a_method_is_never_accepted_unseen(tmp_path, monkeypatch):
     for f in ("bot.yaml", "SOP.md"):
         (folder / f).write_text((ws / "Bots" / BOT / f).read_text(), encoding="utf-8")
     (folder / "draft.json").write_text(json.dumps({
-        "v": 1, "made_by": "template", "at": "2026-12-08T00:00:00+00:00",
-        "proposed_policy": POLICY}), encoding="utf-8")
+        "v": 1, "made_by": "template", "at": "2026-12-08T00:00:00+00:00"}), encoding="utf-8")
     view = drafts.draft_view(ws, other)
-    args = dict(policy=POLICY, goal="Every change I am asked to review gets a careful first look.",
+    args = dict(goal="Every change I am asked to review gets a careful first look.",
                 sop_sha=view["sop"]["sha"], scripts={}, definition_sha=view["definition_sha"])
     for shown in (None, sha):
         with pytest.raises(drafts.DraftError):
             drafts.enable(ws, other, method_sha=shown, **args)
-        assert store.get_accepted(other) == {} and store.get_policy(other) is None
+        assert store.get_accepted(other) == {}
     assert drafts.enable(ws, other, method_sha=view["method"]["sha"], **args) == {"enabled": other}
     assert store.get_accepted(other)["method"]["text"] == "# Other\n"
 
 
-def test_drafting_kept_for_the_person_keeps_the_comments(tmp_path, monkeypatch, session, recall):
-    from core.bots import dm
-    sent = []
-
-    def build(items, *, title, bot):
-        sent.append(items)
-        return type("M", (), {"recipient": "U-me", "text": title})()
-
-    async def deliver(message):
-        return "sent"
-    monkeypatch.setattr(dm, "build_owner_dm", build)
-    monkeypatch.setattr(dm, "deliver", deliver)
-    ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws, {**POLICY, "act": {"draft_review": "person", "publish_review": "auto"}})
-    src = install(monkeypatch, FakeReview(threads=[change()]))
-    assert wake(ws) == "done"
-    assert src.posted == [] and src.published == []
-    (done,) = reviews()
-    assert [k["file"] for k in done["kept"]] == ["", "PkgA:src/x.py"]
-    assert "The cache never evicts." in done["kept"][1]["body"]
-    ((line,),) = sent
-    assert "kept for you, not drafted" in line.what and "drafted" not in line.what.split("kept")[0]
-
-
-def test_the_scope_narrows_with_the_policy(tmp_path, monkeypatch, session, recall):
+def test_the_scope_narrows_with_the_bindings(tmp_path, monkeypatch, session, recall):
     ws = make_workspace(tmp_path, monkeypatch)
     ready(ws)
     assert store.get_accepted(BOT)["review_scope"] == ["PkgA", "PkgB"]
-    store.set_policy(BOT, {**POLICY, "read": {"brains": ["Alpha"], "personal": []}})
+    (ws / "Projects" / "Beta" / "bindings.yaml").unlink()     # no Brain binds PkgB any more
     src = install(monkeypatch, FakeReview(threads=[change("CR-B", 1, packages=("PkgB",),
                                                           files=("PkgB:b.py",))]))
     assert wake(ws) != "failed" and src.fetched == []
@@ -1055,18 +942,6 @@ def test_a_timer_wake_of_a_review_bot_is_recorded_as_any_wake(tmp_path, monkeypa
     # would go out): recorded, as every wake that got past its status
     assert out in ("quiet", "done") and last_wake()["trigger"]["kind"] == "timer"
     assert set(last_wake()["measures"]) >= {"reviewed_share", "review_ready_p90_s"}
-
-
-def test_publishing_checks_the_persons_own_drafts_first(tmp_path, monkeypatch, session, recall):
-    ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws, AUTO)
-    src = install(monkeypatch, FakeReview(threads=[change("CR-1", 1)], extra={"crux:CR-1@1": ["mine"]}))
-    assert wake(ws) == "done"
-    assert src.published == [], "publish_drafts is never called"
-    assert "not only the Bot's" in reviews()[-1]["publish"]
-    src.threads, src.own_drafts_fails = [change("CR-2", 1)], True
-    assert wake(ws) == "done"
-    assert src.published == [] and "could not be read" in reviews()[-1]["publish"]
 
 
 def test_a_comment_mentions_nobody():
@@ -1136,14 +1011,17 @@ def test_a_review_bot_whose_weekly_report_is_due_still_wakes(tmp_path, monkeypat
     assert records[-2]["kind"] == "started" and records[-2]["wake"] == records[-1]["wake"]
 
 
-def test_the_comments_kept_for_the_person_are_read_by_the_page(tmp_path, monkeypatch, session, recall):
+def test_the_comments_kept_for_the_person_are_read_by_the_page(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import bots as bots_router
-    ws = make_workspace(tmp_path, monkeypatch)
-    ready(ws, {**POLICY, "act": {"draft_review": "person", "publish_review": "person"}})
-    install(monkeypatch, FakeReview(threads=[change()]))
-    assert wake(ws) == "done"
+    make_workspace(tmp_path, monkeypatch)
+    # a review an older version kept for the person (it drafted nothing)
+    executor.record(BOT, "review", stage="done", thread="crux:CR-1@2", change="CR-1", revision=2,
+                    outcome="done", kept=[
+                        {"file": "", "line": None, "end_line": None, "blocking": False, "body": "The Bot's view"},
+                        {"file": "PkgA:src/x.py", "line": 1, "end_line": 1, "blocking": True,
+                         "body": "The cache never evicts."}])
     app = FastAPI()
     app.include_router(bots_router.router)
     got = TestClient(app).get(f"/api/bots/{BOT}/kept-comments").json()["comments"]

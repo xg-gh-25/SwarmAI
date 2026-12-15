@@ -1,11 +1,6 @@
-"""Bot settings that two doors change the same way: the Bots page and a chat change the
-person approved (``core.bots.chat_change``).
-
-Brain visibility and a Bot's policy are written by ``core.bots.store`` (each write notes
-its record hash). The internal review system's options are written here, so the page
-route (``PUT /api/bots/review-sources/crux``) and an approved chat change save them
-through one path: ``crux.set_alias`` saves them only after one read of the queue with them
-works, and the live source is then marked healthy.
+"""The internal review system's options, as the Bots page saves them (``PUT
+/api/bots/review-sources/crux``): ``crux.set_alias`` saves them only after one read of the
+queue with them works, and the live source is then marked healthy.
 
 Public: ``set_crux_source``, ``crux_refusal``, ``REASON_CHARS``.
 """

@@ -258,7 +258,7 @@ export const overlayQuery = {
     staleTime: OVERLAY_STALE_MS,
   }),
   /** The comments a review Bot published in the person's name (design 2026-12-08-bots-review
-   *  §3.5, §8): under 'bots', so a pause or a policy change reads them again; keyed by the
+   *  §3.5, §8): under 'bots', so a pause reads them again; keyed by the
    *  Bot's last wake too, so a wake seen on its page (which may have published) reads them again. */
   botPublishedComments: (id: string, lastWake?: string | null) => ({
     queryKey: ['overlay', 'bots', 'published-comments', id, lastWake ?? null] as const,
@@ -281,7 +281,7 @@ export const overlayQuery = {
     queryFn: async () => (await bots()).reviews(id),
     staleTime: OVERLAY_STALE_MS,
   }),
-  /** The comments a review Bot kept for the person (its policy keeps drafting theirs). */
+  /** The comments a review Bot kept for the person (drafts for them to post). */
   botKeptComments: (id: string) => ({
     queryKey: ['overlay', 'bots', 'kept-comments', id] as const,
     queryFn: async () => (await bots()).keptComments(id),

@@ -8,7 +8,7 @@ protected store is written for it, so it never wakes (``runner.bot_status``: not
 
 - ``add_from_template(ws, template_id)``: copies a shipped template's files
   (``templates_root()/<id>/``: ``bot.yaml``, ``SOP.md`` and ``scripts/<measure>.py``,
-  nothing else; its own ``policy.json`` is the proposal, not copied) into ``Bots/<id>/``
+  nothing else) into ``Bots/<id>/``
   -- through directory descriptors, never through a link, never over a file, the folder
   must not exist and the id must have no protected records (a Bot of that id is the
   person's to bring back) -- and writes ``draft.json`` (``made_by: "template"``; the goal
@@ -17,27 +17,24 @@ protected store is written for it, so it never wakes (``runner.bot_status``: not
   connected) is left as it is;
 - the chat skill ``s_bot-builder`` writes ``bot.yaml``, ``SOP.md`` and the scripts, then
   asks the daemon for the draft (``make_chat_draft``, ``POST /api/bots/{id}/draft`` with
-  its session's caller key): the definition and the policy are checked, and the goal's
+  its session's caller key): the definition is checked, and the goal's
   message is found among what the person wrote in that session (its ``goal_event``);
   ``draft.json`` is written only when every check passes (``made_by: "s_bot-builder"``).
 
-``draft.json``: ``{"v": 1, "made_by": "template" | "s_bot-builder", "at",
-"proposed_policy": {...}}`` and, from chat, ``owner_session``, ``goal_event``,
-``goal_said``. ``read_draft`` checks it: the version, the fields, a ``proposed_policy``
-that ``core.bots.policy.parse_policy`` takes (so every action is one of ``ACTIONS`` and
-``send_reply`` is never automatic). A draft with problems shows them and cannot be enabled.
+``draft.json``: ``{"v": 1, "made_by": "template" | "s_bot-builder", "at"}`` and, from
+chat, ``owner_session``, ``goal_event``, ``goal_said``. ``read_draft`` checks it: the
+version and the fields (a ``proposed_policy`` an older version wrote is ignored). A draft
+with problems shows them and cannot be enabled.
 
 ``draft_view`` is what the enable form shows, all of it: the definition text, the SOP
-whole with its sha, each measure script's code and sha, the proposed policy and where it
-is looser than ``STRICTEST`` (``loosened``).
+whole with its sha, each measure script's code and sha.
 
 ``goal_check`` (in the view) says whether a chat draft's ``goal_said`` is whole sentences
 of its ``goal_event`` in its ``owner_session``: the form offers it only then, else the
 person types the goal.
 
-``enable(ws, bot_id, policy, goal, sop_sha, scripts, goal_from)`` (the person, ``POST
-/api/bots/{id}/enable``) in order: the policy (the form's, which the person may have
-edited), the goal (the person's words typed in the form, or a chat draft's checked
+``enable(ws, bot_id, goal, sop_sha, scripts, goal_from)`` (the person, ``POST
+/api/bots/{id}/enable``) in order: the goal (the person's words typed in the form, or a chat draft's checked
 again against its message; left empty, none is written and the Bot works to its
 default goal, the ``keeps`` line of its definition: ``research.goal_line``), the acceptance of the SOP and
 scripts the form showed (a file changed since then is refused) and of the definition's
@@ -50,21 +47,13 @@ written since are deleted) and the Bot stays a draft; a file that cannot be put 
 keeps its rows, and rows that cannot be deleted stay behind files that are gone, so a
 later enable still runs (``_held`` looks only at files that are not what their rows say).
 Then ``draft.json`` goes: it is a Bot like any other. The form also shows whether this
-machine runs the measure scripts in the product's sandbox (``measure_sandbox``).
+machine runs the measure scripts in the product's sandbox (``measure_sandbox``). A Bot
+has no permission settings to enable (core.bots.actions): what it sends or publishes is
+left for the person.
 
-The form lists each Brain the policy being enabled reads that is ``owner-only`` (the view's
-``brain_visibility``: every Brain's mark), each with a box to let the Bot use it for people
-inside the organisation; a review reads only ``internal-ok`` Brains (core.bots.review).
-``enable(..., brain_visibility={brain: "internal-ok"})`` sets the ticked ones through
-``store.set_brain_visibility`` right before the policy is written, after every check above
-passed, so a refused enable changes no mark; a Brain the policy does not read, or that does
-not exist, is refused before anything is written, and a failure after the marks were set
-puts each back as it was. This is the one other place a mark is set (Brain Hub's own
-control is the first), and only to ``internal-ok``.
-
-Public: ``DRAFT_FILE``, ``CHAT``, ``GOAL_FROM``, ``STRICTEST``, ``DraftError``,
+Public: ``DRAFT_FILE``, ``CHAT``, ``GOAL_FROM``, ``DraftError``,
 ``templates_root``, ``list_templates``, ``add_from_template``, ``make_chat_draft``,
-``read_draft``, ``goal_check``, ``is_draft``, ``loosened``, ``draft_view``, ``enable``.
+``read_draft``, ``goal_check``, ``is_draft``, ``draft_view``, ``enable``.
 """
 from __future__ import annotations
 
@@ -89,8 +78,6 @@ MADE_BY = ("template", CHAT)
 #: how the enable form's goal is meant: the chat draft's message (``goal_said``, checked
 #: against ``goal_event``) or words the person typed in the form
 GOAL_FROM = ("chat", "typed")
-#: a template's own suggested policy (not copied into the Bot's folder)
-TEMPLATE_POLICY_FILE = "policy.json"
 MAX_DRAFT_BYTES = 64_000
 SCRIPTS = SCRIPTS_DIR
 
@@ -99,57 +86,9 @@ class DraftError(ValueError):
     """Why a draft was not made or not enabled."""
 
 
-def _strictest() -> dict:
-    from core.bots.policy import ESCALATIONS, STRICTEST_ACT
-    return {"read": {"brains": [], "personal": []}, "act": dict(STRICTEST_ACT),
-            "escalate": list(ESCALATIONS)}
-
-
-#: the strictest policy: no Brain or personal fact read, every action the person's but a
-#: review's unpublished drafts (``policy.STRICTEST_ACT``), both escalations; what a
-#: template proposes is compared with it (``loosened``)
-STRICTEST = _strictest()
-
-
-def loosened(policy: dict) -> list[str]:
-    """Where *policy* (a parsed policy's dict) allows more than ``STRICTEST``: one line each,
-    ``act.<action>: auto``, ``read.brains: all`` / ``read.brains: <b>``, ``read.personal:
-    <kind>``, ``escalate: without <kind>``, and ``auto_evidence: <n>`` when fewer unedited
-    sends than the default make a reply class a proposal."""
-    from core.bots.policy import AUTO_EVIDENCE
-    out = [f"act.{a}: auto" for a, mode in (policy.get("act") or {}).items()
-           if mode == "auto" and STRICTEST["act"].get(a) != "auto"]
-    brains = (policy.get("read") or {}).get("brains")
-    if brains == "all":
-        out.append("read.brains: all")
-    else:
-        out += [f"read.brains: {b}" for b in brains or []]
-    out += [f"read.personal: {k}" for k in (policy.get("read") or {}).get("personal") or []]
-    out += [f"escalate: without {e}" for e in STRICTEST["escalate"] if e not in (policy.get("escalate") or [])]
-    evidence = policy.get("auto_evidence", AUTO_EVIDENCE)
-    if isinstance(evidence, int) and not isinstance(evidence, bool) and evidence < AUTO_EVIDENCE:
-        out.append(f"auto_evidence: {evidence}")
-    return out
-
-
 def templates_root() -> Path:
     from utils.backend_bin import bundled_path
     return bundled_path("templates", "bots")
-
-
-def _template_policy(template_id: str) -> dict:
-    """What a template proposes: its ``policy.json`` when it ships one; the Inbox Bot's
-    is ``templates.DEFAULT_POLICY``; else the strictest."""
-    from core.bots.policy import parse_policy, policy_to_dict
-    from core.bots.templates import DEFAULT_POLICY, INBOX_BOT
-    path = templates_root() / template_id / TEMPLATE_POLICY_FILE
-    if path.is_file() and not path.is_symlink():
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    elif template_id == INBOX_BOT:
-        raw = DEFAULT_POLICY
-    else:
-        raw = STRICTEST
-    return policy_to_dict(parse_policy(raw))
 
 
 #: what a template may hold: its definition, its SOP and measure scripts one level down
@@ -158,8 +97,8 @@ _SCRIPT_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}\.py$")
 
 def _template_files(folder: Path) -> dict[str, bytes]:
     """The files a template copies, by path relative to *folder*: ``bot.yaml``, ``SOP.md``
-    and ``scripts/<measure>.py``, nothing else (its own ``policy.json`` is read, not
-    copied). A link, another file or a deeper folder: DraftError."""
+    and ``scripts/<measure>.py``, nothing else. A link, another file or a deeper folder:
+    DraftError."""
     out: dict[str, bytes] = {}
     for p in sorted(folder.rglob("*")):
         rel = p.relative_to(folder).as_posix()
@@ -168,8 +107,6 @@ def _template_files(folder: Path) -> dict[str, bytes]:
         if p.is_dir():
             if rel != SCRIPTS:
                 raise DraftError(f"the template has a folder it may not have: {rel}")
-            continue
-        if rel == TEMPLATE_POLICY_FILE:
             continue
         name = rel.split("/")
         if not (rel in (DEFINITION_FILE, SOP_FILE)
@@ -183,8 +120,8 @@ def _template_files(folder: Path) -> dict[str, bytes]:
 
 def list_templates(workspace: Path) -> list[dict]:
     """Every shipped template: what it does, its inputs (each ``ready`` when this machine
-    reads it: ``inputs.readable_kinds``), its measures, whether it is added (a folder
-    ``Bots/<id>`` exists), and where its proposed policy is looser than the strictest."""
+    reads it: ``inputs.readable_kinds``), its measures and whether it is added (a folder
+    ``Bots/<id>`` exists)."""
     import yaml
     from core.bots.inputs import readable_kinds
     ready = set(readable_kinds())
@@ -198,7 +135,6 @@ def list_templates(workspace: Path) -> list[dict]:
             continue
         try:
             doc = yaml.safe_load((folder / DEFINITION_FILE).read_text(encoding="utf-8")) or {}
-            policy = _template_policy(folder.name)
         except Exception as exc:  # noqa: BLE001 — a broken template is left out, logged
             logger.warning("bots: template %s cannot be read (%s)", folder.name, type(exc).__name__)
             continue
@@ -207,8 +143,7 @@ def list_templates(workspace: Path) -> list[dict]:
                     "keeps": str(doc.get("keeps") or ""),
                     "inputs": [{"kind": k, "ready": k in ready} for k in inputs],
                     "measures": [str(m) for m in doc.get("measures") or []],
-                    "added": (Path(workspace) / BOTS_DIR / folder.name).exists(),
-                    "loosened": loosened(policy)})
+                    "added": (Path(workspace) / BOTS_DIR / folder.name).exists()})
     return out
 
 
@@ -251,8 +186,7 @@ def add_from_template(workspace: Path, template_id: str) -> str:
     if not source.is_dir() or source.is_symlink():
         raise DraftError("no such template")
     files = _template_files(source)
-    draft = {"v": DRAFT_VERSION, "made_by": "template", "at": _now(), "template": template_id,
-             "proposed_policy": _template_policy(template_id)}
+    draft = {"v": DRAFT_VERSION, "made_by": "template", "at": _now(), "template": template_id}
     from core.bots import record_hashes, store
     if store.bot_store_dir(template_id).exists():
         # a Bot of this id had records once (its folder removed, or made another way): a
@@ -325,7 +259,6 @@ def add_from_template(workspace: Path, template_id: str) -> str:
 def read_draft(workspace: Path, bot_id: str) -> tuple[Optional[dict], list[str]]:
     """``(draft, problems)``: the Bot's ``draft.json`` (None when there is none) and what is
     wrong with it (module docstring)."""
-    from core.bots.policy import PolicyError, parse_policy
     path = bot_dir(Path(workspace), bot_id) / DRAFT_FILE
     if path.is_symlink() or not path.is_file():
         return None, []
@@ -349,10 +282,6 @@ def read_draft(workspace: Path, bot_id: str) -> tuple[Optional[dict], list[str]]
         for key in ("owner_session", "goal_event", "goal_said"):
             if not isinstance(doc.get(key), str) or not doc[key].strip():
                 problems.append(f"{key} is required for a draft made in chat")
-    try:
-        parse_policy(doc.get("proposed_policy"))
-    except PolicyError as exc:
-        problems.append(f"proposed_policy: {exc}")
     return doc, problems
 
 
@@ -387,20 +316,17 @@ def _goal_event(session_id: str, said: str) -> Optional[str]:
     return None
 
 
-def make_chat_draft(workspace: Path, bot_id: str, session_id: str, goal_said: str,
-                    proposed_policy: Any) -> dict:
+def make_chat_draft(workspace: Path, bot_id: str, session_id: str, goal_said: str) -> dict:
     """Write ``draft.json`` for the Bot the chat skill ``s_bot-builder`` wrote in
     ``Bots/<id>/`` (module docstring), for chat *session_id* (the caller's own session,
     never one it names). Checks first, and writes nothing when any check fails: the
     definition loads without a problem (every input one of ``INPUT_KINDS``), ``SOP.md``
-    is there, the policy parses (every action one of ``ACTIONS``, ``send_reply`` never
-    automatic), the id has no protected records, and *goal_said* is whole sentences of a
+    is there, the id has no protected records, and *goal_said* is whole sentences of a
     message the person wrote in that session (its newest such message is the
     ``goal_event``). A draft this chat made before is replaced; one made from a template
     or in another chat, or a ``draft.json`` that cannot be read, is not; an id with any
     protected record (an enabled Bot) is refused. Returns the draft. Raises DraftError."""
     from core.bots import record_hashes, store
-    from core.bots.policy import PolicyError, parse_policy, policy_to_dict
     ws = Path(workspace)
     if not valid_bot_id(bot_id):
         raise DraftError("the folder name is not a Bot id (a-z, 0-9 and -)")
@@ -416,10 +342,6 @@ def make_chat_draft(workspace: Path, bot_id: str, session_id: str, goal_said: st
             raise OSError
     except (OSError, UnicodeError):
         raise DraftError(f"{SOP_FILE} is missing or empty") from None
-    try:
-        policy = policy_to_dict(parse_policy(proposed_policy))
-    except PolicyError as exc:
-        raise DraftError(f"proposed_policy: {exc}") from None
     said = (goal_said or "").strip()
     try:
         store.check_goal(said)
@@ -430,7 +352,7 @@ def make_chat_draft(workspace: Path, bot_id: str, session_id: str, goal_said: st
         raise DraftError("goal_said is not whole sentences of a message you wrote in this "
                          "chat: copy the person's own sentences exactly")
     draft = {"v": DRAFT_VERSION, "made_by": CHAT, "at": _now(), "owner_session": session_id,
-             "goal_event": event, "goal_said": said, "proposed_policy": policy}
+             "goal_event": event, "goal_said": said}
     with record_hashes.WRITE_LOCK:
         held = _records_held(bot_id)
         if held:                                    # an enabled Bot has records
@@ -519,7 +441,6 @@ def _sha(data: bytes) -> str:
 
 def draft_view(workspace: Path, bot_id: str) -> dict:
     """What the enable form shows (module docstring). Blocking (file reads)."""
-    from core.bots.policy import parse_policy, policy_to_dict
     ws = Path(workspace)
     folder = bot_dir(ws, bot_id)
     draft, problems = read_draft(ws, bot_id)
@@ -544,12 +465,6 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
         if sha is None:
             problems.append(f"the script of measure {measure} cannot be read")
         scripts.append({"measure": measure, "code": code, "sha": sha})
-    proposed = None
-    if isinstance(draft, dict):
-        try:
-            proposed = policy_to_dict(parse_policy(draft.get("proposed_policy")))
-        except ValueError:
-            proposed = None
     from core.bots.executor import measure_sandbox
     from core.bots import method as review_method
     from core.bots.inputs import CODE_REVIEW
@@ -560,8 +475,8 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
         except review_method.MethodError as exc:
             problems.append(f"method: {exc}")
     scope: list[str] = []
-    if CODE_REVIEW in defn.inputs and proposed is not None:
-        scope = review_method.review_scope(ws, parse_policy(proposed))
+    if CODE_REVIEW in defn.inputs:
+        scope = review_method.review_scope(ws)
     return {"draft": draft, "problems": problems, "definition": definition,
             # the review method's text and sha the form shows (accepted as this copy) and
             # the packages or repositories it would review (design 2026-12-08-bots-review §8)
@@ -575,41 +490,7 @@ def draft_view(workspace: Path, bot_id: str) -> dict:
             "inputs": defn.inputs,
             "triggers": [{"kind": t.kind, "value": t.value} for t in defn.triggers],
             "sop": {"text": sop, "sha": sop_sha}, "scripts": scripts,
-            "proposed_policy": proposed, "strictest": STRICTEST,
-            # every Brain's mark: the form lists the owner-only ones its policy reads
-            "brain_visibility": _visibility(ws),
-            "loosened": loosened(proposed) if proposed else [],
             "goal_check": goal_check(draft)}
-
-
-def _visibility(workspace: Path) -> dict[str, str]:
-    """``{brain: "internal-ok" | "owner-only"}`` for every Brain (no row: owner-only)."""
-    from core.bots import store
-    from core.bots.research import brain_catalog
-    rows = store.all_visibility()
-    return {b: rows.get(b, store.OWNER_ONLY) for b in sorted(brain_catalog(workspace))}
-
-
-def _marks(workspace: Path, policy: Any, wanted: Optional[dict]) -> list[str]:
-    """The Brains *wanted* marks ``internal-ok`` (module docstring), each checked: one the
-    policy reads, that exists. Raises DraftError."""
-    from core.bots.policy import INTERNAL_OK, parse_policy
-    if not wanted:
-        return []
-    if not isinstance(wanted, dict):
-        raise DraftError("brain_visibility maps a Brain to internal-ok")
-    parsed = parse_policy(policy)
-    known = _visibility(workspace)
-    out = []
-    for brain, value in wanted.items():
-        if value != INTERNAL_OK:
-            raise DraftError("brain_visibility only lets a Brain be used inside your organisation (internal-ok)")
-        if brain not in known:
-            raise DraftError(f"there is no Brain {str(brain)[:80]}")
-        if not parsed.allows_brain(brain):
-            raise DraftError(f"the policy does not read Brain {brain}: its visibility is not changed here")
-        out.append(brain)
-    return sorted(out)
 
 
 def _snapshot(bot_id: str) -> dict[str, tuple[Optional[bytes], int]]:
@@ -631,21 +512,6 @@ def _snapshot(bot_id: str) -> dict[str, tuple[Optional[bytes], int]]:
             data = None
         out[kind] = (data, int(versions.get(kind) or 0))
     return out
-
-
-def _put_marks_back(workspace: Path, marked: dict[str, str]) -> list[str]:
-    """Each Brain's mark as it was before ``enable`` set it (no row was owner-only).
-    Called under ``record_hashes.WRITE_LOCK``. Returns the Brains whose mark could not be
-    put back (logged; ``enable`` says so to the person)."""
-    from core.bots import store
-    stuck = []
-    for brain, value in marked.items():
-        try:
-            store.set_brain_visibility(workspace, brain, value)
-        except Exception:  # noqa: BLE001 — the others still go back
-            logger.warning("bots: the visibility of Brain %s could not be put back after a failed enable", brain)
-            stuck.append(brain)
-    return stuck
 
 
 def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> None:
@@ -684,10 +550,9 @@ def _put_back(bot_id: str, before: dict[str, tuple[Optional[bytes], int]]) -> No
         logger.warning("bots: the hash rows of %s could not be put back after a failed enable", bot_id)
 
 
-def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
+def enable(workspace: Path, bot_id: str, goal: str, sop_sha: str,
            scripts: dict[str, str], goal_from: str = "typed", *,
-           definition_sha: Optional[str], method_sha: Optional[str] = None,
-           brain_visibility: Optional[dict] = None) -> dict:
+           definition_sha: Optional[str], method_sha: Optional[str] = None) -> dict:
     """Enable draft *bot_id* (module docstring). Returns ``{"enabled": bot_id}``. Raises
     DraftError; then every record is as it was and the Bot is still a draft.
     *definition_sha*, *sop_sha*, *scripts*: the hashes of ``bot.yaml``, ``SOP.md`` and the
@@ -703,11 +568,8 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
     and scripts against what the form showed (``store.accept(expect=...)``), so the Bot is
     enabled at that one write or not at all. A definition with a review method is enabled
     only with *method_sha*, the sha of the method's text the form showed, and that text is
-    what is accepted (``store.accept`` reads it again and compares). *brain_visibility*:
-    ``{brain: "internal-ok"}`` for Brains the policy reads, set before the policy is
-    written (module docstring)."""
+    what is accepted (``store.accept`` reads it again and compares)."""
     from core.bots import record_hashes, store
-    from core.bots.policy import INTERNAL_OK, PolicyError, parse_policy
     ws = Path(workspace)
     with record_hashes.WRITE_LOCK:
         if not is_draft(ws, bot_id):
@@ -737,11 +599,6 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
                 raise DraftError("the goal could not be checked against your message in the "
                                  f"chat ({exc}): type it yourself") from None
             raise DraftError(f"goal: {exc}") from None
-        try:
-            parse_policy(policy)
-        except PolicyError as exc:
-            raise DraftError(f"policy: {exc}") from None
-        marks = _marks(ws, policy, brain_visibility)
         shown = {s["measure"]: s["sha"] for s in view["scripts"]}
         if sop_sha != view["sop"]["sha"]:
             raise DraftError(f"{SOP_FILE} changed after you opened the draft: open it again")
@@ -760,27 +617,16 @@ def enable(workspace: Path, bot_id: str, policy: Any, goal: str, sop_sha: str,
             raise DraftError("the records cannot be read now: try again") from exc
         if held:
             # written around this page (a draft gets none from it): enabling would keep
-            # them -- a stored policy's reply classes, say -- without the person seeing them
+            # them without the person seeing them
             raise DraftError(f"this draft has records the Bots page did not write "
                              f"({', '.join(held)}): it is not enabled")
-        marked: dict[str, str] = {}
         try:
-            for brain in marks:
-                marked[brain] = store.brain_visibility(brain)
-                store.set_brain_visibility(ws, brain, INTERNAL_OK)
-            store.set_policy(bot_id, policy)
             if own_goal:
                 store.set_goal(bot_id, goal, **goal_args)
             store.accept(ws, bot_id, inputs=view["inputs"], expect=(sop_sha, shown),
                          method_sha=shown_method)
         except BaseException as exc:
             _put_back(bot_id, before)
-            stuck = _put_marks_back(ws, marked)
-            if isinstance(exc, Exception) and stuck:
-                # the person ticked them, but they must know the enable left them so
-                raise DraftError(f"{exc}; and {', '.join(stuck)} could not be set back: it is "
-                                 "still used for people inside your organisation (change it "
-                                 "in Brain Hub)") from exc
             if isinstance(exc, DraftError):
                 raise
             if isinstance(exc, Exception):

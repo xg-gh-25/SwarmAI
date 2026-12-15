@@ -1,13 +1,11 @@
 """Bots API (design docs/design/2026-11-27-bots.md §3, §9): the Bots page and its changes.
 
 Reads (any caller): ``GET /api/bots`` (each Bot with its status), ``GET /api/bots/{id}``
-(definition, goal, policy, acceptance, status, the ledger summary, the watch list, the
+(definition, goal, acceptance, status, the ledger summary, the watch list, the
 weekly report (``core.bots.report``), the SOP and measure scripts as they are now with
-their hashes (``current``: what Accept accepts), the proposals still waiting (not
-accepted, not declined, and not one whose escalation the person closed), and the reply
-classes with their evidence and the Bot's automatic replies, ``executor.reply_class_view``,
-each last change with a reason code ``why_code``), ``GET /api/bots/brain-visibility``
-(every Brain's mark), ``GET /api/bots/review-sources`` (each code-review source, whether
+their hashes (``current``: what Accept accepts), and the proposals still waiting (not
+accepted, not declined, and not one whose escalation the person closed)),
+``GET /api/bots/review-sources`` (each code-review source, whether
 it is set up here and its last health report, never an option or a secret). One read is
 the person's only: ``GET /api/bots/{id}/reviews?days=7`` (a review Bot's reviewed changes
 with their state as the Bot runtime keeps it fresh in the background with the person's own
@@ -27,7 +25,7 @@ measure (``headline``), ``core.bots.cards``: from one ledger read of the Bot, an
 Inbox Bot the Inbox's reply threads, read once for the whole list (design
 2026-12-01-bots-entry-closeout §5.3).
 
-Changes, one route each: ``PUT /{id}/policy``, ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
+Changes, one route each: ``PUT /{id}/goal``, ``PUT /{id}/watch`` (the
 people and projects the person wants to hear about), ``POST /{id}/accept``
 (the SOP and measure scripts whose hashes the page showed, or a proposed SOP whose text
 hash the page showed, with the scripts' hashes; a body without them is refused with 422,
@@ -44,29 +42,18 @@ never accepted: any input kind whose source is ready, the checks the seed makes,
 the page's ``offers``; the SOP stays as accepted), ``DELETE /{id}/inputs/{kind}`` (never the
 Inbox Bot's ``inbox``), ``POST /{id}/proposals/{proposal}/decline`` (the person declines
 an SOP the Bot proposed: it is marked declined and its escalation closed),
-``PUT /brain-visibility/{brain}`` (and ``POST /{id}/enable``'s ``brain_visibility``: the
-Brains its policy reads that the person ticked on the form, set ``internal-ok`` before it
-enables), ``PUT /review-sources/crux`` (the internal review system's alias and host,
+``PUT /review-sources/crux`` (the internal review system's alias and host,
 and whether the person's own changes are read too (``own_changes``),
 saved by ``crux.set_alias`` only after one queue read with them works; a refused value or a
 failed read is 422 with the reason; its two small option-file accesses are crux's own, on
-the event loop), and the permission
-ladder's two (design §6.3, §20, B5): ``POST /{id}/reply-classes/approve`` (the person approves a
-reply-class proposal: the only way a class becomes one the Bot sends itself) and
-``POST /{id}/reply-classes/{class}/demote`` (the person recalled or edited an automatic
-reply, or no longer wants the class: it stops at once). Each one is the person's decision
+the event loop). Each one is the person's decision
 (``core.caller_identity.require_person`` on the request's caller, 403 for anyone else): no
-agent CLI, job or script SwarmAI started can change what a Bot may do, and a route that
-records who decided passes the caller's label (``person``) to the executor. What they
-write is the protected store (``core.bots.store``), which no session can write either.
-Each save of a Brain's visibility, a policy or the crux options is logged, and so is its
-refusal, so a save that never arrived can be told from one that was refused.
-
-Three of them can also be changed from chat, still only as the person's decision:
-``POST /chat-change`` (an agent session's caller) applies a Brain visibility, policy or
-crux ``own_changes`` change only with the approval the person gave on the approval card in
-that same session for exactly that change, through the same writers
-(``core.bots.chat_change``, ``core.bot_change_gate``).
+agent CLI, job or script SwarmAI started can change a Bot, and a route that records who
+decided passes the caller's label (``person``) to the executor. What they write is the
+protected store (``core.bots.store``), which no session can write either. Each save of the
+crux options is logged, and so is its refusal, so a save that never arrived can be told
+from one that was refused. A Bot has no permission settings (core.bots.actions): there is
+no route for any.
 
 One route is a chat session's, not the person's: ``POST /{id}/draft`` (the skill
 ``s_bot-builder`` asks for the draft of the Bot it wrote in the workspace,
@@ -75,14 +62,13 @@ One route is a chat session's, not the person's: ``POST /{id}/draft`` (the skill
 person enables it here (``POST /{id}/enable``).
 
 Every file read and write runs on the ``nav`` pool: never on the event loop, never on a
-pool the chat path waits on (the reply-class evidence is the Inbox database's own async
-reads).
+pool the chat path waits on.
 """
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -91,10 +77,6 @@ from core import caller_identity
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/bots", tags=["bots"])
-
-
-class PolicyIn(BaseModel):
-    policy: dict[str, Any]
 
 
 class GoalIn(BaseModel):
@@ -133,26 +115,6 @@ class TrackedCloseIn(BaseModel):
     why: Literal["done", "not needed"] = "done"
 
 
-class ApproveIn(BaseModel):
-    #: the reply-class proposal (its escalation id) the page showed
-    escalation: str = Field(..., min_length=1, max_length=64)
-
-
-class DemoteIn(BaseModel):
-    why: Literal["recalled", "edited", "not wanted"] = "not wanted"
-    #: the automatic reply it is about, when the person demotes from one
-    send: Optional[str] = Field(None, max_length=64)
-
-
-_DEMOTE_WHY = {"recalled": "you recalled an automatic reply",
-               "edited": "you edited an automatic reply after it went out",
-               "not wanted": "you stopped it on the Bot page"}
-#: a reply class's change, by its words (this table's and the executor's own), as the code
-#: the page translates (``_reason_codes``); any other words have no code
-_WHY_CODES = {_DEMOTE_WHY["recalled"]: "recalled", _DEMOTE_WHY["edited"]: "edited",
-              _DEMOTE_WHY["not wanted"]: "not_wanted",
-              "the counterpart answered your automatic reply with a correction": "correction",
-              "you approved it on the Bot page": "approved"}
 #: the card status of a Bot whose home cannot run it only for now (module docstring)
 CANT_RUN = "cant_run"
 
@@ -163,10 +125,6 @@ class ReviewChoiceIn(BaseModel):
     choice: Literal["no_follow", "todo", "ignore", "sent"]
     #: the ToDo made to follow it up (``todo`` only)
     todo: Optional[str] = Field(None, max_length=100)
-
-
-class VisibilityIn(BaseModel):
-    visibility: Literal["internal-ok", "owner-only"]
 
 
 class CruxSourceIn(BaseModel):
@@ -257,7 +215,7 @@ def _card(bot_id: str, checking: frozenset = frozenset(),
     got = ledger.derived(bot_id, {("card", since, measures): facts_of})[("card", since, measures)]
     summary = got["summary"]
     status = bot_status(ws, bot_id, defn, summary)
-    home = runtime.home_status(bot_id, defn, store.get_policy(bot_id)) if not defn.problems else None
+    home = runtime.home_status(bot_id, defn) if not defn.problems else None
     draft = drafts.is_draft(ws, bot_id)
     try:
         proposals: Optional[list] = [p.get("id") for p in _waiting_from(
@@ -288,20 +246,19 @@ def _card(bot_id: str, checking: frozenset = frozenset(),
 
 
 def _to_check(bot_id: str) -> Optional[tuple]:
-    """(definition, policy) of a Bot whose home is another place and whose last check is
-    older than CHECK_FRESH_S, else None. Blocking."""
+    """The definition of a Bot whose home is another place and whose last check is older
+    than CHECK_FRESH_S, else None. Blocking."""
     import time
-    from core.bots import runtime, store
+    from core.bots import runtime
     from core.bots.definition import load_bot
     defn = load_bot(_workspace(), bot_id)
     if defn.problems or defn.runtime_home == "local":
         return None
-    policy = store.get_policy(bot_id)
     got = runtime.cached(bot_id)
-    if got is not None and got.home == defn.runtime_home and got.needs == runtime.bot_needs(defn, policy) \
+    if got is not None and got.home == defn.runtime_home and got.needs == runtime.bot_needs(defn) \
             and time.time() - got.at < CHECK_FRESH_S:
         return None
-    return defn, policy
+    return defn
 
 
 #: a page read checks a Bot's home again when its last check is older than this, or was
@@ -336,16 +293,15 @@ async def _check_homes(bot_ids: list[str]) -> frozenset:
     from core.bots import runtime
     loop = asyncio.get_running_loop()
     for bot_id in bot_ids:
-        got = await _nav(_to_check, bot_id)
-        if got is None:
+        defn = await _nav(_to_check, bot_id)
+        if defn is None:
             continue
-        defn, policy = got
-        key = (defn.runtime_home, runtime.bot_needs(defn, policy))
+        key = (defn.runtime_home, runtime.bot_needs(defn))
         task, running_key = _CHECKING.get(bot_id) or (None, None)
         if task is None or task.done() or task.get_loop() is not loop or running_key != key:
             if task is not None and not task.done() and task.get_loop() is loop:
                 task.cancel()           # a check for the old home or needs: its answer would be stale
-            task = loop.create_task(asyncio.wait_for(runtime.check_home(bot_id, defn, policy), CHECK_DEADLINE_S),
+            task = loop.create_task(asyncio.wait_for(runtime.check_home(bot_id, defn), CHECK_DEADLINE_S),
                                     name=f"bot-home-check:{bot_id}")
             _CHECKING[bot_id] = (task, key)
             task.add_done_callback(lambda t, b=bot_id: _check_done(b, t))
@@ -491,15 +447,6 @@ def _waiting_from(bot_id: str, asked: dict, still_open: set) -> list[dict]:
     return out
 
 
-def _reason_codes(detail: dict) -> None:
-    """Each reply class's last change gets ``why_code`` (``_WHY_CODES``; None for words
-    without one): the page says it in the person's language, ``why`` stays the fallback."""
-    for view in detail.get("reply_classes") or []:
-        change = view.get("last_change") if isinstance(view, dict) else None
-        if isinstance(change, dict):
-            change["why_code"] = _WHY_CODES.get(change.get("why"))
-
-
 def _definition_text(ws: Path, bot_id: str) -> Optional[str]:
     """``bot.yaml`` as it is on disk, or None for a link or a file that cannot be read."""
     from core.bots.definition import DEFINITION_FILE, bot_dir
@@ -544,11 +491,9 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
     from core.bots import ledger, loops, store
     from core.bots.report import weekly_report
     from core.bots.definition import load_bot
-    from core.bots.policy import policy_to_dict
     ws = _workspace()
     defn = load_bot(ws, bot_id)
     summary = ledger.summary_for(bot_id)
-    policy = store.get_policy(bot_id)
     accepted = store.get_accepted(bot_id)
     from core.bots.inputs import accepted_inputs
     have = accepted_inputs(accepted) & set(defn.inputs)
@@ -572,7 +517,6 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
         # what it works to while the person has set no goal: its definition's keeps line
         # (research.goal_line; never written as the person's)
         "goal_default": defn.keeps,
-        "policy": policy_to_dict(policy) if policy else None,
         "accepted": {"sop_sha": (accepted.get("sop") or {}).get("sha"),
                      "at": accepted.get("at"), "scripts": accepted.get("scripts") or {},
                      "inputs": [k for k in defn.inputs if k in have]},
@@ -663,79 +607,6 @@ async def add_from_template_route(template_id: str, request: Request) -> dict:
     return {"id": bot_id}
 
 
-@router.get("/brain-visibility")
-async def get_brain_visibility() -> dict:
-    from core.bots import store
-    from core.bots.research import brain_catalog
-
-    def read() -> dict:
-        rows = store.all_visibility()
-        return {"brains": {b: rows.get(b, "owner-only") for b in brain_catalog(_workspace())}}
-    return await _nav(read)
-
-
-@router.put("/brain-visibility/{brain}")
-async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request) -> dict:
-    _the_person(request, "changing a Brain's visibility to Bots")
-    from core.bots import store
-    try:
-        value = await _nav(store.set_brain_visibility, _workspace(), brain, body.visibility)
-    except ValueError as exc:
-        logger.info("bots: a Brain visibility save was refused (%s)", exc)
-        raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
-    logger.info("bots: Brain %s set %s on the page", brain, value)
-    return {"brain": brain, "visibility": value}
-
-
-class ChatChangeIn(BaseModel):
-    #: the words after ``bots change`` (core.bots.chat_change.parse_args reads them)
-    argv: list[str] = Field(..., max_length=64)
-
-
-def _rebuild(spec):
-    """The approved change as it is now: a value that moved is kept (the stale refusal)."""
-    from core.bots import chat_change
-    return chat_change.build_change(_workspace(), spec, allow_noop=True)
-
-
-@router.post("/chat-change")
-async def apply_chat_change(body: ChatChangeIn, request: Request) -> dict:
-    """An agent session applies a Bot setting change its person approved on the card in
-    that session (``core.bots.chat_change``, ``core.bot_change_gate``): only an agent
-    session's caller (not a restricted one); the session is the credential's, never the
-    body's. The change is built again from the settings as they are now and applied only
-    with that session's unused, fresh approval of exactly it, through the page's writers;
-    the decider is the person. A refusal is 409 (no, another, a used or an old approval;
-    a value that changed since the card) or 422 (invalid now, the crux read failed) with
-    the reason and what was applied before it (``applied``)."""
-    caller = caller_identity.of_request(request)
-    if caller.kind != "agent" or not caller.id or caller.restricted:
-        raise caller_identity.CallerRefused(
-            "a Bot setting change from chat is applied only for the chat session whose person "
-            "approved it; the person changes it on the Bots page")
-    from core.bots import chat_change
-    session = caller.id
-    try:
-        spec = chat_change.parse_args(body.argv)
-        change = await _nav(_rebuild, spec)
-    except chat_change.ChangeError as exc:
-        chat_change.log_apply(session, body.argv, "refused", str(exc))
-        raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc),
-                                                     "applied": []})
-    sha = chat_change.change_sha(change)
-    try:
-        approved = chat_change.take_approval(session, spec, change)
-        applied = await chat_change.apply_change(_workspace(), approved)
-    except chat_change.ChangeRefused as exc:
-        chat_change.log_apply(session, body.argv, "refused", str(exc), sha)
-        logger.info("bots: a chat change was refused (%s): %s", exc.code, exc)
-        raise HTTPException(status_code=exc.status, detail={
-            "code": exc.code, "message": str(exc), "applied": exc.applied})
-    chat_change.log_apply(session, body.argv, "applied", "; ".join(chat_change.describe(approved)), sha)
-    logger.info("bots: a chat change the person approved was applied (%s)", sha[:12])
-    return {"applied": applied, "decided_by": "person", "change": sha}
-
-
 def _review_sources() -> list[dict]:
     """Each registered review source, whether it is set up here and its last health
     report (``inputs.health``: whether it could be read, the fix and why), and for the
@@ -784,27 +655,14 @@ async def put_crux_review_source(body: CruxSourceIn, request: Request) -> dict:
             "own_changes": options.get("own_changes") is True, "configured": True}
 
 
-def _ladder_inputs(bot_id: str) -> tuple:
-    from core.bots import ledger, store
-    from core.bots.definition import load_bot
-    records = ledger.read_ledger(bot_id)
-    return (load_bot(_workspace(), bot_id), store.get_policy(bot_id), records,
-            ledger.summary(bot_id, records)["open_escalations"])
-
-
 @router.get("/{bot_id}")
 async def get_bot(bot_id: str) -> dict:
-    from core.bots import executor
     await _nav(_bot_or_404, bot_id)
     from core.bots.templates import INBOX_BOT
     checking = await _check_homes([bot_id])
     # the Inbox Bot's count reads the Inbox's reply threads, as the list does
     replies = await _reply_threads() if bot_id == INBOX_BOT else []
-    detail = await _nav(_detail, bot_id, checking, await _ready_kinds(), replies)
-    defn, policy, records, open_esc = await _nav(_ladder_inputs, bot_id)
-    detail.update(await executor.reply_class_view(defn, bot_id, policy, records, open_esc))
-    _reason_codes(detail)
-    return detail
+    return await _nav(_detail, bot_id, checking, await _ready_kinds(), replies)
 
 
 @router.get("/{bot_id}/published-comments")
@@ -819,9 +677,9 @@ async def published_comments(bot_id: str) -> dict:
 
 @router.get("/{bot_id}/kept-comments")
 async def kept_comments(bot_id: str) -> dict:
-    """The checked comments a review kept for the person (its policy keeps drafting theirs)
-    in the last 30 days, newest review first (``core.bots.review.kept_comments``). Read
-    only."""
+    """The checked comments a review kept for the person instead of drafting them (an
+    older version's, set to leave drafting to them) in the last 30 days, newest review
+    first (``core.bots.review.kept_comments``). Read only."""
     await _nav(_bot_or_404, bot_id)
     from core.bots import ledger, review
     records = await _nav(ledger.read_ledger, bot_id)
@@ -878,21 +736,6 @@ async def review_choice(bot_id: str, body: ReviewChoiceIn, request: Request) -> 
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "no such item for that choice"})
     return {"item": body.item, "choice": body.choice}
-
-
-@router.put("/{bot_id}/policy")
-async def put_policy(bot_id: str, body: PolicyIn, request: Request) -> dict:
-    _the_person(request, "changing a Bot's policy")
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import store
-    from core.bots.policy import PolicyError, policy_to_dict
-    try:
-        policy = await _nav(store.set_policy, bot_id, body.policy)
-    except PolicyError as exc:
-        logger.info("bots: a policy save of %s was refused (%s)", bot_id, exc)
-        raise HTTPException(status_code=422, detail={"code": "invalid_policy", "message": str(exc)})
-    logger.info("bots: the policy of %s was saved on the page", bot_id)
-    return {"policy": policy_to_dict(policy)}
 
 
 @router.put("/{bot_id}/goal")
@@ -1030,7 +873,6 @@ async def get_draft(bot_id: str) -> dict:
 
 class ChatDraftIn(BaseModel):
     goal_said: str = Field(..., max_length=4000)
-    proposed_policy: dict
 
 
 @router.post("/{bot_id}/draft")
@@ -1047,14 +889,13 @@ async def make_chat_draft(bot_id: str, body: ChatDraftIn, request: Request) -> d
     from core.bots import drafts
     try:
         draft = await _nav(drafts.make_chat_draft, _workspace(), bot_id, caller.id,
-                           body.goal_said, body.proposed_policy)
+                           body.goal_said)
     except drafts.DraftError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_a_draft", "message": str(exc)})
     return {"draft": bot_id, "goal_event": draft["goal_event"]}
 
 
 class EnableIn(BaseModel):
-    policy: dict
     goal: str
     sop_sha: str
     scripts: dict[str, str] = {}
@@ -1064,27 +905,20 @@ class EnableIn(BaseModel):
     #: the hash of the review method's text the form showed (``drafts.draft_view``'s
     #: ``method.sha``): required for a draft that names a method
     method_sha: Optional[str] = Field(None, max_length=64)
-    #: Brains the policy reads that the person lets the Bot use for people inside the
-    #: organisation, ticked on the form (``drafts.enable``): set before it enables
-    brain_visibility: dict[str, Literal["internal-ok"]] = Field(default_factory=dict, max_length=200)
 
 
 @router.post("/{bot_id}/enable")
 async def enable_route(bot_id: str, body: EnableIn, request: Request) -> dict:
-    """The person enables a draft (``drafts.enable``): policy, goal and acceptance in one
-    go, each recorded with its hash; any step failing leaves it a draft. The Brains the
-    form ticked (``brain_visibility``) are marked ``internal-ok`` first, only Brains the
-    policy reads (another is refused): apart from Brain Hub's ``PUT /brain-visibility``,
-    the one route that sets a mark."""
+    """The person enables a draft (``drafts.enable``): goal and acceptance in one go, each
+    recorded with its hash; any step failing leaves it a draft."""
     _the_person(request, "enabling a Bot")
     await _nav(_bot_or_404, bot_id)
     from core.bots import drafts
     try:
         ws = _workspace()
         return await _nav(lambda: drafts.enable(
-            ws, bot_id, body.policy, body.goal, body.sop_sha, body.scripts, body.goal_from,
-            definition_sha=body.definition_sha, method_sha=body.method_sha,
-            brain_visibility=dict(body.brain_visibility)))
+            ws, bot_id, body.goal, body.sop_sha, body.scripts, body.goal_from,
+            definition_sha=body.definition_sha, method_sha=body.method_sha))
     except drafts.DraftError as exc:
         raise HTTPException(status_code=422, detail={"code": "not_enabled", "message": str(exc)})
 
@@ -1189,51 +1023,6 @@ async def close_tracked(bot_id: str, item: str, body: TrackedCloseIn, request: R
         raise HTTPException(status_code=404, detail={"code": "not_found",
                                                      "message": "no such tracked item open"})
     return {"closed": item}
-
-
-@router.post("/{bot_id}/reply-classes/approve")
-async def approve_reply_class(bot_id: str, body: ApproveIn, request: Request) -> dict:
-    """The person approves a reply-class proposal: from now on the Bot sends that class's
-    drafts itself and tells them after (design §6.3, B5). Only this route adds a class."""
-    by = _the_person(request, "authorising a Bot's automatic reply")
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import executor
-    from core.bots.definition import load_bot
-    from core.bots.policy import PolicyError
-    defn = await _nav(load_bot, _workspace(), bot_id)
-    held = await executor.proposal_holds(defn, bot_id, body.escalation)
-    # go on only on an answer that allows it: the evidence holds, or there is no such
-    # open class proposal (approve_class answers that: 404); anything else is refused
-    if held == executor.UNREADABLE:
-        raise HTTPException(status_code=503, detail={
-            "code": "evidence_unavailable",
-            "message": "the sends this proposal rests on cannot be read now: try again"})
-    if held not in (executor.HOLDS, executor.NOT_A_PROPOSAL):
-        raise HTTPException(status_code=409, detail={
-            "code": "evidence_changed" if held == executor.BROKEN else "not_approved",
-            "message": "the sends this proposal rests on changed since: it is no longer due"
-            if held == executor.BROKEN else "the Bot has no policy to add the class to"})
-    try:
-        entry = await _nav(lambda: executor.approve_class(bot_id, body.escalation, by=by))
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
-    except PolicyError as exc:
-        raise HTTPException(status_code=409, detail={"code": "not_approved", "message": str(exc)})
-    return {"approved": entry}
-
-
-@router.post("/{bot_id}/reply-classes/{class_id}/demote")
-async def demote_reply_class(bot_id: str, class_id: str, body: DemoteIn, request: Request) -> dict:
-    """The class stops being one the Bot sends itself, at once; the next proposal needs
-    fresh unedited sends."""
-    by = _the_person(request, "authorising a Bot's automatic reply")
-    await _nav(_bot_or_404, bot_id)
-    from core.bots import executor
-    if not await _nav(lambda: executor.demote_class(bot_id, class_id, _DEMOTE_WHY[body.why],
-                                                    by=by, send=body.send)):
-        raise HTTPException(status_code=404, detail={"code": "not_found",
-                                                     "message": "no such automatic reply class"})
-    return {"demoted": class_id}
 
 
 async def _set_paused(bot_id: str, paused: bool, request: Request) -> dict:

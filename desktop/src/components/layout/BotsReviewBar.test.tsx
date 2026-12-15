@@ -5,8 +5,7 @@
  *
  * Invariants under test:
  *   - the enable form's review section shows the four values (min_confidence, severities,
- *     when_clean, stable_after_s), and none of them is among the lines looser than the
- *     strictest policy;
+ *     when_clean, stable_after_s);
  *   - a silent Bot says a clean change gets no comment; the default says it gets a summary;
  *   - the Bot's page shows the same bar in its work tab; a draft or page without one shows none.
  */
@@ -52,7 +51,7 @@ function renderBots() {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('the review bar', () => {
-  it('is shown in the enable form and is never looser', async () => {
+  it('is shown in the enable form', async () => {
     svc.list.mockResolvedValue([card({ id: 'cr-review', name: 'CR Review', status: 'not_started', draft: true })]);
     svc.draft.mockResolvedValue({ ...(reviewDraft as unknown as DraftView), review: SILENT });
     renderBots();
@@ -63,21 +62,6 @@ describe('the review bar', () => {
     expect(within(bar).getByTestId('bot-review-bar-severities').textContent).toBe('Only these may be comments: blocking, non-blocking');
     expect(within(bar).getByTestId('bot-review-bar-clean').textContent).toBe('A clean change gets no comment at all');
     expect(within(bar).getByTestId('bot-review-bar-stable').textContent).toBe('Reviews a new revision 60 s after it stops changing');
-    // looser than the strictest: what the policy says, nothing of the bar
-    const loosened = within(page).getAllByTestId('bot-draft-loosened').map((x) => x.textContent ?? '');
-    expect(loosened).toEqual(['act.create_todo: auto', 'act.publish_review: auto']);
-  });
-
-  it('says what resolving its own comments itself means', async () => {
-    const draft = reviewDraft as unknown as DraftView;
-    const policy = { ...draft.proposed_policy!, act: { ...draft.proposed_policy!.act, resolve_review: 'auto' } };
-    svc.list.mockResolvedValue([card({ id: 'cr-review', name: 'CR Review', status: 'not_started', draft: true })]);
-    svc.draft.mockResolvedValue({ ...draft, proposed_policy: policy, review: DEFAULT });
-    renderBots();
-    const page = await screen.findByTestId('bot-draft-cr-review');
-    const note = within(page).getByTestId('bot-draft-resolve-auto').textContent ?? '';
-    expect(note).toContain('talk it into resolving');
-    expect(note).toContain('A blocking comment it never resolves');
   });
 
   it('says the default writes a summary, and shows nothing without a bar', () => {

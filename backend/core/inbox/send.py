@@ -33,23 +33,16 @@ after the source sent.
 The reply runs in its own task, shielded from the request: a client that disconnects
 mid-send does not cancel it, so the row always reaches its outcome.
 
-Three callers start a send: the route, for the person's click in the app (origin ``click``);
-``core.inbox.slack_button``, for the person's press of Send on a line of a Bot's Slack DM
-(origin ``slack_button``; its own owner and single-use token checks come first, design
-2026-11-27-bots §18); and a Bot's automatic send, below. All go through the same checks,
-reservation and recording here (``_send``).
+Two callers start a send, both the person's: the route, for their click in the app (origin
+``click``); and ``core.inbox.slack_button``, for their press of Send on a line of a Bot's
+Slack DM (origin ``slack_button``; its own owner and single-use token checks come first,
+design 2026-11-27-bots §18). Both go through the same checks, reservation and recording
+here (``_send``). A Bot never sends: its replies wait as drafts for the person
+(core.bots.actions). Rows an older version's Bot sent itself (origin ``auto:bot:<id>``)
+are still reconciled and recorded as ``origin: auto`` feedback, and a resend of one is the
+person's click.
 
-**A Bot's automatic send** (``send_prepared``, design 2026-11-27-bots §6.3 and §20, B5) is the
-same path without a click: no HTTP route reaches it (the routes keep their caller check);
-only the Bot executor calls it in-process, for a draft it just prepared in a reply class
-the person approved (``core.bots.ladder``). It sends the draft's own text, and the sha it
-compares the freshly fetched target with is the one recorded on the draft when it was made
-(``inbox_drafts.target_sha``): recipients that changed since are ``target_changed``, a
-draft with no recorded target is refused the same way. Steps 2-5 are the same. The row's
-origin is ``auto:bot:<id>`` (the Sent tab lists it as automatic), and the owner feedback
-it writes says ``origin: auto``.
-
-Public: ``SendRefused``, ``target_for``, ``send_item``, ``send_prepared``, ``not_sent``,
+Public: ``SendRefused``, ``target_for``, ``send_item``, ``not_sent``,
 ``resend``, ``recover_reserved``, ``reconcile_unknown``, ``REPLY_TIMEOUT_S``.
 """
 from __future__ import annotations
@@ -213,20 +206,6 @@ async def send_item(item_id: str, text: str, shown_sha: str,
     if origin not in _PERSON_ORIGINS:
         raise ValueError(f"not a person's send origin: {origin.value!r}")
     return await _send(item_id, text, shown_sha, draft_id, origin.value)
-
-
-async def send_prepared(item_id: str, draft_id: str, *, origin: str) -> dict:
-    """A Bot's automatic send of draft *draft_id* (module docstring). Returns ``SendOut``
-    fields; raises ``SendRefused`` when it was not attempted."""
-    from database import db
-    if not origin.startswith(f"{SendOrigin.AUTO.value}:"):
-        raise ValueError("an automatic send names its producer: auto:<producer>")
-    draft = await db.inbox_get_draft(draft_id)
-    if draft is None or draft["item_id"] != item_id:
-        raise SendRefused(404, "not_found", "no such draft of this item")
-    if not draft.get("target_sha"):
-        raise SendRefused(409, "target_changed", "the draft records no target it was made for")
-    return await _send(item_id, draft["text"], draft["target_sha"], draft_id, origin)
 
 
 async def _send(item_id: str, text: str, shown_sha: str, draft_id: Optional[str],

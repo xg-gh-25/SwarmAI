@@ -53,7 +53,7 @@
    "id": "bot:b1:changed",
    "message": "My Bot Digest Bot stopped because its records were changed outside the Bots page. Open its page in Bots so I can look and confirm.\n\nbot: b1",
    "summary": "Bot · Digest Bot",
-   "title": "Digest Bot stopped: its policy, its goal changed outside the Bots page"
+   "title": "Digest Bot stopped: its goal changed outside the Bots page"
   },
   {
    "detail": "model refused",
@@ -90,7 +90,7 @@
    "id": "bot:b1:changed",
    "message": "My Bot Digest Bot stopped because its records were changed outside the Bots page. Open its page in Bots so I can look and confirm.\n\nbot: b1",
    "summary": "Bot · Digest Bot",
-   "title": "Digest Bot stopped: what you accepted (SOP, scripts, inputs), whether it is paused, the people and projects it watches, its definition (bot.yaml), which Brains are internal-ok changed outside the Bots page"
+   "title": "Digest Bot stopped: what you accepted (SOP, scripts, inputs), whether it is paused, the people and projects it watches, its definition (bot.yaml) changed outside the Bots page"
   }
  ],
  "brain_skill": [

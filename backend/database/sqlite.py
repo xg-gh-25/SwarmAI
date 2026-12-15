@@ -1990,7 +1990,7 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 CURRENT_SCHEMA_VERSION = 32
 
 #: core/bots/record_hashes (design 2026-12-01-bots-entry §4A.2 B): one row per write of a
-#: Bot's policy / goal / acceptance through core.bots.store, the latest version per kind
+#: Bot's protected records (goal, acceptance, ...) through core.bots.store, the latest version per kind
 #: being what the file must hold.
 _BOT_RECORD_HASHES_DDL = (
     """CREATE TABLE IF NOT EXISTS bot_record_hashes (
@@ -5265,16 +5265,6 @@ class SQLiteDatabase(BaseDatabase):
             f"SELECT {', '.join(self.INBOX_SEND_COLS)} FROM inbox_sends WHERE {' AND '.join(where)} "
             "ORDER BY created_at DESC, id ASC LIMIT ?", (*params, limit), self.INBOX_SEND_COLS)
 
-    async def inbox_thread_auto_sends(self, source_id: str, thread_key: str) -> list[dict]:
-        """The automatic sends (``origin`` ``auto:...``) to items of one thread that went
-        out or may have (``sent``, ``unknown``, ``reserved``), newest first: a Bot's loop
-        guard (``core.inbox.bot_input``)."""
-        return await self._inbox_fetch(
-            f"SELECT {', '.join(self.INBOX_SEND_COLS)} FROM inbox_sends WHERE origin LIKE 'auto%' "
-            "AND status IN ('sent', 'unknown', 'reserved') AND item_id IN "
-            "(SELECT id FROM inbox_items WHERE source_id = ? AND thread_key = ?) "
-            "ORDER BY created_at DESC, id ASC", (source_id, thread_key), self.INBOX_SEND_COLS)
-
     async def inbox_send_counts(self, since: str) -> dict[str, int]:
         async with _get_pool(str(self.db_path)).borrow(readonly=True) as conn:
             need = await (await conn.execute(
@@ -5461,35 +5451,6 @@ class SQLiteDatabase(BaseDatabase):
             "FROM inbox_sends s JOIN inbox_drafts d ON d.id = s.draft_id WHERE s.status = 'sent' "
             "AND COALESCE(s.sent_at, s.created_at) >= ?", (since,),
             ("id", "item_id", "source_id", "model", "unedited", "origin"))
-
-    async def inbox_drafts_by_maker(self, model: str, since: str, limit: int = 2000) -> list[dict]:
-        """The drafts made by ``model`` since ``since`` (oldest first), each with its item's
-        source, author, meta, state and source kind, and every send made from it (``sends``:
-        ``[{id, origin, status, text, target, sent_at, created_at}]``): what a Bot's reply
-        classes are judged on (core.bots.ladder)."""
-        # the limit picks the newest drafts first, then every send of each joins in whole
-        rows = await self._inbox_fetch(
-            "SELECT d.id, d.item_id, d.text, d.created_at, d.target, i.source_id, i.author_id, "
-            "i.author, i.meta, i.state, i.source_kind, s.id, s.origin, s.status, s.text, s.target, "
-            "s.sent_at, s.created_at FROM (SELECT * FROM inbox_drafts WHERE model = ? "
-            "AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?) d "
-            "JOIN inbox_items i ON i.id = d.item_id LEFT JOIN inbox_sends s ON s.draft_id = d.id "
-            "ORDER BY d.created_at DESC, d.id DESC, s.created_at, s.id", (model, since, limit),
-            ("id", "item_id", "text", "created_at", "target", "source_id", "author_id", "author",
-             "meta", "state", "source_kind", "send_id", "send_origin", "send_status", "send_text",
-             "send_target", "send_sent_at", "send_created_at"))
-        out: dict[str, dict] = {}
-        for r in rows:
-            d = out.setdefault(r["id"], {k: r[k] for k in (
-                "id", "item_id", "text", "created_at", "target", "source_id", "author_id", "author",
-                "meta", "state", "source_kind")} | {"sends": []})
-            if r["send_id"]:
-                d["sends"].append({"id": r["send_id"], "origin": r["send_origin"],
-                                   "status": r["send_status"], "text": r["send_text"],
-                                   "target": r["send_target"], "sent_at": r["send_sent_at"],
-                                   "created_at": r["send_created_at"]})
-        # newest first in the query, oldest first out
-        return list(reversed(out.values()))
 
     async def inbox_put_trend_summary(self, row: dict) -> None:
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:

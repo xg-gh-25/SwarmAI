@@ -16,7 +16,7 @@
  * - 「合进去了，没修」: blocking comments on merged changes the author did not fix. 建 ToDo
  *   跟进 makes a ToDo work packet (POST /api/todos) and records it; 不跟进 records the
  *   person's choice; either takes the row out of the group.
- * - 「只给你看」: findings kept for the person (below the bar, or kept by the policy).
+ * - 「只给你看」: findings kept for the person (below the bar, or kept as a draft).
  *   发到 CR copies the comment and opens the change, where the person posts it (no path
  *   writes on the change in their name from here), and records that; 忽略 records the
  *   choice; either takes the row out.
@@ -83,7 +83,7 @@ function where(f: Place): string {
 }
 
 export type Item = { row: ReviewedChange; f: ReviewFinding };
-/** An item kept for the person: a for-you finding, or a comment the policy kept. */
+/** An item kept for the person: a for-you finding, or a comment kept as a draft. */
 export type Kept = Place & { row: ReviewedChange; item?: string; title: string; body: string; confidence?: number | null };
 /** An open change not offered for approval, and why. */
 export type Other = { row: ReviewedChange; why: 'wait' | 'dont_approve' | 'stale' | 'approved' };

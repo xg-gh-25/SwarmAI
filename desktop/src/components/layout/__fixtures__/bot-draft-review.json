@@ -19,44 +19,6 @@
     "sha": "sop-review-sha"
   },
   "scripts": [],
-  "proposed_policy": {
-    "read": {
-      "brains": [
-        "swarmai"
-      ],
-      "personal": []
-    },
-    "act": {
-      "draft_review": "auto",
-      "publish_review": "auto",
-      "create_todo": "auto",
-      "notify_self": "auto"
-    },
-    "escalate": [
-      "only-person-can-decide",
-      "policy-change-request"
-    ]
-  },
-  "strictest": {
-    "read": {
-      "brains": [],
-      "personal": []
-    },
-    "act": {
-      "draft_review": "auto",
-      "publish_review": "person",
-      "create_todo": "person",
-      "notify_self": "auto"
-    },
-    "escalate": [
-      "only-person-can-decide",
-      "policy-change-request"
-    ]
-  },
-  "loosened": [
-    "act.create_todo: auto",
-    "act.publish_review: auto"
-  ],
   "goal_check": null,
   "measure_sandbox": null,
   "method": {

@@ -167,8 +167,8 @@ proposal upstream (an issue or PR to SwarmAI).
     (an internal package, a knowledge base, a public repository, an object store …) and it
     follows that destination's own rules (what it takes, its format, how it is delivered). Two
     filters hold for every destination: **private knowledge stays in** (the keeper's
-    preferences and authorizations, the agent's account of its own work, an `owner-only`
-    Brain's content unless the person releases it), and **SwarmAI-specific content stays in**
+    preferences and authorizations, the agent's account of its own work), and
+    **SwarmAI-specific content stays in**
     (the harness, its mechanisms and names, its attribution lines and paths). What goes out is
     filtered and reviewed before it is delivered. There is no unified publication mechanism
     and no standing sync.

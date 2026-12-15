@@ -11,8 +11,6 @@
  *    repositories that follow it are behind a disclosure, each still with its switch;
  *  - the grant switch calls the existing ship route, and the tab reads the settings again
  *    afterwards; a refusal shows the route's own text;
- *  - a Brain's visibility to Bots is changed with its select (PUT through botsService); a
- *    refusal shows its text;
  *  - a row with a richer editor opens it (Swarm Out settings, the AWS account tab, the
  *    Bot's settings) instead of editing here.
  */
@@ -27,10 +25,6 @@ vi.mock('../../../services/humanSettings', () => ({ humanSettingsService: { get:
 const setGrant = vi.fn();
 vi.mock('../../../services/ship', () => ({
   shipService: { setGrant: (...a: unknown[]) => setGrant(...a) },
-}));
-const setBrainVisibility = vi.fn();
-vi.mock('../../../services/bots', () => ({
-  botsService: { setBrainVisibility: (...a: unknown[]) => setBrainVisibility(...a) },
 }));
 
 import HumanSettingsTab from '../HumanSettingsTab';
@@ -62,12 +56,8 @@ function reply(over: Partial<HumanSettings> = {}): HumanSettings {
             change: editor('swarm-out-settings', '/api/hive/elastic/standby') }),
       row({ id: 'aws_account', key: 'aws_account', group: 'aws', value: { account_id: '123456789012', region: 'us-west-2' },
             change: editor('aws-account', '/api/aws-account/connect') }),
-      row({ id: 'bot_policy:inbox-bot', key: 'bot_policy', group: 'bots', scope: { kind: 'bot', id: 'inbox-bot', name: 'inbox-bot' },
-            value: { automatic: ['draft_reply'], reads_brains: 'all', auto_reply_classes: 0 },
-            change: editor('bot-settings', '/api/bots/inbox-bot/policy', 'inbox-bot') }),
-      row({ id: 'brain_visibility:Beta', key: 'brain_visibility', group: 'bots', value: 'owner-only', is_default: true,
-            source: 'default', scope: { kind: 'brain', id: 'Beta', name: 'Beta' },
-            change: endpoint('PUT', '/api/bots/brain-visibility/Beta') }),
+      row({ id: 'bot_paused:inbox-bot', key: 'bot_paused', group: 'bots', scope: { kind: 'bot', id: 'inbox-bot', name: 'inbox-bot' },
+            value: false, change: editor('bot-settings', '/api/bots/inbox-bot/pause', 'inbox-bot') }),
     ],
     ...over,
   };
@@ -77,7 +67,7 @@ const events: { type: string; detail: unknown }[] = [];
 const listen = (e: Event) => events.push({ type: e.type, detail: (e as CustomEvent).detail });
 
 beforeEach(() => {
-  for (const m of [get, setGrant, setBrainVisibility]) m.mockReset();
+  for (const m of [get, setGrant]) m.mockReset();
   get.mockResolvedValue(reply());
   events.length = 0;
   for (const t of [OPEN_SETTINGS_EVENT, OPEN_SWARM_OUT_SETTINGS, OPEN_BOT_EVENT]) window.addEventListener(t, listen);
@@ -98,8 +88,8 @@ describe('HumanSettingsTab — what it shows', () => {
       .toEqual(['Delivery and push', 'Hives', 'AWS account', 'Bots']);   // no inbox rows: no group
     expect(value('human-row-hive_elastic_standby')).toBe('Off');
     expect(value('human-row-aws_account')).toBe('123456789012 · us-west-2');
-    expect(value('human-row-bot_policy:inbox-bot')).toBe('Does on its own: draft_reply');
-    expect((screen.getByTestId('human-visibility-select-Beta') as HTMLSelectElement).value).toBe('owner-only');
+    expect(screen.getByTestId('human-row-bot_paused:inbox-bot').textContent).toContain('inbox-bot · State');
+    expect(value('human-row-bot_paused:inbox-bot')).toBe('Running');
     expect(get).toHaveBeenCalledTimes(1);
     expect(setGrant).not.toHaveBeenCalled();
   });
@@ -180,24 +170,11 @@ describe('HumanSettingsTab — changing a setting', () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
-  it('a Brain\'s visibility is changed with its select; a refusal shows its text', async () => {
-    setBrainVisibility.mockRejectedValueOnce(new ApiError({ code: 'not_found', message: 'there is no Brain "Beta"' }, 404));
-    render(<HumanSettingsTab />);
-    const select = await screen.findByTestId('human-visibility-select-Beta');
-    fireEvent.change(select, { target: { value: 'internal-ok' } });
-    await waitFor(() => expect(setBrainVisibility).toHaveBeenCalledWith('Beta', 'internal-ok'));
-    expect((await screen.findByTestId('human-visibility-error-Beta')).textContent).toBe('there is no Brain "Beta"');
-    setBrainVisibility.mockResolvedValueOnce(undefined);
-    fireEvent.change(select, { target: { value: 'internal-ok' } });
-    await waitFor(() => expect(screen.queryByTestId('human-visibility-error-Beta')).toBeNull());
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-  });
-
   it('a row with a richer editor opens it instead of editing here', async () => {
     render(<HumanSettingsTab />);
     fireEvent.click(await screen.findByTestId('human-open-hive_elastic_standby'));
     fireEvent.click(screen.getByTestId('human-open-aws_account'));
-    fireEvent.click(screen.getByTestId('human-open-bot_policy:inbox-bot'));
+    fireEvent.click(screen.getByTestId('human-open-bot_paused:inbox-bot'));
     expect(events.map((e) => e.type)).toContain(OPEN_SWARM_OUT_SETTINGS);
     expect(events).toContainEqual({ type: OPEN_SETTINGS_EVENT, detail: { tab: 'aws-account' } });
     expect(events.find((e) => e.type === OPEN_BOT_EVENT)?.detail).toMatchObject({ bot: 'inbox-bot', tab: 'settings' });

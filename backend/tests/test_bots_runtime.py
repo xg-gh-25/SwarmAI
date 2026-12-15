@@ -1,12 +1,12 @@
 """Where a Bot runs (core/bots/runtime.py; design docs/design/2026-11-27-bots.md §7, B4).
 
-Questions: (1) are a Bot's needs derived from its definition and policy only; (2) does
+Questions: (1) are a Bot's needs derived from its definition only; (2) does
 placement leave out a place that lacks one, and place a Swarm Out task (no Bot needs)
 exactly as before; (3) does each place offer what the task lists (this machine, a Cloud
 Desktop from what it reports and its per-machine sync setting, an EC2 Hive's always-on
 from its own idle stop, Elastic Workers nothing personal); (4) does a Bot with an inbox
 input and home=elastic not start and name the need; (5) is a cloud-desktop home accepted
-only with that machine's own Inbox sign-ins and, for read.personal, its sync setting;
+only with that machine's own Inbox sign-ins and, for the person's own facts, its sync setting;
 (6) does auto choose with placement among the places that meet every need, and never move
 a declared home elsewhere?
 """
@@ -16,17 +16,14 @@ import pytest
 
 import asyncio
 
-from core.bots import runner, runtime, store
-from core.bots.definition import load_bot
-from core.bots.policy import parse_policy
+from core.bots import record_hashes, runner, runtime
+from core.bots.definition import BotDefinition, load_bot
 from core.carriers.base import AGENTCORE, EC2, SSH, TIER_COLD, TIER_ELASTIC, TIER_WARM, Needs, Offer
 from core.carriers.placement import place
 from tests import _ssh_machine_store as hive_store
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
 
-PERSONAL = parse_policy(bf.POLICY)                                   # read.personal: counterpart-history
-NO_PERSONAL = parse_policy({**bf.POLICY, "read": {"brains": "all", "personal": []}})
 INBOX = Needs(personal_channels=("inbox",))
 
 
@@ -48,18 +45,19 @@ def _hosting(*offers, version=1):
 
 # ── (1) needs ────────────────────────────────────────────────────────────────
 
-def test_needs_from_definition_and_policy(tmp_path, monkeypatch):
+def test_needs_from_definition_only(tmp_path, monkeypatch):
     ws = bf.make_workspace(tmp_path, monkeypatch, runtime_more=(
         "  always_on: true\n  needs_private: reads the internal wiki\n"))
     defn = load_bot(ws, BOT)
-    needs = runtime.bot_needs(defn, PERSONAL)
+    needs = runtime.bot_needs(defn)
     assert needs.personal_channels == ("inbox",)                    # inbox reads as the person
-    assert needs.private_context is True                            # read.personal is not empty
+    assert needs.private_context is True                            # inbox gives the person's own facts
     assert needs.always_on is True and needs.private == ("reads the internal wiki",)
-    assert runtime.bot_needs(defn, NO_PERSONAL).private_context is False
+    calendar = runtime.bot_needs(BotDefinition(id=BOT, inputs=["calendar"]))
+    assert calendar.personal_channels == ("calendar",) and calendar.private_context is False
     plain = load_bot(bf.make_workspace(tmp_path / "plain", monkeypatch), BOT)
-    got = runtime.bot_needs(plain, None)
-    assert (got.private, got.private_context, got.always_on) == ((), False, False)
+    got = runtime.bot_needs(plain)
+    assert (got.private, got.always_on) == ((), False)
 
 
 # ── (2) placement ────────────────────────────────────────────────────────────
@@ -161,7 +159,7 @@ def test_cloud_desktop_home_needs_inputs_and_sync():
     allowed = _ssh(private_context=True)
     got = runtime.check(home, needs_personal, [allowed], _hosting(allowed))
     assert got.accepted and got.remote and got.runs_at == home and got.location_id == "id-dev"
-    # a policy that reads nothing personal needs no sync setting
+    # a Bot that reads nothing personal needs no sync setting
     got = runtime.check(home, INBOX, [signed], _hosting(signed))
     assert got.accepted
     # a machine that does not answer, or too old to keep a Bot, cannot be accepted now
@@ -189,15 +187,18 @@ def test_cloud_desktop_check_feeds_the_status(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "_hosting", hosting)
     defn = load_bot(ws, BOT)
     assert runner.bot_status(ws, BOT).reason.startswith("checking whether Cloud Desktop dev")
-    asyncio.run(runtime.check_home(BOT, defn, store.get_policy(BOT)))
+    asyncio.run(runtime.check_home(BOT, defn))
     status = runner.bot_status(ws, BOT)
     assert status.state == runner.NOT_STARTED and "may not hold your private context" in status.reason
     offers["value"] = [_ssh(private_context=True)]
-    asyncio.run(runtime.check_home(BOT, defn, store.get_policy(BOT)))
+    asyncio.run(runtime.check_home(BOT, defn))
     status = runner.bot_status(ws, BOT)
     assert status.state == runner.ONLINE and status.home.remote
-    # a changed policy makes the old check not count
-    store.set_policy(BOT, {**bf.POLICY, "read": {"brains": "all", "personal": []}})
+    # changed needs make the old check not count
+    yaml_path = ws / "Bots" / BOT / "bot.yaml"
+    yaml_path.write_text(yaml_path.read_text().replace("  home: cloud-desktop:dev\n",
+                                                       "  home: cloud-desktop:dev\n  always_on: true\n"))
+    record_hashes.confirm(BOT)          # the person changed it and confirms it
     assert runner.bot_status(ws, BOT).reason.startswith("checking whether")
 
 

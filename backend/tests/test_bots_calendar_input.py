@@ -349,7 +349,7 @@ async def test_template_adds_calendar_only_with_outlook_source(tmp_path, monkeyp
     await add_outlook_source()
     other = tmp_path / "other"
     other.mkdir()
-    monkeypatch.setattr(store, "get_policy", lambda bot_id: None)
+    monkeypatch.setattr(store, "has_records", lambda bot_id: False)
     assert seed_inbox_bot(other) == "created"
     text = (other / "Bots" / INBOX_BOT / "bot.yaml").read_text(encoding="utf-8")
     assert "inputs: [inbox, calendar]\n" in text
@@ -533,4 +533,4 @@ def test_a_broken_template_raises_before_anything_is_made(tmp_path, monkeypatch)
             raise AssertionError("not refused")
         except ValueError:
             pass
-        assert not (ws / "Bots" / INBOX_BOT).exists() and store.get_policy(INBOX_BOT) is None
+        assert not (ws / "Bots" / INBOX_BOT).exists() and not store.has_records(INBOX_BOT)

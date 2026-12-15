@@ -16,13 +16,12 @@ order. Each thread:
    when the review ends, however it ends. The ledger keeps each file's name and sha256,
    never its content.
 3. **The review session**: one sealed ``run_unattended`` with ``READ_TOOLS`` only, no MCP,
-   reading only that folder, the ``internal-ok`` Brains the policy reads and the Bot's own
-   folder. Its prompt is the accepted copy of the method (``store.accept``), the accepted
+   reading only that folder, the workspace's Brains and the Bot's own folder. Its prompt is the accepted copy of the method (``store.accept``), the accepted
    SOP and the change's own text fenced as untrusted data, with one recall per Brain by
    the change's title, and the other changes of the same source sharing a package with it
    that this Bot reviewed in the last 7 days or that this wake reviews (``other_changes``:
-   id, title, what; fenced too), so a duplicate can be named. ``owner-only`` Brains and the
-   person's own facts never enter it.
+   id, title, what; fenced too), so a duplicate can be named. The person's own facts never
+   enter it.
 4. **The REVIEW block** (``parse_review``), checked here, every check deterministic
    (§3.3): a block naming another change or revision is void as a whole; a finding on a
    file the change does not touch, or with a line that is not a positive whole number, is
@@ -51,20 +50,14 @@ order. Each thread:
    ``MAX_DECISIONS``) and ``direction`` (``{"fit": one of FITS, "why"}``), each cleaned and
    bounded as the texts above; one the redactor would change, or a ``fit`` not in ``FITS``,
    is left out and counted in ``dropped``.
-5. **The actions** (§3.4, §3.5), each decided by ``policy.decide``: ``draft_review`` writes
-   the review-level comment and the comments as drafts on exactly this revision
+5. **The actions** (§3.4, §3.5), each decided by ``actions.decide``: ``draft_review``
+   writes the review-level comment and the comments as drafts on exactly this revision
    (``post_drafts``), and the refs it returns are recorded at once (a ``review`` record,
    ``stage: drafted``), so a review run again after a crash never drafts twice: it reuses
-   those refs. ``publish_review`` (``auto`` only) publishes them after reading the policy,
-   the paused state and the protected records again, through ``publish_drafts``, which
-   publishes only when the person's own unpublished comments there are exactly those refs
-   (checked here too first when the source lists them, an optional ``own_drafts``).
-   ``draft_review: person``: nothing is written on the change; the checked comments stay
-   in the record (``kept``) for the person.
-   It is tried once: its attempt is recorded before the call (``stage: publishing``), and a
-   result that is not ``published`` (refused, unknown, an error, a crash) is never tried
-   again. ``person``: no code path publishes. Nothing anywhere approves a change. Every
-   comment ends with a signature line naming the Bot.
+   those refs. ``publish_review`` is held: publishing posts in the person's name, which no
+   unattended session does, so the drafts stay unpublished for the person to publish (an
+   older record may say a Bot published them, or tried: ``stage: publishing``). Nothing
+   anywhere approves a change. Every comment ends with a signature line naming the Bot.
 6. **The record**: one ``review`` ledger record (``stage: done``) per thread with
    ``outcome`` ``done`` / ``failed``, holding what the source says of the change
    (``source_facts``: ``title``, ``author``, ``created_at``, ``packages`` and the thread's
@@ -103,13 +96,10 @@ already fixed (``own_comments``, matched by ref, never by text or signature; one
 saw fixed by anyone, or gone, is ``settled`` and followed no more); each later
 review's prompt lists them with the replies under each, fenced as untrusted data. The
 REVIEW block's ``resolved`` (``[{"ref", "why"}]``) keeps only those refs; ``resolve_review``
-(``policy.decide``, strictest ``person``) decides them, and a blocking one is never the Bot's
-to resolve (``_resolve``: it is kept for the person, as replies and the change's files are the
-author's and an unresolved blocking comment can hold a change from merging); an allowed one is recorded
-(``stage: resolving``) and sent to the input's ``resolve_comments(thread, refs)``, whose
-per-ref answer is recorded. A ref with an attempt is never offered or tried again, whatever
-its outcome (as publishing); a source that cannot resolve (no ``resolve_comments``) gets
-"not supported" and the comment stays open. ``following`` lists the changes to follow: a
+(``actions.decide``) holds them: resolving changes the review system in the person's name,
+so each is kept for the person (``_resolve``) and the person hears of it. A ref an older
+record shows an attempt for (``stage: resolving``, ``resolved`` rows) is never offered
+again. ``following`` lists the changes to follow: a
 change with open comments whose last reviewed revision is not merged and has no stop
 (``stopped``: a ``follow`` record the runner writes when the source says merged, abandoned
 or approved). A **follow-up thread** (``ref["follow"] = n``, id
@@ -406,9 +396,9 @@ def reviewable(threads: list[BotThread], accepted: dict, records: list[dict],
     follow-up once, while its change is followed and its revision is the last reviewed; no
     revision newer than the one its change merged at; none whose review already failed
     ``REVIEW_TRIES`` counted times after *since* (the Bot's last resume or acceptance).
-    *scope_now*: what the policy's Brains bind now (``method.review_scope``); the accepted
-    scope narrowed to it, never widened (a Brain the policy no longer reads takes its
-    packages out at once; one bound since waits for the person's acceptance)."""
+    *scope_now*: what the Brains bind now (``method.review_scope``); the accepted scope
+    narrowed to it, never widened (a package no Brain binds any more is out at once; one
+    bound since waits for the person's acceptance)."""
     from core.bots.method import in_scope
     done = cursor(records) or {}
     finished = {r.get("thread") for r in _review_records(records)
@@ -479,9 +469,10 @@ def written_refs(records: list[dict], key: str) -> list[str]:
 
 
 def _attempted(records: list[dict], key: str) -> set[str]:
-    """The refs on change *key* that are no longer the Bot's to follow: a resolve was tried
-    for it (recorded before the call, so a crash counts too: never tried again), or a review
-    saw it already fixed there or gone (``settled``)."""
+    """The refs on change *key* that are no longer the Bot's to follow: a review saw it
+    already fixed there or gone (``settled``), or an older version's Bot tried to resolve it
+    (``stage: resolving`` and ``attempted`` rows: never offered again). A resolve kept for
+    the person is not an attempt: it is offered to them again while it stays open."""
     out: set[str] = set()
     for r in _review_records(records):
         if r.get("key") != key:
@@ -1181,14 +1172,8 @@ def _message(*, bot_name: str, goal: str, sop: str, method_text: str, thread: Bo
     return "\n\n".join(parts)
 
 
-def _brains(policy: Any, visibility, catalog: dict) -> tuple[str, ...]:
-    """The Brains a review reads: those the policy reads that are ``internal-ok``."""
-    from core.bots.policy import INTERNAL_OK
-    return tuple(sorted(b for b in catalog if policy.allows_brain(b) and visibility(b) == INTERNAL_OK))
-
-
 async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted: dict,
-                   visibility, catalog: dict, folder: Path,
+                   catalog: dict, folder: Path,
                    own_refs: Optional[list[str]] = None,
                    others: Optional[list[dict]] = None) -> tuple[Any, dict, list[dict], list[dict], list[str]]:
     """Fetch into *folder*, run the review session; returns ``(run, context, files, own,
@@ -1210,8 +1195,9 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
     description = await executors.run_in("bots", _description, folder)
     own = await executors.run_in("bots", own_comments, folder, list(own_refs or ())) if own_refs else []
     settled = await executors.run_in("bots", settled_refs, folder, list(own_refs or ())) if own_refs else []
-    brains = _brains(ctx.policy, visibility, catalog)
-    units, calls = await executors.run_in("bots", recall, brains, [thread], visibility)
+    # every Brain of the workspace: a Bot reads what its session can read
+    brains = tuple(sorted(catalog))
+    units, calls = await executors.run_in("bots", recall, brains, [thread])
     roots = [str(folder)]
     brain_roots: dict[str, str] = {}
     for brain in brains:
@@ -1230,9 +1216,8 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
                        thread=thread, description=description, files=files, units=units,
                        roots=roots, folder=folder, today=ctx.today, own=own, others=others,
                        keeps="" if (goal or "").strip() else ctx.definition.keeps)
-    context = {"brains": [{"brain": b, "visibility": visibility(b)} for b in brains],
-               "units": [{k: u[k] for k in ("brain", "unit", "path", "line", "visibility")}
-                         for u in units],
+    context = {"brains": [{"brain": b} for b in brains],
+               "units": [{k: u[k] for k in ("brain", "unit", "path", "line")} for u in units],
                "cognition": calls, "personal": [], "reads": [], "sessions": []}
     try:
         run = await asyncio.wait_for(unattended.run_unattended(
@@ -1243,7 +1228,7 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
         raise ReviewFailed("the review did not finish in 30 minutes") from None
     except (unattended.UnattendedRefused, LookupError) as exc:
         raise ReviewFailed(str(exc)) from None
-    context["reads"] = [r | _read_brain(r, brain_roots, bot_root, visibility) for r in run.reads]
+    context["reads"] = [r | _read_brain(r, brain_roots) for r in run.reads]
     if run.session_id:
         context["sessions"] = [run.session_id]
     if run.stopped:
@@ -1251,32 +1236,6 @@ async def _session(*, ctx, thread: BotThread, adapter: Any, goal: str, accepted:
                "error": f"its session stopped with an error: {run.detail}"}[run.stopped]
         raise ReviewFailed(why)
     return run, context, files, own, settled
-
-
-async def _still_publishable(ctx, thread: BotThread, facts: dict, record: dict):
-    """``publish_review`` decided again with the records as they are now (§3.5 2.): a
-    policy changed, a Bot paused or a protected record changed while it reviewed is not
-    published. A wake hosted for another machine publishes nothing."""
-    from core import executors
-    from core.bots import record_hashes, store
-    from core.bots.policy import HOLD, Decision, decide
-    if not ctx.ladder:
-        return Decision(HOLD, "publishing happens only on your own machine: kept as drafts")
-
-    def read():
-        return (store.get_policy(ctx.bot_id), store.is_paused(ctx.bot_id),
-                record_hashes.changed(ctx.bot_id))
-    try:
-        policy, paused, changed = await executors.run_in("bots", read)
-    except Exception:  # noqa: BLE001 — cannot tell (RecordsUnchecked too): not published
-        logger.warning("bots review: %s policy unreadable before publishing", ctx.bot_id,
-                       exc_info=True)
-        return Decision(HOLD, "the policy could not be read again: kept as drafts")
-    if changed:
-        return Decision(HOLD, "its records changed outside the Bots page while it reviewed: kept as drafts")
-    if paused or policy is None:
-        return Decision(HOLD, "the Bot was paused while it reviewed: kept as drafts")
-    return decide({"action": "publish_review", "thread": thread.id}, facts, record, policy)
 
 
 def _row(thread: BotThread, **fields: Any) -> dict:
@@ -1289,7 +1248,7 @@ def _row(thread: BotThread, **fields: Any) -> dict:
 
 
 async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepted: dict,
-                         goal: str, records: list[dict], visibility,
+                         goal: str, records: list[dict],
                          since: Optional[str] = None) -> tuple[list[dict], list[str]]:
     """Review each of *threads* (``reviewable``'s), one at a time (module docstring).
     Returns ``(rows for the wake record, why each failed one failed)``. Never raises for a
@@ -1311,7 +1270,7 @@ async def review_threads(ctx, threads: list[BotThread], *, adapter: Any, accepte
         try:
             row = await _one(ctx, thread, adapter=adapter, accepted=accepted, goal=goal,
                              earlier=[r for r in earlier if r.get("thread") == thread.id],
-                             visibility=visibility, catalog=catalog, records=seen,
+                             catalog=catalog, records=seen,
                              others=other_changes(thread, seen, threads))
         except asyncio.CancelledError:
             raise
@@ -1399,94 +1358,33 @@ def _bar(ctx) -> Any:
     return bar if isinstance(bar, ReviewBar) else ReviewBar()
 
 
-def _blocking(records: list[dict], key: str) -> dict[str, Optional[bool]]:
-    """``{ref: blocking?}`` for the comments the Bot wrote on change *key*, from the records
-    that drafted them (``blocking_refs``); None for a ref whose record does not say (written
-    before it was recorded): not known, so treated as blocking."""
-    out: dict[str, Optional[bool]] = {}
-    for r in _review_records(records):
-        if r.get("key") != key or r.get("stage") not in ("drafted", "done"):
-            continue
-        says = isinstance(r.get("blocking_refs"), list)
-        blocking = {str(x) for x in r.get("blocking_refs") or ()}
-        for ref in r.get("refs") or ():
-            ref = str(ref)
-            now = (ref in blocking) if says else None
-            before = out.get(ref, False)
-            out[ref] = True if (before or now) else (None if before is None or now is None else False)
-    return out
-
-
 def _note(records: list[dict], record: Any) -> None:
     if isinstance(record, dict):
         records.append(record)
 
 
-def _can_resolve(adapter: Any, thread: BotThread) -> bool:
-    """Whether the input can resolve comments on *thread*'s change (``ReviewSources``
-    asks its source; any other adapter answers by having ``resolve_comments``)."""
-    fn = getattr(adapter, "can_resolve", None)
-    if callable(fn):
-        try:
-            return bool(fn(thread))
-        except Exception:  # noqa: BLE001 — cannot tell: not resolved
-            logger.warning("bots review: whether %s can be resolved is unknown", thread.id, exc_info=True)
-            return False
-    return callable(getattr(adapter, "resolve_comments", None))
-
-
-async def _resolve(ctx, thread: BotThread, adapter: Any, plan: list[dict], *, facts: dict,
-                   record: dict, records: list[dict], shown: Optional[list[dict]] = None) -> list[dict]:
-    """Resolve the Bot's own comments *plan* names (module docstring): only refs the ledger
-    says this Bot wrote on this change and never tried (checked here again), decided by
-    ``resolve_review``, recorded before the call and tried once. A **blocking** comment (the
-    ledger says so, or does not say, or the fetched comment carries importance 1 in *shown*)
-    is never resolved by the Bot: it is kept for the person, who hears of it. What the review
-    reads to judge it (a reply, the change's files) is the author's, and an unresolved
-    blocking comment can hold a change from merging. ``[{ref, why, result, attempted}]``."""
-    from core.bots.policy import ALLOW, HOLD, decide
+def _resolve(thread: BotThread, plan: list[dict], *, facts: dict,
+             records: list[dict]) -> list[dict]:
+    """The Bot's own comments *plan* names (module docstring), only refs the ledger says this
+    Bot wrote on this change and never tried: ``resolve_review`` is decided for them, and it
+    holds them for the person. ``[{ref, why, result, attempted}]``."""
+    from core.bots.actions import HOLD, decide
     mine = set(open_refs(records, change_key(thread)))
     rows = [{"ref": str(p["ref"]), "why": str(p.get("why") or "")} for p in plan
             if isinstance(p, dict) and str(p.get("ref")) in mine]
     if not rows:
         return []
-    decision = decide({"action": "resolve_review", "thread": thread.id}, facts, record, ctx.policy)
-    if decision.verdict != ALLOW:
-        result = "kept for you: the policy leaves resolving to you" if decision.verdict == HOLD \
-            else f"not done: {decision.reason}"
-        return [{**r, "result": result, "attempted": False} for r in rows]
-    if not _can_resolve(adapter, thread):
-        return [{**r, "result": "not supported: this review source cannot resolve comments",
-                 "attempted": False} for r in rows]
-    # a blocking comment is never the Bot's to resolve (module docstring): kept for the person
-    blocking = _blocking(records, change_key(thread))
-    shown_blocking = {str(c.get("ref")) for c in shown or () if c.get("blocking")}
-    keep = [r for r in rows if blocking.get(r["ref"]) is not False or r["ref"] in shown_blocking]
-    held = [{**r, "result": "kept for you: the Bot never resolves a blocking comment itself",
-             "attempted": False} for r in keep]
-    rows = [r for r in rows if r not in keep]
-    if not rows:
-        return held
-    refs = [r["ref"] for r in rows]
-    # the attempt before the call: a crash, an error or an unknown answer is never tried again
-    _note(records, await ctx.arecord("review", stage="resolving", thread=thread.id,
-                                     key=change_key(thread), revision=_revision(thread),
-                                     resolving=refs, wake=ctx.wake_id))
-    fallback = "unknown: no answer for this comment"
-    try:
-        got = await adapter.resolve_comments(thread, list(refs))
-        got = got if isinstance(got, dict) else {}
-    except Exception as exc:  # noqa: BLE001 — unknown: never tried again
-        logger.warning("bots review: %s resolving on %s failed", ctx.bot_id, thread.id, exc_info=True)
-        got, fallback = {}, f"unknown: {type(exc).__name__}"
-    return [*[{**r, "result": str(got.get(r["ref"], fallback))[:300], "attempted": True} for r in rows], *held]
+    decision = decide({"action": "resolve_review", "thread": thread.id}, facts)
+    result = f"kept for you: {decision.reason}" if decision.verdict == HOLD \
+        else f"not done: {decision.reason}"
+    return [{**r, "result": result, "attempted": False} for r in rows]
 
 
 async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: str,
-               earlier: list[dict], visibility, catalog: dict,
+               earlier: list[dict], catalog: dict,
                records: Optional[list[dict]] = None, others: Optional[list[dict]] = None) -> dict:
     from core import executors
-    from core.bots.policy import ALLOW, HOLD, INTERNAL_OK, decide
+    from core.bots.actions import ALLOW, HOLD, decide
     # the records so far, shared by the wake's threads: what this one writes is appended, so
     # a later thread of the same change sees what it drafted and tried to resolve
     records = records if records is not None else []
@@ -1494,20 +1392,15 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
     follow_up = is_follow_up(thread)
     facts = ctx.decision_facts()
     prior = next((r for r in reversed(earlier) if r.get("refs")), None)
-    attempted = any(r.get("stage") == "publishing" or r.get("publish") for r in earlier)
     prefixes = [str((thread.ref or {}).get("url") or "")]
     links = getattr(adapter, "package_links", None)
     if callable(links):
         prefixes += list(links(thread))
     outcome: Optional[ReviewOutcome] = None
-    kept: list[dict] = []
-    record: dict = {"units": [], "brains": [], "reads": [], "personal": []}
     context: dict = {}
     files: list[dict] = []
     shown: list[dict] = []
     settled: list[str] = []
-    #: which of the drafts are blocking (None: not known, as in a record from before it was kept)
-    blocking_refs: Optional[list[str]] = []
     plan: list[dict] = []
     replies_seen: list[str] = []
     silent = False
@@ -1523,10 +1416,7 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
         refs = [str(r) for r in prior["refs"]]
         draft = {"verdict": ALLOW, "reason": "drafted before", "result": f"{len(refs)} draft(s)"}
         view, n_comments, told = prior.get("view"), int(prior.get("findings") or 0), prior.get("for_you") or []
-        record = prior.get("decided_on") or {"units": [], "brains": [], "reads": [], "personal": []}
         plan = [p for p in prior.get("resolve") or [] if isinstance(p, dict)]
-        blocking_refs = [str(x) for x in prior["blocking_refs"]] \
-            if isinstance(prior.get("blocking_refs"), list) else None
         replies_seen = [str(x) for x in prior.get("replies_seen") or []]
         noted = {k: prior.get(k, v) for k, v in noted.items()}
         written = [dict(c) for c in prior.get("comments") or [] if isinstance(c, dict)]
@@ -1539,7 +1429,7 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
         try:
             run, context, files, shown, settled = await _session(
                 ctx=ctx, thread=thread, adapter=adapter, goal=goal, accepted=accepted,
-                visibility=visibility, catalog=catalog, folder=folder,
+                catalog=catalog, folder=folder,
                 own_refs=open_refs(records, change_key(thread)), others=others)
             # the tickets read before the folder goes: no comment may quote one (§3.3)
             tickets = await executors.run_in("bots", _tickets, folder)
@@ -1554,12 +1444,6 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
             return _row(thread, outcome="failed", **exc.fields())
         finally:
             await _remove_async(folder)
-        record = {"units": context.get("units") or [],
-                  "brains": [{"brain": b["brain"], "visibility": b["visibility"]} for b in context.get("brains") or []],
-                  "reads": context.get("reads") or [], "personal": []}
-        if any(b.get("visibility") != INTERNAL_OK for b in record["brains"]):
-            # never: a review reads internal-ok Brains only (``_brains``)
-            raise ReviewFailed("an owner-only Brain reached a review")
         view, n_comments = outcome.view, len(outcome.comments)
         told = outcome.told
         noted = {"what": outcome.what, "decisions": list(outcome.decisions),
@@ -1576,7 +1460,7 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
             silent = True
             draft = {"verdict": "", "reason": SILENT_REASON, "result": "nothing written"}
         else:
-            decision = decide({"action": "draft_review", "thread": thread.id}, facts, record, ctx.policy)
+            decision = decide({"action": "draft_review", "thread": thread.id}, facts)
             draft = {"verdict": decision.verdict, "reason": decision.reason, "result": ""}
             if decision.verdict == ALLOW:
                 comments = [_top_comment(outcome, ctx.definition.name), *outcome.comments]
@@ -1588,67 +1472,26 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
                     await _final(ctx, thread, outcome="failed", reason=why, files=files,
                                  context=context, view=view, first_seen=first_seen)
                     return _row(thread, outcome="failed", view=view, reason=why)
-                # which of its comments are blocking: never the Bot's to resolve (``_resolve``)
-                blocking_refs = [ref for ref, c in zip(refs, comments) if c.blocking]
                 # each comment's ref: the drafts start with the review-level comment
                 written = [{**f, "ref": refs[i + 1] if i + 1 < len(refs) else None}
                            for i, f in enumerate(outcome.findings)]
                 # the refs before anything else: a review run again reuses them (§3.4)
                 await ctx.arecord("review", stage="drafted", thread=thread.id, key=change_key(thread),
                                   revision=_revision(thread), refs=refs, view=view,
-                                  blocking_refs=blocking_refs,
-                                  findings=n_comments, for_you=told, decided_on=record,
+                                  findings=n_comments, for_you=told,
                                   resolve=plan, replies_seen=replies_seen,
                                   top_ref=refs[0] if refs else None, comments=written, **noted,
                                   first_seen=first_seen, wake=ctx.wake_id)
                 draft["result"] = f"{len(refs)} draft(s)"
-            elif decision.verdict == HOLD:
-                # the checked comments stay in the record for the person (``kept_comments``:
-                # the Bot page lists them): nothing is lost with the cursor moving on
-                kept = [{"file": c.file, "line": c.line, "end_line": c.end_line,
-                         "blocking": c.blocking, "body": c.body}
-                        for c in [_top_comment(outcome, ctx.definition.name), *outcome.comments]]
-                draft["result"] = "kept for you: the policy keeps drafting yours"
     # publishing (§3.5)
     publish = {"verdict": "", "reason": "", "result": ""}
-    published = False
     reason = ""
     if refs:
-        decision = decide({"action": "publish_review", "thread": thread.id}, facts, record, ctx.policy)
+        # held: the drafts stay unpublished for the person (module docstring, 5.)
+        decision = decide({"action": "publish_review", "thread": thread.id}, facts)
         publish.update(verdict=decision.verdict, reason=decision.reason)
-        if attempted:
-            publish.update(result="not done: tried once already; never tried again")
-            reason = "drafts only: publishing was tried before and is never tried again"
-        elif decision.verdict == ALLOW:
-            again = await _still_publishable(ctx, thread, facts, record)
-            publish.update(verdict=again.verdict, reason=again.reason)
-            mine = await _own_drafts(adapter, thread) if again.verdict == ALLOW else None
-            if again.verdict == ALLOW and mine is not None and set(mine) != set(refs):
-                # the person has drafts there the Bot did not write, or the source could not
-                # say: a publish would take theirs too (§3.5 1.)
-                why = "your drafts on this revision could not be read" if mine == [UNREADABLE] \
-                    else "your own drafts on this revision are not only the Bot's"
-                publish.update(result=f"not done: {why}")
-                reason = f"drafts only: {why}"
-            elif again.verdict == ALLOW:
-                await ctx.arecord("review", stage="publishing", thread=thread.id,
-                                  key=change_key(thread), revision=_revision(thread), refs=refs,
-                                  wake=ctx.wake_id)
-                try:
-                    result = str(await adapter.publish_drafts(thread, list(refs)))[:300]
-                except Exception as exc:  # noqa: BLE001 — unknown: never tried again
-                    logger.warning("bots review: %s publishing on %s failed", ctx.bot_id,
-                                   thread.id, exc_info=True)
-                    result = f"unknown: {type(exc).__name__}"
-                publish["result"] = result
-                published = result == "published"
-                if not published:
-                    reason = f"drafts only: {result}"
-            else:
-                reason = f"drafts only: {again.reason}"
-        else:
-            reason = "drafts only: you publish them" if decision.verdict == HOLD \
-                else f"drafts only: {decision.reason}"
+        reason = "drafts only: you publish them" if decision.verdict == HOLD \
+            else f"drafts only: {decision.reason}"
     elif silent:
         reason = SILENT_REASON
     elif follow_up:
@@ -1658,60 +1501,38 @@ async def _one(ctx, thread: BotThread, *, adapter: Any, accepted: dict, goal: st
     elif not refs and prior is None:
         reason = "nothing written: the input returned no drafts"
     # the Bot's own comments it judged fixed or answered (module docstring)
-    resolved = await _resolve(ctx, thread, adapter, plan, facts=facts, record=record, records=records,
-                              shown=shown)
-    n_resolved = sum(1 for r in resolved if r["result"] == "resolved")
+    resolved = _resolve(thread, plan, facts=facts, records=records)
     if follow_up:
-        reason = f"follow-up: {n_resolved} of {len(resolved)} comment(s) resolved" if resolved \
-            else "follow-up: none of its comments resolved"
+        reason = f"follow-up: {len(resolved)} comment(s) kept for you to resolve" if resolved \
+            else "follow-up: none of its comments to resolve"
     actions = [] if follow_up or silent else [{"action": "draft_review", **draft}]
     if refs:
         actions.append({"action": "publish_review", **publish})
     if resolved:
         actions.append({"action": "resolve_review", "verdict": "", "reason": "",
-                        "result": f"{n_resolved} of {len(resolved)} resolved"})
+                        "result": f"{len(resolved)} kept for you"})
     _note(records, await _final(ctx, thread, outcome="done", reason=reason[:300], refs=refs, view=view,
-                 findings=n_comments, for_you=told, published=published, actions=actions,
-                 publish=publish["result"] or None, files=files, context=context, kept=kept,
+                 findings=n_comments, for_you=told, published=False, actions=actions,
+                 publish=publish["result"] or None, files=files, context=context,
                  dropped=(outcome.dropped if outcome else {}), first_seen=first_seen,
                  drafted_at=datetime.now(timezone.utc).isoformat() if refs else None,
                  resolved=resolved, replies_seen=replies_seen, own_open=len(shown), settled=settled,
-                 blocking_refs=blocking_refs if refs else None,
                  top_ref=refs[0] if refs else None,
                  follow=_follow_n(thread) or None, **noted,
-                 comments=[{**c, "published": bool(published and c.get("ref"))} for c in written]))
+                 comments=[{**c, "published": False} for c in written]))
     held = sum(1 for r in resolved if r["result"].startswith("kept for you"))
     # the person hears of a review that waits for them: drafts to publish, findings only for
-    # them, a publish that did not go, drafting or resolving kept for them
-    if refs or told or draft["verdict"] == HOLD or held:
+    # them, resolving kept for them
+    if refs or told or held:
         ctx.review_told.append({"thread": thread.id, "author": (thread.facts or {}).get("author") or "",
                                 "change": (thread.ref or {}).get("change"),
                                 "revision": _revision(thread), "comments": n_comments,
-                                "for_you": len(told), "published": published,
-                                "drafted": bool(refs), "kept": bool(kept), "why": reason,
+                                "for_you": len(told), "published": False,
+                                "drafted": bool(refs), "why": reason,
                                 "resolve_held": held})
-    return _row(thread, outcome="done", view=view, findings=n_comments, published=published,
-                reason=reason[:300], for_you=len(told), refs=len(refs), resolved=n_resolved,
+    return _row(thread, outcome="done", view=view, findings=n_comments, published=False,
+                reason=reason[:300], for_you=len(told), refs=len(refs), resolved=0,
                 follow=_follow_n(thread) or None)
-
-
-#: what ``_own_drafts`` answers when the source could not list the drafts
-UNREADABLE = "(unreadable)"
-
-
-async def _own_drafts(adapter: Any, thread: BotThread) -> Optional[list[str]]:
-    """The refs of the person's unpublished comments on the revision, when the source can
-    list them (an optional ``own_drafts(thread)``); None when it cannot (its
-    ``publish_drafts`` makes the same check itself), ``[UNREADABLE]`` when listing failed."""
-    fn = getattr(adapter, "own_drafts", None)
-    if not callable(fn):
-        return None
-    try:
-        got = await fn(thread)
-    except Exception:  # noqa: BLE001 — cannot tell: not published
-        logger.warning("bots review: own drafts of %s unreadable", thread.id, exc_info=True)
-        return [UNREADABLE]
-    return None if got is None else [str(r) for r in got]
 
 
 async def _folder(ctx, thread: BotThread) -> Path:
@@ -1839,7 +1660,7 @@ def record_ref(record: dict) -> dict:
 def kept_comments(records: list[dict], now: Optional[datetime] = None,
                   days: int = 30) -> list[dict]:
     """``[{change, url, revision, file, line, end_line, blocking, body, at}]``: the checked
-    comments a review kept for the person (``draft_review: person``) in the last *days*,
+    comments a review kept for the person (an older version's ``draft_review: person``) in the last *days*,
     newest review first, each review's comments in their order."""
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)

@@ -5,11 +5,11 @@ A Bot declares its home in ``bot.yaml`` (``runtime.home``): ``local`` (this mach
 ``hive:<name>`` (an EC2 Hive) or ``auto``. The OS checks that the place can meet the
 Bot's needs and never moves it anywhere else:
 
-- **Needs** (``bot_needs``) come from the definition and the policy only, never from
-  anything the Bot itself says: ``private`` (``runtime.needs_private``, the person's
-  reason, as a Swarm Out task's), ``personal_channels`` (the input kinds read with the
-  person's own identity, ``inputs.READS_AS_OWNER``), ``private_context`` (the policy's
-  ``read.personal`` is not empty) and ``always_on`` (``runtime.always_on``).
+- **Needs** (``bot_needs``) come from the definition only, never from anything the Bot
+  itself says: ``private`` (``runtime.needs_private``, the person's reason, as a Swarm Out
+  task's), ``personal_channels`` (the input kinds read with the person's own identity,
+  ``inputs.READS_AS_OWNER``), ``private_context`` (an input that gives research the
+  person's own facts, ``inputs.PERSONAL_INPUTS``) and ``always_on`` (``runtime.always_on``).
 - **Offers** say what each place can meet: this machine (``local_offer``: every input,
   private context, the private network, not always on); the carriers' own offers for the
   others (core/carriers: an SSH machine is always on, reads the inputs it reports and
@@ -110,13 +110,13 @@ def place_label(place: str) -> str:
 
 # ── needs and offers ─────────────────────────────────────────────────────────
 
-def bot_needs(definition: Any, policy: Any) -> Needs:
-    """What the Bot needs from a place, from its definition and its policy only."""
-    from core.bots.inputs import READS_AS_OWNER
+def bot_needs(definition: Any) -> Needs:
+    """What the Bot needs from a place, from its definition only."""
+    from core.bots.inputs import PERSONAL_INPUTS, READS_AS_OWNER
     why = str(getattr(definition, "runtime_needs_private", "") or "")
     return Needs(private=(why,) if why else (),
                  personal_channels=tuple(sorted({k for k in definition.inputs if k in READS_AS_OWNER})),
-                 private_context=bool(policy is not None and getattr(policy, "personal", ())),
+                 private_context=any(k in PERSONAL_INPUTS for k in definition.inputs),
                  always_on=bool(getattr(definition, "runtime_always_on", False)))
 
 
@@ -331,10 +331,10 @@ async def _hosting(offers: list[Offer]) -> dict[str, Optional[int]]:
     return out
 
 
-async def check_home(bot_id: str, definition: Any, policy: Any) -> HomeCheck:
+async def check_home(bot_id: str, definition: Any) -> HomeCheck:
     """Check the Bot's home now (module docstring) and keep the result (``cached``)."""
     home = definition.runtime_home
-    needs = bot_needs(definition, policy)
+    needs = bot_needs(definition)
     try:
         kind, _ = parse_place(home)
     except ValueError:
@@ -358,11 +358,11 @@ def cached(bot_id: str) -> Optional[HomeCheck]:
     return _CHECKS.get(bot_id)
 
 
-def home_status(bot_id: str, definition: Any, policy: Any) -> Optional[HomeCheck]:
+def home_status(bot_id: str, definition: Any) -> Optional[HomeCheck]:
     """The check ``bot_status`` uses: this machine is checked here (no I/O); another place
     only from the last ``check_home`` for the same home and the same needs, else None
     (not checked yet: the Bot does not start until it is)."""
-    needs = bot_needs(definition, policy)
+    needs = bot_needs(definition)
     if definition.runtime_home in ("local", "elastic"):
         # no machine to ask: this machine, or Elastic Workers, which offer the same always
         return check(definition.runtime_home, needs, [], at=0.0)

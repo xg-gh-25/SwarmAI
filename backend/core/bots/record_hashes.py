@@ -4,15 +4,16 @@
 
 The records a wake reads and the person sets (``KINDS``):
 
-- a Bot's ``policy.json``, ``goal.jsonl``, ``accepted.json``, ``state.json`` (paused,
-  resumed) and ``watch.json`` (``core.bots.store``, in its protected store);
+- a Bot's ``goal.jsonl``, ``accepted.json``, ``state.json`` (paused, resumed) and
+  ``watch.json`` (``core.bots.store``, in its protected store);
 - the Bot's definition ``Bots/<id>/bot.yaml`` in the workspace, once the Bot has an
-  acceptance (a draft's is not a running Bot's: the enable form checks it by its sha);
-- ``brain_visibility.json``, one record for every Bot (``GLOBAL``): which Brains are
-  ``internal-ok``.
+  acceptance (a draft's is not a running Bot's: the enable form checks it by its sha).
 
-They are written only by the caller-checked Bot routes, the product template's seed and
-the Bot's own demotion of a reply class -- all through ``core.bots.store`` (the definition
+Rows of the ``policy`` and ``visibility`` kinds that earlier versions wrote are left in the
+table and never checked: no Bot reads those files any more (core.bots.actions).
+
+They are written only by the caller-checked Bot routes and the product template's seed --
+all through ``core.bots.store`` (the definition
 through ``core.bots.definition_io``, and at every acceptance). The audit write gate denies
 the store's files to an agent's file tools, but it does not parse Bash, and ``bot.yaml``
 sits in the workspace any session writes. So every write through the store also records
@@ -22,8 +23,7 @@ the Host's sync and Needs You compare the files with the latest rows (``changed`
 other content -- an edit, or an older file put back -- is a change: the Bot does not wake,
 is not pushed to another machine, its status is ``changed`` and Needs You says so, until
 the person looks at the records on the Bots page and confirms them (``confirm``: the
-current files become the latest rows; a changed ``brain_visibility.json`` is confirmed
-for every Bot at once). Writes and checks both hold ``WRITE_LOCK``, so a check never sees a
+current files become the latest rows). Writes and checks both hold ``WRITE_LOCK``, so a check never sees a
 file between its write and its row.
 
 What it stops and what it does not: an agent that edits a record by mistake or because
@@ -37,9 +37,9 @@ once, when the database is migrated (``baseline`` at v31, ``baseline_v32`` at v3
 files as they are then); after that a missing row means the row could not be written
 (``note`` failed), the database was restored from an older copy or the records moved
 without it -- each waits for the person's confirm. A missing file is not a change for a
-record whose absence starts nothing or narrows what the Bot does (no policy, goal,
-acceptance or definition: the Bot is not started; no visibility: every Brain is
-owner-only; no watch list: nothing extra is told), but it is for ``state`` once a row says
+record whose absence starts nothing or narrows what the Bot does (no goal: its default
+goal; no acceptance or definition: the Bot is not started; no watch list: nothing extra
+is told), but it is for ``state`` once a row says
 it existed (a removed ``state.json`` would resume a paused Bot; every acceptance writes one
 when there is none, so an accepted Bot always has it). A file that cannot be read (its permissions, a disk error) makes the check
 ``RecordsUnchecked`` -- the Bot does not wake that time and nothing says it was changed --
@@ -64,31 +64,29 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 #: the protected records (module docstring)
-KINDS = ("policy", "goal", "accepted", "state", "watch", "definition", "visibility")
+KINDS = ("goal", "accepted", "state", "watch", "definition")
 #: a Bot's own records in its protected store (what a failed enable puts back)
-STORE_KINDS = ("policy", "goal", "accepted", "state", "watch")
-#: the kinds of schema v31 (``baseline``); v32 added the others (``baseline_v32``)
-V31_KINDS = ("policy", "goal", "accepted")
-#: the Bot id the one global record (``visibility``) is kept under
+STORE_KINDS = ("goal", "accepted", "state", "watch")
+#: the kinds of schema v31 still checked (``baseline``); v32 added the others (``baseline_v32``)
+V31_KINDS = ("goal", "accepted")
+#: the Bot id the global ``visibility`` row of earlier versions is kept under (never checked)
 GLOBAL = "*"
-_FILES = {"policy": "policy.json", "goal": "goal.jsonl", "accepted": "accepted.json",
+_FILES = {"goal": "goal.jsonl", "accepted": "accepted.json",
           "state": "state.json", "watch": "watch.json"}
 #: a missing file of these kinds is a change once a row says it existed (a removed
 #: ``state.json`` would resume a paused Bot; every acceptance writes one, ``store.accept``)
 _MISSING_IS_CHANGE = frozenset({"state"})
 #: how the Bot page and Needs You name a record
-WORDS_EN = {"policy": "its policy", "goal": "its goal",
+WORDS_EN = {"goal": "its goal",
             "accepted": "what you accepted (SOP, scripts, inputs)",
             "state": "whether it is paused", "watch": "the people and projects it watches",
-            "definition": "its definition (bot.yaml)",
-            "visibility": "which Brains are internal-ok"}
+            "definition": "its definition (bot.yaml)"}
 #: the same words in Chinese, for the Needs You item when the app runs in Chinese
 #: (core/ui_language; the Bot's own status reason stays English)
-WORDS_ZH = {"policy": "它的策略", "goal": "它的目标",
+WORDS_ZH = {"goal": "它的目标",
             "accepted": "你接受过的内容（SOP、脚本、输入）",
             "state": "它是否暂停", "watch": "它关注的人和项目",
-            "definition": "它的定义（bot.yaml）",
-            "visibility": "哪些 Brain 是 internal-ok"}
+            "definition": "它的定义（bot.yaml）"}
 WORDS = WORDS_EN
 #: how long a record file may be unreadable before it is reported as changed
 UNREADABLE_BOUND_S = 15 * 60
@@ -99,13 +97,11 @@ class RecordsUnchecked(RuntimeError):
 
 
 def _owner(bot_id: str, kind: str) -> str:
-    return GLOBAL if kind == "visibility" else bot_id
+    return bot_id
 
 
 def record_path(bot_id: str, kind: str) -> Path:
-    from core.bots.store import VISIBILITY_FILE, bot_store_dir, bots_root
-    if kind == "visibility":
-        return bots_root() / VISIBILITY_FILE
+    from core.bots.store import bot_store_dir
     if kind == "definition":
         from config import get_swarmws
         from core.bots.definition import DEFINITION_FILE, bot_dir
@@ -137,15 +133,14 @@ def _insert(conn: sqlite3.Connection, bot_id: str, kind: str, sha: Optional[str]
 
 
 #: held by ``core.bots.store`` around a protected write and its ``note``, so two writers
-#: of one record (a route, a wake's demotion) record their versions in the order their
-#: files were written (this process is the only writer through the store)
+#: of one record record their versions in the order their files were written (this
+#: process is the only writer through the store)
 WRITE_LOCK = threading.RLock()
 
 
 def note(bot_id: str, kind: str) -> bool:
     """Record the file of *kind* as the Bot page wrote it (called by ``core.bots.store``
-    right after each write, under ``WRITE_LOCK``; ``visibility`` is kept under ``GLOBAL``
-    whatever *bot_id*). False when the row cannot be written or the file read (logged):
+    right after each write, under ``WRITE_LOCK``). False when the row cannot be written or the file read (logged):
     the write is then seen as a change at the next check and waits for the person's
     confirm, the safe side; the write itself stands."""
     try:
@@ -191,7 +186,6 @@ def changed(bot_id: str) -> list[str]:
             conn = _connect()
             try:
                 latest = _latest(conn, bot_id)
-                latest.update({k: v for k, v in _latest(conn, GLOBAL).items() if k == "visibility"})
             finally:
                 conn.close()
         except sqlite3.Error as exc:
@@ -270,11 +264,9 @@ def _baseline_files(bots_root: Path, kinds: tuple[str, ...]) -> list[tuple[str, 
 def baseline_v32(bots_root: Path, workspace: Optional[Path]) -> list[tuple[str, str, str, str]]:
     """The first rows of the kinds schema v32 added, from the files as they are when it
     runs: ``state`` and ``watch`` of every Bot under *bots_root*, ``definition`` of each
-    Bot with an acceptance (its ``bot.yaml`` in *workspace*; drafts get none), and the one
-    ``visibility`` row (under ``GLOBAL``). Read only, never raises (a file that cannot be
+    Bot with an acceptance (its ``bot.yaml`` in *workspace*; drafts get none). Read only, never raises (a file that cannot be
     read gives no row: its Bot waits for the person's confirm)."""
     from core.bots.definition import BOTS_DIR, DEFINITION_FILE, valid_bot_id
-    from core.bots.store import VISIBILITY_FILE
     now = datetime.now(timezone.utc).isoformat()
     out = _baseline_files(bots_root, ("state", "watch"))
     try:
@@ -289,9 +281,4 @@ def baseline_v32(bots_root: Path, workspace: Optional[Path]) -> list[tuple[str, 
         except OSError:
             continue
         out.append((folder.name, "definition", hashlib.sha256(data).hexdigest(), now))
-    try:
-        data = (Path(bots_root) / VISIBILITY_FILE).read_bytes()
-        out.append((GLOBAL, "visibility", hashlib.sha256(data).hexdigest(), now))
-    except OSError:
-        pass
     return out

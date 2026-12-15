@@ -2,19 +2,18 @@
 hand-off: a busy Bot's parsed year held well over a hundred megabytes).
 
 A wake older than the newest ``LAST_WAKES`` is kept without what no reader of an old wake
-reads (its research context, where research ran, measure notes, loops, Brains, notes; of
-its facts only each thread's ``ask_kind``); the newest wakes, and every record after the
-oldest of them, stay whole. Every reader of the records gives the same answer from the
-cache as from the whole file: the summary, the weekly report (table, history, due rule),
-the permission ladder's readers, the open-loop reminders, the Host's recent reminders and
-the waiting proposals.
+reads (its research context, where research ran, measure notes, loops, Brains, notes,
+facts); the newest wakes, and every record after the oldest of them, stay whole. Every
+reader of the records gives the same answer from the cache as from the whole file: the
+summary, the weekly report (table, history, due rule), the open-loop reminders, the Host's
+recent reminders and the waiting proposals.
 """
 from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
 
-from core.bots import ladder, ledger, loops, report
+from core.bots import ledger, loops, report
 from tests import bots_fixtures as bf
 from tests.bots_fixtures import BOT
 
@@ -97,9 +96,6 @@ def _readers(records: list[dict], now: datetime) -> dict:
         "weekly": report.weekly_report(BOT, records=records, now=now),
         "baseline": report.baseline(records),
         "week_due": report.week_due(records, now),
-        "markers": ladder.class_markers(records),
-        "ask_kinds": ladder.draft_ask_kinds(records),
-        "auto_sends": ladder.auto_sends(records),
         "done_today": loops.done_today(records, now.date().isoformat()),
         "reminders": loops.reminders_due(records, ledger.summary(BOT, records)["open_items"], now),
         "reminds": hosting._recent_reminds(records),
@@ -139,8 +135,8 @@ def test_old_wakes_are_slim_and_the_newest_whole(tmp_path, monkeypatch):
     first_whole = wakes[-ledger.LAST_WAKES]
     assert cached[first_whole:] == full[first_whole:], "the newest wakes, and all after them, whole"
     old = [r for r in cached[:first_whole] if r["kind"] == "wake"]
-    assert old and not any(k in r for r in old for k in ("context", "research_at", "brains", "notes", "loops"))
-    assert all(set(f) <= {"ask_kind"} for r in old for f in (r.get("facts") or {}).values())
+    assert old and not any(k in r for r in old
+                           for k in ("context", "research_at", "brains", "notes", "loops", "facts"))
     assert [r for r in cached[:first_whole] if r["kind"] != "wake"] == \
         [r for r in full[:first_whole] if r["kind"] != "wake"], "other records are kept whole"
     # what the cache holds of an old wake that did something is far smaller than the file's

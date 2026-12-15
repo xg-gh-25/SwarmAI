@@ -13,14 +13,6 @@ from core.bots.inputs import BotMessage, BotThread, Participant, PersonalFact
 
 BOT = "inbox-bot"
 
-POLICY = {
-    "read": {"brains": "all", "personal": ["counterpart-history"]},
-    "act": {"draft_reply": "auto", "create_todo": "auto", "close_aware_item": "auto",
-            "notify_self": "auto", "send_reply": "person", "track_item": "auto",
-            "close_item": "auto"},
-    "escalate": ["only-person-can-decide", "policy-change-request"],
-}
-
 
 def make_workspace(tmp_path: Path, monkeypatch, *, runtime: str = "local",
                    measures: tuple[str, ...] = (), brains: tuple[str, ...] = ("Alpha", "Beta"),
@@ -53,10 +45,9 @@ def make_workspace(tmp_path: Path, monkeypatch, *, runtime: str = "local",
     return ws
 
 
-def ready_bot(ws: Path, policy: Optional[dict] = None) -> None:
-    """Policy, goal and acceptance set, as the person would on the Bot page."""
+def ready_bot(ws: Path) -> None:
+    """Goal and acceptance set, as the person would on the Bot page."""
     from core.bots import store
-    store.set_policy(BOT, policy or POLICY)
     store.set_goal(BOT, "Nobody who needs my reply is missed.")
     store.accept(ws, BOT)
 

@@ -1,8 +1,8 @@
 /**
  * BotKeptComments — the comments a review Bot kept for the person (backend
- * core/bots/review.kept_comments, GET /api/bots/{id}/kept-comments): when its policy keeps
- * drafting the person's, the checked comments are not written on the change, and this is
- * where the person reads them to post the ones they agree with. Nothing when there are none.
+ * core/bots/review.kept_comments, GET /api/bots/{id}/kept-comments): the checked comments
+ * are drafts for the person, not written on the change, and this is where the person reads
+ * them to post the ones they agree with. Nothing when there are none.
  * A Bot that reads the code-review input has the ones of its week's changes in its Work
  * page's 只给你看 group (BotReviewTable), with this whole list collapsed below it.
  * Grouped by change and revision; each comment says where it goes (a file and its lines,

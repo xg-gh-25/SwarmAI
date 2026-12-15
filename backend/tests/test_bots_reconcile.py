@@ -230,7 +230,6 @@ def add_ticket_bot(ws: Path, adapter: Tickets, *, keeps: str = "every ticket get
           home: local
         """), encoding="utf-8")
     (bot / "SOP.md").write_text("# SOP\n\nAnswer each ticket.\n", encoding="utf-8")
-    store.set_policy(TBOT, bf.POLICY)
     store.accept(ws, TBOT, inputs=[TICKETS])
 
 

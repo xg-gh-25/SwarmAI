@@ -44,8 +44,9 @@ How often the runtime asks: ``POLL_EVERY_S`` of the adapter when it has one, els
 An adapter also answers:
 
 - ``personal_facts(thread, kinds)`` -> ``[PersonalFact]``: the person's own facts about a
-  thread (``org-chart``, ``counterpart-history``), only of the kinds the policy lists;
-  each one the executor puts into the research context is recorded in the ledger;
+  thread, of the *kinds* asked (``PERSONAL_KINDS``: ``org-chart``, ``counterpart-history``;
+  the inputs that give any are ``PERSONAL_INPUTS``); each one the executor puts into the
+  research context is recorded in the ledger;
 - ``draft_reply(thread, notes)`` -> a short result line: prepare a reply in the app
   (the Inbox: ``core.inbox.drafting.prepare_draft`` with the research notes); it never sends;
 - ``close_item(thread)`` -> a short result line: mark the thread's item done in the app.
@@ -86,7 +87,7 @@ says which. A review input's thread is one revision of one change
 url}``, ``facts = {author, status, files, source, created_at}``, ``created_at`` the change's
 creation time as an ISO time when the source gives it, and ``title`` the change's title) and its adapter has, besides
 ``pending``: ``fetch(thread, into)``, ``post_drafts(thread, comments)`` (a list of
-``ReviewComment``), ``publish_drafts(thread, refs)``, ``POLL_EVERY_S`` and
+``ReviewComment``: unpublished drafts only the person sees), ``POLL_EVERY_S`` and
 optionally ``comment_details(thread, refs, text=True)`` -> ``{ref: {"fixed": bool | None,
 "content": str, "location": str | None, "replies": [{"author", "text"}]}}`` (each of the
 Bot's comments the source lists: resolved or not, None when the source keeps no state for
@@ -96,11 +97,7 @@ only ``fixed`` is needed, and a source may skip the reads the rest takes),
 ``change_state(thread)`` -> ``{"status": "open" | "merged" | "abandoned",
 "approved": bool}`` and, when the source gives them, ``title``, ``author`` and
 ``created_at`` (the change now, for the Bots page's table, ``core.bots.review_table``),
-``own_drafts(thread)`` (the refs of the
-person's unpublished comments there, checked against the Bot's before it publishes),
-``package_links(thread)`` (links a comment may keep), ``resolve_comments(thread, refs)`` ->
-``{ref: "resolved" | "not done: <why>" | "unknown: <why>"}`` (resolve the Bot's own
-comments; the executor gives only refs its ledger says the Bot wrote on that change) and
+``package_links(thread)`` (links a comment may keep) and
 ``followups(bot_id, follow)`` -> ``(threads, stops)`` (for the changes the Bot follows,
 ``core.bots.review.following``: a follow-up thread per change someone replied on, and
 ``{key: {"why": "merged" | "abandoned" | "approved", "revision": the revision it was seen
@@ -128,7 +125,7 @@ Public: ``INPUT_KINDS``, ``declare_kind``, ``LEGACY_ACCEPTED_INPUTS``, ``accepte
 ``Participant``, ``BotMessage``, ``BotThread``, ``PersonalFact``, ``DigestItem``,
 ``digest_rank``, ``InputAdapter``, ``BotView``, ``cursor_for``, ``check_every``,
 ``CHECK_EVERY_S``, ``register``, ``adapter_for``, ``adapters``, ``is_structured``,
-``readable_kinds``, ``READS_AS_OWNER``, ``INPUT_WORDS``, ``WORK``, ``REPLY``, ``REVIEW``,
+``readable_kinds``, ``READS_AS_OWNER``, ``PERSONAL_KINDS``, ``PERSONAL_INPUTS``, ``INPUT_WORDS``, ``WORK``, ``REPLY``, ``REVIEW``,
 ``work_of``, ``ReviewComment``, ``ReviewSources``, ``register_review_source``,
 ``review_sources``, ``report_health``, ``forget_health``, ``unhealthy``, ``health``,
 ``health_sources``, ``input_health``, ``source_configured``, ``is_registered``.
@@ -161,6 +158,11 @@ def accepted_inputs(accepted: dict) -> frozenset[str]:
 #: core/bots/runtime). Every kind there is today is one (the calendar is read through the
 #: person's Outlook sign-in, a code review with their own login).
 READS_AS_OWNER = frozenset({"inbox", "calendar", "code_review"})
+#: the person's own facts an input may give research about a thread (``personal_facts``)
+PERSONAL_KINDS = ("org-chart", "counterpart-history")
+#: the input kinds whose adapter gives any (the Inbox's ``counterpart-history``): a Bot on
+#: one needs a place that may hold the person's private context (core/bots/runtime)
+PERSONAL_INPUTS = frozenset({"inbox"})
 #: how the Bot page names an input in a missing need ("Elastic Workers cannot read ...")
 INPUT_WORDS = {"inbox": "your Inbox (your Slack and mail, read as you)",
                "calendar": "your calendar (read through your Outlook sign-in)",
@@ -241,7 +243,7 @@ class BotThread:
 
 @dataclass(frozen=True)
 class PersonalFact:
-    kind: str       # one of policy.PERSONAL_KINDS
+    kind: str       # one of PERSONAL_KINDS
     ref: str        # what it is about, for the ledger (an id, never the text)
     text: str
 
@@ -550,29 +552,6 @@ class ReviewSources:
 
     async def post_drafts(self, thread: BotThread, comments: list[ReviewComment]) -> list[str]:
         return [str(r) for r in await self._source(thread).post_drafts(thread, comments)]
-
-    async def publish_drafts(self, thread: BotThread, refs: list[str]) -> str:
-        return str(await self._source(thread).publish_drafts(thread, refs))
-
-    async def own_drafts(self, thread: BotThread) -> Optional[list[str]]:
-        """The person's unpublished comments on the thread's revision, when its source
-        lists them (an optional ``own_drafts(thread)``); None when it does not."""
-        fn = getattr(self._source(thread), "own_drafts", None)
-        return None if not callable(fn) else await fn(thread)
-
-    def can_resolve(self, thread: BotThread) -> bool:
-        """Whether the thread's source can resolve comments (a ``resolve_comments``)."""
-        return callable(getattr(_REVIEW_SOURCES.get(str((thread.ref or {}).get("source") or "")),
-                                "resolve_comments", None))
-
-    async def resolve_comments(self, thread: BotThread, refs: list[str]) -> dict[str, str]:
-        """``{ref: result}`` from the thread's source; "not supported" for every ref when the
-        source cannot resolve comments."""
-        fn = getattr(self._source(thread), "resolve_comments", None)
-        if not callable(fn):
-            return {str(r): "not supported: this review source cannot resolve comments" for r in refs}
-        got = await fn(thread, list(refs))
-        return {str(k): str(v) for k, v in dict(got or {}).items()}
 
     async def followups(self, bot_id: str, follow: dict) -> tuple[list[BotThread], dict[str, dict]]:
         """Each source's follow-up threads and stops for the changes in *follow* (keys

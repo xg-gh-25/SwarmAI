@@ -32,9 +32,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
-import { botsService, type Visibility } from '../../services/bots';
-import { openSettings } from '../common/settingsEvents';
 // the app's i18next instance (initialised in src/i18n, imported by main.tsx)
 import i18n from 'i18next';
 import { Tabs } from '../overlay';
@@ -487,7 +484,6 @@ function BrainView(
     <div className="flex flex-col pt-3" data-testid="brainhub-brain">
       <div className="px-4 pb-3 flex flex-col gap-2">
         <BrainSearchBox key={`search-${name}`} name={name} onOpenFile={openFile} />
-        <BrainVisibilityControl name={name} />
         {adding ? (
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3">
             <div className="flex items-center justify-between mb-2">
@@ -514,38 +510,6 @@ function BrainView(
       />
       <div className="px-4 pt-1 pb-1.5 text-small font-semibold">{t('ui.BrainHub.files')}</div>
       <BrainBrowse name={name} hasCodeIntel={hasCodeIntel} hasSpecs={hasSpecs} onOpenFile={openFile} />
-    </div>
-  );
-}
-
-// ── Brain visibility for Bots (design docs/design/2026-11-27-bots.md §3, §4) ──────
-// Who a Bot may bring this Brain's knowledge to: only the person (owner-only, the
-// default) or also people inside the organisation (internal-ok). A Bot answering an
-// external or public thread uses only internal-ok Brains. Shown here read only: it is
-// changed in Settings > Human settings (HumanSettingsTab), with every other setting only
-// the person may change, through the person's route. Shown only while a Bot exists: with
-// none it decides nothing, and Human settings lists its Bots group only then.
-
-export function BrainVisibilityControl({ name }: { name: string }) {
-  const { t } = useTranslation();
-  // the same query (key and data) as the Bots page's list (overlayQueries.botsList)
-  const bots = useQuery({ queryKey: ['overlay', 'bots', 'list'] as const,
-                          queryFn: () => botsService.list(), staleTime: 30_000 });
-  const q = useQuery({ queryKey: ['overlay', 'bots', 'visibility'] as const,
-                       queryFn: () => botsService.brainVisibility(), staleTime: 30_000,
-                       enabled: (bots.data?.length ?? 0) > 0 });
-  const value: Visibility = q.data?.[name] ?? 'owner-only';
-  if (!bots.data?.length) return null;
-  return (
-    <div className="flex items-center gap-2 text-small text-[var(--color-text-muted)]" data-testid="brain-bot-visibility">
-      <span>{t('ui.BrainHub.botVisibility')}</span>
-      <span className="text-[var(--color-text)]" data-testid="brain-bot-visibility-value">
-        {q.data ? (value === 'internal-ok' ? t('ui.BrainHub.visibilityInternal') : t('ui.BrainHub.visibilityOwner')) : ''}
-      </span>
-      <button type="button" onClick={() => openSettings('human-settings')} data-testid="brain-bot-visibility-change"
-        className="text-meta text-[var(--color-primary)] hover:underline">
-        {t('ui.BrainHub.visibilityChange')}
-      </button>
     </div>
   );
 }

@@ -7,9 +7,8 @@
  *
  * Invariants under test:
  *   - the enable form shows what it reviews (each package or repo) and the method by its
- *     name and hash with its text collapsed; `act.publish_review: auto` is among the lines
- *     looser than the strictest and what it means is said, from the policy being edited (set
- *     to `person`, the sentence goes); Enable sends what it sent before;
+ *     name and hash with its text collapsed, after what it reads; Enable sends the goal and
+ *     the hashes shown;
  *   - a review draft with no scope and no method says so;
  *   - a wake that reviewed says how many changes and lists each: its link (opened in the
  *     browser; plain text without a URL), the Bot's view, the findings, and published or
@@ -17,10 +16,9 @@
  *   - a link that cannot be opened says so, with the address;
  *   - 设置 lists, after Pause, every comment it published in the person's name, newest
  *     first, one row per change, revision and ref (two changes' r1p1 are two rows); it is
- *     read again when the page shows a later wake; a Bot that leaves publishing to the
- *     person and never published shows none; one whose input was taken away and whose
- *     policy is unreadable still shows what it published; a read that fails says so with
- *     a retry;
+ *     read again when the page shows a later wake; a Bot that never published shows none;
+ *     one whose input was taken away still shows what it published; a read that fails says
+ *     so with a retry;
  *   - a method without a hash or a row without a view shows no empty label.
  */
 process.env.TZ = 'UTC';
@@ -70,7 +68,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe('a review draft enable form', () => {
   const draftCard = card({ id: 'cr-review', name: 'CR Review', status: 'not_started', draft: true });
 
-  it('shows the scope, the method collapsed with its hash, and what publishing itself means', async () => {
+  it('shows the scope and the method collapsed with its hash, and sends the method shown', async () => {
     svc.list.mockResolvedValue([draftCard]);
     svc.draft.mockResolvedValue(DRAFT);
     svc.enable.mockResolvedValue(undefined);
@@ -87,48 +85,21 @@ describe('a review draft enable form', () => {
     const details = within(method).getByTestId('bot-draft-method-details') as HTMLDetailsElement;
     expect(details.open).toBe(false);
     expect(within(details).getByTestId('bot-draft-method-text').textContent).toContain('Review dimensions');
-    // the scope comes after what it reads, before the policy
+    // the scope comes after what it reads, before the SOP
     const inputs = within(page).getByTestId('bot-draft-inputs');
     const review = within(page).getByTestId('bot-draft-review');
-    const policy = within(page).getByTestId('bot-draft-policy');
+    const sop = within(page).getByTestId('bot-draft-sop');
     expect(inputs.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(review.compareDocumentPosition(policy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // publish_review: auto is looser than the strictest, and what it means is said
-    expect(within(page).getAllByTestId('bot-draft-loosened').map((x) => x.textContent))
-      .toEqual(['act.create_todo: auto', 'act.publish_review: auto']);
-    expect(within(page).getByTestId('bot-draft-publish-auto').textContent).toContain('in your name');
-    // the policy being edited decides it: publishing left to the person, the sentence goes
-    const editor = within(page).getByTestId('bot-draft-policy-input');
-    const person = { ...DRAFT.proposed_policy!, act: { ...DRAFT.proposed_policy!.act, publish_review: 'person' } };
-    fireEvent.change(editor, { target: { value: JSON.stringify(person) } });
-    expect(within(page).queryByTestId('bot-draft-publish-auto')).toBeNull();
-    fireEvent.change(editor, { target: { value: JSON.stringify(DRAFT.proposed_policy, null, 2) } });
-    expect(within(page).getByTestId('bot-draft-publish-auto')).toBeTruthy();
-    // Enable sends what it sent before: nothing the backend does not take
+    expect(review.compareDocumentPosition(sop) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Enable sends the goal and the hashes shown: nothing the backend does not take
     fireEvent.change(within(page).getByTestId('bot-draft-goal'), { target: { value: 'No change merges unread.' } });
     fireEvent.click(within(page).getByTestId('bot-draft-enable'));
     await waitFor(() => expect(svc.enable).toHaveBeenCalledWith('cr-review', {
-      policy: DRAFT.proposed_policy, goal: 'No change merges unread.', sop_sha: 'sop-review-sha', scripts: {},
+      goal: 'No change merges unread.', sop_sha: 'sop-review-sha', scripts: {},
       goal_from: 'typed', definition_sha: 'def-review-sha',
       // the method is enabled only as the text the form showed (its sha goes back)
       method_sha: DRAFT.method?.sha,
     }));
-  });
-
-  it('a publish_review: auto the person typed is said too, with no proposal line for it', async () => {
-    svc.list.mockResolvedValue([draftCard]);
-    const personProposal = { ...DRAFT.proposed_policy!, act: { ...DRAFT.proposed_policy!.act, publish_review: 'person' as const } };
-    svc.draft.mockResolvedValue({ ...DRAFT, proposed_policy: personProposal, loosened: [] });
-    renderBots();
-    const page = await screen.findByTestId('bot-draft-cr-review');
-    expect(within(page).queryByTestId('bot-draft-publish-auto')).toBeNull();
-    const auto = { ...personProposal, act: { ...personProposal.act, publish_review: 'auto' } };
-    fireEvent.change(within(page).getByTestId('bot-draft-policy-input'), { target: { value: JSON.stringify(auto) } });
-    expect(within(page).getByTestId('bot-draft-publish-auto')).toBeTruthy();
-    expect(within(page).queryAllByTestId('bot-draft-loosened')).toHaveLength(0);
-    // said as looser than the strictest, not as a line of the proposal
-    expect(page.textContent).toContain('Looser than the strictest policy:');
-    expect(page.textContent).not.toContain('in the proposed policy');
   });
 
   it('a method without a hash shows no empty hash', () => {
@@ -261,8 +232,8 @@ describe('a review Bot page', () => {
     await waitFor(() => expect(svc.publishedComments).toHaveBeenCalledTimes(2));
   });
 
-  it('keeps what it published listed after its input was taken away and its policy is unreadable', async () => {
-    const gone = { ...PAGE, policy: null, accepted: { ...PAGE.accepted, inputs: ['inbox'] },
+  it('keeps what it published listed after its input was taken away', async () => {
+    const gone = { ...PAGE, accepted: { ...PAGE.accepted, inputs: ['inbox'] },
       definition: { ...PAGE.definition, inputs: ['inbox'] } };
     svc.list.mockResolvedValue([reviewCard]);
     svc.detail.mockResolvedValue(gone);
@@ -273,10 +244,9 @@ describe('a review Bot page', () => {
     expect(await screen.findByTestId('bot-published')).toBeTruthy();
   });
 
-  it('shows no list for a Bot that leaves publishing to you and never published', async () => {
-    const person = { ...PAGE, policy: { ...PAGE.policy!, act: { ...PAGE.policy!.act, publish_review: 'person' as const } } };
+  it('shows no list for a Bot that never published', async () => {
     svc.list.mockResolvedValue([reviewCard]);
-    svc.detail.mockResolvedValue(person);
+    svc.detail.mockResolvedValue(PAGE);
     svc.publishedComments.mockResolvedValue([]);
     renderBots();
     await screen.findByTestId('bot-page-cr-review');
@@ -284,16 +254,6 @@ describe('a review Bot page', () => {
     await screen.findByTestId('bot-panel-settings');
     await waitFor(() => expect(svc.publishedComments).toHaveBeenCalled());
     expect(screen.queryByTestId('bot-published')).toBeNull();
-  });
-
-  it('says when it publishes itself and published nothing yet', async () => {
-    svc.list.mockResolvedValue([reviewCard]);
-    svc.detail.mockResolvedValue(PAGE);
-    svc.publishedComments.mockResolvedValue([]);
-    renderBots();
-    await screen.findByTestId('bot-page-cr-review');
-    fireEvent.click(screen.getByTestId('bots-page-settings'));
-    expect((await screen.findByTestId('bot-published-none')).textContent).toBe('Nothing published in the last 30 days.');
   });
 
   it('says when the published comments cannot be read, and reads again on retry', async () => {

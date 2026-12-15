@@ -191,7 +191,7 @@ describe('the weekly report keeps the weeks it sent', () => {
 
 describe('the Add page offers building a Bot in chat', () => {
   const TEMPLATES: BotTemplate[] = [{ id: 'inbox', name: 'Inbox Bot', keeps: 'x', inputs: [{ kind: 'inbox', ready: true }],
-    measures: [], added: true, loosened: [] }];
+    measures: [], added: true }];
 
   it('puts the fixed request into the chat input, unsent, and closes Bots', async () => {
     serve([card(INBOX_BOT)], INBOX_BOT);
@@ -299,7 +299,7 @@ describe('what the Bots K package handed on', () => {
     bots.draft.mockResolvedValue({
       draft: { made_by: 'template' }, problems: [], definition: 'name: M\n', definition_sha: 'd', inputs: ['calendar'],
       triggers: [], sop: { text: '# SOP', sha: 's' }, scripts: [{ measure: 'm', code: 'print(1)', sha: 'x' }],
-      proposed_policy: null, strictest: PAGE.policy!, loosened: [], measure_sandbox: { sandboxed: true, why: '' },
+      measure_sandbox: { sandboxed: true, why: '' },
     });
     renderBots({ target: { bot: 'meeting-prep' } });
     const note = await screen.findByTestId('bot-measure-sandbox');
@@ -309,12 +309,12 @@ describe('what the Bots K package handed on', () => {
 
   it('the changed-records view names every record kind in words and shows bot.yaml whole', async () => {
     const changed: BotDetail = { ...OTHER, status: 'changed', status_code: 'changed',
-      status_params: { kinds: ['definition', 'state', 'watch', 'visibility'] }, status_reason: 'changed',
-      records_changed: ['definition', 'state', 'watch', 'visibility'], definition_text: 'name: Mail Bot\ninputs: [inbox]\n' };
+      status_params: { kinds: ['definition', 'state', 'watch'] }, status_reason: 'changed',
+      records_changed: ['definition', 'state', 'watch'], definition_text: 'name: Mail Bot\ninputs: [inbox]\n' };
     serve([card(INBOX_BOT), card(changed)], INBOX_BOT, changed);
     renderBots({ target: { bot: 'mail-bot', tab: 'settings' } });
     const view = await screen.findByTestId('bot-records-changed');
-    for (const words of ['its definition', 'whether it is paused', 'who and what you watch', 'which Brains Bots may use']) {
+    for (const words of ['its definition', 'whether it is paused', 'who and what you watch']) {
       expect(view.textContent).toContain(words);
     }
     expect(view.textContent).not.toMatch(/record_/);

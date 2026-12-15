@@ -197,7 +197,7 @@ def test_a_report_that_does_not_fit_is_not_recorded(monkeypatch):
     rows = [{"measure": "misrouted", "unit": "count", "baseline": 22, "this_week": 3,
              "compare": "baseline", "delta": -19}]
     ctx = executor.WakeContext(bot_id=ib.BOT, definition=BotDefinition(id=ib.BOT, name="Inbox Bot"),
-                               policy=SimpleNamespace(), workspace=None, wake_id="w", today=date(2026, 11, 30),
+                               workspace=None, wake_id="w", today=date(2026, 11, 30),
                                digest={"kind": "morning", "items": [SimpleNamespace(thread="t")]},
                                weekly={"week": "2026-W49", "rows": rows})
     entry = asyncio.run(executor.send_wake_message(ctx))
@@ -208,7 +208,7 @@ def test_a_report_that_does_not_fit_is_not_recorded(monkeypatch):
     monkeypatch.setattr(executor, "_digest_items", lambda ctx: [])
     many = [{**rows[0], "measure": f"m{i}", "unit": None} for i in range(dm.MAX_ITEMS + 2)]
     alone = executor.WakeContext(bot_id=ib.BOT, definition=BotDefinition(id=ib.BOT, name="Inbox Bot"),
-                                 policy=SimpleNamespace(), workspace=None, wake_id="w2",
+                                 workspace=None, wake_id="w2",
                                  today=date(2026, 11, 30), weekly={"week": "2026-W49", "rows": many})
     entry = asyncio.run(executor.send_wake_message(alone))
     assert entry["delivered"] is True and entry["report_week"] == "2026-W49"

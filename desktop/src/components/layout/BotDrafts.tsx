@@ -7,33 +7,24 @@
  *   chat's input with `onDispatch(prompt, {autoSend: false})`, never sent; the overlay
  *   closes once it landed; with no chat to take it the button is off and says why; it is the
  *   page's main action once every template is added), then each shipped template with what
- *   it does, its inputs (ready on this machine or not), its measures, whether it is added,
- *   and where its proposed policy allows more than the strictest. Add copies the template
+ *   it does, its inputs (ready on this machine or not), its measures and whether it is
+ *   added. Add copies the template
  *   (POST /bots/templates/{id}): the Bot is a draft, nothing runs.
  * - `BotDraftPage`: a draft's page is its enable form, no tabs, everything shown whole (GET
  *   /bots/{id}/draft): the goal in your words (a chat draft's sentence is offered, said to
  *   be checked, only when it is whole sentences of a message you wrote in that chat; else
  *   you type it, and why is shown; left empty, the Bot works to its default goal, its
- *   definition's keeps line), the inputs and triggers, bot.yaml itself, whole, the
- *   policy (each line looser than the strictest marked, editable as JSON), the SOP and
+ *   definition's keeps line), the inputs and triggers, bot.yaml itself, whole, the SOP and
  *   every measure script (and whether they run sandboxed here, `SandboxNote`). Enable sends
- *   the form's policy and goal with the hashes of
- *   bot.yaml, the SOP and the scripts shown; the backend refuses when a file changed
- *   since. The form's goal and policy are the person's from the first read on: a read
- *   again (Reload, after such a refusal) shows the files as they are now and keeps what
- *   they typed; Discard puts the draft's own values back. A draft with problems lists
- *   them and offers no Enable.
+ *   the form's goal with the hashes of bot.yaml, the SOP and the scripts shown; the backend
+ *   refuses when a file changed since. The form's goal is the person's from the first read
+ *   on: a read again (Reload, after such a refusal) shows the files as they are now and
+ *   keeps what they typed; Discard puts the draft's own goal back. A draft with problems
+ *   lists them and offers no Enable.
  *   A review draft (design 2026-12-08-bots-review §3.9) also shows what it reviews and the
- *   method it runs by (BotsReview.ReviewScope), and under its policy what publishing itself
- *   means when the policy being edited has `publish_review: auto`; a reply draft's form is
- *   unchanged.
- *   Under the policy, each Brain the policy being edited reads that is marked owner-only
- *   (`ownerOnlyBrains`, from the view's `brain_visibility`) has a box to let the Bot use
- *   it for people inside the organisation, unticked; Enable sends the ticked ones
- *   (`brain_visibility: {brain: 'internal-ok'}`), which the backend marks before it enables
- *   (only Brains that policy reads). Brain Hub keeps its own control.
+ *   method it runs by (BotsReview.ReviewScope); a reply draft's form is unchanged.
  *
- * @exports BotTemplatesPane, BotDraftPage, SandboxNote, ownerOnlyBrains
+ * @exports BotTemplatesPane, BotDraftPage, SandboxNote
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -43,10 +34,10 @@ import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayError, OverlayLoading } from './OverlayState';
 import { SectionLabel, StatusBadge, Hint } from '../overlay';
 import { parseApiError } from '../../services/api';
-import { botsService, type BotCard, type MeasureSandbox, type Visibility } from '../../services/bots';
+import { botsService, type BotCard, type MeasureSandbox } from '../../services/bots';
 import type { DispatchPrompt } from './overlayRegistry';
 import { botsLoadError, type T } from './botsText';
-import { PublishAutoNote, ResolveAutoNote, ReviewScope, isReviewDraft, publishesItself, resolvesItself } from './BotsReview';
+import { ReviewScope, isReviewDraft } from './BotsReview';
 
 const muted = 'text-[var(--color-text-muted)]';
 const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[var(--color-border)] p-2 max-h-64 overflow-y-auto';
@@ -54,16 +45,6 @@ const pre = 'font-mono text-small whitespace-pre-wrap rounded-md border border-[
 function errorText(e: unknown): string {
   const axiosLike = (e as { isAxiosError?: boolean })?.isAxiosError;
   return axiosLike ? parseApiError(e as AxiosError).message : String((e as Error)?.message ?? e);
-}
-
-/** The Brains *policy* reads (`read.brains`: a list, or 'all' for every Brain) that *marks*
- *  says are owner-only, sorted. A policy that is not an object reads none. */
-export function ownerOnlyBrains(policy: unknown, marks: Record<string, Visibility> | undefined | null): string[] {
-  const reads = (policy as { read?: { brains?: unknown } } | null)?.read?.brains;
-  return Object.entries(marks ?? {})
-    .filter(([b, mark]) => mark === 'owner-only' && (reads === 'all' || (Array.isArray(reads) && reads.includes(b))))
-    .map(([b]) => b)
-    .sort();
 }
 
 /** Whether measure scripts run sandboxed here, beside the scripts a form accepts (backend
@@ -159,9 +140,6 @@ export function BotTemplatesPane({ onAdded, onDispatch, close }: {
               ))}
               {tpl.measures.length > 0 && <span className={muted}>{t('ui.BotDrafts.measures', { measures: tpl.measures.join(', ') })}</span>}
             </div>
-            {tpl.loosened.length > 0 && (
-              <p className={`text-small ${muted}`}>{t('ui.BotDrafts.looserThanStrictest', { lines: tpl.loosened.join(' · ') })}</p>
-            )}
           </section>
         ))}
       </div>
@@ -174,28 +152,22 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
   const qc = useQueryClient();
   const q = useQuery(overlayQuery.botDraft(bot.id));
   const [goal, setGoal] = useState('');
-  const [policyText, setPolicyText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // the owner-only Brains the person ticked to let the Bot use for people inside the
-  // organisation (none by default); only those the policy Enable sends reads are sent
-  const [letUse, setLetUse] = useState<Record<string, boolean>>({});
   const view = q.data;
-  const storedPolicy = view?.proposed_policy ? JSON.stringify(view.proposed_policy, null, 2) : '';
   // a chat draft's goal is offered only when it checked against the person's message;
   // otherwise the box starts empty and the person types the goal
   const goalCheck = view?.goal_check ?? null;
   const said = goalCheck?.ok === true && typeof view?.draft?.goal_said === 'string' ? view.draft.goal_said : '';
-  // the editors start from the draft's values once per draft; a read again (Reload, or a
+  // the goal box starts from the draft's value once per draft; a read again (Reload, or a
   // refetch) never wipes what the person typed
   const [startedFor, setStartedFor] = useState<string | null>(null);
   useEffect(() => {
     if (!view || startedFor === bot.id) return;
-    setPolicyText(storedPolicy);
     setGoal(said);
     setStartedFor(bot.id);
-  }, [view, bot.id, startedFor, storedPolicy, said]);
-  const discard = () => { setPolicyText(storedPolicy); setGoal(said); setLetUse({}); setError(null); };
+  }, [view, bot.id, startedFor, said]);
+  const discard = () => { setGoal(said); setError(null); };
   const [reloading, setReloading] = useState(false);
   const reload = async () => {
     setReloading(true);
@@ -217,22 +189,13 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
     setBusy(true);
     setError(null);
     try {
-      let policy: unknown;
-      try {
-        policy = JSON.parse(policyText);
-      } catch {
-        throw new Error(t('ui.BotsOverlay.policyNotJson'));
-      }
-      const ticked = ownerOnlyBrains(policy, view.brain_visibility).filter((b) => letUse[b]);
       await botsService.enable(bot.id, {
-        policy, goal, sop_sha: view.sop.sha ?? '',
+        goal, sop_sha: view.sop.sha ?? '',
         scripts: Object.fromEntries(view.scripts.map((s) => [s.measure, s.sha ?? ''])),
         goal_from: said && goal.trim() === said.trim() ? 'chat' : 'typed',
         definition_sha: view.definition_sha ?? '',
         // a review Bot's method is enabled only as the text this form shows
         ...(view.method ? { method_sha: view.method.sha } : {}),
-        ...(ticked.length > 0
-          ? { brain_visibility: Object.fromEntries(ticked.map((b) => [b, 'internal-ok' as const])) } : {}),
       });
       await invalidateOverlay(qc, 'bots');
     } catch (e) {
@@ -241,21 +204,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
       setBusy(false);
     }
   };
-  // the table shows the policy being edited (the text below), not only the proposal; the
-  // looser-than-strictest lines are the proposal's (the backend's), said so once edited
-  let edited: { act?: Record<string, string> } | null = null;
-  try {
-    edited = JSON.parse(policyText) as { act?: Record<string, string> };
-  } catch {
-    edited = null;
-  }
-  const act = edited?.act ?? {};
-  // a review Bot that publishes itself: said from the policy Enable sends, not the proposal
-  const publishAuto = publishesItself(act);
-  const resolveAuto = resolvesItself(act);
-  const changedFromProposal = policyText.trim() !== storedPolicy.trim();
-  const ownerOnly = ownerOnlyBrains(edited, view.brain_visibility);
-  const editedForm = changedFromProposal || goal.trim() !== said.trim() || ownerOnly.some((b) => letUse[b]);
+  const editedForm = goal.trim() !== said.trim();
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5" data-testid={`bot-draft-${bot.id}`}>
@@ -306,46 +255,6 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
           <pre className={pre} data-testid="bot-draft-definition">{view.definition}</pre>
         </section>
         {isReviewDraft(view) && <ReviewScope view={view} t={t} />}
-        <section className="flex flex-col gap-2" data-testid="bot-draft-policy">
-          <SectionLabel>{t('ui.BotsOverlay.policy')}</SectionLabel>
-          <table className="text-small">
-            <tbody>
-              {Object.entries(act).map(([a, mode]) => (
-                <tr key={a} data-testid={`bot-draft-act-${a}`}><td className="font-mono pr-4">{a}</td>
-                  <td>{t(`ui.BotsOverlay.mode_${mode}`, { defaultValue: String(mode) })}</td></tr>
-              ))}
-            </tbody>
-          </table>
-          {edited === null && <span className="text-small text-[var(--color-status-error)]" data-testid="bot-draft-policy-invalid">{t('ui.BotsOverlay.policyNotJson')}</span>}
-          {(view.loosened.length > 0 || publishAuto || resolveAuto) && (
-            <div className="flex flex-col gap-1 rounded-lg p-2" style={{ background: 'color-mix(in srgb, var(--color-status-warning) 10%, transparent)' }}>
-              {/* the proposal's lines (the backend's); a publish_review: auto only typed here is
-                  looser than the strictest all the same */}
-              <span className="text-small font-semibold">{changedFromProposal && view.loosened.length > 0
-                ? t('ui.BotDrafts.looserProposed') : t('ui.BotDrafts.looser')}</span>
-              {view.loosened.map((l) => <span key={l} className="font-mono text-small" data-testid="bot-draft-loosened">{l}</span>)}
-              {publishAuto && <PublishAutoNote t={t} />}
-              {resolveAuto && <ResolveAutoNote t={t} />}
-            </div>
-          )}
-          <textarea className="rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] p-2 font-mono text-small" rows={8}
-            value={policyText} onChange={(e) => setPolicyText(e.target.value)} aria-label={t('ui.BotsOverlay.policy')} data-testid="bot-draft-policy-input" />
-        </section>
-        {/* the owner-only Brains this policy reads: one decision each, unticked (none: nothing shown) */}
-        {ownerOnly.length > 0 && (
-          <section className="flex flex-col gap-2" data-testid="bot-draft-brains">
-            <SectionLabel>{t('ui.BotDrafts.brainsTitle')}</SectionLabel>
-            <Hint>{t('ui.BotDrafts.brainsHint')}</Hint>
-            {ownerOnly.map((b) => (
-              <label key={b} className="flex items-center gap-2 text-small" data-testid={`bot-draft-brain-${b}`}>
-                <input type="checkbox" checked={!!letUse[b]} disabled={busy} data-testid={`bot-draft-brain-let-${b}`}
-                  onChange={(e) => setLetUse((m) => ({ ...m, [b]: e.target.checked }))} />
-                <span className="font-mono">{b}</span>
-                <span className={muted}>{t('ui.BotDrafts.brainLetUse')}</span>
-              </label>
-            ))}
-          </section>
-        )}
         <section className="flex flex-col gap-2">
           <SectionLabel>{t('ui.BotsOverlay.sop')}</SectionLabel>
           <pre className={pre} data-testid="bot-draft-sop">{view.sop.text}</pre>
@@ -359,7 +268,7 @@ export function BotDraftPage({ bot }: { bot: BotCard }) {
         </section>
         <div className="flex items-center gap-2">
           {view.problems.length === 0 && (
-            <button type="button" className="btn-md btn-primary" disabled={busy || reloading || edited === null}
+            <button type="button" className="btn-md btn-primary" disabled={busy || reloading}
               data-testid="bot-draft-enable" onClick={() => { void enable(); }}>{t('ui.BotDrafts.enable')}</button>
           )}
           {editedForm && (

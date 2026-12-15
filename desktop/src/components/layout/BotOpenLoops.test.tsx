@@ -21,12 +21,9 @@ const svc = vi.hoisted(() => ({
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   setPaused: vi.fn(),
   setGoal: vi.fn(),
-  setPolicy: vi.fn(),
   accept: vi.fn(),
   closeEscalation: vi.fn(),
   closeLoop: vi.fn(),
-  brainVisibility: vi.fn(),
-  setBrainVisibility: vi.fn(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/bots')>();

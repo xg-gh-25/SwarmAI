@@ -9,18 +9,10 @@ write it either: it has no file-writing tool, and its Bash runs only the allowli
 temp dir. The only writers are the routes in ``routers.bots``, which refuse any caller
 but the person (``core.caller_identity.require_person``), for proposals and the ledger the
 Bot executor, and, once, when a Bot is made from a product template
-(``core.bots.templates``): its default policy and the acceptance of the shipped SOP.
+(``core.bots.templates``): the acceptance of the shipped SOP.
 
 Per Bot (``<bots>/<id>/``):
 
-- ``policy.json``   ``{"policy": {...}, "at"}`` — the policy (``core.bots.policy``). Its
-  ``auto_classes`` (the reply classes the Bot sends itself, B5) change only through
-  ``add_auto_class`` (called by the Bot page's approve route alone, after the person read
-  the proposal) and ``remove_auto_class`` (a demotion: that route's demote, or the
-  executor when a reply went wrong); ``set_policy`` keeps them as stored and refuses a
-  body that names a class not stored (a body without one, or with fewer — say a class
-  demoted while the editor was open — keeps the stored list: a class leaves only by a
-  demotion, which records why). One lock orders these read-modify-writes in the process;
 - ``goal.jsonl``    one line per goal set: ``{"said", "key", "source", "event", "at"}``.
   The words are verified once, when set (``set_goal``): they must be whole sentences
   (``person_words.whole_sentences``) of the person's own text — the latest user
@@ -61,22 +53,22 @@ Per Bot (``<bots>/<id>/``):
 - ``hosting.json``  where the Host pushed the Bot when its home is another machine
   (``core.bots.hosting``: the machine, the package digest, its lease).
 
-And ``brain_visibility.json`` ``{brain: "internal-ok" | "owner-only"}`` for every Brain:
-a Brain with no row is ``owner-only``.
+A Bot has no permission settings of its own (core.bots.actions): a ``policy.json`` in a
+Bot's folder and a ``brain_visibility.json`` here, written by earlier versions, are left as
+they are and never read.
 
 Files are replaced whole (temp file + rename), so a reader never sees half of one.
-Each write of ``policy.json``, ``goal.jsonl``, ``accepted.json``, ``state.json``,
-``watch.json`` and ``brain_visibility.json`` here also records the file's sha256
+Each write of ``goal.jsonl``, ``accepted.json``, ``state.json`` and
+``watch.json`` here also records the file's sha256
 (``core.bots.record_hashes.note``, under its ``WRITE_LOCK``), and so does every acceptance
 and input change for the Bot's ``bot.yaml`` (through ``core.bots.definition_io``): a wake
 that finds any other content does not run until the person confirms it on the Bots page
 (design 2026-12-01-bots-entry §4A.2 B, closeout §5.6).
 
-Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
-``set_goal``, ``check_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
-``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``add_input``,
+Public: ``bots_root``, ``bot_store_dir``, ``has_records``, ``get_goal``,
+``set_goal``, ``check_goal``, ``GoalError``, ``get_accepted``, ``accept``, ``add_input``,
 ``remove_input``, ``AcceptError``,
-``get_watch``, ``set_watch``, ``WatchError``, ``add_auto_class``, ``remove_auto_class``,
+``get_watch``, ``set_watch``, ``WatchError``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
 (each with the ``sha`` of its text), ``sha256_file``.
 """
@@ -88,21 +80,15 @@ import logging
 import os
 import secrets
 import tempfile
-import threading
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from core.bots.definition import (SOP_FILE, bot_dir, load_bot, script_path,
                                   valid_bot_id)
-from core.bots.policy import (INTERNAL_OK, OWNER_ONLY, Policy, PolicyError, parse_auto_class,
-                              parse_policy, policy_to_dict)
 
 logger = logging.getLogger(__name__)
 
-VISIBILITIES = (INTERNAL_OK, OWNER_ONLY)
-VISIBILITY_FILE = "brain_visibility.json"
 MAX_GOAL_CHARS = 2000
 MAX_PROPOSAL_CHARS = 20_000
 
@@ -174,108 +160,15 @@ def sha256_file(path: Path) -> Optional[str]:
         return None
 
 
-# ── policy ───────────────────────────────────────────────────────────────────
-
-def get_policy(bot_id: str) -> Optional[Policy]:
-    """The Bot's policy, or None when none was set or the stored one cannot be read. An
-    ``auto_classes`` entry that no longer parses (a class shape that changed) is dropped
-    and logged: that class is not automatic, the rest of the policy stands."""
-    data = _read_json(bot_store_dir(bot_id) / "policy.json")
-    if not isinstance(data, dict):
-        return None
-    raw = data.get("policy")
-    try:
-        return parse_policy(raw)
-    except ValueError:
-        pass
-    if isinstance(raw, dict) and isinstance(raw.get("auto_classes"), list):
-        kept = []
-        for entry in raw["auto_classes"]:
-            try:
-                kept.append(parse_auto_class(entry))
-            except ValueError:
-                logger.warning("bots store: an auto class of %s no longer parses; dropped", bot_id)
-        try:
-            return parse_policy({**raw, "auto_classes": kept})
-        except ValueError:
-            pass
-    logger.warning("bots store: the policy of %s is not valid; treated as none", bot_id)
-    return None
+#: the files of a Bot's protected store, any of which makes the Bot the person's (an
+#: older version's ``policy.json`` too: core.bots.templates)
+_RECORD_FILES = ("policy.json", "goal.jsonl", "accepted.json", "state.json", "watch.json")
 
 
-#: orders every read-modify-write of a policy.json in this process (the routes run on the
-#: nav pool, a wake's demotion on the bots pool); always taken after
-#: ``record_hashes.WRITE_LOCK`` (a draft's enable holds that one throughout)
-_POLICY_LOCK = threading.Lock()
-
-
-def _class_keys(classes) -> list[str]:
-    return sorted(json.dumps(c, sort_keys=True) for c in classes)
-
-
-def _write_policy(bot_id: str, policy: Policy) -> None:
-    from core.bots import record_hashes
-    with record_hashes.WRITE_LOCK:
-        _write_json(bot_store_dir(bot_id) / "policy.json",
-                    {"policy": policy_to_dict(policy), "at": _now()})
-        record_hashes.note(bot_id, "policy")
-
-
-def set_policy(bot_id: str, raw: Any) -> Policy:
-    """Replace the Bot's policy, keeping its stored ``auto_classes`` (module docstring).
-    Raises PolicyError (nothing written), also when *raw* names an auto class that is not
-    stored."""
-    from core.bots import record_hashes
-    policy = parse_policy(raw)
-    with record_hashes.WRITE_LOCK, _POLICY_LOCK:
-        current = get_policy(bot_id)
-        stored = current.auto_classes if current is not None else ()
-        if set(_class_keys(policy.auto_classes)) - set(_class_keys(stored)):
-            raise PolicyError("auto_classes change only by approving a proposal or demoting a "
-                              "class on the Bot page")
-        policy = replace(policy, auto_classes=tuple(stored))
-        _write_policy(bot_id, policy)
-    return policy
-
-
-def add_auto_class(bot_id: str, entry: Any) -> Policy:
-    """Add one approved reply class to the policy (module docstring: only the approve
-    route calls this). Raises PolicyError when the entry is not a class or the Bot has no
-    policy; adding one already there changes nothing."""
-    from core.bots import record_hashes
-    parsed = parse_auto_class(entry)
-    with record_hashes.WRITE_LOCK, _POLICY_LOCK:
-        current = get_policy(bot_id)
-        if current is None:
-            raise PolicyError("the Bot has no policy")
-        if parsed in current.auto_classes:
-            return current
-        policy = parse_policy({**policy_to_dict(current),
-                               "auto_classes": [*current.auto_classes, parsed]})
-        _write_policy(bot_id, policy)
-    return policy
-
-
-def remove_auto_class(bot_id: str, class_id: str) -> Optional[dict]:
-    """Take reply class *class_id* (``ladder.ReplyClass.id``) out of the policy: the
-    removed entry, or None when it is not there (nothing written)."""
-    from core.bots import record_hashes
-    from core.bots.ladder import ReplyClass
-    with record_hashes.WRITE_LOCK, _POLICY_LOCK:
-        current = get_policy(bot_id)
-        if current is None:
-            return None
-        keep, removed = [], None
-        for entry in current.auto_classes:
-            cls = ReplyClass.from_dict(entry)
-            if removed is None and cls is not None and cls.id == class_id:
-                removed = entry
-            else:
-                keep.append(entry)
-        if removed is None:
-            return None
-        _write_policy(bot_id, replace(current, auto_classes=tuple(keep)))
-    return dict(removed)
+def has_records(bot_id: str) -> bool:
+    """Whether the Bot's protected store holds any of its records (``_RECORD_FILES``)."""
+    folder = bot_store_dir(bot_id)
+    return any((folder / name).exists() or (folder / name).is_symlink() for name in _RECORD_FILES)
 
 
 # ── goal ─────────────────────────────────────────────────────────────────────
@@ -364,37 +257,6 @@ def set_goal(bot_id: str, said: str, *, session_id: Optional[str] = None,
     return {"said": said, "source": source, "at": row["at"]}
 
 
-# ── Brain visibility ─────────────────────────────────────────────────────────
-
-def all_visibility() -> dict[str, str]:
-    """Every stored row; a Brain with none is owner-only (``brain_visibility``)."""
-    data = _read_json(bots_root() / VISIBILITY_FILE)
-    if not isinstance(data, dict):
-        return {}
-    return {str(k): v for k, v in data.items() if v in VISIBILITIES}
-
-
-def brain_visibility(brain: str) -> str:
-    return all_visibility().get(brain, OWNER_ONLY)
-
-
-def set_brain_visibility(workspace: Path, brain: str, visibility: str) -> str:
-    """Set a Brain's visibility: one read-modify-write of the global record under
-    ``record_hashes.WRITE_LOCK``, its hash recorded. Raises ValueError for an unknown
-    Brain or value."""
-    from core.bots import record_hashes
-    from core.project_agent_session import brain_dir
-    if visibility not in VISIBILITIES:
-        raise ValueError(f"visibility is one of {', '.join(VISIBILITIES)}")
-    brain_dir(Path(workspace), brain)      # raises PinError (a ValueError) when no such Brain
-    with record_hashes.WRITE_LOCK:
-        rows = all_visibility()
-        rows[brain] = visibility
-        _write_json(bots_root() / VISIBILITY_FILE, rows)
-        record_hashes.note(record_hashes.GLOBAL, "visibility")
-    return visibility
-
-
 # ── accepted SOP and scripts ─────────────────────────────────────────────────
 
 def _write_accepted(bot_id: str, record: dict) -> None:
@@ -462,7 +324,7 @@ def _review_parts(workspace: Path, defn, inputs: list[str], method_sha: Optional
                 raise AcceptError("the method changed after you opened it: open it again")
             out["method"] = {**got, "at": _now()}
     if CODE_REVIEW in inputs:
-        out["review_scope"] = method.review_scope(Path(workspace), get_policy(defn.id))
+        out["review_scope"] = method.review_scope(Path(workspace))
     return out
 
 
@@ -484,8 +346,7 @@ def accept(workspace: Path, bot_id: str, proposal_id: Optional[str] = None,
     text as the skill holds it now when *method_sha* is the sha the person was shown (any
     other is refused); without *method_sha* it keeps the copy accepted before, and with
     none before it is refused: a method is never accepted unseen. One with the
-    ``code_review`` input gets the review scope its policy's Brains bind
-    (``core.bots.method``). Raises AcceptError; then nothing is recorded."""
+    ``code_review`` input gets the review scope the Brains bind (``core.bots.method``). Raises AcceptError; then nothing is recorded."""
     from core.bots import record_hashes
     defn = load_bot(Path(workspace), bot_id)
     if defn.problems:
@@ -609,7 +470,7 @@ def add_input(workspace: Path, bot_id: str, kind: str) -> dict:
     if kind == CODE_REVIEW:
         # the person's click adds the reviews of what the Bot's Brains bind now
         from core.bots import method
-        record["review_scope"] = method.review_scope(ws, get_policy(bot_id))
+        record["review_scope"] = method.review_scope(ws)
     _write_accepted(bot_id, record)
     return record
 

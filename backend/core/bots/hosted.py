@@ -1,18 +1,20 @@
 """A Bot this machine keeps for its Host: the Hive side of a Bot whose home is another
 machine (design docs/design/2026-11-27-bots.md §7, B4; the Host side is core/bots/hosting).
 
-The Host owns the Bot: its definition, policy, goal, accepted SOP and ledger stay there,
+The Host owns the Bot: its definition, goal, accepted SOP and ledger stay there,
 and the Host is the only writer of its ledger, as for Brain sync. This machine runs the
 Bot's loop with its own inputs (its own sign-ins), from a **package** the Host sends
 (``PUT /api/hive/bots/{id}``, routers/hive_bots) and keeps here whole:
 
     {"v": 1, "bot", "lease_until",                 # epoch seconds: renewed by each sync
      "definition": {"name", "keeps", "inputs", "triggers": [{"kind", "value"}]},
-     "policy", "goal", "sop", "paused", "failing",
+     "goal", "sop", "paused", "failing",
      "resumed_at",                                 # when the person last resumed it ("" never)
      "state": {"open_items", "open_escalations", "cursors",    # from the Host's ledger
                "reminds"},     # its recent open-loop reminders (one a loop a day, either side)
      "after"}                                      # the last outbox seq the Host appended
+
+(A ``policy`` key an older Host still sends is ignored.)
 
 A wake here (``runner.wake(..., hosted=True)``, ``load_state``) reads that package, and
 what it would write to a ledger goes to this Bot's **outbox** (``append``: one JSON line
@@ -26,9 +28,8 @@ wakes failed wakes and tries again, as at home. The one Bot runtime (core/bots/t
 ``hosted=True``) checks, resumes and wakes these Bots as it does a Bot at home; a wake
 here writes its ``started`` record to the outbox too, and the Host takes only the kinds it
 pulls (core/bots/hosting ``PULLED_KINDS``).
-No measure runs here (the scripts stay with the Host), no step is delegated, and no step of
-the permission ladder runs (no reply class is proposed, demoted or sent automatically:
-that evidence and those classes are the Host's). The wake
+No measure runs here (the scripts stay with the Host), no step is delegated, and no review
+runs (a review's records are the Host's ledger). The wake
 runs every step a wake at home runs (core/bots/runner), open loops included: their
 ``remind`` records go to the outbox with the rest, and the reminders the Host already
 made (``state.reminds``) count, so a loop is reminded once a day wherever it wakes. No
@@ -114,7 +115,6 @@ def _rows(v: Any, what: str) -> list[dict]:
 def validate(bot_id: str, raw: Any) -> dict:
     """The package as kept, or PackageError (module docstring)."""
     from core.bots.inputs import INPUT_KINDS
-    from core.bots.policy import parse_policy, policy_to_dict
     if not valid_bot_id(bot_id):
         raise PackageError("not a Bot id")
     if not isinstance(raw, dict) or raw.get("v") != PACKAGE_VERSION or raw.get("bot") != bot_id:
@@ -137,10 +137,6 @@ def validate(bot_id: str, raw: Any) -> dict:
             triggers.append({"kind": kind, "value": value})
         else:
             raise PackageError("a trigger is {kind: input, value: <input>} or {kind: timer, value: HH:MM}")
-    try:
-        policy = policy_to_dict(parse_policy(raw.get("policy")))
-    except ValueError as exc:
-        raise PackageError(f"policy: {exc}") from None
     state = raw.get("state")
     if not isinstance(state, dict):
         raise PackageError("state is a mapping")
@@ -158,7 +154,6 @@ def validate(bot_id: str, raw: Any) -> dict:
         "definition": {"name": _text(d.get("name"), "definition.name", 200),
                        "keeps": _text(d.get("keeps"), "definition.keeps", 1000),
                        "inputs": list(dict.fromkeys(inputs)), "triggers": triggers},
-        "policy": policy,
         "goal": _text(raw.get("goal"), "goal", MAX_GOAL_CHARS),
         "sop": _text(raw.get("sop"), "sop", MAX_SOP_CHARS),
         "paused": bool(raw.get("paused", False)), "failing": bool(raw.get("failing", False)),
@@ -358,16 +353,14 @@ def load_state(workspace: Path, bot_id: str) -> Any:
     """A hosted Bot's ``runner.WakeState``. Blocking."""
     from core.bots import ledger
     from core.bots.definition import BotDefinition, Trigger
-    from core.bots.policy import parse_policy
     from core.bots.runner import NOT_STARTED, ONLINE, PAUSED, Status, WakeState, failure_params
     pkg = get_package(bot_id)
     if pkg is None:
         return WakeState(definition=BotDefinition(id=bot_id, problems=["not kept here"]),
                          status=Status(NOT_STARTED, "this machine does not keep it"),
-                         summary=ledger.summary(bot_id, records=[]), policy=None, goal="", accepted={},
+                         summary=ledger.summary(bot_id, records=[]), goal="", accepted={},
                          record_fn=append, proposal_fn=add_proposal, measures=False, delegate=False,
-                         ladder=False,
-                         where="hosted")
+                         own_machine=False, where="hosted")
     d = pkg["definition"]
     defn = BotDefinition(id=bot_id, name=d["name"], keeps=d["keeps"], inputs=list(d["inputs"]),
                          triggers=[Trigger(t["kind"], t["value"]) for t in d["triggers"]],
@@ -382,9 +375,9 @@ def load_state(workspace: Path, bot_id: str) -> Any:
         # it wakes whatever its last wakes did (runner._wake); the status names a failure
         status = Status(ONLINE, "", code="online",
                         params=failure_params(summary, streak=_streak(pkg, records, summary)))
-    return WakeState(definition=defn, status=status, summary=summary, policy=parse_policy(pkg["policy"]),
+    return WakeState(definition=defn, status=status, summary=summary,
                      goal=pkg["goal"], accepted={"sop": {"text": pkg["sop"]}}, record_fn=append,
-                     proposal_fn=add_proposal, measures=False, delegate=False, ladder=False,
+                     proposal_fn=add_proposal, measures=False, delegate=False, own_machine=False,
                      where="hosted", records=records)
 
 

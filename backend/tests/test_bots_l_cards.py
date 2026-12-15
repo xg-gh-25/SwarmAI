@@ -26,8 +26,8 @@ def _no_home_checks_from_other_tests(monkeypatch):
 
 
 ESC = [{"escalation": "e-plain", "asks": "only-person-can-decide"},
-       {"escalation": "e-p1", "asks": "policy-change-request", "proposal": "p1"},
-       {"escalation": "e-old", "asks": "policy-change-request", "proposal": "p-declined"}]
+       {"escalation": "e-p1", "asks": "sop-change-request", "proposal": "p1"},
+       {"escalation": "e-old", "asks": "sop-change-request", "proposal": "p-declined"}]
 
 
 def _facts(**kw):
@@ -124,7 +124,6 @@ def _inbox_bot(ws):
     """An enabled Bot ``inbox`` (the Inbox Bot) next to the fixture's Bot."""
     from core.bots.templates import INBOX_BOT
     shutil.copytree(ws / "Bots" / BOT, ws / "Bots" / INBOX_BOT)
-    store.set_policy(INBOX_BOT, bf.POLICY)
     store.set_goal(INBOX_BOT, "Nobody who needs my reply is missed.")
     store.accept(ws, INBOX_BOT)
     return INBOX_BOT

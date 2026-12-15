@@ -16,7 +16,7 @@
  *   - the enable form shows bot.yaml whole; after a refused Enable, Reload reads the draft
  *     again keeping the edits, and Discard puts the draft's values back;
  *   - a Bot whose machine is off is "Can't run now" with its reason, and keeps Pause;
- *   - status and demote reasons and load errors are said in the page's language (zh);
+ *   - status reasons and load errors are said in the page's language (zh);
  *   - a Bot not in the cached list is looked for again, then said not found;
  *   - a changed Bot keeps the page the person chose when they come back to it;
  *   - Sources says when "used by" cannot be read, in the design's words, and lists the
@@ -231,7 +231,7 @@ describe('an SOP proposal is one row, with Decline (fix 5)', () => {
     const withProposal: BotDetail = { ...OTHER, proposals: [
       { id: 'p1', kind: 'sop', at: '2026-11-27T09:00:00+00:00', text: '# SOP v2\nAlso watch #launch.', sha: 'abc123' }],
     summary: { ...OTHER.summary, open_escalations: [
-      { escalation: 'e-sop', asks: 'policy-change-request', summary: 'a new SOP to accept', at: '2026-11-27T09:00:00+00:00', proposal: 'p1' },
+      { escalation: 'e-sop', asks: 'sop-change-request', summary: 'a new SOP to accept', at: '2026-11-27T09:00:00+00:00', proposal: 'p1' },
       { escalation: 'e-ask', asks: 'only-person-can-decide', summary: 'Acme asks for a discount', at: '2026-11-27T09:00:00+00:00' }] } };
     serve(withProposal);
     renderBots({ target: { bot: 'mail-bot' } });
@@ -285,8 +285,6 @@ const VIEW: DraftView = {
   draft: { made_by: 'template' }, problems: [], definition: 'name: Meeting prep\ninputs: [calendar]\n',
   definition_sha: 'def-sha', inputs: ['calendar'], triggers: [{ kind: 'timer', value: '07:45' }],
   sop: { text: '# Meeting prep', sha: 'sop-sha' }, scripts: [],
-  proposed_policy: { read: { brains: [], personal: [] }, act: { create_todo: 'person' }, escalate: [] },
-  strictest: { read: { brains: [], personal: [] }, act: { create_todo: 'person' }, escalate: [] }, loosened: [],
 };
 
 describe('the enable form (fix 7, fix 10)', () => {
@@ -329,16 +327,13 @@ describe('a Bot whose machine is off (fix 8)', () => {
 });
 
 describe('reasons in the page’s language (fix 9)', () => {
-  it('says a status reason, a demote reason and a load error in Chinese', async () => {
+  it('says a status reason and a load error in Chinese', async () => {
     await i18n.changeLanguage('zh');
     const paused: BotDetail = { ...OTHER, status: 'paused', status_code: 'paused', status_params: {}, status_reason: 'you paused it',
-      paused: true, reply_classes: [{ id: 'c1', source: 'slack-1', counterpart: 'U1', kind: 'dm', public: false, external: false,
-        audience: 'a', who: 'Priya', automatic: false, ask_kinds: [], unedited: 0, needed: 10, drafts: 3, proposal: null,
-        last_change: { change: 'demoted', why: 'you recalled an automatic reply', why_code: 'recalled', at: '2026-11-28T08:00:00+00:00', by: 'person' } }] };
+      paused: true };
     serve(paused);
     renderBots({ target: { bot: 'mail-bot', tab: 'settings' } });
     expect((await screen.findByTestId('bot-pause')).textContent).toContain('你暂停了它');
-    expect(screen.getByTestId('bot-class-demoted-c1').textContent).toContain('你撤回了一条自动回复');
     expect(screen.getByTestId('bot-pause').textContent).not.toContain('you paused it');
     cleanup();
     bots.list.mockRejectedValue(new ApiError({ code: 'x', message: 'x' } as never, 422));
@@ -357,7 +352,7 @@ describe('the small ones (fix 10)', () => {
   });
 
   it('a changed Bot keeps the page the person chose when they come back', async () => {
-    const changed: BotDetail = { ...OTHER, status: 'changed', status_code: 'changed', status_params: { kinds: ['policy'] } };
+    const changed: BotDetail = { ...OTHER, status: 'changed', status_code: 'changed', status_params: { kinds: ['goal'] } };
     serve(INBOX_BOT, changed);
     renderBots({ target: { bot: 'mail-bot' } });
     await screen.findByTestId('bot-page-mail-bot');

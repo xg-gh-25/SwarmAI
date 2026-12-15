@@ -10,8 +10,7 @@ FastAPI app with only this router. The toolkit is the per-test ``<data dir>/inte
 Questions answered:
 - each listed setting is returned with its current value, whether it is the default, where
   it comes from and the existing write route that changes it (the grant per repository,
-  Elastic Workers, the resident Hives, the AWS account, each Bot's policy and pause, each
-  Brain's visibility);
+  Elastic Workers, the resident Hives, the AWS account, each Bot's pause);
 - none of the six configuration settings (CI reader command, delivery, internal toolkit
   folder, its code hosts, in-place markers, Elastic Workers image) is listed, and an agent's
   write to each is still refused;
@@ -121,7 +120,6 @@ async def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, t
                 "hive_elastic_standby": False, "hive_agentcore_image": "example/image:1"})
     bf.ready_bot(ws)
     store.set_paused(bf.BOT, True)
-    store.set_brain_visibility(ws, "Beta", "internal-ok")
     await _add_hive()
     before_policy = ship_policy.policy_path().read_text()
 
@@ -149,16 +147,7 @@ async def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, t
     aws = _one(reply, "aws_account")
     assert aws["value"] is None and aws["change"]["editor"] == "aws-account"
 
-    policy = _one(reply, "bot_policy", bf.BOT)
-    assert "draft_reply" in policy["value"]["automatic"]
-    assert "send_reply" not in policy["value"]["automatic"]
-    assert policy["change"]["editor"] == "bot-settings" and policy["change"]["bot"] == bf.BOT
-    assert policy["change"]["path"] == f"/api/bots/{bf.BOT}/policy"
     assert _one(reply, "bot_paused", bf.BOT)["value"] is True
-    beta = _one(reply, "brain_visibility", "Beta")
-    assert beta["value"] == "internal-ok" and not beta["is_default"]
-    assert beta["change"]["path"] == "/api/bots/brain-visibility/Beta"
-    assert _one(reply, "brain_visibility", "Alpha")["is_default"]
 
     # every row says what it is in one sentence, and names a way to change it
     for r in reply["settings"]:

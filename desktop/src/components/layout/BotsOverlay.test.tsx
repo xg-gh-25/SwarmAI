@@ -16,10 +16,10 @@
  *   - no tabs: the open Bot's pages are in the left list (design 2026-12-01-bots-entry
  *     §5A): work (what waits for the person first, with its count; open loops, the last
  *     wakes; the default), report (goal, weekly table, the week's sentence) and settings
- *     (reply classes, runtime, policy, watch list, SOP; no disclosure); only the open
+ *     (runtime, watch list, SOP; no disclosure); only the open
  *     page is rendered;
  *   - a Bot that does not start (its home cannot meet a need) says why, lists each unmet
- *     need under Runtime (by its code) and keeps Pause (it has a policy, goal, acceptance);
+ *     need under Runtime (by its code) and keeps Pause (it has an acceptance);
  *   - where it runs is said only when that is not simply this machine; a wake says where a
  *     step ran only when it ran elsewhere or fell back here;
  *   - several Bots: a list to choose from; none: the empty state;
@@ -39,12 +39,9 @@ const svc = vi.hoisted(() => ({
   detail: vi.fn<(id: string) => Promise<BotDetail>>(),
   setPaused: vi.fn(),
   setGoal: vi.fn(),
-  setPolicy: vi.fn(),
   setWatch: vi.fn(),
   accept: vi.fn(),
   addInput: vi.fn(),
-  brainVisibility: vi.fn(),
-  setBrainVisibility: vi.fn(),
   confirmRecords: vi.fn(),
 }));
 vi.mock('../../services/bots', async (importOriginal) => {
@@ -147,14 +144,11 @@ describe('BotsOverlay', () => {
     expect(within(reportTab).getByTestId('bot-measure-line-handled_share').querySelector('polyline')).toBeTruthy();
     expect(within(reportTab).getByTestId('bot-report')).toBeTruthy();
 
-    // the settings tab: runtime and policy, shown (no disclosure)
+    // the settings tab: runtime, shown (no disclosure)
     await openTab('settings');
     const settings = within(page).getByTestId('bot-panel-settings');
     expect(within(page).queryByTestId('bot-setup')).toBeNull();
     expect(within(settings).getByTestId('bot-runtime').textContent).toContain('this machine');
-    // one switch per action, in words: sending a reply in your name asks you first
-    expect(within(settings).getByTestId('bot-policy').textContent).toContain('Send replies in your name');
-    expect(within(settings).getByTestId('bot-act-send_reply').getAttribute('data-mode')).toBe('person');
     expect(within(settings).getByTestId('bot-watch')).toBeTruthy();
     expect(within(settings).getByTestId('bot-accepted')).toBeTruthy();
 
@@ -182,8 +176,7 @@ describe('BotsOverlay', () => {
     fireEvent.click(within(page).getByTestId('bot-status-settings'));
     expect(screen.getByTestId('bots-page-settings').getAttribute('aria-current')).toBe('page');
     expect(within(page).queryByTestId('bot-status-settings')).toBeNull();
-    // it has a policy, a goal and an acceptance: Pause stays (design: Pause / Resume
-    // whenever the Bot could run)
+    // it has an acceptance: Pause stays (design: Pause / Resume whenever the Bot could run)
     expect(within(page).getByTestId('bot-pause-toggle').textContent).toBe('Pause');
     expect(within(page).queryByTestId('bot-runs-at')).toBeNull();
     const runtime = within(page).getByTestId('bot-runtime');
@@ -240,27 +233,6 @@ describe('BotsOverlay', () => {
 });
 
 describe('BotsOverlay — Settings, one row per decision', () => {
-  it('one switch per action saves the policy with only that action changed', async () => {
-    const withClasses = { ...PAGE, policy: { ...PAGE.policy!, auto_classes: [] } } as BotDetail;
-    svc.list.mockResolvedValue([card(withClasses)]);
-    svc.detail.mockResolvedValue(withClasses);
-    svc.setPolicy.mockResolvedValue(undefined);
-    renderBots();
-    await openTab('settings');
-    const send = await screen.findByTestId('bot-act-send_reply');
-    expect(send.getAttribute('data-mode')).toBe('person');
-    expect((screen.getByTestId('bot-act-send_reply-person') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByTestId('bot-act-send_reply-auto'));
-    await waitFor(() => expect(svc.setPolicy).toHaveBeenCalledTimes(1));
-    const [id, saved] = svc.setPolicy.mock.calls[0] as [string, Record<string, unknown>];
-    expect(id).toBe('inbox-bot');
-    // the approved reply classes are not saved from here (approve / demote change them)
-    expect(saved).toEqual({ read: PAGE.policy!.read, escalate: PAGE.policy!.escalate,
-      act: { ...PAGE.policy!.act, send_reply: 'auto' } });
-    // every action is named in words
-    expect(screen.getByTestId('bot-acts').textContent).not.toMatch(/[a-z]+_[a-z]+/);
-  });
-
   it('a Bot without a goal of the person\'s works to its default goal, and their own replaces it', async () => {
     // design 2026-12-14-bots-restart-reconcile D1: no goal is no missing setting
     const noGoal: BotDetail = { ...PAGE, goal: null, goal_default: PAGE.keeps };
@@ -415,19 +387,6 @@ describe('BotsOverlay calendar offer', () => {
   });
 });
 
-describe('Brain visibility control (Brain Hub)', () => {
-  it('shows the stored mark, owner-only by default, read only', async () => {
-    const { BrainVisibilityControl } = await import('./BrainHub');
-    svc.list.mockResolvedValue([card(PAGE)]);        // shown only while a Bot exists
-    svc.brainVisibility.mockResolvedValue({ Alpha: 'internal-ok' });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={qc}><BrainVisibilityControl name="Beta" /></QueryClientProvider>);
-    await waitFor(() => expect(screen.getByTestId('brain-bot-visibility-value').textContent).toBe('only you'));
-    expect(screen.queryByTestId('brain-bot-visibility-select')).toBeNull();
-    expect(screen.getByTestId('brain-bot-visibility-change').textContent).toBe('Change in Human settings');
-  });
-});
-
 describe('BotsOverlay — what waits for the person', () => {
   it('shows a proposed SOP whole and accepts exactly that text; closes an answered ask', async () => {
     const withProposal: BotDetail = { ...PAGE, proposals: [
@@ -449,8 +408,8 @@ describe('BotsOverlay — what waits for the person', () => {
 
   it('a Bot whose records were changed elsewhere opens on Settings and is confirmed there', async () => {
     const changed: BotDetail = { ...PAGE, status: 'changed',
-      status_reason: 'changed outside the Bots page: its policy. It stopped until you look at it and confirm on this page',
-      status_code: 'changed', status_params: { kinds: ['policy'] } };
+      status_reason: 'changed outside the Bots page: who and what you watch. It stopped until you look at it and confirm on this page',
+      status_code: 'changed', status_params: { kinds: ['watch'] }, records_changed: ['watch'] };
     svc.list.mockResolvedValue([card(changed)]);
     svc.detail.mockResolvedValue(changed);
     svc.confirmRecords.mockResolvedValue(undefined);
@@ -460,12 +419,12 @@ describe('BotsOverlay — what waits for the person', () => {
     // its state in 运行, in red (the status line is not repeated on 设置)
     expect(within(page).getByTestId('bot-run-state').getAttribute('style')).toContain('--color-status-error');
     const block = within(page).getByTestId('bot-records-changed');
-    expect(block.textContent).toContain('its policy');
-    // what to look at is right below it: the policy
-    expect(within(page).getByTestId('bot-policy')).toBeTruthy();
+    expect(block.textContent).toContain('who and what you watch');
+    // what to look at is right below it: the watch list
+    expect(within(page).getByTestId('bot-watch')).toBeTruthy();
     fireEvent.click(within(block).getByTestId('bot-records-confirm'));
     await waitFor(() => expect(svc.confirmRecords).toHaveBeenCalledWith('inbox-bot'));
-    // only the policy changed: neither the goal nor the SOP is repeated in the block
+    // only the watch list changed: neither the goal nor the SOP is repeated in the block
     expect(within(block).queryByTestId('bot-changed-goal')).toBeNull();
     expect(within(block).queryByTestId('bot-changed-accepted')).toBeNull();
   });
@@ -515,16 +474,16 @@ describe('BotsOverlay — what waits for the person', () => {
     expect((await screen.findByTestId('bot-pause-toggle')).textContent).toBe('Pause');
   });
 
-  it('a refetch with the same policy keeps what the person is typing', async () => {
+  it('a refetch with the same goal keeps what the person is typing', async () => {
     svc.list.mockResolvedValue([card(PAGE)]);
     svc.detail.mockImplementation(async () => JSON.parse(JSON.stringify(PAGE)) as BotDetail);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={qc}><BotsContent close={() => {}} /></QueryClientProvider>);
     await openTab('settings');
-    const input = await screen.findByTestId('bot-policy-input') as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: '{"act": {}}' } });
+    fireEvent.click(await screen.findByTestId('bot-goal-edit-open'));
+    fireEvent.change(screen.getByTestId('bot-goal-input'), { target: { value: 'Every reply goes out the same day.' } });
     await qc.invalidateQueries();
     await waitFor(() => expect(svc.detail.mock.calls.length).toBeGreaterThan(1));
-    expect((screen.getByTestId('bot-policy-input') as HTMLTextAreaElement).value).toBe('{"act": {}}');
+    expect((screen.getByTestId('bot-goal-input') as HTMLTextAreaElement).value).toBe('Every reply goes out the same day.');
   });
 });

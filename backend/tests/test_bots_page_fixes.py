@@ -1,8 +1,8 @@
 """The Bots page's fixes of 2026-12-01 (Bots J): what the page needs from the API.
 
 What is tested:
-- reserved Bot ids: ``inputs``, ``templates``, ``brain-visibility`` are routes of the Bots
-  API, never Bot ids (``definition.valid_bot_id``);
+- reserved Bot ids: ``inputs``, ``templates``, ``review-sources`` are
+  routes of the Bots API, never Bot ids (``definition.valid_bot_id``);
 - every status carries a code and its parameters next to the English reason
   (``runner.bot_status``), and the card and the page send them (``status_code``,
   ``status_params``) so the page can say it in the person's language;
@@ -20,8 +20,7 @@ What is tested:
   escalation that asked for it; a proposal accepted, declined, or whose escalation the
   person closed is no longer listed;
 - accepting: the page carries the SOP and scripts as they are now with their hashes;
-  ``POST /accept`` needs the hashes of what the page showed and refuses others (409);
-- a reply class's last change carries a reason code next to its words.
+  ``POST /accept`` needs the hashes of what the page showed and refuses others (409).
 Methodology: the Bots fixtures (tests/bots_fixtures), the Inbox Bot fixtures for the inputs,
 the real store, runner and router on a bare FastAPI app with the person as the caller.
 """
@@ -63,7 +62,7 @@ def _sha(text: str) -> str:
 # ── ids ──────────────────────────────────────────────────────────────────────
 
 def test_the_route_words_are_not_bot_ids():
-    for word in ("inputs", "templates", "brain-visibility"):
+    for word in ("inputs", "templates", "review-sources"):
         assert not valid_bot_id(word), word
     assert valid_bot_id("inbox") and valid_bot_id("inputs-bot")
 
@@ -80,8 +79,6 @@ def test_every_status_carries_a_code_and_its_parameters(tmp_path, monkeypatch):
         assert s.reason, "the English words stay, as the fallback"
         return s
     assert code().params == {}
-    store.set_policy(BOT, bf.POLICY)
-    code()
     store.set_goal(BOT, "Nobody who needs my reply is missed.")
     code()
     store.accept(ws, BOT)
@@ -96,7 +93,7 @@ def test_every_status_carries_a_code_and_its_parameters(tmp_path, monkeypatch):
     assert failing.state == runner.ONLINE
     assert failing.params == {"failed": ledger.FAILURE_STREAK, "last_reason": "x"}
     # no goal of the person's is no missing setting: it works to its default goal
-    assert codes == ["no_policy", "no_sop", "no_sop", "online", "paused", "online"]
+    assert codes == ["no_sop", "no_sop", "online", "paused", "online"]
     # a record changed outside the page names its kinds
     (store.bot_store_dir(BOT) / "goal.jsonl").write_text("", encoding="utf-8")
     changed = runner.bot_status(ws, BOT)
@@ -113,11 +110,11 @@ def test_the_card_and_the_page_send_the_code(tmp_path, monkeypatch):
     app, _who = _app()
     c = TestClient(app)
     card = c.get("/api/bots").json()[0]
-    assert card["status"] == "not_started" and card["status_code"] == "no_policy"
-    assert card["status_params"] == {} and card["status_reason"].startswith("it has no policy")
+    assert card["status"] == "not_started" and card["status_code"] == "no_sop"
+    assert card["status_params"] == {} and card["status_reason"].startswith("its SOP is not accepted")
     assert card["home_checking"] is False
     page = c.get(f"/api/bots/{BOT}").json()
-    assert page["status_code"] == "no_policy" and page["home_checking"] is False
+    assert page["status_code"] == "no_sop" and page["home_checking"] is False
 
 
 def test_the_card_and_the_page_name_a_failing_bots_last_reason(tmp_path, monkeypatch):
@@ -139,7 +136,7 @@ def test_the_card_and_the_page_name_a_failing_bots_last_reason(tmp_path, monkeyp
 
 def _home(defn_ws, unmet):
     defn = runner.load_bot(defn_ws, BOT)
-    needs = runtime.bot_needs(defn, store.get_policy(BOT))
+    needs = runtime.bot_needs(defn)
     return runtime.HomeCheck(home=defn.runtime_home, accepted=False, unmet=tuple(unmet),
                              reasons=tuple(runtime.words(u, defn.runtime_home) for u in unmet),
                              needs=needs, at=time.time())
@@ -147,7 +144,7 @@ def _home(defn_ws, unmet):
 
 def test_a_home_that_does_not_answer_is_cant_run_and_not_woken(tmp_path, monkeypatch):
     ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
-    bf.ready_bot(ws)        # policy, goal and the acceptance
+    bf.ready_bot(ws)        # goal and the acceptance
     adapter = bf.install_adapter(monkeypatch, bf.FakeAdapter(threads=[bf.thread()]))
     runtime._CHECKS[BOT] = _home(ws, [runtime.NO_ANSWER])
     status = runner.bot_status(ws, BOT)
@@ -191,7 +188,7 @@ def test_the_list_answers_at_once_with_the_last_known_home_while_checking(tmp_pa
     from core.carriers import registry
     probe = float(os.environ.get("BOTS_MEASURE_PROBE_S", "1.5"))
     ws = bf.make_workspace(tmp_path, monkeypatch, runtime="cloud-desktop:office")
-    bf.ready_bot(ws)        # policy, goal and the acceptance
+    bf.ready_bot(ws)        # goal and the acceptance
     monkeypatch.setattr(registry, "carrier", lambda kind: _OffMachine(probe))
     app, _who = _app()
     with TestClient(app) as c:
@@ -316,7 +313,7 @@ async def test_the_inbox_bots_inbox_input_is_never_taken_away(tmp_path, monkeypa
 
 def _proposal(text="# SOP v2\nAlso watch #launch.\n", esc="e-sop"):
     pid = store.add_proposal(BOT, text)
-    executor.record(BOT, "escalation", escalation=esc, asks="policy-change-request",
+    executor.record(BOT, "escalation", escalation=esc, asks="sop-change-request",
                     summary="a new SOP to accept", proposal=pid)
     return pid
 
@@ -324,7 +321,7 @@ def _proposal(text="# SOP v2\nAlso watch #launch.\n", esc="e-sop"):
 def test_decline_is_the_persons_and_closes_its_escalation(tmp_path, monkeypatch):
     from core import attention_authority as authority
     ws = bf.make_workspace(tmp_path, monkeypatch)
-    bf.ready_bot(ws)        # policy, goal and the acceptance
+    bf.ready_bot(ws)        # goal and the acceptance
     pid = _proposal()
     app, who = _app()
     c = TestClient(app)
@@ -356,7 +353,7 @@ def test_store_decline_marks_only_a_pending_proposal():
 
 def test_a_decided_proposal_is_not_listed(tmp_path, monkeypatch):
     ws = bf.make_workspace(tmp_path, monkeypatch)
-    bf.ready_bot(ws)        # policy, goal and the acceptance
+    bf.ready_bot(ws)        # goal and the acceptance
     app, _who = _app()
     c = TestClient(app)
     done = _proposal("# done with Done\n", esc="e-done")
@@ -372,7 +369,6 @@ def test_a_decided_proposal_is_not_listed(tmp_path, monkeypatch):
 
 def test_accept_needs_the_shas_of_what_the_page_showed(tmp_path, monkeypatch):
     ws = bf.make_workspace(tmp_path, monkeypatch, measures=("handled_share",))
-    store.set_policy(BOT, bf.POLICY)        # not ready_bot: that accepts as well
     app, _who = _app()
     c = TestClient(app)
     page = c.get(f"/api/bots/{BOT}").json()
@@ -411,23 +407,3 @@ def test_accept_needs_the_shas_of_what_the_page_showed(tmp_path, monkeypatch):
                                                 "scripts": shown["scripts"]})
     assert r.status_code == 200 and store.get_accepted(BOT)["sop"]["text"] == "# SOP v2\n"
 
-
-# ── reply-class reasons ──────────────────────────────────────────────────────
-
-def test_a_reply_class_change_carries_a_reason_code():
-    from core.bots.policy import policy_to_dict  # noqa: F401 — the module the router uses
-    cases = {"you recalled an automatic reply": "recalled",
-             "you edited an automatic reply after it went out": "edited",
-             "you stopped it on the Bot page": "not_wanted",
-             "the counterpart answered your automatic reply with a correction": "correction",
-             "you approved it on the Bot page": "approved"}
-    for why, code in cases.items():
-        detail = {"reply_classes": [{"id": "c1", "last_change": {"change": "demoted", "why": why}}]}
-        bots_router._reason_codes(detail)
-        assert detail["reply_classes"][0]["last_change"]["why_code"] == code, why
-    detail = {"reply_classes": [{"id": "c1", "last_change": {"change": "demoted", "why": "other"}},
-                                {"id": "c2", "last_change": None}]}
-    bots_router._reason_codes(detail)
-    assert detail["reply_classes"][0]["last_change"]["why_code"] is None
-    # the router's own table is the one it codes
-    assert set(bots_router._DEMOTE_WHY.values()) <= set(cases)
