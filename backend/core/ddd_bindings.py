@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +130,13 @@ class DeliveryContract(BaseModel):
     id) the DDD GOVERNs but never runs; ``refresh_policy`` names when the ⑥ code-intel
     refresher regenerates the (derived, non-member) projection. Both Optional — a v1
     bindings.yaml that omits them still loads (backward-compat).
+
+    A field the product does not know is KEPT, not dropped: a build workspace provider
+    (``core/build_workspace``) and a Hive's work order get the contract as written, and a
+    provider may decide from a field only it reads. Nothing in the core reads such a field.
     """
+
+    model_config = ConfigDict(extra="allow")
 
     remote_kind: str = Field(pattern=CONTRACT_VALUE)
     build_system: str = Field(default="none", pattern=CONTRACT_VALUE)

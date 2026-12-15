@@ -155,7 +155,8 @@ def test_test_lists_each_check_with_its_repo_and_build_dir(tmp_path, monkeypatch
 
 
 # ── 2 ────────────────────────────────────────────────────────────────────────
-def _plain_run(tmp_path: Path, monkeypatch, names=("repo",)) -> "tuple[Path, dict, Path]":
+def _plain_run(tmp_path: Path, monkeypatch, names=("repo",),
+               contract: "dict | None" = None) -> "tuple[Path, dict, Path]":
     """A run id's worktree dirs and main checkouts with the fake host origin, in process."""
     from core.run_worktree import wt_path
     monkeypatch.setenv("SWARM_WORKTREE_ROOT", str(tmp_path / "wts"))
@@ -174,7 +175,7 @@ def _plain_run(tmp_path: Path, monkeypatch, names=("repo",)) -> "tuple[Path, dic
         wt_path("run_t1", name).mkdir(parents=True)
         mains[name] = str(main)
         bindings.append({"repo": name, "kind": "internal", "clone": f"fake-clone {name}",
-                         "worktree": str(main), "delivery_contract": CONTRACT})
+                         "worktree": str(main), "delivery_contract": contract or CONTRACT})
     (project / "bindings.yaml").write_text(yaml.safe_dump({"bindings": bindings}), encoding="utf-8")
     return ws_root, mains, project
 
@@ -223,6 +224,16 @@ def test_the_contract_goes_on_stdin_never_in_argv(tmp_path, monkeypatch):
     assert call["stdin"]["repos"][0]["contract"] == CONTRACT
     assert call["argv"] == ["prepare"] and "VS/secret-7" not in json.dumps(call["argv"])
 
+
+
+def test_a_contract_field_the_product_does_not_know_reaches_the_provider(tmp_path, monkeypatch):
+    """The provider decides from fields only it reads (a build mode, say): the binding model
+    must keep them, not drop them as unknown."""
+    own = {**CONTRACT, "build": "sandbox"}
+    ws_root, mains, project = _plain_run(tmp_path, monkeypatch, contract=own)
+    _ensure(tmp_path, project, mains)
+    (call,) = calls(ws_root)
+    assert call["stdin"]["repos"][0]["contract"] == own
 
 # ── 3 ────────────────────────────────────────────────────────────────────────
 def test_a_failed_prepare_never_stops_the_run_and_the_next_command_retries(tmp_path, monkeypatch):
