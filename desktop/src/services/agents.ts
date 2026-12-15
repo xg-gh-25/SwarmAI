@@ -59,39 +59,16 @@ export const agentsService = {
     return response.data.map(toCamelCase);
   },
 
-  // Get agent by ID
-  async get(id: string): Promise<Agent> {
-    const response = await api.get<Record<string, unknown>>(`/agents/${id}`);
-    return toCamelCase(response.data);
-  },
-
-  // Create new agent
-  async create(data: AgentCreateRequest): Promise<Agent> {
-    const response = await api.post<Record<string, unknown>>('/agents', toSnakeCase(data));
-    return toCamelCase(response.data);
-  },
-
   // Update agent
   async update(id: string, data: AgentUpdateRequest): Promise<Agent> {
     const response = await api.put<Record<string, unknown>>(`/agents/${id}`, toSnakeCase(data));
     return toCamelCase(response.data);
   },
 
-  // Delete agent
-  async delete(id: string): Promise<void> {
-    await api.delete(`/agents/${id}`);
-  },
-
   // Get default agent
   async getDefault(): Promise<Agent> {
     const response = await api.get<Record<string, unknown>>('/agents/default');
     return toCamelCase(response.data);
-  },
-
-  // Get available models
-  async listModels(): Promise<string[]> {
-    const response = await api.get<string[]>('/agents/models');
-    return response.data;
   },
 
   // Get agent's effective working directory

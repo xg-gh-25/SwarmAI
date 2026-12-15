@@ -13,7 +13,6 @@
  * Key exports:
  * - `NAV`              Record<OverlayId, NavEntry> — every id must have a row (compile-time)
  * - `ZONE_TINT`        the zone colours, defined once
- * - `navTint(id)`      the overlay accent = the item's zone colour
  * - `navEntry(id)`     lookup tolerant of a non-nav id (undefined)
 
  * Which ids the AGENT may open is NOT here: it stays the explicit ALL_SHOW_EVENTS
@@ -82,9 +81,4 @@ export const NAV: Record<OverlayId, NavEntry> = {
 /** The row for `id`, or undefined for an id that is not a nav item. */
 export function navEntry(id: string | null | undefined): NavEntry | undefined {
   return id != null && Object.prototype.hasOwnProperty.call(NAV, id) ? NAV[id as OverlayId] : undefined;
-}
-
-/** The overlay accent: the item's zone colour. */
-export function navTint(id: OverlayId): string {
-  return ZONE_TINT[NAV[id].zone];
 }

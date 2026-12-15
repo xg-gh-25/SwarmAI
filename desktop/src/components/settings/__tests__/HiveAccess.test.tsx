@@ -18,13 +18,13 @@ vi.mock('../../../services/hive', async (orig) => ({
   hiveService: {
     listAccess: (...a: unknown[]) => mocks.list(...a), addAccess: (...a: unknown[]) => mocks.add(...a),
     revokeAccess: (...a: unknown[]) => mocks.revoke(...a), rotateHostKey: (...a: unknown[]) => mocks.rotate(...a),
-    latestVersion: vi.fn(async () => null), brainStatus: vi.fn(() => new Promise(() => {})),
+    brainStatus: vi.fn(() => new Promise(() => {})),
   },
 }));
 vi.mock('../../../utils/clipboard', () => ({ copyToClipboard: (...a: unknown[]) => mocks.copy(...a) }));
 vi.mock('../HiveBrains', () => ({ HiveBrains: () => null }));   // its own test; needs a QueryClient
 
-import { HiveAccess, InstanceCard } from '../hiveComponents';
+import { HiveAccess } from '../hiveComponents';
 
 const SECRET = 'tok-9f8e7d6c5b4a';
 const HIVE: HiveInstance = {
@@ -49,8 +49,8 @@ beforeEach(async () => {
 
 describe('HiveAccess', () => {
   it('Hive access panel shows no password and manages accesses', async () => {
-    // (1) a running Hive's card: no password, no Show, no Share
-    render(<InstanceCard instance={HIVE} onAction={vi.fn()} />);
+    // (1) a running Hive's access panel: no password, no Show, no Share
+    render(<HiveAccess instance={HIVE} />);
     const panel = await screen.findByTestId('hive-access');
     await within(panel).findByTestId('hive-access-list');
     expect(within(panel).queryByText(/password:/i)).toBeNull();

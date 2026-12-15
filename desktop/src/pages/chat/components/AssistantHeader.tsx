@@ -17,7 +17,6 @@
  */
 
 import React from 'react';
-import './swarm-animations.css';
 import { ASSISTANT_NAME } from '../assistantName';
 import { useTranslation } from 'react-i18next';
 import { tf } from '../tf';
@@ -64,5 +63,3 @@ export const AssistantHeader: React.FC<AssistantHeaderProps> = ({
     </div>
   );
 };
-
-export default AssistantHeader;

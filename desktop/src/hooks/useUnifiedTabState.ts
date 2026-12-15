@@ -18,7 +18,6 @@
  * Key exports:
  * - `TabStatus`                 — Tab lifecycle status union type
  * - `UnifiedTab`                — Combined metadata + runtime state for a single tab
- * - `SerializableTab`           — Fields persisted to open_tabs.json
  * - `UseUnifiedTabStateReturn`  — Hook return interface
  * - `useUnifiedTabState`        — The hook itself
  */
@@ -60,13 +59,6 @@ export const MAX_TABS_HARD_CEILING = 5;
  * while the backend is unreachable.
  */
 export const MAX_OPEN_TABS_FALLBACK = 3;
-
-/**
- * @deprecated Use `MAX_TABS_HARD_CEILING` for restore limits or the dynamic
- * value from `fetchMaxTabs()` for new tab creation. Kept as an alias for
- * backward compatibility with existing test imports.
- */
-export const MAX_OPEN_TABS = MAX_TABS_HARD_CEILING;
 
 // ---------------------------------------------------------------------------
 // Dynamic tab limit types
@@ -380,9 +372,6 @@ export interface UnifiedTab {
    *  compat — future P6 will remove them once all consumers migrate. */
   streamState: StreamingState;
 }
-
-/** Fields persisted to ~/.swarm-ai/open_tabs.json (re-exported from tabPersistence service). */
-export type SerializableTab = PersistedTab;
 
 /** Hook return interface. */
 export interface UseUnifiedTabStateReturn {

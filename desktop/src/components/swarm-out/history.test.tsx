@@ -22,7 +22,7 @@ beforeAll(async () => { await i18n.changeLanguage('zh'); });
 afterAll(async () => { await i18n.changeLanguage('en'); });
 
 vi.mock('../../services/swarmOut', () => ({
-  swarmOutService: { runs: vi.fn(), fleet: vi.fn(), result: vi.fn(), refresh: vi.fn(), answer: vi.fn(), hives: vi.fn() },
+  swarmOutService: { runs: vi.fn(), fleet: vi.fn(), result: vi.fn(), refresh: vi.fn(), answer: vi.fn() },
 }));
 
 const NOW = new Date(2026, 9, 29, 22, 0).getTime();

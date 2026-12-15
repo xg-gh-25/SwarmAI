@@ -18,7 +18,7 @@ const renderQ = (ui: React.ReactElement) =>
   __render(<__QCP client={new __QC({ defaultOptions: { queries: { retry: false } } })}>{ui}</__QCP>);
 
 vi.mock('../../../services/pipelines', () => ({
-  pipelinesService: { fetchAnalytics: vi.fn(), fetchRunDetail: vi.fn(), fetchActivePipelines: vi.fn().mockResolvedValue([]) },
+  pipelinesService: { fetchAnalytics: vi.fn(), fetchActivePipelines: vi.fn().mockResolvedValue([]) },
 }));
 
 function openOverlay() {

@@ -14,9 +14,7 @@
  * - a captured copy reports a count that grew after it was captured (AC2);
  * - getCanvasSnapshotFor(tabId) snapshots THAT tab — its own slice and its stored rail
  *   count — never the active tab's (AC3); an empty id yields null, never a
- *   silent fallback to the active tab;
- * - countStoredOutputs counts a background tab's stored rows with the same
- *   predicate and grouping the pill uses.
+ *   silent fallback to the active tab.
  *
  * Methodology: renderHook(useCanvasHost) with only the HTTP layer mocked (the
  * backend's Canvas record is test-utils/fakeCanvasBackend); outputs arrive through
@@ -27,7 +25,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useCanvasHost } from '../useCanvasHost';
-import { countStoredOutputs } from '../useReferencedFiles';
 import api from '../../services/api';
 import { resetCanvasSession } from '../../services/canvasSession';
 import { installFakeCanvasBackend, settleCanvas } from '../../test-utils/fakeCanvasBackend';
@@ -139,16 +136,4 @@ describe('useCanvasHost — send-time snapshot is never a stale closure', () => 
     expect(result.current.getCanvasSnapshotFor('never-seen')).toBeNull();
   });
 
-  it('countStoredOutputs counts a tab\'s stored rail rows like the pill does', async () => {
-    mount('A', ['BG2']);
-    await emit('BG2', 3);
-    act(() => {
-      window.dispatchEvent(new CustomEvent('swarm:file-changed', {
-        detail: { path: 'noise.py', tabId: 'BG2', operation: 'written', relevance: 'deliverable', kind: 'source' },
-      }));
-    });
-    await settleCanvas();
-    expect(countStoredOutputs('BG2')).toBe(3); // mid-run `source` rows are not outputs
-    expect(countStoredOutputs('nothing-here')).toBe(0);
-  });
 });

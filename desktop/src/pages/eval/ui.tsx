@@ -125,8 +125,6 @@ export const TIER_LABEL: Record<ReleaseTier, { en: string; zh: string; what: { e
 const TIER_COLOR: Record<ReleaseTier, string> = {
   red: 'var(--color-status-error)', gate: 'var(--color-primary)', watch: 'var(--color-text-muted)',
 };
-/** Evidence layer: L1 code-checked, L2 judged by a model. */
-const LAYER_COLOR = { L1: 'var(--color-primary)', L2: 'var(--color-brand)' } as const;
 
 export const isQuick = (c: { eval_method?: string }) => c.eval_method !== 'behavior';
 
@@ -161,17 +159,6 @@ export function TierText({ tier }: { tier?: ReleaseTier }) {
   );
 }
 
-export function LayerTag({ layer }: { layer: 'L1' | 'L2' }) {
-  return <Tag color={LAYER_COLOR[layer]}>{layer}</Tag>;
-}
-
-export function StatusDot({ status }: { status?: string }) {
-  const color = status === 'passed' ? 'var(--color-status-success)'
-    : status === 'failed' ? 'var(--color-status-warning)'
-      : status === 'error' || status === 'timeout' ? 'var(--color-status-error)' : 'var(--color-text-dim)';
-  return <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0" style={{ background: color }} />;
-}
-
 /** ``MM-DD HH:MM`` in the user's local time. A timestamp with a zone (the backend
  *  writes UTC) is converted; one without is already local (message times). */
 export function when(iso?: string | null): string {
@@ -183,7 +170,6 @@ export function when(iso?: string | null): string {
   const p2 = (n: number) => String(n).padStart(2, '0');
   return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
 }
-export const day = (iso?: string | null) => (iso ? when(iso).slice(0, 5) : '—');
 export const pct = (r?: number | null) => (r == null ? '—' : `${Math.round(r * 100)}%`);
 
 // ─── sparkline ─────────────────────────────────────────────────────────────

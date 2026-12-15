@@ -31,8 +31,8 @@ import { tf } from '../tf';
 import type { Message } from '../../../types';
 import MarkdownRenderer from '../../../components/common/MarkdownRenderer';
 import { STOP_TURN_EVENT } from '../turnZones';
-// USER_MESSAGE_MAX_LINES (= 5) from constants defines the truncation threshold.
-// Tailwind requires static class names, so we use `line-clamp-5` directly.
+// A long message is clamped at 5 lines. Tailwind requires static class names, so
+// the threshold is the `line-clamp-5` class itself.
 
 export interface UserMessageViewProps {
   message: Message;

@@ -84,12 +84,6 @@ export function lastTwo(points: Record<string, number>, weeks: string[]): [numbe
   return [points[ks[ks.length - 2]], points[ks[ks.length - 1]]];
 }
 
-/** Online checks per dimension (backend session_quality CHECKS). */
-export const ONLINE_BY_DIM: Record<string, string[]> = {
-  quality: ['O3_CORRECTIONS', 'O4_GOAL', 'O5_TOOLS'],
-  responsibility: ['O1_LANGUAGE', 'O2_SILENT_TOOLS'],
-};
-
 export function checkById(checks: ReleaseCheck[] | undefined, id: string): ReleaseCheck | undefined {
   return (checks ?? []).find((c) => c.id === id);
 }

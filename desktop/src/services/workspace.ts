@@ -1,38 +1,19 @@
 /**
- * Workspace service for agent file operations, singleton workspace config,
- * project CRUD, folder management, and workspace tree browsing.
+ * Workspace service for file reads, folder management, and workspace tree browsing.
  *
  * Key exports:
- * - ``workspaceService``        — Agent-scoped file browsing, reading, writing, uploading;
- *                                  also ``getTree()`` and ``refreshTree()`` for the workspace
+ * - ``workspaceService``        — Agent-scoped file reading (content and metadata); also
+ *                                  ``getTree()`` and ``refreshTree()`` for the workspace
  *                                  explorer tree (GET /api/workspace/tree) with ETag caching
- * - ``workspaceConfigService``  — Singleton SwarmWS config (GET/PUT /api/workspace)
- * - ``projectService``          — Project CRUD (GET/POST/PUT/DELETE /api/projects)
- * - ``folderService``           — Folder create, delete, rename (/api/workspace/folders, /api/workspace/rename)
+ * - ``folderService``           — Folder and file create, rename, move, trash
  * - ``workspaceLocationsService`` — Workspace overlay locations: list, one location's summary / tree / expand
  * - ``WORKSPACE_READ_TIMEOUT_MS`` — the bound on every Workspace overlay read (above)
  *
  * Conversion helpers:
- * - ``configToCamelCase``         — snake_case workspace config response → camelCase
- * - ``configUpdateToSnakeCase``   — camelCase update request → snake_case
- * - ``projectToCamelCase``        — snake_case project response → camelCase
- * - ``projectUpdateToSnakeCase``  — camelCase project update → snake_case
- * - ``historyEntryToCamelCase``   — snake_case history entry → camelCase
  * - ``treeNodeToCamelCase``       — snake_case tree node → camelCase (recursive)
  */
 import api from './api';
-import type {
-  WorkspaceListResponse,
-  WorkspaceFile,
-  WorkspaceFileContent,
-  WorkspaceConfig,
-  WorkspaceConfigUpdateRequest,
-  Project,
-  ProjectCreateRequest,
-  ProjectUpdateRequest,
-  ProjectHistoryEntry,
-  TreeNode,
-} from '../types';
+import type { WorkspaceFileContent, TreeNode } from '../types';
 
 /** The most a Workspace overlay read (locations, summary, tree, expand) may take.
  *  Idle they take 0.02-0.3 s; the slowest legitimate one is two capped git calls
@@ -40,30 +21,6 @@ import type {
  *  the backend's nav pool. Past this the read fails and the overlay shows Retry,
  *  instead of a skeleton that never ends. */
 export const WORKSPACE_READ_TIMEOUT_MS = 15_000;
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Agent workspace file operation converters (existing)
-// ─────────────────────────────────────────────────────────────────────────────
-
-// Convert snake_case file to camelCase
-const fileToCamelCase = (data: Record<string, unknown>): WorkspaceFile => {
-  return {
-    name: data.name as string,
-    type: data.type as 'file' | 'directory',
-    size: data.size as number,
-    modified: data.modified as string,
-  };
-};
-
-// Convert snake_case list response to camelCase
-const listResponseToCamelCase = (data: Record<string, unknown>): WorkspaceListResponse => {
-  const files = (data.files as Record<string, unknown>[]) || [];
-  return {
-    files: files.map(fileToCamelCase),
-    currentPath: data.current_path as string,
-    parentPath: (data.parent_path as string | null) ?? null,
-  };
-};
 
 // Convert snake_case file content to camelCase
 const fileContentToCamelCase = (data: Record<string, unknown>): WorkspaceFileContent => {
@@ -76,78 +33,6 @@ const fileContentToCamelCase = (data: Record<string, unknown>): WorkspaceFileCon
     revision: (data.revision as string | undefined) ?? '',
   };
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Workspace config converters (snake_case ↔ camelCase)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Convert a snake_case workspace config API response to camelCase. */
-export const configToCamelCase = (data: Record<string, unknown>): WorkspaceConfig => {
-  return {
-    id: data.id as string,
-    name: data.name as string,
-    filePath: data.file_path as string,
-    icon: data.icon as string | undefined,
-    context: data.context as string | undefined,
-    createdAt: data.created_at as string,
-    updatedAt: data.updated_at as string,
-  };
-};
-
-/** Convert a camelCase workspace config update request to snake_case. */
-export const configUpdateToSnakeCase = (
-  data: WorkspaceConfigUpdateRequest
-): Record<string, unknown> => {
-  const result: Record<string, unknown> = {};
-  if (data.icon !== undefined) result.icon = data.icon;
-  if (data.context !== undefined) result.context = data.context;
-  return result;
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Project converters (snake_case ↔ camelCase)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Convert a snake_case project API response to camelCase (Cadence 2). */
-export const projectToCamelCase = (data: Record<string, unknown>): Project => {
-  return {
-    id: data.id as string,
-    name: data.name as string,
-    description: (data.description as string) || '',
-    path: (data.path as string) || '',
-    createdAt: data.created_at as string,
-    updatedAt: data.updated_at as string,
-    status: data.status as 'active' | 'archived' | 'completed',
-    priority: data.priority as 'low' | 'medium' | 'high' | 'critical' | undefined,
-    tags: (data.tags as string[]) || [],
-    schemaVersion: data.schema_version as string,
-    version: data.version as number,
-    contextL0: data.context_l0 as string | undefined,
-    contextL1: data.context_l1 as string | undefined,
-  };
-};
-
-/** Convert a camelCase project update request to snake_case (Cadence 2). */
-export const projectUpdateToSnakeCase = (
-  data: ProjectUpdateRequest
-): Record<string, unknown> => {
-  const result: Record<string, unknown> = {};
-  if (data.name !== undefined) result.name = data.name;
-  if (data.description !== undefined) result.description = data.description;
-  if (data.status !== undefined) result.status = data.status;
-  if (data.tags !== undefined) result.tags = data.tags;
-  if (data.priority !== undefined) result.priority = data.priority;
-  return result;
-};
-
-/** Convert a snake_case history entry to camelCase. */
-export const historyEntryToCamelCase = (data: Record<string, unknown>): ProjectHistoryEntry => ({
-  version: data.version as number,
-  timestamp: data.timestamp as string,
-  action: data.action as string,
-  changes: data.changes as Record<string, { from: unknown; to: unknown }>,
-  source: data.source as 'user' | 'agent' | 'system' | 'migration',
-});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Workspace tree converters and ETag cache (Cadence 3)
@@ -275,25 +160,6 @@ export const workspaceService = {
   },
 
   /**
-   * List files and directories in the specified path
-   * @param agentId The agent ID
-   * @param path Relative path to list (default: ".")
-   * @param basePath Optional custom base path (e.g., from "work in a folder" selection)
-   */
-  async listFiles(
-    agentId: string,
-    path: string = '.',
-    basePath?: string
-  ): Promise<WorkspaceListResponse> {
-    const response = await api.post<Record<string, unknown>>(
-      `/workspace/${agentId}/list`,
-      { path },
-      { params: basePath ? { base_path: basePath } : undefined }
-    );
-    return listResponseToCamelCase(response.data);
-  },
-
-  /**
    * Read file content
    * @param agentId The agent ID
    * @param path Relative path to the file
@@ -335,139 +201,6 @@ export const workspaceService = {
       mimeType: (d.mime_type as string) ?? 'application/octet-stream',
       absolutePath: (d.absolute_path as string) ?? '',
     };
-  },
-
-  /**
-   * Upload a file to the agent's workspace
-   * Used for TXT/CSV files that Claude reads via Read tool
-   * @param agentId The agent ID
-   * @param filename Original filename
-   * @param content Base64 encoded file content
-   * @param path Target directory path (default: ".")
-   */
-  async uploadFile(
-    agentId: string,
-    filename: string,
-    content: string,
-    path: string = '.',
-    expectedRevision?: string,
-  ): Promise<{ path: string; filename: string; size: number }> {
-    const response = await api.post<Record<string, unknown>>(`/workspace/${agentId}/upload`, {
-      filename,
-      content,
-      path,
-      expected_revision: expectedRevision,
-    });
-    return {
-      path: response.data.path as string,
-      filename: response.data.filename as string,
-      size: response.data.size as number,
-    };
-  },
-
-  /**
-   * Write content to a file
-   * Used by the File Editor Modal to save changes
-   * @param agentId The agent ID
-   * @param path Relative path to the file
-   * @param content UTF-8 text content to write
-   * @param basePath Optional custom base path
-   */
-  async writeFile(
-    agentId: string,
-    path: string,
-    content: string,
-    basePath?: string,
-    expectedRevision?: string,
-  ): Promise<{ path: string; size: number; revision: string }> {
-    const response = await api.put<Record<string, unknown>>(
-      `/workspace/${agentId}/write`,
-      { path, content, expected_revision: expectedRevision },
-      { params: basePath ? { base_path: basePath } : undefined }
-    );
-    return {
-      path: response.data.path as string,
-      size: response.data.size as number,
-      revision: (response.data.revision as string | undefined) ?? '',
-    };
-  },
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Singleton workspace config service (GET/PUT /api/workspace)
-// ─────────────────────────────────────────────────────────────────────────────
-
-export const workspaceConfigApiService = {
-  /** Get the singleton SwarmWS workspace configuration. */
-  async getConfig(): Promise<WorkspaceConfig> {
-    const response = await api.get<Record<string, unknown>>('/workspace');
-    return configToCamelCase(response.data);
-  },
-
-  /** Update the singleton workspace configuration (icon, context). */
-  async updateConfig(data: WorkspaceConfigUpdateRequest): Promise<WorkspaceConfig> {
-    const response = await api.put<Record<string, unknown>>(
-      '/workspace',
-      configUpdateToSnakeCase(data)
-    );
-    return configToCamelCase(response.data);
-  },
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Project CRUD service (GET/POST/PUT/DELETE /api/projects)
-// ─────────────────────────────────────────────────────────────────────────────
-
-export const projectService = {
-  /** List all projects in the workspace. */
-  async listProjects(): Promise<Project[]> {
-    const response = await api.get<Record<string, unknown>[]>('/projects');
-    return response.data.map(projectToCamelCase);
-  },
-
-  /** Create a new project. */
-  async createProject(data: ProjectCreateRequest): Promise<Project> {
-    const response = await api.post<Record<string, unknown>>('/projects', { name: data.name });
-    return projectToCamelCase(response.data);
-  },
-
-  /** Get a project by UUID. */
-  async getProject(id: string): Promise<Project> {
-    const response = await api.get<Record<string, unknown>>(`/projects/${id}`);
-    return projectToCamelCase(response.data);
-  },
-
-  /** Update a project by UUID. */
-  async updateProject(id: string, data: ProjectUpdateRequest): Promise<Project> {
-    const response = await api.put<Record<string, unknown>>(
-      `/projects/${id}`,
-      projectUpdateToSnakeCase(data)
-    );
-    return projectToCamelCase(response.data);
-  },
-
-  /** Delete a project by UUID. */
-  async deleteProject(id: string): Promise<void> {
-    await api.delete(`/projects/${id}`);
-  },
-
-  /** Get a project by name via query parameter. */
-  async getProjectByName(name: string): Promise<Project | null> {
-    const response = await api.get<Record<string, unknown>[]>('/projects', { params: { name } });
-    const projects = response.data.map(projectToCamelCase);
-    return projects.length > 0 ? projects[0] : null;
-  },
-
-  /** Get the update history for a project by UUID. */
-  async getHistory(id: string): Promise<ProjectHistoryEntry[]> {
-    const response = await api.get<Record<string, unknown>>(`/projects/${id}/history`);
-    const data = response.data;
-    // Backend returns { project_id, history: [...] } — extract the history array
-    const historyData = (data.history as Record<string, unknown>[] | undefined) ?? data;
-    if (Array.isArray(historyData)) {
-      return historyData.map((entry: Record<string, unknown>) => historyEntryToCamelCase(entry));
-    }
-    return [];
   },
 };
 
@@ -513,11 +246,6 @@ export const folderService = {
   /** Create a folder at the given relative path within the workspace. */
   async createFolder(path: string): Promise<void> {
     await api.post('/workspace/folders', { path });
-  },
-
-  /** Delete a folder or file at the given relative path within the workspace. */
-  async deleteFolder(path: string): Promise<void> {
-    await api.delete('/workspace/folders', { data: { path } });
   },
 
   /** Rename or move an item within the workspace. */

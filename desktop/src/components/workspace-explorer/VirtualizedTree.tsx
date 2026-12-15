@@ -11,7 +11,6 @@
  * Key exports:
  * - `VirtualizedTree`   — The main component (default export)
  * - `flattenTree`       — Pure flattening algorithm (exported for property tests)
- * - `SEMANTIC_ZONES`    — Zone configuration constant
  * - `ROOT_FILES`        — Root-level file names displayed above zones
  * - `FlattenedRow`      — Discriminated union type for row data
  *
@@ -54,12 +53,6 @@ export function failureReason(err: unknown): string {
   if (isApiError(err)) return err.detail || err.message;
   return err instanceof Error ? err.message : i18next.t('ui.VirtualizedTree.unknownError');
 }
-
-/** Zone configuration — maps filesystem paths to semantic zones. */
-export const SEMANTIC_ZONES = [
-  { labelKey: 'ui.VirtualizedTree.sharedKnowledge', paths: ['Knowledge'] },
-  { labelKey: 'ui.VirtualizedTree.activeWork', paths: ['Projects'] },
-] as const;
 
 /** Root-level files displayed above the first zone separator. */
 export const ROOT_FILES: string[] = [];

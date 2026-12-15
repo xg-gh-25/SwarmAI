@@ -648,11 +648,6 @@ export interface SwarmOutFleet {
   running: number;
 }
 
-export interface SwarmOutHives {
-  hives: SwarmOutHive[];
-  running: number;
-}
-
 /** One repository's commits taken back and checked on this machine (backend
  *  core/hive_return.prepare): what the person reviews before they land. Commit
  *  subjects are the Hive's text, shown as data. */
@@ -772,11 +767,6 @@ export const swarmOutService = {
   async fleet(): Promise<SwarmOutFleet> {
     const { data } = await api.get('/swarm-out/fleet');
     return data as SwarmOutFleet;
-  },
-  /** Names and status only: the panel never sees a Hive's address or credentials. */
-  async hives(): Promise<SwarmOutHives> {
-    const { data } = await api.get('/swarm-out/hives');
-    return data as SwarmOutHives;
   },
 
   async runs(): Promise<SwarmOutRuns> {

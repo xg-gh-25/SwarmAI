@@ -2,8 +2,7 @@
  * What the Hive tab refuses to do on this machine, and what it changes in a run card
  * (design docs/design/2026-10-29-swarm-out-hive-session-tab.md §4, §6.4, §7).
  *
- * Questions: does a run title open the Hive tab only when the run has a session this
- * Host knows (R1.3); does an open-file for a Hive tab or a remote session open nothing
+ * Questions: does an open-file for a Hive tab or a remote session open nothing
  * here (R4.1); does a Hive session's markdown keep its paths and workspace images off
  * this machine while local tabs are unchanged (R4.2); is an unreviewable command
  * deny-only in a Hive tab and approvable everywhere else (R5.1, R5.2); does a landing
@@ -14,9 +13,6 @@ import { render, screen, fireEvent, renderHook, act } from '@testing-library/rea
 import MarkdownRenderer, { OPEN_FILE_EVENT } from '../../../components/common/MarkdownRenderer';
 import { RemoteContentContext } from '../remoteContentContext';
 import { InlinePermissionRequest } from '../components/InlinePermissionRequest';
-import { RunTitle } from '../../../components/swarm-out/LiveDispatches';
-import { OpenSessionContext } from '../../../components/swarm-out/openSession';
-import type { SwarmOutRun } from '../../../services/swarmOut';
 import { useCanvasHost } from '../../../hooks/useCanvasHost';
 import { hiveTabId, SWARM_OUT_TAB_ID } from '../swarmOut';
 import { setRemote } from '../../../services/remoteSession';
@@ -97,34 +93,6 @@ describe('approval in a Hive tab (R5.1, R5.2)', () => {
     render(card('x'.repeat(2001)));
     expect(screen.getByText('Approve')).toBeTruthy();
     expect(screen.queryByTestId('permission-deny-only')).toBeNull();
-  });
-});
-
-describe('run titles (R1.3)', () => {
-  const run = (over: Partial<SwarmOutRun> = {}) => ({
-    dispatch_id: 'd1', title: 'Fix it', hive: 'hive-a', session_id: 'S1', sent_at: '2026-10-29T00:00:00Z', ...over,
-  }) as unknown as SwarmOutRun;
-
-  it('opens the run\'s session with the Hive and the run in the title', () => {
-    const open = vi.fn();
-    render(<OpenSessionContext.Provider value={open}><RunTitle r={run()} className="" /></OpenSessionContext.Provider>);
-    fireEvent.click(screen.getByTestId('swarm-out-run-open'));
-    expect(open).toHaveBeenCalledWith('S1', 'Fix it · hive-a', false);
-  });
-
-  it.each([
-    ['no session', { session_id: null }],
-    ['an unknown session', { session_unknown: true }],
-    ['a session id the proxy would not accept', { session_id: 'run.1' }],
-  ])('is plain text for a run with %s', (_n, over) => {
-    render(<OpenSessionContext.Provider value={vi.fn()}><RunTitle r={run(over)} className="" /></OpenSessionContext.Provider>);
-    expect(screen.queryByTestId('swarm-out-run-open')).toBeNull();
-    expect(screen.getByText('Fix it')).toBeTruthy();
-  });
-
-  it('is plain text outside ChatPage (no opener)', () => {
-    render(<RunTitle r={run()} className="" />);
-    expect(screen.queryByTestId('swarm-out-run-open')).toBeNull();
   });
 });
 

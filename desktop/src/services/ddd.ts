@@ -264,14 +264,6 @@ export interface DistributionState {
   source_changed_since: boolean | null;
 }
 
-// ── API ──────────────────────────────────────────────────────────────────────
-
-/** GET /api/ddd/brains — Gallery: one live summary per DDD project. */
-export async function getBrains(): Promise<BrainSummary[]> {
-  const resp = await api.get<{ brains: BrainSummary[] }>('/ddd/brains');
-  return resp.data.brains ?? [];
-}
-
 /** The built-in General Brain on the Hub (design 2026-10-29-default-brains-and-project-
  *  agent-standard §3): not a Projects/ DDD, so it is never in `brains`. `library`: the
  *  Markdown it takes to a Hive; `shadowed`: a Projects/ Brain carries its name. */

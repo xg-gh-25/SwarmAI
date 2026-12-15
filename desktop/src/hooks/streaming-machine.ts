@@ -313,29 +313,3 @@ export function streamingReducer(
       return state;
   }
 }
-
-// ═══════════════════════════════════════════════════════════════════
-// Helpers
-// ═══════════════════════════════════════════════════════════════════
-
-/** Check if the current mode means "actively streaming" (spinner shows). */
-export function isActivelyStreaming(state: StreamingState): boolean {
-  return (
-    state.mode === 'streaming' ||
-    state.mode === 'pending' ||
-    state.mode === 'reconnecting' ||
-    state.mode === 'resuming' ||
-    state.mode === 'self_healing'
-  );
-}
-
-/** Check if user input is blocked (can't type new message). */
-export function isInputBlocked(state: StreamingState): boolean {
-  return (
-    state.mode !== 'idle' &&
-    state.mode !== 'error' &&
-    state.mode !== 'waiting_input' &&
-    state.mode !== 'permission_needed'
-  );
-}
-

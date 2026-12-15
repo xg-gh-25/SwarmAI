@@ -358,5 +358,3 @@ function Gaps({ r }: { r: UsageReport }) {
     </section>
   );
 }
-
-export default UsageView;

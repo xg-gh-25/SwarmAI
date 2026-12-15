@@ -9,7 +9,6 @@ import type {
   ToDoStatus,
   ToDoAttachment,
 } from '../types/todo';
-import type { Task } from '../types';
 
 /** Convert snake_case API response to camelCase frontend type. */
 export function toCamelCase(data: Record<string, unknown>): ToDo {
@@ -37,16 +36,6 @@ export function toCamelCase(data: Record<string, unknown>): ToDo {
     createdAt: data.created_at as string,
     updatedAt: data.updated_at as string,
   };
-}
-
-/** History stats shape from GET /api/todos/history/stats (5 aggregations). */
-export interface ToDoHistoryStats {
-  throughputWeekly: { week: string; created: number; completed: number }[];
-  completionRate: number;
-  sourceDistribution: Record<string, number>;
-  confirmVsAuto: { manual: number; auto: number };
-  rejectRate: number;
-  totals: { created: number; completed: number; confirmed: number; rejected: number; reviewed: number };
 }
 
 /** Convert camelCase frontend request to snake_case for API. */
@@ -86,12 +75,6 @@ export const todosService = {
     return response.data.map(toCamelCase);
   },
 
-  /** Get a specific ToDo by ID. */
-  async get(id: string): Promise<ToDo> {
-    const response = await api.get(`/todos/${id}`);
-    return toCamelCase(response.data);
-  },
-
   /** Create a new ToDo. */
   async create(data: ToDoCreateRequest): Promise<ToDo> {
     const response = await api.post('/todos', toSnakeCase(data));
@@ -107,12 +90,6 @@ export const todosService = {
   /** Soft-delete a ToDo (sets status to deleted). */
   async delete(id: string): Promise<void> {
     await api.delete(`/todos/${id}`);
-  },
-
-  /** Convert a ToDo to a Task. */
-  async convertToTask(id: string): Promise<Task> {
-    const response = await api.post(`/todos/${id}/convert-to-task`);
-    return response.data;
   },
 
   /** Mark a ToDo as handled (completed). */
@@ -193,14 +170,6 @@ export const todosService = {
     return toCamelCase(response.data);
   },
 
-  /** Review a ③ Completed todo. confirm→handled/confirmed; reject→rejected + a
-   *  NEW pending todo (returns new_todo_id). */
-  async review(id: string, action: 'confirm' | 'reject'): Promise<{ action: string; todoId: string; status: string; newTodoId?: string }> {
-    const response = await api.post(`/todos/${id}/review`, { action });
-    const d = response.data;
-    return { action: d.action, todoId: d.todo_id, status: d.status, newTodoId: d.new_todo_id };
-  },
-
   /** History rows (DB recent + archive), most-recent-first, absolute timestamps. */
   async history(limit?: number, windowDays?: number): Promise<{ todos: ToDo[]; count: number }> {
     const params = new URLSearchParams();
@@ -209,19 +178,5 @@ export const todosService = {
     const qs = params.toString();
     const response = await api.get(qs ? `/todos/history?${qs}` : '/todos/history');
     return { todos: (response.data.todos ?? []).map(toCamelCase), count: response.data.count ?? 0 };
-  },
-
-  /** The 5 History aggregations. */
-  async historyStats(): Promise<ToDoHistoryStats> {
-    const response = await api.get('/todos/history/stats');
-    const d = response.data;
-    return {
-      throughputWeekly: d.throughput_weekly ?? [],
-      completionRate: d.completion_rate ?? 0,
-      sourceDistribution: d.source_distribution ?? {},
-      confirmVsAuto: d.confirm_vs_auto ?? { manual: 0, auto: 0 },
-      rejectRate: d.reject_rate ?? 0,
-      totals: d.totals ?? { created: 0, completed: 0, confirmed: 0, rejected: 0, reviewed: 0 },
-    };
   },
 };

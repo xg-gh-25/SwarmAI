@@ -86,27 +86,8 @@ export const tauriService = {
     return port;
   },
 
-  async stopBackend(): Promise<void> {
-    return invoke('stop_backend');
-  },
-
   async getBackendStatus(): Promise<BackendStatus> {
     return invoke<BackendStatus>('get_backend_status');
-  },
-
-  async getBackendPortFromTauri(): Promise<number> {
-    const port = await invoke<number>('get_backend_port');
-    setBackendPort(port);
-    return port;
-  },
-
-  // Event listeners
-  async onBackendLog(callback: (log: string) => void): Promise<UnlistenFn> {
-    return listen<string>('backend-log', (event) => callback(event.payload));
-  },
-
-  async onBackendError(callback: (error: string) => void): Promise<UnlistenFn> {
-    return listen<string>('backend-error', (event) => callback(event.payload));
   },
 
   async onBackendTerminated(callback: (code: number | null) => void): Promise<UnlistenFn> {
@@ -141,11 +122,6 @@ export const tauriService = {
   async onBackendDegraded(callback: (diag: unknown) => void): Promise<UnlistenFn> {
     // payload: the watchdog's view (hooks/backendIssue.ts BackendDiag)
     return listen<unknown>('backend-degraded', (event) => callback(event.payload));
-  },
-
-  /** Backend mode notification: always "daemon" in production. */
-  async onBackendMode(callback: (mode: string) => void): Promise<UnlistenFn> {
-    return listen<string>('backend-mode', (event) => callback(event.payload));
   },
 
   // System dependencies check

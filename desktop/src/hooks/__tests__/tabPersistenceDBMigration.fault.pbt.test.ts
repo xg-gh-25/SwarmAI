@@ -20,7 +20,7 @@ import * as fc from 'fast-check';
 import { renderHook, act } from '@testing-library/react';
 import {
   useUnifiedTabState,
-  MAX_OPEN_TABS,
+  MAX_TABS_HARD_CEILING,
 } from '../useUnifiedTabState';
 import { normalTabs } from '../../pages/chat/swarmOut';
 import { tabPersistenceService } from '../../services/tabPersistence';
@@ -50,7 +50,7 @@ const persistedTabArb = (_index: number): fc.Arbitrary<PersistedTab> =>
   });
 
 const savedTabsArb: fc.Arbitrary<PersistedTab[]> = fc
-  .integer({ min: 1, max: MAX_OPEN_TABS })
+  .integer({ min: 1, max: MAX_TABS_HARD_CEILING })
   .chain((count) =>
     fc.tuple(
       ...Array.from({ length: count }, (_, i) => persistedTabArb(i)),

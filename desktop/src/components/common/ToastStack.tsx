@@ -127,5 +127,3 @@ export function ToastStack() {
     </div>
   );
 }
-
-export default ToastStack;

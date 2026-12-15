@@ -18,9 +18,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   updateMessages,
-  appendTextDelta,
-  blockKey,
 } from '../../hooks/useChatStreamingLifecycle';
+import { appendTextDelta } from '../helpers/appendTextDelta';
 import type { Message, ContentBlock } from '../../types';
 
 // Helper: create a base assistant message with empty content
@@ -242,10 +241,4 @@ describe('Structural reconciliation (replace, not dedup)', () => {
     expect(textBlocks).toHaveLength(2);
   });
 
-  it('blockKey still works for tool_use/tool_result exact matching', () => {
-    expect(blockKey({ type: 'tool_use', id: 'abc' } as ContentBlock)).toBe('tool_use:abc');
-    expect(blockKey({ type: 'tool_result', toolUseId: 'abc' } as ContentBlock)).toBe('tool_result:abc');
-    expect(blockKey({ type: 'text', text: 'hello' } as ContentBlock)).toBe('text:hello');
-    expect(blockKey({ type: 'thinking', thinking: 'hmm' } as ContentBlock)).toBe('thinking:0');
-  });
 });

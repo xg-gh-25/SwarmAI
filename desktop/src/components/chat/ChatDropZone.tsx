@@ -146,5 +146,3 @@ export function ChatDropZone({ children, addFiles, addWorkspaceFiles }: ChatDrop
     </div>
   );
 }
-
-export default ChatDropZone;

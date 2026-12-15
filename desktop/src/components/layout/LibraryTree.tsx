@@ -384,5 +384,3 @@ export function LibraryTree({ rootPath = KNOWLEDGE_ROOT, onFileOpen, showAllFile
     </div>
   );
 }
-
-export default LibraryTree;

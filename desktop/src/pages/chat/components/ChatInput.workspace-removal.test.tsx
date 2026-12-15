@@ -19,7 +19,7 @@ import * as fc from 'fast-check';
 import { render, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatInput } from './ChatInput';
-import type { FileAttachment } from '../../../types';
+import type { UnifiedAttachment } from '../../../types';
 import { chatService } from '../../../services/chat';
 
 // Mock react-i18next
@@ -55,8 +55,8 @@ function renderWithProviders(ui: React.ReactElement) {
 
 // ============== fast-check Arbitraries ==============
 
-/** Arbitrary for generating a valid FileAttachment */
-const arbitraryAttachment = (): fc.Arbitrary<FileAttachment> =>
+/** Arbitrary for generating a valid attachment */
+const arbitraryAttachment = (): fc.Arbitrary<UnifiedAttachment> =>
   fc.record({
     id: fc.uuid(),
     file: fc.constant(new File(['test'], 'test.txt', { type: 'text/plain' })),
@@ -85,7 +85,7 @@ function buildProps(random: {
   inputValue: string;
   isStreaming: boolean;
   selectedAgentId: string;
-  attachments: FileAttachment[];
+  attachments: UnifiedAttachment[];
 }) {
   return {
     inputValue: random.inputValue,

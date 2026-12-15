@@ -16,12 +16,10 @@
  * switch speaks the new language. Text a Hive wrote is data and is never translated.
  */
 import i18n from '../../i18n';
-import { type SwarmOutCheckStatus, type SwarmOutEnded, type SwarmOutFleet, type SwarmOutRepoFact, type SwarmOutResult, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
+import { type SwarmOutCheckStatus, type SwarmOutFleet, type SwarmOutRepoFact, type SwarmOutResult, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
 import { DIMENSIONS, type RunJudge, type Verdict } from './shapes';
-import { endedTone, type Tone } from './tone';
-import { POLL_MS, reloadFleet, reloadRuns, useSharedFleet, useSharedRuns } from './runsPoll';
-
-export const LIVE_POLL_MS = POLL_MS;
+import { type Tone } from './tone';
+import { reloadFleet, reloadRuns, useSharedFleet, useSharedRuns } from './runsPoll';
 
 interface Polled<T> {
   data: T | null;
@@ -56,12 +54,6 @@ export function checkStatus(s: string | null | undefined): SwarmOutCheckStatus {
   return s === 'ran' || s === 'errored' || s === 'pre_existing' || s === 'unknown' || s === 'not_seen' || s === 'not_affected' || s === 'not_carried' || s === 'no_build_dir' ? s : 'not_seen';
 }
 const checkWord = (s: string): string => i18n.t(`swarmOut.check.${CHECK_KEYS[checkStatus(s)]}`);
-
-/** True when a run named checks and one of them did not run cleanly (the amber line). A
- *  check the change cannot affect (not_affected) or of a repository the task did not carry
- *  (not_carried) was decided, not missed: it is not amber. */
-export const checksIncomplete = (res: SwarmOutResult): boolean =>
-  (res.checks ?? []).some((c) => { const st = checkStatus(c.status); return st !== 'ran' && st !== 'not_affected' && st !== 'not_carried'; });
 
 /** "校验：tests 跑了 · lint 没看到" for a run whose Project Agent named checks, else null. */
 export function checksLine(res: SwarmOutResult): string | null {
@@ -167,24 +159,6 @@ export function errorLabel(e: string): string {
   if (e === 'could not read a Hive record') return i18n.t('swarmOut.error.hiveRecord');
   if (e === "could not read the runs' acceptance") return i18n.t('swarmOut.error.acceptance');
   return e;
-}
-
-// ── a run's result (design docs/design/2026-10-28-swarm-out-run-results.md §4.6) ──
-
-/** Every ending the Hive records (SwarmOutEnded), each with its locale label. */
-export const ENDINGS: readonly SwarmOutEnded[] = ['completed', 'turn_limit', 'error', 'crashed', 'paused', 'no_terminal',
-  'stopped', 'restarted', 'superseded', 'gave_up', 'no_record', 'daemon_stopped'];
-
-/** How a run ended, in the card's words, and its tone (./tone). Facts only: a
- *  provisional ending says so, an unrecorded one says why. */
-export function endedLabel(res: SwarmOutResult): { text: string; tone: Tone } {
-  let text = (ENDINGS as readonly string[]).includes(res.ended) ? i18n.t(`swarmOut.ended.${res.ended}`) : res.ended;
-  if ((res.ended === 'error' || res.ended === 'crashed') && res.error?.code && res.error.code !== 'other') text += ` · ${res.error.code}`;
-  if (res.ended === 'no_record' && !res.outcome_recorded) {
-    text = res.hive_records_outcomes ? i18n.t('swarmOut.ended.noRecordExited') : i18n.t('swarmOut.ended.noRecordUnknown');
-  }
-  if (res.provisional && res.ended !== 'no_record') text += i18n.t('swarmOut.ended.provisional');
-  return { text, tone: endedTone(res) };
 }
 
 const repoName = (dir: string | null, url: string | null): string => {

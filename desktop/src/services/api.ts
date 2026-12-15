@@ -165,29 +165,6 @@ function fromStatus(status: number, data: unknown, error: AxiosError): ErrorResp
   }
 }
 
-// Get user-friendly message for error codes
-export function getErrorMessage(code: string): string {
-  const messages: Record<string, string> = {
-    [ErrorCodes.VALIDATION_FAILED]: 'Please check your input',
-    [ErrorCodes.AUTH_TOKEN_MISSING]: 'Please log in to continue',
-    [ErrorCodes.AUTH_TOKEN_INVALID]: 'Your session is invalid',
-    [ErrorCodes.AUTH_TOKEN_EXPIRED]: 'Your session has expired',
-    [ErrorCodes.FORBIDDEN]: 'You do not have permission',
-    [ErrorCodes.AGENT_NOT_FOUND]: 'Agent not found',
-    [ErrorCodes.SKILL_NOT_FOUND]: 'Skill not found',
-    [ErrorCodes.MCP_SERVER_NOT_FOUND]: 'MCP server not found',
-    [ErrorCodes.SESSION_NOT_FOUND]: 'Session not found',
-    [ErrorCodes.DUPLICATE_RESOURCE]: 'Resource already exists',
-    [ErrorCodes.RATE_LIMIT_EXCEEDED]: 'Too many requests',
-    [ErrorCodes.SERVER_ERROR]: 'Something went wrong',
-    [ErrorCodes.AGENT_EXECUTION_ERROR]: 'Agent execution failed',
-    [ErrorCodes.AGENT_TIMEOUT]: 'Agent response timed out',
-    [ErrorCodes.SERVICE_UNAVAILABLE]: 'Service unavailable',
-    [ErrorCodes.DATABASE_UNAVAILABLE]: 'Database unavailable',
-  };
-  return messages[code] || 'An error occurred';
-}
-
 // Custom error class for API errors
 export class ApiError extends Error {
   public readonly response: ErrorResponse;

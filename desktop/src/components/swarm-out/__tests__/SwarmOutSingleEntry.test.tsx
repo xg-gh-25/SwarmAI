@@ -26,7 +26,7 @@ const mocks = {
   instances: vi.fn(), accounts: vi.fn(), del: vi.fn(), cfg: vi.fn(), updateCfg: vi.fn(), retry: vi.fn(),
 };
 vi.mock('../../../services/swarmOut', () => ({
-  swarmOutService: { runs: (...a: unknown[]) => mocks.runs(...a), fleet: (...a: unknown[]) => mocks.fleet(...a), answer: vi.fn(), hives: vi.fn() },
+  swarmOutService: { runs: (...a: unknown[]) => mocks.runs(...a), fleet: (...a: unknown[]) => mocks.fleet(...a), answer: vi.fn() },
 }));
 vi.mock('../../../services/awsAccount', () => ({
   awsAccountService: {

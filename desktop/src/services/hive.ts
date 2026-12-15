@@ -23,15 +23,6 @@ export interface HiveAccount {
   hiveCount: number;
 }
 
-/** At most this many Hives (a guard against mis-operation; it counts machines). */
-export const MAX_HIVES = 8;
-
-/** Hives that count toward MAX_HIVES: every one whose EC2 instance may exist (a failed
- *  create without an instance does not). Same rule as the backend (hive/accounts.py). */
-export function countedHives(instances: HiveInstance[]): number {
-  return instances.filter((i) => i.status !== 'deleted' && !(i.status === 'error' && !i.ec2InstanceId)).length;
-}
-
 /** What the Hive surfaces show and allow, from the accounts list. With the SwarmAI
  *  account connected: new Hives only there, no adding accounts, and another account is
  *  listed only while it still holds Hives. Without it: everything as before. */
@@ -95,40 +86,6 @@ export interface HiveAccessGrant {
   url: string;
   user: string;
   password: string;
-}
-
-/** Transitional statuses that require polling */
-export const TRANSITIONAL_STATUSES = ['pending', 'provisioning', 'installing', 'deleting', 'updating', 'restarting'];
-
-/** True when release `latest` is newer than `current` by major.minor.patch. A suffix
- *  (a local build such as 2.3.0-hive1) is ignored, so the same core is never "newer";
- *  anything unparsable is not newer. */
-export function isNewerVersion(latest: string | null | undefined, current: string | null | undefined): boolean {
-  const core = (v: string | null | undefined) => {
-    const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v ?? '');
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-  };
-  const a = core(latest);
-  const b = core(current);
-  if (!a || !b) return false;
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i];
-  }
-  return false;
-}
-
-/** Deploy progress steps derived from field presence */
-export function getDeploySteps(inst: HiveInstance): { labelKey: string; done: boolean }[] {
-  return [
-    { labelKey: 'ui.hive.stepS3', done: !!inst.s3Bucket },
-    { labelKey: 'ui.hive.stepIam', done: !!inst.iamRoleName },
-    { labelKey: 'ui.hive.stepSecurityGroup', done: !!inst.securityGroupId },
-    { labelKey: 'ui.hive.stepEc2', done: !!inst.ec2InstanceId },
-    { labelKey: 'ui.hive.stepElasticIp', done: !!inst.ec2PublicIp },
-    { labelKey: 'ui.hive.stepInstalling', done: inst.status === 'running' || !!inst.cloudfrontDomain },
-    { labelKey: 'ui.hive.stepHealth', done: inst.status === 'running' || !!inst.cloudfrontDomain },
-    { labelKey: 'ui.hive.stepCloudFront', done: !!inst.cloudfrontDomain },
-  ];
 }
 
 export interface VerifyResult {
@@ -253,18 +210,6 @@ export const hiveService = {
       hive_type: body.hiveType ?? 'shared',
     });
     return toCamel(data) as unknown as HiveInstance;
-  },
-
-  /** Starts the update and returns; the Hive shows 'updating' until it ends 'running'
-   *  (with the new version, or an errorMessage saying why not). */
-  async updateInstance(id: string, version: string): Promise<void> {
-    await api.post(`/hive/instances/${id}/update`, { version });
-  },
-
-  /** The latest published SwarmAI release (what a Hive can be updated to). */
-  async latestVersion(): Promise<string> {
-    const { data } = await api.get('/hive/latest-version');
-    return (data as { version: string }).version;
   },
 
   // Brains on a Hive (design 2026-10-28-project-agent-flow §6)

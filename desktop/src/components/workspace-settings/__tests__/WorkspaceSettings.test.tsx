@@ -23,8 +23,6 @@ vi.mock('react-i18next', () => ({
 // Mock workspaceConfigService
 const mockGetSkills = vi.fn();
 const mockUpdateSkills = vi.fn();
-const mockGetMcps = vi.fn();
-const mockUpdateMcps = vi.fn();
 const mockGetKnowledgebases = vi.fn();
 const mockAddKnowledgebase = vi.fn();
 const mockUpdateKnowledgebase = vi.fn();
@@ -34,8 +32,6 @@ vi.mock('../../../services/workspaceConfig', () => ({
   workspaceConfigService: {
     getSkills: (...args: unknown[]) => mockGetSkills(...args),
     updateSkills: (...args: unknown[]) => mockUpdateSkills(...args),
-    getMcps: (...args: unknown[]) => mockGetMcps(...args),
-    updateMcps: (...args: unknown[]) => mockUpdateMcps(...args),
     getKnowledgebases: (...args: unknown[]) => mockGetKnowledgebases(...args),
     addKnowledgebase: (...args: unknown[]) => mockAddKnowledgebase(...args),
     updateKnowledgebase: (...args: unknown[]) => mockUpdateKnowledgebase(...args),
@@ -92,11 +88,6 @@ const mockSkills = [
   { id: 'skill-2', folderName: 'skill-2', name: 'File Access', description: 'Privileged file access', isSystem: false, version: '1.0', createdAt: '2025-01-01', updatedAt: '2025-01-01', sourceType: 'user', currentVersion: 1, hasDraft: false, readOnly: true },
 ];
 
-const mockMcpConfigs = [
-  { id: 'mc1', workspaceId: 'ws1', mcpServerId: 'mcp-1', enabled: true, createdAt: '2025-01-01', updatedAt: '2025-01-01' },
-  { id: 'mc2', workspaceId: 'ws1', mcpServerId: 'mcp-2', enabled: false, createdAt: '2025-01-01', updatedAt: '2025-01-01' },
-];
-
 const mockMcps = [
   { id: 'mcp-1', name: 'GitHub', description: 'GitHub integration', connectionType: 'stdio', config: {}, isSystem: false, sourceType: 'user', createdAt: '2025-01-01', updatedAt: '2025-01-01' },
   { id: 'mcp-2', name: 'Database', description: 'DB access', connectionType: 'stdio', config: {}, isSystem: false, sourceType: 'user', createdAt: '2025-01-01', updatedAt: '2025-01-01', isPrivileged: true },
@@ -114,7 +105,6 @@ describe('WorkspaceSettingsModal', () => {
     vi.clearAllMocks();
     mockGetSkills.mockResolvedValue(mockSkillConfigs);
     mockSkillsList.mockResolvedValue(mockSkills);
-    mockGetMcps.mockResolvedValue(mockMcpConfigs);
     mockMcpListAll.mockResolvedValue(mockMcps);
     mockGetKnowledgebases.mockResolvedValue(mockKnowledgebases);
   });

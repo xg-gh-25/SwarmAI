@@ -347,20 +347,6 @@ export const pipelinesService = {
   },
 
   /**
-   * Fetch ALL pipeline runs (active + up to 5 recently-completed per project) —
-   * the unfiltered dashboard endpoint. Powers the Jobs & Runs section's run
-   * roster, which shows completed runs the attention queue drops. Returns [] on
-   * any shape surprise — the sidebar must never crash on this.
-   */
-  async fetchAllPipelines(): Promise<PipelineRun[]> {
-    const response = await api.get<{ pipelines?: Record<string, unknown>[] }>(
-      '/pipelines',
-    );
-    const rows = response.data?.pipelines ?? [];
-    return rows.map(pipelineToCamelCase);
-  },
-
-  /**
    * Fetch the retro-analytics payload: overall rollup + weekly trend + by-project
    * grouping. `window` is always '30d' (the run window). Returns a zeroed payload on any
    * shape surprise — the dashboard must never crash on this.
@@ -409,19 +395,6 @@ export const pipelinesService = {
       };
     } catch {
       return empty;
-    }
-  },
-
-  /**
-   * Fetch one run's full retrospective (REPORT + reflect + commits + decision).
-   * Returns null on 404/any error — the drawer shows a graceful "not found".
-   */
-  async fetchRunDetail(runId: string): Promise<PipelineRunDetail | null> {
-    try {
-      const { data } = await api.get<Record<string, unknown>>(`/pipelines/${runId}`);
-      return detailToCamel(data);
-    } catch {
-      return null;
     }
   },
 

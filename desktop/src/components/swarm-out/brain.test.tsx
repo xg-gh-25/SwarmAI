@@ -122,21 +122,18 @@ describe('the review strip names each check by what the Host saw', () => {
 
   it('not_affected reads as its own status', async () => {
     const { machineChecks } = await import('./runReview');
-    const { checkStatus, checksIncomplete } = await import('./live');
+    const { checkStatus } = await import('./live');
     expect(checkStatus('not_affected')).toBe('not_affected');
     const checks = [{ id: 'tests', status: 'ran' as const }, { id: 'build', status: 'not_affected' as const }];
     // the card's checks line: its own word, neither "ran" nor "not seen"
     expect(checksLine(res({ checks }))).toBe('校验：tests 跑了 · build 改动不涉及');
-    // decided, not missed: no amber line, the review strip names it and stays ✓
-    expect(checksIncomplete(res({ checks }))).toBe(false);
+    // decided, not missed: the review strip names it and stays ✓
     const line = machineChecks({ result: res({ ended: 'completed', checks }) } as never).find((c) => c.key === 'checks');
     expect(line?.ok).toBe(true);
     expect(line?.text).toBe('检查都跑了 · 改动不涉及：build');
     const only = machineChecks({ result: res({ ended: 'completed', checks: [checks[1]] }) } as never).find((c) => c.key === 'checks');
     expect(only?.ok).toBe(true);
     expect(only?.text).toBe('改动不涉及：build');
-    const mixed = [checks[1], { id: 'types', status: 'errored' as const }];
-    expect(checksIncomplete(res({ checks: mixed }))).toBe(true);
     const en = (await import('../../i18n/locales/en.json')).default as Record<string, any>;
     expect(en.swarmOut.check.notAffected).toBe('not affected by the change');
     expect(en.swarmOut.review.check.checks_not_affected).toContain('Not affected by the change');
@@ -144,13 +141,12 @@ describe('the review strip names each check by what the Host saw', () => {
 
   it('no_build_dir reads as its own status, and as missed', async () => {
     const { machineChecks } = await import('./runReview');
-    const { checkStatus, checksIncomplete } = await import('./live');
+    const { checkStatus } = await import('./live');
     expect(checkStatus('no_build_dir')).toBe('no_build_dir');
     const checks = [{ id: 'tests', status: 'ran' as const }, { id: 'build', status: 'no_build_dir' as const }];
     // the card's checks line: its own word, never "not seen"
     expect(checksLine(res({ checks }))).toBe('校验：tests 跑了 · build 没有构建目录');
-    // the check did not run: amber, and the review strip names it and is not ✓
-    expect(checksIncomplete(res({ checks }))).toBe(true);
+    // the check did not run: the review strip names it and is not ✓
     const line = machineChecks({ result: res({ ended: 'completed', checks }) } as never).find((c) => c.key === 'checks');
     expect(line?.ok).toBe(false);
     expect(line?.text).toBe('没有构建目录，没跑：build');
@@ -161,15 +157,13 @@ describe('the review strip names each check by what the Host saw', () => {
 
   it('not_carried (a check of a repository the task did not carry) is decided, not missed', async () => {
     const { machineChecks } = await import('./runReview');
-    const { checkStatus, checksIncomplete } = await import('./live');
+    const { checkStatus } = await import('./live');
     expect(checkStatus('not_carried')).toBe('not_carried');
     const checks = [{ id: 'pkg05-tests', status: 'ran' as const }, { id: 'pkg01-tests', status: 'not_carried' as const }];
     expect(checksLine(res({ checks }))).toBe('校验：pkg05-tests 跑了 · pkg01-tests 所在仓库没带上');
-    expect(checksIncomplete(res({ checks }))).toBe(false);
     const line = machineChecks({ result: res({ ended: 'completed', checks }) } as never).find((c) => c.key === 'checks');
     expect(line?.ok).toBe(true);
     expect(line?.text).toBe('检查都跑了 · 所在仓库没随任务带上：pkg01-tests');
-    expect(checksIncomplete(res({ checks: [checks[1], { id: 'types', status: 'errored' as const }] }))).toBe(true);
     const en = (await import('../../i18n/locales/en.json')).default as Record<string, any>;
     expect(en.swarmOut.check.notCarried).toBe('repository not carried');
     expect(en.swarmOut.review.check.checks_not_carried).toContain('did not carry');

@@ -12,7 +12,7 @@
  * All text in these blocks is model-written: rendered plain, never as markdown.
  *
  * @exports RunLine, AssumptionsDisclosure, isVerificationAttentionItem,
- *          OutputCard, ProductList, remoteProducts, middleEllipsis, shortFolder
+ *          OutputCard, ProductList, remoteProducts, shortFolder
  */
 import { useContext, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -90,17 +90,6 @@ export function AssumptionsDisclosure({ block }: { block: PipelineAttentionConte
       )}
     </details>
   );
-}
-
-/** Shorten a file name in the MIDDLE, keeping its extension ("very-lo…ng.pptx"). */
-export function middleEllipsis(name: string, max = 28): string {
-  if (name.length <= max) return name;
-  const dot = name.lastIndexOf('.');
-  const ext = dot > 0 && name.length - dot <= 8 ? name.slice(dot) : '';
-  const stem = ext ? name.slice(0, dot) : name;
-  const room = Math.max(2, max - ext.length - 1);
-  const head = Math.ceil(room * 0.6);
-  return `${stem.slice(0, head)}…${stem.slice(stem.length - (room - head))}${ext}`;
 }
 
 

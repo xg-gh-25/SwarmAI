@@ -14,23 +14,14 @@ export { default as AgentFormModal } from './AgentFormModal';
 export { default as Breadcrumb } from './Breadcrumb';
 export type { AgentFormModalProps } from './AgentFormModal';
 export type { DropdownOption } from './Dropdown';
-export { ToolSelector, TOOL_CATEGORIES, getDefaultEnabledTools, getCategoryToolIds } from './ToolSelector';
-export { ErrorBoundary, ErrorFallback, ApiError } from './ErrorBoundary';
+export { ToolSelector, TOOL_CATEGORIES, getDefaultEnabledTools } from './ToolSelector';
+export { ErrorBoundary, ErrorFallback } from './ErrorBoundary';
 export {
-  Skeleton,
-  SkeletonText,
-  SkeletonTable,
-  SkeletonCard,
-  SkeletonList,
   Spinner,
-  LoadingOverlay,
-  PageLoading,
 } from './SkeletonLoader';
-export { ResizableTable, ResizableTableCell } from './ResizableTable';
 export { default as BackendStartupOverlay } from './BackendStartupOverlay';
 export { default as BackendUpgradeBanner } from './BackendUpgradeBanner';
 export { default as CredentialBanner } from './CredentialBanner';
 export { default as UpdateNotification } from './UpdateNotification';
 export { default as ShutdownOverlay } from './ShutdownOverlay';
 // DaemonNudgeBanner removed — daemon is now auto-installed on first launch (no opt-in needed)
-

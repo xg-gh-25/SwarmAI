@@ -1,13 +1,5 @@
 import api from './api';
-import type {
-  Marketplace,
-  MarketplaceCreateRequest,
-  MarketplaceSyncResponse,
-  Plugin,
-  PluginInstallRequest,
-  PluginUninstallResponse,
-  AvailablePlugin,
-} from '../types';
+import type { Marketplace, Plugin, PluginInstallRequest, PluginUninstallResponse, AvailablePlugin } from '../types';
 
 // Convert snake_case to camelCase for Marketplace
 const toMarketplaceCamelCase = (data: Record<string, unknown>): Marketplace => {
@@ -79,50 +71,11 @@ export const pluginsService = {
     return response.data.map(toMarketplaceCamelCase);
   },
 
-  async getMarketplace(marketplaceId: string): Promise<Marketplace> {
-    const response = await api.get<Record<string, unknown>>(`/plugins/marketplaces/${marketplaceId}`);
-    return toMarketplaceCamelCase(response.data);
-  },
-
-  async createMarketplace(data: MarketplaceCreateRequest): Promise<Marketplace> {
-    const response = await api.post<Record<string, unknown>>('/plugins/marketplaces', {
-      name: data.name,
-      description: data.description,
-      type: data.type,
-      url: data.url,
-      branch: data.branch || 'main',
-    });
-    return toMarketplaceCamelCase(response.data);
-  },
-
-  async syncMarketplace(marketplaceId: string): Promise<MarketplaceSyncResponse> {
-    const response = await api.post<Record<string, unknown>>(
-      `/plugins/marketplaces/${marketplaceId}/sync`
-    );
-    return {
-      marketplaceId: response.data.marketplace_id as string,
-      marketplaceName: response.data.marketplace_name as string,
-      isMarketplace: response.data.is_marketplace as boolean,
-      pluginsFound: response.data.plugins_found as number,
-      plugins: response.data.plugins as AvailablePlugin[],
-      syncedAt: response.data.synced_at as string,
-    };
-  },
-
-  async deleteMarketplace(marketplaceId: string): Promise<void> {
-    await api.delete(`/plugins/marketplaces/${marketplaceId}`);
-  },
-
   // ============== Plugin Methods ==============
 
   async listPlugins(): Promise<Plugin[]> {
     const response = await api.get<Record<string, unknown>[]>('/plugins/plugins');
     return response.data.map(toPluginCamelCase);
-  },
-
-  async getPlugin(pluginId: string): Promise<Plugin> {
-    const response = await api.get<Record<string, unknown>>(`/plugins/plugins/${pluginId}`);
-    return toPluginCamelCase(response.data);
   },
 
   async installPlugin(data: PluginInstallRequest): Promise<Plugin> {
@@ -142,22 +95,6 @@ export const pluginsService = {
       removedCommands: (response.data.removed_commands as string[]) || [],
       removedAgents: (response.data.removed_agents as string[]) || [],
       removedHooks: (response.data.removed_hooks as string[]) || [],
-    };
-  },
-
-  async disablePlugin(pluginId: string): Promise<{ status: string; pluginId: string }> {
-    const response = await api.post<Record<string, unknown>>(`/plugins/plugins/${pluginId}/disable`);
-    return {
-      status: response.data.status as string,
-      pluginId: response.data.plugin_id as string,
-    };
-  },
-
-  async enablePlugin(pluginId: string): Promise<{ status: string; pluginId: string }> {
-    const response = await api.post<Record<string, unknown>>(`/plugins/plugins/${pluginId}/enable`);
-    return {
-      status: response.data.status as string,
-      pluginId: response.data.plugin_id as string,
     };
   },
 };

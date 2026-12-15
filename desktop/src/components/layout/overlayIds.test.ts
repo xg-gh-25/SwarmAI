@@ -13,14 +13,13 @@
  *   2. every ALL_SHOW_EVENTS suffix ∈ OVERLAY_IDS — the agent-openable events are all
  *      real registered surfaces (the events⊆ids seam; without it a swarm:show-<x>
  *      with no registered <x> would set a null-rendering activeOverlay).
- *   3. isOverlayId behaves as a correct type guard.
  *
  * Mutation-verified (run_06c49540): removing a registerOverlay call in
  * overlaySurfaces makes test 1 RED; adding a swarm:show-<bogus> to ALL_SHOW_EVENTS
  * makes test 2 RED.
  */
 import { describe, it, expect } from 'vitest';
-import { OVERLAY_IDS, isOverlayId } from './overlayIds';
+import { OVERLAY_IDS } from './overlayIds';
 import { registeredOverlayIds } from './overlayRegistry';
 import { ALL_SHOW_EVENTS } from './useExclusiveOverlay';
 import './overlaySurfaces'; // side-effect: register the REAL surfaces with the registry
@@ -51,11 +50,4 @@ describe('overlayIds SSOT invariants', () => {
     expect(suffixes.length).toBeLessThan(OVERLAY_IDS.length);
   });
 
-  it('isOverlayId narrows a real id and rejects a non-id', () => {
-    expect(isOverlayId('todo')).toBe(true);
-    expect(isOverlayId('eval')).toBe(true);
-    expect(isOverlayId('histroy')).toBe(false); // typo
-    expect(isOverlayId('')).toBe(false);
-    expect(isOverlayId('swarm:show-todo')).toBe(false); // the event, not the id
-  });
 });

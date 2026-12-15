@@ -125,22 +125,3 @@ export async function startContractServer(): Promise<ContractServer> {
     });
   });
 }
-
-// Legacy exports for simpler test API (backwards-compat)
-let _lastServer: ContractServer | null = null;
-
-export function getContractBaseUrl(): string {
-  return _lastServer?.baseUrl || '';
-}
-
-export async function createAndStart(): Promise<string> {
-  _lastServer = await startContractServer();
-  return _lastServer.baseUrl;
-}
-
-export async function stopContractServer(): Promise<void> {
-  if (_lastServer) {
-    await _lastServer.stop();
-    _lastServer = null;
-  }
-}

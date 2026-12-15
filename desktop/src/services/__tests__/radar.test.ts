@@ -6,10 +6,9 @@
  * `fetchProducts` did `return response.data as Product[]` — a bare TS cast with NO
  * runtime validation. When `api.get` resolved to a NON-array body (the E2E mocks it
  * to `{ data: {} }`), `data` became `{}`, the consumer's `data ?? []` guard did not
- * fire (an object is not null), and `{}.filter(...)` threw. `fetchRecentArtifacts`
- * had the identical latent bug (`response.data.map`).
+ * fire (an object is not null), and `{}.filter(...)` threw.
  *
- * These tests pin the boundary contract: both fetchers MUST return an array even when
+ * These tests pin the boundary contract: the fetcher MUST return an array even when
  * the backend/mock returns a non-array — honoring their `Promise<T[]>` signature so no
  * consumer can be handed a non-iterable. This is the "serialization boundary = runtime
  * validation, never trust the TS cast across an HTTP boundary" class (O023/COE10/LL22).
@@ -47,21 +46,6 @@ describe('radarService — HTTP-boundary array contract', () => {
       mockApi.get.mockResolvedValue({ data: rows });
       const out = await radarService.fetchProducts('ws');
       expect(out).toEqual(rows);
-    });
-  });
-
-  describe('fetchRecentArtifacts honors Promise<RadarArtifact[]> on a non-array body', () => {
-    it('returns [] when the response body is an object ({})', async () => {
-      mockApi.get.mockResolvedValue({ data: {} });
-      const out = await radarService.fetchRecentArtifacts('ws');
-      expect(Array.isArray(out)).toBe(true);
-      expect(out).toEqual([]);
-    });
-
-    it('returns [] when the response body is null', async () => {
-      mockApi.get.mockResolvedValue({ data: null });
-      const out = await radarService.fetchRecentArtifacts('ws');
-      expect(Array.isArray(out)).toBe(true);
     });
   });
 });

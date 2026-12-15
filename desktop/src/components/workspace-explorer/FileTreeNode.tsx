@@ -5,7 +5,7 @@
  *
  * Only the `FileTreeItem` interface is retained here for backward
  * compatibility with consumers outside the workspace-explorer directory
- * (e.g., ChatDropZone, AttachedFileChips, LayoutContext, ChatInput).
+ * (e.g., ChatDropZone, LayoutContext, ChatInput).
  *
  * Consumers should migrate to the new `TreeNode` type from
  * `../../types/index.ts` when feasible.

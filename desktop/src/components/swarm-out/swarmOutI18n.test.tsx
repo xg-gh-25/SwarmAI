@@ -18,14 +18,13 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { swarmOutService, type SwarmOutFleet, type SwarmOutResult, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
 import { SwarmOutDashboard } from './SwarmOutDashboard';
 import { HiveGuide } from './HiveGuide';
-import { judgeSummary } from './judge';
-import { ENDINGS, endedLabel, errorLabel, gateLine, HIVE_STATUSES, hiveStatusLabel, lessonsLine, resultErrorLabel, runStats, stateLabel, workLines } from './live';
+import { errorLabel, gateLine, HIVE_STATUSES, hiveStatusLabel, lessonsLine, resultErrorLabel, runStats, stateLabel, workLines } from './live';
 import { hiveTone, runTone } from './tone';
 import { CLOSED_WHYS, stageLabel } from './runReview';
 import i18n from '../../i18n';
 
 vi.mock('../../services/swarmOut', () => ({
-  swarmOutService: { runs: vi.fn(), fleet: vi.fn(), answer: vi.fn(), hives: vi.fn(), result: vi.fn(), refresh: vi.fn() },
+  swarmOutService: { runs: vi.fn(), fleet: vi.fn(), answer: vi.fn(), result: vi.fn(), refresh: vi.fn() },
 }));
 
 beforeAll(async () => { await i18n.changeLanguage('en'); });
@@ -183,7 +182,6 @@ describe('in English, nothing on the panel is Chinese', () => {
 
   it('every label function, on every branch', () => {
     const out = [
-      ...ENDINGS.map((e) => endedLabel(result({ ended: e, provisional: true })).text),
       ...HIVE_STATUSES.map(hiveStatusLabel),
       ...['session_gone', 'hive_silent', 'hive_not_running', 'hive_unusable', 'unexpected_body', 'no session', 'http_404'].map(resultErrorLabel),
       ...RUNS.runs.map(stateLabel), stateLabel(run('updating', { state: 'unknown', state_reason: 'hive_updating' })),
@@ -192,12 +190,8 @@ describe('in English, nothing on the panel is Chinese', () => {
       ...workLines(RICH), ...workLines(result()), ...runStats(RICH).flatMap((x) => [x.label, x.value, x.sub ?? '', x.title ?? '']),
       lessonsLine(RICH) ?? '', lessonsLine(result({ lessons: { ...LESSONS, sent: 0, returned: 0, error: 'x' } })) ?? '',
       gateLine(RICH) ?? '', gateLine(result({ project_agent: { brain: 'b', mode: null, profile: null, delivery: null }, gate_refusals: null })) ?? '',
-      ...[['PASS', 'PASS', 'PASS', 'PASS', 'PASS'], ['PASS', 'PASS', 'PENDING', 'PASS', 'PASS'], ['PASS', 'PASS', 'PASS', 'NA', 'PASS'],
-        ['PASS', 'WARN', 'PASS', 'NA', 'PASS'], ['BLOCK', 'PASS', 'PASS', 'PASS', 'NA']].map((v) =>
-        judgeSummary({ outcome: '', verdicts: v as never, numbers: ['1', '2', '3', '4', '5'] })),
     ];
     expect(out.flatMap(cjkIn)).toEqual([]);
-    expect(endedLabel(result({ ended: 'turn_limit' })).text).toBe('Hit the turn limit');
     expect(workLines(RICH)).toContain('acme/widget: 3 commits, changed 4 files +120 −30, not pushed, plus 2 untracked files');
   });
 });

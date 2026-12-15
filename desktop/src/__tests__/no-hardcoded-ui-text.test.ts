@@ -75,7 +75,7 @@ tester.run('no-hardcoded-ui-text', rule, {
     { filename: tsFile, code: "export const A = { [dynamic]: 'computed keys are not read' };" },
     { filename: tsFile, code: "export const A = { labels: 'plural is another word', messageId: 'an id' };" },
     { filename: 'src/services/chat.ts', code: "stream({ label: 'streamChat' }); stream({ label: 'answer-question' }); stream({ label: 'cmd-permission-continue' });" },
-    { filename: 'src/pages/SkillsPage.tsx', code: 'send({ message: `User answers: ${answers}` });' },
+    { filename: file, code: 'send({ message: `User answers: ${answers}` });' },
     { filename: tsFile, code: "export const A = { scopeLabel: 'Workspace: SwarmWS (General)' };" },
     // Calls: other callees, t() inside, no letters.
     { filename: tsFile, code: "console.error('Failed to load'); logger.warn('Retrying');" },

@@ -65,7 +65,6 @@ vi.mock('../../services/ddd', async () => {
     return { data, error, refetch: () => setTick((t) => t + 1) };
   }
   return {
-    getBrains: (...a: unknown[]) => mockGetBrains(...a),
     useBrainsWithPinned: () =>
       useAsync(async () => ({ brains: await mockGetBrains(), pinned: mockGetPinned(), general: mockGetGeneral() }), 'brains'),
     useBrainDetail: (name: string | null) =>
@@ -1220,4 +1219,3 @@ describe('BrainHub — the built-in General Brain', () => {
     expect(screen.queryByTestId('hub-need-builtin-general-agent')).toBeNull();
   });
 });
-

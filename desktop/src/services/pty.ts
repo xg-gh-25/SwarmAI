@@ -226,8 +226,3 @@ class TauriPty implements IPty {
 export function spawn(file: string, args: string[], opts: IPtyForkOptions): IPty {
   return new TauriPty(file, args, opts);
 }
-
-/** List all live PTY session handles (window-close reaper backstop). */
-export async function getAllPids(): Promise<number[]> {
-  return invoke<number[]>('pty_get_all_pids');
-}

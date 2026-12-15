@@ -32,8 +32,8 @@ import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import {
   updateMessages,
-  appendTextDelta,
 } from '../../hooks/useChatStreamingLifecycle';
+import { appendTextDelta } from '../helpers/appendTextDelta';
 import type { Message, ContentBlock } from '../../types';
 
 // Helper: base assistant message with empty content.

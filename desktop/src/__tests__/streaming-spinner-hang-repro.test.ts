@@ -22,8 +22,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   updateMessages,
-  appendTextDelta,
 } from '../hooks/useChatStreamingLifecycle';
+import { appendTextDelta } from './helpers/appendTextDelta';
 import type { ContentBlock, Message } from '../types';
 
 // ---------------------------------------------------------------------------

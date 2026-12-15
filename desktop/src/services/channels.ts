@@ -1,12 +1,5 @@
 import api from './api';
-import type {
-  Channel,
-  ChannelCreateRequest,
-  ChannelUpdateRequest,
-  ChannelStatusResponse,
-  ChannelSession,
-  ChannelTypeInfo,
-} from '../types';
+import type { Channel, ChannelCreateRequest, ChannelUpdateRequest, ChannelStatusResponse } from '../types';
 
 // Convert snake_case response to camelCase
 const toCamelCase = (data: Record<string, unknown>): Channel => {
@@ -68,19 +61,6 @@ const toSnakeCase = (data: ChannelCreateRequest | ChannelUpdateRequest) => {
   return result;
 };
 
-const toSessionCamelCase = (data: Record<string, unknown>): ChannelSession => ({
-  id: data.id as string,
-  channelId: data.channel_id as string,
-  externalChatId: data.external_chat_id as string,
-  externalSenderId: data.external_sender_id as string | undefined,
-  externalThreadId: data.external_thread_id as string | undefined,
-  sessionId: data.session_id as string,
-  senderDisplayName: data.sender_display_name as string | undefined,
-  messageCount: (data.message_count as number) ?? 0,
-  lastMessageAt: data.last_message_at as string | undefined,
-  createdAt: data.created_at as string,
-});
-
 const toStatusCamelCase = (data: Record<string, unknown>): ChannelStatusResponse => ({
   channelId: data.channel_id as string,
   status: data.status as string,
@@ -98,11 +78,6 @@ export const channelsService = {
     return response.data.map(toCamelCase);
   },
 
-  async get(id: string): Promise<Channel> {
-    const response = await api.get<Record<string, unknown>>(`/channels/${id}`);
-    return toCamelCase(response.data);
-  },
-
   async create(data: ChannelCreateRequest): Promise<Channel> {
     const response = await api.post<Record<string, unknown>>('/channels', toSnakeCase(data));
     return toCamelCase(response.data);
@@ -115,19 +90,6 @@ export const channelsService = {
 
   async delete(id: string): Promise<void> {
     await api.delete(`/channels/${id}`);
-  },
-
-  // ============== Channel Types ==============
-
-  async listTypes(): Promise<ChannelTypeInfo[]> {
-    const response = await api.get<Record<string, unknown>[]>('/channels/types');
-    return response.data.map((item) => ({
-      id: item.id as string,
-      label: item.label as string,
-      description: item.description as string,
-      configFields: ((item.config_fields || item.configFields) as ChannelTypeInfo['configFields']) || [],
-      available: item.available as boolean,
-    }));
   },
 
   // ============== Lifecycle ==============
@@ -148,27 +110,5 @@ export const channelsService = {
   async restart(id: string): Promise<ChannelStatusResponse> {
     const response = await api.post<Record<string, unknown>>(`/channels/${id}/restart`);
     return toStatusCamelCase(response.data);
-  },
-
-  async getStatus(id: string): Promise<ChannelStatusResponse> {
-    const response = await api.get<Record<string, unknown>>(`/channels/${id}/status`);
-    return toStatusCamelCase(response.data);
-  },
-
-  async test(id: string): Promise<{ channelId: string; channelType: string; valid: boolean; error?: string }> {
-    const response = await api.post<Record<string, unknown>>(`/channels/${id}/test`);
-    return {
-      channelId: response.data.channel_id as string,
-      channelType: response.data.channel_type as string,
-      valid: response.data.valid as boolean,
-      error: response.data.error as string | undefined,
-    };
-  },
-
-  // ============== Sessions ==============
-
-  async listSessions(channelId: string): Promise<ChannelSession[]> {
-    const response = await api.get<Record<string, unknown>[]>(`/channels/${channelId}/sessions`);
-    return response.data.map(toSessionCamelCase);
   },
 };

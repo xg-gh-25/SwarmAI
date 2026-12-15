@@ -7,7 +7,6 @@
  * the step, seconds in that step. It disappears with the first real stream event.
  *
  * @exports TurnPhaseLine     — the line component
- * @exports turnPhaseLabel    — English label per phase (UI chrome stays English)
  */
 
 import { useEffect, useState } from 'react';
@@ -21,10 +20,6 @@ const LABELS: Record<TurnPhase, [key: string, fallback: string]> = {
   starting: ['chat.turnPhase.starting', 'Starting session'],
   waiting: ['chat.turnPhase.waiting', 'Waiting for model'],
 };
-
-export function turnPhaseLabel(phase: TurnPhase): [key: string, fallback: string] {
-  return LABELS[phase];
-}
 
 /** Seconds are shown from 1s on, so a fast turn never flashes "· 0s". */
 export function TurnPhaseLine({ phase, since }: { phase: TurnPhase; since: number }) {

@@ -38,8 +38,6 @@ import {
 // 'written' is the only op STORED in the rail; 'deleted' is a transient SIGNAL
 // (G1, run_5a7be540) that REMOVES a stored row — it is never itself stored.
 export type FileOperation = 'written';
-export type FileChangeOperation = 'written' | 'deleted';
-export type FileRelevance = 'deliverable' | 'incidental' | 'bookkeeping';
 
 /** Unified review-verdict kind (backend needs_human_review):
  *  - content|knowledge → surface in the rail (+auto-pop) — immediate, per change.
@@ -102,56 +100,13 @@ export interface ReferencedFile {
 /** The rail's git badge: NEW = not in the repo's HEAD, UPD = in it. */
 export type ChangeStatus = 'new' | 'upd';
 
-/** Detail shape of the unified `swarm:file-changed` event (from the SSE bridge). */
-export interface FileChangedDetail {
-  path: string;
-  /** Resolved physical absolute path (backend-resolved once). */
-  absolutePath?: string;
-  /** 'written' adds/updates a row; 'deleted' (G1) REMOVES the matching row. */
-  operation: FileChangeOperation;
-  /** Backend whitelist classification; bookkeeping is pre-filtered server-side. */
-  relevance?: FileRelevance;
-  /** Unified review verdict kind: content|knowledge → rail (immediate); source →
-   *  dropped (mid-run coding edit); source-final → rail (the pipeline-finish PR-review
-   *  batch, run_b8ea6d5c); process → never. Undefined from an older backend → the
-   *  consumer falls back to `relevance` (migration window). */
-  kind?: ReviewKind;
-  /** Git ref to diff against (run_030dc98e) — a source-final row's `<sha>^`. Threaded
-   *  onto the stored ReferencedFile so the row's click carries it to the diff baseline. */
-  baseRef?: string;
-  /** Owning TAB id (stamped by the SSE bridge, run_26aa6caa — was sessionId). The
-   *  consumer filters on it to ignore background-tab writes. tabId is stable and
-   *  always present (unlike sessionId, which is undefined during a new tab's first
-   *  turn — the unstamped fail-open window that bled writes across tabs). Absent →
-   *  treated as current (fail-open, older-backend migration only). */
-  tabId?: string;
-  /** Owning SESSION id (run_c014a4f3, distinct from tabId). Emitted by the backend
-   *  ONLY for an external (outside-SwarmWS) surfaced file, so the render fetch can
-   *  prove "this session surfaced this path" to GET /workspace/file. Absent for
-   *  SwarmWS-internal rows. NOT used for tab-scope filtering (that's tabId). */
-  sessionId?: string;
-}
-
 /** The grouped shape this hook returns (and that CanvasOutputRail consumes). Only
  *  the 'written' key is ever populated (see FileOperation). Exported so the resident
  *  owner (useCanvasHost) can type the value it lifts + passes down to the rail. */
 export type GroupedReferencedFiles = Record<FileOperation, ReferencedFile[]>;
 
-/** SSOT for the ChatHeader output-count PILL = the count of LIVE outputs the user
- *  hasn't reviewed. Drops process/source machine-noise + mid-run coding edits (via
- *  isRailKind); keeps content/knowledge/source-final/external-* (+ undefined kind from
- *  an older backend → keep, no regression). run_5d9178bf: ALSO excludes `deleted` rows
- *  — a struck-through deleted row PERSISTS in the rail as activity history, but it is
- *  NOT a pending output to nag about, so the pill (an "unseen new outputs" badge) must
- *  not count it. The rail's VISIBLE rows (CanvasOutputRail `outputs`) still INCLUDE the
- *  deleted rows (the ledger) — so the pill count and the rail row count legitimately
- *  differ by the number of deleted rows; both derive their kind-filter from isRailKind. */
-export function countOutputs(grouped: GroupedReferencedFiles | undefined): number {
-  return outputRows(grouped).length;
-}
-
-/** The OUTPUT rows themselves (newest first) — the same filter as countOutputs, so
- *  the pill, the agent's snapshot rows and the count can never disagree. */
+/** The OUTPUT rows themselves (newest first): the one filter the pill, the agent's
+ *  snapshot rows and the count all read, so they can never disagree. */
 export function outputRows(grouped: GroupedReferencedFiles | undefined): ReferencedFile[] {
   if (!grouped) return [];
   return (grouped.written ?? []).filter((f) => isRailKind(f.kind) && !f.deleted);
@@ -191,11 +146,6 @@ export function groupArtifacts(artifacts: SessionArtifact[] | undefined, session
   const written = (artifacts ?? []).map((a) => toReferencedFile(a, sessionId));
   written.sort((a, b) => b.firstSeen - a.firstSeen);
   return { written };
-}
-
-/** Output count of ANY tab, from its session's cached rows (the store). */
-export function countStoredOutputs(tabId: string): number {
-  return storedOutputRows(tabId).length;
 }
 
 /** Output rows of ANY tab, from its session's cached rows. The store replaces a

@@ -11,13 +11,12 @@
  *   optional panel below (a diff). The name never wraps and never shrinks
  *   (`whitespace-nowrap shrink-0`) unless `nameCanCut` (a commit subject, which is not
  *   a file name); only the grey folder truncates, with the full path on hover.
- * - `ItemSection`: a title line between groups of rows in one box (COMMITS).
  *
  * - `FileItemRow`: a file as that row — the name a link, the row opens it in the
  *   Canvas, Copy path right after the folder (products, run documents).
  * - `shortFolder`: a folder cut in the middle ("~/.swarm-ai/…/2-understanding").
  *
- * @exports ItemBox, ItemRow, ItemSection, FileItemRow, ITEM_ACTION, shortFolder
+ * @exports ItemBox, ItemRow, FileItemRow, ITEM_ACTION, shortFolder
  */
 import { useContext, useState, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -50,10 +49,6 @@ export function ItemBox({ title, tail, children, footer, testId }: {
       {footer}
     </div>
   );
-}
-
-export function ItemSection({ title, testId }: { title: ReactNode; testId?: string }) {
-  return <li data-testid={testId} className={`${TITLE} bg-[var(--color-hover)]/40`}>{title}</li>;
 }
 
 export interface ItemRowProps {

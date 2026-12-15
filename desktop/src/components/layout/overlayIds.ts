@@ -53,13 +53,3 @@ export const OVERLAY_IDS = [
 /** The id of a registered fullscreen surface — a closed union, so a typo
  *  (`openOverlay('histroy')`) is a COMPILE ERROR, not a silent null-render. */
 export type OverlayId = (typeof OVERLAY_IDS)[number];
-
-/** Runtime membership test / type guard for `OverlayId`. Use at any boundary where
- *  an id arrives as a raw `string` (e.g. a persisted value, a URL param) and must
- *  be narrowed before use. NOTE: the `swarm:show-<id>` event path does NOT need
- *  this — its listeners are bound only to ALL_SHOW_EVENTS, so its sliced id is
- *  always a registered id (guarding it would be dead code for an impossible state,
- *  PIT77). */
-export function isOverlayId(x: string): x is OverlayId {
-  return (OVERLAY_IDS as readonly string[]).includes(x);
-}

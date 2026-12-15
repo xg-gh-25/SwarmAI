@@ -145,21 +145,6 @@ describe('ToDos Service', () => {
       expect(api.get).toHaveBeenCalledWith('/todos');
     });
 
-    it('get should call GET /todos/{id}', async () => {
-      const mockData = {
-        id: 'todo-1', workspace_id: 'ws-1', title: 'Test',
-        source_type: 'manual', status: 'pending', priority: 'none',
-        created_at: '2025-01-01T00:00:00Z', updated_at: '2025-01-01T00:00:00Z',
-      };
-      vi.mocked(api.get).mockResolvedValue({ data: mockData });
-
-      const result = await todosService.get('todo-1');
-
-      expect(api.get).toHaveBeenCalledWith('/todos/todo-1');
-      expect(result.id).toBe('todo-1');
-      expect(result.workspaceId).toBe('ws-1');
-    });
-
     it('create should call POST /todos with snake_case body', async () => {
       const mockResponse = {
         id: 'todo-new', workspace_id: 'ws-1', title: 'New',
@@ -199,14 +184,6 @@ describe('ToDos Service', () => {
       await todosService.delete('todo-1');
 
       expect(api.delete).toHaveBeenCalledWith('/todos/todo-1');
-    });
-
-    it('convertToTask should call POST /todos/{id}/convert-to-task', async () => {
-      vi.mocked(api.post).mockResolvedValue({ data: { id: 'task-1' } });
-
-      await todosService.convertToTask('todo-1');
-
-      expect(api.post).toHaveBeenCalledWith('/todos/todo-1/convert-to-task');
     });
   });
 });

@@ -519,7 +519,7 @@ cmd_deploy() {
         if echo "$changed_files" | grep -qE '^backend/|^scripts/'; then
             needs_backend=true
         fi
-        if echo "$changed_files" | grep -qE '^desktop/src/|^desktop/index.html|^desktop/tailwind'; then
+        if echo "$changed_files" | grep -qE '^desktop/src/|^desktop/index.html'; then
             needs_frontend=true
         fi
 
@@ -530,7 +530,7 @@ cmd_deploy() {
         if [ -n "$(_deploy_dirty_files backend scripts)" ]; then
             needs_backend=true
         fi
-        if [ -n "$(_deploy_dirty_files desktop/src desktop/index.html desktop/tailwind.config.js)" ]; then
+        if [ -n "$(_deploy_dirty_files desktop/src desktop/index.html)" ]; then
             needs_frontend=true
         fi
 
@@ -568,7 +568,7 @@ cmd_deploy() {
     # daemon's .version (whose format the app also parses, so it is left alone).
     local dirty_paths=()
     [ "$needs_backend" = true ] && dirty_paths+=(backend scripts)
-    [ "$needs_frontend" = true ] && dirty_paths+=(desktop/src desktop/index.html desktop/tailwind.config.js)
+    [ "$needs_frontend" = true ] && dirty_paths+=(desktop/src desktop/index.html)
     local dirty
     dirty=$(_deploy_dirty_files "${dirty_paths[@]}")
     if [ -n "$dirty" ]; then

@@ -109,26 +109,6 @@ export function addTerminalText(prev: UnifiedAttachment[], text: string, cwd: st
   return next;
 }
 
-/** *existing* followed by *incoming*, at most *max* items, with every terminal chip
- *  folded into ONE (the first one's place). The terminal chip always survives the
- *  limit — a file past it is dropped instead — so merging a queued message with a
- *  new send never loses terminal output. */
-export function mergeTerminalAttachments(existing: UnifiedAttachment[],
-                                         incoming: UnifiedAttachment[],
-                                         max: number): UnifiedAttachment[] {
-  const all = [...existing, ...incoming];
-  const chips = all.filter(isTerminalAttachment);
-  const merged = chips.length > 1
-    ? build(chips[0].id, chips.flatMap(piecesOf), chips.some((c) => !!c.terminal?.truncated))
-    : chips[0];
-  const files = all.filter((a) => !isTerminalAttachment(a));
-  if (!merged) return files.slice(0, max);
-  const keptFiles = files.slice(0, max - 1);
-  const filesBefore = all.slice(0, all.indexOf(chips[0])).filter((a) => !isTerminalAttachment(a)).length;
-  const at = Math.min(filesBefore, keptFiles.length);
-  return [...keptFiles.slice(0, at), merged, ...keptFiles.slice(at)];
-}
-
 /** The `terminalContext` of a message: its terminal chip's text (every chip folded,
  *  within the limit); undefined when it has none. */
 export function terminalContextOf(attachments: UnifiedAttachment[] | undefined):

@@ -7,7 +7,7 @@
  *
  * Preserved exports for backward compatibility:
  * - `FileEditorModal`    — Main modal component (default export)
- * - `FileEditorModalProps` / `FileEditorState` — Public interfaces
+ * - `FileEditorModalProps` — Public interface
  * - `detectLanguage()`   — Maps file extensions to highlight.js language names
  * - `isDirtyState()`     — Checks whether content differs from original
  * - `findAllMatches()`   — Case-insensitive search match computation
@@ -46,19 +46,6 @@ export interface FileEditorModalProps {
   /** Called on every content change so parent can track live edits.
    *  Used to preserve content across panel ↔ modal mode switches. */
   onContentChange?: (content: string) => void;
-}
-
-export interface FileEditorState {
-  isOpen: boolean;
-  filePath: string | null;
-  fileName: string | null;
-  workspaceId: string | null;
-  content: string;
-  originalContent: string;
-  isDirty: boolean;
-  language: string;
-  /** Git status of the file, captured at open time from the TreeNode. */
-  gitStatus?: GitStatus;
 }
 
 /**

@@ -14,7 +14,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { AssistantMessageView } from '../AssistantMessageView';
-import { middleEllipsis, shortFolder } from '../TurnCards';
+import { shortFolder } from '../TurnCards';
 import { deriveTurnView } from '../../turnView';
 import { ToastProvider } from '../../../../contexts/ToastContext';
 import { OPEN_FILE_EVENT } from '../../../../components/common/MarkdownRenderer';
@@ -238,14 +238,6 @@ describe('turn_deliverables — what the turn produced', () => {
     expect(name.className).not.toMatch(/truncate|ellipsis/);
   });
 
-  it('keeps the extension when the name is shortened', () => {
-    expect(middleEllipsis('short.md')).toBe('short.md');
-    const s = middleEllipsis('2026-10-18-quarterly-business-review-final-v3.pptx');
-    expect(s.endsWith('.pptx')).toBe(true);
-    expect(s.length).toBe(28);
-    expect(s).toContain('…');
-    expect(middleEllipsis('2026-10-18-review-v3.pptx', 10)).toBe('202…3.pptx');
-  });
 });
 
 describe('display blocks never shape the flow', () => {

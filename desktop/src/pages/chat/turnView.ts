@@ -1264,9 +1264,3 @@ export function stripStageHeading(text: string): string {
   while (i < lines.length && (/^\s*→/.test(lines[i]) || !lines[i].trim())) i += 1;
   return lines.slice(i).join('\n');
 }
-
-// ── Notes ────────────────────────────────────────────────────────────────────
-
-export type NoteUnit = Extract<TurnUnit, { kind: 'note' }>;
-
-

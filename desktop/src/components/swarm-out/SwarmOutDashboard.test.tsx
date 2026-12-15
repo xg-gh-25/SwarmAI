@@ -27,7 +27,7 @@ beforeAll(async () => { await i18n.changeLanguage('zh'); });
 afterAll(async () => { await i18n.changeLanguage('en'); });
 
 vi.mock('../../services/swarmOut', () => ({
-  swarmOutService: { runs: vi.fn(), fleet: vi.fn(), answer: vi.fn(), hives: vi.fn() },
+  swarmOutService: { runs: vi.fn(), fleet: vi.fn(), answer: vi.fn() },
 }));
 const mockAccount = vi.fn();
 vi.mock('../awsAccount/ConnectAccount', () => ({ default: () => <div data-testid="connect-account-flow" /> }));

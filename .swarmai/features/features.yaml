@@ -106,7 +106,6 @@ features:
       - backend/routers/skills.py
       - backend/skills/
       - desktop/src/components/layout/CapabilitiesOverlay.tsx
-      - desktop/src/pages/SkillsPage.tsx
     spec: specs/capabilities-view-6qa4.spec.ts
   - id: chat-tab-draft-nfu9
     title: Each chat tab keeps its own unsent draft

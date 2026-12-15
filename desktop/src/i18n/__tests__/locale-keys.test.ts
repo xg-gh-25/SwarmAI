@@ -90,10 +90,9 @@ describe('locale keys', () => {
 
   it('no dead chat.turn / chat.file keys (dynamic families excepted)', () => {
     const all = sources().join('\n');
-    // reasonCode: backend cause codes (pipeline_stage_events._PLAIN_REASONS); zone.verb:
-    // TurnZones' `chat.turn.zone.verb.${kind}` (turnZones VERBS); run.status: RunLine's
-    // `chat.turn.run.status.${status}` (pipeline_stage_events.RUN_END_STATUSES)
-    const dynamic = /^chat\.turn\.(subAgentStatus|attention\.reasonCode|zone\.verb|run\.status)\./;
+    // zone.verb: TurnZones' `chat.turn.zone.verb.${kind}` (turnZones VERBS); run.status:
+    // RunLine's `chat.turn.run.status.${status}` (pipeline_stage_events.RUN_END_STATUSES)
+    const dynamic = /^chat\.turn\.(subAgentStatus|zone\.verb|run\.status)\./;
     const dead = [...new Set(Object.keys(EN).map((k) => k.replace(/_(one|other)$/, '')))]
       .filter((k) => /^chat\.(turn|file)\./.test(k) && !dynamic.test(k))
       .filter((k) => !all.includes(`'${k}'`) && !all.includes(`"${k}"`) && !all.includes(`\`${k}\``));

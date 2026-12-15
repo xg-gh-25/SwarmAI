@@ -265,5 +265,3 @@ export function FilePreviewModal({ isOpen, onClose, agentId, file, basePath }: F
     </Modal>
   );
 }
-
-export default FilePreviewModal;

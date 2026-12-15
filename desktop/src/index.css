@@ -625,11 +625,6 @@ body {
 }
 
 /* Custom utilities */
-.glass-effect {
-  background: rgba(26, 31, 46, 0.8);
-  backdrop-filter: blur(10px);
-}
-
 /* ── A10 left-nav row-cards (run_1aab916c) ───────────────────────────────────
    The nav is a 150px column of horizontal row-cards grouped by region. Domain
    cards are quiet at rest and use a restrained background/border hover; active
@@ -1085,10 +1080,6 @@ body {
   font-weight: 600;
 }
 
-:root:not(.dark) .glass-effect {
-  background: rgba(255, 255, 255, 0.8);
-}
-
 /* Highlight.js Light Theme - For light UI */
 :root:not(.dark) .hljs {
   background: transparent !important;
@@ -1272,29 +1263,7 @@ body {
   color: #e6edf3;
 }
 
-/* Slide-in animations for immersive chat UI */
-@keyframes slide-in-left {
-  from {
-    transform: translateX(-100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-@keyframes slide-in-top {
-  from {
-    transform: translateY(-100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
+/* Fade-in for immersive chat UI */
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -1302,14 +1271,6 @@ body {
   to {
     opacity: 1;
   }
-}
-
-.animate-slide-in-left {
-  animation: slide-in-left 0.2s ease-out forwards;
-}
-
-.animate-slide-in-top {
-  animation: slide-in-top 0.25s ease-out forwards;
 }
 
 .animate-fade-in {

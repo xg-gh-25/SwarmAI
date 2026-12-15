@@ -16,7 +16,6 @@
  * - ``useTreeData``           — Hook for tree data (fetch-only changes)
  * - ``useSelection``          — Hook for expand/collapse, focus, selection
  * - ``useSearch``             — Hook for search query (keystroke changes)
- * - ``useExplorerContext``    — Convenience hook composing all three
  *
  * Fetching (design workspace-working-location.md v5 §4): the provider lives inside
  * the Workspace overlay's SwarmWS pane, so it fetches when that pane is first shown,
@@ -59,37 +58,6 @@ import type { TreeNode } from '../types';
  *  date-desc heuristic — Gate-1 R2). No mtime/size sort: TreeNode carries no
  *  timestamp field, so those would require a backend tree-API change. */
 export type SortMode = 'default' | 'name-asc' | 'name-desc' | 'git-first';
-
-/** Full explorer state — returned by the convenience useExplorerContext hook. */
-export interface ExplorerState {
-  // Tree data
-  treeData: TreeNode[];
-  isLoading: boolean;
-  error: string | null;
-
-  // Expand/collapse
-  expandedPaths: Set<string>;
-  toggleExpand: (path: string) => void;
-  expandAll: () => void;
-  collapseAll: () => void;
-
-  // Selection
-  selectedPath: string | null;
-  setSelectedPath: (path: string | null) => void;
-
-  // Sort
-  sortMode: SortMode;
-  setSortMode: (mode: SortMode) => void;
-
-  // Search
-  searchQuery: string;
-  setSearchQuery: (query: string) => void;
-  matchedPaths: Set<string>;
-  highlightedPaths: Set<string>;
-
-  // Actions
-  refreshTree: () => void;
-}
 
 /** Persisted to sessionStorage under key "swarmws-explorer-state". */
 export interface ExplorerSessionState {
@@ -755,29 +723,4 @@ export function useSearch(): SearchContextValue {
   const ctx = useContext(SearchContext);
   if (!ctx) throw new Error('useSearch must be used within an ExplorerProvider');
   return ctx;
-}
-
-/** Safe variant of useSearch that returns null when outside ExplorerProvider.
- *  Returns null instead of throwing when the provider is not in the tree. */
-export function useSearchSafe(): SearchContextValue | null {
-  return useContext(SearchContext) ?? null;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Convenience hook (composes all three sub-contexts)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Convenience hook that composes all three sub-contexts into a single ExplorerState.
- *  Use individual hooks (useTreeData, useSelection, useSearch) in
- *  performance-sensitive components to avoid unnecessary re-renders. */
-export function useExplorerContext(): ExplorerState {
-  const tree = useTreeData();
-  const selection = useSelection();
-  const search = useSearch();
-
-  return {
-    ...tree,
-    ...selection,
-    ...search,
-  };
 }

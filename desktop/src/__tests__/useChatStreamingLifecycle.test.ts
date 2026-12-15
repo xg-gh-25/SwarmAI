@@ -31,7 +31,7 @@
  *     removes 404 sessions and keeps network errors, graceful degradation on
  *     quota exceeded
  *
- *   - Fix 7: MAX_OPEN_TABS guard — unified hook enforces the 5-tab ceiling,
+ *   - Fix 7: MAX_TABS_HARD_CEILING guard — unified hook enforces the 5-tab ceiling,
  *     tab creation re-enabled after close
  *   - Fix 8: Tab status indicators — updateTabStatus syncs unified Tab_Map
  *     tabStatuses useState, guard skips re-render on same status, tab status
@@ -62,7 +62,7 @@ import {
   RECOVERY_EXHAUSTED_NOTICE_ID,
 } from '../hooks/useChatStreamingLifecycle';
 import { tabNoticeStore } from '../stores/tabNoticeStore';
-import { MAX_OPEN_TABS } from '../hooks/useUnifiedTabState';
+import { MAX_TABS_HARD_CEILING } from '../hooks/useUnifiedTabState';
 // UnifiedTab type removed — not directly referenced in tests
 import type { TabStatus } from '../hooks/useUnifiedTabState';
 import type {
@@ -2599,20 +2599,20 @@ describe('Fix 5: cleanupStalePendingEntries', () => {
 
 
 // ---------------------------------------------------------------------------
-// Fix 7: Tab limit enforcement (MAX_OPEN_TABS guard)
+// Fix 7: Tab limit enforcement (MAX_TABS_HARD_CEILING guard)
 // ---------------------------------------------------------------------------
 
 describe('Fix 7: Tab limit enforcement', () => {
   beforeEach(() => {
     resetTestState();
   });
-  describe('MAX_OPEN_TABS constant', () => {
+  describe('MAX_TABS_HARD_CEILING constant', () => {
     it('is 5 (hard ceiling, deprecated alias for MAX_TABS_HARD_CEILING)', () => {
-      expect(MAX_OPEN_TABS).toBe(5);
+      expect(MAX_TABS_HARD_CEILING).toBe(5);
     });
   });
 
-  describe('initTabState respects MAX_OPEN_TABS', () => {
+  describe('initTabState respects MAX_TABS_HARD_CEILING', () => {
     it('creates a tab when below the limit', () => {
       renderHook(() =>
         useChatStreamingLifecycle(createMockDeps()),
@@ -2628,20 +2628,20 @@ describe('Fix 7: Tab limit enforcement', () => {
       expect(testTabMap.size).toBe(1);
     });
 
-    it('allows creating up to MAX_OPEN_TABS tabs', () => {
+    it('allows creating up to MAX_TABS_HARD_CEILING tabs', () => {
       renderHook(() =>
         useChatStreamingLifecycle(createMockDeps()),
       );
 
       // Tab limit enforcement is now in useUnifiedTabState.
-      // This test verifies the map can hold MAX_OPEN_TABS entries.
+      // This test verifies the map can hold MAX_TABS_HARD_CEILING entries.
       act(() => {
-        for (let i = 0; i < MAX_OPEN_TABS; i++) {
+        for (let i = 0; i < MAX_TABS_HARD_CEILING; i++) {
           initTestTab(`tab-${i}`);
         }
       });
 
-      expect(testTabMap.size).toBe(MAX_OPEN_TABS);
+      expect(testTabMap.size).toBe(MAX_TABS_HARD_CEILING);
     });
   });
 
@@ -2651,21 +2651,21 @@ describe('Fix 7: Tab limit enforcement', () => {
         useChatStreamingLifecycle(createMockDeps()),
       );
 
-      // Fill to MAX_OPEN_TABS
+      // Fill to MAX_TABS_HARD_CEILING
       act(() => {
-        for (let i = 0; i < MAX_OPEN_TABS; i++) {
+        for (let i = 0; i < MAX_TABS_HARD_CEILING; i++) {
           initTestTab(`tab-${i}`);
         }
       });
 
-      expect(testTabMap.size).toBe(MAX_OPEN_TABS);
+      expect(testTabMap.size).toBe(MAX_TABS_HARD_CEILING);
 
       // Close one tab (cleanup is now unified hook's responsibility)
       act(() => {
         testTabMap.delete('tab-0');
       });
 
-      expect(testTabMap.size).toBe(MAX_OPEN_TABS - 1);
+      expect(testTabMap.size).toBe(MAX_TABS_HARD_CEILING - 1);
 
       // Now creating a new tab should succeed
       act(() => {
@@ -2673,7 +2673,7 @@ describe('Fix 7: Tab limit enforcement', () => {
       });
 
       expect(testTabMap.has('tab-new')).toBe(true);
-      expect(testTabMap.size).toBe(MAX_OPEN_TABS);
+      expect(testTabMap.size).toBe(MAX_TABS_HARD_CEILING);
     });
   });
 

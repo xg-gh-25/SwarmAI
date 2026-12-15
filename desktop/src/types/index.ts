@@ -8,9 +8,7 @@
  * - ``SIZE_LIMITS``         — Per-type maximum file size in bytes
  * - ``SIZE_THRESHOLD``      — Text size threshold for inline vs path_hint delivery
  * - ``MAX_ATTACHMENTS``     — Maximum attachments per message (10)
- * - ``SUPPORTED_FILE_TYPES``— Recognized MIME types and file extensions
  * - ``FileAttachment``      — (deprecated) Legacy attachment type, use UnifiedAttachment
- * - ``FILE_SIZE_LIMITS``    — (deprecated) Alias for SIZE_LIMITS
  *
  * Also exports interfaces for agents, chat sessions, messages, content blocks,
  * workspaces, plugins, channels, tasks, projects, and various API types.
@@ -110,82 +108,7 @@ export interface SkillHealth {
   // rendered as a count on a card (R30#4). null when the skill has never been used.
   invocation_count: number | null;
 }
-export type SkillHealthMap = Record<string, SkillHealth>;  // keyed by folderName
-
-export interface SkillCreateRequest {
-  folderName: string;
-  name: string;
-  description: string;
-  content: string;
-}
-
-
-
-// MCP Server Types
-export interface MCPServer {
-  id: string;
-  name: string;
-  description?: string;
-  connectionType: 'stdio' | 'sse' | 'http';
-  config: Record<string, unknown>;
-  allowedTools?: string[];
-  rejectedTools?: string[];
-  endpoint?: string;
-  version?: string;
-  // Source tracking
-  sourceType: 'user' | 'plugin' | 'marketplace' | 'system';
-  isSystem: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface MCPServerCreateRequest {
-  name: string;
-  description?: string;
-  connectionType: 'stdio' | 'sse' | 'http';
-  config: Record<string, unknown>;
-  allowedTools?: string[];
-  rejectedTools?: string[];
-}
-
-export interface MCPServerUpdateRequest extends Partial<MCPServerCreateRequest> {}
-
-// MCP Catalog Types (Optional MCP servers users can install)
-export interface MCPCatalogEnvField {
-  key: string;
-  label: string;
-  placeholder?: string;
-  secret?: boolean;
-  default?: string;
-}
-
-export interface MCPCatalogPreset {
-  label: string;
-  env: Record<string, string>;
-  setup_hint: string;
-}
-
-export interface MCPCatalogEntry {
-  id: string;
-  name: string;
-  description: string;
-  connection_type: 'stdio' | 'sse' | 'http';
-  category: string;
-  package: string;
-  runtime?: string;
-  config: Record<string, unknown>;
-  required_env: MCPCatalogEnvField[];
-  optional_env: MCPCatalogEnvField[];
-  presets: Record<string, MCPCatalogPreset>;
-  setup_command?: string | null;
-  setup_docs_url?: string;
-  installed: boolean;
-}
-
-export interface MCPCatalogInstallRequest {
-  catalog_id: string;
-  env: Record<string, string>;
-}
+export type SkillHealthMap = Record<string, SkillHealth>;
 
 // Chat/Message Types
 export interface ChatSession {
@@ -343,12 +266,6 @@ export interface EscalationContent {
   resolution?: string;
 }
 
-export interface TodoItem {
-  content: string;
-  status: 'pending' | 'in_progress' | 'completed';
-  activeForm: string;
-}
-
 /**
  * A pipeline stage that run.json records as finished — written by the BACKEND
  * (backend/core/pipeline_stage_events.py) when an artifact_cli call returns, never
@@ -461,10 +378,10 @@ export type PipelineAttentionItem =
   | { kind: 'assumption'; id: string | null; statement: string | null }
   | { kind: 'gate'; name: string; verdict: string; detail: string | null }
   /** The run's change is not on main. `reasons`: the not-landed reason. */
-  | { kind: 'not_landed'; reasons: string[]; reasonCodes?: (string | null)[]; detail?: string }
+  | { kind: 'not_landed'; reasons: string[]; detail?: string }
   /** Older blocks only (before 2026-10-26, when the pipeline still gave a push verdict):
    *  rendered as its reasons, with no verdict heading. */
-  | { kind: 'not_push_ready'; reasons: string[]; reasonCodes?: (string | null)[]; detail?: string };
+  | { kind: 'not_push_ready'; reasons: string[]; detail?: string };
 
 /** What in a run needs the user — written by the BACKEND with the DELIVER row
  *  (pipeline_stage_events.attention_block); absent when nothing does. */
@@ -831,43 +748,6 @@ export interface UnifiedAttachment {
   terminal?: { cwd: string; lines: number; truncated: boolean; pieces?: { cwd: string; text: string }[] };
 }
 
-/** @deprecated Use UnifiedAttachment instead. Kept for backward compatibility. */
-export interface FileAttachment {
-  id: string;
-  file: File;
-  name: string;
-  type: AttachmentType;
-  size: number;
-  preview?: string;
-  base64?: string;
-  mediaType: string;
-  error?: string;
-  isLoading: boolean;
-}
-
-// Multimodal Content Block Types for API
-export interface ImageSourceBase64 {
-  type: 'base64';
-  media_type: string;
-  data: string;
-}
-
-export interface ImageContentBlock {
-  type: 'image';
-  source: ImageSourceBase64;
-}
-
-export interface DocumentSourceBase64 {
-  type: 'base64';
-  media_type: string;
-  data: string;
-}
-
-export interface DocumentContentBlock {
-  type: 'document';
-  source: DocumentSourceBase64;
-}
-
 // ============== Attachment Size Limits ==============
 
 /** Per-type maximum file size in bytes. */
@@ -882,61 +762,11 @@ export const SIZE_LIMITS = {
   terminal: 64 * 1024,           // terminal output: never a file; cut to 16000 chars (utils/terminalAttachment)
 } as const;
 
-/** @deprecated Use SIZE_LIMITS instead. */
-export const FILE_SIZE_LIMITS = SIZE_LIMITS;
-
 /** Text files above this threshold use path_hint instead of inline_text. */
 export const SIZE_THRESHOLD = 50 * 1024; // 50KB
 
 /** Maximum number of attachments per message. */
 export const MAX_ATTACHMENTS = 10;
-
-// ============== Supported File Types ==============
-
-/**
- * Recognized MIME types and file extensions for attachment classification.
- * Extensions cover common code, config, data, and document formats.
- */
-export const SUPPORTED_FILE_TYPES = {
-  image: ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'image/bmp', 'image/tiff', 'image/heic', 'image/heif'],
-  pdf: ['application/pdf'],
-  document: [
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',        // .docx
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',              // .xlsx
-    'application/vnd.openxmlformats-officedocument.presentationml.presentation',      // .pptx
-    'application/msword',                                                              // .doc
-    'application/vnd.ms-excel',                                                        // .xls
-    'application/vnd.ms-powerpoint',                                                   // .ppt
-    'application/rtf',                                                                 // .rtf
-  ],
-  audio: ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/flac', 'audio/aac', 'audio/webm'],
-  video: ['video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/x-matroska', 'video/webm', 'video/mpeg'],
-  text: ['text/plain', 'text/html', 'text/markdown', 'application/json', 'application/xml'],
-  csv: ['text/csv', 'application/csv'],
-  /** Recognized code/config file extensions (classified as 'text'). */
-  codeExtensions: [
-    '.py', '.ts', '.tsx', '.js', '.jsx',
-    '.rs', '.go', '.java', '.c', '.cpp', '.h', '.rb', '.sh',
-    '.md', '.txt', '.log', '.env', '.cfg', '.ini', '.conf',
-    '.json', '.yaml', '.yml', '.toml',
-    '.sql', '.html', '.css', '.scss', '.xml',
-    '.kt', '.swift', '.r', '.lua', '.pl', '.php',
-    '.dart', '.scala', '.zig', '.tf', '.hcl',
-    '.proto', '.graphql', '.gql',
-  ],
-  /** Recognized image file extensions. */
-  imageExtensions: ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.tiff', '.tif', '.ico', '.heic', '.heif'],
-  /** Recognized PDF extensions. */
-  pdfExtensions: ['.pdf'],
-  /** Recognized Office document extensions (classified as 'document'). */
-  documentExtensions: ['.docx', '.xlsx', '.pptx', '.doc', '.xls', '.ppt', '.rtf', '.odt', '.ods', '.odp'],
-  /** Recognized audio extensions. */
-  audioExtensions: ['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac', '.wma', '.opus', '.weba'],
-  /** Recognized video extensions. */
-  videoExtensions: ['.mp4', '.mov', '.avi', '.mkv', '.webm', '.mpeg', '.mpg', '.wmv', '.flv', '.3gp', '.m4v'],
-  /** Recognized data file extensions (classified as 'csv'). */
-  csvExtensions: ['.csv'],
-} as const;
 
 /** Compaction guard event from the backend compaction amnesia loop detector. */
 export interface CompactionGuardEvent {
@@ -1103,19 +933,6 @@ export interface PermissionResponse {
   feedback?: string;
 }
 
-// API Response Types
-export interface ApiResponse<T> {
-  data: T;
-  message?: string;
-}
-
-export interface PaginatedResponse<T> {
-  data: T[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
-
 // Error Types
 export interface ErrorResponse {
   code: string;
@@ -1125,31 +942,9 @@ export interface ErrorResponse {
   requestId?: string;
 }
 
-export interface ValidationErrorField {
-  field: string;
-  error: string;
-}
-
-export interface ValidationErrorResponse extends ErrorResponse {
-  code: 'VALIDATION_FAILED';
-  fields: ValidationErrorField[];
-}
-
 export interface RateLimitErrorResponse extends ErrorResponse {
   code: 'RATE_LIMIT_EXCEEDED';
   retryAfter: number;
-}
-
-export interface PolicyViolationDetail {
-  entityType: string;
-  entityId: string;
-  message: string;
-  suggestedAction: string;
-}
-
-export interface PolicyViolationErrorResponse extends ErrorResponse {
-  code: 'POLICY_VIOLATION';
-  policyViolations: PolicyViolationDetail[];
 }
 
 // Error code constants
@@ -1180,30 +975,6 @@ export const ErrorCodes = {
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
   DATABASE_UNAVAILABLE: 'DATABASE_UNAVAILABLE',
 } as const;
-
-export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
-
-// Loading State Types
-export type LoadingState = 'idle' | 'loading' | 'success' | 'error';
-
-export interface LoadingStateInfo {
-  state: LoadingState;
-  error?: ErrorResponse;
-}
-
-// Workspace File Browser Types
-export interface WorkspaceFile {
-  name: string;
-  type: 'file' | 'directory';
-  size: number;
-  modified: string;
-}
-
-export interface WorkspaceListResponse {
-  files: WorkspaceFile[];
-  currentPath: string;
-  parentPath: string | null;
-}
 
 export interface WorkspaceFileContent {
   content: string;
@@ -1238,30 +1009,6 @@ export interface Marketplace {
   cachedPlugins: AvailablePlugin[];
   createdAt: string;
   updatedAt: string;
-}
-
-export interface MarketplaceCreateRequest {
-  name: string;
-  description?: string;
-  type: 'git' | 'http' | 'local';
-  url: string;
-  branch?: string;
-}
-
-export interface MarketplaceUpdateRequest {
-  name?: string;
-  description?: string;
-  url?: string;
-  branch?: string;
-}
-
-export interface MarketplaceSyncResponse {
-  marketplaceId: string;
-  marketplaceName: string;
-  isMarketplace: boolean;
-  pluginsFound: number;
-  plugins: AvailablePlugin[];
-  syncedAt: string;
 }
 
 // ============== Plugin Types ==============
@@ -1358,33 +1105,6 @@ export interface ChannelStatusResponse {
   errorMessage?: string;
 }
 
-export interface ChannelSession {
-  id: string;
-  channelId: string;
-  externalChatId: string;
-  externalSenderId?: string;
-  externalThreadId?: string;
-  sessionId: string;
-  senderDisplayName?: string;
-  messageCount: number;
-  lastMessageAt?: string;
-  createdAt: string;
-}
-
-export interface ChannelTypeInfo {
-  id: string;
-  label: string;
-  description: string;
-  configFields: {
-    key: string;
-    label: string;
-    type: string;
-    required: boolean;
-    options?: string[];
-  }[];
-  available: boolean;
-}
-
 // ============== Task Types ==============
 
 export type TaskStatus = 'draft' | 'wip' | 'blocked' | 'completed' | 'cancelled';
@@ -1410,87 +1130,6 @@ export interface Task {
   reviewRequired: boolean;
   /** Always null in initial release — risk-assessment deferred. */
   reviewRiskLevel: string | null;
-}
-
-export interface TaskCreateRequest {
-  agentId: string;
-  message?: string;
-  content?: ContentBlock[];
-  enableSkills?: boolean;
-  enableMcp?: boolean;
-  addDirs?: string[];
-}
-
-export interface TaskMessageRequest {
-  message?: string;
-  content?: ContentBlock[];
-}
-
-export interface RunningTaskCount {
-  count: number;
-}
-
-// ============== Swarm Workspace Types ==============
-
-// ============== Workspace Config Types (Single-Workspace Model) ==============
-
-/** Workspace configuration for the singleton SwarmWS. */
-export interface WorkspaceConfig {
-  id: string;
-  name: string;
-  filePath: string;
-  icon?: string;
-  context?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/** Request to update the singleton workspace config. */
-export interface WorkspaceConfigUpdateRequest {
-  icon?: string;
-  context?: string;
-}
-
-// ============== Project Types ==============
-
-/** Project metadata from .project.json (Cadence 2 enriched). */
-export interface Project {
-  id: string;
-  name: string;
-  description: string;
-  path: string;
-  createdAt: string;
-  updatedAt: string;
-  status: 'active' | 'archived' | 'completed';
-  priority?: 'low' | 'medium' | 'high' | 'critical';
-  tags: string[];
-  schemaVersion: string;
-  version: number;
-  contextL0?: string;
-  contextL1?: string;
-}
-
-/** A single entry in the project update history. */
-export interface ProjectHistoryEntry {
-  version: number;
-  timestamp: string;
-  action: string;
-  changes: Record<string, { from: unknown; to: unknown }>;
-  source: 'user' | 'agent' | 'system' | 'migration';
-}
-
-/** Request to create a new project. */
-export interface ProjectCreateRequest {
-  name: string;
-}
-
-/** Request to update a project. */
-export interface ProjectUpdateRequest {
-  name?: string;
-  description?: string;
-  status?: 'active' | 'archived' | 'completed';
-  tags?: string[];
-  priority?: 'low' | 'medium' | 'high' | 'critical' | null;
 }
 
 // ============== Workspace Explorer Types (Cadence 3) ==============
@@ -1539,47 +1178,6 @@ export interface TreeNode {
   changedCount?: number;
   /** A dot entry in a repo location: hidden unless the user shows hidden items. */
   hidden?: boolean;
-}
-
-
-// Context Assembly Preview Types (SwarmWS Intelligence)
-
-/** A single layer in the context assembly preview. */
-export interface ContextLayer {
-  layerNumber: number;
-  name: string;
-  sourcePath: string;  // workspace-relative, never absolute
-  tokenCount: number;
-  contentPreview: string;
-  truncated: boolean;
-  truncationStage: number;
-}
-
-/** Full context assembly preview response. */
-export interface ContextPreview {
-  projectId: string;
-  threadId: string | null;
-  layers: ContextLayer[];
-  totalTokenCount: number;
-  budgetExceeded: boolean;
-  tokenBudget: number;
-  truncationSummary: string;
-  etag: string;
-}
-
-/** Thread binding request. */
-export interface ThreadBindRequest {
-  taskId?: string;
-  todoId?: string;
-  mode: 'replace' | 'add';
-}
-
-/** Thread binding response. */
-export interface ThreadBindResponse {
-  threadId: string;
-  taskId: string | null;
-  todoId: string | null;
-  contextVersion: number;
 }
 
 // ============== System Prompt Metadata Types ==============
@@ -1802,13 +1400,6 @@ export interface RateLimitEntry {
   expiresAt: number;
   retryAfterSec: number;
 }
-
-// ============== Validation Error Display Types ==============
-
-export interface FieldErrorMap {
-  [fieldName: string]: string;
-}
-
 
 
 // ============== Todo Types (canonical Todo entity) ==============

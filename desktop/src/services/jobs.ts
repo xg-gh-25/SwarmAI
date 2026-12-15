@@ -120,15 +120,6 @@ export function jobToRosterRow(j: Record<string, unknown>): JobRosterRow {
 }
 
 export const jobsService = {
-  /**
-   * Fetch all scheduled jobs with their status. Returns [] on shape surprise —
-   * the sidebar must never crash on this.
-   */
-  async fetchJobs(): Promise<JobStatus[]> {
-    const response = await api.get<Record<string, unknown>[]>('/jobs/');
-    const rows = Array.isArray(response.data) ? response.data : [];
-    return rows.map(jobToCamelCase);
-  },
 
   /** Full roster (all fields) for the Jobs & Runs overlay. [] on shape surprise. */
   async fetchRoster(): Promise<JobRosterRow[]> {

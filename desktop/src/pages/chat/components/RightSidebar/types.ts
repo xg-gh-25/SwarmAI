@@ -1,13 +1,11 @@
 /**
  * Shared types for the surviving RightSidebar bits after SwarmRadar was removed
- * (2026-08-02). The Radar shell + its sections are gone; these types now back the
- * ChatHeader AlertsPill (attention queue) and the History overlay.
+ * (2026-08-02). The Radar shell + its sections are gone; these types now back
+ * drag-to-chat, the recent-artifact entry and the History overlay.
  *
  * Key exports:
  * - ``DropPayload``       — Union type for drag-to-chat data transfer payloads
  * - ``RadarArtifact``     — Git-derived recently modified file entry
- * - ``AttentionItem``     — the 🔔 attention queue (AlertsPill)
- * - ``RunningPipeline``   — in-flight pipeline entry (attention queue)
  * - ``HistoryViewProps``  — Props for the History mode session browser
  */
 
@@ -26,74 +24,6 @@ export type DropPayload =
   | { type: 'file'; path: string; name: string }
   | { type: 'radar-todo'; id: string; title: string; context?: string }
   | { type: 'radar-artifact'; path: string; title: string };
-
-// ---------------------------------------------------------------------------
-// Artifact model (frontend representation of git-derived file entry)
-// ---------------------------------------------------------------------------
-
-/** A recently modified file in the workspace git tree. */
-export interface RadarArtifact {
-  path: string;
-  title: string;
-  type: 'code' | 'document' | 'config' | 'image' | 'other';
-  modifiedAt: string;
-}
-
-// ---------------------------------------------------------------------------
-// Attention queue (🔔 需要你) — Run 1 redesign
-// ---------------------------------------------------------------------------
-
-/**
- * One item in the 🔔 "需要你" attention queue. Discriminated on ``kind``.
- * The queue aggregates the three signals that genuinely need the user to act:
- * a paused pipeline (blocked on a decision), a failing scheduled job, or a
- * background tab waiting on an AskUserQuestion.
- *
- * Click semantics differ by kind (dispatched in AttentionSection):
- * - ``paused`` / ``job`` → inject a message into the current chat input (onItemClick)
- * - ``waiting`` → switch to the waiting tab (onSelectTab); the question lives there.
- */
-export type AttentionItem =
-  | {
-      kind: 'paused';
-      /** Pipeline run id (run_xxxx) — used to build the resume message. */
-      id: string;
-      /** Human-readable requirement (already truncated by backend). */
-      title: string;
-      project: string;
-      /** Stage where it paused (e.g. "build"). */
-      stage: string;
-      /** WHY the run needs the user (the run's own reason). */
-      reason: string;
-    }
-  | {
-      kind: 'job';
-      /** Job id. */
-      id: string;
-      /** Job display name. */
-      title: string;
-      /** Consecutive failure count (>0). */
-      failures: number;
-      /** WHY it failed — most recent error/summary (backend last_error), or null. */
-      lastError?: string | null;
-    }
-  | {
-      kind: 'waiting';
-      /** The tab id to switch to (onSelectTab). NOT the session id. */
-      id: string;
-      /** Tab title / session label. */
-      title: string;
-      /** Short label of what it's asking (first question header, if any). */
-      question: string;
-    };
-
-/** A running pipeline, shown in the bottom FYI bar (read-only, not clickable). */
-export interface RunningPipeline {
-  id: string;
-  title: string;
-  project: string;
-  stage: string;
-}
 
 // ---------------------------------------------------------------------------
 // Component prop interfaces
@@ -135,4 +65,3 @@ export interface HistoryViewProps {
   /** The session id currently shown in the preview pane — highlights its row. */
   selectedSessionId?: string;
 }
-

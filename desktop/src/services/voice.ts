@@ -8,11 +8,6 @@
 
 import { getApiBaseUrl } from './tauri';
 
-/** Available voice information per language */
-export interface VoiceInfo {
-  voices: Record<string, [string, string]>; // language → [voice_id, engine]
-}
-
 /**
  * Synthesize text to MP3 audio via Amazon Polly.
  *
@@ -44,20 +39,4 @@ export async function synthesizeSpeech(
   }
 
   return response.arrayBuffer();
-}
-
-/**
- * Get available TTS voices per language.
- *
- * @returns Voice map: { voices: { "en-US": ["Matthew", "neural"], ... } }
- */
-export async function getVoices(): Promise<VoiceInfo> {
-  const apiBase = getApiBaseUrl();
-  const response = await fetch(`${apiBase}/api/voice/voices`);
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch voices (${response.status})`);
-  }
-
-  return response.json();
 }

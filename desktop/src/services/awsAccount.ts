@@ -239,23 +239,11 @@ export const awsAccountService = {
   async elasticStatus(): Promise<ElasticStatus> {
     return (await api.get<ElasticStatus>('/hive/elastic')).data;
   },
-  /** refused (409, with the reason) before anything is created; otherwise it is built in the background */
-  async enableElastic(): Promise<{ id: string; status: string }> {
-    return (await api.post<{ id: string; status: string }>('/hive/elastic', null)).data;
-  },
-  /** update its image to this SwarmAI's version (the size is sent again every time) */
-  async updateElastic(id: string): Promise<{ id: string; status: string; version: string }> {
-    return (await api.post<{ id: string; status: string; version: string }>(
-      `/hive/elastic/${encodeURIComponent(id)}/update`, null)).data;
-  },
   /** the person's Elastic Workers switch (Swarm Out › settings, the first-run step): on keeps
    *  it on standby (with the account chosen in the old multi-account mode) and starts a round
    *  now; off records it before anything else and turns off a runtime that exists */
   async setElasticStandby(on: boolean, accountRef?: string): Promise<{ standby: boolean }> {
     return (await api.put<{ standby: boolean }>('/hive/elastic/standby',
       accountRef ? { on, account_ref: accountRef } : { on })).data;
-  },
-  async disableElastic(id: string): Promise<{ id: string; status: string }> {
-    return (await api.delete<{ id: string; status: string }>(`/hive/elastic/${encodeURIComponent(id)}`)).data;
   },
 };

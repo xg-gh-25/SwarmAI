@@ -3,22 +3,11 @@
     "connectingToBackend": "Waking up your SwarmAI...",
     "databaseInitialized": "Database initialized",
     "swarmAgentReady": "SwarmAgent ready",
-    "channelGatewayStarted": "Channel gateway started",
-    "systemSkillsBound": "{{count}} system skills bound",
-    "systemMcpServersBound": "{{count}} system MCP servers bound",
     "swarmWorkspaceInitialized": "Swarm Workspace initialized",
-    "swarmWorkspacePath": "{{path}}",
-    "swarmWorkspaceNotReady": "Swarm Workspace not ready",
     "initializationFailed": "Initialization failed",
-    "databaseError": "Database error: {{error}}",
-    "agentNotReady": "SwarmAgent not ready",
-    "channelGatewayNotRunning": "Channel gateway not running",
     "waitingForReady": "Almost there...",
     "waitingForAgent": "Waiting for SwarmAgent to be ready...",
-    "waitingForWorkspace": "Waiting for SwarmWorkspace to be ready...",
     "initializationTimeout": "Initialization timed out after {{seconds}} seconds",
-    "agentInitFailed": "SwarmAgent initialization failed",
-    "workspaceInitFailed": "SwarmWorkspace initialization failed",
     "checkLogsAt": "Please check the logs at:",
     "notResponding": "Backend service is not responding ({{base}}, {{attempts}} attempts with no reply)."
   },
@@ -33,60 +22,33 @@
       "close": "Close",
       "refresh": "Refresh",
       "create": "Create",
-      "install": "Install",
-      "uninstall": "Uninstall",
       "sync": "Sync",
       "upload": "Upload",
-      "download": "Download",
-      "search": "Search",
       "clear": "Clear",
       "retry": "Retry",
-      "send": "Send",
-      "stop": "Stop",
       "saving": "Saving...",
       "creating": "Creating...",
       "saveChanges": "Save Changes",
       "ok": "OK"
     },
     "status": {
-      "active": "Active",
-      "inactive": "Inactive",
       "loading": "Loading...",
-      "saving": "Saving...",
-      "error": "Error",
-      "success": "Success",
-      "running": "Running",
-      "stopped": "Stopped",
-      "installed": "Installed",
-      "configured": "Configured"
+      "error": "Error"
     },
     "label": {
       "name": "Name",
       "description": "Description",
       "status": "Status",
       "actions": "Actions",
-      "version": "Version",
       "type": "Type",
-      "model": "Model",
       "all": "All",
-      "none": "None",
-      "yes": "Yes",
-      "no": "No",
-      "custom": "Custom",
       "system": "System",
-      "user": "User",
       "updated": "Updated",
       "optional": "Optional"
     },
     "message": {
-      "confirmDelete": "Are you sure you want to delete?",
-      "cannotUndo": "This action cannot be undone.",
-      "noData": "No data",
-      "loadFailed": "Failed to load",
       "saveFailed": "Failed to save",
-      "saveSuccess": "Saved successfully",
-      "deleteFailed": "Failed to delete",
-      "deleteSuccess": "Deleted successfully"
+      "saveSuccess": "Saved successfully"
     },
     "placeholder": {
       "search": "Search...",
@@ -96,22 +58,12 @@
     "copy": {
       "copy": "Copy",
       "copied": "Copied!",
-      "path": "Copy Path",
-      "absolutePath": "Copy absolute file path",
-      "filePath": "Copy file path"
+      "path": "Copy Path"
     }
   },
   "nav": {
     "swarmcore": "SwarmCore",
-    "chat": "Chat",
-    "tasks": "Tasks",
-    "agents": "Agent Management",
-    "workspaces": "Workspaces",
-    "skills": "Skill Management",
-    "plugins": "Plugin Management",
-    "mcp": "MCP Management",
     "channels": "Channels",
-    "settings": "Settings",
     "terminal": "Terminal",
     "terminalShortcut": "Terminal ({{mod}}`)",
     "toggleTerminal": "Toggle terminal ({{mod}}`)",
@@ -120,43 +72,6 @@
       "newline": "newline",
       "tab": "tab",
       "terminal": "terminal"
-    }
-  },
-  "dashboard": {
-    "title": "SwarmCore",
-    "subtitle": "Control memory, agents, skills, tools, and integrations.",
-    "quickActions": "Quick Actions",
-    "overview": "Overview",
-    "recentAgents": "Recent Agents",
-    "noAgents": "No agents yet",
-    "createAgent": "Create Agent",
-    "action": {
-      "startChat": "Start a Chat",
-      "startChatDesc": "Begin a conversation with an AI agent",
-      "manageAgents": "Manage Agents",
-      "manageAgentsDesc": "Create and configure your AI agents",
-      "viewSkills": "View Skills",
-      "viewSkillsDesc": "Browse and manage available skills",
-      "mcpServers": "MCP Servers",
-      "mcpServersDesc": "Monitor and configure MCP connections",
-      "plugins": "Plugins",
-      "pluginsDesc": "Install and manage plugins from Git",
-      "tasks": "Tasks",
-      "tasksDesc": "Monitor and manage background tasks"
-    },
-    "stats": {
-      "totalAgents": "Total Agents",
-      "active": "{{count}} active",
-      "availableSkills": "Available Skills",
-      "systemCustom": "{{system}} system, {{custom}} custom",
-      "skillsBreakdown": "{{system}} system, {{custom}} custom",
-      "mcpServers": "MCP Servers",
-      "configured": "configured",
-      "plugins": "Plugins",
-      "installed": "{{count}} installed",
-      "tasks": "Tasks",
-      "running": "{{running}} running",
-      "totalTasks": "{{total}} total"
     }
   },
   "chat": {
@@ -169,14 +84,9 @@
       "less": "Show less",
       "swarmHandles": "Swarm is handling {{n}}"
     },
-    "placeholder": "Type a message...",
-    "streamingPlaceholder": "Waiting for response...",
-    "selectAgent": "Select Agent",
-    "noAgent": "Please select an Agent first",
     "loadingAgent": "Loading agent...",
     "agentLoadFailed": "Failed to Load Agent",
     "defaultAgentError": "Failed to load the default agent. Please restart the application or check the backend service.",
-    "newChat": "New Chat",
     "newSession": "New Session",
     "history": "Chat History",
     "noHistory": "No history yet",
@@ -185,28 +95,9 @@
     "thisWeek": "This Week",
     "thisMonth": "This Month",
     "older": "Older",
-    "selectWorkFolder": "Select Work Folder",
-    "selectedFolder": "Selected",
-    "selectThisFolder": "Select This Folder",
-    "clearContext": "Clear Context",
-    "workingDirectory": "Working Directory",
-    "changeDirectory": "Change Directory",
-    "attachFile": "Attach File",
-    "sending": "Sending...",
     "thinking": "Thinking...",
-    "editAgent": "Edit Agent",
     "deleteSession": "Delete Session",
     "deleteSessionConfirm": "Are you sure you want to delete this session?",
-    "editAgentSettings": "Edit agent settings",
-    "clearWorkDir": "Clear work directory",
-    "workingIn": "Working in:",
-    "noAgentsAvailable": "No agents available.",
-    "createAgentFirst": "Create one first",
-    "chooseAgent": "Choose an agent...",
-    "runAsTask": "Background Task",
-    "runAsTaskDescription": "Run in background - task continues even if you navigate away",
-    "taskCreated": "Task created! View in Tasks page.",
-    "taskCreateFailed": "Failed to create task",
     "compact": {
       "running": "Compacting conversation context…",
       "runningDetail": "Context reached the compaction threshold. Earlier messages are being summarized; this turn continues automatically when it is done.",
@@ -231,7 +122,6 @@
     },
     "escalation": {
       "title": "Escalation",
-      "resolved": "Escalation resolved",
       "decided": "Decided",
       "recommended": "Recommended",
       "severity": {
@@ -310,24 +200,7 @@
       "result": "Result",
       "attention": {
         "more": "+{{count}} more in the run report",
-        "reason": "Why: {{text}}",
-        "reasonCode": {
-          "design_states": "The design does not say which state the change adds or touches",
-          "no_smoke": "No smoke test ran the changed code with real objects",
-          "continued_tests": "Some tests passed only in a continued test call, never in one run with the rest of their file",
-          "gate_on_reason": "A review step was accepted on a written reason, not on a checked result",
-          "review_not_converged": "Review did not converge in 3 rounds; the open findings are listed",
-          "tests_failed": "Tests failed",
-          "finding_open": "A review finding is still open",
-          "tests_not_final": "The tests did not run on the final code",
-          "records_incomplete": "Some delivery record fields are empty",
-          "not_reviewed": "Not reviewed by the Gate-2 experts",
-          "no_exit_contract": "No exit contract (the plan was skipped)",
-          "no_test_run": "No test run was recorded for the code change",
-          "no_test_selected": "No test was selected for the change",
-          "repo_not_tested": "A changed repo is not covered by the test runner",
-          "tests_scope_partial": "The tests did not cover everything the change touches"
-        }
+        "reason": "Why: {{text}}"
       },
       "deliverables": {
         "copyPath": "Copy path",
@@ -521,26 +394,10 @@
       "continue": "Continue",
       "continueAria": "Continue response",
       "continueTitle": "Continue — ask {{name}} to continue its response",
-      "interrupted": "Connection interrupted",
       "waitAgent": "1 background agent running, its result comes back here · {{time}}",
       "waitAgents": "{{count}} background agents running, results come back here · {{time}}",
       "waitThinking": "Thinking · {{time}}",
-      "waitModel": "Waiting for the model · {{time}}",
-      "saving": "Saving..."
-    },
-    "memory": {
-      "nothingNew": "Nothing new to save",
-      "failed": "Failed to save to memory",
-      "saved": "Saved: {{parts}}",
-      "separator": ", ",
-      "decisions_one": "{{count}} decision",
-      "decisions_other": "{{count}} decisions",
-      "lessons_one": "{{count}} lesson",
-      "lessons_other": "{{count}} lessons",
-      "threads_one": "{{count}} thread",
-      "threads_other": "{{count}} threads",
-      "context": "{{count}} context",
-      "queued": "Queued: CDF is reading this session; see Flow for what was kept"
+      "waitModel": "Waiting for the model · {{time}}"
     },
     "notice": {
       "dismiss": "Dismiss",
@@ -644,87 +501,22 @@
     }
   },
   "tasks": {
-    "title": "Task Management",
-    "subtitle": "Monitor and manage your running agent tasks.",
-    "search": "Search tasks...",
-    "filter": {
-      "all": "All",
-      "running": "Running",
-      "completed": "Completed",
-      "failed": "Failed",
-      "cancelled": "Cancelled"
-    },
-    "columns": {
-      "name": "Task Name",
-      "agent": "Agent",
-      "status": "Status",
-      "model": "Model",
-      "started": "Started",
-      "duration": "Duration",
-      "actions": "Actions"
-    },
     "status": {
-      "pending": "Pending",
-      "running": "Running",
-      "completed": "Completed",
-      "failed": "Failed",
-      "cancelled": "Cancelled"
-    },
-    "actions": {
-      "viewChat": "View Chat",
-      "cancel": "Cancel",
-      "delete": "Delete"
-    },
-    "empty": "No tasks yet. Start a chat to create your first task.",
-    "newTask": "New Task",
-    "confirmCancel": "Are you sure you want to cancel this task?",
-    "confirmDelete": "Are you sure you want to delete this task?",
-    "time": {
-      "justNow": "Just now",
-      "minutesAgo": "{{count}}m ago",
-      "hoursAgo": "{{count}}h ago",
-      "daysAgo": "{{count}}d ago"
-    },
-    "error": {
-      "cancelFailed": "Failed to cancel task",
-      "deleteFailed": "Failed to delete task"
+      "failed": "Failed"
     }
   },
   "agents": {
-    "title": "Agent Management",
-    "subtitle": "Create, configure, and monitor your AI Agents.",
-    "addAgent": "Add Agent",
     "editAgent": "Edit Agent",
     "createAgent": "Create New Agent",
-    "deleteAgent": "Delete Agent",
-    "deleteConfirm": "Are you sure you want to delete <strong>{{name}}</strong>?",
-    "noAgents": "No agents found",
-    "searchPlaceholder": "Search agents by name or model...",
-    "startChat": "Start chat with this agent",
-    "table": {
-      "name": "Agent Name",
-      "status": "Status",
-      "model": "Base Model",
-      "skills": "Enabled Skills",
-      "mcps": "Enabled MCPs",
-      "actions": "Actions"
-    },
     "form": {
-      "basicInfo": "Basic Info",
       "name": "Agent Name",
       "namePlaceholder": "Enter agent name",
-      "nameRequired": "Name is required",
       "description": "Description",
       "descriptionPlaceholder": "Describe what this agent does",
       "model": "Base Model",
       "modelPlaceholder": "Select a model...",
-      "selectModel": "Select model",
       "systemPrompt": "System Prompt",
       "systemPromptPlaceholder": "Enter system prompt instructions (optional)",
-      "permissionMode": "Permission Mode",
-      "maxTurns": "Max Turns",
-      "maxTurnsHelp": "Limit conversation turns (leave empty for unlimited)",
-      "skillsSection": "Skills",
       "allowAllSkills": "Allow All Skills",
       "allowAllSkillsDescription": "Grant access to all available skills",
       "allowAllSkillsRequiredDescription": "Required in Global User Mode (skill restrictions not supported)",
@@ -733,294 +525,50 @@
       "enabledSkills": "Enabled Skills",
       "allSkillsEnabled": "All skills enabled",
       "allSkillsEnabledGlobal": "All skills enabled (Global User Mode)",
-      "mcpSection": "MCP Servers",
-      "selectMcps": "Select MCP Servers",
       "mcpServersOptional": "MCP Servers (Optional)",
       "enabledMCPs": "Enabled MCPs",
       "selectMCPServers": "Select MCP servers...",
-      "advancedOptions": "Advanced Options",
-      "toolOptions": "Tool Options",
-      "enableBashTool": "Enable Bash Tool",
-      "enableFileTools": "Enable File Tools",
-      "enableWebTools": "Enable Web Tools",
-      "securityOptions": "Security Options",
-      "enableToolLogging": "Enable Tool Logging",
-      "enableSafetyChecks": "Enable Safety Checks",
-      "enableFileAccessControl": "Enable File Access Control",
       "enableHumanApproval": "Enable Human Approval",
       "enableHumanApprovalDescription": "Dangerous commands require user confirmation",
-      "sandboxEnabled": "Enable Sandbox",
-      "sandboxEnabledDescription": "Restrict bash commands to a secure sandbox (e.g. cannot delete files)",
       "globalUserMode": "Global User Mode",
       "globalUserModeDescription": "Use home directory with full file access",
-      "globalUserModeHelp": "Allow agent to access files in user home directory",
       "pluginsOptional": "Plugins (Optional)",
       "enabledPlugins": "Enabled Plugins",
       "selectPlugins": "Select plugins...",
       "thirdPartyModelsNote": "Third-party models (MiniMax, Qwen) are only available when using API Proxy mode.",
       "systemAgentNameReadonly": "System agent name cannot be changed"
-    },
-    "allSkills": "All Skills",
-    "cannotDeleteDefault": "Cannot delete the default agent"
-  },
-  "workspaces": {
-    "title": "Workspaces",
-    "subtitle": "Manage your project workspaces and context boundaries.",
-    "createWorkspace": "Create Workspace",
-    "editWorkspace": "Edit Workspace",
-    "deleteWorkspace": "Delete Workspace",
-    "deleteConfirm": "Are you sure you want to delete ",
-    "deleteConfirmTitle": "Delete Workspace",
-    "deleteConfirmMessage": "Are you sure you want to delete \"{{name}}\"?",
-    "deleteConfirmWarning": "This action cannot be undone. The workspace folder and files will not be deleted from your filesystem.",
-    "deleteError": "Failed to delete workspace",
-    "noWorkspaces": "No workspaces found",
-    "noResults": "No workspaces match your search",
-    "searchPlaceholder": "Search workspaces by name or path...",
-    "loadError": "Failed to load workspaces",
-    "default": "Default",
-    "cannotDeleteDefault": "Cannot delete the default workspace",
-    "table": {
-      "name": "Name",
-      "filePath": "File Path",
-      "context": "Context",
-      "actions": "Actions"
-    },
-    "form": {
-      "name": "Workspace Name",
-      "namePlaceholder": "Enter workspace name",
-      "nameRequired": "Workspace name is required",
-      "nameTooLong": "Name must be 100 characters or less",
-      "filePath": "Folder Path",
-      "filePathPlaceholder": "Select or enter folder path",
-      "filePathRequired": "Folder path is required",
-      "filePathReadOnly": "Folder path cannot be changed after creation",
-      "browse": "Browse",
-      "context": "Context Description",
-      "contextPlaceholder": "Describe the purpose and scope of this workspace...",
-      "contextRequired": "Context description is required",
-      "icon": "Icon",
-      "iconPlaceholder": "🏠",
-      "iconHint": "Enter an emoji to represent this workspace"
     }
   },
   "skills": {
-    "title": "Skill Management",
-    "subtitle": "Manage skills that your AI Agents can use.",
-    "addSkill": "Add Skill",
-    "uploadSkill": "Upload Skill",
-    "createSkill": "Create Skill",
-    "refreshSkills": "Refresh Skills",
-    "deleteSkill": "Delete Skill",
-    "deleteConfirm": "Are you sure you want to delete <strong>{{name}}</strong>?",
-    "noSkills": "No skills found",
-    "searchPlaceholder": "Search skills by name...",
-    "table": {
-      "name": "Skill Name",
-      "description": "Description",
-      "source": "Source",
-      "version": "Version",
-      "actions": "Actions"
-    },
     "source": {
-      "system": "System",
-      "user": "User",
       "plugin": "Plugin",
-      "pluginManaged": "Managed by plugin - uninstall plugin to remove",
       "builtIn": "Built-in"
-    },
-    "upload": {
-      "title": "Upload Skill",
-      "skillName": "Skill Name",
-      "skillNamePlaceholder": "Enter skill name (optional)",
-      "zipFile": "ZIP File",
-      "dropzone": "Click to select or drag and drop file",
-      "zipOnly": "Only ZIP files supported",
-      "selectFile": "Select File",
-      "uploading": "Uploading...",
-      "uploadProcess": "Upload Process",
-      "uploadProcessDesc": "ZIP file will be extracted to local skills directory. Must contain a valid SKILL.md file."
-    },
-    "create": {
-      "title": "Create Skill",
-      "nameLabel": "Skill Name",
-      "namePlaceholder": "my-skill-name (lowercase letters, numbers, hyphens only)",
-      "nameHelp": "Lowercase letters, numbers, hyphens (-) and underscores (_) only",
-      "descriptionLabel": "Skill Description",
-      "descriptionPlaceholder": "Describe what this skill does. AI will create the skill based on your description.",
-      "model": "Model",
-      "selectModel": "Select model...",
-      "howItWorks": "How It Works",
-      "howItWorksDesc": "AI Agent will use the skill-creator workflow to create your skill. You can iterate with the agent until satisfied. Finally click \"Save Skill\" to sync to database.",
-      "startCreating": "Start Creating",
-      "skillCreator": "Skill Creator Assistant",
-      "creating": "Creating: {{name}}",
-      "saveSkill": "Save Skill",
-      "saving": "Saving..."
-    },
-    "sync": {
-      "local": "Local",
-      "fromPlugins": "From Plugins",
-      "database": "Database",
-      "added": "Added",
-      "updated": "Updated",
-      "orphanedRecords": "Orphaned Records",
-      "orphanedDesc": "These database entries have no matching files:",
-      "allInSync": "All skills are in sync!",
-      "errors": "Errors"
-    },
-    "rescan": "Rescan"
+    }
   },
   "mcp": {
-    "title": "MCP Management",
     "subtitle": "Manage Model Context Protocol server connections.",
     "addMcp": "Add MCP",
-    "editMcp": "Edit MCP",
-    "createMcp": "Create New MCP",
-    "deleteMcp": "Delete MCP",
-    "deleteConfirm": "Are you sure you want to delete <strong>{{name}}</strong>?",
     "noMcps": "No MCP servers found",
-    "searchPlaceholder": "Search MCP servers by name...",
-    "table": {
-      "name": "Server Name",
-      "type": "Connection Type",
-      "status": "Status",
-      "actions": "Actions"
-    },
     "form": {
       "name": "Name",
-      "namePlaceholder": "Enter MCP server name",
       "description": "Description",
-      "descriptionPlaceholder": "Describe this MCP server...",
       "connectionType": "Connection Type",
-      "stdio": "Standard I/O (stdio)",
-      "sse": "Server-Sent Events (SSE)",
       "command": "Command",
-      "commandPlaceholder": "e.g., npx",
       "args": "Arguments",
-      "argsPlaceholder": "e.g., -y @modelcontextprotocol/server-filesystem",
-      "endpoint": "Endpoint URL",
-      "endpointPlaceholder": "https://example.com/mcp",
-      "url": "URL",
-      "urlPlaceholder": "http://server:port",
-      "env": "Environment Variables",
-      "envHelp": "Set environment variables for the MCP server process",
-      "envKeyPlaceholder": "Variable name",
-      "envValuePlaceholder": "Value",
-      "addEnvVar": "Add Variable"
+      "url": "URL"
     },
     "catalog": {
       "title": "Add Integration",
-      "subtitle": "Connect your favorite tools and services to SwarmAI.",
-      "empty": "No integrations available in catalog.",
-      "installed": "Installed",
-      "install": "Set Up",
-      "installing": "Installing...",
-      "selectPreset": "Quick Setup",
-      "requiredFields": "Required",
-      "optionalFields": "Optional",
-      "setupHint": "Setup Hint",
-      "setupDocs": "View Setup Guide",
-      "installSuccess": "Successfully installed!",
-      "installFailed": "Failed to install. Please check your configuration.",
-      "alreadyInstalled": "Already installed",
-      "back": "Back to catalog",
-      "configure": "Configure & Install",
-      "presetNone": "Manual Configuration"
+      "empty": "No integrations available in catalog."
     },
     "dev": {
       "title": "Dev / Personal"
     }
   },
-  "plugins": {
-    "title": "Plugin Management",
-    "subtitle": "Install and manage plugins from Git repositories.",
-    "addMarketplace": "Add Marketplace",
-    "syncAll": "Sync All",
-    "noPlugins": "No plugins found",
-    "noMarketplaces": "No marketplaces added",
-    "searchPlaceholder": "Search plugins by name...",
-    "table": {
-      "name": "Plugin Name",
-      "version": "Version",
-      "marketplace": "Marketplace",
-      "status": "Status",
-      "actions": "Actions"
-    },
-    "tabs": {
-      "installed": "Installed",
-      "available": "Available"
-    },
-    "marketplace": {
-      "title": "Add Marketplace",
-      "name": "Name",
-      "namePlaceholder": "e.g., My Marketplace",
-      "url": "Git URL",
-      "urlPlaceholder": "https://github.com/user/repo.git",
-      "branch": "Branch",
-      "branchPlaceholder": "main"
-    },
-    "uninstallPlugin": "Uninstall Plugin",
-    "uninstallPlugins": "Uninstall {{count}} Plugins",
-    "confirmUninstallPlugins": "Are you sure you want to uninstall {{count}} plugins?",
-    "install": {
-      "title": "Install Plugin",
-      "gitUrl": "Git Repository URL",
-      "gitUrlPlaceholder": "https://github.com/org/plugin-repo",
-      "gitUrlHelp": "Repository must contain a plugin.yaml file with skills in a skills/ directory.",
-      "branch": "Branch / Tag / Commit",
-      "branchPlaceholder": "main",
-      "installing": "Installing...",
-      "installButton": "Install Plugin",
-      "noPluginsFound": "No plugins found in repository. Repository must contain a plugin.yaml file with skills in a skills/ directory.",
-      "installFailed": "Failed to install plugin"
-    }
-  },
   "channels": {
     "title": "Channel Management",
-    "subtitle": "Connect agents to external messaging platforms.",
-    "addChannel": "Add Channel",
-    "createChannel": "Create Channel",
-    "editChannel": "Edit Channel",
-    "deleteChannel": "Delete Channel",
-    "noChannels": "No channels configured",
-    "searchPlaceholder": "Search channels...",
-    "start": "Start Channel",
-    "stop": "Stop Channel",
-    "restart": "Restart Channel",
-    "testConfig": "Test Config",
-    "testSuccess": "Configuration is valid!",
-    "testFailed": "Configuration test failed",
-    "table": {
-      "name": "Channel Name",
-      "type": "Type",
-      "agent": "Agent",
-      "status": "Status",
-      "accessMode": "Access",
-      "actions": "Actions"
-    },
     "form": {
-      "name": "Channel Name",
-      "namePlaceholder": "Enter channel name",
-      "channelType": "Channel Type",
-      "agent": "Linked Agent",
-      "selectAgent": "Select an agent...",
-      "configuration": "Configuration",
-      "accessMode": "Access Mode",
-      "accessOpen": "Open (anyone can message)",
-      "accessAllowlist": "Allowlist (only specified senders)",
-      "accessBlocklist": "Blocklist (everyone except blocked senders)",
-      "blockedSenders": "Blocked Senders",
-      "blockedSendersPlaceholder": "Comma-separated sender IDs to block",
-      "blockedSendersHelp": "Comma-separated list of platform user IDs blocked from messaging this channel.",
-      "allowedSenders": "Allowed Senders",
-      "allowedSendersPlaceholder": "Comma-separated sender IDs",
-      "allowedSendersHelp": "Comma-separated list of platform user IDs allowed to message this channel.",
-      "rateLimit": "Rate Limit (per minute)",
-      "rateLimitHelp": "Maximum messages per sender per minute (1-100).",
-      "enableSkills": "Enable Skills",
-      "enableMcp": "Enable MCP",
-      "notInstalled": "not installed"
+      "configuration": "Configuration"
     }
   },
   "settings": {
@@ -1038,57 +586,17 @@
       "dark": "Dark",
       "system": "System"
     },
-    "apiConfig": {
-      "title": "API Configuration",
-      "useBedrock": "Use AWS Bedrock",
-      "useBedrockDesc": "Use AWS Bedrock instead of Anthropic API",
-      "customBaseUrl": "Custom Base URL (Optional)",
-      "customBaseUrlPlaceholder": "https://api.anthropic.com (default)",
-      "customBaseUrlHelp": "For proxies or custom endpoints. Leave empty for default.",
-      "apiKey": "API Key",
-      "apiKeyConfigured": "Configured",
-      "apiKeyPlaceholder": "sk-ant-...",
-      "apiKeyHelp": "Leave blank to keep existing key. Your API key is stored securely.",
-      "authMethod": "Authentication Method",
-      "akSkCredentials": "AK/SK Credentials",
-      "bearerToken": "Bearer Token",
-      "awsAccessKeyId": "AWS Access Key ID",
-      "awsSecretAccessKey": "AWS Secret Access Key",
-      "awsSessionToken": "AWS Session Token (Optional)",
-      "awsSessionTokenHelp": "Only needed for temporary security credentials (STS).",
-      "awsBearerToken": "AWS Bearer Token",
-      "awsBearerTokenHelp": "Bearer token for AWS Bedrock authentication.",
-      "awsRegion": "AWS Region",
-      "selectRegion": "Select AWS Region...",
-      "saveConfig": "Save API Configuration"
-    },
     "modelConfig": {
       "title": "Model Configuration",
       "defaultModel": "Default Model",
-      "defaultModelDesc": "The model used when creating new agents.",
       "availableModels": "Available Models",
       "addModel": "Add",
       "addModelPlaceholder": "Enter model ID...",
-      "cannotDeleteDefault": "Cannot delete the default model",
-      "cannotDeleteLast": "Cannot delete the last model",
-      "duplicateModel": "Model already exists",
       "defaultLabel": "Default"
-    },
-    "claudeAgentSdk": {
-      "title": "Claude Agent SDK",
-      "status": "Status",
-      "bundled": "Bundled",
-      "version": "Version",
-      "description": "The Claude Agent SDK includes a bundled Claude Code CLI. No external installation required."
     },
     "systemDependencies": {
       "title": "System Dependencies",
-      "nodejs": "Node.js",
-      "python": "Python",
-      "gitBash": "Git Bash",
-      "notFound": "Not found",
-      "checking": "Checking...",
-      "description": "System-level dependencies detected in PATH. These are not required for the app to run."
+      "checking": "Checking..."
     },
     "gitBashWarning": {
       "title": "Git Bash Required",
@@ -1108,9 +616,7 @@
     "storage": {
       "title": "Storage",
       "dataDirectory": "Data Directory",
-      "skillsDirectory": "Skills Directory",
       "database": "Database",
-      "logsDirectory": "Logs Directory",
       "logs": "Logs"
     },
     "about": {
@@ -1118,15 +624,9 @@
       "version": "Version",
       "platform": "Platform",
       "checkForUpdates": "Check for Updates",
-      "checkingUpdates": "Checking for updates...",
-      "latestVersion": "You are using the latest version!",
-      "updateAvailable": "Version {{version}} available!",
       "downloadInstall": "Download & Install",
       "downloading": "Downloading...",
-      "updateReady": "Update downloaded! Restart to apply.",
       "restartNow": "Restart Now",
-      "updateFailed": "Update failed",
-      "tryAgain": "Try Again",
       "dataTitle": "Data"
     },
     "backup": {
@@ -1215,11 +715,7 @@
       "loading": "Loading…",
       "loadFailed": "Could not load the account.",
       "state": {
-        "unconnected": "Not connected",
-        "connected": "Connected",
-        "needs_login": "Sign in again",
-        "account_mismatch": "Wrong account",
-        "unverified": "Not verified"
+        "connected": "Connected"
       },
       "source": {
         "ada": "ADA",
@@ -1438,22 +934,9 @@
     "disconnected": "Backend Offline",
     "initializing": "Starting up..."
   },
-  "signals": {
-    "convertToTask": {
-      "title": "Convert to task",
-      "taskTitle": "Task title",
-      "workspace": "Workspace",
-      "convert": "Convert"
-    },
-    "error": {
-      "convertFailed": "Couldn't convert this signal to a task."
-    }
-  },
   "ingestion": {
     "health": "Health",
-    "loadFailed": "Couldn't load Cognitive Distillation Flow.",
-    "redact": "Withdraw",
-    "redactReason": "Enter the reason for withdrawing this unit"
+    "loadFailed": "Couldn't load Cognitive Distillation Flow."
   },
   "swarmWorkspace": {
     "warning": {
@@ -1467,8 +950,7 @@
   "swarmOut": {
     "sep": {
       "list": ", ",
-      "clause": ", ",
-      "item": "; "
+      "clause": ", "
     },
     "loading": "Loading…",
     "runsUnreadable": "Can't read the dispatch log, retrying shortly",
@@ -1487,19 +969,12 @@
     "ask": {
       "maybe": "Possibly: {{title}}",
       "otherSession": "Another session on the Hive (not sent from here)",
-      "notDelivered": "Not delivered",
-      "waiting": "Waiting for you",
-      "refused": "The Hive refused this answer: it does not match what is waiting (the question changed after it was shown, or this Hive runs a newer version). The answer was not delivered; handle it on this Hive's own page.",
       "approvalTitle": "Wants to run a command that needs approval",
       "truncated": "The command is over 2000 characters and is not shown in full. It can't be approved here: read it on this Hive's own page and decide there, or deny it here.",
       "approve": "Approve",
       "deny": "Deny",
-      "answerFor": "Answer: {{question}}",
-      "ownAnswer": "Or write your own answer",
-      "yourAnswer": "Your answer",
       "omitted_one": "{{count}} more question or option is not shown (too many or empty); the full content is on this Hive's own page.",
       "omitted_other": "{{count}} more questions or options are not shown (too many or empty); the full content is on this Hive's own page.",
-      "submit": "Submit answer",
       "decisionTitle": "A pipeline run needs your decision",
       "decisionWhy": "Why it can't decide alone: {{why}}",
       "irreversible": "irreversible",
@@ -1507,11 +982,9 @@
       "decisionTruncated": "This decision is too long to show in full here. It can't be answered here: read it on this Hive's own page and decide there."
     },
     "waiting": {
-      "title": "Waiting for you",
       "none": "Nothing waiting for you",
       "unasked": "The Hive says these wait on someone, but the question has not reached here: handle them on that Hive's own page (its login is in Swarm Out settings)",
-      "refused": "To handle on that Hive's own page (the answer was not delivered and can't be given here again; its login is in Swarm Out settings)",
-      "settle": "Tasks waiting for you to accept or decide"
+      "refused": "To handle on that Hive's own page (the answer was not delivered and can't be given here again; its login is in Swarm Out settings)"
     },
     "fleet": {
       "failed": "Can't read the fleet, retrying shortly",
@@ -1534,32 +1007,21 @@
     },
     "detail": {
       "failed": "Can't read the details, try again later",
-      "lastReply": "Last reply",
       "noReply": "No reply text",
-      "commitsOnly": " (commits only; uncommitted changes not read)",
       "moreFiles_one": "{{count}} more file",
       "moreFiles_other": "{{count}} more files",
       "commitsTotal": " …{{count}} in all",
       "bundleError": "Can't fetch these commits: {{error}}",
-      "filesWritten": "Files written (the ones brought back open here; the rest are paths on the Hive)",
-      "fileHere": "· on this machine, click to open",
-      "fileNotPlaced": "· came back but could not be put in the Brain here",
       "toolCalls_one": "{{count}} tool call: {{list}}",
       "toolCalls_other": "{{count}} tool calls: {{list}}",
-      "refresh": "Refresh result",
-      "collapse": "Hide details"
+      "refresh": "Refresh result"
     },
     "result": {
       "pending": "Fetching the result from the Hive",
-      "failed": "Can't fetch the result: {{reason}}",
-      "lastCheck": "Last check: {{reason}}"
+      "failed": "Can't fetch the result: {{reason}}"
     },
     "card": {
       "acceptance": "Acceptance: {{text}}",
-      "collapse": "Hide",
-      "details": "Details",
-      "open": "Open session",
-      "brain": "Brain",
       "agent": "Agent",
       "noBrain": "None",
       "noAgent": "No Project Agent",
@@ -1571,10 +1033,7 @@
     },
     "groups": {
       "running": "Running",
-      "runningEmpty": "No tasks running",
-      "stopped": "Ended (sent in the last 24 h)",
-      "stoppedEmpty": "Everything sent in the last 24 h is still running or waiting on you",
-      "unknown": "State unknown"
+      "runningEmpty": "No tasks running"
     },
     "guide": {
       "title": "Send tasks to your own AWS",
@@ -1602,25 +1061,11 @@
       "hint": "Drag to resize · double-click to reset"
     },
     "judge": {
-      "verdictPending": "Not yet",
-      "soFar": "so far",
-      "colDimension": "Dimension",
-      "colRole": "Role",
-      "colVerdict": "Verdict",
-      "colNumbers": "Numbers",
       "role": {
         "hard": "Hard constraint",
         "primary": "Primary goal",
         "efficiency": "Efficiency"
-      },
-      "source": "From the run audit the Hive recorded, built by code from run events: no composite score, and any hard constraint at BLOCK makes the run BLOCK. The numbers come with the run's details.",
-      "naNote": "{{list}} have no reference line yet (N/A).",
-      "pending": "Every dimension is fine so far; Quality has a verdict only at the verify stage.",
-      "noFlags": "No dimension at WARN or BLOCK; {{na}}",
-      "allPass": "All five dimensions PASS: clean isolation, verification and findings all passed, no human decision or rescue, within the time and token lines.",
-      "flag": "{{dim}} {{verdict}}: {{number}}",
-      "blocked": "{{parts}}. A dimension is at BLOCK, so this run is not a qualified delivery. {{na}}",
-      "warned": "{{parts}}. {{na}}The other dimensions PASS."
+      }
     },
     "brain": {
       "none": "No Project Agent",
@@ -1792,11 +1237,7 @@
       "cacheRead": "Cache read",
       "cacheWrite": "Cache write",
       "cacheHit": "Cache hit rate",
-      "cacheHitTitle": "Cache reads ÷ (input + cache reads + cache writes): the share of the input side served from the prompt cache",
-      "rework": "Stages re-run",
-      "reworkTitle": "Stage attempts beyond the first, summed",
-      "humanLocalTitle": "Answers, corrections and rescues",
-      "notRecorded": "This Run did not record it"
+      "cacheHitTitle": "Cache reads ÷ (input + cache reads + cache writes): the share of the input side served from the prompt cache"
     },
     "hiveTab": {
       "open": "Open {{title}} in the Hive tab",
@@ -1810,19 +1251,6 @@
       "denyOnly": "This command is too long or hides characters: it can only be denied here.",
       "closed": "This run was discarded or expired: its session is closed.",
       "readOnly": "This run is accepted: its session is read-only."
-    },
-    "local": {
-      "chatTab": "Chat tab",
-      "open": "Open Run",
-      "notLanded": "Not landed: {{reason}}",
-      "notLandedBare": "Not landed",
-      "state": {
-        "running": "running",
-        "needs": "needs you",
-        "landed": "landed",
-        "failed": "not landed",
-        "stopped": "stopped"
-      }
     },
     "execution": {
       "differs": "Ran differently from how it was dispatched: {{why}}",
@@ -2058,7 +1486,6 @@
         "submit": "Confirm discard"
       },
       "tab": {
-        "now": "Doing now",
         "deliverable": "What came back",
         "autonomy": "Autonomy",
         "process": "Process",
@@ -2087,7 +1514,6 @@
       "position": "Waiting for you {{n}} / {{total}}",
       "previous": "Previous run waiting for you",
       "next": "Next run waiting for you",
-      "openHive": "Open Hive session",
       "close": "Close",
       "acceptance": "Acceptance",
       "stopFailed": "The Hive did not stop it; try again",
@@ -2097,7 +1523,6 @@
       "fold": "· Hide",
       "unfold": "· Show",
       "cleanupSoon": "Cleared in 3 days",
-      "openCard": "Open card",
       "answerElsewhere": "Its question is answered in the Swarm Out tab.",
       "openSwarmOut": "Open Swarm Out",
       "cleanupSoonLong": "Its records are cleared within 3 days: after that its commits can no longer land.",
@@ -2215,7 +1640,6 @@
       "done": "Answered",
       "sent": "Sent · waiting for the Hive to take it (about every 20 s)",
       "taken": "Hive received",
-      "takenAt": "Hive received · {{at}}",
       "gone": "Not used: this wait was settled somewhere else",
       "refused": "Not used: {{reason}}",
       "refusedHint": "Answer it in the Hive session, or discard this run.",
@@ -2315,7 +1739,6 @@
     },
     "settings": {
       "elasticUnreadable": "Could not read its status",
-      "elasticLead": "Each task gets a fresh cloud machine that is gone when the task ends. No tasks, no cost.",
       "standby": "Standby",
       "on": "On",
       "off": "Off",
@@ -2328,7 +1751,6 @@
       "elasticCost": "by use only · from about $0.30 an hour, billed by the CPU and memory used",
       "version": "Version",
       "followsVersion": "follows this SwarmAI by itself",
-      "state": "Now",
       "preparing": "getting ready (about 6 minutes)",
       "elasticStatus": {
         "ready": "on standby",
@@ -2338,13 +1760,11 @@
         "failed": "error"
       },
       "resident": "Resident Hives",
-      "residentLead": "Machines that stay, with your repository caches: they take work fastest. There can be none while Elastic Workers is on.",
       "autoUpdate": "updates by itself",
       "restart": "Restart",
       "restartNote": "For a Hive that hangs: stops and starts it, ending what runs on it",
       "delete": "Delete",
       "deleteNote": "Delete {{name}}? Its machine and disks are removed; one fewer Hive is wanted.",
-      "addOne": "Add one",
       "addCost": "about ${{usd}} a month while it runs; created only after you confirm",
       "addConfirm": "Create 1 Hive, about ${{usd}}/month, in account {{account}}",
       "type": "Machine type",
@@ -2369,8 +1789,6 @@
       }
     },
     "ssh": {
-      "title": "SSH machines",
-      "lead": "A machine of your own you reach over SSH (a cloud desktop, a dev box): tasks run there with your tools, your network and your identity.",
       "none": "None yet.",
       "unreadable": "The SSH machines could not be read.",
       "add": "Add an SSH machine",
@@ -2428,7 +1846,6 @@
       "running": "Running",
       "recent": "Recently done",
       "recentWindow": "Last 72 hours",
-      "waiting": "{{count}} waiting for you",
       "emptyRunning": "Nothing is running. Say what to do in the chat on the right and Swarm sends it out.",
       "emptyRecent": "Nothing finished in the last 72 hours.",
       "agentHolds": "Agent on it",
@@ -2499,10 +1916,7 @@
       "empty": "No task was sent in this time."
     },
     "setup": {
-      "account": "AWS account",
-      "accountId": "Account ID",
       "region": "Region",
-      "regionNote": "New Hives and Elastic Workers are built here",
       "copy": "Copy",
       "copied": "Copied",
       "change": "Change account",
@@ -2516,14 +1930,7 @@
         "account_mismatch": "Account mismatch",
         "unconnected": "Not connected"
       },
-      "canDo": "This account can",
-      "capHive": "Build Hives (EC2)",
-      "capElastic": "Elastic Workers (AgentCore)",
-      "elasticOff": "Off",
-      "rules": "New Hives and idle time",
-      "rulesLead": "Applies to Hives built from now on; the idle time is the default for every Hive without its own",
       "regionSame": "the account's main region",
-      "noHives": "No resident Hive yet. With Elastic Workers on you need none.",
       "retryConfirm": "Confirm retry",
       "unreadable": "Could not read the account; trying again shortly",
       "hivesUnreadable": "Could not read the resident Hives; open this view again shortly",
@@ -2637,8 +2044,6 @@
       "closedNext": "{{wp}}: upstream closed ({{wps}})",
       "allSent": "Every package is out",
       "allDone": "All {{count}} packages done",
-      "waitsFor": "waits for {{wps}}",
-      "upstreamClosed": "upstream closed: {{wps}}",
       "early": "sent before {{wps}} was done",
       "closedLater": "{{wps}} closed after it was sent",
       "task": "Task",
@@ -2650,12 +2055,7 @@
       "doneOpen": "Show its runs",
       "doneClose": "Hide its runs",
       "state": {
-        "done": "done",
-        "closed": "closed",
-        "sent": "sent",
-        "ready": "ready",
-        "waiting": "waiting",
-        "upstream_closed": "upstream closed"
+        "closed": "closed"
       }
     },
     "group": {
@@ -3135,7 +2535,6 @@
       "S6": "Hive & signals",
       "S7": "Post-session review"
     },
-    "feedTitle": "What it learned",
     "outcome": {
       "all": "All",
       "new": "New",
@@ -3583,10 +2982,6 @@
     "chat": {
       "title": "Chat only for now",
       "lead": "Paste a Bedrock API key and chat works now. Hive, cloud storage and voice need an AWS account; connect one in Settings any time.",
-      "bedrock_api_key": {
-        "title": "Bedrock API key",
-        "desc": "Made on the Bedrock page of the AWS console."
-      },
       "paste": "Paste the key",
       "go": "Check and start",
       "stored": "The key is kept in SwarmAI's secret store.",
@@ -3669,15 +3064,6 @@
     "continue": "Continue",
     "skip": "Not now",
     "notWaiting": "Creating takes up to 20 minutes. You do not have to wait: see progress in Settings and Swarm Out.",
-    "section": "Hives",
-    "summary": "{{counted}} running or being created (you asked for {{desired}}, 1–{{max}})",
-    "monthly": "about ${{usd}}/month",
-    "noHiveYet": "You have no Hive yet.",
-    "later": "Later",
-    "short": "{{n}} short",
-    "createMissing": "Create them",
-    "over": "{{n}} more than you asked for. Delete the ones you do not need in Swarm Out settings.",
-    "lastOnlyReplace": "The last Hive cannot be deleted, only replaced (a new one is built first).",
     "createNoPrice_one": "Create {{count}} Hive in account {{account}} (price not known)",
     "createNoPrice_other": "Create {{count}} Hives in account {{account}} (price not known)",
     "continueWithout": "Continue without creating",
@@ -3689,21 +3075,8 @@
     "existing_one": "This account already has {{count}} Hive.",
     "existing_other": "This account already has {{count}} Hives.",
     "createDefaultVpc": "Create a default VPC in {{region}}",
-    "status": {
-      "pending": "waiting to build",
-      "provisioning": "being built",
-      "running": "running",
-      "starting": "starting",
-      "stopping": "stopping",
-      "stopped": "stopped",
-      "updating": "updating",
-      "deleting": "being deleted",
-      "error": "error"
-    },
     "elasticChoice": "A fresh machine (8 vCPU / 32 GB) per task, ready in about 1 minute, gone when it ends. Billed by use only.",
-    "elasticOffFailed": "Elastic Workers could not be turned off: {{why}}. Try again, or leave it on.",
-    "movedToSwarmOut": "Hives and Elastic Workers are set up in the Swarm Out tab.",
-    "openSwarmOutSettings": "Open Swarm Out settings"
+    "elasticOffFailed": "Elastic Workers could not be turned off: {{why}}. Try again, or leave it on."
   },
   "onboarding": {
     "step": {
@@ -3914,11 +3287,6 @@
       "sloganAnything": "Anything",
       "sloganEnd": "."
     },
-    "JudgeTag": {
-      "name": "Autonomy Judge",
-      "tagLabel": "Autonomy Judge: {{symbol}}",
-      "popoverLabel": "Autonomy Judge · {{title}}"
-    },
     "TodoWriteWidget": {
       "toolCall": "Tool Call: TodoWrite",
       "noTasks": "No tasks to display",
@@ -3944,20 +3312,6 @@
     "MCPSettingsPanel": {
       "defaultValue": "(default: {{value}})",
       "saveEnv": "Save Env"
-    },
-    "SkillsPage": {
-      "featuredPipeline": "One sentence in → PR-ready code out. The AIDLC delivery engine.",
-      "featuredPollinate": "Your message, their attention, the right format. Media value delivery.",
-      "signatureSkill": "Signature skill",
-      "agentWorking": "Agent is working...",
-      "creationComplete": "Skill creation complete! You can iterate or save.",
-      "generating": "Generating...",
-      "requestChanges": "Request changes or improvements...",
-      "sendAMessage": "Send a message...",
-      "stopGeneration": "Stop generation",
-      "sendMessage": "Send message",
-      "noSkillName": "No skill name available to finalize",
-      "finalizeFailed": "Failed to finalize skill"
     },
     "CsvRenderer": {
       "noContent": "No CSV content available",
@@ -4691,11 +4045,6 @@
       "home": "{{name}} home",
       "toClose": "to close",
       "loading": "Loading…"
-    },
-    "AttachedFileChips": {
-      "remove": "Remove {{name}}",
-      "removeFromContext": "Remove {{name}} from context",
-      "attachedFiles": "Attached files"
     },
     "FileAttachmentPreview": {
       "outputCut": "older output cut (16,000-character limit)",
@@ -5555,8 +4904,6 @@
     },
     "VirtualizedTree": {
       "treeLabel": "Workspace Explorer",
-      "sharedKnowledge": "Shared Knowledge",
-      "activeWork": "Active Work",
       "knowledge": "Knowledge",
       "projects": "Projects",
       "other": "Other",
@@ -5567,22 +4914,9 @@
       "unknownError": "Unknown error"
     },
     "hiveComponents": {
-      "atMost": "At most {{max}} Hives",
       "deployNew": "Deploy New Hive",
-      "emptyNoAccount": "Add an AWS account to deploy your first Hive.",
-      "emptyNoHive": "No Hives deployed yet. Click \"Deploy New Hive\" to get started.",
       "retryDeletes": "Retry deletes {{name}}'s instance and everything on it (workspace, memory, chat history), then deploys a new Hive.\n\nIts disks are first saved as EBS snapshots in your AWS account (named \"SwarmAI-Hive-{{name}} before retry\"); if that fails, nothing is deleted.\n\nTo keep this Hive, cancel and use Start instead.",
       "retryCleans": "Retry cleans up what the failed deploy of {{name}} left and deploys it again.",
-      "noUrl": "URL not available yet — CloudFront still provisioning",
-      "open": "Open",
-      "confirmUpdate": "Update {{name}} from v{{from}} to v{{to}}? The Hive restarts: a task running on it stops.",
-      "latestRelease": "v{{version}} is the latest release",
-      "updateTo": "Update to v{{version}}",
-      "stop": "Stop",
-      "start": "Start",
-      "confirmDelete": "Delete {{name}}? Its instance and everything on it (workspace, memory, chat history) are deleted. This cannot be undone.",
-      "owner": "Owner: {{name}}",
-      "updating": "Updating: installing the new version and checking its health (a few minutes).",
       "accessWhenRunning": "Start the Hive to manage who can sign in.",
       "accessWho": "Who can sign in",
       "accessNone": "Only this app can sign in.",
@@ -5672,9 +5006,7 @@
       "regionError": "This area hit an error",
       "somethingWrong": "Something went wrong",
       "unexpected": "An unexpected error occurred",
-      "reloadApp": "Reload App",
-      "dismiss": "Dismiss",
-      "requestId": "Request ID:"
+      "reloadApp": "Reload App"
     },
     "UpdateNotification": {
       "title": "Update Available",
@@ -6339,16 +5671,6 @@
       "unavailable": "Service temporarily unavailable",
       "requestFailed": "Request failed with status {{status}}",
       "unexpected": "An unexpected error occurred"
-    },
-    "hive": {
-      "stepS3": "S3 bucket ready",
-      "stepIam": "IAM Role created",
-      "stepSecurityGroup": "Security Group configured",
-      "stepEc2": "EC2 launched",
-      "stepElasticIp": "Elastic IP assigned",
-      "stepInstalling": "Installing SwarmAI...",
-      "stepHealth": "Backend health check",
-      "stepCloudFront": "CloudFront HTTPS"
     },
     "ThemeContext": {
       "blue": "Blue",

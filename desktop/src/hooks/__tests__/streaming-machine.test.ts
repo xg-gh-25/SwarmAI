@@ -14,8 +14,6 @@ import { describe, it, expect } from 'vitest';
 import {
   streamingReducer,
   INITIAL_STATE,
-  isActivelyStreaming,
-  isInputBlocked,
   type StreamingState,
   type StreamingMode,
   type StreamingEvent,
@@ -449,49 +447,6 @@ describe('streaming-machine: streamGen properties', () => {
       expect(next.streamGen).toBe(6);
     }
   });
-});
-
-// ═══════════════════════════════════════════════════════════════════
-// Helper function tests
-// ═══════════════════════════════════════════════════════════════════
-
-describe('streaming-machine: helper functions', () => {
-  describe('isActivelyStreaming', () => {
-    it('true for active modes', () => {
-      const activeModes: StreamingMode[] = [
-        'streaming', 'pending', 'reconnecting', 'resuming', 'self_healing',
-      ];
-      for (const mode of activeModes) {
-        expect(isActivelyStreaming(inMode(mode))).toBe(true);
-      }
-    });
-
-    it('false for inactive modes', () => {
-      const inactiveModes: StreamingMode[] = [
-        'idle', 'waiting_input', 'permission_needed', 'session_busy', 'error',
-      ];
-      for (const mode of inactiveModes) {
-        expect(isActivelyStreaming(inMode(mode))).toBe(false);
-      }
-    });
-  });
-
-  describe('isInputBlocked', () => {
-    it('false for idle, error, waiting_input, permission_needed', () => {
-      expect(isInputBlocked(inMode('idle'))).toBe(false);
-      expect(isInputBlocked(inMode('error'))).toBe(false);
-      expect(isInputBlocked(inMode('waiting_input'))).toBe(false);
-      expect(isInputBlocked(inMode('permission_needed'))).toBe(false);
-    });
-
-    it('true for all streaming-like modes', () => {
-      expect(isInputBlocked(inMode('streaming'))).toBe(true);
-      expect(isInputBlocked(inMode('pending'))).toBe(true);
-      expect(isInputBlocked(inMode('reconnecting'))).toBe(true);
-      expect(isInputBlocked(inMode('session_busy'))).toBe(true);
-    });
-  });
-
 });
 
 // ═══════════════════════════════════════════════════════════════════

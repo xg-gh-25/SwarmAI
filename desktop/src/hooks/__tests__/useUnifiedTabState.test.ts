@@ -18,7 +18,7 @@ import * as fc from 'fast-check';
 import { renderHook, act } from '@testing-library/react';
 import {
   useUnifiedTabState,
-  MAX_OPEN_TABS,
+  MAX_TABS_HARD_CEILING,
 } from '../useUnifiedTabState';
 import type { TabStatus } from '../useUnifiedTabState';
 import { normalTabs } from '../../pages/chat/swarmOut';
@@ -102,8 +102,8 @@ function assertInvariants(r: ReturnType<typeof useUnifiedTabState>) {
   // Invariant 3: unique ids
   const ids = r.openTabs.map((t) => t.id);
   expect(new Set(ids).size).toBe(ids.length);
-  // Invariant 4: tab count ≤ MAX_OPEN_TABS
-  expect(r.openTabs.length).toBeLessThanOrEqual(MAX_OPEN_TABS);
+  // Invariant 4: tab count ≤ MAX_TABS_HARD_CEILING
+  expect(r.openTabs.length).toBeLessThanOrEqual(MAX_TABS_HARD_CEILING);
 }
 
 // ---------------------------------------------------------------------------

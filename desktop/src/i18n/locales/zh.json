@@ -3,22 +3,11 @@
     "connectingToBackend": "正在唤醒你的 SwarmAI...",
     "databaseInitialized": "数据库已初始化",
     "swarmAgentReady": "SwarmAgent 已就绪",
-    "channelGatewayStarted": "通道网关已启动",
-    "systemSkillsBound": "已绑定 {{count}} 个系统技能",
-    "systemMcpServersBound": "已绑定 {{count}} 个系统 MCP 服务器",
     "swarmWorkspaceInitialized": "Swarm 工作区已初始化",
-    "swarmWorkspacePath": "{{path}}",
-    "swarmWorkspaceNotReady": "Swarm 工作区未就绪",
     "initializationFailed": "初始化失败",
-    "databaseError": "数据库错误: {{error}}",
-    "agentNotReady": "SwarmAgent 未就绪",
-    "channelGatewayNotRunning": "通道网关未运行",
     "waitingForReady": "马上就好...",
     "waitingForAgent": "等待 SwarmAgent 就绪...",
-    "waitingForWorkspace": "等待 SwarmWorkspace 就绪...",
     "initializationTimeout": "初始化超时，已等待 {{seconds}} 秒",
-    "agentInitFailed": "SwarmAgent 初始化失败",
-    "workspaceInitFailed": "SwarmWorkspace 初始化失败",
     "checkLogsAt": "请查看日志：",
     "notResponding": "后端服务没有响应（{{base}}，{{attempts}} 次请求都没有回复）。"
   },
@@ -33,60 +22,33 @@
       "close": "关闭",
       "refresh": "刷新",
       "create": "创建",
-      "install": "安装",
-      "uninstall": "卸载",
       "sync": "同步",
       "upload": "上传",
-      "download": "下载",
-      "search": "搜索",
       "clear": "清除",
       "retry": "重试",
-      "send": "发送",
-      "stop": "停止",
       "saving": "保存中...",
       "creating": "创建中...",
       "saveChanges": "保存更改",
       "ok": "确定"
     },
     "status": {
-      "active": "活跃",
-      "inactive": "未激活",
       "loading": "加载中...",
-      "saving": "保存中...",
-      "error": "错误",
-      "success": "成功",
-      "running": "运行中",
-      "stopped": "已停止",
-      "installed": "已安装",
-      "configured": "已配置"
+      "error": "错误"
     },
     "label": {
       "name": "名称",
       "description": "描述",
       "status": "状态",
       "actions": "操作",
-      "version": "版本",
       "type": "类型",
-      "model": "模型",
       "all": "全部",
-      "none": "无",
-      "yes": "是",
-      "no": "否",
-      "custom": "自定义",
       "system": "系统",
-      "user": "用户",
       "updated": "更新时间",
       "optional": "可选"
     },
     "message": {
-      "confirmDelete": "确定要删除吗？",
-      "cannotUndo": "此操作无法撤销。",
-      "noData": "暂无数据",
-      "loadFailed": "加载失败",
       "saveFailed": "保存失败",
-      "saveSuccess": "保存成功",
-      "deleteFailed": "删除失败",
-      "deleteSuccess": "删除成功"
+      "saveSuccess": "保存成功"
     },
     "placeholder": {
       "search": "搜索...",
@@ -96,22 +58,12 @@
     "copy": {
       "copy": "复制",
       "copied": "已复制",
-      "path": "复制路径",
-      "absolutePath": "复制文件的绝对路径",
-      "filePath": "复制文件路径"
+      "path": "复制路径"
     }
   },
   "nav": {
     "swarmcore": "SwarmCore",
-    "chat": "对话",
-    "tasks": "任务",
-    "agents": "Agent 管理",
-    "workspaces": "工作区",
-    "skills": "Skill 管理",
-    "plugins": "Plugin 管理",
-    "mcp": "MCP 管理",
     "channels": "渠道管理",
-    "settings": "设置",
     "terminal": "终端",
     "terminalShortcut": "终端（{{mod}}`）",
     "toggleTerminal": "打开或收起终端（{{mod}}`）",
@@ -120,43 +72,6 @@
       "newline": "换行",
       "tab": "切换标签",
       "terminal": "终端"
-    }
-  },
-  "dashboard": {
-    "title": "SwarmCore",
-    "subtitle": "控制记忆、Agent、Skill、工具和集成。",
-    "quickActions": "快捷操作",
-    "overview": "概览",
-    "recentAgents": "最近的 Agent",
-    "noAgents": "暂无 Agent",
-    "createAgent": "创建 Agent",
-    "action": {
-      "startChat": "开始对话",
-      "startChatDesc": "与 AI Agent 开始对话",
-      "manageAgents": "管理 Agent",
-      "manageAgentsDesc": "创建和配置你的 AI Agent",
-      "viewSkills": "查看 Skill",
-      "viewSkillsDesc": "浏览和管理可用的 Skill",
-      "mcpServers": "MCP 服务器",
-      "mcpServersDesc": "监控和配置 MCP 连接",
-      "plugins": "Plugin",
-      "pluginsDesc": "从 Git 安装和管理 Plugin",
-      "tasks": "任务",
-      "tasksDesc": "监控和管理后台任务"
-    },
-    "stats": {
-      "totalAgents": "Agent 总数",
-      "active": "{{count}} 个活跃",
-      "availableSkills": "可用 Skill",
-      "systemCustom": "{{system}} 个系统, {{custom}} 个自定义",
-      "skillsBreakdown": "{{system}} 个系统, {{custom}} 个自定义",
-      "mcpServers": "MCP 服务器",
-      "configured": "已配置",
-      "plugins": "Plugin",
-      "installed": "{{count}} 个已安装",
-      "tasks": "任务",
-      "running": "{{running}} 个运行中",
-      "totalTasks": "共 {{total}} 个"
     }
   },
   "chat": {
@@ -169,14 +84,9 @@
       "less": "收起",
       "swarmHandles": "Swarm 在处理 {{n}} 件"
     },
-    "placeholder": "输入消息...",
-    "streamingPlaceholder": "等待回复中...",
-    "selectAgent": "选择 Agent",
-    "noAgent": "请先选择一个 Agent",
     "loadingAgent": "正在加载 Agent...",
     "agentLoadFailed": "加载 Agent 失败",
     "defaultAgentError": "无法加载默认 Agent。请重启应用或检查后端服务。",
-    "newChat": "新对话",
     "newSession": "新会话",
     "history": "聊天记录",
     "noHistory": "暂无历史记录",
@@ -185,28 +95,9 @@
     "thisWeek": "本周",
     "thisMonth": "本月",
     "older": "更早",
-    "selectWorkFolder": "选择工作目录",
-    "selectedFolder": "已选择",
-    "selectThisFolder": "选择此目录",
-    "clearContext": "清除上下文",
-    "workingDirectory": "工作目录",
-    "changeDirectory": "更改目录",
-    "attachFile": "附加文件",
-    "sending": "发送中...",
     "thinking": "思考中...",
-    "editAgent": "编辑 Agent",
     "deleteSession": "删除会话",
     "deleteSessionConfirm": "确定要删除这个会话吗？",
-    "editAgentSettings": "编辑 Agent 设置",
-    "clearWorkDir": "清除工作目录",
-    "workingIn": "工作在：",
-    "noAgentsAvailable": "暂无可用 Agent。",
-    "createAgentFirst": "请先创建一个",
-    "chooseAgent": "选择一个 Agent...",
-    "runAsTask": "后台任务",
-    "runAsTaskDescription": "在后台运行 - 即使离开页面任务也会继续执行",
-    "taskCreated": "任务已创建！前往任务页面查看。",
-    "taskCreateFailed": "创建任务失败",
     "compact": {
       "running": "正在压缩上下文…",
       "runningDetail": "上下文已达压缩阈值，较早的消息正在被总结，完成后本轮自动继续。",
@@ -231,7 +122,6 @@
     },
     "escalation": {
       "title": "待你确认",
-      "resolved": "已处理",
       "decided": "已决定",
       "recommended": "建议",
       "severity": {
@@ -310,24 +200,7 @@
       "result": "结果",
       "attention": {
         "more": "其余 {{count}} 项见 run 报告",
-        "reason": "理由：{{text}}",
-        "reasonCode": {
-          "design_states": "设计没有写明这次改动新增或涉及哪些状态",
-          "no_smoke": "没有用真实对象跑过改动代码的冒烟测试",
-          "continued_tests": "有些测试只在续跑中通过，没有和同文件其余测试一起跑过",
-          "gate_on_reason": "有一步审查是凭书面理由通过的，没有经过检查结果",
-          "review_not_converged": "审查 3 轮内没有收敛，未解决的发现已列出",
-          "tests_failed": "有测试失败",
-          "finding_open": "还有审查发现没有被证明修好",
-          "tests_not_final": "测试不是在最终代码上跑的",
-          "records_incomplete": "交付记录有字段没填（不影响代码）",
-          "not_reviewed": "这次改动没有经过 Gate-2 专家审查",
-          "no_exit_contract": "没有退出条件（跳过了计划阶段）",
-          "no_test_run": "改动代码没有测试运行记录",
-          "no_test_selected": "这次改动没有选中任何测试",
-          "repo_not_tested": "有一个改动的仓库不在测试范围内",
-          "tests_scope_partial": "测试没有覆盖改动影响到的全部范围"
-        }
+        "reason": "理由：{{text}}"
       },
       "deliverables": {
         "copyPath": "复制路径",
@@ -521,26 +394,10 @@
       "continue": "继续",
       "continueAria": "继续回复",
       "continueTitle": "继续：让 {{name}} 接着回答",
-      "interrupted": "连接中断",
       "waitAgent": "1 个后台 Agent 运行中，完成后结果自动回到这里 · {{time}}",
       "waitAgents": "{{count}} 个后台 Agent 运行中，完成后结果自动回到这里 · {{time}}",
       "waitThinking": "思考中 · {{time}}",
-      "waitModel": "等待模型回应 · {{time}}",
-      "saving": "保存中..."
-    },
-    "memory": {
-      "nothingNew": "没有新内容可保存",
-      "failed": "存入记忆失败",
-      "saved": "已保存：{{parts}}",
-      "separator": "、",
-      "decisions_one": "{{count}} 条决定",
-      "decisions_other": "{{count}} 条决定",
-      "lessons_one": "{{count}} 条经验",
-      "lessons_other": "{{count}} 条经验",
-      "threads_one": "{{count}} 个待续话题",
-      "threads_other": "{{count}} 个待续话题",
-      "context": "{{count}} 条上下文",
-      "queued": "已排队：CDF 正在后台读取这个会话，留下了什么请在 Flow 里看"
+      "waitModel": "等待模型回应 · {{time}}"
     },
     "notice": {
       "dismiss": "关闭",
@@ -644,87 +501,22 @@
     }
   },
   "tasks": {
-    "title": "任务管理",
-    "subtitle": "监控和管理正在运行的代理任务。",
-    "search": "搜索任务...",
-    "filter": {
-      "all": "全部",
-      "running": "运行中",
-      "completed": "已完成",
-      "failed": "失败",
-      "cancelled": "已取消"
-    },
-    "columns": {
-      "name": "任务名称",
-      "agent": "代理",
-      "status": "状态",
-      "model": "模型",
-      "started": "开始时间",
-      "duration": "持续时间",
-      "actions": "操作"
-    },
     "status": {
-      "pending": "等待中",
-      "running": "运行中",
-      "completed": "已完成",
-      "failed": "失败",
-      "cancelled": "已取消"
-    },
-    "actions": {
-      "viewChat": "查看对话",
-      "cancel": "取消",
-      "delete": "删除"
-    },
-    "empty": "暂无任务。开始对话以创建您的第一个任务。",
-    "newTask": "新建任务",
-    "confirmCancel": "确定要取消此任务吗？",
-    "confirmDelete": "确定要删除此任务吗？",
-    "time": {
-      "justNow": "刚刚",
-      "minutesAgo": "{{count}}分钟前",
-      "hoursAgo": "{{count}}小时前",
-      "daysAgo": "{{count}}天前"
-    },
-    "error": {
-      "cancelFailed": "取消任务失败",
-      "deleteFailed": "删除任务失败"
+      "failed": "失败"
     }
   },
   "agents": {
-    "title": "Agent 管理",
-    "subtitle": "创建、配置和监控你的 AI Agent。",
-    "addAgent": "添加 Agent",
     "editAgent": "编辑 Agent",
     "createAgent": "创建新 Agent",
-    "deleteAgent": "删除 Agent",
-    "deleteConfirm": "确定要删除 <strong>{{name}}</strong> 吗？",
-    "noAgents": "未找到 Agent",
-    "searchPlaceholder": "按名称或模型搜索 Agent...",
-    "startChat": "与此 Agent 开始对话",
-    "table": {
-      "name": "Agent 名称",
-      "status": "状态",
-      "model": "基础模型",
-      "skills": "已启用 Skill",
-      "mcps": "已启用 MCP",
-      "actions": "操作"
-    },
     "form": {
-      "basicInfo": "基本信息",
       "name": "Agent 名称",
       "namePlaceholder": "输入 Agent 名称",
-      "nameRequired": "名称是必填项",
       "description": "描述",
       "descriptionPlaceholder": "描述这个 Agent 的功能",
       "model": "基础模型",
       "modelPlaceholder": "选择模型...",
-      "selectModel": "选择模型",
       "systemPrompt": "系统提示词",
       "systemPromptPlaceholder": "输入系统提示词指令（可选）",
-      "permissionMode": "权限模式",
-      "maxTurns": "最大轮数",
-      "maxTurnsHelp": "限制对话轮数（留空表示无限制）",
-      "skillsSection": "Skill",
       "allowAllSkills": "允许所有 Skill",
       "allowAllSkillsDescription": "授予对所有可用 Skill 的访问权限",
       "allowAllSkillsRequiredDescription": "全局用户模式下必需（不支持 Skill 限制）",
@@ -733,294 +525,50 @@
       "enabledSkills": "已启用的 Skill",
       "allSkillsEnabled": "已启用所有 Skill",
       "allSkillsEnabledGlobal": "已启用所有 Skill（全局用户模式）",
-      "mcpSection": "MCP 服务器",
-      "selectMcps": "选择 MCP 服务器",
       "mcpServersOptional": "MCP 服务器（可选）",
       "enabledMCPs": "已启用的 MCP",
       "selectMCPServers": "选择 MCP 服务器...",
-      "advancedOptions": "高级选项",
-      "toolOptions": "工具选项",
-      "enableBashTool": "启用 Bash 工具",
-      "enableFileTools": "启用文件工具",
-      "enableWebTools": "启用 Web 工具",
-      "securityOptions": "安全选项",
-      "enableToolLogging": "启用工具日志",
-      "enableSafetyChecks": "启用安全检查",
-      "enableFileAccessControl": "启用文件访问控制",
       "enableHumanApproval": "启用人工审批",
       "enableHumanApprovalDescription": "危险命令需要用户确认",
-      "sandboxEnabled": "启用沙箱",
-      "sandboxEnabledDescription": "限制 Bash 命令在安全沙箱中执行（例如无法执行删除文件等操作）",
       "globalUserMode": "全局用户模式",
       "globalUserModeDescription": "使用主目录并拥有完整文件访问权限",
-      "globalUserModeHelp": "允许 Agent 访问用户主目录下的文件",
       "pluginsOptional": "Plugin（可选）",
       "enabledPlugins": "已启用的 Plugin",
       "selectPlugins": "选择 Plugin...",
       "thirdPartyModelsNote": "第三方模型（MiniMax、Qwen）仅在使用 API Proxy 模式时可用。",
       "systemAgentNameReadonly": "系统 Agent 名称无法更改"
-    },
-    "allSkills": "所有 Skill",
-    "cannotDeleteDefault": "无法删除默认 Agent"
-  },
-  "workspaces": {
-    "title": "工作区",
-    "subtitle": "管理你的项目工作区和上下文边界。",
-    "createWorkspace": "创建工作区",
-    "editWorkspace": "编辑工作区",
-    "deleteWorkspace": "删除工作区",
-    "deleteConfirm": "确定要删除 ",
-    "deleteConfirmTitle": "删除工作区",
-    "deleteConfirmMessage": "确定要删除 \"{{name}}\" 吗？",
-    "deleteConfirmWarning": "此操作无法撤销。工作区文件夹和文件不会从文件系统中删除。",
-    "deleteError": "删除工作区失败",
-    "noWorkspaces": "未找到工作区",
-    "noResults": "没有匹配的工作区",
-    "searchPlaceholder": "按名称或路径搜索工作区...",
-    "loadError": "加载工作区失败",
-    "default": "默认",
-    "cannotDeleteDefault": "无法删除默认工作区",
-    "table": {
-      "name": "名称",
-      "filePath": "文件路径",
-      "context": "上下文",
-      "actions": "操作"
-    },
-    "form": {
-      "name": "工作区名称",
-      "namePlaceholder": "输入工作区名称",
-      "nameRequired": "工作区名称为必填项",
-      "nameTooLong": "名称不能超过100个字符",
-      "filePath": "文件夹路径",
-      "filePathPlaceholder": "选择或输入文件夹路径",
-      "filePathRequired": "文件夹路径为必填项",
-      "filePathReadOnly": "创建后无法更改文件夹路径",
-      "browse": "浏览",
-      "context": "上下文描述",
-      "contextPlaceholder": "描述此工作区的用途和范围...",
-      "contextRequired": "上下文描述为必填项",
-      "icon": "图标",
-      "iconPlaceholder": "🏠",
-      "iconHint": "输入一个表情符号来代表此工作区"
     }
   },
   "skills": {
-    "title": "Skill 管理",
-    "subtitle": "管理你的 AI Agent 可以使用的 Skill。",
-    "addSkill": "添加 Skill",
-    "uploadSkill": "上传 Skill",
-    "createSkill": "创建 Skill",
-    "refreshSkills": "刷新 Skill",
-    "deleteSkill": "删除 Skill",
-    "deleteConfirm": "确定要删除 <strong>{{name}}</strong> 吗？",
-    "noSkills": "未找到 Skill",
-    "searchPlaceholder": "按名称搜索 Skill...",
-    "table": {
-      "name": "Skill 名称",
-      "description": "描述",
-      "source": "来源",
-      "version": "版本",
-      "actions": "操作"
-    },
     "source": {
-      "system": "系统",
-      "user": "用户",
       "plugin": "Plugin",
-      "pluginManaged": "由 Plugin 管理 - 卸载 Plugin 以移除",
       "builtIn": "内置"
-    },
-    "upload": {
-      "title": "上传 Skill",
-      "skillName": "Skill 名称",
-      "skillNamePlaceholder": "输入 Skill 名称（可选）",
-      "zipFile": "ZIP 文件",
-      "dropzone": "点击选择或拖放文件",
-      "zipOnly": "仅支持 ZIP 文件",
-      "selectFile": "选择文件",
-      "uploading": "上传中...",
-      "uploadProcess": "上传流程",
-      "uploadProcessDesc": "ZIP 文件将被解压到本地 Skill 目录。必须包含有效的 SKILL.md 文件。"
-    },
-    "create": {
-      "title": "创建 Skill",
-      "nameLabel": "Skill 名称",
-      "namePlaceholder": "my-skill-name（仅限小写字母、数字、连字符）",
-      "nameHelp": "仅限小写字母、数字、连字符 (-) 和下划线 (_)",
-      "descriptionLabel": "Skill 描述",
-      "descriptionPlaceholder": "描述这个 Skill 的功能。AI 将根据你的描述创建 Skill。",
-      "model": "模型",
-      "selectModel": "选择模型...",
-      "howItWorks": "工作原理",
-      "howItWorksDesc": "AI Agent 将使用 skill-creator 工作流创建你的 Skill。你可以与 Agent 对话来迭代优化 Skill，直到满意为止。最后点击「保存 Skill」同步到数据库。",
-      "startCreating": "开始创建",
-      "skillCreator": "Skill 创建助手",
-      "creating": "正在创建：{{name}}",
-      "saveSkill": "保存 Skill",
-      "saving": "保存中..."
-    },
-    "sync": {
-      "local": "本地",
-      "fromPlugins": "来自 Plugin",
-      "database": "数据库",
-      "added": "新增",
-      "updated": "更新",
-      "orphanedRecords": "孤立记录",
-      "orphanedDesc": "这些数据库记录没有对应的文件：",
-      "allInSync": "所有 Skill 已同步！",
-      "errors": "错误"
-    },
-    "rescan": "重新扫描"
+    }
   },
   "mcp": {
-    "title": "MCP 管理",
     "subtitle": "管理 Model Context Protocol 服务器连接。",
     "addMcp": "添加 MCP",
-    "editMcp": "编辑 MCP",
-    "createMcp": "创建新 MCP",
-    "deleteMcp": "删除 MCP",
-    "deleteConfirm": "确定要删除 <strong>{{name}}</strong> 吗？",
     "noMcps": "未找到 MCP 服务器",
-    "searchPlaceholder": "按名称搜索 MCP 服务器...",
-    "table": {
-      "name": "服务器名称",
-      "type": "连接类型",
-      "status": "状态",
-      "actions": "操作"
-    },
     "form": {
       "name": "名称",
-      "namePlaceholder": "输入 MCP 服务器名称",
       "description": "描述",
-      "descriptionPlaceholder": "描述这个 MCP 服务器...",
       "connectionType": "连接类型",
-      "stdio": "标准输入输出 (stdio)",
-      "sse": "服务器发送事件 (SSE)",
       "command": "命令",
-      "commandPlaceholder": "例如: npx",
       "args": "参数",
-      "argsPlaceholder": "例如: -y @modelcontextprotocol/server-filesystem",
-      "endpoint": "端点 URL",
-      "endpointPlaceholder": "https://example.com/mcp",
-      "url": "URL",
-      "urlPlaceholder": "http://server:port",
-      "env": "环境变量",
-      "envHelp": "为 MCP 服务器进程设置环境变量",
-      "envKeyPlaceholder": "变量名",
-      "envValuePlaceholder": "值",
-      "addEnvVar": "添加变量"
+      "url": "URL"
     },
     "catalog": {
       "title": "添加集成",
-      "subtitle": "将常用工具和服务连接到 SwarmAI。",
-      "empty": "目录中暂无可用集成。",
-      "installed": "已安装",
-      "install": "设置",
-      "installing": "安装中...",
-      "selectPreset": "快速设置",
-      "requiredFields": "必填",
-      "optionalFields": "选填",
-      "setupHint": "设置提示",
-      "setupDocs": "查看设置指南",
-      "installSuccess": "安装成功！",
-      "installFailed": "安装失败，请检查配置。",
-      "alreadyInstalled": "已安装",
-      "back": "返回目录",
-      "configure": "配置并安装",
-      "presetNone": "手动配置"
+      "empty": "目录中暂无可用集成。"
     },
     "dev": {
       "title": "开发 / 个人"
     }
   },
-  "plugins": {
-    "title": "Plugin 管理",
-    "subtitle": "安装和管理来自 Git 仓库的 Plugin。",
-    "addMarketplace": "添加市场",
-    "syncAll": "同步全部",
-    "noPlugins": "未找到 Plugin",
-    "noMarketplaces": "未添加市场",
-    "searchPlaceholder": "按名称搜索 Plugin...",
-    "table": {
-      "name": "Plugin 名称",
-      "version": "版本",
-      "marketplace": "市场",
-      "status": "状态",
-      "actions": "操作"
-    },
-    "tabs": {
-      "installed": "已安装",
-      "available": "可用"
-    },
-    "marketplace": {
-      "title": "添加市场",
-      "name": "名称",
-      "namePlaceholder": "例如: My Marketplace",
-      "url": "Git URL",
-      "urlPlaceholder": "https://github.com/user/repo.git",
-      "branch": "分支",
-      "branchPlaceholder": "main"
-    },
-    "uninstallPlugin": "卸载 Plugin",
-    "uninstallPlugins": "卸载 {{count}} 个 Plugin",
-    "confirmUninstallPlugins": "确定要卸载 {{count}} 个 Plugin 吗？",
-    "install": {
-      "title": "安装 Plugin",
-      "gitUrl": "Git 仓库 URL",
-      "gitUrlPlaceholder": "https://github.com/org/plugin-repo",
-      "gitUrlHelp": "仓库必须包含 plugin.yaml 文件，并在 skills/ 目录中包含 Skill。",
-      "branch": "分支 / 标签 / 提交",
-      "branchPlaceholder": "main",
-      "installing": "安装中...",
-      "installButton": "安装 Plugin",
-      "noPluginsFound": "仓库中未找到 Plugin。仓库必须包含 plugin.yaml 文件，并在 skills/ 目录中包含 Skill。",
-      "installFailed": "安装 Plugin 失败"
-    }
-  },
   "channels": {
     "title": "渠道管理",
-    "subtitle": "将 Agent 连接到外部消息平台。",
-    "addChannel": "添加渠道",
-    "createChannel": "创建渠道",
-    "editChannel": "编辑渠道",
-    "deleteChannel": "删除渠道",
-    "noChannels": "暂无渠道",
-    "searchPlaceholder": "搜索渠道...",
-    "start": "启动渠道",
-    "stop": "停止渠道",
-    "restart": "重启渠道",
-    "testConfig": "测试配置",
-    "testSuccess": "配置验证通过！",
-    "testFailed": "配置测试失败",
-    "table": {
-      "name": "渠道名称",
-      "type": "类型",
-      "agent": "Agent",
-      "status": "状态",
-      "accessMode": "访问控制",
-      "actions": "操作"
-    },
     "form": {
-      "name": "渠道名称",
-      "namePlaceholder": "输入渠道名称",
-      "channelType": "渠道类型",
-      "agent": "关联 Agent",
-      "selectAgent": "选择一个 Agent...",
-      "configuration": "配置",
-      "accessMode": "访问模式",
-      "accessOpen": "开放（任何人可发消息）",
-      "accessAllowlist": "白名单（仅允许指定发送者）",
-      "accessBlocklist": "黑名单（除被屏蔽者外所有人）",
-      "blockedSenders": "屏蔽的发送者",
-      "blockedSendersPlaceholder": "逗号分隔的需屏蔽发送者 ID",
-      "blockedSendersHelp": "逗号分隔的平台用户 ID 列表，将被禁止向此渠道发送消息。",
-      "allowedSenders": "允许的发送者",
-      "allowedSendersPlaceholder": "逗号分隔的发送者 ID",
-      "allowedSendersHelp": "逗号分隔的平台用户 ID 列表，允许向此渠道发送消息。",
-      "rateLimit": "速率限制（每分钟）",
-      "rateLimitHelp": "每个发送者每分钟最大消息数（1-100）。",
-      "enableSkills": "启用 Skill",
-      "enableMcp": "启用 MCP",
-      "notInstalled": "未安装"
+      "configuration": "配置"
     }
   },
   "settings": {
@@ -1038,57 +586,17 @@
       "dark": "深色",
       "system": "跟随系统"
     },
-    "apiConfig": {
-      "title": "API 配置",
-      "useBedrock": "使用 AWS Bedrock",
-      "useBedrockDesc": "使用 AWS Bedrock 替代 Anthropic API",
-      "customBaseUrl": "自定义 Base URL（可选）",
-      "customBaseUrlPlaceholder": "https://api.anthropic.com（默认）",
-      "customBaseUrlHelp": "用于代理或自定义端点。留空使用默认值。",
-      "apiKey": "API Key",
-      "apiKeyConfigured": "已配置",
-      "apiKeyPlaceholder": "sk-ant-...",
-      "apiKeyHelp": "留空保留现有 Key。你的 API Key 会被安全存储。",
-      "authMethod": "认证方式",
-      "akSkCredentials": "AK/SK 凭证",
-      "bearerToken": "Bearer Token",
-      "awsAccessKeyId": "AWS Access Key ID",
-      "awsSecretAccessKey": "AWS Secret Access Key",
-      "awsSessionToken": "AWS Session Token（可选）",
-      "awsSessionTokenHelp": "仅用于临时安全凭证 (STS)。",
-      "awsBearerToken": "AWS Bearer Token",
-      "awsBearerTokenHelp": "用于 AWS Bedrock 认证的 Bearer Token。",
-      "awsRegion": "AWS 区域",
-      "selectRegion": "选择 AWS 区域...",
-      "saveConfig": "保存 API 配置"
-    },
     "modelConfig": {
       "title": "模型配置",
       "defaultModel": "默认模型",
-      "defaultModelDesc": "创建新 Agent 时使用的模型。",
       "availableModels": "可用模型",
       "addModel": "添加",
       "addModelPlaceholder": "输入模型 ID...",
-      "cannotDeleteDefault": "无法删除默认模型",
-      "cannotDeleteLast": "无法删除最后一个模型",
-      "duplicateModel": "模型已存在",
       "defaultLabel": "默认"
-    },
-    "claudeAgentSdk": {
-      "title": "Claude Agent SDK",
-      "status": "状态",
-      "bundled": "已捆绑",
-      "version": "版本",
-      "description": "Claude Agent SDK 包含捆绑的 Claude Code CLI。无需额外安装。"
     },
     "systemDependencies": {
       "title": "系统依赖",
-      "nodejs": "Node.js",
-      "python": "Python",
-      "gitBash": "Git Bash",
-      "notFound": "未找到",
-      "checking": "检查中...",
-      "description": "检测到的系统级依赖。这些不是运行应用所必需的。"
+      "checking": "检查中..."
     },
     "gitBashWarning": {
       "title": "需要 Git Bash",
@@ -1108,9 +616,7 @@
     "storage": {
       "title": "存储",
       "dataDirectory": "数据目录",
-      "skillsDirectory": "Skill 目录",
       "database": "数据库",
-      "logsDirectory": "日志目录",
       "logs": "日志"
     },
     "about": {
@@ -1118,15 +624,9 @@
       "version": "版本",
       "platform": "平台",
       "checkForUpdates": "检查更新",
-      "checkingUpdates": "检查更新中...",
-      "latestVersion": "你正在使用最新版本！",
-      "updateAvailable": "{{version}} 版本可用！",
       "downloadInstall": "下载并安装",
       "downloading": "下载中...",
-      "updateReady": "更新已下载！重启以应用。",
       "restartNow": "立即重启",
-      "updateFailed": "更新失败",
-      "tryAgain": "重试",
       "dataTitle": "数据"
     },
     "backup": {
@@ -1215,11 +715,7 @@
       "loading": "加载中…",
       "loadFailed": "账号信息加载失败。",
       "state": {
-        "unconnected": "未连接",
-        "connected": "已连接",
-        "needs_login": "需要重新登录",
-        "account_mismatch": "账号不符",
-        "unverified": "未核实"
+        "connected": "已连接"
       },
       "source": {
         "ada": "ADA",
@@ -1438,22 +934,9 @@
     "disconnected": "后端离线",
     "initializing": "启动中..."
   },
-  "signals": {
-    "convertToTask": {
-      "title": "转为任务",
-      "taskTitle": "任务标题",
-      "workspace": "工作区",
-      "convert": "转换"
-    },
-    "error": {
-      "convertFailed": "无法把这条信号转为任务。"
-    }
-  },
   "ingestion": {
     "health": "健康状态",
-    "loadFailed": "无法加载认知蒸馏流。",
-    "redact": "撤回",
-    "redactReason": "请填写撤回原因"
+    "loadFailed": "无法加载认知蒸馏流。"
   },
   "swarmWorkspace": {
     "warning": {
@@ -1467,8 +950,7 @@
   "swarmOut": {
     "sep": {
       "list": "、",
-      "clause": "，",
-      "item": "；"
+      "clause": "，"
     },
     "loading": "正在读…",
     "runsUnreadable": "读不到派发记录，稍后自动重试",
@@ -1487,19 +969,12 @@
     "ask": {
       "maybe": "可能属于：{{title}}",
       "otherSession": "Hive 上的其他会话（不是这里派出的）",
-      "notDelivered": "没有送达",
-      "waiting": "在等你",
-      "refused": "Hive 拒收了这次回答：它和正在等待的内容对不上（问题在显示之后被改过，或者这台 Hive 的版本更新）。回答没有送达，请到这台 Hive 自己的页面上处理。",
       "approvalTitle": "要执行一条需要批准的命令",
       "truncated": "命令超过 2000 字，没有完整显示。不能在这里批准：去这台 Hive 自己的页面看全文再决定，或者在这里拒绝。",
       "approve": "批准",
       "deny": "拒绝",
-      "answerFor": "回答：{{question}}",
-      "ownAnswer": "或者写你自己的回答",
-      "yourAnswer": "你的回答",
       "omitted_one": "还有 {{count}} 个问题或选项没有显示（太多或为空），完整内容在这台 Hive 自己的页面上。",
       "omitted_other": "还有 {{count}} 个问题或选项没有显示（太多或为空），完整内容在这台 Hive 自己的页面上。",
-      "submit": "提交回答",
       "decisionTitle": "一个 pipeline run 需要你拍板",
       "decisionWhy": "它自己定不了的原因：{{why}}",
       "irreversible": "不可撤回",
@@ -1507,11 +982,9 @@
       "decisionTruncated": "这个决定的内容太长，这里没有完整显示，不能在这里回答：去这台 Hive 自己的页面看全文再决定。"
     },
     "waiting": {
-      "title": "等你",
       "none": "没有在等你的事",
       "unasked": "Hive 说这些在等人，但问题还没传到这里：到那台 Hive 自己的网页上处理（登录信息在 Swarm Out 设置）",
-      "refused": "要到那台 Hive 自己的网页上处理（回答没有送达，这里不能再回答；登录信息在 Swarm Out 设置）",
-      "settle": "等你验收或决定的单子"
+      "refused": "要到那台 Hive 自己的网页上处理（回答没有送达，这里不能再回答；登录信息在 Swarm Out 设置）"
     },
     "fleet": {
       "failed": "读不到机群，稍后自动重试",
@@ -1534,32 +1007,21 @@
     },
     "detail": {
       "failed": "读不到详情，稍后再试",
-      "lastReply": "最后的回复",
       "noReply": "没有回复文字",
-      "commitsOnly": "（只统计 commit，未提交的改动没读）",
       "moreFiles_one": "还有 {{count}} 个文件",
       "moreFiles_other": "还有 {{count}} 个文件",
       "commitsTotal": " …共 {{count}} 个",
       "bundleError": "取不回这些 commit：{{error}}",
-      "filesWritten": "写了的文件（带回本机的可以点开，其余是 Hive 上的路径）",
-      "fileHere": "· 已带回本机，点击打开",
-      "fileNotPlaced": "· 带回了，但没能放进本机的 Brain 目录",
       "toolCalls_one": "{{count}} 次工具调用：{{list}}",
       "toolCalls_other": "{{count}} 次工具调用：{{list}}",
-      "refresh": "刷新结果",
-      "collapse": "收起详情"
+      "refresh": "刷新结果"
     },
     "result": {
       "pending": "正在从 Hive 取回结果",
-      "failed": "取不回结果：{{reason}}",
-      "lastCheck": "上次检查：{{reason}}"
+      "failed": "取不回结果：{{reason}}"
     },
     "card": {
       "acceptance": "验收：{{text}}",
-      "collapse": "收起",
-      "details": "详情",
-      "open": "打开会话",
-      "brain": "Brain",
       "agent": "Agent",
       "noBrain": "无",
       "noAgent": "没走 Project Agent",
@@ -1571,10 +1033,7 @@
     },
     "groups": {
       "running": "在跑",
-      "runningEmpty": "没有在跑的任务",
-      "stopped": "结束了（24 小时内派出的）",
-      "stoppedEmpty": "24 小时内派出的都还在跑，或在等你",
-      "unknown": "状态未知"
+      "runningEmpty": "没有在跑的任务"
     },
     "guide": {
       "title": "把任务派到你自己的 AWS 上跑",
@@ -1602,25 +1061,11 @@
       "hint": "拖动调整宽度 · 双击恢复默认"
     },
     "judge": {
-      "verdictPending": "还没到",
-      "soFar": "到目前",
-      "colDimension": "维度",
-      "colRole": "地位",
-      "colVerdict": "结论",
-      "colNumbers": "数字",
       "role": {
         "hard": "硬约束",
         "primary": "主要目标",
         "efficiency": "效率"
-      },
-      "source": "来自 Hive 记录的 run 审计，由代码从 run 事件生成：不做综合分，任一硬约束 BLOCK 整体 BLOCK。具体数字在 run 的详情里。",
-      "naNote": "{{list}} 暂无参考线（N/A）。",
-      "pending": "到目前为止各维度都正常；Quality 要到验证阶段才有结论。",
-      "noFlags": "没有 WARN 或 BLOCK 的维度；{{na}}",
-      "allPass": "五个维度都 PASS：隔离干净、验证和 finding 全过、没有人类决策和救援、在时间和 Token 警戒线内。",
-      "flag": "{{dim}} {{verdict}}：{{number}}",
-      "blocked": "{{parts}}。有 BLOCK 的维度，这个 run 不算合格交付。{{na}}",
-      "warned": "{{parts}}。{{na}}其余维度 PASS。"
+      }
     },
     "brain": {
       "none": "没走 Project Agent",
@@ -1792,11 +1237,7 @@
       "cacheRead": "缓存读",
       "cacheWrite": "缓存写",
       "cacheHit": "缓存命中率",
-      "cacheHitTitle": "缓存读 ÷（输入 + 缓存读 + 缓存写）：输入这一侧有多少是从缓存读的",
-      "rework": "返工",
-      "reworkTitle": "各阶段第一次之后的重跑次数之和",
-      "humanLocalTitle": "回答、纠偏和救场",
-      "notRecorded": "这个 Run 没有记录"
+      "cacheHitTitle": "缓存读 ÷（输入 + 缓存读 + 缓存写）：输入这一侧有多少是从缓存读的"
     },
     "hiveTab": {
       "open": "在 Hive tab 里打开 {{title}}",
@@ -1810,19 +1251,6 @@
       "denyOnly": "这条命令太长或含有隐藏字符，这里只能拒绝。",
       "closed": "这一单已丢弃或已过期，会话打不开。",
       "readOnly": "这一单已通过，会话只读。"
-    },
-    "local": {
-      "chatTab": "聊天标签页",
-      "open": "打开 Run",
-      "notLanded": "未落地：{{reason}}",
-      "notLandedBare": "未落地",
-      "state": {
-        "running": "在跑",
-        "needs": "等你",
-        "landed": "已落地",
-        "failed": "未落地",
-        "stopped": "已停止"
-      }
     },
     "execution": {
       "differs": "执行方式和派发时定的不同：{{why}}",
@@ -2058,7 +1486,6 @@
         "submit": "确认丢弃"
       },
       "tab": {
-        "now": "现在在做",
         "deliverable": "交付物",
         "autonomy": "自主度",
         "process": "过程",
@@ -2087,7 +1514,6 @@
       "position": "等你的第 {{n}} / {{total}} 单",
       "previous": "上一单等你的",
       "next": "下一单等你的",
-      "openHive": "打开 Hive 会话",
       "close": "关闭",
       "acceptance": "验收标准",
       "stopFailed": "Hive 没停下来，再试一次",
@@ -2097,7 +1523,6 @@
       "fold": "· 收起",
       "unfold": "· 展开",
       "cleanupSoon": "3 天后清理",
-      "openCard": "打开大卡片",
       "answerElsewhere": "它的问题在 Swarm Out tab 里回答。",
       "openSwarmOut": "打开 Swarm Out",
       "cleanupSoonLong": "3 天内清理这一单的记录，之后提交就落不了地了。",
@@ -2215,7 +1640,6 @@
       "done": "已回答",
       "sent": "已送出 · 等 Hive 接收（约 20 秒一轮）",
       "taken": "Hive 已收到",
-      "takenAt": "Hive 已收到 · {{at}}",
       "gone": "这个回答没有被用上，等待已经在别处了结",
       "refused": "没用上：{{reason}}",
       "refusedHint": "可以到 Hive 会话里直接回答，或者丢弃这一单。",
@@ -2315,7 +1739,6 @@
     },
     "settings": {
       "elasticUnreadable": "读不到它的状态",
-      "elasticLead": "每个任务开一台新的云上机器，做完就销毁。没有任务时不花钱。",
       "standby": "待命",
       "on": "开",
       "off": "关",
@@ -2328,7 +1751,6 @@
       "elasticCost": "只按用量 · 约 $0.30 / 小时起，按 CPU 和内存实际用量计",
       "version": "版本",
       "followsVersion": "自动跟着这台 SwarmAI 更新",
-      "state": "现在",
       "preparing": "准备中（约 6 分钟）",
       "elasticStatus": {
         "ready": "待命",
@@ -2338,13 +1760,11 @@
         "failed": "出错"
       },
       "resident": "常驻 Hive",
-      "residentLead": "一直留着的云上机器，有你的仓库缓存，接活最快。Elastic Workers 开着时可以一台都没有。",
       "autoUpdate": "自动更新",
       "restart": "重启",
       "restartNote": "Hive 卡住时用：先停再启动，会结束上面正在跑的任务",
       "delete": "删除",
       "deleteNote": "删除 {{name}}？机器和盘都会删掉，期望台数减一。",
-      "addOne": "加一台",
       "addCost": "开着时约 ${{usd}} / 月，确认后才建",
       "addConfirm": "在账户 {{account}} 建 1 台 Hive，约 ${{usd}}/月",
       "type": "机型",
@@ -2369,8 +1789,6 @@
       }
     },
     "ssh": {
-      "title": "SSH 机器",
-      "lead": "你自己的、能 SSH 上去的机器（云桌面、开发机）：任务在那里用你的工具、你的网络和你的身份运行。",
       "none": "还没有。",
       "unreadable": "读不到 SSH 机器。",
       "add": "添加一台 SSH 机器",
@@ -2428,7 +1846,6 @@
       "running": "在跑",
       "recent": "最近完成",
       "recentWindow": "过去 72 小时",
-      "waiting": "{{count}} 个等你",
       "emptyRunning": "没有在跑的任务。在右边说要做什么，Swarm 会派出去。",
       "emptyRecent": "过去 72 小时没有做完的任务。",
       "agentHolds": "agent 处理中",
@@ -2499,10 +1916,7 @@
       "empty": "这段时间没有派出任务。"
     },
     "setup": {
-      "account": "AWS 账户",
-      "accountId": "Account ID",
       "region": "Region",
-      "regionNote": "新 Hive 和 Elastic Workers 都建在这里",
       "copy": "复制",
       "copied": "已复制",
       "change": "换账户",
@@ -2516,14 +1930,7 @@
         "account_mismatch": "账户不一致",
         "unconnected": "还没连接"
       },
-      "canDo": "这个账户能做",
-      "capHive": "建 Hive（EC2）",
-      "capElastic": "Elastic Workers（AgentCore）",
-      "elasticOff": "未开启",
-      "rules": "新 Hive 和闲置",
-      "rulesLead": "只影响以后新建的 Hive；闲置时间是没有单独设置的 Hive 的默认值",
       "regionSame": "和账户主区域一致",
-      "noHives": "还没有常驻 Hive。Elastic Workers 开着时可以一台都没有。",
       "retryConfirm": "确认重试",
       "unreadable": "读不到账户，稍后自动重试",
       "hivesUnreadable": "读不到常驻 Hive 列表，稍后再打开这里",
@@ -2637,8 +2044,6 @@
       "closedNext": "{{wp}}：上游关了（{{wps}}）",
       "allSent": "所有包都已派出",
       "allDone": "{{count}} 个包全部完成",
-      "waitsFor": "等 {{wps}}",
-      "upstreamClosed": "上游关了：{{wps}}",
       "early": "先于 {{wps}} 完成派出",
       "closedLater": "派出后 {{wps}} 关了",
       "task": "任务",
@@ -2650,12 +2055,7 @@
       "doneOpen": "展开各单",
       "doneClose": "收起各单",
       "state": {
-        "done": "完成",
-        "closed": "关了",
-        "sent": "已派",
-        "ready": "可派",
-        "waiting": "等待",
-        "upstream_closed": "上游关了"
+        "closed": "关了"
       }
     },
     "group": {
@@ -3135,7 +2535,6 @@
       "S6": "Hive 和外部信号",
       "S7": "会后复盘"
     },
-    "feedTitle": "学到了什么",
     "outcome": {
       "all": "全部",
       "new": "新增",
@@ -3583,10 +2982,6 @@
     "chat": {
       "title": "先只用对话",
       "lead": "粘贴一把 Bedrock API key 就能开始对话。Hive、云存储和语音要连上 AWS 账号后才能用，以后在设置里随时连。",
-      "bedrock_api_key": {
-        "title": "Bedrock API key",
-        "desc": "在 AWS 控制台的 Bedrock 页面生成。"
-      },
       "paste": "粘贴 key",
       "go": "检查并开始",
       "stored": "key 存在 SwarmAI 的密钥存储里。",
@@ -3669,15 +3064,6 @@
     "continue": "继续",
     "skip": "以后再建",
     "notWaiting": "建一台最长要 20 分钟，不用等：进度在设置页和 Swarm Out 里看。",
-    "section": "Hive",
-    "summary": "{{counted}} 台在运行或创建中（期望 {{desired}}，1–{{max}} 台）",
-    "monthly": "约 ${{usd}}/月",
-    "noHiveYet": "你还没有 Hive。",
-    "later": "以后再说",
-    "short": "少 {{n}} 台",
-    "createMissing": "创建",
-    "over": "比期望多 {{n}} 台。不要的在 Swarm Out 设置里删除。",
-    "lastOnlyReplace": "最后一台不能删除，只能替换（先建好新的）。",
     "createNoPrice_one": "创建 {{count}} 台 Hive，建在账号 {{account}} 里（价格未知）",
     "createNoPrice_other": "创建 {{count}} 台 Hive，建在账号 {{account}} 里（价格未知）",
     "continueWithout": "不创建，继续",
@@ -3689,21 +3075,8 @@
     "existing_one": "这个账号里已有 {{count}} 台 Hive。",
     "existing_other": "这个账号里已有 {{count}} 台 Hive。",
     "createDefaultVpc": "在 {{region}} 创建默认 VPC",
-    "status": {
-      "pending": "等待创建",
-      "provisioning": "创建中",
-      "running": "运行中",
-      "starting": "启动中",
-      "stopping": "停止中",
-      "stopped": "已停止",
-      "updating": "更新中",
-      "deleting": "删除中",
-      "error": "出错"
-    },
     "elasticChoice": "每个任务开一台新机器（8 vCPU / 32 GB），约 1 分钟起来，做完就销毁。只按用量付费。",
-    "elasticOffFailed": "没能关掉 Elastic Workers：{{why}}。再试一次，或保持打开。",
-    "movedToSwarmOut": "Hive 和 Elastic Workers 在 Swarm Out tab 里设置。",
-    "openSwarmOutSettings": "打开 Swarm Out 设置"
+    "elasticOffFailed": "没能关掉 Elastic Workers：{{why}}。再试一次，或保持打开。"
   },
   "onboarding": {
     "step": {
@@ -3914,11 +3287,6 @@
       "sloganAnything": "一切",
       "sloganEnd": "。"
     },
-    "JudgeTag": {
-      "name": "Autonomy Judge",
-      "tagLabel": "Autonomy Judge：{{symbol}}",
-      "popoverLabel": "Autonomy Judge · {{title}}"
-    },
     "TodoWriteWidget": {
       "toolCall": "工具调用：TodoWrite",
       "noTasks": "没有任务",
@@ -3944,20 +3312,6 @@
     "MCPSettingsPanel": {
       "defaultValue": "（默认：{{value}}）",
       "saveEnv": "保存环境变量"
-    },
-    "SkillsPage": {
-      "featuredPipeline": "输入一句话 → 输出可提 PR 的代码。AIDLC 交付引擎。",
-      "featuredPollinate": "你的信息，他们的注意力，合适的形式。媒体价值交付。",
-      "signatureSkill": "招牌 skill",
-      "agentWorking": "Agent 正在工作...",
-      "creationComplete": "Skill 创建完成！你可以继续改进或保存。",
-      "generating": "正在生成...",
-      "requestChanges": "提出修改或改进...",
-      "sendAMessage": "发送消息...",
-      "stopGeneration": "停止生成",
-      "sendMessage": "发送消息",
-      "noSkillName": "没有可用于完成的技能名称",
-      "finalizeFailed": "技能完成失败"
     },
     "CsvRenderer": {
       "noContent": "没有 CSV 内容",
@@ -4691,11 +4045,6 @@
       "home": "{{name}} 首页",
       "toClose": "关闭",
       "loading": "加载中…"
-    },
-    "AttachedFileChips": {
-      "remove": "移除 {{name}}",
-      "removeFromContext": "从上下文中移除 {{name}}",
-      "attachedFiles": "已附加的文件"
     },
     "FileAttachmentPreview": {
       "outputCut": "较早的输出已截掉（上限 16,000 字符）",
@@ -5555,8 +4904,6 @@
     },
     "VirtualizedTree": {
       "treeLabel": "工作区浏览器",
-      "sharedKnowledge": "共享知识",
-      "activeWork": "进行中的工作",
       "knowledge": "知识",
       "projects": "项目",
       "other": "其他",
@@ -5567,22 +4914,9 @@
       "unknownError": "未知错误"
     },
     "hiveComponents": {
-      "atMost": "最多 {{max}} 个 Hive",
       "deployNew": "部署新 Hive",
-      "emptyNoAccount": "添加一个 AWS 账号来部署你的第一个 Hive。",
-      "emptyNoHive": "还没有部署 Hive。点击“部署新 Hive”开始。",
       "retryDeletes": "Retry 会删除 {{name}} 的实例和上面的所有内容（工作区、记忆、聊天记录），然后部署一个新 Hive。\n\n删除前会先把它的磁盘保存为你 AWS 账号里的 EBS 快照（名为 \"SwarmAI-Hive-{{name}} before retry\"）；如果保存失败，就什么都不删。\n\n想保留这个 Hive，请取消，改用 Start。",
       "retryCleans": "Retry 会清理 {{name}} 部署失败留下的内容，然后重新部署。",
-      "noUrl": "URL 还不可用 — CloudFront 仍在创建中",
-      "open": "打开",
-      "confirmUpdate": "把 {{name}} 从 v{{from}} 更新到 v{{to}}？Hive 会重启：正在上面运行的任务会停止。",
-      "latestRelease": "v{{version}} 是最新版本",
-      "updateTo": "更新到 v{{version}}",
-      "stop": "停止",
-      "start": "启动",
-      "confirmDelete": "删除 {{name}}？它的实例和上面的所有内容（工作区、记忆、聊天记录）都会被删除，无法撤销。",
-      "owner": "所有者：{{name}}",
-      "updating": "正在更新：安装新版本并检查运行状态（需要几分钟）。",
       "accessWhenRunning": "启动 Hive 后才能管理谁可以登录。",
       "accessWho": "谁可以登录",
       "accessNone": "只有本应用能登录。",
@@ -5672,9 +5006,7 @@
       "regionError": "这个区域出错了",
       "somethingWrong": "出错了",
       "unexpected": "发生了意外错误",
-      "reloadApp": "重新加载应用",
-      "dismiss": "关闭",
-      "requestId": "请求 ID："
+      "reloadApp": "重新加载应用"
     },
     "UpdateNotification": {
       "title": "有新版本",
@@ -6339,16 +5671,6 @@
       "unavailable": "服务暂时不可用",
       "requestFailed": "请求失败，状态码 {{status}}",
       "unexpected": "发生意外错误"
-    },
-    "hive": {
-      "stepS3": "S3 存储桶已就绪",
-      "stepIam": "IAM 角色已创建",
-      "stepSecurityGroup": "安全组已配置",
-      "stepEc2": "EC2 已启动",
-      "stepElasticIp": "弹性 IP 已分配",
-      "stepInstalling": "正在安装 SwarmAI...",
-      "stepHealth": "后端健康检查",
-      "stepCloudFront": "CloudFront HTTPS"
     },
     "ThemeContext": {
       "blue": "蓝色",

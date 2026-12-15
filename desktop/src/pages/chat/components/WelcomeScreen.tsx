@@ -309,5 +309,3 @@ export const WelcomeScreen: React.FC = () => {
   </div>
   );
 };
-
-export default WelcomeScreen;

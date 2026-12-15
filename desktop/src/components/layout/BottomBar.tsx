@@ -162,5 +162,3 @@ export function BottomBar() {
     </div>
   );
 }
-
-export default BottomBar;

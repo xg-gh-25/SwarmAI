@@ -74,12 +74,6 @@ export const TOOL_CATEGORIES: ToolCategory[] = [
   },
 ];
 
-// Get all tool IDs from a category
-export const getCategoryToolIds = (categoryId: string): string[] => {
-  const category = TOOL_CATEGORIES.find((c) => c.id === categoryId);
-  return category ? category.tools.map((t) => t.id) : [];
-};
-
 // Get all default enabled tool IDs
 // Considers both category-level and tool-level enabledByDefault flags
 export const getDefaultEnabledTools = (): string[] => {

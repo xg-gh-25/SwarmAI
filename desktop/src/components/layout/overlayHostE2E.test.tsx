@@ -36,11 +36,6 @@ vi.mock('../../services/todos', () => ({
   todosService: {
     list: vi.fn().mockResolvedValue([]),
     history: vi.fn().mockResolvedValue({ todos: [], count: 0 }),
-    historyStats: vi.fn().mockResolvedValue({
-      throughputWeekly: [], completionRate: 0, sourceDistribution: {},
-      confirmVsAuto: { manual: 0, auto: 0 }, rejectRate: 0,
-      totals: { created: 0, completed: 0, confirmed: 0, rejected: 0, reviewed: 0 },
-    }),
   },
 }));
 vi.mock('../../services/jobs', () => ({

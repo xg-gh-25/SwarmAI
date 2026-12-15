@@ -104,12 +104,6 @@ import { EXPLORER_ATTACH_FILE, EXPLORER_ASK_ABOUT_FILE } from '../constants/expl
 import { CLAUDE_NATIVE_IMAGE_MIMES } from '../utils/fileClassification';
 
 /**
- * Re-export the tab constants from the extracted hook so existing test imports
- * (``from '../pages/ChatPage'``) continue to resolve.
- */
-export { MAX_OPEN_TABS, MAX_TABS_HARD_CEILING, MAX_OPEN_TABS_FALLBACK } from '../hooks/useUnifiedTabState';
-
-/**
  * Build the full injected prompt for a dispatched ToDo (B6 fix, run_937f5cc9).
  * A dispatched todo is a self-contained work packet — the injected chat prompt
  * must carry ALL of it (description + files + design docs + next step + acceptance
@@ -2242,7 +2236,6 @@ export default function ChatPage() {
       setPendingQuestion(null);
     }
   }, [activeTabId, sessionId, isStreaming, isLoadingHistory, loadSessionMessages, tabMapRef, setMessages, setSessionId, setPendingQuestion]);
-
 
 
   // Backfill a ToDo dispatch record once its tab owns a session. Pure decision

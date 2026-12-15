@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import type { UnifiedAttachment } from '../types';
-import { TERMINAL_CONTEXT_MAX, addTerminalText, mergeTerminalAttachments, terminalContextOf, terminalLabel } from './terminalAttachment';
+import { TERMINAL_CONTEXT_MAX, addTerminalText, terminalContextOf, terminalLabel } from './terminalAttachment';
 
 let n = 0;
 const id = () => `t${++n}`;
@@ -54,19 +54,6 @@ describe('terminalAttachment', () => {
     expect(chip.terminal?.truncated).toBe(true);
   });
 
-  it('merging a queued message keeps ONE terminal chip, inside the limit, before files past it', () => {
-    const files = (k: number) => Array.from({ length: k }, (_, i) => ({ ...file, id: `f${i}`, name: `f${i}` }));
-    const queuedChip = addTerminalText([], 'queued', '/r/a', id)[0];
-    const newChip = addTerminalText([], 'new', '/r/a', id)[0];
-    const merged = mergeTerminalAttachments([...files(10)], [newChip], 10);   // queue already full
-    expect(merged).toHaveLength(10);
-    expect(merged.filter((a) => a.type === 'terminal')).toHaveLength(1);
-    expect(merged[9].textContent).toBe('new');
-    const two = mergeTerminalAttachments([files(1)[0], queuedChip], [newChip, files(2)[1]], 10);
-    expect(two.map((a) => a.id)).toEqual(['f0', queuedChip.id, 'f1']);
-    expect(two[1].textContent).toBe('queued\n\nnew');
-    expect(mergeTerminalAttachments(files(3), files(2), 4)).toHaveLength(4);   // no chip: plain limit
-  });
 
   it('cuts to the limit keeping the newest output, from a line boundary, and says so', () => {
     const big = Array.from({ length: 4000 }, (_, i) => `line ${i}`).join('\n');

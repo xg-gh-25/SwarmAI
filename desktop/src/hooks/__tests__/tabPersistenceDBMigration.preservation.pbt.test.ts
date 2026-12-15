@@ -13,7 +13,7 @@
  *   - Property 2a: Hook initializes with a single default tab (file
  *     restore is async and tested separately).
  *   - Property 2b: Runtime tab operations — add, close, switch preserve
- *     invariants (tab count, valid activeTabId, MAX_OPEN_TABS enforcement).
+ *     invariants (tab count, valid activeTabId, MAX_TABS_HARD_CEILING enforcement).
  *   - Property 2c: Metadata updates — title, sessionId changes are
  *     reflected in the openTabs derived view correctly.
  *
@@ -27,7 +27,7 @@ import * as fc from 'fast-check';
 import { renderHook, act } from '@testing-library/react';
 import {
   useUnifiedTabState,
-  MAX_OPEN_TABS,
+  MAX_TABS_HARD_CEILING,
 } from '../useUnifiedTabState';
 import { normalTabs } from '../../pages/chat/swarmOut';
 
@@ -89,7 +89,7 @@ function assertInvariants(r: ReturnType<typeof useUnifiedTabState>) {
   expect(r.openTabs.some((t) => t.id === r.activeTabId)).toBe(true);
   const ids = r.openTabs.map((t) => t.id);
   expect(new Set(ids).size).toBe(ids.length);
-  expect(r.openTabs.length).toBeLessThanOrEqual(MAX_OPEN_TABS);
+  expect(r.openTabs.length).toBeLessThanOrEqual(MAX_TABS_HARD_CEILING);
 }
 
 
@@ -125,7 +125,7 @@ describe('Preservation Property Tests — Property 2', () => {
    * Property 2b: Runtime Tab Operations Unchanged
    *
    * For all sequences of runtime tab operations (add, close, switch),
-   * the hook preserves invariants: tab count >= 1, <= MAX_OPEN_TABS,
+   * the hook preserves invariants: tab count >= 1, <= MAX_TABS_HARD_CEILING,
    * activeTabId always points to a valid tab, unique IDs.
    */
   it('Property 2b: runtime tab operations preserve invariants', () => {
@@ -145,7 +145,7 @@ describe('Preservation Property Tests — Property 2', () => {
           }
 
           // addTab at MAX returns undefined
-          if (normalTabs(result.current.openTabs).length >= MAX_OPEN_TABS) {
+          if (normalTabs(result.current.openTabs).length >= MAX_TABS_HARD_CEILING) {
             let overflow: ReturnType<typeof result.current.addTab>;
             act(() => {
               overflow = result.current.addTab(DEFAULT_AGENT);

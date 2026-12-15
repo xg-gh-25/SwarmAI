@@ -676,5 +676,3 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
     </ReadOnlyContext.Provider>
   );
 };
-
-export default AssistantMessageView;

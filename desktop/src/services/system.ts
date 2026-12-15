@@ -143,13 +143,6 @@ const STATUS_TIMEOUT_MS = 5000;
  * time, reset on every event — NOT a cap on total restore duration (O030). */
 export const RESTORE_STALL_TIMEOUT_MS = 90_000;
 
-export interface MaxTabsInfo {
-  maxTabs: number;
-  /** Max chat tabs allowed (maxTabs - 1, reserving 1 slot for channels). */
-  chatMax: number;
-  memoryPressure: 'ok' | 'warning' | 'critical';
-}
-
 // ============== Onboarding Types ==============
 
 export interface VerifyAuthResponse {
@@ -209,26 +202,6 @@ export const systemService = {
     } finally {
       clearTimeout(timeoutId);
     }
-  },
-
-  /**
-   * Get the dynamic max-tabs limit based on available system RAM.
-   *
-   * Returns 1–4 depending on memory headroom. Each tab requires ~500MB
-   * for CLI + MCP subprocesses.
-   */
-  async getMaxTabs(): Promise<MaxTabsInfo> {
-    const response = await api.get<Record<string, unknown>>('/system/max-tabs');
-    const data = response.data;
-    const maxTabs = typeof data.max_tabs === 'number' ? data.max_tabs : 2;
-    const chatMax = typeof data.chat_max === 'number' ? data.chat_max : Math.max(1, maxTabs - 1);
-    return {
-      maxTabs,
-      chatMax,
-      memoryPressure: (['ok', 'warning', 'critical'].includes(data.memory_pressure as string)
-        ? data.memory_pressure
-        : 'ok') as MaxTabsInfo['memoryPressure'],
-    };
   },
 
   /**
@@ -515,4 +488,3 @@ export interface RestoreEvent {
 }
 
 // ============== Engine Metrics Types ==============
-

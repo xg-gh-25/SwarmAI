@@ -125,27 +125,6 @@ export interface FlowUnit {
 
 export interface UnitsPage { items: FlowUnit[]; page: number; pageSize: number; total: number; hasNext: boolean; searchCapped: boolean }
 
-export interface IngestionItem {
-  id: string;
-  createdAt: string;
-  source: string;
-  lane: string;
-  state: string;
-  unitStates: string[];
-  stores: string[];
-  reasons: string[];
-  preview: string;
-}
-
-export interface IngestionItems {
-  items: IngestionItem[];
-  page: number;
-  pageSize: number;
-  total: number;
-  hasNext: boolean;
-  windowDays: number;
-}
-
 export interface IngestionDetail {
   candidate: Record<string, unknown>;
   envelope: Record<string, unknown>;
@@ -156,15 +135,6 @@ export interface IngestionDetail {
   hasMore: boolean;
   nextOffset: number | null;
   pagedFields: string[];
-}
-
-export interface BootstrapProgress {
-  project: string;
-  terminal: number;
-  total: number;
-  pending: number;
-  s7: { terminal: number; total: number };
-  s4Backfill: { terminal: number; total: number };
 }
 
 export interface IngestionStats {
@@ -204,16 +174,6 @@ export interface IngestionHealth {
   evolutionBytes: number;
   llmBySource: LlmSourceDay[];
   review?: ReviewHealth;
-}
-
-export interface IngestionFilters {
-  source?: string;
-  store?: string;
-  state?: string;
-  reason?: string;
-  keyword?: string;
-  time?: number;
-  pageSize?: number;
 }
 
 /** GET /ingestion/cognition-health — the Health tab (backend core/ingestion/health.py). */
@@ -304,13 +264,9 @@ export const ingestionService = {
     store: filters.store, project: filters.project, path: filters.path, path_prefix: filters.pathPrefix,
     keyword: filters.keyword?.trim() || undefined, page, page_size: pageSize,
   }),
-  items: (filters: IngestionFilters, page: number) =>
-    getMapped<IngestionItems>('/ingestion/items', { ...filters, page }),
   detail: (id: string, offset = 0) => getMapped<IngestionDetail>(
     `/ingestion/items/${encodeURIComponent(id)}`, { offset }),
   stats: (range = 30) => getMapped<IngestionStats>('/ingestion/stats', { range }),
-  bootstrapProgress: (project: string) => getMapped<BootstrapProgress>(
-    '/ingestion/bootstrap-progress', { project }),
   health: () => getMapped<IngestionHealth>('/ingestion/health'),
   cognitionLevel: () => getMapped<CognitionLevelData>('/ingestion/cognition-level'),
   cognitionHealth: (window: HealthWindow) => getMapped<CognitionHealth>('/ingestion/cognition-health', { window }),

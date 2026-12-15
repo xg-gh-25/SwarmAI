@@ -37,7 +37,7 @@ import { planTranscriptChange, type TranscriptChange } from './transcriptFeed';
 import React, { useState, useReducer, useRef, useCallback, useEffect } from 'react';
 import { streamingReducer, INITIAL_STATE, type StreamingEvent } from './streaming-machine';
 // Re-export state machine utilities for consumers
-export { isActivelyStreaming, isInputBlocked, type StreamingMode, type StreamingState, type StreamingEvent } from './streaming-machine';
+export { type StreamingMode, type StreamingState, type StreamingEvent } from './streaming-machine';
 import type {
   Message,
   SteerReadEvent,
@@ -192,12 +192,6 @@ export function computeReconnectDelay(
 // backward compatibility with existing consumers.
 export type { TabStatus } from './useUnifiedTabState';
 
-// TabState has been replaced by UnifiedTab from useUnifiedTabState.
-// The unified Tab_Map (injected via deps.tabMapRef) now holds UnifiedTab entries.
-
-/** Maximum number of concurrent open tabs — re-exported from useUnifiedTabState for backward compat. */
-export { MAX_OPEN_TABS } from './useUnifiedTabState';
-
 // ---------------------------------------------------------------------------
 // Pure helpers — exported for unit / property-based test access
 // ---------------------------------------------------------------------------
@@ -213,64 +207,10 @@ function findLast<T>(arr: readonly T[], predicate: (item: T) => boolean): T | un
   return undefined;
 }
 
-
 // ---------------------------------------------------------------------------
 // Pure function — updateMessages (exported for testability)
 // ---------------------------------------------------------------------------
 
-/**
- * Compute updated messages array after an ``assistant`` stream event.
- *
- * Called once per event — the result is stored in both the per-tab map and
- * (if active) the ``useState``. Extracted as a pure function so
- * ``createStreamHandler`` doesn't duplicate the merge logic.
- */
-/**
- * Derives a unique string key for a content block, used for Set-based dedup.
- *
- * Key format by block type:
- * - `tool_use:<id>`
- * - `tool_result:<toolUseId>`
- * - `text:<text>`
- * - Fallback: `<type>:JSON` or `<type>:String`
- */
-export function blockKey(block: ContentBlock): string {
-  switch (block.type) {
-    case 'tool_use':
-      return `tool_use:${block.id}`;
-    case 'tool_result':
-      return `tool_result:${block.toolUseId}`;
-    case 'text':
-      return `text:${block.text}`;
-    case 'thinking':
-      // Thinking blocks are accumulated via thinking_delta and then reconciled
-      // by the assistant event. Use a type-only key so the streamed thinking
-      // block deduplicates against the SDK's final thinking block.
-      return `thinking:0`;
-    default: {
-      // Safe fallback — avoid JSON.stringify on potentially circular objects
-      try {
-        return `${block.type}:${JSON.stringify(block)}`;
-      } catch {
-        return `${block.type}:${String(block)}`;
-      }
-    }
-  }
-}
-
-/**
- * Merges new content blocks into the matching assistant message using
- * Set-based O(n+m) deduplication instead of O(n×m) nested iteration.
- *
- * For text blocks, also checks substring containment: if any existing text
- * block's content ends with the incoming text, the incoming block is treated
- * as a duplicate. This handles multi-turn agentic responses where text_delta
- * accumulates ALL turns' text into one block, but AssistantMessage events
- * arrive per-turn with only that turn's text.
- *
- * Returns the same message reference when no new content is added
- * (referential stability for React memoization).
- */
 /**
  * Reconcile authoritative content from an ``assistant`` SSE event into the
  * message's content array.
@@ -393,39 +333,6 @@ export function updateMessages(
 
 /** Monotonic id for stream handlers (see UnifiedTab.latestStreamHandler). */
 let streamHandlerSeq = 0;
-
-/**
- * Append a text delta (streaming token) to the last text block in an assistant message.
- *
- * If the assistant message has no text block yet, creates one.  If the last
- * content block is already a text block, appends to it in-place (new object
- * reference for React).  This is the hot path during streaming — called once
- * per token, so it must be allocation-light.
- */
-export function appendTextDelta(
-  currentMessages: Message[],
-  assistantMessageId: string,
-  text: string,
-  fresh = false,
-): Message[] {
-  return applyToMessage(currentMessages, assistantMessageId, (m) => applyTextDelta(m, text, fresh));
-}
-
-/**
- * Append a thinking delta (streaming token) to the last thinking block in an assistant message.
- *
- * If the assistant message has no thinking block yet, creates one.  If the last
- * content block is already a thinking block, appends to it in-place (new object
- * reference for React).  Same pattern as ``appendTextDelta`` but for thinking content.
- */
-export function appendThinkingDelta(
-  currentMessages: Message[],
-  assistantMessageId: string,
-  thinking: string,
-  fresh = false,
-): Message[] {
-  return applyToMessage(currentMessages, assistantMessageId, (m) => applyThinkingDelta(m, thinking, fresh));
-}
 
 // ---------------------------------------------------------------------------
 // Per-message updaters — used by MessageStore.updateLast() for single-writer flow.
