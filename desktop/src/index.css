@@ -1,10 +1,16 @@
 @import "tailwindcss";
 
+/* `dark:` follows the app's theme switch (ThemeContext puts .dark / .light on <html>),
+   not the system setting: Tailwind v4's default dark variant is a
+   prefers-color-scheme media query. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Light theme (default)
  * 4-layer depth: bg (#f8fafc) → chrome (#eef1f5) → card (#fff) → hover (#f1f5f9)
  * 4-tier text: text (#1e293b) → secondary (#475569) → muted (#64748b) → dim (#94a3b8)
  */
 :root {
+  color-scheme: light;
   --color-bg: #f8fafc;
   --color-card: #ffffff;
   --color-hover: #f1f5f9;
@@ -135,6 +141,7 @@
  * Reference: VS Code Dark+ #1e1e1e, Linear #191919, GitHub #0d1117 (cold).
  */
 :root.dark {
+  color-scheme: dark;
   --color-bg: #111318;
   --color-card: #1a1f2b;
   --color-hover: #252d3a;
