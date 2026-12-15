@@ -253,6 +253,26 @@ def test_another_session_landing_while_this_one_fetched_is_refused(world, monkey
     assert _head(wt) == tip and _g(wt, "status", "--porcelain") == ""   # not left on the upstream
 
 
+
+def test_a_main_checkout_switched_to_another_branch_while_landing_is_refused(world, monkeypatch):
+    """The merge fast-forwards the branch HEAD names: a person who switched branches
+    while the landing fetched would get the landing on that branch, reported as main's."""
+    wt, person = world["wt"], world["person"]
+    _write_commit(wt, "fix.txt", "fix\n")
+    _push(world, "b.txt", "b\n")
+    real = sw._landing_point
+
+    def landing_point_then_a_switch(*a, **k):
+        got = real(*a, **k)
+        _g(person, "switch", "-q", "-c", "tmp")
+        return got
+
+    monkeypatch.setattr(sw, "_landing_point", landing_point_then_a_switch)
+    before = _head(person)
+    with pytest.raises(sw.Refused, match=r"no longer has main checked out"):
+        sw.land(str(wt))
+    assert _head(person) == before and _g(person, "rev-parse", "main") == before
+
 # ── 6 ────────────────────────────────────────────────────────────────────────
 def test_a_branch_from_the_upstream_tip_stamps_onto_its_fork_not_the_lagging_main(world):
     person = world["person"]

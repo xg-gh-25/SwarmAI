@@ -296,6 +296,12 @@ def _merge(main: Path, wt: Path, branch: str, base: str, local: str, target: str
     if _out(main, "rev-parse", "--verify", f"refs/heads/{base}^{{commit}}") != local:
         raise Refused(f"{base} moved while landing (another session landed); "
                       "nothing merged, run land again")
+    # the merge fast-forwards whatever branch the main checkout has checked out: one the
+    # person switched to while the landing fetched would get it, reported as *base*'s
+    on = _git(main, "symbolic-ref", "-q", "HEAD")
+    if on.returncode != 0 or on.stdout.strip() != f"refs/heads/{base}":
+        raise Refused(f"the main checkout no longer has {base} checked out (it was switched "
+                      "while landing); nothing merged, switch back and run land again")
     if head == local:     # "Already up to date" (the rebase dropped every commit): no ref moves
         return {"landed": False, **common, "head": head[:12]}
     # The stamp is the landing's record: git writes it, under its own ref lock, into
