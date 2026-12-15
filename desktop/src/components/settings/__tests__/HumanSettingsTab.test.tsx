@@ -11,6 +11,9 @@
  *    reads the settings again afterwards; a refusal shows the route's own text;
  *  - a Brain's visibility to Bots is changed with its select (PUT through botsService); a
  *    refusal shows its text;
+ *  - beside it, the Brain's harness switch hides or shows SwarmAI in its repositories (PUT
+ *    through botsService.setBrainHarness), reads an unknown value as hidden, and shows a
+ *    refusal's text;
  *  - a row with a richer editor opens it (Swarm Out settings, the AWS account tab, the
  *    Bot's settings) instead of editing here;
  *  - the in-place markers: rows from the read, saved whole through PUT /settings, a 422
@@ -32,8 +35,10 @@ vi.mock('../../../services/ship', () => ({
     clearDelivery: (...a: unknown[]) => clearDelivery(...a) },
 }));
 const setBrainVisibility = vi.fn();
+const setBrainHarness = vi.fn();
 vi.mock('../../../services/bots', () => ({
-  botsService: { setBrainVisibility: (...a: unknown[]) => setBrainVisibility(...a) },
+  botsService: { setBrainVisibility: (...a: unknown[]) => setBrainVisibility(...a),
+    setBrainHarness: (...a: unknown[]) => setBrainHarness(...a) },
 }));
 const updateConfig = vi.fn();
 vi.mock('../../../services/settings', () => ({
@@ -78,6 +83,9 @@ function reply(over: Partial<HumanSettings> = {}): HumanSettings {
       row({ id: 'brain_visibility:Beta', key: 'brain_visibility', group: 'bots', value: 'owner-only', is_default: true,
             source: 'default', scope: { kind: 'brain', id: 'Beta', name: 'Beta' },
             change: endpoint('PUT', '/api/bots/brain-visibility/Beta') }),
+      row({ id: 'brain_harness:Beta', key: 'brain_harness', group: 'bots', value: 'shown', is_default: true,
+            source: 'default', scope: { kind: 'brain', id: 'Beta', name: 'Beta' },
+            change: endpoint('PUT', '/api/bots/brain-harness/Beta') }),
     ],
     ...over,
   };
@@ -87,7 +95,7 @@ const events: { type: string; detail: unknown }[] = [];
 const listen = (e: Event) => events.push({ type: e.type, detail: (e as CustomEvent).detail });
 
 beforeEach(() => {
-  for (const m of [get, setGrant, setCiCommand, clearDelivery, setBrainVisibility, updateConfig]) m.mockReset();
+  for (const m of [get, setGrant, setCiCommand, clearDelivery, setBrainVisibility, setBrainHarness, updateConfig]) m.mockReset();
   get.mockResolvedValue(reply());
   events.length = 0;
   for (const t of [OPEN_SETTINGS_EVENT, OPEN_SWARM_OUT_SETTINGS, OPEN_BOT_EVENT]) window.addEventListener(t, listen);
@@ -202,6 +210,34 @@ describe('HumanSettingsTab — changing a setting', () => {
     fireEvent.change(select, { target: { value: 'internal-ok' } });
     await waitFor(() => expect(screen.queryByTestId('human-visibility-error-Beta')).toBeNull());
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+
+  it('a Brain\'s harness switch sits beside its visibility and hides SwarmAI; a refusal shows its text', async () => {
+    setBrainHarness.mockRejectedValueOnce(new ApiError({ code: 'caller_refused', message: 'the person\'s decision' }, 403));
+    render(<HumanSettingsTab />);
+    const row = await screen.findByTestId('human-visibility-Beta');
+    const sw = within(row).getByTestId('human-harness-switch-Beta');
+    expect(within(row).getByText('Hide SwarmAI from this Brain\'s repositories')).toBeTruthy();
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(sw);
+    await waitFor(() => expect(setBrainHarness).toHaveBeenCalledWith('Beta', 'hidden'));
+    expect((await screen.findByTestId('human-harness-error-Beta')).textContent).toBe('the person\'s decision');
+    setBrainHarness.mockResolvedValueOnce(undefined);
+    fireEvent.click(sw);
+    await waitFor(() => expect(screen.queryByTestId('human-harness-error-Beta')).toBeNull());
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+
+  it('an unknown harness value reads as hidden, and the switch shows it again', async () => {
+    const r = reply();
+    r.settings = r.settings.map((x) => (x.key === 'brain_harness' ? { ...x, value: 'off', is_default: false } : x));
+    get.mockResolvedValue(r);
+    setBrainHarness.mockResolvedValue(undefined);
+    render(<HumanSettingsTab />);
+    const sw = await screen.findByTestId('human-harness-switch-Beta');
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(sw);
+    await waitFor(() => expect(setBrainHarness).toHaveBeenCalledWith('Beta', 'shown'));
   });
 
   it('the person\'s own delivery hiding the toolkit\'s: one click hands it back', async () => {

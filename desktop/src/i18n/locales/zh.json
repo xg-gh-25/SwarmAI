@@ -1363,7 +1363,7 @@
         },
         "bots": {
           "title": "Bot",
-          "description": "每个 Bot 能自己做什么，以及 Bot 能带上哪些 Brain。"
+          "description": "每个 Bot 能自己做什么，Bot 能带上哪些 Brain，以及 SwarmAI 是否出现在 Brain 的仓库里。"
         },
         "inbox": {
           "title": "收件箱",
@@ -1386,7 +1386,8 @@
         "bot_policy": "自己做的事",
         "bot_paused": "状态",
         "brain_visibility": "Bot 可分享的 Brain",
-        "inbox_source": "读取"
+        "inbox_source": "读取",
+        "brain_harness": "在这个 Brain 的仓库里隐藏 SwarmAI"
       },
       "grant": {
         "auto": "是，检查通过之后",
@@ -1461,6 +1462,14 @@
       },
       "markers": {
         "note": "用于工具包没有声明的目录结构。内部代码托管上的仓库在这里什么都不用设。"
+      },
+      "harness": {
+        "hide": "在这个 Brain 的仓库里隐藏 SwarmAI",
+        "switch": "在 {{brain}} 的仓库里隐藏 SwarmAI",
+        "description": "隐藏后：SwarmAI 在这个 Brain 绑定的仓库里写的内容不带 SwarmAI 署名、名字或 trailer；仍带着它们的交付会被挡下。"
+      },
+      "brains": {
+        "title": "你的 Brain"
       }
     },
     "accent": {

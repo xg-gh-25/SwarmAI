@@ -100,8 +100,8 @@ merges the reviewed change (``base..tip``; for a later turn of the same run, wha
 after the tip that landed) onto the run's branch from objects only (no working tree, no
 hook, no filter), as one commit with a message this host writes (the Hive's commits stay at the ``refs/hive/`` ref),
 and fast-forwards the branch to it; the message ends with the repository's own landing
-trailer and ``Hive-Dispatch: <dispatch id>`` (in a repository whose Brain says
-``attribution: none``: the title, summary and Files only, no Hive wording and no
+trailer and ``Hive-Dispatch: <dispatch id>`` (in a repository a Brain binds whose harness
+the person set ``hidden``, ``repo_attribution.attribution_off``: the title, summary and Files only, no Hive wording and no
 ``Hive-Dispatch``; the reflog stamp ``swarm-land hive/<id>`` still names the dispatch). Paths under an ignored or linked directory of the
 checkout are refused at prepare (git would write a file into a virtualenv), and the
 person-only paths (``PERSON_ONLY``) are protected in every repository. The dispatching
@@ -1328,7 +1328,7 @@ def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: li
     onto the equivalent of the base they built on, which this machine's branch rewrote;
     the message says so and names the paths where the two bases differ. *reviewed*: the
     person-only files the dispatching session named as reviewed (``reviewed_refusal``).
-    *attribution* False (the repository's Brain says ``attribution: none``,
+    *attribution* False (a Brain binding the repository has its harness ``hidden``,
     ``repo_attribution.attribution_off``): the title, the summary and the Files list only,
     with no ``hive:`` prefix and no sentence naming the Hive, the dispatch or its ref; the
     return state and the run's land entry still record the rest."""

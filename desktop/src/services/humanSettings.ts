@@ -17,7 +17,7 @@ export type HumanSettingKey =
   | 'internal_toolkit_dir' | 'toolkit_profiles' | 'worktree_inplace_markers'
   | 'hive_elastic_standby' | 'hive_elastic_account' | 'hive_agentcore_image' | 'hive_fleet' | 'ssh_machine'
   | 'aws_account'
-  | 'bot_policy' | 'bot_paused' | 'brain_visibility'
+  | 'bot_policy' | 'bot_paused' | 'brain_visibility' | 'brain_harness'
   | 'inbox_source';
 
 export interface HumanScope {

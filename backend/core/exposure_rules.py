@@ -28,6 +28,16 @@ Rules (the id is what a finding names; the matched text is never printed):
   ``rev``). The packager uses
   the bare ``ACCOUNT_NUMBER`` pattern for an external package, as it always has: that
   scan is stricter than these rules, never looser.
+
+One more rule, not part of ``line_rules`` (SwarmAI's own repository names itself on every
+page): ``harness-identity`` (``HARNESS_RULE``, ``harness_identity``), the identifiers the
+product itself writes into what it touches, as literals (``HARNESS_IDENTITY``): the
+co-author line, the PR footer, the commit e-mail, the ``Hive-Dispatch:`` and ``Agent-Run:``
+trailer keys, the product name, the data-dir marker and the workspace name (a backend test
+holds each equal to the constant it mirrors), plus the names a caller gives (a Brain's
+own). No word list of concepts. ``core/ship_engine`` applies it to what it delivers from a
+repository a Brain binds whose harness the person set ``hidden`` (design
+2026-12-15-brain-publication D3).
 """
 from __future__ import annotations
 
@@ -111,6 +121,45 @@ def _account_number(text: str) -> bool:
 def _internal_suffix_host(text: str) -> bool:
     return any(not m.group(0).lower().endswith(_CLOUD_PRIVATE_DNS)
                for m in INTERNAL_SUFFIX_HOST.finditer(text))
+
+#: the rule id of a harness-identity finding
+HARNESS_RULE = "harness-identity"
+#: the commit trailer the product signs with (``prompt_builder.SWARM_ATTRIBUTION["commit"]``)
+HARNESS_CO_AUTHOR = "Co-Authored-By: Swarm <swarm@swarmai.dev>"
+#: the PR description footer (``prompt_builder.SWARM_ATTRIBUTION["pr"]``)
+HARNESS_PR_FOOTER = "\U0001f41d Generated with SwarmAI"
+#: the product's commit e-mail (``repo_pipeline_config.SWARM_IDENTITY``)
+HARNESS_EMAIL = "swarm@swarmai.dev"
+#: the trailer keys of a Hive landing and a pipeline landing (``hive_return.dispatch_trailer``,
+#: ``run_protocol.landing.run_trailer``)
+HARNESS_DISPATCH_KEY = "Hive-Dispatch:"
+HARNESS_RUN_KEY = "Agent-Run:"
+#: the product name
+HARNESS_PRODUCT = "SwarmAI"
+#: the data directory's marker (``config.default_app_data_dir``) and the workspace's name
+#: (``config.get_swarmws``)
+HARNESS_DATA_DIR = ".swarm-ai/"
+HARNESS_WORKSPACE = "SwarmWS"
+#: every literal, matched case-insensitively anywhere in a line
+HARNESS_IDENTITY: "tuple[str, ...]" = (
+    HARNESS_CO_AUTHOR, HARNESS_PR_FOOTER, HARNESS_EMAIL, HARNESS_DISPATCH_KEY,
+    HARNESS_RUN_KEY, HARNESS_PRODUCT, HARNESS_DATA_DIR, HARNESS_WORKSPACE)
+_HARNESS_FOLDED = tuple(x.casefold() for x in HARNESS_IDENTITY)
+
+
+def harness_identity(text: str, names: "tuple[str, ...] | list[str]" = ()) -> bool:
+    """True when *text* (one line) carries a ``HARNESS_IDENTITY`` literal (any case,
+    anywhere) or one of *names* (a Brain's name: as written, standing alone, never inside
+    a longer word or number: ``Lib`` is not in ``Library``)."""
+    folded = str(text).casefold()
+    if any(x in folded for x in _HARNESS_FOLDED):
+        return True
+    for name in names:
+        name = str(name or "")
+        if name and re.search(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", text):
+            return True
+    return False
+
 
 #: git's own test for a binary file: a NUL byte in its first 8000 bytes
 BINARY_PROBE = 8000

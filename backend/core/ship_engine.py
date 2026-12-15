@@ -116,6 +116,30 @@ a pass applies them (no model decides any of them):
   provider secrets where the remote has it enabled. And a scan that reads only the tip's
   tree or the range's net diff (``{origin}``) does not see a secret added and removed again
   inside the range: a repository checks history with a ``{range}`` scan.
+- **Floor 3a, the harness identity** (``_harness``, design 2026-12-15-brain-publication
+  D3), before floor 3. For a repository a Brain binds whose harness the person set
+  ``hidden`` (``core.bots.store.brain_harness``, read through
+  ``repo_changes.hidden_brains``), whatever the repository's own ``[ship] scans`` say: every
+  commit the range delivers (a push, or a review by command) is read for the product's own
+  identifiers (``exposure_rules.harness_identity``: the co-author line, the PR footer, the
+  commit e-mail, the ``Hive-Dispatch:`` / ``Agent-Run:`` trailer keys, the product name, the
+  data-dir marker, the workspace name) and the hiding Brains' own names, in its author and
+  committer fields, its message, the lines it adds (a merge: only the lines it adds over
+  every parent), the paths of the files it adds, renames or copies, and the bytes of the
+  binary files it adds or changes. The first landing whose commits carry one is held as a failing scan is
+  (``by="scan"``, so the wake, Needs You and ``ship status`` read it as one), its facts the
+  range, a log listing every finding as ``<commit> <where>: harness-identity`` (``logs``),
+  ``rule`` ``harness-identity`` and ``findings`` ``[{commit, where, rule}]``
+  (``where``: ``path:line``, ``message line N``, ``author``, ``committer``, ``<path> (its
+  path)`` or ``<path> (binary content)``; the matched
+  text is never kept); the landings below it go on. A later landing does not clear it, as
+  the commits carry it: they are rewritten before they leave. The hold goes on the first
+  pass whose range is clean, or once no Brain binding the repository hides the harness.
+  While a Brain whose harness is hidden has a bindings.yaml that cannot be loaded (or
+  ``Projects/`` cannot be listed), which repositories it binds is unknown: every
+  repository's first push tip is held as a scan that could not run, and no harness hold is
+  released, until the bindings read again. Nothing changes for any other repository. What a commit carries is read once per process
+  (a commit never changes).
 - **The grant** (``granted``: ``ship_policy.grants_push``) is read before the lock and
   again right before the push, inside it: a pass that waited for the lock, fetched and
   scanned for minutes pushes nothing once the person turned the grant off. It covers only
@@ -179,7 +203,7 @@ Public: ``ship_pass``, ``granted``, ``queue_now``, ``ship_now``, ``status``,
 ``pass_state``, ``owner_hold``, ``owner_release``, ``mark_fix``, ``set_grant``,
 ``set_ci_command``, ``set_delivery``, ``scanners``, ``scan_found``, ``bound_for``, ``bound_branch``, ``push_argv``, ``fetch_argv``,
 ``SETTLE_S``, ``SCANNERS_TTL_S``, ``RESCAN_S``, ``PLACEHOLDERS``, ``unknown_placeholders``,
-``ShipError``.
+``MAX_HARNESS_FINDINGS``, ``ShipError``.
 """
 from __future__ import annotations
 
@@ -1176,6 +1200,16 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         facts["why"] = (f"the line is red on {line[0][:12]}: only a fix or a revert of it "
                         "ships (`swarm_out ship fixed --red <sha> --landing <id> --why <w>` records one)")
         return finish("red")
+    # floor 3a: the harness identity, in a repository a hidden Brain binds
+    prefix, hfailed, hwhy = _harness(real, prefix, origin, tips)
+    if hfailed is not None:
+        stopped("scan_failed", hfailed, hwhy or "")
+    if not prefix:
+        return finish()
+    if hfailed is not None and line and not carries_fix(prefix):
+        facts["why"] = (f"the line is red on {line[0][:12]} and its fix is above the harness "
+                        "identity hold")
+        return finish("red")
     # floor 3: the exposure scans on the range
     if settings.scans:
         prefix, failed, new_scans, held = _scan(real, led, prefix, origin, settings.scans, tips,
@@ -1670,6 +1704,306 @@ def _scan(repo: Path, led: dict, prefix: "list[dict]", origin: str,
     return passed, failed, new, facts
 
 
+# ── floor 3a: the harness identity (module doc) ──────────────────────────────
+
+#: the most findings a harness hold's facts and why name (its log lists every one)
+MAX_HARNESS_FINDINGS = 50
+#: findings per commit already read in this process: a commit never changes
+_HARNESS_SEEN: "OrderedDict[tuple[str, str, tuple[str, ...]], list[dict]]" = OrderedDict()
+_HARNESS_SEEN_MAX = 5000
+_HARNESS_LOCK = threading.Lock()
+_HUNK = re.compile(r"^(@{2,}) .*?\+(\d+)(?:,\d+)? \1")
+
+
+def _hidden_brains(repo: Path) -> "tuple[list[str], list[str]]":
+    """(the Brains binding *repo*, its checkout or the main checkout it is a worktree of,
+    whose harness the person set ``hidden``; the hidden Brains whose bindings cannot be
+    read, so whether they bind *repo* is unknown), ``repo_changes.harness_state``."""
+    from core.repo_changes import harness_state
+    rows, unresolved = harness_state()
+    got = rows.get(str(repo)) or []
+    if not got and rows:
+        from core.repo_guidance import _main_checkout
+        got = rows.get(_main_checkout(str(repo)) or "") or []
+    return list(got), list(unresolved)
+
+
+def _diff_path(line: str) -> Optional[str]:
+    """The new path of a ``+++ `` line (None for ``/dev/null``)."""
+    name = _unquote(line[4:])
+    if name == "/dev/null":
+        return None
+    return name[2:] if name.startswith("b/") else name
+
+
+def _unquote(name: str) -> str:
+    """A path as git prints it in a diff header: C-quoted when it holds a quote, a
+    backslash or a control character (``core.quotepath`` is off, so other bytes are raw)."""
+    name = name.rstrip("\n")
+    if len(name) > 1 and name.startswith('"') and name.endswith('"'):
+        try:
+            raw = name[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+            return raw.encode("latin-1", "replace").decode("utf-8", "replace")
+        except (UnicodeError, ValueError):
+            return name[1:-1]
+    return name
+
+
+def _header_path(line: str) -> Optional[str]:
+    """The file a ``diff --git a/<p> b/<p>`` or ``diff --cc <p>`` header names (for a
+    ``--git`` header only when both sides are the same path, as for a file added, removed
+    or changed in place; a rename names its target in ``rename to``)."""
+    if line.startswith("diff --cc ") or line.startswith("diff --combined "):
+        return _unquote(line.split(" ", 2)[2])
+    rest = line[len("diff --git "):] if line.startswith("diff --git ") else ""
+    if rest.startswith('"'):
+        parts = rest.split('" "', 1)
+        if len(parts) == 2:
+            a, b = _unquote(parts[0] + '"'), _unquote('"' + parts[1])
+            return b[2:] if a[2:] == b[2:] and b.startswith("b/") else None
+        return None
+    if len(rest) % 2 == 1:
+        half = (len(rest) - 1) // 2
+        a, b = rest[:half], rest[half + 1:]
+        if a.startswith("a/") and b.startswith("b/") and a[2:] == b[2:]:
+            return b[2:]
+    return None
+
+
+#: bytes of a binary file read at a time, and kept from the previous read so a literal
+#: across the boundary is still found
+_BLOB_CHUNK = 1 << 20
+_BLOB_OVERLAP = 512
+
+
+def _blob_carries(repo: Path, sha: str, path: str, names: "tuple[str, ...]") -> bool:
+    """Whether the file *path* as commit *sha* has it carries the harness identity in its
+    bytes (a binary file: its text read as UTF-8, undecodable bytes replaced), read in
+    chunks from a bounded ``git cat-file``. Raises LedgerError when git cannot give it."""
+    from core.exposure_rules import harness_identity
+    with tempfile.TemporaryDirectory(prefix="swarm-ship-blob-") as tmp:
+        out = Path(tmp) / "blob"
+        with open(out, "wb") as fh:
+            rc, err = _run(repo, ["cat-file", "blob", f"{sha}:{path}"], CLONE_TIMEOUT_S, stdout=fh)
+        if rc != 0:
+            raise ship_ledger.LedgerError(f"git cat-file of a binary file failed in {repo.name} "
+                                          f"({'timed out' if rc is None else rc})")
+        tail = ""
+        with open(out, "rb") as fh:
+            while True:
+                chunk = fh.read(_BLOB_CHUNK)
+                if not chunk:
+                    return False
+                text = tail + chunk.decode("utf-8", "replace")
+                if any(harness_identity(part, names) for part in text.splitlines() or [text]):
+                    return True
+                tail = text[-_BLOB_OVERLAP:]
+
+
+def _commit_findings(repo: Path, sha: str, names: "tuple[str, ...]") -> "list[dict]":
+    """Where commit *sha* carries the harness identity (``exposure_rules.harness_identity``
+    with *names*): its author and committer fields, each line of its message, each line it
+    adds (``path:line``; a merge's own lines only, git's combined diff: a line one parent
+    already had is another commit's), the path of each file it adds, renames or copies
+    (``<path> (its path)``) and the bytes of each binary file it adds or changes
+    (``<path> (binary content)``). ``[{commit, where, rule}]``, the matched text never
+    kept. Raises LedgerError when git cannot read it."""
+    from core.exposure_rules import HARNESS_RULE, harness_identity
+    key = (str(repo), sha, names)
+    with _HARNESS_LOCK:
+        if key in _HARNESS_SEEN:
+            _HARNESS_SEEN.move_to_end(key)
+            return list(_HARNESS_SEEN[key])
+    out: "list[dict]" = []
+
+    def hit(where: str) -> None:
+        out.append({"commit": sha, "where": where, "rule": HARNESS_RULE})
+
+    _rc, head = ship_ledger._git(repo, "show", "-s", "--no-show-signature",
+                                 "--format=%an <%ae>%x00%cn <%ce>%x00%B", sha)
+    author, committer, message = (head.split("\x00", 2) + ["", ""])[:3]
+    if harness_identity(author, names):
+        hit("author")
+    if harness_identity(committer, names):
+        hit("committer")
+    for n, text in enumerate(message.splitlines(), 1):
+        if harness_identity(text, names):
+            hit(f"message line {n}")
+    _rc, diff = ship_ledger._git(repo, "diff-tree", "-p", "--root", "--cc", "--unified=0",
+                                 "--no-commit-id", "--no-color", "--no-ext-diff",
+                                 "--no-textconv", "-M", sha)
+    path: Optional[str] = None                 # the file the hunks below change
+    cur: dict = {}                             # the header of the file being read
+    cols, new, in_hunk = 1, 0, False
+
+    def end_header() -> None:
+        # a file the commit adds, renames or copies carries the identity in its own path
+        named = cur.get("to") or (cur.get("path") if cur.get("new") else None)
+        if named and not cur.get("named") and harness_identity(named, names):
+            hit(f"{_clean(named, 300)} (its path)")
+        cur["named"] = True
+        if cur.get("binary") and cur.get("path") and not cur.get("gone"):
+            if _blob_carries(repo, sha, cur["path"], names):
+                hit(f"{_clean(cur['path'], 300)} (binary content)")
+            cur["binary"] = False
+
+    for line in diff.split("\n"):
+        if line.startswith("diff "):
+            if cur:
+                end_header()
+            cur = {"path": _header_path(line)}
+            path, cols, new, in_hunk = None, 1, 0, False      # the next file's header
+            continue
+        m = _HUNK.match(line)
+        if m:
+            end_header()
+            cols, new, in_hunk = len(m.group(1)) - 1, int(m.group(2)), True
+            continue
+        if not in_hunk:
+            if line.startswith("+++ "):
+                path = _diff_path(line)
+                cur["path"] = path or cur.get("path")
+                cur["gone"] = path is None
+            elif line.startswith(("new file mode", "--- /dev/null")):
+                cur["new"] = True
+            elif line.startswith(("rename to ", "copy to ")):
+                cur["to"] = _unquote(line.split(" to ", 1)[1])
+                cur["path"] = cur["to"]
+            elif line.startswith("deleted file mode"):
+                cur["gone"] = True
+            elif line.startswith("Binary files ") and line.endswith(" differ"):
+                cur["binary"] = True
+                after = line[len("Binary files "):-len(" differ")].rsplit(" and ", 1)
+                if len(after) == 2 and after[1] != "/dev/null":
+                    cur["path"] = _diff_path("+++ " + after[1])
+                elif len(after) == 2:
+                    cur["gone"] = True
+            continue                       # ---, index, mode and similarity lines
+        mark = line[:cols]
+        if len(mark) < cols or set(mark) - {"+", "-", " "}:
+            continue                       # "\ No newline at end of file"
+        if "-" in mark:
+            continue                       # a removed line: the new file does not have it
+        if path is not None and set(mark) == {"+"} and harness_identity(line[cols:], names):
+            hit(f"{_clean(path, 300)}:{new}")
+        new += 1
+    if cur:
+        end_header()
+    with _HARNESS_LOCK:
+        _HARNESS_SEEN[key] = list(out)
+        while len(_HARNESS_SEEN) > _HARNESS_SEEN_MAX:
+            _HARNESS_SEEN.popitem(last=False)
+    return out
+
+
+def _is_harness_hold(lg: dict) -> bool:
+    hold = lg.get("hold") or {}
+    facts = hold.get("facts") if isinstance(hold.get("facts"), dict) else {}
+    from core.exposure_rules import HARNESS_RULE
+    return lg.get("state") == "held" and hold.get("by") == "scan" and facts.get("rule") == HARNESS_RULE
+
+
+def _release_harness(repo: Path, landings: "list[dict]") -> None:
+    """Release the harness holds on *landings*: their range is clean, or no Brain binding
+    the repository hides the harness any more. A scan's own hold is the scan's."""
+    for lg in landings:
+        if _is_harness_hold(lg):
+            ship_ledger.release_hold(repo, lg["id"])
+
+
+def _harness_why(origin: str, tip: str, brains: "list[str]", findings: "list[dict]",
+                 log: str) -> str:
+    named = "; ".join(f"commit {f['commit'][:12]} {f['where']}" for f in findings[:3])
+    more = f" and {len(findings) - 3} more" if len(findings) > 3 else ""
+    kinds = []
+    for f in findings:
+        w = f["where"]
+        kind = ("their binary files' content" if w.endswith(" (binary content)")
+                else "the paths of files they add or rename" if w.endswith(" (its path)")
+                else "their messages" if w.startswith("message line ")
+                else "their author or committer fields" if w in ("author", "committer")
+                else "the lines they add")
+        if kind not in kinds:
+            kinds.append(kind)
+    places = kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " and " + kinds[-1]
+    return (f"the SwarmAI harness identity is in {origin[:12]}..{tip[:12]}, and the person "
+            f"hides it in this repository (Brain {', '.join(_clean(b, 60) for b in brains)}): "
+            f"{named}{more} (rule harness-identity; every finding is listed in {log}). A later "
+            f"landing does not clear it: the commits carry it, in {places}. Rewrite them "
+            "without it before they leave (amend or rebase the local branch, then land again); "
+            "this hold goes when the range is clean.")
+
+
+def _harness(repo: Path, prefix: "list[dict]", origin: str, tips: "set[str]"
+             ) -> "tuple[list[dict], Optional[dict], Optional[str]]":
+    from core.exposure_rules import HARNESS_RULE
+    """Floor 3a: for a repository a Brain binds whose harness the person set ``hidden``
+    (``_hidden_brains``), whatever its own ``[ship] scans`` say, every commit each push tip
+    of *prefix* adds above origin (and above the tip below it) is read for the harness
+    identity and the Brains' own names (``_commit_findings``). The first landing whose
+    commits carry it is held as a failing exposure scan holds (``by="scan"``, facts with the
+    range, its log of findings as ``logs``, ``rule`` ``harness-identity`` and ``findings``
+    ``[{commit, where, rule}]``), and the part below it goes on. While a hidden Brain's
+    bindings cannot be read (``repo_changes.harness_state``), whether this repository is
+    one of its is unknown: the first push tip is held as a scan that could not run
+    (``not_run``, ``unresolved``), and no harness hold is released. Any other repository: *prefix* unchanged,
+    and a harness hold left from before is released. Returns (the part of *prefix* that may
+    go on, the landing held or None, why the prefix stops there or None)."""
+    brains, unresolved = _hidden_brains(repo)
+    at = [i for i, lg in enumerate(prefix) if lg["new"] in tips]
+    if unresolved and not at:
+        return prefix, None, None          # nothing could go anyway; no hold is released
+    if unresolved:
+        # a hidden Brain whose bindings cannot be read may bind this repository: nothing
+        # goes, and no harness hold is released, until they can be read again
+        first = prefix[at[0]]
+        bad = ", ".join(_clean(b, 60) for b in unresolved)
+        why = (f"the harness check could not run on {origin[:12]}..{first['new'][:12]}: the person "
+               f"hides SwarmAI in the repositories of Brain {bad}, and "
+               + ("the workspace's Projects/ cannot be read" if unresolved == ["*"] else
+                  "its bindings.yaml cannot be loaded")
+               + ", so whether this repository is one of them is unknown. Nothing is delivered "
+               "until it can be read again (the daemon log names the error); this hold goes on "
+               "the first pass that can tell.")
+        facts = {"origin": origin, "tip": first["new"], "missing": [], "looked": [], "logs": [],
+                 "not_run": [{"scan": "harness identity", "log": None}],
+                 "rule": HARNESS_RULE, "brains": list(unresolved), "unresolved": True,
+                 "count": 0, "findings": []}
+        ship_ledger.hold(repo, first["id"], why, by="scan", facts=facts)
+        return [], first, (f"landing {first['id']} waits: the harness check could not run "
+                           f"(the bindings of Brain {bad} cannot be read)")
+    if not brains:
+        _release_harness(repo, prefix)
+        return prefix, None, None
+    names = tuple(sorted(set(brains)))
+    below, passed = origin, -1
+    for k in at:
+        lg = prefix[k]
+        _rc, listed = ship_ledger._git(repo, "rev-list", "--reverse", lg["new"], "--not",
+                                       origin, below, "--")
+        findings = [f for sha in listed.split() for f in _commit_findings(repo, sha, names)]
+        if findings:
+            logs = ship_ledger.state_dir() / "scans"
+            logs.mkdir(parents=True, exist_ok=True)
+            log = logs / f"{ship_ledger.repo_key(repo)}-harness-{lg['new'][:16]}.log"
+            log.write_text("".join(f"{f['commit']} {f['where']}: {f['rule']}\n" for f in findings),
+                           encoding="utf-8")
+            facts = {"origin": origin, "tip": lg["new"], "missing": [], "looked": [],
+                     "logs": [str(log)], "not_run": [], "rule": findings[0]["rule"],
+                     "brains": list(names), "count": len(findings),
+                     "findings": findings[:MAX_HARNESS_FINDINGS]}
+            ship_ledger.hold(repo, lg["id"], _harness_why(origin, lg["new"], list(names),
+                                                          findings, str(log)),
+                             by="scan", facts=facts)
+            ok = prefix[:passed + 1] if passed >= 0 else []
+            _release_harness(repo, ok)
+            return ok, lg, (f"landing {lg['id']} carries the SwarmAI harness identity, which a "
+                            "Brain binding this repository hides")
+        below, passed = lg["new"], k
+    _release_harness(repo, prefix)
+    return prefix, None, None
+
+
 def _diverged(repo: Path, branch: str, origin: Optional[str], local: str) -> dict:
     """The divergence and the owners of the landings it keeps on this machine."""
     led = ship_ledger.load(repo)
@@ -1776,6 +2110,11 @@ def owner_release(caller: Caller, repo_hint: "str | Path", landing_id: str) -> d
     by = _held_by(lg)
     if by is None:
         raise ShipError(f"landing {landing_id} is not held")
+    if by == "scan" and _is_harness_hold(lg):
+        raise ShipError("a harness hold is released by SHIP once the range is clean: a later "
+                        "landing does not clear it, as the commits carry it. Rewrite them "
+                        "without the SwarmAI identity or the Brain's name (amend or rebase, "
+                        "then land again), or the person sets the Brain's harness to shown")
     if by == "scan":
         raise ShipError("a scan hold is released by SHIP when the scan passes: remove the "
                         "finding in a new landing")

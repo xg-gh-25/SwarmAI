@@ -31,8 +31,8 @@ a model:
   dispatch with no Project Agent, one for another Brain, or one this machine never made,
   is not covered.
 
-**Attribution off** (core/repo_attribution: the repository's Brain says
-``attribution: none``): its sessions' commits carry no Swarm co-author line, so the
+**Attribution off** (core/repo_attribution: a Brain binding the repository has its harness
+``hidden``, the person's setting): its sessions' commits carry no Swarm co-author line, so the
 session rule there takes a commit the reflog shows was made here (the same commit /
 rebase entries and session landing ranges) without the trailer. The trade-off: in such a
 repository a commit the person made by hand in this checkout is treated as covered too,

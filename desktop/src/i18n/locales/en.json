@@ -1363,7 +1363,7 @@
         },
         "bots": {
           "title": "Bots",
-          "description": "What each Bot may do on its own, and which Brains a Bot may bring along."
+          "description": "What each Bot may do on its own, which Brains a Bot may bring along, and whether SwarmAI shows in a Brain's repositories."
         },
         "inbox": {
           "title": "Inbox",
@@ -1386,7 +1386,8 @@
         "bot_policy": "On its own",
         "bot_paused": "State",
         "brain_visibility": "Brains a Bot may share",
-        "inbox_source": "Read"
+        "inbox_source": "Read",
+        "brain_harness": "Hide SwarmAI from this Brain's repositories"
       },
       "grant": {
         "auto": "Yes, after its checks",
@@ -1461,6 +1462,14 @@
       },
       "markers": {
         "note": "For a folder layout your toolkit does not declare. A repository on an internal code host needs nothing here."
+      },
+      "harness": {
+        "hide": "Hide SwarmAI from this Brain's repositories",
+        "switch": "Hide SwarmAI from the repositories of {{brain}}",
+        "description": "Hidden: what SwarmAI writes in the repositories a Brain binds carries no SwarmAI sign-off, names or trailers, and a delivery that still carries them is held."
+      },
+      "brains": {
+        "title": "Your Brains"
       }
     },
     "accent": {

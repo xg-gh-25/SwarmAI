@@ -9,8 +9,8 @@ row whose callers are the person only, or an app-config key no agent may set
 (routers/settings.py ``_PERSON_ONLY_KEYS``, ``_ELASTIC_HIVE_KEYS``, ``_AWS_ACCOUNT_KEYS``).
 Of those it lists the ones that decide what SwarmAI may do on the person's behalf: push or
 deliver a repository, where work runs and how it is edited, the Hives and the AWS account it
-spends in, what each Bot may do and which Brains a Bot may bring along, and which Inbox
-channels it reads. Not in it:
+spends in, what each Bot may do and which Brains a Bot may bring along, whether SwarmAI shows
+in a Brain's repositories, and which Inbox channels it reads. Not in it:
 
 - approvals and answers that wait on the person (Needs You: staged context changes,
   governance proposals, question cards, pipeline decisions, Hive waits): they are not
@@ -101,6 +101,9 @@ SETTINGS: "dict[str, tuple[str, str]]" = {
     "bot_paused": ("bots", "Whether this Bot is paused."),
     "brain_visibility": ("bots", "Whether a Bot may bring this Brain's knowledge to people "
                                  "other than you."),
+    "brain_harness": ("bots", "Whether SwarmAI is kept out of sight in the repositories this "
+                              "Brain binds: no SwarmAI sign-off, names or trailers in what it "
+                              "writes there, and a delivery that still carries them is held."),
     "inbox_source": ("inbox", "Whether the Inbox reads this channel."),
 }
 
@@ -337,6 +340,14 @@ def _bots() -> "list[dict]":
                          rid=f"brain_visibility:{brain}",
                          change=_endpoint("PUT", f"/api/bots/brain-visibility/{brain}",
                                           {"visibility": " | ".join(store.VISIBILITIES)})))
+    harness = store.all_harness()
+    for brain in store.harness_brains(ws):
+        rows.append(_row("brain_harness", store.harness_of(harness, brain),
+                         default=store.HARNESS_SHOWN,
+                         scope={"kind": "brain", "id": brain, "name": brain},
+                         rid=f"brain_harness:{brain}",
+                         change=_endpoint("PUT", f"/api/bots/brain-harness/{brain}",
+                                          {"harness": " | ".join(store.HARNESS_VALUES)})))
     return rows
 
 

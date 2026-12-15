@@ -310,17 +310,18 @@ def test_every_uncovered_commit_reaches_the_extractor_whole(tmp_path, quiet):
 # ── a Brain that turned attribution off (core/repo_attribution) ───────────────────────
 
 def _quiet_brain(tmp_path, monkeypatch, repo: Path) -> None:
-    """A workspace whose Brain binds *repo* with ``attribution: none``."""
+    """A workspace whose Brain binds *repo*, its harness set ``hidden`` by the person."""
     import yaml
     ws = tmp_path / "ws"
     (ws / "Projects" / "Quiet").mkdir(parents=True)
     (ws / "Projects" / "Quiet" / "bindings.yaml").write_text(yaml.safe_dump({
-        "attribution": "none",
         "bindings": [{"repo": repo.name, "kind": "external", "clone": "https://example.com/r.git",
                       "worktree": str(repo),
                       "delivery_contract": {"remote_kind": "github-pr", "branch": "main",
                                             "review_path": "github-pr", "auto_send": "manual-push"}}]}))
     monkeypatch.setattr("core.project_registry.get_swarmws", lambda: ws)
+    from core.bots import store
+    store.set_brain_harness(ws, "Quiet", "hidden")
 
 
 def test_attribution_off_covers_a_commit_made_here_without_the_trailer(tmp_path, quiet, monkeypatch):

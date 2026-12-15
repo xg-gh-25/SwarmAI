@@ -14,8 +14,10 @@
  *    editor: per repository the ship grant (PUT /ship/grant), the CI reader command
  *    (PUT /ship/ci-command) and, where the person's own delivery setting hides the internal
  *    toolkit's, clearing it (PUT /ship/delivery, method default), the in-place markers (PUT /settings,
- *    InplaceMarkersEditor), and each Brain's visibility to Bots (PUT
- *    /bots/brain-visibility/<brain>). Brain Hub shows those values read-only with a link
+ *    InplaceMarkersEditor), and per Brain its visibility to Bots (PUT
+ *    /bots/brain-visibility/<brain>) and, beside it, whether SwarmAI is hidden from the
+ *    repositories it binds (PUT /bots/brain-harness/<brain>, design
+ *    2026-12-15-brain-publication D2). Brain Hub shows the visibility read-only with a link
  *    here. A refusal shows the route's own text under the row;
  *  - through a link, where a richer editor already exists: Elastic Workers, resident Hives
  *    and SSH machines (Swarm Out settings), the AWS account (its Settings tab), a Bot's
@@ -33,7 +35,7 @@ import { useTranslation } from 'react-i18next';
 import { extractErrorResponse } from '../../services/api';
 import { humanSettingsService, type HumanSetting, type HumanSettings } from '../../services/humanSettings';
 import { shipService } from '../../services/ship';
-import { botsService, type Visibility } from '../../services/bots';
+import { botsService, type Harness, type Visibility } from '../../services/bots';
 import { openBot, openSettings, openSwarmOutSettings } from '../common/settingsEvents';
 import { closeOpenOverlays } from '../layout/useExclusiveOverlay';
 import { markAnswered } from '../ship/shipState';
@@ -192,13 +194,15 @@ function RepositoryRows({ path, rows, reload }: { path: string; rows: HumanSetti
   );
 }
 
-// ── one Brain's visibility to Bots ─────────────────────────────────────────────
+// ── one Brain: its visibility to Bots, and whether SwarmAI shows in its repositories ──
 
-function BrainVisibilityRow({ s, reload }: { s: HumanSetting; reload: () => void }) {
+function BrainRow({ brain, vis, harness, reload }: {
+  brain: string; vis?: HumanSetting; harness?: HumanSetting; reload: () => void;
+}) {
   const { t } = useTranslation();
-  const brain = str(s.scope.name);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [harnessError, setHarnessError] = useState<string | null>(null);
   const change = async (next: Visibility) => {
     setSaving(true); setError(null);
     try {
@@ -208,18 +212,38 @@ function BrainVisibilityRow({ s, reload }: { s: HumanSetting; reload: () => void
       setError(errMessage(e));
     } finally { setSaving(false); }
   };
+  const hidden = harness ? str(harness.value) !== 'shown' : false;   // an unknown value reads hidden
+  const changeHarness = async (next: Harness) => {
+    setSaving(true); setHarnessError(null);
+    try {
+      await botsService.setBrainHarness(brain, next);
+      reload();
+    } catch (e) {
+      setHarnessError(errMessage(e));
+    } finally { setSaving(false); }
+  };
   return (
     <Row testId={`human-visibility-${brain}`} label={brain}
-      value={
-        <select value={str(s.value) || 'owner-only'} disabled={saving} aria-label={t('settings.human.visibility.label', { brain })}
+      value={vis &&
+        <select value={str(vis.value) || 'owner-only'} disabled={saving} aria-label={t('settings.human.visibility.label', { brain })}
           onChange={(e) => { void change(e.target.value as Visibility); }} data-testid={`human-visibility-select-${brain}`}
           className="h-7 rounded-md border border-[var(--color-border)] bg-[var(--color-input-bg)] px-2 text-small text-[var(--color-text)]">
           <option value="owner-only">{t('settings.human.visibility.ownerOnly')}</option>
           <option value="internal-ok">{t('settings.human.visibility.internalOk')}</option>
         </select>
       }
-      note={s.is_default ? t('settings.human.isDefault') : undefined}>
+      note={vis?.is_default ? t('settings.human.isDefault') : undefined}>
       {error && <div role="alert" className={`text-meta ${warn}`} data-testid={`human-visibility-error-${brain}`}>{error}</div>}
+      {harness && (
+        <div className="flex items-center gap-2" data-testid={`human-harness-${brain}`}>
+          <button type="button" role="switch" aria-checked={hidden}
+            aria-label={t('settings.human.harness.switch', { brain })}
+            className="so-switch disabled:opacity-50" disabled={saving} data-testid={`human-harness-switch-${brain}`}
+            onClick={() => { void changeHarness(hidden ? 'shown' : 'hidden'); }} />
+          <span className="text-small">{t('settings.human.harness.hide')}</span>
+        </div>
+      )}
+      {harnessError && <div role="alert" className={`text-meta ${warn}`} data-testid={`human-harness-error-${brain}`}>{harnessError}</div>}
     </Row>
   );
 }
@@ -372,10 +396,14 @@ function GroupRows({ group, rows, reload }: { group: string; rows: HumanSetting[
       </div>
     );
   }
-  const visibility = rows.filter((r) => r.key === 'brain_visibility');
+  const perBrain = new Set(['brain_visibility', 'brain_harness']);
+  const brainRows = rows.filter((r) => perBrain.has(r.key));
+  const brains = [...new Set(brainRows.map((r) => str(r.scope.id) || str(r.scope.name)))].filter(Boolean);
+  const of = (brain: string, key: string) =>
+    brainRows.find((r) => r.key === key && (str(r.scope.id) || str(r.scope.name)) === brain);
   return (
     <div>
-      {rows.filter((r) => r.key !== 'brain_visibility').map((s) => (
+      {rows.filter((r) => !perBrain.has(r.key)).map((s) => (
         s.key === 'worktree_inplace_markers' ? (
           <Row key={s.id} testId={`human-row-${s.id}`} label={t('settings.human.row.worktree_inplace_markers')}
             note={t('settings.human.markers.note')}>
@@ -383,11 +411,14 @@ function GroupRows({ group, rows, reload }: { group: string; rows: HumanSetting[
           </Row>
         ) : <OtherRow key={s.id} s={s} />
       ))}
-      {visibility.length > 0 && (
+      {brains.length > 0 && (
         <div className="mt-3" data-testid="human-visibility">
-          <div className="text-small font-semibold">{t('settings.human.row.brain_visibility')}</div>
-          <div className={`text-meta ${muted} mb-1`}>{t('settings.human.visibility.description')}</div>
-          {visibility.map((s) => <BrainVisibilityRow key={s.id} s={s} reload={reload} />)}
+          <div className="text-small font-semibold">{t('settings.human.brains.title')}</div>
+          <div className={`text-meta ${muted}`}>{t('settings.human.visibility.description')}</div>
+          <div className={`text-meta ${muted} mb-1`}>{t('settings.human.harness.description')}</div>
+          {brains.map((b) => (
+            <BrainRow key={b} brain={b} vis={of(b, 'brain_visibility')} harness={of(b, 'brain_harness')} reload={reload} />
+          ))}
         </div>
       )}
     </div>

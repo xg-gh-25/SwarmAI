@@ -26,8 +26,8 @@ works in. This hook injects them — product-level, inject-only, never a deny:
   injected again on the next touch, like a changed AGENTS.md. A file, the DDD line or
   the lessons that did not fit the block are not marked as shown and come again on the
   next touch; a repo is one block per call;
-- also (design 2026-12-15-brain-attribution-off §3): for a repo whose Brain says
-  ``attribution: none`` (``repo_attribution.attribution_off``), one line saying its
+- also (design 2026-12-15-brain-attribution-off §3): for a repo a Brain binds whose
+  harness the person set ``hidden`` (``repo_attribution.attribution_off``), one line saying its
   commits and review/PR descriptions carry no SwarmAI attribution, placed before the
   repo's own files and taken from the budget first, so it is never what is cut; shown
   once per session per repo like the rest;

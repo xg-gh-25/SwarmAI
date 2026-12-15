@@ -1031,11 +1031,9 @@ def test_the_landed_commit_names_its_dispatch(world, monkeypatch):
 
 
 def _attribution_off(w) -> None:
-    """The Brain binding the host checkout says ``attribution: none``."""
-    path = w["tmp"] / "ws" / "Projects" / "Lib" / "bindings.yaml"
-    doc = yaml.safe_load(path.read_text())
-    doc["attribution"] = "none"
-    path.write_text(yaml.safe_dump(doc))
+    """The person set the harness of the Brain binding the host checkout ``hidden``."""
+    from core.bots import store
+    store.set_brain_harness(w["tmp"] / "ws", "Lib", "hidden")
 
 
 def test_landing_message_without_attribution_names_no_hive():

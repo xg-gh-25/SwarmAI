@@ -8,8 +8,12 @@ tree diffs (core/session_changes.tree_diff) and the terminal's working repo chec
 Read-only (``GIT_OPTIONAL_LOCKS=0``), bounded by GIT_TIMEOUT_S. Blocking: run it in
 an executor pool.
 
+Which Brains hide SwarmAI in a repository (``hidden_brains``, ``attribution_off_roots``)
+is the person's per-Brain harness setting (``core.bots.store.brain_harness``) joined with
+these bindings.
+
 Public: ``allowed_roots``, ``repo_identities``, ``authorized_root``, ``attribution_off_roots``,
-``RepoChangesError``.
+``hidden_brains``, ``harness_state``, ``RepoChangesError``.
 """
 from __future__ import annotations
 
@@ -50,10 +54,44 @@ def bound_projects() -> dict[str, str]:
 
 
 def attribution_off_roots() -> set[str]:
-    """Realpath roots of the bound code repos with a checkout on disk whose Brain's
-    ``bindings.yaml`` says ``attribution: none`` (any Brain binding the repo with it)."""
-    return {root for project, doc in _docs() if doc.attribution == "none"
-            for root, _name in _roots(doc)}
+    """Realpath roots of the bound code repos with a checkout on disk that a Brain whose
+    harness is ``hidden`` binds (``hidden_brains``: any binding Brain hidden makes the
+    repository hidden)."""
+    return set(hidden_brains())
+
+
+def hidden_brains() -> dict[str, list[str]]:
+    """{realpath root: [Brain, ...]} of the bound code repos with a checkout on disk, each
+    with the Brains binding it whose harness is ``hidden`` (``core.bots.store``, the
+    person's setting; an unknown value or an unreadable record reads as hidden), sorted;
+    a repository no hidden Brain binds is not in it. ``harness_state`` also says which
+    hidden Brains' bindings could not be read."""
+    return harness_state()[0]
+
+
+def harness_state() -> "tuple[dict[str, list[str]], list[str]]":
+    """(``hidden_brains``, the hidden Brains whose repositories cannot be known: a Brain
+    whose harness reads hidden and whose ``bindings.yaml`` is there but cannot be loaded,
+    or ``*`` when the workspace's ``Projects/`` cannot be listed while the harness record
+    hides some Brain). A reader that must not let SwarmAI's identity through (SHIP's
+    harness check) holds while the second list is not empty: it cannot tell whether the
+    repository it delivers is one of theirs."""
+    from core.bots import store
+    rows = store.all_harness()
+    failed: list[str] = []
+    out: dict[str, list[str]] = {}
+    for project, doc in _docs(failed):
+        if store.harness_of(rows, project) != store.HARNESS_HIDDEN:
+            continue
+        for root, _name in _roots(doc):
+            brains = out.setdefault(root, [])
+            if project not in brains:
+                brains.append(project)
+    some_hidden = rows is None or store.HARNESS_HIDDEN in rows.values()
+    unresolved = sorted(p for p in failed
+                        if (p == "*" and some_hidden)
+                        or (p != "*" and store.harness_of(rows, p) == store.HARNESS_HIDDEN))
+    return {root: sorted(brains) for root, brains in out.items()}, unresolved
 
 
 def _bindings() -> dict[str, tuple[str, str]]:
@@ -66,15 +104,22 @@ def _bindings() -> dict[str, tuple[str, str]]:
     return out
 
 
-def _docs():
-    """(project, BindingsDoc) of every readable Projects/<P>/bindings.yaml, by name."""
+def _docs(failed: "list[str] | None" = None):
+    """(project, BindingsDoc) of every readable Projects/<P>/bindings.yaml, by name.
+    *failed*: gets the name of each project whose bindings.yaml is there but cannot be
+    loaded, and ``*`` when ``Projects/`` cannot be listed (a workspace with no ``Projects/``
+    has no bindings: nothing is added)."""
     try:
         from core.ddd_bindings import load_bindings
         from core.project_registry import get_swarmws
         projects = os.path.join(str(get_swarmws()), "Projects")
         names = sorted(os.listdir(projects))
+    except FileNotFoundError:
+        return                       # no Projects/: no Brain binds anything
     except Exception as exc:  # noqa: BLE001 — no workspace = no rows
         logger.debug("repo_changes: bindings unavailable: %s", exc)
+        if failed is not None:
+            failed.append("*")
         return
     for project in names:
         path = os.path.join(projects, project, "bindings.yaml")
@@ -84,6 +129,8 @@ def _docs():
             doc = load_bindings(path)
         except Exception as exc:  # noqa: BLE001 — one bad project never hides the others
             logger.warning("repo_changes: %s unreadable, skipped: %s", path, exc)
+            if failed is not None:
+                failed.append(project)
             continue
         yield project, doc
 

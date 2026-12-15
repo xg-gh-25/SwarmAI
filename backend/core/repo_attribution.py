@@ -1,17 +1,21 @@
 """repo_attribution — a Brain can turn SwarmAI attribution off for its repositories.
 
-Design: the SwarmAI Brain's ``2026-12-15-brain-attribution-off`` (settled). A Brain's
-``bindings.yaml`` may say ``attribution: none`` (``core/ddd_bindings.BindingsDoc``; the
-default ``swarm`` keeps today's behaviour). Then the commits SwarmAI writes in the
-repositories that Brain binds carry no SwarmAI attribution: no
+Design: the SwarmAI Brain's ``2026-12-15-brain-attribution-off`` (the carriers) and
+``2026-12-15-brain-publication`` D2 (the switch). The switch is the person's per-Brain
+harness setting (``core.bots.store.brain_harness``: ``shown`` by default, ``hidden`` when
+the person turned SwarmAI out of sight; an unknown value reads as ``hidden``), changed only
+through the person's route (``PUT /api/bots/brain-harness/{brain}``). For a ``hidden``
+Brain the commits SwarmAI writes in the repositories it binds carry no SwarmAI
+attribution: no
 ``Co-Authored-By: Swarm <swarm@swarmai.dev>``, no ``🐝 Generated with SwarmAI`` footer, no
 ``Hive-Dispatch`` / ``Agent-Run`` trailer, and no sentence naming a Hive, a dispatch or a
 pipeline run.
 
 ``attribution_off(path)`` is the one predicate every consumer calls: the repository
 holding *path* (its nearest ``.git``; a run or session worktree resolves to its main
-checkout, ``repo_guidance._main_checkout``) is bound by a Brain whose ``attribution`` is
-``none`` (``repo_changes.attribution_off_roots``). Any error reads as False: attribution
+checkout, ``repo_guidance._main_checkout``) is bound by a Brain whose harness is
+``hidden`` (``repo_changes.attribution_off_roots``; any binding Brain hidden makes the
+repository hidden). Any error reads as False: attribution
 stays as it was (fail open, like every inject-only check).
 
 The CLI's own ``attribution`` setting (``prompt_builder.SWARM_ATTRIBUTION``) is built once
@@ -26,6 +30,9 @@ The per-repository carriers are:
   naming them and saying to amend the commit;
 - ``hive_return`` and the pipeline landing (``run_protocol/landing.commit_repos``) write
   their landings without the Hive wording and the trailers;
+- ``ship_engine`` holds a delivery (a push, or a review on a code host that takes one)
+  whose range still carries the harness identity there (``exposure_rules.harness_identity``
+  plus the Brain's own name);
 - ``ship_ledger`` and ``ingestion/sources/commit_coverage`` read ownership from the local
   reflog stamps (``session_landings.landing_stamp``) when the trailers are absent.
 
@@ -81,7 +88,7 @@ def _off_roots(max_age: float) -> frozenset:
 
 def attribution_off(path: "str | os.PathLike[str] | None", *, max_age: float = 0.0) -> bool:
     """True when the repository holding *path* (or, for a linked worktree, its main
-    checkout) is bound by a Brain whose ``bindings.yaml`` says ``attribution: none``.
+    checkout) is bound by a Brain whose harness is ``hidden``.
     *max_age*: reuse a read of the bindings up to that many seconds old (0: read now).
     False for an unbound path, a path outside any repository, or on any error."""
     if not path:

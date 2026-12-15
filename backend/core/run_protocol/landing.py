@@ -401,7 +401,7 @@ def _row_settings(row: Mapping[str, Any]) -> dict:
     Brain turned attribution off; a row without it lands with the message it froze,
     without the line. A row is frozen at the run's first landing attempt and kept as it
     is (its ``message_sha`` is how a retry adopts a commit a crash already landed), so a
-    Brain's ``attribution`` changed after that attempt applies from the next run."""
+    Brain's harness setting changed after that attempt applies from the next run."""
     author = row.get("author") if isinstance(row, Mapping) else None
     trailer = row.get("trailer") if isinstance(row, Mapping) else None
     if not isinstance(author, str) or not author or not isinstance(trailer, str):

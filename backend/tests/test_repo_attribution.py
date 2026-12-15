@@ -1,9 +1,12 @@
 """A Brain can turn SwarmAI attribution off for its repositories (core/repo_attribution;
-the SwarmAI Brain's design 2026-12-15-brain-attribution-off, Tests section).
+the SwarmAI Brain's design 2026-12-15-brain-attribution-off, Tests section; the switch is
+the person's harness setting, 2026-12-15-brain-publication D2, tested in
+test_brain_harness).
 
-What is tested (real git repositories in tmp_path, a real workspace with bindings.yaml):
-- ddd_bindings: ``attribution: none`` is parsed, an absent one is ``swarm``, an unknown
-  value (and YAML's boolean ``off``) is refused naming the field;
+What is tested (real git repositories in tmp_path, a real workspace with bindings.yaml and
+the Brain's harness set ``hidden`` in the Bots store):
+- ddd_bindings: an older bindings.yaml that still carries ``attribution:`` loads (the key
+  is ignored) and turns nothing off;
 - the predicate: true for the main checkout, a session worktree and a run worktree of a
   repository bound by such a Brain; false for one bound by a Brain without it and for an
   unbound repository;
@@ -48,10 +51,13 @@ def _iso(tmp_path, monkeypatch):
     rg._main_cache.clear()
     rg._bound_cache[:] = [0.0, {}]
     ra._cache[:] = [-1e18, frozenset()]
-    data = tmp_path / "appdata"
+    # the per-test app-data dir conftest sets (SWARM_DATA_DIR), never one of this test's
+    # own: a module first imported here (security_hooks, through the commit check) freezes
+    # its paths under it, and conftest re-roots only paths under its own sandboxes
+    import config
+    data = Path(config.get_app_data_dir())
     ws = data / "SwarmWS"
     (ws / "Projects").mkdir(parents=True)
-    monkeypatch.setattr("config.get_app_data_dir", lambda: data)
     monkeypatch.setattr("core.project_registry.get_swarmws", lambda: ws)
     for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
         monkeypatch.setenv(k, "t" if "NAME" in k else "t@t")
@@ -72,33 +78,33 @@ def _repo(path: Path, agents: str | None = "Run ./x.sh before every commit.\n") 
 
 
 def _brain(ws: Path, name: str, repo: Path, attribution: "str | None" = None) -> Path:
+    """A Brain binding *repo*; *attribution* ``none``: the person set its harness
+    ``hidden`` (core/bots/store)."""
     doc = {"bindings": [{
         "repo": repo.name, "kind": "external", "clone": f"https://example.com/{repo.name}.git",
         "worktree": str(repo),
         "delivery_contract": {"remote_kind": "github-pr", "branch": "main",
                               "review_path": "github-pr", "auto_send": "manual-push"}}]}
-    if attribution is not None:
-        doc["attribution"] = attribution
     path = ws / "Projects" / name / "bindings.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(doc))
+    if attribution == "none":
+        from core.bots import store
+        store.set_brain_harness(ws, name, "hidden")
     return path
 
 
 # ── the declaration ───────────────────────────────────────────────────────────
 
-def test_bindings_parse_attribution_none_default_swarm_and_refuse_others(tmp_path, _iso):
-    from core.ddd_bindings import load_bindings
-    repo = tmp_path / "r"
-    repo.mkdir()
-    assert load_bindings(_brain(_iso["ws"], "Off", repo, "none")).attribution == "none"
-    assert load_bindings(_brain(_iso["ws"], "Plain", repo)).attribution == "swarm"
-    assert load_bindings(_brain(_iso["ws"], "On", repo, "swarm")).attribution == "swarm"
-    for bad in ("off", "None", "hidden"):
-        path = _brain(_iso["ws"], "Bad", repo)
-        path.write_text(path.read_text() + f"attribution: {bad}\n")
-        with pytest.raises(ValueError, match="attribution"):
-            load_bindings(path)
+def test_an_old_bindings_attribution_key_loads_and_turns_nothing_off(tmp_path, _iso):
+    from core.ddd_bindings import BindingsDoc, load_bindings
+    repo = _repo(tmp_path / "r")
+    path = _brain(_iso["ws"], "Old", repo)
+    path.write_text(path.read_text() + "attribution: none\n")
+    doc = load_bindings(path)
+    assert [b.repo for b in doc.bindings] == ["r"]
+    assert "attribution" not in BindingsDoc.model_fields
+    assert not ra.attribution_off(repo)
 
 
 # ── the predicate ─────────────────────────────────────────────────────────────

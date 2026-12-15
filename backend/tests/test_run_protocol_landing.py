@@ -158,7 +158,7 @@ def test_the_landed_commit_names_its_run(tmp_path):
 
 
 def test_the_landed_commit_names_no_run_where_attribution_is_off(tmp_path, monkeypatch):
-    """A repository whose Brain says ``attribution: none`` (core/repo_attribution): the
+    """A repository whose Brain's harness the person set ``hidden`` (core/repo_attribution): the
     landing writes no Agent-Run trailer; the reflog stamp still names the run."""
     import yaml
     from core import repo_attribution
@@ -166,12 +166,13 @@ def test_the_landed_commit_names_no_run_where_attribution_is_off(tmp_path, monke
     ws = tmp_path / "ws"
     (ws / "Projects" / "Quiet").mkdir(parents=True)
     (ws / "Projects" / "Quiet" / "bindings.yaml").write_text(yaml.safe_dump({
-        "attribution": "none",
         "bindings": [{"repo": "main", "kind": "external", "clone": "https://example.com/m.git",
                       "worktree": str(main),
                       "delivery_contract": {"remote_kind": "github-pr", "branch": "main",
                                             "review_path": "github-pr", "auto_send": "manual-push"}}]}))
     monkeypatch.setattr("core.project_registry.get_swarmws", lambda: ws)
+    from core.bots import store as bots_store
+    bots_store.set_brain_harness(ws, "Quiet", "hidden")
     assert repo_attribution.attribution_off(main)
     prepare_request(store, run_id="run_one", session_id="session_1", action="land",
                     repos={"repo": str(worktree)}, context=context, at=AT, request_id="q1",

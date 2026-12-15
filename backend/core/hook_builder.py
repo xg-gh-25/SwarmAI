@@ -793,8 +793,8 @@ async def build_hooks(
         )
 
     # ── attribution off (design 2026-12-15-brain-attribution-off §4) ──
-    # Inject-only, never a deny: after a Bash `git commit` in a repository whose Brain
-    # says `attribution: none`, a HEAD carrying the Swarm co-author line, the SwarmAI
+    # Inject-only, never a deny: after a Bash `git commit` in a repository a Brain binds
+    # whose harness the person set `hidden`, a HEAD carrying the Swarm co-author line, the SwarmAI
     # footer, Hive-Dispatch or Agent-Run gets a note to amend it (core/repo_attribution).
     # Bounds itself (3s) and fails open.
     if session_context is not None:
