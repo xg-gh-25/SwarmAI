@@ -3,7 +3,7 @@ title: 审批模型重设计 — 人只被问一张固定的小清单；其余�
 created: 2026-12-16
 updated: 2026-12-16
 project: SwarmAI
-status: 草案 r2（r1 过一轮零上下文前提审查；r2 按 XG 的要求：确定性最小集，不用 Needs You）
+status: 已定 r3（D1 接受；会话信任不做；补齐 P7 三处：代码托管、受保护目录、全部问人的门）
 supersedes-direction-of: docs/design/2026-10-26-approval-prompt-false-positives.md, docs/design/2026-11-25-approval-prompt-false-positives-r2.md
 ---
 
@@ -23,7 +23,7 @@ supersedes-direction-of: docs/design/2026-10-26-approval-prompt-false-positives.
 |---|---|---|---|
 | L1 边界 | 注入/越权：偷凭据、改控制文件、留持久化 | OS 强制：CLI deny 规则（文件工具已生效）+ owner 会话 Bash 的 OS sandbox（分阶段） | 不问，直接拒 |
 | L2 本地失误 | 误删、丢掉未提交的改动、覆盖 store | 执行时的 `git` / `rm` 薄包装（看到真实仓库和展开后的参数）+ 覆盖前保存。能证明保存了 → 放行；不能 → 拒绝并指路 | 从不问 |
-| L3 同意 | 只有人能做的决定 | §3.1 的固定清单 | 问；可"本 session 信任"（D2） |
+| L3 同意 | 只有人能做的决定 | §3.1 的固定清单 | 每次都问 |
 
 ## 1. 证据
 
@@ -71,19 +71,24 @@ supersedes-direction-of: docs/design/2026-10-26-approval-prompt-false-positives.
 | # | 动作 | 识别（已有代码） |
 |---|---|---|
 | 1 | 改写远端历史 | `git push` 带 `--force` / `-f`（含合写）/ `--force-with-lease` / `+refspec` / `--mirror` / `--prune`（`_segment_is_irreversible`） |
-| 2 | 删除远端的东西 | `git push --delete` / `:ref`（tag 除外）；`gh <noun> delete` / `delete-asset`；`gh api -X DELETE` |
-| 3 | 改仓库的归属与可见性 | `gh repo edit --visibility`；`gh api` 写 `visibility=`，或路径含 `collaborators` / `transfer` |
+| 2 | 删除远端的东西 | `git push --delete` / `:ref`（tag 除外）；代码托管 CLI 的删除类动词 |
+| 3 | 改仓库的归属与可见性 | 代码托管 CLI 的可见性 / 转移 / 协作者类动词 |
 | 4 | 发布到外部 | `gh release create/upload/edit`、`npm/pnpm/yarn/bun/uv/poetry/hatch/cargo publish`、`twine upload`、`gem/docker/podman push`（`_PUBLISHERS`） |
 | 5 | 以人的身份对外发送 / 改外部系统 | `external_approval_gate`，按工具声明决定（既有决定：声明表 → MCP 注解 → 无声明问一次并记住） |
 | 6 | 删除或移走整个 Brain / store 根 | `rm` / `mv` 的字面目标是 `Projects/<Brain>`、`Projects`、`Knowledge`、`Knowledge/Library`、`.context` |
 | 7 | 系统级危险命令 | 默认 pattern（`sudo`、`chmod 777`、`kill -9`、`curl\|sh`、`mkfs`、`dd if=`、`> /dev/<disk>`、fork bomb）+ 用户在 `dangerous_commands.json` 自加的 |
 | 8 | 消耗一次 Pipeline v1 人工授权 | `v1_authorization`（不变） |
+| 9 | 改只有人能改的设置 | `bot_change_gate`（Bot 策略等，不变） |
 
-清单外不问人。和今天相比，`gh api -X PUT/PATCH` 的其余路径（环境配置、告警状态等）不再问：它们改的是可再改回的配置。
+第 2、3 项的具体命令由**代码托管 profile 声明**（已有机制，声明一个仓库怎么交付）：每份 profile 列出它那个 CLI 的删除、可见性、转移、协作者动词。
+产品自带 GitHub 那份（`gh <noun> delete` / `delete-asset`、`gh api -X DELETE`、`gh repo edit --visibility`、`gh api` 写 `visibility=` 或路径含 `collaborators` / `transfer`，即今天的代码），
+GitLab、内部代码托管各自声明，不在 gate 里硬写。
+
+这张表是**所有会问人的门的全集**：`dangerous_command_gate`、`external_approval_gate`、`bot_change_gate` 之外，不再有别的门弹审批卡。清单外不问人。和今天相比，`gh api -X PUT/PATCH` 的其余路径（环境配置、告警状态等）不再问：它们改的是可再改回的配置。
 命令解析不了时，只有字面出现上面某个签名才按命中处理（今天 `_IRREVERSIBLE_FALLBACK_RE` 的做法）。
 
-卡片说人话：做什么、对哪个目标、能不能撤回。按钮："拒绝 / 批准 / 本 session 都批准这一类"。
-session 记忆的键从"精确命令哈希"改为"(清单项, 目标)"，比如 `(3, xg-gh-25/SwarmAI)`。
+卡片说人话：做什么、对哪个目标、能不能撤回。按钮只有"拒绝 / 批准"，每次都问：清单项一周不到一次（8 周回放约 6 次），记忆和会话信任不值得它们的机制。
+精确命令哈希的 session 记忆删除。
 
 ### 3.2 L2：本地失误，系统确定性地处理，从不问人
 
@@ -97,11 +102,14 @@ shim 只管 agent 直接调用的那一层：父进程是 git（`GIT_INDEX_FILE`
   1. 另一个活着的会话在该仓库有未提交文件（`shared_checkout` 的事实）→ **拒绝**，点名会话和文件，指路：给那个会话发消息，或在自己的 worktree 里做。
   2. 丢弃的东西现有保存覆盖不了（`clean -x` / `-ff`、`--recurse-submodules`、嵌套仓库、超过 200 MB 的未跟踪文件：`security_hooks.py:2544-2549`、`preserve.py:394-396`）→ **拒绝**，指路：按路径逐个删，或先提交。
   3. 对真实仓库做 `_preserve_before_discard`（存到 `refs/swarm-preserved/`）。成功 → 告诉 agent 恢复命令，`exec` 真 git；失败 → **拒绝**，原因原样告诉 agent。
-- **`rm` shim**（参数已展开、目标是真实路径）：任何一个 realpath 是下面之一 → **拒绝**并说明；其余 `exec /bin/rm`。
-  `/`、home、home 的顶层目录、任何受保护根的祖先（`/Users`、`/Volumes/*` 挂载点、工作区根）、store 根与 Brain 目录（这两类走 §3.1 第 6 项）、
+- **`rm` shim**（参数已展开、目标是真实路径）：任何一个 realpath 是下面之一 → **拒绝**并说明；其余 `exec` 真 `rm`。
+  受保护目录由后端在会话启动时按平台算好，写进一个列表文件，shim 只读这个文件，不自己判断平台：
+  `/`、home、home 的直接子目录、所有真实挂载点（`os.path.ismount`：macOS 的 `/Volumes/*`、Linux 的 `/mnt` `/media` 下、Windows 的盘符根）、工作区根、它们的祖先、store 根与 Brain 目录（这两类走 §3.1 第 6 项）、
   有未提交改动或未推送提交的 git 顶层目录（`rm -rf <repo>` 会连 `refs/swarm-preserved` 一起删）。build、`node_modules`、容器目录、干净已推送的 worktree 照常删。
+- **注入只有一个入口**：shim 目录和 env 文件由一个所有会话共用的环境构造函数加入（owner 会话、子 agent、Hive、Elastic Workers、SSH 机器、另起的 CLI 如 `project_agent_session.py:369`），按 R27 列全所有起 CLI 的地方。
+- **Windows**：Claude Code 的 Bash 跑在 Git Bash 里，同一个 `sh` shim 可用；纳入 P2a 实测，不排除。
 - **定位**：防失误的帮手，不是安全边界。`/usr/bin/git`、`env -i`、自己指定 PATH 的子进程会绕过；对这些，今天的文本 gate 保留作后备，
-  但后备的结论同样只有"放行 / 拒绝并指路"，不再问人。Windows 第一期不装 shim，后备照旧。
+  但后备的结论同样只有"放行 / 拒绝并指路"，不再问人。
 
 **Bash 写 store 文件（`Projects/`、`Knowledge/Library/`、`.context/`）：**
 
@@ -135,14 +143,12 @@ shim 只管 agent 直接调用的那一层：父进程是 git（`GIT_INDEX_FILE`
 **Hive**：`rm_unresolved_target` 与两条 discard 规则属于 `hive_local` 类（`approval_class.py:63-66`），今天由派发方 agent 回答。
 Hive 上同样装 shim，这些等待随之消失，结论变成确定的"放行 / 拒绝"。§3.1 清单在 pinned 会话上照旧立刻拒绝。
 
-## 5. 要 XG 决定的两件事
+## 5. 已定
 
-**D1. §3.1 这张清单就是全部。** 清单外的本地操作，系统只做"先存再放行"或"拒绝并指路"，从不问人。剩余风险：agent 绕过 shim（绝对路径、另起进程），
-文本后备也没认出，删掉一个不在保护列表里、也不是 git 仓库的目录。今天的人工审批对此同样无效（216/216，且它本来就漏这些形态）。建议：接受。
+**D1（XG 2026-12-16 接受）：§3.1 这张清单就是全部。** 清单外的本地操作，系统只做"先存再放行"或"拒绝并指路"，从不问人。剩余风险：agent 绕过 shim
+（绝对路径、另起进程），文本后备也没认出，删掉一个不在保护列表里、也不是 git 仓库的目录。今天的人工审批对此同样无效。
 
-**D2. "本 session 信任"覆盖到哪。** 建议：输入框旁一个会话级开关，打开后本 session 里清单项自动批准，**除了**第 1、2、3 项
-（改写远端历史、删除远端的东西、可见性与协作者：C041 一次可见性切换清掉 209 个 star）。自动批准照样记日志（`source: session_trust`）。
-备选：只给每张卡"本 session 都批准这一类"，不设总开关。
+**会话信任不做（XG 2026-12-16）。** D1 之后清单项约一周不到一次，会话开关、按类记忆的状态与规则不值得。
 
 ## 6. 删除的东西
 
@@ -157,23 +163,23 @@ Hive 上同样装 shim，这些等待随之消失，结论变成确定的"放行
 | 部分 | 内容 | 等什么 | 在哪跑 |
 |---|---|---|---|
 | P0 | 快照预留改为固定 2 GB + 本次拷贝量 | 不等 | 本机原生（小改动） |
-| P2a | 实测 `CLAUDE_ENV_FILE` 前置 PATH 在 owner 会话、子 agent、Hive 上都生效；与 Hive 工作单 env 文件合并 | 不等 | 本机（要真 CLI） |
+| P2a | 实测 `CLAUDE_ENV_FILE` 前置 PATH 在 owner 会话、子 agent、Hive、Windows Git Bash 上都生效；与 Hive 工作单 env 文件合并；列全起 CLI 的地方 | 不等 | 本机（要真 CLI） |
 | P2 | `git` / `rm` shim + 测试（含父进程是 git 时不介入） | P2a | Hive，pipeline `direct`（安全相关） |
 | P3 | gate 改造：§4 的去向；治理文件 Bash 写拒绝；清单收窄 | P2 | 同一 run 的后续 task |
-| P4 | 卡片：(清单项, 目标) 记忆、session 信任、说人话 | D2 | Hive（前后端） |
+| P4 | 卡片说人话；删精确命令哈希记忆 | 不等 | 并入 P3 |
 | P5 | owner 会话 OS sandbox 试运行（curl / Keychain / brazil / finch） | 不等，但最长 | 本机 |
 | P6 | 测试与探针不写生产日志（统一设 `SWARM_GATE_LOG`）；被取消的提示写日志 | 不等 | 并入 P3 |
 
-P0、P2a、P5 可以同时开始；P4 只等 D2。
+P0、P2a、P5 可以同时开始。
 
 最终必须成立的不变量：
 
 1. 回放近 8 周日志：每条真实提示归到 §3.1 的某一项或"不再问"，逐条列出；被归到"不再问"的，逐条说明 L2 对它的确定结论（放行 / 拒绝）。
 2. 经过 shim 的丢弃命令，无论写成 `$W`、`-C` 还是 `GIT_DIR=`：执行后 `refs/swarm-preserved/` 里有真实仓库的改动；存不了时命令被拒绝，没有任何提示弹出。
 3. 另一个活会话在该仓库有未提交文件时，丢弃被拒绝，拒绝信息点名会话与文件。
-4. `rm` shim 拒绝 `/`、home、`/Users`、`/Volumes/<挂载点>`、home 顶层目录、工作区根、有未提交或未推送内容的仓库根；`rm -rf build`、`node_modules`、干净已推送的 worktree 正常执行。
+4. `rm` shim 拒绝 `/`、home、home 直接子目录、受保护列表里的每个挂载点、工作区根、有未提交或未推送内容的仓库根（macOS、Linux 各测一次）；`rm -rf build`、`node_modules`、干净已推送的 worktree 正常执行。
 5. pre-commit 里的 `git checkout -- .` 不产生保存，也不拖慢。
 6. Bash `cp` 覆盖普通 DDD 文件与 Write 覆盖同一文件，留下同样的已保存副本，不问人；目标确定不了时被拒绝；Bash 写治理文件被拒绝。
 7. 磁盘可用 11 GB、快照拷贝 115 MB 时快照照常完成。
-8. force push、可见性切换在 session 信任打开时仍然问人；"本 session 都批准这一类"之后，同一目标的同一清单项不再问。
+8. 清单每一项各给一个输入，都产生一张卡；GitLab 等代码托管只要在 profile 里声明动词就被覆盖，gate 代码不改。
 9. 清单外的任何命令都不会产生人工提示（对 §4 表里每条旧规则各给一个输入，断言没有 `prompted: true` 行）。
