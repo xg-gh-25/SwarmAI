@@ -371,3 +371,11 @@ features:
       - desktop/src/components/layout/InboxOverlay.tsx
       - desktop/src/components/inbox/
     spec: specs/bots-reply-survives-sources-h2tc.spec.ts
+  # owns nothing: always replayed, since any UI change can push a panel's content past
+  # its edge (a flex item's default min width, a nowrap row, a fixed-width column)
+  - id: overlays-fit-window-wmag
+    title: Every overlay and the Swarm Out tab keep their content inside the panel
+    reach: Open each left-nav overlay and each of its tabs, and each Swarm Out view, with long real-shaped data
+    expect: No content runs past the panel's edge or is cut off where no scroll reaches it, in both viewports
+    target: app
+    spec: specs/overlays-fit-window-wmag.spec.ts
