@@ -1,191 +1,94 @@
-"""A Brain's harness setting and SHIP's harness-identity check (the SwarmAI Brain's design
-2026-12-15-brain-publication, D2 and D3).
+"""A Brain's ``attribution: none`` drives SHIP's harness-identity check, and the person-only
+harness switch that once stood in for it is gone (the SwarmAI Brain's designs
+2026-12-15-brain-attribution-off and 2026-12-15-brain-publication D3).
 
-What is tested (the real Bots store in a temp app-data dir, a real workspace with
-bindings.yaml, real git repositories with a local bare ``origin``, the real SHIP pass):
-- D2, the setting: a Brain with no row reads ``shown``; an unknown stored value, or a
-  record that is not an object, reads ``hidden``; the person's PUT is accepted and an
-  agent's (or any other non-person caller's) is refused with 403, writing nothing; the GET
-  lists every Brain; Human settings has one row per Brain;
-- D2, what it drives: a repository a hidden Brain binds reads attribution off, one a shown
-  Brain binds does not, and one bound by a shown and a hidden Brain is hidden;
-- D3, the literals: each ``exposure_rules`` harness literal equals the constant it mirrors;
-  a Brain's name matches standing alone, never inside a longer word;
-- D3, the check: a range carrying the co-author line in a hidden Brain's repository is held
-  (``by="scan"``) with facts naming the commit, ``path:line`` and the rule id, and nothing
-  is pushed; the same range in a repository no hidden Brain binds is pushed; a clean range
-  in a hidden repository is pushed; the message, author and the Brain's own name are read
-  too; the hold goes once the person sets the Brain ``shown``; a delivery by command is
-  held the same way, its command never run.
-Mutation: make ``ship_engine._harness`` return ``(prefix, None)`` -> the hold tests go red;
-make ``store.harness_of`` read every value as ``shown`` -> the unknown-value and predicate
-tests go red.
+What is tested (a real workspace with bindings.yaml, real git repositories with a local bare
+``origin``, the real SHIP pass):
+- the switch is gone: no ``/api/bots/brain-harness`` route, no store functions or record kind,
+  no Human settings row; ``brain-harness`` is not a reserved Bot id any more;
+- the declaration: ``attribution: none`` makes the repositories the Brain binds
+  attribution-off, ``swarm`` (or none said) does not, and a repository bound by one Brain
+  saying it and one not is attribution-off;
+- the literals: each ``exposure_rules`` harness literal equals the constant it mirrors; a
+  Brain's name matches standing alone, never inside a longer word;
+- the check: a range carrying the co-author line in such a repository is held
+  (``by="scan"``) with facts naming the commit, ``path:line`` and the rule id, and nothing is
+  pushed; the same range in a repository whose Brain does not say it is pushed; a clean range
+  is pushed; the message, author and the Brain's own name are read too; the hold goes once
+  the Brain's bindings.yaml stops saying it; a delivery by command is held the same way, its
+  command never run;
+- a Brain whose bindings.yaml cannot be loaded while it says ``attribution: none``: every
+  delivery waits; one whose broken file says nothing about attribution holds nothing;
+- the earlier switch's record is carried into the declaration once: a Brain it hid gets
+  ``attribution: none`` (its file otherwise unchanged), one whose file already says
+  something keeps it, and the record is moved aside, never deleted.
+Mutation: make ``repo_changes.harness_state`` skip the ``attribution`` check (read every Brain
+as ``swarm``) -> the hold and predicate tests go red; make ``_may_hide`` return False -> the
+unreadable-bindings test goes red.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 import yaml
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from core import exposure_rules, ship_engine, ship_ledger
-from core.bots import store
-from tests.caller_helpers import AGENT, NOT_PERSON, PERSON, with_caller
 from tests.test_ship_engine import (KEY, _g, _grant, _head, _iso, _land, _landing,  # noqa: F401
                                     _origin, _pass, repo)
 
 CO_AUTHOR = "Co-Authored-By: Swarm <swarm@swarmai.dev>"
 
 
-def _ws(tmp_path, monkeypatch, brains=("Alpha", "Beta")) -> Path:
+def _ws(tmp_path, monkeypatch) -> Path:
     ws = tmp_path / "ws"
-    for b in brains:
-        (ws / "Projects" / b / "2-understanding").mkdir(parents=True, exist_ok=True)
-        (ws / "Projects" / b / "2-understanding" / "PRODUCT.md").write_text(f"# {b}\n\nThe {b} product.\n")
+    (ws / "Projects").mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
     return ws
 
 
-def _bind(ws: Path, brain: str, checkout: Path) -> None:
-    (ws / "Projects" / brain).mkdir(parents=True, exist_ok=True)
-    (ws / "Projects" / brain / "bindings.yaml").write_text(yaml.safe_dump({"bindings": [{
+def _bind(ws: Path, brain: str, checkout: Path, attribution: "str | None" = None) -> Path:
+    doc: dict = {"bindings": [{
         "repo": checkout.name, "kind": "external", "clone": "https://example.com/r.git",
         "worktree": str(checkout),
         "delivery_contract": {"remote_kind": "github-pr", "branch": "main",
-                              "review_path": "github-pr", "auto_send": "manual-push"}}]}))
+                              "review_path": "github-pr", "auto_send": "manual-push"}}]}
+    if attribution is not None:
+        doc["attribution"] = attribution
+    path = ws / "Projects" / brain / "bindings.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(doc))
+    return path
 
 
-# ── D2: the setting ────────────────────────────────────────────────────────────
-
-def test_a_brain_with_no_row_reads_shown(tmp_path, monkeypatch):
-    _ws(tmp_path, monkeypatch)
-    assert store.brain_harness("Alpha") == "shown"
-    assert store.all_harness() == {}
-
-
-def _stored(rows) -> None:
-    """Write the harness record as another daemon's route would have (its hash noted)."""
-    from core.bots import record_hashes
-    (store.bots_root() / store.HARNESS_FILE).write_text(json.dumps(rows))
-    record_hashes.note(record_hashes.GLOBAL, "harness")
+def _say(ws: Path, brain: str, attribution: "str | None") -> None:
+    path = ws / "Projects" / brain / "bindings.yaml"
+    doc = yaml.safe_load(path.read_text())
+    doc.pop("attribution", None)
+    if attribution is not None:
+        doc["attribution"] = attribution
+    path.write_text(yaml.safe_dump(doc))
 
 
-def test_an_unknown_value_or_record_reads_hidden(tmp_path, monkeypatch, caplog):
-    ws = _ws(tmp_path, monkeypatch)
-    store.set_brain_harness(ws, "Alpha", "shown")
-    assert store.brain_harness("Alpha") == "shown" and store.brain_harness("Beta") == "shown"
-    _stored({"Alpha": "shown", "Beta": "off"})
-    assert store.brain_harness("Alpha") == "shown"
-    assert store.brain_harness("Beta") == "hidden"
-    assert "reads as hidden" in caplog.text
-    _stored([1, 2])                                    # not an object: nothing is known
-    assert store.brain_harness("Alpha") == "hidden" and store.brain_harness("Gamma") == "hidden"
-    path = store.bots_root() / store.HARNESS_FILE
-    path.write_text("{not json")
-    from core.bots import record_hashes
-    record_hashes.note(record_hashes.GLOBAL, "harness")
-    assert store.brain_harness("Alpha") == "hidden"
-    # the person's write keeps the unreadable record beside it and changes only that Brain
-    store.set_brain_harness(ws, "Alpha", "shown")
-    assert store.brain_harness("Alpha") == "shown" and store.brain_harness("Beta") == "hidden"
-    assert list(path.parent.glob(f"{store.HARNESS_FILE}.corrupt-*"))
+# ── the switch is gone ────────────────────────────────────────────────────────
 
-
-def test_an_edit_outside_the_route_reads_every_brain_hidden(tmp_path, monkeypatch):
-    """A Bash write into the protected store (no hash row for it) can only hide SwarmAI."""
-    ws = _ws(tmp_path, monkeypatch)
-    store.set_brain_harness(ws, "Alpha", "hidden")
-    (store.bots_root() / store.HARNESS_FILE).write_text(json.dumps({"Alpha": "shown"}))
-    assert store.brain_harness("Alpha") == "hidden" and store.brain_harness("Beta") == "hidden"
-    store.set_brain_harness(ws, "Beta", "shown")      # the person sets one again
-    assert store.brain_harness("Beta") == "shown" and store.brain_harness("Alpha") == "hidden"
-
-
-def test_a_failed_write_while_recovering_leaves_every_brain_hidden(tmp_path, monkeypatch):
-    ws = _ws(tmp_path, monkeypatch)
-    store.set_brain_harness(ws, "Alpha", "shown")
-    (store.bots_root() / store.HARNESS_FILE).write_text("{broken")
-
-    def boom(*_a, **_k):
-        raise OSError("disk full")
-    monkeypatch.setattr(store, "_write_json", boom)
-    with pytest.raises(OSError):
-        store.set_brain_harness(ws, "Alpha", "shown")
-    assert store.brain_harness("Alpha") == "hidden" and store.brain_harness("Beta") == "hidden"
-
-
-def test_the_general_brain_has_no_harness(tmp_path, monkeypatch):
+def test_no_brain_harness_route_store_record_or_row_remains():
     from core import human_settings
-    from core.project_agent import GENERAL_BRAIN, general_brain_dir
-    ws = _ws(tmp_path, monkeypatch)
-    general_brain_dir(ws).mkdir(parents=True, exist_ok=True)
-    with pytest.raises(ValueError, match="General Brain"):
-        store.set_brain_harness(ws, GENERAL_BRAIN, "hidden")
-    assert GENERAL_BRAIN not in store.harness_brains(ws)
-    assert all(r["scope"]["id"] != GENERAL_BRAIN for r in human_settings._bots()
-               if r["key"] == "brain_harness")
+    from core.bots import record_hashes, store
+    from core.bots.definition import valid_bot_id
+    from routers.bots import router
+    paths = {getattr(r, "path", "") for r in router.routes}
+    assert not [p for p in paths if "harness" in p], paths
+    for name in ("brain_harness", "all_harness", "harness_of", "harness_brains",
+                 "set_brain_harness", "HARNESS_FILE", "HARNESS_VALUES"):
+        assert not hasattr(store, name), name
+    assert not hasattr(record_hashes, "OTHER_GLOBAL_KINDS") and not hasattr(record_hashes, "matches")
+    assert "harness" not in record_hashes._FILES and "harness" not in record_hashes.KINDS
+    assert "brain_harness" not in human_settings.SETTINGS
+    assert valid_bot_id("brain-harness")
 
 
-def test_the_store_refuses_an_unknown_brain_or_value(tmp_path, monkeypatch):
-    ws = _ws(tmp_path, monkeypatch)
-    with pytest.raises(ValueError):
-        store.set_brain_harness(ws, "Nope", "hidden")
-    with pytest.raises(ValueError):
-        store.set_brain_harness(ws, "Alpha", "off")
-    assert store.all_harness() == {}
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    from routers import bots as bots_router
-    ws = _ws(tmp_path, monkeypatch)
-    app = FastAPI()
-    app.include_router(bots_router.router)
-    tc = TestClient(app)
-    tc.caller = with_caller(app)
-    return tc, ws
-
-
-@pytest.mark.parametrize("who", NOT_PERSON, ids=lambda c: c.kind)
-def test_only_the_person_changes_a_brains_harness(client, who):
-    c, _ws_dir = client
-    c.caller["caller"] = who
-    r = c.put("/api/bots/brain-harness/Alpha", json={"harness": "hidden"})
-    assert r.status_code == 403 and "the person's decision" in r.json()["detail"]
-    assert store.all_harness() == {}                   # nothing was written
-    c.caller["caller"] = PERSON
-    r = c.put("/api/bots/brain-harness/Alpha", json={"harness": "hidden"})
-    assert r.status_code == 200 and r.json() == {"brain": "Alpha", "harness": "hidden"}
-    assert store.brain_harness("Alpha") == "hidden"
-
-
-def test_the_routes_read_every_brain_and_refuse_bad_bodies(client):
-    c, _ws_dir = client
-    brains = c.get("/api/bots/brain-harness").json()["brains"]
-    assert brains["Alpha"] == "shown" and brains["Beta"] == "shown"
-    assert c.put("/api/bots/brain-harness/Beta", json={"harness": "hidden"}).status_code == 200
-    assert c.get("/api/bots/brain-harness").json()["brains"]["Beta"] == "hidden"
-    assert c.put("/api/bots/brain-harness/Nope", json={"harness": "hidden"}).status_code == 404
-    assert c.put("/api/bots/brain-harness/Alpha", json={"harness": "none"}).status_code == 422
-    c.caller["caller"] = AGENT
-    assert c.get("/api/bots/brain-harness").status_code == 200       # reading is anyone's
-
-
-def test_human_settings_has_one_harness_row_per_brain(tmp_path, monkeypatch):
-    from core import human_settings
-    ws = _ws(tmp_path, monkeypatch)
-    store.set_brain_harness(ws, "Beta", "hidden")
-    rows = [r for r in human_settings._bots() if r["key"] == "brain_harness"]
-    by = {r["scope"]["id"]: r for r in rows}
-    assert by["Alpha"]["value"] == "shown" and by["Alpha"]["is_default"]
-    assert by["Beta"]["value"] == "hidden" and not by["Beta"]["is_default"]
-    assert by["Beta"]["change"]["path"] == "/api/bots/brain-harness/Beta"
-
-
-# ── D2: what the setting drives ───────────────────────────────────────────────
+# ── the declaration and what it drives ────────────────────────────────────────
 
 def _git_repo(path: Path) -> Path:
     path.mkdir(parents=True)
@@ -193,30 +96,30 @@ def _git_repo(path: Path) -> Path:
     return path.resolve()
 
 
-def test_a_hidden_brains_repository_reads_attribution_off(tmp_path, monkeypatch):
+def test_attribution_none_makes_its_repositories_attribution_off(tmp_path, monkeypatch):
     from core import repo_attribution as ra
     from core.repo_changes import hidden_brains
-    ws = _ws(tmp_path, monkeypatch, brains=())
+    ws = _ws(tmp_path, monkeypatch)
     hidden, shown, both = (_git_repo(tmp_path / n) for n in ("hidden", "shown", "both"))
     _bind(ws, "Quiet", hidden)
-    _bind(ws, "Loud", shown)
+    _bind(ws, "Loud", shown, "swarm")
     _bind(ws, "Other", both)
-    # a second Brain binding ``both``, hidden
+    # a second Brain binding ``both``, saying nothing
     doc = yaml.safe_load((ws / "Projects" / "Loud" / "bindings.yaml").read_text())
     doc["bindings"].append({**doc["bindings"][0], "repo": "both", "worktree": str(both)})
     (ws / "Projects" / "Loud" / "bindings.yaml").write_text(yaml.safe_dump(doc))
     assert not ra.attribution_off(hidden)
-    store.set_brain_harness(ws, "Quiet", "hidden")
-    store.set_brain_harness(ws, "Other", "hidden")
+    _say(ws, "Quiet", "none")
+    _say(ws, "Other", "none")
     assert ra.attribution_off(hidden)
     assert not ra.attribution_off(shown)
-    assert ra.attribution_off(both)                    # any binding Brain hidden: hidden
+    assert ra.attribution_off(both)                    # any binding Brain saying it
     assert hidden_brains()[str(both)] == ["Other"]
-    store.set_brain_harness(ws, "Quiet", "shown")
+    _say(ws, "Quiet", "swarm")
     assert not ra.attribution_off(hidden)
 
 
-# ── D3: the literals ──────────────────────────────────────────────────────────
+# ── the literals ──────────────────────────────────────────────────────────
 
 def test_the_harness_literals_equal_the_constants_they_mirror(monkeypatch):
     import config
@@ -248,16 +151,15 @@ def test_harness_identity_matches_literals_and_a_standing_brain_name():
     assert not hit("the Library", ["Lib"]) and not hit("the lib brain", ["Lib"])
 
 
-# ── D3: SHIP holds what carries it ────────────────────────────────────────────
+# ── SHIP holds what carries it ────────────────────────────────────────────
 
 def _hidden(tmp_path, monkeypatch, checkout: Path, brain: str = "Quiet") -> Path:
-    ws = _ws(tmp_path, monkeypatch, brains=())
-    _bind(ws, brain, checkout)
-    store.set_brain_harness(ws, brain, "hidden")
+    ws = _ws(tmp_path, monkeypatch)
+    _bind(ws, brain, checkout, "none")
     return ws
 
 
-def test_a_range_with_the_co_author_line_is_held_in_a_hidden_repository(repo, tmp_path, monkeypatch):
+def test_a_range_with_the_co_author_line_is_held_where_attribution_is_none(repo, tmp_path, monkeypatch):
     ws = _hidden(tmp_path, monkeypatch, repo)
     _grant(repo)
     clean = _land(repo, "clean")
@@ -280,23 +182,23 @@ def test_a_range_with_the_co_author_line_is_held_in_a_hidden_repository(repo, tm
     # the next pass holds it again and pushes nothing; a later clean landing does not clear it
     _land(repo, "remove", files={"notes/a.md": "one\ntwo\n"})
     assert _pass(repo)["outcome"] == "scan_failed" and _origin(repo) == clean
-    # the person shows the harness again: the hold goes and the range ships
-    store.set_brain_harness(ws, "Quiet", "shown")
+    # the Brain no longer says attribution: none: the hold goes and the range ships
+    _say(ws, "Quiet", None)
     out = _pass(repo)
     assert out["outcome"] == "pushed" and _origin(repo) == _head(repo)
     assert _landing(repo, leak)["hold"] is None
 
 
 def test_the_same_range_in_another_repository_is_pushed(repo, tmp_path, monkeypatch):
-    ws = _ws(tmp_path, monkeypatch, brains=())
-    _bind(ws, "Loud", repo)                            # bound, harness shown
+    ws = _ws(tmp_path, monkeypatch)
+    _bind(ws, "Loud", repo)                            # bound, attribution not off
     _grant(repo)
     _land(repo, "leak", files={"notes/a.md": CO_AUTHOR + "\n"}, body="\n\n" + CO_AUTHOR)
     out = _pass(repo)
     assert out["outcome"] == "pushed" and _origin(repo) == _head(repo)
 
 
-def test_a_clean_range_in_a_hidden_repository_is_pushed(repo, tmp_path, monkeypatch):
+def test_a_clean_range_where_attribution_is_none_is_pushed(repo, tmp_path, monkeypatch):
     _hidden(tmp_path, monkeypatch, repo)
     _grant(repo)
     _land(repo, "one", files={"src/a.py": "x = 1\n"})
@@ -375,22 +277,26 @@ def test_new_paths_renames_and_binary_content_are_read(repo, tmp_path, monkeypat
     assert "in their binary files' content." in _landing(repo, binary)["hold"]["why"]
 
 
-def test_a_hidden_brain_whose_bindings_cannot_be_read_holds_every_delivery(repo, tmp_path, monkeypatch):
+def test_a_hiding_brain_whose_bindings_cannot_be_read_holds_every_delivery(repo, tmp_path, monkeypatch):
     ws = _hidden(tmp_path, monkeypatch, repo)
     _grant(repo)
     leak = _land(repo, "leak", files={"a.md": CO_AUTHOR + "\n"})
     assert _pass(repo)["outcome"] == "scan_failed"
-    (ws / "Projects" / "Quiet" / "bindings.yaml").write_text("bindings: 7\n")      # cannot load
+    path = ws / "Projects" / "Quiet" / "bindings.yaml"
+    path.write_text("attribution: none\nbindings: 7\n")               # cannot load
     before = _origin(repo)
     out = _pass(repo)
     assert out["outcome"] == "scan_failed" and _origin(repo) == before
     hold = _landing(repo, leak)["hold"]
     assert hold["by"] == "scan" and hold["facts"]["unresolved"] and hold["facts"]["brains"] == ["Quiet"]
-    assert "could not run" in hold["why"]
+    assert "could not run" in hold["why"] and "attribution: none" in hold["why"]
     from core.swarm_out_wake import scan_not_run
     assert scan_not_run(hold["facts"])[1] is True       # read as a scan that could not run
-    # a shown Brain's broken bindings hold nothing
-    store.set_brain_harness(ws, "Quiet", "shown")
+    # not YAML at all, with the line still there: still unknown
+    path.write_text("attribution: none\nbindings: [\n")
+    assert _pass(repo)["outcome"] == "scan_failed" and _origin(repo) == before
+    # a broken file that says nothing about attribution holds nothing
+    path.write_text("bindings: 7\n")
     out = _pass(repo)
     assert out["outcome"] == "pushed" and _origin(repo) == _head(repo)
 
@@ -406,9 +312,10 @@ def test_an_owner_cannot_release_a_harness_hold_and_is_told_how_it_clears(repo, 
         ship_engine.owner_release(Caller("agent", SID), repo, _landing(repo, leak)["id"])
 
 
-def test_an_unlistable_workspace_leaves_the_hidden_brains_unresolved(tmp_path, monkeypatch):
+def test_an_unlistable_workspace_leaves_the_hiding_brains_unresolved(tmp_path, monkeypatch):
     from core import repo_changes
-    ws = _ws(tmp_path, monkeypatch)
+    _ws(tmp_path, monkeypatch)
+    assert repo_changes.harness_state() == ({}, [])          # nobody hides: nothing unknown
     real_listdir = repo_changes.os.listdir
 
     def refuse(path):
@@ -416,8 +323,7 @@ def test_an_unlistable_workspace_leaves_the_hidden_brains_unresolved(tmp_path, m
             raise PermissionError(path)
         return real_listdir(path)
     monkeypatch.setattr(repo_changes.os, "listdir", refuse)
-    assert repo_changes.harness_state() == ({}, [])          # nobody hidden: nothing unknown
-    monkeypatch.setattr(repo_changes.os, "listdir", real_listdir)
-    store.set_brain_harness(ws, "Alpha", "hidden")
-    monkeypatch.setattr(repo_changes.os, "listdir", refuse)
     assert repo_changes.harness_state() == ({}, ["*"])
+
+
+# ── the earlier switch, carried into the declaration once ──────────────────────

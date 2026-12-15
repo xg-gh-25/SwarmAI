@@ -117,9 +117,8 @@ a pass applies them (no model decides any of them):
   tree or the range's net diff (``{origin}``) does not see a secret added and removed again
   inside the range: a repository checks history with a ``{range}`` scan.
 - **Floor 3a, the harness identity** (``_harness``, design 2026-12-15-brain-publication
-  D3), before floor 3. For a repository a Brain binds whose harness the person set
-  ``hidden`` (``core.bots.store.brain_harness``, read through
-  ``repo_changes.hidden_brains``), whatever the repository's own ``[ship] scans`` say: every
+  D3), before floor 3. For a repository a Brain binds whose ``bindings.yaml`` says
+  ``attribution: none`` (``repo_changes.hidden_brains``), whatever the repository's own ``[ship] scans`` say: every
   commit the range delivers (a push, or a review by command) is read for the product's own
   identifiers (``exposure_rules.harness_identity``: the co-author line, the PR footer, the
   commit e-mail, the ``Hive-Dispatch:`` / ``Agent-Run:`` trailer keys, the product name, the
@@ -134,9 +133,10 @@ a pass applies them (no model decides any of them):
   path)`` or ``<path> (binary content)``; the matched
   text is never kept); the landings below it go on. A later landing does not clear it, as
   the commits carry it: they are rewritten before they leave. The hold goes on the first
-  pass whose range is clean, or once no Brain binding the repository hides the harness.
-  While a Brain whose harness is hidden has a bindings.yaml that cannot be loaded (or
-  ``Projects/`` cannot be listed), which repositories it binds is unknown: every
+  pass whose range is clean, or once no Brain binding the repository says
+  ``attribution: none``. While a Brain's bindings.yaml cannot be loaded and may say
+  ``attribution: none`` (``repo_changes.harness_state``), or ``Projects/`` cannot be listed,
+  which repositories it binds is unknown: every
   repository's first push tip is held as a scan that could not run, and no harness hold is
   released, until the bindings read again. Nothing changes for any other repository. What a commit carries is read once per process
   (a commit never changes).
@@ -1717,8 +1717,9 @@ _HUNK = re.compile(r"^(@{2,}) .*?\+(\d+)(?:,\d+)? \1")
 
 def _hidden_brains(repo: Path) -> "tuple[list[str], list[str]]":
     """(the Brains binding *repo*, its checkout or the main checkout it is a worktree of,
-    whose harness the person set ``hidden``; the hidden Brains whose bindings cannot be
-    read, so whether they bind *repo* is unknown), ``repo_changes.harness_state``."""
+    whose ``bindings.yaml`` says ``attribution: none``; the Brains whose bindings cannot be
+    read and may say it, so whether they bind *repo* is unknown),
+    ``repo_changes.harness_state``."""
     from core.repo_changes import harness_state
     rows, unresolved = harness_state()
     got = rows.get(str(repo)) or []
@@ -1905,7 +1906,7 @@ def _is_harness_hold(lg: dict) -> bool:
 
 def _release_harness(repo: Path, landings: "list[dict]") -> None:
     """Release the harness holds on *landings*: their range is clean, or no Brain binding
-    the repository hides the harness any more. A scan's own hold is the scan's."""
+    the repository says ``attribution: none`` any more. A scan's own hold is the scan's."""
     for lg in landings:
         if _is_harness_hold(lg):
             ship_ledger.release_hold(repo, lg["id"])
@@ -1926,8 +1927,8 @@ def _harness_why(origin: str, tip: str, brains: "list[str]", findings: "list[dic
         if kind not in kinds:
             kinds.append(kind)
     places = kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " and " + kinds[-1]
-    return (f"the SwarmAI harness identity is in {origin[:12]}..{tip[:12]}, and the person "
-            f"hides it in this repository (Brain {', '.join(_clean(b, 60) for b in brains)}): "
+    return (f"the SwarmAI harness identity is in {origin[:12]}..{tip[:12]}, and this "
+            f"repository's Brain says attribution: none (Brain {', '.join(_clean(b, 60) for b in brains)}): "
             f"{named}{more} (rule harness-identity; every finding is listed in {log}). A later "
             f"landing does not clear it: the commits carry it, in {places}. Rewrite them "
             "without it before they leave (amend or rebase the local branch, then land again); "
@@ -1937,14 +1938,14 @@ def _harness_why(origin: str, tip: str, brains: "list[str]", findings: "list[dic
 def _harness(repo: Path, prefix: "list[dict]", origin: str, tips: "set[str]"
              ) -> "tuple[list[dict], Optional[dict], Optional[str]]":
     from core.exposure_rules import HARNESS_RULE
-    """Floor 3a: for a repository a Brain binds whose harness the person set ``hidden``
-    (``_hidden_brains``), whatever its own ``[ship] scans`` say, every commit each push tip
+    """Floor 3a: for a repository a Brain binds whose ``bindings.yaml`` says
+    ``attribution: none`` (``_hidden_brains``), whatever its own ``[ship] scans`` say, every commit each push tip
     of *prefix* adds above origin (and above the tip below it) is read for the harness
     identity and the Brains' own names (``_commit_findings``). The first landing whose
     commits carry it is held as a failing exposure scan holds (``by="scan"``, facts with the
     range, its log of findings as ``logs``, ``rule`` ``harness-identity`` and ``findings``
-    ``[{commit, where, rule}]``), and the part below it goes on. While a hidden Brain's
-    bindings cannot be read (``repo_changes.harness_state``), whether this repository is
+    ``[{commit, where, rule}]``), and the part below it goes on. While a Brain's bindings
+    cannot be read and may say ``attribution: none`` (``repo_changes.harness_state``), whether this repository is
     one of its is unknown: the first push tip is held as a scan that could not run
     (``not_run``, ``unresolved``), and no harness hold is released. Any other repository: *prefix* unchanged,
     and a harness hold left from before is released. Returns (the part of *prefix* that may
@@ -1954,15 +1955,14 @@ def _harness(repo: Path, prefix: "list[dict]", origin: str, tips: "set[str]"
     if unresolved and not at:
         return prefix, None, None          # nothing could go anyway; no hold is released
     if unresolved:
-        # a hidden Brain whose bindings cannot be read may bind this repository: nothing
+        # a Brain whose bindings cannot be read may hide SwarmAI in this repository: nothing
         # goes, and no harness hold is released, until they can be read again
         first = prefix[at[0]]
         bad = ", ".join(_clean(b, 60) for b in unresolved)
-        why = (f"the harness check could not run on {origin[:12]}..{first['new'][:12]}: the person "
-               f"hides SwarmAI in the repositories of Brain {bad}, and "
+        why = (f"the harness check could not run on {origin[:12]}..{first['new'][:12]}: "
                + ("the workspace's Projects/ cannot be read" if unresolved == ["*"] else
-                  "its bindings.yaml cannot be loaded")
-               + ", so whether this repository is one of them is unknown. Nothing is delivered "
+                  f"the bindings.yaml of Brain {bad} cannot be loaded and may say attribution: none")
+               + ", so whether this repository hides SwarmAI is unknown. Nothing is delivered "
                "until it can be read again (the daemon log names the error); this hold goes on "
                "the first pass that can tell.")
         facts = {"origin": origin, "tip": first["new"], "missing": [], "looked": [], "logs": [],
@@ -2114,7 +2114,7 @@ def owner_release(caller: Caller, repo_hint: "str | Path", landing_id: str) -> d
         raise ShipError("a harness hold is released by SHIP once the range is clean: a later "
                         "landing does not clear it, as the commits carry it. Rewrite them "
                         "without the SwarmAI identity or the Brain's name (amend or rebase, "
-                        "then land again), or the person sets the Brain's harness to shown")
+                        "then land again)")
     if by == "scan":
         raise ShipError("a scan hold is released by SHIP when the scan passes: remove the "
                         "finding in a new landing")
@@ -2196,9 +2196,20 @@ def status(repo_hint: "str | Path") -> dict:
     return {"repo": str(real), "branch": branch, "ship": ship,
             "grant_source": ship_policy.grant_source(real),
             "ci_command": ship_policy.ci_command(real), "delivery": ship_policy.delivery(real),
+            # whether the person's own delivery setting hides a toolkit delivery that
+            # clearing it (``method: default``) brings back: RepoShip's one write of it
+            "delivery_source": ship_policy.delivery_source(real),
+            "delivery_toolkit": _toolkit_command(real),
             "scanners": scanners(real, branch),
             "last_pass": (led.get("ship") or {}).get(branch), "pass": pass_state(real, branch),
             "unshipped": rows}
+
+
+def _toolkit_command(repo: Path) -> bool:
+    """Whether a toolkit code host profile delivers *repo* by command (``ship_policy
+    .toolkit_delivery``)."""
+    td = ship_policy.toolkit_delivery(repo)
+    return bool(td and td.get("method") == "command")
 
 
 def pass_state(repo: "str | Path", branch: str) -> dict:

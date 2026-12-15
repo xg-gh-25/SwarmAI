@@ -62,29 +62,19 @@ Per Bot (``<bots>/<id>/``):
   (``core.bots.hosting``: the machine, the package digest, its lease).
 
 And ``brain_visibility.json`` ``{brain: "internal-ok" | "owner-only"}`` for every Brain:
-a Brain with no row is ``owner-only``; and ``brain_harness.json`` ``{brain: "shown" |
-"hidden"}``: whether SwarmAI shows in the repositories a Brain binds (design
-2026-12-15-brain-publication D2). A Brain with no row is ``shown`` (SwarmAI signs what it
-writes there); an unknown value, or a file that cannot be read, reads as ``hidden``, with a
-warning. ``hidden`` drives the attribution carriers (``core.repo_attribution``) and SHIP's
-harness check (``core.ship_engine``). Its writes record its hash like the others
-(``core.bots.record_hashes``, ``OTHER_GLOBAL_KINDS``), but its reader checks it, not a Bot
-wake: content the person's route did not write reads as every Brain hidden. The General
-Brain binds no repository and has no row.
+a Brain with no row is ``owner-only``.
 
 Files are replaced whole (temp file + rename), so a reader never sees half of one.
 Each write of ``policy.json``, ``goal.jsonl``, ``accepted.json``, ``state.json``,
-``watch.json``, ``brain_visibility.json`` and ``brain_harness.json`` here also records the file's sha256
+``watch.json`` and ``brain_visibility.json`` here also records the file's sha256
 (``core.bots.record_hashes.note``, under its ``WRITE_LOCK``), and so does every acceptance
 and input change for the Bot's ``bot.yaml`` (through ``core.bots.definition_io``): a wake
 that finds any other content does not run until the person confirms it on the Bots page
-(design 2026-12-01-bots-entry §4A.2 B, closeout §5.6); ``brain_harness.json`` is checked by
-its own reader instead (above).
+(design 2026-12-01-bots-entry §4A.2 B, closeout §5.6).
 
 Public: ``bots_root``, ``bot_store_dir``, ``get_policy``, ``set_policy``, ``get_goal``,
 ``set_goal``, ``check_goal``, ``GoalError``, ``brain_visibility``, ``all_visibility``,
-``set_brain_visibility``, ``VISIBILITIES``, ``brain_harness``, ``all_harness``,
-``harness_of``, ``harness_brains``, ``set_brain_harness``, ``HARNESS_VALUES``, ``get_accepted``, ``accept``, ``add_input``,
+``set_brain_visibility``, ``VISIBILITIES``, ``get_accepted``, ``accept``, ``add_input``,
 ``remove_input``, ``AcceptError``,
 ``get_watch``, ``set_watch``, ``WatchError``, ``add_auto_class``, ``remove_auto_class``,
 ``is_paused``, ``set_paused``, ``resumed_at``, ``add_proposal``, ``list_proposals``
@@ -113,9 +103,6 @@ logger = logging.getLogger(__name__)
 
 VISIBILITIES = (INTERNAL_OK, OWNER_ONLY)
 VISIBILITY_FILE = "brain_visibility.json"
-HARNESS_SHOWN, HARNESS_HIDDEN = "shown", "hidden"
-HARNESS_VALUES = (HARNESS_SHOWN, HARNESS_HIDDEN)
-HARNESS_FILE = "brain_harness.json"
 MAX_GOAL_CHARS = 2000
 MAX_PROPOSAL_CHARS = 20_000
 
@@ -406,113 +393,6 @@ def set_brain_visibility(workspace: Path, brain: str, visibility: str) -> str:
         _write_json(bots_root() / VISIBILITY_FILE, rows)
         record_hashes.note(record_hashes.GLOBAL, "visibility")
     return visibility
-
-
-# ── Brain harness: whether SwarmAI shows in a Brain's repositories ─────────────
-
-def _harness_file() -> Path:
-    return bots_root() / HARNESS_FILE
-
-
-def _harness_value(brain: str, value: object) -> str:
-    """A stored value as it reads: ``shown`` or ``hidden``; anything else is ``hidden``
-    (the side that keeps SwarmAI out of sight), with a warning."""
-    if value in HARNESS_VALUES:
-        return str(value)
-    logger.warning("bots store: the harness of Brain %s is not shown or hidden; it reads as "
-                   "hidden", brain)
-    return HARNESS_HIDDEN
-
-
-def all_harness() -> "Optional[dict[str, str]]":
-    """Every stored row, each value read as ``brain_harness`` reads it; ``{}`` when there
-    is no file. None when every Brain reads as hidden, with a warning: the file is there but
-    cannot be read as an object, or it is not what the person's route last wrote
-    (``record_hashes.matches``: an edit outside the route, or a database that cannot be
-    read), so an edit outside the route can only hide SwarmAI, never show it."""
-    from core.bots import record_hashes
-    path = _harness_file()
-    with record_hashes.WRITE_LOCK:
-        try:
-            raw = path.read_bytes()
-        except FileNotFoundError:
-            return {}
-        except OSError:
-            logger.warning("bots store: %s unreadable; every Brain's harness reads as hidden", path)
-            return None
-        if record_hashes.matches("harness", hashlib.sha256(raw).hexdigest()) is not True:
-            logger.warning("bots store: %s is not what the person last set; every Brain's "
-                           "harness reads as hidden until the person sets one again", path)
-            return None
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except ValueError:
-        logger.warning("bots store: %s unreadable; every Brain's harness reads as hidden", path)
-        return None
-    if not isinstance(data, dict):
-        logger.warning("bots store: %s is not an object; every Brain's harness reads as "
-                       "hidden", path)
-        return None
-    return {str(k): _harness_value(str(k), v) for k, v in data.items()}
-
-
-def harness_of(rows: "Optional[dict[str, str]]", brain: str) -> str:
-    """*brain*'s harness in a read of ``all_harness`` (*rows*; None: the record cannot be
-    read, and every Brain reads as hidden)."""
-    if rows is None:
-        return HARNESS_HIDDEN
-    return rows.get(brain, HARNESS_SHOWN)
-
-
-def brain_harness(brain: str) -> str:
-    """``shown`` (no row: SwarmAI signs what it writes, as it always did) or ``hidden``
-    (the person turned SwarmAI out of sight in the repositories this Brain binds). An
-    unknown stored value, or a record that cannot be read, reads as ``hidden``."""
-    return harness_of(all_harness(), brain)
-
-
-def harness_brains(workspace: Path) -> "list[str]":
-    """The Brains a harness is set for: those under ``Projects/`` (the General Brain binds
-    no repository, so it has none), sorted."""
-    from core.project_agent import GENERAL_BRAIN
-    from core.bots.research import brain_catalog
-    return sorted(b for b in brain_catalog(Path(workspace)) if b != GENERAL_BRAIN)
-
-
-def set_brain_harness(workspace: Path, brain: str, value: str) -> str:
-    """Set whether SwarmAI shows in a Brain's repositories: one read-modify-write of the
-    global record under ``record_hashes.WRITE_LOCK``, its hash recorded
-    (``record_hashes.note``; ``all_harness`` reads any other content as every Brain
-    hidden). Raises ValueError for an unknown Brain or value, and for the General Brain,
-    which binds no repository. A record that reads as every Brain hidden (``all_harness``
-    None) is copied beside the new one as ``.corrupt-<time>`` first, and the new one says
-    ``hidden`` for every other Brain under ``Projects/``, so the write changes only the
-    Brain it names; the new file replaces the old by a rename, so no reader ever finds
-    none."""
-    from core.bots import record_hashes
-    from core.project_agent import GENERAL_BRAIN
-    from core.project_agent_session import brain_dir
-    if value not in HARNESS_VALUES:
-        raise ValueError(f"harness is one of {', '.join(HARNESS_VALUES)}")
-    if brain == GENERAL_BRAIN:
-        raise ValueError("the General Brain binds no repository, so it has no harness setting")
-    brain_dir(Path(workspace), brain)      # raises PinError (a ValueError) when no such Brain
-    with record_hashes.WRITE_LOCK:
-        rows = all_harness()
-        if rows is None:
-            import shutil
-            path = _harness_file()
-            if path.exists():
-                keep = path.with_name(f"{path.name}.corrupt-{int(datetime.now().timestamp())}")
-                shutil.copy2(path, keep)
-                logger.warning("bots store: the harness record that read as all hidden was "
-                               "kept as %s", keep.name)
-            projects = Path(workspace) / "Projects"
-            rows = {d.name: HARNESS_HIDDEN for d in projects.iterdir() if d.is_dir()}
-        rows[brain] = value
-        _write_json(_harness_file(), rows)
-        record_hashes.note(record_hashes.GLOBAL, "harness")
-    return value
 
 
 # ── accepted SOP and scripts ─────────────────────────────────────────────────

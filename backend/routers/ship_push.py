@@ -20,7 +20,10 @@ and the CI reader command (the command core/ship_ci reads each pushed sha with; 
 (``caller_identity.require_person``, checked before anything is read); status adds
 ``ci_command`` (the stored command or null), ``delivery`` (how landings leave: ``push``,
 ``command`` with its two commands, or ``invalid`` and why: core/ship_policy ``delivery``;
-the commands are the person's setting, never a repository's), ``scanners`` (``{ok, missing: [names]}``:
+the commands are the person's setting, never a repository's), ``delivery_source``
+(``person`` / ``toolkit`` / ``default``: ship_policy ``delivery_source``) and
+``delivery_toolkit`` (a toolkit profile delivers it by command, so clearing the person's
+own delivery hands it back to the toolkit), ``scanners`` (``{ok, missing: [names]}``:
 whether the programs the repository's scans name can start on this daemon) and ``pass``
 (``{queued, running_since, last_ended, last_error, last_explicit}``: the passes in this
 daemon, ship_engine ``_PASSES``); status runs on the ``nav`` pool, so it answers while a

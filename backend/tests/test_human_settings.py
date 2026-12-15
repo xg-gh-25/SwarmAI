@@ -1,17 +1,24 @@
-"""GET /api/human-settings (core/human_settings, routers/human_settings): every standing
-setting only the person may change, with its current value and how to change it.
+"""GET /api/human-settings (core/human_settings, routers/human_settings): the standing
+decisions only the person makes, with their current value and how to change them.
 
 Method: a temp app config (AppConfigManager on a file in tmp_path), a temp ship policy (the
-per-test data dir), a real checkout bound to a Brain, a Bot made the way the Bots tests make
-one (tests/bots_fixtures), and the route served by a FastAPI app with only this router. The
-toolkit is the per-test ``<data dir>/internal`` (conftest), with a made-up host.
+per-test data dir), real checkouts bound to a Brain, a Bot made the way the Bots tests make
+one (tests/bots_fixtures), a Hive row in the per-test database, and the route served by a
+FastAPI app with only this router. The toolkit is the per-test ``<data dir>/internal``
+(conftest), with a made-up host.
 
 Questions answered:
-- each inventoried setting is returned with its current value, whether it is the default,
-  where it comes from and the existing write route that changes it (the grant and CI reader
-  command per repository, the delivery, the in-place markers, the toolkit, Elastic Workers,
-  the resident Hives, the AWS account, each Bot's policy and pause, each Brain's visibility);
-- a repository a toolkit profile delivers says so (grant and delivery from the toolkit);
+- each listed setting is returned with its current value, whether it is the default, where
+  it comes from and the existing write route that changes it (the grant per repository,
+  Elastic Workers, the resident Hives, the AWS account, each Bot's policy and pause, each
+  Brain's visibility);
+- none of the six configuration settings (CI reader command, delivery, internal toolkit
+  folder, its code hosts, in-place markers, Elastic Workers image) is listed, and an agent's
+  write to each is still refused;
+- a group whose feature is not in use (no Bot, no Inbox channel, no Hive) is absent;
+- the ship grant comes with the rule most repositories follow, each row saying whether it
+  follows it;
+- a repository a toolkit profile delivers says its grant comes from the toolkit;
 - a part that cannot be read is named in ``problems`` and the others are still returned;
 - a non-owner channel session is refused the route; an agent of the owner may read it;
 - the reply is read only: reading it writes no policy and no config.
@@ -21,7 +28,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -88,7 +94,25 @@ def _one(reply: dict, key: str, scope_name: str | None = None) -> dict:
     return rows[0]
 
 
-def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, client, tmp_path):
+#: the person-only configuration values the tab does not list (module doc)
+REMOVED = ("ci_command", "delivery", "internal_toolkit_dir", "toolkit_profiles",
+           "worktree_inplace_markers", "hive_agentcore_image")
+
+
+async def _add_hive(carrier: str = "ec2", name: str = "hive-1") -> None:
+    from routers.hive import _conn
+    async with _conn() as c:
+        await c.execute("INSERT OR IGNORE INTO hive_accounts (id, account_id, label, auth_method, "
+                        "auth_config, default_region, created_at) VALUES ('swarmai', '123456789012', "
+                        "'test', 'swarmai', '{}', 'us-east-1', '2026-12-16T00:00:00')")
+        await c.execute("INSERT INTO hive_instances (id, name, account_ref, status, carrier, created_at, "
+                        "updated_at) VALUES (?, ?, 'swarmai', 'running', ?, ?, ?)",
+                        (f"id-{name}", name, carrier, "2026-12-16T00:00:00", "2026-12-16T00:00:00"))
+        await c.commit()
+
+
+async def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, tmp_path):
+    from core import human_settings as hs
     from core.bots import store
     repo = os.path.realpath(tmp_path / "widget")
     ship_policy.set_grant(PERSON, repo, "auto", "main")
@@ -98,13 +122,15 @@ def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, client,
     bf.ready_bot(ws)
     store.set_paused(bf.BOT, True)
     store.set_brain_visibility(ws, "Beta", "internal-ok")
+    await _add_hive()
     before_policy = ship_policy.policy_path().read_text()
 
-    reply = _get(client)
+    reply = await hs.collect()
     assert reply["problems"] == []
-    assert reply["groups"] == ["delivery", "running", "hives", "aws", "bots", "inbox"]
+    assert reply["groups"] == ["delivery", "hives", "aws", "bots", "inbox"]
     assert [r["group"] for r in reply["settings"]] == sorted(
         (r["group"] for r in reply["settings"]), key=reply["groups"].index)
+    assert {r["key"] for r in reply["settings"]} <= set(hs.SETTINGS)
 
     grant = _one(reply, "ship_grant", "widget")
     assert grant["value"] == "auto" and grant["source"] == "person" and not grant["is_default"]
@@ -112,23 +138,13 @@ def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, client,
                               "branch": "main", "brains": ["Alpha"]}
     assert grant["change"] == {"kind": "endpoint", "method": "PUT", "path": "/api/ship/grant",
                                "body": {"repo": repo, "ship": "auto | off"}}
-    ci = _one(reply, "ci_command", "widget")
-    assert ci["value"] == "ci-read --repo widget" and not ci["is_default"]
-    assert ci["change"]["path"] == "/api/ship/ci-command"
-    deliv = _one(reply, "delivery", "widget")
-    assert deliv["value"] == {"method": "push"} and deliv["is_default"]
-
-    markers = _one(reply, "worktree_inplace_markers")
-    assert markers["value"] == [{"parent": "src", "marker": "../ws.cfg"}] and not markers["is_default"]
-    assert markers["change"]["path"] == "/api/settings"
-    toolkit = _one(reply, "internal_toolkit_dir")
-    assert toolkit["is_default"] and toolkit["value"]["installed"] is False
-    assert toolkit["change"] == {"kind": "file", "file": "config.json", "key": "internal_toolkit_dir"}
+    assert grant["follows_rule"] is True
+    assert reply["rules"] == {"ship_grant": {"key": "ship_grant", "value": "auto", "source": "person",
+                                            "count": 1, "total": 1}}
 
     standby = _one(reply, "hive_elastic_standby")
     assert standby["value"] is False and not standby["is_default"]
     assert standby["change"]["kind"] == "editor" and standby["change"]["editor"] == "swarm-out-settings"
-    assert _one(reply, "hive_agentcore_image")["value"] == "example/image:1"
     assert _one(reply, "hive_fleet")["is_default"]
     aws = _one(reply, "aws_account")
     assert aws["value"] is None and aws["change"]["editor"] == "aws-account"
@@ -146,20 +162,126 @@ def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, client,
 
     # every row says what it is in one sentence, and names a way to change it
     for r in reply["settings"]:
-        assert r["what"].endswith(".") and r["change"]["kind"] in ("endpoint", "editor", "file")
+        assert r["what"].endswith(".") and r["change"]["kind"] in ("endpoint", "editor")
     # read only
     assert ship_policy.policy_path().read_text() == before_policy
+
+
+async def test_the_configuration_settings_are_not_listed(ws, cfg, tmp_path):
+    from core import human_settings as hs
+    from core import internal_toolkit as tk
+    repo = os.path.realpath(tmp_path / "widget")
+    ship_policy.set_ci_command(PERSON, repo, "ci-read --repo widget")
+    cfg.update({"worktree_inplace_markers": [{"parent": "src", "marker": "../ws.cfg"}],
+                "hive_agentcore_image": "example/image:1"})
+    (tk.toolkit_dir() / "code-host-profiles").mkdir(parents=True)
+    bf.ready_bot(ws)
+    await _add_hive()
+    reply = await hs.collect()
+    keys = {r["key"] for r in reply["settings"]}
+    assert keys and not keys & set(REMOVED), keys & set(REMOVED)
+    assert not set(REMOVED) & set(hs.SETTINGS)
+    assert "running" not in reply["groups"]
+    assert "ci-read" not in json.dumps(reply) and "example/image" not in json.dumps(reply)
+
+
+def _agent_client(router_module: str, monkeypatch):
+    import importlib
+    from tests.caller_helpers import AGENT, with_caller
+    app = FastAPI()
+    module = importlib.import_module(router_module)
+    app.include_router(module.router, **({"prefix": "/api/settings"} if module.router.prefix == "" else {}))
+    with_caller(app, AGENT)
+    return TestClient(app)
+
+
+def test_an_agents_write_to_each_unlisted_setting_is_still_refused(ws, cfg, tmp_path, monkeypatch):
+    from core import internal_toolkit as tk
+    from core import protected_paths as pp
+    repo = str(os.path.realpath(tmp_path / "widget"))
+    ship = _agent_client("routers.ship_push", monkeypatch)
+    assert ship.put("/api/ship/ci-command", json={"repo": repo, "command": "ci-read"}).status_code == 403
+    assert ship.put("/api/ship/delivery", json={"repo": repo, "method": "push"}).status_code == 403
+    assert ship_policy.ci_command(repo) is None and not ship_policy.policy_path().exists()
+    settings = _agent_client("routers.settings", monkeypatch)
+    before = cfg.get("worktree_inplace_markers", [])
+    for key, value in (("internal_toolkit_dir", str(tmp_path / "mine")),
+                       ("worktree_inplace_markers", [{"parent": "src", "marker": "x"}]),
+                       ("hive_agentcore_image", "example/other:2")):
+        r = settings.put("/api/settings", json={key: value})
+        assert r.status_code == 403, (key, r.status_code, r.text)
+    assert cfg.get("worktree_inplace_markers", []) == before
+    assert cfg.get("hive_agentcore_image", "") == ""
+    # the toolkit's code host profiles are files no agent's file tool may write
+    profile = (tk.toolkit_dir() / "code-host-profiles" / "example.yaml").as_posix()
+    rules = [pp._rule_regex(r) for r in pp.toolkit_rules()]
+    assert any(rx is not None and rx.match(profile) for rx in rules)
+
+
+async def test_a_group_whose_feature_is_not_in_use_is_absent(ws, tmp_path):
+    import shutil
+    from core import human_settings as hs
+    shutil.move(str(ws / "Bots"), str(tmp_path / "bots-aside"))     # no Bot
+    reply = await hs.collect()
+    groups = {r["group"] for r in reply["settings"]}
+    assert groups == {"delivery", "aws"}, groups        # no Bot, no Inbox channel, no Hive
+    assert reply["problems"] == []
+    # each comes once its feature is in use
+    shutil.move(str(tmp_path / "bots-aside"), str(ws / "Bots"))
+    await _add_hive(carrier="ssh", name="desk")
+    reply = await hs.collect()
+    groups = {r["group"] for r in reply["settings"]}
+    assert {"bots", "hives"} <= groups and "inbox" not in groups
+    assert _one(reply, "ssh_machine", "desk")["change"]["path"] == "/api/hive/ssh/id-desk"
+
+
+async def test_an_elastic_workers_row_alone_shows_the_hives(ws):
+    from core import human_settings as hs
+    await _add_hive(carrier="agentcore", name="elastic")
+    reply = await hs.collect()
+    assert _one(reply, "hive_elastic_standby")["group"] == "hives"
+
+
+def test_the_grant_rule_is_the_one_most_repositories_follow():
+    from core.human_settings import ship_grant_rule
+
+    def g(name, value, source):
+        return {"key": "ship_grant", "value": value, "source": source, "scope": {"name": name}}
+    rows = [g("a", "auto", "toolkit"), g("b", "off", "person"), g("c", "auto", "toolkit"),
+            g("d", "auto", "person"), {"key": "aws_account", "value": None, "source": "default"}]
+    assert ship_grant_rule(rows) == {"key": "ship_grant", "value": "auto", "source": "toolkit",
+                                     "count": 2, "total": 4}
+    assert [r["follows_rule"] for r in rows[:4]] == [True, False, True, False]
+    assert "follows_rule" not in rows[4]
+    # a tie goes to the first repository's grant; no repository, no rule
+    tie = [g("a", "off", "default"), g("b", "auto", "toolkit")]
+    assert ship_grant_rule(tie)["value"] == "off"
+    assert ship_grant_rule([]) is None
+
+
+async def test_the_reply_carries_the_rule_and_only_the_differing_repositories_differ(ws, cfg, tmp_path):
+    from core import human_settings as hs
+    for name in ("gadget", "sprocket"):
+        r = tmp_path / name
+        subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
+        ship_policy.set_grant(PERSON, os.path.realpath(r), "off", "main")
+    ship_policy.set_grant(PERSON, os.path.realpath(tmp_path / "widget"), "auto", "main")
+    reply = await hs.collect()
+    assert reply["rules"]["ship_grant"] == {"key": "ship_grant", "value": "off", "source": "person",
+                                            "count": 2, "total": 3}
+    differ = [r["scope"]["name"] for r in reply["settings"]
+              if r["key"] == "ship_grant" and not r["follows_rule"]]
+    assert differ == ["widget"]
 
 
 def test_a_repository_nobody_granted_reads_off_by_default(ws, client, tmp_path):
     reply = _get(client)
     grant = _one(reply, "ship_grant", "widget")
     assert grant["value"] == "off" and grant["is_default"] and grant["source"] == "default"
-    assert _one(reply, "ci_command", "widget")["value"] is None
     assert not ship_policy.policy_path().exists()                  # nothing written
 
 
-def test_a_toolkit_repository_says_its_grant_and_delivery_come_from_the_toolkit(ws, client, tmp_path):
+def test_a_toolkit_repository_says_its_grant_comes_from_the_toolkit(ws, client, tmp_path):
     from core import internal_toolkit as tk
     kit = tk.toolkit_dir()
     (kit / "bin").mkdir(parents=True)
@@ -177,18 +299,8 @@ def test_a_toolkit_repository_says_its_grant_and_delivery_come_from_the_toolkit(
     reply = _get(client)
     grant = _one(reply, "ship_grant", "widget")
     assert grant["value"] == "auto" and grant["source"] == "toolkit" and not grant["is_default"]
-    deliv = _one(reply, "delivery", "widget")
-    assert deliv["source"] == "toolkit" and deliv["value"]["method"] == "command"
-    assert deliv["toolkit_available"] is True
-    # the person's own delivery hides the toolkit's: said as the person's, with the way back
-    ship_policy.set_delivery(PERSON, os.path.realpath(tmp_path / "widget"), "push")
-    deliv = _one(_get(client), "delivery", "widget")
-    assert deliv["source"] == "person" and deliv["value"] == {"method": "push"}
-    assert deliv["toolkit_available"] is True and not deliv["is_default"]
-    profiles = _one(reply, "toolkit_profiles")
-    assert profiles["value"] == [{"name": "example-internal", "hosts": ["git.example.test"],
-                                  "kind": "internal", "delivers": True, "inplace_markers": []}]
-    assert _one(reply, "internal_toolkit_dir")["value"]["installed"] is True
+    assert reply["rules"]["ship_grant"]["source"] == "toolkit"
+    assert not [r for r in reply["settings"] if r["key"] in REMOVED]
 
 
 def test_a_part_that_cannot_be_read_is_named_and_the_rest_returned(ws, client, monkeypatch):

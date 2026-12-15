@@ -32,8 +32,6 @@ import api from './api';
 export type BotState = 'not_started' | 'paused' | 'connecting' | 'online' | 'working' | 'offline'
   | 'changed' | 'cant_run';
 export type Visibility = 'internal-ok' | 'owner-only';
-/** Whether SwarmAI shows in the repositories a Brain binds (backend core/bots/store brain_harness). */
-export type Harness = 'shown' | 'hidden';
 
 /** Where a Bot runs (backend core/bots/runtime.HomeCheck.to_dict): its declared home, the
  *  place it runs when that home can run it, and every need it cannot meet, in words. */
@@ -647,9 +645,5 @@ export const botsService = {
   },
   async setBrainVisibility(brain: string, visibility: Visibility): Promise<void> {
     await api.put(`/bots/brain-visibility/${enc(brain)}`, { visibility });
-  },
-  /** The person only: an agent's call is refused (403). */
-  async setBrainHarness(brain: string, harness: Harness): Promise<void> {
-    await api.put(`/bots/brain-harness/${enc(brain)}`, { harness });
   },
 };

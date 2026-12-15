@@ -1,23 +1,22 @@
 /**
- * GET /human-settings: every standing setting only the person may change, with its value,
+ * GET /human-settings: the standing decisions only the person makes, with each value,
  * whether it is the default, where it comes from and how to change it (backend
  * core/human_settings.py). Read only: the Human settings tab changes a setting through the
- * existing write route its row names (services/ship.ts, services/settings.ts,
- * services/bots.ts), never through this one.
+ * existing write route its row names (services/ship.ts, services/bots.ts), never through
+ * this one.
  *
  * Read when the tab opens and after each change it makes; never polled.
  */
 import api from './api';
 
-export type HumanGroup = 'delivery' | 'running' | 'hives' | 'aws' | 'bots' | 'inbox';
+export type HumanGroup = 'delivery' | 'hives' | 'aws' | 'bots' | 'inbox';
 
-/** The kinds of setting (backend ``SETTINGS``). */
+/** The kinds of setting (backend ``SETTINGS``): only the person's own decisions. */
 export type HumanSettingKey =
-  | 'ship_grant' | 'ci_command' | 'delivery'
-  | 'internal_toolkit_dir' | 'toolkit_profiles' | 'worktree_inplace_markers'
-  | 'hive_elastic_standby' | 'hive_elastic_account' | 'hive_agentcore_image' | 'hive_fleet' | 'ssh_machine'
+  | 'ship_grant'
+  | 'hive_elastic_standby' | 'hive_elastic_account' | 'hive_fleet' | 'ssh_machine'
   | 'aws_account'
-  | 'bot_policy' | 'bot_paused' | 'brain_visibility' | 'brain_harness'
+  | 'bot_policy' | 'bot_paused' | 'brain_visibility'
   | 'inbox_source';
 
 export interface HumanScope {
@@ -33,13 +32,12 @@ export interface HumanScope {
   name?: string;
 }
 
-/** How a setting is changed: the write route (and its body's shape), a richer editor that
- *  already exists, or a file only the person's own edit sets. */
+/** How a setting is changed: the write route (and its body's shape), or a richer editor
+ *  that already exists. */
 export type HumanChange =
   | { kind: 'endpoint'; method: string; path: string; body: Record<string, unknown> }
   | { kind: 'editor'; editor: 'swarm-out-settings' | 'aws-account' | 'bot-settings' | string;
-      method: string; path: string; body: Record<string, unknown>; bot?: string }
-  | { kind: 'file'; file: string; key: string };
+      method: string; path: string; body: Record<string, unknown>; bot?: string };
 
 export interface HumanSetting {
   id: string;
@@ -54,11 +52,19 @@ export interface HumanSetting {
   /** person: the person set it; toolkit: the internal toolkit gives it; default: nothing set */
   source: 'person' | 'toolkit' | 'default' | string;
   change: HumanChange;
-  /** toolkit_profiles: why the profiles cannot be read */
-  problem?: string;
-  /** delivery: a toolkit profile delivers the repository (clearing the person's own setting
-   *  hands it back to the toolkit) */
-  toolkit_available?: boolean;
+  /** ship_grant: whether this repository's grant is the one most repositories follow
+   *  (``HumanSettings.rules.ship_grant``) */
+  follows_rule?: boolean;
+}
+
+/** The grant most repositories follow (backend ``ship_grant_rule``): its value and source,
+ *  how many follow it, and how many repositories there are. */
+export interface HumanRule {
+  key: string;
+  value: unknown;
+  source: 'person' | 'toolkit' | 'default' | string;
+  count: number;
+  total: number;
 }
 
 export interface HumanSettings {
@@ -66,6 +72,8 @@ export interface HumanSettings {
   settings: HumanSetting[];
   /** a part that could not be read: its group and why */
   problems: { group: string; why: string }[];
+  /** the rule most rows of a kind follow (only ``ship_grant``; absent when there is none) */
+  rules: { ship_grant?: HumanRule };
 }
 
 export const humanSettingsService = {
@@ -75,6 +83,7 @@ export const humanSettingsService = {
       groups: Array.isArray(data?.groups) ? data.groups : [],
       settings: Array.isArray(data?.settings) ? data.settings : [],
       problems: Array.isArray(data?.problems) ? data.problems : [],
+      rules: typeof data?.rules === 'object' && data.rules !== null ? data.rules : {},
     };
   },
 };

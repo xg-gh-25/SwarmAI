@@ -16,8 +16,11 @@
  *
  * Both reads answer only the person or an agent session, so they carry the person's caller
  * key (``callerKeyOnRead``, services/callerKey.ts). They are read when a card opens, never
- * polled. The writes are the person's decisions: call them only from a click, in the
- * Human settings tab (components/settings/HumanSettingsTab.tsx), their one editor.
+ * polled. The writes are the person's: call them only from a click, each from its one
+ * editor. The grant is set in the Human settings tab (components/settings/
+ * HumanSettingsTab.tsx), the CI reader command and clearing the delivery on the
+ * repository's ship line (components/ship/RepoShip.tsx): they are configuration, not one
+ * of the decisions that tab lists.
  *
  * ``repo`` is any checkout of a bound repository; the routes answer with the bound one.
  */
@@ -81,6 +84,11 @@ export interface ShipStatus {
   scanners?: { ok: boolean; missing: string[] };
   /** how landings are delivered; absent on a daemon without command delivery */
   delivery?: ShipDelivery;
+  /** where the delivery comes from; absent on an older daemon */
+  delivery_source?: 'person' | 'toolkit' | 'default';
+  /** a toolkit profile delivers the repository by command: clearing the person's own
+   *  delivery hands it back to the toolkit; absent on an older daemon */
+  delivery_toolkit?: boolean;
 }
 
 export interface CiLanding {
@@ -138,6 +146,9 @@ function asStatus(d: Record<string, unknown>): ShipStatus {
     ...(sc && typeof sc === 'object' && typeof sc.ok === 'boolean'
       ? { scanners: { ok: sc.ok, missing: Array.isArray(sc.missing) ? sc.missing.map(String) : [] } } : {}),
     ...('delivery' in d ? { delivery: asDelivery(d.delivery) } : {}),
+    ...(d.delivery_source === 'person' || d.delivery_source === 'toolkit' || d.delivery_source === 'default'
+      ? { delivery_source: d.delivery_source } : {}),
+    ...(typeof d.delivery_toolkit === 'boolean' ? { delivery_toolkit: d.delivery_toolkit } : {}),
   };
 }
 

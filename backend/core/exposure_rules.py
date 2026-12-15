@@ -36,7 +36,7 @@ co-author line, the PR footer, the commit e-mail, the ``Hive-Dispatch:`` and ``A
 trailer keys, the product name, the data-dir marker and the workspace name (a backend test
 holds each equal to the constant it mirrors), plus the names a caller gives (a Brain's
 own). No word list of concepts. ``core/ship_engine`` applies it to what it delivers from a
-repository a Brain binds whose harness the person set ``hidden`` (design
+repository a Brain binds whose ``bindings.yaml`` says ``attribution: none`` (design
 2026-12-15-brain-publication D3).
 """
 from __future__ import annotations

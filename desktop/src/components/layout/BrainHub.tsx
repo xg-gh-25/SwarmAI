@@ -523,13 +523,19 @@ function BrainView(
 // default) or also people inside the organisation (internal-ok). A Bot answering an
 // external or public thread uses only internal-ok Brains. Shown here read only: it is
 // changed in Settings > Human settings (HumanSettingsTab), with every other setting only
-// the person may change, through the person's route.
+// the person may change, through the person's route. Shown only while a Bot exists: with
+// none it decides nothing, and Human settings lists its Bots group only then.
 
 export function BrainVisibilityControl({ name }: { name: string }) {
   const { t } = useTranslation();
+  // the same query (key and data) as the Bots page's list (overlayQueries.botsList)
+  const bots = useQuery({ queryKey: ['overlay', 'bots', 'list'] as const,
+                          queryFn: () => botsService.list(), staleTime: 30_000 });
   const q = useQuery({ queryKey: ['overlay', 'bots', 'visibility'] as const,
-                       queryFn: () => botsService.brainVisibility(), staleTime: 30_000 });
+                       queryFn: () => botsService.brainVisibility(), staleTime: 30_000,
+                       enabled: (bots.data?.length ?? 0) > 0 });
   const value: Visibility = q.data?.[name] ?? 'owner-only';
+  if (!bots.data?.length) return null;
   return (
     <div className="flex items-center gap-2 text-small text-[var(--color-text-muted)]" data-testid="brain-bot-visibility">
       <span>{t('ui.BrainHub.botVisibility')}</span>

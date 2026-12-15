@@ -154,7 +154,7 @@ class BotDefinition:
 
 #: words the Bots API uses as routes beside ``/api/bots/{id}`` (routers/bots.py): a Bot
 #: with one of these ids could never be opened, so none is a Bot id
-RESERVED_IDS = frozenset({"inputs", "templates", "brain-visibility", "brain-harness"})
+RESERVED_IDS = frozenset({"inputs", "templates", "brain-visibility"})
 
 
 def valid_bot_id(bot_id: Any) -> bool:

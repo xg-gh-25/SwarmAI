@@ -1,17 +1,23 @@
-"""human_settings — every standing setting only the person may change, in one read
+"""human_settings — the standing decisions only the person makes, in one read
 (``GET /api/human-settings``, routers/human_settings.py; design
-Projects/SwarmAI/2-understanding/knowledge/designs/2026-12-14-human-settings.md, part B).
+Projects/SwarmAI/2-understanding/knowledge/designs/2026-12-14-human-settings.md, part B,
+narrowed on 2026-12-16 to the person's decisions only).
 
-**What is in it.** A standing setting is a value that stays until the person changes it
-(a grant, a policy, a directory, a toggle, a command line) and whose write is refused to
-every agent: a write that calls ``caller_identity.require_person``, a ``core/swarm_out_ops``
-row whose callers are the person only, or an app-config key no agent may set
-(routers/settings.py ``_PERSON_ONLY_KEYS``, ``_ELASTIC_HIVE_KEYS``, ``_AWS_ACCOUNT_KEYS``).
-Of those it lists the ones that decide what SwarmAI may do on the person's behalf: push or
-deliver a repository, where work runs and how it is edited, the Hives and the AWS account it
-spends in, what each Bot may do and which Brains a Bot may bring along, whether SwarmAI shows
-in a Brain's repositories, and which Inbox channels it reads. Not in it:
+**What is in it.** A standing setting is a value that stays until the person changes it and
+whose write is refused to every agent. Of those it lists only the ones that are the person's
+own decision about what SwarmAI may do on their behalf (``SETTINGS``): whether SwarmAI
+delivers a repository on its own (``ship_grant``), what each Bot may do and whether it is
+paused (``bot_policy``, ``bot_paused``), which Brains a Bot may bring along
+(``brain_visibility``), which Inbox channels it reads (``inbox_source``), the AWS account it
+signs in to (``aws_account``) and the Hives it spends in (``hive_fleet``,
+``hive_elastic_account``, ``hive_elastic_standby``, ``ssh_machine``). Not in it:
 
+- person-only values that are configuration rather than a decision: the CI reader command
+  and the delivery method of a repository (``/api/ship/ci-command``, ``/api/ship/delivery``),
+  the internal toolkit folder and the code hosts it declares, the in-place markers
+  (``worktree_inplace_markers``) and the Elastic Workers image (``hive_agentcore_image``).
+  They stay person-only (an agent's write is refused exactly as before) and keep their
+  routes and files; they are just not listed;
 - approvals and answers that wait on the person (Needs You: staged context changes,
   governance proposals, question cards, pipeline decisions, Hive waits): they are not
   settings;
@@ -21,6 +27,11 @@ in a Brain's repositories, and which Inbox channels it reads. Not in it:
   tab, and none of them grants anything off this machine;
 - a setting that only a system writes (``hive_agentcore_image_managed``).
 
+**A group only when its feature is in use.** Bots when a Bot exists (``list_bots``), Inbox
+when a channel is connected (a row of ``routers/inbox.list_sources``), Hives when a resident
+Hive, Elastic Workers or an SSH machine exists (a ``hive_instances`` row of any carrier).
+Delivery lists the repositories there are, and the AWS account is always listed.
+
 **Each row**: ``id`` (unique in the reply), ``key`` (the kind of setting, one of
 ``SETTINGS``), ``group`` (``GROUPS``), ``what`` (one plain sentence), ``scope``
 (``{"kind": "global"}``, or ``repository`` with its ``path`` / ``name`` / ``branch``,
@@ -28,24 +39,24 @@ in a Brain's repositories, and which Inbox channels it reads. Not in it:
 ``value``, ``default``, ``is_default``, ``source`` (``person`` the person set it,
 ``toolkit`` the internal toolkit gives it, ``default`` nothing set) and ``change``: how to
 change it, one of ``{"kind": "endpoint", "method", "path", "body"}`` (the existing write
-route and its body's shape), ``{"kind": "editor", "editor", ...}`` (a richer editor that
-already exists; it also names its endpoint) or ``{"kind": "file", "file", "key"}`` (a value
-only the person's own edit of a file sets). A ``delivery`` row also says
-``toolkit_available``: a toolkit profile delivers the repository, so clearing the person's own
-setting (``method: default``) hands it back to the toolkit.
+route and its body's shape) or ``{"kind": "editor", "editor", ...}`` (a richer editor that
+already exists; it also names its endpoint).
 
-A part that cannot be read is named in ``problems`` with a fixed text (``UNREADABLE``); its
-reason goes to the daemon log only. The toolkit's own profile error is the exception: it is
-the person's file and says what to fix in it, as ``bind`` does (the ``toolkit_profiles``
-row's ``problem``).
+**The ship grant as one rule.** Most repositories share one grant (the same value from the
+same source), so the reply also carries ``rules.ship_grant`` (``ship_grant_rule``):
+``{"value", "source", "count", "total"}`` of the grant most repositories follow, and each
+``ship_grant`` row says ``follows_rule``. The tab shows the rule as one line and lists only
+the repositories that differ from it.
 
-**Where values come from.** The existing readers, never a copy: ``core/ship_policy`` (grant,
-its source, CI reader, delivery), the app config (``AppConfigManager``), the internal toolkit
-and its code host profiles, ``hive/agentcore_provisioner`` and ``hive/fleet``, the SSH
-machines' rows (``routers/hive._ssh_rows``), ``core/aws_account.view``, the Bots store
-(``core/bots/store``) and the Inbox's source list (``routers/inbox.list_sources``). A part
-that cannot be read is left out and named in ``problems`` (``{"group", "why"}``); the rest is
-still returned. Reading it is not person-only: an agent may read what it may not change.
+A part that cannot be read is named in ``problems`` (``{"group", "why"}``) with a fixed text
+(``UNREADABLE``); its reason goes to the daemon log only, and the rest is still returned.
+
+**Where values come from.** The existing readers, never a copy: ``core/ship_policy`` (the
+grant and its source), the app config (``AppConfigManager``), ``hive/agentcore_provisioner``
+and ``hive/fleet``, the SSH machines' rows (``routers/hive._ssh_rows``),
+``core/aws_account.view``, the Bots store (``core/bots/store``) and the Inbox's source list
+(``routers/inbox.list_sources``). Reading it is not person-only: an agent may read what it
+may not change.
 
 Repositories: every one SHIP knows (an entry of the ship policy that records its checkout)
 or a Brain binds with a checkout on this machine (``Projects/*/bindings.yaml``), once per
@@ -54,7 +65,8 @@ checkout, sorted by name.
 Blocking (file reads, git calls for each repository's origin); ``collect`` runs the
 blocking parts on the ``nav`` pool.
 
-Public: ``GROUPS``, ``SETTINGS``, ``UNREADABLE``, ``collect()``, ``repositories()``.
+Public: ``GROUPS``, ``SETTINGS``, ``UNREADABLE``, ``collect()``, ``repositories()``,
+``ship_grant_rule()``.
 """
 from __future__ import annotations
 
@@ -70,28 +82,15 @@ logger = logging.getLogger(__name__)
 UNREADABLE = "could not be read; the daemon log says why"
 
 #: the groups, in the order the tab shows them
-GROUPS = ("delivery", "running", "hives", "aws", "bots", "inbox")
+GROUPS = ("delivery", "hives", "aws", "bots", "inbox")
 
 #: every kind of setting the reply holds: key -> (group, what it is in one sentence)
 SETTINGS: "dict[str, tuple[str, str]]" = {
     "ship_grant": ("delivery", "Whether SwarmAI sends this repository's landed work on its own "
                                "(a push, or a code review its reviewers approve)."),
-    "ci_command": ("delivery", "The command SwarmAI reads this repository's CI results with; "
-                               "empty means GitHub Actions."),
-    "delivery": ("delivery", "How this repository's landed work leaves the machine: a git push, "
-                             "or a code review made by two commands."),
-    "internal_toolkit_dir": ("running", "The folder of your internal toolkit, which says which "
-                                        "code hosts are internal and how their repositories "
-                                        "are delivered and edited."),
-    "toolkit_profiles": ("running", "The code hosts your internal toolkit declares, and what "
-                                    "each gives its repositories."),
-    "worktree_inplace_markers": ("running", "Folder layouts whose repositories a pipeline run "
-                                            "edits in place instead of in its own copy."),
     "hive_elastic_standby": ("hives", "Whether Elastic Workers is kept ready to take work."),
     "hive_elastic_account": ("hives", "The AWS account Elastic Workers runs in when several "
                                       "are connected."),
-    "hive_agentcore_image": ("hives", "The Elastic Workers image to run instead of the "
-                                      "released one."),
     "hive_fleet": ("hives", "How many resident Hives to keep, and the default size and region "
                             "of a new one."),
     "ssh_machine": ("hives", "What this SSH machine takes: any task, or only tasks that need "
@@ -101,9 +100,6 @@ SETTINGS: "dict[str, tuple[str, str]]" = {
     "bot_paused": ("bots", "Whether this Bot is paused."),
     "brain_visibility": ("bots", "Whether a Bot may bring this Brain's knowledge to people "
                                  "other than you."),
-    "brain_harness": ("bots", "Whether SwarmAI is kept out of sight in the repositories this "
-                              "Brain binds: no SwarmAI sign-off, names or trailers in what it "
-                              "writes there, and a delivery that still carries them is held."),
     "inbox_source": ("inbox", "Whether the Inbox reads this channel."),
 }
 
@@ -127,11 +123,6 @@ def _endpoint(method: str, path: str, body: Optional[dict] = None) -> dict:
 def _editor(editor: str, method: str, path: str, body: Optional[dict] = None, **extra: Any) -> dict:
     return {"kind": "editor", "editor": editor, "method": method, "path": path,
             "body": body or {}, **extra}
-
-
-def _config() -> Any:
-    from core.app_config_manager import AppConfigManager
-    return AppConfigManager.instance()
 
 
 # ── repositories ─────────────────────────────────────────────────────────────
@@ -183,29 +174,9 @@ def _delivery_rows(repo: dict) -> "list[dict]":
     path = repo["path"]
     scope = {"kind": "repository", "path": path, "name": repo["name"], "branch": repo["branch"],
              "brains": repo["brains"]}
-    grant_source = ship_policy.grant_source(path)
-    grant = ship_policy.ship_grant(path)
-    ci = ship_policy.ci_command(path)
-    deliv = ship_policy.delivery(path)
-    deliv_source = ship_policy.delivery_source(path)
-    toolkit = ship_policy.toolkit_delivery(path)
-    return [
-        _row("ship_grant", grant, default="off", source=grant_source, scope=scope,
-             rid=f"ship_grant:{path}",
-             change=_endpoint("PUT", "/api/ship/grant", {"repo": path, "ship": "auto | off"})),
-        _row("ci_command", ci, default=None, scope=scope, rid=f"ci_command:{path}",
-             change=_endpoint("PUT", "/api/ship/ci-command",
-                              {"repo": path, "command": "<one command line> | null"})),
-        _row("delivery", deliv, default={"method": "push"}, source=deliv_source, scope=scope,
-             rid=f"delivery:{path}",
-             change=_endpoint("PUT", "/api/ship/delivery",
-                              {"repo": path, "method": "push | command | default",
-                               "deliver_command": "<command line>",
-                               "readback_command": "<command line>"}),
-             # the person's own setting hides a toolkit delivery: ``method: default`` brings
-             # it back (ship_policy.CLEAR_DELIVERY)
-             toolkit_available=bool(toolkit and toolkit["method"] == "command")),
-    ]
+    return [_row("ship_grant", ship_policy.ship_grant(path), default="off",
+                 source=ship_policy.grant_source(path), scope=scope, rid=f"ship_grant:{path}",
+                 change=_endpoint("PUT", "/api/ship/grant", {"repo": path, "ship": "auto | off"}))]
 
 
 def _delivery() -> "list[dict]":
@@ -215,47 +186,31 @@ def _delivery() -> "list[dict]":
     return out
 
 
-# ── running work ─────────────────────────────────────────────────────────────
-
-def _running() -> "list[dict]":
-    from core import code_host_profiles as chp
-    from core import internal_toolkit as tk
-    from core.run_worktree import INPLACE_MARKERS_KEY
-    cfg = _config()
-    configured = tk._configured()  # noqa: SLF001 — the toolkit's own reader
-    rows = [_row("internal_toolkit_dir", {"path": str(tk.toolkit_dir()), "configured": configured,
-                                          "installed": tk.installed()},
-                 default=None, source="person" if configured else "default",
-                 change={"kind": "file", "file": "config.json", "key": tk.CONFIG_KEY})]
-    if chp.internal_profiles_dir().is_dir():
-        try:
-            internal = [p for p in chp.load_profiles() if not any(p is q for q in chp.PUBLIC_PROFILES)]
-            value: Any = [{"name": p.name, "hosts": list(p.hosts), "kind": p.kind,
-                           "delivers": p.delivery is not None,
-                           "inplace_markers": list(p.inplace_markers)} for p in internal]
-            problem = None
-        except chp.ProfileError as e:
-            value, problem = [], str(e)
-        rows.append(_row("toolkit_profiles", value, default=[], source="toolkit",
-                         change={"kind": "file", "file": str(chp.internal_profiles_dir()),
-                                 "key": "profiles"},
-                         **({"problem": problem} if problem else {})))
-    markers = cfg.get(INPLACE_MARKERS_KEY, [])
-    rows.append(_row("worktree_inplace_markers", markers if isinstance(markers, list) else [],
-                     default=[],
-                     change=_endpoint("PUT", "/api/settings",
-                                      {INPLACE_MARKERS_KEY: [{"parent": "<name>",
-                                                              "marker": "<relative path>"}]})))
-    return rows
+def ship_grant_rule(rows: "list[dict]") -> "Optional[dict]":
+    """The grant most ``ship_grant`` rows of *rows* follow: ``{"key": "ship_grant", "value",
+    "source", "count", "total"}``, a grant being its value and where it comes from (a grant
+    the person set ``auto`` is not the toolkit's ``auto``: it does not follow the toolkit).
+    A tie goes to the grant of the first repository by name. Marks each ``ship_grant`` row
+    ``follows_rule``. None when there is no repository."""
+    grants = [r for r in rows if r["key"] == "ship_grant"]
+    if not grants:
+        return None
+    counts: "dict[tuple, int]" = {}
+    for r in grants:
+        key = (r["value"], r["source"])
+        counts[key] = counts.get(key, 0) + 1
+    (value, source), count = max(counts.items(), key=lambda kv: kv[1])   # first of a tie
+    for r in grants:
+        r["follows_rule"] = (r["value"], r["source"]) == (value, source)
+    return {"key": "ship_grant", "value": value, "source": source, "count": count,
+            "total": len(grants)}
 
 
 # ── Hives ────────────────────────────────────────────────────────────────────
 
-def _hives() -> "list[dict]":
+def _hive_settings() -> "list[dict]":
     from hive import agentcore_provisioner as ac
     from hive import fleet
-    cfg = _config()
-    image = cfg.get("hive_agentcore_image", "")
     fleet_cfg = fleet.get_config()
     return [
         _row("hive_elastic_standby", ac.standby_on(), default=True,
@@ -264,14 +219,30 @@ def _hives() -> "list[dict]":
         _row("hive_elastic_account", ac.chosen_account(), default=None,
              change=_editor("swarm-out-settings", "PUT", "/api/hive/elastic/standby",
                             {"on": True, "account_ref": "<account>"})),
-        _row("hive_agentcore_image", image if isinstance(image, str) else "", default="",
-             change={"kind": "file", "file": "config.json", "key": "hive_agentcore_image"}),
         _row("hive_fleet", {k: fleet_cfg.get(k) for k in ("desired_count", "instance_type", "region")
                             if k in fleet_cfg},
              default={},
              change=_editor("swarm-out-settings", "PUT", "/api/aws-account/hive-fleet",
                             {"desired_count": "<n>", "instance_type": "<type>", "region": "<region>"})),
     ]
+
+
+async def _hive_exists() -> bool:
+    """Whether any Hive exists: a ``hive_instances`` row of any carrier (a resident Hive,
+    Elastic Workers, an SSH machine)."""
+    from routers.hive import _conn
+    async with _conn() as c:
+        cur = await c.execute("SELECT 1 FROM hive_instances LIMIT 1")
+        return await cur.fetchone() is not None
+
+
+async def _hives() -> "list[dict]":
+    """The Hives group, only when a Hive exists (module doc): Elastic Workers, the resident
+    Hives, then each SSH machine."""
+    from core import executors
+    if not await _hive_exists():
+        return []
+    return [*await executors.run_in("nav", _hive_settings), *await _ssh_machines()]
 
 
 #: the SSH machine options shown (routers/hive ``_SSH_SHOWN``'s person-set ones) and their
@@ -318,8 +289,11 @@ def _bots() -> "list[dict]":
     from core.bots.definition import list_bots
     from core.bots.research import brain_catalog
     ws = Path(get_swarmws())
+    bots = list_bots(ws)
+    if not bots:
+        return []           # the group shows only when a Bot exists (module doc)
     rows: "list[dict]" = []
-    for bot in list_bots(ws):
+    for bot in bots:
         scope = {"kind": "bot", "id": bot, "name": bot}
         policy = store.get_policy(bot)
         value = None if policy is None else {
@@ -340,14 +314,6 @@ def _bots() -> "list[dict]":
                          rid=f"brain_visibility:{brain}",
                          change=_endpoint("PUT", f"/api/bots/brain-visibility/{brain}",
                                           {"visibility": " | ".join(store.VISIBILITIES)})))
-    harness = store.all_harness()
-    for brain in store.harness_brains(ws):
-        rows.append(_row("brain_harness", store.harness_of(harness, brain),
-                         default=store.HARNESS_SHOWN,
-                         scope={"kind": "brain", "id": brain, "name": brain},
-                         rid=f"brain_harness:{brain}",
-                         change=_endpoint("PUT", f"/api/bots/brain-harness/{brain}",
-                                          {"harness": " | ".join(store.HARNESS_VALUES)})))
     return rows
 
 
@@ -370,15 +336,15 @@ async def _inbox() -> "list[dict]":
 
 #: each part: (group, blocking reader) — run on the nav pool
 _BLOCKING: "tuple[tuple[str, Callable[[], list[dict]]], ...]" = (
-    ("delivery", _delivery), ("running", _running), ("hives", _hives), ("aws", _aws),
-    ("bots", _bots))
+    ("delivery", _delivery), ("aws", _aws), ("bots", _bots))
 #: each part read on the event loop (its readers are async)
-_ASYNC = (("hives", _ssh_machines), ("inbox", _inbox))
+_ASYNC = (("hives", _hives), ("inbox", _inbox))
 
 
 async def collect() -> dict:
-    """``{"groups": GROUPS, "settings": [row, ...], "problems": [{"group", "why"}]}``: every
-    inventoried setting, in group order (module doc)."""
+    """``{"groups": GROUPS, "settings": [row, ...], "problems": [{"group", "why"}],
+    "rules": {"ship_grant": ship_grant_rule}}``: every listed setting, in group order
+    (module doc); ``rules`` is empty when there is no repository."""
     from core import executors
     rows: "list[dict]" = []
     problems: "list[dict]" = []
@@ -396,4 +362,6 @@ async def collect() -> dict:
             problems.append({"group": group, "why": UNREADABLE})
     order = {g: i for i, g in enumerate(GROUPS)}
     rows.sort(key=lambda r: order[r["group"]])   # stable: each part keeps its own order
-    return {"groups": list(GROUPS), "settings": rows, "problems": problems}
+    rule = ship_grant_rule(rows)
+    return {"groups": list(GROUPS), "settings": rows, "problems": problems,
+            "rules": {"ship_grant": rule} if rule else {}}

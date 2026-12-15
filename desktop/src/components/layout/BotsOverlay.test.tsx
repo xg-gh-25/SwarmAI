@@ -418,6 +418,7 @@ describe('BotsOverlay calendar offer', () => {
 describe('Brain visibility control (Brain Hub)', () => {
   it('shows the stored mark, owner-only by default, read only', async () => {
     const { BrainVisibilityControl } = await import('./BrainHub');
+    svc.list.mockResolvedValue([card(PAGE)]);        // shown only while a Bot exists
     svc.brainVisibility.mockResolvedValue({ Alpha: 'internal-ok' });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={qc}><BrainVisibilityControl name="Beta" /></QueryClientProvider>);

@@ -9,8 +9,8 @@ Read-only (``GIT_OPTIONAL_LOCKS=0``), bounded by GIT_TIMEOUT_S. Blocking: run it
 an executor pool.
 
 Which Brains hide SwarmAI in a repository (``hidden_brains``, ``attribution_off_roots``)
-is the person's per-Brain harness setting (``core.bots.store.brain_harness``) joined with
-these bindings.
+is read from the same files: a Brain whose ``bindings.yaml`` says ``attribution: none``
+(``core.ddd_bindings.BindingsDoc``) hides it in every repository it binds.
 
 Public: ``allowed_roots``, ``repo_identities``, ``authorized_root``, ``attribution_off_roots``,
 ``hidden_brains``, ``harness_state``, ``RepoChangesError``.
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import threading
 
@@ -55,43 +56,72 @@ def bound_projects() -> dict[str, str]:
 
 def attribution_off_roots() -> set[str]:
     """Realpath roots of the bound code repos with a checkout on disk that a Brain whose
-    harness is ``hidden`` binds (``hidden_brains``: any binding Brain hidden makes the
-    repository hidden)."""
+    ``bindings.yaml`` says ``attribution: none`` binds (``hidden_brains``: any binding
+    Brain saying it makes the repository hidden)."""
     return set(hidden_brains())
 
 
 def hidden_brains() -> dict[str, list[str]]:
     """{realpath root: [Brain, ...]} of the bound code repos with a checkout on disk, each
-    with the Brains binding it whose harness is ``hidden`` (``core.bots.store``, the
-    person's setting; an unknown value or an unreadable record reads as hidden), sorted;
-    a repository no hidden Brain binds is not in it. ``harness_state`` also says which
-    hidden Brains' bindings could not be read."""
+    with the Brains binding it whose ``bindings.yaml`` says ``attribution: none``, sorted;
+    a repository no such Brain binds is not in it. ``harness_state`` also says which
+    hiding Brains' bindings could not be read."""
     return harness_state()[0]
 
 
 def harness_state() -> "tuple[dict[str, list[str]], list[str]]":
-    """(``hidden_brains``, the hidden Brains whose repositories cannot be known: a Brain
-    whose harness reads hidden and whose ``bindings.yaml`` is there but cannot be loaded,
-    or ``*`` when the workspace's ``Projects/`` cannot be listed while the harness record
-    hides some Brain). A reader that must not let SwarmAI's identity through (SHIP's
-    harness check) holds while the second list is not empty: it cannot tell whether the
-    repository it delivers is one of theirs."""
-    from core.bots import store
-    rows = store.all_harness()
+    """(``hidden_brains``, the hiding Brains whose repositories cannot be known: a Brain
+    whose ``bindings.yaml`` is there but cannot be loaded while what it says about
+    ``attribution`` is not plainly ``swarm`` (``_may_hide``), or ``*`` when the workspace's
+    ``Projects/`` cannot be listed). A reader that must not let SwarmAI's identity through
+    (SHIP's harness check) holds while the second list is not empty: it cannot tell whether
+    the repository it delivers is one of theirs."""
     failed: list[str] = []
     out: dict[str, list[str]] = {}
     for project, doc in _docs(failed):
-        if store.harness_of(rows, project) != store.HARNESS_HIDDEN:
+        if getattr(doc, "attribution", "swarm") != "none":
             continue
         for root, _name in _roots(doc):
             brains = out.setdefault(root, [])
             if project not in brains:
                 brains.append(project)
-    some_hidden = rows is None or store.HARNESS_HIDDEN in rows.values()
-    unresolved = sorted(p for p in failed
-                        if (p == "*" and some_hidden)
-                        or (p != "*" and store.harness_of(rows, p) == store.HARNESS_HIDDEN))
+    unresolved = sorted(p for p in failed if p == "*" or _may_hide(p))
     return {root: sorted(brains) for root, brains in out.items()}, unresolved
+
+
+#: a top-level ``attribution:`` line of a bindings.yaml YAML itself cannot read
+_ATTRIBUTION_LINE = re.compile(r"^attribution[ \t]*:(.*)$", re.MULTILINE)
+
+
+def _may_hide(project: str) -> bool:
+    """Whether the Brain *project*, whose bindings.yaml did not load, may say
+    ``attribution: none``: True unless what the file says about ``attribution`` is
+    plainly the default (no key, an empty one, ``swarm``, or a file that is not a mapping
+    at all, so has no such key). Read as YAML first, then,
+    when YAML cannot read it, from a top-level ``attribution:`` line; a file that cannot
+    be read at all may say anything (True)."""
+    try:
+        import yaml
+        from core.project_registry import get_swarmws
+        path = os.path.join(str(get_swarmws()), "Projects", project, "bindings.yaml")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except Exception as exc:  # noqa: BLE001 — unreadable: it may say anything
+        logger.warning("repo_changes: %s bindings.yaml unreadable (%s); it may hide SwarmAI",
+                       project, type(exc).__name__)
+        return True
+    try:
+        data = yaml.safe_load(text)
+    except Exception as exc:  # noqa: BLE001 — not YAML: look for the line itself
+        logger.debug("repo_changes: %s bindings.yaml is not YAML (%s)", project, type(exc).__name__)
+        found = _ATTRIBUTION_LINE.search(text)
+        if found is None:
+            return False
+        value = found.group(1).split("#", 1)[0].strip().strip("'\"")
+        return value not in ("", "swarm", "~", "null")
+    if not isinstance(data, dict):
+        return False         # no top-level key at all: it says nothing about attribution
+    return data.get("attribution") not in (None, "swarm")
 
 
 def _bindings() -> dict[str, tuple[str, str]]:

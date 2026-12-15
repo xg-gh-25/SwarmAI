@@ -1,6 +1,7 @@
 /**
- * RepoShip: one bound repository's shipping under its Local repositories row, read only
- * (the grant and the CI reader command are changed in Settings > Human settings).
+ * RepoShip: one bound repository's shipping under its Local repositories row (the grant is
+ * changed in Settings > Human settings; the CI reader command and clearing the person's own
+ * delivery have their one editor here).
  *
  * Questions these tests answer, one per view state:
  *  - an unanswered binding with a push remote asks the question and links to Human
@@ -10,10 +11,15 @@
  *    "Change in Human settings" opens that tab;
  *  - a stored delivery setting that cannot be used shows its why; scanners.ok = false says
  *    SHIP holds every push;
- *  - a repository the routes do not know, or a daemon without E4's fields, changes nothing.
+ *  - a repository the routes do not know, or a daemon without E4's fields, changes nothing;
+ *  - the CI reader command: Change, then Save sends the trimmed command (empty: null) and
+ *    reads the status again; a refusal shows the route's text and keeps the form;
+ *  - the person's own delivery hiding the toolkit's: one click clears it; without a
+ *    toolkit delivery there is no button.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ApiError } from '../../../services/api';
 import type { CiStatus, ShipStatus } from '../../../services/ship';
 import { OPEN_SETTINGS_EVENT } from '../../common/settingsEvents';
 
@@ -21,10 +27,12 @@ const status = vi.fn<(repo: string) => Promise<ShipStatus>>();
 const ciStatus = vi.fn<(repo?: string) => Promise<CiStatus>>();
 const setGrant = vi.fn();
 const setCiCommand = vi.fn();
+const clearDelivery = vi.fn();
 vi.mock('../../../services/ship', () => ({
   shipService: {
     status: (r: string) => status(r), ciStatus: (r?: string) => ciStatus(r),
     setGrant: (...a: unknown[]) => setGrant(...a), setCiCommand: (...a: unknown[]) => setCiCommand(...a),
+    clearDelivery: (...a: unknown[]) => clearDelivery(...a),
   },
 }));
 
@@ -42,7 +50,7 @@ const onOpen = (e: Event) => { opened.push((e as CustomEvent<{ tab?: string }>).
 
 beforeEach(() => {
   localStorage.clear();
-  status.mockReset(); ciStatus.mockReset(); setGrant.mockReset(); setCiCommand.mockReset();
+  status.mockReset(); ciStatus.mockReset(); setGrant.mockReset(); setCiCommand.mockReset(); clearDelivery.mockReset();
   ciStatus.mockResolvedValue(withRemote);
   opened = [];
   window.addEventListener(OPEN_SETTINGS_EVENT, onOpen);
@@ -146,5 +154,61 @@ describe('RepoShip', () => {
     await screen.findByTestId('ship-repo');
     expect(screen.queryByTestId('ship-question')).toBeNull();
     expect(ciStatus).not.toHaveBeenCalled();
+  });
+
+  it('the CI reader command: Change, then Save sends the trimmed command; empty sends null', async () => {
+    status.mockResolvedValue(st({ ship: 'auto', ci_command: null }));
+    setCiCommand.mockResolvedValue(undefined);
+    render(<RepoShip path={REPO} now={NOW} />);
+    fireEvent.click(await screen.findByTestId('ship-ci-edit'));
+    fireEvent.change(screen.getByTestId('ship-ci-input'), { target: { value: '  ci-read --repo widget ' } });
+    status.mockResolvedValue(st({ ship: 'auto', ci_command: 'ci-read --repo widget' }));
+    fireEvent.click(screen.getByTestId('ship-ci-save'));
+    await waitFor(() => expect(setCiCommand).toHaveBeenCalledWith(REPO, 'ci-read --repo widget'));
+    await waitFor(() => expect(screen.getByTestId('ship-ci').textContent).toBe('CI: ci-read --repo widget'));
+    expect(status).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId('ship-ci-edit'));
+    fireEvent.change(screen.getByTestId('ship-ci-input'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByTestId('ship-ci-save'));
+    await waitFor(() => expect(setCiCommand).toHaveBeenLastCalledWith(REPO, null));
+  });
+
+  it('a CI command the route refuses shows its reason and keeps the form', async () => {
+    status.mockResolvedValue(st({ ship: 'auto', ci_command: null }));
+    setCiCommand.mockRejectedValue(new ApiError({ code: 'not_the_person',
+      message: "setting a repository's CI reader command is the person's decision (asked by: agent)" }, 403));
+    render(<RepoShip path={REPO} now={NOW} />);
+    fireEvent.click(await screen.findByTestId('ship-ci-edit'));
+    fireEvent.change(screen.getByTestId('ship-ci-input'), { target: { value: 'ci "' } });
+    fireEvent.click(screen.getByTestId('ship-ci-save'));
+    expect((await screen.findByTestId('ship-error')).textContent)
+      .toBe("setting a repository's CI reader command is the person's decision (asked by: agent)");
+    expect((screen.getByTestId('ship-ci-input') as HTMLInputElement).value).toBe('ci "');
+    expect(status).toHaveBeenCalledTimes(1);
+  });
+
+  it('the person\'s own delivery hiding the toolkit\'s: one click hands it back', async () => {
+    status.mockResolvedValue(st({ ship: 'auto', delivery: { method: 'push' }, delivery_source: 'person', delivery_toolkit: true }));
+    clearDelivery.mockResolvedValue(undefined);
+    render(<RepoShip path={REPO} now={NOW} />);
+    expect((await screen.findByTestId('ship-delivery-person')).textContent)
+      .toContain('Delivery set by you for this repository; it wins over your internal toolkit.');
+    status.mockResolvedValue(st({ ship: 'auto', delivery: { method: 'command', deliver_command: 'd', readback_command: 'r', source: 'toolkit' },
+      delivery_source: 'toolkit', delivery_toolkit: true }));
+    fireEvent.click(screen.getByTestId('ship-delivery-toolkit'));
+    await waitFor(() => expect(clearDelivery).toHaveBeenCalledWith(REPO));
+    await waitFor(() => expect(screen.queryByTestId('ship-delivery-person')).toBeNull());
+  });
+
+  it('no toolkit delivery to go back to, or a delivery nobody set: no button', async () => {
+    status.mockResolvedValue(st({ ship: 'auto', delivery: { method: 'push' }, delivery_source: 'person', delivery_toolkit: false }));
+    render(<RepoShip path={REPO} now={NOW} />);
+    await screen.findByTestId('ship-repo');
+    expect(screen.queryByTestId('ship-delivery-toolkit')).toBeNull();
+    cleanup();
+    status.mockResolvedValue(st({ ship: 'auto', delivery_source: 'toolkit', delivery_toolkit: true }));
+    render(<RepoShip path={REPO} now={NOW} />);
+    await screen.findByTestId('ship-repo');
+    expect(screen.queryByTestId('ship-delivery-toolkit')).toBeNull();
   });
 });

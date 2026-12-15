@@ -7,10 +7,7 @@ their hashes (``current``: what Accept accepts), the proposals still waiting (no
 accepted, not declined, and not one whose escalation the person closed), and the reply
 classes with their evidence and the Bot's automatic replies, ``executor.reply_class_view``,
 each last change with a reason code ``why_code``), ``GET /api/bots/brain-visibility``
-(every Brain's mark), ``GET /api/bots/brain-harness`` (``shown`` / ``hidden`` for every
-Brain under ``Projects/``: whether SwarmAI shows in its repositories,
-``core.bots.store.brain_harness``),
-``GET /api/bots/review-sources`` (each code-review source, whether
+(every Brain's mark), ``GET /api/bots/review-sources`` (each code-review source, whether
 it is set up here and its last health report, never an option or a secret). One read is
 the person's only: ``GET /api/bots/{id}/reviews?days=7`` (a review Bot's reviewed changes
 with their state as the Bot runtime keeps it fresh in the background with the person's own
@@ -49,8 +46,7 @@ Inbox Bot's ``inbox``), ``POST /{id}/proposals/{proposal}/decline`` (the person 
 an SOP the Bot proposed: it is marked declined and its escalation closed),
 ``PUT /brain-visibility/{brain}`` (and ``POST /{id}/enable``'s ``brain_visibility``: the
 Brains its policy reads that the person ticked on the form, set ``internal-ok`` before it
-enables), ``PUT /brain-harness/{brain}`` (``shown`` or ``hidden``: whether SwarmAI shows
-in the repositories the Brain binds, design 2026-12-15-brain-publication D2), ``PUT /review-sources/crux`` (the internal review system's alias and host,
+enables), ``PUT /review-sources/crux`` (the internal review system's alias and host,
 and whether the person's own changes are read too (``own_changes``),
 saved by ``crux.set_alias`` only after one queue read with them works; a refused value or a
 failed read is 422 with the reason; its two small option-file accesses are crux's own, on
@@ -63,7 +59,7 @@ reply, or no longer wants the class: it stops at once). Each one is the person's
 agent CLI, job or script SwarmAI started can change what a Bot may do, and a route that
 records who decided passes the caller's label (``person``) to the executor. What they
 write is the protected store (``core.bots.store``), which no session can write either.
-Each save of a Brain's visibility or harness, a policy or the crux options is logged, and so is its
+Each save of a Brain's visibility, a policy or the crux options is logged, and so is its
 refusal, so a save that never arrived can be told from one that was refused.
 
 Three of them can also be changed from chat, still only as the person's decision:
@@ -171,10 +167,6 @@ class ReviewChoiceIn(BaseModel):
 
 class VisibilityIn(BaseModel):
     visibility: Literal["internal-ok", "owner-only"]
-
-
-class HarnessIn(BaseModel):
-    harness: Literal["shown", "hidden"]
 
 
 class CruxSourceIn(BaseModel):
@@ -693,29 +685,6 @@ async def put_brain_visibility(brain: str, body: VisibilityIn, request: Request)
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
     logger.info("bots: Brain %s set %s on the page", brain, value)
     return {"brain": brain, "visibility": value}
-
-
-@router.get("/brain-harness")
-async def get_brain_harness() -> dict:
-    from core.bots import store
-
-    def read() -> dict:
-        rows = store.all_harness()
-        return {"brains": {b: store.harness_of(rows, b) for b in store.harness_brains(_workspace())}}
-    return await _nav(read)
-
-
-@router.put("/brain-harness/{brain}")
-async def put_brain_harness(brain: str, body: HarnessIn, request: Request) -> dict:
-    _the_person(request, "changing whether SwarmAI shows in a Brain's repositories")
-    from core.bots import store
-    try:
-        value = await _nav(store.set_brain_harness, _workspace(), brain, body.harness)
-    except ValueError as exc:
-        logger.info("bots: a Brain harness save was refused (%s)", exc)
-        raise HTTPException(status_code=404, detail={"code": "not_found", "message": str(exc)})
-    logger.info("bots: Brain %s harness set %s on the page", brain, value)
-    return {"brain": brain, "harness": value}
 
 
 class ChatChangeIn(BaseModel):

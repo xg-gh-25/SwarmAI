@@ -56,6 +56,7 @@ const withQuery = (node: React.ReactNode) => {
 
 describe('Brain Hub visibility control', () => {
   it('is read only: it shows the stored value and links to Human settings', async () => {
+    svc.list.mockResolvedValue([{ id: 'helper' }]);
     svc.brainVisibility.mockResolvedValue({ Beta: 'internal-ok' });
     const opened: unknown[] = [];
     const onOpen = (e: Event) => opened.push((e as CustomEvent<{ tab?: string }>).detail?.tab);
@@ -68,6 +69,16 @@ describe('Brain Hub visibility control', () => {
     expect(opened).toEqual(['human-settings']);
     expect(svc.setBrainVisibility).not.toHaveBeenCalled();
     window.removeEventListener('swarm:open-settings', onOpen);
+  });
+
+  it('is not shown while no Bot exists: it decides nothing then', async () => {
+    svc.list.mockResolvedValue([]);
+    svc.brainVisibility.mockResolvedValue({ Beta: 'internal-ok' });
+    withQuery(<BrainVisibilityControl name="Beta" />);
+    await waitFor(() => expect(svc.list).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByTestId('brain-bot-visibility')).toBeNull();
+    expect(svc.brainVisibility).not.toHaveBeenCalled();
   });
 });
 

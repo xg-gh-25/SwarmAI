@@ -1,11 +1,12 @@
 /**
- * The in-place markers editor of the Human settings tab (app config
- * `worktree_inplace_markers`): folder layouts whose repositories a pipeline run edits in
+ * The in-place markers editor of Settings > General, the setting's one editor (app config
+ * `worktree_inplace_markers`; configuration only the person may set, not one of the
+ * decisions the Human settings tab lists): folder layouts whose repositories a pipeline run edits in
  * place instead of in its own worktree (backend core/run_worktree.py
  * `parse_inplace_markers`). A repository on a host the internal toolkit declares needs no
  * marker here: its code host profile carries them (`inplace_markers`).
  *
- * It starts from the list the Human settings read returned (`initial`), is saved whole
+ * It starts from the list the settings read returned (`initial`), is saved whole
  * through PUT /settings (the person's route), and the backend's refusal is shown with each
  * problem on the row it names. While a save runs the rows are locked, so the list it
  * returns replaces exactly the rows it sent.
@@ -116,7 +117,7 @@ export function InplaceMarkersEditor({ initial, onSaved }: { initial: unknown; o
   };
 
   return (
-    <div data-testid="human-markers">
+    <div data-testid="inplace-markers">
       <div className="space-y-2">
         {markers.length === 0 && !dirty && (
           <p className="text-small text-[var(--color-text-muted)]">{t('settings.inplace.empty')}</p>

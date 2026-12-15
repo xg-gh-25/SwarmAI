@@ -47,15 +47,8 @@ until it has been unreadable for ``UNREADABLE_BOUND_S``: then it is reported as 
 the person sees it in Needs You. When the database cannot be read, ``RecordsUnchecked`` is
 raised.
 
-One global record is checked by its own reader instead (``OTHER_GLOBAL_KINDS``):
-``brain_harness.json`` (``core.bots.store.all_harness``), written by the person's route and
-noted here the same way, read by the attribution carriers and SHIP; its content differing
-from the latest row (``matches``) reads every Brain as hidden, so an edit outside the route
-can only hide SwarmAI, never show it. It is not one of ``KINDS``: no Bot wake reads it, so it
-never stops a Bot.
-
-Public: ``KINDS``, ``STORE_KINDS``, ``GLOBAL``, ``OTHER_GLOBAL_KINDS``, ``RecordsUnchecked``,
-``WRITE_LOCK``, ``record_path``, ``note``, ``changed``, ``matches``, ``confirm``, ``baseline``, ``baseline_v32``,
+Public: ``KINDS``, ``STORE_KINDS``, ``GLOBAL``, ``RecordsUnchecked``, ``WRITE_LOCK``,
+``record_path``, ``note``, ``changed``, ``confirm``, ``baseline``, ``baseline_v32``,
 ``WORDS`` (``WORDS_EN``; ``WORDS_ZH`` the same words in Chinese), ``UNREADABLE_BOUND_S``.
 """
 from __future__ import annotations
@@ -105,22 +98,14 @@ class RecordsUnchecked(RuntimeError):
     """The database could not be read or written: the records were not checked."""
 
 
-#: global records outside ``KINDS``: noted and checked like them, but no Bot wake reads
-#: them, so a change never stops a Bot (``brain_harness.json``: read by the attribution
-#: carriers and SHIP, ``core.bots.store.all_harness``, through ``matches``)
-OTHER_GLOBAL_KINDS = ("harness",)
-
-
 def _owner(bot_id: str, kind: str) -> str:
-    return GLOBAL if kind == "visibility" or kind in OTHER_GLOBAL_KINDS else bot_id
+    return GLOBAL if kind == "visibility" else bot_id
 
 
 def record_path(bot_id: str, kind: str) -> Path:
-    from core.bots.store import HARNESS_FILE, VISIBILITY_FILE, bot_store_dir, bots_root
+    from core.bots.store import VISIBILITY_FILE, bot_store_dir, bots_root
     if kind == "visibility":
         return bots_root() / VISIBILITY_FILE
-    if kind == "harness":
-        return bots_root() / HARNESS_FILE
     if kind == "definition":
         from config import get_swarmws
         from core.bots.definition import DEFINITION_FILE, bot_dir
@@ -241,26 +226,6 @@ def changed(bot_id: str) -> list[str]:
         if unchecked and not out:
             raise RecordsUnchecked(f"the {', '.join(unchecked)} of {bot_id} cannot be read")
         return out
-
-
-def matches(kind: str, sha: Optional[str]) -> Optional[bool]:
-    """Whether *sha* (the file of the global record *kind* of ``OTHER_GLOBAL_KINDS`` as a
-    reader just read it) is what the person's route last wrote: True when it equals the
-    latest row, False when it differs or there is no row, None when the database cannot be
-    read. Read only, under ``WRITE_LOCK``."""
-    if kind not in OTHER_GLOBAL_KINDS:
-        raise ValueError(f"{kind} is not a global record checked by its reader")
-    with WRITE_LOCK:
-        try:
-            conn = _connect()
-            try:
-                latest = _latest(conn, GLOBAL).get(kind)
-            finally:
-                conn.close()
-        except sqlite3.Error as exc:
-            logger.warning("bots: the %s record cannot be checked (%s)", kind, type(exc).__name__)
-            return None
-    return latest is not None and latest == (sha or "")
 
 
 def confirm(bot_id: str) -> list[str]:

@@ -353,8 +353,8 @@ implementations in `security_hooks.py`). By category:
    (`scripts/session_worktree.py` create / land / remove, under `<worktree base>/session-worktrees`,
    `core/worktree_base.py`);
    inject-only, once per session per repo (`core/shared_checkout.py`, design §3.8).
-   `attribution_commit_check` (PostToolUse, Bash): in a repo a Brain binds whose harness the
-   person set `hidden` (Settings, "Only you can change"; `core/bots/store.brain_harness`), a commit that HEAD's reflog shows was just made and that carries
+   `attribution_commit_check` (PostToolUse, Bash): in a repo whose Brain's `bindings.yaml`
+   says `attribution: none`, a commit that HEAD's reflog shows was just made and that carries
    the Swarm co-author line, the SwarmAI footer, `Hive-Dispatch` or `Agent-Run` gets a note to
    amend it; inject-only, fails open (`core/repo_attribution.py`). The same repos get one
    line in the `repo_guidance` block, their Hive and pipeline landings carry no Hive

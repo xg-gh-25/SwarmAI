@@ -1315,22 +1315,6 @@
       "pending": "The new folder takes effect at the next start of SwarmAI, once these {{count}} worktrees in the old folder are gone:",
       "nextStart": "The new folder takes effect at the next start of SwarmAI."
     },
-    "inplace": {
-      "parent": "Parent folder (optional)",
-      "marker": "Marker path",
-      "parentRow": "Parent folder, row {{n}}",
-      "parentPlaceholder": "optional",
-      "markerRow": "Marker path, row {{n}}",
-      "markerPlaceholder": "../../workspace.cfg",
-      "remove": "Remove",
-      "removeRow": "Remove row {{n}}",
-      "rowProblem": "Row {{n}}: {{why}}",
-      "add": "Add",
-      "save": "Save",
-      "saved": "Saved",
-      "error": "Could not save the markers",
-      "empty": "No markers: every pipeline run works in its own worktree."
-    },
     "human": {
       "title": "Human settings",
       "intro": "Only you can change these. SwarmAI's agents read them but can never change them: they decide what SwarmAI may do on your behalf.",
@@ -1338,20 +1322,12 @@
       "loadError": "Could not read your settings.",
       "isDefault": "Default",
       "fromToolkit": "From your internal toolkit",
-      "change": "Change",
-      "save": "Save",
-      "cancel": "Cancel",
-      "fileNote": "Set {{key}} in {{file}} yourself; no button changes it.",
       "groupProblem": "Part of this group could not be read: {{why}}",
       "noRepositories": "No repository is bound to a Brain or known to SHIP yet.",
       "group": {
         "delivery": {
           "title": "Delivery and push",
-          "description": "Per repository: whether SwarmAI sends landed work on its own, and how."
-        },
-        "running": {
-          "title": "Running work",
-          "description": "Where internal repositories come from and how a pipeline run edits them."
+          "description": "Whether SwarmAI sends a repository's landed work on its own: the rule most repositories follow, and the ones that differ."
         },
         "hives": {
           "title": "Hives",
@@ -1363,7 +1339,7 @@
         },
         "bots": {
           "title": "Bots",
-          "description": "What each Bot may do on its own, which Brains a Bot may bring along, and whether SwarmAI shows in a Brain's repositories."
+          "description": "What each Bot may do on its own, and which Brains a Bot may bring along."
         },
         "inbox": {
           "title": "Inbox",
@@ -1372,56 +1348,39 @@
       },
       "row": {
         "ship_grant": "Sends on its own",
-        "ci_command": "CI reader",
-        "delivery": "Delivered by",
-        "internal_toolkit_dir": "Internal toolkit",
-        "toolkit_profiles": "Internal code hosts",
-        "worktree_inplace_markers": "Edited in place",
         "hive_elastic_standby": "Elastic Workers ready",
         "hive_elastic_account": "Elastic Workers account",
-        "hive_agentcore_image": "Elastic Workers image",
         "hive_fleet": "Resident Hives",
         "ssh_machine": "Takes",
         "aws_account": "Account",
         "bot_policy": "On its own",
         "bot_paused": "State",
         "brain_visibility": "Brains a Bot may share",
-        "inbox_source": "Read",
-        "brain_harness": "Hide SwarmAI from this Brain's repositories"
+        "inbox_source": "Read"
       },
       "grant": {
         "auto": "Yes, after its checks",
         "off": "No",
         "fromToolkit": "Default from your internal toolkit: sent as a code review its reviewers approve.",
-        "switch": "Send {{name}} on its own"
-      },
-      "ci": {
-        "githubActions": "GitHub Actions",
-        "placeholder": "Command that reads CI (empty: GitHub Actions)"
-      },
-      "delivery": {
-        "push": "git push",
-        "command": "A code review",
-        "invalid": "Nothing: the setting cannot be used",
-        "invalidWhy": "SwarmAI delivers nothing until this is fixed: {{why}}",
-        "fromToolkit": "Commands from your internal toolkit.",
-        "person": "Set by you for this repository; it wins over the toolkit.",
-        "useToolkit": "Use the toolkit's delivery"
+        "switch": "Send {{name}} on its own",
+        "rule_one": "{{count}} repository: {{grant}}",
+        "rule_other": "{{count}} repositories: {{grant}}",
+        "ruleAuto": "SwarmAI delivers on its own",
+        "ruleOff": "SwarmAI does not deliver on its own",
+        "byToolkit": "set by your internal toolkit",
+        "byPerson": "set by you",
+        "byDefault": "the default",
+        "showRule_one": "Show it",
+        "showRule_other": "Show the {{count}}",
+        "hideRule": "Hide them",
+        "differ_one": "{{count}} repository differs from this:",
+        "differ_other": "{{count}} repositories differ from this:"
       },
       "visibility": {
         "label": "Who a Bot may bring {{brain}} to",
         "ownerOnly": "Only you",
         "internalOk": "You and people inside your organisation",
         "description": "A Bot answering someone other than you uses only the Brains marked for people in your organisation."
-      },
-      "toolkit": {
-        "installed": "installed",
-        "notInstalled": "not installed",
-        "noProfiles": "None declared",
-        "delivers": "delivered as a code review",
-        "noDelivery": "no delivery declared",
-        "inPlace": "edited in place",
-        "filesNote": "Declared by the files in {{file}}, which only you edit."
       },
       "on": {
         "hive_elastic_standby": "On",
@@ -1434,8 +1393,7 @@
         "inbox_source": "No"
       },
       "elastic": {
-        "noAccount": "The connected account",
-        "releasedImage": "The released image"
+        "noAccount": "The connected account"
       },
       "fleet": {
         "count_one": "Keep {{count}} Hive",
@@ -1459,22 +1417,30 @@
         "swarm-out-settings": "Open in Swarm Out",
         "aws-account": "Open the AWS account",
         "bot-settings": "Open the Bot's settings"
-      },
-      "markers": {
-        "note": "For a folder layout your toolkit does not declare. A repository on an internal code host needs nothing here."
-      },
-      "harness": {
-        "hide": "Hide SwarmAI from this Brain's repositories",
-        "switch": "Hide SwarmAI from the repositories of {{brain}}",
-        "description": "Hidden: what SwarmAI writes in the repositories a Brain binds carries no SwarmAI sign-off, names or trailers, and a delivery that still carries them is held."
-      },
-      "brains": {
-        "title": "Your Brains"
       }
     },
     "accent": {
       "title": "Accent Color",
       "description": "Personalize the primary color used across buttons, links, and highlights."
+    },
+    "inplace": {
+      "parent": "Parent folder (optional)",
+      "marker": "Marker path",
+      "parentRow": "Parent folder, row {{n}}",
+      "parentPlaceholder": "optional",
+      "markerRow": "Marker path, row {{n}}",
+      "markerPlaceholder": "../../workspace.cfg",
+      "remove": "Remove",
+      "removeRow": "Remove row {{n}}",
+      "rowProblem": "Row {{n}}: {{why}}",
+      "add": "Add",
+      "save": "Save",
+      "saved": "Saved",
+      "error": "Could not save the markers",
+      "empty": "No markers: every pipeline run works in its own worktree.",
+      "title": "In-place editing",
+      "description": "Repositories that match a marker are edited in place by a pipeline run, not in their own worktree. Use it for a build system's workspace that a run cannot copy.",
+      "loadError": "Could not read the current markers"
     }
   },
   "canvas": {
@@ -7109,6 +7075,12 @@
     "onState": "Ships automatically, after its checks",
     "fromToolkit": "sent as a code review (your internal toolkit)",
     "decide": "Decide in Human settings",
-    "change": "Change in Human settings"
+    "change": "Change in Human settings",
+    "ciChange": "Change",
+    "save": "Save",
+    "cancel": "Cancel",
+    "useToolkit": "Use the toolkit's delivery",
+    "deliveryPerson": "Delivery set by you for this repository; it wins over your internal toolkit.",
+    "ciPlaceholder": "Command that reads CI (empty: GitHub Actions)"
   }
 }

@@ -204,14 +204,24 @@ class BindingsDoc(BaseModel):
     #: the reviewers of every binding whose delivery contract names none
     #: (``DeliveryContract.reviewers``)
     default_reviewers: Optional[list[str]] = None
-    # (no ``attribution`` key: whether SwarmAI shows in a Brain's repositories is the
-    # person's harness setting, core/bots/store ``brain_harness``; an older bindings.yaml
-    # that still says ``attribution:`` loads, the key ignored as every unknown key is)
+    #: ``swarm`` (default): commits SwarmAI writes in this Brain's repositories carry its
+    #: attribution (the Swarm co-author line, the landings' ``Hive-Dispatch`` /
+    #: ``Agent-Run`` trailers). ``none``: they carry none of it (``core/repo_attribution``,
+    #: design 2026-12-15-brain-attribution-off); ownership is then read from the local
+    #: reflog stamps
+    attribution: Literal["swarm", "none"] = "swarm"
 
     @field_validator("default_reviewers", mode="before")
     @classmethod
     def _default_reviewers(cls, v: object) -> Optional[list[str]]:
         return _reviewer_list(v)
+
+    @field_validator("attribution", mode="before")
+    @classmethod
+    def _attribution(cls, v: object) -> object:
+        # an empty ``attribution:`` is the default; any other value but the two is refused
+        # (YAML reads ``off`` / ``no`` as a boolean: refused too, never taken as none)
+        return "swarm" if v is None else v
 
 
 @dataclass

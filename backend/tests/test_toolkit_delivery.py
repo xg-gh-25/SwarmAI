@@ -392,6 +392,16 @@ def test_the_person_can_hand_a_repository_back_to_the_toolkit(repo, kit):
     assert ship_policy.ship_grant(repo) == "auto" and ship_policy.grant_source(repo) == "toolkit"
 
 
+def test_ship_status_says_when_the_persons_delivery_hides_the_toolkits(repo, kit):
+    from core import ship_engine
+    st = ship_engine.status(repo)
+    assert st["delivery_source"] == "toolkit" and st["delivery_toolkit"] is True
+    ship_policy.set_delivery(PERSON, repo, "push")
+    st = ship_engine.status(repo)
+    assert st["delivery_source"] == "person" and st["delivery_toolkit"] is True
+    assert st["delivery"] == {"method": "push"}
+
+
 def test_clearing_with_nothing_set_writes_nothing(repo, kit):
     assert ship_policy.set_delivery(PERSON, repo, "default") == {}
     assert not ship_policy.policy_path().exists()             # no file made for nothing

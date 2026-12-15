@@ -63,7 +63,7 @@ def _sha(text: str) -> str:
 # ── ids ──────────────────────────────────────────────────────────────────────
 
 def test_the_route_words_are_not_bot_ids():
-    for word in ("inputs", "templates", "brain-visibility", "brain-harness"):
+    for word in ("inputs", "templates", "brain-visibility"):
         assert not valid_bot_id(word), word
     assert valid_bot_id("inbox") and valid_bot_id("inputs-bot")
 
