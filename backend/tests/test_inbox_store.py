@@ -166,3 +166,23 @@ async def test_delete_source_removes_its_rows_and_waits_for_a_send():
     assert await db.inbox_get_send(reserved["id"]) is None
     assert await store.delete_source_rows("s1") == {"items": 1, "drafts": 0, "sends": 0}
     assert await db.inbox_get_source("s1") is None and await db.inbox_get_item(item) is None
+
+
+def test_a_stored_mail_row_with_mojibake_is_shown_repaired_and_left_stored():
+    from dataclasses import replace
+
+    mojibake = "开发者你好，中文".encode("utf-8").replace(b"\xad", b"").decode("latin-1")
+    title = "关于报销".encode("gbk").decode("latin-1")
+    message = replace(fx.msg("e1"), thread=fx.ref(1, "mail"), text=mojibake, title=title)
+    row = store.message_to_item_row("s1", message, Lane.REPLY, None)
+    assert row["excerpt"] == mojibake, "the row is stored as the source gave it"
+    out = store.item_out(row)
+    assert (out["excerpt"], out["ask"]) == ("开发者你好，中文", "关于报销")
+    assert store.item_message(row).text == "开发者你好，中文" and store.item_message(row).title == "关于报销"
+    assert row["excerpt"] == mojibake and row["title"] == title, "the stored row is not changed"
+    no_title = store.item_out({**row, "title": ""})
+    assert no_title["ask"] == "开发者你好，中文", "ask made from the excerpt is repaired too"
+    assert store.item_out({**row, "source_kind": "slack"})["excerpt"] == mojibake, "only mail rows"
+    clean = {**row, "excerpt": "café résumé", "title": "Budget"}
+    assert store.item_out(clean)["excerpt"] == "café résumé"
+    assert store.item_out({**row, "excerpt": out["excerpt"]})["excerpt"] == out["excerpt"], "idempotent"

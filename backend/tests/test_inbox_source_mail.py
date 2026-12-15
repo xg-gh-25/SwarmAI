@@ -383,7 +383,36 @@ async def test_a_body_read_as_latin1_is_repaired_and_the_sent_reply_is_found():
     assert thread.messages[-1].text == sent
 
 
+def _lossy(text: str, encoding: str) -> str:
+    """``_as_latin1`` the way aws-outlook-mcp really returns it: every byte 0xAD (U+00AD, a
+    soft hyphen in Latin-1) dropped, and each ``|`` a real no-break space (``&nbsp;``)."""
+    return "\xa0".join(part.encode(encoding).replace(b"\xad", b"").decode("latin-1")
+                        for part in text.split("|"))
+
+
+_UTF8_CN = "开发者你好！在新系列的首集视频中，我们还将陆续推出四集视频，敬请关注。"  # 中 续: e4 b8 ad, e7 bb ad
+_GBK_CN = "我的报销已经审批并支付，原来的组判断不变。"  # 经 原: be ad, d4 ad
+
+
 @pytest.mark.parametrize("body, expected", [
+    # the 0xAD of 中 and 续 lost (measured on an Apple Developer mail)
+    (_lossy(_UTF8_CN, "utf-8"), _UTF8_CN),
+    # lost 0xAD next to real no-break spaces; 策 (e7 ad 96) then an &nbsp; reads e7 96 a0
+    (_lossy("了解中文 2026 年 App|Store|大奖。隐私政策| |条款", "utf-8"),
+     "了解中文 2026 年 App\xa0Store\xa0大奖。隐私政策\xa0 \xa0条款"),
+    # Windows-1252 punctuation read as Latin-1: I\x92m
+    ("On behalf of the team, I\x92m delighted \x96 we\x92re \x93ready\x94\x85 now.",
+     "On behalf of the team, I’m delighted – we’re “ready”… now."),
+    # GBK with lost 0xAD and an &nbsp;, the shape the strict GB18030 decode refused
+    (_lossy(f"Hi all,\n\n{_GBK_CN}|时间点我没记错吧？", "gbk"), f"Hi all,\n\n{_GBK_CN}\xa0时间点我没记错吧？"),
+    # GBK whose 皺 (b0 99) holds a byte Windows-1252 reads as ™: still Chinese
+    (_as_latin1("他皺眉说：我们都看到了。", "gbk"), "他皺眉说：我们都看到了。"),
+    # Big5 English punctuation with an &nbsp; (read as GB18030 it gave ˇ and private use)
+    (_lossy("This week’s meeting runs 9–11 AM PT. We’ll|cover it.", "cp950"),
+     "This week’s meeting runs 9–11 AM PT. We’ll\xa0cover it."),
+    ("café résumé, naïve Ångström", "café résumé, naïve Ångström"),
+    ("SÃO PAULO, Ãgua e Ã", "SÃO PAULO, Ãgua e Ã"),  # Ã (c3) is a UTF-8 lead: no 0xAD put back
+    ("中文，已经上线 café", "中文，已经上线 café"),
     (_as_latin1("王小刚 南京", "utf-8"), "王小刚 南京"),
     (_as_latin1("携手一载，感恩相伴！", "gbk"), "携手一载，感恩相伴！"),
     ("élève à Paris, café crème", "élève à Paris, café crème"),  # real Latin-1 text stays

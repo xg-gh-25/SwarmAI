@@ -16,6 +16,9 @@ Rules this module keeps:
   ``feed``): its cursor and health live in ``inbox_sources``; the feeds it pulls are read
   from ``Services/swarm-jobs/config.yaml`` ``feeds:`` (``jobs.config_io``) each time the
   source is opened, so a feed edit applies at the next pull.
+- **Mail text is repaired on read.** ``item_out`` and ``item_message`` show a mail item's
+  title and excerpt through ``mojibake.undo_latin1`` (bytes the mail server read as
+  Latin-1); the stored row is never rewritten.
 - **Times** are UTC ISO-8601 strings of one width (``ts``), so a string comparison in SQL is
   a time comparison.
 
@@ -71,6 +74,7 @@ from core.inbox.models import (
     SourceHealth,
     ThreadRef,
 )
+from core.inbox.mojibake import undo_latin1
 from core.inbox.sources import base as sources_base
 
 logger = logging.getLogger(__name__)
@@ -351,8 +355,23 @@ async def rekey_threads() -> int:
     return changed
 
 
+def _repaired(row: dict) -> dict:
+    """A mail row with its title and excerpt decoded again when their bytes were read as
+    Latin-1 (``core/inbox/mojibake.py``). Rows stored before a repair are not refetched, so
+    it is applied on read; it changes nothing in clean text and nothing in the database."""
+    if row.get("source_kind") != "mail":
+        return row
+    title, excerpt = row.get("title"), row.get("excerpt")
+    fixed_title = undo_latin1(title) if title else title
+    fixed_excerpt = undo_latin1(excerpt) if excerpt else excerpt
+    if fixed_title == title and fixed_excerpt == excerpt:
+        return row
+    return {**row, "title": fixed_title, "excerpt": fixed_excerpt}
+
+
 def item_message(row: dict) -> Message:
     """The stored part of an item as a ``Message`` (the excerpt, not the full text)."""
+    row = _repaired(row)
     meta = json.loads(row.get("meta") or "{}")
     return Message(
         external_id=row["external_id"], thread=ref_from_json(row["thread_ref"]),
@@ -375,7 +394,9 @@ def _where(row: dict, meta: dict) -> str:
 
 
 def item_out(row: dict) -> dict:
-    """An item as ``schemas.inbox.ItemOut`` fields."""
+    """An item as ``schemas.inbox.ItemOut`` fields (a mail item's title and excerpt, and
+    the ``ask`` made from them, repaired as in ``_repaired``)."""
+    row = _repaired(row)
     meta = json.loads(row.get("meta") or "{}")
     received = parse_ts(row["received_at"]) or now()
     ask = row["reason"] or row["title"] or " ".join((row["excerpt"] or "").split())[:120]
