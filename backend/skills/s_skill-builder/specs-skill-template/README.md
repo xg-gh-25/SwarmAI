@@ -62,4 +62,3 @@ Choose the right structure based on skill complexity:
 - **[skill-builder/SCORING.md](../SCORING.md)** -- Full scoring rubrics
 - **[skill-builder/TEMPLATES.md](../TEMPLATES.md)** -- SKILL.md templates
 - **[skill-builder/CHECKLIST.md](../CHECKLIST.md)** -- Validation checklist
-- **[annual-review-feedback spec](../.swarm-ai/specs/annual-review-feedback/)** -- Real example

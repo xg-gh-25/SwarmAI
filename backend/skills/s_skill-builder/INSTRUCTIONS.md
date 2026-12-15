@@ -7,7 +7,7 @@ Create, evaluate, and improve Agent skills to production quality.
 | Mode | When to Use | Starting Step |
 |------|-------------|---------------|
 | **Create** | Building a new skill from scratch | Step 1 |
-| **Evaluate** | Scoring an existing skill | Step 4 |
+| **Evaluate** | Scoring an existing skill | Step 6 |
 | **Improve** | Closing the gaps an evaluation found | Step 6, then Step 7 |
 
 ## Skill Files
