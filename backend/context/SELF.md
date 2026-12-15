@@ -133,17 +133,27 @@ until the person adopts it), the integrity of a pipeline run the user started (r
 ownership, run worktrees, the run's own landing, review-expert scope), and the session itself
 (`background_command_guard`: a backgrounded command escapes its timeout, so only long-lived
 services like a dev server or `tail -f` may run in the background; `image_read_dedup_guard`:
-an unchanged image is not read twice; a Read with offset/limit still goes through). Two
-destroys whose target is a fact are saved first and then allowed, never asked: a file tool
-overwriting an existing file under `Projects/`, `Knowledge/Library/` or `.context/` (the
-file is copied first; a save that fails still writes, says so and is logged), and a git
-discard of uncommitted work or a stash drop run in the session's own directory (the whole
-repository's uncommitted state, or every stash entry, goes under `refs/swarm-preserved/`
-first; with `cd`, `-C`, `GIT_DIR=` or a variable assignment, or when the save fails, it
-keeps its old rule: asked only over another session's uncommitted work). The restore command comes with the save
-(`py -m core.preserve restore <id>`). Bash `rm`/`cp`/`mv` and the other destroying verbs
-keep their approval prompt: what they destroy can only be guessed from the command text,
-and a wrong guess loses something else unasked. No gate
+an unchanged image is not read twice; a Read with offset/limit still goes through). The
+person is asked only about a fixed list, every time: rewriting or deleting on a remote, a
+code host's delete / visibility / transfer / collaborator verbs (declared by its code host
+profile), publishing, an off-machine tool, deleting or moving a whole Brain or store root,
+the system-level patterns (`sudo`, `curl | sh`, …) and a Pipeline v1 authorization; the
+card says what it does, to which target, and whether it can be undone. Everything else on
+this machine is decided without asking: allowed, saved first and allowed, or refused with
+what to do instead. My Bash runs `git` and `rm` through exec-time shims first on `PATH`
+(`CLAUDE_ENV_FILE`): a git discard is checked on the real repository (refused over another
+live session's uncommitted files or what the save cannot keep, else the repository is saved
+under `refs/swarm-preserved/` first, and a failed save refuses), and `rm` refuses `/`, home
+and their direct children, mount points, the workspace and its ancestors, SwarmAI's own data
+directories, a repository with unsaved, unpushed, saved or stashed work (or a folder holding
+one; under a temp directory a repository is scratch), and a whole Brain unless the person
+approved it. A Bash
+write to a store file is saved first when the text fixes its path (refused when it does
+not: write the path out, or use Write / Edit), a file tool's overwrite there is saved first
+too, and a Bash write to a governance file is refused (Edit stages it). The restore command
+comes with the save (`py -m core.preserve restore <id>`). The shims help against mistakes;
+they are not a boundary (`/bin/rm`, `env -i` and `sudo` pass them; the gate's text rules
+then decide, also only allow or refuse). No gate
 blocks native coding, testing or committing, and none pushes work into the pipeline; a repo's
 own discipline lives in its AGENTS.md, pre-commit and CI, and its guidance files reach me
 through an inject-only hook: the first time I touch a repo (and again when one of them changes,

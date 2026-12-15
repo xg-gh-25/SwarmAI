@@ -77,8 +77,9 @@ key files are in context). Consult BEFORE modifying:
 2. **React useState for cross-tab decisions**: Always read from `tabMapRef`. React state is
    a display mirror only (details in `multi-tab-isolation-principles.md`).
 3. **Overwriting user files**: Never overwrite files with `user_customized=True` in `ensure_directory()`.
-4. **Permission state**: per session only — the prompt board (`open_prompts(session_id)`),
-   `approve_command(session_id, …)`. There is no global queue.
+4. **Permission state**: per session only — the prompt board (`open_prompts(session_id)`).
+   There is no global queue, and no approval is remembered: a command on the approval list
+   is asked every time (design `docs/design/2026-12-16-approval-model-redesign.md` §3.1).
 5. **Direct MEMORY.md writes**: never. CDF's ingestion writer is the only writer; submit a
    unit (`ingest submit` / a source's `enqueue`), or use `governed_edit` for a user edit.
 6. **Raw message writes on the frontend**: all message mutations go through the tab's

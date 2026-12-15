@@ -60,14 +60,21 @@ _PATTERN_CLASS = {
     "wget *|sh*": REMOTE_CODE,
 }
 
+#: the dangerous-command gate's named rules. Only the approval list of design
+#: 2026-12-16-approval-model-redesign §3.1 still waits on anyone (``irreversible_external``,
+#: ``publish``, ``store_root``, ``v1_authorization``, the patterns); the rm / discard /
+#: store-file rules are decided by the gate itself now and never post a wait, and stay
+#: here only so a wait an older Hive posts is still classed.
 _RULE_CLASS = {
     "rm_unresolved_target": HIVE_LOCAL,
     "discard_foreign_uncommitted": HIVE_LOCAL,
     "discard_unchecked": HIVE_LOCAL,
     "v1_authorization": RUN_AUTHORIZATION,
     "reserved_action": OFF_MACHINE,
+    "publish": OFF_MACHINE,
     "irreversible_external": IRREVERSIBLE_EXTERNAL,
     "irreplaceable_store": DESTRUCTIVE_DATA,
+    "store_root": DESTRUCTIVE_DATA,
 }
 
 

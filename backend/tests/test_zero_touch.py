@@ -105,9 +105,11 @@ def test_z1_a_brain_with_no_name_and_no_answers_is_ready(tmp_path):
 # ── Z2: every wait a dispatched task posts is the dispatching agent's ────────
 
 def test_z2_every_wait_on_a_dispatched_task_is_the_dispatching_agents():
-    """A command the danger rules match either is denied at once or waits with a class
+    """A command on the approval list either is denied at once or waits with a class
     the dispatching agent answers for (design 2026-10-31-hive-approvals §2.2); a
-    question is the agent's too. None is posted for the person."""
+    question is the agent's too. None is posted for the person. A recursive rm is not on
+    the list (design 2026-12-16-approval-model-redesign §4): the gate decides it, never
+    a wait."""
     from core import approval_class
     commands = ("rm -rf ~/", "chmod 777 build/out", "kill -9 4242", "sudo rm -rf /tmp/x",
                 "gh repo edit x/y --visibility private", "git push --force origin x",
@@ -116,14 +118,17 @@ def test_z2_every_wait_on_a_dispatched_task_is_the_dispatching_agents():
     for command in commands:
         pm = _PM(decision="deny")
         out = _bash(create_dangerous_command_gate(_ctx(PIN), "s-pa", pm, True), command)
+        reason = (out.get("hookSpecificOutput") or {}).get("permissionDecisionReason", "")
         if pm.asked:
             posted.append(command)
             assert pm.asked[0]["approval_class"] in approval_class.HOST_CLASSES, command
+        elif command == "rm -rf ~/":
+            assert "[rule: rm_unresolved_target]" in reason
         else:
             assert out["hookSpecificOutput"]["permissionDecision"] == "deny", command
-            assert "nobody is asked" in out["hookSpecificOutput"]["permissionDecisionReason"]
+            assert "nobody is asked" in reason
     # the Hive's own workspace stays the agent's; the rest is denied
-    assert set(posted) == {"rm -rf ~/", "chmod 777 build/out", "kill -9 4242"}
+    assert set(posted) == {"chmod 777 build/out", "kill -9 4242"}
 
 
 # ── Z3 / Z4: a dispatched task waits for nobody ─────────────────────────────
@@ -131,16 +136,16 @@ def test_z2_every_wait_on_a_dispatched_task_is_the_dispatching_agents():
 def test_z3_reserved_actions_are_denied_without_a_wait():
     for action, command in (("push", "git push origin main"), ("open_pr", "gh pr create --fill"),
                             ("publish_release", "npm publish"), ("push", "git push --force origin x")):
-        pm = _PM(decision="approve", cached=True)
+        pm = _PM(decision="approve")
         gate = create_dangerous_command_gate(_ctx(PIN), "s-pa", pm, True)
         out = _bash(gate, command)
         assert out["hookSpecificOutput"]["permissionDecision"] == "deny", command
-        assert pm.asked == [] and pm.approved == []
+        assert pm.asked == []
 
 
 def test_z4_dangerous_commands_on_a_work_order_are_denied(monkeypatch):
     for command in ("gh repo edit x/y --visibility private", "sudo rm -rf /tmp/x"):
-        pm = _PM(decision="approve", cached=True)
+        pm = _PM(decision="approve")
         out = _bash(create_dangerous_command_gate(_ctx(PIN), "s-pa", pm, True), command)
         assert out["hookSpecificOutput"]["permissionDecision"] == "deny", command
         assert "nobody is asked" in out["hookSpecificOutput"]["permissionDecisionReason"]

@@ -19,7 +19,8 @@ import time
 
 import pytest
 
-STORE_RM = "rm ~/.swarm-ai/SwarmWS/Projects/X/y"
+#: on the approval list (design 2026-12-16 §3.1 item 6): deleting a whole Brain
+STORE_RM = "rm -rf Projects/X"
 
 
 @pytest.fixture
@@ -77,7 +78,7 @@ def test_dispatched_task_denial_is_not_a_prompt(log, monkeypatch):
     out = _call(_gate(), STORE_RM)
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
     row = _rows(log)[0]
-    assert row["decision"] == "deny" and row["rule"] == "irreplaceable_store"
+    assert row["decision"] == "deny" and row["rule"] == "store_root"
     assert row["source"] == "dispatched_task" and row["decided_by"] == "gate"
     assert row["prompted"] is False
 

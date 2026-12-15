@@ -204,7 +204,6 @@ async def test_pre_compact_hook_reads_trigger_from_dict_input():
     from core.hook_builder import build_hooks
 
     pm = MagicMock()
-    pm.is_command_approved = MagicMock(return_value=False)
     ctx: dict = {"sdk_session_id": "s"}
     hooks, _, _ = await build_hooks(
         agent_config={"enable_tool_logging": False, "global_user_mode": True},

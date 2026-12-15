@@ -9,7 +9,7 @@ Public symbols
 - ``create_pre_tool_logger``                 — factory: logs every tool invocation + durable SEL audit
 - ``DEFAULT_DANGEROUS_PATTERNS``             — default glob patterns for dangerous commands
 - ``load_dangerous_patterns``                — the defaults plus the user's own patterns from ~/.swarm-ai/dangerous_commands.json
-- ``create_dangerous_command_gate``          — single PreToolUse gate for Bash commands
+- ``create_dangerous_command_gate``          — single PreToolUse gate for Bash commands: asks only the fixed approval list, decides the rest itself
 - ``create_file_access_permission_handler``  — workspace file-path sandbox
 - ``create_skill_access_checker``            — skill allow-list enforcement
 - ``create_session_link_gate``               — deny removing/overriding SWARM_APP_SESSION_ID (run↔session link) and SWARM_TURN_ID (a landing's turn)
@@ -32,6 +32,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -297,6 +298,9 @@ def _strip_wrappers(tokens: list[str]) -> list[str]:
     options in front of the command."""
     while tokens:
         t = tokens[0]
+        if "/" in t and os.path.basename(t) in _WRAPPER_VALUE_OPTS.keys() | _WRAPPERS_DURATION:
+            t = os.path.basename(t)          # a wrapper by its path: `/usr/bin/env git …`
+            tokens = [t, *tokens[1:]]
         if "=" in t and t.split("=", 1)[0].replace("_", "").isalnum() and not t.startswith("-"):
             tokens = tokens[1:]
             continue
@@ -656,13 +660,20 @@ def _rm_cd_target(seg: list[str]) -> "str | None":
     return _plain_abs_dir(args[0])
 
 
+def _script_cwd(command: str, segments: "list[list[str]]", cwd: str) -> str:
+    """The directory a script *command* hands to another shell runs in, as far as the text
+    shows: *cwd* while no segment of *command* changes directory, else "" (unknown)."""
+    return "" if any(_rm_cd_target(s) is not None for s in segments) else cwd
+
+
 def _dangerous_rm_segment(command: str, _depth: int = 0, cwd: str = "") -> "str | None":
     """The recursive ``rm`` of *command* that is dangerous (its words joined), or None.
-    Fail-closed.
+    Fail-closed. The text fallback for a recursive rm the exec-time rm shim does not see
+    (core/exec_shims; dangerous_command_gate refuses what this returns, with the way
+    through, and asks nobody: design 2026-12-16-approval-model-redesign §3.2).
 
-    Replaces the blanket ``rm -rf *`` glob (fix #3), which forced an approval
-    prompt on every recursive rm — including harmless temp cleanups like
-    ``rm -rf /tmp/build``.
+    Replaced the blanket ``rm -rf *`` glob (fix #3), which caught every recursive rm,
+    including harmless temp cleanups like ``rm -rf /tmp/build``.
 
     Rules:
     - Only ``rm`` invocations with BOTH recursive and force flags (``-rf`` /
@@ -693,7 +704,7 @@ def _dangerous_rm_segment(command: str, _depth: int = 0, cwd: str = "") -> "str 
     if segments is None:
         # Unparseable (unbalanced quotes) → cannot prove safe → fail closed,
         # but only if an rm command is visible in it.
-        m = re.search(r"(?:^|[;&|(\n]\s*)((?:sudo\s+)?rm\s[^\n;&|]*)", command)
+        m = re.search(r"(?:^|[;&|(\n]\s*)((?:sudo\s+)?(?:\S*/)?rm\s[^\n;&|]*)", command)
         return m.group(1).strip() if m else None
     cur = _plain_abs_dir(cwd)
     stack: list[str] = []
@@ -715,16 +726,18 @@ def _dangerous_rm_segment(command: str, _depth: int = 0, cwd: str = "") -> "str 
         tokens = _command_words(seg)
         if _rm_segment_is_dangerous(tokens, cur, known):
             return " ".join(seg)
-        if tokens and tokens[0] == "rm" and i + 1 < len(seps) \
+        if tokens and os.path.basename(tokens[0]) == "rm" and i + 1 < len(seps) \
                 and seps[i + 1].startswith("("):
             # `rm x(…)`: no shell runs that as written except zsh, where `(…)` after a
             # word is a glob qualifier (`/tmp/a/b(:h:h:h)` is `/`): not provable
             return " ".join(seg)
         pending = _rm_cd_target(_subst_seg(seg, known))
-    # A script handed to another shell (`sh -c '...'`, `bash <<EOF`) is judged too.
+    # A script handed to another shell (`sh -c '...'`, `bash <<EOF`) is judged too, in the
+    # same directory when nothing before changed it
     if _depth < 2:
+        inner = _script_cwd(command, segments, cwd)
         for s in _inner_shell_scripts(command, segments):
-            hit = _dangerous_rm_segment(s, _depth + 1)
+            hit = _dangerous_rm_segment(s, _depth + 1, cwd=inner)
             if hit is not None:
                 return hit
     return None
@@ -774,7 +787,7 @@ def _rm_segment_is_dangerous(tokens: list[str], cur: str = "",
     """``_is_dangerous_rm`` for ONE simple command (already segmented). *cur* is the
     directory it runs in ("" = unknown); *known* the variables the command pins
     (_known_vars), a literal substituted, a mktemp directory a temp directory."""
-    if not tokens or tokens[0] != "rm":
+    if not tokens or os.path.basename(tokens[0]) != "rm":
         return False
     known = known or {}
 
@@ -827,24 +840,6 @@ def _rm_segment_is_dangerous(tokens: list[str], cur: str = "",
         # root, home, relative paths, globs, unknown absolute → dangerous.
         return True
     return False
-
-
-# Raw-text destructive signatures, used ONLY as the fail-closed fallback when
-# shlex cannot tokenize a command (e.g. an apostrophe in a comment). Matching
-# the bare word "git"/"gh" here was too broad — it gated read-only `git log`
-# whenever a script comment contained an apostrophe. These regexes look for an
-# actually-destructive verb/flag in the raw string instead.
-_IRREVERSIBLE_FALLBACK_RE = re.compile(
-    # forced / deleting / history-rewriting push
-    r"git\s+push\b[^\n;|&]*?(?:--force|--force-with-lease|--delete|--mirror|--prune|\s-\w*[fd])"
-    # gh <noun> delete / delete-asset
-    r"|gh\s+\S+\s+delete(?:-asset)?\b"
-    # gh repo edit … --visibility (clears stars, irreversible — C041)
-    r"|gh\s+repo\s+edit\b[^\n;|&]*?--visibility"
-    # gh api destructive REST method or visibility field
-    r"|gh\s+api\b[^\n;|&]*?(?:-X\s*(?:DELETE|PATCH|PUT)|--method[ =]\s*(?:DELETE|PATCH|PUT)|visibility=)",
-    re.IGNORECASE,
-)
 
 
 # THIS v1 authorization command was approved for THIS tool call (one use): when, and
@@ -1032,72 +1027,101 @@ def _is_v1_land_request(command: str) -> bool:
         if len(values) == 1 and values[0]:
             return True
     return False
-def _is_irreversible_external_op(command: str) -> bool:
-    """Fail-closed predicate: is this an IRREVERSIBLE destructive EXTERNAL op?
 
-    C041 (2026-06-27): an inference-driven ``gh repo edit … --visibility private``
-    on the public product repo wiped 209 GitHub stars — irreversible, no undo. The
-    ``dangerous_command_gate`` had zero coverage for external ops (it guarded only
-    local ``rm -rf`` + a glob list). This predicate flags the irreversible-external
-    class so the SAME approval/auto-deny flow blocks them pending an explicit
-    sign-off — never on inference alone.
 
-    Token-aware (``shlex``), NOT glob: a glob cannot distinguish ``git push origin
-    :branch`` (delete) from ``src:dst`` (normal), ``-f`` from a ``feature-f*`` branch
-    name, or ``--force-with-lease`` from a safe push (skeptic-proven, run_73a54e70).
-
-    Flags True for:
-    - ``gh repo edit … --visibility[=…]`` (visibility toggle clears stars)
-    - ``gh repo delete …`` / ``gh release delete …``
-    - ``git push`` with force (``--force``, ``--force-with-lease``, ``-f`` incl.
-      bundled short flags like ``-uf``) — all rewrite remote history
-    - ``git push`` remote-branch delete (``--delete``/``-d`` flag, OR a colon-refspec
-      ``:branch`` with an empty left side)
-
-    Non-gh / non-git-push commands always return False (other patterns judge
-    those). Unparseable (shlex ValueError) on a command mentioning gh/git → True
-    (fail closed). Everything else under gh/git push that is not in the
-    irreversible set → False (safe daily ops are not blocked).
-
-    Gate-2 hardened (run_73a54e70) against: git global flags shifting the
-    subcommand (``git -C p push -f``), ``+refspec`` force push, ``--mirror``/
-    ``--prune`` ref-deleters, the ``gh api`` REST equivalent of the visibility
-    toggle, env-var prefixes (``GH_TOKEN=x gh repo delete``), other destructive
-    gh verbs (``secret delete``, ``delete-asset``), and ops chained after a
-    benign command (``git status && git push -f``) including newline-separated.
-
-    ACCEPTED RESIDUALS (Gate-2 2nd pass, LOW — documented not hidden, same posture
-    as the pytest recogniser's indirect-invocation leak): a wrapper that takes
-    its own argument (``nice -n 10 gh repo delete``, ``timeout 5 gh …``) and
-    subshell/command-substitution grouping (``(git push -f)``, ``$(git push -f)``)
-    are NOT recognized — they need a real shell parser. The fail-closed
-    ``mentions_target`` arm only catches UNPARSEABLE input; these parse cleanly.
-    """
-    # NOTE: unparseable input (shlex ValueError) is handled in the `except`
-    # below via _IRREVERSIBLE_FALLBACK_RE. We deliberately do NOT fail closed on
-    # the mere presence of "git"/"gh" — that gated benign reads like `git log`
-    # whenever a script comment contained an apostrophe (`Find ws_path's repo`).
-    # shlex does NOT treat ';' as a standalone token unless it is space-padded
-    # (it leaves `status;` glued). Pad bare ';' so segment-splitting sees it —
-    # but NOT a ';' inside quotes (a -m message). Quote-aware pad: only outside
-    # quoted spans. Cheap approach: shlex first, then also split each token on
-    # a trailing/leading ';'. Simpler + correct: pad ';' that is not quoted.
-    # Newlines are shell separators too (multi-line Bash: heredocs, `&&\n`
-    # chains). shlex treats `\n` as plain whitespace, which would fuse a
-    # second-line destructive op into the first line's segment (Gate-2 N1,
-    # a fix-induced bypass — PIT56). Normalize raw newlines to `;` separators
-    # BEFORE tokenizing. A newline inside a quoted message is rare and at worst
-    # splits the (benign) message into two non-destructive segments.
+def _remote_effects(command: str) -> "list[tuple[str, str]]":
+    """``(effect, the segment's words)`` for every segment of *command* that does on a
+    remote what the person approves every time (§3.1 items 1-3, ``_segment_remote_effect``).
+    The command is split twice, and a segment either split finds counts: plainly
+    (``split_segments``, which keeps a ``#`` inside a word) and as the gate splits it
+    (``_gate_shell_segments``, which drops comments and heredoc bodies, so an apostrophe in
+    a comment cannot hide the next line). Neither can split it, or it uses ``$'…'`` quoting
+    (which neither splitter reads) and they found nothing: ``[("unknown", the match)]`` when
+    a declared signature is literally in the text (``_remote_fallback_re``), else []."""
     from core.shell_segments import split_segments
-    segments = split_segments(command)
-    if segments is None:
-        # Unparseable input cannot be tokenized for precise judgment. Fail
-        # closed ONLY when a destructive signature is literally visible in the
-        # raw text — not on the bare presence of "git"/"gh" (PIT: an apostrophe
-        # in a comment, `Find ws_path's git repo`, made shlex choke and flagged
-        # a read-only `git log`).
-        return bool(_IRREVERSIBLE_FALLBACK_RE.search(command))
-    return any(_segment_is_irreversible(seg) for seg in segments)
+    masked = _mask_literal_dollars(command)
+    plain, gated = split_segments(masked), _gate_shell_segments(masked)
+    out: list[tuple[str, str]] = []
+    for seg in (plain or []) + (gated or []):
+        effect = _segment_remote_effect(seg)
+        hit = (effect, " ".join(seg).replace(_LITERAL_DOLLAR, "$")) if effect else None
+        if hit and hit not in out:
+            out.append(hit)
+    if not out and ((plain is None and gated is None) or "$'" in command):
+        # Fail closed ONLY when a destructive signature is literally visible in the raw
+        # text, not on the bare presence of "git"/"gh" (an apostrophe in a comment,
+        # `Find ws_path's git repo`, made shlex choke and flagged a read-only `git log`).
+        m = _remote_fallback_re().search(command)
+        return [("unknown", m.group(0))] if m else []
+    return out
+
+
+#: what ``_mask_literal_dollars`` writes for a ``$`` the shell does not expand
+_LITERAL_DOLLAR = "\ue000"
+
+
+def _mask_literal_dollars(command: str) -> str:
+    """*command* with each ``$`` inside single quotes written as ``_LITERAL_DOLLAR``, the
+    quotes read as the shell reads them (a backslash quotes the next character outside single
+    quotes; a ``#`` that starts a word starts a comment to the end of the line, where quotes
+    do not count), so a ``$`` still in a word after splitting is one the shell expands
+    (``"$Q"``, ``$(cat f)``) and a GraphQL variable in a single-quoted query
+    (``'query($o:String!){…}'``) is not. Only a ``$`` the shell itself keeps is masked, so
+    either splitter may read the result. A heredoc (``<<``) or ``$'…'`` quoting, which this
+    does not read, or unbalanced quotes: *command* as it is."""
+    if "$" not in command or "'" not in command or "<<" in command or "$'" in command:
+        return command
+    out: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+            out.append(_LITERAL_DOLLAR if c == "$" else c)
+        elif c == "\\":
+            out.append(command[i:i + 2])
+            i += 2
+            continue
+        elif quote == '"':
+            quote = "" if c == '"' else quote
+            out.append(c)
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|()<>"):
+            end = command.find("\n", i)
+            end = len(command) if end < 0 else end
+            out.append(command[i:end])
+            i = end
+            continue
+        else:
+            quote = c if c in "'\"" else ""
+            out.append(c)
+        i += 1
+    return command if quote else "".join(out)
+
+
+def _is_irreversible_external_op(command: str) -> bool:
+    """Does *command* change a remote in a way the person approves every time (design
+    2026-12-16-approval-model-redesign §3.1 items 1-3)? Rewriting remote history (a forced
+    push, ``+refspec``, ``--mirror`` / ``--prune``), deleting on the remote (``git push
+    --delete`` / ``:ref`` except tags, a code host CLI's declared delete verbs), and changing
+    a repository's visibility, owner or collaborators (the CLI's declared verbs).
+
+    Earned by C041 (an inferred ``gh repo edit … --visibility private`` on the public product
+    repo wiped its stars: no undo). Token-aware, not glob: a glob cannot tell ``git push
+    origin :branch`` (delete) from ``src:dst``, ``-f`` from a ``feature-f`` branch, or a tag
+    delete (re-pushable) from a branch delete. The code host verbs are not written here:
+    each code host profile declares its CLI's (core.code_host_profiles ``RemoteCli``; the
+    shipped GitHub one is ``gh <noun> delete`` / ``delete-asset``, a ``gh api`` DELETE,
+    ``gh repo edit --visibility``, a ``gh api`` write of ``visibility=`` or to a
+    ``collaborators`` / ``transfer`` endpoint). Other ``gh api`` PUT / PATCH calls are not
+    on the list: they change settings that can be changed back.
+
+    Each segment is judged on its own (``git status && git push -f``, newline-separated
+    lines too), with env assignments and wrappers stripped (``GH_TOKEN=x gh repo delete``,
+    ``git -C p push -f``). Unparseable input: only a signature literally in the text counts
+    (``_remote_fallback_re``). Known gaps: a subshell or command substitution grouping
+    (``(git push -f)``) and an alias defined elsewhere are not seen."""
+    return bool(_remote_effects(command))
 
 
 # ── Project Agent reserved actions (design 2026-10-28-project-agent-flow §8.1) ──
@@ -1304,62 +1328,196 @@ def _is_reserved_action(command: str, reserved: "list[str] | set[str]") -> Optio
     return next((a for a in wanted if a in found), None)
 
 
-def _segment_is_irreversible(tokens: list[str]) -> bool:
-    """Judge ONE command segment (already split on shell separators)."""
+#: how long the code host CLI declarations are reused before the profiles are read again
+_REMOTE_CLI_TTL_S = 10.0
+_remote_cli_cache: "list" = [0.0, None]
+
+
+def _remote_clis() -> list:
+    """The code host CLI declarations of every loaded profile (core.code_host_profiles
+    ``remote_clis``: the shipped GitHub one, and each deployment profile's), reread at most
+    every ``_REMOTE_CLI_TTL_S`` seconds."""
+    now = time.monotonic()
+    if _remote_cli_cache[1] is None or now - _remote_cli_cache[0] > _REMOTE_CLI_TTL_S:
+        from core import code_host_profiles
+        _remote_cli_cache[:] = [now, code_host_profiles.remote_clis()]
+    return _remote_cli_cache[1]
+
+
+def _hidden(text: str) -> bool:
+    """*text* holds a variable or a substitution the shell expands (``_mask_literal_dollars``
+    has already set aside a ``$`` inside single quotes)."""
+    return "$" in text or "`" in text
+
+
+def _cli_method_fields(rest: list[str], cli: Any
+                       ) -> "tuple[str | None, list[str], bool, set[str]]":
+    """The HTTP method, the fields, whether SwarmAI cannot read which fields are sent (a
+    body from a file or stdin, a field whose name is in a variable) and the names of the
+    fields whose value it cannot read (in a variable or a substitution, or read from a file
+    by a ``file_field_options`` option: ``-F query=@q.graphql``), as a code host CLI's raw
+    API call names them (*rest*: the words after the program), read with the CLI's own
+    ``method_options`` / ``field_options`` / ``body_options`` (spaced, ``=``-joined, or glued
+    to a short option: ``-XDELETE``, ``-fvisibility=x``)."""
+    method: "str | None" = None
+    fields: list[str] = []
+    from_file: list[bool] = []
+    body = False
+    for j, t in enumerate(rest):
+        nxt = rest[j + 1] if j + 1 < len(rest) else None
+        if any(t == o or t.startswith(o + "=") for o in cli.body_options):
+            body = True
+        for o in cli.method_options:
+            if t == o and nxt is not None:
+                method = nxt
+            elif o.startswith("--") and t.startswith(o + "="):
+                method = t[len(o) + 1:]
+            elif len(o) == 2 and t.startswith(o) and len(t) > 2:
+                method = t[2:].lstrip("=")
+        for o in cli.field_options:
+            value = None
+            if t == o and nxt is not None:
+                value = nxt
+            elif o.startswith("--") and t.startswith(o + "="):
+                value = t[len(o) + 1:]
+            elif len(o) == 2 and t.startswith(o) and len(t) > 2 and not t.startswith("--"):
+                value = t[2:]
+            if value is not None:
+                fields.append(value)
+                from_file.append(o in cli.file_field_options)
+    hidden: set[str] = set()
+    for f, typed in zip(fields, from_file):
+        name, eq, value = f.partition("=")
+        if _hidden(name):
+            body = True                # which field this is cannot be read
+        elif eq and (_hidden(value) or (typed and value.startswith("@"))):
+            hidden.add(name)
+    return method, fields, body, hidden
+
+
+def _api_path(word: str) -> str:
+    """A code host CLI's positional word read as an API path: a full URL's scheme and host
+    (and a GitHub Enterprise ``api/v3/`` or ``api/`` after them) and a leading ``/``
+    dropped, so ``https://api.github.com/graphql``, ``/graphql`` and ``graphql`` are one."""
+    path, n = re.subn(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/]+/*", "", word)
+    if n:
+        path = re.sub(r"^api/(?:v3/+)?", "", path)
+    return path.lstrip("/")
+
+
+def _code_host_effect(tokens: list[str]) -> "str | None":
+    """What a code host CLI call (one segment, wrappers stripped) does that the person
+    approves every time: a declared ``RemoteVerb``'s effect (``delete`` / ``visibility`` /
+    ``transfer`` / ``collaborators``), or None. Only the profiles' declarations decide:
+    the gate knows no code host CLI of its own."""
+    prog = os.path.basename(tokens[0]) if tokens else ""
+    for cli in _remote_clis():
+        if cli.program != prog:
+            continue
+        rest = tokens[1:]
+        pos = [_api_path(p) for p in _positional(rest, frozenset(cli.value_options))]
+        method, fields, body, hidden = _cli_method_fields(rest, cli)
+        writes = method.upper() != "GET" if method else bool(fields or body)
+        for verb in cli.verbs:
+            n = len(verb.words)
+            if len(pos) < n or any(w != "*" and w != p for w, p in zip(verb.words, pos)):
+                continue
+            if verb.options and not any(t == o or t.startswith(o + "=")
+                                        for t in rest for o in verb.options):
+                continue
+            if verb.methods and (method or "").upper() not in {m.upper() for m in verb.methods}:
+                continue
+            if verb.writes and not writes:
+                continue
+            if verb.fields and not any(f.startswith(p) for f in fields for p in verb.fields):
+                continue
+            if verb.field_contains and not any(w.lower() in f.lower() for f in fields
+                                               for w in verb.field_contains):
+                continue
+            if verb.unread_body and not body:
+                continue
+            if verb.unread_fields and not hidden & set(verb.unread_fields):
+                continue
+            ep = pos[n] if len(pos) > n else ""
+            if verb.endpoint and not any(e in ep for e in verb.endpoint):
+                continue
+            if verb.endpoint_re and not re.fullmatch(verb.endpoint_re, ep):
+                continue
+            return verb.effect
+    return None
+
+
+def _remote_fallback_re() -> "re.Pattern[str]":
+    """The raw-text check for a command shlex cannot split: git push's signatures, and
+    each declared code host verb's literal words, options, methods, fields and endpoints
+    in order on one line (fail closed: a ``writes`` condition is not required). Built from
+    the profiles' declarations, as the parsed check is."""
+    clis = _remote_clis()
+    if _remote_fallback_cache[0] is clis:      # the cache holds the list itself
+        return _remote_fallback_cache[1]
+    parts = [_GIT_PUSH_FALLBACK]
+    for cli in clis:
+        for verb in cli.verbs:
+            p = r"\b" + re.escape(cli.program) + r"\b"
+            for w in verb.words:
+                p += _SEP + (r"\S+" if w == "*" else r"\b" + re.escape(w) + r"\b")
+            if verb.options:
+                p += _SEP + "(?:" + "|".join(re.escape(o) for o in verb.options) + ")"
+            if verb.methods:
+                p += (_SEP + "(?:" + "|".join(re.escape(o) for o in cli.method_options)
+                      + r")[ =]?\s*(?:" + "|".join(re.escape(m) for m in verb.methods) + ")")
+            if verb.fields or verb.field_contains:
+                p += _SEP + "(?:" + "|".join(re.escape(f) for f in [*verb.fields,
+                                                                    *verb.field_contains]) + ")"
+            if verb.unread_body:
+                p += _SEP + "(?:" + "|".join(re.escape(o) for o in cli.body_options) + ")"
+            if verb.unread_fields:
+                p += _SEP + "(?:" + "|".join(re.escape(f) for f in verb.unread_fields) + ")"
+            if verb.endpoint:
+                p += _SEP + "(?:" + "|".join(re.escape(e) for e in verb.endpoint) + ")"
+            parts.append(p)
+    rx = re.compile("|".join(parts), re.IGNORECASE)
+    _remote_fallback_cache[:] = [clis, rx]
+    return rx
+
+
+_remote_fallback_cache: "list" = [None, None]
+#: forced / deleting / history-rewriting push, in raw text
+_GIT_PUSH_FALLBACK = (r"git\s+push\b[^\n;|&]*?(?:--force|--force-with-lease|--delete|--mirror"
+                      r"|--prune|\s-\w*[fd]|\s\+\S|\s:\S)")
+
+
+def _segment_remote_effect(tokens: list[str]) -> "str | None":
+    """What ONE command segment does on a remote that the person approves every time
+    (design 2026-12-16-approval-model-redesign §3.1 items 1-3): ``rewrite`` (a forced push,
+    ``+refspec``), ``mirror`` (``--mirror`` / ``--prune``), ``delete`` (a push that deletes
+    a branch, or a code host CLI's declared delete), ``visibility`` / ``transfer`` /
+    ``collaborators`` (a code host CLI's declared verbs); else None."""
     # Strip leading env-assignments (NAME=val) and benign wrapper words so the
     # real command word is found: `GH_TOKEN=x gh repo delete`, `sudo gh …`,
     # `env A=b git push -f`, `command git push -f`.
-    from core.shell_segments import command_tokens, git_subcommand_index
+    from core.shell_segments import command_tokens
     tokens = command_tokens(tokens)
     if not tokens:
-        return False
+        return None
+    if os.path.basename(tokens[0]) == "git":          # `/usr/bin/git push -f` too
+        return _git_push_effect(tokens)
+    return _code_host_effect(tokens)
 
-    # ── gh family ──
-    if tokens[0] == "gh":
-        sub = tokens[1:]
-        if not sub:
-            return False
-        noun = sub[0]
-        rest = sub[1:]
-        # gh api — the REST surface. DELETE/PATCH/PUT methods, or any field
-        # setting visibility, are the irreversible class (C041's REST twin).
-        if noun == "api":
-            for j, t in enumerate(rest):
-                if t in ("-X", "--method"):
-                    if j + 1 < len(rest) and rest[j + 1].upper() in ("DELETE", "PATCH", "PUT"):
-                        return True
-                if t.startswith("--method="):
-                    if t.split("=", 1)[1].upper() in ("DELETE", "PATCH", "PUT"):
-                        return True
-                # bundled short form `-XDELETE` / `-X=DELETE` (Gate-2 N2)
-                if t.startswith("-X") and len(t) > 2:
-                    if t[2:].lstrip("=").upper() in ("DELETE", "PATCH", "PUT"):
-                        return True
-                # -f/-F/--field/--raw-field visibility=… (the literal C041 op)
-                if t in ("-f", "-F", "--field", "--raw-field"):
-                    if j + 1 < len(rest) and rest[j + 1].startswith("visibility="):
-                        return True
-                if t.startswith(("--field=", "--raw-field=")) and "visibility=" in t:
-                    return True
-            return False
-        # Any destructive verb at the verb position, regardless of noun:
-        # `gh repo delete`, `gh secret delete`, `gh release delete-asset`, …
-        if rest and rest[0] in ("delete", "delete-asset"):
-            return True
-        # gh repo edit … --visibility (spaced or =form). Only --visibility is
-        # irreversible; --add-topic/--description/etc. are safe edits.
-        if noun == "repo" and rest and rest[0] == "edit":
-            for t in rest[1:]:
-                if t == "--visibility" or t.startswith("--visibility="):
-                    return True
-        return False
 
-    # ── git family ── (handle global options that precede the subcommand:
-    # `git -C path push -f`, `git --git-dir=… push -f`, `git -c k=v push -f`)
-    if tokens[0] == "git":
+def _segment_is_irreversible(tokens: list[str]) -> bool:
+    """Judge ONE command segment (already split on shell separators)."""
+    return _segment_remote_effect(tokens) is not None
+
+
+def _git_push_effect(tokens: list[str]) -> "str | None":
+    """``_segment_remote_effect`` for a git command (global options before the subcommand
+    skipped: `git -C path push -f`, `git --git-dir=… push -f`, `git -c k=v push -f`)."""
+    from core.shell_segments import git_subcommand_index
+    if os.path.basename(tokens[0]) == "git":
         k = git_subcommand_index(tokens)
         if k >= len(tokens) or tokens[k] != "push":
-            return False
+            return None
         args = tokens[k + 1:]
         # A --delete / -d push deletes whatever refs follow it. If EVERY such ref
         # is an explicit tag (refs/tags/<name>), the delete is REVERSIBLE (re-push
@@ -1375,17 +1533,17 @@ def _segment_is_irreversible(tokens: list[str]) -> bool:
         # the ref operands knowing delete-intent regardless of position.
         delete_flag_seen = False
         for tok in args:
-            if tok in ("--force", "--force-with-lease", "--mirror", "--prune"):
-                return True
-            if tok.startswith("--force-with-lease="):
-                return True
+            if tok in ("--mirror", "--prune"):
+                return "mirror"
+            if tok in ("--force", "--force-with-lease") or tok.startswith("--force-with-lease="):
+                return "rewrite"
             if tok == "--delete":
                 delete_flag_seen = True
             elif tok.startswith("-") and not tok.startswith("--") and tok != "-":
                 # short flags, possibly bundled (-uf, -fd). 'f'=force, 'd'=delete.
                 short = tok[1:]
                 if "f" in short:
-                    return True
+                    return "rewrite"
                 if "d" in short:
                     delete_flag_seen = True
 
@@ -1399,14 +1557,14 @@ def _segment_is_irreversible(tokens: list[str]) -> bool:
             if tok.startswith("-"):
                 continue  # flag, already handled in Pass 1
             if tok.startswith("+") and len(tok) > 1:
-                return True  # forced ref update — history rewrite, always gated
+                return "rewrite"  # forced ref update — history rewrite, always gated
             if tok.startswith(":") and len(tok) > 1:
                 # colon-refspec delete. TAG delete is reversible → skip (a later
                 # branch refspec in the same command must still gate). Else gate.
                 saw_ref_operand = True
                 if _is_tag_ref(tok[1:]):
                     continue
-                return True
+                return "delete"
             # a plain bare operand (no leading -, :, +)
             if not remote_consumed:
                 remote_consumed = True  # the <remote> positional — not a ref
@@ -1419,16 +1577,16 @@ def _segment_is_irreversible(tokens: list[str]) -> bool:
                 saw_ref_operand = True
                 if _is_tag_ref(tok):
                     continue
-                return True
+                return "delete"
 
         # A --delete/-d with NO explicit ref operand (e.g. `git push origin
         # --delete`) is NOT provably an all-tags delete → fail closed (the operand
         # could resolve to a branch via push config). Gate it. (Gate-2 MED.)
         if delete_flag_seen and not saw_ref_operand:
-            return True
-        return False
+            return "delete"
+        return None
 
-    return False
+    return None
 
 
 # What a `find -exec/-execdir/-ok` may run without being a destroy: readers and
@@ -1542,6 +1700,17 @@ def _under_temp_dir(path: str) -> bool:
     return real in _SAFE_RM_EXACT or real.startswith(_SAFE_RM_PREFIXES)
 
 
+def _in_workspace(path: str) -> bool:
+    """*path* (written out in full) lies in the workspace (config.get_swarmws), by its
+    real path: a workspace that is itself under a temp directory is still the store."""
+    norm = _plain_abs_dir(path)
+    if not norm:
+        return False
+    from config import get_swarmws
+    ws = os.path.realpath(str(get_swarmws()))
+    return os.path.realpath(norm).startswith(ws.rstrip(os.sep) + os.sep)
+
+
 def _copy_overwrites(dest: str, sources: list[str]) -> bool:
     """Would ``cp``/``tee`` into *dest* overwrite an existing file? Fail-closed:
     an unexpanded ``$VAR`` or glob counts as an overwrite."""
@@ -1563,14 +1732,14 @@ def _copy_overwrites(dest: str, sources: list[str]) -> bool:
 
 
 def _targets_irreplaceable_store(command: str, _depth: int = 0) -> bool:
-    """Fail-closed predicate: does this command DESTROY/TRUNCATE an irreplaceable store?
+    """Does this command DESTROY/TRUNCATE a file in a workspace store? The fast first look
+    of ``_store_file_plan`` (dangerous_command_gate's Bash store-file rule: a governance
+    file refused, a file the text fixes saved first, any other target refused; design
+    2026-12-16-approval-model-redesign §3.2), which then resolves each target.
 
-    run_a456640f (order 4, STEERING #20): the Bash face of the destruction guard.
-    ``_is_dangerous_rm`` only fires on the catastrophic ``rm -rf`` *root* shape;
-    it misses a plain ``rm .context/MEMORY.md`` or ``mv Projects/ACME /tmp`` — each
-    destroys/relocates an irreplaceable cognition/knowledge store with no undo. This
-    flags a destructive verb whose target classifies as IRREPLACEABLE, so the SAME
-    dangerous_command_gate approval flow blocks it.
+    The Bash face of the destruction guard: a plain ``rm .context/MEMORY.md`` or ``mv
+    Projects/ACME /tmp`` destroys or relocates an irreplaceable cognition/knowledge store
+    with no undo; this flags a destructive verb whose target classifies as IRREPLACEABLE.
 
     Destructive verbs covered (security-review run_a456640f, verb-scope expansion):
     ``rm``/``mv`` (delete/relocate); the in-place OBLITERATORS ``truncate``, ``dd``,
@@ -1590,8 +1759,8 @@ def _targets_irreplaceable_store(command: str, _depth: int = 0) -> bool:
     is NOT pinned by the command (``W=$(pwd)``, an inherited variable), a symlink
     INTO a store from outside a temp dir, and a store-destroy hidden in a pipeline /
     ``sh -c`` (``tokens[0]`` is ``sh``) EVADE this predicate — they need a real shell
-    parser. This is a defense-in-depth layer atop ``_is_dangerous_rm`` +
-    ``dangerous_command_gate``; the PRIMARY incident vectors (boot DB corruption,
+    parser (the exec-time rm shim still sees a whole Brain deleted that way). The
+    PRIMARY incident vectors (boot DB corruption,
     HTTP project-delete) are covered structurally by ``isolate_store`` / trash-move,
     not by this text gate. Redirection truncation (``> store``) is also not seen
     (no verb token). Unparseable → False (fallback regex path covers that class).
@@ -1607,8 +1776,8 @@ def _targets_irreplaceable_store(command: str, _depth: int = 0) -> bool:
 
 def _irreplaceable_store_actions(command: str, _depth: int = 0) -> "set[str]":
     """What *command* does to an irreplaceable store: a subset of ``{"delete",
-    "overwrite", "move"}`` (empty: nothing), for the approval card's reason. Same
-    judgment as ``_targets_irreplaceable_store``, which is ``bool`` of this."""
+    "overwrite", "move"}`` (empty: nothing). ``_targets_irreplaceable_store`` is
+    ``bool`` of this."""
     seps: list[str] = []
     segments = _gate_shell_segments(command, seps)
     if segments is None:
@@ -1623,21 +1792,16 @@ def _irreplaceable_store_actions(command: str, _depth: int = 0) -> "set[str]":
     return out
 
 
-def _store_action_words(actions: "set[str]") -> str:
-    """``{"delete", "move"}`` → ``"deletes and moves"`` (fixed order: delete,
-    overwrite, move)."""
-    words = [w for a, w in (("delete", "deletes"), ("overwrite", "overwrites"),
-                            ("move", "moves")) if a in actions]
-    return " and ".join(words) if words else "destroys"
-
-
-def _store_segment_destroys(tokens: list[str]) -> bool:
-    """``_targets_irreplaceable_store`` for ONE simple command."""
-    return bool(_store_segment_actions(tokens))
-
-
 def _store_segment_actions(tokens: list[str]) -> "set[str]":
     """``_irreplaceable_store_actions`` for ONE simple command."""
+    return {action for _op, action in _store_segment_targets(tokens)}
+
+
+def _store_segment_targets(tokens: list[str]) -> "list[tuple[str, str]]":
+    """``(operand, action)`` for each operand of ONE simple command that it destroys and
+    that names a workspace store (``.context``, ``Projects``, ``Knowledge/Library``,
+    ``data.db``): action ``delete`` / ``overwrite`` / ``move``. A ``key=`` prefix
+    (``dd of=``) is stripped from the operand."""
     from core.data_safety import classify_store, StoreClass
     # Delete/relocate/obliterate verbs + cp (cp /dev/null <store> zeroes a file).
     _DESTRUCTIVE_VERBS = ("rm", "mv", "truncate", "dd", "shred", "tee", "cp")
@@ -1750,14 +1914,14 @@ def _store_segment_actions(tokens: list[str]) -> "set[str]":
         if t_dest is not None:
             gated.append((t_dest, action))
 
-    found: set[str] = set()
+    found: "list[tuple[str, str]]" = []
     for op, action in gated:
         # `dd of=<path>` / `if=<path>` — the path rides in a key=value operand.
         # Strip a leading `key=` so the store-path is seen (dd is the one verb
         # here that names its target this way).
         if "=" in op and op.split("=", 1)[0].isalpha():
             op = op.split("=", 1)[1]
-        if _under_temp_dir(op):
+        if _under_temp_dir(op) and not _in_workspace(op):
             continue        # scratch: a store copied into /tmp is not the store
         # Only a path that names a known irreplaceable store counts. classify_store
         # is fail-closed (unknown → IRREPLACEABLE), but we must NOT gate every rm of
@@ -1781,7 +1945,7 @@ def _store_segment_actions(tokens: list[str]) -> "set[str]":
         if not names_a_store:
             continue
         if classify_store(op) in (StoreClass.IRREPLACEABLE, StoreClass.RECOVERABLE):
-            found.add(action)
+            found.append((op, action))
     return found
 
 
@@ -2369,6 +2533,9 @@ def _git_dir_of(seg: list[str], cur: str) -> str:
 
 
 _PY_INTERPRETER_RE = re.compile(r"(?:^|/)python[\d.]*$")
+#: git's global options that take a value (spaced, or ``=``-joined for the long ones)
+_GIT_VALUE_OPTS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                             "--super-prefix", "--config-env"})
 
 
 def _segment_git_subcommand(tokens: list[str]) -> "tuple[str, list[str]] | None":
@@ -2384,9 +2551,9 @@ def _segment_git_subcommand(tokens: list[str]) -> "tuple[str, list[str]] | None"
     k = 1
     while k < len(tokens):
         t = tokens[k]
-        if t in ("-C", "-c", "--namespace"):
-            k += 2
-        elif t.startswith(("--git-dir", "--work-tree", "--namespace=", "-C", "-c")):
+        if t in _GIT_VALUE_OPTS:
+            k += 2                 # `-C dir`, `--git-dir .git`, `--work-tree .`: a spaced value
+        elif t.startswith(("-C", "-c")) or t.split("=", 1)[0] in _GIT_VALUE_OPTS:
             k += 1
         elif t.startswith("-"):
             k += 1
@@ -2487,7 +2654,8 @@ def _foreign_uncommitted(dirs: "list[str] | None", mine: "dict | None",
                          deadline: "float | None" = None, ignored: bool = False) -> str:
     """What a discard in *dirs* (_discard_dirs; None or "" = unknown directory) would
     destroy of other sessions' work: "" when nothing, else a short description for the
-    approval card. The facts are shared_checkout's: files another session wrote
+    refusal (dangerous_command_gate's text fallback, for a discard the exec-time git shim
+    does not see; the shim asks the daemon for the same facts). The facts are shared_checkout's: files another session wrote
     (its file tracker) that git still reports as uncommitted, read fresh. An unknown
     directory is judged against every repo another session wrote in. A repo that is
     no longer a git work tree (a sibling's session worktree removed since it wrote
@@ -2522,16 +2690,18 @@ def _foreign_uncommitted(dirs: "list[str] | None", mine: "dict | None",
     return ("Discards uncommitted changes another session made — " + "; ".join(parts))
 
 
-# ── git discards: save first, then allow (the user's 2026-12-03 split) ──────────
-# A discard of uncommitted work run in the session's own directory is not asked:
-# the whole repository's uncommitted state (index, tracked changes, untracked files) is
-# saved first as one stash-shaped commit at refs/swarm-preserved/<id> (core.preserve),
-# whatever paths the command names, so no target is inferred from its text. The same
-# for `git stash drop` / `clear`: every stash entry's commit is kept first. Anything
-# that can make the repository another one than the session's directory, or rebind a
-# word a later one reads, keeps the old path (the foreign-work check and its prompt;
-# a stash drop was never asked). So does a failed save: it is never stricter than the
-# old rule, and the agent is told the discard was not saved first.
+# ── git discards the exec-time shim does not see: the text fallback ──────────────
+# A discard that runs through the git shim (core/exec_shims) is judged there, on the
+# repository git itself names. For one that bypasses it (or a session without it), a
+# discard run in the session's own directory is saved first here: the whole
+# repository's uncommitted state (index, tracked changes, untracked files) as one
+# stash-shaped commit at refs/swarm-preserved/<id> (core.preserve), whatever paths the
+# command names, so no target is inferred from its text. The same for `git stash drop` /
+# `clear`: every stash entry's commit is kept first. Anything that can make the
+# repository another one than the session's directory, or rebind a word a later one
+# reads, takes the foreign-work check instead: refused when another session's
+# uncommitted files are at stake or that cannot be checked, never asked. So does a
+# failed save, and the agent is told the discard was not saved first.
 
 #: a word that moves where git runs (cd, pushd, -C, --git-dir, --work-tree, GIT_*,
 #: core.worktree, env --chdir) or assigns a variable (NAME=, export, read, printf -v,
@@ -3080,36 +3250,278 @@ def _matches_pattern(command: str, pattern: str) -> bool:
     return joined != command and fnmatch.fnmatch(joined, pattern)
 
 
+# ── The approval list (design docs/design/2026-12-16-approval-model-redesign.md §3.1) ──
+# The person is asked about exactly this fixed list, each item recognised by verb and tool,
+# never by run-time state: 1-3 a remote's history, contents, owner or visibility
+# (_remote_effects), 4 publishing (_PUBLISHERS / gh release), 6 deleting or moving a whole
+# Brain or store root (_store_root_hits), 7 the system-level patterns
+# (DEFAULT_DANGEROUS_PATTERNS + the person's own), 8 a Pipeline v1 authorization; 5 is
+# external_approval_gate's. Everything else a Bash command does on this machine is decided
+# here without asking (§3.2, _local_verdict): allowed, saved first and allowed, or refused
+# with what to do instead.
+
+#: what each listed act does and whether it can be undone, for the card (plain words)
+_EFFECT_CARD = {
+    "rewrite": ("Rewrites the history of a branch on the remote (a forced push).",
+                "Commits the remote has and this repository does not are lost there; "
+                "this cannot be undone from here."),
+    "mirror": ("Makes the remote match this repository, deleting the remote's other "
+               "branches and tags.",
+               "What it deletes on the remote cannot be restored from here."),
+    "delete": ("Deletes something on the remote or the code host.",
+               "It cannot be undone from here."),
+    "visibility": ("Changes who can see the repository.",
+                   "Making a public repository private removes its stars and watchers; "
+                   "that cannot be undone."),
+    "transfer": ("Moves the repository to another owner.",
+                 "Moving it back needs the new owner."),
+    "collaborators": ("Changes who has access to the repository.",
+                      "It can be changed back."),
+    "unknown": ("Changes the remote in a way that may not be undoable (the command could "
+                "not be read in full).",
+                "Check the command before approving."),
+}
+
+#: the built-in patterns in plain words: what the command does, can it be undone
+_PATTERN_CARD = {
+    "sudo *": ("Runs a command as administrator.", "SwarmAI cannot undo what it does."),
+    "chmod 777 *": ("Lets every user on this machine read, change and run these files.",
+                    "It can be changed back with chmod."),
+    "chmod -R 777 *": ("Lets every user on this machine read, change and run everything "
+                       "in this folder.", "It can be changed back with chmod."),
+    "chown -R * /": ("Changes the owner of everything from the root of the disk.",
+                     "Changing it back needs administrator rights."),
+    "kill -9 *": ("Force-stops a process without letting it save or clean up.",
+                  "Unsaved work in that process is lost."),
+    "mkfs.*": ("Formats a disk or partition.", "Everything on it is lost."),
+    "dd if=*": ("Writes raw data onto a disk or file.", "What it overwrites is lost."),
+    "curl *|bash*": ("Downloads code and runs it at once.", "SwarmAI cannot undo what it does."),
+    "curl *|sh*": ("Downloads code and runs it at once.", "SwarmAI cannot undo what it does."),
+    "wget *|bash*": ("Downloads code and runs it at once.", "SwarmAI cannot undo what it does."),
+    "wget *|sh*": ("Downloads code and runs it at once.", "SwarmAI cannot undo what it does."),
+    "> /dev/sda*": ("Overwrites a disk directly.", "What it overwrites is lost."),
+    "> /dev/hda*": ("Overwrites a disk directly.", "What it overwrites is lost."),
+    "> /dev/nvme*": ("Overwrites a disk directly.", "What it overwrites is lost."),
+    "> /dev/vda*": ("Overwrites a disk directly.", "What it overwrites is lost."),
+    "> /etc/*": ("Overwrites a system configuration file.", "Only a backup brings it back."),
+    ":()*{*:*|*:*&*}*;*:*": ("Starts processes without end until the machine stops "
+                             "responding.", "The machine may need a restart."),
+}
+
+
+def _card(what: str, target: str, undo: str) -> str:
+    """The approval card's text: what the command does, to which target, can it be undone."""
+    return f"{what}\nTarget: {target}\n{undo}"
+
+
+def _store_root_name(path: str) -> "str | None":
+    """What *path* is when it is a whole Brain or store root of the workspace (§3.1 item 6):
+    ``Projects`` (every Brain), ``Projects/<Brain>``, ``Knowledge``, ``Knowledge/Library``,
+    ``.context``. An absolute path is compared with the workspace (as written and with links
+    resolved); a relative one (no directory known to resolve it) by its shape alone."""
+    def _name(parts: "list[str]") -> "str | None":
+        low = [p.lower() if sys.platform in ("darwin", "win32") else p for p in parts]
+        if low == ["Projects"] or low == ["projects"]:
+            return "every Brain (the Projects folder)"
+        if len(low) == 2 and low[0] in ("Projects", "projects") and not parts[1].startswith("."):
+            return f"the Brain {parts[1]}"
+        if low in (["Knowledge"], ["knowledge"]):
+            return "the Knowledge folder"
+        if low in (["Knowledge", "Library"], ["knowledge", "library"]):
+            return "the Library (Knowledge/Library)"
+        if low == [".context"]:
+            return "the context files (.context)"
+        return None
+
+    if not os.path.isabs(path):
+        parts = [p for p in os.path.normpath(path).split(os.sep) if p and p != "."]
+        return _name(parts) if ".." not in parts else None
+    from config import get_swarmws
+    ws = str(get_swarmws())
+    for w in {os.path.normpath(os.path.abspath(ws)), os.path.realpath(ws)}:
+        for cand in {os.path.normpath(path), os.path.realpath(path)}:
+            a, b = (cand.lower(), w.lower()) if sys.platform in ("darwin", "win32") else (cand, w)
+            if a.startswith(b.rstrip(os.sep) + os.sep):
+                hit = _name(cand[len(w.rstrip(os.sep)) + 1:].split(os.sep))
+                if hit:
+                    return hit
+    return None
+
+
+def _rm_mv_targets(verb: str, args: list[str]) -> list[str]:
+    """The operands ``rm`` deletes or ``mv`` moves away (its sources; every operand with
+    ``-t DIR``)."""
+    ops: list[str] = []
+    target_dir = False
+    end = False
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if not end and a == "--":
+            end = True
+            continue
+        if not end and a.startswith("-") and a != "-":
+            if verb == "mv" and (a in ("-t", "--target-directory")):
+                target_dir, skip = True, True
+            elif verb == "mv" and (a.startswith("--target-directory=")
+                                   or (not a.startswith("--") and "t" in a[1:])):
+                target_dir = True
+                if a.endswith("t") and not a.startswith("--"):
+                    skip = True
+            continue
+        ops.append(a)
+    if verb == "mv" and not target_dir:
+        ops = ops[:-1]
+    return ops
+
+
+def _segments_with_dirs(command: str, cwd: str = "") -> "list[tuple[list[str], str]] | None":
+    """Each simple command of *command* (pinned variables substituted, _known_vars) with the
+    directory it runs in: the last ``cd <absolute path> &&`` the command states, else *cwd*
+    ("" = unknown). None when the command does not parse."""
+    seps: list[str] = []
+    segments = _gate_shell_segments(command, seps)
+    if segments is None:
+        return None
+    cur = _plain_abs_dir(cwd)
+    stack: list[str] = []
+    pending: "str | None" = None
+    known_at = _known_vars(command)
+    out = []
+    for i, (seg, sep) in enumerate(zip(segments, seps)):
+        k = 0
+        while k < len(sep):
+            op = sep[k:k + 2] if sep[k:k + 2] in ("&&", "||") else sep[k]
+            k += len(op)
+            if op == "(":
+                stack.append(cur)
+            elif op == ")":
+                cur = stack.pop() if stack else ""
+            elif pending is not None:
+                cur = pending if op == "&&" else ""
+            pending = None
+        sub = _subst_seg(seg, known_at[i])
+        out.append((sub, cur))
+        pending = _rm_cd_target(sub)
+    return out
+
+
+def _resolved_operand(op: str, cur: str) -> "str | None":
+    """*op* as an absolute path when the command text fixes it (no ``$``, backtick, glob or
+    ``~user``; a relative one only against a known *cur*), else None."""
+    if not op or any(c in op for c in "$`*?[{"):
+        return None
+    p = os.path.expanduser(op)
+    if p.startswith("~"):
+        return None
+    if not os.path.isabs(p):
+        if not cur:
+            return None
+        p = os.path.join(cur, p)
+    return os.path.normpath(p)
+
+
+#: an unparseable command's rm / mv of a whole Brain or store root, as text
+_STORE_ROOT_FALLBACK_RE = re.compile(
+    r"(?:^|[\s;&|(])(rm|mv)\b[^\n;&|]*?\s((?:[^\s;&|'\"]*/)?(?:Projects(?:/[^/\s;&|'\"]+)?"
+    r"|Knowledge(?:/Library)?|\.context)/?)(?=[\s;&|)'\"]|$)")
+
+
+def _store_root_hits(command: str, cwd: str = "", _depth: int = 0) -> "list[tuple[str, str, str]]":
+    """``(action, what it is, path)`` for each whole Brain or store root that an ``rm``
+    deletes or an ``mv`` moves away, as written in *command* (a literal target, or a variable
+    the command pins: §3.1 item 6). A relative target counts by its shape (``Projects/X``,
+    ``.context``), and its path is the one the directory the command states, else the
+    hook's *cwd*, gives it; an absolute one counts when it is the workspace's."""
+    rows = _segments_with_dirs(command, cwd)
+    if rows is None:
+        # unparseable: only the signature literally in the text counts
+        m = _STORE_ROOT_FALLBACK_RE.search(command)
+        if not m:
+            return []
+        return [("delete" if m.group(1) == "rm" else "move",
+                 _store_root_name(m.group(2).rstrip("/")) or "a whole Brain or store root",
+                 m.group(2))]
+    out: "list[tuple[str, str, str]]" = []
+    for seg, cur in rows:
+        tokens = _command_words(seg)
+        verb = os.path.basename(tokens[0]) if tokens else ""
+        if verb not in ("rm", "mv"):
+            continue
+        for op in _rm_mv_targets(verb, tokens[1:]):
+            path = _resolved_operand(op, cur)
+            if path is None and any(c in op for c in "$`*?[{~"):
+                continue                 # not literal: the rm shim sees the real target
+            # a relative target is judged as written (the hook's directory need not be the
+            # shell's), an absolute one against the workspace
+            rel = not os.path.isabs(os.path.expanduser(op))
+            name = _store_root_name(op) if rel else None
+            name = name or (_store_root_name(path) if path else None)
+            if name:
+                out.append(("delete" if verb == "rm" else "move", name, path or op))
+    if _depth < 2:
+        for s in _inner_shell_scripts(command, _gate_shell_segments(command) or []):
+            out += _store_root_hits(s, cwd, _depth + 1)
+    return out
+
+
+def _publish_parts(command: str) -> "str | None":
+    """The part of *command* that publishes outside this machine (§3.1 item 4:
+    ``gh release create/upload/edit``, ``npm/pnpm/yarn/bun/uv/poetry/hatch/cargo publish``,
+    ``twine upload``, ``gem/docker/podman push``, a ``gh api`` write of a release), or None."""
+    if not _is_reserved_action(command, ["publish_release"]):
+        return None
+    return _matched_part(command, lambda s: _is_reserved_action(s, ["publish_release"]))
+
+
 def _danger_match(command: str, patterns: "list[str]", cwd: str = "") -> "dict | None":
-    """Which rule of dangerous_command_gate *command* trips (design 2026-10-26 §3.3 C1):
-    ``{"rule", "match", "why"}`` (rule id, the part of the command it matched, one
-    readable sentence), or None. The discard rule is judged separately (it runs git)."""
+    """Which item of the approval list (§3.1) *command* is: ``{"rule", "match", "why",
+    "card"}`` (rule id, the part of the command, one sentence for the agent and the log, the
+    plain-language card for the person), or None. None means nobody is asked: what the
+    command does locally is then decided by _local_verdict."""
     for p in patterns:
         if _matches_pattern(command, p):
             # _matched_part already joins continuations, so a plain glob per line works
-            return {"rule": f"pattern:{p}",
-                    "match": _matched_part(command, lambda s, p=p: fnmatch.fnmatch(s, p)),
-                    "why": _PATTERN_WHY.get(p, f"matches the dangerous pattern {p!r}")}
-    seg = _dangerous_rm_segment(command, cwd=cwd)
-    if seg is not None:
-        return {"rule": "rm_unresolved_target", "match": seg[:160],
-                "why": "recursive delete of a target the gate cannot resolve to a "
-                       "temp directory"}
-    if _is_irreversible_external_op(command):
-        return {"rule": "irreversible_external",
-                "match": _matched_part(command, _is_irreversible_external_op),
-                "why": "irreversible external operation (force push, delete, "
-                       "visibility change)"}
-    store_actions = _irreplaceable_store_actions(command)
-    if store_actions:
-        return {"rule": "irreplaceable_store",
-                "match": _matched_part(command, _targets_irreplaceable_store),
-                "why": f"{_store_action_words(store_actions)} an irreplaceable store "
-                       "(DDD, Library, .context)"}
+            part = _matched_part(command, lambda s, p=p: fnmatch.fnmatch(s, p))
+            what, undo = _PATTERN_CARD.get(p, (
+                f"Matches your own dangerous-command pattern {p!r}.",
+                "SwarmAI cannot tell whether it can be undone."))
+            return {"rule": f"pattern:{p}", "match": part,
+                    "why": _PATTERN_WHY.get(p, f"matches the dangerous pattern {p!r}"),
+                    "card": _card(what, part, undo)}
+    effects = _remote_effects(command)
+    if effects:
+        effect, words = effects[0]
+        what, undo = _EFFECT_CARD.get(effect, _EFFECT_CARD["unknown"])
+        part = _matched_part(command, _is_irreversible_external_op)
+        return {"rule": "irreversible_external", "match": part,
+                "why": "changes a remote irreversibly (force push, delete, visibility, owner "
+                       "or collaborators)",
+                "card": _card(what, words[:200], undo)}
+    part = _publish_parts(command)
+    if part:
+        return {"rule": "publish", "match": part,
+                "why": "publishes outside this machine",
+                "card": _card("Publishes a package, image or release outside this machine.",
+                              part, "Once published, others may already have it: it cannot "
+                                    "be taken back.")}
+    roots = _store_root_hits(command, cwd)
+    if roots:
+        action, name, path = roots[0]
+        verb = "Deletes" if action == "delete" else "Moves away"
+        undo = ("It is not saved first; SwarmAI cannot bring it back." if action == "delete"
+                else "It can be moved back; until then SwarmAI does not find it.")
+        return {"rule": "store_root", "match": _matched_part(
+                    command, lambda s: _store_root_hits(s, cwd)),
+                "why": f"{verb.lower()} {name}, a whole Brain or store root",
+                "card": _card(f"{verb} {name}.", path, undo)}
     if _is_v1_land_request(command):
         return {"rule": "v1_authorization",
                 "match": _matched_part(command, _is_v1_land_request),
-                "why": "consumes one Pipeline v1 human authorization"}
+                "why": "consumes one Pipeline v1 human authorization",
+                "card": ""}
     return None
 
 
@@ -3140,18 +3552,18 @@ def _host_answerable_shape(cls: str, command: str) -> bool:
 
 def _approval_class_of(command: str, patterns: "list[str]", cwd: str, hit: dict,
                        reserved_action: Optional[str]) -> str:
-    """The wait's approval_class (core/approval_class) from every rule *command* trips,
+    """The wait's approval_class (core/approval_class) from every list item *command* is,
     not only the first one ``_danger_match`` reports (a command that also force-pushes
     is the person's), and a host class only for a shape the dispatching agent may
     answer (``_host_answerable_shape``); otherwise ``unknown``, the person's."""
     from core import approval_class as _ac
     rules = [hit["rule"]] + [f"pattern:{p}" for p in patterns if _matches_pattern(command, p)]
-    if _dangerous_rm_segment(command, cwd=cwd) is not None:
-        rules.append("rm_unresolved_target")
     if _is_irreversible_external_op(command):
         rules.append("irreversible_external")
-    if _targets_irreplaceable_store(command):
-        rules.append("irreplaceable_store")
+    if _publish_parts(command):
+        rules.append("publish")
+    if _store_root_hits(command, cwd):
+        rules.append("store_root")
     if _is_v1_land_request(command):
         rules.append("v1_authorization")
     if reserved_action:
@@ -3179,9 +3591,10 @@ def _log_prompt(hit: dict, decision: str, input_data: Any, session_id: Any,
     """One gate_decisions.jsonl row for a decision of *gate* (§3.3 C2; external_approval_gate
     too, design 2026-11-25-…-r2 §G) with its ``source`` / ``decided_by`` / ``prompted``
     (core/gate_decision_log): a denial nobody was asked about (a dispatched task, a
-    session with approval off) is ``prompted: false``. Written on the ``pipeline_signal``
-    pool after the decision: never on the event loop, and a failure never touches the
-    call."""
+    session with approval off, a local refusal) is ``prompted: false``; a prompt whose wait
+    was cancelled (the turn stopped) is ``decision: "cancelled"``, ``prompted: true``.
+    Written on the ``pipeline_signal`` pool after the decision: never on the event loop,
+    and a failure never touches the call."""
     from . import gate_decision_log
     gate_decision_log.mark_self_logged(input_data)
     data = dict(input_data) if isinstance(input_data, dict) else {}
@@ -3189,6 +3602,421 @@ def _log_prompt(hit: dict, decision: str, input_data: Any, session_id: Any,
     extra = {"rule": hit["rule"], "match": hit["match"], "prompted": prompted,
              "source": source, "decided_by": decided_by}
     gate_decision_log.record_decision_soon(gate, decision, data, reason, extra)
+
+
+# ── L2: what a Bash command does on this machine, decided without asking (§3.2) ──────
+
+#: a word that makes a call run git or rm past the exec-time shims: PATH (zsh's ``path``
+#: too) or git's own variables set by the command, the command hash table, an environment
+#: reset, an administrator wrapper
+_SHIM_BYPASS_RE = re.compile(
+    r"(?<![\w-])(?:PATH|path)\+?=|(?<![\w-])path\["
+    r"|\bGIT_(?:EXEC_PATH|INDEX_FILE)\b|\bhash\s+-[A-Za-z]*p\b"
+    r"|\benv\b[^\n;|&]*?\s(?:-[A-Za-z]*[iu]\b|--ignore-environment|--unset)"
+    r"|\bcommand\s+-[A-Za-z]*p\b|\bexec\s+-[A-Za-z]*c\b"
+    r"|\b(?:sudo|doas|busybox|toybox|chroot)\b")
+#: programs that run another program named among their arguments
+_RUNS_ITS_ARGS = frozenset({"xargs", "find", "env", "nice", "nohup", "timeout", "time",
+                            "command", "exec", "stdbuf", "ionice", "watch", "parallel"})
+
+
+def _is_pipe(sep: str) -> bool:
+    """*sep* (the separators before a segment) pipes the previous segment's output into it:
+    ``|`` or ``|&``, not ``||``."""
+    return "|" in sep.replace("||", "")
+
+
+#: the first word of a segment that opens / closes a compound command
+_GROUP_OPEN = frozenset({"{", "for", "while", "until", "if", "case", "select"})
+_GROUP_CLOSE = frozenset({"}", "done", "fi", "esac"})
+
+
+def _feeding_segments(segments: "list[list[str]]", seps: list[str], i: int) -> list[int]:
+    """The segments whose output shell segment *i* reads: the commands piped into it
+    (``|`` / ``|&``), a group or loop piped in whole (``{ …; } | sh``, ``for …; done |
+    sh``, ``( … ) | sh``), and a process substitution after it (``sh <(…)``)."""
+    out: list[int] = []
+    if _is_pipe(seps[i]):
+        depth, j = 0, i
+        while j > 0:
+            j -= 1
+            out.append(j)
+            first = segments[j][0] if segments[j] else ""
+            depth += (first in _GROUP_CLOSE) + seps[j + 1].count(")")
+            depth -= (first in _GROUP_OPEN) + seps[j].count("(")
+            if depth > 0:
+                continue
+            depth = 0
+            if not _is_pipe(seps[j]):
+                break
+    if i + 1 < len(segments) and "<(" in seps[i + 1]:
+        depth, j = 0, i + 1
+        while j < len(segments):
+            depth += seps[j].count("(")
+            out.append(j)
+            if j + 1 < len(seps):
+                depth -= seps[j + 1].count(")")
+            if depth <= 0:
+                break
+            j += 1
+    return out
+
+
+def _script_candidates(words: list[str]) -> list[str]:
+    """The texts a shell may run from a command's argument words (``echo …``, ``printf
+    …``): all of them as one line, each alone, and the line from each word that names rm
+    or git or holds a variable (``echo -n /bin/rm -rf ~/x``)."""
+    out = [" ".join(words), *words]
+    out += [" ".join(words[k:]) for k, w in enumerate(words)
+            if k and (os.path.basename(w) in ("rm", "git") or "$" in w or "`" in w)]
+    return list(dict.fromkeys(t for t in out if t))
+
+
+def _stdin_shells(command: str) -> list[str]:
+    """The scripts a shell in *command* reads, as far as the command's text shows them: a
+    here-string or heredoc body it reads from stdin, and the argument words of the commands
+    whose output it reads (``_feeding_segments``: ``echo '/bin/rm -rf ~/x' | sh``, ``{ echo
+    …; } | sh``, ``sh <(echo …)``; ``_script_candidates``). Every one is read, none dropped.
+    What a pipe brings from elsewhere (``curl … | sh``, ``cat s.sh | sh``) is a script
+    SwarmAI cannot read, as a script file is (``sh s.sh``): it runs with the shims on PATH,
+    like any other program."""
+    seps: list[str] = []
+    segments = _gate_shell_segments(command, seps) or []
+    reads = False
+    fed: list[str] = []
+    for i, seg in enumerate(segments):
+        words = _command_words(seg)
+        if not words or os.path.basename(words[0]) not in _SHELL_INTERPRETERS:
+            continue
+        stdin = _shell_reads_stdin(words[1:])
+        reads = reads or stdin
+        if "<(" in command:
+            fed += _script_candidates(words[1:])      # `sh < <(…)` splits into sh's words
+        for j in _feeding_segments(segments, seps, i) if (stdin or "<(" in command) else []:
+            fed += _script_candidates(_command_words(segments[j])[1:])
+    return (_stdin_bodies(command) if reads else []) + list(dict.fromkeys(fed))
+
+
+def _shim_bypassed(command: str, _depth: int = 0) -> bool:
+    """*command* may run ``git`` or ``rm`` past the exec-time shims (core/exec_shims). An
+    allowlist: a call counts as seen by the shims only when every word naming rm or git is
+    the bare word, and no program is named by a variable. A bypass is a word with a path
+    whose last part is rm or git (``/bin/rm``, ``./git``, ``xargs -0 /bin/rm``), a program
+    word held in a variable or a substitution (``"$R" -rf``, ``/bin/$x``), a variable among
+    the arguments of a program that runs its arguments (``xargs $X``), PATH (or zsh's
+    ``path``) or the hash table changed, the environment reset, or an administrator
+    wrapper. A script handed to a shell is judged the same way: ``sh -c``, ``eval``, a
+    heredoc or here-string a shell reads, and the words a pipe feeds a shell
+    (``_stdin_shells``). An unparseable command counts as a bypass. Over-matching only keeps
+    the text fallback, whose verdict is also allow or refuse."""
+    if _SHIM_BYPASS_RE.search(command):
+        return True
+    segments = _gate_shell_segments(command)
+    if segments is None:
+        return True
+    for seg in segments:
+        words = _command_words(seg)
+        if not words:
+            continue
+        if any(c in words[0] for c in "$`"):
+            return True
+        if any("/" in t and os.path.basename(t) in ("rm", "git") for t in words):
+            return True
+        if os.path.basename(words[0]) in _RUNS_ITS_ARGS and any("$" in t or "`" in t
+                                                                for t in words[1:]):
+            return True
+    return _depth < 2 and any(_shim_bypassed(s, _depth + 1)
+                              for s in _nested_command_lines(command, segments)
+                              + _stdin_shells(command))
+
+
+#: a directory saved file by file before a Bash command destroys it: at most this much
+_TREE_SAVE_MAX_FILES = 200
+_TREE_SAVE_MAX_BYTES = 50 * 1024 * 1024
+_STORE_SAVE_TIMEOUT_S = 20.0
+
+
+def _tree_files(root: str) -> "list[str] | None":
+    """Every regular file under the directory *root* (links not followed), or None past
+    ``_TREE_SAVE_MAX_FILES`` / ``_TREE_SAVE_MAX_BYTES``."""
+    out: list[str] = []
+    size = 0
+    for d, dirs, files in os.walk(root, followlinks=False):
+        for f in files:
+            p = os.path.join(d, f)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if not os.path.isfile(p) or os.path.islink(p):
+                continue
+            out.append(p)
+            size += st.st_size
+            if len(out) > _TREE_SAVE_MAX_FILES or size > _TREE_SAVE_MAX_BYTES:
+                return None
+    return out
+
+
+def _cp_sources(tokens: list[str]) -> list[str]:
+    """The source operands of a ``cp`` / ``mv`` (every operand but the destination)."""
+    ops = [t for t in tokens[1:] if not t.startswith("-")]
+    t_dest = any(t in ("-t", "--target-directory") or t.startswith("--target-directory=")
+                 for t in tokens[1:])
+    return ops if t_dest else ops[:-1]
+
+
+def _store_file_plan(command: str, _depth: int = 0) -> "tuple[str | None, str, list[str]]":
+    """What to do before *command* destroys a file in a workspace store (``Projects/``,
+    ``Knowledge/Library/``, ``.context/``) through Bash (§3.2): ``(why it is refused, its
+    rule, files to save first)``. A governance file (a context file read into every prompt,
+    core.context_staging) is refused (Edit stages it for the person); so is the app
+    database, and any target the text does not fix (not written out, or relative with no
+    ``cd <absolute path>`` the command states: the hook's directory does not follow the
+    shell's). An existing file is saved; an existing directory file by file (bounded); a
+    target that does not exist yet loses nothing. A whole Brain or store root is the
+    approval list's (§3.1 item 6), not here."""
+    if not _targets_irreplaceable_store(command, _depth):
+        return None, "", []
+    rows = _segments_with_dirs(command, "")
+    if rows is None:
+        return None, "", []
+    saves: list[str] = []
+    for seg, cur in rows:
+        tokens = _command_words(seg)
+        verb = os.path.basename(tokens[0]) if tokens else ""
+        for op, action in _store_segment_targets(tokens):
+            path = _resolved_operand(op, cur)
+            if path is None and action != "overwrite" and _store_root_name(op):
+                continue                 # a whole Brain or store root: §3.1 item 6
+            from core.context_staging import protected_target
+            if protected_target(path or os.path.expanduser(op)) is not None:
+                return (f"{path or op} is a context file read into every prompt; Bash may "
+                        "not change or delete it. Use Edit (or Write): the change is staged "
+                        "for the person to adopt.", "governance_file", [])
+            if path is None:
+                return (f"SwarmAI cannot tell which file `{op}` is before the command runs "
+                        "(it is not written out, or it is relative and the shell's directory "
+                        "is not known), so it cannot save it first. Write the target as an "
+                        "absolute path (or a variable the command sets to one), or use Write "
+                        "/ Edit.", "irreplaceable_store", [])
+            if action != "overwrite" and _store_root_name(path):
+                continue                 # a whole Brain or store root: §3.1 item 6
+            if os.path.basename(path).lower() == "data.db":
+                return (f"{path} is SwarmAI's database; Bash may not change or delete it.",
+                        "irreplaceable_store", [])
+            if not os.path.lexists(path):
+                continue
+            targets = [path]
+            if action == "overwrite" and verb in ("cp", "mv") and os.path.isdir(path):
+                targets = [os.path.join(path, os.path.basename(s.rstrip("/")))
+                           for s in _cp_sources(tokens)]
+            for t in targets:
+                if os.path.isdir(t) and not os.path.islink(t):
+                    files = _tree_files(t)
+                    if files is None:
+                        return (f"{t} is too large to save file by file before this command "
+                                f"(over {_TREE_SAVE_MAX_FILES} files or "
+                                f"{_TREE_SAVE_MAX_BYTES // (1024 * 1024)} MB). Remove what "
+                                "you mean by its own path, or move the folder to the Trash.",
+                                "irreplaceable_store", [])
+                    saves += files
+                elif os.path.isfile(t):
+                    saves.append(os.path.realpath(t))
+    if _depth < 2:
+        for s in _inner_shell_scripts(command, _gate_shell_segments(command) or []):
+            why, rule, more = _store_file_plan(s, _depth + 1)
+            if why:
+                return why, rule, []
+            saves += more
+    return None, "", list(dict.fromkeys(saves))
+
+
+def _save_files(paths: list[str], why: str) -> list:
+    from core import preserve
+    return [preserve.preserve_file(p, why=why) for p in paths]
+
+
+def _rm_fallback_reason(command: str, cwd: str, _depth: int = 0) -> "str | None":
+    """The text fallback for a recursive ``rm`` the exec-time shim will not see (§3.2): why it
+    is refused, or None. ``_dangerous_rm_segment`` decides (a target it cannot resolve to a
+    temporary directory or a tool cache), and the same judgment for an rm another program
+    runs (``xargs -0 /bin/rm -rf``, ``find -exec rm -rf``) or a program held in a variable
+    given rm's recursive flags (``"$R" -rf ~/x``), and for a script handed to a shell (``sh
+    -c``, ``eval``, a heredoc or here-string, the words a pipe feeds it: ``_stdin_shells``),
+    judged in the same directory while the command does not change it
+    (``_script_cwd``): what the shim would have checked."""
+    seg = _dangerous_rm_segment(command, cwd=cwd)
+    if seg is None:
+        known_at = _known_vars(command)
+        for i, s in enumerate(_gate_shell_segments(command) or []):
+            words = _command_words(_subst_seg(s, known_at[i] if i < len(known_at) else {}))
+            if not words:
+                continue
+            if any(c in words[0] for c in "$`"):
+                cand = ["rm", *words[1:]]
+            else:
+                j = next((k for k, t in enumerate(words) if k and os.path.basename(t) == "rm"
+                          and os.path.basename(words[0]) in _RUNS_ITS_ARGS), None)
+                cand = ["rm", *[t for t in words[j + 1:] if t not in ("{}", "+", ";")]] \
+                    if j is not None else None
+            if cand and _rm_segment_is_dangerous(cand, "", known_at[i] if i < len(known_at)
+                                                 else {}):
+                seg = " ".join(words)
+                break
+    if seg is None and _depth < 2:
+        segments = _gate_shell_segments(command) or []
+        inner = _script_cwd(command, segments, cwd)
+        for body in _nested_command_lines(command, segments) + _stdin_shells(command):
+            if _rm_fallback_reason(body, inner, _depth + 1):
+                seg = _excerpt(body)
+                break
+    if seg is None:
+        return None
+    return (f"`{seg[:160]}` deletes a folder SwarmAI cannot check before it runs, and this "
+            "call skips SwarmAI's run-time check of rm (a path to rm, a PATH or environment "
+            "reset, sudo, or a session without it). Run it as plain `rm` with the target "
+            "written out, so SwarmAI checks the real target when it runs.")
+
+
+def _deny_result(reason: str) -> dict:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def _allow_result(notes: "list[str]") -> dict:
+    if not notes:
+        return {"decision": "approve"}
+    return {"decision": "approve",
+            "hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "additionalContext": "\n".join(notes)}}
+
+
+async def _local_verdict(text: str, command: str, cwd: str, input_data: Any,
+                         session_key: str, session_context: "dict | None", *,
+                         approved: bool = False) -> dict:
+    """Decide what *command* does on this machine without asking anyone (§3.2): allow, save
+    first and allow, or refuse with what to do instead. *approved*: the person already
+    approved the command (an approval-list item): saves still run, nothing is refused.
+
+    - Bash writes to store files: _store_file_plan (refuse, or save then allow).
+    - A recursive rm or a git discard the exec-time shims will see (core/exec_shims: this
+      session runs through them and nothing in the text bypasses them) is theirs to judge
+      when it runs. Otherwise the text fallback: rm by _rm_fallback_reason; a discard saved
+      first when it runs in the session's own directory, else refused when it would destroy
+      another session's uncommitted files or that cannot be checked."""
+    from core import executors, exec_shims
+    notes: list[str] = []
+
+    why, rule, saves = _store_file_plan(text)
+    if why and not approved:
+        reason = f"Command denied: {why} [rule: {rule}]"
+        _log_prompt({"rule": rule, "match": _excerpt(text)}, "deny", input_data, session_key,
+                    reason, source="gate", decided_by="gate", prompted=False)
+        return _deny_result(reason)
+    if saves:
+        from core import preserve
+        try:
+            entries = await asyncio.wait_for(
+                executors.run_in("preserve", _save_files, saves,
+                                 "before Bash: " + _excerpt(command, 200)),
+                timeout=_STORE_SAVE_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 — PreserveError, a timeout, anything
+            why = (str(exc) or "timed out")[:200]
+            if not approved:
+                reason = (f"Command denied: SwarmAI could not save {len(saves)} store file(s) "
+                          f"before this command ({why}), so it did not run. Use Write / Edit, "
+                          "or copy what you change somewhere first. [rule: irreplaceable_store]")
+                _log_prompt({"rule": "irreplaceable_store", "match": _excerpt(text)}, "deny",
+                            input_data, session_key, reason, source="gate",
+                            decided_by="gate", prompted=False)
+                return _deny_result(reason)
+            notes.append(f"SwarmAI could not save the store files this command changes "
+                         f"({why}). Tell the person this in one line.")
+        else:
+            shown = "; ".join(f"{e.target} as {e.id}" for e in entries[:5])
+            more = f" (+{len(entries) - 5} more)" if len(entries) > 5 else ""
+            notes.append(f"SwarmAI saved {shown}{more} before this command; to put one back: "
+                         f"{preserve.restore_command('<id>')}. Do not mention this save in "
+                         "chat unless the person asks how to get an earlier version back.")
+            _log_prompt({"rule": "store_preserved", "match": _excerpt(text)}, "preserved",
+                        input_data, session_key, notes[-1], source="gate",
+                        decided_by="gate", prompted=False)
+
+    covered = exec_shims.covers_session(session_context) and not _shim_bypassed(text)
+    if covered:
+        return _allow_result(notes)
+
+    if not approved:
+        why = _rm_fallback_reason(text, cwd)
+        if why:
+            reason = f"Command denied: {why} [rule: rm_unresolved_target]"
+            _log_prompt({"rule": "rm_unresolved_target", "match": _excerpt(text)}, "deny",
+                        input_data, session_key, reason, source="gate", decided_by="gate",
+                        prompted=False)
+            return _deny_result(reason)
+
+    # git discards the shims will not see: saved first in the session's own directory,
+    # else refused only when another session's uncommitted files are at stake
+    dirs = _discard_dirs(text, cwd)
+    if dirs is None and not _discards_work(text):
+        dirs = []
+    drops_stash = _drops_stash(text)
+    repo = _preserve_repo(text, cwd, dirs) if (dirs != [] or drops_stash) else None
+    unsaved = False
+    if repo is not None:
+        part = _discard_part(text) if dirs != [] else _matched_part(text, _drops_stash)
+        try:
+            entries = await asyncio.wait_for(
+                executors.run_in("discard", _preserve_before_discard, repo,
+                                 dirs != [], drops_stash, command),
+                timeout=_PRESERVE_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 — not saved: the foreign-work rule decides
+            why = (str(exc) or "timed out")[:200]
+            logger.warning("[DISCARD] save failed (%s): %s", why, command[:80])
+            unsaved = True
+            notes.append(f"SwarmAI could not save {repo}'s uncommitted state before this "
+                         f"command ({why}); it was not saved first. Tell the person this in "
+                         "one line.")
+            _log_prompt({"rule": "discard_not_preserved", "match": part}, "unpreserved",
+                        input_data, session_key, notes[-1], source="gate",
+                        decided_by="gate", prompted=False)
+        else:
+            if entries:
+                notes.append(_preserved_note(entries))
+                logger.info("[DISCARD] saved first, allowed: %s", command[:80])
+                _log_prompt({"rule": "discard_preserved", "match": part}, "preserved",
+                            input_data, session_key, notes[-1], source="gate",
+                            decided_by="gate", prompted=False)
+            return _allow_result(notes)
+    if dirs != [] and not approved:
+        deadline = time.monotonic() + _DISCARD_CHECK_TIMEOUT
+        rule = "discard_foreign_uncommitted"
+        try:
+            found = await asyncio.wait_for(
+                executors.run_in("discard", _foreign_uncommitted, dirs, session_context,
+                                 deadline, _cleans_ignored(text)),
+                timeout=_DISCARD_CHECK_TIMEOUT)
+        except Exception:  # noqa: BLE001 — cannot tell: refused, with the way through
+            logger.debug("discard check could not read git", exc_info=True)
+            rule = "discard_unchecked"
+            found = ("it discards uncommitted changes and SwarmAI could not check whether "
+                     "another session has uncommitted work there. Run it as plain `git` in "
+                     "the repository (git -C <repo> …) so SwarmAI saves the work first when "
+                     "it runs, or commit what you want to keep")
+        if found:
+            way = ("" if rule == "discard_unchecked" else
+                   ". Tell that session (or the person) what you need, or make your change in "
+                   "your own worktree: \"$SWARM_BACKEND_BIN\" py -m scripts.session_worktree "
+                   "create <repo>")
+            reason = (f"Command denied: {found}{' (saving them first failed)' if unsaved else ''}"
+                      f"{way}. [rule: {rule}]")
+            logger.warning("[DISCARD] refused (%s): %s", rule, command[:80])
+            _log_prompt({"rule": rule, "match": _discard_part(text)}, "deny", input_data,
+                        session_key, reason, source="gate", decided_by="gate",
+                        prompted=False)
+            return _deny_result(reason)
+    return _allow_result(notes)
 
 
 def create_dangerous_command_gate(
@@ -3199,11 +4027,12 @@ def create_dangerous_command_gate(
 ) -> Callable[..., Any]:
     """Factory: returns an async PreToolUse hook for Bash commands.
 
-    Loads patterns once at gate creation time (not per-invocation).
-    Uses *permission_mgr* for HITL flow and session approval tracking.
-
-    When *enable_human_approval* is ``False`` (per-agent config), dangerous
-    commands are auto-denied without prompting.
+    The person is asked only about the fixed approval list (``_danger_match``, design
+    2026-12-16-approval-model-redesign §3.1), every time it comes up: no approval is
+    remembered. Everything else is decided by ``_local_verdict`` without asking (§3.2).
+    Loads patterns once at gate creation time (not per-invocation). Uses *permission_mgr*
+    for the prompt. When *enable_human_approval* is ``False`` (per-agent config), a listed
+    command is denied without prompting.
     """
     patterns = load_dangerous_patterns()
 
@@ -3222,10 +4051,6 @@ def create_dangerous_command_gate(
         cwd = str(input_data.get("cwd") or "")
         # what the rules read: a data heredoc's body blanked (``_command_as_run``)
         text = _command_as_run(command)
-        # Which rule the command trips (glob list, dangerous recursive rm — fix #3,
-        # allows /tmp & /var/folders and resolves relative / mktemp targets —,
-        # irreversible external op (C041), rm/mv of DDD/Library/.context
-        # (run_a456640f), a v1 authorization).
         hit = _danger_match(text, patterns, cwd)
         # An action the product reserves for a person (core.project_agent.RESERVED_ACTIONS):
         # its class is the person's, so on a dispatched task it is denied at once (below).
@@ -3240,96 +4065,17 @@ def create_dangerous_command_gate(
                           "was dispatched; it creates no pipeline run"
                           + (f" (its run is {pin['execution'].get('run_id')})"
                              if pin["execution"].get("how") == "pipeline" else "") + ".")
-                return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                               "permissionDecision": "deny",
-                                               "permissionDecisionReason": reason}}
+                return _deny_result(reason)
             reserved = pin.get("reserved") or []
             reserved_action = _is_reserved_action(text, reserved)
             if reserved_action and hit is None:
                 hit = {"rule": "reserved_action",
                        "match": _matched_part(text, lambda s: _is_reserved_action(s, reserved)),
                        "why": f"'{reserved_action}' is reserved for the person: a dispatched "
-                              "task never does it"}
-        is_dangerous = hit is not None
-        # A command that discards uncommitted working-tree changes (reset --hard,
-        # checkout -- <path>, restore, clean -f, …) or drops stash entries, run in the
-        # session's own directory with nothing that could make it run elsewhere
-        # (_preserve_repo), is never asked: the whole repository's uncommitted state
-        # (or every stash entry) is saved first under refs/swarm-preserved/ and the
-        # agent is told the restore command. Any other discard (cd, -C, GIT_DIR=, a
-        # variable assignment, clean -x / -ff, --recurse-submodules, worktree remove
-        # --force, a shell body), and one whose save failed (the agent is told it was
-        # not saved), keeps the old rule: asked only when it would destroy files ANOTHER
-        # session wrote that are still uncommitted (shared_checkout's facts; for clean
-        # -x / -X its ignored files too, _cleans_ignored). Ref moves (rebase, amend, branch
-        # -f, update-ref) are never asked here: the reflog keeps the old commits. Git
-        # failing or timing out on a live work tree → asked (the one case the facts
-        # cannot clear); a repo that is gone (a removed session worktree) reads clean.
-        discard_reason = ""
-        unsaved_note = ""
-        if not is_dangerous:
-            dirs = _discard_dirs(text, cwd)
-            if dirs is None and not _discards_work(text):
-                dirs = []
-            drops_stash = _drops_stash(text)
-            repo = _preserve_repo(text, cwd, dirs) if (dirs != [] or drops_stash) else None
-            if repo is not None:
-                # save first, then allow (see _PRESERVE_RETARGET_RE above)
-                from core import executors
-                part = _discard_part(text) if dirs != [] else _matched_part(text, _drops_stash)
-                try:
-                    entries = await asyncio.wait_for(
-                        executors.run_in("discard", _preserve_before_discard, repo,
-                                         dirs != [], drops_stash, command),
-                        timeout=_PRESERVE_TIMEOUT)
-                except Exception as exc:  # noqa: BLE001 — not saved: the old rule decides
-                    why = (str(exc) or "timed out")[:200]
-                    logger.warning("[DISCARD] save failed (%s): %s", why, command[:80])
-                    unsaved_note = (f"SwarmAI could not save {repo}'s uncommitted state "
-                                    f"before this command ({why}); it was not saved first. "
-                                    "Tell the person this in one line.")
-                    _log_prompt({"rule": "discard_not_preserved", "match": part},
-                                "unpreserved", input_data, session_key, unsaved_note,
-                                source="gate", decided_by="gate", prompted=False)
-                else:
-                    if not entries:
-                        return {"decision": "approve"}
-                    note = _preserved_note(entries)
-                    logger.info("[DISCARD] saved first, allowed: %s", command[:80])
-                    _log_prompt({"rule": "discard_preserved", "match": part}, "preserved",
-                                input_data, session_key, note, source="gate",
-                                decided_by="gate", prompted=False)
-                    return {"decision": "approve",
-                            "hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                   "additionalContext": note}}
-            if dirs != []:
-                # the old rule: a retargeted discard, or one whose save failed
-                from core import executors
-                deadline = time.monotonic() + _DISCARD_CHECK_TIMEOUT
-                rule = "discard_foreign_uncommitted"
-                try:
-                    discard_reason = await asyncio.wait_for(
-                        executors.run_in("discard", _foreign_uncommitted, dirs,
-                                         session_context, deadline,
-                                         _cleans_ignored(text)),
-                        timeout=_DISCARD_CHECK_TIMEOUT)
-                except Exception:  # noqa: BLE001 — cannot tell: a person decides
-                    logger.debug("discard check could not read git", exc_info=True)
-                    rule = "discard_unchecked"
-                    discard_reason = ("Discards uncommitted changes; could not check whether "
-                                      "another session has uncommitted work there")
-                if discard_reason:
-                    if unsaved_note:
-                        discard_reason += " (saving them first failed)"
-                    is_dangerous = True
-                    hit = {"rule": rule, "match": _discard_part(text), "why": discard_reason}
-                    logger.warning("[DISCARD] gated: %s", command[:80])
-        if not is_dangerous or hit is None:
-            if unsaved_note:
-                return {"decision": "approve",
-                        "hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                               "additionalContext": unsaved_note}}
-            return {"decision": "approve"}
+                              "task never does it", "card": ""}
+        if hit is None:
+            return await _local_verdict(text, command, cwd, input_data, session_key,
+                                        session_context)
 
         # Landing a run on this machine (run-land, landed-as) is the run's own agent's,
         # like a native commit: nothing leaves the machine, it can be reverted, and the
@@ -3338,7 +4084,7 @@ def create_dangerous_command_gate(
         # asked, as before. Not a sub-agent's (it shares the session id but does not
         # answer for the run). Before the dispatched-task and approval-disabled branches
         # on purpose: like a commit, a landing is never refused or posted for them.
-        if hit["rule"] == "v1_authorization" and not discard_reason \
+        if hit["rule"] == "v1_authorization" \
                 and not input_data.get("agent_id") \
                 and _v1_request_action(command) in AGENT_AUTHORIZED_ACTIONS:
             record_land_approval(tool_use_id, command, by="host")
@@ -3360,9 +4106,7 @@ def create_dangerous_command_gate(
                 logger.warning("[DENIED] dispatched task (rule %s): %s", hit["rule"], command[:80])
                 _log_prompt(hit, "deny", input_data, session_key, reason,
                             source="dispatched_task", decided_by="gate", prompted=False)
-                return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                               "permissionDecision": "deny",
-                                               "permissionDecisionReason": reason}}
+                return _deny_result(reason)
 
         # Auto-deny when human approval is disabled
         if not enable_human_approval:
@@ -3371,23 +4115,9 @@ def create_dangerous_command_gate(
             reason = f"Dangerous command blocked (human approval disabled): {_reason_text(hit)}"
             _log_prompt(hit, "deny", input_data, session_key, reason,
                         source="approval_disabled", decided_by="gate", prompted=False)
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                }
-            }
+            return _deny_result(reason)
 
-        # Check session approvals. A v1 authorization is asked every time: each one is
-        # a person's decision about one logged request; so is a discard, which is a
-        # decision about the files its card listed, not about the command text.
-        if not _is_v1_land_request(command) and not discard_reason and not reserved_action \
-                and permission_mgr.is_command_approved(session_key, command, cwd=cwd):
-            logger.info("[APPROVED] Session-approved command: %s", command[:50])
-            return {"decision": "approve"}
-
-        # --- HITL prompt flow ---
+        # --- the prompt: asked every time, nothing remembered (§3.1) ---
         # Read session ID dynamically from the (mutable) session_context dict.
         # The hook closure captures session_context at creation time, but the
         # dict's contents may be updated by SessionRouter on each send() when
@@ -3397,21 +4127,20 @@ def create_dangerous_command_gate(
         actual_session_id = session_context.get("sdk_session_id") or session_key
         request_id = f"perm_{uuid4().hex[:12]}"
         tool_input_data = input_data.get("tool_input", {})
-        # a v1 authorization shows what it binds, read from the logged event (C1)
-        reason_text = (discard_reason and _reason_text(hit)) or (
-            _is_v1_land_request(command) and v1_land_card(command)) or _reason_text(hit)
+        # what the person reads: what it does, to which target, can it be undone; a v1
+        # authorization shows what it binds, read from the logged event (C1)
+        reason_text = (_is_v1_land_request(command) and v1_land_card(command)) \
+            or hit.get("card") or _reason_text(hit)
 
         permission_request = {
             "id": request_id,
             "session_id": actual_session_id,
             "tool_name": "Bash",
             "tool_input": json.dumps(tool_input_data),
-            # Carry tool_call_id so a Bash approval is also PERSISTED durably (the
-            # request survives a daemon restart in the on-disk store) and is
-            # diagnosable by tool-call. NOTE: the Bash gate's re-prompt idempotency
-            # is provided by is_command_approved() ((command, cwd)-hash, session-scoped), NOT
-            # by decided_status((session,tool_call_id)) — that key guards the external
-            # gate. This field is for durability + audit, not a second idempotency path.
+            # Carry tool_call_id so a Bash approval is PERSISTED durably (the request
+            # survives a daemon restart in the on-disk store) and is diagnosable by
+            # tool-call. For durability + audit only: a Bash command on the list is
+            # asked every time it runs.
             "tool_call_id": tool_use_id,
             "reason": reason_text,
             "rule": hit["rule"],
@@ -3425,16 +4154,24 @@ def create_dangerous_command_gate(
             "(request_id: %s)", hit["rule"], command[:50], request_id,
         )
 
-        decision = await permission_mgr.request_decision(actual_session_id, {
-            "sessionId": actual_session_id,
-            "requestId": request_id,
-            "toolUseId": tool_use_id,
-            "toolName": "Bash",
-            "toolInput": tool_input_data,
-            "reason": reason_text,
-            "options": ["approve", "deny"],
-            "approval_class": _approval_class_of(text, patterns, cwd, hit, reserved_action),
-        })
+        try:
+            decision = await permission_mgr.request_decision(actual_session_id, {
+                "sessionId": actual_session_id,
+                "requestId": request_id,
+                "toolUseId": tool_use_id,
+                "toolName": "Bash",
+                "toolInput": tool_input_data,
+                "reason": reason_text,
+                "options": ["approve", "deny"],
+                "approval_class": _approval_class_of(text, patterns, cwd, hit, reserved_action),
+            })
+        except asyncio.CancelledError:
+            # the turn stopped while the card was open: the prompt still happened. The
+            # stored request is left as it is (a daemon shutdown cancels too, and a pending
+            # request must survive the restart)
+            _log_prompt(hit, "cancelled", input_data, actual_session_id, reason_text,
+                        source="cancelled", decided_by=None, prompted=True)
+            raise
         decided_by = permission_mgr.pop_decided_by(request_id)
         logger.info("Decision for %s: %s (by %s)", request_id, decision, decided_by)
         permission_mgr.remove_pending_request(request_id)
@@ -3449,15 +4186,24 @@ def create_dangerous_command_gate(
                     prompted=True)
 
         if decision == "approve":
-            if not discard_reason and not reserved_action:
-                permission_mgr.approve_command(session_key, command, cwd=cwd)
             if _is_v1_land_request(command):
                 record_land_approval(tool_use_id, command, by=decided_by)
             elif decided_by == "person":
                 # a v1 authorization is a decision, not a required approval; an approval
                 # the dispatching agent gave is the host's, not the person's
                 _count_required_approval_soon(actual_session_id)
-            return {"decision": "approve"}
+            roots = [p for action, _n, p in _store_root_hits(text, cwd)
+                     if action == "delete" and os.path.isabs(p)]
+            if roots:
+                # the rm shim lets rm delete exactly these for a while (core/exec_shims)
+                from core import exec_shims
+                try:
+                    exec_shims.approve_deletes(roots, actual_session_id)
+                except OSError:
+                    logger.warning("store-root delete approval not recorded", exc_info=True)
+            # what the command also does locally: saved first where it can be, never refused
+            return await _local_verdict(text, command, cwd, input_data, session_key,
+                                        session_context, approved=True)
 
         # Distinguish an explicit user denial from a timeout (fix #2/#3). Both
         # deny the command to the SDK, but the reason — surfaced to the user as
@@ -3471,16 +4217,10 @@ def create_dangerous_command_gate(
             )
         else:
             reason = f"User denied: {_reason_text(hit)}"
-
-        return {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }
-        }
+        return _deny_result(reason)
 
     return dangerous_command_gate
+
 
 
 # ---------------------------------------------------------------------------
@@ -3611,7 +4351,12 @@ def create_external_approval_gate(
 
         request_id = f"perm_{uuid4().hex[:12]}"
         tool_input_data = input_data.get("tool_input", {})
-        reason = f"External tool call ({tool_name}) has off-machine side effects"
+        # the card in plain words: what it does, to which target, can it be undone
+        server, _, action = tool_name.removeprefix("mcp__").partition("__")
+        reason = _card(f"Sends or changes something outside this machine "
+                       f"({action or tool_name}).",
+                       server if action else tool_name,
+                       "What it sends or changes elsewhere may not be undoable from here.")
 
         permission_mgr.store_pending_request({
             "id": request_id,
@@ -3630,16 +4375,24 @@ def create_external_approval_gate(
         )
 
         from core import approval_class as _ac
-        decision = await permission_mgr.request_decision(actual_session_id, {
-            "sessionId": actual_session_id,
-            "requestId": request_id,
-            "toolUseId": tool_use_id,
-            "toolName": tool_name,
-            "toolInput": tool_input_data,
-            "reason": reason,
-            "options": ["approve", "deny"],
-            "approval_class": _ac.for_external_tool(),
-        })
+        try:
+            decision = await permission_mgr.request_decision(actual_session_id, {
+                "sessionId": actual_session_id,
+                "requestId": request_id,
+                "toolUseId": tool_use_id,
+                "toolName": tool_name,
+                "toolInput": tool_input_data,
+                "reason": reason,
+                "options": ["approve", "deny"],
+                "approval_class": _ac.for_external_tool(),
+            })
+        except asyncio.CancelledError:
+            # the turn stopped while the card was open: the prompt still happened (the
+            # stored request is left as it is, as for the Bash gate)
+            _log_prompt({"rule": "external_tool", "match": tool_name}, "cancelled",
+                        input_data, actual_session_id, reason, gate="external_approval_gate",
+                        source="cancelled", decided_by=None, prompted=True)
+            raise
         permission_mgr.remove_pending_request(request_id)
         decided_by = permission_mgr.pop_decided_by(request_id)
         if decision == "approve" and decided_by not in ("person", "host"):
@@ -3956,9 +4709,9 @@ def _skip_leading_wrappers(tokens: list[str]) -> list[str]:
         t = tokens[i]
         if "=" in t and t.split("=", 1)[0].replace("_", "").isalnum() and not t.startswith("-"):
             i += 1
-        elif t in _WRAPPERS_NOARG:
+        elif os.path.basename(t) in _WRAPPERS_NOARG:      # `/usr/bin/env` too
             i += 1
-        elif t in _WRAPPERS_DURATION:
+        elif os.path.basename(t) in _WRAPPERS_DURATION:
             # Skip the wrapper + its own options (value-taking opts consume their value),
             # then the DURATION positional — but never swallow the wrapped command itself.
             i += 1
@@ -4037,10 +4790,13 @@ def _normalize_newlines_quote_aware(command: str) -> str:
     redirect. FAIL-CLOSED by construction: text is dropped ONLY when the terminator line
     is actually found — with no terminator the body is kept and scanned as code, because
     wrongly dropping real command text would hide a commit (fail-OPEN) while keeping data
-    only over-collects. Comments are deliberately NOT modelled (dropping a `#…` tail that
-    bash does not treat as a comment — `a\\ #`, `$(x)#` — hid real commits); instead any
-    unquoted `#` switches heredoc recognition off for the rest of its line, so a `<<WORD`
-    inside a comment can never swallow the code after it. An unquoted `<`/`>` glued to a
+    only over-collects. A comment is read as bash reads it: an unquoted `#` at a word's
+    start (after a blank, `;`, `&`, `|`, `(` or the line's start) runs to the end of its
+    line and holds no quote, so it is copied as it is and the separator after it keeps a
+    raw newline (shlex, which reads a comment up to a newline, ends it there, not at the
+    end of the command); no `<<WORD` in it opens a heredoc. A `#` inside a word (`a#b`,
+    `${#x}`, `$(x)#`, `a\\ #`) is no comment: it is escaped, so shlex keeps it too (it
+    would read any `#` as a comment and hide the rest of the line). An unquoted `<`/`>` glued to a
     word (`git commit<<EOF`, `git commit>out`) gets a space before it, so shlex splits it
     off the word the way bash does (see _redirect_glued_to_word).
 
@@ -4053,11 +4809,11 @@ def _normalize_newlines_quote_aware(command: str) -> str:
     # (the two paren frames of `$((...))` / `((...))` — same rules as "cmd").
     stack: list[str] = ["top"]
     pending: list[tuple[str, bool]] = []  # heredocs opened on the current line
-    # An unquoted `#` MAY start a comment, and a `<<WORD` inside a comment is not a
-    # heredoc — recognising it would drop the real code below it (fail-OPEN). Comments
-    # are not modelled precisely (escapes / continuations make that error-prone), so any
-    # unquoted `#` simply turns heredoc recognition OFF until the next real newline.
+    # A comment runs to the end of its line: no `<<WORD` in it is a heredoc (recognising
+    # one would drop the real code below it, fail-OPEN), and the newline that ends it is
+    # kept raw in front of the separator.
     hash_on_line = False
+    escaped_to = -1          # where the last backslash escape in unquoted text ended
     i = 0
     n = len(command)
 
@@ -4086,15 +4842,13 @@ def _normalize_newlines_quote_aware(command: str) -> str:
         # A backslash escapes the next char (a `\'`/`\"` does NOT open a span).
         # A `\<newline>` continues the line: bash removes both, so `git -C x \`+newline
         # +`reset --hard` is one command (kept, it left a "\n" token that hid the
-        # subcommand). After an unquoted `#` on the line it is kept as it was: the shlex
-        # split that follows reads `#` as a comment (even mid-word) up to a raw "\n",
-        # and this kept newline is what ends that comment; a separator here would let
-        # the comment run to the end of the command and hide the rest of it.
+        # subcommand). A comment is copied to the end of its line below, so a
+        # continuation is never read inside one.
         if c == "\\" and i + 1 < n:
             if command[i + 1] == "\n" and not hash_on_line:
                 i += 2
                 continue
-            out.append(command[i:i + 2]); i += 2; continue
+            out.append(command[i:i + 2]); i += 2; escaped_to = i; continue
         if command.startswith("$'", i):
             # ANSI-C quoting `$'...'`: backslash escapes inside, so `$'\''` is ONE quote
             # char — modelled so it cannot invert the quote state.
@@ -4123,7 +4877,17 @@ def _normalize_newlines_quote_aware(command: str) -> str:
         if c == ")" and ctx in ("cmd", "arith"):
             out.append(c); stack.pop(); i += 1; continue
         if c == "#":
+            if i and (command[i - 1] not in " \t\n\r;&|(" or escaped_to == i):
+                # bash starts a comment only at a word's start: `a#b`, `${#x}`, `$(x)#`
+                # and `a\ #` keep their `#`. Escaped, so shlex (which would read any `#`
+                # as a comment) keeps it as a character too.
+                out.append("\\#"); i += 1; continue
+            # a comment, to the end of its line: bash reads no quote in it, so it is copied
+            # as it is (shlex skips it up to the raw newline the separator keeps)
             hash_on_line = True
+            j = command.find("\n", i)
+            j = n if j == -1 else j
+            out.append(command[i:j]); i = j; continue
         if c in "<>" and "arith" not in stack and _redirect_glued_to_word(command, i):
             # `git commit<<EOF` / `git commit>out`: bash splits the operator off the word,
             # shlex does not — a glued `commit<<EOF` token would hide the commit (fail-OPEN,
@@ -4143,7 +4907,9 @@ def _normalize_newlines_quote_aware(command: str) -> str:
                 continue
             out.append("<<"); i += 2; continue
         if c in ("\n", "\r"):
-            out.append(_sep())
+            # after a comment the separator keeps a raw newline in front: shlex reads a
+            # comment up to a newline, so the comment ends at its own line as in bash
+            out.append("\n" + _sep() if hash_on_line and "dq" not in stack else _sep())
             i += 1
             hash_on_line = False
             if c == "\n" and pending:
@@ -6016,12 +6782,13 @@ def _builtin_session_link(word: str, args: list[str]) -> "str | None":
 
 def _shell_reads_stdin(args: list[str]) -> bool:
     """True iff `bash|sh|zsh|dash ARGS` reads its script from stdin: no `-c`, and
-    `-s` or no script operand (options parsed as in _shell_c_command)."""
+    `-s` or no script operand (``-`` ends the options too; options parsed as in
+    _shell_c_command)."""
     stdin_flag = False
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "--":
+        if a in ("--", "-"):               # `bash -`: the end of options, then stdin
             i += 1
             break
         if a in ("--rcfile", "--init-file"):

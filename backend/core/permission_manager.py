@@ -3,8 +3,8 @@
 Encapsulates all mutable permission state. Uses a singleton pattern to ensure exactly one instance exists,
 preserving the current single-process concurrency model.
 
-State managed:
-    - _approved_commands: session ID → set of approved (command, cwd) hashes
+State managed (no approval is remembered: a command on the approval list is asked
+every time it runs, design docs/design/2026-12-16-approval-model-redesign.md §3.1):
     - _permission_events: request ID → asyncio.Event for signaling decisions
     - _permission_results: request ID → decision string ("approve" or "deny")
     - _prompts: session ID → the open prompts a hook is blocked on (the board)
@@ -23,7 +23,6 @@ The prompt board (one source of truth for "the user must decide something"):
 """
 
 import asyncio
-import hashlib
 import json
 import logging
 import os
@@ -59,7 +58,6 @@ class PermissionManager:
     """Manages command approval tracking and permission request/response flow.
 
     Provides methods for:
-    - Hashing and tracking approved commands per session
     - Waiting for and setting human permission decisions
     - Per-session permission request queues for parallel session isolation
     """
@@ -71,7 +69,6 @@ class PermissionManager:
     MAX_RESOLVED_RETAINED = 200
 
     def __init__(self, persist_path: "str | Path | None" = None) -> None:
-        self._approved_commands: dict[str, set[str]] = {}
         self._permission_events: dict[str, asyncio.Event] = {}
         self._permission_results: dict[str, str] = {}
         # request id → who made its decision when it was not the person on this
@@ -99,32 +96,6 @@ class PermissionManager:
         )
         self._lock = threading.Lock()
         self._pending_requests: dict[str, dict[str, Any]] = self._load_pending()
-
-    def hash_command(self, command: str, cwd: str) -> str:
-        """The approval key of *command* run in *cwd*: the danger rules read both (a
-        relative ``rm -rf build`` is another target in another directory), so an
-        approval covers the command in the directory it was approved in."""
-        # the whole digest: a cut-down one lets two prepared commands share one approval
-        return hashlib.sha256(json.dumps([command, cwd]).encode()).hexdigest()
-
-    def approve_command(self, session_id: str, command: str, *, cwd: str) -> None:
-        """Mark *command*, run in *cwd*, as approved for a session."""
-        if session_id not in self._approved_commands:
-            self._approved_commands[session_id] = set()
-        command_hash = self.hash_command(command, cwd)
-        self._approved_commands[session_id].add(command_hash)
-        logger.info(f"Command approved for session {session_id} (hash: {command_hash})")
-
-    def is_command_approved(self, session_id: str, command: str, *, cwd: str) -> bool:
-        """Whether *command*, run in *cwd*, was approved before in this session."""
-        if session_id not in self._approved_commands:
-            return False
-        command_hash = self.hash_command(command, cwd)
-        return command_hash in self._approved_commands[session_id]
-
-    def clear_session_approvals(self, session_id: str) -> None:
-        """Clear all approved commands for a session."""
-        self._approved_commands.pop(session_id, None)
 
     # -- durable pending-request store ------------------------------------------
     def _load_pending(self) -> dict[str, dict[str, Any]]:

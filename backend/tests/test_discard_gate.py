@@ -26,6 +26,13 @@ Invariants:
   - this session's own uncommitted files, a sibling's committed files, no sibling → approve;
   - a discard whose directory cannot be followed → judged against every repo a
     sibling wrote in; git failing → ask.
+
+Since design 2026-12-16-approval-model-redesign (§3.2, §4) a session's git and rm run
+through exec-time shims (core/exec_shims; tests/test_approval_model_invariants.py), and
+these tests drive the gate's TEXT FALLBACK: a session without the shims (the hook context
+here has no ``exec_shims.CONTEXT_KEY``), or a call that bypasses them. That fallback asks
+nobody: where a test name or comment below says "asked", the command is now STOPPED,
+refused with the way through (``_asked`` checks a deny), never put to the person.
 """
 from __future__ import annotations
 
@@ -109,6 +116,8 @@ async def _run(ctx, command, cwd):
 
 
 def _asked(result) -> bool:
+    """The discard was stopped: refused by the gate (a discard is never asked since design
+    2026-12-16-approval-model-redesign §4), or denied at its card in an older test."""
     return (result.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
 
 
@@ -312,25 +321,29 @@ async def test_worktree_remove_with_clustered_force_is_asked(repos, router):
 
 
 @pytest.mark.asyncio
-async def test_a_discard_approval_is_not_reused(repos, router):
-    """An approved discard is one decision about the files on that card: running the
-    same text again (later, other files at stake) asks again."""
+async def test_a_foreign_work_discard_is_refused_every_time_never_asked(repos, router):
+    """A discard over another session's uncommitted work is refused, with the session and
+    its files named, each time it runs; nobody is asked (design 2026-12-16 §4)."""
     from core.permission_manager import PermissionManager
     from core.security_hooks import create_dangerous_command_gate
     me = router(ME)
     _sibling_dirty(router, repos.main / "a.py")
     pm = PermissionManager()
-    answers = iter(["approve", "deny"])
+    asked = []
 
     async def _answer(request_id, timeout=300):
-        return next(answers)
+        asked.append(request_id)
+        return "approve"
     pm.wait_for_permission_decision = _answer  # type: ignore[method-assign]
-    pm.pop_decided_by = lambda request_id: "person"  # type: ignore[method-assign]  # the person decided
     gate = create_dangerous_command_gate(me, ME, pm, enable_human_approval=True)
     call = {"tool_name": "Bash", "cwd": str(repos.main),
             "tool_input": {"command": f"git -C {repos.main} reset --hard"}}
-    assert await gate(call, "tu-1", None) == {"decision": "approve"}
-    assert _asked(await gate(call, "tu-2", None))
+    for tu in ("tu-1", "tu-2"):
+        result = await gate(call, tu, None)
+        assert _asked(result)
+        reason = result["hookSpecificOutput"]["permissionDecisionReason"]
+        assert "a.py" in reason and "discard_foreign_uncommitted" in reason
+    assert asked == []
 
 
 @pytest.mark.asyncio

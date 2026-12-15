@@ -1,7 +1,8 @@
 """Save what a tool call is about to overwrite or discard, so it can be put back.
 
-Two gates call this before they let a call through (design: the user's 2026-12-03
-split, "save first, then allow" only where the target is a fact, never a guess):
+These call it before they let a call through (design: the user's 2026-12-03 split,
+"save first, then allow" only where the target is a fact, never a guess; design
+2026-12-16-approval-model-redesign §3.2):
 
 - ``governance``-free file writes: a Write / Edit / MultiEdit / NotebookEdit that
   overwrites an EXISTING file under the workspace's ``Projects/``,
@@ -10,18 +11,22 @@ split, "save first, then allow" only where the target is a fact, never a guess):
   ``file_path``: nothing is inferred from text. ``preserve_file`` copies the file
   into the app data dir.
 - git discards of uncommitted work (``reset --hard``, ``checkout -- f``,
-  ``restore``, ``clean -f``, ...) run in the session's own directory, and
-  ``git stash drop`` / ``clear`` (``dangerous_command_gate``). Whatever the command
-  discards, ``preserve_git_worktree`` keeps the WHOLE repository's uncommitted state
+  ``restore``, ``clean -f``, ...) and ``git stash drop`` / ``clear``: the exec-time git
+  shim (core/exec_shims → core/exec_guard) on the repository git itself names, or, for a
+  call that bypasses the shim, ``dangerous_command_gate`` when it runs in the session's
+  own directory. Whatever the command discards, ``preserve_git_worktree`` keeps the WHOLE repository's uncommitted state
   (index, tracked changes and untracked files) as one stash-shaped commit at
   ``refs/swarm-preserved/<id>``; ``preserve_git_stashes`` keeps every current stash
   entry's commit at ``refs/swarm-preserved/<id>-stash-<n>``. The shared stash list
   (``refs/stash``) is never touched: every worktree and session of a repository
-  shares it, and a sibling's ``git stash pop`` would take a preservation entry.
-
-Bash ``rm`` / ``cp`` / ``mv`` / ``tee`` / ``dd`` / ``truncate`` / ``shred`` /
-``find -delete`` are NOT saved here: what they destroy can only be guessed from
-command text, so they keep their approval prompt.
+  shares it, and a sibling's ``git stash pop`` would take a preservation entry; a
+  save the shim cannot make refuses the discard.
+- Bash writes to a store file whose path the command text fixes (``cp`` / ``tee`` /
+  ``truncate`` / ``rm`` / ``mv`` / ``dd of=`` / ``find -delete`` under ``Projects/``,
+  ``Knowledge/Library/``, ``.context/``): dangerous_command_gate saves each such file with
+  ``preserve_file`` (the function the file-tool hook uses) before the command runs; a target
+  the text does not fix is refused, never guessed (design
+  2026-12-16-approval-model-redesign §3.2).
 
 Every entry has a manifest at ``<app data>/preserved/<id>/manifest.json``. Restore
 with ``python -m core.preserve restore <id>`` (``"$SWARM_BACKEND_BIN" py -m

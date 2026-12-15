@@ -2821,6 +2821,12 @@ class PromptBuilder:
         # the real id before each pipeline call.
         session_env = with_app_session_id(session_env, session_context)
         session_env = with_task_env(session_env, session_context)
+        # every Bash command of the session runs through the exec-time git / rm shims
+        # (core/exec_shims; design 2026-12-16-approval-model-redesign §3.2): CLAUDE_ENV_FILE,
+        # combined with a work order's own one; the hook context records it, so the
+        # command gate leaves rm and git discards to the shims
+        from core import exec_shims
+        session_env = exec_shims.agent_env(session_env, session_context)
         # this session's caller key; a non-owner channel session's is restricted
         session_env = with_caller_key(session_env, session_context,
                                       restricted=bool(_channel_sender_dir))

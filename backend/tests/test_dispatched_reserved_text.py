@@ -29,9 +29,6 @@ class _PM:
     def __init__(self):
         self.asked = []
 
-    def is_command_approved(self, session_key, command, *, cwd):
-        return True
-
     def decided_status(self, session_id, tool_call_id):
         return None
 
@@ -47,9 +44,6 @@ class _PM:
 
     def pop_decided_by(self, request_id):
         return "person"
-
-    def approve_command(self, session_key, command, *, cwd):
-        pass
 
 
 def _spec(reserved):

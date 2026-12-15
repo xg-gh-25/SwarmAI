@@ -175,9 +175,13 @@ async def test_other_sessions_get_no_task_environment(world, order, tmp_path):
     assert task_checks.main(["setup", W1]) == 0
     assert "CLAUDE_ENV_FILE" in await _spawn_env(SID)
     other = await _spawn_env("sid-of-another-session")
-    assert "CLAUDE_ENV_FILE" not in other
+    # every session's env file puts the exec-time shims first (core/exec_shims); only the
+    # order's own session's sources the order's environment too
+    from core import exec_shims
+    assert other["CLAUDE_ENV_FILE"] == str(exec_shims.shim_root() / "env.sh")
     # naming the order does not give it to a session the order is not bound to
-    assert "CLAUDE_ENV_FILE" not in await _spawn_env("sid-of-another-session", W1)
+    named = await _spawn_env("sid-of-another-session", W1)
+    assert named["CLAUDE_ENV_FILE"] == str(exec_shims.shim_root() / "env.sh")
     got = _bash(_session_script(other), 'command -v probe-tool || echo none; echo "[${FROM_SETUP:-}]"',
                 tmp_path)
     assert got.stdout.split() == ["none", "[]"]

@@ -146,7 +146,6 @@ async def test_build_hooks_registers_both_events_on_bash():
     from core.hook_builder import build_hooks
 
     pm = MagicMock()
-    pm.is_command_approved = MagicMock(return_value=False)
     hooks, _, _ = await build_hooks(
         agent_config={"enable_tool_logging": False, "global_user_mode": True},
         enable_skills=False, enable_mcp=False, resume_session_id=None,

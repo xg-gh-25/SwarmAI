@@ -230,31 +230,61 @@ implementations in `security_hooks.py`). By category:
    removed with the pipeline's own test runner (design
    `docs/design/2026-10-24-swarmai-usable-by-anyone.md` §3.3.3, §3.4). A pipeline run's
    tests are the agent's own, run natively and reported in a validation report.
-3. **Command safety + human-in-the-loop** — `dangerous_command_gate` (Bash) and
-   `external_approval_gate` (non-Bash off-machine side effects) route risky calls through
-   `PermissionManager` (`permission_manager.py`): an SSE approval dialog, approvals tracked
-   per session by command hash, pending requests persisted to
-   `~/.swarm-ai/pending_approvals.json`, 4h answer timeout. A Bot has no permission
-   settings of its own: it is a session nobody watches, so what it would send or publish
-   as the person is left as a draft for them (`core/bots/actions.py`). Besides its pattern list,
-   `dangerous_command_gate` lets a git command that discards uncommitted changes
-   (`reset --hard`, `checkout --`, `restore`, `clean -f`) or drops stash entries (`stash
-   drop` / `clear`) through without asking when it runs in the session's own directory, after
-   saving the whole repository's uncommitted state (or every stash entry) under
+3. **Command safety + human-in-the-loop** — the person is asked only about a fixed list
+   (design `docs/design/2026-12-16-approval-model-redesign.md` §3.1), every time, nothing
+   remembered: rewriting or deleting on a remote (`git push --force` / `+ref` / `--mirror` /
+   `--prune` / `--delete`), a code host CLI's delete, visibility, transfer and collaborator
+   verbs (declared by its code host profile, `core/code_host_profiles.py` `remote_cli`; the
+   shipped GitHub one covers `gh`), publishing (`npm`/`cargo`/`twine`/… publish, `gh release
+   create`, `docker push`), an off-machine tool (`external_approval_gate`), deleting or moving
+   a whole Brain or store root (`Projects`, `Projects/<Brain>`, `Knowledge`,
+   `Knowledge/Library`, `.context`), the system-level patterns (`sudo`, `chmod 777`, `kill
+   -9`, `curl | sh`, …, plus the person's `dangerous_commands.json`) and a Pipeline v1
+   authorization. `dangerous_command_gate` (Bash) and `external_approval_gate` (non-Bash)
+   route those through `PermissionManager` (`permission_manager.py`): a card in plain words
+   (what it does, the target, whether it can be undone; Deny / Approve), pending requests
+   persisted to `~/.swarm-ai/pending_approvals.json`, 4h answer timeout; a cancelled card is
+   logged too. A Bot has no permission settings
+   of its own: it is a session nobody watches, so what it would send or publish as the person is
+   left as a draft for them (`core/bots/actions.py`). Everything else a Bash command does on
+   this machine is decided without asking (design §3.2): allowed, saved first and allowed, or
+   refused with what to do instead. Every agent CLI spawn (`core/exec_shims.agent_env`:
+   `PromptBuilder.build_options`, each SessionUnit spawn, the job executor's
+   `_build_cli_env`) points `CLAUDE_ENV_FILE` at a file that puts SwarmAI's `git` and `rm`
+   POSIX `sh` shims first on `PATH` (a Hive work order's own env file is sourced first). The
+   `git` shim execs the real git for anything that cannot discard; a discard (`reset
+   --hard`, `checkout -- <path>`, `restore`, `clean -f`, `stash drop`, `worktree remove
+   --force`) first runs `core/exec_guard.py` on git's real repository: refused when another
+   live session has uncommitted files there (asked of the daemon, `GET
+   /api/system/foreign-uncommitted`, naming the session and files) or the save cannot cover
+   it (`clean -x` / `-ff`, `--recurse-submodules`), else saved under
    `refs/swarm-preserved/<id>` (`core/preserve.py`; restore with `py -m core.preserve restore
-   <id>`). A discard that may run elsewhere (`cd`, `pushd`, `-C`, `env -C`, `--git-dir`,
-   `--work-tree`, `GIT_DIR=`, `GIT_WORK_TREE=`, any variable assignment), one the save does
-   not cover (`clean -x` / `-ff`, `--recurse-submodules`, `worktree remove --force`, a shell
-   body), and one whose save failed (logged `unpreserved`, and the agent is told) keep the
-   old rule: asked only when another live session wrote files there that are still
-   uncommitted (`shared_checkout.sibling_uncommitted`; a repo that no longer exists holds
-   nothing). Ref moves (rebase, amend, `branch -f`, `checkout --detach`) are never asked —
-   the reflog keeps the commits (design §3.8 r17). Bash `rm`/`cp`/`mv`/`tee`/`dd`/
-   `truncate`/`shred`/`find -delete` of a store keep their prompt (`irreplaceable_store`,
-   whose reason says delete, overwrite or move). Every `gate_decisions.jsonl` row carries
-   `source` / `decided_by` / `prompted` (`scripts/gate_decisions_report.py` counts them). A path the command itself pins in a
-   variable (`W=/abs; git -C $W …`, `S=/tmp/x; rm -rf "$S"`) is judged as written out
-   (design `docs/design/2026-11-25-approval-prompt-false-positives-r2.md`). `ask_question_gate` blocks for
+   <id>`) and run; a failed save refuses; a git alias is judged as what it expands to, and
+   a shell alias (`!…`) is refused: git runs its script with its own directory first on
+   `PATH`, past the shim. What git itself starts (a hook, a diff or merge driver, a pager,
+   an editor) runs past the shims the same way; the shims do not judge it. The
+   `rm` shim refuses deleting `/` and its direct children, home and its direct children, a
+   mount point, the workspace root and its ancestors, SwarmAI's data, saved-copy and shim
+   directories, a git top-level with uncommitted, unpushed, saved or stashed work or a
+   directory holding one (a list the backend writes per platform at each spawn; a repository
+   under a temporary directory is scratch), and a whole Brain or store root (any directory
+   right in `Projects/`) unless the person approved that delete on its card in that
+   session. Inside git (`GIT_EXEC_PATH` / `GIT_INDEX_FILE` set: a hook) both step aside. The
+   shims are a helper, not a boundary: when a command may bypass them (a path to `rm` /
+   `git`, a program in a variable, `env -i`, `PATH=`, `sudo`, or one of these in a script
+   the text hands a shell: `sh -c`, `eval`, a heredoc, the words a pipe feeds it) or a
+   session runs without them, the gate's text rules decide instead, also only allow or
+   refuse. A script file, or what a pipe brings from elsewhere (`curl … | sh`), runs with the
+   shims on `PATH` like any other program. Bash writes to store files (`Projects/`, `Knowledge/Library/`,
+   `.context/`): a governance file is refused (use Edit, which stages it); any other file the
+   text fixes (written out, or a variable the command pins: `D=/abs; cp x $D/f.md`) is saved
+   first by the same function as `overwrite_preserve_hook`, then runs; a target the text
+   does not fix is refused (write the path out, or use Write / Edit). Ref moves (rebase,
+   amend, `branch -f`, `checkout --detach`) are never stopped — the reflog keeps the
+   commits. Every `gate_decisions.jsonl` row carries `source` / `decided_by` / `prompted`
+   (`scripts/gate_decisions_report.py` counts them); only the daemon and the shims' helper
+   write the production log (`gate_decision_log.enable_production_log`), so a test or a probe
+   writes only to `SWARM_GATE_LOG`. `ask_question_gate` blocks for
    AskUserQuestion answers; a person's pick (not the channel gateway's unattended one) on a
    Pipeline v1 decision card is recorded there as the run's `human_answer` — the agent's CLI
    has no answer command (`docs/design/pipeline-v1-human-loop.md`).

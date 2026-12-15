@@ -24,6 +24,13 @@ contexts with ``_files_written`` (as test_discard_gate.py), the real gate with t
 approval wait faked to "deny" (an ask shows as a deny, an approve as approve), and the
 pure predicates for the rest. Each "not asked" case is paired with the cases that must
 keep asking.
+
+Since design 2026-12-16-approval-model-redesign (§3.2, §4) a session's git and rm run
+through exec-time shims (core/exec_shims; tests/test_approval_model_invariants.py), and
+these tests drive the gate's TEXT FALLBACK: a session without the shims (the hook context
+here has no ``exec_shims.CONTEXT_KEY``), or a call that bypasses them. That fallback asks
+nobody: where a test name or comment below says "asked", the command is now STOPPED,
+refused with the way through (``_asked`` checks a deny), never put to the person.
 """
 from __future__ import annotations
 
@@ -107,6 +114,9 @@ async def _run(ctx, command, cwd=""):
 
 
 def _asked(result) -> bool:
+    """Not let through as it is: asked (an approval-list item), refused, or allowed with a
+    note. Since design 2026-12-16-approval-model-redesign only the list is asked; the rest
+    is refused with the way through."""
     return result != {"decision": "approve"}
 
 

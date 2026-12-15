@@ -107,10 +107,10 @@ Each tab stores its own `abortController` in `tabMapRef`. When the user clicks "
 
 ### Principle 6: Permission — Per-Session Approval, Per-Tab Request
 
-**Backend approval is per session.** `PermissionManager.approve_command(session_id, …)`
-stores a command hash in memory for that session only. An approval in Tab A does not
-apply to Tab B and does not survive a restart. (`CmdPermissionManager` and
-`~/.swarm-ai/cmd_permissions/` no longer exist.)
+**Backend approval is per request.** No approval is remembered: a command on the approval
+list is asked every time it runs, in the tab whose session runs it (design
+`docs/design/2026-12-16-approval-model-redesign.md` §3.1). (`CmdPermissionManager`,
+`~/.swarm-ai/cmd_permissions/` and the per-session command hash memory no longer exist.)
 
 **Each tab owns its pending request.** On a `cmd_permission_request` SSE event, for the
 originating tab whether active or not, the stream handler:

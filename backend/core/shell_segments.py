@@ -15,6 +15,7 @@ Public: ``split_segments``, ``join_continuations``, ``command_tokens``,
 """
 from __future__ import annotations
 
+import os
 import shlex
 from typing import Optional
 
@@ -121,13 +122,14 @@ def split_segments(command: str) -> Optional[list[list[str]]]:
 
 def command_tokens(tokens: list[str]) -> list[str]:
     """*tokens* from the real command word on: leading ``NAME=value`` assignments and
-    benign wrapper words (``sudo env command nice nohup time``) dropped."""
+    benign wrapper words (``sudo env command nice nohup time``, by name or by path:
+    ``/usr/bin/env``) dropped."""
     i = 0
     while i < len(tokens):
         t = tokens[i]
         if "=" in t and t.split("=", 1)[0].replace("_", "").isalnum() and not t.startswith("-"):
             i += 1  # env assignment NAME=value
-        elif t in _WRAPPERS:
+        elif os.path.basename(t) in _WRAPPERS:     # `/usr/bin/env git …` too
             i += 1
         else:
             break

@@ -205,7 +205,10 @@ def _enable_stream_reader_options(options: Any) -> None:
     options.extra_args = extra
     env = dict(getattr(options, "env", None) or {})
     env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
-    options.env = env
+    # the exec-time git / rm shims (core/exec_shims) for a spawn whose options did not
+    # come through PromptBuilder.build_options; idempotent for those that did
+    from core import exec_shims
+    options.env = exec_shims.agent_env(env)
 
 # ── Resume-degrade observability (run_af851c26) ──────────────────────────────
 # The persisted-`_sdk_session_id` fast-resume path can strand a history-bearing

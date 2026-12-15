@@ -146,8 +146,10 @@ repo's `.swarmai/review.md`, by `"risk": ["security"]` in the BUILD report, or b
 that names security boundaries. The correctness expert reviews every change against the
 rows of the repo's review pattern table it triggers, read at the run's base so a run cannot
 change its own review. Security hooks deny editing a run's audit directory, amending a
-commit inside an active run, and hand-committing the files a run owns. Dangerous commands,
-production actions and external sends keep their approval prompts.
+commit inside an active run, and hand-committing the files a run owns. The commands on the
+approval list (design `docs/design/2026-12-16-approval-model-redesign.md` §3.1: remote
+history and deletes, publishing, a whole Brain, system-level commands) and external sends
+keep their approval prompts.
 
 ### 4.3 Failure Modes and Graceful Degradation
 

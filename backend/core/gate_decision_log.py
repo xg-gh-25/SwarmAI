@@ -32,6 +32,14 @@ Key public symbols:
 - ``mark_self_logged(input_data)`` -- a gate wrote its own row; the wrapper skips it.
 - ``record_force_bypass(...)``      -- append one line for an operator FORCE use.
 - ``log_path()``                    -- the jsonl path (``SWARM_GATE_LOG`` overrides).
+- ``enable_production_log()``       -- this process may write the production log.
+
+Only the processes that make real decisions write the production log: the daemon
+(``main.py``'s lifespan) and the exec shims' helper (``core.exec_guard``) call
+``enable_production_log``. Any other process -- a test run, a probe, a script that
+imports a gate to try a command -- writes to ``SWARM_GATE_LOG`` when it is set and
+nowhere otherwise, so a test session's automatic denials never reach the person's audit
+(design 2026-12-16-approval-model-redesign §7 P6).
 """
 
 from __future__ import annotations
@@ -55,12 +63,31 @@ _lock = threading.Lock()
 _ids_lock = threading.Lock()   # never held across file I/O (the wrapper runs on the loop)
 
 
+_production = False
+
+
+def enable_production_log() -> None:
+    """This process makes real gate decisions (the daemon, the exec shims' helper): with
+    no ``SWARM_GATE_LOG`` set, its rows go to the production log."""
+    global _production
+    _production = True
+
+
 def log_path() -> Path:
+    """Where the log is read from: ``SWARM_GATE_LOG``, else the production path."""
     override = os.environ.get("SWARM_GATE_LOG")
     if override:
         return Path(override)
     from config import get_app_data_dir
     return get_app_data_dir() / "logs" / "gate_decisions.jsonl"
+
+
+def _write_path() -> "Path | None":
+    """Where this process writes: ``SWARM_GATE_LOG``, else the production path only when
+    the process enabled it (``enable_production_log``), else nowhere."""
+    if os.environ.get("SWARM_GATE_LOG"):
+        return log_path()
+    return log_path() if _production else None
 
 
 def _tool_input_text(tool_name: str, tool_input: Any) -> str:
@@ -88,7 +115,9 @@ def _reason(result: dict) -> str:
 
 def _append(record: dict) -> None:
     try:
-        path = log_path()
+        path = _write_path()
+        if path is None:
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
         with _lock:

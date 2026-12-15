@@ -177,17 +177,20 @@ def _rows(path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cmd,rule,part", [
-    ("echo a && rm -rf $T && echo b", "rm_unresolved_target", "rm -rf $T"),
-    ("sudo ls /root", "pattern", "sudo"),
+@pytest.mark.parametrize("cmd,what,part", [
+    ("echo a && git push -f origin x && echo b", "Rewrites the history", "git push -f origin x"),
+    ("sudo ls /root", "as administrator", "sudo ls /root"),
 ])
-async def test_the_reason_names_the_rule_and_the_part(gate_log, cmd, rule, part):
+async def test_the_card_says_what_to_which_target_and_undo(gate_log, cmd, what, part):
+    """The card is in plain words (design 2026-12-16 §3.1): what the command does, the
+    target, whether it can be undone; no rule id."""
     captured = []
     await _gate("approve", captured)({"tool_name": "Bash", "tool_input": {"command": cmd}},
                                       "tu-1", None)
     reason = captured[0]["reason"]
-    assert rule in reason and part in reason
-    assert "Matches dangerous command pattern" not in reason
+    lines = reason.splitlines()
+    assert what in lines[0] and lines[1] == f"Target: {part}" and len(lines) == 3
+    assert "[rule:" not in reason and "Matches dangerous command pattern" not in reason
 
 
 @pytest.mark.asyncio
@@ -195,18 +198,19 @@ async def test_the_reason_names_the_rule_and_the_part(gate_log, cmd, rule, part)
 async def test_every_prompt_leaves_one_row(gate_log, answer):
     from core.gate_decision_log import with_decision_log
     gate = with_decision_log("dangerous_command_gate", _gate(answer, []))
-    await gate({"tool_name": "Bash", "tool_input": {"command": "rm -rf $T"}}, "tu-1", None)
+    await gate({"tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}},
+               "tu-1", None)
     rows = [r for r in _rows(gate_log) if r["gate"] == "dangerous_command_gate"]
     assert len(rows) == 1
     assert rows[0]["decision"] == answer
-    assert rows[0]["rule"] == "rm_unresolved_target"
-    assert rows[0]["match"] == "rm -rf $T"
+    assert rows[0]["rule"] == "irreversible_external" and rows[0]["prompted"] is True
+    assert rows[0]["match"] == "git push --force origin main"
 
 
 @pytest.mark.asyncio
 async def test_gate_audit_counts_prompts_per_rule(gate_log, capsys):
     gate = _gate("approve", [])
-    for cmd in ("rm -rf $A", "rm -rf $B", "sudo ls"):
+    for cmd in ("git push -f origin a", "git push -f origin b", "sudo ls"):
         await gate({"tool_name": "Bash", "tool_input": {"command": cmd}}, "tu", None)
     _drain()
     from scripts import gate_audit
@@ -214,13 +218,12 @@ async def test_gate_audit_counts_prompts_per_rule(gate_log, capsys):
     out = capsys.readouterr().out
     assert "total=    3" in out
     import re
-    assert re.search(r"rule rm_unresolved_target\s+2\s+approve:2", out)
+    assert re.search(r"rule irreversible_external\s+2\s+approve:2", out)
     assert re.search(r"rule pattern:sudo \*\s+1\s+approve:1", out)
 
 
 # ── C2: the card shows the line / part that tripped the rule, not line 1 ────
-# Display only: the same commands are asked as before, and an approval is still
-# remembered by the whole command (its hash), so it keeps applying.
+# Display only: which commands are asked is decided on the whole command.
 _LONG = "echo " + "x" * 200
 
 
@@ -238,8 +241,8 @@ _LONG = "echo " + "x" * 200
      "git push -f origin x"),
     ("bash <<'EOF'\necho start\ngit push --force origin main\nEOF",
      "irreversible_external", "git push --force origin main"),
-    ("R=~/.swarm-ai/x\nmv ~/.swarm-ai/SwarmWS/Projects/ACME /tmp/old",
-     "irreplaceable_store", "mv ~/.swarm-ai/SwarmWS/Projects/ACME /tmp/old"),
+    ("R=~/.swarm-ai/x\nmv Projects/ACME /tmp/old",
+     "store_root", "mv Projects/ACME /tmp/old"),
     ("sudo ls /root", "pattern:sudo *", "sudo ls /root"),
 ])
 def test_the_match_is_the_part_that_tripped_the_rule(cmd, rule, part):
@@ -282,7 +285,10 @@ def test_no_single_line_matching_falls_back_to_the_first_line():
 
 
 @pytest.mark.asyncio
-async def test_the_discard_card_and_log_show_the_discarding_line(gate_log, monkeypatch):
+async def test_the_discard_refusal_and_log_show_the_discarding_line(gate_log, monkeypatch):
+    """A discard the exec-time shims will not see (this session runs without them) whose
+    foreign-work check fails is refused, not asked (design 2026-12-16 §4), and the refusal
+    and its row name the discarding line."""
     from core import security_hooks as sh
 
     def _cannot_check(*_a, **_k):
@@ -290,22 +296,24 @@ async def test_the_discard_card_and_log_show_the_discarding_line(gate_log, monke
     monkeypatch.setattr(sh, "_foreign_uncommitted", _cannot_check)
     cmd = "R=~/.swarm-ai/swarm-content-repo\ngit -C $R reset --hard origin/main"
     captured = []
-    await _gate("deny", captured)({"tool_name": "Bash", "tool_input": {"command": cmd},
-                                   "cwd": REPO}, "tu-1", None)
-    reason = captured[0]["reason"]
-    assert reason.startswith("`git -C $R reset --hard origin/main`")
-    assert "discard_unchecked" in reason and "R=~/" not in reason
+    result = await _gate("deny", captured)({"tool_name": "Bash", "tool_input": {"command": cmd},
+                                            "cwd": REPO}, "tu-1", None)
+    assert captured == []
+    reason = result["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "discard_unchecked" in reason and "plain `git`" in reason
     rows = [r for r in _rows(gate_log) if r["gate"] == "dangerous_command_gate"]
     assert rows[-1]["match"] == "git -C $R reset --hard origin/main"
+    assert rows[-1]["prompted"] is False
 
 
 @pytest.mark.asyncio
-async def test_an_approved_multiline_command_stays_approved(gate_log):
+async def test_an_approved_command_is_asked_again(gate_log):
+    """No approval is remembered (§3.1): the same command is asked every time it runs."""
     cmd = "R=~/.swarm-ai/x\ngit push --force origin main"
     captured = []
     gate = _gate("approve", captured)
     event = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": REPO}
     assert (await gate(event, "tu-1", None)) == {"decision": "approve"}
-    assert "`git push --force origin main`" in captured[0]["reason"]
+    assert "Target: git push --force origin main" in captured[0]["reason"]
     assert (await gate(event, "tu-2", None)) == {"decision": "approve"}
-    assert len(captured) == 1          # the second run is not asked again
+    assert len(captured) == 2

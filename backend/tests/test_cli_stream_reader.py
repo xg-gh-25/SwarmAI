@@ -584,14 +584,16 @@ def test_spawn_options_enable_replay_and_session_state():
     options the caller already set are kept."""
     from types import SimpleNamespace
     from core.session_unit import _enable_stream_reader_options
+    from core import exec_shims
+    shims = {"CLAUDE_ENV_FILE": str(exec_shims.shim_root() / "env.sh")}   # every spawn's Bash
     opts = SimpleNamespace(extra_args={"thinking-display": "summarized"}, env={"A": "1"})
     _enable_stream_reader_options(opts)
     assert opts.extra_args == {"thinking-display": "summarized", "replay-user-messages": None}
-    assert opts.env == {"A": "1", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"}
+    assert opts.env == {"A": "1", "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1", **shims}
     bare = SimpleNamespace(extra_args=None, env=None)
     _enable_stream_reader_options(bare)
     assert bare.extra_args == {"replay-user-messages": None}
-    assert bare.env == {"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"}
+    assert bare.env == {"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1", **shims}
 
 
 async def test_drop_claim_restores_quiescence_and_ends_the_stream():

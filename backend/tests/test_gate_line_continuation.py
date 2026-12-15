@@ -22,8 +22,13 @@ CWD = "/Users/u/repo"
 
 
 def _rule(cmd: str):
-    hit = sh._danger_match(sh._command_as_run(cmd), list(sh.DEFAULT_DANGEROUS_PATTERNS), CWD)
-    return hit and hit["rule"]
+    """The approval-list item the command is, else ``rm_unresolved_target`` when the gate's
+    text fallback for a recursive rm the exec-time shim does not see would refuse it."""
+    text = sh._command_as_run(cmd)
+    hit = sh._danger_match(text, list(sh.DEFAULT_DANGEROUS_PATTERNS), CWD)
+    if hit:
+        return hit["rule"]
+    return "rm_unresolved_target" if sh._dangerous_rm_segment(text, cwd=CWD) else None
 
 
 @pytest.mark.parametrize("cmd,rule", [
@@ -32,7 +37,7 @@ def _rule(cmd: str):
     (f"gh repo {BS} delete o/r --yes", "irreversible_external"),
     (f"git pu{BS}sh -f origin main", "irreversible_external"),       # a word split in two
     (f"rm {BS} -rf ~/x", "rm_unresolved_target"),
-    (f"mv {BS}  ~/.swarm-ai/SwarmWS/Projects/ACME /tmp/o", "irreplaceable_store"),
+    (f"mv {BS}  Projects/ACME /tmp/o", "store_root"),
     (f"kill {BS}-9 1", "pattern:kill -9 *"),
     (f"sudo {BS}ls", "pattern:sudo *"),
     # after a comment the next line is its own command: still caught

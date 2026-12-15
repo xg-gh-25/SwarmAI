@@ -1,10 +1,9 @@
 """Property-based tests for PermissionManager.
 
-# Feature: agent-code-refactoring, Property 2: Permission approve/check round-trip
 # Feature: agent-code-refactoring, Property 3: Permission decision set/wait round-trip
 
-Uses Hypothesis to verify that PermissionManager correctly tracks command
-approvals and permission decisions.
+Uses Hypothesis to verify that PermissionManager correctly tracks permission decisions
+(no approval is remembered per command: design 2026-12-16-approval-model-redesign §3.1).
 
 **Validates: Requirements 2.4, 2.5, 2.6**
 """
@@ -15,49 +14,6 @@ from hypothesis import given, strategies as st
 
 from core.permission_manager import PermissionManager
 from tests.helpers import PROPERTY_SETTINGS
-
-
-
-
-
-class TestPermissionApproveCheckRoundTrip:
-    """Property 2: Permission approve/check round-trip.
-
-    **Validates: Requirements 2.4**
-
-    For any session ID and command string, calling approve_command then
-    is_command_approved shall return True. For any unapproved command,
-    is_command_approved shall return False.
-    """
-
-    @given(
-        session_id=st.text(min_size=1),
-        command=st.text(min_size=1),
-        cwd=st.text(),
-    )
-    @PROPERTY_SETTINGS
-    def test_approved_command_is_recognized(self, session_id: str, command: str, cwd: str):
-        """approve_command then is_command_approved returns True.
-
-        **Validates: Requirements 2.4**
-        """
-        pm = PermissionManager()
-        pm.approve_command(session_id, command, cwd=cwd)
-        assert pm.is_command_approved(session_id, command, cwd=cwd) is True
-
-    @given(
-        session_id=st.text(min_size=1),
-        command=st.text(min_size=1),
-        cwd=st.text(),
-    )
-    @PROPERTY_SETTINGS
-    def test_unapproved_command_is_not_recognized(self, session_id: str, command: str, cwd: str):
-        """is_command_approved returns False for unapproved commands.
-
-        **Validates: Requirements 2.4**
-        """
-        pm = PermissionManager()
-        assert pm.is_command_approved(session_id, command, cwd=cwd) is False
 
 
 class TestPermissionDecisionSetWaitRoundTrip:

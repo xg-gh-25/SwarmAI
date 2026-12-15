@@ -1154,7 +1154,6 @@ class LifecycleManager:
         - session_registry.system_prompt_metadata  (prompt text, ~50KB each)
         - session_registry.recall_snapshot          (recalled block, TSCC panel)
         - session_registry.surfaced_paths           (Canvas-surfaced abs paths, run_c014a4f3)
-        - permission_manager._approved_commands    (command hashes)
         - permission_manager prompt board          (open prompts + reader futures)
         - session_events hub replay buffer          (up to 4000 envelopes)
         - repo_guidance._STATE                      (repos already injected)
@@ -1179,7 +1178,6 @@ class LifecycleManager:
             logger.debug("_release_session_state metadata cleanup failed: %s", exc)
         try:
             from .permission_manager import permission_manager
-            permission_manager.clear_session_approvals(session_id)
             permission_manager.clear_session(session_id)
         except Exception as exc:
             logger.debug("_release_session_state permission cleanup failed: %s", exc)

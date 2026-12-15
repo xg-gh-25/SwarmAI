@@ -104,14 +104,9 @@ def test_only_the_reserved_ones_count():
 # ── the gates' use of the pin ────────────────────────────────────────────────
 
 class _PM:
-    def __init__(self, decision="approve", cached=False):
+    def __init__(self, decision="approve"):
         self.asked = []
         self.decision = decision
-        self.cached = cached
-        self.approved = []
-
-    def is_command_approved(self, session_key, command, *, cwd):
-        return self.cached
 
     def decided_status(self, session_id, tool_call_id):
         return None
@@ -129,9 +124,6 @@ class _PM:
     def pop_decided_by(self, request_id):
         return "host"
 
-    def approve_command(self, session_key, command, *, cwd):
-        self.approved.append(command)
-
 
 PIN = {"brain": "Lib", "mode": "code-change", "revision": "r", "profile": "bugfix",
        "reserved": ALL, "gates": [], "gates_digest": "d"}
@@ -148,14 +140,14 @@ def _bash(gate, command, tool_use_id="t1"):
 
 
 def test_a_reserved_action_on_a_dispatched_task_is_denied_and_nobody_is_asked():
-    """zero-touch Z3: even with a cached approval, and with nobody asked."""
-    pm = _PM(decision="approve", cached=True)
+    """zero-touch Z3: denied every time, with nobody asked."""
+    pm = _PM(decision="approve")
     gate = create_dangerous_command_gate(_ctx(PIN), "s-pa", pm, True)
     for _ in range(2):
         out = _bash(gate, "git push origin main")
         assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
         assert "'push' is reserved for the person" in out["hookSpecificOutput"]["permissionDecisionReason"]
-    assert pm.asked == [] and pm.approved == []
+    assert pm.asked == []
 
 
 def test_a_denied_reserved_action_is_refused():
@@ -168,9 +160,11 @@ def test_without_a_project_agent_nothing_changes():
     pm = _PM()
     gate = create_dangerous_command_gate(_ctx(None), "s-x", pm, True)
     assert _bash(gate, "git push origin main") == {"decision": "approve"} and pm.asked == []
-    # a session whose pin reserves nothing: the same
+    # publishing is on the approval list for every session (design 2026-12-16 §3.1
+    # item 4): a dispatched task, even one whose pin reserves nothing, has nobody to ask
     gate = create_dangerous_command_gate(_ctx({**PIN, "reserved": []}), "s-pa", pm, True)
-    assert _bash(gate, "npm publish") == {"decision": "approve"} and pm.asked == []
+    out = _bash(gate, "npm publish")
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and pm.asked == []
 
 
 def test_an_unknown_mcp_tool_is_denied_on_a_dispatched_task(monkeypatch):

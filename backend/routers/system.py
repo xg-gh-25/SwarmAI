@@ -1168,3 +1168,35 @@ async def ingest_client_logs(batch: ClientLogBatch) -> dict:
     except Exception as exc:  # never break the client on a logging path
         logger.debug("client-logs ingest failed (non-fatal): %s", exc)
         return {"status": "error"}
+
+
+@router.get("/foreign-uncommitted")
+async def foreign_uncommitted(request: Request, repo: str):
+    """Which files OTHER live sessions wrote in the git repository *repo* that git still
+    reports as uncommitted (core.shared_checkout's facts): what the exec-time git shim asks
+    before a discard (core/exec_guard, design 2026-12-16-approval-model-redesign §3.2).
+    The caller's own session is left out. ``known: false`` when git could not tell.
+    Read-only; an agent, a job or the person may ask (a caller with no key may not)."""
+    from core import caller_identity, executors, shared_checkout
+    caller = caller_identity.of_request(request)
+    if caller.kind == "none" or caller.restricted:
+        raise caller_identity.CallerRefused("reading other sessions' uncommitted files "
+                                            "needs an owner caller key")
+    if not repo or not os.path.isabs(repo) or not os.path.isdir(repo):
+        return {"known": False, "found": []}
+
+    def _read() -> dict:
+        mine = None
+        if caller.kind == "agent" and caller.id:
+            for sid, ctx in shared_checkout._live_contexts():
+                if sid == caller.id or ctx.get("sdk_session_id") == caller.id:
+                    mine = ctx
+                    break
+        try:
+            found = shared_checkout.sibling_uncommitted(repo, mine, strict=True)
+        except shared_checkout.GitUnknown:
+            return {"known": False, "found": []}
+        return {"known": True,
+                "found": [{"session": sid, "files": files} for sid, files in found]}
+
+    return await executors.run_in("gate", _read)

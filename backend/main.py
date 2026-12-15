@@ -1044,6 +1044,10 @@ async def lifespan(app: FastAPI):
     # program that runs `pipeline-v1` and `py` (utils/backend_bin.py, design §3.2)
     from utils.backend_bin import export_backend_bin
     export_backend_bin()
+    # this process makes the real gate decisions: their rows go to the production log
+    # (a test or a probe that imports a gate writes only to SWARM_GATE_LOG)
+    from core import gate_decision_log
+    gate_decision_log.enable_production_log()
     # SWARM_BACKEND_PORT for the same children: a skill that calls this daemon's API
     # (s_project-manager's create_project) must reach dev (8000) as well as the
     # packaged daemon (18321), not a hardcoded port.

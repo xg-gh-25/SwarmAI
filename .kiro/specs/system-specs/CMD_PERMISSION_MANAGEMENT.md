@@ -135,11 +135,6 @@ human_approval_hook(input_data, tool_use_id, context)
   ├── Human approval disabled?
   │   └── Block: return permissionDecision="deny"
   │
-  ├── Previously approved?
-  │   ├── CmdPermissionManager.is_approved(command) — glob, persistent (preferred)
-  │   └── Fallback: PermissionManager.is_command_approved(session_key, command) — hash, per-session
-  │   └── Approved → return {} (allow)
-  │
   ├── Create permission request:
   │   ├── request_id = "perm_{uuid4().hex[:12]}"
   │   ├── Store in PermissionManager._pending_requests (in-memory)
@@ -151,9 +146,7 @@ human_approval_hook(input_data, tool_use_id, context)
   │
   └── Decision received:
       ├── "approve":
-      │   ├── CmdPermissionManager.approve(command) — persistent
-      │   ├── Fallback: PermissionManager.approve_command() if pattern too broad
-      │   └── return {} (allow execution)
+      │   └── return {} (allow execution; nothing is remembered: asked again next time)
       └── "deny":
           └── return permissionDecision="deny"
 ```
@@ -242,7 +235,6 @@ Handles the real-time permission request/response flow between the suspended hoo
 
 ```python
 class PermissionManager:
-    _approved_commands: dict[str, set[str]]           # session_id → set of command hashes
     _permission_events: dict[str, asyncio.Event]      # request_id → Event (for signaling)
     _permission_results: dict[str, str]               # request_id → "approve" or "deny"
     _session_queues: dict[str, asyncio.Queue]         # session_id → per-session permission queue
@@ -253,9 +245,6 @@ class PermissionManager:
 
 | Method | Purpose |
 |--------|---------|
-| `hash_command(command)` | SHA-256 hash (first 16 chars) for per-session tracking |
-| `approve_command(session_id, command)` | Mark command as approved for a session (in-memory) |
-| `is_command_approved(session_id, command)` | Check per-session approval (hash lookup) |
 | `store_pending_request(data)` | Store pending request in memory |
 | `wait_for_permission_decision(request_id, timeout=300)` | Suspend until user decides (5 min timeout) |
 | `set_permission_decision(request_id, decision)` | Signal the waiting hook to continue |

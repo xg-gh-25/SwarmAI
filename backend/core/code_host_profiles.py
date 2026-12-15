@@ -86,9 +86,17 @@ a command line or leaves the toolkit, or an in-place marker the parser refuses, 
 no binding is written (bind reports why), since a binding written with the wrong delivery
 rule is worse than none.
 
+``remote_cli`` (optional) declares the host's command-line client and the calls of it the
+person approves every time: deleting something on the host, changing a repository's
+visibility, owner or collaborators (design docs/design/2026-12-16-approval-model-redesign.md
+§3.1 items 2-3; ``RemoteCli`` / ``RemoteVerb``). Unlike the fields above it is read by
+dangerous_command_gate on every Bash command, from every loaded profile (``remote_clis``),
+whatever host the command talks to. The shipped GitHub profile declares ``gh``
+(``GITHUB_CLI``); a GitLab or internal host is covered by declaring its own CLI here.
+
 Public: ``Profile``, ``ProfileDelivery``, ``ProfileWorkspace``, ``ProfileError``, ``internal_profiles_dir()``,
-``PUBLIC_PROFILES``, ``load_profiles()``, ``match(clone) -> Profile``,
-``for_origin(origin) -> Optional[Profile]``.
+``PUBLIC_PROFILES``, ``GITHUB_CLI``, ``RemoteCli``, ``RemoteVerb``, ``load_profiles()``,
+``remote_clis()``, ``match(clone) -> Profile``, ``for_origin(origin) -> Optional[Profile]``.
 """
 import logging
 import os
@@ -164,6 +172,76 @@ class ProfileWorkspace(BaseModel):
         return out + ((("reclaim", self.reclaim),) if self.reclaim is not None else ())
 
 
+class RemoteVerb(BaseModel):
+    """One shape of a code host CLI call the person approves every time (design
+    2026-12-16-approval-model-redesign §3.1 items 2-3).
+
+    ``words``: the positional words the call starts with after the program (``*`` = any
+    word: ``["*", "delete"]`` is ``gh <noun> delete``). The rest narrow it, all that are
+    set must hold: ``options`` (one of them is given, spaced or ``=``-joined), ``methods``
+    (the HTTP method, read from the CLI's ``method_options``), ``writes`` (the call writes:
+    a method other than GET, or a field or a body, which makes such a CLI send POST),
+    ``fields`` (a field value starts with one of these, e.g. ``visibility=``),
+    ``field_contains`` (a field value contains one of these, any case: a GraphQL
+    mutation's name), ``unread_body`` (SwarmAI cannot read which fields the call sends: a
+    body from a file or stdin, one of the CLI's ``body_options``, or a field whose name is
+    held in a variable, ``-f "$KV"``), ``unread_fields`` (SwarmAI cannot read the value of
+    one of these fields: it is held in a variable or a substitution, ``-f query="$Q"``, or
+    read from a file by one of the CLI's ``file_field_options``, ``-F query=@q.graphql``),
+    ``endpoint`` (the word after ``words`` contains one of these), ``endpoint_re`` (that word
+    matches this regular expression whole). Every positional word is read as an API path
+    first: a full URL's scheme and host (and a GitHub Enterprise ``api/v3/`` or ``api/``
+    after them) and a leading ``/`` are dropped, so ``https://api.github.com/graphql`` and
+    ``/graphql`` are the word ``graphql``.
+    ``effect``: what it does, for the approval card: ``delete`` (item 2), ``visibility`` /
+    ``transfer`` / ``collaborators`` (item 3), ``unknown`` (a call that may do one of these
+    and cannot be read)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    effect: Literal["delete", "visibility", "transfer", "collaborators", "unknown"]
+    words: list[str] = Field(min_length=1)
+    options: list[str] = Field(default_factory=list)
+    methods: list[str] = Field(default_factory=list)
+    writes: bool = False
+    fields: list[str] = Field(default_factory=list)
+    field_contains: list[str] = Field(default_factory=list)
+    unread_body: bool = False
+    unread_fields: list[str] = Field(default_factory=list)
+    endpoint: list[str] = Field(default_factory=list)
+    endpoint_re: Optional[str] = Field(default=None, max_length=200)
+
+    @field_validator("endpoint_re")
+    @classmethod
+    def _regex(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            re.compile(v)
+        return v
+
+
+class RemoteCli(BaseModel):
+    """A code host's command-line client and the verbs of it the person approves every time:
+    deleting something on the host, changing a repository's visibility, owner or
+    collaborators. ``value_options`` take the next word as their value (so it is not read as
+    a positional word); ``method_options`` / ``field_options`` / ``body_options`` name how the
+    CLI's raw API call sets the HTTP method, a field and a body read from a file or stdin;
+    ``file_field_options`` are the field options that read a value written ``@file`` from that
+    file (GitHub's ``-F``; its ``-f`` sends ``@file`` as it is). dangerous_command_gate reads every loaded profile's
+    declaration (``remote_clis``), so a code host is covered by declaring its verbs, with no
+    gate change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    program: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+    value_options: list[str] = Field(default_factory=list)
+    method_options: list[str] = Field(default_factory=lambda: ["-X", "--method"])
+    field_options: list[str] = Field(default_factory=lambda: ["-f", "-F", "--field",
+                                                               "--raw-field"])
+    body_options: list[str] = Field(default_factory=lambda: ["--input"])
+    file_field_options: list[str] = Field(default_factory=lambda: ["-F", "--field"])
+    verbs: list[RemoteVerb] = Field(min_length=1)
+
+
 class Profile(BaseModel):
     """One code host profile. An empty ``hosts`` matches every clone (the default)."""
 
@@ -175,6 +253,8 @@ class Profile(BaseModel):
     delivery_contract: ContractTemplate
     delivery: Optional[ProfileDelivery] = None
     workspace: Optional[ProfileWorkspace] = None
+    #: the host's CLI and its verbs the person approves every time (§3.1 items 2-3)
+    remote_cli: Optional[RemoteCli] = None
     #: ``{parent, marker}`` objects, the shape of ``worktree_inplace_markers``
     inplace_markers: list[dict] = Field(default_factory=list)
 
@@ -195,10 +275,48 @@ class _ProfileFile(BaseModel):
 
 
 #: the profiles this product ships: today's behaviour, for every user
+#: the GitHub CLI's verbs the person approves every time (§3.1 items 2-3): ``gh <noun>
+#: delete`` / ``delete-asset``, a ``gh api`` DELETE, ``gh repo edit --visibility``, a
+#: ``gh api`` write that sets ``visibility=`` / ``private=`` (the REST update takes both) or
+#: reaches a ``collaborators`` / ``transfer`` endpoint, a write to the repository itself
+#: (``repos/<owner>/<repo>``) whose fields cannot be read (``--input``, ``-f "$KV"``: it may
+#: set either), a GraphQL mutation that changes visibility or deletes or transfers a
+#: repository, and a GraphQL call whose query is not written out (``-F query=@file``,
+#: ``-f query="$Q"``, ``--input``). A query written out with GraphQL variables in single
+#: quotes (``'query($o:String!){…}'``) is read like any other. Other
+#: ``gh api`` PUT / PATCH calls change settings that can be changed back.
+GITHUB_CLI = RemoteCli(
+    program="gh",
+    value_options=["-H", "--header", "-X", "--method", "-f", "-F", "--field", "--raw-field",
+                   "--input", "-q", "--jq", "-t", "--template", "-p", "--preview",
+                   "--hostname", "--cache", "-R", "--repo"],
+    verbs=[
+        RemoteVerb(effect="delete", words=["*", "delete"]),
+        RemoteVerb(effect="delete", words=["*", "delete-asset"]),
+        RemoteVerb(effect="delete", words=["api"], methods=["DELETE"]),
+        RemoteVerb(effect="visibility", words=["repo", "edit"], options=["--visibility"]),
+        RemoteVerb(effect="visibility", words=["api"], writes=True,
+                   fields=["visibility=", "private="]),
+        RemoteVerb(effect="visibility", words=["api"], writes=True, unread_body=True,
+                   endpoint_re=r"repos/[^/]+/[^/]+/?"),
+        RemoteVerb(effect="visibility", words=["api", "graphql"], writes=True,
+                   field_contains=["updateRepository"]),
+        RemoteVerb(effect="delete", words=["api", "graphql"], writes=True,
+                   field_contains=["deleteRepository"]),
+        RemoteVerb(effect="transfer", words=["api", "graphql"], writes=True,
+                   field_contains=["transferRepository"]),
+        RemoteVerb(effect="unknown", words=["api", "graphql"], unread_body=True),
+        RemoteVerb(effect="unknown", words=["api", "graphql"], unread_fields=["query"]),
+        RemoteVerb(effect="collaborators", words=["api"], writes=True,
+                   endpoint=["collaborators"]),
+        RemoteVerb(effect="transfer", words=["api"], writes=True, endpoint=["transfer"]),
+    ])
+
 PUBLIC_PROFILES: tuple[Profile, ...] = (
     Profile(name="github", hosts=["github.com"], kind="external",
             delivery_contract=ContractTemplate(remote_kind="github-pr", review_path="local",
-                                               auto_send="manual-push")),
+                                               auto_send="manual-push"),
+            remote_cli=GITHUB_CLI),
     Profile(name="default", hosts=[], kind="external",
             delivery_contract=ContractTemplate(remote_kind="self-hosted-main", review_path="local",
                                                auto_send="manual-push")),
@@ -405,3 +523,16 @@ def match(clone: str, directory: Optional[Path] = None) -> Profile:
         if host and _private_host(host, p.hosts):
             return p
     return PUBLIC_PROFILES[-1]  # pragma: no cover — the default has no hosts and matches above
+
+
+def remote_clis(directory: Optional[Path] = None) -> "list[RemoteCli]":
+    """Every loaded profile's ``remote_cli``, in match order (a deployment's first). A
+    deployment profile file that cannot be used is left out (logged), so the shipped
+    declarations always apply."""
+    try:
+        profiles = load_profiles(directory)
+    except ProfileError as exc:
+        logger.warning("code host profiles unreadable for the approval list (%s); "
+                       "using the shipped ones", exc)
+        profiles = list(PUBLIC_PROFILES)
+    return [p.remote_cli for p in profiles if p.remote_cli is not None]

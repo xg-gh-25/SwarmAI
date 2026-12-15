@@ -19,6 +19,13 @@ Invariants:
   - a discard chained with a command another rule asks about (a store rm, a force
     push, a reserved action) is asked or denied under that rule, nothing saved;
   - the preserved decision is logged with source "gate", prompted false.
+
+Since design 2026-12-16-approval-model-redesign (§3.2, §4) a session's git and rm run
+through exec-time shims (core/exec_shims; tests/test_approval_model_invariants.py), and
+these tests drive the gate's TEXT FALLBACK: a session without the shims (the hook context
+here has no ``exec_shims.CONTEXT_KEY``), or a call that bypasses them. That fallback asks
+nobody: where a test name or comment below says "asked", the command is now STOPPED,
+refused with the way through (``_asked`` checks a deny), never put to the person.
 """
 from __future__ import annotations
 
@@ -293,7 +300,7 @@ async def test_a_repo_without_a_commit_is_judged_by_the_old_rule(tmp_path, route
 # ── the save never runs ahead of another rule ────────────────────────────────
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tail, rule", [
-    ("rm ~/.swarm-ai/SwarmWS/Projects/X/y", "irreplaceable_store"),
+    ("rm -rf Projects/X", "store_root"),
     ("git push --force origin main", "irreversible_external"),
 ])
 async def test_a_discard_chained_with_another_rule_is_asked_unsaved(repo, router, tmp_path,

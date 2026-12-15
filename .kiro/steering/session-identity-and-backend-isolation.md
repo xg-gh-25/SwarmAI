@@ -90,8 +90,9 @@ The state machine is the guard (`SessionUnit.send()`); there is no per-session l
   `wait_prompt_change`); nothing takes an item, so no reader can lose one. A decision
   goes to the blocked hook whatever the unit's state (`continue_with_permission`); the
   unit reads on only when it was the one waiting for it. `clear_session` on session end.
-- Approvals: `approve_command(session_id, command)` stores a SHA-256 command hash in memory
-  for that session only. Approvals are not shared across tabs and don't survive a restart.
+- Approvals: none is remembered. A command on the approval list is asked every time it runs
+  (design `docs/design/2026-12-16-approval-model-redesign.md` §3.1); the per-session command
+  hash memory was removed.
 - Pending requests (not approvals) persist to `~/.swarm-ai/pending_approvals.json` so an
   open prompt survives a daemon restart; idempotency is keyed by (session_id, tool_call_id).
 - Approval waits are 4h (`PERMISSION_ANSWER_TIMEOUT_SECONDS`), which must stay below the

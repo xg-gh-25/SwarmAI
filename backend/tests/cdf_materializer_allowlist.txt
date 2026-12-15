@@ -22,6 +22,7 @@ core/data_safety.py:check_recoverable  # exempt: a scratch copy of an isolated d
 core/data_safety.py:isolate_store  # exempt: moves a damaged database aside
 core/data_safety.py:isolate_store._relocate  # exempt: moves a damaged database aside
 core/data_safety.py:write_recovery_marker  # exempt: recovery marker in the app data dir
+core/exec_shims.py:_write_if_changed  # exempt: writes SwarmAI's own exec-time shim scripts, their protected list, approvals and env files under <app data>/exec-shims; the module names Knowledge/ only to protect it from deletion
 core/ddd_native_skills.py:_save  # exempt: the kept-copy state JSON in the app data dir, never a governed file
 core/ddd_bindings.py:_clear_worktree_for_reclone  # exempt: bound repo clone dir
 core/ddd_bindings.py:_open_lock  # exempt: binding lock file
