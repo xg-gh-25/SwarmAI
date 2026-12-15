@@ -421,7 +421,9 @@ def test_build_image_builds_arm64_and_pushes_only_the_version(tmp_path, tool):
     calls = [c for c in log.read_text().splitlines() if not c.startswith(f"{tool} pull ")]
     assert calls[0].startswith(f"{tool} build --platform linux/arm64 -f {AC}/Dockerfile")
     assert "-t public.ecr.aws/x/hive:9.9.9" in calls[0] and ":latest" not in calls[0]
-    assert calls[1:] == [f"{tool} push public.ecr.aws/x/hive:9.9.9"]        # no moving tag
+    assert calls[1:] == [f"{tool} push public.ecr.aws/x/hive:9.9.9",        # no moving tag
+                         f"{tool} rmi swarmai-hive-agentcore:9.9.9",
+                         f"{tool} rmi public.ecr.aws/x/hive:9.9.9"]
 
 
 @pytest.mark.parametrize("tool", ["docker", "finch"])
@@ -453,7 +455,7 @@ def test_build_image_pulls_the_base_image_anonymously_first(tmp_path, tool, pull
     assert r.returncode == 0, r.stderr
     calls = log.read_text().splitlines()
     assert calls[0].startswith("pull config=/") and calls[1] == "{}"     # its own, empty
-    assert calls[2:] == ["build config=own", "push config=own"]
+    assert calls[2:] == ["build config=own", "push config=own", "rmi config=own", "rmi config=own"]
     assert ("pulled anonymously" in r.stdout) is pull_ok
     assert ("anonymous pull" in r.stderr) is (not pull_ok)
     leftover = calls[0].split("config=", 1)[1]
@@ -491,6 +493,82 @@ def test_build_image_names_an_expired_login_to_the_base_registry(tmp_path, tool,
     else:
         assert r.returncode == 1, (r.stdout, r.stderr)
         assert "logout" not in r.stderr
+
+
+def _built_package(dist: Path, build_id: str) -> None:
+    """A package carrying a BUILD.json with *build_id*, as hive/release.sh makes it."""
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        data = ('{\n  "id": "%s",\n  "version": "9.9.9"\n}\n' % build_id).encode()
+        info = tarfile.TarInfo("swarmai-hive/BUILD.json")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    (dist / "swarmai-hive-v9.9.9-linux-arm64.tar.gz").write_bytes(buf.getvalue())
+
+
+def _run_build_image(tmp_path, tool: str, fail: str = "", push: bool = True):
+    """build_image.sh 9.9.9 against a fake *tool* that logs each call and fails the
+    subcommand named in *fail*; returns (result, the calls other than the base pull)."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    _built_package(dist, "0123456789abcdef")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    p = bin_dir / tool
+    p.write_text(f'#!/bin/sh\necho "{tool} $*" >> "{log}"\n'
+                 f'[ "$1" = "{fail or "-"}" ] && exit 1\nexit 0\n')
+    p.chmod(0o755)
+    for t in ("bash", "mktemp", "cp", "rm", "dirname", "grep", "sha256sum", "shasum", "cat",
+              "sed", "head", "tee", "tar", "gzip"):
+        for d in ("/usr/bin", "/bin"):
+            if os.path.exists(f"{d}/{t}"):
+                os.symlink(f"{d}/{t}", bin_dir / t)
+                break
+    env = {"PATH": str(bin_dir), "DIST_DIR": str(dist), "HOME": str(tmp_path)}
+    args = ["bash", str(AC / "build_image.sh"), "9.9.9"] + (["--push", "x.example/hive"] if push else [])
+    r = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+    calls = [c for c in log.read_text().splitlines() if not c.startswith(f"{tool} pull ")]
+    return r, calls
+
+
+@pytest.mark.parametrize("tool", ["docker", "finch"])
+def test_build_image_removes_the_three_tags_it_applied_after_the_push(tmp_path, tool):
+    """Design docs/design/2026-12-16-host-disk-growth.md §2.2: a pushed build leaves no image
+    on the machine (the Host reads the registry only); nothing is pruned."""
+    r, calls = _run_build_image(tmp_path, tool)
+    assert r.returncode == 0, r.stderr
+    assert "-t x.example/hive:9.9.9-b0123456789abcdef" in calls[0]
+    assert calls[1:] == [f"{tool} push x.example/hive:9.9.9",
+                         f"{tool} push x.example/hive:9.9.9-b0123456789abcdef",
+                         f"{tool} rmi swarmai-hive-agentcore:9.9.9",
+                         f"{tool} rmi x.example/hive:9.9.9",
+                         f"{tool} rmi x.example/hive:9.9.9-b0123456789abcdef"]
+    assert not [c for c in calls if " prune" in c]
+
+
+@pytest.mark.parametrize("tool", ["docker", "finch"])
+def test_build_image_keeps_the_tags_when_the_push_fails(tmp_path, tool):
+    r, calls = _run_build_image(tmp_path, tool, fail="push")
+    assert r.returncode != 0
+    assert not [c for c in calls if c.startswith(f"{tool} rmi ")]
+
+
+@pytest.mark.parametrize("tool", ["docker", "finch"])
+def test_build_image_succeeds_when_removing_a_tag_fails(tmp_path, tool):
+    r, calls = _run_build_image(tmp_path, tool, fail="rmi")
+    assert r.returncode == 0, r.stderr
+    assert len([c for c in calls if c.startswith(f"{tool} rmi ")]) == 3       # each one tried
+    assert r.stderr.count("removing the local tag") == 3
+    assert not [c for c in calls if " prune" in c]
+
+
+def test_build_image_without_push_keeps_its_local_image(tmp_path):
+    r, calls = _run_build_image(tmp_path, "docker", push=False)
+    assert r.returncode == 0, r.stderr
+    assert not [c for c in calls if c.startswith("docker rmi ") or c.startswith("docker push ")]
 
 
 def test_build_image_refuses_a_package_that_does_not_match_its_checksum(tmp_path):
@@ -635,7 +713,8 @@ def test_build_image_tags_the_packages_build_and_its_context_holds_the_replay_sc
     assert r.returncode == 0, r.stderr
     calls = [c for c in log.read_text().splitlines() if not c.startswith("docker pull ")]
     assert f"-t public.ecr.aws/x/hive:9.9.9-b{bid}" in calls[0] and "-t public.ecr.aws/x/hive:9.9.9 " in calls[0]
-    assert calls[1:] == ["docker push public.ecr.aws/x/hive:9.9.9", f"docker push public.ecr.aws/x/hive:9.9.9-b{bid}"]
+    pushes = [c for c in calls[1:] if not c.startswith("docker rmi ")]   # rmi: §2.2's own test
+    assert pushes == ["docker push public.ecr.aws/x/hive:9.9.9", f"docker push public.ecr.aws/x/hive:9.9.9-b{bid}"]
     listed = ctx_log.read_text().splitlines()
     assert sorted(x for x in listed if "/" not in x) == ["supervisor.py", "swarmai-hive.tar.gz"]
     assert "swarmai-hive-v9.9.9-linux-arm64/hive/replay-host.sh" in listed
@@ -648,7 +727,7 @@ def test_build_image_tags_the_packages_build_and_its_context_holds_the_replay_sc
     assert r.returncode == 0, r.stderr
     calls = [c for c in log.read_text().splitlines() if not c.startswith("docker pull ")]
     assert calls[0].startswith("docker build ") and "-b" not in calls[0].split(" -f ")[0]
-    assert calls[1:] == ["docker push public.ecr.aws/x/hive:9.9.9"]
+    assert [c for c in calls[1:] if not c.startswith("docker rmi ")] == ["docker push public.ecr.aws/x/hive:9.9.9"]
     assert "no build identity" in r.stderr
 
 

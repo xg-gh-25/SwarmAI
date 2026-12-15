@@ -358,3 +358,63 @@ def test_the_discard_check_stops_at_its_deadline(repos, router):
     _sibling_dirty(router, repos.main / "a.py")
     with pytest.raises(sc.GitUnknown):
         _foreign_uncommitted([str(repos.main)], me, deadline=0.0)
+
+
+# ── clean -x / -X also deletes ignored files: a sibling's ignored files count ────────
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cmd", ["git clean -fdx", "git clean -fX", "git clean -f -d -x"])
+async def test_clean_x_over_a_siblings_excluded_large_new_file_is_asked(repos, router,
+                                                                        tmp_path, cmd):
+    """A large new file core/workspace_git kept out of the history is ignored by git; a
+    clean -x would delete it, so the gate still asks (design 2026-12-16-host-disk-growth
+    §2.1, review finding: the guard must not lose sight of it)."""
+    from core.workspace_git import exclude_large_new
+    me = router(ME)
+    big = repos.main / "render.mp4"
+    with open(big, "wb") as f:
+        f.truncate(30 * 1024 * 1024)
+    router(SIB)["_files_written"].add(str(big.resolve()))
+    assert exclude_large_new(repos.main)                      # now ignored by git
+    assert _asked(await _run(me, f"cd {repos.main} && {cmd}", tmp_path))
+    assert _asked(await _run(me, cmd, repos.main))           # -x is never saved first
+    assert big.exists()
+
+
+@pytest.mark.asyncio
+async def test_clean_x_over_a_siblings_file_in_an_ignored_dir_is_asked(repos, router, tmp_path):
+    me = router(ME)
+    (repos.main / ".gitignore").write_text("Projects/\n")
+    (repos.main / "Projects" / "p").mkdir(parents=True)
+    _sibling_dirty(router, repos.main / "Projects" / "p" / "notes.md")
+    assert _asked(await _run(me, f"cd {repos.main} && git clean -fdx", tmp_path))
+    # without -x the ignored file is not deleted: nothing of the sibling's is at stake
+    assert not _asked(await _run(me, f"cd {repos.main} && git clean -fd -e .gitignore", tmp_path))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cmd", ['git clean -fd"x"', "git clean -fd'x'", "git clean -fd\\x",
+                                 "git clean -fd $FLAG", "git clean -f{d,x}",
+                                 "git clean -fd -{x,}", "git clean -f{,x}d", "git clean -fd -[x]",
+                                 "git clean -fd `echo -x`"])
+async def test_a_quoted_or_expanded_clean_x_is_not_taken_for_a_plain_clean(repos, router, cmd):
+    """The shell builds `-x` (removing quotes, expanding braces, globs, variables): any
+    word that is not plain counts as -x, so the command is neither saved-first-and-allowed
+    (the save does not keep ignored files) nor let past the foreign-work check."""
+    from core.workspace_git import exclude_large_new
+    me = router(ME)
+    big = repos.main / "render.mp4"
+    with open(big, "wb") as f:
+        f.truncate(30 * 1024 * 1024)
+    router(SIB)["_files_written"].add(str(big.resolve()))
+    assert exclude_large_new(repos.main)
+    assert _asked(await _run(me, cmd, repos.main))
+    assert not _saved(repos.main)
+
+
+@pytest.mark.parametrize("cmd,want", [
+    ("git clean -fd", False), ("git clean -fd -e build/ && git status", False),
+    ("git clean -fdx", True), ("git clean -n -X", True), ('git clean -fd "x"', True),
+    ("git status", False)])
+def test_cleans_ignored_is_plain_words_or_yes(cmd, want):
+    from core.security_hooks import _cleans_ignored
+    assert _cleans_ignored(cmd) is want

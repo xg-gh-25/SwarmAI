@@ -1768,6 +1768,9 @@ class SwarmWorkspaceManager:
             else:
                 # earlier failed attempts staged paths under an older .gitignore
                 drop_index_if_unborn(workspace_path)
+            # a new file over the size bound never enters the history (core/workspace_git)
+            from core.workspace_git import exclude_large_new
+            exclude_large_new(workspace_path, timeout=30)
             for name, args in (
                 ("add", ["add", "-A"]),
                 ("commit", [*fallback_identity_args(workspace_path),

@@ -5,9 +5,9 @@ person's own toolkit (design docs/design/2026-12-14-build-workspace-provider.md 
 Some build systems build a package only inside a workspace of their own (``src/<pkg>``
 under a registered workspace folder); a worktree is in none. A code host profile of the
 internal toolkit may then name a provider (core/code_host_profiles ``workspace``): three
-command lines of the toolkit that make, list and remove such workspaces. The worktree
-stays where it is; the provider makes a workspace whose ``src/<pkg>`` links back to the
-worktree and tells us each repository's **build dir** (that link path, the folder its
+command lines of the toolkit that lend an owner such a workspace, list the owners holding
+one and give an owner's back. The worktree stays where it is; the provider lends a
+workspace whose ``src/<pkg>`` links back to the worktree and tells us each repository's **build dir** (that link path, the folder its
 builds and checks run in). The product knows nothing of the build system: what it passes
 is the binding's ``delivery_contract`` as written, and only on stdin, never in argv
 (the binding is a file an agent can edit; the provider checks the values before a build
@@ -24,17 +24,21 @@ directory, with a bound against a hang: ``prepare`` 900 s, ``list`` / ``remove``
   neither at the worktree nor inside it, and no other repository got the same one;
   otherwise the repository has no build dir. A ``reason`` is kept as one printable line
   of at most 200 characters.
-- ``list``: stdout ``{"owners": [...]}``, the owners it made that still exist.
-- ``remove --owner <owner>``: removes that owner's workspaces; exit code not 0 is a
-  failure (the provider refuses when ``src/`` holds anything that is not a link).
+- ``list``: stdout ``{"owners": [...]}``, the owners that hold a workspace now.
+- ``remove --owner <owner>``: gives that owner's build workspace back: after it nothing
+  of the provider's points at the owner's worktrees. A provider may keep long-lived
+  workspaces (their dependencies and build outputs, so the next build is incremental) and
+  lend them to the next owner, or delete a workspace it made for that owner alone; which,
+  is the provider's (design docs/design/2026-12-16-host-disk-growth.md §2.4). Exit code
+  not 0 is a failure (the provider refuses when ``src/`` holds anything that is not a link).
 - ``reclaim`` (optional; design docs/design/2026-12-15-build-workspace-reclaim-and-land-on-
   latest.md §2.1): stdin ``{"min_free_gb": N}``; stdout ``{"free_gb_before", "free_gb_after"}``,
   both non-negative numbers. The provider looks at the disks it manages (its workspaces'
   root, the disk its build tools' caches are on) and, while one has less than N GB free,
   deletes what can be made again, least recently used first and only until N is free: its
   build tools' package caches and build outputs. It never removes a workspace (which ones
-  are still owned only the product knows: ``reconcile`` removes those, under each owner's
-  lock), never touches the person's sources, their own workspaces or their tools' own
+  are still owned only the product knows: ``reconcile`` gives those back, under each
+  owner's lock), never touches the person's sources, their own workspaces or their tools' own
   folders, and keeps what a build or ``prepare`` running now uses (the contract; the
   product cannot check it, the toolkit is the person's own code, as its delivery commands
   are). Exit code not 0, output that is not that JSON, or no end within what is left of
@@ -64,9 +68,11 @@ nothing decides on them) and never under ``WT_ROOT/<run>/``, which the sweep qua
 ``reconcile`` is the one cleanup, called by the daemon's worktree sweep outside every lock:
 an owner with no live run (a run record and a worktree under ``WT_ROOT/<run>/``), no
 session worktree left or no work order left (a ``t-`` owner: the order's release, or the
-order sweep after its retention, removed it) is removed, and its results file deleted
+order sweep after its retention, removed it) gives its workspace back (``remove``), and
+its results file is deleted
 (a task's lives in the order's checks directory, which the release removed); a base's
-owner is also removed by the check run that made it, at its end (``remove_owner``); a remove that fails is
+owner also gives its workspace back at the end of the check run that made it
+(``remove_owner``); a remove that fails is
 recorded for Needs You (``remove_failures``), and nothing here deletes a provider's folder
 itself.
 
@@ -653,9 +659,10 @@ def read_build_dirs(result: "str | Path", worktrees: Mapping[str, "str | Path"])
 
 
 def remove_owner(owner: str, profiles: Optional[list[str]] = None) -> Optional[str]:
-    """``remove --owner`` of *owner* by each provider named in *profiles* (all of them
-    with None); why one failed, or None. An owner whose ensure runs at the moment is
-    left (said); ``reconcile`` removes what is left once the owner is no longer live."""
+    """``remove --owner`` of *owner* (gives its build workspace back) by each provider
+    named in *profiles* (all of them with None); why one failed, or None. An owner whose
+    ensure runs at the moment is left (said); ``reconcile`` gives back what is left once
+    the owner is no longer live."""
     from core.run_lock import try_run_lock
     if not OWNER_RE.fullmatch(owner or ""):
         return f"{owner!r} is not an owner"
@@ -751,8 +758,8 @@ def _drop_result(owner: str, run_dirs: Mapping[str, Path]) -> None:
 
 
 def reconcile(workspace: "str | Path") -> dict:
-    """For each provider: ``list`` its owners, and ``remove`` each one no live run or session
-    worktree has (the module doc). Called outside every lock; an owner whose ensure runs at
+    """For each provider: ``list`` its owners, and ``remove`` (give back the workspace of)
+    each one no live run or session worktree has (the module doc). Called outside every lock; an owner whose ensure runs at
     the moment is left for the next round."""
     from core.run_lock import atomic_write_json, try_run_lock
     report: dict = {"removed": [], "kept": [], "failed": [], "errors": []}

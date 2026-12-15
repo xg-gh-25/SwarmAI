@@ -41,7 +41,9 @@ repository whose origin matches the profile edited in place exactly as the same 
 the app config's ``worktree_inplace_markers`` would (core/run_worktree ``_marker_hit``),
 checked by the same parser (``run_worktree.parse_inplace_markers``). ``workspace`` names
 the toolkit's build workspace provider for every repository whose origin matches: three
-command lines (``prepare``, ``list``, ``remove``) and an optional fourth (``reclaim``,
+command lines (``prepare`` lends an owner a workspace, ``list`` names the owners holding
+one, ``remove`` gives that owner's workspace back; a provider may keep long-lived
+workspaces and lend them again, core/build_workspace) and an optional fourth (``reclaim``,
 which frees the build tools' disk: design
 docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.1) resolved and
 checked exactly as ``delivery``'s are, that ``core/build_workspace`` runs so a build system
@@ -142,8 +144,8 @@ class ProfileDelivery(BaseModel):
 
 class ProfileWorkspace(BaseModel):
     """A build workspace provider a profile gives every repository it matches: its
-    ``prepare``, ``list`` and ``remove`` command lines and an optional ``reclaim`` (core/
-    build_workspace runs them), as written in the profile file; ``_internal_profiles``
+    ``prepare``, ``list`` and ``remove`` (gives an owner's workspace back) command lines and
+    an optional ``reclaim`` (core/build_workspace runs them), as written in the profile file; ``_internal_profiles``
     resolves a toolkit-relative first word as for ``delivery``. ``lines()`` holds every line
     the profile sets, so the program checks (``_programs``) and the toolkit sync
     (core/toolkit_sync) carry ``reclaim``'s program too. A product older than ``reclaim``

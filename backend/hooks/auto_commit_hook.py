@@ -269,9 +269,9 @@ class WorkspaceAutoCommitHook:
     ) -> None:
         """Run git operations in a background thread.
 
-        All subprocess calls use ``GIT_TIMEOUT`` to fail fast on lock
-        contention rather than hanging.  A ``TimeoutExpired`` aborts the
-        commit attempt — the changes will be picked up next time.
+        All subprocess calls use ``GIT_TIMEOUT`` so a hung git fails fast rather
+        than blocking the hook.  A ``TimeoutExpired`` aborts the commit attempt
+        (the log names the command) — the changes will be picked up next time.
 
         ``exclude``: absolute paths another live session is mid-edit — unstaged
         after the bulk add so a sibling's in-flight work is never swept into this
@@ -281,7 +281,13 @@ class WorkspaceAutoCommitHook:
         self._cleanup_stale_git_lock(ws_path)
 
         try:
-            # 1. Check for changes
+            # 1. Check for changes. A new file over the size bound is excluded first
+            # (core/workspace_git), so the add never takes it in and never compresses
+            # hundreds of MB against the timeout; first, too, because that step also
+            # drops the lines of excluded files that are gone or small again, which
+            # status would otherwise not see.
+            from core.workspace_git import exclude_large_new
+            exclude_large_new(ws_path, timeout=self.GIT_TIMEOUT)
             status = _git(["status", "--porcelain"], ws_path, self.GIT_TIMEOUT, text=True)
             if not status.stdout.strip():
                 return  # No changes
@@ -360,11 +366,12 @@ class WorkspaceAutoCommitHook:
                 except Exception as e:
                     logger.debug("Failed to emit git_commit event: %s", e)
 
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            cmd = exc.cmd if isinstance(exc.cmd, (list, tuple)) else [str(exc.cmd)]
             logger.warning(
-                "Git operation timed out after %ds (likely index.lock contention) — "
-                "skipping auto-commit, changes will be picked up next time",
-                self.GIT_TIMEOUT,
+                "`%s` timed out after %ds — skipping auto-commit, changes will be "
+                "picked up next time",
+                " ".join(str(c) for c in cmd), self.GIT_TIMEOUT,
             )
             return
 

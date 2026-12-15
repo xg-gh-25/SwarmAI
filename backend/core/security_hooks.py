@@ -2484,7 +2484,7 @@ def _segment_discards(tokens: list[str], d: "str | None" = None) -> bool:
 
 
 def _foreign_uncommitted(dirs: "list[str] | None", mine: "dict | None",
-                         deadline: "float | None" = None) -> str:
+                         deadline: "float | None" = None, ignored: bool = False) -> str:
     """What a discard in *dirs* (_discard_dirs; None or "" = unknown directory) would
     destroy of other sessions' work: "" when nothing, else a short description for the
     approval card. The facts are shared_checkout's: files another session wrote
@@ -2494,7 +2494,10 @@ def _foreign_uncommitted(dirs: "list[str] | None", mine: "dict | None",
     there) holds nothing to lose and reads clean (sibling_uncommitted). Raises
     shared_checkout.GitUnknown when git cannot tell on a live work tree, or when *deadline* (a
     time.monotonic() value) passes before every repo was read: the gate has given up
-    by then, so no more git is started. Runs git: call off the event loop."""
+    by then, so no more git is started. *ignored* (a ``git clean -x`` / ``-X``, which
+    also deletes ignored files): a sibling's ignored files count too, such as a large
+    new file core/workspace_git kept out of the history. Runs git: call off the event
+    loop."""
     import time
     from core import shared_checkout
     from core.repo_guidance import _repo_root
@@ -2510,7 +2513,8 @@ def _foreign_uncommitted(dirs: "list[str] | None", mine: "dict | None",
     for root in sorted(roots):
         if deadline is not None and time.monotonic() >= deadline:
             raise shared_checkout.GitUnknown(root)
-        for _sid, rels in shared_checkout.sibling_uncommitted(root, mine, strict=True):
+        for _sid, rels in shared_checkout.sibling_uncommitted(root, mine, strict=True,
+                                                              ignored=ignored):
             shown = ", ".join(rels[:5]) + (f" (+{len(rels) - 5} more)" if len(rels) > 5 else "")
             parts.append(f"{root}: {shown}")
     if not parts:
@@ -2547,6 +2551,23 @@ _PRESERVE_RETARGET_RE = re.compile(
 #: clean, which deletes untracked nested repositories, is _clean_forces_twice)
 _PRESERVE_UNCOVERED_RE = re.compile(r"(?:^|[\s'\",\[])-[A-Za-z]*[xX]|(?<![-\w])worktree\b"
                                     r"|recurse-submodules")
+_CLEAN_X_RE = re.compile(r"(?:^|[\s,])-[A-Za-z]*[xX]")
+#: a word the shell passes on as written: no quoting, escape, brace, glob or expansion
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_./=:@%+,&;|<>()#~-]*")
+
+
+def _cleans_ignored(text: str) -> bool:
+    """Can *text* run ``git clean -x`` / ``-X`` (which also deletes ignored files)?
+    Fail closed: the shell can build a flag word the text never shows (quotes and
+    backslashes it removes, ``-fd"x"``; brace, glob, variable and command expansion,
+    ``-f{d,x}``), so a text with any word that is not plain characters
+    (``_PLAIN_WORD``) counts as yes, and a plain one is judged by its ``-x``. Over-matching
+    only keeps the old path, whose foreign-work check then counts ignored files too."""
+    if "clean" not in text:
+        return False
+    if any(not _PLAIN_WORD.fullmatch(w) for w in text.split()):
+        return True
+    return bool(_CLEAN_X_RE.search(text))
 
 
 def _clean_forces_twice(text: str) -> bool:
@@ -2586,6 +2607,8 @@ def _preserve_repo(text: str, cwd: str, dirs: "list[str] | None") -> "str | None
         return None
     if ("clean" in text or "worktree" in text or "recurse" in text) \
             and _PRESERVE_UNCOVERED_RE.search(text):
+        return None
+    if _cleans_ignored(text):           # a -x the shell may build: the save does not keep it
         return None
     if "clean" in text and _clean_forces_twice(text):
         return None
@@ -3237,7 +3260,8 @@ def create_dangerous_command_gate(
         # variable assignment, clean -x / -ff, --recurse-submodules, worktree remove
         # --force, a shell body), and one whose save failed (the agent is told it was
         # not saved), keeps the old rule: asked only when it would destroy files ANOTHER
-        # session wrote that are still uncommitted (shared_checkout's facts). Ref moves (rebase, amend, branch
+        # session wrote that are still uncommitted (shared_checkout's facts; for clean
+        # -x / -X its ignored files too, _cleans_ignored). Ref moves (rebase, amend, branch
         # -f, update-ref) are never asked here: the reflog keeps the old commits. Git
         # failing or timing out on a live work tree → asked (the one case the facts
         # cannot clear); a repo that is gone (a removed session worktree) reads clean.
@@ -3286,7 +3310,8 @@ def create_dangerous_command_gate(
                 try:
                     discard_reason = await asyncio.wait_for(
                         executors.run_in("discard", _foreign_uncommitted, dirs,
-                                         session_context, deadline),
+                                         session_context, deadline,
+                                         _cleans_ignored(text)),
                         timeout=_DISCARD_CHECK_TIMEOUT)
                 except Exception:  # noqa: BLE001 — cannot tell: a person decides
                     logger.debug("discard check could not read git", exc_info=True)

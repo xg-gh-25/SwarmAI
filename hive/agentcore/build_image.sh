@@ -5,7 +5,8 @@
 # Usage: hive/agentcore/build_image.sh <version> [--push <registry/repo>]
 #   <version>  the package dist/swarmai-hive-v<version>-linux-arm64.tar.gz (hive/release.sh)
 #   --push     tag <registry/repo>:<version> and <registry/repo>:<version>-b<build id> and push
-#              both (already logged in). The build id is the package's own (its BUILD.json,
+#              both (already logged in), then remove the three tags from this machine. The
+#              build id is the package's own (its BUILD.json,
 #              backend/scripts/build_identity.py): a Host runs Elastic Workers on the image of
 #              its own build (backend/hive/agentcore_provisioner._host_version), so a build of
 #              new code under the same version gets its own tag. No moving tag such as latest:
@@ -137,4 +138,16 @@ for ref in ${PUSHED[@]+"${PUSHED[@]}"}; do
     echo "[agentcore-image] pushing ${ref}"
     "${TOOL}" push "${ref}"
 done
+
+# Pushed: the registry holds the image and nothing reads this machine's copy (the Host asks
+# the registry, core/host_artifacts), so the tags this build applied are removed and the
+# build leaves no image behind (design docs/design/2026-12-16-host-disk-growth.md §2.2).
+# Only those exact tags; nothing is pruned (the build cache keeps the next build warm). A
+# failed push exited above and keeps them for a retry; a failed removal is only said.
+if [ -n "${PUSH}" ]; then
+    for ref in "${LOCAL_TAG}" "${PUSHED[@]}"; do
+        "${TOOL}" rmi "${ref}" >/dev/null 2>&1 \
+            || echo "[agentcore-image] WARN: removing the local tag ${ref} failed; the image stays on this machine" >&2
+    done
+fi
 echo "[agentcore-image] done: ${LOCAL_TAG}${PUSH:+ -> ${PUSHED[*]}}"

@@ -312,6 +312,12 @@ _daemon_loaded_job_stale() {
 # OLD in-memory definition, so go through `daemon reload` (bootout+bootstrap),
 # which also handles being called from inside the daemon's own process tree.
 _daemon_restart_after_deploy() {
+    _daemon_restart_new_binary "$@" || return $?
+    _runtime_drop_pre_slot_dirs
+    return 0
+}
+
+_daemon_restart_new_binary() {
     local timeout="${1:-30}"
     if [ "${_DAEMON_PLIST_CHANGED:-0}" = "1" ] || _daemon_loaded_job_stale; then
         _log "launchd job definition changed — reloading (bootout + bootstrap)..."
@@ -333,6 +339,65 @@ _daemon_restart_after_deploy() {
     _log "Restarting daemon (SIGKILL → KeepAlive restarts new binary)..."
     launchctl kill SIGKILL "$GUI_TARGET" 2>/dev/null || true
     _daemon_wait_healthy "$timeout"
+}
+
+# True (exit 0) when the daemon answering on the fixed port runs from runtime/active/: the
+# boot_id its /health reports is the one in ~/.swarm-ai/backend.json (so the pid there is
+# that process, not one before it), and that pid's command line starts with
+# runtime/active/. Anything it cannot tell is false.
+_daemon_runs_from_active() {
+    local bjson="$HOME/.swarm-ai/backend.json" fields pid boot line cmd
+    [ -f "$bjson" ] || return 1
+    fields="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(int(d["pid"]), d["boot_id"])' \
+        "$bjson" 2>/dev/null)" || return 1
+    pid="${fields%% *}"; boot="${fields#* }"
+    [ -n "$pid" ] && [ -n "$boot" ] && [ "$boot" != "$fields" ] || return 1
+    line="$(_daemon_health_line)"
+    [ "${line%% *}" = "healthy" ] && [ "${line#* }" = "$boot" ] || return 1
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null)" || return 1
+    case "$cmd" in
+        "$RUNTIME_ROOT/active/"*) return 0 ;;
+    esac
+    return 1
+}
+
+# Remove the version dirs of the layout before runtime/active/ (runtime/<x.y.z>/ and
+# runtime/<x.y.z>.prev/, the ones _deploy_daemon_binary seeds active/ from): nothing reads
+# them once the daemon runs from active/ (a rollback uses runtime/previous/). Only after the
+# restarted daemon is confirmed running from active/, never while one still runs from
+# runtime/<current>/ (the backend re-opens its own files by path), and a dir any process
+# still runs from is kept (design docs/design/2026-12-16-host-disk-growth.md §2.3).
+# active/, previous/, active.prev, current and the app's own <version>.app-prev stay, and
+# so does the version dir a `previous` pointer FILE names (the layout before the slots
+# keeps its rollback copy that way until the app's migrate_to_active makes it previous/).
+# Always returns 0: a dir that cannot be removed is said and left for the next deploy.
+_runtime_drop_pre_slot_dirs() {
+    if ! _daemon_runs_from_active; then
+        _log "Daemon not confirmed running from $RUNTIME_ROOT/active/ — older version dirs kept"
+        return 0
+    fi
+    local d name rc rollback=""
+    if [ -f "$RUNTIME_ROOT/previous" ]; then
+        rollback="$(head -n 1 "$RUNTIME_ROOT/previous" | tr -d '[:space:]')"
+    fi
+    for d in "$RUNTIME_ROOT"/*; do
+        [ -d "$d" ] || continue
+        name="${d##*/}"
+        [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.prev)?$ ]] || continue
+        [ -n "$rollback" ] && [ "$name" = "$rollback" ] && continue
+        # pgrep: 1 = no process matched; a match (0) or a pgrep that failed keeps the dir
+        rc=0; pgrep -f -- "$RUNTIME_ROOT/$name/" >/dev/null 2>&1 || rc=$?
+        if [ "$rc" -ne 1 ]; then
+            _warn "Kept $d: a process may still run from it"
+            continue
+        fi
+        if rm -rf -- "$d"; then
+            _ok "Removed $d (from before runtime/active/)"
+        else
+            _warn "Removing $d failed — left for the next deploy"
+        fi
+    done
+    return 0
 }
 
 # ── Deploy drain ───────────────────────────────────────────────

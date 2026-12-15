@@ -362,10 +362,13 @@ class GitSyncEngine:
     def git_add_all(self) -> bool:
         """Stage all changes. Returns True on success. With no commit yet, what
         earlier attempts staged is dropped first (``core.git_identity``), so the
-        current .gitignore decides what is staged."""
+        current .gitignore decides what is staged; a new file over the size bound is
+        excluded first (``core.workspace_git``), so no backup takes it in."""
         from core.git_identity import drop_index_if_unborn
+        from core.workspace_git import exclude_large_new
         try:
             drop_index_if_unborn(self.workspace_dir)
+            exclude_large_new(self.workspace_dir, timeout=GIT_TIMEOUT)
             result = _run_git(["add", "-A"], self.workspace_dir)
             return result.returncode == 0
         except subprocess.TimeoutExpired:
