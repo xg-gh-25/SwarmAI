@@ -94,10 +94,14 @@ def prepare_request(
     render_report: Callable[[str, Mapping[str, tuple[bool, str]]], bytes],
     note: str | None = None, request_id: str, push_reasons: int = 0,
     integration_roots: Mapping[str, str] | None = None,
+    branches: Mapping[str, str] | None = None,
+    trusted: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, Any]:
     """Prepare a one-use manual landing request without committing anything. Every
     fact execution and the approval card need is in the logged land_request event
-    (C1); the JSON the CLI also writes is only for display."""
+    (C1); the JSON the CLI also writes is only for display. *branches* and *trusted*: each
+    repo's integration branch and the upstream commits the engine saw, for where its main
+    checkout stands at the landing (``run_worktree.landing_base``)."""
     if action not in ("land", "land_skip_tests"):
         raise LandingError("manual landing action must be land or land_skip_tests")
     if note is not None and (not isinstance(note, str) or len(note) > auth.NOTE_MAX):
@@ -116,9 +120,13 @@ def prepare_request(
     roots = dict(integration_roots or {})
     if set(roots) != set(repos):
         raise LandingError("manual landing needs every repo's integration root")
-    heads = {name: _rev(roots[name], "HEAD") for name in repos}
     # the run's own fork point is its base; LG-4 holds when main has not moved past it
+    # (a main only behind a base its upstream has is fast-forwarded there first)
     run_bases = dict(context.run.get("run_bases") or {})
+    from core import run_worktree
+    heads = {name: run_worktree.landing_base(roots[name], (branches or {}).get(name),
+                                             run_bases.get(name), (trusted or {}).get(name, ()))
+             for name in repos}
     run_facts = {**dict(context.run), "code_trees": code_trees, "landing_bases": heads,
                  "run_bases": run_bases, "skip_tests": action == "land_skip_tests"}
     current = dataclasses.replace(context, events=tuple(store.read_events()), run=run_facts)
@@ -437,15 +445,20 @@ class PartialLanding(LandingError):
 
 
 def _prepare_commit(root: str, base: str, delivery_tree: str, message: str, *,
-                    author: str) -> str:
+                    author: str, branch: str | None = None,
+                    trusted: Sequence[str] = ()) -> str:
     """Phase 1 for one repo: everything that can fail, and no ref moves (§A3.7).
-    The integration branch is still at *base*; the commit object is written; and git
+    The integration branch is still at *base*, or only behind it on its upstream
+    (``run_worktree.landing_base`` on *branch*, *base* one of *trusted*: phase 2
+    fast-forwards it there first, ``_catch_up``); the commit object is written; and git
     itself, in a dry run of the same two-tree checkout ``merge --ff-only`` performs,
     confirms the main checkout's index and files (tracked, untracked, case aliases,
     directory/file swaps, symlinks, gitlinks) let it through. Predicting this in
     Python instead was the round-1 review's HIGH finding."""
     if _git(root, "rev-parse", "HEAD") != base:
-        raise LandingError("integration branch moved since the run's base")
+        from core import run_worktree
+        if not branch or run_worktree.landing_base(root, branch, base, trusted) != base:
+            raise LandingError("integration branch moved since the run's base")
     commit = _git(root, "commit-tree", delivery_tree, "-p", base, "-m", message,
                   env={**os.environ, **_ident_env(author)})
     if len(commit) != 40:
@@ -486,6 +499,31 @@ def _made_by(root: str, commit: str, author: str) -> bool:
     people = {line.split(" ", 1)[0]: line.split(" ", 1)[1].rsplit(" ", 2)[0]
               for line in header.splitlines() if line.startswith(("author ", "committer "))}
     return people.get("author") == author and people.get("committer") == author
+
+
+def _catch_up(root: str, branch: str, base: str, trusted: Sequence[str] = ()) -> bool:
+    """Bring the main checkout to the run's *base* before the run's own commit lands on it:
+    nothing when it is there (False); when it is only behind *base*, a commit the engine
+    trusts and its upstream has (LG-4's ``run_worktree.landing_base``: the run started from
+    the upstream's tip, or its landing rebased onto it), a fast-forward to *base* as a move
+    of its own (core/upstream_start ``fast_forward``: on *branch*, no operation in progress,
+    and git refusing to overwrite an uncommitted change), so the upstream's commits are
+    never part of the run's own landing (True). LandingError, the branch where it was, when
+    it may not, or when the checkout is anywhere else (it moved since phase 1, or the
+    upstream no longer has *base*): the run's commit is never merged from a HEAD that is not
+    *base*."""
+    from core import run_worktree, upstream_start
+    if _git(root, "rev-parse", "HEAD") == base:
+        return False
+    if run_worktree.landing_base(root, branch, base, trusted) != base:
+        raise LandingError("integration branch moved since the run's base")
+    why = upstream_start.fast_forward(root, branch, base, uncommitted_ok=True)
+    if why or _git(root, "rev-parse", "HEAD") != base:
+        raise LandingError(f"the main checkout is behind the run's base {base[:12]} on its "
+                           f"upstream and could not be fast-forwarded there: "
+                           f"{why or 'it moved meanwhile'}; bring it up to date (git pull "
+                           "--ff-only), then land again")
+    return True
 
 
 def _fast_forward(root: str, commit: str, run_id: "str | None" = None) -> None:
@@ -601,13 +639,17 @@ def commit_repos(
     bindings: Mapping[str, Mapping[str, str]], message: str, progress_path: str | Path,
     branches: Mapping[str, str | None] | None = None,
     adopted: Mapping[str, str] | None = None,
+    trusted: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, str]:
     """Land every repo or none (design §A3.7, conformance K2).
+    *trusted*: repo -> the upstream commits the engine itself saw (``run_worktree.
+    landing_base``): a main checkout only behind such a base is fast-forwarded to it first.
     *adopted*: repo -> commit a logged partial_land already put on its branch; a later
     landing of the run keeps it as landed and lands only the rest (review K5 r1).
 
     Phase 1 checks and prepares EVERY repo while no ref has moved; phase 2 only
-    fast-forwards. A phase-2 failure after a repo moved raises ``PartialLanding``
+    fast-forwards (a main checkout only behind the run's base on its upstream first to
+    that base, ``_catch_up``). A phase-2 failure after a repo moved raises ``PartialLanding``
     (the caller ends the run not_landed(partial_land)); one before any moved raises
     ``LandingError`` and nothing landed. Each repo lands on ITS integration branch:
     *branches* (the run's recorded ones) or, when none was recorded, the
@@ -703,7 +745,9 @@ def commit_repos(
             continue
         try:
             prepared[name] = _prepare_commit(root, base, delivery_tree, msgs[name],
-                                             author=plan[name]["author"])
+                                             author=plan[name]["author"],
+                                             branch=plan[name]["branch"],
+                                             trusted=(trusted or {}).get(name, ()))
         except LandingError as exc:
             if commits:
                 # a repo recovered above IS landed: this is a partial land, never
@@ -718,11 +762,17 @@ def commit_repos(
         _atomic_progress(path, progress)
     # phase 2: only fast-forwards remain
     for name in sorted(prepared):
+        caught_up = False
         try:
             if _branch(integration_roots[name], None) != plan[name]["branch"]:
                 raise LandingError(f"the main checkout left {plan[name]['branch']}")
+            caught_up = _catch_up(integration_roots[name], plan[name]["branch"], bases[name],
+                                  (trusted or {}).get(name, ()))
             _fast_forward(integration_roots[name], prepared[name], run_id)
         except (LandingError, OSError, subprocess.SubprocessError) as exc:
+            if caught_up:       # the checkout did move: to the base, its upstream's commits
+                exc = LandingError(f"{exc} (the main checkout was fast-forwarded to the run's "
+                                   f"base {bases[name][:12]} on its upstream first)")
             try:
                 moved = _git(integration_roots[name], "rev-parse", "HEAD") == prepared[name]
             except LandingError:
@@ -754,6 +804,7 @@ def execute_request(
     progress_path: str | Path | None = None,
     branches: Mapping[str, str | None] | None = None,
     adopted: Mapping[str, str] | None = None,
+    trusted: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, str]:
     """Consume the hook's approval of *request_id*, then durably land every repo.
     Everything bound — trees, REPORT, bases — is read from the logged land_request
@@ -796,7 +847,7 @@ def execute_request(
         commits = commit_repos(
             run_id=request["run_id"], integration_roots=integration_roots,
             bases=dict(bases), bindings=current, message=message, progress_path=path,
-            branches=branches, adopted=adopted)
+            branches=branches, adopted=adopted, trusted=trusted)
     except PartialLanding as exc:
         # logged evidence of what moved, before the person sees the error (K2)
         store.append_new(

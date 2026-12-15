@@ -105,6 +105,16 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+#: per repo, the upstream commit a local run's landing rebases onto, fetched once at its
+#: first landing (``Engine._landing_onto``): in the run's audit area, which no agent writes
+LANDING_ONTO_FILE = "landing_onto.json"
+#: per repo, the commit its run worktree was created on (run_worktree ``create``: the
+#: upstream's tip after the engine's own fetch, or the checkout's HEAD), in the audit area:
+#: with the kept landing commit, the upstream commits the engine itself saw
+#: (``Engine._trusted_bases``)
+RUN_STARTS_FILE = "run_starts.json"
+
+
 def _atomic_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
@@ -910,6 +920,10 @@ class RunEngine:
             finally:
                 raise run_worktree.WorktreeError(
                     "branch_moved", f"{name}: main switched branches while the worktree was made")
+        starts_path = self.store.paths.run / RUN_STARTS_FILE
+        starts = self._read_json(starts_path, {}) or {}
+        _atomic_json(starts_path, {**(starts if isinstance(starts, Mapping) else {}),
+                                   name: str(entry.get("base") or "")})
         try:
             # the repo's code graph is built (or brought up to date) now, in a child, so
             # REVIEW's callers report finds it ready (design 2026-10-29-code-intel-e2e F8)
@@ -2334,7 +2348,8 @@ class RunEngine:
             action=action, repos=self.effective_repos(), context=context, at=_now(),
             render_report=render, note=note, request_id=request_id,
             push_reasons=len(open_checks),    # event field kept for old logs: open checks
-            integration_roots=self.contract["repo_roots"])
+            integration_roots=self.contract["repo_roots"], branches=self._recorded_branches(),
+            trusted=self._trusted_bases())
         # display copy only: execution reads the logged land_request event (C1)
         path = self.run_dir / "artifacts" / "land-requests" / f"{request_id}.json"
         _atomic_json(path, prepared)
@@ -2371,7 +2386,7 @@ class RunEngine:
                 session_id=self.owner_session(), repos=self.effective_repos(),
                 integration_roots=self.contract["repo_roots"], message=message,
                 at=_now(), now=now, branches=self._recorded_branches(),
-                adopted=self._partially_landed(),
+                adopted=self._partially_landed(), trusted=self._trusted_bases(),
                 progress_path=self.run_dir / "artifacts" / f"landing-progress-{request_id}.json")
         except landing.PartialLanding as exc:
             # the logged partial_land is written; the person sees what moved (K2)
@@ -4181,13 +4196,88 @@ class RunEngine:
         return {"commits": commits, "state": self.projection(),
                 "resumed": True}
 
+    def _landing_onto(self, name: str, main: str, base: str) -> str | None:
+        """The commit this landing rebases repo *name* onto instead of the main checkout's
+        HEAD (design 2026-12-15-build-workspace-reclaim-and-land-on-latest §2.2): the
+        upstream tip the run's first landing fetched once (core/upstream_start
+        ``landing_point``: never on a Hive, never for a checkout that has commits of its
+        own or is mid-operation) and kept in ``LANDING_ONTO_FILE`` (the audit area: no
+        agent writes it), used by every later attempt without fetching again while it still
+        holds (``landing_point_holds``). None: the main checkout's HEAD, as before; what
+        was chosen and why is in ``_onto_used`` (``normal_land``'s answer) and ``next``
+        (``landing_onto_notes``). The landing then fast-forwards the main checkout to that
+        commit first (landing ``_catch_up``)."""
+        from core import upstream_start
+        branch = self._recorded_branches().get(name)
+        if not branch:
+            return None
+        path = self.store.paths.run / LANDING_ONTO_FILE
+        pins = self._read_json(path, {}) or {}
+        pins = pins if isinstance(pins, Mapping) else {}
+        pin = pins.get(name)
+        # asked again while none is kept: a fetch that lost a race for the ref lock (the
+        # person's own fetch, another run's), a checkout briefly on another branch
+        if not isinstance(pin, Mapping) or not pin.get("sha"):
+            pin = {**upstream_start.landing_point(main, branch, base), "at": _now()}
+            pins = {**pins, name: pin}
+            _atomic_json(path, pins)
+        sha, note = self._onto_of(main, branch, pin)
+        self.__dict__.setdefault("_onto_used", {})[name] = note
+        if sha is None and pin.get("sha") == base:
+            # the worktree is on the kept commit, which no longer holds (the person moved
+            # main past it: a commit of their own, a pull): back onto main's HEAD, as
+            # before, carrying only the run's own change (run_worktree.sync's *onto*)
+            return _git(main, "rev-parse", "HEAD")
+        return sha
+
+    def _trusted_bases(self) -> dict[str, list[str]]:
+        """Per repo, the upstream commits the engine itself saw right after its own fetch:
+        where its worktree was created (``RUN_STARTS_FILE``) and its landing's kept commit
+        (``LANDING_ONTO_FILE``). Only such a base lets a main checkout that is behind it be
+        fast-forwarded there (run_worktree ``landing_base``): a remote-tracking ref a
+        command in the worktree wrote is never enough."""
+        out: dict[str, list[str]] = {}
+        for file, key in ((RUN_STARTS_FILE, None), (LANDING_ONTO_FILE, "sha")):
+            doc = self._read_json(self.store.paths.run / file, {}) or {}
+            for name, value in (doc.items() if isinstance(doc, Mapping) else ()):
+                sha = value.get(key) if key and isinstance(value, Mapping) else value
+                if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha):
+                    out.setdefault(str(name), []).append(sha)
+        return out
+
+    @staticmethod
+    def _onto_of(main: str, branch: str, pin: Mapping[str, Any]) -> tuple[str | None, str]:
+        """(the kept commit while it still holds, else None; what the landing rebases
+        onto, in words) for one repo's kept ``landing_point``."""
+        from core import upstream_start
+        sha, why = pin.get("sha"), str(pin.get("why") or "")[:300]
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha):
+            return None, f"onto the main checkout's HEAD: {why or 'no upstream commit kept'}"
+        lost = upstream_start.landing_point_holds(main, branch, sha)
+        if lost:
+            return None, f"onto the main checkout's HEAD: {lost}"
+        return sha, f"onto the latest upstream, {why}, fetched at the first landing"
+
+    def landing_onto_notes(self) -> dict[str, str]:
+        """Per repo, what the next landing rebases onto, in words for ``next``
+        (``_onto_of``). Empty before the first landing; information only, it decides
+        nothing."""
+        pins = self._read_json(self.store.paths.run / LANDING_ONTO_FILE, {}) or {}
+        branches = self._recorded_branches()
+        roots = self.contract["repo_roots"]
+        return {name: self._onto_of(roots[name], branches[name], pin)[1]
+                for name, pin in (pins.items() if isinstance(pins, Mapping) else ())
+                if isinstance(pin, Mapping) and name in roots and branches.get(name)}
+
     def _sync_moved_bases(self) -> None:
-        """Main moved past a repo's run base: rebase that worktree onto it (S6-1). The
+        """Main moved past a repo's run base, or the run lands on the latest upstream
+        (``_landing_onto``): rebase that worktree onto it (S6-1). The
         code tree then changes, so LG-1 asks for a TEST report on the new tree
-        (``report-tests``). A sync that changed the run's own patch (a conflict
+        (``report-tests``), unless the new commits change none of the run's files (E2,
+        ``_carried_test_trees``). A sync that changed the run's own patch (a conflict
         resolution) is new code no review saw: ``patch_changed`` (LG-4 fails with it,
         or, after the run's one DELIVER reopen, LG-1 lets it land and says so).
-        ``_synced_repos``: the repos this call rebased onto a moved main."""
+        ``_synced_repos``: the repos this call rebased onto a moved main or upstream."""
         self._synced_repos: set[str] = set()
         for entry in self._active_entries():
             name = entry["repo_name"]
@@ -4195,6 +4285,7 @@ class RunEngine:
             root = self.effective_repos().get(name)
             if root is None:
                 continue
+            onto = None
             if run_worktree._rebase_onto(Path(root)):
                 # a sync stopped earlier with its rebase in progress (a conflict, or a
                 # --continue git stopped for another reason): resolve or fix it, then land
@@ -4202,11 +4293,12 @@ class RunEngine:
                 entry = {**entry, "base": self._fork_base(name, root)}
             else:
                 base, head = self._fork_base(name, root), _git(main, "rev-parse", "HEAD")
-                if base == head:
+                onto = self._landing_onto(name, main, base)
+                if base == (onto or head):
                     continue
                 entry = {**entry, "base": base}
             try:
-                sync = run_worktree.sync(self.run_id, entry, main)
+                sync = run_worktree.sync(self.run_id, entry, main, onto=onto)
             except run_worktree.WorktreeError as exc:
                 # a conflict left unresolved is the run's own failure; a new one (main
                 # moved into the run's lines) counts with main's moves (N1); any other stop
@@ -4217,11 +4309,11 @@ class RunEngine:
                 raise IntegrationRequired(code, f"{name}: base sync failed: {exc.message}") from exc
             self._code_facts, self._bases = None, (None,)   # the tree and base moved
             if sync.get("status") == "rebased":
-                self._synced_repos.add(name)    # this landing moved the run onto main
+                self._synced_repos.add(name)    # this landing moved the run onto main / upstream
             if sync.get("patch_changed"):
                 raise IntegrationRequired(
-                    "patch_changed", f"{name}: rebasing onto the moved main changed the run's "
-                    "own patch; that code was not reviewed")
+                    "patch_changed", f"{name}: rebasing onto the moved main or upstream changed "
+                    "the run's own patch; that code was not reviewed")
 
     def _before_sync(self) -> dict[str, dict[str, Any]]:
         """Per repo, before a landing's sync: the run base, the code tree and the tree of
@@ -4369,8 +4461,13 @@ class RunEngine:
 
     @_one_operation
     def normal_land(self, *, message: str) -> dict[str, Any]:
+        self._onto_used = {}
         with self._landing_lock():
-            return self._normal_land(message=message)
+            out = self._normal_land(message=message)
+        if self._onto_used and isinstance(out, dict):
+            # what this landing rebased onto, and why not the upstream (_landing_onto)
+            out = {**out, "landing_onto": dict(self._onto_used)}
+        return out
 
     def _normal_land(self, *, message: str) -> dict[str, Any]:
         """Land active DELIVER in the v13 order (design §A3.7).
@@ -4445,10 +4542,17 @@ class RunEngine:
             moves = self._main_moves(before_sync) \
                 if carry_error is None and not patch_changed else None
             carried = self._carried_test_trees(moves)
+            branches, trusted = self._recorded_branches(), self._trusted_bases()
+            run_bases = context.run.get("run_bases") or {}
+            # main only behind a base its upstream has is fast-forwarded there by the
+            # landing, so it stands at that base (run_worktree.landing_base): a run that
+            # started from the upstream's tip, or that this sync put on it (_landing_onto)
             run_facts = {**dict(context.run), "code_trees": code_trees,
                          "carried_test_trees": carried,
-                         "landing_bases": {name: _git(root, "rev-parse", "HEAD")
-                                           for name, root in self.contract["repo_roots"].items()}}
+                         "landing_bases": {name: run_worktree.landing_base(
+                             root, branches.get(name), run_bases.get(name),
+                             trusted.get(name, ()))
+                             for name, root in self.contract["repo_roots"].items()}}
             context = dataclasses.replace(context, run=run_facts,
                                           events=tuple(self.store.read_events()))
             lg1_passed, lg1_detail = checks.evaluate("LG-1", context)
@@ -4478,8 +4582,9 @@ class RunEngine:
                     # conflict, or a report already stale): the synced tree needs its
                     # tests. Main moved, so it counts with main's moves (N1), never as
                     # one of the run's own landing failures
-                    lg1_detail = (f"{lifecycle.BASE_MOVED_PREFIX} main moved and the run "
-                                  f"was rebased onto it ({', '.join(sorted(self._synced_repos))}"
+                    lg1_detail = (f"{lifecycle.BASE_MOVED_PREFIX} main or its upstream moved "
+                                  "and the run was rebased onto it "
+                                  f"({', '.join(sorted(self._synced_repos))}"
                                   f"); test the synced tree again | {lg1_detail}")[:1500]
                     lg1_cause = "base_moved"
                 elif self._last_lg1_carried():
@@ -4615,7 +4720,7 @@ class RunEngine:
             commits = landing.commit_repos(
                 run_id=self.run_id, integration_roots=self.contract["repo_roots"],
                 bases=bases, bindings=bindings, message=message,
-                branches=self._recorded_branches(),
+                branches=self._recorded_branches(), trusted=self._trusted_bases(),
                 progress_path=self.run_dir / "artifacts" / "landing-progress-normal.json")
         except landing.PartialLanding as exc:
             self.store.append_new(

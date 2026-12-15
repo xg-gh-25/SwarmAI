@@ -52,6 +52,13 @@ sync. What differs, and lives here:
   so a task is never sent to a machine that cannot keep it; the settings list, the fleet and
   ``hives`` show the reason on the machine's row. An install, update or removal drops the
   machine's last look (``forget_health``): it describes a container no longer there.
+- **Frees its build tools' disk when it is nearly full** (``reclaim_soon``): a look that finds
+  ``disk_full`` asks the machine's Hive to run its toolkit's ``reclaim`` (``POST
+  /api/hive/reclaim``, core/build_workspace; design
+  docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.1) at once, not at
+  its next sweep; at most once per machine per RECLAIM_EVERY_S, counted from when it was
+  last asked. The next look (within HEALTH_RETRY_S) sees the space it freed; the machine's
+  health words say what the last reclaim freed (``health_words``).
 - **Updates itself when idle** (``follow_host``): the new image is built and swapped by
   hive/ssh_provisioner.
 """
@@ -798,12 +805,91 @@ _LOOKING: dict[str, asyncio.Task] = {}
 _FORGOTTEN: dict[str, int] = {}
 
 
+#: a machine's Hive is asked to reclaim at most once in this (``reclaim_soon``)
+RECLAIM_EVERY_S = 1800.0
+#: the wait for its answer: the provider's own bound (core/build_workspace
+#: RECLAIM_TIMEOUT_S) and a margin; a guard against a Hive that never answers
+RECLAIM_WAIT_S = 960.0
+#: what the last reclaim freed is said for this long (``last_reclaim``): about two asks
+RECLAIM_SHOWN_S = 2 * RECLAIM_EVERY_S
+#: machine id -> when its Hive was last asked to reclaim
+_RECLAIM_ASKED: dict[str, float] = {}
+#: machine id -> (when, GB the last reclaim freed, or None when it failed); a machine whose
+#: toolkit has no reclaim, whose Hive is older than the route or did not answer, has no entry
+_RECLAIMED: dict[str, tuple[float, Optional[float]]] = {}
+#: the reclaim request in flight for each machine
+_RECLAIMING: dict[str, asyncio.Task] = {}
+
+
+def reclaim_soon(location_id: str, name: str) -> bool:
+    """Ask the machine's Hive to reclaim its build tools' disk now (module doc), unless it was
+    asked within RECLAIM_EVERY_S or an ask is in flight; True when it was asked. What it
+    freed is kept for ``health_words``; a failure is logged only. An ask that never reached
+    the Hive (no tunnel, no answer) does not count: the next look asks again."""
+    lid = str(location_id)
+    now = _now()
+    last = _RECLAIM_ASKED.get(lid)
+    running = _RECLAIMING.get(lid)
+    if (last is not None and now - last < RECLAIM_EVERY_S) or (running is not None and not running.done()):
+        return False
+    _RECLAIM_ASKED[lid] = now
+
+    async def go() -> None:
+        from core.carriers import registry
+        try:
+            rec = await SshLocation(lid, name).hive()
+            async with registry.client_for(rec, RECLAIM_WAIT_S) as client:
+                r = await client.post("/api/hive/reclaim")
+            body = r.json() if r.status_code == 200 else None
+        except Exception as e:  # noqa: BLE001 — logged; the machine stays disk_full till space is free
+            # not reached (no tunnel, no answer in time): nothing is known of what it freed,
+            # and it was not asked
+            logger.info("carriers.ssh: reclaim on %s not asked (%s)", name, str(e)[:160])
+            if _RECLAIM_ASKED.get(lid) == now:
+                _RECLAIM_ASKED.pop(lid, None)
+            return
+        if r.status_code == 404:
+            return                          # a Hive older than the route
+        if not isinstance(body, dict):
+            logger.info("carriers.ssh: reclaim on %s answered HTTP %s", name, r.status_code)
+            _RECLAIMED[lid] = (_now(), None)
+            return
+        if body.get("busy") or not (body.get("providers") or body.get("errors")):
+            return                          # one already runs, or no provider declares reclaim
+        freed = body.get("freed_gb")
+        ok = isinstance(freed, (int, float)) and not isinstance(freed, bool) and freed >= 0 \
+            and bool(body.get("providers"))
+        _RECLAIMED[lid] = (_now(), round(float(freed), 1) if ok else None)
+        logger.warning("carriers.ssh: reclaim on %s: %s", name,
+                       f"freed {freed} GB" if ok else f"failed {body.get('errors')}")
+    task = asyncio.get_running_loop().create_task(go(), name=f"ssh-reclaim-{lid}")
+    _RECLAIMING[lid] = task
+    task.add_done_callback(lambda t: _RECLAIMING.pop(lid, None) if _RECLAIMING.get(lid) is t else None)
+    return True
+
+
+def last_reclaim(location_id: str, now: Optional[float] = None) -> Optional[tuple[float, Optional[float]]]:
+    """(when, GB freed or None when it failed) of the machine's last reclaim, younger than
+    RECLAIM_SHOWN_S, or None: an older one says nothing of the disk now."""
+    got = _RECLAIMED.get(str(location_id))
+    now = _now() if now is None else now
+    return got if got is not None and now - got[0] <= RECLAIM_SHOWN_S else None
+
+
 def forget_health(location_id: str) -> None:
     """Drop the machine's last health look (hive/ssh_provisioner: after an install, update or
     removal), and what a look in flight now finds (it began before the change); the next probe
     looks again."""
     lid = str(location_id)
     _HEALTH.pop(lid, None)
+    # its reclaims too: a reinstalled machine is asked at once when its disk is full, and an
+    # ask in flight to the old container is dropped (the Hive's own reclaim ends by itself;
+    # what a provider deletes is its caches, which are made again)
+    _RECLAIM_ASKED.pop(lid, None)
+    _RECLAIMED.pop(lid, None)
+    asking = _RECLAIMING.pop(lid, None)
+    if asking is not None and not asking.done():
+        asking.cancel()
     _FORGOTTEN[lid] = _FORGOTTEN.get(lid, 0) + 1
     # the look in flight no longer counts as one: the next probe starts a fresh look at once,
     # and open_run waits for that one, not for the one whose finding is discarded
@@ -839,6 +925,9 @@ _WORDS_EN = {
     "health_disk": ("its disk is nearly full ({free} GB free, a task needs {need} GB); updating it "
                     "clears the Hive's build cache, or free space there"),
     "health_disk_used": "{words}; {used}",
+    "reclaimed": "{words}; SwarmAI's last cleanup of its build tools' caches there freed {gb} GB",
+    "reclaim_failed": ("{words}; SwarmAI's last cleanup of its build tools' caches there failed "
+                       "(its Hive's log says why)"),
     "health_crash": ("its Hive keeps restarting ({n} restarts); its log is on the machine: docker "
                      "logs swarmai-hive; updating it puts a new container in place"),
     "usage": ("of the {used} GB in use, the Hive takes {hive} GB (its folder ~/.swarmai-hive and "
@@ -892,6 +981,8 @@ _WORDS_ZH = {
     "sentence_sep": "",
     "health_disk": "它的磁盘快满了（剩 {free} GB，一个任务需要 {need} GB）；更新它会清掉 Hive 的构建缓存，也可以在那里腾出空间",
     "health_disk_used": "{words}；{used}",
+    "reclaimed": "{words}；SwarmAI 上一次清理那里构建工具的缓存，释放了 {gb} GB",
+    "reclaim_failed": "{words}；SwarmAI 上一次清理那里构建工具的缓存失败了（原因在它的 Hive 日志里）",
     "health_crash": "它的 Hive 一直在重启（{n} 次重启）；日志在机器上：docker logs swarmai-hive；更新它会换上一个新容器",
     "usage": "已用的 {used} GB 里，Hive 占 {hive} GB（它的文件夹 ~/.swarmai-hive 和镜像），docker 的构建缓存 {cache} GB，其他文件 {other} GB（机器自己的，SwarmAI 从不删除）",
     "on_machine_hint": "在机器上运行 {hint}",
@@ -941,7 +1032,12 @@ def health_words(location_id: str, lang: str = "en") -> str:
     if why == DISK_FULL:
         used = usage_words(h, lang)
         words = _w(lang, "health_disk", free=ssh_provisioner.low_disk(h), need=ssh_provisioner.MIN_FREE_GB)
-        return _w(lang, "health_disk_used", words=words, used=used) if used else words
+        words = _w(lang, "health_disk_used", words=words, used=used) if used else words
+        last = last_reclaim(location_id)
+        if last is not None:
+            words = (_w(lang, "reclaimed", words=words, gb=last[1]) if last[1] is not None
+                     else _w(lang, "reclaim_failed", words=words))
+        return words
     if why == CRASH_LOOP:
         return _w(lang, "health_crash", n=_restarts(h))
     return ""
@@ -1047,7 +1143,10 @@ def look_soon(location_id: str, name: str, host: str, answered: bool) -> None:
         if _FORGOTTEN.get(lid, 0) != gen:      # forgotten while it ran: it saw the machine before
             return
         _HEALTH[lid] = (_now(), got)
-        if health_reason(lid) is not None:
+        why = health_reason(lid)
+        if why == DISK_FULL:
+            reclaim_soon(lid, name)
+        if why is not None:
             logger.warning("carriers.ssh: SSH machine %s takes no task: %s", name, health_words(lid))
     _LOOKING[lid] = asyncio.get_running_loop().create_task(go(), name=f"ssh-health-{lid}")
 

@@ -23,6 +23,14 @@ about a main checkout, decided from git alone, and never moves it unless the wor
   own, else HEAD (also when the fetch fails, and always on a Hive). ``{"sha", "from":
   "upstream" | "head", "why"}``. core/run_worktree ``create`` and scripts/session_worktree
   ``create`` use it; the checkout itself is not touched.
+- ``landing_point(repo, branch_ref, base)``: where a local pipeline run's landing rebases
+  onto (design docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.2):
+  the upstream tip after one fetch, when the checkout is on *branch_ref*, may follow it
+  (``follow_refusal``), is only behind it (``behind_only``) and the run's *base* is on it;
+  else no commit and why (also when the fetch fails, and always on a Hive). ``{"sha": tip
+  | None, "why"}``. The engine asks it once per run and keeps the answer
+  (core/run_protocol/engine ``_landing_onto``); ``landing_point_holds`` checks the kept
+  commit again at each later attempt, with no fetch.
 - ``fast_forward(repo, branch_ref, to)``: ``merge --ff-only`` of the main checkout to the
   commit *to* when it is on *branch_ref*, may follow (``follow_refusal``; a run's landing
   also with uncommitted changes, which git's fast-forward never overwrites) and its HEAD is
@@ -219,6 +227,50 @@ def start_point(repo: "str | Path", do_fetch: bool = True) -> dict:
             "why": f"{up['remote']}/{up['branch']}" if tip != head else "it is at its upstream"}
 
 
+def landing_point(repo: "str | Path", branch_ref: str, base: str) -> dict:
+    """Where a landing of a run on *base* rebases onto (module doc): ``{"sha", "why"}``,
+    ``sha`` None when it stays on the main checkout's HEAD, ``why`` saying why (in words for
+    the run's ``next``). On a Hive never a fetch: its checkouts are work orders' clones and
+    their upstream a mirror only the work order's preparation updates."""
+    if os.environ.get("SWARMAI_MODE") == "hive":
+        return {"sha": None, "why": "on a Hive a landing never fetches its upstream"}
+    if _branch(repo) != branch_ref:
+        return {"sha": None, "why": f"the main checkout does not have {_short(branch_ref)} "
+                                    "checked out"}
+    why = follow_refusal(repo)
+    if why:
+        return {"sha": None, "why": f"the main checkout may not follow its upstream: {why}"}
+    up = upstream(repo, branch_ref)
+    if up is None:
+        return {"sha": None, "why": f"{_short(branch_ref)} has no upstream"}
+    where = f"{up['remote']}/{up['branch']}"
+    if not fetch(repo, up):
+        return {"sha": None, "why": f"fetching {where} failed"}
+    tip, head = _rev(repo, up["ref"]), _rev(repo, "HEAD")
+    if tip is None or head is None:
+        return {"sha": None, "why": f"{up['ref']} names no commit"}
+    if not is_ancestor(repo, head, tip):
+        return {"sha": None, "why": f"the main checkout has commits {where} lacks"}
+    if not is_ancestor(repo, base, tip):
+        return {"sha": None, "why": f"the run's base {base[:12]} is not on {where}"}
+    return {"sha": tip, "why": f"{where} at {tip[:12]}"}
+
+
+def landing_point_holds(repo: "str | Path", branch_ref: str, sha: str) -> Optional[str]:
+    """Why the commit *sha* a run's landing kept (``landing_point``) can no longer be landed
+    onto, else None: the branch's upstream (as last fetched; nothing is fetched here) still
+    has it and the main checkout's *branch_ref* is still only behind it."""
+    up = upstream(repo, branch_ref)
+    if up is None:
+        return f"{_short(branch_ref)} has no upstream any more"
+    if not behind_only(repo, sha, up["ref"]):
+        return f"{up['remote']}/{up['branch']} no longer has {sha[:12]}"
+    tip = _rev(repo, branch_ref)
+    if tip is None or not is_ancestor(repo, tip, sha):
+        return f"the main checkout's {_short(branch_ref)} moved past {sha[:12]}"
+    return None
+
+
 def fast_forward(repo: "str | Path", branch_ref: str, to: str,
                  uncommitted_ok: bool = False) -> Optional[str]:
     """``merge --ff-only`` of the main checkout *repo* to *to* (module doc); why it did
@@ -236,5 +288,6 @@ def fast_forward(repo: "str | Path", branch_ref: str, to: str,
     rc, _out = _git(repo, "merge", "--ff-only", "--quiet", "--no-stat", to, timeout=120.0,
                     env={"GIT_REFLOG_ACTION": "swarm: fast-forward to the upstream the work started from"})
     if rc != 0:
-        return "git merge --ff-only was refused (a file it would write is in the way)"
+        return ("git merge --ff-only was refused (a file it would write is in the way, or "
+                "another git command holds the checkout's index)")
     return None

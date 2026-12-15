@@ -401,6 +401,8 @@ def _next_step(engine, *, previous_stage: str | None = None,
                 out.update(action="run", command=_cmd(engine,
                                                       'land --message "<commit message>"'),
                            why="land the run")
+        if lifecycle.deliver_route(state) != "finish":
+            _note_landing_onto(engine, out)
         return out
     blocking = blocking_checks(engine, state)
     out["blocking"] = blocking
@@ -636,6 +638,24 @@ def _work_order(engine: Any) -> "tuple[str, list[str]] | None":
         if ids:
             return work_id, ids
     return None
+
+
+def _note_landing_onto(engine, out: dict[str, Any]) -> None:
+    """What the landing rebases each repository onto (design 2026-12-15-build-workspace-
+    reclaim-and-land-on-latest §2.2): the latest upstream, fetched once at the run's first
+    landing, or the main checkout's HEAD and why (``Engine.landing_onto_notes``).
+    Information; it blocks nothing."""
+    try:
+        notes = engine.landing_onto_notes()
+    except Exception as exc:  # noqa: BLE001 — information, never the step's failure
+        logger.debug("next_step: landing onto of %s not read (%s)", getattr(engine, "run_id", "?"),
+                     type(exc).__name__)
+        return
+    if not notes:
+        return
+    out["landing_onto"] = notes
+    out["why"] = (out.get("why") or "") + " The landing rebases " + "; ".join(
+        f"{name} {text}" for name, text in sorted(notes.items())) + "."
 
 
 def _note_main_overlap(engine, out: dict[str, Any]) -> None:

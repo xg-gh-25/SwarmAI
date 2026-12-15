@@ -397,11 +397,9 @@ def _bash(script: str, *args: str) -> str:
 
 
 #: a machine with less than this free (GB) on its home's disk or on docker's takes no install and
-#: no task (``disk_full``, core/carriers/ssh): a task clones and sets up its repositories in the
-#: home (a full SwarmAI setup measured 5.2 GB), and an update builds the new image beside the
-#: running one on docker's disk. A floor in GB, not a percentage: what a task needs does not
-#: grow with the size of the disk (95% of a 1 TB disk still leaves 50 GB).
-MIN_FREE_GB = 5
+#: no task (``disk_full``, core/carriers/ssh); kept in core/build_workspace, whose ``reclaim``
+#: asks a provider to free up to twice it (``RECLAIM_TARGET_GB``)
+from core.build_workspace import MIN_FREE_GB  # noqa: E402
 
 #: the free space (whole GB, the space this user may use: df's Available) of the disk holding $1;
 #: nothing when it cannot be read. The preflight and the health look measure it the same way.

@@ -27,6 +27,19 @@ directory, with a bound against a hang: ``prepare`` 900 s, ``list`` / ``remove``
 - ``list``: stdout ``{"owners": [...]}``, the owners it made that still exist.
 - ``remove --owner <owner>``: removes that owner's workspaces; exit code not 0 is a
   failure (the provider refuses when ``src/`` holds anything that is not a link).
+- ``reclaim`` (optional; design docs/design/2026-12-15-build-workspace-reclaim-and-land-on-
+  latest.md §2.1): stdin ``{"min_free_gb": N}``; stdout ``{"free_gb_before", "free_gb_after"}``,
+  both non-negative numbers. The provider looks at the disks it manages (its workspaces'
+  root, the disk its build tools' caches are on) and, while one has less than N GB free,
+  deletes what can be made again, least recently used first and only until N is free: its
+  build tools' package caches and build outputs. It never removes a workspace (which ones
+  are still owned only the product knows: ``reconcile`` removes those, under each owner's
+  lock), never touches the person's sources, their own workspaces or their tools' own
+  folders, and keeps what a build or ``prepare`` running now uses (the contract; the
+  product cannot check it, the toolkit is the person's own code, as its delivery commands
+  are). Exit code not 0, output that is not that JSON, or no end within what is left of
+  ``RECLAIM_TIMEOUT_S`` (the bound of one whole reclaim, all providers together) is a
+  failure, logged only: the disk that is short is already said by ``disk_full``.
 
 Owners: ``r-<run id>`` for a run; ``s-<name>-<repo key>-<8 hex>`` for a session worktree,
 one per repository (``<root>/<name>/<repo key>``; the hex keeps two of them apart);
@@ -57,10 +70,19 @@ owner is also removed by the check run that made it, at its end (``remove_owner`
 recorded for Needs You (``remove_failures``), and nothing here deletes a provider's folder
 itself.
 
+``reclaim`` is called by the same sweep each round, after ``reconcile`` and outside every
+lock of a run (``RECLAIM_TARGET_GB``), and on a Hive when its Host asks (routers/hive_brains
+``POST /api/hive/reclaim``: an SSH machine whose disk is nearly full, core/carriers/ssh);
+both through ``start_reclaim``, on a worker thread of its own, so neither the scheduler's
+next job nor the Hive's thread pool waits for it; one reclaim at a time per machine (a
+try-lock: a second caller is told ``busy``).
+
 Public: ``providers()``, ``ensure_engine``, ``ensure_run``, ``ensure_session``,
 ``ensure_task``, ``task_matched``, ``task_owner``, ``remove_owner``, ``read_build_dirs``,
-``run_needs_ensure``, ``run_build_dirs``, ``reconcile``, ``remove_failures``,
-``RESULT_FILE``, ``OWNER_RE``, ``AUTO_ATTEMPTS_PER_STAGE``.
+``run_needs_ensure``, ``run_build_dirs``, ``reconcile``, ``remove_failures``, ``reclaim``,
+``start_reclaim``,
+``RESULT_FILE``, ``OWNER_RE``, ``AUTO_ATTEMPTS_PER_STAGE``, ``MIN_FREE_GB``,
+``RECLAIM_TARGET_GB``.
 """
 from __future__ import annotations
 
@@ -80,6 +102,19 @@ logger = logging.getLogger(__name__)
 PREPARE_TIMEOUT_S = 900.0
 LIST_TIMEOUT_S = 120.0
 REMOVE_TIMEOUT_S = 120.0
+#: a guard against a ``reclaim`` that hangs, as ``prepare``'s: a cleanup ends by itself. It
+#: bounds one whole reclaim, every provider's together (a Host waits for one answer)
+RECLAIM_TIMEOUT_S = 900.0
+#: a machine with less than this free (GB) on its home's disk or on docker's takes no install
+#: and no task (``disk_full``, core/carriers/ssh; hive/ssh_provisioner reads it from here): a
+#: task clones and sets up its repositories in the home (a full SwarmAI setup measured 5.2
+#: GB), and an update builds the new image beside the running one on docker's disk. A floor
+#: in GB, not a percentage: what a task needs does not grow with the size of the disk (95% of
+#: a 1 TB disk still leaves 50 GB).
+MIN_FREE_GB = 5
+#: what ``reclaim`` asks a provider to free up to: above the floor, so one reclaim does not
+#: fall back under it at the next build
+RECLAIM_TARGET_GB = 2 * MIN_FREE_GB
 REASON_MAX = 200
 OUTPUT_MAX = 2000
 RESULT_FILE = "build-dirs.json"
@@ -753,3 +788,89 @@ def reconcile(workspace: "str | Path") -> dict:
     except OSError as exc:
         report["errors"].append(f"remove failures not recorded: {exc}")
     return report
+
+
+# ── reclaim (the sweep, and a Hive's Host) ───────────────────────────────────
+def _free_gb(value: Any) -> Optional[float]:
+    """*value* as a non-negative finite number of GB, else None (a bool is no number)."""
+    import math
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    v = float(value)
+    return v if math.isfinite(v) and v >= 0 else None
+
+
+def _reclaimed(stdout: str) -> dict:
+    """``{"free_gb_before", "free_gb_after"}`` from a reclaim's stdout; ValueError when it
+    is not that JSON."""
+    doc = json.loads(stdout)
+    if not isinstance(doc, dict):
+        raise ValueError("its output is not a JSON object")
+    got = {k: _free_gb(doc.get(k)) for k in ("free_gb_before", "free_gb_after")}
+    bad = [k for k, v in got.items() if v is None]
+    if bad:
+        raise ValueError(f"{bad[0]} is not a non-negative number")
+    return got
+
+
+def reclaim(min_free_gb: float = RECLAIM_TARGET_GB) -> dict:
+    """``reclaim`` of each provider that declares one, with *min_free_gb* (module doc):
+    ``{"providers": [{"provider", "free_gb_before", "free_gb_after"}], "errors": [...],
+    "freed_gb": <what they freed together>}``, ``"busy": True`` (nothing run) while another
+    reclaim of this machine runs. A failure is logged and listed, never raised; no
+    provider with ``reclaim``: nothing runs."""
+    from core.run_lock import try_run_lock
+    report: dict = {"providers": [], "errors": [], "freed_gb": 0.0}
+    provs = [p for p in providers() if p.workspace.reclaim]
+    if not provs:
+        return report
+    import time
+    payload = json.dumps({"min_free_gb": min_free_gb})
+    with try_run_lock(state_dir() / "locks" / "reclaim") as got:
+        if not got:
+            report["busy"] = True
+            return report
+        deadline = time.monotonic() + RECLAIM_TIMEOUT_S
+        for prof in provs:
+            left = deadline - time.monotonic()
+            if left < 1:
+                rc, out, err = None, "", "not run: the reclaim's time was used up"
+            else:
+                rc, out, err = _exec(shlex.split(prof.workspace.reclaim), payload, left)
+            try:
+                if rc != 0:
+                    raise ValueError(_failed("reclaim", rc, out, err))
+                row = _reclaimed(out)
+            except (ValueError, TypeError) as exc:
+                why = clean_line(f"{prof.name}: {exc}", OUTPUT_MAX)
+                logger.warning("build workspace reclaim failed: %s", why)
+                report["errors"].append(why)
+                continue
+            report["providers"].append({"provider": prof.name, **row})
+    report["freed_gb"] = round(sum(max(0.0, r["free_gb_after"] - r["free_gb_before"])
+                                   for r in report["providers"]), 1)
+    return report
+
+
+#: the one worker ``start_reclaim`` runs reclaims on: never the scheduler's thread or the
+#: Hive's default pool, which other requests share
+_RECLAIM_POOL: "Optional[Any]" = None
+
+
+def start_reclaim(min_free_gb: float = RECLAIM_TARGET_GB) -> Any:
+    """``reclaim`` on this process's reclaim worker; the ``concurrent.futures.Future`` of its
+    report (a failure is logged by ``reclaim``; an exception is logged here as well)."""
+    global _RECLAIM_POOL
+    from concurrent.futures import ThreadPoolExecutor
+    if _RECLAIM_POOL is None:
+        _RECLAIM_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="build-reclaim")
+    fut = _RECLAIM_POOL.submit(reclaim, min_free_gb)
+
+    def done(f: Any) -> None:
+        if not f.cancelled() and f.exception() is not None:
+            logger.warning("build workspace reclaim failed: %s", f.exception())
+        elif not f.cancelled() and (f.result() or {}).get("freed_gb"):
+            logger.info("build workspace reclaim freed %s GB: %s", f.result()["freed_gb"],
+                        f.result()["providers"])
+    fut.add_done_callback(done)
+    return fut

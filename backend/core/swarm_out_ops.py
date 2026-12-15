@@ -267,6 +267,9 @@ _STATIC: "tuple[Op, ...]" = (
     # the toolkit's build workspace providers, pushed to an SSH machine Hive (core/toolkit_sync)
     _op("hive.serve.toolkit_install", "PUT", f"{_HV}/toolkit", (HOST,), "change"),
     _op("hive.serve.toolkit_state", "GET", f"{_HV}/toolkit", (HOST,), "read"),
+    # free the build tools' disk now (core/build_workspace ``reclaim``): the Host asks when an
+    # SSH machine's disk is nearly full (core/carriers/ssh ``reclaim_soon``)
+    _op("hive.serve.reclaim", "POST", f"{_HV}/reclaim", (HOST,), "change"),
     _op("hive.serve.work", "POST", f"{_HV}/work", (HOST,), "change"),
     _op("hive.serve.work_order", "GET", f"{_HV}/work/{{work_id}}", (HOST,), "read"),
     # a work order's check record (scripts/task_checks), read by the Host for the

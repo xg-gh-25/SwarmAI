@@ -378,6 +378,23 @@ def test_origin_moved_elsewhere_is_rebased_onto_without_touching_the_branch(repo
     assert d["desc"].strip() == "mine"
 
 
+def test_the_delivery_record_says_whether_the_rebase_went_past_the_build(repo, fake):
+    """design 2026-12-15-build-workspace-reclaim-and-land-on-latest §2.4: work delivered on
+    the origin its own history holds records ``rebased_past_build: false``; work rebased
+    onto origin commits it never had (no check here built them with it) records true.
+    Recorded only: both are delivered."""
+    _command(repo, fake)
+    _land(repo, "one")
+    f = _pass(repo)
+    assert f["outcome"] == "delivered" and f["delivery"]["rebased_past_build"] is False, f
+    assert ship_ledger.load(repo)["deliveries"]["main"][-1]["rebased_past_build"] is False
+    _land(repo, "two")
+    _push_elsewhere(repo, "theirs", {"theirs.txt": "theirs\n"})
+    f = _pass(repo)
+    assert f["outcome"] == "delivered" and f["delivery"]["rebased_past_build"] is True, f
+    assert ship_ledger.load(repo)["deliveries"]["main"][-1]["rebased_past_build"] is True
+
+
 # ── each failure: stopped, recorded, raised once, never retried on its own ──
 
 def _stopped_once(repo, fake, step, delivers):

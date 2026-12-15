@@ -919,7 +919,8 @@ def record_delivery(repo: "str | Path", branch: str, landing_ids: "list[str]",
     *landing_ids* gets ``delivered`` (``{review, tip, at}``), which a later pass reads so it
     never delivers that landing again (a review puts no local commit on origin, so the
     landing stays above it), and *record* (``review``, ``origin``, ``tip``, ``local``,
-    ``commits``) is appended to ``deliveries[branch]``, at most ``MAX_DELIVERIES``."""
+    ``commits``, ``rebased_past_build``) is appended to ``deliveries[branch]``, at most
+    ``MAX_DELIVERIES``."""
     _check_branch(branch)
     record = json.loads(json.dumps(record))
     with _update(repo) as led:

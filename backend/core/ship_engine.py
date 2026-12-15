@@ -158,7 +158,11 @@ a pass applies them (no model decides any of them):
   <ref> <origin>..<tip>`` prints one JSON object ``{state, description, commits}``,
   accepted only when ``state`` is ``published`` (never a draft), ``description`` is the
   text written (whitespace aside; a path in its place is named as one) and ``commits``
-  holds every delivered commit; (e) ``ship_ledger.record_delivery``. The commands' output
+  holds every delivered commit; (e) ``ship_ledger.record_delivery``, with
+  ``rebased_past_build``: whether the origin delivered on is not in the landed work's own
+  history, so the rebase put the work on commits its last checks never built (design
+  docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.4; recorded only,
+  nothing is held for it: the code host's own build on the review catches what breaks). The commands' output
   is read at most ``MAX_COMMAND_OUTPUT`` bytes (their stderr is dropped) and is parsed,
   never recorded: what the
   ledger keeps of a readback is a state word (``_state_word``). A stored delivery SHIP
@@ -1302,10 +1306,11 @@ def _command_delivery(real: Path, branch: str, facts: dict, finish, prefix: "lis
     if r["ok"]:
         ship_ledger.record_delivery(real, branch, [lg["id"] for lg in pending_lgs], {
             "review": r["review"], "origin": r["origin"], "tip": r["tip"], "local": sha,
-            "commits": r["commits"]})
+            "commits": r["commits"], "rebased_past_build": bool(r["rebased_past_build"])})
         facts["delivery"] = {"review": r["review"], "range": f"{r['origin']}..{r['tip']}",
                              "tip": r["tip"], "commits": len(r["commits"]),
-                             "landings": [lg["id"] for lg in pending_lgs]}
+                             "landings": [lg["id"] for lg in pending_lgs],
+                             "rebased_past_build": bool(r["rebased_past_build"])}
         return finish("delivered")
     failure = _failure(r["step"], r["why"], facts, pending_lgs, r.get("review"),
                        r.get("deliver_ran", False))
@@ -1516,7 +1521,7 @@ def _reviewers(real: Path) -> "list[str]":
 
 def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dict:
     """Deliver ``origin..sha`` by the person's commands (module doc, steps a-d):
-    ``{"ok": True, review, origin, tip, commits}`` or ``{"ok": False, step, why, review,
+    ``{"ok": True, review, origin, tip, commits, rebased_past_build}`` or ``{"ok": False, step, why, review,
     deliver_ran}``. A step that fails runs nothing after it. The commands get the
     description file, the range and the review reference the deliver command printed in
     this same pass: nothing read from the ledger. Nothing of the person's branch
@@ -1584,7 +1589,11 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dic
         problem = _readback_problem(out_b, written, desc, commits)
         if problem:
             return fail("readback", problem, ref, True)
-        return {"ok": True, "review": ref, "origin": now_origin, "tip": tip, "commits": commits}
+        # the landed work was checked on its own history; origin outside it is code no
+        # check here built with the work (recorded, never held: §2.4)
+        past = not _ancestor(real, now_origin, sha)
+        return {"ok": True, "review": ref, "origin": now_origin, "tip": tip, "commits": commits,
+                "rebased_past_build": past}
     finally:
         _drop_worktree(real, wt)
         shutil.rmtree(base, ignore_errors=True)

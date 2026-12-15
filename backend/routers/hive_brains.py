@@ -29,6 +29,10 @@ workspace providers, a sync unit of its own (core/toolkit_sync): header
 toolkit SwarmAI did not install (409, with the fixed reason). The GET answers whether this
 daemon takes one, why not, and the digest it holds.
 
+``POST /api/hive/reclaim``: free the build tools' disk now (core/build_workspace
+``reclaim``, the toolkit's providers that declare one): the Host asks when this SSH
+machine's disk is nearly full. Answers what each provider freed.
+
 ``POST /api/hive/work`` / ``POST /api/hive/work/{id}/release``: prepare a dispatched
 task's workspace before its session starts, and remove it when the Host settled the
 task (core/hive_workspace).
@@ -168,6 +172,17 @@ async def toolkit_state() -> dict:
     _hive_only()
     from core import toolkit_sync
     return await asyncio.to_thread(toolkit_sync.state)
+
+
+@router.post("/reclaim")
+async def reclaim() -> dict:
+    """Free the build tools' disk now: core/build_workspace ``reclaim`` up to
+    ``RECLAIM_TARGET_GB`` (``busy`` while one already runs). The Host asks when this SSH
+    machine's disk is nearly full (core/carriers/ssh ``reclaim_soon``). Hive only."""
+    _hive_only()
+    from core import build_workspace
+    # its own worker (build_workspace.start_reclaim), not the pool other requests share
+    return await asyncio.wrap_future(build_workspace.start_reclaim(build_workspace.RECLAIM_TARGET_GB))
 
 
 @router.put("/toolkit")

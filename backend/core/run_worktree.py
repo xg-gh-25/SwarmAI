@@ -15,7 +15,7 @@ gate and the daemon sweep call it. Invariants:
 
 Key public symbols: ``WorktreeError``, ``wt_root``, ``wt_path``, ``branch_ref``,
 ``create``, ``validate``, ``change_tree``,
-``untracked_new_files``, ``changed_paths``, ``sync``, ``land``, ``release``,
+``untracked_new_files``, ``changed_paths``, ``sync``, ``landing_base``, ``land``, ``release``,
 ``snapshot_to_ledger``, ``sweep``, ``purge_quarantine``, ``mark``, ``diff_since``, ``own_isolated_run``,
 ``own_isolated_runs``,
 ``run_for_path``, ``active_worktree_roots``, ``last_activity``.
@@ -754,8 +754,12 @@ def _stopped(p: subprocess.CompletedProcess) -> str:
     return " | ".join(picked)[:300]
 
 
-def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
-    """Rebase the run's change set onto the integration branch. Mutates *entry*
+def sync(run_id: str, entry: dict, main: "str | Path", onto: "str | None" = None) -> dict:
+    """Rebase the run's change set onto the integration branch, or onto the commit *onto*
+    when given (a local run's landing on the latest upstream, the engine's pinned
+    ``core/upstream_start.landing_point``: a commit the branch's upstream has and the main
+    checkout is only behind; the landing then fast-forwards main to it first:
+    ``land`` here, core/run_protocol/landing ``_catch_up`` for the engine). Mutates *entry*
     (base / pre_sync_tip) on success. Returns {"status": "noop"|"rebased", "base",
     "patch_changed"} or raises WorktreeError: 'conflict' (rebase left in progress,
     ``unmerged`` listed), 'rebase_stopped' (git stopped the rebase with no unmerged path,
@@ -764,6 +768,7 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
     ``--continue`` keeps the rebase and its resolution in progress),
     'untracked_collision', 'worktree_invalid'. A stop is a conflict only when git left
     unmerged paths: anything else is reported with git's reason, never as a conflict."""
+    latest = onto                              # the parameter; ``onto`` is git's below
     wt = validate(run_id, entry, main)
     old_base = entry["base"]
     onto = _rebase_onto(wt)
@@ -786,7 +791,9 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
                                     f"(it stays in progress): {_stopped(p)}", worktree=str(wt))
             raise WorktreeError("git_failed", (p.stderr or p.stdout).strip()[:300])
         return _finish_rebase(run_id, entry, wt, onto, old_base)
-    target = _rev(main, entry["integration_branch"])
+    if latest is not None and not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", str(latest)):
+        raise WorktreeError("worktree_invalid", f"{str(latest)[:60]!r} is not a commit id")
+    target = _rev(main, latest if latest is not None else entry["integration_branch"])
     if target == old_base:
         return {"status": "noop", "base": old_base, "patch_changed": False}
     if git(wt, "merge-base", "--is-ancestor", target, old_base).returncode == 0 \
@@ -800,7 +807,12 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
     if _symbolic_head(wt) != branch_ref(run_id) or _rev(wt, "HEAD") != old_base:
         raise WorktreeError("worktree_invalid", "worktree HEAD is not the run's base "
                             "(was something committed by hand?)")
-    if git(wt, "merge-base", "--is-ancestor", old_base, target).returncode != 0:
+    # an explicit *onto* the base is not an ancestor of: the engine moves a worktree it put on
+    # an upstream commit back onto main's HEAD (the person moved main past that commit), so
+    # only the run's own change is carried over (``rebase --onto``), never that commit's
+    across = latest is not None and \
+        git(wt, "merge-base", "--is-ancestor", old_base, target).returncode != 0
+    if not across and git(wt, "merge-base", "--is-ancestor", old_base, target).returncode != 0:
         from core import upstream_start
         up = upstream_start.upstream(main, entry["integration_branch"])
         if up is not None and _on_upstream(main, entry, old_base):
@@ -816,7 +828,8 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
     entry["pre_sync_tip"] = snap
     _out(wt, "reset", "-q", "--mixed", snap)
     try:
-        p = git(wt, "rebase", "-q", target, timeout=300)
+        p = git(wt, "rebase", "-q", *(("--onto", target, old_base) if across else (target,)),
+                timeout=300)
     except WorktreeError:
         git(wt, "rebase", "--abort")
         git(wt, "reset", "-q", "--soft", old_base)   # back to the invariant
@@ -849,6 +862,27 @@ def sync(run_id: str, entry: dict, main: "str | Path") -> dict:
     if folded:
         result["folded_commits"] = folded
     return result
+
+
+def landing_base(main: "str | Path", branch_ref: "str | None", base: "str | None",
+                 trusted: "Iterable[str]" = ()) -> "str | None":
+    """The commit the main checkout *main* stands at for the landing of a run on *base*
+    (LG-4's ``landing_bases``): its HEAD, or *base* when *base* is one of *trusted*, it is
+    on *branch_ref*, its HEAD is only behind *base* and *base* is a commit the branch's
+    upstream has (``_on_upstream``): the landing fast-forwards it there first (the run
+    started from the upstream's tip, or its landing rebased onto it: ``sync``'s *onto*), so
+    the landed commit is still a fast-forward of the code tested on *base*. *trusted*: the
+    upstream commits the engine itself saw right after its own fetch (the run's recorded
+    start, its landing's kept commit), never the live remote-tracking ref alone, which a
+    command in a worktree can write. None when HEAD cannot be read."""
+    p = git(main, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    head = p.stdout.strip() if p.returncode == 0 else None
+    if (head and base and branch_ref and head != base and base in set(trusted)
+            and _symbolic_head(main) == branch_ref
+            and git(main, "merge-base", "--is-ancestor", head, base).returncode == 0
+            and _on_upstream(Path(main), {"integration_branch": branch_ref}, base)):
+        return base
+    return head
 
 
 def _on_upstream(main: Path, entry: dict, base: str) -> bool:

@@ -26,6 +26,7 @@ A profile is data; the one command it may carry is its toolkit's own (``delivery
           prepare: "bin/ws-provider prepare"
           list: "bin/ws-provider list"
           remove: "bin/ws-provider remove"
+          reclaim: "bin/ws-provider reclaim"   # optional
 
 ``delivery`` is SHIP's command delivery for every repository whose origin matches the
 profile (core/ship_policy ``delivery``, core/ship_engine "Delivery by command"), so such a
@@ -40,13 +41,16 @@ repository whose origin matches the profile edited in place exactly as the same 
 the app config's ``worktree_inplace_markers`` would (core/run_worktree ``_marker_hit``),
 checked by the same parser (``run_worktree.parse_inplace_markers``). ``workspace`` names
 the toolkit's build workspace provider for every repository whose origin matches: three
-command lines (``prepare``, ``list``, ``remove``) resolved and checked exactly as
-``delivery``'s are, that ``core/build_workspace`` runs so a build system that wants its
-packages inside a workspace of its own can build a run's or a session's worktree (design
-docs/design/2026-12-14-build-workspace-provider.md). The product reads nothing of the
-build system: the binding's ``delivery_contract`` is passed to the provider as it is. A
-release that does not know ``workspace`` refuses the whole profile file (``extra``
-forbidden), so a toolkit writes it only once its installs run a release that knows it.
+command lines (``prepare``, ``list``, ``remove``) and an optional fourth (``reclaim``,
+which frees the build tools' disk: design
+docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.1) resolved and
+checked exactly as ``delivery``'s are, that ``core/build_workspace`` runs so a build system
+that wants its packages inside a workspace of its own can build a run's or a session's
+worktree (design docs/design/2026-12-14-build-workspace-provider.md). The product reads
+nothing of the build system: the binding's ``delivery_contract`` is passed to the provider
+as it is. A release that does not know ``workspace`` (or ``reclaim``) refuses the whole
+profile file (``extra`` forbidden), so a toolkit writes it only once its installs run a
+release that knows it.
 All three are read when they are used, unlike ``kind`` and ``delivery_contract``: the
 toolkit is the person's and no agent writes it, so what it declares carries the person's
 decision.
@@ -138,18 +142,24 @@ class ProfileDelivery(BaseModel):
 
 class ProfileWorkspace(BaseModel):
     """A build workspace provider a profile gives every repository it matches: its
-    ``prepare``, ``list`` and ``remove`` command lines (core/build_workspace runs them), as
-    written in the profile file; ``_internal_profiles`` resolves a toolkit-relative first
-    word as for ``delivery``."""
+    ``prepare``, ``list`` and ``remove`` command lines and an optional ``reclaim`` (core/
+    build_workspace runs them), as written in the profile file; ``_internal_profiles``
+    resolves a toolkit-relative first word as for ``delivery``. ``lines()`` holds every line
+    the profile sets, so the program checks (``_programs``) and the toolkit sync
+    (core/toolkit_sync) carry ``reclaim``'s program too. A product older than ``reclaim``
+    refuses a profile that sets it (``extra="forbid"``): a toolkit writes it only once the
+    product that reads it is out."""
 
     model_config = ConfigDict(extra="forbid")
 
     prepare: str = Field(min_length=1)
     list: str = Field(min_length=1)
     remove: str = Field(min_length=1)
+    reclaim: Optional[str] = Field(default=None, min_length=1)
 
     def lines(self) -> "tuple[tuple[str, str], ...]":
-        return (("prepare", self.prepare), ("list", self.list), ("remove", self.remove))
+        out = (("prepare", self.prepare), ("list", self.list), ("remove", self.remove))
+        return out + ((("reclaim", self.reclaim),) if self.reclaim is not None else ())
 
 
 class Profile(BaseModel):
