@@ -367,9 +367,18 @@ export function MessageBody({ text, testid }: { text: string; testid?: string })
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
   const paragraphs = text.trim().split(/\n[ \t]*(?:\n[ \t]*)+/).filter((p) => p.trim());
+  // measured again whenever the box changes width: text measured short in a wide pane
+  // is cut off once the pane narrows (the Inbox goes from two panes to one), and the
+  // Show all that reaches the rest must appear then
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && !open) setLong(el.scrollHeight > el.clientHeight + 1);
+    if (!el || open) return undefined;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [text, open]);
   return (
     <div data-testid={testid}>
@@ -503,7 +512,9 @@ function ReplyDetail({ item, narrow, onBack, edit, onEdit, sendRef, acting, prop
               </button>
             )}
             <Avatar name={item.author} size="sm" icon={bot ? 'smart_toy' : undefined} />
-            <span className="shrink-0 text-body font-semibold text-[var(--color-text)]">{item.author}</span>
+            {/* truncates like the line after it: a long sender name that could not
+                shrink was drawn over the actions beside it */}
+            <span className="min-w-0 truncate text-body font-semibold text-[var(--color-text)]" title={item.author}>{item.author}</span>
             <ChannelPill kind={item.source_kind} label={item.channel_label} large />
             <span className="truncate">{[item.author_role, item.where, relTime(item.received_at, t)].filter(Boolean).join(' · ')}</span>
           </span>

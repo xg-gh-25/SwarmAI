@@ -193,12 +193,16 @@ export default function WorkspaceOverlay({ close }: { close: () => void }) {
       {/* the tabs that fit at their full name (up to 240 px), the current one always among
           them; the others are listed under "N more" at the end of the strip */}
       <div ref={stripRef} className="relative flex min-w-0 items-end gap-1 px-3.5 pt-2.5 bg-[var(--color-bg-chrome)] border-b border-[var(--color-border)]">
-        <div ref={measureRef} aria-hidden className="pointer-events-none invisible absolute left-0 top-0 flex gap-1">
-          {list.map((l) => (
-            <span key={l.key} className="flex max-w-[240px] items-center gap-1.5 h-8 px-3 text-body font-semibold border">
-              <TabGlyph kind={l.kind} on={false} /><span className="min-w-0 truncate">{l.label}</span>
-            </span>
-          ))}
+        {/* the measuring copy sits in a box of no size that clips it: laid out at its
+            natural width (w-max), it never widens the strip or anything around it */}
+        <div aria-hidden className="pointer-events-none invisible absolute left-0 top-0 h-0 w-0 overflow-hidden">
+          <div ref={measureRef} className="flex w-max gap-1">
+            {list.map((l) => (
+              <span key={l.key} className="flex shrink-0 max-w-[240px] items-center gap-1.5 h-8 px-3 text-body font-semibold border">
+                <TabGlyph kind={l.kind} on={false} /><span className="min-w-0 truncate">{l.label}</span>
+              </span>
+            ))}
+          </div>
         </div>
         <div role="tablist" aria-label={t('ui.WorkspaceOverlay.locations')} className="flex min-w-0 items-end gap-1">
         {list.filter((_, i) => shownIdx.includes(i)).map((l) => {

@@ -46,7 +46,8 @@ export function OverlayError({ message, onRetry, testid, retryTestid, compact = 
       role="alert"
       className={`${outer} ${box} border border-dashed border-[color-mix(in_srgb,var(--color-status-error)_45%,var(--color-border))] text-[var(--color-text)]`}
     >
-      <div>{message}</div>
+      {/* a long name in the message (a repository, a path) breaks at the box's edge */}
+      <div className="[overflow-wrap:anywhere]">{message}</div>
       <button
         type="button"
         data-testid={retryTestid}
