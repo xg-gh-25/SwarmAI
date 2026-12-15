@@ -8,7 +8,7 @@ Create, evaluate, and improve Agent skills to production quality.
 |------|-------------|---------------|
 | **Create** | Building a new skill from scratch | Step 1 |
 | **Evaluate** | Scoring an existing skill | Step 4 |
-| **Improve** | Upgrading a skill to 100/100 | Step 5 |
+| **Improve** | Closing the gaps an evaluation found | Step 6, then Step 7 |
 
 ## Skill Files
 
@@ -18,7 +18,7 @@ Create, evaluate, and improve Agent skills to production quality.
 | `SCORING.md` | Structure + Efficacy rubrics (MUST READ before scoring) |
 | `TEMPLATES.md` | Starter templates and patterns (MUST READ before creating) |
 | `EXAMPLES.md` | Before/after improvement examples |
-| `CHECKLIST.md` | 50-point validation checklist |
+| `CHECKLIST.md` | Validation checklist |
 
 ---
 
@@ -365,23 +365,23 @@ After creating the skill file, inform the user:
 4. Use Combined Score Matrix in SCORING.md for verdict
 5. Identify gaps in both dimensions
 
-**Present results using the format in SCORING.md.**
-
-If either score < 90, proceed to **Step 7**.
+**Present results using the format in SCORING.md.** The scores locate gaps; they are not a
+bar to reach. If the evaluation found gaps that matter for how the skill is used, proceed to
+**Step 7**.
 
 ---
 
-## Mode 3: Improve to 100/100
+## Mode 3: Improve a Skill
 
 ### Step 7: Plan Improvements
 
 Based on evaluation, prioritize:
 
-| Priority | Fixes | Target |
-|----------|-------|--------|
-| **P1 Critical** | Missing frontmatter, invalid YAML, empty description | Required to function |
-| **P2 Important** | Missing triggers, no examples, no progressive disclosure | Required for 95+ |
-| **P3 Polish** | Missing troubleshooting, no quick start, terminology issues | Required for 100 |
+| Priority | Fixes | Why |
+|----------|-------|-----|
+| **P1 Critical** | Missing frontmatter, invalid YAML, empty description | The skill does not load |
+| **P2 Important** | Missing triggers, no examples, no progressive disclosure | The skill is not invoked, or is misused |
+| **P3 Polish** | Missing troubleshooting, no quick start, terminology issues | Fix only where a user would stumble |
 
 ### Step 8: Execute Improvements
 
@@ -431,7 +431,7 @@ Work systematically:
 ### Step 9: Run Eval Loop (Trigger Accuracy Test)
 
 > [!IMPORTANT]
-> **A skill that scores 100 on paper but doesn't trigger correctly is useless.** Before declaring done, verify that the skill ACTIVATES on real user phrases and DOESN'T activate on phrases meant for sibling skills.
+> **A skill that scores well on paper but doesn't trigger correctly is useless.** Before declaring done, verify that the skill ACTIVATES on real user phrases and DOESN'T activate on phrases meant for sibling skills.
 
 **Process:**
 
@@ -467,12 +467,11 @@ Work systematically:
 
 **Why this matters:** The description field is the ONLY thing the agent sees at routing time (in system-reminder). A beautiful skill with wrong trigger words = never invoked. This step catches: (a) missing synonyms, (b) overly broad triggers that steal from siblings, (c) DO NOT USE boundaries that are too narrow.
 
-### Step 10: Verify Final Score
+### Step 10: Verify the Result
 
 1. Re-read all skill files
-2. Re-score against both rubrics
-3. Confirm scores meet target
-4. Present final structure and summary
+2. Confirm each gap from the plan in Step 7 is closed
+3. Present final structure and summary
 
 ---
 
@@ -516,7 +515,7 @@ Full checklist: **CHECKLIST.md**
 - **SCORING.md** — Structure + Efficacy rubrics with worksheets
 - **TEMPLATES.md** — Starter templates and common patterns
 - **EXAMPLES.md** — Before/after improvement examples
-- **CHECKLIST.md** — 64-point validation checklist
+- **CHECKLIST.md** — validation checklist
 
 ## Verification
 

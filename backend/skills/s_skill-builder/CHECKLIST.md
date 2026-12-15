@@ -1,6 +1,6 @@
 # Skill Validation Checklist
 
-Complete 64-point checklist for validating skills before deployment.
+Checklist for validating skills before deployment.
 
 ---
 
@@ -8,10 +8,8 @@ Complete 64-point checklist for validating skills before deployment.
 
 1. Go through each section
 2. Check off items that pass
-3. Fix any unchecked items
-4. Re-validate until all items pass
-
-**Passing threshold:** All 65 items must be checked for 100/100 score.
+3. Fix the unchecked items that apply to this skill (an item that does not apply, e.g. a
+   script check for a skill without scripts, is skipped, not forced)
 
 ---
 
@@ -302,14 +300,6 @@ Read `{SKILL_DIR}/GLOSSARY.md` and verify:
 - [ ] **14.2** No arbitrary shell/code execution without input validation
 - [ ] **14.3** Sensitive data (credentials, PII) handled appropriately or avoided
 - [ ] **14.4** Reviewed for potential misuse vectors (e.g., prompt injection via skill)
-
----
-
-## Final Verification
-
-After completing all sections:
-
-- [ ] **FINAL** All 65 items are checked
 
 ---
 

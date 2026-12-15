@@ -4,8 +4,6 @@
 
 This plan creates an Agent skill for {brief description of what the skill does}. The skill follows the "{Simple | Standard | Complex}" complexity pattern: {list of files, e.g., "`SKILL.md` + `REFERENCE.md` + `EXAMPLES.md`"}.
 
-**Target Scores:** Structure 100/100, Efficacy 100/100
-
 ## Tasks
 
 - [ ] 1. Create skill directory and SKILL.md
@@ -140,10 +138,8 @@ This plan creates an Agent skill for {brief description of what the skill does}.
     - Verify output meets quality checklist
     - _Requirements: All_
 
-- [ ] 6. Final checkpoint - Confirm 100/100 scores
-  - Re-score against SCORING.md worksheets
-  - Verify Structure: 100/100
-  - Verify Efficacy: 100/100
+- [ ] 6. Final checkpoint
+  - Re-score against SCORING.md worksheets and close the gaps that matter for how the skill is used
   - Ensure all tests pass, ask the user if questions arise.
 
 ## Notes

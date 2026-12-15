@@ -1,6 +1,6 @@
 # Skill Spec Template
 
-Use this template to create specs for new Agent skills. It provides a structured approach to defining requirements, design, and implementation tasks that target 100/100 scores on both Structure and Efficacy.
+Use this template to create specs for new Agent skills. It provides a structured approach to defining requirements, design, and implementation tasks, checked against the Structure and Efficacy rubrics.
 
 ## How to Use
 
@@ -23,7 +23,7 @@ Use this template to create specs for new Agent skills. It provides a structured
 |------|---------|
 | `requirements.md` | EARS-pattern requirements with acceptance criteria |
 | `design.md` | Architecture, components, data models, correctness properties |
-| `tasks.md` | Implementation checklist targeting 100/100 scores |
+| `tasks.md` | Implementation checklist |
 | `README.md` | This usage guide (delete from your copy) |
 
 ## Complexity Patterns
@@ -57,32 +57,9 @@ Choose the right structure based on skill complexity:
 - Example scenarios (if applicable)
 - Quality rules specific to your domain
 
-## Scoring Targets
-
-The template is designed to achieve:
-
-**Structure Score: 100/100**
-- Frontmatter: 15/15
-- Description: 15/15
-- Structure: 10/10
-- Workflow: 15-20/15-20 (redistributed if no scripts)
-- Examples: 10-15/10-15 (redistributed if no scripts)
-- Quality Rules: 10-15/10-15 (redistributed if no scripts)
-- Consistency: 5/5
-- Testing: 5/5
-
-**Efficacy Score: 100/100**
-- Clarity: 20/20
-- Decision Density: 25/25
-- Minimalism: 20/20
-- Autonomy: 15/15
-- Failure Recovery: 10/10
-- Battle-Tested: 10/10
-- Safety: 10/10
-
 ## Reference
 
 - **[skill-builder/SCORING.md](../SCORING.md)** -- Full scoring rubrics
 - **[skill-builder/TEMPLATES.md](../TEMPLATES.md)** -- SKILL.md templates
-- **[skill-builder/CHECKLIST.md](../CHECKLIST.md)** -- 58-point validation checklist
-- **[annual-review-feedback spec](../.swarm-ai/specs/annual-review-feedback/)** -- Real example achieving 100/100
+- **[skill-builder/CHECKLIST.md](../CHECKLIST.md)** -- Validation checklist
+- **[annual-review-feedback spec](../.swarm-ai/specs/annual-review-feedback/)** -- Real example

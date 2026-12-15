@@ -1,6 +1,6 @@
 # Skill Improvement Examples
 
-Real before/after examples showing how skills are improved to 100/100.
+Real before/after examples showing how skills are improved.
 
 ---
 
@@ -29,7 +29,7 @@ This skill extracts entities from files.
 - No examples
 - No quality rules
 
-### After (Score: 100/100)
+### After
 
 ```markdown
 ---
@@ -88,7 +88,7 @@ description: Process API requests with validation and error handling.
 - Reference material mixed with workflow
 - Hard to navigate
 
-### After (Score: 100/100)
+### After
 
 **SKILL.md (180 lines):**
 ```markdown
@@ -166,7 +166,7 @@ if __name__ == "__main__":
 - No argument validation
 - Crashes on missing file or bad JSON
 
-### After (Score: 100/100)
+### After
 
 ```python
 #!/usr/bin/env python3
@@ -286,7 +286,7 @@ description: Review code changes for best practices, security issues, and perfor
 
 No TESTING.md file. Skill works but no evidence of validation.
 
-### After (Score: 100/100)
+### After
 
 **TESTING.md:**
 ```markdown
