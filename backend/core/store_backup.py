@@ -108,8 +108,10 @@ KEEP_HOURLY = 24
 KEEP_DAILY = 14
 INTERVAL_S = 3600
 FIRST_DELAY_S = 300            # after start: let the backend settle, keep short test lifespans out
-MIN_FREE_BYTES = 2 << 30       # left free on the backup disk after the copies, at least
-MIN_FREE_FRACTION = 0.05       # ... or this share of the disk, whichever is larger
+#: left free on the backup disk after the copies. A fixed amount, not a share of the disk:
+#: the reserve exists so a snapshot never fills the disk, and a share of a large disk
+#: (5% of 460 GB is 24.7 GB) stopped every snapshot for a 115 MB copy with 11 GB free.
+MIN_FREE_BYTES = 2 << 30
 COPY_ATTEMPTS = 3
 DB_DEADLINE_S = 60.0           # a database still locked after this is not captured this time
 FUTURE_TOLERANCE_S = 3600      # a snapshot dated further ahead of the clock is "in the future"
@@ -700,7 +702,7 @@ def _write_json(path: Path, doc: dict) -> None:
 def _reserve(root: Path, min_free: Optional[int]) -> int:
     if min_free is not None:
         return min_free
-    return max(MIN_FREE_BYTES, int(shutil.disk_usage(root).total * MIN_FREE_FRACTION))
+    return MIN_FREE_BYTES
 
 
 def _write_snapshot(root: Path, workspace: Path, now: datetime, result: Result,
@@ -832,8 +834,7 @@ def take_snapshot(*, root: Optional[Path] = None, workspace: Optional[Path] = No
                   bindings: Optional[Path] = None, min_free: Optional[int] = None) -> Result:
     """Write one snapshot, then prune. Never raises: the outcome is the Result (and
     ``<stores>/.last-run.json``, which says "running" while it runs). *min_free*: bytes
-    to leave free on the disk (default: the larger of ``MIN_FREE_BYTES`` and
-    ``MIN_FREE_FRACTION`` of the disk)."""
+    to leave free on the disk (default: ``MIN_FREE_BYTES``)."""
     root = root or stores_root()
     workspace = workspace or workspace_root()
     if bindings is None:

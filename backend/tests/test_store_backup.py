@@ -459,6 +459,26 @@ def test_low_disk_skips_without_leaving_a_partial(env):
     assert sb.list_snapshots(env["root"]) == []
 
 
+def test_default_reserve_is_fixed_not_a_share_of_a_large_disk(env, monkeypatch):
+    """A 460 GB disk with 11 GB free still takes a small snapshot: the reserve keeps the
+    disk from filling, it is not 5% of the disk (that stopped every snapshot for 13 h)."""
+    import collections
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(sb.shutil, "disk_usage",
+                        lambda _p: usage(460 << 30, 449 << 30, 11 << 30))
+    r = env["snap"](T0, min_free=None)
+    assert r.status == "complete", r.reason
+
+
+def test_default_reserve_still_skips_when_the_copy_would_fill_the_disk(env, monkeypatch):
+    import collections
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(sb.shutil, "disk_usage",
+                        lambda _p: usage(460 << 30, (460 << 30) - (1 << 30), 1 << 30))
+    r = env["snap"](T0, min_free=None)
+    assert r.status == "skipped" and r.reason.startswith("low disk")
+
+
 def test_due_time_follows_the_newest_complete_snapshot(env):
     assert sb.seconds_until_due(env["root"], T0) == 0
     env["snap"](T0)
