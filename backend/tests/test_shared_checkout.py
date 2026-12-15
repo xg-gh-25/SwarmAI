@@ -208,6 +208,11 @@ def _land_with_base_moving(tmp_path, monkeypatch, *, when):
     with open(os.path.join(wt, "a.py"), "w") as f:
         f.write("a = 4\n")
     _g(wt, "-c", "core.hooksPath=/dev/null", "commit", "-qam", "mine")
+    # main moves before the landing, so it rebases and runs the revert check: a branch
+    # that already holds main's tip does neither, and the moves below would never happen
+    (repo / "c.py").write_text("c = 1\n")
+    _g(repo, "add", "c.py")
+    _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "main moves first")
 
     def other_lands():
         (repo / "b.py").write_text("b = 5  # another session\n")

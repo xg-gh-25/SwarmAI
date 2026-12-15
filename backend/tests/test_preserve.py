@@ -282,7 +282,9 @@ def test_git_save_refuses_when_submodules_recurse(repo):
     (repo / ".gitmodules").write_text('[submodule "x"]\n\tpath = x\n\turl = ./x\n')
     _g(repo, "add", ".gitmodules")
     _g(repo, "commit", "-qm", "sm")
-    (repo / "t.txt").write_text("edit\n")
+    # a length of its own: an edit of the same size within the commit's second is one git
+    # may not see (racy timestamps), and the save then finds nothing to keep
+    (repo / "t.txt").write_text("an edit of another length\n")
     assert preserve.preserve_git_worktree(str(repo)) is not None
     _g(repo, "config", "submodule.recurse", "true")
     with pytest.raises(preserve.PreserveError, match="submodule"):
