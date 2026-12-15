@@ -1,7 +1,7 @@
 ---
 title: "Autonomous Pipeline: High-Level Design"
 created: 2026-08-31
-updated: 2026-11-25
+updated: 2026-12-15
 tags: [architecture, pipeline, hld, autonomous-delivery, quality-gates]
 project: SwarmAI
 status: current
@@ -34,7 +34,7 @@ say "done" when it is not.
 
 | # | Objective | How Measured |
 |---|-----------|--------------|
-| O1 | What lands is the code that was reviewed and tested | Landing checks: review saw this exact code tree, the TEST report is on this tree, the commit is the reviewed code + REPORT |
+| O1 | What lands is the code that was reviewed and tested | Landing checks: review saw this exact code tree, the TEST report is on this tree, the commit's tree is exactly the reviewed code (the REPORT stays in the run's records) |
 | O2 | Model output never decides on its own whether work advances | Every stage exit and the landing are deterministic checks in `core/run_protocol/`; an expert's opinion never blocks landing |
 | O3 | A run always ends in a known state | Every loop is capped; a run ends landed, not landed with its reason, or abandoned, never silently half-done |
 | O4 | Each run leaves the system smarter than the last | REFLECT sends the run's report to CDF: delivered work, decisions, corrections, practices, gaps |
@@ -82,7 +82,7 @@ skipped stage.
 
 - **Decision**, EVALUATE → THINK → PLAN. EVALUATE writes requirements with checkable acceptance criteria and reads the project's PRODUCT and PROJECT recall; THINK and PLAN read TECH and IMPROVEMENT recall and search the DDD further with `cognition find`. PLAN writes the design spec: tasks, exit criteria, alternatives and the chosen one.
 - **Execution**, BUILD → REVIEW → TEST. BUILD writes and tests the change in the run's worktree with the repo's own commands and ends with a validation report. It may hand self-contained parts to the person's Hives as child runs and judge what comes back. REVIEW dispatches independent experts. TEST runs the change's tests and the repo's checks on the reviewed code.
-- **Delivery**, DELIVER → REFLECT. DELIVER renders the REPORT and lands one local commit (a fast-forward of local main). REFLECT runs inside landing and sends the run's report to CDF (source S3).
+- **Delivery**, DELIVER → REFLECT. DELIVER renders the REPORT into the run's records (`.artifacts/runs/<run>/REPORT.md`, never into a repository) and lands one local commit of the reviewed code (a fast-forward of local main). REFLECT runs inside landing and sends the run's report to CDF (source S3).
 
 Cross-cutting, the **DDD** is read on the way in (recall into `knowledge.md` and
 `knowledge_design.md`) and fed on the way out by REFLECT: delivered work → TIMELINE,
@@ -99,7 +99,7 @@ and the earlier it fires the cheaper the failure it catches.
 | **Gate-0** | the framing | inside EVALUATE (bugfix, or a request with 2+ readings) | wrong problem, a fix that is already a no-op, unstated ambiguity, unverifiable acceptance criteria. A skeptic expert, 2 rounds max; can end the run before code |
 | **Stage checks** | each stage's document | every stage exit | missing or invalid requirements, design spec or validation report; the whole roster runs and returns every failure together |
 | **REVIEW** | the code | after BUILD, and again for any later change | correctness (always) and security (when the change is declared security-relevant); a second round rechecks every fix, a fix to behavior is proven by a test plus a mutation check |
-| **Landing checks** | what lands | inside DELIVER | review saw this exact code; fixed findings were rechecked; tests pass on this code; the commit is the reviewed code + REPORT; main has not moved (else sync and test again) |
+| **Landing checks** | what lands | inside DELIVER | review saw this exact code; fixed findings were rechecked; tests pass on this code; the commit's tree is exactly the reviewed code, with no REPORT or other run file in it; main has not moved (else sync and test again) |
 
 An expert's opinion never blocks landing: an open HIGH finding is listed as a residual risk
 in the REPORT. A failed check is never a question for the person: it is fixed, or the run

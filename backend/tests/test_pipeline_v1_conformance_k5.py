@@ -84,11 +84,15 @@ def _every_stage_checked_and_completed(r: Rig) -> None:
         assert (attempt["event_id"], spec.check_id) in passed, spec.check_id
 
 
-def _landed_is_final_plus_report(r: Rig, head: str) -> None:
-    """The WHOLE landed tree is the tested code tree plus the rendered REPORT."""
+def _landed_is_final(r: Rig, head: str) -> None:
+    """The WHOLE landed tree is the tested code tree, nothing added: the REPORT stays in
+    the run's records (``.artifacts/runs/<id>/REPORT.md``)."""
     code_tree = _final_tree(r)
     changed = _git(r.repo, "diff", "--name-only", code_tree, head).splitlines()
-    assert changed == [f".aidlc/deliverables/{r.run_id}/REPORT.md"], changed
+    assert changed == [], changed
+    assert _git(r.repo, "rev-parse", f"{head}^{{tree}}") == code_tree
+    assert r.landed_run_files(head) == []
+    assert (r.engine().run_dir / "REPORT.md").is_file()
 
 
 @pytest.mark.parametrize("profile", CODE_PROFILES)
@@ -105,7 +109,7 @@ def test_every_code_profile_lands(rig, profile):
     landed_tree = _git(r.repo, "rev-parse", "main^{tree}")
     assert engine.landed_commits() == {"repo": head}
     assert landed_tree
-    _landed_is_final_plus_report(r, head)
+    _landed_is_final(r, head)
     _every_stage_checked_and_completed(r)
     # the main checkout ends clean: the landed commit is what is checked out
     assert _git(r.repo, "status", "--porcelain") == ""
@@ -251,7 +255,7 @@ def test_abandon_then_restore_continues_to_a_bound_landing(rig):
     assert r.v1("resume").get("ok") is True
     state = r.drive()
     assert state["landing"] == "landed", state
-    _landed_is_final_plus_report(r, _git(r.repo, "rev-parse", "main"))
+    _landed_is_final(r, _git(r.repo, "rev-parse", "main"))
 
 
 # ── a person's landing after a partial land ──────────────────────────────────

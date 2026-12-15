@@ -206,6 +206,39 @@ def test_merge_chains_children_on_the_run_snapshot_and_apply_keeps_the_worktrees
     assert _g(rig.repo, "rev-parse", "main") == main_before
 
 
+def test_merge_takes_a_child_pipeline_runs_landed_commit_with_no_report_in_it(run, tmp_path):
+    """A child pipeline run's landing commits only its code (its REPORT stays in its run
+    records): the child's commit has no .aidlc/deliverables/ path, and merge and apply
+    take it as it is."""
+    from tests.pipeline_v1_land_helper import land_with_pipeline
+    rig, fake = run
+    _exec(rig, "plan", "--file", "-", stdin=json.dumps(PLAN))
+    _exec(rig, "dispatch", "W1")
+    d1 = fake.rows[0]["dispatch_id"]
+    base = _g(rig.repo, "rev-parse", "main")
+    child_main = tmp_path / "child-main"
+    _g(rig.repo, "worktree", "add", "-q", "-b", "child/W1", str(child_main), base)
+    landed = land_with_pipeline(child_main, {"parser.py": "def parse(): return 1\n"},
+                                run_id="run_child1", scratch=tmp_path)
+    tip = landed["commit"]
+    names = _g(rig.repo, "ls-tree", "-r", "--name-only", tip).splitlines()
+    assert "parser.py" in names and not any(n.startswith(".aidlc/") for n in names), names
+    assert _g(rig.repo, "rev-parse", f"{tip}^{{tree}}") == landed["code_tree"]
+    assert landed["store"].read_blob(landed["report_sha"]) == b"# Report of run_child1\n"
+    _g(rig.repo, "update-ref", f"refs/hive/{d1}/k1", tip)
+    fake.prepared[d1] = {"base": base, "tip": tip, "repo": str(rig.repo), "key": "k1",
+                         "files": [{"path": "parser.py"}], "protected_files": []}
+    out = _exec(rig, "merge", d1)
+    assert out["ok"], out
+    chain = out["merged"][0]["chain"]
+    chained = _g(rig.repo, "ls-tree", "-r", "--name-only", chain).splitlines()
+    assert "parser.py" in chained and not any(n.startswith(".aidlc/") for n in chained)
+    assert _exec(rig, "apply")["ok"]
+    wt = Path(next(iter(rig.engine().effective_repos().values())))
+    assert (wt / "parser.py").read_text() == "def parse(): return 1\n"
+    assert not (wt / ".aidlc").exists()
+
+
 def test_merge_refuses_git_hooks_and_reports_a_conflict_without_changing_the_chain(run):
     rig, fake = run
     _exec(rig, "plan", "--file", "-", stdin=json.dumps(PLAN))

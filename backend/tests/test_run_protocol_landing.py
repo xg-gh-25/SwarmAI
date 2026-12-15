@@ -79,7 +79,12 @@ def test_prepare_approve_execute_binds_report_and_lands(tmp_path):
         message="feat: land\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>", at=AT, now=1)
     assert _git(main, "rev-parse", "HEAD") == commits["repo"]
     assert (main / "a.py").read_text() == "new\n"
-    assert (main / ".aidlc/deliverables/run_one/REPORT.md").is_file()
+    # the landed commit is exactly the code tree: the REPORT stays in the run's records
+    bound = prepared["request"]["bindings"]["repos"]["repo"]
+    assert bound["delivery_tree"] == bound["code_tree"]
+    assert _git(main, "rev-parse", "HEAD^{tree}") == bound["code_tree"]
+    assert not (main / ".aidlc").exists()
+    assert store.read_blob(prepared["report_sha"]).startswith(b"# Report\n")
     assert [row["kind"] for row in store.read_events()][-3:] == ["auth", "auth_consumed", "land"]
     assert prepared["request"] == store.read_events()[-4]["payload"]["request"]   # C1
     with pytest.raises(LandingError, match="already consumed"):
@@ -178,3 +183,70 @@ def test_the_landed_commit_names_no_run_where_attribution_is_off(tmp_path, monke
     assert "Agent-Run" not in msg and "run_one" not in msg
     assert msg == "feat: land"
     assert _git(main, "reflog", "-1", "--format=%gs").startswith("swarm-land run/run_one ")
+
+
+def test_a_request_prepared_with_the_report_in_its_delivery_tree_is_refused_clearly(
+        tmp_path, monkeypatch):
+    """A request prepared while a landing still committed the REPORT (delivery tree =
+    code tree + REPORT) never lands that tree: execution refuses it with the reason and
+    the way on, before anything is consumed or committed."""
+    from core.run_protocol import landing
+    main, worktree, base, store, context = _rig(tmp_path)
+    real = tree.build_delivery_trees
+
+    def old_shape(repos, run_id, code_trees, report, report_sha, list_reserved):
+        out = real(repos, run_id, code_trees, report, report_sha, list_reserved)
+        for name, root in repos.items():
+            out[name]["delivery_tree"] = git_tree.write_tree(
+                root, (tree.reserved_dir(run_id),),
+                {tree.reserved_dir(run_id) + "REPORT.md": report})
+        return out
+    monkeypatch.setattr(tree, "build_delivery_trees", old_shape)
+    monkeypatch.setattr(checks, "evaluate", lambda cid, ctx: (True, "old landing"))
+    prepare_request(
+        store, run_id="run_one", session_id="session_1", action="land",
+        repos={"repo": str(worktree)}, context=context, at=AT, request_id="q1",
+        integration_roots={"repo": str(main)},
+        render_report=lambda request, results: b"# Report\n")
+    monkeypatch.setattr(tree, "build_delivery_trees", real)
+    bound = landing.request_event(store, "q1")["request"]["bindings"]["repos"]
+    assert landing.prepared_with_report(bound)
+    approve_from_event(store, "q1", now=0, at=AT, authorized_by="person")
+    with pytest.raises(LandingError, match="prepared before landings stopped committing"):
+        execute_request(store, "q1", session_id="session_1",
+                        repos={"repo": str(worktree)}, integration_roots={"repo": str(main)},
+                        message="m", at=AT, now=1)
+    assert _git(main, "rev-parse", "HEAD") == base
+    assert "auth_consumed" not in [row["kind"] for row in store.read_events()]
+    assert not landing.prepared_with_report(
+        {"repo": {"code_tree": "1" * 40, "delivery_tree": "1" * 40, "report_sha": "3" * 64}})
+
+
+def test_the_approval_card_says_a_request_prepared_with_the_report_cannot_land(monkeypatch):
+    """The person is never asked to approve, as if it could land, a request bound while a
+    landing still committed the REPORT: the card's first line after the title says it
+    cannot land and how to go on."""
+    from types import SimpleNamespace
+
+    from core import pipeline_human, security_hooks
+    from core.run_protocol import landing
+    rows = {"old": {"code_tree": "1" * 40, "delivery_tree": "2" * 40, "report_sha": "3" * 64},
+            "new": {"code_tree": "1" * 40, "delivery_tree": "1" * 40, "report_sha": "3" * 64}}
+    engine = SimpleNamespace(store=SimpleNamespace(read_blob=lambda sha: b"# Report\n"))
+    monkeypatch.setattr(pipeline_human, "load_engine", lambda run_id: engine)
+    for shape, cannot in (("old", True), ("new", False)):
+        payload = {"request": {"action": "land", "bindings": {"repos": {"repo": rows[shape]}}},
+                   "report_sha": "3" * 64}
+        monkeypatch.setattr(landing, "request_event", lambda store, rid, p=payload: p)
+        card = security_hooks.v1_land_card(
+            '"$SWARM_BACKEND_BIN" pipeline-v1 run-land --project P --run-id run_one '
+            "--request q1 --message m")
+        assert card is not None
+        lines = card.splitlines()
+        if cannot:      # right after the title, before the trees and the REPORT line
+            assert lines[1].startswith(
+                "CANNOT LAND: landing request q1 was prepared before"), card
+            assert f"repo: code {'1' * 12} → delivery {'2' * 12}" in lines, card
+        else:
+            assert not any(line.startswith("CANNOT LAND") for line in lines), card
+            assert f"repo: code tree {'1' * 12} (lands as is)" in lines, card

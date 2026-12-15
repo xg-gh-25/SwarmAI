@@ -2,7 +2,7 @@
 title: 每个 pipeline run 一个 worktree — 隔离、集成、清理
 date: 2026-10-18
 created: 2026-10-18
-updated: 2026-11-01
+updated: 2026-12-15
 project: SwarmAI
 status: FINAL r4，P0–P2 已实现，2026-10-22 起由 Pipeline v1 沿用（core/run_worktree.py）；开关、shared 模式、一次性 hook token、pipeline_test 集成已删除（见 §3 下的注）；任意 repo、owner gate 范围、开关持久化见 §16.9（开关 2026-10-21 起默认 on）— §11 三个决定 XG 2026-10-18 已确认；对抗审查（r1→r2 单人，r2→r3 四路并行，两轮外部审查，r4 XG 审查）见 §16
 related: parallel-session-commit-isolation.md（本文是其中"方案二"的完整设计，取代该草稿）; pipeline-run-budget.md; pipeline-speed-systematic-fix.md
@@ -360,7 +360,7 @@ SwarmAI 里的代码改动按规则本来就走 run，主工作区里的未提�
 1. **路径校验**（只读，便宜）：拒绝 gitlink（mode 160000）和 `.gitmodules` 的改动；拒绝目标是绝对路径或指向 repo 外的
    symlink；`.gitattributes` 新增 `filter=` / `diff=` / `merge=` → 需要重审。`.git` 路径分量由 git 的 checkout 保护挡住，
    这里只再查一次大小写变体。
-2. **生成 B**（`.aidlc/deliverables/<run_id>/REPORT.md`，按最终的 main 路径），加入 index。
+2. **生成 B**（`.aidlc/deliverables/<run_id>/REPORT.md`，按最终的 main 路径），加入 index。（2026-12-15 起：run 的 REPORT 只留在 run 自己的记录里（`.artifacts/runs/<run_id>/REPORT.md`），不再提交进任何仓库；delivery tree 就是 code tree，LG-3 证明两者相同。`.aidlc/deliverables/<run_id>/` 仍保留、仍不进 code tree。）
 3. **最终提交**：在 worktree 里把本 run 的改动集（§6.2）加 B 提交，得到 `N`，父为 `C`（断言 `N^ == C`）。普通 commit，
    经过 git-defender 等全部 hook，扫描的是本 run 的完整改动（包括解决冲突时写的代码）。耗时见下面"提交耗时与落地路径"。
 4. 在 run 锁内重新读 status（已被取消 → 撤销）；拿该 repo 的全局集成锁（等待不超过 30 秒，否则 `busy`）。

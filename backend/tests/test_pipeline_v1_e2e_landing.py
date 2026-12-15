@@ -55,7 +55,7 @@ def test_code_changed_after_prepare_cannot_land_even_with_edited_json(rig):
     code_trees = tree.build_code_trees(repos, r.run_id, git_tree.write_tree,
                                        git_tree.list_reserved)
     forged = tree.build_delivery_trees(repos, r.run_id, code_trees, report, report_sha,
-                                       git_tree.write_tree, git_tree.list_reserved)
+                                       git_tree.list_reserved)
     value["bindings"] = {name: {key: row[key] for key in ("code_tree", "delivery_tree",
                                                          "report_sha")}
                          for name, row in forged.items()}       # the JSON now "matches"
@@ -87,7 +87,8 @@ def test_the_approval_card_shows_what_lands(rig):
     card = security_hooks.v1_land_card(command)
     row = request["bindings"]["repos"]["repo"]
     assert r.run_id in card and "skip tests: yes" in card, card
-    assert row["code_tree"][:12] in card and row["delivery_tree"][:12] in card, card
+    assert row["code_tree"] == row["delivery_tree"], row       # the REPORT is not in it
+    assert f"code tree {row['code_tree'][:12]} (lands as is)" in card, card
     assert "accepted by XG" in card, card
 
 

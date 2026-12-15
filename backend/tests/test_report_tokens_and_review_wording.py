@@ -49,12 +49,12 @@ def rig(tmp_path, monkeypatch):
 
 
 def _land(r: Rig) -> str:
-    """Drive to DELIVER, land, and return the committed REPORT."""
+    """Drive to DELIVER, land, and return the REPORT the landing rendered."""
     r.drive(until="deliver")
     r.complete_stage()
     state = r.state()
     assert state["landing"] == "landed", state
-    return _git(r.repo, "show", f"main:.aidlc/deliverables/{r.run_id}/REPORT.md")
+    return r.landing_report()
 
 
 def _row(report: str, name: str) -> str:

@@ -76,7 +76,7 @@ def test_end_to_end_a_cited_entry_reaches_report(tmp_path, monkeypatch):
     state = r.state()
     assert state["status"] == "completed" and state["landing"] == "landed", state
     design = [e for e in r.events() if e["kind"] == "knowledge_recalled"][0]["payload"]
-    report = (r.repo / ".aidlc" / "deliverables" / r.run_id / "REPORT.md").read_text(encoding="utf-8")
+    report = r.landing_report()
     assert (f"Knowledge: requirement recalled · {len(record['items'])} · "
             f"design recalled · {len(design['items'])} · cited 1") in report, report
     assert "feeder only skips midnight" not in report         # no recalled text in REPORT

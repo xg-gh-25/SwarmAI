@@ -91,7 +91,8 @@ def test_an_open_check_never_blocks_landing_or_the_commit(rig):
     assert "push" not in (out or {}), out
     assert r.state()["landing"] == "landed", r.state()
     assert _git(r.repo, "rev-parse", "main^") == base
-    report = _git(r.repo, "show", f"main:.aidlc/deliverables/{r.run_id}/REPORT.md")
+    assert r.landed_run_files() == []
+    report = r.landing_report()
     assert not any(word in report for word in PUSH_WORDS), report
     assert "agent chose after the decision cap" in report, report
     status = r.v1("status")

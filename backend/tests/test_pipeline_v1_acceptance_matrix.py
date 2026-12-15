@@ -121,11 +121,10 @@ def test_a_node_run_lands_with_no_daemon(tmp_path, monkeypatch, profile):
         head = _git(r.repo, "rev-parse", "main")
         assert _git(r.repo, "rev-parse", "main^") == base
         changed = set(_git(r.repo, "diff", "--name-only", base, head).splitlines())
-        report = f".aidlc/deliverables/{r.run_id}/REPORT.md"
-        assert changed == {PRICE, TEST, report}, changed
+        assert changed == {PRICE, TEST}, changed     # no REPORT: it stays in the run's records
         assert _git(r.repo, "show", f"{head}:{PRICE}") + "\n" == NEW_PRICE
         assert _git(r.repo, "status", "--porcelain") == ""
-        text = _git(r.repo, "show", f"{head}:{report}")
+        text = r.landing_report()
         assert "node --test → pass" in text, text
         # standalone T1: the landing's own command ended the run and cleaned up
         assert r.state()["status"] == "completed", r.state()
@@ -193,14 +192,13 @@ def test_a_repo_with_no_tests_lands_with_no_daemon(tmp_path, monkeypatch, profil
         assert state["landing"] == "landed", state
         head = _git(r.repo, "rev-parse", "main")
         assert _git(r.repo, "rev-parse", "main^") == base
-        report = f".aidlc/deliverables/{r.run_id}/REPORT.md"
         changed = set(_git(r.repo, "diff", "--name-only", base, head).splitlines())
-        assert changed == {GUIDE, report}, changed
+        assert changed == {GUIDE}, changed
         assert _git(r.repo, "show", f"{head}:{GUIDE}") + "\n" == NEW_GUIDE
         assert _git(r.repo, "status", "--porcelain") == ""
         assert r.state()["status"] == "completed", r.state()
         assert r.worktree is not None and not r.worktree.exists()
-        text = _git(r.repo, "show", f"{head}:{report}")
+        text = r.landing_report()
         # the REPORT says what was not run and why (Markdown escapes the underscore),
         # and Quality does not call an unverified change verified
         assert f"{UNRUN} → not\\_run (the repo has no tests" in text, text

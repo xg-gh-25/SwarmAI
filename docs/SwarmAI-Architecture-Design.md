@@ -3,7 +3,7 @@ title: "SwarmAI — Agentic OS Architecture"
 subtitle: "High-Level Design Document"
 version: "3.0"
 created: 2026-04-15
-updated: 2026-12-07
+updated: 2026-12-15
 author: "Swarm (AI Co-Architect) with the SwarmAI builder"
 status: "current"
 classification: "Public"
@@ -325,7 +325,7 @@ Pipeline v1 (`s_autonomous-pipeline` + `backend/core/run_protocol/`) takes one r
 | BUILD | Code + tests in the run's own worktree, a validation report | A change exists; a report on its code tree |
 | REVIEW | Findings from independent experts (correctness always, security when declared) | Every fix rechecked in a second round |
 | TEST | The change's tests + the repo's checks on the reviewed code | No failed command |
-| DELIVER | REPORT + one local commit (fast-forward of local main) | Landing checks: review saw this exact code, tests pass on it, main has not moved |
+| DELIVER | REPORT in the run's records + one local commit of the reviewed code (fast-forward of local main; the REPORT is never committed) | Landing checks: review saw this exact code, tests pass on it, main has not moved |
 | REFLECT | The run's report to CDF (delivered, decisions, corrections, practices, gaps) | Never blocks landing |
 
 Profiles: full and bugfix run all eight stages; trivial skips THINK; direct runs BUILD → REFLECT; research runs EVALUATE, THINK, DELIVER, REFLECT and lands no code. An expert's opinion never blocks landing (an open HIGH is listed as residual risk), every loop is capped, and the pipeline never pushes: the person reads the REPORT and pushes.

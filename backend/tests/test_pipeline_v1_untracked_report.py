@@ -235,9 +235,10 @@ def test_normal_land_reports_untracked_files_after_completion(tmp_path, monkeypa
         assert "backend/core/staged.py" in landed and "backend/core/helper.py" not in landed
         assert not set(many) & set(landed)
         assert not any("__pycache__" in name for name in landed)
-        committed = (r.repo / ".aidlc" / "deliverables" / r.run_id / "REPORT.md").read_text()
+        assert not any(name.startswith(".aidlc/") for name in landed)   # no REPORT
+        rendered = r.landing_report()
         final = (r.engine().run_dir / "REPORT.md").read_text()
-        for report in (committed, final):
+        for report in (rendered, final):
             assert HEADING in report, report
             assert "- repo: backend/core/helper.py" in report
             assert "- repo: 181 more in run_audit.json" in report
@@ -283,8 +284,9 @@ def test_run_land_reports_untracked_files(tmp_path, monkeypatch):
         engine.execute_land_request(
             request_id, message="feat: value\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")
     assert not (repo / "notes.txt").exists()                         # left out of the commit
-    committed = (repo / ".aidlc/deliverables/run_one/REPORT.md").read_text()
-    assert HEADING in committed and "- repo: notes.txt" in committed
+    assert not (repo / ".aidlc").exists()                            # never committed
+    rendered = (engine.run_dir / "REPORT.md").read_text()
+    assert HEADING in rendered and "- repo: notes.txt" in rendered
     _measured(engine)
     final = engine.reflect_complete()
     assert final["status"] == "completed"

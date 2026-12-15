@@ -975,9 +975,16 @@ def v1_land_card(command: str) -> "str | None":
             lines.append(f"{name}: landed as {sha}")
         lines.append(f"engine check: {str(bound.get('engine_check'))[:400]}")
     elif isinstance(repos, dict):
+        if landing.prepared_with_report(repos):
+            # prepared while a landing still committed the REPORT: execution refuses it
+            lines.append("CANNOT LAND: " + landing.PREPARED_WITH_REPORT.format(
+                request_id=request_id))
         for name, row in sorted(repos.items()):
-            lines.append(f"{name}: code {row['code_tree'][:12]} → delivery "
-                         f"{row['delivery_tree'][:12]}")
+            if row["code_tree"] == row["delivery_tree"]:
+                lines.append(f"{name}: code tree {row['code_tree'][:12]} (lands as is)")
+            else:
+                lines.append(f"{name}: code {row['code_tree'][:12]} → delivery "
+                             f"{row['delivery_tree'][:12]}")
         lines.append("skip tests: " + ("yes" if request.get("skip_tests") else "no"))
     else:
         lines.append("binds: " + ", ".join(f"{k}={str(v)[:16]}" for k, v in
@@ -4850,15 +4857,16 @@ def _active_run_ownership(touching: "list[tuple[str, str]]") -> "dict[str, tuple
     return out
 
 
-# A run's review deliverable (B) lives at <repo>/.aidlc/deliverables/<run_id>/ in
-# whichever repo the landing writes it, so it is matched by path shape, not by root.
+# A run's reserved directory is <repo>/.aidlc/deliverables/<run_id>/ in every repo it
+# lands in (nothing of the run's own is committed there; its REPORT stays in the run's
+# records), so it is matched by path shape, not by root.
 _DELIVERABLE_PATH_RE = re.compile(r"[\\/]\.aidlc[\\/]deliverables[\\/]([A-Za-z0-9_-]{1,64})[\\/]")
 
 
 def _active_run_deliverables(pending: set, run_ids: set) -> list:
-    """Pending paths that are an active run's review deliverable (REPORT.md and
-    anything else under its .aidlc/deliverables/<run_id>/). Committing one by hand
-    is the REPORT-only commit that splits a delivery in two."""
+    """Pending paths under an active run's reserved .aidlc/deliverables/<run_id>/: a
+    copy of its REPORT or anything else of the run's own, which is never committed into
+    a repository (the REPORT stays in the run's records)."""
     return sorted(p for p in pending
                   if (m := _DELIVERABLE_PATH_RE.search(p)) and m.group(1) in run_ids)
 
@@ -4869,12 +4877,13 @@ def active_run_commit_deny_text(offending: "list[str]", run_ids: "list[str]") ->
     return (
         "git commit → DENY: this commit touches file(s) owned by an ACTIVE pipeline run ("
         + ", ".join(list(offending)[:5]) + "; run " + ", ".join(list(run_ids)[:3]) + "). "
-        "A run's code and its REPORT.md land together in ONE commit made by the run's "
-        "DELIVER landing; a commit by hand splits them. FIX: do not `git commit` the run's "
+        "A run's code lands in ONE commit made by the run's DELIVER landing, the reviewed "
+        "and tested tree; a commit by hand splits it. FIX: do not `git commit` the run's "
         "code yourself: in DELIVER run `"
         + _v1_cli(f"land --project <project> --run-id {run} --message '<message>'")
-        + "`. A run's own "
-        "REPORT.md (.aidlc/deliverables/<run_id>/) is never committed by hand either. If "
+        + "`. A run's REPORT stays in the run's records (.artifacts/runs/<run_id>/REPORT.md) "
+        "and is never committed, so nothing under .aidlc/deliverables/<run_id>/ is "
+        "committed by hand either. If "
         "this is genuinely NOT a pipeline-run file (false match), tell the user: only the "
         "operator can bypass this gate, with SWARM_GATE_FORCE=active_run_commit_gate in "
         "the backend/daemon environment.")
@@ -4883,8 +4892,8 @@ def active_run_commit_deny_text(offending: "list[str]", run_ids: "list[str]") ->
 def create_active_run_commit_gate(session_context: dict[str, Any]):
     """Factory: PreToolUse (Bash) gate that DENYs a `git commit` by an ACTIVE v1 run's
     own owner session (its logged owner, ``RunEngine.owner_session``) whose pending
-    paths are that run's code or its reserved REPORT, routing it to the run's ``land``.
-    Prevents the code/REPORT split inside a run the user started.
+    paths are that run's code or anything under its reserved directory, routing it to
+    the run's ``land``. Keeps a run the user started landing as its one reviewed tree.
 
     Native work is never blocked (design 2026-10-24-swarmai-usable-by-anyone §3.4):
     another session committing a run's files, a session with no id, a run that cannot

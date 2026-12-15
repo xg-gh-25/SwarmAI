@@ -12,9 +12,9 @@ Every row's `evidence` cites this run's anchors: the `anchors` of `"$SWARM_BACKE
 
 Normal landing evaluates RF-1–RF-4 and LG-1, LG-3, LG-4 (LG-1: the TEST report is on the landing tree and the change is the reviewed one). If main moved without touching the run's files, the report stands; otherwise test the synced tree and send it with `"$SWARM_BACKEND_BIN" pipeline-v1 report-tests --project <P> --run-id <R> --artifact -`. On a merge conflict, resolve it in the run's worktree and `land` again (it continues the rebase); main moving or conflicting never uses up the run's three landing failures. A change that differs from the reviewed one (a conflict resolution, an edit in DELIVER) goes back to REVIEW once for an incremental review of that difference (only doc-class files: REVIEW completes itself); after that a further difference lands and the REPORT says no review saw it. No push verdict: an open audit check is one line in the REPORT's Quality cell, never a landing block; SHIP or the person pushes.
 
-The renderer writes REPORT before commit-tree; never hand-edit `.aidlc/deliverables/<run_id>/REPORT.md`.
+The REPORT stays in the run's records (`.artifacts/runs/<run_id>/REPORT.md`), never in a repo; do not edit it.
 
-Run `"$SWARM_BACKEND_BIN" pipeline-v1 land --project <P> --run-id <R> --message <message>`. The engine computes code_tree, the open audit checks, land_intent, the REPORT, delivery_tree, the LG checks and commit-tree in a fixed order, and never pushes. On a deterministic not-landed result continue to REFLECT and report the reason.
+Run `"$SWARM_BACKEND_BIN" pipeline-v1 land --project <P> --run-id <R> --message <message>`. The engine computes code_tree, the open audit checks, land_intent, the REPORT, the LG checks and commit-tree in a fixed order, and never pushes. On a deterministic not-landed result continue to REFLECT and report the reason.
 
 A research run lands nothing: after `reflect-prepare`, `stage-complete` (it ends `no_code`).
 

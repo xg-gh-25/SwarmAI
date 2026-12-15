@@ -375,6 +375,24 @@ class Rig:
     def kinds(self) -> list[str]:
         return [event["kind"] for event in self.events()]
 
+    def landing_report(self) -> str:
+        """The REPORT the landing rendered (the last DELIVER render blob): it stays in
+        the run's records and is never committed into the repository."""
+        sha = next(e["payload"]["blob_sha"] for e in reversed(self.events())
+                   if e["kind"] == "render" and e.get("stage") == "deliver"
+                   and e["payload"].get("document") == "REPORT")
+        return self.engine().store.read_blob(sha).decode("utf-8")
+
+    def run_report(self) -> str:
+        """The run directory's REPORT.md (``.artifacts/runs/<id>/REPORT.md``)."""
+        return (self.engine().run_dir / "REPORT.md").read_text(encoding="utf-8")
+
+    def landed_run_files(self, ref: str = "main") -> list[str]:
+        """Paths under ``.aidlc/deliverables/`` in the repository's *ref*: a landing
+        commits none (the REPORT stays in the run's records)."""
+        names = _git(self.repo, "ls-tree", "-r", "--name-only", ref).splitlines()
+        return [n for n in names if n.startswith(".aidlc/deliverables/")]
+
     def state(self) -> dict:
         out = self.v1("status")
         assert out.get("ok") is True, out

@@ -37,16 +37,36 @@ def test_code_tree_includes_tracked_edits_and_added_files_only(tmp_path):
     assert _git(repo, "status", "--short") == "A added.txt\n M tracked.txt\n?? untracked.txt"
 
 
-def test_delivery_tree_adds_only_renderer_report(tmp_path):
+def test_delivery_tree_is_the_code_tree_and_lg3_holds_on_git(tmp_path):
     repo = _repo(tmp_path)
+    (repo / "tracked.txt").write_text("new\n")
     code = build_code_trees({"repo": str(repo)}, "run_one", write_tree, list_reserved)
     report = b"# Audit\n"
     digest = hashlib.sha256(report).hexdigest()
     binding = build_delivery_trees({"repo": str(repo)}, "run_one", code, report, digest,
-                                   write_tree, list_reserved)["repo"]
+                                   list_reserved)["repo"]
+    assert binding == {"code_tree": code["repo"], "delivery_tree": code["repo"],
+                       "report_sha": digest}
+    names = _git(repo, "ls-tree", "-r", "--name-only", binding["delivery_tree"]).splitlines()
+    assert names == ["tracked.txt"]                     # no .aidlc/deliverables/ REPORT
     ok, detail = check_lg3(repo=str(repo), run_id="run_one", binding=binding,
                            rendered_report_sha=digest, diff_trees=diff_trees)
     assert ok, detail
+
+
+def test_lg3_on_git_fails_for_a_delivery_tree_carrying_the_report(tmp_path):
+    """The old delivery tree (code tree + the REPORT under the reserved directory) has
+    one extra path: LG-3 fails and names it."""
+    repo = _repo(tmp_path)
+    code = build_code_trees({"repo": str(repo)}, "run_one", write_tree, list_reserved)
+    report = b"# Audit\n"
+    digest = hashlib.sha256(report).hexdigest()
+    with_report = write_tree(str(repo), (".aidlc/deliverables/run_one/",),
+                             {".aidlc/deliverables/run_one/REPORT.md": report})
+    binding = {"code_tree": code["repo"], "delivery_tree": with_report, "report_sha": digest}
+    ok, detail = check_lg3(repo=str(repo), run_id="run_one", binding=binding,
+                           rendered_report_sha=digest, diff_trees=diff_trees)
+    assert not ok and "A .aidlc/deliverables/run_one/REPORT.md" in detail, detail
 
 
 def test_reserved_content_is_visible_and_blocks_tree_build(tmp_path):

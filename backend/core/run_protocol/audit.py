@@ -873,8 +873,8 @@ _MD_SPECIAL = str.maketrans({c: "\\" + c for c in "\\`*_[]!|~"})
 def _text(value: Any, limit: int | None = 300) -> str:
     """Untrusted words (the user's requirement, a person's note, a check's detail) as
     plain Markdown text (K4 r1): one line, HTML-escaped, Markdown syntax escaped, so a
-    REPORT committed into a repo carries no link, image, HTML or heading it did not
-    write itself. ``limit=None`` keeps all of it: a unit the reader acts on (a decision,
+    REPORT (on the run's card, in the dashboard, brought back from a Hive) carries no
+    link, image, HTML or heading it did not write itself. ``limit=None`` keeps all of it: a unit the reader acts on (a decision,
     an alternative not taken) is shown whole, its size bounded when it was submitted."""
     flat = " ".join(str(value).split())
     if limit is not None:
@@ -1148,7 +1148,7 @@ def render(audit: Mapping[str, Any], *, fmt: str) -> str:
         lines.append("- main now holds only part of this change: the repos above marked "
                      "not landed are not in it.")
     for name in details.get("unsettled_checkouts") or []:
-        lines.append(f"- {name}: landed on the branch, but the checkout's index / REPORT was not "
+        lines.append(f"- {name}: landed on the branch, but the checkout's index was not "
                      "settled; `git status` may show differences from HEAD. No file was lost.")
     manual = details.get("manual")
     if manual:

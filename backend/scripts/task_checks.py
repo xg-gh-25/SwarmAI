@@ -75,9 +75,9 @@ exited 0 or was not affected.
 
 Each check's end line also records the code it ran on: ``trees``, the code tree of every
 repository of the order (``_code_tree``: the files on disk as git sees them, untracked
-files that are not ignored included, without the REPORT a pipeline landing writes under
-``.aidlc/deliverables/``), ``command_sha``, the check as the order declares it, and
-``env_sha``, what setup collected for it. A check whose last line is a pass (exit 0) on
+files that are not ignored included, without ``.aidlc/deliverables/``, the pipeline
+runs' reserved directory, where landings before 2026-12-15 put their REPORT),
+``command_sha``, the check as the order declares it, and ``env_sha``, what setup collected for it. A check whose last line is a pass (exit 0) on
 the same trees, command and setup is not run again:
 ``run`` appends one end line with exit 0, the same trees, the log of the run it reuses
 and ``reused_from`` (when that run started), and says so. Anything else runs it: other
@@ -92,8 +92,8 @@ A check the task's change cannot affect is not run (``_not_affected``), decided 
 every call from git, never by the agent, which calls every check: a check declared in a
 directory of its repository (its ``cwd``) is unaffected when that directory's git tree in
 the code tree it would run on (the trees above: committed, staged, unstaged and
-untracked files that are not ignored, without the REPORT) is the very one it has at the
-commit the task started from (the order's ``base`` of that repository, else its ``sha``),
+untracked files that are not ignored, without ``.aidlc/deliverables/``) is the very
+one it has at the commit the task started from (the order's ``base`` of that repository, else its ``sha``),
 and so is every path the repository declares that directory's checks read from outside
 it (``.swarmai/pipeline.toml`` ``[checks.reads]``, core/repo_pipeline_config
 ``check_reads``: a contract test reading another directory's schema), so a change to
@@ -1212,8 +1212,9 @@ def _link_into_runs(ws: Path, order: dict[str, Any]) -> list[str]:
     return out
 
 
-#: where a pipeline landing writes the run's REPORT (core/run_worktree
-#: ``deliverable_prefix``): never code, so never part of a code tree (``_code_tree``)
+#: the pipeline runs' reserved directory (core/run_worktree ``deliverable_prefix``; a
+#: landing before 2026-12-15 put its REPORT there): never code, so never part of a code
+#: tree (``_code_tree``)
 DELIVERABLES = ".aidlc/deliverables"
 _TREE_RE = re.compile(r"[0-9a-f]{40,64}")
 

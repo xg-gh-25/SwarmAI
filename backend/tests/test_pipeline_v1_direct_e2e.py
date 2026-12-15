@@ -72,7 +72,8 @@ def test_direct_run_reaches_landed_completed(tmp_path, monkeypatch):
             request_id, message="feat: value\n\nCo-Authored-By: Swarm <swarm@swarmai.dev>")
     assert landed["state"]["status"] == "reflecting"
     assert (repo / "a.py").read_text() == "value = 2\n"
-    assert (repo / ".aidlc/deliverables/run_one/REPORT.md").is_file()
+    assert not (repo / ".aidlc").exists()          # the REPORT is never committed
+    assert (engine.run_dir / "REPORT.md").is_file()
     from tests.test_pipeline_v1_rehearsal import _measured
     _measured(engine)      # measure-usage (D3): an unmeasured run is a Token Cost BLOCK
     final = engine.reflect_complete()

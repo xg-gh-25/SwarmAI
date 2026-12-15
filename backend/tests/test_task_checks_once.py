@@ -69,8 +69,10 @@ def _lines(ws, cid=None):
 
 
 def _land(r, wt: Path, run_id: str = RUN) -> None:
-    """What a landing does: commit the worktree's change with the run's REPORT under
-    ``.aidlc/deliverables/<run>/`` and fast-forward the clone's branch to it."""
+    """What a landing did before 2026-12-15 (a Hive on an older backend still does it):
+    commit the worktree's change with the run's REPORT under ``.aidlc/deliverables/<run>/``
+    and fast-forward the clone's branch to it. ``_code_tree`` leaves that directory out,
+    so the tested tree and the landed one still match."""
     report = wt / run_worktree.deliverable_prefix(run_id) / "REPORT.md"
     report.parent.mkdir(parents=True)
     report.write_text("# REPORT\n")

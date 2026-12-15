@@ -183,9 +183,9 @@ def _unisolated(runs: "list[_Own]", p: str) -> "tuple[_Own, str] | None":
 
 
 def _v1_reserved(p: str, worktree: str, run_id: str) -> "str | None":
-    """A v1 run's ``.aidlc/deliverables/`` is written only by its landing, which builds
-    the REPORT into the delivery tree itself (fixing spec C4): an agent write there
-    would land unreviewed bytes beside the REPORT or shadow it."""
+    """A v1 run's ``.aidlc/deliverables/`` is reserved: the run's code tree leaves it
+    out and nothing writes it (its REPORT stays in the run's records, never in a
+    repository), so an agent write there is refused rather than silently not landing."""
     try:
         rel = os.path.relpath(p, os.path.realpath(worktree)).replace(os.sep, "/")
     except ValueError:
@@ -199,8 +199,9 @@ def _v1_reserved(p: str, worktree: str, run_id: str) -> "str | None":
             return None
     except Exception:   # unknown: the reserved path is still reserved
         logger.debug("v1 run check failed run=%s", run_id, exc_info=True)
-    return (f"{p} is under .aidlc/deliverables/, which run {run_id}'s landing writes "
-            "(the REPORT goes into the commit from the audit log); do not write it")
+    return (f"{p} is under .aidlc/deliverables/, which run {run_id} reserves: nothing "
+            "there lands (the run's REPORT stays in its own records, "
+            ".artifacts/runs/<run_id>/REPORT.md); do not write it")
 
 
 def _file_verdict(p: str, own: "_Own | list[_Own] | None") -> "dict | None":

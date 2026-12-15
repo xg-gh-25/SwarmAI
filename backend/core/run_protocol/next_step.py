@@ -267,7 +267,8 @@ def _check_text(c: dict[str, str]) -> str:
 
 def _note_left_out(engine, out: dict[str, Any]) -> None:
     from core.run_protocol import git_tree
-    reserved = (f".aidlc/deliverables/{engine.run_id}/",)
+    from core.run_protocol.tree import reserved_dir
+    reserved = (reserved_dir(engine.run_id),)
     left: dict[str, list[str]] = {}
     try:
         for name, root in sorted(engine.effective_repos().items()):

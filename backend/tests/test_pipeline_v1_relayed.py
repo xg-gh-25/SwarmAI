@@ -97,7 +97,7 @@ def test_a_full_run_lands_with_relayed_answers_and_report_says_so(tmp_path, monk
     answers = [e for e in r.events() if e["kind"] == "answer"]
     assert answers and len(answers) == len(relayed)
     assert all(a["payload"]["source"] == "relayed" and a["producer"] == "cli" for a in answers)
-    report = (r.repo / ".aidlc" / "deliverables" / r.run_id / "REPORT.md").read_text(encoding="utf-8")
+    report = r.landing_report()
     n = len(answers)
     assert f"Review answers: {n} of {n} relayed by the agent" in report, report
 
@@ -108,7 +108,7 @@ def test_host_answers_leave_no_relayed_line(tmp_path, monkeypatch):
     assert out["review_answers"] == "host" and "owner" in out
     state = r.drive()
     assert state["landing"] == "landed", state
-    report = (r.repo / ".aidlc" / "deliverables" / r.run_id / "REPORT.md").read_text(encoding="utf-8")
+    report = r.landing_report()
     assert "relayed" not in report
 
 

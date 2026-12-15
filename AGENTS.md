@@ -278,7 +278,9 @@ implementations in `security_hooks.py`). By category:
    denies `git commit --amend` and points at the run's own landing (`pipeline-v1 land --message`) instead of letting
    `dangerous_command_gate` park the run on an approval prompt), `active_run_commit_gate` (the run's own logged
    owner session (`RunEngine.owner_session`) may not hand-commit files that run changed
-   (`RunEngine.owned_paths`) or its REPORT: they land only through the run's landing; any
+   (`RunEngine.owned_paths`) or anything under its reserved `.aidlc/deliverables/<run_id>/`:
+   the code lands only through the run's landing, and the REPORT stays in the run's records,
+   never in a repository; any
    other session, an unreadable run, or a `git -C` / `--git-dir` retarget gets an allow with
    a note naming the run); the others fail open. Native commits are never blocked:
    `direct_commit_gate` and `adversarial_commit_gate` were removed (same design, §3.4); in
@@ -324,7 +326,7 @@ implementations in `security_hooks.py`). By category:
    (Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep, its own group; keeps an isolated
    run's writes in its own worktrees, denies a write into any other isolatable git repo with
    the `pipeline-v1 create --repo` command for a run that includes it (v1 repos are fixed at
-   create), denies a write under a v1 run's `.aidlc/deliverables/` (its landing writes it),
+   create), denies a write under a v1 run's `.aidlc/deliverables/` (reserved: nothing there lands),
    denies stash / shared-ref changes from a run worktree). Run liveness everywhere
    (`run_index.LIVE_STATUSES`, the worktree sweeper, these gates) counts every non-terminal
    v1 status. Only runs with a protected v1 contract exist: the old pipeline (artifact_cli

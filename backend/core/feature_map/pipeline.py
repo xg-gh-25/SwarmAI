@@ -175,9 +175,8 @@ _RUN_FOLDER = re.compile(r"(?:^|[\\/])\.artifacts[\\/]runs[\\/][^\\/]+[\\/](.+)$
 def _shown_path(path: Any) -> str:
     """An evidence file as the REPORT shows it: relative to its run's folder
     (``.artifacts/runs/<run>/``, where the engine copies the evidence), else with the home
-    directory written ``~``. The REPORT is committed to the repository (``.aidlc/
-    deliverables``), and a machine's absolute path names its user: a public repository's
-    pre-push scan holds a landing that carries one."""
+    directory written ``~``. The REPORT is read away from this machine (a Hive brings it
+    back, the person shares it), and a machine's absolute path names its user."""
     text = str(path or "")
     m = _RUN_FOLDER.search(text)
     if m:

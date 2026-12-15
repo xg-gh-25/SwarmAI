@@ -1823,3 +1823,26 @@ def test_land_refuses_an_earlier_turns_tip_once_the_result_names_a_later_one(wor
     assert swarm_out_settle.closed_state(swarm_out_settle.load(DID)) is None
     st = asyncio.run(hive_return.prepare(DID, URL))          # turn 2 taken back: it lands
     assert hive_return.land(DID, st["key"], st["tip"])["landed"]
+
+
+def test_a_hive_pipeline_runs_return_brings_no_report_into_the_repository(world, monkeypatch):
+    """A pipeline run on the Hive lands its change on the Hive's branch through the real
+    landing; its REPORT stays in that run's records. The bundle the host takes back and
+    lands carries the code only: no .aidlc/deliverables/ path reaches the host's main."""
+    from core import hive_return
+    from tests.pipeline_v1_land_helper import land_with_pipeline
+    _no_network(monkeypatch, world)
+    landed = land_with_pipeline(world["hive"], {"src/a.py": "a = 3\n"}, run_id="run_hive1",
+                                scratch=world["tmp"])
+    hive_names = git(world["hive"], "ls-tree", "-r", "--name-only", landed["commit"]).splitlines()
+    assert not any(n.startswith(".aidlc/") for n in hive_names), hive_names
+    assert landed["store"].read_blob(landed["report_sha"]) == b"# Report of run_hive1\n"
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["tip"] == landed["commit"]
+    assert [f["path"] for f in st["files"]] == ["src/a.py"], st["files"]
+    before = git(world["host"], "rev-parse", "main")
+    assert hive_return.land(DID, st["key"], st["tip"])["landed"]
+    changed = git(world["host"], "diff", "--name-only", before, "main").splitlines()
+    assert changed == ["src/a.py"], changed
+    assert not (world["host"] / ".aidlc").exists()

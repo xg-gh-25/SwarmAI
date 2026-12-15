@@ -63,7 +63,7 @@ def record_untracked(store: AuditStore, repos: Mapping[str, str], run_id: str, *
     list goes into a blob: a path list can pass the event line limit. A listing that
     fails is logged with its reason instead of stopping the landing."""
     from core.run_protocol.audit import UNTRACKED_METRIC
-    reserved = (tree.report_path(run_id).rsplit("/", 1)[0] + "/",)
+    reserved = (tree.reserved_dir(run_id),)
     files: dict[str, list[str]] = {}
     reason = None
     try:
@@ -155,9 +155,7 @@ def prepare_request(
         payload={"document": "REPORT", "blob_sha": report_sha},
     )
     bindings = tree.build_delivery_trees(
-        repos, run_id, code_trees, report, report_sha,
-        git_tree.write_tree, git_tree.list_reserved,
-    )
+        repos, run_id, code_trees, report, report_sha, git_tree.list_reserved)
     run_facts["lg3_args"] = {
         "repos": repos, "run_id": run_id, "bindings": bindings,
         "rendered_report_sha": report_sha, "diff_trees": git_tree.diff_trees,
@@ -619,10 +617,10 @@ def refuse_staged_secrets(run_id: str, roots: Mapping[str, str], bases: Mapping[
                           skip: set[str] | frozenset[str] = frozenset()) -> None:
     """Refuse the landing, before any commit is made, when a line the run adds to a repo
     holds a credential (``git_tree.added_secrets`` over base -> delivery tree, the run's
-    REPORT left out). The error names each file and line. Both landings (``land`` and a
+    reserved directory left out). The error names each file and line. Both landings (``land`` and a
     person's ``run-land``) pass here: commit_repos calls it first. *skip*: repos a
     partial landing already put on their branch."""
-    reserved = (tree.report_path(run_id).rsplit("/", 1)[0] + "/",)
+    reserved = (tree.reserved_dir(run_id),)
     found: list[str] = []
     for name in sorted(set(roots) - set(skip)):
         try:
@@ -806,6 +804,30 @@ def commit_repos(
     return Landed({name: commits[name] for name in sorted(expected)}, unsettled)
 
 
+#: why a request prepared while a landing still committed the REPORT cannot land now
+PREPARED_WITH_REPORT = (
+    "landing request {request_id} was prepared before landings stopped committing the "
+    "REPORT (2026-12-15): its delivery tree carries the REPORT, and a landing now commits "
+    "the code tree as it is. This call changed nothing; prepare the landing again "
+    "(`pipeline-v1 run-land --prepare`) and approve the new request.")
+
+
+def prepared_with_report(bound: Mapping[str, Mapping[str, str]],
+                         current: Mapping[str, Mapping[str, str]] | None = None) -> bool:
+    """True for a request bound while the delivery tree was the code tree plus the
+    REPORT: some repo's bound delivery tree differs from its bound code tree (and, with
+    *current*, every repo's code is still the bound code, so the shape is the only
+    difference)."""
+    rows = [row for row in bound.values() if isinstance(row, Mapping)]
+    if not any(row.get("delivery_tree") != row.get("code_tree") for row in rows):
+        return False
+    if current is None:
+        return True
+    return set(current) == set(bound) and all(
+        current[name].get("code_tree") == row.get("code_tree") for name, row in bound.items()
+        if isinstance(row, Mapping))
+
+
 def execute_request(
     store: AuditStore, request_id: str, *,
     session_id: str, repos: Mapping[str, str], integration_roots: Mapping[str, str],
@@ -836,10 +858,11 @@ def execute_request(
     code_trees = tree.build_code_trees(repos, request["run_id"], git_tree.write_tree,
                                        git_tree.list_reserved)
     current = tree.build_delivery_trees(
-        repos, request["run_id"], code_trees, report, report_sha,
-        git_tree.write_tree, git_tree.list_reserved)
+        repos, request["run_id"], code_trees, report, report_sha, git_tree.list_reserved)
     current_bindings = {name: {key: row[key] for key in ("code_tree", "delivery_tree", "report_sha")}
                         for name, row in current.items()}
+    if current_bindings != bound and prepared_with_report(bound, current_bindings):
+        raise LandingError(PREPARED_WITH_REPORT.format(request_id=request_id))
     if current_bindings != bound:
         raise LandingError("trees changed since authorization request")
     consumed = _unpaired_consumption(store, request_id, session_id)

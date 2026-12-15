@@ -28,7 +28,9 @@ def test_every_code_profile_lands(rig, profile):
     _landed_clean(state)
     assert _main(r) != base
     assert (r.repo / "backend/core/mod.py").read_text().endswith("return b + a\n")
-    assert (r.repo / f".aidlc/deliverables/{r.run_id}/REPORT.md").is_file()
+    # the REPORT stays in the run's records; the repository gets only the code
+    assert "Delivered:" in r.run_report() and r.landed_run_files() == []
+    assert not (r.repo / ".aidlc" / "deliverables" / r.run_id).exists()
 
 
 def test_research_completes_without_code(rig):
@@ -79,7 +81,7 @@ def test_a_doc_only_direct_run_lands_without_any_document(rig):
     assert r.v1("stage-complete", "--artifact", r.artifact("doc", nothing)).get("ok") is True
     _landed_clean(r.drive())
     assert _main(r) != base and "fixed" in (r.repo / "README.md").read_text()
-    report = (r.repo / f".aidlc/deliverables/{r.run_id}/REPORT.md").read_text()
+    report = r.landing_report()
     assert "Fix the README typo." in report
     # the repository's trailer, then the run's own Agent-Run, in one trailer paragraph
     # (core/run_protocol/landing.py, since 3d8db9317)

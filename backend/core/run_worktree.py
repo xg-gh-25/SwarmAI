@@ -613,8 +613,10 @@ def validate(run_id: str, entry: dict, main: "str | Path") -> Path:
 
 # ── change set ───────────────────────────────────────────────────────────────
 def deliverable_prefix(run_id: str) -> str:
-    """B (.aidlc/deliverables/<run_id>/) — generated at landing, never part of T."""
-    return f".aidlc/deliverables/{run_id}/"
+    """The run's reserved .aidlc/deliverables/<run_id>/: never part of T, never written
+    (the REPORT stays in the run's records; a landing before 2026-12-15 put it here)."""
+    from core.run_protocol.tree import reserved_dir
+    return reserved_dir(run_id)
 
 
 def _temp_index(wt) -> "tuple[str, dict]":

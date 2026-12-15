@@ -15,8 +15,10 @@ coding-agent configuration; read from git over each child's ``base..tip``, not t
 review) must be exactly the *reviewed* paths the lead run names, the rule the dispatching
 agent's landing follows (``hive_return.reviewed_refusal``), or the whole merge is refused
 before the chain moves; the chain commit and the result name them. ``.aidlc/deliverables/``
-stays as the chain has it (a child pipeline run's own records, added, changed or deleted
-there, are never the lead run's). Otherwise one child's or repository's failure is reported
+stays as the chain has it: a child pipeline run's REPORT stays in its own run records and
+is not in its commits, but a Hive on an older backend still commits one there, and the
+REPORTs earlier landings left there are records, so whatever a child added, changed or
+deleted there is never the lead run's. A child with nothing there merges as it is. Otherwise one child's or repository's failure is reported
 as that item's; the others go on.
 
 ``apply(engine)``: the chain's tip is laid into the run worktree (``read-tree --reset
@@ -95,8 +97,9 @@ def _subtree(wt: Path, commit_or_tree: str, path: str) -> "str | None":
 
 def _without_deliverables(wt: Path, tree: str, keep_from: str) -> str:
     """*tree* with ``.aidlc/deliverables/`` exactly as it is in *keep_from*: what a child
-    added there is left out, and what it changed or deleted there is put back (a child
-    pipeline run's own records are never the lead run's)."""
+    added there (a REPORT a Hive on an older backend committed) is left out, and what it
+    changed or deleted there is put back. *tree* itself when the two already agree (a
+    child that touched nothing there)."""
     where = _DELIVERABLES.rstrip("/")
     if _subtree(wt, tree, where) == _subtree(wt, keep_from, where):
         return tree

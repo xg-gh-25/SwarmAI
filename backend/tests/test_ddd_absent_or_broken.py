@@ -162,5 +162,4 @@ def test_run_lands_in_every_ddd_state(tmp_path, monkeypatch, state, profile):
         recalled = [e for e in r.events() if e["kind"] == "knowledge_recalled"]
         assert [e["payload"]["status"] for e in recalled] == [BY_PURPOSE["design"][state]]
     assert state_out["status"] == "completed" and state_out["landing"] == "landed", state_out
-    report = r.repo / ".aidlc" / "deliverables" / r.run_id / "REPORT.md"
-    assert report.is_file() and "Delivered:" in report.read_text(encoding="utf-8")
+    assert "Delivered:" in r.run_report() and r.landed_run_files() == []

@@ -30,6 +30,7 @@ if TYPE_CHECKING:  # the annotation only; core.caller_identity is imported where
 from core import run_worktree
 from core.doc_paths import is_doc_path, is_test_path
 from core.run_protocol import checks, git_tree, lifecycle, review, validation_report
+from core.run_protocol.tree import reserved_dir as _reserved_dir
 from core.run_protocol import answers as answer_protocol
 from core.run_protocol import findings as finding_protocol
 from core.run_protocol.infra import InfrastructureError
@@ -975,13 +976,13 @@ class RunEngine:
     def _compute_current_code(self, expected: Sequence[str]):
         """Where each repo's current code is (conformance K1, review round 1 #2):
 
-        - a repo this run LANDED: the landed commit (its tree minus the run's REPORT,
-          its parent as base) — never today's main or a released worktree;
+        - a repo this run LANDED: the landed commit (its tree minus the run's reserved
+          directory, where a landing before 2026-12-15 put its REPORT; its parent as base) — never today's main or a released worktree;
         - an isolated repo: its own worktree only; a missing worktree is unknown,
           never replaced by the main checkout another session shares;
         - a shared run: the main checkout.
         Returns (roots, code_trees, bases, existing_files, changed_by_repo)."""
-        reserved = (f".aidlc/deliverables/{self.run_id}/",)
+        reserved = (_reserved_dir(self.run_id),)
         landed = self.landed_commits() if self.projection().get("landing") in (
             "landed", "human_override") else {}
         if set(landed) == {"primary"} and len(expected) == 1:
@@ -1342,7 +1343,7 @@ class RunEngine:
         sweeper needs)."""
         from core.run_protocol import tree
         commits = self.landed_commits()
-        reserved = (tree.report_path(self.run_id).rsplit("/", 1)[0] + "/",)
+        reserved = (_reserved_dir(self.run_id),)
         entries = []
         for entry in self._active_entries():
             name = entry["repo_name"]
@@ -1610,7 +1611,7 @@ class RunEngine:
         if row.get("r2_status") != "RESOLVED" or r2_trees is None:
             raise EngineError(f"{finding_id}: a diff_assertion needs an R2 that judged the "
                               f"finding RESOLVED (its R2 status is {row.get('r2_status')})")
-        reserved = (f".aidlc/deliverables/{self.run_id}/",)
+        reserved = (_reserved_dir(self.run_id),)
         now = {name: git_tree.write_tree(root, reserved, {}) for name, root in repos.items()}
         names: list[str] = []
         checked: list[dict[str, Any]] = []
@@ -1925,7 +1926,7 @@ class RunEngine:
                 raise EngineError(f"{finding_id}: finding file resolves to {len(candidates)} repos")
             _name, root = candidates[0]
             code_tree = git_tree.write_tree(
-                root, (f".aidlc/deliverables/{self.run_id}/",), {})
+                root, (_reserved_dir(self.run_id),), {})
             if evidence_type == "refuted":
                 # §A3.5: a refutation cites evidence that exists — a file:line of the
                 # tree that lands or an event of this run
@@ -2150,8 +2151,9 @@ class RunEngine:
         a single-repo run may give ``{"": rev}``), so nobody is asked to act on it (design
         2026-10-31 §3 change 4). Each commit must be in its repo's integration branch
         and carry this run's change: its patch is the one the latest REVIEW completion
-        recorded (file by file, ``_patch_paths_changed``; the run's REPORT files aside).
-        When that cannot be shown (it differs, or the run is older than recorded review
+        recorded (file by file, ``_patch_paths_changed``; the run's reserved directory
+        aside, where a landing before 2026-12-15 committed its REPORT). When that cannot
+        be shown (it differs, or the run is older than recorded review
         bases), it is refused with what the engine found; a person may then confirm it
         (``prepare_authorized_action("confirm_landed")``)."""
         resolved, problem = self._landed_as_check(commits)
@@ -2186,7 +2188,7 @@ class RunEngine:
         for event in self.store.read_events():
             if event.get("kind") == "stage_complete" and event.get("stage") == "review":
                 reviewed = event.get("payload") or {}
-        reserved = f".aidlc/deliverables/{self.run_id}/"
+        reserved = _reserved_dir(self.run_id)
         resolved: dict[str, str] = {}
         problems: list[str] = []
         for name in expected:
@@ -2273,7 +2275,9 @@ class RunEngine:
 
     def _commit_report(self, audit_value: Mapping[str, Any], *, guards: Sequence[str],
                        request_id: str | None = None, note: str | None = None) -> bytes:
-        """The commit-version REPORT (§B8): the renderer's text only. The guards are in
+        """The landing's REPORT (§B8): the renderer's text only, kept in the run's records
+        (the render blob, ``REPORT.md`` in the run directory) and never committed into a
+        repository (the delivery tree is the code tree, LG-3). The guards are in
         its one-line conclusion; a manual landing's request and words come in through
         the audit's ``manual`` detail (no extra lines outside the allowed set)."""
         from core.run_protocol import audit as audit_protocol
@@ -3299,7 +3303,7 @@ class RunEngine:
             # the run's whole change: fork point -> the code tree that would land (B6),
             # so a commit in the worktree or a new file added to git is reviewed too
             base, tree_sha = self._fork_base(name, root), git_tree.write_tree(
-                root, (f".aidlc/deliverables/{self.run_id}/",), {})
+                root, (_reserved_dir(self.run_id),), {})
             mine = []
             for line in _git(root, "diff", "--numstat", "--no-renames", base, tree_sha).splitlines():
                 ins, delete, path = line.split("\t", 2)
@@ -3426,7 +3430,7 @@ class RunEngine:
         git was told (git_tree.write_tree), leaves out, the run's deliverables excluded, as
         next_step's left_out note and the REPORT name them. A listing that fails gives no
         section and never stops the review."""
-        reserved = (f".aidlc/deliverables/{self.run_id}/",)
+        reserved = (_reserved_dir(self.run_id),)
         left: dict[str, list[str]] = {}
         for name, root in sorted(repos.items()):
             try:
@@ -4355,7 +4359,7 @@ class RunEngine:
                 main_paths = set(_git(root, "diff", "--name-only", "--no-renames",
                                       then["base"], now).splitlines())
                 own = set(_git(root, "diff", "--name-only", "--no-renames", now,
-                               git_tree.write_tree(root, (f".aidlc/deliverables/{self.run_id}/",),
+                               git_tree.write_tree(root, (_reserved_dir(self.run_id),),
                                                    {})).splitlines())
                 overlap = sorted(path for path in main_paths & own if path)
             except EngineError:
@@ -4630,8 +4634,7 @@ class RunEngine:
                 stage="deliver", attempt=attempt,
                 payload={"document": "REPORT", "blob_sha": report_sha})
             bindings = tree.build_delivery_trees(
-                repos, self.run_id, code_trees, report, report_sha,
-                git_tree.write_tree, git_tree.list_reserved)
+                repos, self.run_id, code_trees, report, report_sha, git_tree.list_reserved)
             run_facts["lg3_args"] = {"repos": repos, "run_id": self.run_id,
                                      "bindings": bindings, "rendered_report_sha": report_sha,
                                      "diff_trees": git_tree.diff_trees}
