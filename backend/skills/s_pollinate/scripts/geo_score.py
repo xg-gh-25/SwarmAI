@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pollinate GEO Signal Stack Scorer — AI engine discoverability gate.
+"""Pollinate GEO Signal Stack Scorer — AI engine discoverability signals.
 
 Scores article/narrative content on 4 pillars for Generative Engine Optimization.
 Based on Princeton KDD 2024 GEO paper + nowork-studio/toprank methodology.
@@ -14,21 +14,14 @@ Usage:
     python geo_score.py /path/to/article.md --json
     python geo_score.py /path/to/article.md
 
-Exit codes:
-    0 = score >= 60 (pass threshold)
-    1 = score < 60 (fail)
-
-Score range: 0-100.
-Pass threshold: 60 (configurable via --threshold).
+Score range: 0-100. The score and the warnings inform a rewrite; there is no pass line.
+Exit code 0 once the file was scored, 1 when it does not exist.
 """
 import argparse
 import json
 import re
 import sys
 from pathlib import Path
-
-# Default pass threshold
-DEFAULT_THRESHOLD = 60
 
 # Anti-pattern openers that signal generic AI slop
 GENERIC_OPENERS = [
@@ -301,11 +294,11 @@ def detect_anti_patterns(text: str) -> list[str]:
     return warnings
 
 
-def score_content(file_path: Path, threshold: int = DEFAULT_THRESHOLD) -> dict:
+def score_content(file_path: Path) -> dict:
     """Score content file on GEO Signal Stack.
 
     Returns:
-        Dict with total_score, pass, pillars, warnings.
+        Dict with total_score, pillars, warnings.
     """
     text = file_path.read_text(encoding="utf-8")
     lines = text.split("\n")
@@ -330,8 +323,6 @@ def score_content(file_path: Path, threshold: int = DEFAULT_THRESHOLD) -> dict:
 
     return {
         "total_score": total_score,
-        "pass": total_score >= threshold,
-        "threshold": threshold,
         "pillars": {
             "evidence_density": evidence,
             "structure_position": structure,
@@ -346,12 +337,10 @@ def main():
     parser = argparse.ArgumentParser(description="GEO Signal Stack Scorer")
     parser.add_argument("file", type=Path, help="Path to article/narrative file")
     parser.add_argument("--json", action="store_true", help="Output JSON format")
-    parser.add_argument("--threshold", type=int, default=DEFAULT_THRESHOLD,
-                        help=f"Pass threshold (default: {DEFAULT_THRESHOLD})")
     args = parser.parse_args()
 
     if not args.file.exists():
-        result = {"total_score": 0, "pass": False, "error": f"File not found: {args.file}",
+        result = {"total_score": 0, "error": f"File not found: {args.file}",
                   "pillars": {}, "warnings": []}
         if args.json:
             print(json.dumps(result))
@@ -359,13 +348,12 @@ def main():
             print(f"ERROR: {args.file} not found")
         sys.exit(1)
 
-    result = score_content(args.file, args.threshold)
+    result = score_content(args.file)
 
     if args.json:
         print(json.dumps(result, indent=2))
     else:
-        print(f"  GEO Score: {result['total_score']}/100 ({'PASS' if result['pass'] else 'FAIL'})")
-        print(f"  Threshold: {result['threshold']}")
+        print(f"  GEO Score: {result['total_score']}/100")
         print()
         for name, pillar in result["pillars"].items():
             print(f"  {name}: {pillar['score']}/100")
@@ -374,7 +362,7 @@ def main():
             for w in result["warnings"]:
                 print(f"  ⚠️  {w}")
 
-    sys.exit(0 if result["pass"] else 1)
+    sys.exit(0)
 
 
 if __name__ == "__main__":

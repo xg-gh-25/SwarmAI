@@ -128,12 +128,10 @@ class TestScoreRanges:
     def test_high_quality_above_60(self, tmp_path):
         result = run_scorer(HIGH_QUALITY_ARTICLE, tmp_path)
         assert result["total_score"] >= 60
-        assert result["pass"] is True
 
     def test_low_quality_below_40(self, tmp_path):
         result = run_scorer(LOW_QUALITY_ARTICLE, tmp_path)
         assert result["total_score"] < 40
-        assert result["pass"] is False
 
     def test_medium_quality_in_range(self, tmp_path):
         result = run_scorer(MEDIUM_QUALITY_ARTICLE, tmp_path)
@@ -198,27 +196,26 @@ class TestOutputFormat:
     def test_json_structure(self, tmp_path):
         result = run_scorer(HIGH_QUALITY_ARTICLE, tmp_path)
         assert "total_score" in result
-        assert "pass" in result
         assert "pillars" in result
         assert "warnings" in result
+        assert "pass" not in result and "threshold" not in result  # no pass line
         assert isinstance(result["total_score"], (int, float))
-        assert isinstance(result["pass"], bool)
         assert 0 <= result["total_score"] <= 100
 
-    def test_exit_code_0_on_pass(self, tmp_path):
-        content_file = tmp_path / "article.md"
-        content_file.write_text(HIGH_QUALITY_ARTICLE, encoding="utf-8")
-        result = subprocess.run(
-            [sys.executable, str(SCRIPT_PATH), str(content_file), "--json"],
-            capture_output=True, text=True, timeout=30,
-        )
-        assert result.returncode == 0
+    def test_exit_code_0_for_any_score(self, tmp_path):
+        # A low score is information for the rewrite, not a failed check.
+        for article in (HIGH_QUALITY_ARTICLE, LOW_QUALITY_ARTICLE):
+            content_file = tmp_path / "article.md"
+            content_file.write_text(article, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT_PATH), str(content_file), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            assert result.returncode == 0
 
-    def test_exit_code_1_on_fail(self, tmp_path):
-        content_file = tmp_path / "article.md"
-        content_file.write_text(LOW_QUALITY_ARTICLE, encoding="utf-8")
+    def test_exit_code_1_on_missing_file(self, tmp_path):
         result = subprocess.run(
-            [sys.executable, str(SCRIPT_PATH), str(content_file), "--json"],
+            [sys.executable, str(SCRIPT_PATH), str(tmp_path / "missing.md"), "--json"],
             capture_output=True, text=True, timeout=30,
         )
         assert result.returncode == 1
