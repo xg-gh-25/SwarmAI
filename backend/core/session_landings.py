@@ -34,8 +34,13 @@ moves, so a session-wide value would replace ``checkout: moving from`` (``git ch
 ``commit`` / ``rebase (pick)`` words commit_coverage reads. A landing command sets its
 own value (``stamp``), so its move carries the ``swarm-land`` stamp whatever the shell has.
 
-Public: ``stamp``, ``commit_action``, ``Deadline``, ``read_turn``, ``read_repo``,
-``read_session``, ``landed_path``, ``TURN_CAP``, ``CANVAS_CAP``.
+A Hive return-land (core/hive_return) stamps ``swarm-land hive/<dispatch id> ...`` the
+same way. ``run_landing`` reads the run or dispatch of a pipeline or Hive landing stamp
+(with a session key or ``none``) for the readers that need it when the landed commits
+carry no ``Agent-Run`` / ``Hive-Dispatch`` trailer (core/repo_attribution).
+
+Public: ``stamp``, ``commit_action``, ``run_landing``, ``Deadline``, ``read_turn``,
+``read_repo``, ``read_session``, ``landed_path``, ``TURN_CAP``, ``CANVAS_CAP``.
 """
 from __future__ import annotations
 
@@ -55,6 +60,14 @@ MAX_SUBJECTS = 10
 _STAMP = re.compile(
     r"^swarm-land ((?:session|run)/[A-Za-z0-9._/-]+) session=([0-9a-f]{12}) "
     r"turn=([0-9a-f]{32}|none) onto=([0-9a-f]{40}): Fast-forward$")
+#: the stamp of a landing an agent run made: a pipeline run's (``run/<run id>``, written
+#: with ``stamp``) or a Hive return-land's (``hive/<dispatch id>``, hive_return), with a
+#: session key or ``none``. ship_ledger and commit_coverage read the run or dispatch from
+#: it where the landed commits carry no Agent-Run / Hive-Dispatch trailer (a repository
+#: whose Brain turned attribution off: core/repo_attribution)
+_RUN_STAMP = re.compile(
+    r"^swarm-land (run|hive)/([A-Za-z0-9._-]+) session=(?:[0-9a-f]{12}|none) "
+    r"turn=(?:[0-9a-f]{32}|none) onto=([0-9a-f]{40}): Fast-forward$")
 #: a branch move git made under ``commit_action``'s ``GIT_REFLOG_ACTION``; git adds
 #: ``: <subject>`` (a commit), ``: Fast-forward`` (a merge) or `` (<step>)`` (a rebase)
 _COMMIT = re.compile(r"^swarm-commit session=([0-9a-f]{12})(?=[ :(]|$)")
@@ -77,6 +90,14 @@ def stamp(branch: str, onto: str) -> str:
     with: the record ``read_turn`` / ``read_session`` read back (``_STAMP``)."""
     key, turn = attribution()
     return f"swarm-land {branch} session={key} turn={turn} onto={onto}"
+
+
+def run_landing(message: str) -> "tuple[str, str, str] | None":
+    """(``"run"`` | ``"hive"``, the run or dispatch id, the commit it landed onto) of a
+    reflog *message* that is an agent run's landing stamp (``_RUN_STAMP``), else None.
+    The id is only shaped here; a caller checks it against its own id pattern."""
+    m = _RUN_STAMP.match(message or "")
+    return (m.group(1), m.group(2), m.group(3)) if m else None
 
 
 def commit_action(session_id: str) -> str:

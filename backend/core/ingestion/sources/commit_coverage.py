@@ -23,10 +23,21 @@ a model:
   before landing brings others' commits into the range). The trailer alone is not enough: a collaborator's commit pulled into the
   repository carries it too, and was reviewed into their Brain, not this one (pull,
   fetch, merge and cherry-pick entries never count).
-- **hive** — the commit carries a ``Hive-Dispatch`` trailer (``hive_return.dispatch_trailer``)
-  naming a dispatch this machine logged under the Project Agent of the commit's own Brain
-  (the project S4 extracts for): its lessons come back there. A dispatch with no Project
-  Agent, one for another Brain, or one this machine never made, is not covered.
+- **hive** — the commit carries a ``Hive-Dispatch`` trailer (``hive_return.dispatch_trailer``),
+  or lies in the range of a Hive return-land's reflog stamp (``swarm-land hive/<id>``,
+  ``session_landings.run_landing``: a repository whose Brain turned attribution off lands
+  without the trailer), naming a dispatch this machine logged under the Project Agent of
+  the commit's own Brain (the project S4 extracts for): its lessons come back there. A
+  dispatch with no Project Agent, one for another Brain, or one this machine never made,
+  is not covered.
+
+**Attribution off** (core/repo_attribution: the repository's Brain says
+``attribution: none``): its sessions' commits carry no Swarm co-author line, so the
+session rule there takes a commit the reflog shows was made here (the same commit /
+rebase entries and session landing ranges) without the trailer. The trade-off: in such a
+repository a commit the person made by hand in this checkout is treated as covered too,
+and S4 does not extract it. Reflogs never leave the machine, so nothing of this reaches
+the remote.
 
 Anything that cannot be read (not a git checkout, a git call that fails or times out, an
 unreadable dispatch log) covers nothing: S4 then extracts the commit as it always did.
@@ -96,18 +107,22 @@ def _trailers(repo: Path, shas: list[str]) -> dict[str, tuple[set[str], set[str]
     return rows
 
 
-def _made_here(repo: Path, since: int) -> set[str] | None:
-    """Ids this repository's reflogs show were made here: by a commit or rebase entry,
-    or inside the range of a SwarmAI session's landing stamp recorded at or after
-    *since* (a landing comes after the commits it lands), less the commits a
+def _made_here(repo: Path, since: int) -> tuple[set[str], dict[str, set[str]]] | None:
+    """(ids this repository's reflogs show were made here: by a commit or rebase entry,
+    or inside the range of a SwarmAI session's landing stamp; {id: dispatch ids} of the
+    commits inside the range of a Hive return-land's stamp), each stamp recorded at or
+    after *since* (a landing comes after the commits it lands), less the commits a
     remote-tracking ref already held when that landing was made. None when unreadable."""
-    from core.session_landings import _STAMP
+    from core.session_landings import _STAMP, run_landing
+    from core.swarm_out_results import DISPATCH_ID_RE
     out = _git(repo, "log", "-g", "--all", "--date=unix",
                f"--format=%H{_US}%gD{_US}%gs%x00")
     if out is None:
         return None
     made: set[str] = set()
+    hive: dict[str, set[str]] = {}
     ranges: set[tuple[str, str, int | None]] = set()
+    hive_ranges: set[tuple[str, str, int | None, str]] = set()
     fetched: list[tuple[int, str]] = []     # (when, tip) of every remote-tracking update
     for record in out.split(_END):
         parts = record.strip("\n").split(_US, 2)
@@ -122,16 +137,27 @@ def _made_here(repo: Path, since: int) -> set[str] | None:
         if _MADE_HERE.match(subject):
             made.add(new)
             continue
+        if when is not None and when < since:
+            continue
         stamp = _STAMP.match(subject)
-        if stamp and (when is None or when >= since):
+        if stamp:
             ranges.add((stamp.group(4), new, when))
-    for onto, new, when in ranges:
+            continue
+        landed = run_landing(subject)
+        if landed and landed[0] == "hive" and DISPATCH_ID_RE.fullmatch(landed[1]):
+            hive_ranges.add((landed[2], new, when, landed[1]))
+
+    def commits(onto: str, new: str, when: int | None) -> list[str]:
         before = {tip for at, tip in fetched if when is not None and at <= when}
         landed = _git(repo, "rev-list", "--stdin",
                       stdin="".join([f"{onto}..{new}\n", *(f"^{tip}\n" for tip in sorted(before))]))
-        if landed is not None:
-            made.update(sha for sha in landed.split() if _SHA.fullmatch(sha))
-    return made
+        return [sha for sha in (landed or "").split() if _SHA.fullmatch(sha)]
+    for onto, new, when in ranges:
+        made.update(commits(onto, new, when))
+    for onto, new, when, dispatch in hive_ranges:
+        for sha in commits(onto, new, when):
+            hive.setdefault(sha, set()).add(dispatch)
+    return made, hive
 
 
 def _project_agent_dispatches() -> dict[str, str]:
@@ -161,16 +187,23 @@ def covered(repository: str | os.PathLike[str], shas: Iterable[str],
     rows = _trailers(repo, wanted)
     if not rows:
         return {}
+    from core.repo_attribution import attribution_off
+    swarm = _attribution()
+    # attribution off: the sessions there write no co-author line, and the landings no
+    # Hive-Dispatch trailer (module doc, trade-off)
+    off = attribution_off(repo)
+    signed = [sha for sha, (authors, _d, _t) in rows.items() if off or swarm in authors]
+    # the reflog, read once for every row: the session rule's evidence and the Hive
+    # landing stamps (a stamp-only landing made while attribution was off still counts
+    # once it is back on)
+    got = _made_here(repo, since=min(t for _a, _d, t in rows.values()))
+    made, stamped = got if got is not None else (set(), {})
     out: dict[str, str] = {}
-    hive = [sha for sha, (_a, dispatches, _t) in rows.items() if dispatches]
+    dispatches = {sha: d | stamped.get(sha, set()) for sha, (_a, d, _t) in rows.items()}
+    hive = [sha for sha, d in dispatches.items() if d]
     if hive:
         agents = _project_agent_dispatches()
         out.update({sha: "hive" for sha in hive
-                    if any(d in agents and project in (None, agents[d]) for d in rows[sha][1])})
-    swarm = _attribution()
-    signed = [sha for sha, (authors, _d, _t) in rows.items()
-              if sha not in out and swarm in authors]
-    if signed:
-        made = _made_here(repo, since=min(rows[sha][2] for sha in signed))
-        out.update({sha: "session" for sha in signed if made and sha in made})
+                    if any(d in agents and project in (None, agents[d]) for d in dispatches[sha])})
+    out.update({sha: "session" for sha in signed if sha not in out and sha in made})
     return out

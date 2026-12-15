@@ -305,3 +305,56 @@ def test_every_uncovered_commit_reaches_the_extractor_whole(tmp_path, quiet):
     s4_code.extract_commits(rows, run_landed_commits=set())
     sent = "".join(call[0][2] for call in calls)
     assert all(row["record"] in sent for row in rows)
+
+
+# ── a Brain that turned attribution off (core/repo_attribution) ───────────────────────
+
+def _quiet_brain(tmp_path, monkeypatch, repo: Path) -> None:
+    """A workspace whose Brain binds *repo* with ``attribution: none``."""
+    import yaml
+    ws = tmp_path / "ws"
+    (ws / "Projects" / "Quiet").mkdir(parents=True)
+    (ws / "Projects" / "Quiet" / "bindings.yaml").write_text(yaml.safe_dump({
+        "attribution": "none",
+        "bindings": [{"repo": repo.name, "kind": "external", "clone": "https://example.com/r.git",
+                      "worktree": str(repo),
+                      "delivery_contract": {"remote_kind": "github-pr", "branch": "main",
+                                            "review_path": "github-pr", "auto_send": "manual-push"}}]}))
+    monkeypatch.setattr("core.project_registry.get_swarmws", lambda: ws)
+
+
+def test_attribution_off_covers_a_commit_made_here_without_the_trailer(tmp_path, quiet, monkeypatch):
+    quiet_repo = _repo(tmp_path / "quiet")
+    made = _head(_commit(quiet_repo, "a.py", "a", "a session's change, no trailer"))
+    other = _repo(tmp_path / "other")
+    elsewhere = _head(_commit(other, "a.py", "a", "a change, no trailer"))
+    _quiet_brain(tmp_path, monkeypatch, quiet_repo)
+    assert commit_coverage.covered(quiet_repo, [made]) == {made: "session"}
+    # another repository keeps the existing rule: no trailer, not covered
+    assert commit_coverage.covered(other, [elsewhere]) == {}
+    # a commit only pulled in (no commit entry here) is still not covered
+    upstream = _repo(tmp_path / "upstream")
+    theirs = _head(_commit(upstream, "t.py", "t", "a collaborator's change"))
+    _git(quiet_repo, "fetch", "-q", str(upstream), "main")
+    _git(quiet_repo, "merge", "-q", "--no-edit", "--allow-unrelated-histories", "FETCH_HEAD")
+    assert commit_coverage.covered(quiet_repo, [theirs]) == {}
+
+
+def test_hive_coverage_from_the_landing_stamp(tmp_path, monkeypatch):
+    from core import swarm_out
+    repo = _repo(tmp_path / "r")
+    # a Hive landing in such a repository: commit-tree, no Hive-Dispatch trailer, and
+    # the return-land's reflog stamp naming the dispatch
+    tree = _git(repo, "rev-parse", "HEAD^{tree}")
+    onto = _head(repo)
+    sha = _git(repo, "commit-tree", tree, "-p", "HEAD", "-m", "fix the signer")
+    _git(repo, "merge", "--ff-only", "-q", sha, env={
+        "GIT_REFLOG_ACTION": f"swarm-land hive/{DISPATCH} session=none turn=none onto={onto}"})
+    monkeypatch.setattr(swarm_out, "_read_log",
+                        lambda: [{"dispatch_id": DISPATCH, "project_agent": {"brain": "Quiet"}}])
+    # attribution back on (no Brain says none): the landing made without the trailer
+    # is still covered from its stamp
+    assert commit_coverage.covered(repo, [sha], "Quiet") == {sha: "hive"}
+    _quiet_brain(tmp_path, monkeypatch, repo)
+    assert commit_coverage.covered(repo, [sha], "Quiet") == {sha: "hive"}
+    assert commit_coverage.covered(repo, [sha], "OtherBrain") == {}

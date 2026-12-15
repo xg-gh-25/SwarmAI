@@ -244,6 +244,30 @@ def test_copied_trailers_stay_outside(tmp_path, monkeypatch, owners):
     assert got == [outside, outside, outside, _session(KEY)]
 
 
+def test_landings_without_trailers_keep_their_owner_from_the_stamp(tmp_path, owners):
+    """A repository whose Brain turned attribution off (core/repo_attribution) lands with
+    no Hive-Dispatch / Agent-Run trailer: the local reflog stamp names the owner."""
+    repo = _repo(tmp_path / "r")
+    onto = _head(repo)
+    _side(repo, "h", ("a", "a hive change"))
+    _ff(repo, "h", f"swarm-land hive/{DISPATCH} session=none turn=none onto={onto}")
+    onto = _head(repo)
+    _side(repo, "r", ("b", "a run change"))
+    _ff(repo, "r", f"swarm-land run/{RUN} session=none turn=none onto={onto}")
+    # a pulled commit with a copied trailer and no stamp stays outside (existing rule)
+    _side(repo, "contrib", ("p", f"contributed\n\nHive-Dispatch: {DISPATCH}\nAgent-Run: {RUN}"))
+    _g(repo, "merge", "-q", "--ff-only", "contrib", env={"GIT_REFLOG_ACTION": "pull"})
+    # a stamp naming no valid id is no owner
+    onto = _head(repo)
+    _side(repo, "x", ("x", "x"))
+    _ff(repo, "x", f"swarm-land hive/not-an-id session=none turn=none onto={onto}")
+    got = [lg["owner"] for lg in ship_ledger.read_landings(repo, "main")]
+    outside = {"kind": "outside", "id": None, "session": None}
+    assert got == [{"kind": "dispatch", "id": DISPATCH, "session": asi.session_key(HIVE_OWNER)},
+                   {"kind": "run", "id": RUN, "session": asi.session_key(RUN_OWNER)},
+                   outside, outside]
+
+
 def _session(key):
     return {"kind": "session", "id": key, "session": key}
 

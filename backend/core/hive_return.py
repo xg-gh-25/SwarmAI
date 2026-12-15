@@ -100,7 +100,9 @@ merges the reviewed change (``base..tip``; for a later turn of the same run, wha
 after the tip that landed) onto the run's branch from objects only (no working tree, no
 hook, no filter), as one commit with a message this host writes (the Hive's commits stay at the ``refs/hive/`` ref),
 and fast-forwards the branch to it; the message ends with the repository's own landing
-trailer and ``Hive-Dispatch: <dispatch id>``. Paths under an ignored or linked directory of the
+trailer and ``Hive-Dispatch: <dispatch id>`` (in a repository whose Brain says
+``attribution: none``: the title, summary and Files only, no Hive wording and no
+``Hive-Dispatch``; the reflog stamp ``swarm-land hive/<id>`` still names the dispatch). Paths under an ignored or linked directory of the
 checkout are refused at prepare (git would write a file into a virtualenv), and the
 person-only paths (``PERSON_ONLY``) are protected in every repository. The dispatching
 session lands those too (whoever dispatched a run decides whether it lands), but only
@@ -1317,7 +1319,7 @@ SUMMARY_MAX = 4000
 
 def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: list,
                     protected: list, summary: Optional[str], mapped: Optional[dict] = None,
-                    reviewed: Optional[list] = None) -> str:
+                    reviewed: Optional[list] = None, attribution: bool = True) -> str:
     """The landed commit's message, written on this machine: the run's title, the summary
     the landing's reviewer wrote (what changed and why), and the files with their line
     counts as prepare computed them. The Hive's own commit messages are its text and are
@@ -1325,14 +1327,20 @@ def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: li
     (``base_mapped``: ``{from, to, differs, differs_total}``): the commits were replayed
     onto the equivalent of the base they built on, which this machine's branch rewrote;
     the message says so and names the paths where the two bases differ. *reviewed*: the
-    person-only files the dispatching session named as reviewed (``reviewed_refusal``)."""
-    msg = f"hive: {title}"
+    person-only files the dispatching session named as reviewed (``reviewed_refusal``).
+    *attribution* False (the repository's Brain says ``attribution: none``,
+    ``repo_attribution.attribution_off``): the title, the summary and the Files list only,
+    with no ``hive:`` prefix and no sentence naming the Hive, the dispatch or its ref; the
+    return state and the run's land entry still record the rest."""
+    msg = f"hive: {title}" if attribution else title
     if summary:
         msg += "\n\n" + summary
     rows = [f"  {f.get('path')} (+{f.get('added', 0)} -{f.get('deleted', 0)})"
             if isinstance(f.get("added"), int) else f"  {f.get('path')} (binary)" for f in files]
     if rows:
         msg += "\n\nFiles:\n" + "\n".join(rows)
+    if not attribution:
+        return msg
     msg += (f"\n\nThe commits of a Hive run ({hive}, dispatch {dispatch_id}), reviewed and "
             f"squashed on this machine. The Hive's own commits are at {ref}.")
     if isinstance(mapped, dict) and mapped.get("from") and mapped.get("to"):
@@ -1354,7 +1362,10 @@ def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: li
 
 def dispatch_trailer(dispatch_id: str) -> str:
     """The trailer line naming the Hive dispatch whose commits a landed commit carries,
-    so a reader of the history tells an agent run's commit from a person's."""
+    so a reader of the history tells an agent run's commit from a person's. Not written
+    in a repository whose Brain turned attribution off: the landing's reflog stamp
+    (``swarm-land hive/<id>``) names the dispatch there (``ship_ledger``,
+    ``commit_coverage``)."""
     return f"Hive-Dispatch: {dispatch_id}"
 
 
@@ -1450,16 +1461,21 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
         raise ReturnError("the commits change nothing on the branch now")
     from core.run_protocol.landing import LandingError, _ident_env, landing_settings, with_trailer
     row = swarm_out._log_row_of(dispatch_id)
-    title = " ".join(str(row.get("title") or "").split())[:72] or "a Hive run"
+    from core.repo_attribution import attribution_off
+    attribution = not attribution_off(repo)
+    title = " ".join(str(row.get("title") or "").split())[:72] \
+        or ("a Hive run" if attribution else "Land the reviewed change")
     msg = landing_message(title, row.get("hive"), dispatch_id, state.get("hive_ref") or state["ref"],
                           state["files"], sorted({*state["protected_files"], *held}), summary,
-                          state.get("base_mapped"), held if not allow_git_exec else None)
+                          state.get("base_mapped"), held if not allow_git_exec else None,
+                          attribution=attribution)
     try:   # the repository's own author and trailer ([landing] in .swarmai/pipeline.toml)
         settings = landing_settings(str(repo), branch)
     except LandingError as e:
         raise ReturnError(str(e)) from None
     c = subprocess.run(["git", *_SAFE, "commit-tree", tree, "-p", head, "-F", "-"], cwd=str(repo),
-                       input=with_trailer(msg, settings["trailer"], (dispatch_trailer(dispatch_id),)).encode(),
+                       input=with_trailer(msg, settings["trailer"],
+                                          (dispatch_trailer(dispatch_id),) if attribution else ()).encode(),
                        env={**os.environ, **_ident_env(settings["author"]), "LC_ALL": "C"},
                        capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
     new = c.stdout.decode().strip()

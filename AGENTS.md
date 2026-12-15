@@ -351,6 +351,12 @@ implementations in `security_hooks.py`). By category:
    (`scripts/session_worktree.py` create / land / remove, under `<worktree base>/session-worktrees`,
    `core/worktree_base.py`);
    inject-only, once per session per repo (`core/shared_checkout.py`, design §3.8).
+   `attribution_commit_check` (PostToolUse, Bash): in a repo whose Brain's `bindings.yaml`
+   says `attribution: none`, a commit that HEAD's reflog shows was just made and that carries
+   the Swarm co-author line, the SwarmAI footer, `Hive-Dispatch` or `Agent-Run` gets a note to
+   amend it; inject-only, fails open (`core/repo_attribution.py`). The same repos get one
+   line in the `repo_guidance` block, and their Hive and pipeline landings carry no Hive
+   wording or trailers.
 
 Every PreToolUse deny / ask is recorded by `HookRegistry.register` (not by the gate) in
 `~/.swarm-ai/logs/gate_decisions.jsonl`, with the full tool input; `dangerous_command_gate`, which

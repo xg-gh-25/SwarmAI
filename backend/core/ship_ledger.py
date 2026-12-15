@@ -10,9 +10,11 @@ onto..new`` (a merge commit is one commit of its landing; what it merged in is n
    parsed by its ``_STAMP``) with a real session key; ``session=none`` does not match;
 2. a ``Hive-Dispatch: <id>`` trailer on the landing's commits (``core/hive_return``) →
    the session that answers for that dispatch (``swarm_out._log_row_of`` +
-   ``swarm_run.owner_of``);
+   ``swarm_run.owner_of``); with no ``Hive-Dispatch`` trailer on any of them, the
+   dispatch the stamp ``swarm-land hive/<id>`` names;
 3. an ``Agent-Run: <id>`` trailer (``core/run_protocol/landing.run_trailer``) → that
-   pipeline run's owner session (``swarm_run.lead``);
+   pipeline run's owner session (``swarm_run.lead``); with no ``Agent-Run`` trailer on
+   any of them, the run the stamp ``swarm-land run/<id>`` names;
 4. ``swarm-commit session=<key>`` in the reflog message: a commit made under
    ``session_landings.commit_action``'s ``GIT_REFLOG_ACTION``. The reader is ready; no
    session sets it yet (the session_landings module doc says why), so a direct commit
@@ -24,7 +26,10 @@ onto..new`` (a merge commit is one commit of its landing; what it merged in is n
 ``Hive-Dispatch`` line), so 2 and 3 count only on a move this machine's landing code
 made for that same id: its reflog message starts ``swarm-land hive/<id> `` (return-land)
 or ``swarm-land run/<id> `` (a pipeline run's landing). A pull, a merge or a commit
-carrying such a trailer is outside.
+carrying such a trailer is outside, and so is a landing stamped for one id whose commits
+name another. A repository whose Brain turned attribution off (core/repo_attribution)
+lands without the trailers: there the stamp alone names the owner
+(``session_landings.run_landing``). The reflog is local: it never leaves this machine.
 
 ``session`` is always the 12-hex session key
 (``core.app_session_id.session_key``), the one form a stamp carries; ``id`` is the
@@ -294,10 +299,19 @@ def _owner(message: str, commits: "list[tuple[str, str, list, list]]") -> Owner:
         for did in dispatches:
             if DISPATCH_ID_RE.fullmatch(did) and message.startswith(f"swarm-land hive/{did} "):
                 return {"kind": "dispatch", "id": did, "session": _dispatch_session(did)}
+    # no trailer of that kind at all (a repo with attribution off): the stamp names it
+    from core.session_landings import run_landing
+    landed = run_landing(message)
+    if landed and landed[0] == "hive" and DISPATCH_ID_RE.fullmatch(landed[1]) \
+            and not any(d for _s, _p, d, _r in commits):
+        return {"kind": "dispatch", "id": landed[1], "session": _dispatch_session(landed[1])}
     for _sha, _p, _d, runs in commits:
         for rid in runs:
             if RUN_ID_RE.fullmatch(rid) and message.startswith(f"swarm-land run/{rid} "):
                 return {"kind": "run", "id": rid, "session": _run_session(rid)}
+    if landed and landed[0] == "run" and RUN_ID_RE.fullmatch(landed[1]) \
+            and not any(r for _s, _p, _d, r in commits):
+        return {"kind": "run", "id": landed[1], "session": _run_session(landed[1])}
     m = _COMMIT.match(message)
     if m:
         return _session_owner(m.group(1))

@@ -352,7 +352,9 @@ _TRAILER_LINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*: \S")
 
 def run_trailer(run_id: str) -> str:
     """The trailer line naming the pipeline run that landed a commit, so a reader of the
-    history tells an agent run's commit from a person's."""
+    history tells an agent run's commit from a person's. Not written in a repository whose
+    Brain turned attribution off (``repo_attribution.attribution_off``): the landing's
+    reflog stamp (``swarm-land run/<id>``) names the run there (``ship_ledger``)."""
     return f"Agent-Run: {run_id}"
 
 
@@ -397,8 +399,11 @@ def _row_settings(row: Mapping[str, Any]) -> dict:
     Every plan row carries author and trailer (written at its first landing attempt); a
     row without them is from a pipeline this one does not read (no old-run
     compatibility, design usable-by-anyone r16) → LandingError. ``run_trailer`` (the
-    ``Agent-Run`` line) is on every row written since it existed; a row written before
-    lands with the message it froze, without it."""
+    ``Agent-Run`` line) is on every row written since it existed, except a repo whose
+    Brain turned attribution off; a row without it lands with the message it froze,
+    without the line. A row is frozen at the run's first landing attempt and kept as it
+    is (its ``message_sha`` is how a retry adopts a commit a crash already landed), so a
+    Brain's ``attribution`` changed after that attempt applies from the next run."""
     author = row.get("author") if isinstance(row, Mapping) else None
     trailer = row.get("trailer") if isinstance(row, Mapping) else None
     if not isinstance(author, str) or not author or not isinstance(trailer, str):
@@ -676,8 +681,12 @@ def commit_repos(
         if isinstance(prior, Mapping):
             settings = _row_settings(prior)
         else:
-            settings = {**landing_settings(integration_roots[name], bases[name]),
-                        "run_trailer": run_trailer(run_id)}
+            settings = landing_settings(integration_roots[name], bases[name])
+            # no Agent-Run line where the repo's Brain turned attribution off
+            # (repo_attribution); its reflog stamp swarm-land run/<id> names the run
+            from core.repo_attribution import attribution_off
+            if not attribution_off(integration_roots[name]):
+                settings["run_trailer"] = run_trailer(run_id)
         row = {"base": bases[name],
                "delivery_tree": bindings[name]["delivery_tree"],
                "branch": _branch(integration_roots[name], (branches or {}).get(name)),

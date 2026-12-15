@@ -792,6 +792,18 @@ async def build_hooks(
             "repo_guidance_pre", matcher="Write|Edit|MultiEdit|NotebookEdit",
         )
 
+    # ── attribution off (design 2026-12-15-brain-attribution-off §4) ──
+    # Inject-only, never a deny: after a Bash `git commit` in a repository whose Brain
+    # says `attribution: none`, a HEAD carrying the Swarm co-author line, the SwarmAI
+    # footer, Hive-Dispatch or Agent-Run gets a note to amend it (core/repo_attribution).
+    # Bounds itself (3s) and fails open.
+    if session_context is not None:
+        from core.repo_attribution import create_commit_check
+        registry.register(
+            "PostToolUse", create_commit_check(session_context),
+            "attribution_commit_check", matcher="Bash",
+        )
+
     # ── shared checkout (design 2026-10-24-swarmai-usable-by-anyone §3.8) ──
     # Inject-only, never a deny: the first time this session works in a repo where
     # ANOTHER live session has uncommitted files it wrote, a note names them and the

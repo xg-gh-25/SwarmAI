@@ -8,7 +8,8 @@ tree diffs (core/session_changes.tree_diff) and the terminal's working repo chec
 Read-only (``GIT_OPTIONAL_LOCKS=0``), bounded by GIT_TIMEOUT_S. Blocking: run it in
 an executor pool.
 
-Public: ``allowed_roots``, ``repo_identities``, ``authorized_root``, ``RepoChangesError``.
+Public: ``allowed_roots``, ``repo_identities``, ``authorized_root``, ``attribution_off_roots``,
+``RepoChangesError``.
 """
 from __future__ import annotations
 
@@ -48,9 +49,25 @@ def bound_projects() -> dict[str, str]:
     return {root: project for root, (_name, project) in _bindings().items()}
 
 
+def attribution_off_roots() -> set[str]:
+    """Realpath roots of the bound code repos with a checkout on disk whose Brain's
+    ``bindings.yaml`` says ``attribution: none`` (any Brain binding the repo with it)."""
+    return {root for project, doc in _docs() if doc.attribution == "none"
+            for root, _name in _roots(doc)}
+
+
 def _bindings() -> dict[str, tuple[str, str]]:
     """{realpath root: (repo name, project)} from every Projects/<P>/bindings.yaml —
     the project is the one whose bindings name the repo, not a name match."""
+    out: dict[str, tuple[str, str]] = {}
+    for project, doc in _docs():
+        for real, name in _roots(doc):
+            out.setdefault(real, (name, project))
+    return out
+
+
+def _docs():
+    """(project, BindingsDoc) of every readable Projects/<P>/bindings.yaml, by name."""
     try:
         from core.ddd_bindings import load_bindings
         from core.project_registry import get_swarmws
@@ -58,8 +75,7 @@ def _bindings() -> dict[str, tuple[str, str]]:
         names = sorted(os.listdir(projects))
     except Exception as exc:  # noqa: BLE001 — no workspace = no rows
         logger.debug("repo_changes: bindings unavailable: %s", exc)
-        return {}
-    out: dict[str, tuple[str, str]] = {}
+        return
     for project in names:
         path = os.path.join(projects, project, "bindings.yaml")
         if not os.path.isfile(path):
@@ -69,13 +85,19 @@ def _bindings() -> dict[str, tuple[str, str]]:
         except Exception as exc:  # noqa: BLE001 — one bad project never hides the others
             logger.warning("repo_changes: %s unreadable, skipped: %s", path, exc)
             continue
-        for b in doc.bindings:
-            wt = getattr(b, "worktree", None)
-            if not wt:
-                continue
-            real = os.path.realpath(os.path.expanduser(wt))
-            if os.path.isdir(real):
-                out.setdefault(real, (b.repo, project))
+        yield project, doc
+
+
+def _roots(doc) -> list[tuple[str, str]]:
+    """(realpath root, repo name) of *doc*'s bindings with a checkout on disk."""
+    out = []
+    for b in doc.bindings:
+        wt = getattr(b, "worktree", None)
+        if not wt:
+            continue
+        real = os.path.realpath(os.path.expanduser(wt))
+        if os.path.isdir(real):
+            out.append((real, b.repo))
     return out
 
 

@@ -1030,6 +1030,48 @@ def test_the_landed_commit_names_its_dispatch(world, monkeypatch):
     assert git(world["host"], "rev-list", "--count", f"{before}..main") == "1"
 
 
+def _attribution_off(w) -> None:
+    """The Brain binding the host checkout says ``attribution: none``."""
+    path = w["tmp"] / "ws" / "Projects" / "Lib" / "bindings.yaml"
+    doc = yaml.safe_load(path.read_text())
+    doc["attribution"] = "none"
+    path.write_text(yaml.safe_dump(doc))
+
+
+def test_landing_message_without_attribution_names_no_hive():
+    from core import hive_return
+    files = [{"path": "src/a.py", "added": 1, "deleted": 1}]
+    kw = dict(protected=["scripts/x.sh"], summary="Fix the signer.",
+              mapped={"from": "a" * 40, "to": "b" * 40, "differs": []}, reviewed=["scripts/x.sh"])
+    plain = hive_return.landing_message("fix the signer", "explorer", DID, f"refs/hive/{DID}/k", files,
+                                        attribution=False, **kw)
+    assert plain == "fix the signer\n\nFix the signer.\n\nFiles:\n  src/a.py (+1 -1)"
+    for word in ("hive", "Hive", DID, "refs/", "dispatch", "explorer"):
+        assert word not in plain
+    # unchanged for every other repository
+    full = hive_return.landing_message("fix the signer", "explorer", DID, f"refs/hive/{DID}/k", files, **kw)
+    assert full.startswith("hive: fix the signer") and f"dispatch {DID}" in full
+
+
+def test_the_landed_commit_carries_no_hive_attribution_when_its_brain_turned_it_off(world, monkeypatch):
+    from core import hive_return
+    _attribution_off(world)
+    _no_network(monkeypatch, world)
+    _commit(world["hive"], "src/a.py", "a = 3\n", "fix")
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    before = git(world["host"], "rev-parse", "main")
+    hive_return.land(DID, st["key"], st["tip"], summary="Fix the signer.")
+    msg = git(world["host"], "log", "-1", "--format=%B", "main")
+    assert msg.startswith("fix the signer\n\nFix the signer.\n\nFiles:\n")
+    for word in ("hive", "Hive", DID, "refs/", "Hive-Dispatch"):
+        assert word not in msg
+    assert git(world["host"], "rev-list", "--count", f"{before}..main") == "1"
+    # the local reflog stamp still names the dispatch (ship_ledger, commit_coverage)
+    stamp = git(world["host"], "reflog", "-1", "--format=%gs", "main")
+    assert stamp.startswith(f"swarm-land hive/{DID} ")
+
+
 # ── a branch rewritten after the dispatch ────────────────────────────────────
 
 def _rewritten(w, *, hive_file: str = "src/a.py", hive_text: str = "a = 2\n") -> dict:

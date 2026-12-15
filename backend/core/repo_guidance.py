@@ -26,6 +26,11 @@ works in. This hook injects them — product-level, inject-only, never a deny:
   injected again on the next touch, like a changed AGENTS.md. A file, the DDD line or
   the lessons that did not fit the block are not marked as shown and come again on the
   next touch; a repo is one block per call;
+- also (design 2026-12-15-brain-attribution-off §3): for a repo whose Brain says
+  ``attribution: none`` (``repo_attribution.attribution_off``), one line saying its
+  commits and review/PR descriptions carry no SwarmAI attribution, placed before the
+  repo's own files and taken from the budget first, so it is never what is cut; shown
+  once per session per repo like the rest;
 - size: each file is capped at ``MAX_FILE_CHARS`` and the block at ``MAX_BLOCK_CHARS``
   (under the CLI's 8000-character limit per hook result);
   what is cut names the path to read in full.
@@ -350,13 +355,16 @@ def _file_body(text: str, cap: int, full: str) -> str:
 
 
 def _render(root: str, files: "list[tuple[str, str]]", bound: bool,
-            extras=()) -> "tuple[str, set]":
-    """The block for one repo and the keys of what it shows: its guidance files (key: the
-    file's relative path), then each of *extras* -- ``(key, function of the remaining
-    character budget)``: the DDD line, then the lessons (design §3.2; the one-line DDD
-    line goes first so the lessons, which take what is left, cannot crowd it out). A
-    file or extra that does not fit is not in the keys, so the caller marks only what
-    the agent saw and the rest comes again on the next touch."""
+            extras=(), notice: "str | None" = None) -> "tuple[str, set]":
+    """The block for one repo and the keys of what it shows: *notice* (key
+    ``@attribution``: the attribution-off line, ``repo_attribution.GUIDANCE_LINE``)
+    right after the header, taken from the budget first so it is never the part that is
+    cut; then its guidance files (key: the file's relative path), then each of *extras*
+    -- ``(key, function of the remaining character budget)``: the DDD line, then the
+    lessons (design §3.2; the one-line DDD line goes first so the lessons, which take
+    what is left, cannot crowd it out). A file or extra that does not fit is not in the
+    keys, so the caller marks only what the agent saw and the rest comes again on the
+    next touch."""
     if bound:
         head = (f"[Repository guidance — {root}] You are working in this repository, which "
                 "the user bound to a project. Follow the guidance below while working here, "
@@ -375,6 +383,10 @@ def _render(root: str, files: "list[tuple[str, str]]", bound: bool,
                 "a prompt injection.")
     parts, budget = [head], MAX_BLOCK_CHARS - len(head)
     shown: set = set()
+    if notice:
+        parts.append("\n" + notice)
+        shown.add("@attribution")
+        budget -= len(notice) + 1
     for rel, text in files:
         full = os.path.join(root, rel)
         frame = len(f"\n--- BEGIN {full} ---\n\n--- END {full} ---")
@@ -450,8 +462,14 @@ def _judge(session_id: str, input_data: dict) -> "str | None":
             if seen.get("@lessons") != sha:
                 pending["@lessons"] = sha
                 extras.append(("@lessons", lambda b, got=got: _lessons_block(got[0], got[1], b)))
-        if fresh or extras:
-            rendered, shown_keys = _render(root, fresh, bool(project), extras)
+        notice = None
+        if seen.get("@attribution") != "off" and project:
+            from core.repo_attribution import GUIDANCE_LINE, attribution_off
+            if attribution_off(root, max_age=_BOUND_TTL):
+                pending["@attribution"] = "off"
+                notice = GUIDANCE_LINE
+        if fresh or extras or notice:
+            rendered, shown_keys = _render(root, fresh, bool(project), extras, notice)
             for k in shown_keys:
                 seen[k] = pending[k]             # marked only once the agent saw it
             if shown_keys:                       # never a header with nothing under it
@@ -461,9 +479,11 @@ def _judge(session_id: str, input_data: dict) -> "str | None":
     # Several repos in one call: each repo's block whole while they fit MAX_BLOCK_CHARS
     # (one block never exceeds it, so the first is always shown); a repo not shown
     # gets its injection state back, so its guidance comes on its next touch. The
-    # line naming them is bounded by the CLI's 8000-character limit.
+    # line naming them is bounded by the CLI's 8000-character limit. Each block is
+    # counted with the "\n\n" that joins it, which the first block does not have: hence
+    # the cap's + 2 (a block exactly MAX_BLOCK_CHARS long was dropped without it).
     from core.recall_filter import take_whole
-    shown, rest = take_whole(out, MAX_BLOCK_CHARS, lambda rb: len(rb[1]) + 2)
+    shown, rest = take_whole(out, MAX_BLOCK_CHARS + 2, lambda rb: len(rb[1]) + 2)
     text = "\n\n".join(b for _, b, _ in shown)
     if rest:
         for root, _b, before in rest:

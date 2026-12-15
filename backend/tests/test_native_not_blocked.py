@@ -54,6 +54,9 @@ GATE_CLASS = {
     "brain_gate": RUN,
     "repo_guidance": ADVISORY, "repo_guidance_pre": ADVISORY, "shared_checkout": ADVISORY,
     "shared_checkout_pre": ADVISORY, "enforcement_injector": ADVISORY,
+    # a repository whose Brain turned attribution off: a note after a commit carrying
+    # SwarmAI attribution lines; never refuses
+    "attribution_commit_check": ADVISORY,
     # names the features a native commit reaches; never refuses, never replays
     "feature_map_notice_pre": ADVISORY, "feature_map_notice": ADVISORY,
     "feature_map_notice_failure": ADVISORY,
