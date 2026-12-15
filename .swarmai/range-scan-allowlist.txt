@@ -243,3 +243,4 @@ f7522951dc12f7f4  # the same tuple, the second internal skill name
 1ae32fa5581c2af8  # backend/tests/attention_text_cases.py (commit 0677f8ab9): a made-up commit id (abcdef1234567890) in a test case, replaced in a later commit
 17d3bbc461d9e2de  # backend/tests/attention_text_cases.py (commit 0677f8ab9): a made-up landing tip (abcdef123456789) in a test case, replaced in a later commit
 8bd209876cf21209  # backend/tests/attention_text_cases.py (commit 0677f8ab9): a made-up delivery tip (abcdef1234567) in a test case, replaced in a later commit
+f030adb947cb7e93  # 3338f1623 .swarmai/features/specs/overlays-fit-window-wmag.spec.ts:21: a made-up base64 of English words as unbreakable test text, no secret (replaced with plain letters in the next commit)

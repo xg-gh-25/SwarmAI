@@ -18,7 +18,7 @@ const json = (route: Route, body: unknown) =>
 const LONG_PATH = '/Users/someone/Desktop/workspace/a-very-long-repository-name-without-any-break/src/components/layout/SomeVeryLongComponentName.tsx';
 // a token with no break opportunity at all (a message id, a hash, text decoded wrongly):
 // hyphens and slashes let a path wrap, this does not
-const TOKEN = 'dGhpc2lzYXZlcnlsb25ndG9rZW53aXRob3V0YW55YnJlYWtvcHBvcnR1bml0eWF0YWxsZm9yYnJvd3NlcnN0b2JyZWFrb24xMjM0NTY3ODkw';
+const TOKEN = 'ReferenceNumber'.repeat(8);   // plain letters: a secret scanner reads random-looking text as a key
 const SOURCE = {
   id: 'mail-1', kind: 'mail', channel_label: 'Mail', backend: 'imap', identity: 'me', interval_s: 300,
   health: 'ok', fix: '', last_pull_at: now, last_error: '', can_send: true, detail: '', status_detail: '',
