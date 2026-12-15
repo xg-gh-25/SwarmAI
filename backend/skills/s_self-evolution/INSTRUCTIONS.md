@@ -11,11 +11,11 @@
 ### Three-Layer Governance Model
 
 ```
-Layer 1 — PRINCIPLES (SOUL.md, max 5)
+Layer 1 — PRINCIPLES (SOUL.md)
   The kernel. Rarely changes. Human approval required.
   Changes here affect ALL decisions.
 
-Layer 2 — RULES (AGENT.md max 25, STEERING.md max 15)
+Layer 2 — RULES (AGENT.md, STEERING.md)
   User-space. Operationalizes principles.
   Changes here affect specific behavior classes.
 
@@ -85,36 +85,19 @@ INTAKE CLASSIFICATION:
 
 1. Detect correction (user rejects or modifies previous output)
 2. Assess: systematic gap or one-off? (Skip: typos, formatting preferences)
-3. Classify bias:
-   - **Bias A (Premature Completion):** declared done too early, skipped review, deferred known issue
-   - **Bias B (Inference Over Evidence):** asserted without reading, used stale memory
-   - **Bias C (Productivity Over Quality):** rushed output, shallow analysis, skipped depth
-   - **Bias D (Surrender On Obstacle):** gave up, asked user to compensate, reported "can't"
-4. Submit the correction with its bias tag (SKILL.md "Writing to EVOLUTION.md"); never edit EVOLUTION.md
-5. Check: does this bias class have 3+ entries now? If yes → trigger PROMOTE
-
-**C-entry format:**
-
-```markdown
-### C{NNN} | YYYY-MM-DD [Bias X]
-- **Correction**: {what happened}
-- **Pattern**: {the cognitive pattern, not just the specific error}
-- **Status**: active
-```
-
-**3x threshold check:**
-
-```bash
-grep -c "\[Bias A\]" .context/EVOLUTION.md
-```
-
-If count ≥ 3 for any bias class → invoke PROMOTE operation.
+3. Submit the correction (SKILL.md "Writing to EVOLUTION.md"); never edit EVOLUTION.md.
+   CDF's writer renders it in EVOLUTION.md's Entry Format, and a repeat of an earlier
+   correction is declared against that entry.
+4. If the pattern already has specific rule text, add or extend its Governance Candidate row
+   (Candidate Queue below): the miner computes its count from the recorded repeats, and a
+   row at 3/3 with Checked filled is what PROMOTE starts from. Corrections are never counted
+   into classes.
 
 ---
 
 ## Operation 3: PROMOTE
 
-**When:** Pattern seen 3x (auto-detected) OR user explicitly requests ("add rule", "steeringify").
+**When:** A Governance Candidate row reaches 3/3 (the miner computes it) OR user explicitly requests ("add rule", "steeringify").
 
 **This operation absorbs the former `steeringify` skill.**
 
@@ -206,23 +189,18 @@ the shipped fixture workspace (a code change; see `s_golden-case` PROPOSE).
 
 ## Operation 5: RETIRE
 
-**When:** Rule is covered by a gate (code enforcement makes text redundant), or idle 30+ days.
+**When:** Rule is covered by a gate (code enforcement makes text redundant), or the user asks to retire it.
 
 **Protocol:**
 
-1. Identify candidate: rule with 0 triggers in 30 days (from correction patterns)
-   OR rule whose behavior is now enforced by code (PreToolUse hook, pipeline validator)
-2. Check: is this rule ACTUALLY redundant?
-   - Gate exists that enforces it? → safe to retire
-   - No corrections in that class for 30+ days? → maybe principle internalized, maybe untested
-3. Present to user: "R7 hasn't fired in 45 days. Either internalized or untested. Retire?"
+1. Identify candidate: rule whose behavior is now enforced by code (PreToolUse hook,
+   pipeline validator), or the rule the user named
+2. Check: is this rule ACTUALLY redundant? A gate that enforces it → safe to retire
+3. Present to user: "R7 is now enforced by <gate>. Retire?"
 4. On approval:
    - Remove from AGENT.md/STEERING.md
    - Submit a unit recording the retirement (`R7 retired (2026-05-19) — covered by
      PreToolUse gate`) through `ingest submit`
-   - Decrement rule count
-
-**Monthly RETIRE scan (via loops-health):** Report all rules >30 days idle.
 
 ---
 
@@ -239,7 +217,7 @@ the shipped fixture workspace (a code change; see `s_golden-case` PROPOSE).
 5. On approval:
    - Write merged rule
    - Remove redundant rules
-   - Update all references in EVOLUTION.md
+   - Submit a unit recording the merge (SKILL.md "Writing to EVOLUTION.md"); never edit EVOLUTION.md
 
 **Dilution relief:** COMPRESS is the primary tool when a new rule would dilute the set.
 
@@ -310,13 +288,11 @@ Max 3 attempts. Verify against original task. Register on success.
 
 ## Rules (Hard Constraints)
 
-1. **Max 3 evolution triggers per session** — then stop
-2. **Verify before registering** — test against original task
-3. **Always record failures** — F-entry in EVOLUTION.md
-4. **Classification before governance writes** — no unclassified changes
-5. **Admission is structural** — fold or replace before adding; no count cap
-6. **3x evidence makes a proposal eligible** — less = Candidate queue; the user approves every write
-7. **Bias tag every correction** — A/B/C/D mandatory
-8. **JSONL changelog** — no silent mutations
-9. **User approval for Tier 1 changes** — principles never auto-write
-10. **Proactive triggers deferred** — never interrupt active work
+1. **Verify before registering** — test against original task
+2. **Always record failures** — a failed attempt that taught something is submitted as a correction or a competence (EVOLUTION.md Rule 6)
+3. **Classification before governance writes** — no unclassified changes
+4. **Admission is structural** — fold or replace before adding; no count cap
+5. **3x evidence makes a proposal eligible** — less = Candidate queue; the user approves every write
+6. **JSONL changelog** — no silent mutations
+7. **User approval for Tier 1 changes** — principles never auto-write
+8. **Proactive triggers deferred** — never interrupt active work

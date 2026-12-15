@@ -14,30 +14,20 @@ Read INSTRUCTIONS.md for the full protocol.
 | Operation | Trigger | What It Does |
 |-----------|---------|-------------|
 | **CLASSIFY** | Any governance change proposed | Classify layer, parent principle, check overlap and size delta |
-| **CAPTURE** | User correction detected | Write C-entry with bias tag (A/B/C/D) |
-| **PROMOTE** | Pattern seen 3x OR user approves | Elevate from EVOLUTION → AGENT/STEERING (absorbs steeringify) |
+| **CAPTURE** | User correction detected | Submit the correction through CDF |
+| **PROMOTE** | A Governance Candidate row at 3/3 OR user request | Elevate from EVOLUTION → AGENT/STEERING (absorbs steeringify) |
 | **REFINE** | Principle not precise enough | Sharpen existing principle/rule wording |
-| **RETIRE** | Rule covered by gate, or 30d idle | Remove from active rules, record in EVOLUTION |
+| **RETIRE** | Rule covered by gate, or user request | Remove from active rules, record in EVOLUTION |
 | **COMPRESS** | 3+ rules share same root | Merge into single rule with broader coverage |
 
 ## Trigger Detection (unchanged from v1)
 
 ### 🔴 Reactive — Capability gap
 ### 🟡 Proactive — Better way exists (deferred)
-### 🟢 Correction Capture — User pushback → C-entry with bias tag
+### 🟢 Correction Capture — User pushback → C-entry
 ### 🔵 Stuck — Going in circles
 
 **Priority:** Stuck > Reactive > Correction > Proactive
-**Limits:** Max 3 triggers/session. 60s cooldown.
-
-## Bias Classification (on every correction)
-
-| Bias | Pattern | Indicator |
-|------|---------|-----------|
-| **A** | Premature completion | "Good enough", skip review, defer known issue |
-| **B** | Inference over evidence | Assert without reading, stale memory |
-| **C** | Productivity over quality | Rush output, shallow analysis |
-| **D** | Surrender on obstacle | Give up, ask user to compensate |
 
 ## Admission, not a count budget (enforced on PROMOTE/REFINE)
 
@@ -62,23 +52,13 @@ Before writing to SOUL/AGENT/STEERING:
 Output brief → the user approves. Governance is never auto-written; 3× evidence only makes a
 proposal eligible.
 
-## Config
-
-| Key | Default | Effect |
-|-----|---------|--------|
-| `enabled` | `true` | Kill switch |
-| `max_triggers_per_session` | `3` | Per-session cap |
-| `promotion_threshold` | `3` | Same-class corrections needed before a proposal is surfaced |
-| `deprecation_days` | `30` | Days idle before retirement candidate |
-
 ## Writing to EVOLUTION.md
 
 Never edit EVOLUTION.md: Cognitive Distillation Flow's writer is its only writer.
 - A correction the user just made (CAPTURE), or a status change the user just approved
   (promoted / retired), is submitted as one complete unit bound to that user message:
   `"$SWARM_BACKEND_BIN" ingest submit --source S1 --evidence last-user
-  --payload-json -` with `"kind":"cognition"`, `"scope":"agent"` and `"type":"correction"`
-  (bias tag in the title). A status change is a new unit that names the entry it updates;
+  --payload-json -` with `"kind":"cognition"`, `"scope":"agent"` and `"type":"correction"`. A status change is a new unit that names the entry it updates;
   CDF links it with `supersedes`, the old text stays.
 - Corrections you notice yourself, with no user message to bind, are not submitted: CDF
   extracts them from the session after it ends.
@@ -89,7 +69,7 @@ STEERING.md is a user file: change it only through the workspace editor API with
 
 ## Verification
 
-- [ ] **Correction submitted with bias tag** — `ingest submit --source S1` unit, bias in the title
+- [ ] **Correction submitted** — one `ingest submit --source S1` unit
 - [ ] **Classification brief output** — before any governance file write
 - [ ] **Admission passed** — overlap listed, fold-or-new-axis stated, size delta shown
 - [ ] **EVOLUTION.md not edited directly** — every change went through `ingest submit`
