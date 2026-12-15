@@ -416,6 +416,11 @@ _GBK_CN = "我的报销已经审批并支付，原来的组判断不变。"  # �
     (_as_latin1("王小刚 南京", "utf-8"), "王小刚 南京"),
     (_as_latin1("携手一载，感恩相伴！", "gbk"), "携手一载，感恩相伴！"),
     ("élève à Paris, café crème", "élève à Paris, café crème"),  # real Latin-1 text stays
+    # German and Portuguese: an accented letter and the next byte form a GBK ideograph
+    # (Grüße read as Gr\ue3eae, São as S鉶); real European text is never read as GBK
+    ("Grüße aus München, schöne Grüße", "Grüße aus München, schöne Grüße"),
+    ("São Paulo, ação, coração", "São Paulo, ação, coração"),
+    ("Hjertelig tak, Søren Kierkegård", "Hjertelig tak, Søren Kierkegård"),
     ("a\xa0\xa0b\xa0\xa0c\xa0\xa0d", "a\xa0\xa0b\xa0\xa0c\xa0\xa0d"),  # no-break spaces only
     ("真的中文 already", "真的中文 already"),
 ])

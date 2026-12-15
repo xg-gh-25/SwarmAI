@@ -112,7 +112,9 @@ def undo_latin1(text: str) -> str:
     holds that byte), then as part of a pair. A body over ``_MAX_REPAIR`` bytes gets only
     1, 3, 4 and 6.
 
-    Real Latin-1 text (``café résumé``) meets none of these and is returned unchanged, as is
+    Real Latin-1 text (``café résumé``, ``Grüße``, ``ação``: only Latin letters and
+    punctuation above ASCII, never four in a row) is not tried as GBK (5, 6); it meets none
+    of the others either and is returned unchanged, as is
     text holding any character above U+00FF, so a repaired text is never changed again."""
     if not _LATIN1_HIGH.search(text.replace("\xa0", "")):
         return text  # nothing above ASCII but no-break spaces, which HTML bodies are full of
@@ -126,11 +128,29 @@ def undo_latin1(text: str) -> str:
         pass
     repairs = ((_cp1252, _english, _gbk) if len(raw) > _MAX_REPAIR
                else (_utf8_with_losses, _cp1252, _english, _gbk_with_losses, _gbk))
+    if _european(text):
+        # German, Portuguese, Nordic text: its accented letters pair with the next byte
+        # into ideographs (Grüße → Gr\ue3eae, São → S鉶), so GBK is never tried on it
+        repairs = tuple(r for r in repairs if r not in (_gbk_with_losses, _gbk))
     for repair in repairs:
         fixed = repair(raw)
         if fixed is not None:
             return fixed
     return text
+
+
+#: Latin-1's letters (À-ÿ without × and ÷) and the punctuation European text uses
+_LATIN1_TEXT = re.compile(r"[\xc0-\xd6\xd8-\xf6\xf8-\xff\xa0-\xbf]")
+_HIGH_RUN = re.compile(r"[\x80-\xff]{4,}")
+
+
+def _european(text: str) -> bool:
+    """Real Latin-1 text: every character above ASCII is a Latin letter or Latin-1
+    punctuation, and none stands in a run of four or more. Chinese read as Latin-1 is
+    almost all such runs (two bytes per ideograph: ``²âÊÔ`` is 测试), while European words
+    carry one or two accented letters between ASCII ones (``Grüße``, ``ação``)."""
+    high = _LATIN1_HIGH.findall(text)
+    return all(_LATIN1_TEXT.match(c) for c in high) and not _HIGH_RUN.search(text)
 
 
 def _utf8_size(lead: int) -> int:
