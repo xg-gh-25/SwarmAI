@@ -1567,9 +1567,8 @@ class ContextHealthHook:
     def _enforce_retention_policies(self, ws_path: str) -> list[str]:
         """Enforce time-based archival and cleanup; return findings for the report.
 
-        1. DailyActivity >90 days -> move to Knowledge/Archives/
-        2. Archives >365 days -> delete (except MEMORY-archive-*.md)
-        3. Open Threads with resolved marker >7 days -> reported only (MEMORY.md is
+        1. DailyActivity >90 days -> move to Knowledge/Archives/ (still recallable there)
+        2. Open Threads with resolved marker >7 days -> reported only (MEMORY.md is
            written by CDF alone; the user archives them)
         """
         root = Path(ws_path)
@@ -1578,7 +1577,6 @@ class ContextHealthHook:
         archive_dir.mkdir(parents=True, exist_ok=True)
 
         cutoff_90 = datetime.now() - timedelta(days=90)
-        cutoff_365 = datetime.now() - timedelta(days=365)
         cutoff_7 = datetime.now() - timedelta(days=7)
 
         # 1. Archive old DailyActivity
@@ -1595,24 +1593,10 @@ class ContextHealthHook:
                 except ValueError:
                     continue
 
-        # 2. Delete old archives (except MEMORY-archive-*)
-        # Note: MEMORY-archive-* files are double-protected:
-        # (a) name prefix check skips them explicitly, and
-        # (b) their stems (e.g. "MEMORY-archive-2026-04") fail strptime
-        #     on [:10] slice ("MEMORY-arc"), so they'd be skipped anyway.
-        if archive_dir.exists():
-            for f in archive_dir.glob("*.md"):
-                if f.name.startswith("MEMORY-archive-"):
-                    continue  # Never delete memory archives
-                try:
-                    file_date = datetime.strptime(f.stem[:10], "%Y-%m-%d")
-                    if file_date < cutoff_365:
-                        f.unlink()
-                        logger.info("Deleted old archive: %s", f.name)
-                except (ValueError, IndexError):
-                    continue
+        # Archives are never deleted on a timer: they are the person's records and stay
+        # keyword-recallable; a file leaves only when the person removes it.
 
-        # 3. Resolved Open Threads >7 days: reported, never moved (CDF single writer).
+        # 2. Resolved Open Threads >7 days: reported, never moved (CDF single writer).
         memory_path = root / ".context" / "MEMORY.md"
         findings: list[str] = []
         if memory_path.exists():

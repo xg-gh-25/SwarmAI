@@ -81,15 +81,15 @@ class TestKeepRecentDailyActivity:
         assert recent_file.exists()
 
 
-class TestDeleteOldArchives:
-    def test_delete_old_archives(self, hook, ws):
+class TestArchivesAreNeverDeleted:
+    def test_old_archives_are_kept(self, hook, ws):
         archive_dir = ws / "Knowledge" / "Archives"
         old_date = datetime.now() - timedelta(days=400)
         old_file = _create_dated_file(archive_dir, old_date)
 
         hook._enforce_retention_policies(str(ws))
 
-        assert not old_file.exists()
+        assert old_file.exists()
 
 
 class TestPreserveMemoryArchives:
