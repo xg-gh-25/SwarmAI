@@ -2,8 +2,9 @@
 
 ``session_worktree land`` and a pipeline run's landing (``run_worktree.land``, the
 manual ``landing`` path) merge with ``GIT_REFLOG_ACTION="swarm-land <branch>
-session=<key> turn=<id> onto=<target>"`` (``stamp``: the one place the format is
-written), so the destination branch's reflog entry for that update is the landing's
+session=<key> turn=<id> onto=<commit>"`` (``stamp``: the one place the format is
+written; ``<commit>`` is the one the landing's own commits sit on, so ``onto..new`` is
+that landing's commits only), so the destination branch's reflog entry for that update is the landing's
 one record: git writes it under its own ref lock, and the entry's sha is the branch
 head (design docs/design/2026-10-25-turn-result-card.md §3-§4, v9). The branch is
 ``session/<key>-<name>`` or, for a pipeline run, ``run/<run id>`` (design

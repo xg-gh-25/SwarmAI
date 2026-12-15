@@ -20,22 +20,42 @@ When another session has uncommitted edits in the same checkout
   host profile matches the repo with a build workspace provider, its build dir is made
   (core/build_workspace ``ensure_session``) and given as ``build_dirs``; build there.
   The daemon sweep removes that workspace once the worktree is gone (``land`` keeps it).
-- land: the worktree must have no uncommitted changes; its branch is rebased onto the
-  main checkout's current branch (not when it holds that branch's tip already: one that
-  started from the upstream's tip fast-forwards the main checkout to it; refused when
-  the branch started there and the main checkout has commits its upstream lacks, as a
-  rebase would copy the upstream's commits), then ``merge --ff-only`` there. A refusal (a conflict,
-  named with its unmerged files; a rebase git stopped for another reason, with git's
-  reason; or the main checkout has uncommitted edits to the same files) is printed as is
-  and nothing is forced. Before the merge, a branch that puts a file back to where the
-  branch began while the base changed it since is refused (scripts/check_no_revert).
-  The merge writes the landing's one record, git's own reflog entry of the
-  destination branch, stamped ``swarm-land <branch> session=<key> turn=<id>
-  onto=<target>`` (design docs/design/2026-10-25-turn-result-card.md §3); "Already up
-  to date" lands nothing (``landed: false``).
-  A branch whose content is already in the base (``_content_in_base``: a squash landing
-  such as a Hive run's return-land put it there as a new commit) is not rebased: land
-  answers ``landed: false, already_landed: true`` and moves nothing.
+- land: the worktree must have no uncommitted changes; then it asks core/upstream_start
+  ``landing_point`` (one bounded fetch; design
+  docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.5). When the
+  main checkout is on its branch, in no operation, has no uncommitted change to a tracked
+  file, is only behind its upstream, the fetch worked and this is not a Hive, the branch
+  is rebased onto the upstream's fetched tip, and the final ``merge --ff-only``
+  fast-forwards the main checkout through it to the landed commit. Otherwise, as before,
+  onto the main checkout's current branch (refused when the branch started from the
+  upstream's tip and the main checkout has commits its upstream lacks, as a rebase would
+  copy the upstream's commits); ``upstream`` in the output says which and why. A branch
+  that already holds the rebase target is not rebased (a rebase would flatten the
+  upstream's merges). When the commits the rebase brought in changed a file the branch
+  changes and the worktree has a build dir, the output carries ``rebuild: {files,
+  build_dirs}`` and a ``hint`` to build there again before SHIP delivers; it never
+  refuses. A refusal (a conflict, named with its unmerged files; a rebase git stopped for
+  another reason, with git's reason; or the main checkout has uncommitted edits to the
+  same files) is printed as is and nothing is forced: the main checkout is untouched, a
+  stopped rebase is aborted, and a branch rebased before a later refusal is put back
+  where it was (``reset --keep``). A fast-forward of the main checkout to the upstream's
+  tip that git's dry run refuses (an untracked file in the way) keeps the landing local. Before the merge, a branch that puts a file back to where the
+  branch began while the rebase target changed it since is refused
+  (scripts/check_no_revert); a main checkout whose branch moved since land read it
+  (another session landed) is refused too. A branch with nothing of its own lands
+  nothing; one whose change only the upstream holds (squashed there) is
+  ``already_landed`` and the main checkout is fast-forwarded to the upstream's tip
+  (``fast_forward`` says so, or why not), so ``remove`` finds it landed. The merge writes the landing's one record,
+  git's own reflog entry of the destination branch, stamped ``swarm-land <branch>
+  session=<key> turn=<id> onto=<commit>`` (design
+  docs/design/2026-10-25-turn-result-card.md §3), ``<commit>`` being what the branch's
+  own commits sit on (the rebase target; for a branch not rebased, its fork on the
+  upstream when that holds the target), so ``onto..new`` is the landing's commits only;
+  "Already up to date" lands nothing (``landed: false``).
+  A branch whose content is already in the main checkout's branch (``_content_in_base``:
+  a squash landing such as a Hive run's return-land put it there as a new commit) is not
+  rebased: land answers ``landed: false, already_landed: true`` and moves nothing (one
+  only the upstream holds: above).
 - remove: removes the worktree and deletes its branch, only once ``landed`` proves the
   branch's change is in the main checkout's branch (land first): its tip is an ancestor,
   merging it changes nothing (``_content_in_base``), every commit's patch is there under
@@ -187,23 +207,49 @@ def land(path: str) -> dict:
     if _out(wt, "status", "--porcelain"):
         raise Refused(f"{wt} has uncommitted changes; commit them first")
     base = _branch_of_main(main)
-    # Pin the base tip once: the rebase and the revert check both use this commit, so
-    # another session landing in between cannot make the check judge a tip the branch
-    # was never rebased onto (it would call that session's files our reverts).
-    target = _out(main, "rev-parse", "--verify", f"refs/heads/{base}^{{commit}}")
-    started_upstream = _started_on_upstream(main, branch, base, target)
-    if started_upstream:
-        raise Refused(started_upstream)
-    if not _is_ancestor(main, branch, target) and _content_in_base(main, branch, target):
+    # Pin the local base tip once: "moved while landing" compares it, so another session
+    # landing in between is caught (and ff-only catches a move after that check).
+    local = _out(main, "rev-parse", "--verify", f"refs/heads/{base}^{{commit}}")
+    # The latest upstream, when the main checkout may follow it and is only behind it
+    # (design docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.5):
+    # then the branch is rebased onto the upstream's tip, and the merge below
+    # fast-forwards the main checkout through it. Else onto the local tip, as before.
+    point = _landing_point(main, branch, base, local)
+    # the commit the rebase and the revert check both use, pinned here: another session
+    # landing in between cannot make the check judge a tip the branch was never rebased
+    # onto (it would call that session's files our reverts)
+    target = point["sha"] or local
+    where = base if not point["sha"] else point["why"]
+    if not point["sha"]:
+        started_upstream = _started_on_upstream(main, branch, base, local)
+        if started_upstream:
+            raise Refused(started_upstream)
+    key, turn = _attribution()
+    common = {"landed_branch": branch, "into": base, "main": str(main),
+              "attribution": {"session": key, "turn": turn}, "upstream": point["why"]}
+    if _is_ancestor(main, branch, local):
+        # "Already up to date": nothing of its own, and nothing moves (remove and the
+        # sweep judge it landed against the local tip)
+        return {"landed": False, **common, "head": _out(wt, "rev-parse", "HEAD")[:12]}
+    if not _is_ancestor(main, branch, target):
         # squash-landed (return-land's single commit): a rebase would replay commits whose
         # change is already there and stop on a conflict; nothing is left to land
-        key, turn = _attribution()
-        return {"landed": False, "already_landed": True, "landed_branch": branch, "into": base,
-                "main": str(main), "head": _out(wt, "rev-parse", "HEAD")[:12],
-                "attribution": {"session": key, "turn": turn}}
-    # a branch that already holds the base's tip (it started from the upstream's tip,
-    # which main is behind) needs no rebase: one would flatten the upstream's merges
-    p = _git(wt, "rebase", "-q", target) if not _is_ancestor(main, target, branch) else None
+        in_local = _content_in_base(main, branch, local)
+        if in_local or (target != local and _content_in_base(main, branch, target)):
+            out = {"landed": False, "already_landed": True, **common,
+                   "head": _out(wt, "rev-parse", "HEAD")[:12]}
+            if not in_local:
+                # only the upstream has it: bring the main checkout there, so it holds the
+                # change and remove / the sweep (judged against it) agree
+                from core import upstream_start
+                why = upstream_start.fast_forward(main, f"refs/heads/{base}", target)
+                out["fast_forward"] = target if why is None else f"not done: {why}"
+            return out
+    # a branch that already holds the target (it started from the upstream's tip, which
+    # main is behind) needs no rebase: one would flatten the upstream's merges
+    old_tip = _out(wt, "rev-parse", "HEAD")
+    rebased = not _is_ancestor(main, target, branch)
+    p = _git(wt, "rebase", "-q", target) if rebased else None
     if p is not None and p.returncode != 0:
         # a conflict only when git left unmerged files; any other stop (no committer
         # identity, ...) is said with git's reason, so the fix is the right one
@@ -211,47 +257,154 @@ def land(path: str) -> dict:
                     .stdout.split("\0") if f]
         _git(wt, "rebase", "--abort")
         if unmerged:
-            raise Refused(f"rebase onto {base} stopped (conflict in {', '.join(unmerged[:10])}"
+            raise Refused(f"rebase onto {where} stopped (conflict in {', '.join(unmerged[:10])}"
                           + (" ..." if len(unmerged) > 10 else "")
                           + f"); resolve it in {wt} by hand: " + (p.stderr or p.stdout).strip()[:400])
-        raise Refused(f"rebase onto {base} stopped without a conflict; nothing merged, fix "
+        raise Refused(f"rebase onto {where} stopped without a conflict; nothing merged, fix "
                       "git's reason and run land again: " + rw._stopped(p))
+    head = _out(wt, "rev-parse", "HEAD")
+    try:
+        out = _merge(main, wt, branch, base, local, target, where, head, rebased, common)
+    except Refused as exc:
+        if not rebased:
+            raise
+        # a refused landing leaves the branch where it was, not on a target it never landed on
+        raise Refused(f"{exc}{_put_back(wt, old_tip, head)}") from None
+    if out["landed"] and rebased:
+        out.update(_rebuild_hint(main, wt, old_tip, target))
+    return out
+
+
+def _merge(main: Path, wt: Path, branch: str, base: str, local: str, target: str, where: str,
+           head: str, rebased: bool, common: dict) -> dict:
+    """The revert check, the moved check and the ``merge --ff-only`` of ``land``, once the
+    branch is on *target*; Refused before any ref moved."""
     # ff-only checks that the branch continues the base, not what it does to files:
     # a squash from an old tree passes it and undoes what others landed meanwhile.
     start = check_no_revert.branch_start(str(main), branch)
-    # a base the branch's start already holds (it started from the upstream's tip, which
-    # main is behind) changed nothing since the branch began: nothing it holds can be undone
+    # a target the branch's start already holds (it started from the upstream's tip)
+    # changed nothing since the branch began: nothing it holds can be undone
     reverted = [] if start and _is_ancestor(main, target, start) else \
         check_no_revert.reverted_paths(str(main), branch, target, start)
     if reverted:
         raise Refused(f"{branch} puts {len(reverted)} file(s) back to where it began, "
-                      f"undoing what {base} changed since: {', '.join(reverted[:10])}"
+                      f"undoing what {where} changed since: {', '.join(reverted[:10])}"
                       + (" ..." if len(reverted) > 10 else "")
-                      + f". Squash with `git reset --soft $(git merge-base HEAD {base})`.")
-    # The check holds only for the pinned tip. If the base moved since, say so; a move
-    # after this read is still caught by ff-only (the branch does not contain it).
-    if _out(main, "rev-parse", "--verify", f"refs/heads/{base}^{{commit}}") != target:
+                      + f". Squash with `git reset --soft $(git merge-base HEAD {target[:12]})`.")
+    # The check holds only for the pinned local tip. If the base moved since, say so; a
+    # move after this read is still caught by ff-only (the branch does not contain it).
+    if _out(main, "rev-parse", "--verify", f"refs/heads/{base}^{{commit}}") != local:
         raise Refused(f"{base} moved while landing (another session landed); "
                       "nothing merged, run land again")
-    head = _out(wt, "rev-parse", "HEAD")
-    key, turn = _attribution()
-    attribution = {"session": key, "turn": turn}
-    if head == target:     # "Already up to date": no ref moves, so no landing
-        return {"landed": False, "landed_branch": branch, "into": base, "main": str(main),
-                "head": head[:12], "attribution": attribution}
+    if head == local:     # "Already up to date" (the rebase dropped every commit): no ref moves
+        return {"landed": False, **common, "head": head[:12]}
     # The stamp is the landing's record: git writes it, under its own ref lock, into
-    # the destination's reflog entry; the session's cards read only that
-    # (design docs/design/2026-10-25-turn-result-card.md §3.1).
+    # the destination's reflog entry; the session's cards read only that, and count
+    # onto..new as the landing's commits, so onto is the commit the branch's own
+    # commits sit on (design docs/design/2026-10-25-turn-result-card.md §3.1).
+    onto = target if rebased else _sits_on(main, head, base, target)
     from core.session_landings import stamp
     p = _git(main, "-c", "core.logAllRefUpdates=always", "merge", "--ff-only", "-q", branch,
-             env={"GIT_REFLOG_ACTION": stamp(branch, target)})
+             env={"GIT_REFLOG_ACTION": stamp(branch, onto)})
     if p.returncode != 0:
         raise Refused(f"merge --ff-only into {base} refused: "
                       + (p.stderr or p.stdout).strip()[:400])
     has_log = _git(main, "reflog", "exists", f"refs/heads/{base}").returncode == 0
-    return {"landed": True, "landed_branch": branch, "into": base, "main": str(main),
-            "onto": target, "new": head, "head": head[:12], "attribution": attribution,
+    return {"landed": True, **common, "onto": onto, "new": head, "head": head[:12],
             "record": "ok" if has_log else "missing"}
+
+
+def _put_back(wt: Path, old_tip: str, rebased: str) -> str:
+    """Move the worktree's branch back from the rebased commit *rebased* to *old_tip*
+    (``reset --keep``: a file edited since is never overwritten; a branch that moved since
+    is left alone) → a note for the refusal."""
+    p = _git(wt, "rev-parse", "HEAD")
+    if p.returncode == 0 and p.stdout.strip() == rebased \
+            and _git(wt, "reset", "-q", "--keep", old_tip).returncode == 0:
+        return f" (the branch is back at {old_tip[:12]}, as before the landing)"
+    return f" (the branch stays rebased at {rebased[:12]}; it was at {old_tip[:12]})"
+
+
+def _landing_point(main: Path, branch: str, base: str, local: str) -> dict:
+    """core/upstream_start ``landing_point`` for *branch*: the upstream tip to rebase onto
+    (``{"sha", "why"}``) or no commit and why. The branch's fork on the upstream (as last
+    fetched) is the base it checks the upstream still has; with no upstream ref yet, the
+    local tip *local* (the main checkout must be only behind the upstream anyway). A
+    fast-forward of the main checkout to that tip git would refuse (its dry run: an
+    untracked file in the way, by path or a file/directory clash; an ignored file is
+    expendable, as to git's own fast-forward) gives no commit either, and the landing
+    stays local."""
+    from core import upstream_start
+    up = upstream_start.upstream(main, base)
+    fork = ""
+    if up is not None:
+        p = _git(main, "merge-base", branch, up["ref"])
+        fork = p.stdout.strip() if p.returncode == 0 else ""
+    got = upstream_start.landing_point(main, f"refs/heads/{base}", fork or local)
+    if got["sha"] and got["sha"] != local:
+        # git's own answer (a dry run of the two-tree merge the fast-forward does: no file or
+        # index is written): an untracked file in the way, by path or a file/directory
+        # clash, on the filesystem as it is (case-insensitive ones included); an ignored
+        # file is expendable, as to merge. Older git reads only .gitignore files with this
+        # flag: a file ignored only by info/exclude or core.excludesFile then still keeps
+        # the landing local, which is safe (it lands as before)
+        p = _git(main, "read-tree", "-m", "-u", "-n", "--exclude-per-directory=.gitignore",
+                 local, got["sha"])
+        if p.returncode != 0:
+            said = next((ln.strip() for ln in (p.stderr or p.stdout or "").splitlines() if ln.strip()),
+                        "git read-tree failed")
+            return {"sha": None, "why": f"a fast-forward of the main checkout to {got['sha'][:12]} "
+                                        f"would be refused: {said[:300]}"}
+    return got
+
+
+def _sits_on(main: Path, head: str, base: str, target: str) -> str:
+    """The commit an unrebased branch's own commits sit on: its fork on *base*'s upstream
+    when that holds *target* (a branch that started from the upstream's tip, which the
+    main checkout was behind: the upstream's commits are not this landing's), else
+    *target*."""
+    from core import upstream_start
+    up = upstream_start.upstream(main, base)
+    if up is None:
+        return target
+    p = _git(main, "merge-base", head, up["ref"])
+    fork = p.stdout.strip() if p.returncode == 0 else ""
+    if fork and _is_ancestor(main, target, fork):
+        return fork
+    return target
+
+
+def _changed(main: Path, a: str, b: str) -> "set[str]":
+    p = _git(main, "-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", "-z", a, b)
+    return {f for f in p.stdout.split("\0") if f} if p.returncode == 0 else set()
+
+
+def _rebuild_hint(main: Path, wt: Path, old_tip: str, target: str) -> dict:
+    """``{"rebuild": {"files", "build_dirs"}, "hint"}`` when the commits the rebase brought
+    in (the branch's old fork with *target* → *target*) changed a file the branch itself
+    changes and the worktree has a build dir (core/build_workspace ``session_build_dirs``):
+    what was built there no longer holds the landed code. Else {}: no overlap, the earlier
+    build stays good for what the branch changed (E2). Never refuses: the landing is done."""
+    p = _git(main, "merge-base", old_tip, target)
+    fork = p.stdout.strip() if p.returncode == 0 else ""
+    if not fork:
+        return {}
+    files = sorted(_changed(main, fork, target) & _changed(main, fork, old_tip))
+    if not files:
+        return {}
+    try:
+        from core import build_workspace
+        dirs = build_workspace.session_build_dirs(wt)
+    except Exception:  # noqa: BLE001 — a hint only; the landing is done
+        dirs = {}
+    if not dirs:
+        return {}
+    return {"rebuild": {"files": files, "build_dirs": dirs},
+            "hint": (f"the commits the rebase onto {target[:12]} brought in changed {len(files)} "
+                     f"file(s) this change also changes ({', '.join(files[:10])}"
+                     + (" ..." if len(files) > 10 else "")
+                     + f"): build again in {', '.join(sorted(dirs.values()))} before SHIP "
+                       "delivers")}
 
 
 def _is_ancestor(main: Path, branch: str, base: str) -> bool:

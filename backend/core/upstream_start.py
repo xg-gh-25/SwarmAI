@@ -30,7 +30,9 @@ about a main checkout, decided from git alone, and never moves it unless the wor
   else no commit and why (also when the fetch fails, and always on a Hive). ``{"sha": tip
   | None, "why"}``. The engine asks it once per run and keeps the answer
   (core/run_protocol/engine ``_landing_onto``); ``landing_point_holds`` checks the kept
-  commit again at each later attempt, with no fetch.
+  commit again at each later attempt, with no fetch. scripts/session_worktree ``land``
+  asks it at each landing of a session worktree (§2.5), with the branch's fork on the
+  upstream as *base*.
 - ``fast_forward(repo, branch_ref, to)``: ``merge --ff-only`` of the main checkout to the
   commit *to* when it is on *branch_ref*, may follow (``follow_refusal``; a run's landing
   also with uncommitted changes, which git's fast-forward never overwrites) and its HEAD is
@@ -252,7 +254,7 @@ def landing_point(repo: "str | Path", branch_ref: str, base: str) -> dict:
     if not is_ancestor(repo, head, tip):
         return {"sha": None, "why": f"the main checkout has commits {where} lacks"}
     if not is_ancestor(repo, base, tip):
-        return {"sha": None, "why": f"the run's base {base[:12]} is not on {where}"}
+        return {"sha": None, "why": f"the base {base[:12]} is not on {where}"}
     return {"sha": tip, "why": f"{where} at {tip[:12]}"}
 
 

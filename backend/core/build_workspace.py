@@ -566,6 +566,26 @@ def ensure_session(path: "str | Path") -> dict:
     return _ensure(owner, entries, session_result_file(owner))
 
 
+def session_build_dirs(path: "str | Path") -> dict[str, str]:
+    """The build dirs ``ensure_session`` recorded for the session worktree at *path* and
+    that are still on disk ({repo: build dir}); runs no provider. Empty when none is
+    recorded or *path* is not a session worktree."""
+    wt = Path(os.path.realpath(str(path)))
+    try:
+        parts = wt.relative_to(_session_root()).parts
+    except ValueError:
+        return {}
+    if len(parts) != 2:
+        return {}
+    rows = _read(session_result_file(session_owner(parts[0], parts[1]))).get("repos")
+    out: dict[str, str] = {}
+    for name, row in (rows.items() if isinstance(rows, dict) else ()):
+        d = row.get("build_dir") if isinstance(row, dict) else None
+        if isinstance(d, str) and d and os.path.isdir(d):
+            out[str(name)] = d
+    return out
+
+
 # ── a dispatched task's clones on a Hive ─────────────────────────────────────
 def task_owner(work_id: str, base: Optional[int] = None) -> str:
     """``t-<work id>``, or ``t-<work id>-b<n>`` for the base clones of one check call."""

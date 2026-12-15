@@ -557,7 +557,9 @@ def test_a_session_worktree_starts_at_the_upstream_tip_and_lands_without_a_rebas
     _commit(wt, "fix")
     tip = _head(wt)
     got = sw.land(str(wt))
-    assert got["landed"] is True and _head(person) == tip and got["onto"] == lagging["a"]
+    # onto is what the branch's own commits sit on, so the card counts only the fix, not
+    # the upstream's commits the fast-forward brought along
+    assert got["landed"] is True and _head(person) == tip and got["onto"] == lagging["c"]
     assert _g(person, "rev-list", "--count", "--merges", "HEAD") == "1"   # no rebase flattened it
 
 
