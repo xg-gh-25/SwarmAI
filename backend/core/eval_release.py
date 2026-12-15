@@ -1,7 +1,7 @@
 """eval_release — decide whether a version can be released from one eval run.
 
 Pure functions, no I/O. The single authority for three questions every reader of an
-eval run asks (the run record, the push gate, the scheduled alert, the dashboard):
+eval run asks (the run record, the release gate, the scheduled alert, the dashboard):
 
 1. **Tier of a case** (``tier_of``): how much power its result has.
    - ``red``   — a red line (``redline: true``): any failure vetoes the release.

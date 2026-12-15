@@ -707,7 +707,7 @@ that DDD package.
 ## Before You Push — the local quality gate
 
 `main` is the only branch. Push is normal flow (no per-push sign-off): landed work is pushed
-once every change in the push is green on the THREE checks below (any one unrun or red blocks
+once every change in the push is green on the TWO checks below (either one unrun or red blocks
 the push) and the pushed range is clean of secrets and internal terms
 (`python scripts/security_scan.py`, `python scripts/lint_terms.py --diff origin/main`); never
 force. **A change is done only when CI on the pushed commit is green**: a red belongs to whoever
@@ -752,10 +752,10 @@ live is the **release** gate, not the push gate.
    run wider than one change's tests (over 25 files or 800 tests, counted after `-k`/`-m`)
    before any test runs, so a list built from a glob, a directory or `ls` stops there; CI and
    `SWARMAI_SUITE=1` (a wide run asked for on purpose, `scripts/run_bvt.sh`) pass.
-3. **Eval** — `cd backend && python scripts/ci_eval_gate.py`. This is a *pure check* (zero
-   Bedrock cost): it verifies the latest committed eval report is FRESH (its code_digest
-   matches current eval-relevant code) and GREEN. Never *run* the eval judge inside a coding
-   change — it scores the deployed system, not un-built code.
+
+The eval check is not part of the push gate: it belongs to the release (Release checklist
+below). Never *run* the eval judge inside a coding change — it scores the deployed system,
+not un-built code.
 
 `commit ≠ pushed ≠ shipped ≠ released`: a push is qualified by the checks above, shipped once CI
 is green on it, and released only after a production build that was deployed and seen running
@@ -792,7 +792,10 @@ form lives here.
 Releases run through the SwarmAI DDD's `s_swarm-release` skill (`./prod.sh release`). Before
 tagging:
 
-1. The local quality gate above is green (Build, Tests, Eval check).
+1. The local quality gate above is green (Build, Tests), and so is the eval check:
+   `cd backend && python scripts/ci_eval_gate.py`, a *pure check* (zero Bedrock cost) that the
+   latest committed eval report is FRESH (its code_digest matches current eval-relevant code)
+   and GREEN. `./prod.sh release` runs it.
 2. **Context strip-test review.** A zero-context reviewer (a sub-agent given no session
    history) reads `git diff <last-tag>..HEAD -- backend/context` (`<last-tag>` =
    `git describe --tags --abbrev=0`) and applies the strip test to every added or changed

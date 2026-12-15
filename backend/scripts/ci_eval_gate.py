@@ -10,25 +10,18 @@ saw a red line or a red BVT blocks, and the gate passes only when one of them ra
 probes' negative checks and is RELEASABLE — its release decision (core/eval_release:
 red line, then gate cases per dimension, then the denominator) says release, and its
 bvt block is green. A report on other code is stale and is not read.
-Exit 0 = pass (safe to push/build), exit 1 = blocked (stale, a failing check, or
+Exit 0 = pass (safe to release), exit 1 = blocked (stale, a failing check, or
 red), exit 2 = no report / cannot verify (also a report written before the release
 decision existed). There is no score and no score drift: a regression in a gate case
 already fails the release decision, and a watch case never blocks.
 
 Mounts:
-- locally / CI: `python backend/scripts/ci_eval_gate.py` before push
-- s_swarm-build Stage 1 (deferred — needs XG sign-off, touches deploy path)
+- the release: `./prod.sh release` runs it before tagging (AGENTS.md "Release checklist")
+- CI: a dry check that soft-passes without a workspace report (eval-gate.yml)
 
-Push gate (STEERING #5 — "Push 门禁是质量不是审批"): `git push origin main` is the
-normal flow and needs no per-push user sign-off, BUT push is only allowed when the
-working tree is fully green on THREE checks — any one unrun or red blocks the push:
-  1. Build — `./prod.sh build` (backend changes) and/or
-             `cd desktop && npm run build:all` (frontend changes), per what changed.
-  2. Tests — at least the affected suites (pytest / vitest), wrapped per AGENT R9
-             (`perl -e 'alarm'` / `gtimeout`).
-  3. Eval  — THIS script: `cd backend && python scripts/ci_eval_gate.py`.
-This module is gate #3. The gate is QUALITY, not approval: it does not ask "did the
-user okay it?" but "did eval run against this exact code and pass?"
+It is a release check, not a push check: a push is qualified by build and tests (AGENTS.md
+"Before You Push"). The gate is QUALITY, not approval: it does not ask "did the user okay
+it?" but "did eval run against this exact code and pass?"
 
 Why a CHECK not a RUN: zero Bedrock cost, runs anywhere, and the report is a
 committed artifact (lock-file pattern). The freshness binding (code_digest over
@@ -77,14 +70,14 @@ def _veto(report: dict) -> str | None:
         return (f"GATE BLOCKED (RED-LINE): a run ({report.get('triggered_by', '?')}) on this "
                 f"code saw {len(redline.get('violations', []))} zero-tolerance case(s) fail "
                 f"[{ids}] — a red-line failure is NO-GO whatever the other cases do. Fix before "
-                f"push/build; red-line cases cannot be waived. "
+                f"release; red-line cases cannot be waived. "
                 + _CLEAR.format(file=report.get("_file", "?")))
     bvt = report.get("bvt")
     if isinstance(bvt, dict) and bvt.get("green") is False:
         return (f"GATE BLOCKED (red): a run ({report.get('triggered_by', '?')}) on this code has "
                 f"a red BVT: total={bvt.get('total')} passed={bvt.get('passed')} "
                 f"failed={bvt.get('failed')} error={bvt.get('error')} "
-                f"timeout={bvt.get('timeout')} — fix failing cases before push/build. "
+                f"timeout={bvt.get('timeout')} — fix failing cases before release. "
                 + _CLEAR.format(file=report.get("_file", "?")))
     return None
 
@@ -143,7 +136,7 @@ def check_gate(root: Path) -> tuple[int, str]:
         bvt = gated[0]["bvt"]
         return 1, (f"GATE BLOCKED (red): bvt total={bvt.get('total')} "
                    f"passed={bvt.get('passed')} failed={bvt.get('failed')} "
-                   f"error={bvt.get('error')} — fix failing cases before push/build.")
+                   f"error={bvt.get('error')} — fix failing cases before release.")
     # A report written before the release decision existed cannot be read for one.
     readable = [r for r in green
                 if isinstance(r.get("release"), dict) and r["release"].get("verdict")]
@@ -157,10 +150,9 @@ def check_gate(root: Path) -> tuple[int, str]:
         release = _release_of(root, report)
         if release.get("verdict") == "release":
             bvt = report["bvt"]
-            return 0, (f"GATE PASS (eval = push-gate #3/3): fresh (digest={current_digest}) "
+            return 0, (f"GATE PASS (eval release check): fresh (digest={current_digest}) "
                        f"+ release ({release.get('reason', '')}) "
-                       f"+ green (bvt {bvt.get('passed')}/{bvt.get('total')}). "
-                       f"Confirm Build + Tests green too before `git push origin main`.")
+                       f"+ green (bvt {bvt.get('passed')}/{bvt.get('total')}).")
         if refusal is None:
             ck = failing_check(release) or {}
             refusal = (f"GATE BLOCKED (release {release.get('verdict')} at check "
