@@ -339,6 +339,18 @@ export function deriveTurnView(
     }
   });
 
+  // The stream handler's live error line (`_liveError`) stands in for the turn's outcome
+  // until the outcome arrives (live, as an `assistant` event right after the error).
+  // Once the turn's own error outcome is there, the outcome says it, live and after a
+  // reload alike: the line is not shown, so the error is the same card in both.
+  const supersededLive = new Set<number>();
+  content.forEach((b, i) => {
+    if (b.type !== 'text' || !(b as TextContent)._liveError) return;
+    const end = content.findIndex((x, j) => j > i && x.type === 'turn_outcome');
+    const o = end >= 0 ? content[end] as TurnOutcomeContent : undefined;
+    if (o && o.ended === 'error' && o.message?.trim()) supersededLive.add(i);
+  });
+
   let lastToolIdx = -1;
   const hasResults = content.some((b) => b.type === 'tool_result');
   for (let i = content.length - 1; i >= 0; i -= 1) {
@@ -556,15 +568,14 @@ export function deriveTurnView(
     if (block.type === 'turn_stop') return; // stopReceipt, read above
     if (block.type === 'turn_outcome') {
       // A turn that ended in an error says so once, where it ended (one message can
-      // hold several turns). Live, the error line the stream handler wrote
-      // (`_liveError`) and its card say it; a reloaded turn has only its persisted
-      // outcome. The message's last turn then gets the same card as live (`failure`,
-      // set below: its Continue acts on the latest turn); an earlier one keeps a line.
-      // A turn persisted while the CLI's own "API Error: ..." line was still shown as
-      // a reply holds that line: not twice.
+      // hold several turns), from this outcome: live (its live error line is then not
+      // shown, `supersededLive`) and after a reload alike. The message's last turn gets
+      // the error card (`failure`, set below: its Continue acts on the latest turn); an
+      // earlier one keeps a line. A turn persisted while the CLI's own "API Error: ..."
+      // line was still shown as a reply holds that line: not twice.
       const failed = block.ended === 'error' ? block.message?.trim() : undefined;
       if (failed && !content.slice(turnFrom, index).some((b) => b.type === 'text'
-          && ((b as TextContent)._liveError || (b.text || '').includes(failed)))) {
+          && !(b as TextContent)._liveError && (b.text || '').includes(failed))) {
         seg = null;
         units.push({ kind: 'outcome', text: `⚠️ ${failed}`, index, textOrdinal: texts });
         texts += 1;
@@ -619,6 +630,7 @@ export function deriveTurnView(
       return;
     }
     if (block.type === 'text') {
+      if (supersededLive.has(index)) return; // its turn's outcome says it (above)
       const raw = block.text || '';
       if (!raw.trim()) return;
       if (STOP_MARKER_RE.test(raw)) { stoppedMarker = true; return; }

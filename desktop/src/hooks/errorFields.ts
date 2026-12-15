@@ -51,3 +51,17 @@ export function errorFieldsFromEvent(event: StreamEvent): MessageErrorFields {
     suggestedAction: event.suggestedAction || snakeSuggested,
   };
 }
+
+/**
+ * The text line a live error writes into the assistant message (the stream handler's
+ * error path): the error itself, never its suggested action. The suggested action travels
+ * in `suggestedAction` (`errorFieldsFromEvent`), and the error card shows it once as its
+ * tip; folding it into this line too showed "Send your message again to continue" twice,
+ * whenever the live path rendered the card rather than the persisted turn outcome.
+ */
+export function liveErrorText(event: StreamEvent): string {
+  const message = event.message || event.error || event.detail
+    || 'Connection interrupted — send your message again to continue.';
+  return `⚠️ ${message}`;
+}
+

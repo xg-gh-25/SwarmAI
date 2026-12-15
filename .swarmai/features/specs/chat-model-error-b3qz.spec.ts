@@ -12,6 +12,7 @@ test('one error, no spinner, the next message works', { tag: '@start:chat' }, as
   await expect(panel.getByText('Send your message again to continue').filter({ visible: true })).toBeVisible();
   await expect(shown('streaming-bee')).toHaveCount(0, { timeout: 30_000 });
   await expect(refusal).toHaveCount(1);                 // shown once, not as text and again as a card
+  await expect(panel.getByText('Send your message again to continue').filter({ visible: true })).toHaveCount(1); // its tip, once
   await input.fill('hello [fm:hello]');
   await input.press('Enter');
   await expect(shown('turn-answer').last()).toContainText('Hello from the scripted model.', { timeout: 60_000 });

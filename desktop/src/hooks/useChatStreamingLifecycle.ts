@@ -59,7 +59,7 @@ import type {
 import type { PendingQuestion } from '../pages/chat/types';
 import { applyCompactionEvent } from '../pages/chat/compaction';
 import { shouldResurfaceQuestion, shouldResurfacePermission, queuedBehindApprovalText, isServerQueuedErrorCode, hostForInjectedTurn, firstSteerOfTurn, segmentKeyOf, computeDrainRetirement, healGraceExpiryVerdict, nextReconcileDelay, type HealGraceVerdict } from './streaming-guards';
-import { errorFieldsFromEvent } from './errorFields';
+import { errorFieldsFromEvent, liveErrorText } from './errorFields';
 import { chatService } from '../services/chat';
 import { sessionEvents } from '../services/sessionEvents';
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
@@ -3432,23 +3432,10 @@ export function useChatStreamingLifecycle(
             return;
           }
 
-          const errorMsg =
-            event.message ||
-            event.error ||
-            event.detail ||
-            'Connection interrupted — send your message again to continue.';
-          const suggestedAction =
-            event.suggestedAction ||
-            ((event as unknown as Record<string, unknown>)
-              .suggested_action as string | undefined);
-          const fullError = suggestedAction
-            ? `${errorMsg}\n\n💡 ${suggestedAction}`
-            : errorMsg;
-
-          // Build the error content block — use friendly tone, not scary "Error:" prefix.
-          // Backend already sanitizes SDK errors into user-friendly messages.
+          // The error line: the error itself (backend messages are already written for the
+          // person). Its suggested action is the card's tip (errorFields below), shown once.
           const errorContent: ContentBlock[] = [
-            { type: 'text' as const, text: `⚠️ ${fullError}`, _liveError: true },
+            { type: 'text' as const, text: liveErrorText(event), _liveError: true },
           ];
 
           // Carry the backend error CODE (+ detail + suggestedAction) onto the

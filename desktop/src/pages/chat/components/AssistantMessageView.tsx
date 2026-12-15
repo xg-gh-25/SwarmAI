@@ -523,8 +523,9 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
       </div>,
     );
   }
-  // The turn ended in an error: live, the stream handler marked the message; reloaded,
-  // only the turn's persisted outcome says so (view.failure). The same card either way.
+  // The turn ended in an error: the stream handler marks the message until the turn's
+  // outcome arrives (an `assistant` event right after the error, which clears the mark);
+  // from then on, and after a reload, the outcome says so (view.failure). One card.
   if (failed) {
     const errorCode = message.isError ? message.errorCode : view.failure?.code;
     contentBlocks.push(
@@ -540,6 +541,12 @@ export const AssistantMessageView: React.FC<AssistantMessageViewProps> = ({
             code: errorCode,
             message: view.failure!.message,
             suggestedAction: view.failure!.suggestedAction,
+            // live, the outcome arrives right after the error event: what only the
+            // event carried (its detail, a rate limit's wait) stays on the card
+            ...(message.errorCode && message.errorCode === errorCode ? {
+              detail: message.errorDetail,
+              retryAfter: (message as Message & { retryAfter?: number }).retryAfter,
+            } : {}),
           }}
           onRetry={errorCode === 'QUEUE_TIMEOUT' ? onRetryError : undefined}
           reloaded={!message.isError}

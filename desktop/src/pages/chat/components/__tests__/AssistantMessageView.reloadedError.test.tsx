@@ -57,6 +57,19 @@ describe('the error card, live and reloaded', () => {
     expect(screen.getAllByTestId('continue-button')).toHaveLength(1);
   });
 
+  it('live, the outcome arriving after the error line (the mark cleared) gives one card, its tip once', () => {
+    renderMessage({
+      isError: false, errorCode: 'MODEL_ERROR', suggestedAction: TIP, errorDetail: 'request id r-1',
+      content: [{ type: 'text', text: `⚠️ ${MSG}`, _liveError: true } as ContentBlock,
+        outcome({ suggested_action: TIP })],
+    });
+    expect(screen.getAllByText(new RegExp(MSG.replace(/[.]/g, '\\.')))).toHaveLength(1);
+    expect(screen.queryByText(`⚠️ ${MSG}`)).toBeNull();
+    expect(screen.getAllByText(new RegExp(TIP))).toHaveLength(1);
+    expect(screen.getByText('request id r-1')).toBeTruthy();     // the event's detail stays
+    expect(screen.getAllByTestId('continue-button')).toHaveLength(1);
+  });
+
   it('an older outcome without a suggested action still shows the card', () => {
     renderMessage({ content: [outcome()] });
     expect(screen.getAllByText(MSG)).toHaveLength(1);

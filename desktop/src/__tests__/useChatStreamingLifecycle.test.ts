@@ -2121,7 +2121,7 @@ describe('Fix 3: Error handling and visibility', () => {
       );
     });
 
-    it('includes suggestedAction in error text when present', () => {
+    it('carries suggestedAction on the message for the card, not in the error line', () => {
       const msgId = 'msg-err-suggest';
       const { result } = renderHook(() =>
         useChatStreamingLifecycle(createMockDeps()),
@@ -2156,7 +2156,9 @@ describe('Fix 3: Error handling and visibility', () => {
 
       const text = (result.current.messages[0].content[0] as { text: string }).text;
       expect(text).toContain('Rate limited');
-      expect(text).toContain('Try again in 30 seconds');
+      // the card shows the tip once, from the message's field (it was shown twice)
+      expect(text).not.toContain('Try again in 30 seconds');
+      expect(result.current.messages[0].suggestedAction).toBe('Try again in 30 seconds');
     });
   });
 

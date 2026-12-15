@@ -27,7 +27,7 @@ import { afterEach } from 'vitest';
 import { ChatErrorMessage } from '../../components/chat/ChatErrorMessage';
 import { HealthProvider } from '../../contexts/HealthContext';
 import { ToastProvider } from '../../contexts/ToastContext';
-import { errorFieldsFromEvent } from '../errorFields';
+import { errorFieldsFromEvent, liveErrorText } from '../errorFields';
 import type { StreamEvent, Message } from '../../types';
 
 afterEach(cleanup);
@@ -125,5 +125,21 @@ describe('Layer-4 MUTATION proof — revert the errorFields spread → coded lab
     // indistinguishable from a connection drop — the exact bug.
     expect(screen.getByText('Interrupted')).toBeTruthy();
     expect(screen.queryByText('TOOL_CALL_LEAK_UNRECOVERED')).toBeNull();
+  });
+});
+
+describe('a live error card shows its suggested action once', () => {
+  it('the error line holds the error only; the tip is the card\'s, once', () => {
+    const event = {
+      type: 'error', code: 'SDK_ERROR', message: 'API Error: 400 The scripted model refused this request.',
+      suggested_action: 'Your conversation is saved. Send your message again to continue.',
+    } as unknown as StreamEvent;
+    const text = liveErrorText(event);
+    expect(text).toBe('⚠️ API Error: 400 The scripted model refused this request.');
+    const fields = errorFieldsFromEvent(event);
+    renderWithHealth(
+      <ChatErrorMessage error={{ code: fields.errorCode, message: text, suggestedAction: fields.suggestedAction }} />,
+    );
+    expect(screen.getAllByText(/Send your message again to continue/)).toHaveLength(1);
   });
 });

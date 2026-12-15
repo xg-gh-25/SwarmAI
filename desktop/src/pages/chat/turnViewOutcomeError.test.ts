@@ -4,7 +4,7 @@
  *
  * Questions: after a reload (no live line) is the last turn's error the error card
  * (view.failure) and not a line? Live (the line and the outcome both present) is it shown
- * once? An earlier failed turn: a line where it ended, no card? A turn persisted with the
+ * once, by the outcome card once it arrives? An earlier failed turn: a line where it ended, no card? A turn persisted with the
  * CLI's own "API Error" line as text: once? A completed turn: nothing added?
  */
 import { describe, it, expect } from 'vitest';
@@ -29,11 +29,28 @@ describe('a turn that ended in an error', () => {
     expect(deriveTurnView([outcome('error')], false).failure).toEqual({ message: MSG });
   });
 
-  it('live, the stream handler line shows it and the outcome adds nothing', () => {
+  it('live, once the outcome arrives after the stream handler line, the outcome is the card', () => {
     // the live line may say it in other words than the outcome (a friendlier message)
     const live = { type: 'text', text: '⚠️ The model refused the request.', _liveError: true } as ContentBlock;
-    const units = deriveTurnView([live, outcome('error')], false).units;
-    expect(units.filter((u) => 'text' in u && String(u.text).startsWith('⚠️'))).toHaveLength(1);
+    const block = { ...(outcome('error') as object), suggested_action: 'Send it again.' } as ContentBlock;
+    const view = deriveTurnView([live, block], false);
+    expect(view.units.filter((u) => 'text' in u && String(u.text).startsWith('⚠️'))).toHaveLength(0);
+    expect(view.failure).toEqual({ message: MSG, suggestedAction: 'Send it again.' });
+  });
+
+  it('live, before the outcome arrives, the stream handler line stays', () => {
+    const live = { type: 'text', text: `⚠️ ${MSG}`, _liveError: true } as ContentBlock;
+    expect(shown([live])).toHaveLength(1);
+    // an outcome with no message cannot say it: the line stays
+    expect(shown([live, outcome('error', null)])).toHaveLength(1);
+  });
+
+  it('an earlier turn\'s live line becomes its outcome\'s line, once', () => {
+    const live = { type: 'text', text: `⚠️ ${MSG}`, _liveError: true } as ContentBlock;
+    const view = deriveTurnView([live, outcome('error'), { type: 'text', text: 'Later answer.' } as ContentBlock,
+      outcome('completed')], false);
+    expect(view.units.map((u) => ('text' in u ? u.text : u.kind))).toEqual([`⚠️ ${MSG}`, 'Later answer.']);
+    expect(view.failure).toBeUndefined();
   });
 
   it('a turn persisted with the CLI line as text shows it once', () => {
