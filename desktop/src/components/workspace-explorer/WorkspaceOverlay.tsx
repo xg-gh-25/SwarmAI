@@ -17,7 +17,7 @@
  *
  * Exports: `WorkspaceOverlay` (default).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,7 @@ import type { FileTreeItem } from './FileTreeNode';
 import { RepoPane } from './RepoPane';
 import { LocationHeader, PaneFooter, TreeSkeleton3 } from './workspaceParts';
 import { OverlayError } from '../layout/OverlayState';
+import { MenuButton } from '../inbox/parts';
 
 const SWARMWS: WorkspaceLocation = { key: 'swarmws', label: 'SwarmWS', kind: 'default', path: '' };
 export const SWARMWS_FOOT = 'Knowledge · Projects · Attachments';
@@ -82,13 +83,41 @@ function SwarmWsInner({ loc, close }: { loc: WorkspaceLocation; close: () => voi
 function TabGlyph({ kind, on }: { kind: WorkspaceLocation['kind']; on: boolean }) {
   return (
     <span aria-hidden="true"
-      className={clsx('inline-flex items-center justify-center min-w-4 h-4 px-0.5 rounded font-mono text-meta font-semibold leading-none',
+      className={clsx('inline-flex shrink-0 items-center justify-center min-w-4 h-4 px-0.5 rounded font-mono text-meta font-semibold leading-none',
         kind === 'default' ? 'text-[var(--color-zone-work)] bg-[color-mix(in_srgb,var(--color-zone-work)_16%,transparent)]'
           : on ? 'text-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]'
             : 'text-[var(--color-text-muted)] bg-[var(--color-hover)]')}>
       {kind === 'default' ? 'WS' : '</>'}
     </span>
   );
+}
+
+/** Room kept for the "N more" menu button when not every tab fits. */
+const MORE_W = 96;
+
+/**
+ * Which tabs are shown in a strip `room` px wide, given each tab's natural width (in
+ * list order): the longest leading run that fits, plus the current tab, which is always
+ * shown (it replaces the last tab of the run when it lies beyond it). When some do not
+ * fit, `MORE_W` is kept free for the menu that lists them. Returns the indexes shown, in
+ * list order. Before anything is measured (`room` 0) every tab is shown.
+ */
+export function fitTabs(widths: number[], room: number, current: number): number[] {
+  const all = widths.map((_, i) => i);
+  if (room <= 0 || widths.reduce((a, w) => a + w, 0) <= room) return all;
+  const avail = room - MORE_W;
+  const shown: number[] = [];
+  let used = 0;
+  for (const i of all) {
+    if (used + widths[i] > avail) break;
+    shown.push(i);
+    used += widths[i];
+  }
+  if (current >= 0 && !shown.includes(current)) {
+    while (shown.length && used + widths[current] > avail) used -= widths[shown.pop()!];
+    shown.push(current);
+  }
+  return shown.sort((a, b) => a - b);
 }
 
 export default function WorkspaceOverlay({ close }: { close: () => void }) {
@@ -106,6 +135,28 @@ export default function WorkspaceOverlay({ close }: { close: () => void }) {
   const waiting = wantsRepo && !listFailed;
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const rootRef = useRef<HTMLDivElement>(null);
+  // the tab strip shows the tabs that fit and lists the rest under "N more": measured
+  // from a hidden copy of every tab at its natural width, and the strip's own width
+  const stripRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  const [widths, setWidths] = useState<number[]>([]);
+  const listKey = list.map((l) => l.key + l.label).join('|');
+  useLayoutEffect(() => {
+    const kids = measureRef.current?.children;
+    if (kids) setWidths(Array.from(kids, (k) => (k as HTMLElement).offsetWidth + 4)); // + the 4 px gap
+  }, [listKey]);
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setRoom(el.clientWidth - 28)); // minus the strip's px-3.5
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const shownIdx = widths.length === list.length
+    ? fitTabs(widths, room, list.findIndex((l) => l.key === current.key))
+    : list.map((_, i) => i);
+  const hiddenLocs = list.filter((_, i) => !shownIdx.includes(i));
 
   const select = useCallback((key: string) => {
     setWanted(key);
@@ -139,22 +190,41 @@ export default function WorkspaceOverlay({ close }: { close: () => void }) {
 
   return (
     <div ref={rootRef} className="flex h-full min-h-0 flex-col" data-testid="workspace-overlay">
-      <div role="tablist" aria-label={t('ui.WorkspaceOverlay.locations')}
-        className="flex items-end gap-1 px-3.5 pt-2.5 bg-[var(--color-bg-chrome)] border-b border-[var(--color-border)]">
-        {list.map((l) => {
+      {/* the tabs that fit at their full name (up to 240 px), the current one always among
+          them; the others are listed under "N more" at the end of the strip */}
+      <div ref={stripRef} className="relative flex min-w-0 items-end gap-1 px-3.5 pt-2.5 bg-[var(--color-bg-chrome)] border-b border-[var(--color-border)]">
+        <div ref={measureRef} aria-hidden className="pointer-events-none invisible absolute left-0 top-0 flex gap-1">
+          {list.map((l) => (
+            <span key={l.key} className="flex max-w-[240px] items-center gap-1.5 h-8 px-3 text-body font-semibold border">
+              <TabGlyph kind={l.kind} on={false} /><span className="min-w-0 truncate">{l.label}</span>
+            </span>
+          ))}
+        </div>
+        <div role="tablist" aria-label={t('ui.WorkspaceOverlay.locations')} className="flex min-w-0 items-end gap-1">
+        {list.filter((_, i) => shownIdx.includes(i)).map((l) => {
           const on = l.key === current.key;
           return (
             <button key={l.key} type="button" role="tab" aria-selected={on} data-testid={`workspace-tab-${l.key}`}
               title={l.label}
               onClick={() => select(l.key)}
-              className={clsx('relative -mb-px flex items-center gap-1.5 h-8 px-3 rounded-t-lg text-body transition-colors',
+              className={clsx('relative -mb-px flex min-w-0 max-w-[240px] items-center gap-1.5 h-8 px-3 rounded-t-lg text-body transition-colors',
                 on ? 'border border-b-0 border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] font-semibold'
                   : 'border border-b-0 border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]')}>
               <TabGlyph kind={l.kind} on={on} />
-              {l.label}
+              <span className="min-w-0 truncate">{l.label}</span>
             </button>
           );
         })}
+        </div>
+        {hiddenLocs.length > 0 && (
+          <span className="mb-0.5 ml-auto shrink-0" data-testid="workspace-tabs-more">
+            <MenuButton label={t('ui.WorkspaceOverlay.moreLocations', { count: hiddenLocs.length })} testid="workspace-more"
+              items={hiddenLocs.map((l) => ({
+                key: l.key, testid: `workspace-more-${l.key}`, onSelect: () => select(l.key),
+                label: <><TabGlyph kind={l.kind} on={false} /><span className="max-w-[320px] truncate">{l.label}</span></>,
+              }))} />
+          </span>
+        )}
       </div>
       <div className="flex-1 min-h-0 bg-[var(--color-bg)]">
         {/* the shown location is always mounted (also when the list arrives after

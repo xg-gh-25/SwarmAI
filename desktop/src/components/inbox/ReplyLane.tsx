@@ -268,10 +268,12 @@ export function ReplyLane(props: ReplyLaneProps) {
             aria-label={proposedMode ? t('ui.InboxOverlay.reply.proposed') : t('ui.InboxOverlay.tabs.reply')}>
             {items.map((it) => <ItemRow key={it.id} item={it} on={it.id === selectedId} onClick={() => onSelect(it.id)} />)}
           </ul>
-          <div className="px-[18px] pb-3.5 pt-2.5 text-meta text-[var(--color-text-dim)]" data-testid="inbox-keys">
-            <Kbd>J</Kbd> <Kbd>K</Kbd> {t('ui.InboxOverlay.reply.keysMove')} · <Kbd>{modKeyLabel()}</Kbd><Kbd>↵</Kbd> {t('ui.InboxOverlay.reply.keysSend')}
-            {' · '}<Kbd>E</Kbd> {proposedMode ? t('ui.InboxOverlay.reply.keysDrop') : t('ui.InboxOverlay.reply.keysDismiss')}
-            {' · '}<Kbd>H</Kbd> {t('ui.InboxOverlay.reply.keysLater')}
+          {/* one key and its action never split across lines: the line wraps between keys */}
+          <div className="flex flex-wrap gap-x-3 gap-y-1 px-[18px] pb-3.5 pt-2.5 text-meta text-[var(--color-text-dim)]" data-testid="inbox-keys">
+            <span className="whitespace-nowrap"><Kbd>J</Kbd> <Kbd>K</Kbd> {t('ui.InboxOverlay.reply.keysMove')}</span>
+            <span className="whitespace-nowrap"><Kbd>{modKeyLabel()}</Kbd><Kbd>↵</Kbd> {t('ui.InboxOverlay.reply.keysSend')}</span>
+            <span className="whitespace-nowrap"><Kbd>E</Kbd> {proposedMode ? t('ui.InboxOverlay.reply.keysDrop') : t('ui.InboxOverlay.reply.keysDismiss')}</span>
+            <span className="whitespace-nowrap"><Kbd>H</Kbd> {t('ui.InboxOverlay.reply.keysLater')}</span>
           </div>
         </div>
       )}
@@ -293,6 +295,10 @@ export function ReplyLane(props: ReplyLaneProps) {
     </div>
   );
 }
+
+/** An action label that folds away (still the button's accessible name) when the detail
+ *  pane is under 560 px: the icon and the tooltip stay. */
+const COMPACT_LABEL = '@max-[560px]:sr-only';
 
 function Kbd({ children }: { children: ReactNode }) {
   return (
@@ -483,7 +489,9 @@ function ReplyDetail({ item, narrow, onBack, edit, onEdit, sendRef, acting, prop
   const refusalText = refusal ? (refusal.message || t(REFUSAL_KEY[refusal.code] ?? 'ui.InboxOverlay.refusal.other')) : null;
 
   return (
-    <section className="min-w-0 flex-1 overflow-y-auto" aria-label={item.author} data-testid="inbox-detail">
+    // @container: the header's action labels fold to icons (title + accessible name kept)
+    // when the pane, not the window, is too narrow for them beside the sender
+    <section className="@container min-w-0 flex-1 overflow-y-auto" aria-label={item.author} data-testid="inbox-detail">
       <div className={`mx-auto flex max-w-[680px] flex-col ${narrow ? 'px-6 pb-10 pt-5' : 'px-9 pb-12 pt-7'}`}>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-small text-[var(--color-text-muted)]">
           {/* who: grows and truncates; the actions wrap below it only when the pane is too narrow */}
@@ -504,11 +512,13 @@ function ReplyDetail({ item, narrow, onBack, edit, onEdit, sendRef, acting, prop
               onClick={() => { void openExternal(item.url).catch(() => undefined); }} testid="inbox-open-original" />}
             <button type="button" className="btn-sm btn-ghost" onClick={onToChat} title={t('ui.InboxOverlay.toChatHint')} data-testid="inbox-to-chat">
               <span className="material-symbols-outlined icon-xs" aria-hidden>chat</span>
-              {t('ui.InboxOverlay.toChat')}
+              <span className={COMPACT_LABEL}>{t('ui.InboxOverlay.toChat')}</span>
             </button>
             <MenuButton label={t('ui.InboxOverlay.reply.later')} icon="schedule" disabled={acting} testid="inbox-later"
+              labelClassName={COMPACT_LABEL} title={t('ui.InboxOverlay.reply.later')}
               items={SNOOZE.map((s) => ({ key: s.until, label: t(s.label), testid: `inbox-later-${s.until}`, onSelect: () => onAct('later', s.until) }))} />
             <MenuButton label={t('ui.InboxOverlay.reply.dismiss')} icon="done" disabled={acting} testid="inbox-dismiss"
+              labelClassName={COMPACT_LABEL} title={t('ui.InboxOverlay.reply.dismiss')}
               items={dismissChoices(item, proposedMode, t, onAct)} />
           </span>
         </div>

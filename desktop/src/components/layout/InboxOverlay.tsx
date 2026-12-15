@@ -284,7 +284,10 @@ export function InboxContent({ close, onDispatch, loops, onOpenChannels, lane, o
         </div>
       </div>
 
-      <div ref={laneRef} tabIndex={-1} className="flex min-h-0 flex-1 outline-none" data-testid="inbox-lane">
+      {/* [&>*]:min-w-0: every lane is a flex item of this row, and a flex item's default
+          min width is its content's min-content (the list pane plus the detail's widest
+          line). Without it a lane grew past the overlay and its right side was cut off. */}
+      <div ref={laneRef} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none [&>*]:min-w-0" data-testid="inbox-lane">
         {(view === 'reply' || view === 'proposed') && (
           <ReplyLane key={view} mode={view} onBackToSent={() => goTab('sent')}
             items={queue} loading={replyLoading || gotoId != null} error={replyError}

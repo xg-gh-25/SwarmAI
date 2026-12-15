@@ -5847,7 +5847,8 @@
     },
     "WorkspaceOverlay": {
       "locations": "工作区位置",
-      "locationsError": "无法加载工作区位置。"
+      "locationsError": "无法加载工作区位置。",
+      "moreLocations": "另外 {{count}} 个"
     },
     "BackupTab": {
       "tokenPlaceholder": "ghp_..."

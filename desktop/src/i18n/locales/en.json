@@ -5847,7 +5847,8 @@
     },
     "WorkspaceOverlay": {
       "locations": "Workspace locations",
-      "locationsError": "Couldn't load the workspace locations."
+      "locationsError": "Couldn't load the workspace locations.",
+      "moreLocations": "{{count}} more"
     },
     "BackupTab": {
       "tokenPlaceholder": "ghp_..."

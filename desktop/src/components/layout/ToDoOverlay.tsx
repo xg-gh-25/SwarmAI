@@ -324,7 +324,9 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
   }, [refresh, t]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col relative" data-testid="todo-overlay">
+    // @container: the KPI row, the charts and the table's columns follow the overlay's
+    // own width (it sits beside the nav and an open Canvas), not the window's
+    <div className="@container flex-1 min-h-0 flex flex-col relative" data-testid="todo-overlay">
       {/* FilterBar: range + status chips (left) · New ToDo (right) */}
       <WorkbenchToolbar
         gap={2}
@@ -366,6 +368,10 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
         )}
       />
 
+      {/* One scroll area from the guide to the last row (the table's header stays at its
+          top): in a short window the KPIs and charts scroll away, where fixed above a
+          scrolling table they left it room for a handful of rows. */}
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col" data-testid="todo-scroll">
       <GuideBanner />
 
       {/* KPI row */}
@@ -418,6 +424,7 @@ export function ToDoContent({ onDispatch, onDispatchToTab, close }: ToDoContentP
         onWithdraw={handleWithdraw}
         onSelect={setSelected}
       />
+      </div>
 
       {selected && (
         <DetailDrawer
@@ -446,7 +453,7 @@ function KpiRow({ kpis, rangeLabel }: { kpis: ReturnType<typeof computeKpis>; ra
   // rest are context. Grid (not flex-gap) so it shares the analytics strip's
   // column rhythm below → no more misalignment (Gate-1 F4).
   return (
-    <div className="shrink-0 grid grid-cols-4 gap-3 px-4 py-3 border-b border-[var(--color-border)]" data-testid="todo-kpis">
+    <div className="shrink-0 grid grid-cols-2 @3xl:grid-cols-4 gap-3 px-4 py-3 border-b border-[var(--color-border)]" data-testid="todo-kpis">
       <Kpi label={t('ui.ToDoOverlay.statusOpen')} value={kpis.open} testid="kpi-open" icon="pending_actions" primary />
       <Kpi label={t('ui.ToDoOverlay.statusInProgress')} value={kpis.inProgress} testid="kpi-inprogress" icon="autorenew" />
       <Kpi label={t('ui.ToDoOverlay.kpiCompletedRange', { range: rangeLabel })} value={kpis.completed} testid="kpi-completed" icon="task_alt" />
@@ -473,7 +480,7 @@ function AnalyticsStrip({ weekly, sources }: {
   // this reads as supporting context, not a competing headline (Von Restorff:
   // only ONE thing dominant — the KPIs above).
   return (
-    <div className="shrink-0 grid grid-cols-2 gap-3 px-4 py-3 border-b border-[var(--color-border)]" data-testid="todo-analytics">
+    <div className="shrink-0 grid grid-cols-1 @3xl:grid-cols-2 gap-3 px-4 py-3 border-b border-[var(--color-border)]" data-testid="todo-analytics">
       {/* Each chart lives in a matching card (same border/radius/bg as the KPI cards
           above) so the whole surface reads as one system, not stacked ad-hoc rows. */}
       <div className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2.5" data-testid="todo-weekly">
@@ -500,9 +507,11 @@ function WeeklyBars({ data }: { data: ReturnType<typeof weeklyBuckets> }) {
   if (data.length === 0) return <div className="text-meta text-[var(--color-text-faint)] py-4 text-center">{t('ui.ToDoOverlay.noActivity')}</div>;
   const max = Math.max(1, ...data.map((d) => Math.max(d.created, d.completed)));
   return (
-    <div className="flex items-end gap-1.5 h-16">
+    // the columns stretch to the row's 64 px (no items-end here): the bars' percentage
+    // heights resolve against that, where an end-aligned column had no height to give
+    <div className="flex gap-1.5 h-16" data-testid="todo-weekly-bars">
       {data.slice(-10).map((d) => (
-        <div key={d.week} className="flex-1 flex flex-col justify-end gap-0.5 group" title={t('ui.ToDoOverlay.weekTooltip', { week: d.week, created: d.created, completed: d.completed })}>
+        <div key={d.week} className="flex-1 flex flex-col justify-end group" title={t('ui.ToDoOverlay.weekTooltip', { week: d.week, created: d.created, completed: d.completed })}>
           <div className="flex items-end gap-0.5 h-full">
             <div className="flex-1 bg-[var(--color-text-faint)]/40 rounded-sm self-end transition-opacity group-hover:opacity-80" style={{ height: `${(d.created / max) * 100}%` }} />
             <div className="flex-1 bg-primary rounded-sm self-end transition-opacity group-hover:opacity-80" style={{ height: `${(d.completed / max) * 100}%` }} />
@@ -518,14 +527,16 @@ function SourceBars({ data }: { data: ReturnType<typeof sourceDist> }) {
   if (data.length === 0) return <div className="text-meta text-[var(--color-text-faint)] py-2">{t('ui.ToDoOverlay.noData')}</div>;
   const total = Math.max(1, data.reduce((s, d) => s + d.count, 0));
   return (
-    <div className="flex flex-col gap-1">
+    // one grid: the label column is as wide as the longest source name (ai_detected,
+    // integration), so names are read whole and every bar starts on the same line
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-meta">
       {data.map((d) => (
-        <div key={d.source} className="flex items-center gap-2 text-meta" title={`${d.source}: ${d.count}`}>
-          <span className="w-16 shrink-0 text-[var(--color-text-muted)] truncate">{d.source}</span>
-          <div className="flex-1 h-2.5 rounded-sm bg-[var(--color-bg)] overflow-hidden">
+        <div key={d.source} className="contents" title={`${d.source}: ${d.count}`}>
+          <span className="max-w-[10rem] text-[var(--color-text-muted)] truncate">{d.source}</span>
+          <div className="h-2.5 rounded-sm bg-[var(--color-bg)] overflow-hidden">
             <div className="h-full bg-primary/70 rounded-sm" style={{ width: `${(d.count / total) * 100}%` }} />
           </div>
-          <span className="w-6 shrink-0 text-right text-[var(--color-text-faint)] tabular-nums">{d.count}</span>
+          <span className="text-right text-[var(--color-text-faint)] tabular-nums">{d.count}</span>
         </div>
       ))}
     </div>
@@ -534,15 +545,21 @@ function SourceBars({ data }: { data: ReturnType<typeof sourceDist> }) {
 
 // ── The sortable table ───────────────────────────────────────────────
 
-const COLUMNS: { key: SortKey; labelKey: string }[] = [
+/** The table's columns. `fit` hides a column below an overlay width (a container query on
+ *  the overlay root), least needed first, so the title keeps the room: Updated, then
+ *  Completed, then Source. Completed is shown at all only when a listed ToDo has a date
+ *  in it (under Open every cell would be a dash). */
+const COLUMNS: { key: SortKey; labelKey: string; fit?: string }[] = [
   { key: 'priority', labelKey: 'ui.ToDoOverlay.priority' },
   { key: 'title', labelKey: 'ui.ToDoOverlay.title' },
-  { key: 'source', labelKey: 'ui.ToDoOverlay.source' },
+  { key: 'source', labelKey: 'ui.ToDoOverlay.source', fit: 'hidden @3xl:table-cell' },
   { key: 'status', labelKey: 'common.label.status' },
   { key: 'created', labelKey: 'ui.ToDoOverlay.created' },
-  { key: 'updated', labelKey: 'common.label.updated' },
-  { key: 'completed', labelKey: 'ui.ToDoOverlay.completed' },
+  { key: 'updated', labelKey: 'common.label.updated', fit: 'hidden @5xl:table-cell' },
+  { key: 'completed', labelKey: 'ui.ToDoOverlay.completed', fit: 'hidden @4xl:table-cell' },
 ];
+
+const fitOf = (key: SortKey) => COLUMNS.find((c) => c.key === key)?.fit ?? '';
 
 const PRIORITY_TONE: Record<Priority, Tone> = {
   high: 'error', medium: 'warning', low: 'primary', none: 'neutral',
@@ -562,15 +579,17 @@ function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onDispatchToTab
   onSelect: (t: ToDo) => void;
 }) {
   const { t } = useTranslation();
+  const withCompleted = rows.some((r) => !!r.completedAt);
+  const columns = COLUMNS.filter((c) => c.key !== 'completed' || withCompleted);
   return (
-    <div className="flex-1 overflow-auto min-h-0" data-testid="todo-table">
+    <div className="flex-1" data-testid="todo-table">
       {rows.length === 0 ? (
         <EmptyTodoHint />
       ) : (
         <table className="w-full text-small">
           <thead className="sticky top-0 bg-[var(--color-card)] z-[1]">
             <tr className="border-b border-[var(--color-border)]">
-              {COLUMNS.map((c) => {
+              {columns.map((c) => {
                 const active = sortKey === c.key;
                 return (
                   <th
@@ -578,19 +597,20 @@ function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onDispatchToTab
                     onClick={() => onSort(c.key)}
                     data-testid={`todo-th-${c.key}`}
                     aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
-                    className={`${tableHeadClass} px-3 py-2 cursor-pointer select-none whitespace-nowrap hover:text-[var(--color-text)]`}
+                    className={`${tableHeadClass} ${c.fit ?? ''} px-3 py-2 cursor-pointer select-none whitespace-nowrap hover:text-[var(--color-text)]`}
                   >
                     {t(c.labelKey)}
                     <span className="ml-1 text-meta">{active ? (sortDir === 'asc' ? '▲' : '▼') : ''}</span>
                   </th>
                 );
               })}
-              <th className={`${tableHeadClass} !text-right px-3 py-2`}>{t('common.label.actions')}</th>
+              {/* the row's actions float over its end on hover: no column of their own */}
+              <th className="w-0 p-0" aria-label={t('common.label.actions')} />
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
-              <TodoRow key={row.id} todo={row} onDispatch={onDispatch} onDispatchToTab={onDispatchToTab} onWithdraw={onWithdraw} onSelect={onSelect} />
+              <TodoRow key={row.id} todo={row} withCompleted={withCompleted} onDispatch={onDispatch} onDispatchToTab={onDispatchToTab} onWithdraw={onWithdraw} onSelect={onSelect} />
             ))}
           </tbody>
         </table>
@@ -599,8 +619,8 @@ function TodoTable({ rows, sortKey, sortDir, onSort, onDispatch, onDispatchToTab
   );
 }
 
-function TodoRow({ todo, onDispatch, onDispatchToTab, onWithdraw, onSelect }: {
-  todo: ToDo; onDispatch: (t: ToDo) => void; onDispatchToTab?: (t: ToDo) => void;
+function TodoRow({ todo, withCompleted, onDispatch, onDispatchToTab, onWithdraw, onSelect }: {
+  todo: ToDo; withCompleted: boolean; onDispatch: (t: ToDo) => void; onDispatchToTab?: (t: ToDo) => void;
   onWithdraw: (t: ToDo) => void; onSelect: (t: ToDo) => void;
 }) {
   const { t } = useTranslation();
@@ -616,25 +636,31 @@ function TodoRow({ todo, onDispatch, onDispatchToTab, onWithdraw, onSelect }: {
       <td className="px-3 py-2.5">
         <Badge tone={PRIORITY_TONE[todo.priority]}><span className="capitalize">{todo.priority === 'none' ? '—' : t(PRIORITY_LABEL_KEY[todo.priority])}</span></Badge>
       </td>
-      <td className="px-3 py-2.5 max-w-[320px]">
-        <span className="block truncate text-[var(--color-text)]">{todo.title}</span>
+      {/* w-full + max-w-0: the title takes whatever the other columns leave and
+          truncates there, at any overlay width */}
+      <td className="px-3 py-2.5 w-full max-w-0">
+        <span className="block truncate text-[var(--color-text)]" title={todo.title}>{todo.title}</span>
       </td>
-      <td className="px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-muted)]">{todo.sourceType}</td>
-      <td className="px-3 py-2.5"><StatusBadge status={status} /></td>
+      <td className={`${fitOf('source')} px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-muted)] whitespace-nowrap`}>{todo.sourceType}</td>
+      <td className="px-3 py-2.5 whitespace-nowrap"><StatusBadge status={status} /></td>
       <td className="px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-faint)] whitespace-nowrap">{fmtTs(todo.createdAt)}</td>
-      <td className="px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-faint)] whitespace-nowrap">{fmtTs(todo.updatedAt)}</td>
-      <td className="px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-faint)] whitespace-nowrap">{fmtTs(todo.completedAt)}</td>
-      {/* Actions must not open the drawer. Quiet until row-hover (opacity) so the
-          table scans clean; the primary Dispatch stays accent-colored on reveal. */}
-      <td className="px-3 py-2.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-        <div className="inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+      <td className={`${fitOf('updated')} px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-faint)] whitespace-nowrap`}>{fmtTs(todo.updatedAt)}</td>
+      {withCompleted && (
+        <td className={`${fitOf('completed')} px-3 py-2.5 tabular-nums text-meta text-[var(--color-text-faint)] whitespace-nowrap`}>{fmtTs(todo.completedAt)}</td>
+      )}
+      {/* Actions must not open the drawer. They float over the row's end on hover or
+          keyboard focus (the dates under them stay one click away in the drawer), so
+          they take no column and can never push the table past the overlay. */}
+      <td className="relative w-0 p-0" onClick={(e) => e.stopPropagation()}>
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1 whitespace-nowrap rounded-md bg-[var(--color-card)] px-1 py-0.5 shadow-sm ring-1 ring-[var(--color-border)] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity"
+          data-testid="todo-row-actions">
           {!terminal && (
-            <RowBtn onClick={() => onDispatch(todo)} icon="play_arrow" label={t('ui.ToDoOverlay.dispatch')} primary testid="todo-action-dispatch" />
+            <RowBtn onClick={() => onDispatch(todo)} icon="play_arrow" label={t('ui.ToDoOverlay.dispatch')} primary labelFit="@max-3xl:sr-only" testid="todo-action-dispatch" />
           )}
           {onDispatchToTab && canDoInTab(todo) && (
-            <RowBtn onClick={() => onDispatchToTab(todo)} icon="chat" label={t('ui.ToDoOverlay.dispatchToTab')} quiet testid="todo-action-dispatch-tab" />
+            <RowBtn onClick={() => onDispatchToTab(todo)} icon="chat" label={t('ui.ToDoOverlay.dispatchToTab')} quiet labelFit="@max-5xl:sr-only" testid="todo-action-dispatch-tab" />
           )}
-          <RowBtn onClick={() => onWithdraw(todo)} icon="delete" label={t('ui.ToDoOverlay.withdraw')} testid="todo-action-withdraw" />
+          <RowBtn onClick={() => onWithdraw(todo)} icon="delete" label={t('ui.ToDoOverlay.withdraw')} labelFit="@max-5xl:sr-only" testid="todo-action-withdraw" />
         </div>
       </td>
     </tr>
@@ -707,7 +733,9 @@ function StatusSelect({ todo, onSetZone }: {
   );
 }
 
-function RowBtn({ onClick, icon, label, primary, quiet, testid }: { onClick: () => void; icon: string; label: string; primary?: boolean; quiet?: boolean; testid: string }) {
+/** A row action. `labelFit`: below that overlay width the label folds to the icon (it
+ *  stays the accessible name and the tooltip). */
+function RowBtn({ onClick, icon, label, primary, quiet, labelFit, testid }: { onClick: () => void; icon: string; label: string; primary?: boolean; quiet?: boolean; labelFit?: string; testid: string }) {
   return (
     <button
       onClick={onClick}
@@ -715,7 +743,7 @@ function RowBtn({ onClick, icon, label, primary, quiet, testid }: { onClick: () 
       data-testid={testid}
       className={`btn-sm ${primary ? 'btn-soft' : quiet ? 'btn-ghost' : 'btn-ghost hover:!text-[var(--color-status-error)]'}`}
     >
-      <span className="material-symbols-outlined icon-xs">{icon}</span>{label}
+      <span className="material-symbols-outlined icon-xs" aria-hidden>{icon}</span><span className={labelFit}>{label}</span>
     </button>
   );
 }

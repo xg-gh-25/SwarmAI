@@ -145,7 +145,9 @@ export function LibraryContent() {
         )}
       </form>
 
-      <div id={PANEL_ID} role="tabpanel" className="mt-6 min-h-0 flex-1 overflow-y-auto">
+      {/* -mx/px: the lists' hover rows reach 10 px past the text (-mx-2.5); the padding
+          keeps that inside the scroll area, which otherwise scrolled 10 px sideways */}
+      <div id={PANEL_ID} role="tabpanel" className="mt-6 -mx-2.5 min-h-0 flex-1 overflow-y-auto px-2.5">
         {searching ? <SearchResults query={submitted} />
           : tab === 'recent' ? (
             <RecentTab recent={recentQ.data} counts={counts} loading={recentQ.isPending} error={recentQ.isError}

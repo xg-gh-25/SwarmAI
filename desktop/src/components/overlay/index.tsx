@@ -75,8 +75,10 @@ export function Tabs<K extends string>({ items, value, onChange, label, testid, 
     (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
   }
   return (
+    // flex-wrap: in an overlay too narrow for every tab the row wraps, so no tab is cut
+    // off behind a scroll the person cannot see
     <div role="tablist" aria-label={label} data-testid={testid}
-      className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg p-[3px]"
+      className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg p-[3px]"
       style={{ background: TINT('--color-text', 6) }}>
       {items.map((t) => {
         const on = t.key === value;

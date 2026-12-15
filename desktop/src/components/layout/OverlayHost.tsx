@@ -326,7 +326,7 @@ export function OverlayHost() {
             </span>
           )}
           <div className="ml-auto flex items-center gap-3">
-            <span className="hidden sm:flex items-center gap-1.5 tabular-nums text-meta text-[var(--color-text-faint)]">
+            <span className="hidden sm:flex items-center gap-1.5 whitespace-nowrap tabular-nums text-meta text-[var(--color-text-faint)]">
               <kbd className="border border-[var(--color-border)] rounded px-1.5 py-0.5 bg-[var(--color-bg)]">ESC</kbd>
               {t('ui.OverlayHost.toClose')}
             </span>

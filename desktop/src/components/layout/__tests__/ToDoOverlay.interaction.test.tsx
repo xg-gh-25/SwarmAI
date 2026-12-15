@@ -333,12 +333,24 @@ describe('ToDoOverlay (flat table)', () => {
     expect(screen.queryByTestId('todo-truncated')).toBeNull();
   });
 
-  it('renders all 7 sortable column headers', async () => {
+  it('renders the sortable column headers; Completed only when a listed ToDo has a date in it', async () => {
     renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
     await screen.findByTestId('todo-th-priority');   // headers render once rows arrive
-    for (const k of ['priority', 'title', 'source', 'status', 'created', 'updated', 'completed']) {
+    for (const k of ['priority', 'title', 'source', 'status', 'created', 'updated']) {
       expect(screen.getByTestId(`todo-th-${k}`)).toBeTruthy();
     }
+    // under Open every Completed cell would be a dash: the column is left out
+    expect(screen.queryByTestId('todo-th-completed')).toBeNull();
+  });
+
+  it('shows the Completed column once a listed ToDo was completed', async () => {
+    const done = mkTodo({ id: 't2', title: 'Done one', status: 'handled', completedAt: RECENT });
+    mockList([mkTodo(), done]);
+    mockHistory([done]);
+    renderQ(<ToDoContent onDispatch={() => true} close={() => {}} />);
+    await screen.findByTestId('todo-th-priority');
+    fireEvent.click(screen.getByTestId('todo-chip-All'));
+    expect(await screen.findByTestId('todo-th-completed')).toBeTruthy();
   });
 
   it('KPI row + analytics strip are always rendered', async () => {

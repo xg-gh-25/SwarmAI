@@ -121,8 +121,10 @@ export interface MenuEntry {
 
 /** A small ghost button (icon + text + ▾) that opens a menu of choices below it, aligned
  *  to its right edge. Opening focuses the first choice (ArrowUp: the last). */
-export function MenuButton({ label, icon, items, disabled, testid, title }: {
+export function MenuButton({ label, icon, items, disabled, testid, title, labelClassName }: {
   label: string; icon?: string; items: MenuEntry[]; disabled?: boolean; testid?: string; title?: string;
+  /** The label's own class (e.g. one that folds it to an icon in a narrow pane). */
+  labelClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
@@ -179,7 +181,7 @@ export function MenuButton({ label, icon, items, disabled, testid, title }: {
         aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} title={title}
         onClick={() => { startAt.current = 'first'; setOpen((o) => !o); }} onKeyDown={onButtonKey} data-testid={testid}>
         {icon && <span className="material-symbols-outlined icon-xs" aria-hidden>{icon}</span>}
-        {label}
+        {labelClassName ? <span className={labelClassName}>{label}</span> : label}
         <span className="material-symbols-outlined icon-xs -ml-0.5" aria-hidden>expand_more</span>
       </button>
       {open && (
@@ -340,10 +342,12 @@ export function CategoryRail<K extends string>({ groups, value, onChange, narrow
   if (narrow) {
     return (
       <nav aria-label={label} data-testid={testid} data-narrow
-        className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--color-border)] px-4 py-2">
+        // wraps rather than scrolls sideways: a chip past the edge of a hidden-scrollbar
+        // row could only be reached with a trackpad, and nothing said it was there
+        className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--color-border)] px-4 py-2">
         {shown.map((g, i) => (
           <div key={g.title ?? i} role={g.title ? 'group' : undefined} aria-label={g.title}
-            className={`flex shrink-0 gap-1 ${i ? 'border-l border-[var(--color-border)] pl-1' : ''}`}>
+            className={`flex min-w-0 flex-wrap gap-1 ${i ? 'border-l border-[var(--color-border)] pl-1' : ''}`}>
             {g.items.map((it) => row(it, true))}
           </div>
         ))}
