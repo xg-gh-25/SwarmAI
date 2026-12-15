@@ -105,12 +105,15 @@ def _toplevel(global_opts: list[str], cwd: str) -> Optional[str]:
 
 def _alias(tokens: list[str], sub: str, cwd: str) -> str:
     """What git alias *sub* stands for (``git <the call's global options> config --get
-    alias.<sub>``, so ``-c alias.u=…`` counts), or "" when it is not one."""
+    alias.<sub>``, so ``-c alias.u=…`` counts), or "" when it is not one. Raises
+    ``_Unreadable`` when git could not be asked (the shim sends a call here because it may
+    be an alias: an unanswered question is not "no alias")."""
     try:
         cp = subprocess.run(["git", *_global_opts(tokens), "config", "--get", f"alias.{sub}"],
                             cwd=cwd, capture_output=True, text=True, timeout=_GIT_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise _Unreadable(f"SwarmAI could not read whether `{sub}` is an alias "
+                          f"({type(exc).__name__})") from exc
     return cp.stdout.strip() if cp.returncode == 0 else ""
 
 

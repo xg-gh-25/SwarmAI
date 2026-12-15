@@ -303,8 +303,11 @@ def test_a_reader_that_does_not_answer_is_killed(tmp_path, monkeypatch):
 def test_a_reader_that_crashes_is_no_text(tmp_path, monkeypatch):
     import sys
     import utils.backend_bin as bb
-    # half a text, then the reader dies: nothing of it is indexed as if it were whole
-    code = "import os, sys; sys.stdout.write('## Page 1\\npartial'); sys.stdout.flush(); os.abort()"
+    # half a text, then the reader dies: nothing of it is indexed as if it were whole.
+    # Killed by SIGKILL, which leaves no core file (os.abort's SIGABRT wrote one into the
+    # working directory wherever core dumps are on)
+    code = ("import os, signal, sys; sys.stdout.write('## Page 1\\npartial'); sys.stdout.flush();"
+            " os.kill(os.getpid(), signal.SIGKILL)")
     monkeypatch.setattr(bb, "py_command", lambda *a: [sys.executable, "-c", code])
     assert lm._document_text(tmp_path / "x.pdf") == ""
 

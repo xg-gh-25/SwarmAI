@@ -299,6 +299,18 @@ def test_a_shell_alias_is_refused(tmp_path, shims, call):
     assert all(r["prompted"] is False for r in _rows(tmp_path))
 
 
+def test_an_alias_that_cannot_be_read_is_refused(tmp_path, monkeypatch):
+    """The shim sends a call to the helper because it may be an alias: when git cannot be
+    asked what it stands for, the call is refused, not run unchecked."""
+    from core import exec_guard
+
+    def _hang(*a, **k):
+        raise subprocess.TimeoutExpired(a[0] if a else "git", 10)
+    monkeypatch.setattr(exec_guard.subprocess, "run", _hang)
+    with pytest.raises(exec_guard._Unreadable):
+        exec_guard._discard_calls(["git", "undo"], str(tmp_path), "")
+
+
 def test_an_alias_chain_deeper_than_followed_is_refused(tmp_path, shims):
     repo = _repo(tmp_path / "repo")
     (repo / "f.txt").write_text("uncommitted edit\n")
@@ -565,6 +577,8 @@ def test_windows_paths_are_written_in_their_git_bash_form(monkeypatch):
     "echo hi # note\n/bin/rm -rf ~/x",               # a comment ends at its own line
     "# note\n/bin/rm -rf ~/x",
     "echo a#b; /bin/rm -rf ~/x",                      # a # inside a word is no comment
+    "x() { echo '/bin/rm -rf ~/x'; }; x | sh",          # a function piped into a shell
+    "function x { echo '/bin/rm -rf ~/x'; }; x | sh",
 ])
 def test_a_call_that_bypasses_the_shims_gets_the_text_fallback(_iso, command):
     """The shims are a helper, not a boundary (§3.2): in a session that has them, a call

@@ -3629,6 +3629,10 @@ def _is_pipe(sep: str) -> bool:
 #: the first word of a segment that opens / closes a compound command
 _GROUP_OPEN = frozenset({"{", "for", "while", "until", "if", "case", "select"})
 _GROUP_CLOSE = frozenset({"}", "done", "fi", "esac"})
+#: a shell function defined in a command (``f() …``, ``function f …``); a name found in a
+#: quoted string only makes ``_stdin_shells`` read more
+_FUNCTION_DEF_RE = re.compile(
+    r"(?:^|[;&|\s{(])(?:function\s+([A-Za-z_][\w-]*)|([A-Za-z_][\w-]*)\s*\(\s*\))")
 
 
 def _feeding_segments(segments: "list[list[str]]", seps: list[str], i: int) -> list[int]:
@@ -3676,7 +3680,9 @@ def _stdin_shells(command: str) -> list[str]:
     """The scripts a shell in *command* reads, as far as the command's text shows them: a
     here-string or heredoc body it reads from stdin, and the argument words of the commands
     whose output it reads (``_feeding_segments``: ``echo '/bin/rm -rf ~/x' | sh``, ``{ echo
-    …; } | sh``, ``sh <(echo …)``; ``_script_candidates``). Every one is read, none dropped.
+    …; } | sh``, ``sh <(echo …)``; ``_script_candidates``), and every other command's when
+    one of those calls a function the command defines (``f() { echo …; }; f | sh``: its
+    body is elsewhere in the text). Every one is read, none dropped.
     What a pipe brings from elsewhere (``curl … | sh``, ``cat s.sh | sh``) is a script
     SwarmAI cannot read, as a script file is (``sh s.sh``): it runs with the shims on PATH,
     like any other program."""
@@ -3684,6 +3690,7 @@ def _stdin_shells(command: str) -> list[str]:
     segments = _gate_shell_segments(command, seps) or []
     reads = False
     fed: list[str] = []
+    defined = {a or b for a, b in _FUNCTION_DEF_RE.findall(command)}
     for i, seg in enumerate(segments):
         words = _command_words(seg)
         if not words or os.path.basename(words[0]) not in _SHELL_INTERPRETERS:
@@ -3692,7 +3699,11 @@ def _stdin_shells(command: str) -> list[str]:
         reads = reads or stdin
         if "<(" in command:
             fed += _script_candidates(words[1:])      # `sh < <(…)` splits into sh's words
-        for j in _feeding_segments(segments, seps, i) if (stdin or "<(" in command) else []:
+        feeding = _feeding_segments(segments, seps, i) if (stdin or "<(" in command) else []
+        if defined and any((_command_words(segments[j]) or [""])[0] in defined
+                           for j in feeding):
+            feeding = [j for j in range(len(segments)) if j != i]
+        for j in feeding:
             fed += _script_candidates(_command_words(segments[j])[1:])
     return (_stdin_bodies(command) if reads else []) + list(dict.fromkeys(fed))
 
