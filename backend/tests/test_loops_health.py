@@ -4,12 +4,12 @@ Every test runs against a throwaway workspace built in tmp_path; no test reads o
 writes the real ~/.swarm-ai/SwarmWS. The engine resolves its paths into module
 constants at import time, so the ``workspace`` fixture repoints those constants
 (WORKSPACE, CONTEXT_DIR, KNOWLEDGE_DIR, PROJECTS_DIR, HISTORY_FILE) per test.
-This matters because ``run(auto_fix=True)`` commits, pushes, rewrites MEMORY.md,
-archives DailyActivity and edits run.json files in whatever workspace it points at.
+The engine runs git and reads the workspace it points at; ``run(auto_fix=True)`` is
+retired (it once committed, pushed and rewrote files) and must stay harmless.
 
 Verified:
 - Report schema, dimension set (incl. the P0 ``meta`` probe), check ids per dimension
-- Probe anchors match the live 7-type MEMORY / EVOLUTION structure (P0 passes)
+- Probe anchors match the live 7-type MEMORY structure (P0 passes)
 - auto_fix leaves MEMORY.md with every MEMORY_SECTIONS header, and touches only
   the temp workspace
 - Markdown report format
@@ -101,22 +101,26 @@ def _ids(data, dimension):
 
 class TestHealthCheckSchema:
     def test_has_required_fields(self, health_data):
-        for key in ("overall_score", "scores", "findings", "found", "fixed"):
+        for key in ("overall_score", "scores", "findings", "found"):
             assert key in health_data
+        # auto-fix is retired: no fixed / pending fields that could only ever be empty
+        for key in ("fixed", "fixes_applied", "pending"):
+            assert key not in health_data
         assert isinstance(health_data["overall_score"], int)
         assert 0 <= health_data["overall_score"] <= 100
 
     def test_dimensions_present(self, health_data):
-        expected = {"meta", "context", "memory", "evolution",
+        expected = {"meta", "context", "memory",
                     "coherence", "brain_safety", "infrastructure"}
         actual = set(health_data["scores"].keys())
         assert actual.issubset(expected)
-        assert {"context", "memory", "evolution"}.issubset(actual)
+        assert {"context", "memory"}.issubset(actual)
 
     def test_check_count(self, health_data):
-        # 29 dimension checks (C3 and K1 removed 2026-08-14) + the P0 probe.
-        # K2-K4 and X1 went with KNOWLEDGE.md (2026-11-24).
-        assert len(health_data["findings"]) == 21  # M2, M3 retired with the distillation hook; E1, E2 with the evolution cycle; M4 with Open Threads
+        # 15 dimension checks + the P0 probe. C3 and K1 were removed 2026-08-14;
+        # K2-K4 and X1 went with KNOWLEDGE.md (2026-11-24). E3, E4 and X2 (correction
+        # counts) and I3, I4 (a token budget on the context files) were removed.
+        assert len(health_data["findings"]) == 16  # M2, M3 retired with the distillation hook; E1, E2 with the evolution cycle; M4 with Open Threads
 
     def test_finding_schema(self, health_data):
         for f in health_data["findings"]:
@@ -141,21 +145,26 @@ class TestDimensionChecks:
     def test_memory_checks(self, health_data):
         assert _ids(health_data, "memory") == {"M1", "M5", "M6"}
 
-    def test_evolution_checks(self, health_data):
-        assert _ids(health_data, "evolution") == {"E3", "E4"}
+    def test_no_correction_counts_or_token_budget(self, health_data):
+        ids = {f["id"] for f in health_data["findings"]}
+        assert not ids & {"E3", "E4", "X2", "I3", "I4"}
+        assert "compound_score" not in health_data
+
+    def test_coherence_checks(self, health_data):
+        assert _ids(health_data, "coherence") == {"X3"}
 
     def test_brain_safety_checks(self, health_data):
         assert _ids(health_data, "brain_safety") == {"B1", "B2", "B3", "B4"}
 
     def test_infrastructure_checks(self, health_data):
-        assert _ids(health_data, "infrastructure") == {"I1", "I2", "I3", "I4", "I5", "I6"}
+        assert _ids(health_data, "infrastructure") == {"I1", "I2", "I5", "I6"}
 
 
 class TestAutoFix:
     def test_auto_fix_doesnt_crash(self, workspace):
         engine = SelfLoopsHealthEngine()
         engine.run(auto_fix=True)
-        assert hasattr(engine.report, "fixes_applied")
+        assert engine.report.findings
 
     def test_memory_not_corrupted_after_autofix(self, workspace):
         SelfLoopsHealthEngine().run(auto_fix=True)

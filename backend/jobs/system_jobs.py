@@ -258,10 +258,10 @@ SYSTEM_JOBS: list[Job] = [
     # The ToDo card is now a pure user-planning surface: the user owns their todos'
     # lifecycle, the system neither writes nor auto-cancels them.)
 
-    # --- Loops Health (7-dimension self-maintenance scan) ---
-    # Scans context files, DailyActivity, Knowledge/, Projects/, Evolution state,
-    # git backup, and infrastructure health (31 checks). Auto-fixes safe mechanical
-    # issues. Reports Found/Fixed/Pending with a health score (0-100).
+    # --- Loops Health (self-maintenance diagnostics) ---
+    # Scans context files, DailyActivity, Projects/, git backup and infrastructure
+    # health, and writes a report of what it found with a health score (0-100). It
+    # changes nothing.
     # Script uses Path.home()/.swarm-ai — works in daemon context without shell env.
     # NOTE: directory has hyphen (s_loops-health) so `py -m` doesn't work;
     # run the script file the program ships (bundled_path).
@@ -275,7 +275,6 @@ SYSTEM_JOBS: list[Job] = [
         config={
             "command": _py(
                 str(bundled_path("skills", "s_loops-health", "scripts", "loops_health_check.py")),
-                "--auto-fix",
                 "--output-dir", str(get_swarmws() / "Knowledge" / "JobResults"),
             ),
         },

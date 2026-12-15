@@ -213,7 +213,7 @@ _BINARY_SUFFIXES = frozenset({
 # actually matches — the lying-comment failure this project already has a rule for.
 BODY_ALLOWLIST: dict[str, set[str]] = {
     # Comments quoting the on-disk entry shapes this checker parses.
-    "backend/skills/s_loops-health/scripts/loops_health_check.py": {"C037", "DEC01"},
+    "backend/skills/s_loops-health/scripts/loops_health_check.py": {"DEC01"},
     # The locked writer s_ddd-persist ships for hosts without SwarmAI. A CLI help
     # string documenting an entry-id FORMAT: a sample its ``### {entry_id} |`` parser
     # matches and its CLI help tells the user to imitate, not a citation. Only ``O001`` is listed

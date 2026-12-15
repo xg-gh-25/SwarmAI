@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Self-Loops Health Engine — 31 checks across 7 dimensions.
+"""Self-Loops Health Engine — diagnostics across 5 dimensions plus the P0 probe check.
 
-Scans all context files, DailyActivity, Knowledge/, Projects/, Evolution state,
-git backup, and infrastructure health. Auto-fixes safe mechanical issues.
-Reports Found/Fixed/Pending.
+Scans the context files, DailyActivity, Projects/, git backup and infrastructure
+health, and reports what it found. It changes nothing (``--auto-fix`` is accepted
+and ignored).
 
 Usage:
     python loops_health_check.py                      # Markdown report to stdout
     python loops_health_check.py --json               # JSON for programmatic use
-    python loops_health_check.py --auto-fix           # Fix safe issues
     python loops_health_check.py --output-dir DIR     # Write report to DIR
 """
 
@@ -70,10 +69,6 @@ MEMORY_SECTIONS = [
 # (No per-section caps: CDF §12 bounds the prompt by selection, nothing trims
 # MEMORY.md.)
 MEMORY_ENTRY_SECTIONS = ("Decisions", "Guidelines", "Pitfalls", "Corrections")
-# EVOLUTION.md correction marker: "C0NN" ids, found both in
-# "### C0NN | YYYY-MM-DD" entries and inline under "### CLASS A/B/C" blocks.
-EVOLUTION_CORRECTION_RE = r"\bC0\d{2}\b"
-EVOLUTION_CLASS_RE = r"^### CLASS [ABC]"
 
 # Probe self-validation registry: (probe_id, file, anchor_substring). If an
 # anchor is missing the corpus structure drifted out from under the probe →
@@ -84,10 +79,9 @@ PROBE_REGISTRY = [
     # M4 (Open Threads) removed 2026-10-31: open work is not a MEMORY section any more
     # (design 2026-10-31-memory-chain-audit A1) — nothing wrote it, and it was injected
     # into every session as a frozen status board.
-    # E3/E4 anchor on the stable section, not a single CLASS header: size-valve
-    # archival moves whole CLASS blocks into EVOLUTION-archive*.md (### CLASS A
-    # went 2026-07-19), which made this probe report DRIFTED on a healthy file.
-    ("E3/E4", "EVOLUTION.md", "## Corrections Captured"),
+    # E3/E4 (correction count, CLASS taxonomy) were removed: corrections are not
+    # tallied into buckets; how often they recur is the north star's measure
+    # (scripts.north_star).
     # X1 PROBE removed 2026-08-14 (the "## Knowledge Index" section it checked was
     # deleted); the X1 finding went with KNOWLEDGE.md itself, 2026-11-24.
     # The commit-context probe now anchors on ## Decisions
@@ -106,16 +100,11 @@ class Finding:
     dimension: str
     status: str = "pass"  # pass | warn | fail | n/a
     detail: str = ""
-    auto_fixable: bool = False
-    fixed: bool = False
-    fix_action: str = ""
 
 
 @dataclass
 class HealthReport:
     findings: list[Finding] = field(default_factory=list)
-    fixes_applied: list[str] = field(default_factory=list)
-    pending: list[dict] = field(default_factory=list)
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     @property
@@ -141,15 +130,12 @@ class HealthReport:
     def found_count(self) -> int:
         return sum(1 for f in self.findings if f.status != "pass")
 
-    @property
-    def fixed_count(self) -> int:
-        return sum(1 for f in self.findings if f.fixed)
 
 
 # ─── Engine ──────────────────────────────────────────────────────────────────
 
 class SelfLoopsHealthEngine:
-    """Main health check engine. Scans, fixes, reports."""
+    """Main health check engine. Scans and reports; changes nothing."""
 
     def __init__(self):
         self.report = HealthReport()
@@ -158,7 +144,6 @@ class SelfLoopsHealthEngine:
         self._validate_probes()
         self._check_context()
         self._check_memory()
-        self._check_evolution()
         self._check_coherence()
         self._check_brain_safety()
         self._check_infrastructure()
@@ -228,7 +213,6 @@ class SelfLoopsHealthEngine:
             id="C4", name="Uncommitted context", dimension="context",
             status="pass" if not uncommitted_files else "warn",
             detail=f"{len(uncommitted_files)} files" + (f": {uncommitted_files[:2]}" if uncommitted_files else ""),
-            auto_fixable=bool(uncommitted_files),
         ))
 
     # ─── Dimension 2: Self-Memory ────────────────────────────────────────────
@@ -264,7 +248,6 @@ class SelfLoopsHealthEngine:
                 id="M5", name="Archive health", dimension="memory",
                 status="pass" if not old else "warn",
                 detail=f"{len(old)} files >90d not archived",
-                auto_fixable=len(old) > 0,
             ))
         else:
             self.report.findings.append(Finding(
@@ -297,51 +280,14 @@ class SelfLoopsHealthEngine:
         ))
 
     # (Dimension 3, Self-Knowledge, checked .context/KNOWLEDGE.md; it was retired with
-    # that file, 2026-11-24.)
-
-    # ─── Dimension 4: Self-Evolution ─────────────────────────────────────────
-
-    def _check_evolution(self):
-        evolution = self._read_safe(CONTEXT_DIR / "EVOLUTION.md")
-
-        # E3: Correction capture — counts distinct "C0NN" ids (e.g. C037), whether
-        # they sit in "### C0NN | YYYY-MM-DD" entry headers or inline under a CLASS block.
-        # Count distinct correction ids present (capture is healthy if the
-        # registry holds corrections at all; recency is measured by M1 dates).
-        c_ids = set(re.findall(EVOLUTION_CORRECTION_RE, evolution))
-        self.report.findings.append(Finding(
-            id="E3", name="Correction capture", dimension="evolution",
-            status="pass" if len(c_ids) >= 1 else "warn",
-            detail=f"{len(c_ids)} distinct corrections tracked (C0NN)",
-        ))
-
-        # E4: Class-based correction taxonomy present (CLASS A/B/C). The legacy
-        # "### K\d+" competence entries were removed in the 7-type schema; the
-        # live signal that evolution-tracking is alive is the CLASS taxonomy.
-        class_count = len(re.findall(EVOLUTION_CLASS_RE, evolution, re.MULTILINE))
-        self.report.findings.append(Finding(
-            id="E4", name="Correction taxonomy (CLASS A/B/C)", dimension="evolution",
-            status="pass" if class_count >= 1 else "warn",
-            detail=f"{class_count} CLASS sections present",
-        ))
+    # that file, 2026-11-24. Dimension 4, Self-Evolution, counted corrections and their
+    # CLASS buckets; it was removed because corrections are not tallied here: how often
+    # they recur is measured by scripts.north_star.)
 
     # ─── Dimension 5: Cross-Loop Coherence ───────────────────────────────────
 
     def _check_coherence(self):
         memory = self._read_safe(CONTEXT_DIR / "MEMORY.md")
-        evolution = self._read_safe(CONTEXT_DIR / "EVOLUTION.md")
-
-        # X2: Memory↔Evolution sync. Live formats: EVOLUTION uses inline "C0NN"
-        # correction ids; MEMORY uses "[COR\d+]" correction entries. Healthy if
-        # EVOLUTION tracks at least as many corrections as MEMORY surfaces.
-        evo_corrections = len(set(re.findall(EVOLUTION_CORRECTION_RE, evolution)))
-        mem_corrections = len(re.findall(r"\[COR\d+\]", memory))
-        synced = evo_corrections >= max(1, mem_corrections)
-        self.report.findings.append(Finding(
-            id="X2", name="Memory→Evolution sync", dimension="coherence",
-            status="pass" if synced else "warn",
-            detail=f"EVOLUTION corrections: {evo_corrections}, MEMORY [COR]: {mem_corrections}",
-        ))
 
         # X3: DA→Memory lag
         da_dir = KNOWLEDGE_DIR / "DailyActivity"
@@ -401,7 +347,6 @@ class SelfLoopsHealthEngine:
             id="B2", name="Push recency", dimension="brain_safety",
             status="pass" if commits_ahead <= 10 else ("warn" if commits_ahead <= 50 else "fail"),
             detail=f"{commits_ahead} commits ahead of remote",
-            auto_fixable=commits_ahead > 20,
         ))
 
         # B3: Push health (dry-run)
@@ -420,7 +365,6 @@ class SelfLoopsHealthEngine:
             id="B4", name="Critical files committed", dimension="brain_safety",
             status="pass" if not uncommitted_critical else "warn",
             detail=f"{len(uncommitted_critical)} uncommitted critical files",
-            auto_fixable=bool(uncommitted_critical),
         ))
 
     # ─── Dimension 7: Infrastructure ─────────────────────────────────────────
@@ -449,41 +393,6 @@ class SelfLoopsHealthEngine:
             detail="Exists" if da_today.exists() else "Not yet created (created on session close)",
         ))
 
-        # I3: Token budget
-        total_tokens = 0
-        system_owned = 0  # P0-P2: SWARMAI, IDENTITY, SOUL (not reducible)
-        agent_md_tokens = 0  # P3: AGENT.md (system-owned, large)
-        system_names = {"SWARMAI.md", "IDENTITY.md", "SOUL.md"}
-        for f in CONTEXT_DIR.glob("*.md"):
-            if f.name.startswith("L0"):
-                continue
-            tokens = f.stat().st_size // 4
-            total_tokens += tokens
-            if f.name in system_names:
-                system_owned += tokens
-            elif f.name == "AGENT.md":
-                agent_md_tokens = tokens
-        non_reducible = system_owned + agent_md_tokens
-        self.report.findings.append(Finding(
-            id="I3", name="Token budget", dimension="infrastructure",
-            status="pass" if total_tokens < 40000 else ("warn" if total_tokens < 60000 else "fail"),
-            detail=f"{total_tokens:,} tokens ({non_reducible:,} system-owned/non-reducible: AGENT {agent_md_tokens:,} + core {system_owned:,})",
-        ))
-
-        # I4: Growth rate (from history)
-        growth_pct = self._compute_growth_rate(total_tokens)
-        if growth_pct is not None:
-            self.report.findings.append(Finding(
-                id="I4", name="Growth rate", dimension="infrastructure",
-                status="pass" if growth_pct < 10 else ("warn" if growth_pct < 20 else "fail"),
-                detail=f"{growth_pct:.1f}% growth (4-week comparison)",
-            ))
-        else:
-            self.report.findings.append(Finding(
-                id="I4", name="Growth rate", dimension="infrastructure",
-                status="n/a", detail="Insufficient history (<2 data points)",
-            ))
-
         # I5: Stale locks
         lock_files = list(WORKSPACE.glob(".*.lock")) + list(CONTEXT_DIR.glob("*.lock"))
         stale_locks = [
@@ -494,7 +403,6 @@ class SelfLoopsHealthEngine:
             id="I5", name="Stale locks", dimension="infrastructure",
             status="pass" if not stale_locks else "warn",
             detail=f"{len(stale_locks)} stale lock files" if stale_locks else "No stale locks",
-            auto_fixable=bool(stale_locks),
         ))
 
         # I6: Stale paused pipelines — paused >14d with feature already shipped in git
@@ -503,7 +411,6 @@ class SelfLoopsHealthEngine:
             id="I6", name="Stale pipelines", dimension="infrastructure",
             status="pass" if not stale_pipelines else "warn",
             detail=f"{len(stale_pipelines)} paused pipelines with shipped features" if stale_pipelines else "No stale pipelines",
-            auto_fixable=bool(stale_pipelines),
         ))
 
     # ─── Auto-Remediation ────────────────────────────────────────────────────
@@ -558,7 +465,7 @@ class SelfLoopsHealthEngine:
     # ─── History & Growth ────────────────────────────────────────────────────
 
     def _record_history(self):
-        """Append current run to history for growth tracking."""
+        """Append current run to history (read by the report's Trend table)."""
         history = []
         if HISTORY_FILE.exists():
             try:
@@ -566,125 +473,15 @@ class SelfLoopsHealthEngine:
             except (json.JSONDecodeError, OSError):
                 pass
 
-        total_tokens = sum(
-            f.stat().st_size // 4
-            for f in CONTEXT_DIR.glob("*.md")
-            if not f.name.startswith("L0")
-        )
-
         history.append({
             "date": date.today().isoformat(),
             "score": self.report.overall_score,
-            "total_tokens": total_tokens,
             "found": self.report.found_count,
-            "fixed": self.report.fixed_count,
         })
 
         # Keep last 52 weeks
         history = history[-52:]
         HISTORY_FILE.write_text(json.dumps(history, indent=2))
-
-    def _compute_compound_score(self) -> dict | None:
-        """Compute the Compound Score — is the system getting smarter over time?
-
-        Two signals (each 0-100, weighted):
-        - correction_trend (4/7): fewer corrections this month vs 3-month avg
-        - health_trend (3/7): rolling health score improvement
-        (A third, memory_precision, read .memory-usage.json, whose producer is gone: the
-        file was frozen, so the signal reported a number that no longer moved.)
-
-        Returns dict with total + per-signal breakdown, or None if insufficient data.
-        """
-        signals: dict[str, float] = {}
-
-        # Signal 1: Correction rate trend (EVOLUTION.md). Live format: inline
-        # "C0NN" ids on lines that also carry a date (e.g. "**C037** (06-17):").
-        # Legacy "### C\d+ | YYYY-MM" headers were removed (PRI01) — counting
-        # them pinned this signal at 100 (vacuous). Count distinct correction
-        # ids whose line carries a date in the target month.
-        evolution = self._read_safe(CONTEXT_DIR / "EVOLUTION.md")
-
-        def _corrections_in_month(text: str, ym: str) -> int:
-            # ym e.g. "2026-06"; match C0NN ids on a line mentioning that month
-            # (either YYYY-MM or the (MM-DD) shorthand used in CLASS chains).
-            mm = ym.split("-")[1]
-            ids = set()
-            for line in text.splitlines():
-                if (ym in line) or re.search(rf"\((?:{mm})-\d{{2}}\)", line):
-                    ids.update(re.findall(r"\bC0\d{2}\b", line))
-            return len(ids)
-
-        current_month = date.today().strftime("%Y-%m")
-        corrections_this_month = _corrections_in_month(evolution, current_month)
-        # Count last 3 months for baseline
-        corrections_3mo = 0
-        months_counted = 0
-        for i in range(1, 4):
-            d = date.today().replace(day=1) - timedelta(days=i * 28)
-            m = d.strftime("%Y-%m")
-            corrections_3mo += _corrections_in_month(evolution, m)
-            months_counted += 1
-        avg_3mo = corrections_3mo / max(months_counted, 1)
-
-        if avg_3mo > 0:
-            # Lower corrections = better. Score 100 if 0 corrections, 0 if 2x avg
-            ratio = corrections_this_month / avg_3mo
-            signals["correction_trend"] = max(0, min(100, int((1 - ratio / 2) * 100)))
-        else:
-            signals["correction_trend"] = 100 if corrections_this_month == 0 else 50
-
-        # Signal 2: Health score trend (improving vs degrading)
-        if HISTORY_FILE.exists():
-            try:
-                history = json.loads(HISTORY_FILE.read_text())
-                if len(history) >= 2:
-                    recent = [h["score"] for h in history[-4:]]
-                    older = [h["score"] for h in history[:-4]] if len(history) > 4 else [history[0]["score"]]
-                    recent_avg = sum(recent) / len(recent)
-                    older_avg = sum(older) / len(older)
-                    # Score 100 if improving by 10+ points, 50 if flat, 0 if degrading
-                    delta = recent_avg - older_avg
-                    signals["health_trend"] = max(0, min(100, int(50 + delta * 5)))
-                else:
-                    signals["health_trend"] = 50  # Not enough data
-            except (json.JSONDecodeError, OSError):
-                signals["health_trend"] = 50
-        else:
-            return None  # No history at all
-
-        # Weighted total
-        total = int(
-            signals["correction_trend"] * 4 / 7
-            + signals["health_trend"] * 3 / 7
-        )
-        return {"total": total, "signals": signals}
-
-    def _compute_growth_rate(self, current_tokens: int) -> float | None:
-        """Compute growth vs 4 weeks ago. Returns None if insufficient data."""
-        if not HISTORY_FILE.exists():
-            return None
-        try:
-            history = json.loads(HISTORY_FILE.read_text())
-        except (json.JSONDecodeError, OSError):
-            return None
-
-        if len(history) < 2:
-            return None
-
-        # Find entry ~4 weeks ago
-        target_date = (date.today() - timedelta(days=28)).isoformat()
-        baseline = None
-        for entry in history:
-            if entry["date"] <= target_date:
-                baseline = entry
-        if baseline is None:
-            baseline = history[0]  # Use earliest available
-
-        baseline_tokens = baseline.get("total_tokens", current_tokens)
-        if baseline_tokens == 0:
-            return None
-
-        return ((current_tokens - baseline_tokens) / baseline_tokens) * 100
 
     # ─── Utilities ───────────────────────────────────────────────────────────
 
@@ -746,8 +543,6 @@ class SelfLoopsHealthEngine:
         emoji = "\U0001f7e2" if overall >= 90 else "\U0001f7e1" if overall >= 70 else "\U0001f7e0" if overall >= 50 else "\U0001f534"
 
         found = self.report.found_count
-        fixed = self.report.fixed_count
-        pending = len(self.report.pending)
 
         lines = [
             f"---",
@@ -756,57 +551,36 @@ class SelfLoopsHealthEngine:
             f"score: {overall}",
             f"date: {date.today().isoformat()}",
             f"found: {found}",
-            f"fixed: {fixed}",
-            f"pending: {pending}",
             f"---",
             f"",
             f"# Self-Loops Maintenance Report — {date.today().isoformat()}",
             f"",
-            f"## Summary: Found {found} | Fixed {fixed} | Pending {pending}",
+            f"## Summary: Found {found}",
             f"",
-            f"| Dimension | Score | Found | Fixed |",
-            f"|-----------|-------|-------|-------|",
+            f"| Dimension | Score | Found |",
+            f"|-----------|-------|-------|",
         ]
 
         dim_names = {
             "context": "Self-Context", "memory": "Self-Memory",
-            "evolution": "Self-Evolution",
             "coherence": "Cross-Loop", "brain_safety": "Brain Safety",
             "infrastructure": "Infrastructure",
         }
         for dim, score in scores.items():
             dim_findings = [f for f in self.report.findings if f.dimension == dim]
             dim_found = sum(1 for f in dim_findings if f.status != "pass")
-            dim_fixed = sum(1 for f in dim_findings if f.fixed)
             e = "\U0001f7e2" if score >= 90 else "\U0001f7e1" if score >= 70 else "\U0001f7e0" if score >= 50 else "\U0001f534"
-            lines.append(f"| {dim_names.get(dim, dim)} | {e} {score} | {dim_found} | {dim_fixed} |")
+            lines.append(f"| {dim_names.get(dim, dim)} | {e} {score} | {dim_found} |")
 
-        # Fixed section
-        fixed_findings = [f for f in self.report.findings if f.fixed]
-        if fixed_findings:
-            lines.append("")
-            lines.append("## Fixed (autonomous)")
-            lines.append("")
-            lines.append("| # | ID | What | Action |")
-            lines.append("|---|-----|------|--------|")
-            for i, f in enumerate(fixed_findings, 1):
-                lines.append(f"| {i} | {f.id} | {f.name}: {f.detail[:40]} | {f.fix_action} |")
-
-        # Findings (not fixed)
-        unfixed = [f for f in self.report.findings if f.status != "pass" and not f.fixed]
-        if unfixed:
+        # Findings
+        not_passing = [f for f in self.report.findings if f.status != "pass"]
+        if not_passing:
             lines.append("")
             lines.append("## Needs Attention")
             lines.append("")
-            for f in unfixed:
+            for f in not_passing:
                 icon = "\U0001f534" if f.status == "fail" else "\U0001f7e1"
-                # Add actionability hint so users know what needs action vs what's informational
-                hint = ""
-                if f.auto_fixable:
-                    hint = " *(auto-fixable — run with --auto-fix)*"
-                elif f.status == "warn" and not f.auto_fixable:
-                    hint = " *(known — monitor only)*"
-                lines.append(f"- {icon} **{f.id} {f.name}** — {f.detail}{hint}")
+                lines.append(f"- {icon} **{f.id} {f.name}** — {f.detail}")
 
         # Trend
         if HISTORY_FILE.exists():
@@ -816,59 +590,26 @@ class SelfLoopsHealthEngine:
                     lines.append("")
                     lines.append("## Trend")
                     lines.append("")
-                    lines.append("| Date | Score | Found | Fixed |")
-                    lines.append("|------|-------|-------|-------|")
+                    lines.append("| Date | Score | Found |")
+                    lines.append("|------|-------|-------|")
                     for h in history:
-                        lines.append(f"| {h['date']} | {h.get('score', '?')} | {h.get('found', '?')} | {h.get('fixed', '?')} |")
+                        lines.append(f"| {h['date']} | {h.get('score', '?')} | {h.get('found', '?')} |")
             except (json.JSONDecodeError, OSError):
                 pass
-
-        # Compound Score — is the system getting smarter? (cached for to_json reuse)
-        if not hasattr(self.report, "_compound_cache"):
-            self.report._compound_cache = self._compute_compound_score()
-        compound = self.report._compound_cache
-        if compound is not None:
-            s = compound["signals"]
-            total = compound["total"]
-            c_emoji = "\U0001f4c8" if total >= 60 else "\U0001f4c9" if total < 40 else "➖"
-            lines.append("")
-            lines.append(f"## Compound Score: {total}/100 {c_emoji}")
-            lines.append("")
-            lines.append("_Is the system getting smarter over time?_")
-            lines.append("")
-            lines.append("| Signal | Score | What It Measures |")
-            lines.append("|--------|-------|-----------------|")
-            lines.append(f"| Correction Trend | {s['correction_trend']} | Fewer repeat mistakes vs 3-month avg |")
-            lines.append(f"| Health Trend | {s['health_trend']} | Health score improving over time |")
-            lines.append("")
-            if total >= 70:
-                lines.append("> **Compounding.** System is measurably getting better.")
-            elif total >= 40:
-                lines.append("> **Maintaining.** Stable but not noticeably improving.")
-            else:
-                lines.append("> **Degrading.** Attention needed — loops not producing value.")
 
         return "\n".join(lines) + "\n"
 
     def to_json(self) -> str:
-        if not hasattr(self.report, "_compound_cache"):
-            self.report._compound_cache = self._compute_compound_score()
-        compound = self.report._compound_cache
         return json.dumps({
             "timestamp": self.report.timestamp,
             "overall_score": self.report.overall_score,
-            "compound_score": compound,
             "scores": self.report.scores,
             "found": self.report.found_count,
-            "fixed": self.report.fixed_count,
             "findings": [
                 {"id": f.id, "name": f.name, "dimension": f.dimension,
-                 "status": f.status, "detail": f.detail, "fixed": f.fixed,
-                 "fix_action": f.fix_action}
+                 "status": f.status, "detail": f.detail}
                 for f in self.report.findings
             ],
-            "fixes_applied": self.report.fixes_applied,
-            "pending": self.report.pending,
         }, indent=2)
 
 
@@ -878,7 +619,7 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description="Self-Loops Health Engine")
     parser.add_argument("--json", action="store_true", help="JSON output")
-    parser.add_argument("--auto-fix", action="store_true", help="Auto-fix safe issues")
+    parser.add_argument("--auto-fix", action="store_true", help="Accepted and ignored (retired; diagnostics only)")
     parser.add_argument("--output-dir", type=str, help="Write report to directory")
     args = parser.parse_args()
 

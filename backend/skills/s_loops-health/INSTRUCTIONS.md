@@ -1,9 +1,9 @@
 # Self-Loops Health — Maintenance Engine
 
-Self-maintenance engine for SwarmAI's 4 self-management loops. Not a reporter —
-a garbage collector that fixes what it can and only escalates genuine judgment calls.
+Diagnostic scan of SwarmAI's self-management loops. It reports what it found and
+escalates only genuine judgment calls; it changes nothing itself.
 
-**Core principle:** Detect → Fix → Report what was fixed → Escalate only what needs human judgment.
+**Core principle:** Detect → Report → Escalate only what needs human judgment.
 
 ## When to Run
 
@@ -15,33 +15,37 @@ a garbage collector that fixes what it can and only escalates genuine judgment c
 Execute the health check script:
 
 ```bash
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/loops_health_check.py --auto-fix --json
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/loops_health_check.py --json
 ```
+
+The script is diagnostics only: it changes nothing (`--auto-fix` is accepted and ignored).
 
 ## Output Interpretation
 
 The script outputs JSON with:
 - `overall_score`: 0-100 (min of all dimension scores)
 - `scores`: per-dimension breakdown
+- `found`: how many checks did not pass
 - `findings`: what was found (pass/warn/fail per check)
-- `fixes_applied`: what was auto-fixed
-- `pending`: what needs human decision
 
-## 7 Dimensions
+## Dimensions
 
-| Dim | Name | Checks | What It Covers |
-|-----|------|--------|----------------|
-| 1 | Self-Context | 4 | Files present, agent-file freshness, uncommitted |
-| 2 | Self-Memory | 5 | Distillation recency, backlog, caps, OT hygiene, archive |
-| 3 | Self-Evolution | 2 | Correction capture, competence |
-| 4 | Cross-Loop | 2 | Memory→Evolution, DA→Memory flow |
-| 5 | Brain Safety | 4 | Remote exists, push recency, push health, critical files committed |
-| 6 | Infrastructure | 5 | Hook proof, DA generation, token budget, growth rate, stale locks |
-| 7 | Governance | 6 | Budget counts, idle rules, correction recurrence, gate fires |
+| Name | Checks | What It Covers |
+|------|--------|----------------|
+| Probe self-validation | P0 | The MEMORY.md anchors the probes read still exist |
+| Self-Context | C1, C2, C4 | Files present, agent-file freshness, uncommitted |
+| Self-Memory | M1, M5, M6 | Distillation recency, DailyActivity archive, duplicate entry ids |
+| Cross-Loop | X3 | DailyActivity→Memory lag |
+| Brain Safety | B1-B4 | Remote exists, push recency, push health, critical files committed |
+| Infrastructure | I1, I2, I5, I6 | Hook proof, DailyActivity today, stale locks, stale paused pipelines |
+
+Corrections are not counted here: how often they recur is the north star's measure
+(`"$SWARM_BACKEND_BIN" py -m scripts.north_star`).
 
 ## After Running
 
-1. **Present the Found/Fixed/Pending report** to the user
+1. **Present the report** to the user: what was found, and which of those findings need
+   their decision (Pending) — you judge that from each finding's detail
 2. **For Pending items** — present options with your recommendation (use CONFLICT/MISSING template)
 3. **If score <70** — suggest a focused investigation session
 4. **If score ≥90** — brief confirmation, no details needed
@@ -49,78 +53,26 @@ The script outputs JSON with:
 ## Report Format
 
 ```
-## Summary: Found X | Fixed Y | Pending Z
+## Summary: Found X | Pending Z
 
-| Dimension | Score | Found | Fixed | Pending |
-|-----------|-------|-------|-------|---------|
-| ...       | ...   | ...   | ...   | ...     |
-
-## Fixed (autonomous)
-| # | Category | What | Action Taken |
-...
+| Dimension | Score | Found |
+|-----------|-------|-------|
+| ...       | ...   | ...   |
 
 ## Pending (needs your decision)
 | # | Finding | Options | My Lean |
 ...
 ```
 
-## Auto-Fix Actions (Tier 1 — always safe)
-
-- Cap enforcement (evict lowest-usage entries over cap)
-- Auto-commit uncommitted .context/ files (with integrity check)
-- Auto-push to remote (rate-limited: >4h or >20 commits)
-- Archive DailyActivity >90d
-- Remove broken skill symlinks
-- Clear stale lock files (>1h)
-- Remove dead file references from MEMORY
-
-## Dimension 7: Governance Health (Three-Layer Governance)
-
-| # | Check | Pass | Warn | Fail | Auto-Fix |
-|---|-------|------|------|------|----------|
-| 8a | AGENT.md rule count | ≤22 | 23-25 | >25 | No (COMPRESS needed) |
-| 8b | SOUL.md principle count | ≤4 | 5 | >5 | No (human decision) |
-| 8c | STEERING.md rule count | ≤12 | 13-15 | >15 | No (RETIRE needed) |
-| 8d | Per-rule last-triggered date | All <30d | Any 30-60d | Any >60d | Surface candidates |
-| 8e | Same-class correction recurrence | 0 after promote | 1 after promote | 2+ after promote | Suggest REFINE |
-| 8f | Gate fire count (30d) | Any fires | — | 0 fires on all | Suggest GRADUATE |
-
-**Scoring:**
-- 100: All within budget, no idle rules, no recurring corrections post-promote
-- 75: Budget pressure (at cap) OR 1 idle rule
-- 50: Over budget OR 2+ idle rules OR correction recurrence
-- 25: Structural violation (principle count > 5)
-
-**How to check 8d (rule last-triggered):**
-```bash
-# Count corrections per bias class in last 30 days
-grep -c "\[Bias" .context/EVOLUTION.md
-# Check dates of most recent corrections per class
-grep "### C0" .context/EVOLUTION.md | tail -5
-```
-
-**How to check 8e (recurrence after promote):**
-```bash
-# Find promoted corrections
-grep "promoted" .context/EVOLUTION.md
-# Check if same bias class has NEW entries after the promote date
-```
-
-**Auto-fix actions for Dimension 8:**
-- Surface retirement candidates in report (rules >30d idle)
-- Surface compression candidates (3+ rules same parent principle)
-- CANNOT auto-fix: budget violations require COMPRESS/RETIRE (judgment call)
-
 ## Scripts & Entry Points
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/loops_health_check.py` | Main engine — all checks + fixes + reporting |
+| `scripts/loops_health_check.py` | Main engine — all checks + reporting |
 
 ## Verification
 
 - [ ] Script ran without errors
 - [ ] Score reported (0-100)
-- [ ] All 8 dimensions checked
-- [ ] Auto-fixes applied where safe
+- [ ] Every dimension above checked
 - [ ] Pending items presented with options
