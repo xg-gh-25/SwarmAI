@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentCommand, AgentPolicy, ProjectAgent } from '../../services/ddd';
 import { StatusBadge } from '../overlay';
+import MarkdownRenderer from '../common/MarkdownRenderer';
 
 function openPath(path: string | undefined) {
   if (path) document.dispatchEvent(new CustomEvent('swarm:open-file', { detail: { path } }));
@@ -90,7 +91,9 @@ export function ProjectAgentView({ brain, agent, onRevise }: {
       </div>
       {problems.length > 0 && <div className="mt-2 text-meta text-[var(--color-status-error)]" data-testid="bm-agent-problems">{problems.join(' · ')}</div>}
       {agent.identity
-        ? <p className="mt-3 text-small" data-testid="pa-identity">{agent.identity}</p>
+        // the identity is the Brain's AGENTS.md text, Markdown: shown rendered, never
+        // with its ** and backticks as characters
+        ? <div className="mt-3 text-small" data-testid="pa-identity"><MarkdownRenderer content={agent.identity} /></div>
         : <p className="mt-3 text-meta text-[var(--color-status-error)]" data-testid="pa-identity-missing">{t('ui.ProjectAgentView.identityMissing')}</p>}
       {agent.policies !== undefined && <Policies brain={brain} rows={agent.policies} />}
 

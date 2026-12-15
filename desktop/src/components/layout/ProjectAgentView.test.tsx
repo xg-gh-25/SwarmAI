@@ -48,6 +48,15 @@ describe('ProjectAgentView identity and policies', () => {
     expect(screen.getByTestId('pa-identity-missing')).toHaveTextContent('What this DDD is');
   });
 
+  it('renders the identity as Markdown, not with its ** and backticks as characters', () => {
+    render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}}
+      agent={{ ...base, identity: 'The brain of the **Demo service**, a `code-repo` asset.', policies: [] }} />);
+    const id = screen.getByTestId('pa-identity');
+    expect(id.querySelector('strong')?.textContent).toBe('Demo service');
+    expect(id.querySelector('code')?.textContent).toBe('code-repo');
+    expect(id.textContent).not.toContain('**');
+  });
+
   it('says gates run only on a Hive', () => {
     render(<ProjectAgentView brain="SwarmAI" onRevise={() => {}} agent={{ ...base, gates: ['no_git_push'], policies: [policy(1)] }} />);
     expect(screen.queryByTestId('pa-policies-empty')).toBeNull();

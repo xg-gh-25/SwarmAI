@@ -25,7 +25,7 @@
  * activates a chat tab FIRST (mirror of handleDispatchTodo), THEN injects.
  *
  * GUIDE BANNER: persistent (both views), AI-native first — "ask Swarm in chat to
- * schedule a job" (chat sets cron/prompt/tools/budget via s_job-manager), with the
+ * schedule a job" (chat sets cron/prompt/tools via s_job-manager), with the
  * minimal 4-field manual form as the explicit fallback.
  *
  * Local state ONLY — never MessageStore / active-tab mutation (OT01 safety).

@@ -129,7 +129,10 @@ export function BrainMapView({ name, onGoTo, onDispatch, onRequestClose }: {
   };
 
   return (
-    <div className="flex flex-col gap-3 p-4 min-h-full" data-testid="brain-map-view">
+    // @container: the map and its side column sit side by side only when the overlay is
+    // wide enough; narrower, the side column goes under the map, which keeps the full
+    // width (beside a 300 px column its labels shrank to about 6 px)
+    <div className="@container flex flex-col gap-3 p-4 min-h-full" data-testid="brain-map-view">
       {detail?.setupState === 'setting-up' && (
         <div className="flex items-center gap-3 rounded-lg border px-3 py-2 border-[color-mix(in_srgb,var(--color-status-warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--color-status-warning)_8%,transparent)]"
           data-testid="bm-setup-banner">
@@ -143,7 +146,7 @@ export function BrainMapView({ name, onGoTo, onDispatch, onRequestClose }: {
         </div>
       )}
       {/* the map on the left; what needs you and how it is doing on the right */}
-      <div className="grid gap-3 items-start" style={{ gridTemplateColumns: 'minmax(0, 1fr) 300px' }}>
+      <div className="grid gap-3 items-start grid-cols-1 @min-[900px]:grid-cols-[minmax(0,1fr)_300px]">
       <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3 min-w-0">
         <div className="flex items-center justify-between text-small">
           <span className="font-semibold">{t('ui.BrainMapView.mapTitle')}</span>
