@@ -94,14 +94,16 @@ def _write_private(path: Path, data: bytes) -> None:
 
 def host_id() -> str:
     """This Host's id (8 hex), made once: it names the Host's trust anchors, so two Hosts of
-    one account each keep their own."""
+    one account each keep their own, and the Elastic Workers runtime this Host owns
+    (hive/agentcore_provisioner ``HOST_TAG``). Made only when the file is missing or holds no
+    id: a read that fails (permissions, I/O) raises, never replaces the id with a new one."""
     with _LOCK:
         p = _root() / "host-id"
         try:
             got = p.read_text().strip()
             if re.fullmatch(r"[0-9a-f]{8}", got):
                 return got
-        except OSError:
+        except FileNotFoundError:
             pass
         got = secrets.token_hex(4)
         _write_private(p, got.encode())

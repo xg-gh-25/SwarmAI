@@ -368,7 +368,8 @@ def test_ssh_update_fetches_the_host_build_package(monkeypatch, host_build):
     row = {"id": "m1", "name": "m1", "s3_bucket": BUCKET, "account_ref": "a"}
 
     async def run(*a, **k):
-        return ""
+        # the preflight says there is room (an update checks it before it fetches anything)
+        return "disk_free_gb=100\n" if k.get("step") == "preflight" else ""
 
     async def account(ref):
         return {}

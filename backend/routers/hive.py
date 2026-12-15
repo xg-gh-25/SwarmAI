@@ -1269,7 +1269,9 @@ async def elastic_enable(body: Optional[ElasticEnable] = None):
         row = await elastic.claim(account_ref, region)
     except Exception as exc:  # noqa: BLE001 — mapped, or raised again
         raise _elastic_error(exc) from None
-    _keep(asyncio.create_task(elastic.provision(row["id"]), name=f"hive-elastic-on-{row['id'][:8]}"))
+    # the person's turn-on: a runtime an older SwarmAI made (no Host tag) is taken over
+    _keep(asyncio.create_task(elastic.provision(row["id"], adopt_legacy=True),
+                              name=f"hive-elastic-on-{row['id'][:8]}"))
     return {"id": row["id"], "status": row["status"]}
 
 
@@ -1294,8 +1296,12 @@ async def elastic_standby(body: ElasticStandby):
         if body.account_ref is not None:
             await _elastic_target(body.account_ref, None)   # an account that exists, or 4xx
             ep.set_chosen_account(body.account_ref)
+        # the switch turned from off to on is the person's turn-on: its round may take over a
+        # runtime an older SwarmAI made (no Host tag); choosing an account while on is not
+        take_over = not ep.standby_on()
         ep.set_standby(True)
-        _keep(asyncio.create_task(ep.run_standby_round(db.db_path), name="hive-elastic-standby-on"))
+        _keep(asyncio.create_task(ep.run_standby_round(db.db_path, adopt_legacy=take_over),
+                                  name="hive-elastic-standby-on"))
         return {"standby": True}
     ep.set_standby(False)
     turning_off, after_change = [], []

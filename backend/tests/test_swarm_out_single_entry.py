@@ -199,7 +199,7 @@ def switch(monkeypatch):
     monkeypatch.setattr(ep, "set_chosen_account", lambda ref: store.__setitem__("account", ref))
     rounds = []
 
-    async def round_(db_path):
+    async def round_(db_path, adopt_legacy=False):
         rounds.append(db_path)
         return "enabled"
     monkeypatch.setattr(ep, "run_standby_round", round_)

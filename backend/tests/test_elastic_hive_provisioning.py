@@ -117,6 +117,7 @@ class FakeControl:
         self.deletes: list[str] = []
         self.create_errors: list = []
         self.update_errors: list = []
+        self.tag_writes: list[tuple[str, dict]] = []
 
     def list_agent_runtimes(self, **kw):
         return {"agentRuntimes": [{"agentRuntimeName": r["name"], "agentRuntimeId": rid}
@@ -125,9 +126,12 @@ class FakeControl:
     def list_tags_for_resource(self, resourceArn):
         rid = resourceArn.rsplit("/", 1)[1]
         assert resourceArn == f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:runtime/{rid}"
+        if rid not in self.runtimes:
+            raise _err("ResourceNotFoundException")
         return {"tags": dict(self.runtimes[rid].get("tags") or {})}
 
     def tag_resource(self, resourceArn, tags):
+        self.tag_writes.append((resourceArn.rsplit("/", 1)[1], dict(tags)))
         self.runtimes[resourceArn.rsplit("/", 1)[1]].setdefault("tags", {}).update(tags)
 
     def create_agent_runtime(self, **kw):
@@ -201,6 +205,8 @@ class World:
         self.sessions: list[tuple] = []
         self.sts, self.iam, self.s3, self.control = FakeSts(), FakeIam(self), FakeS3(self), FakeControl(self)
         self.ecr, self.missing_tags = FakeEcr(self), set()
+        #: this Host's stable id (hive/ssh_identity.host_id, replaced: ep._host_id)
+        self.host = "aaaaaaaa"
 
 
 def _make_db(path: Path):
@@ -229,6 +235,7 @@ def world(tmp_path, monkeypatch):
     state.mkdir()
     monkeypatch.setattr(swarm_out, "_state_dir", lambda: state)
     monkeypatch.setattr(ep, "_host_version", lambda: "2.5.5")
+    monkeypatch.setattr(ep, "_host_id", lambda: w.host)
     monkeypatch.setattr(ep, "configured_image", lambda: w.image)
     monkeypatch.setattr(ep, "POLL_S", 0)
     monkeypatch.setattr(ep, "ROLE_RETRY_S", 0)
@@ -239,6 +246,7 @@ def world(tmp_path, monkeypatch):
     w.config = {}
     monkeypatch.setattr(app_config_manager.AppConfigManager, "instance", lambda: _FakeConfig(w.config))
     ep._STANDBY_TRIED.clear()
+    ep._TAKE_OVER.clear()
 
     def session_for(acct, region, purpose):
         w.sessions.append((acct["id"], region, purpose))
@@ -804,9 +812,14 @@ def test_standby_updates_to_the_host_version(world, monkeypatch):
 
 def test_standby_leaves_an_up_to_date_hive_alone(world):
     asyncio.run(world.elastic.reconcile())
-    calls = list(world.calls)
+    calls, tags = list(world.calls), dict(world.control.runtimes[RUNTIME_ID]["tags"])
     assert asyncio.run(world.elastic.reconcile()) == "ready"
-    assert world.calls == calls and len(world.control.creates) == 1 and world.control.updates == []
+    # the round reads the runtime (it is live and this Host's), and changes nothing: no IAM,
+    # S3 or ECR call, no create, update, delete or tag write
+    assert [c for c in world.calls[len(calls):] if c != ("client", ac.CONTROL_SERVICE)] == []
+    assert len(world.control.creates) == 1 and world.control.updates == [] and world.control.deletes == []
+    assert world.control.tag_writes == [] and world.control.runtimes[RUNTIME_ID]["tags"] == tags
+    assert _rows(world.db)[0]["status"] == "ready"
 
 
 def test_standby_repairs_a_failed_runtime_once(world):

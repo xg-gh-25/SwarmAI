@@ -16,9 +16,14 @@ region the Host manages:
   32 GB peak, 32 GB disk), its image the configured repository at the tag of this Host's
   build (``_host_version``: ``<version>-b<build id>``, core/build_identity;
   ``image_location``). A runtime of that name already in the account that SwarmAI made
-  (tagged ``swarmai:managed``: an Elastic Workers runtime whose row was lost) is updated to the same
-  spec instead of created twice; one SwarmAI did not make is refused, as is a role of the
-  role's name that SwarmAI did not make for this or that carries other policies.
+  (tagged ``swarmai:managed``) is updated to the same spec instead of created twice only when
+  it is this Host's (``HOST_TAG`` names this Host's id: its row was lost) or, on the person's
+  own turn-on only, no Host's (one made before that tag, then tagged as this Host's); one
+  another SwarmAI Host owns is refused
+  before the shared role is touched, and is never retagged, updated or deleted
+  (docs/design/2026-12-15-elastic-runtime-host-owner.md). One SwarmAI did not make is refused,
+  as is a role of the role's name that SwarmAI did not make for this or that carries other
+  policies.
 
 The ``hive_instances`` row (``carrier='agentcore'``, ``runtime_arn``, name ``elastic``) is
 what ``core.carriers.agentcore`` offers from. It is written before the AWS steps, so a
@@ -29,6 +34,10 @@ a SwarmAI that quit is settled from the runtime's live state (``ElasticHive.stat
 ``stopped``, ``updating``, ``deleting``, ``error``): EC2 offers, idle stop, stale-update release
 and the EC2 routes act on those, so the elastic row keeps its own (``STATUSES``). It does not
 count toward MAX_HIVES (``hive.accounts.COUNTED_SQL``).
+
+The standby round reads each row's runtime (``_seen``): a READY row whose runtime is gone
+from AWS is failed and turned on again, never reported ready; one whose runtime another Host
+owns is failed with why; a runtime of no Host's that the row uses is tagged as this Host's.
 
 ``update(version)`` sends the whole ``runtime_spec`` again, ``resourceConfigurations``
 included: an UpdateAgentRuntime without it falls back to the default size (2 vCPU, 8 GB,
@@ -143,6 +152,17 @@ class ElasticRefused(Exception):
     """Elastic Workers cannot be turned on, updated or off now; nothing was changed."""
 
 
+class ElasticOwnedElsewhere(ElasticRefused):
+    """The account's Elastic Workers runtime belongs to another SwarmAI Host (its ``HOST_TAG``
+    names another Host's id): this Host neither takes it over, changes nor deletes it."""
+
+
+class ElasticLegacyRuntime(ElasticOwnedElsewhere):
+    """The account's Elastic Workers runtime carries no ``HOST_TAG`` (an older SwarmAI made it)
+    and the turn-on is not the person's: only the person's own turn-on takes it over, since a
+    Host still on an older build may be using it."""
+
+
 class ElasticUnreachable(ElasticRefused):
     """The account or AWS could not be reached now (no session, credentials that cannot be
     had, an endpoint or registry that does not answer) before anything was asked to change:
@@ -243,9 +263,39 @@ def standby_on() -> bool:
 
 
 def set_standby(on: bool) -> None:
-    """Record the person's turn-on (True) or turn-off (False) for the standby."""
+    """Record the person's turn-on (True) or turn-off (False) for the standby. A turn-off
+    also withdraws a take-over the person granted (``grant_take_over``)."""
     from core.app_config_manager import AppConfigManager
+    if not on:
+        _TAKE_OVER.clear()
     AppConfigManager.instance().update({STANDBY_SETTING: bool(on)})
+
+
+#: how long the person's take-over of a runtime no Host owns (their switch turned on again)
+#: waits for a round that can use it: a round that finds a change still running (their
+#: turn-off a moment before) is busy, and the standby's next round takes the grant
+TAKE_OVER_S = 30 * 60
+#: {"until": time.monotonic() deadline, "account": the account chosen then} while the
+#: person's take-over is granted
+_TAKE_OVER: dict[str, Any] = {}
+
+
+def grant_take_over() -> None:
+    """The person turned Elastic Workers on again (PUT /api/hive/elastic/standby, off to on):
+    a turn-on in this process within TAKE_OVER_S, while the chosen account is still the one
+    chosen now, may take over a runtime no Host owns (``_check_found``). Withdrawn by a
+    turn-off (``set_standby``), used up by a turn-on that ends ready (``provision``)."""
+    _TAKE_OVER.update(until=time.monotonic() + TAKE_OVER_S, account=chosen_account())
+
+
+def _take_over_granted() -> bool:
+    """Whether the person's take-over holds now: within TAKE_OVER_S and while the account
+    chosen when it was given is still the chosen one. Read where it is used (a turn-on's owner
+    check, the standby's repair of a row refused for a legacy runtime), never once per round,
+    so another account chosen meanwhile is never taken over, even by a round under way. The
+    grant itself stays: choosing its account again within TAKE_OVER_S makes it hold again (it
+    was given for that account)."""
+    return _TAKE_OVER.get("until", 0.0) > time.monotonic() and _TAKE_OVER.get("account") == chosen_account()
 
 
 #: the config key naming the account row Elastic Workers uses when several accounts are
@@ -264,6 +314,9 @@ def chosen_account() -> Optional[str]:
 
 
 def set_chosen_account(account_ref: str) -> None:
+    """Record the account the person chose. A take-over granted while another account was
+    chosen does not hold while this one is (``_take_over_granted`` compares the account chosen
+    when it was given)."""
     from core.app_config_manager import AppConfigManager
     AppConfigManager.instance().update({ACCOUNT_SETTING: account_ref})
 
@@ -660,6 +713,87 @@ def _control(session, region: str):
 #: the runtime's tags: SwarmAI made it, and which elastic row turned it on last
 MANAGED_RUNTIME_TAG = ("swarmai:managed", "true")
 ROW_TAG = "swarmai:elastic-row"
+#: the SwarmAI Host that owns the runtime: its stable id (``_host_id``). The row tag cannot say
+#: it: a Host whose row was lost and another Host both hold no row of that id, and the adopting
+#: Host writes the row tag itself. A Host adopts, updates or deletes only a runtime carrying its
+#: own id, or none (made before this tag: it is then tagged as the adopting Host's)
+HOST_TAG = "swarmai:elastic-host"
+#: in every reason a runtime another Host owns gives (the row's error_message)
+OWNED_ELSEWHERE_NOTE = "Another SwarmAI on this AWS account owns"
+#: the row's error_message once the standby found its runtime gone from AWS
+GONE_NOTE = ("The runtime this Elastic Workers used is no longer in AWS (deleted outside this "
+             "SwarmAI): it is turned on again.")
+_SAFE_TAG_RE = re.compile(r"[^0-9A-Za-z_.-]")
+
+
+def _host_id() -> str:
+    """This Host's stable id (hive/ssh_identity.host_id: made once per SwarmAI data directory,
+    beside the database, so a lost row keeps it and another SwarmAI has its own). Blocking (a
+    small file read)."""
+    from hive import ssh_identity
+    return ssh_identity.host_id()
+
+
+def _owner(tags: Optional[dict]) -> Optional[str]:
+    """The Host id a runtime's tags name (``HOST_TAG``), or None: one made before that tag."""
+    value = (tags or {}).get(HOST_TAG)
+    return str(value) if value else None
+
+
+def _owned_elsewhere(other: str, mine: str) -> str:
+    """Why this Host leaves the runtime alone, naming the other Host's tag, and the way out
+    (shown on the row, at most 300 characters). Once that runtime is gone, or carries this
+    Host's id, the standby turns Elastic Workers on here by itself (``_keep``)."""
+    return (f"{OWNED_ELSEWHERE_NOTE} the Elastic Workers runtime ({HOST_TAG}="
+            f"{_SAFE_TAG_RE.sub('?', other)[:16]}; this SwarmAI is {mine}): left alone here. Turn it "
+            f"off in that SwarmAI, or if it is gone delete runtime {RUNTIME_NAME} in the AgentCore "
+            "console; it then turns on here by itself.")
+
+
+#: in every reason a runtime with no HOST_TAG gives to a turn-on that is not the person's
+LEGACY_NOTE = "An Elastic Workers runtime made by an older SwarmAI is in this account"
+
+
+def _legacy_refusal() -> str:
+    return (f"{LEGACY_NOTE} (no {HOST_TAG} tag), so it is not taken over on its own. If it is this "
+            "SwarmAI's, turn Elastic Workers off and on again in Swarm Out settings to take it over; if "
+            "another SwarmAI uses it, update that one.")
+
+
+def _check_found(found: Optional[dict], mine: str, adopt_legacy: bool) -> None:
+    """Refuse a runtime of Elastic Workers' name SwarmAI did not make (ElasticRefused), one
+    another Host owns (ElasticOwnedElsewhere), and one no Host owns unless *adopt_legacy*
+    (the person's own turn-on: ElasticLegacyRuntime otherwise); nothing is asked of AWS."""
+    if not found:
+        return
+    if not _ours(found):
+        raise ElasticRefused(f"An AgentCore runtime named {RUNTIME_NAME} exists in this account and region "
+                             "that SwarmAI did not make: delete or rename it, then try again.")
+    other = _owner(found.get("tags"))
+    if other is not None and other != mine:
+        raise ElasticOwnedElsewhere(_owned_elsewhere(other, mine))
+    if other is None and not adopt_legacy:
+        raise ElasticLegacyRuntime(_legacy_refusal())
+
+
+#: what AWS answers for a call it throttled (asked again later, it answers)
+_THROTTLED_CODES = ("ThrottlingException", "ThrottledException", "TooManyRequestsException")
+
+
+def _runtime_tags(ctl, account: str, region: str, runtime_id: str) -> Optional[dict]:
+    """The runtime's tags, or None when it is no longer in AWS. Blocking. A read AWS throttled
+    raises ElasticUnreachable (nothing was asked to change: an update or turn-off puts the row
+    back as it was); any other error is raised as it is."""
+    try:
+        return ctl.list_tags_for_resource(resourceArn=_runtime_arn(account, region, runtime_id)).get("tags") or {}
+    except Exception as exc:  # noqa: BLE001 — classified
+        code = ac._error_code(exc)
+        if code in ac.NOT_FOUND_CODES:
+            return None
+        if code in _THROTTLED_CODES:
+            raise ElasticUnreachable(f"The runtime's owner could not be read now ({code}); nothing was "
+                                     "changed.") from exc
+        raise
 
 
 def _runtime_arn(account: str, region: str, runtime_id: str) -> str:
@@ -809,6 +943,23 @@ class ElasticHive:
         finally:
             await conn.close()
 
+    async def _set_if(self, location_id: str, was: str, **fields: Any) -> bool:
+        """``_set`` only while the row is still in status *was* (a claim made meanwhile, a
+        person's turn-off, is never overwritten); whether it was written."""
+        allowed = {"status", "error_message", "runtime_arn"}
+        if set(fields) - allowed:
+            raise ValueError(f"not a column this write may set: {sorted(set(fields) - allowed)}")
+        conn = await self._conn()
+        try:
+            sets = ", ".join(f"{k} = ?" for k in fields)
+            cur = await conn.execute(f"UPDATE hive_instances SET {sets}, updated_at = ? "
+                                     "WHERE id = ? AND carrier = ? AND status = ?",
+                                     (*fields.values(), _now(), location_id, AGENTCORE, was))
+            await conn.commit()
+            return cur.rowcount == 1
+        finally:
+            await conn.close()
+
     async def _claim(self, location_id: str, to: str, from_: tuple[str, ...]) -> dict:
         """Move the row to *to* only from one of *from_* (or from a transient status no task
         here holds: what a quit SwarmAI left); ElasticRefused otherwise. The row returned
@@ -898,9 +1049,11 @@ class ElasticHive:
         _WORKING.add(row["id"])
         return row
 
-    async def provision(self, location_id: str) -> dict:
+    async def provision(self, location_id: str, adopt_legacy: bool = False) -> dict:
         """The AWS steps of turning on (bucket, role, runtime, READY); the row ends
-        ``ready``, or ``failed`` with why. Returns the row."""
+        ``ready``, or ``failed`` with why. Returns the row. *adopt_legacy*: the turn-on is the
+        person's own (``enable``, the routes), so a runtime no Host owns is taken over
+        (``_check_found``); the standby's own turn-ons leave it alone."""
         _WORKING.add(location_id)
         try:
             row = await self._row(location_id)
@@ -913,6 +1066,13 @@ class ElasticHive:
                 raise RuntimeError(f"The credentials reach account {account}, not {acct['account_id']}.")
             uri, repo = image_location(configured_image(), account, region, row.get("version") or _host_version())
             uri = await asyncio.to_thread(pinned_uri, uri, repo, session, region)
+            # whose the account's runtime is, before anything is written: the role is one per
+            # account and region, and its policy names the image another Host's runtime pulls
+            ctl = await asyncio.to_thread(_control, session, region)
+            found = await asyncio.to_thread(_find_runtime, ctl, account, region)
+            mine = await asyncio.to_thread(_host_id)
+            adopt_legacy = adopt_legacy or _take_over_granted()     # read now, where it is used
+            _check_found(found, mine, adopt_legacy)
             from hive.provisioner import HiveProvisioner
             bucket = await HiveProvisioner(self.db_path)._ensure_s3_bucket(session, region, account)
             if not ac.BUCKET_RE.fullmatch(bucket or ""):
@@ -920,11 +1080,12 @@ class ElasticHive:
             role_arn = await asyncio.to_thread(_ensure_role, session, account, region, bucket, repo)
             await self._set(location_id, s3_bucket=bucket, iam_role_name=role_name(region))
             spec = runtime_spec(uri, role_arn)
-            ctl = await asyncio.to_thread(_control, session, region)
-            arn, runtime_id = await self._create_or_reuse(ctl, spec, account, region, location_id)
+            arn, runtime_id = await self._create_or_reuse(ctl, spec, account, region, location_id, found, mine,
+                                                          adopt_legacy)
             await self._set(location_id, runtime_arn=arn)
             await asyncio.to_thread(_wait_status, ctl, runtime_id, CREATE_WAIT_S)
             await self._set(location_id, status=READY, error_message=None)
+            _TAKE_OVER.clear()          # the person's take-over, if any, is used
             logger.info("elastic workers: %s is ready (%s)", arn, uri)
             return await self._row(location_id)
         except Exception as exc:  # noqa: BLE001 — the row says why
@@ -934,31 +1095,37 @@ class ElasticHive:
         finally:
             _WORKING.discard(location_id)
 
-    async def _create_or_reuse(self, ctl, spec: dict, account: str,
-                               region: str, location_id: str) -> tuple[str, str]:
-        """Create the runtime, or update one of the same name SwarmAI made (an Elastic Workers runtime
-        whose row was lost); one of that name SwarmAI did not make is refused."""
-        found = await asyncio.to_thread(_find_runtime, ctl, account, region)
-        if found and not _ours(found):
-            raise ElasticRefused(f"An AgentCore runtime named {RUNTIME_NAME} exists in this account and region "
-                                 "that SwarmAI did not make: delete or rename it, then try again.")
+    async def _create_or_reuse(self, ctl, spec: dict, account: str, region: str, location_id: str,
+                               found: Optional[dict], mine: str, adopt_legacy: bool) -> tuple[str, str]:
+        """Create the runtime (tagged with this Host's id *mine* and this row), or update *found*,
+        the account's runtime of that name (``_find_runtime``), when it is this Host's (its row
+        was lost) or no Host's (made before ``HOST_TAG``; the person's turn-on only,
+        *adopt_legacy*): its ARN is recorded on the row before it
+        is tagged as this Host's and this row's, so the no-ARN turn-off (``run_disable``) only ever
+        meets a runtime this row created. One SwarmAI did not make, or another Host owns, is
+        refused (``_check_found``)."""
+        _check_found(found, mine, adopt_legacy)
         if found:
-            logger.info("elastic workers: taking over the account's runtime %s", found["agentRuntimeId"])
-            await asyncio.to_thread(lambda: ctl.tag_resource(
-                resourceArn=_runtime_arn(account, region, found["agentRuntimeId"]), tags={ROW_TAG: location_id}))
-        if found:
-            r = await _role_waited(lambda: ctl.update_agent_runtime(
-                agentRuntimeId=found["agentRuntimeId"], **spec))
+            rid = found["agentRuntimeId"]
+            arn = _runtime_arn(account, region, rid)
+            await self._set(location_id, runtime_arn=arn)
+            logger.info("elastic workers: taking over %s runtime %s",
+                        "this Host's" if _owner(found.get("tags")) == mine else "the account's untagged", rid)
+            await asyncio.to_thread(lambda: ctl.tag_resource(resourceArn=arn,
+                                                             tags={HOST_TAG: mine, ROW_TAG: location_id}))
+            r = await _role_waited(lambda: ctl.update_agent_runtime(agentRuntimeId=rid, **spec))
         else:
             r = await _role_waited(lambda: ctl.create_agent_runtime(
                 agentRuntimeName=RUNTIME_NAME, description="SwarmAI Elastic Workers",
-                tags={MANAGED_RUNTIME_TAG[0]: MANAGED_RUNTIME_TAG[1], ROW_TAG: location_id}, **spec))
+                tags={MANAGED_RUNTIME_TAG[0]: MANAGED_RUNTIME_TAG[1], HOST_TAG: mine, ROW_TAG: location_id},
+                **spec))
         return _checked_arn(r.get("agentRuntimeArn"), account, region), str(r["agentRuntimeId"])
 
     async def enable(self, account_ref: str, region: str) -> dict:
-        """Turn the account's Elastic Workers on and wait until it is READY."""
+        """The person's turn-on: turn the account's Elastic Workers on (taking over a runtime no
+        Host owns) and wait until it is READY."""
         row = await self.claim(account_ref, region)
-        return await self.provision(row["id"])
+        return await self.provision(row["id"], adopt_legacy=True)
 
     # ── update ──
 
@@ -1007,10 +1174,21 @@ class ElasticHive:
             bucket = row.get("s3_bucket") or ""
             if not ac.BUCKET_RE.fullmatch(bucket):
                 raise RuntimeError("Elastic Workers has no bridge bucket recorded: turn it off and on again.")
-            role_arn = await asyncio.to_thread(_ensure_role, session, arn["account"], arn["region"], bucket, repo)
             ctl = await asyncio.to_thread(_control, session, arn["region"])
+            # whose the runtime is, before the shared role is written
+            mine = await asyncio.to_thread(_host_id)
+            tags = await asyncio.to_thread(_runtime_tags, ctl, arn["account"], arn["region"], arn["runtime_id"])
+            if tags is None:
+                raise RuntimeError("The runtime is no longer in AWS: turn Elastic Workers off and on again.")
+            owner = _owner(tags)
+            if owner is not None and owner != mine:
+                raise ElasticOwnedElsewhere(_owned_elsewhere(owner, mine))
+            role_arn = await asyncio.to_thread(_ensure_role, session, arn["account"], arn["region"], bucket, repo)
             spec = runtime_spec(uri, role_arn)
             asked = True
+            if owner is None:       # made before HOST_TAG, and this row uses it: this Host's now
+                await asyncio.to_thread(lambda: ctl.tag_resource(
+                    resourceArn=row["runtime_arn"], tags={HOST_TAG: mine, ROW_TAG: location_id}))
             await _role_waited(lambda: ctl.update_agent_runtime(agentRuntimeId=arn["runtime_id"], **spec))
             await asyncio.to_thread(_wait_status, ctl, arn["runtime_id"], UPDATE_WAIT_S)
             await self._set(location_id, status=READY, version=version, error_message=None)
@@ -1037,7 +1215,10 @@ class ElasticHive:
 
     async def run_disable(self, location_id: str, prior: Optional[str] = None) -> None:
         """Delete the runtime (one found by name when the row has none recorded), then
-        the row. The bucket and the role stay. An error before DeleteAgentRuntime is sent
+        the row. The bucket and the role stay. A runtime another Host owns (``HOST_TAG``) is
+        never deleted: only this Host's row goes. Without a recorded ARN only a runtime carrying
+        this Host's id and this row's id is deleted (one this row created: an adopted runtime
+        has its ARN recorded before it is tagged). An error before DeleteAgentRuntime is sent
         that says the account or AWS could not be reached puts the row back to *prior* (its
         status before ``claim_disable``) with why and raises ElasticUnreachable; any other
         leaves it ``failed``."""
@@ -1050,15 +1231,26 @@ class ElasticHive:
             from hive.accounts import session_for
             session = await asyncio.to_thread(session_for, acct, region, "manage")
             ctl = await asyncio.to_thread(_control, session, region)
+            mine = await asyncio.to_thread(_host_id)
             arn = ac.parse_runtime_arn(row.get("runtime_arn"))
             runtime_id = arn["runtime_id"] if arn else None
-            if runtime_id is None:
+            if runtime_id is not None:
+                tags = await asyncio.to_thread(_runtime_tags, ctl, arn["account"], arn["region"], runtime_id)
+                owner = _owner(tags)
+                if tags is None:
+                    runtime_id = None           # gone already: nothing to delete
+                elif owner is not None and owner != mine:
+                    logger.warning("elastic workers: turning off leaves runtime %s to the SwarmAI that owns it "
+                                   "(%s=%s); only this Host's row goes", runtime_id, HOST_TAG, owner[:16])
+                    runtime_id = None
+            else:
                 # no ARN recorded (the enable stopped between create and record): only the
-                # runtime this row turned on, never another one of the same name
+                # runtime this row created, carrying this Host's id and this row's, never
+                # another one of the same name, nor one whose row tag alone matches
                 account = await asyncio.to_thread(_account_of, session)
                 found = await asyncio.to_thread(_find_runtime, ctl, account, region)
                 runtime_id = found["agentRuntimeId"] if found and _ours(found) \
-                    and found["tags"].get(ROW_TAG) == location_id else None
+                    and _owner(found["tags"]) == mine and found["tags"].get(ROW_TAG) == location_id else None
             asked = True
             if runtime_id:
                 try:
@@ -1133,7 +1325,7 @@ class ElasticHive:
         _STANDBY_TRIED.add((key, version))
         return True
 
-    async def reconcile(self, retry: bool = False) -> str:
+    async def reconcile(self, retry: bool = False, adopt_legacy: bool = False) -> str:
         """Keep Elastic Workers on standby (design 2026-11-20-swarm-out-multi-carrier
         §6.8): update every Elastic Workers there is to this Host's build and repair a
         failed one once per process and version (*retry*: once more, an agent's round; a
@@ -1142,12 +1334,15 @@ class ElasticHive:
         before every change: a round waits minutes on AWS) it turns off one that is still
         there: a turn-on or update that was running when the person said off ends ready,
         and only this round turns it off then. Nothing while a change is in progress, or
-        while this version has no published image. One round at a time.
-        Returns what it did, for the log, the agent and the tests."""
+        while this version has no published image. One round at a time. *adopt_legacy*: the
+        round is the person's own turn-on (PUT /api/hive/elastic/standby), so it may take over
+        a runtime no Host owns; no other round does, unless the person's take-over still holds
+        where it is used (``grant_take_over``: their round found a change running). Returns
+        what it did, for the log, the agent and the tests."""
         async with _ROUND_LOCK:
-            return await self._round(retry)
+            return await self._round(retry, adopt_legacy)
 
-    async def _round(self, retry: bool) -> str:
+    async def _round(self, retry: bool, adopt_legacy: bool = False) -> str:
         if not standby_on():
             return await self._off()
         await _warm()
@@ -1191,11 +1386,14 @@ class ElasticHive:
                 row = await self.claim(account_ref, region, target)
             except ElasticRefused as exc:   # nothing was made: say why (a missing permission)
                 return f"refused: {exc}"
-            await self.provision(row["id"])
+            try:
+                await self.provision(row["id"], adopt_legacy)
+            except ElasticOwnedElsewhere as exc:    # the row is failed and says why
+                return f"refused: {exc}"
             return "enabled"
         did = []
         for row in rows:
-            did.append(await self._keep(row, version, retry))
+            did.append(await self._keep(row, version, retry, adopt_legacy))
         return "; ".join(did)
 
     async def _off(self) -> str:
@@ -1327,7 +1525,7 @@ class ElasticHive:
             await self._set(row["id"], error_message=None)
             row["error_message"] = None
 
-    async def _keep(self, row: dict, version: str, retry: bool) -> str:
+    async def _keep(self, row: dict, version: str, retry: bool, adopt_legacy: bool = False) -> str:
         """One Elastic Workers kept at *version* (this Host's image tag), or repaired once.
         With no image of this Host's build published, the Host makes one (``_own_image``) and
         the runtime moves to it, or to the released image of the Host's version when it cannot;
@@ -1340,28 +1538,69 @@ class ElasticHive:
         (once per account and Host version in this process, *retry*: once more) moves a failed
         runtime only to an image confirmed here (``_image_for``), else to the image it ran (the
         row's version, pinned again by ``run_update``); a failed row with no runtime is turned
-        off and on again."""
+        off and on again.
+
+        Every round first reads the row's runtime (``_seen``; a failed row only while its
+        repair is still to be tried), so a row is never kept ready on its own word: a runtime
+        gone from AWS fails the row with its ARN cleared and the repair turns Elastic Workers
+        on again (refused, nothing deleted, when another Host owns the account's runtime); a
+        runtime another Host owns fails the row with why and spends no repair; a ready row's
+        runtime no Host owns is tagged as this Host's (``_stamp``). A failed row with no runtime
+        while another Host owns the account's runtime (``_account_owner``) stays failed with
+        why and spends no repair: once that runtime is gone, the repair turns Elastic Workers on
+        here. So does one no Host owns, unless the round is the person's turn-on
+        (*adopt_legacy*), whose repair takes it over. A read that cannot be made leaves the
+        row as it is."""
         from core import build_identity
         current = (row.get("version") or "").removeprefix("v")
         status = row.get("status")
-        if status == READY and current == version:
-            await self._clear_unreachable(row)      # nothing to change: an earlier note is stale
-            return "ready"
-        arn = ac.parse_runtime_arn(row.get("runtime_arn"))
-        account = arn["account"] if arn else None
-        region = arn["region"] if arn else row.get("region")
         if status not in (READY, FAILED):
             return f"left {status}"
         # by account, not row: turning on again makes a new row, which must not count as
         # never tried
         key = f"repair:{row['account_ref']}"
-        if status == FAILED:
-            if retry:
-                _STANDBY_TRIED.discard((key, version))
-            if (key, version) in _STANDBY_TRIED:
-                return "repair tried"
-            if arn is None:
-                return await self._turn_on_again(row, key, version, current)
+        if retry and status == FAILED:
+            _STANDBY_TRIED.discard((key, version))
+        arn = ac.parse_runtime_arn(row.get("runtime_arn"))
+        if arn is not None and (status == READY or (key, version) not in _STANDBY_TRIED):
+            # the runtime itself, every round (two reads): a row is never kept ready on its word
+            seen, owner = await self._seen(row, arn)
+            if seen == "gone":
+                logger.warning("elastic workers: runtime %s is no longer in AWS", arn["runtime_id"])
+                if not await self._set_if(row["id"], status, status=FAILED, runtime_arn=None,
+                                          error_message=GONE_NOTE):
+                    return "busy"       # changed meanwhile (a person's turn-off): the next round
+                row.update(status=FAILED, runtime_arn=None, error_message=GONE_NOTE)
+                status, arn = FAILED, None
+                if retry:
+                    _STANDBY_TRIED.discard((key, version))
+            elif seen == "other":
+                why = _owned_elsewhere(owner, await asyncio.to_thread(_host_id))
+                if status != FAILED or row.get("error_message") != why[:300]:
+                    if not await self._set_if(row["id"], status, status=FAILED, error_message=why[:300]):
+                        return "busy"
+                return f"failed: {why}"     # nothing this Host may change helps: no repair
+            elif seen == "legacy" and status == READY:
+                await self._stamp(row, arn)
+        if status == FAILED and arn is None:
+            # turning on again would only be refused while another Host owns the account's
+            # runtime: say so, spend no repair, and turn on by itself once it is gone
+            held, other = await self._account_owner(row)
+            if held == "other" or (held == "legacy" and not (adopt_legacy or _take_over_granted())):
+                why = (_owned_elsewhere(other, await asyncio.to_thread(_host_id)) if held == "other"
+                       else _legacy_refusal())[:300]
+                if row.get("error_message") != why and not await self._set_if(row["id"], FAILED, error_message=why):
+                    return "busy"
+                return f"failed: {why}"
+        if status == FAILED and (key, version) in _STANDBY_TRIED:
+            return "repair tried"
+        if status == READY and current == version:
+            await self._clear_unreachable(row)      # nothing to change: an earlier note is stale
+            return "ready"
+        account = arn["account"] if arn else None
+        region = arn["region"] if arn else row.get("region")
+        if status == FAILED and arn is None:
+            return await self._turn_on_again(row, key, version, current, adopt_legacy)
         try:
             target, why, building = await self._image_for(
                 await self._account(row["account_ref"]), account, region, version)
@@ -1397,7 +1636,8 @@ class ElasticHive:
             return f"failed at {current}: {exc}"
         return "repaired"
 
-    async def _turn_on_again(self, row: dict, key: str, version: str, current: str) -> str:
+    async def _turn_on_again(self, row: dict, key: str, version: str, current: str,
+                             adopt_legacy: bool = False) -> str:
         """The repair of a failed row with no runtime: turn it off, then on again. A step that
         meets an unreachable account (``_unreachable``: turning off puts the row back failed,
         a turn-on that made no runtime leaves its new row failed) is not counted as the try."""
@@ -1414,7 +1654,11 @@ class ElasticHive:
                 raise
             except ElasticRefused as exc:   # nothing was made: say why (a missing permission)
                 return f"refused: {exc}"
-            await self.provision(new["id"])
+            try:
+                await self.provision(new["id"], adopt_legacy)
+            except ElasticOwnedElsewhere as exc:    # the new row is failed and says why: not
+                _STANDBY_TRIED.discard((key, version))      # a try (on once that runtime is gone)
+                return f"refused: {exc}"
         except Exception as exc:  # noqa: BLE001 — classified
             if not _unreachable(exc):
                 raise
@@ -1509,6 +1753,83 @@ class ElasticHive:
             await conn.close()
         return await self._row(row["id"])
 
+    async def _seen(self, row: dict, arn: dict) -> tuple[str, Optional[str]]:
+        """The row's runtime as AWS has it now: ``("gone", None)`` (GetAgentRuntime answers not
+        found), ``("other", host id)`` (another Host owns it), ``("mine", id)``, ``("legacy",
+        None)`` (no Host owns it), or ``("unknown", None)`` when it cannot be read now (the row
+        is then left as it is). Two reads with the kept read session, on the elastic_probe pool."""
+        from core import executors
+
+        def read() -> Optional[dict]:
+            ctl = self._sessions.client(session, ac.CONTROL_SERVICE, arn["region"], 60)
+            try:
+                ctl.get_agent_runtime(agentRuntimeId=arn["runtime_id"])
+            except Exception as exc:  # noqa: BLE001 — classified
+                if ac._error_code(exc) in ac.NOT_FOUND_CODES:
+                    return None
+                raise
+            return _runtime_tags(ctl, arn["account"], arn["region"], arn["runtime_id"])
+        try:
+            acct = await self._account(row["account_ref"])
+            session = await self._sessions.session(row["id"], acct, arn["region"], "read")
+            tags = await executors.run_in("elastic_probe", read)
+            mine = await asyncio.to_thread(_host_id)
+        except Exception as exc:  # noqa: BLE001 — not known now: the row stays as it is
+            logger.info("elastic workers: runtime %s not read (%s)", arn["runtime_id"],
+                        ac._error_code(exc) or type(exc).__name__)
+            return "unknown", None
+        if tags is None:
+            return "gone", None
+        owner = _owner(tags)
+        if owner is None:
+            return "legacy", None
+        return ("mine" if owner == mine else "other"), owner
+
+    async def _account_owner(self, row: dict) -> tuple[str, Optional[str]]:
+        """Whose the account's runtime of Elastic Workers' name is, for a row with none of its
+        own: ``("other", host id)`` when another Host's, ``("legacy", None)`` when no Host's
+        (made before ``HOST_TAG``), ``("free", None)`` when there is none (or one SwarmAI did
+        not make: the turn-on refuses it) or it is this Host's, ``("unknown", None)`` when it
+        cannot be read now.
+        Reads only (ListAgentRuntimes, ListTagsForResource), with the kept read session."""
+        from core import executors
+        try:
+            acct = await self._account(row["account_ref"])
+            account, region = str(acct.get("account_id") or ""), str(row.get("region") or "")
+            if not ac.ACCOUNT_RE.fullmatch(account) or not ac.REGION_RE.fullmatch(region):
+                return "unknown", None
+            session = await self._sessions.session(row["id"], acct, region, "read")
+            found = await executors.run_in("elastic_probe", lambda: _find_runtime(
+                self._sessions.client(session, ac.CONTROL_SERVICE, region, 60), account, region))
+            mine = await asyncio.to_thread(_host_id)
+        except Exception as exc:  # noqa: BLE001 — not known now: the repair decides as before
+            logger.info("elastic workers: the account's runtime not read (%s)",
+                        ac._error_code(exc) or type(exc).__name__)
+            return "unknown", None
+        if not found or not _ours(found):
+            return "free", None
+        owner = _owner(found.get("tags"))
+        if owner is None:
+            return "legacy", None
+        return ("other", owner) if owner != mine else ("free", None)
+
+    async def _stamp(self, row: dict, arn: dict) -> None:
+        """Tag the runtime a ready row uses, which no Host owns yet (made before ``HOST_TAG``), as
+        this Host's and this row's: a later Host then sees it is taken. A write that fails is
+        logged and tried again next round."""
+        try:
+            acct = await self._account(row["account_ref"])
+            from hive.accounts import session_for
+            session = await asyncio.to_thread(session_for, acct, arn["region"], "manage")
+            ctl = await asyncio.to_thread(_control, session, arn["region"])
+            mine = await asyncio.to_thread(_host_id)
+            await asyncio.to_thread(lambda: ctl.tag_resource(resourceArn=row["runtime_arn"],
+                                                             tags={HOST_TAG: mine, ROW_TAG: row["id"]}))
+            logger.info("elastic workers: runtime %s tagged as this Host's (%s)", arn["runtime_id"], mine)
+        except Exception as exc:  # noqa: BLE001 — the next round tries again
+            logger.info("elastic workers: runtime %s not tagged (%s)", arn["runtime_id"],
+                        ac._error_code(exc) or type(exc).__name__)
+
     async def _live(self, row: dict) -> dict[str, Any]:
         arn = ac.parse_runtime_arn(row.get("runtime_arn"))
         if arn is None:
@@ -1533,12 +1854,17 @@ class ElasticHive:
                 "failure_reason": str(rt.get("failureReason") or "")[:300] or None}
 
 
-async def run_standby_round(db_path: Path) -> str:
+async def run_standby_round(db_path: Path, adopt_legacy: bool = False) -> str:
     """One standby round now, a failed repair tried once more: the agent's way to turn the
     Elastic Workers on or repair it without waiting for the loop (POST
-    /api/swarm-out/elastic/standby). Nothing while the person has turned it off."""
+    /api/swarm-out/elastic/standby), and the person's switch turned on (PUT
+    /api/hive/elastic/standby off to on, *adopt_legacy*: the person's own turn-on, which may
+    take over a runtime no Host owns, granted until a turn-on uses it: ``grant_take_over``).
+    Nothing while the person has turned it off."""
+    if adopt_legacy:
+        grant_take_over()
     try:
-        did = await ElasticHive(db_path).reconcile(retry=True)
+        did = await ElasticHive(db_path).reconcile(retry=True)      # takes the grant
     except Exception as exc:  # noqa: BLE001 — the row says why
         did = f"failed: {type(exc).__name__}"
     LAST_STANDBY.update(at=_now(), did=did)
