@@ -187,3 +187,17 @@ def test_a_hive_gets_no_host_repository_lines(tmp_path, monkeypatch):
     assert _ddd_repo_lines(tmp_path) == ""
     monkeypatch.setattr("core.code_intel.local_roots.hive_mode", lambda: False)
     assert "checkout /x" in _ddd_repo_lines(tmp_path)
+
+
+def test_the_read_rule_is_shown_once_under_working_checkouts_only(tmp_path, monkeypatch):
+    # a checkout's HEAD is often behind its upstream: a design read from it works on old code
+    from core.repo_placement import READ_RULE, WORK_RULE
+    from core.session_router import _ddd_repo_lines
+    monkeypatch.setattr("core.code_intel.local_roots.hive_mode", lambda: False)
+    monkeypatch.setattr("core.repo_placement.describe",
+                        lambda d: [f"- a: checkout /x (branch main); {WORK_RULE}",
+                                   f"- b: checkout /y (branch main); {WORK_RULE}"])
+    assert _ddd_repo_lines(tmp_path).count(READ_RULE) == 1
+    monkeypatch.setattr("core.repo_placement.describe",
+                        lambda d: ["- a: no checkout on this machine (bind it: ...)"])
+    assert READ_RULE not in _ddd_repo_lines(tmp_path)

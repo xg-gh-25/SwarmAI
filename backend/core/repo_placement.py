@@ -19,7 +19,7 @@ path, so the same definition holds on every machine and on a Hive; the path is r
 here, on the machine that reads it.
 
 Public: ``DEFAULT_REPOS_DIR``, ``repos_dir()``, ``placement(project_dir)``,
-``describe(project_dir)``, ``WORK_RULE``, ``PlacementError``, ``normalize_url(url)``,
+``describe(project_dir)``, ``WORK_RULE``, ``READ_RULE``, ``PlacementError``, ``normalize_url(url)``,
 ``check_branch(branch)``, ``repos_dir_refusal(value)``, ``check_repos_dir()``,
 ``binding_for_remote(project_dir, url)``, ``clone_into_workspace(url, branch)``,
 ``Placed``, ``attach(project_dir, repo, url, branch) -> Placed``,
@@ -41,6 +41,15 @@ WORK_RULE = ("make code changes in a session worktree of this checkout "
              "(\"$SWARM_BACKEND_BIN\" py -m scripts.session_worktree create <checkout>), "
              "commit there and land it; never edit the checkout itself while another "
              "session may be using it")
+
+#: how code is read on this machine: a checkout's HEAD is often behind its upstream (the
+#: person has not pulled), so a design, a review or an investigation read from it works
+#: on old code; shown once under the repository lines (core.session_router)
+READ_RULE = ("To read code for a design, a review or an investigation, read the upstream "
+             "tip, not the checkout's HEAD, which may be behind: `git -C <checkout> fetch "
+             "origin <branch>`, then `git show` / `git grep` on `origin/<branch>`, or open "
+             "a session worktree, which starts from the upstream. Never pull or reset the "
+             "checkout itself.")
 
 
 def repos_dir() -> Path:

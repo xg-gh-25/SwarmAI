@@ -2140,8 +2140,9 @@ def _ddd_hit_line(project: str, base, docs_text: dict, hit: dict) -> str:
 
 
 def _ddd_repo_lines(project_dir: Any) -> str:
-    """Where the active project's code repositories are checked out on this machine and
-    where to write code (core.repo_placement; its Project Agent records the placement):
+    """Where the active project's code repositories are checked out on this machine,
+    where to write code and how to read it (core.repo_placement; its Project Agent
+    records the placement):
     an agent coding natively otherwise has no way to know. Empty for a Brain with no
     repository, on a Hive, and on any error (the DDD block never fails on it)."""
     if project_dir is None:
@@ -2152,12 +2153,16 @@ def _ddd_repo_lines(project_dir: Any) -> str:
             # a Hive works in the task clones its workspace paragraph names; the host's
             # checkouts are not on this machine, and "bind it" would be the wrong advice
             return ""
-        from core.repo_placement import describe
+        from core.repo_placement import READ_RULE, WORK_RULE, describe
         lines = describe(Path(project_dir))
     except Exception:  # noqa: BLE001 — a hint, never a reason to drop the DDD block
         logger.debug("_ddd_repo_lines: placement unreadable", exc_info=True)
         return ""
-    return ("\n> Code repositories:\n" + "\n".join(f">  {ln}" for ln in lines) + "\n") if lines else ""
+    if not lines:
+        return ""
+    # the read rule once, when at least one repository has a working checkout here
+    read = f">  {READ_RULE}\n" if any(WORK_RULE in ln for ln in lines) else ""
+    return "\n> Code repositories:\n" + "\n".join(f">  {ln}" for ln in lines) + "\n" + read
 
 
 def _inject_ddd_for_active_project(
