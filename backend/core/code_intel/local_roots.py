@@ -472,7 +472,8 @@ def migrate_once(projects_dir: str | Path) -> dict:
 # ── a Hive's task clones (design 2026-10-29-code-intel-e2e F8) ─────────────────
 #
 # On a Hive each task works in its own clone of a repo, under ``<SwarmWS>/Hive/work/``
-# (``core.hive_workspace``); an older Hive left one clone under
+# (``core.hive_workspace``: a work order's directory there may be a link into the
+# hive-work root, ``work_path`` says where it really is); an older Hive left one clone under
 # ``<SwarmWS>/Hive/repos/<host>/<path>`` (``core.task_repos.repo_dir``). The newest task
 # clone, else that one, is the repo every Hive review reads, and no local root can exist there. A clone
 # at the path a Brain's binding names, whose ``origin`` is that binding's ``clone`` URL,
@@ -521,8 +522,17 @@ def hive_task_clones(project_dir: str | Path) -> list[tuple[str, Path]]:
             # else the clone an older Hive left under Hive/repos
             from core import hive_workspace
             wt = hive_workspace.latest_worktree(Path(get_swarmws()), url)
-            root = (Path(get_swarmws()) / Path(*hive_workspace.WORK_ROOT)).resolve() if wt else repos_root
-            written = Path(get_swarmws()).resolve() / (wt or rel)
+            if wt:
+                # where the order's clone really is (core/hive_workspace ``work_path``: no
+                # link on the way but the order's own to its directory in the hive-work
+                # root), inside the order's repos directory
+                found = hive_workspace.work_path(Path(get_swarmws()), wt)
+                repos = hive_workspace.work_path(Path(get_swarmws()), "/".join(wt.split("/")[:4]))
+                if found is None or repos is None:
+                    continue
+                root, written = Path(os.path.realpath(str(repos))), Path(os.path.realpath(str(found)))
+            else:
+                root, written = repos_root, Path(get_swarmws()).resolve() / rel
             clone = written.resolve()
             # no link anywhere on the path (one inside Hive/repos would hand another
             # clone this binding's name), inside its root, the top of its own tree

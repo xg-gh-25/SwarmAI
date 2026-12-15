@@ -29,9 +29,18 @@ makes a worktree in the same instant of a daemon start; that window is accepted.
 ``SWARM_WORKTREE_ROOT`` / ``SWARM_SESSION_WORKTREE_ROOT`` (tests, other installs) still
 win over the pointer in ``run_worktree.wt_root`` / ``session_worktree.root``.
 
-Public: ``CONFIG_KEY``, ``DEFAULT``, ``ROOT_MARKER``, ``pointer_file()``, ``effective_base()``,
-``run_root()``, ``session_root()``, ``refusal(value)``, ``occupants()``,
-``switch_at_start(value)``, ``status(value)``.
+**A Hive's task directories** (design docs/design/2026-12-14-build-workspace-on-ssh-hives.md
+§6) are a third root, ``<base>/hive-work``, with its own pointer ``<app data>/hive-work-base``:
+a work order core/hive_workspace prepares lives in ``<base>/hive-work/<work id>`` behind a
+link in the workspace, since a Hive's workspace lies in its hidden app data dir. It exists
+only on a Hive (``SWARMAI_MODE=hive``: nothing else prepares work orders), switches by the
+same rules (it holds a work order directory: it waits), and has no fallback in the app data
+dir: without it in effect, ``hive_root()`` is None and orders are made in the workspace as
+before.
+
+Public: ``CONFIG_KEY``, ``DEFAULT``, ``ROOT_MARKER``, ``HIVE_DIR``, ``pointer_file()``,
+``effective_base()``, ``run_root()``, ``session_root()``, ``hive_root()``, ``refusal(value)``,
+``occupants()``, ``switch_at_start(value)``, ``status(value)``.
 """
 from __future__ import annotations
 
@@ -47,13 +56,24 @@ CONFIG_KEY = "worktree_base"
 DEFAULT = "~/SwarmAI"
 RUN_DIR = "worktrees"
 SESSION_DIR = "session-worktrees"
+#: a Hive's work order directories (module doc)
+HIVE_DIR = "hive-work"
 #: the pointer file of each root, in the app data dir
-POINTER_NAMES = {RUN_DIR: "worktree-base", SESSION_DIR: "session-worktree-base"}
+POINTER_NAMES = {RUN_DIR: "worktree-base", SESSION_DIR: "session-worktree-base",
+                 HIVE_DIR: "hive-work-base"}
 POINTER_NAME = POINTER_NAMES[RUN_DIR]
 #: the file SwarmAI puts in each root it makes: a root holding other things is not taken
 #: (the run root's sweep quarantines every entry that is not a run's)
 ROOT_MARKER = ".swarmai-worktree-root"
 _RUN_ID_RE = re.compile(r"^run_[A-Za-z0-9_]{1,64}$")     # = run_worktree.RUN_ID_RE
+_WORK_ID_RE = re.compile(r"^so_[0-9a-f]{12}$")           # = hive_workspace.WORK_ID_RE
+
+
+def _subs() -> "tuple[str, ...]":
+    """The roots this install has: the hive-work root only on a Hive (module doc)."""
+    if os.environ.get("SWARMAI_MODE", "daemon") == "hive":
+        return (RUN_DIR, SESSION_DIR, HIVE_DIR)
+    return (RUN_DIR, SESSION_DIR)
 
 
 def _data_dir() -> Path:
@@ -62,7 +82,7 @@ def _data_dir() -> Path:
 
 
 def pointer_file(sub: str = RUN_DIR) -> Path:
-    """The pointer file of the root *sub* (``RUN_DIR`` or ``SESSION_DIR``)."""
+    """The pointer file of the root *sub* (``RUN_DIR``, ``SESSION_DIR`` or ``HIVE_DIR``)."""
     return _data_dir() / POINTER_NAMES[sub]
 
 
@@ -74,8 +94,9 @@ _WARNED: "set[tuple]" = set()
 def effective_base(sub: str = RUN_DIR) -> Optional[Path]:
     """The base the pointer of the root *sub* names, or None: no pointer, or one naming a base ``refusal``
     refuses (the pointer is a file in the app data dir, which sessions can write, so what
-    it names is held to the same rules as the setting). The app data dir is then the
-    base, as before the setting existed."""
+    it names is held to the same rules as the setting). For the run and session roots the
+    app data dir is then the base, as before the setting existed; the hive-work root has
+    no such fallback (``hive_root`` is then None)."""
     p = pointer_file(sub)
     try:
         st = os.stat(p)
@@ -126,6 +147,18 @@ def run_root() -> Path:
 def session_root() -> Path:
     """``<base>/session-worktrees``: where native session worktrees live."""
     return _root(SESSION_DIR)
+
+
+def hive_root() -> Optional[Path]:
+    """``<base>/hive-work``: where a Hive's work order directories live, when its pointer
+    is in effect (it names a base ``refusal`` accepts, no link on the way) and the root
+    is a folder; else None, and orders are made in the workspace (module doc). Never
+    the app data dir's: that is hidden too."""
+    base = _in_effect(HIVE_DIR)
+    if base is None:
+        return None
+    root = base / HIVE_DIR
+    return root if _resolves(root) and os.path.isdir(root) else None
 
 
 def _expand(value: str) -> str:
@@ -199,9 +232,9 @@ def refusal(value: str, *, require_exists: bool = True,
     default ``~/SwarmAI`` may be missing (the product creates it), a base of the person's
     own choosing must already exist as a folder (its volume mounted; not judged with
     *require_exists* False, the pointer's check: an unmounted volume is not a reason to
-    move the worktrees). Its ``worktrees`` and ``session-worktrees`` must be missing, empty
-    or SwarmAI's own (``_roots_problem``; *subs*: only those roots, the pointer of one root
-    judging its own)."""
+    move the worktrees). Its ``worktrees`` and ``session-worktrees`` (and ``hive-work``,
+    when *subs* names it) must be missing, empty or SwarmAI's own (``_roots_problem``;
+    *subs*: only those roots, the pointer of one root judging its own)."""
     if not isinstance(value, str):
         return "the worktree base is a path"
     raw = value.strip() or DEFAULT
@@ -239,9 +272,10 @@ def refusal(value: str, *, require_exists: bool = True,
 
 def occupants(sub: Optional[str] = None) -> list[str]:
     """What the roots in effect still hold (*sub*: only that root's): each run dir
-    (``<root>/<run id>``) and each session worktree (``<root>/<name>/<repo>`` holding a
-    ``.git``), as paths. Quarantine and other dot entries do not count, nor a folder in the
-    session root that is not a git worktree (a session's logs or scratch)."""
+    (``<root>/<run id>``), each session worktree (``<root>/<name>/<repo>`` holding a
+    ``.git``) and each work order directory (``<hive root>/<work id>``), as paths.
+    Quarantine and other dot entries do not count, nor a folder in the session root that
+    is not a git worktree (a session's logs or scratch)."""
     out: list[str] = []
     if sub in (None, RUN_DIR):
         try:
@@ -256,6 +290,13 @@ def occupants(sub: Optional[str] = None) -> list[str]:
                     continue
                 out += [str(w) for w in sorted(name.iterdir())
                         if not w.name.startswith(".") and os.path.lexists(w / ".git")]
+        except OSError:
+            pass
+    if sub in (None, HIVE_DIR):
+        root = hive_root()
+        try:
+            out += [str(d) for d in sorted(root.iterdir())
+                    if _WORK_ID_RE.fullmatch(d.name) and (d.is_dir() or d.is_symlink())] if root else []
         except OSError:
             pass
     return out
@@ -284,17 +325,18 @@ def switch_at_start(value: "str | None" = None) -> dict:
     """At daemon start: move each root's pointer to the base the setting names (*value*,
     default the app config's ``worktree_base``) when it differs from that root's base in
     effect, passes ``refusal`` and that root in effect holds nothing (``occupants``); each
-    root on its own. Creates the default base when it is missing, and the roots of the
-    base in effect. Returns ``status``."""
+    root of this install (``_subs``) on its own. Creates the default base when it is
+    missing, and the roots of the base in effect. Returns ``status``."""
     configured = _configured(value)
     target = Path(_real(_expand(configured)))
     why = None
-    for sub in (RUN_DIR, SESSION_DIR):
+    subs = _subs()
+    for sub in subs:
         current = _in_effect(sub)
         if current is not None and str(current) == str(target):
             _make_root(current, sub)
             continue
-        why = refusal(configured)
+        why = refusal(configured, subs=subs)
         if why is not None:
             break
         if occupants(sub):
@@ -338,12 +380,13 @@ def status(value: "str | None" = None) -> dict:
     """What the settings page shows: the base the setting names, the roots in effect, and
     while a root is not yet under it why: the setting's ``problem`` (``refusal``), or the
     worktrees that keep that root where it is (``pending``, which must be removed first).
-    ``active`` is true once both roots are under it."""
+    ``active`` is true once every root of this install (``_subs``) is under it."""
     configured = _configured(value)
     target = _real(_expand(configured))
     current = _in_effect(RUN_DIR)
     effective = str(current) if current is not None else str(_data_dir())
-    waiting = [sub for sub in (RUN_DIR, SESSION_DIR)
+    subs = _subs()
+    waiting = [sub for sub in subs
                if (_in_effect(sub) is None or str(_in_effect(sub)) != target)]
     out = {"configured": configured, "effective": effective,
            "run_root": str(run_root()), "session_root": str(session_root()),
@@ -351,7 +394,7 @@ def status(value: "str | None" = None) -> dict:
     if waiting:
         linked = [sub for sub in waiting
                   if effective_base(sub) is not None and _in_effect(sub) is None]
-        out["problem"] = refusal(configured) or (
+        out["problem"] = refusal(configured, subs=subs) or (
             f"{effective_base(linked[0])} does not resolve to itself (a link on its path), so "
             "worktrees stay in the app data folder" if linked else None)
         for sub in waiting:

@@ -549,8 +549,12 @@ def _task_entries(repos: list[dict]) -> list[dict]:
             continue
         prof = _profile_for(r["worktree"])
         if prof is not None:
-            out.append({"name": r["name"], "worktree": Path(r["worktree"]), "profile": prof,
-                        "contract": r["contract"]})
+            # the clone as it really is: on a Hive its workspace name goes through the
+            # order's link (core/hive_workspace), and the tools a build dir serves read
+            # the real path; the provider links to it and the build dir is checked
+            # against it (``valid_build_dir``)
+            out.append({"name": r["name"], "worktree": Path(os.path.realpath(str(r["worktree"]))),
+                        "profile": prof, "contract": r["contract"]})
     return out
 
 

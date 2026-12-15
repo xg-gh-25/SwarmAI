@@ -73,7 +73,12 @@ def make(workspace: Path, session_id: str, fact: dict[str, Any]) -> Optional[dic
         return None                  # a read-only worktree is never bundled (core/hive_workspace)
     ws = Path(workspace).resolve()
     repo = (ws / rdir).resolve()
-    if not (repo.is_relative_to(ws.joinpath("Hive", "repos")) or repo.is_relative_to(ws.joinpath("Hive", "work"))):
+    # inside Hive/repos or a work order's Hive/work/<id>, by the name the workspace gives
+    # it (core/hive_workspace ``wire_rel``: an order's directory in the hive-work root is
+    # named through the order's own link)
+    from core.hive_workspace import wire_rel
+    name = wire_rel(ws, repo) or ""
+    if not name.startswith(("Hive/repos/", "Hive/work/")):
         return None
     from core import hive_records
     k = key(rdir)

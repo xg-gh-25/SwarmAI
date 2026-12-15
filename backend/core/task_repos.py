@@ -417,9 +417,18 @@ def _one(workspace: Path, repo: dict[str, Optional[str]], since: Optional[float]
                             "head": None, "commits": [], "commits_total": 0, "files": [],
                             "files_total": 0, "added": 0, "deleted": 0, "untracked": 0,
                             "pushed": "unknown", "error": None}
-    # a work order's worktree is checked inside its own Hive/work/<id>/repos
-    root = (workspace / Path(*(repo["dir"].split("/")[:4] if repo["dir"].startswith("Hive/work/")
-                               else REPOS_ROOT))).resolve()
+    # a work order's worktree is checked inside its own Hive/work/<id>/repos, where that
+    # really is (core/hive_workspace ``work_path``: the order's directory in the hive-work
+    # root when Hive/work/<id> is the link the Hive made, never another link)
+    if repo["dir"].startswith("Hive/work/"):
+        from core.hive_workspace import work_path
+        repos = work_path(workspace, "/".join(repo["dir"].split("/")[:4]))
+        if repos is None:
+            fact["error"] = ERR_OUTSIDE
+            return fact
+        root = repos.resolve()
+    else:
+        root = (workspace / Path(*REPOS_ROOT)).resolve()
     target = (workspace / repo["dir"])
     try:
         real = target.resolve()

@@ -301,16 +301,25 @@ def _dir(ws: Path, order: dict[str, Any], repo: str, cwd: str, base: Optional[st
             raise _BadDir(f"task_checks: {d} does not exist")
         return d
     rel = (f"{base}/{repo}" if base else match[0]["dir"]) + (f"/{cwd}" if cwd else "")
-    if not hive_workspace._plain_rel(cwd) or not hive_workspace._plain(ws, rel):
+    # where it really is: no link on the way but the order's own (core/hive_workspace
+    # ``work_path``), so the line runs at a path with no hidden folder when the order
+    # lives in the hive-work root
+    d = hive_workspace.work_path(ws, rel) if hive_workspace._plain_rel(cwd) else None
+    if d is None:
         raise _BadDir(f"task_checks: {rel} is not a plain directory of the work order")
-    d = ws / rel
     if not d.is_dir():
         raise _BadDir(f"task_checks: {rel} does not exist")
     return d
 
 
 def _checks_dir(ws: Path, work_id: str) -> Path:
+    """The order's checks directory by its workspace name (the paths recorded are
+    relative to the workspace), once the order's directory is its own
+    (core/hive_workspace ``order_dir``: a link the Hive did not make is not followed)."""
     from core import hive_workspace
+    if hive_workspace.order_dir(ws, work_id) is None:
+        raise SystemExit(f"task_checks: the directory of work order {work_id} is not the one the "
+                         "Hive prepared (a link on its way); nothing was run")
     d = hive_workspace.checks_dir(ws, work_id)
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -704,9 +713,10 @@ def _setup_roots(ws: Path, order: dict[str, Any]) -> dict[str, Path]:
     names = {item.get("repo") for item in order["checks"].get("setup") or []}
     out = {}
     for r in order.get("repos") or []:
-        if (isinstance(r, dict) and r.get("name") in names and isinstance(r.get("dir"), str)
-                and hive_workspace._plain(ws, r["dir"]) and (ws / r["dir"]).is_dir()):
-            out[r["name"]] = ws / r["dir"]
+        clone = hive_workspace.work_path(ws, r["dir"]) \
+            if isinstance(r, dict) and r.get("name") in names and isinstance(r.get("dir"), str) else None
+        if clone is not None and clone.is_dir():
+            out[r["name"]] = clone
     return out
 
 
@@ -784,8 +794,8 @@ def _task_repos(ws: Path, order: dict[str, Any], base_root: Optional[Path] = Non
             continue
         if base_root is not None:
             wt = base_root / r["name"]
-        elif hive_workspace._plain(ws, r["dir"]):
-            wt = ws / r["dir"]
+        elif hive_workspace.work_path(ws, r["dir"]) is not None:
+            wt = hive_workspace.work_path(ws, r["dir"])
         else:
             continue
         out.append({"name": r["name"], "worktree": wt, "contract": r.get("contract")})
@@ -1030,7 +1040,10 @@ class _Base:
         # this call's own (a call stopped by SIGKILL leaves one: the release removes it)
         self.root = Path(tempfile.mkdtemp(prefix=BASE_DIR, dir=self.cdir))
         self.rel = str(self.root.relative_to(self.ws))
-        if not hive_workspace._plain(self.ws, self.rel):
+        # inside the order's own directory: in the hive-work root when the order lives
+        # there, so the base clones have no hidden folder on their real path either and a
+        # tool that skips one fails on the base exactly when it fails on the change
+        if hive_workspace.work_path(self.ws, self.rel) is None:
             raise _NoBase("the base directory is not a plain directory of the work order")
         for r in self.order.get("repos") or []:
             name = r.get("name") if isinstance(r, dict) else None
@@ -1124,7 +1137,7 @@ def _run_roots(ws: Path, order: dict[str, Any], run_id: str) -> dict[str, Path]:
     caller), and git must list that path as a linked worktree of the order's clone of
     the repository, with no link on the way. _BadRun when any of that fails, or the run
     has no worktree of any repository of the order."""
-    from core import run_worktree
+    from core import hive_workspace, run_worktree
     from core.swarm_out import pipeline_run_ids
     wid = order["work_id"]
     if run_id not in pipeline_run_ids(wid):
@@ -1140,8 +1153,8 @@ def _run_roots(ws: Path, order: dict[str, Any], run_id: str) -> dict[str, Path]:
             raise _BadRun(f"task_checks: {exc.message}; nothing was run") from None
         if not os.path.lexists(path):
             continue                            # a repository this run does not change
-        clone = ws / r["dir"]
-        if not _is_run_worktree(ws, r["dir"], path):
+        clone = hive_workspace.work_path(ws, r["dir"])
+        if clone is None or not _is_run_worktree(ws, r["dir"], path):
             raise _BadRun(f"task_checks: {path} is not run {run_id}'s worktree of {name} (a linked "
                           "worktree of the work order's clone); nothing was run")
         _link_deps(clone, path)
@@ -1154,10 +1167,10 @@ def _run_roots(ws: Path, order: dict[str, Any], run_id: str) -> dict[str, Path]:
 
 def _is_run_worktree(ws: Path, rel: str, path: Path) -> bool:
     """*path* (core/run_worktree ``wt_path``) is a linked worktree of the order's clone at
-    *rel*, with no link on the way."""
+    *rel* (where it really is, core/hive_workspace ``work_path``), with no link on the way."""
     from core import hive_workspace, run_worktree
-    clone = ws / rel
-    return bool(hive_workspace._plain(ws, rel) and clone.is_dir() and run_worktree._no_symlinks(path)
+    clone = hive_workspace.work_path(ws, rel)
+    return bool(clone is not None and clone.is_dir() and run_worktree._no_symlinks(path)
                 and os.path.realpath(path) == str(path) and path.is_dir()
                 and run_worktree.is_listed(clone, path) is True)
 
@@ -1182,7 +1195,7 @@ def _link_into_runs(ws: Path, order: dict[str, Any]) -> list[str]:
     """``_link_deps`` for every pipeline run worktree of the order that exists now (its
     runs' ids come from the work id: core/swarm_out ``pipeline_run_ids``), after setup
     installed the dirs; the ``<run>/<repo>/<dir>`` linked."""
-    from core import run_worktree
+    from core import hive_workspace, run_worktree
     from core.swarm_out import pipeline_run_ids
     out: list[str] = []
     for rid in sorted(pipeline_run_ids(order["work_id"])):
@@ -1195,7 +1208,7 @@ def _link_into_runs(ws: Path, order: dict[str, Any]) -> list[str]:
             except run_worktree.WorktreeError:
                 continue
             if os.path.lexists(path) and _is_run_worktree(ws, r["dir"], path):
-                out += [f"{rid}/{name}/{rel}" for rel in _link_deps(ws / r["dir"], path)]
+                out += [f"{rid}/{name}/{rel}" for rel in _link_deps(hive_workspace.work_path(ws, r["dir"]), path)]
     return out
 
 
@@ -1258,11 +1271,9 @@ def _trees(ws: Path, order: dict[str, Any], roots: dict[str, Path]) -> Optional[
         name = r.get("name") if isinstance(r, dict) else None
         if not isinstance(name, str) or not isinstance(r.get("dir"), str):
             return None
-        root = roots.get(name)
+        root = roots.get(name) or hive_workspace.work_path(ws, r["dir"])
         if root is None:
-            if not hive_workspace._plain(ws, r["dir"]):
-                return None
-            root = ws / r["dir"]
+            return None
         tree = _code_tree(root) if root.is_dir() else None
         if tree is None:
             return None
@@ -1341,9 +1352,9 @@ def _not_affected(ws: Path, order: dict[str, Any], roots: dict[str, Path],
         return None
     root = roots.get(repo)
     if root is None:
-        if not isinstance(match[0].get("dir"), str) or not hive_workspace._plain(ws, match[0]["dir"]):
+        root = hive_workspace.work_path(ws, match[0]["dir"]) if isinstance(match[0].get("dir"), str) else None
+        if root is None:
             return None
-        root = ws / match[0]["dir"]
     now = _subtree(root, trees[repo], cwd)
     if now is None or now != _subtree(root, at, cwd):
         return None

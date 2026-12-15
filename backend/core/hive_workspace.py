@@ -16,6 +16,23 @@ nothing starts then:
     Outputs/<work_id>/                     deliverables that do not go into a repository
 
 ``<data>`` is the daemon's data directory, outside the workspace the agent works in.
+
+**Where an order's directory really is** (design
+docs/design/2026-12-14-build-workspace-on-ssh-hives.md §6). A Hive's workspace lies in its
+app data dir, a hidden folder, and some tools skip every file of a repository whose real
+path has a hidden folder on it. So when the hive-work root is in effect
+(core/worktree_base ``hive_root``: ``<worktree base>/hive-work``), ``Hive/work/<work_id>``
+is a link to ``<hive root>/<work_id>``, which holds the clones, the checks directory and
+the base clones scripts/task_checks makes there. The name the Host and the Hive exchange
+stays ``Hive/work/<work_id>/repos/<name>``. An order made without that root, or before
+it existed, is a real directory in the workspace and stays one until it is released.
+``order_dir`` decides which, and is the one place that accepts the link: only one whose
+text is the directory the order records as its ``home`` (where ``prepare`` made it, so a
+pointer changed later does not move it), named ``<base>/hive-work/<work_id>`` in a root
+SwarmAI made, resolving to itself (``_sound_home``); anything else (the agent re-pointed
+it, a link below it) is no order directory, and nothing here follows it.
+``work_path`` gives the real path of a workspace-relative name, ``wire_rel`` the name of a
+real path.
 A task's clone is made from the mirror (``--reference``: the objects are shared, its
 ``.git`` is its own) and checked out by the daemon before the session starts, so its
 config is the one the daemon just wrote. A ``read`` repository's clone is detached at
@@ -44,8 +61,8 @@ separate design). What it does guarantee:
 One file lock per mirror serializes its fetches and the clones made from it.
 
 Every failure is one of the fixed ``ERR_*`` texts, after the repository's name when it
-is about one; a half-made workspace is removed (only ``Hive/work/<work_id>/``,
-``Outputs/<work_id>/`` and the order's files).
+is about one; a half-made workspace is removed (only ``Hive/work/<work_id>/`` and the
+directory its link names, ``Outputs/<work_id>/`` and the order's files).
 
 - ``prepare(workspace, work_id, repos, checks)`` — the order (with the task's checks
                                          when sent); raises WorkError. Blocking (git).
@@ -56,6 +73,8 @@ is about one; a half-made workspace is removed (only ``Hive/work/<work_id>/``,
                                          order's session: its Bash commands run with
                                          what scripts/task_checks setup collected.
 - ``load(workspace, work_id)``           — the order, or None.
+- ``order_dir(workspace, work_id)`` / ``work_path(workspace, rel)`` / ``wire_rel(workspace, path)``
+                                         — where an order's files really are (above).
 - ``latest_worktree(workspace, url)``    — the newest order's clone of a repository.
 - ``release(workspace, work_id, busy, end_runs)`` — end the session's pipeline runs, then
                                          remove the workspace; WorkError while ``busy`` or
@@ -156,6 +175,110 @@ def repo_rel(work_id: str, name: str) -> str:
     return "/".join((*WORK_ROOT, work_id, "repos", name))
 
 
+def hive_root() -> Optional[Path]:
+    """Where new orders' directories live (core/worktree_base ``hive_root``), or None:
+    orders are then made in the workspace (module doc)."""
+    from core.worktree_base import hive_root as root
+    return root()
+
+
+def _sound_home(p: Path, work_id: str) -> bool:
+    """Whether *p* can be the directory ``prepare`` made for *work_id* in a hive-work
+    root, judged from the path itself and never from the pointer in effect now (a
+    session can rewrite that file, and a root switches only at a daemon start): an
+    absolute path written as it resolves (no link on it), ``<base>/hive-work/<work_id>``,
+    a folder, and its base one core/worktree_base ``refusal`` accepts for that root (no
+    hidden folder, not in a git repository, the SwarmWS or the app data dir, and the
+    hive-work root holding SwarmAI's root marker)."""
+    from core import worktree_base as wb
+    try:
+        text = str(p)
+        if not os.path.isabs(text) or os.path.normpath(text) != text or os.path.realpath(text) != text:
+            return False
+        if p.name != work_id or p.parent.name != wb.HIVE_DIR or not p.is_dir():
+            return False
+        # the base's rules include its hive-work root's: it holds SwarmAI's marker
+        return wb.refusal(str(p.parent.parent), require_exists=False, subs=(wb.HIVE_DIR,)) is None
+    except (OSError, ValueError):
+        return False
+
+
+def _linked(ws: Path, work_id: str) -> Optional[Path]:
+    """The directory ``Hive/work/<work_id>`` of *ws* links to when it is the one
+    ``prepare`` made: the link's text is the ``home`` the order records (before the order
+    is written, while ``prepare`` runs, there is none to compare), a ``_sound_home``, and
+    no link lies on ``Hive/work``. Else None. Never follows any other link."""
+    if not WORK_ID_RE.fullmatch(work_id or "") or not _plain(ws, "/".join(WORK_ROOT)):
+        return None
+    try:
+        text = os.readlink(ws.joinpath(*WORK_ROOT, work_id))
+    except OSError:
+        return None
+    order = load(ws, work_id)
+    if order is not None and order.get("home") != text:
+        return None
+    want = Path(text)
+    return want if _sound_home(want, work_id) else None
+
+
+def order_dir(workspace: Path, work_id: str) -> Optional[Path]:
+    """The order's directory as it really is: the one ``Hive/work/<work_id>`` links to
+    (``_linked``), or ``Hive/work/<work_id>`` itself when no component of it is a link
+    (an order made in the workspace, which may not exist yet). None when it is a link
+    ``prepare`` did not make, or a link lies on ``Hive/work``."""
+    ws = Path(workspace)
+    if not WORK_ID_RE.fullmatch(work_id or ""):
+        return None
+    d = ws.joinpath(*WORK_ROOT, work_id)
+    if d.is_symlink():
+        return _linked(ws, work_id)
+    return d if _plain(ws, "/".join((*WORK_ROOT, work_id))) else None
+
+
+def work_path(workspace: Path, rel: str) -> Optional[Path]:
+    """The real path of the workspace-relative *rel*: inside an order's directory
+    (``Hive/work/<work_id>/...``) the rest of it below ``order_dir``, elsewhere
+    ``<workspace>/<rel>``; None when a link other than an order's own lies on the way
+    (a component that does not exist yet is no link, as in ``_plain``)."""
+    ws = Path(workspace)
+    if not isinstance(rel, str) or not rel:
+        return None
+    parts = rel.split("/")
+    if len(parts) >= 3 and tuple(parts[:2]) == WORK_ROOT and WORK_ID_RE.fullmatch(parts[2]):
+        d = order_dir(ws, parts[2])
+        rest = "/".join(parts[3:])
+        if d is None or (rest and not _plain(d, rest)):
+            return None
+        return d / rest if rest else d
+    return ws / rel if _plain(ws, rel) else None
+
+
+def wire_rel(workspace: Path, path: Any) -> Optional[str]:
+    """The workspace-relative name of *path* (by whatever name it is given, through a
+    link or as it really is): its real path below the workspace's, or, below an order's
+    directory in a hive-work root (``<base>/hive-work/<work_id>``),
+    ``Hive/work/<work_id>/...`` when that order's link names that directory
+    (``_linked``). None otherwise, also for a path that does not resolve."""
+    from core.worktree_base import HIVE_DIR
+    ws = Path(workspace)
+    try:
+        real = Path(os.path.realpath(str(path)))
+        top = os.path.realpath(str(ws))
+    except (TypeError, ValueError, OSError):
+        return None
+    try:
+        parts = real.relative_to(top).parts
+        return "/".join(parts) if parts else None
+    except ValueError:
+        pass
+    parts = real.parts
+    for i in range(1, len(parts) - 1):
+        if parts[i] == HIVE_DIR and WORK_ID_RE.fullmatch(parts[i + 1]) \
+                and _linked(ws, parts[i + 1]) == Path(*parts[:i + 2]):
+            return "/".join((*WORK_ROOT, *parts[i + 1:]))
+    return None
+
+
 def outputs_rel(work_id: str) -> str:
     return f"{OUTPUTS_ROOT}/{work_id}"
 
@@ -184,6 +307,10 @@ def _git(cwd: Optional[Path], *args: str, timeout: int = LOCAL_TIMEOUT_S,
 
 def _ok(p: Optional[subprocess.CompletedProcess]) -> bool:
     return p is not None and p.returncode == 0
+
+
+def _is_dir(p: Optional[Path]) -> bool:
+    return p is not None and p.is_dir()
 
 
 def _plain(root: Path, rel: str) -> bool:
@@ -323,20 +450,35 @@ def _task_clone(m: Path, r: dict[str, Any], ws: Path, work_id: str) -> None:
     """The task's own clone of the mirror at ``r["sha"]``: on ``hive/<work_id>`` when
     writable, detached when read-only; its origin is the repository's URL and its
     remote-tracking branches are the mirror's. Made and checked out in the daemon's
-    staging directory, then moved to ``repo_rel`` (a path with a link on it is refused)."""
+    staging directory, then moved to where ``repo_rel`` really is (``work_path``: a path
+    with a link on it other than the order's own is refused), and checked again there."""
     stage = _state() / "staging" / work_id / r["name"]
     shutil.rmtree(stage, ignore_errors=True)
     stage.parent.mkdir(parents=True, exist_ok=True)
     try:
         _clone_into(m, r, stage, work_id)
         rel = repo_rel(work_id, r["name"])
-        if not _plain(ws, rel) or (ws / rel).exists():
+        dest = work_path(ws, rel)
+        if dest is None or dest.exists() or dest.is_symlink():
             raise WorkError(ERR_PATH)
-        os.rename(stage, ws / rel)
-        if (ws / rel).is_symlink() or not _plain(ws, rel):
+        _move(stage, dest)
+        if dest.is_symlink() or work_path(ws, rel) != dest:
             raise WorkError(ERR_PATH)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def _move(src: Path, dest: Path) -> None:
+    """``os.rename``; when *dest* is on another file system (the hive-work root on a
+    volume of its own), a copy that keeps links as links, then the source is removed by
+    the caller."""
+    import errno
+    try:
+        os.rename(src, dest)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        shutil.copytree(src, dest, symlinks=True)
 
 
 def _clone_into(m: Path, r: dict[str, Any], target: Path, work_id: str, detached: bool = False) -> None:
@@ -402,15 +544,52 @@ def _rm_tree(root: Path, rel: str) -> None:
         shutil.rmtree(root / rel, ignore_errors=True)
 
 
+def _unlink(p: Path) -> None:
+    try:
+        p.unlink()
+    except OSError:
+        pass
+
+
 def _remove(ws: Path, work_id: str) -> None:
     """Remove this order's directories and its files (with its python venv in the replay
-    user's shared location, where hive/bin/task-tools makes it on a Hive); nothing else."""
-    _rm_tree(ws, "/".join((*WORK_ROOT, work_id)))
+    user's shared location, where hive/bin/task-tools makes it on a Hive); nothing else.
+
+    Its directory in a hive-work root first, wherever it was made: the ``home`` the order
+    records (only when it is a ``_sound_home``) and ``<hive root in effect>/<work_id>``
+    (when no link is on it; one that is a link is removed itself), never through a link;
+    what the order's link names is never followed. Then ``Hive/work/<work_id>``: the link, removed and never followed, or the
+    order's directory in the workspace. A stop between the two leaves a link to nothing,
+    which the next release removes. While the recorded home is still there (it could
+    not be removed), the order's files stay, so a later release or sweep tries again."""
+    rel = "/".join((*WORK_ROOT, work_id))
+    lex = ws / rel
+    order = load(ws, work_id)
+    root = hive_root() if WORK_ID_RE.fullmatch(work_id or "") else None
+    recorded = Path(order["home"]) if isinstance((order or {}).get("home"), str) else None
+    homes = [recorded] if recorded is not None else []
+    if root is not None:
+        homes.append(root / work_id)
+    for home in dict.fromkeys(homes):
+        if root is not None and home == root / work_id:
+            if home.is_symlink():
+                _unlink(home)                      # the root's own entry: never followed
+            else:
+                _rm_tree(root, work_id)
+        elif _sound_home(home, work_id):
+            shutil.rmtree(home, ignore_errors=True)
+    if lex.is_symlink():
+        if _plain(ws, "/".join(WORK_ROOT)):
+            _unlink(lex)
+    else:
+        _rm_tree(ws, rel)
     _rm_tree(ws, outputs_rel(work_id))
     from core.feature_map.replay_user import shared_dir
     shared = shared_dir()
     if shared is not None and WORK_ID_RE.fullmatch(work_id):
         _rm_tree(shared, f"work/{work_id}")
+    if recorded is not None and _sound_home(recorded, work_id):
+        return                                     # still there: the order is kept to try again
     for suffix in (".json", ".claim"):
         try:
             _order_path(work_id, suffix).unlink(missing_ok=True)
@@ -512,10 +691,22 @@ def prepare(workspace: Path, work_id: str, repos: Any, checks: Any = None) -> di
     d = work_dir(ws, work_id)
     if not (_plain(ws, "/".join((*WORK_ROOT, work_id))) and _plain(ws, outputs_rel(work_id))):
         raise WorkError(ERR_PATH)
-    if d.exists() or (ws / outputs_rel(work_id)).exists() or _order_path(work_id).exists():
+    root = hive_root()
+    real = root / work_id if root is not None else None
+    if d.exists() or (ws / outputs_rel(work_id)).exists() or _order_path(work_id).exists() \
+            or (real is not None and (os.path.lexists(real))):
         raise WorkError(ERR_EXISTS)
     try:
-        (d / "repos").mkdir(parents=True)
+        if real is not None:
+            # the order's directory in the hive-work root, the link in the workspace
+            # (module doc); its clones are moved there (``_task_clone``)
+            (real / "repos").mkdir(parents=True)
+            d.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(str(real), str(d))
+            if order_dir(ws, work_id) != real:
+                raise WorkError(ERR_PATH)
+        else:
+            (d / "repos").mkdir(parents=True)
         (ws / outputs_rel(work_id)).mkdir(parents=True)
         listed = []
         for r in items:
@@ -532,8 +723,13 @@ def prepare(workspace: Path, work_id: str, repos: Any, checks: Any = None) -> di
                  "outputs": outputs_rel(work_id)}
         if order_checks is not None:
             order["checks"] = order_checks
+        if real is not None:
+            # where the order's directory was made: what its link must name (``_linked``)
+            # and what release removes (``_remove``), whatever the pointer says later;
+            # the Hive's own, so not in the reply to the Host
+            order["home"] = str(real)
         _write_order(order)
-        return order
+        return {k: v for k, v in order.items() if k != "home"}
     except WorkError:
         _remove(ws, work_id)
         raise
@@ -552,6 +748,9 @@ MAX_RECORD_LINES = 500
 
 
 def checks_dir(workspace: Path, work_id: str) -> Path:
+    """``Hive/work/<work_id>/checks`` of *workspace*, by that name (through the order's
+    link when it has one: the paths scripts/task_checks records are relative to the
+    workspace); ``order_dir`` says whether it is the order's own."""
     return work_dir(workspace, work_id) / CHECKS_DIR
 
 
@@ -598,10 +797,9 @@ def task_session_env(workspace: Path, session_id: Optional[str],
     order = load(ws, work_id)
     if order is None or order.get("session_id") not in (None, session_id):
         return {}
-    rel = "/".join((*WORK_ROOT, work_id, CHECKS_DIR))
-    if not _plain(ws, rel):
+    d = work_path(ws, "/".join((*WORK_ROOT, work_id, CHECKS_DIR)))
+    if d is None:
         return {}
-    d = ws / rel
     try:
         d.mkdir(parents=True, exist_ok=True)
         agent = _shell_quote(str(d / AGENT_ENV_FILE))
@@ -637,10 +835,10 @@ def base_clone(workspace: Path, order: dict[str, Any], name: str, target: Path) 
     at = (r.get("base") or r.get("sha")) if r is not None else None
     if r is None or not isinstance(at, str) or not _SHA_RE.fullmatch(at) \
             or not isinstance(r.get("url"), str) or r.get("access") not in ACCESS \
-            or not isinstance(r.get("dir"), str) or not _plain(ws, r["dir"]):
+            or not isinstance(r.get("dir"), str) or work_path(ws, r["dir"]) is None:
         raise WorkError(ERR_NO_BASE)
-    src = ws / r["dir"]
-    if not src.is_dir() or target.exists():
+    src = work_path(ws, r["dir"])
+    if src is None or not src.is_dir() or target.exists():
         raise WorkError(ERR_BASE_CLONE)
     try:
         _clone_into(src, {**r, "sha": at}, target, order["work_id"], detached=True)
@@ -654,9 +852,8 @@ def checks_record(workspace: Path, work_id: str) -> list[dict[str, Any]]:
     line), the last MAX_RECORD_LINES; [] when none was written. A line that does not read
     is skipped."""
     ws = Path(workspace)
-    rel = "/".join((*WORK_ROOT, work_id, CHECKS_DIR, CHECKS_FILE))
-    f = ws / rel
-    if not _plain(ws, rel) or not f.is_file():
+    f = work_path(ws, "/".join((*WORK_ROOT, work_id, CHECKS_DIR, CHECKS_FILE)))
+    if f is None or not f.is_file():
         return []
     out = []
     try:
@@ -675,14 +872,12 @@ def checks_record(workspace: Path, work_id: str) -> list[dict[str, Any]]:
 
 def order_for_repo(workspace: Path, root: Any) -> Optional[str]:
     """The id of the prepared work order with checks (scripts/task_checks) whose clone of
-    a repository is *root* (``Hive/work/<work_id>/repos/<name>`` of *workspace*, listed
-    in the order under that name), else None. How a pipeline run created on that clone
+    a repository is *root* (``Hive/work/<work_id>/repos/<name>`` of *workspace*, by that
+    name or by its real path, ``wire_rel``; listed in the order under that name), else None. How a pipeline run created on that clone
     knows it is a dispatched task's (core/run_protocol/next_step). Blocking (one read)."""
     ws = Path(workspace)
-    try:
-        rel = Path(os.path.realpath(str(root))).relative_to(os.path.realpath(str(ws))).parts
-    except (TypeError, ValueError, OSError):
-        return None
+    name = wire_rel(ws, root)
+    rel = tuple(name.split("/")) if name else ()
     if len(rel) != 5 or rel[:2] != WORK_ROOT or rel[3] != "repos" or not WORK_ID_RE.fullmatch(rel[2]):
         return None
     order = load(ws, rel[2])
@@ -697,14 +892,12 @@ def order_for_repo(workspace: Path, root: Any) -> Optional[str]:
 
 def contract_of_clone(workspace: Path, root: Any) -> Optional[dict[str, Any]]:
     """The ``contract`` the work order sent for the repository whose clone is *root*
-    (``Hive/work/<work_id>/repos/<name>`` of *workspace*, listed in the order under that
-    name), else None: what a pipeline run created on that clone gives its build workspace
+    (``Hive/work/<work_id>/repos/<name>`` of *workspace*, by that name or by its real path,
+    ``wire_rel``; listed in the order under that name), else None: what a pipeline run created on that clone gives its build workspace
     provider (core/build_workspace). Blocking (one read)."""
     ws = Path(workspace)
-    try:
-        rel = Path(os.path.realpath(str(root))).relative_to(os.path.realpath(str(ws))).parts
-    except (TypeError, ValueError, OSError):
-        return None
+    name = wire_rel(ws, root)
+    rel = tuple(name.split("/")) if name else ()
     if len(rel) != 5 or rel[:2] != WORK_ROOT or rel[3] != "repos" or not WORK_ID_RE.fullmatch(rel[2]):
         return None
     order = load(ws, rel[2])
@@ -808,14 +1001,15 @@ def latest_worktree(workspace: Path, url: str) -> Optional[str]:
         for r in order.get("repos") or []:
             if (isinstance(r, dict) and isinstance(r.get("dir"), str) and isinstance(at, (int, float))
                     and task_repos._same_repo(str(r.get("url")), url) and (float(at), wid) > best[:2]
-                    and _plain(ws, r["dir"]) and (ws / r["dir"]).is_dir()):
+                    and _is_dir(work_path(ws, r["dir"]))):
                 best = (float(at), wid, r["dir"])
     return best[2] or None
 
 
 def release(workspace: Path, work_id: str, busy: Callable[[str], bool],
             end_runs: Optional[Callable[[str], Any]] = None) -> bool:
-    """Remove the order's clones (``Hive/work/<work_id>/``, with ``hive/<work_id>``: its
+    """Remove the order's clones (``Hive/work/<work_id>/`` and the directory in the
+    hive-work root its link names, ``_remove``, with ``hive/<work_id>``: its
     commits were sealed into the run record at each turn's end, core/hive_bundle),
     ``Outputs/<work_id>/`` and its record; the mirror and every other order are
     untouched. WorkError(ERR_BUSY) while ``busy(session_id)``; False when there was
@@ -830,7 +1024,9 @@ def release(workspace: Path, work_id: str, busy: Callable[[str], bool],
     ws = Path(workspace)
     d = work_dir(ws, work_id)
     order = load(ws, work_id)
-    if order is None and not d.exists() and not (ws / outputs_rel(work_id)).exists():
+    root = hive_root()
+    if order is None and not os.path.lexists(d) and not (ws / outputs_rel(work_id)).exists() \
+            and not (root is not None and os.path.lexists(root / work_id)):
         return False
     sid = (order or {}).get("session_id")
     if isinstance(sid, str) and busy(sid):
@@ -852,8 +1048,9 @@ def _last_change(ws: Path, order: dict[str, Any]) -> float:
     times = [float(order.get("prepared_at") or 0)]
     paths = []
     for r in order.get("repos") or []:
-        if isinstance(r, dict) and isinstance(r.get("dir"), str) and _plain(ws, r["dir"]):
-            g = ws / r["dir"] / ".git"
+        clone = work_path(ws, r["dir"]) if isinstance(r, dict) and isinstance(r.get("dir"), str) else None
+        if clone is not None:
+            g = clone / ".git"
             paths += [g / "HEAD", g / "index", g / "logs" / "HEAD"]
     out = ws / outputs_rel(order["work_id"])
     if _plain(ws, outputs_rel(order["work_id"])) and out.is_dir():
@@ -869,11 +1066,14 @@ def _last_change(ws: Path, order: dict[str, Any]) -> float:
 def sweep(workspace: Path, busy: Callable[[str], bool], now: Optional[float] = None,
           end_runs: Optional[Callable[[str], Any]] = None) -> int:
     """Release orders nothing changed in for RETENTION_DAYS (``_last_change``), each with
-    ``end_runs`` (``release``); the count. An order whose runs could not be ended stays."""
+    ``end_runs`` (``release``), and remove a directory of the hive-work root no order
+    names once nothing changed in it for as long; the count. An order whose runs could
+    not be ended stays."""
     ws = Path(workspace)
     now = time.time() if now is None else now
     n = 0
-    for wid in _orders():
+    orders = _orders()
+    for wid in orders:
         order = load(ws, wid)
         if order is None or now - _last_change(ws, order) <= RETENTION_DAYS * 86400:
             continue
@@ -882,4 +1082,23 @@ def sweep(workspace: Path, busy: Callable[[str], bool], now: Optional[float] = N
                 n += 1
         except (WorkError, OSError):
             continue
+    # a directory in the hive-work root no order names (a prepare stopped before it
+    # wrote the order): removed once nothing changed in it for as long, so the root can
+    # also switch to another base (core/worktree_base ``occupants``)
+    root = hive_root()
+    try:
+        orphans = [p for p in root.iterdir() if WORK_ID_RE.fullmatch(p.name) and p.name not in orders] \
+            if root is not None else []
+    except OSError:
+        orphans = []
+    for p in orphans:
+        times = []
+        for q in (p, p / "repos"):
+            try:
+                times.append(q.lstat().st_mtime)
+            except OSError:
+                continue
+        if times and now - max(times) > RETENTION_DAYS * 86400 and load(ws, p.name) is None:
+            _remove(ws, p.name)
+            n += 0 if os.path.lexists(p) else 1
     return n

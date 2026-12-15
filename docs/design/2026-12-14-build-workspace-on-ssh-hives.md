@@ -1,8 +1,8 @@
 ---
 title: "构建 workspace 的第二阶段：SSH 机器 Hive 上的 run 和任务，以及从最新代码开始"
 created: 2026-12-14
-updated: 2026-12-14
-status: 已实现（r2；实现时的补充见 §5）
+updated: 2026-12-15
+status: 已实现（r2；实现时的补充见 §5；Hive 任务 clone 的位置见 §6）
 related:
   - docs/design/2026-12-14-build-workspace-provider.md
   - docs/design/2026-12-14-persistent-ssh-machine-hive.md
@@ -132,3 +132,80 @@ Hive 上的 pipeline run（run worktree）也用工作单里的 contract：run �
 - **工具包同步单元里的 profile 去掉 `delivery` 和 `inplace_markers`。** `delivery` 的程序不带过去，留着会让整份 profile 在 Hive 上加载失败；`inplace_markers` 描述的是人自己机器上的目录布局。`workspace` 命令里指向工具包内文件的参数（比如解释器要运行的脚本）也一起带上，和程序一样设为 0755。
 - **检查和 setup 行运行时 `PWD` 设为构建目录本身**（链接路径），等同于 `cd <构建目录>`，构建系统才能从这里往上找到 workspace。
 - **`no_build_dir` 不阻止 agent 落地**（和 `not_seen` 一样），但卡片上算作没跑，s_swarm-out 要求在本机构建目录里跑过再落地。
+
+## 6. Hive 任务 clone 的真实路径不再在隐藏目录下（2026-12-15）
+
+### 6.1 问题
+
+- Hive 上，一个任务的每个仓库 clone 在 `<SwarmWS>/Hive/work/<work_id>/repos/<name>`。Hive 的 SwarmWS 在它的 app data 里，而 app data 是隐藏目录（SSH 机器 Hive：`~/.swarmai-hive/data/SwarmWS`；EC2 和 Elastic：`~/.swarm-ai/SwarmWS`）。
+- pyrefly 按真实路径判断：真实路径上有一级隐藏目录的 git 仓库，它一个文件都不查。
+- 实测（2026-12-15，SSH 机器 Hive，一个带两个包的原生任务）：两个 clone 都拿到了构建目录（链接到 clone），依赖构建成功，第二个包的 640 个测试通过，类型检查却报 `No Python files matched patterns …/.swarmai-hive/data/SwarmWS/Hive/work/so_…/repos/<pkg>/**/*.py*`。
+- 同一个包复制到 `/tmp/x` 能正常检查；放到 `/tmp/.hidden/repo` 就匹配不到文件。经由链接路径构建也没用。
+- 原因：`2026-12-14-build-workspace-provider.md` §4.2 把 run 和 session worktree 移到了 `worktree_base` 下，Hive 任务的 clone 没有一起移。
+
+### 6.2 方案取舍（对照代码读后）
+
+| 方案 | 结论 |
+|---|---|
+| **A1（采用）**：每个工作单一个链接。`Hive/work/<work_id>` 是指向 `<worktree base>/hive-work/<work_id>` 的符号链接，那个目录里放 `repos/<name>`（clone）、`checks/`（记录、日志、task_checks 的 base clone）和 `build-dirs.json` | 一个工作单的所有文件都在同一个不隐藏的目录下；读取方只需认一种链接 |
+| A2：每个仓库一个链接，`repos/<name>` 指向 worktree base 下的 clone | 否。task_checks 的 base clone 建在 `checks/base-*/<name>`，它会留在隐藏路径下。改动有真实错误时，检查在 clone 上失败；在 base 上又因为隐藏路径而失败，退出码相同，于是被判成 `pre_existing`，回归就藏起来了。要把 base clone 也挪走，就得有第二个物理位置，每个工作单还要校验 N 个链接 |
+| A3：`Hive/work/<id>/repos` 整个放在一个链接后面 | 否。base clone 的问题和 A2 一样（`checks/` 仍是隐藏的），读取方要做的事和 A1 一样多，只是低了一层 |
+| A4：把整个 `Hive/work` 放到一个链接后面，或者把 Hive 的 SwarmWS 移出 app data | 否。`Hive/work` 是一个真实目录，里面有旧布局下还活着的工作单，而活着的工作单不能迁移，所以这个链接要等所有旧工作单都释放（最长 30 天）才能生效。移动 SwarmWS 会移动现有 Hive 的所有 Brain、会话记录和交付物，还会改变 Host 和 Hive 之间交换的东西 |
+| A5：物理根目录取 run 根目录的 base（`<run base>/hive-work`），不另设指针 | 否。实测：一台 Elastic Hive 上 run 根目录的指针还没切换（app data 里还有旧的 run worktree），clone 会继续留在隐藏目录下。以后 run base 一切换，根目录就会在活着的工作单底下被换掉 |
+
+### 6.3 设计
+
+- **物理根目录**：`core/worktree_base` 新增第三个根目录 `hive-work`（`HIVE_DIR`），有自己的指针 `<app data>/hive-work-base`，`hive_root()` 读它。
+  - 规则和另外两个根目录完全一样：绝对路径；没有任何一级隐藏目录；不在 git 仓库、SwarmWS 或 app data 里；根目录不能有 SwarmAI 标记以外的东西；使用时路径上不能有链接。每次读指针都按这些规则校验。
+  - 只在 daemon 启动时切换，而且只在 Hive 上（`SWARMAI_MODE=hive`）。只有 Hive 会准备工作单，所以桌面上不建这个目录，也不写这个指针。
+  - 当前根目录里还有 `so_*` 目录时，指针不动，等它们都收掉再切换。
+  - 没有回退位置：指针不存在、被拒，或者路径上有链接，`hive_root()` 就是 None，工作单照旧建在 workspace 里。回退到 app data 下的 `hive-work` 也同样是隐藏的。
+  - 生效的根目录加进 `prompt_builder.worktree_roots()`，于是它也在 `additional_dirs()` 和 `owner_allowed_directories()` 里。
+- **准备**：根目录生效时，`prepare` 建 `<root>/<work_id>/repos`，在 workspace 里放链接 `Hive/work/<work_id>`。
+  - clone 仍在 daemon 的 staging 目录里建好再搬过去，搬完再核对一次。
+  - 跨文件系统时 `os.rename` 报 EXDEV，就改为复制并保留链接，然后删掉 staging。
+  - 工作单的 `dir`、任务文本、turn 记录、bundle 的 key、Host 一侧都不变，仍是 `Hive/work/<work_id>/repos/<name>`。
+- **唯一的判定点**：`core/hive_workspace` 的 `order_dir` / `work_path` / `wire_rel`。
+  - 只认一种链接：它的文本等于工作单文件里记下的 `home`，也就是 `prepare` 建目录的位置（这个值只存在 Hive 自己的工作单文件里，不回给 Host）。
+  - 目标还要满足：名为 `<base>/hive-work/<work_id>`，解析到它自己，而且它的 base 能通过 `worktree_base.refusal` 对这个根目录的检查（包括根目录里有 SwarmAI 的标记）。
+  - 判定不看当前的指针。指针是 session 能写的文件，审查指出：如果按当前指针判定，改一下指针就会让所有活着的工作单一下子读不到。
+  - `Hive/work/<work_id>` 是真实目录，路径上也没有链接，就是旧布局。
+  - 其他情况都当作没有工作单目录：链接被 agent 改指向别处，或者它下面还有链接。任何读取方都不跟随这样的链接。
+  - `work_path` 返回真实路径，进程、git 和构建提供者看到的都是它。`checks_dir` 仍用链接路径，这样记录下的日志路径保持相对 workspace 的形式。
+- **读取方**：下面这些都改为经过上面三个函数：
+  - `order_for_repo` 和 `contract_of_clone`：既认链接路径，也认真实路径。
+  - `task_repos._one`：在工作单真实的 `repos` 目录里核对，路径不对就是 `ERR_OUTSIDE`。
+  - `hive_bundle.make`。
+  - `code_intel.local_roots.hive_task_clones`。
+  - `latest_worktree`、`_last_change`、`task_session_env`、`checks_record`、`base_clone`。
+  - `scripts/task_checks`：`_dir`、`_setup_roots`、`_task_repos`、`_checks_dir`（工作单目录不是 Hive 建的就拒绝）、`_Base._make`（base clone 因此也不在隐藏目录下）、`_run_roots`、`_is_run_worktree`、`_link_into_runs`、`_trees`、`_not_affected`。
+  - `build_workspace._task_entries`：把 clone 的真实路径交给提供者，构建目录也按真实路径校验。
+  - worktree 写入关口不用改：它按真实路径找 run 的主 checkout，而那个主 checkout 正是 clone 的真实路径。
+- **收尾**：`release` 和 `sweep`（records-sweep 任务）的删除顺序如下：
+  1. 删工作单记下的 `home`（要满足上面的条件），以及当前根目录下的 `<root>/<work_id>`，从不经由链接。当前根目录里这一项本身是链接时，删掉链接本身。工作单的链接指向哪里，从不跟随。
+  2. 删链接本身，不跟随它（旧布局则删 workspace 里的真实目录）。
+  3. 删 Outputs 和工作单文件。
+  - 先删物理目录，所以中途停下只会留下一个指向空处的链接，下次 `release` 会把它删掉。
+  - 只剩物理目录时，`release` 也认这个工作单。
+  - 记下的 `home` 删不掉时，工作单文件保留，下次 `release` 或 `sweep` 再试。
+  - 指针中途被改了，或者被拒，已有的工作单照样按它记下的 `home` 读取、检查、释放。
+  - `sweep` 还会删 hive-work 根目录里没有工作单文件、30 天没变化的目录（`prepare` 中途被杀留下的）。否则这个根目录永远切换不了。
+- **旧布局**：根目录生效以前准备好的工作单，`Hive/work/<id>` 仍是真实目录，一直这样用到释放，不做迁移。根目录生效之后准备的工作单和它并存。
+
+### 6.4 测试
+
+- 新增的测试在 `backend/tests/test_hive_work_root.py`，app data 和 workspace 都放在隐藏目录下：
+  1. 新工作单的 clone、检查目录和 base clone，真实路径都没有隐藏目录，名字仍是 wire 名字。跨文件系统时复制过去。
+  2. 指针只在 Hive 上切换；根目录里有工作单时等待；不在 Hive 上时什么都不建。
+  3. 没有根目录时（没有指针、指针被拒、base 经由链接），工作单建在 workspace 里。
+  4. 根目录在 agent 可以访问的目录里。
+  5. 读取方经由 wire 名字和真实路径都能读到：order_for_repo、contract_of_clone、repo_facts、bundle、latest_worktree、local_roots、会话环境、检查记录、写入关口。
+  6. 被改指向的链接、它下面的链接都不跟随，`release` 也不跟随。
+  7. `release` 和 records-sweep 会删掉链接和物理目录，也删孤儿目录、指向空处的链接、只剩物理目录的工作单。
+  8. 旧布局的工作单仍能加载、检查、生成 bundle、释放。
+  9. task_checks 的 setup、检查、base 复跑、复用、`not_affected`、`--run` 都在没有隐藏目录的真实路径下进行。
+  10. 提供者拿到的是 clone 和 base clone 的真实路径，构建目录按它校验。
+  11. 工作单活着的时候指针被改（改成另一个有效的 base，或者被拒），它照样能读取、检查、释放；`home` 删不掉时工作单保留。
+  - 第 6 条还覆盖：链接指向一个外形相同、但不是记下的 `home` 的目录；工作单文件里的 `home` 被改成没有标记的、在隐藏目录下的或者随便哪个目录时，都不认，`release` 也不删。
+- 每处修复都做了 mutation check（撤掉修复后对应测试必须变红），共 43 处。
+- 现有的 hive_workspace、task_repos、task_checks、build_workspace、swarm_out_settle、worktree_base 测试全部通过。

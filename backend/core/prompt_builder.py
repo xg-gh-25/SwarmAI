@@ -61,12 +61,16 @@ logger = logging.getLogger(__name__)
 
 
 def worktree_roots() -> list[str]:
-    """The two worktree roots in effect: the run worktrees' (``run_worktree.wt_root``) and
-    the session worktrees' (``scripts/session_worktree.root``), which live under the
-    worktree base (core/worktree_base), outside the app data dir once it has switched."""
+    """The worktree roots in effect: the run worktrees' (``run_worktree.wt_root``), the
+    session worktrees' (``scripts/session_worktree.root``) and, on a Hive, the hive-work
+    root its work orders' clones live in (core/worktree_base ``hive_root``, reached
+    through a link in the workspace), all under the worktree base, outside the app data
+    dir once it has switched."""
     from core.run_worktree import wt_root
+    from core.worktree_base import hive_root
     from scripts.session_worktree import root as session_root
-    return [str(wt_root()), str(session_root())]
+    hive = hive_root()
+    return [str(wt_root()), str(session_root()), *([str(hive)] if hive is not None else [])]
 
 
 def owner_allowed_directories(working_directory: str, agent_config: dict) -> list[str]:
@@ -84,7 +88,7 @@ def additional_dirs(config) -> list[str]:
     """The directories passed to the CLI as ``add_dirs``: the app data dir
     (``config.get_app_data_dir()``), always, then each path in the
     ``sandbox_additional_write_paths`` setting, ``~`` expanded (the CLI needs absolute
-    paths), then the two worktree roots in effect (``worktree_roots``) unless a directory
+    paths), then the worktree roots in effect (``worktree_roots``) unless a directory
     already listed holds them. The data dir comes from code, not the setting, so it follows
     SWARM_DATA_DIR and an existing install's saved ``"~/.swarm-ai/"`` only repeats it;
     a path listed twice is passed once."""
