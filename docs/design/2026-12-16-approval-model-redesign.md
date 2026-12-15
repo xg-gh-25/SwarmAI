@@ -190,3 +190,12 @@ P0、P2a、P5 可以同时开始。
 7. 磁盘可用 11 GB、快照拷贝 115 MB 时快照照常完成。
 8. 清单每一项各给一个输入，都产生一张卡；GitLab 等代码托管只要在 profile 里声明动词就被覆盖，gate 代码不改。
 9. 清单外的任何命令都不会产生人工提示（对 §4 表里每条旧规则各给一个输入，断言没有 `prompted: true` 行）。
+
+## 8. 实施要点（给实施方）
+
+- 范围：P2、P3、P4、P6。不含 P7（Bot 权限层）、P0（已落地）、L1 sandbox。
+- 非丢弃的 git 调用直接 `exec` 真 git，不调用后端；只有丢弃类子命令才调一个后端小工具做 §3.2 的 (1)(2)(3)。
+- 删除 `permission_manager.approve_command` / `is_command_approved` 及全部调用方（R27：读路径也查）。
+- 不删 `_known_vars`、`_gate_shell_segments`、`_cd_segment_target`、`_unwrap_program`；其余变成无调用方的代码用 `core.code_intel.impact` 核实后删。
+- 同一提交里改掉描述旧行为的注释与文档：`AGENTS.md` 的 Security Architecture、`backend/context/SELF.md` "My Gates" 里"Bash rm/cp/mv 保留审批提示"那句。
+- 不变量 1 的回放：用 §1 各类别的代表性真实命令做测试夹具，断言哪些仍然提示；Windows Git Bash 的 shim 路径只做单元测试。
