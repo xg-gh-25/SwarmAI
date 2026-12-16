@@ -23,8 +23,8 @@ from . import commit_coverage, common
 from .extract_llm import EXTRACTOR_VERSION
 
 _ALLOWED = ("cognition",)
-# characters of commit records per extractor call (s2_session.WINDOW_CHARS, the window
-# every extraction call reads)
+# characters of commit records per extractor call: well inside one model call's input
+# window, CJK text included (about one token per character)
 BATCH_CHARS = 150_000
 
 

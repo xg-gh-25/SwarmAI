@@ -51,7 +51,7 @@ describe('the Brain of a run', () => {
 
   it('says what came back as lessons, what is not queued yet, and what CDF did', () => {
     const l = (o = {}) => ({ returned: 0, pending: 0, accepted: false, sent: 0, written: 0, rejected: 0, judging: 0,
-      skipped: 0, refused: 0, truncated: false, error: null, ...o });
+      skipped: 0, refused: 0, error: null, ...o });
     expect(lessonsLine(res())).toBeNull();
     expect(lessonsLine(res({ lessons: l() }))).toBeNull();
     expect(lessonsLine(res({ lessons: l({ returned: 3, pending: 2, skipped: 1 }) })))

@@ -111,7 +111,6 @@ L2_TABLES = [
 CONFIG_FILES = [
     "notify-channels.yaml",
     "user-mcp-servers.json",
-    "estimation_learner.json",
 ]
 
 
