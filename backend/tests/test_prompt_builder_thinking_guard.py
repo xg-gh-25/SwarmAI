@@ -107,12 +107,12 @@ class TestEffectiveThinkingMode:
     def test_downgraded_session_keeps_effort_and_display(self):
         pb = PromptBuilder({"thinking_mode": "disabled", "thinking_effort": "max"})
         effective = "adaptive"  # what opus-5-5 runs with
-        assert pb._build_effort(channel_context=None, effective_mode=effective) == "max"
+        assert pb._build_effort(effective_mode=effective) == "max"
         assert pb._build_thinking_display(channel_context=None, effective_mode=effective) == "summarized"
 
     def test_model_that_accepts_disabled_is_unchanged(self):
         pb = PromptBuilder({"thinking_mode": "disabled", "thinking_effort": "max"})
-        assert pb._build_effort(channel_context=None, effective_mode="disabled") is None
+        assert pb._build_effort(effective_mode="disabled") is None
         assert pb._build_thinking_display(channel_context=None, effective_mode="disabled") is None
 
     def test_guard_agrees_with_registry_rule(self):

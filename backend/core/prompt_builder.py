@@ -2029,7 +2029,7 @@ class PromptBuilder:
     # Valid effort levels accepted by the Claude SDK / CLI.
     _VALID_EFFORT_LEVELS = frozenset({"low", "medium", "high", "xhigh", "max"})
 
-    def _build_thinking_config(self, channel_context: dict | None = None) -> dict | None:
+    def _build_thinking_config(self) -> dict | None:
         """Build thinking configuration from app config.
 
         Reads ``thinking_mode`` from config.json:
@@ -2038,13 +2038,8 @@ class PromptBuilder:
         - ``"enabled"``  — always think, with ``ENABLED_THINKING_BUDGET_TOKENS``
         - ``"disabled"`` — never use extended thinking
 
-        **Session-type awareness:** The global ``thinking_mode`` is the
-        *desktop-facing* source of truth. Channel sessions (``channel_context``
-        not None) run unattended and are cost/latency sensitive, so they force
-        ``adaptive`` regardless of the global value — letting the model skip
-        thinking on simple questions. The one exception is a globally
-        ``disabled`` mode: that is a hard kill (the operator explicitly turned
-        thinking off) and the channel override must NOT resurrect it.
+        Every session runs with the person's own setting, a channel session
+        included (no cost override).
 
         Returns a ThinkingConfig dict or None (which lets the SDK decide).
 
@@ -2077,20 +2072,13 @@ class PromptBuilder:
         if mode == "disabled":
             return {"type": "disabled"}
 
-        # Channel sessions force adaptive (cost-efficient, model self-decides).
-        # disabled was already handled above, so it is never overridden here.
-        if channel_context is not None:
-            return {"type": "adaptive"}
-
         if mode == "enabled":
             return {"type": "enabled", "budget_tokens": ENABLED_THINKING_BUDGET_TOKENS}
         else:
             # Default: adaptive — model decides when thinking is useful
             return {"type": "adaptive"}
 
-    def _build_effort(
-        self, channel_context: dict | None = None, effective_mode: str | None = None
-    ) -> str | None:
+    def _build_effort(self, effective_mode: str | None = None) -> str | None:
         """Resolve the ``effort`` level for thinking depth.
 
         Reads ``thinking_effort`` from config.json.  Valid values:
@@ -2102,21 +2090,14 @@ class PromptBuilder:
         runs with (``model_registry.effective_thinking_mode``) — so a stored
         "disabled" that an opus>=5 model runs as adaptive still gets its effort.
 
-        ``channel_context`` is accepted for call-site symmetry with
-        :meth:`_build_thinking_config`. A channel session gets the same effort as
-        every other session: it forces *adaptive* (not disabled), so thinking can
-        still occur and the configured depth applies. Only a globally ``disabled``
-        mode yields ``None`` — and that short-circuit fires for desktop and
-        channel alike, since disabled is a hard kill the channel cannot undo.
+        Every session, a channel session included, gets the configured effort.
         """
         # Defensive: see _build_thinking_config — `is None`, not falsy, so an
         # empty-dict test config falls through to the .get() default.
         if self._config is None:
             return "high"
 
-        # If thinking is disabled, effort is irrelevant — for ALL session types.
-        # (Channel forces adaptive, never disabled, so this only trips when the
-        # operator globally disabled thinking.) ``effective_mode`` is the mode the
+        # If thinking is disabled, effort is irrelevant. ``effective_mode`` is the mode the
         # session's model actually runs with: a stored "disabled" on a model that
         # only accepts adaptive is NOT disabled, so effort still applies.
         mode = effective_mode if effective_mode is not None else self._config.get("thinking_mode")
@@ -2234,12 +2215,9 @@ class PromptBuilder:
         - ``None`` if thinking is ``disabled`` for this session — judged on
           ``effective_mode`` when given (a stored "disabled" that the model runs
           as adaptive is NOT disabled) — no thinking, no display.
-        - ``None`` for channel sessions — zero-streaming human-like delivery
-          (the thinking summary is never rendered to Slack), and channels
-          already force adaptive.
-
-        ``channel_context`` is accepted for call-site symmetry with
-        :meth:`_build_thinking_config` and :meth:`_build_effort`.
+        - ``None`` for channel sessions (``channel_context`` given) —
+          zero-streaming human-like delivery: the thinking summary is never
+          rendered to Slack.
         """
         # Defensive: see _build_thinking_config — `is None`, not falsy, so an
         # empty-dict test config falls through to the default.
@@ -2699,7 +2677,7 @@ class PromptBuilder:
 
         # Build thinking configuration from app config.
         # Supports: "adaptive" (default), "enabled" (with budget), "disabled"
-        thinking_config = self._build_thinking_config(channel_context=channel_context)
+        thinking_config = self._build_thinking_config()
         # Opus 5+ 400s on a disabled/enabled thinking mode — down-grade a stale
         # config to adaptive here, where the resolved `model` (above) is in scope.
         # Judge thinking support on the model's NAME before Bedrock translation:
@@ -2716,7 +2694,7 @@ class PromptBuilder:
         # downgraded stored "disabled" is a normal adaptive session (with effort
         # and --thinking-display), not a degraded one.
         effective_mode = self._effective_thinking_mode_for(rule_model)
-        effort = self._build_effort(channel_context=channel_context, effective_mode=effective_mode)
+        effort = self._build_effort(effective_mode=effective_mode)
 
         # Thinking display: Opus 4.8 defaults display to "omitted" (empty thinking
         # blocks → "Thinking…" spinner with no content). Restore the summary via the

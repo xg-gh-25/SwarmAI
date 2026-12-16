@@ -142,81 +142,48 @@ class TestPromptBuilderModelResolution:
         assert PromptBuilder.get_model_context_window("claude-haiku-3") != 1_000_000
 
 
-class TestSessionAwareThinking:
-    """Tests for session-type-aware thinking config.
+class TestThinkingFollowsTheSetting:
+    """Every session, a channel session included, runs with the person's own
+    thinking mode and effort: no cost override. A disabled mode yields no effort."""
 
-    Desktop sessions (channel_context=None) use global config as-is.
-    Channel sessions (channel_context set) force adaptive thinking,
-    because channels run unattended and should let the model skip
-    thinking on simple questions (cost/latency). A globally *disabled*
-    mode is a hard kill that channel override must NOT resurrect.
-    """
-
-    def test_desktop_enabled_returns_enabled(self):
-        """AC1: desktop session + global enabled → enabled config."""
+    def test_enabled_returns_enabled(self):
         from core.prompt_builder import ENABLED_THINKING_BUDGET_TOKENS
         pb = PromptBuilder({"thinking_mode": "enabled"})
-        cfg = pb._build_thinking_config(channel_context=None)
-        assert cfg == {"type": "enabled", "budget_tokens": ENABLED_THINKING_BUDGET_TOKENS}
+        assert pb._build_thinking_config() == {
+            "type": "enabled", "budget_tokens": ENABLED_THINKING_BUDGET_TOKENS}
 
-    def test_channel_enabled_forces_adaptive(self):
-        """AC2: channel session + global enabled → adaptive override."""
-        pb = PromptBuilder({"thinking_mode": "enabled"})
-        cfg = pb._build_thinking_config(channel_context={"is_owner": True})
-        assert cfg == {"type": "adaptive"}
-
-    def test_channel_disabled_stays_disabled(self):
-        """AC3: channel override never resurrects a globally disabled mode."""
+    def test_disabled_stays_disabled(self):
         pb = PromptBuilder({"thinking_mode": "disabled"})
-        cfg = pb._build_thinking_config(channel_context={"is_owner": True})
-        assert cfg == {"type": "disabled"}
+        assert pb._build_thinking_config() == {"type": "disabled"}
 
-    def test_channel_adaptive_effort_not_none(self):
-        """AC4: channel (forced adaptive) still yields a valid effort string."""
-        pb = PromptBuilder({"thinking_mode": "enabled", "thinking_effort": "high"})
-        effort = pb._build_effort(channel_context={"is_owner": True})
-        assert effort == "high"
-
-    def test_channel_gets_the_configured_effort(self):
-        """A channel session runs with the same effort as any other session."""
-        for level in ("xhigh", "max"):
+    def test_the_configured_effort_applies(self):
+        for level in ("high", "xhigh", "max"):
             pb = PromptBuilder({"thinking_mode": "adaptive", "thinking_effort": level})
-            assert pb._build_effort(channel_context={"is_owner": True}) == level
+            assert pb._build_effort() == level
 
-    def test_desktop_disabled_effort_none(self):
-        """AC5: desktop disabled-mode short-circuit preserved — effort is None."""
+    def test_disabled_effort_none(self):
         pb = PromptBuilder({"thinking_mode": "disabled", "thinking_effort": "max"})
-        effort = pb._build_effort(channel_context=None)
-        assert effort is None
+        assert pb._build_effort() is None
 
-    def test_channel_disabled_effort_none(self):
-        """AC3+AC5: channel + globally disabled → effort still None (no resurrect)."""
-        pb = PromptBuilder({"thinking_mode": "disabled", "thinking_effort": "max"})
-        effort = pb._build_effort(channel_context={"is_owner": True})
-        assert effort is None
-
-    def test_desktop_default_adaptive_unchanged(self):
-        """Regression: desktop with no thinking_mode set stays adaptive."""
+    def test_default_adaptive(self):
         pb = PromptBuilder({"thinking_effort": "max"})
-        assert pb._build_thinking_config(channel_context=None) == {"type": "adaptive"}
+        assert pb._build_thinking_config() == {"type": "adaptive"}
 
-    def test_with_real_app_config_manager(self):
-        """Production semantics: PromptBuilder uses an AppConfigManager (always
-        truthy, no __bool__/__len__), not a plain dict. Verify channel override
-        works against the real config object the rest of the tests stub with a
-        dict — guards against the `not self._config` vs `is None` distinction."""
+    @pytest.mark.asyncio
+    async def test_a_channel_session_keeps_an_enabled_mode(self):
+        """Through the real build_options path: a channel session is not forced to
+        adaptive any more."""
         from core.app_config_manager import AppConfigManager
 
         mgr = AppConfigManager()
         mgr._cache = dict(mgr.load())
         mgr._cache["thinking_mode"] = "enabled"
         mgr._cache["thinking_effort"] = "high"
+        mgr._cache["default_model"] = "claude-sonnet-4-6"
         pb = PromptBuilder(mgr)
-        # Desktop honors the global enabled mode.
-        assert pb._build_thinking_config(channel_context=None)["type"] == "enabled"
-        # Channel forces adaptive even with the real (always-truthy) manager.
-        assert pb._build_thinking_config(channel_context={"is_owner": True}) == {"type": "adaptive"}
-        assert pb._build_effort(channel_context={"is_owner": True}) == "high"
+        opts = await pb.build_options(agent_config={}, enable_skills=False,
+                                      enable_mcp=False, channel_context={"is_owner": True})
+        assert (opts.thinking or {}).get("type") == "enabled"
 
 
 class TestThinkingDisplay:
