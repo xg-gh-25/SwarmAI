@@ -503,7 +503,7 @@ def _decide(sid: str, command: str, tool_input: dict,
             return _deny("this session is not ready yet (no app session id); retry the "
                          "pipeline command in a moment")
         sub = c["sub"]
-        if sub not in _V1_MUTATIONS:
+        if sub not in _V1_MUTATIONS or _asks_help(c):
             continue
         reason = _v1_mutation_check(sid, c)
         if reason:
@@ -547,6 +547,18 @@ def _help_only(call: dict) -> bool:
     Any other call without a subcommand (none, ``--bogus``, ``--help --bogus``) is not."""
     argv = call.get("argv") or []
     return bool(argv) and all(a in _HELP_FLAGS for a in argv)
+
+
+def _asks_help(call: dict) -> bool:
+    """A help flag before any ``--`` (``stage-complete --help``): the CLI parses its
+    arguments before it does anything, and argparse then prints the usage and exits, or
+    refuses the call when the flag stands where an option's value belongs. Either way
+    the command changes nothing, so it needs no run, project or owner. An abbreviation
+    (``--he``) is help or an ambiguous-option error to argparse, the same."""
+    argv = call.get("argv") or []
+    head = argv[:argv.index("--")] if "--" in argv else argv
+    return any(a in _HELP_FLAGS or (a.startswith("--h") and "--help".startswith(a))
+               for a in head)
 
 
 _SESSION_ENV = "SWARM_APP_SESSION_ID"

@@ -288,6 +288,22 @@ def test_help_call_passes_the_owner_gate(tmp_path, monkeypatch, args):
     assert _denied(gate._decide("session-a", "FOO=1 " + _bare(args), {}))
 
 
+@pytest.mark.parametrize("args", ["stage-complete --help", "land -h",
+                                  "review-start --project P --help", "abandon --hel"])
+def test_a_mutation_asking_for_help_passes_the_owner_gate(tmp_path, monkeypatch, capsys,
+                                                          args):
+    """`<mutation> --help` used to be refused for lacking --project: argparse prints the
+    usage and exits before the command does anything, so it needs no run or owner."""
+    monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))
+    assert _passes(gate._decide("session-a", _bare(args), {}))
+    from core.run_protocol import cli_commands
+    with pytest.raises(SystemExit) as stop:
+        cli_commands.parser().parse_args(args.split())
+    assert stop.value.code == 0 and "usage:" in capsys.readouterr().out
+    # after `--` the flag is an operand, not a help request: the owner checks apply
+    assert _denied(gate._decide("session-a", _bare("stage-complete -- --help"), {}))
+
+
 @pytest.mark.parametrize("args", ["", "--bogus", "--help --bogus", "-h -x"])
 def test_calls_without_a_known_subcommand_are_still_refused(tmp_path, monkeypatch, args):
     monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))
