@@ -528,8 +528,9 @@ def test_every_kind_a_collector_emits_is_declared():
     import re
     src = Path(aa.__file__).read_text(encoding="utf-8")
     emitted = set(re.findall(r'"kind":\s*"([a-z_]+)"', src)) | set(re.findall(r'\bkind = "([a-z_]+)"', src))
-    prompts = src[src.index("    prompts = {"):src.index("    rows: list = []")]
-    emitted |= set(re.findall(r'^\s+"([a-z_]+)": ', prompts, re.M))    # CDF event kinds
+    emitted |= set(aa._CDF_EVENT_PROMPTS)                                 # CDF event kinds
+    from core.ingestion import health_items
+    emitted.add(health_items.KIND)                                         # the health pass's items
     assert {"escalation", "ship", "inbox_auth", "poison", "user_race"} <= emitted
     undeclared = emitted - set(aa.PERSON_KINDS) - aa.AGENT_KINDS
     assert not undeclared, undeclared

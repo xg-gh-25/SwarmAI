@@ -427,6 +427,32 @@ def ingestion_events(mp, tmp):
                       stalled=["S2 queue has not moved for 3h"])
 
 
+def ingestion_alarms(mp, tmp):
+    """The CDF alarm kinds that had no item before (health.ALARM_KINDS)."""
+    return _ingestion(mp, [("relation_skipped", {"op_id": "op-1", "reason": "anchor not found"}),
+                           ("summary_failed", {"failures": 3, "error": "RuntimeError: boom"}),
+                           ("recovery_failed", {"op_id": "op-2", "target_path": "x.md",
+                                                "reason": "stale_plan"}),
+                           ("crash", {"summary": "worker died"}),
+                           ("gave_up", {"summary": "gave up"}),
+                           ("spawn_failed", {"summary": "no process"}),
+                           ("baseline_restored_from_backup", {"summary": "restored"})])
+
+
+def cdf_health(mp, tmp):
+    from core.ingestion import health, health_items
+    mp.setattr(health, "_ro", lambda p: SimpleNamespace(close=lambda: None))
+    mp.setattr(health, "health_db_path", lambda: tmp / "h.db")
+    mp.setattr(health_items, "open_items", lambda conn: [
+        {"key": "C7", "opened_at": None, "updated_at": "",
+         "detail": {"check": "C7", "value": {"dangling": 53, "endpoints": 400}, "requirement": "0"}},
+        {"key": "dest:TIMELINE", "opened_at": None, "updated_at": "",
+         "detail": {"dest": "TIMELINE", "rate": 0.87, "target": 0.9, "scored": 30, "weak": 3,
+                    "withdraw": 1, "samples": [{"title": "Pushed X", "verdict": "withdraw",
+                                                "klass": "status", "reason_en": "Only a status."}]}}])
+    return aa._collect_cdf_health()
+
+
 def ingestion_credentials_aws(mp, tmp):
     return _ingestion(mp, [], account="NoCredentialsError: no AWS credentials",
                       others=[{"source": "summarize.session", "reason": "x"},

@@ -2095,7 +2095,8 @@
       "ship": "Ship",
       "brain_skill": "Brain skill",
       "context_staging": "Context file",
-      "repeat_class": "Repeated mistake"
+      "repeat_class": "Repeated mistake",
+      "cdf_health": "CDF health"
     },
     "fillHint": "Add to the chat input",
     "sendNow": "Send now",
@@ -2372,8 +2373,8 @@
     "perUsefulLabel": "Per useful entry",
     "fixes": "To fix",
     "fixesNone": "Nothing to fix: every check passed and every place meets its target.",
+    "noItem": "No open item: the next check shows whether it is fixed",
     "lowLine": "{{scored}} scored · weak {{weak}} · withdraw {{withdraw}}",
-    "fixPrompt": "Cognitive Distillation needs fixing: {{what}}. {{detail}}. Find the cause and fix it, then tell me in two plain lines what was wrong and what you changed. The health judge suggested:\n{{suggest}}",
     "destinations": "Each place",
     "fewSamples": "too few",
     "scored": "{{n}} scored",

@@ -207,6 +207,9 @@ export interface CognitionHealth {
     basis: { scored: number; checks: number; window: string } } | null;
   readingFailed: boolean;
   agreement: { judgedByPerson: number; agreed: number; rate: number | null };
+  /** Check id → the Needs You item kinds that carry it (backend health.CARRIED_BY_KINDS:
+   *  C8's alarm kinds, C4's stall); every other row is carried by its own cdf_health item. */
+  carriedBy: Record<string, string[]>;
 }
 
 /** GET /ingestion/cognition-level — Swarm's cognition level (backend core/ingestion/cognition_level.py). */

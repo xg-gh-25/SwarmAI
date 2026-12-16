@@ -19,9 +19,16 @@ when its input changed.
 Public:
 
 - ``run(...)``: one pass (checks, scoring of unscored in-force entries, the rule marks,
-  the repeat_class items of ``repeat_classes``, the reading) and its snapshot; the
-  ``cdf-health`` job and the Health tab's re-check call it.
-- ``overview(window)``: what the Health tab shows (GET /api/ingestion/cognition-health).
+  the repeat_class items of ``repeat_classes``, the cdf_health items of ``health_items``,
+  the reading) and its snapshot; the ``cdf-health`` job and the Health tab's re-check call it.
+- ``overview(window)``: what the Health tab shows (GET /api/ingestion/cognition-health),
+  with ``carried_by``: which Needs You item kinds carry C4 and C8.
+
+What to fix is never left to a click: every failing check and every destination below its
+target is an item Swarm carries (``health_items``: a ``cdf_health`` item, refreshed by each
+pass), except C8, whose alarms are each an item of their own, and C4 while something is
+stalled (the ``stalled`` item); ``CARRIED_BY_KINDS`` names those kinds, so the tab can show
+the state of the items that carry each row.
 - ``set_user_verdict(unit_id, verdict)``: the person's verdict on a sampled entry.
 - ``is_running()``: whether a pass holds the lease.
 
@@ -150,6 +157,12 @@ CREATE TABLE IF NOT EXISTS lease (
   name TEXT PRIMARY KEY,
   holder TEXT NOT NULL,
   until TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS health_items (
+  item_key TEXT PRIMARY KEY,
+  opened_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  detail TEXT NOT NULL
 );
 """
 
@@ -617,6 +630,12 @@ CHECK_IDS = tuple(f"C{i}" for i in range(1, 11))
 # store); counted in the window only: some are never marked resolved by the product
 ALARM_KINDS = ("poison", "relation_skipped", "writer_unknown", "crash", "gave_up", "spawn_failed",
                "summary_failed", "restored_orphan", "baseline_restored_from_backup", "recovery_failed")
+#: the checks carried by Needs You items of other kinds (``dispatch.context.kind``), not by a
+#: cdf_health item of their own: every alarm is an ingestion item of its kind
+#: (attention_authority._collect_ingestion), a stall the stalled item; C4 with units waiting
+#: and nothing stalled is a cdf_health item too (health_items). A poison is an alarm (C8):
+#: a poisoned unit no longer waits, so it never makes C4 fail
+CARRIED_BY_KINDS: dict[str, tuple[str, ...]] = {"C4": ("stalled",), "C8": ALARM_KINDS}
 
 
 def _check(cid: str, status: str, value: Any, requirement: str) -> dict:
@@ -1101,10 +1120,20 @@ def _pass(conn: sqlite3.Connection, workspace: Path, call: Call, model_id: str, 
             else:
                 reading = {**fresh, "at": _iso(now), "input_hash": digest, "model": model_id,
                            "basis": {"scored": val["scored"], "checks": len(checks), "window": "7d"}}
-        snapshot = {"at": _iso(now), "checks": checks, "scoring": stats, "backfill": filled, "reading": reading,
-                    "reading_failed": reading_failed}
+        # the destinations' rates, so a gone cdf_health item can be read as fixed
+        # (health_items.cleared)
+        rates = [{k: d[k] for k in ("key", "rate", "target", "scored")} for d in val["destinations"]]
+        snapshot = {"at": _iso(now), "checks": checks, "destinations": rates, "scoring": stats,
+                    "backfill": filled, "reading": reading, "reading_failed": reading_failed}
         conn.execute("INSERT INTO runs(at, snapshot) VALUES (?,?)",
                      (_iso(now), json.dumps(snapshot, ensure_ascii=False)))
+        try:
+            # every failing check and low destination becomes Swarm's work (cdf_health),
+            # after the snapshot: an item closes only once the pass that closes it is on record
+            from . import health_items
+            health_items.refresh(conn, checks, val, now=now)
+        except Exception:  # noqa: BLE001 -- the items are a side output; the pass goes on
+            logger.warning("CDF health: cdf_health items not refreshed", exc_info=True)
         try:
             from core import north_star        # the prompt's headline follows the pass
             north_star.refresh()
@@ -1156,6 +1185,7 @@ def overview(window: str = "7d", *, now: datetime | None = None) -> dict:
         "reading": (latest or {}).get("reading"),
         "reading_failed": bool((latest or {}).get("reading_failed")),
         "agreement": agree,
+        "carried_by": {cid: list(kinds) for cid, kinds in CARRIED_BY_KINDS.items()},
     }
 
 

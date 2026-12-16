@@ -70,5 +70,8 @@ tried there again, 3 times in all.
 
 ## What stays
 
-The Health tab's fix rows and the Inbox's own "Hand to Swarm" are unchanged: they are not
-Needs You items, so there is no queue item behind them for Swarm to carry.
+The Inbox's own "Hand to Swarm" is unchanged: the person choosing a message to hand over is
+their intent. The Health tab's fix rows were not Needs You items when this was built; they are
+now (docs/design/2026-10-31-cdf-health.md § 10): every failing check and every destination
+below its target is a Swarm item, every CDF alarm kind an item of its own, and the tab shows
+their state with no button.

@@ -42,8 +42,8 @@ Two ways an item is carried, never chosen by a person:
 **The bound.** An item is sent at most ``MAX_ATTEMPTS`` times, counted across its states:
 again after ``RETRY_AFTER_S`` when an attempt did not resolve it or it came back in a new
 state; one reported resolved whose item is still there unchanged is waited for its kind's
-window first (``_STALE_AFTER_S``: CDF moves within minutes of a fix, a job only at its next
-run). When the attempts are spent the item becomes the person's only when the last
+window first (``_stale_after``: CDF moves within minutes of a fix, a job only at its next
+run, a CDF destination's value share only as new entries are judged over a week). When the attempts are spent the item becomes the person's only when the last
 attempt named a person reason (``escalated``): ``apply_records`` then sets ``handler`` to
 ``person`` and says what was tried, why it is theirs and what is needed. With no reason
 named it stays Swarm's, shown as not resolved with the last report (``spent``), and is
@@ -73,12 +73,14 @@ no await inside; ``collect`` only reads it). A record is keyed by item id, which
 what the item is (a job, a CDF kind, a poison's reason), never one occurrence of it, and
 carries the item's state fingerprint (``fingerprint``: the id and its
 ``dispatch.context``, which hold kinds and ids, never text that changes by the hour),
-that context, and the attended attempts (``attended``). The item leaving the queue does
+that context, and the attended attempts (``attended``, with the context the last one was
+sent with: ``ingest resolve`` reads the event it named). The item leaving the queue does
 not end its record: a run's own requeue resolves a CDF event while its cause stays, the
 scheduler's 24-hour reset clears a job's streak with no good run, and a source that fails
 to read shows no item at all. A record leaves only when its item is gone and a read shows
 the cause fixed (``_cleared``: the job ran well, the unit got through, CDF moved work
-through since the run), or, for a kind with nothing to read, when the item has been gone
+through since the run, the latest CDF health pass saw the check pass or the destination at
+its target), or, for a kind with nothing to read, when the item has been gone
 ``GONE_FOR_S`` (so a source that blinks cannot restart the count), and never while an
 attempt is open; a later failure is then a new problem, handled again. A records file
 that cannot be read skips the pass, and a run's outcome that cannot be saved is kept in
@@ -144,6 +146,19 @@ _CLEARED_BY_FIX = frozenset({"job", "stalled", "poison"})
 #: how long after a reported fix each kind may stay queued unchanged: CDF moves within
 #: minutes of a fix, a job item clears only at the job's next run
 _STALE_AFTER_S = {"stalled": STALE_DONE_S, "poison": STALE_DONE_S, "job": STALE_JOB_DONE_S}
+#: the same for a CDF destination below its value target (a ``cdf_health`` item naming a
+#: destination): its share is over the last 7 days of judged entries, so a fix shows only
+#: as new entries are judged, at a health pass up to a week later (a failing check's item
+#: is confirmed in its session by a re-check, so it keeps the usual retry)
+STALE_HEALTH_DEST_DONE_S = 8 * 24 * 60 * 60
+
+
+def _stale_after(item: Any) -> float:
+    """How long an item reported fixed may stay unchanged before it is tried again."""
+    ctx = (getattr(item, "dispatch", None) or {}).get("context") or {}
+    if ctx.get("kind") == "cdf_health" and ctx.get("dest"):
+        return STALE_HEALTH_DEST_DONE_S
+    return _STALE_AFTER_S.get(ctx.get("kind"), RETRY_AFTER_S)
 
 _RESULT_RE = re.compile(r"^\s*RESULT:\s*(resolved|not resolved)\b\s*[—–:-]*\s*(.*)$",
                         re.IGNORECASE | re.MULTILINE)
@@ -336,7 +351,7 @@ def attended_action(item: Any, rec: Optional[dict], now: datetime) -> Optional[s
         return None
     last = att.get("outcome")
     still = last == "resolved" and att.get("fingerprint") == fingerprint(item)
-    wait = _STALE_AFTER_S.get(kind, RETRY_AFTER_S) if still else RETRY_AFTER_S
+    wait = _stale_after(item) if still else RETRY_AFTER_S
     if n >= MAX_ATTEMPTS:
         if last == "needs_person" and att.get("reason") in PERSON_REASONS:
             return "escalate"
@@ -498,12 +513,21 @@ def _cleared(key: str, rec: dict, now: Optional[datetime] = None) -> bool:
             return _unit_through(str(ctx.get("unit_id") or ""))
         if kind == "stalled":
             return _cdf_moved_since(rec.get("started_at") or rec.get("at"))
+        if kind == "cdf_health":
+            # the latest health pass saw the check pass or the destination at its target;
+            # not measured, or carried by another item: like a kind with nothing to read
+            from core.ingestion.health_items import cleared
+            fixed = cleared(ctx)
+            if fixed is not None:
+                return fixed
     except Exception as exc:  # noqa: BLE001 — not shown fixed: the record stays
         logger.warning("attention_auto: could not tell whether %s is fixed (%s); kept",
                        key, type(exc).__name__)
         return False
     if kind == "job_digest":
         return True  # a digest leaves when its freshness window ends, nothing to fix
+    # a kind with no fix to read, or a cdf_health item whose problem the latest pass
+    # could not measure: gone long enough
     gone = _age(rec.get("gone_since"), now or _now())
     return gone is not None and gone >= GONE_FOR_S
 
@@ -834,7 +858,7 @@ async def _attended_step(items: list, router: Any, now: datetime) -> Optional[st
                      at=now.isoformat(), note="", session_id=None)
         a = r.setdefault("attended", {})
         a.update(n=n, open=attempt, session_id=sent["session_id"], sent_at=_now().isoformat(),
-                 fingerprint=fp, idle_seen=False, not_taken=None)
+                 fingerprint=fp, context=ctx, idle_seen=False, not_taken=None)
         r.setdefault("context", ctx)
     _mutate(it.id, opened)
     logger.info("attention_auto: sent %s to the Swarm Out session (attempt %d%s)", it.id, n,

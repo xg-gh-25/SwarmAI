@@ -26,7 +26,7 @@ import api from './api';
  *  `dispatch.message` = the prompt in their voice (fill or send). */
 export interface AttentionEntry {
   id: string;
-  source: 'escalation' | 'governance' | 'job' | 'job_digest' | 'db_recovery' | 'ingestion' | 'swarm_out' | 'todo' | 'aws_account' | 'template_drift' | 'inbox' | 'bot' | 'ship' | 'brain_skill' | 'context_staging' | 'repeat_class';
+  source: 'escalation' | 'governance' | 'job' | 'job_digest' | 'db_recovery' | 'ingestion' | 'swarm_out' | 'todo' | 'aws_account' | 'template_drift' | 'inbox' | 'bot' | 'ship' | 'brain_skill' | 'context_staging' | 'repeat_class' | 'cdf_health';
   tier: 'blocking' | 'review';
   /** Owning brain/project, or null for OS-level (governance/job infra). */
   brain: string | null;

@@ -4,8 +4,9 @@
  * - it sits between Cognition flow and How it works;
  * - one number against its target, three numbers beside it; a check with nothing to
  *   measure is not counted as passing;
- * - what to fix: each failing check and each place below its target, handed to Swarm with
- *   the judge's suggestions;
+ * - what to fix: each failing check and each place below its target, each carried by Swarm's
+ *   item without a click: the row shows that item's state (the same data as the Needs You
+ *   Swarm column), C8's row the state of each alarm item, and there is no button;
  * - a sampled entry's verdict buttons send the person's verdict;
  * - the reading opens on demand, in the user's language with its basis; an old check says so.
  */
@@ -15,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import en from '../../i18n/locales/en.json';
 import type { CognitionHealth } from '../../services/ingestion';
+import type { AttentionEntry } from '../../services/attention';
 
 function lookup(key: string): unknown {
   return key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], en);
@@ -45,9 +47,10 @@ vi.mock('../../services/ingestion', async (orig) => {
     },
   };
 });
+const fetchAttention = vi.fn();
 vi.mock('../../services/attention', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  attentionService: { fetchAttention: vi.fn(async () => ({ items: [], counts: { blocking: 0, review: 0 } })) },
+  attentionService: { fetchAttention: (...a: unknown[]) => fetchAttention(...a) },
 }));
 
 import { NeedYouContent } from './NeedYouOverlay';
@@ -78,6 +81,7 @@ const FIXTURE: CognitionHealth = {
   checks: [
     { id: 'C1', status: 'pass', value: { missing: 0, sessions: 5 }, requirement: '0' },
     { id: 'C3', status: 'fail', value: { invalid: 7, units: 100 }, requirement: '<= 5%' },
+    { id: 'C8', status: 'fail', value: { alarms: 3 }, requirement: '0' },
     { id: 'C10', status: 'no_data', value: { used: 0, written: 0 }, requirement: '> 0' },
   ],
   checksTrend: [],
@@ -89,6 +93,25 @@ const FIXTURE: CognitionHealth = {
     at: '2026-10-31T09:00:00+00:00', inputHash: 'h', model: 'm', basis: { scored: 20, checks: 3, window: '7d' } },
   readingFailed: false,
   agreement: { judgedByPerson: 0, agreed: 0, rate: null },
+  carriedBy: { C4: ['stalled'], C8: ['poison', 'summary_failed', 'relation_skipped'] },
+};
+
+type Auto = AttentionEntry['auto'];
+const ITEM = (id: string, source: string, context: Record<string, unknown>, auto: Auto, title = id): AttentionEntry => ({
+  id, source: source as AttentionEntry['source'], tier: 'review', brain: null, title, summary: '', detail: '',
+  dispatch: { message: 'm', context }, handler: 'agent', since: null, auto,
+});
+const AUTO = (state: NonNullable<Auto>['state'], note = '', attempts = 0): Auto =>
+  ({ state, at: null, note, sessionId: null, attempts, reason: null });
+const QUEUE = {
+  counts: { blocking: 0, review: 4, person: 0, agent: 4 },
+  items: [
+    ITEM('cdf_health:C3', 'cdf_health', { kind: 'cdf_health', check: 'C3' }, AUTO('running')),
+    ITEM('cdf_health:dest:DDD', 'cdf_health', { kind: 'cdf_health', dest: 'DDD' },
+      AUTO('not_resolved', 'The cause is in the extraction standard.', 3)),
+    ITEM('ingestion:summary_failed', 'ingestion', { kind: 'summary_failed', event_id: 4 }, AUTO('queued'), 'Month summary keeps failing'),
+    ITEM('ingestion:relation_skipped', 'ingestion', { kind: 'relation_skipped', event_id: 5 }, AUTO('resolved'), 'A relation was skipped'),
+  ],
 };
 
 function wrap({ children }: { children: ReactNode }) {
@@ -99,6 +122,7 @@ function wrap({ children }: { children: ReactNode }) {
 describe('Health tab', () => {
   beforeEach(() => {
     cognitionHealth.mockReset().mockResolvedValue(FIXTURE);
+    fetchAttention.mockReset().mockResolvedValue(QUEUE);
     setHealthVerdict.mockReset().mockResolvedValue({ unitId: 'cand-1.unit', userVerdict: 'useful' });
   });
 
@@ -114,7 +138,7 @@ describe('Health tab', () => {
     expect(await screen.findByTestId('health-rate-value')).toHaveTextContent('85%');
     expect(screen.getByTestId('health-target')).toHaveTextContent('5 points below · target 90%');
     const kpis = screen.getByTestId('health-kpis');
-    expect(within(kpis).getByTestId('health-kpis-checks')).toHaveTextContent('1/2');   // passed of measured, not of 3
+    expect(within(kpis).getByTestId('health-kpis-checks')).toHaveTextContent('1/3');   // passed of measured, not of 4
     expect(within(kpis).getByTestId('health-kpis-cost')).toHaveTextContent('$120');
     expect(within(kpis).getByTestId('health-kpis-cost')).toHaveTextContent('12% of all');
     expect(within(kpis).getByTestId('health-kpis-perUseful')).toHaveTextContent('$1.5');
@@ -132,7 +156,7 @@ describe('Health tab', () => {
     expect(screen.queryByTestId('health-reading')).toBeNull();
   });
 
-  it('lists what to fix (the failing check, the place below target) and hands it to Swarm', async () => {
+  it('lists what to fix, each row with the state of the Swarm item that carries it and no button', async () => {
     const onDispatch = vi.fn((_p: string, _o: { autoSend: boolean }) => true);
     render(<NeedYouContent onDispatch={onDispatch} close={() => {}} />, { wrapper: wrap });
     fireEvent.click(screen.getByTestId('cdf-health-tab'));
@@ -144,11 +168,38 @@ describe('Health tab', () => {
     // too few samples (here 5 scored at 40%) is never a problem to fix
     expect(screen.queryByTestId('health-fix-dest-GAP')).toBeNull();
     expect(screen.queryByTestId('health-fix-dest-MEMORY')).toBeNull();
-    fireEvent.click(within(check).getByRole('button'));
-    const [msg, opts] = onDispatch.mock.calls[0];
-    expect(opts).toEqual({ autoSend: true });
-    expect(msg).toContain('7 of 100 units refused as invalid');
-    expect(msg).toContain('Ask if it still holds.');
+    // the state of each row's own cdf_health item, the same words as the Swarm column
+    await waitFor(() => expect(within(check).getByTestId('health-fix-state').getAttribute('data-state')).toBe('running'));
+    expect(within(check).getByTestId('health-fix-state')).toHaveTextContent('Swarm is on it');
+    expect(within(place).getByTestId('health-fix-state').getAttribute('data-state')).toBe('not_resolved');
+    expect(within(place).getByTestId('health-fix-state')).toHaveTextContent('3 attempts');
+    expect(within(place).getByTestId('health-fix-note')).toHaveTextContent('The cause is in the extraction standard.');
+    // C8 is carried by its alarm items: one line each, with its state
+    const alarms = screen.getByTestId('health-fix-check-C8');
+    const lines = within(alarms).getAllByTestId('health-fix-item');
+    expect(lines.map((l) => within(l).getByTestId('health-fix-state').getAttribute('data-state'))).toEqual(['queued', 'resolved']);
+    expect(alarms).toHaveTextContent('Month summary keeps failing');
+    // nothing to click on any fix row, and nothing goes to chat
+    for (const row of [check, place, alarms]) expect(within(row).queryByRole('button')).toBeNull();
+    expect(onDispatch).not.toHaveBeenCalled();
+  });
+
+  it('claims no missing item when the queue could not be read', async () => {
+    fetchAttention.mockRejectedValue(new Error('down'));
+    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    fireEvent.click(screen.getByTestId('cdf-health-tab'));
+    const check = await screen.findByTestId('health-fix-check-C3');
+    await waitFor(() => expect(fetchAttention).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(check).queryByTestId('health-fix-state')).toBeNull();
+  });
+
+  it('says so when a failing row has no open item', async () => {
+    fetchAttention.mockResolvedValue({ counts: { blocking: 0, review: 0, person: 0, agent: 0 }, items: [] });
+    render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap });
+    fireEvent.click(screen.getByTestId('cdf-health-tab'));
+    const check = await screen.findByTestId('health-fix-check-C3');
+    await waitFor(() => expect(within(check).getByTestId('health-fix-state')).toHaveTextContent('No open item'));
   });
 
   it("sends the person's verdict on a sampled entry", async () => {

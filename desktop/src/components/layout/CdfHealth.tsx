@@ -6,15 +6,20 @@
  * - one number: the share of what was kept that is useful, against its target, with the
  *   weekly rates beside it; under it three numbers: checks passed of those measured, what
  *   CDF cost (its share of all spend), the cost per useful entry;
- * - what to fix: every failing check and every destination below its target, each with
- *   "Hand to Swarm"; the judge's reading behind one disclosure;
+ * - what to fix: every failing check and every destination below its target. Each is
+ *   Swarm's item, carried without a click (backend core/ingestion/health_items: a
+ *   cdf_health item per row; C8's alarms and C4's stall are items of their own kinds,
+ *   `carriedBy`), so a row has no button: it shows its item's state from the same data as
+ *   the Needs You Swarm column (queued / running / done / not resolved and why). The
+ *   judge's reading sits behind one disclosure;
  * - each destination as one split bar (useful / weak / withdraw) with its target as a
  *   tick; a row opens the sampled entries with the judge's reason, where the person can
  *   give their own verdict;
  * - the checks that passed as one line, opened on demand; the spend by purpose and by day.
  * When the checks last ran sits in the controls, amber once it is a day old.
  *
- * Data: GET /ingestion/cognition-health (backend core/ingestion/health.overview). The
+ * Data: GET /ingestion/cognition-health (backend core/ingestion/health.overview) and the
+ * Needs You queue (overlayQuery.needsYou, the Swarm column's cache) for the rows' items. The
  * judge only scores; nothing here removes an entry. "No data" is never shown as a pass.
  *
  * Key export: `CdfHealth`.
@@ -32,8 +37,9 @@ import {
 } from '../../services/ingestion';
 import { Segmented } from '../overlay';
 import { OverlayError, OverlayLoading } from './OverlayState';
-import { Big, CARD, Compare, DIM, Kpis, MUTED, ZoneLabel, agoText, useGrown } from './needYouParts';
-import type { DispatchPrompt } from './overlayRegistry';
+import type { AttentionEntry } from '../../services/attention';
+import { AutoState, Big, CARD, Compare, DIM, Kpis, MUTED, ZoneLabel, agoText, useGrown } from './needYouParts';
+import { overlayQuery } from './overlayQueries';
 
 const OK = 'var(--color-status-success)';
 const WARN = 'var(--color-status-warning)';
@@ -52,7 +58,7 @@ function checkValue(t: T, c: HealthCheck): string {
   return t(`cogHealth.checkValue.${c.id}`, c.value as Record<string, unknown>);
 }
 
-export function CdfHealth({ onDispatch, close }: { onDispatch?: DispatchPrompt; close?: () => void }) {
+export function CdfHealth() {
   const { t, i18n } = useTranslation();
   const zh = (i18n.language || '').startsWith('zh');
   const [window, setWindow] = useState<HealthWindow>('7d');
@@ -66,7 +72,6 @@ export function CdfHealth({ onDispatch, close }: { onDispatch?: DispatchPrompt; 
     mutationFn: () => ingestionService.recheckHealth(),
     onSettled: () => { void client.invalidateQueries({ queryKey: ['ingestion', 'cognition-health'] }); },
   });
-  const hand = onDispatch ? (text: string) => { if (onDispatch(text, { autoSend: true })) close?.(); } : undefined;
   const data = q.data;
   const running = !!data?.running || recheck.isPending;
   const stale = !!data?.generatedAt && Date.now() - new Date(data.generatedAt).getTime() > STALE_MS;
@@ -97,7 +102,7 @@ export function CdfHealth({ onDispatch, close }: { onDispatch?: DispatchPrompt; 
       {data && (
         <>
           <Verdict data={data} window={window} />
-          <Fixes data={data} zh={zh} onHand={hand} />
+          <Fixes data={data} zh={zh} />
           <Destinations data={data} zh={zh} />
           <Checks checks={data.checks} />
           <Cost data={data} />
@@ -149,18 +154,32 @@ function Verdict({ data, window }: { data: CognitionHealth; window: HealthWindow
   );
 }
 
-function Fixes({ data, zh, onHand }: { data: CognitionHealth; zh: boolean; onHand?: (text: string) => void }) {
+/** The Needs You items that carry a fix row: a check's or a destination's own cdf_health
+ *  item, and for a check carried by items of other kinds (C8's alarms, C4's stall) those. */
+function carriers(items: AttentionEntry[], row: { check?: string; dest?: string }, carriedBy: Record<string, string[]>) {
+  const kinds = row.check ? carriedBy[row.check] ?? [] : [];
+  return items.filter((it) => {
+    const ctx = it.dispatch?.context ?? {};
+    if (ctx.kind === 'cdf_health') return row.check ? ctx.check === row.check : ctx.dest === row.dest;
+    return it.source === 'ingestion' && typeof ctx.kind === 'string' && kinds.includes(ctx.kind);
+  });
+}
+
+function Fixes({ data, zh }: { data: CognitionHealth; zh: boolean }) {
   const { t } = useTranslation();
   const [readOpen, setReadOpen] = useState(false);
+  const queue = useQuery(overlayQuery.needsYou());
+  const items = queue.data?.items ?? [];
+  const carriedBy = data.carriedBy ?? {};
   const failing = data.checks.filter((c) => c.status === 'fail');
   const low = data.value.destinations.filter((d) => d.rate != null && d.scored >= MIN_SCORED && d.rate < d.target)
     .sort((a, b) => (a.rate ?? 0) - (b.rate ?? 0));
   const part = data.reading ? (zh ? data.reading.zh : data.reading.en) : null;
   const rows = [
     ...failing.map((c) => ({ key: `check-${c.id}`, title: t(`cogHealth.check.${c.id}`), num: '', tag: t(`cogHealth.requirement.${c.id}`, { req: c.requirement }),
-      line: checkValue(t, c) })),
+      line: checkValue(t, c), items: carriers(items, { check: c.id }, carriedBy) })),
     ...low.map((d) => ({ key: `dest-${d.key}`, title: t(`cogHealth.dest.${d.key}`), num: `${pct(d.rate ?? 0)}%`, tag: t('cogHealth.target', { pct: pct(d.target) }),
-      line: t('cogHealth.lowLine', { scored: d.scored, weak: d.weak, withdraw: d.withdraw }) })),
+      line: t('cogHealth.lowLine', { scored: d.scored, weak: d.weak, withdraw: d.withdraw }), items: carriers(items, { dest: d.key }, carriedBy) })),
   ];
   return (
     <section data-testid="health-fixes">
@@ -180,14 +199,26 @@ function Fixes({ data, zh, onHand }: { data: CognitionHealth; zh: boolean; onHan
                   <span className={`ml-1.5 text-small ${MUTED}`}>{r.tag}</span>
                 </div>
                 <div className="mt-0.5 text-small text-[var(--color-text-secondary)]">{r.line}</div>
+                {/* several items carry the row (C8's alarm kinds): one line each */}
+                {r.items.length > 1 && r.items.map((it) => (
+                  <div key={it.id} className="mt-1 flex min-w-0 items-center gap-x-2 text-small" data-testid="health-fix-item">
+                    <AutoState it={it} showPerson testid="health-fix-state" />
+                    <span className={`min-w-0 truncate ${MUTED}`} title={it.auto?.note || it.title}>{it.title}{it.auto?.note ? ` · ${it.auto.note}` : ''}</span>
+                  </div>
+                ))}
+                {r.items.length === 1 && r.items[0].auto?.note && (
+                  <div className={`mt-0.5 truncate text-small ${MUTED}`} title={r.items[0].auto.note} data-testid="health-fix-note">{r.items[0].auto.note}</div>
+                )}
               </div>
-              {onHand && (
-                <button type="button" className="btn-sm btn-secondary self-start" style={{ color: 'var(--color-zone-cognitive)' }}
-                  onClick={() => onHand(t('cogHealth.fixPrompt', { what: `${r.title} ${r.num}`.trim(), detail: `${r.line} (${r.tag})`,
-                    suggest: part?.suggest.length ? part.suggest.map((s, i) => `${i + 1}. ${s}`).join('\n') : '—' }))}>
-                  {t('needYou.hand')}
-                </button>
-              )}
+              <span className="self-start">
+                {r.items.length === 1 ? <AutoState it={r.items[0]} showPerson testid="health-fix-state" />
+                  : r.items.length === 0 && queue.isSuccess && (
+                    // only once the queue was read: a failed read says nothing about the items
+                    <span className={`whitespace-nowrap text-small ${DIM}`} data-testid="health-fix-state" data-state="none">
+                      {t('cogHealth.noItem')}
+                    </span>
+                  )}
+              </span>
             </div>
           ))}
         </div>

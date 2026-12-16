@@ -26,6 +26,9 @@ system Python:
   the reason) and exits 2 when any unit was refused. It never processes work.
 - ``ingest wake [--wait N]`` — nudge the daemon's CDF worker and print the 24h Flow
   overview (s_memory-distill's manual trigger). It never processes work either.
+- ``ingest events --kind K`` / ``ingest resolve --kind K --through N`` — list one kind's
+  unresolved CDF events, or mark them handled up to event N once their cause is fixed
+  (``core/ingestion/events.py``; a Needs You CDF item names both).
 - ``aws-credentials`` — the ``credential_process`` of SwarmAI's ``swarmai`` AWS profile:
   asks the daemon for credentials pinned to the SwarmAI account (``core/aws_account.py``).
 - ``api <METHOD> <path> [--json J | --json-file F] [--query k=v ...]`` — a skill's or
@@ -322,6 +325,13 @@ def run_ingest(argv: "list[str]") -> int:
     status_cmd.add_argument("--json", action="store_true")
     requeue_cmd = commands.add_parser("requeue")
     requeue_cmd.add_argument("--reason", required=True)
+    events_cmd = commands.add_parser("events", help="list the unresolved CDF events of one kind")
+    events_cmd.add_argument("--kind", required=True)
+    resolve_cmd = commands.add_parser(
+        "resolve", help="mark a kind's CDF events handled, up to an event id, once their cause is fixed")
+    resolve_cmd.add_argument("--kind", required=True)
+    resolve_cmd.add_argument("--through", type=int, required=True,
+                             help="the newest event id to resolve (the one the Needs You item names)")
     eval_cmd = commands.add_parser("eval-export")
     eval_cmd.add_argument("--since", required=True)
     eval_cmd.add_argument("--until")
@@ -354,6 +364,34 @@ def run_ingest(argv: "list[str]") -> int:
         if count:
             from core.ingestion.api import wake
             wake()
+        return 0
+
+    if args.command == "events":
+        # The unresolved events of one kind, newest first (core/ingestion/events).
+        from core.ingestion.events import LISTED, listing, unresolved
+        if args.kind not in LISTED:
+            print(f"unknown event kind {args.kind}; one of: {', '.join(sorted(LISTED))}")
+            return 2
+        found = unresolved(args.kind)
+        if found is None:
+            print("CDF's store cannot be read (ingestion.db missing or unreadable)", file=sys.stderr)
+            return 1
+        print(listing(args.kind, found))
+        return 0
+
+    if args.command == "resolve":
+        # After the cause of a kind's events is fixed: mark them handled (core/ingestion/events).
+        import sqlite3
+        from core.ingestion.events import resolve
+        try:
+            count = resolve(args.kind, args.through)
+        except ValueError as exc:
+            print(str(exc))
+            return 2
+        except (OSError, sqlite3.Error) as exc:
+            print(f"CDF's store could not be written ({type(exc).__name__}); try again", file=sys.stderr)
+            return 1
+        print(f"resolved {count} {args.kind} event(s) through {args.through}")
         return 0
 
     if args.command == "eval-export":
@@ -603,6 +641,8 @@ commands:
   cognition | knowledge <args>   read the brain: map, find, get
   hook <event> --host <host>     a coding agent host's hook (event JSON on stdin)
   ingest submit | wake <args>    hand a CDF candidate to the daemon, or wake its worker
+  ingest status | requeue | events | resolve <args>
+                                 read CDF's state, requeue units, list or resolve its events
   aws-credentials                credential_process of the swarmai AWS profile
   inbox submit [--sent] --json F hand a proposed reply, or a record of a sent one, to the Inbox
   api <METHOD> <path> [--json J | --json-file F] [--query k=v ...]

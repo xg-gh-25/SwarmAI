@@ -40,6 +40,14 @@ an object whose own surface shows and counts what waits on the person: a pipelin
 (the Pipeline card), a Bot's decision (the Bots card), a Swarm Out run (its tab). ``counts`` carries
 both; the badge, the Welcome card and the north star show the person's count.
 
+Cognitive Distillation's problems are Swarm's items too, one source per problem: every CDF
+anomaly event kind, each alarm kind of the health checks (``core.ingestion.health.ALARM_KINDS``)
+included, is one item per kind (``_collect_ingestion``, which says how to list and resolve
+its events); every other failing health check and every destination below its value target
+is a ``cdf_health`` item the health pass opens and closes (``_collect_cdf_health``,
+``core.ingestion.health_items``). The Health tab shows these items' states on its fix rows
+and has no button of its own that hands them over.
+
 Brain attribution (design §4 Gate-1 correction): every item carries the brain
 (project) it belongs to, EXCEPT governance — governance proposals are
 workspace-global OS-level rule/gate changes with NO project, so `brain=None`
@@ -122,6 +130,15 @@ AGENT_KINDS = frozenset({
     "writer_unknown",   # a governed file changed outside CDF: inspect what changed
     "user_race",        # a file changed while CDF wrote it: keep the person's version
     "repeat_class",     # a correction class keeps growing: change the place the mistake is made
+    "cdf_health",       # a CDF health check fails or a destination is below target: fix the cause
+    # CDF alarm events (core.ingestion.health.ALARM_KINDS), each an item of its kind
+    "relation_skipped",  # a relation CDF could not record: fix what made it invalid
+    "crash",            # CDF's worker crashed: find and fix the cause
+    "gave_up",          # CDF's worker gave up on work: find and fix the cause
+    "spawn_failed",     # CDF could not start a process it needs: find and fix the cause
+    "summary_failed",   # the timeline's month summary keeps failing: fix the cause
+    "baseline_restored_from_backup",  # a governed file's baseline came from a backup: check it
+    "recovery_failed",  # CDF abandoned a write it could not recover: check the file, fix the cause
     "brain_skill_copy",  # a Brain's kept s_ddd-* copy: look at it, delete nothing
     "todo_stale",       # ToDos untouched for long: close the done ones, ask about the rest
     "inbox_stalled",    # an Inbox channel's pulls keep failing: find why, fix it
@@ -354,6 +371,18 @@ _TEXT_EN = {
     "cdf_title_restored_orphan": "A restored file has no matching audit record",
     "cdf_title_missing_section": "Cognitive Distillation needs a target section",
     "cdf_title_stalled": "Cognitive Distillation has stopped moving",
+    "cdf_title_relation_skipped": "Cognitive Distillation could not record a relation",
+    "cdf_title_crash": "Cognitive Distillation's worker crashed",
+    "cdf_title_gave_up": "Cognitive Distillation gave up on some work",
+    "cdf_title_spawn_failed": "Cognitive Distillation could not start a process",
+    "cdf_title_summary_failed": "The timeline's month summary keeps failing",
+    "cdf_title_baseline_restored_from_backup": "A governed file's baseline was restored from a backup",
+    "cdf_title_recovery_failed": "Cognitive Distillation abandoned a write it could not recover",
+    # a failing CDF health check, or a destination below its target (core.ingestion.health_items)
+    "health_check_title": "A Cognitive Distillation health check fails",
+    "health_check_summary": "{name} · {value}",
+    "health_dest_title": "Too few useful entries reach {name}",
+    "health_dest_summary": "{name} · {rate}% useful · target {target}%",
     "cred_title": "Background cognition's Bedrock credentials are not working",
     "cred_why_key": ("Background cognition calls Bedrock with your Bedrock API key, and Bedrock "
                      "did not accept it (missing, expired or invalid)."),
@@ -491,6 +520,17 @@ _TEXT_ZH = {
     "cdf_title_restored_orphan": "一个恢复的文件没有对应的审计记录",
     "cdf_title_missing_section": "认知沉淀缺一个目标小节",
     "cdf_title_stalled": "认知沉淀停住不动了",
+    "cdf_title_relation_skipped": "认知沉淀没能记下一条关系",
+    "cdf_title_crash": "认知沉淀的后台进程崩溃了",
+    "cdf_title_gave_up": "认知沉淀放弃了一部分工作",
+    "cdf_title_spawn_failed": "认知沉淀没能启动所需的进程",
+    "cdf_title_summary_failed": "Timeline 的月度总结一直失败",
+    "cdf_title_baseline_restored_from_backup": "一个受管文件的基线是从备份恢复的",
+    "cdf_title_recovery_failed": "认知沉淀放弃了一次没能恢复的写入",
+    "health_check_title": "认知沉淀的一项健康检查没通过",
+    "health_check_summary": "{name} · {value}",
+    "health_dest_title": "写进{name}的有用条目太少",
+    "health_dest_summary": "{name} · 有用 {rate}% · 目标 {target}%",
     "cred_title": "后台认知用的 Bedrock 凭证不能用了",
     "cred_why_key": "后台认知用你的 Bedrock API key 调用 Bedrock，Bedrock 没有接受它（缺失、过期或无效）。",
     "cred_why_aws": "后台认知用你的 AWS 登录（Swarm AWS 账号，或这台电脑的 AWS profile 或 SSO）调用 Bedrock，但没找到能用的 AWS 凭证。",
@@ -1634,6 +1674,51 @@ def _credentials_item(cdf_failure: str, others: list[dict]) -> Optional[Attentio
     )
 
 
+#: The ask of each CDF item, by its kind: every alarm kind of the health check
+#: (``core.ingestion.health.ALARM_KINDS``) and the other anomalies CDF records, and the
+#: computed stall. ``{events}`` and ``{resolve}`` are filled with the commands that list the
+#: kind's unresolved events and mark them handled up to the newest one the item names
+#: (``ingest events`` / ``ingest resolve``, ``core.ingestion.events.RESOLVABLE``); a poison
+#: is resolved by its requeue, a missing section by its own release, a stall clears once
+#: CDF moves, and a record about the person's files is never resolved by Swarm.
+_CDF_EVENT_PROMPTS = {
+    # records about the person's files (a write outside CDF, a race with their edit, two
+    # candidates with one id, a restored file): evidence Swarm inspects and never resolves
+    # (core.ingestion.events.INTEGRITY)
+    "id_collision": "Inspect the Cognitive Distillation ID collision and explain which candidate is trustworthy.",
+    "writer_unknown": "Inspect the governed file change that bypassed Cognitive Distillation and tell me what changed.",
+    "user_race": "Inspect the Cognitive Distillation user-race record and preserve the user's version.",
+    "poison": "Inspect the repeatedly failing Cognitive Distillation item and fix the root cause; then run `\"$SWARM_BACKEND_BIN\" ingest requeue --reason <its reason>` so those units are processed again.",
+    "restored_orphan": "Inspect the restored Cognitive Distillation orphan without changing the restored file.",
+    "missing_section": "Add the missing governed-file section so Cognitive Distillation can continue.",
+    "stalled": "Run `\"$SWARM_BACKEND_BIN\" ingest status`, find why Cognitive Distillation stopped moving and fix the cause.",
+    "relation_skipped": ("Cognitive Distillation skipped relations it could not record (an endpoint "
+                         "that names no entry, an unknown predicate or a cycle). List them ({events}), "
+                         "find why the review declared those relations and fix that cause; the entries "
+                         "themselves are not changed. Then mark them handled: {resolve}."),
+    "crash": ("Cognitive Distillation recorded a crash of its worker. Read the events ({events}) and "
+              "the backend log around their times, find the cause and fix it; then mark them "
+              "handled: {resolve}."),
+    "gave_up": ("Cognitive Distillation recorded that it gave up on work. Read the events ({events}) "
+                "and the backend log around their times, find the cause and fix it; then mark them "
+                "handled: {resolve}."),
+    "spawn_failed": ("Cognitive Distillation could not start a process it needs. Read the events "
+                     "({events}) and the backend log around their times, find the cause and fix it; "
+                     "then mark them handled: {resolve}."),
+    "summary_failed": ("The timeline's month summary failed several times in a row. Read the recorded "
+                       "errors ({events}), find the cause and fix it (the summary is tried again by "
+                       "itself); then mark them handled: {resolve}."),
+    "baseline_restored_from_backup": (
+        "A governed file's baseline was restored from a backup ({events}). Check the file against "
+        "what Cognitive Distillation recorded and tell me what differs, changing nothing in the "
+        "file; then mark it handled: {resolve}."),
+    "recovery_failed": ("Cognitive Distillation abandoned a planned write it could not recover "
+                        "({events} names the file and the reason). Check that the target file is "
+                        "intact, find why the recovery failed and fix the cause (the unit is retried "
+                        "by itself); then mark them handled: {resolve}."),
+}
+
+
 def _collect_ingestion() -> list[AttentionItem]:
     """Unresolved CDF anomalies, one item per kind, and for a poison one per reason (the
     cause ``ingest requeue --reason`` acts on); a missing DB is silent. An item's id is
@@ -1650,15 +1735,7 @@ def _collect_ingestion() -> list[AttentionItem]:
     from contextlib import closing
     from core.ingestion.llm import AWS_CREDENTIALS_REASON
 
-    prompts = {
-        "id_collision": "Inspect the Cognitive Distillation ID collision and explain which candidate is trustworthy.",
-        "writer_unknown": "Inspect the governed file change that bypassed Cognitive Distillation and tell me what changed.",
-        "user_race": "Inspect the Cognitive Distillation user-race record and preserve the user's version.",
-        "poison": "Inspect the repeatedly failing Cognitive Distillation item and fix the root cause; then run `\"$SWARM_BACKEND_BIN\" ingest requeue --reason <its reason>` so those units are processed again.",
-        "restored_orphan": "Inspect the restored Cognitive Distillation orphan without changing the restored file.",
-        "missing_section": "Add the missing governed-file section so Cognitive Distillation can continue.",
-        "stalled": "Run `\"$SWARM_BACKEND_BIN\" ingest status`, find why Cognitive Distillation stopped moving and fix the cause.",
-    }
+    prompts = _CDF_EVENT_PROMPTS
     rows: list = []
     stalled: list = []
     account_failure = ""
@@ -1667,7 +1744,9 @@ def _collect_ingestion() -> list[AttentionItem]:
         with closing(connect_ro()) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
-                "SELECT id,at,kind,detail FROM ingestion_events WHERE resolved=0 ORDER BY at DESC,id DESC"
+                # newest first by id (the order rows were recorded): the event an item
+                # names is the highest id of its kind, the one ``ingest resolve`` stops at
+                "SELECT id,at,kind,detail FROM ingestion_events WHERE resolved=0 ORDER BY id DESC"
             ).fetchall()
             from core.ingestion.status import stalls
             stalled = stalls(conn)
@@ -1712,10 +1791,13 @@ def _collect_ingestion() -> list[AttentionItem]:
             if credentials is not None:
                 continue        # the same cause, already the one credentials item
         seen.add(lane)
-        summary = _one_line(str(detail.get("summary") or detail.get("reason") or kind))
+        summary = _one_line(str(detail.get("summary") or detail.get("reason")
+                                or detail.get("error") or kind))
         tier = TIER_BLOCKING if kind in {"user_race", "writer_unknown"} else TIER_REVIEW
         prompt = (str(detail.get("prompt") or "")
-                  if kind == "missing_section" else prompts[kind])
+                  if kind == "missing_section" else prompts[kind].format(
+                      events=f'`"$SWARM_BACKEND_BIN" ingest events --kind {kind}`',
+                      resolve=f'`"$SWARM_BACKEND_BIN" ingest resolve --kind {kind} --through {int(row["id"])}`'))
         context: dict[str, Any] = {"kind": kind, "event_id": row["id"]}
         if detail.get("unit_id"):
             context["unit_id"] = str(detail["unit_id"])
@@ -1785,6 +1867,53 @@ def _collect_repeat_classes() -> list[AttentionItem]:
                                                ("New corrections", "\n" + listed)],
                                          [f"correction class {cid}"]),
                       "context": {"kind": "repeat_class", "class_id": cid}},
+        ))
+    return items
+
+
+def _collect_cdf_health() -> list[AttentionItem]:
+    """A failing CDF health check, or a destination below its value target → one REVIEW item
+    each, OS-level, that Swarm carries (``cdf_health`` is in ``AGENT_KINDS``). The health
+    pass opens and closes them (``core.ingestion.health_items.refresh``); this reads them,
+    opening ``cdf_health.db`` read-only (a missing store is silent, never created). C8 and,
+    while something is stalled, C4 are never items here: their alarms and stall are items of
+    their own (``_collect_ingestion``). The message says what the check measures, its value,
+    its requirement and how to fix it; a destination's carries the judge's reasons for its
+    weak and withdraw samples as fenced data (``health_items.message``)."""
+    items: list[AttentionItem] = []
+    try:
+        from contextlib import closing
+        from core.ingestion import health, health_items
+        conn = health._ro(health.health_db_path())
+        if conn is None:
+            return []
+        with closing(conn):
+            rows = health_items.open_items(conn)
+    except Exception as exc:  # noqa: BLE001 - fail-soft like every source
+        logger.warning("attention: CDF health source failed: %s", exc)
+        return []
+    zh = _lang() == "zh"
+    for row in rows:
+        d = row["detail"]
+        key = row["key"]
+        ask, facts, refs = health_items.message(d)
+        if d.get("dest"):
+            dest = str(d["dest"])
+            name = health.DEST_NAMES.get(dest, (dest, dest))[1 if zh else 0]
+            title = _t("health_dest_title", name=name)
+            summary = _t("health_dest_summary", name=name, rate=round(float(d.get("rate") or 0) * 100),
+                         target=round(float(d.get("target") or 0) * 100))
+        else:
+            cid = str(d.get("check") or key)
+            name = health.CHECK_NAMES.get(cid, (cid, cid))[1 if zh else 0]
+            title = _t("health_check_title")
+            value = ", ".join(f"{k} {v}" for k, v in (d.get("value") or {}).items())
+            summary = _t("health_check_summary", name=name, value=value).rstrip(" ·")
+        items.append(AttentionItem(
+            id=f"cdf_health:{key}", source="cdf_health", tier=TIER_REVIEW, brain=None,
+            title=title, summary=_one_line(summary), detail="",
+            since=_iso(row.get("opened_at")),
+            dispatch={"message": _prompt(ask, facts, refs), "context": health_items.context(key)},
         ))
     return items
 
@@ -2418,6 +2547,7 @@ def _collect(workspace_root: Path, brain: Optional[str]) -> AttentionResult:
     items += _collect_db_recovery()  # OS-level (brain=None), like governance
     items += _collect_ingestion()  # OS-level CDF anomalies; missing DB is silent
     items += _collect_repeat_classes()  # a correction class that keeps growing (Swarm's)
+    items += _collect_cdf_health()  # a failing CDF health check or a low destination (Swarm's)
     items += _collect_template_drift(workspace_root)  # product-owned context file behind its template
     items += _collect_context_staging(workspace_root)  # an agent's context-file change, staged
     items += _collect_brain_skill_copies()  # a Brain's edited s_ddd-* copy, kept (Swarm's)

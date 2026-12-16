@@ -54,7 +54,7 @@ import { OverlayLoading, OverlayError } from './OverlayState';
 import { itemOpener, needsYouPrompt, runOpener } from './NeedsYouRow';
 import { getOverlayCtxBridge } from './overlayRegistry';
 import { chatService } from '../../services/chat';
-import { CARD, MUTED, ZoneLabel, agoText } from './needYouParts';
+import { AutoState, CARD, MUTED, ZoneLabel, agoText } from './needYouParts';
 import { StagedChanges, stagedIds } from './StagedChanges';
 import { Decision, decides } from './NeedsYouDecisions';
 import { AskSwarm, Buttons } from './needsYouDecideParts';
@@ -117,7 +117,7 @@ export function NeedYouContent({ onDispatch: dispatchPrompt, close }: NeedYouCon
           </>
         )}
         {tab === 'flow' && <CognitiveDistillationFlow onDispatch={props.onDispatch} close={props.close} onOpenHealth={() => setTab('health')} />}
-        {tab === 'health' && <CdfHealth onDispatch={props.onDispatch} close={props.close} />}
+        {tab === 'health' && <CdfHealth />}
         {tab === 'guide' && <CdfGuideline />}
       </div>
     </div>
@@ -281,26 +281,14 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
   );
 }
 
-/** The colour of a Swarm row's state: on it and next up in the Swarm zone colour, done in
- *  success, not resolved in warning (plain text, never a chip). */
-const STATE_COLOR: Record<string, string> = {
-  queued: 'var(--color-text-secondary)',
-  running: 'var(--color-zone-cognitive)',
-  resolved: 'var(--color-status-success)',
-  not_resolved: 'var(--color-status-warning)',
-};
-
 /** One of Swarm's items, read-only: what it is, where it comes from, what happened (the
  *  note, else the source's detail) and its state. No button: Swarm carries it itself. */
 function SwarmRow({ it }: { it: AttentionEntry }) {
-  const { t } = useTranslation();
-  const state = it.auto?.state && it.auto.state !== 'person' ? it.auto.state : 'queued';
   const thing = thingOf(it);
   // the other of title and summary, then what happened (else the detail when it says something new)
   const second = thing === it.title ? (it.summary !== it.title ? it.summary : '') : it.title;
   const note = it.auto?.note ?? '';
   const detail = note || (it.detail && it.detail !== thing && it.detail !== second ? it.detail : '');
-  const when = agoText(t, it.auto?.at ?? null);
   return (
     <div className="grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5" data-testid="needs-you-swarm-row">
       <span aria-hidden className="grid h-[18px] w-[18px] place-items-center rounded-full text-meta"
@@ -314,17 +302,7 @@ function SwarmRow({ it }: { it: AttentionEntry }) {
           {detail && <span className={`min-w-0 truncate text-small ${MUTED}`} title={detail}
             data-testid="needs-you-auto-note">{detail}</span>}</div>
       </div>
-      <span className="inline-flex items-center whitespace-nowrap text-small font-semibold" data-testid="needs-you-auto"
-        data-state={state} style={{ color: STATE_COLOR[state] }}>
-        {state === 'running' && (
-          <span aria-hidden className="so-live mr-1.5 inline-block h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-zone-cognitive)' }} />
-        )}
-        {state === 'resolved' ? `✓ ${t('needYou.auto.resolved')}` : t(`needYou.auto.${state}`)}
-        {it.auto && it.auto.attempts > 0 && state !== 'resolved' && (
-          <span className="font-normal"> · {t('needYou.auto.attempts', { count: it.auto.attempts })}</span>
-        )}
-        {when && <span className="font-normal"> · {when}</span>}
-      </span>
+      <AutoState it={it} />
     </div>
   );
 }

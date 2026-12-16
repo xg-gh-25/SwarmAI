@@ -153,6 +153,8 @@ class HealthOverview(Strict):
     reading: Reading | None
     reading_failed: bool
     agreement: Agreement
+    # check id -> the Needs You item kinds that carry it (health.CARRIED_BY_KINDS)
+    carried_by: dict[str, list[str]]
 
 
 class LevelWeek(Strict):

@@ -1,7 +1,7 @@
 ---
 title: "CDF health: is what the cognition system keeps worth keeping"
 created: 2026-10-31
-updated: 2026-11-01
+updated: 2026-12-16
 project: SwarmAI
 status: implemented (r3)
 ---
@@ -27,7 +27,9 @@ short-term rows):
    cost per useful entry.
 
 Below them, one section each with the details; last, the judge's reading (what it saw, why,
-what to change). The judge only scores and reads. It never deletes, edits or vetoes
+what to change). What to fix (every failing check, every destination below its target) is
+Swarm's work, carried without a click (§ 10): the tab's fix rows show the state of the items
+that carry them and have no button. The judge only scores and reads. It never deletes, edits or vetoes
 anything: removing an entry stays with the person or with the agent's own cleanup.
 
 ## 2. Pieces
@@ -233,10 +235,50 @@ read-only promise); security expert on the judge prompt and the verdict route (u
 entry text reaching a model, a write route). The frontend gets no expert; it is checked by
 its test and by rendering against the mockup.
 
-## 10. Not in this change
+## 10. What to fix is Swarm's (2026-12-16)
 
-- An attention item when a check fails or a destination falls below target: later, after
-  the judge has a few weeks of agreement data.
+A row only the tab shows waits for someone to click it, and a click that only says "go" is no
+decision (AGENT.md § Escalation, Needs You admission). So every problem the tab lists is a
+Needs You item Swarm carries (core/attention_auto: the Swarm Out session, a bounded number of
+attempts), one source per problem:
+
+- **Every alarm event is an item.** Each kind of `ALARM_KINDS` (and every other anomaly kind
+  CDF records) is one ingestion item of its kind (`attention_authority._collect_ingestion`),
+  whose message says what to look at, how to list the kind's events
+  (`ingest events --kind K`) and how to mark them handled once fixed
+  (`ingest resolve --kind K --through N`, N the newest event the item names, so a later
+  occurrence stays; a poison is resolved by its requeue). C8 has no item of its own: its
+  alarms are the items. C4 is the `stalled` item and is an item of its own only when it
+  fails with nothing stalled (units waiting over a day); a poisoned unit no longer waits, so
+  a poison is C8's, never C4's. A record about the person's files (`writer_unknown`,
+  `user_race`, `id_collision`, `restored_orphan`) is evidence: its item asks Swarm to inspect
+  and report, and `ingest resolve` refuses it. `ingest resolve` also refuses an id above the
+  event the item's Swarm Out attempt named, and `ingest events` prints the events inside the
+  UNTRUSTED fence.
+- **Every other failing check and every destination below its target is a `cdf_health`
+  item**, opened and closed by each pass (`core/ingestion/health_items.py`, table
+  `health_items` in `cdf_health.db`): id `cdf_health:C7` / `cdf_health:dest:TIMELINE`, a
+  context of the kind and the check id or destination only (the state fingerprint never
+  changes with a value), a message saying what the check measures, its value, its
+  requirement and how to fix it. A check's item asks Swarm to re-check and report resolved
+  only once the check passes. A destination's item carries the judge's reasons for its weak
+  and withdraw samples as fenced data and asks Swarm to find their shared cause and fix it
+  where it is in the workspace; a cause in the product's extraction standard is reported
+  not resolved, naming the cause. No item withdraws or deletes an entry (AGENT R24). A
+  destination reported fixed is tried again only after 8 days, the week its share needs.
+- **Closing.** An item closes at the pass that sees its check pass or its destination at or
+  above target (the items are refreshed after the pass's snapshot is written);
+  `attention_auto._cleared` reads the same from the latest snapshot (which now carries each
+  destination's rate), so the item's attempt count ends only then. A problem the pass could
+  not measure (no data, too few scored entries) or another item now carries leaves its
+  record once the item has been gone a day, like a kind with nothing to read.
+- **The tab.** Each fix row shows the state of the items that carry it, from the same data
+  as the Needs You Swarm column (queued, running, done, not resolved and why); C8's row one
+  line per alarm item. The overview's `carried_by` names the item kinds that carry C4 and C8.
+  There is no "Hand to Swarm" button.
+
+## 11. Not in this change
+
 - The weekly `memory-health` job's model phase judges stale MEMORY/EVOLUTION entries (report
   only): it overlaps this judge. Folding it in or retiring it is a separate decision.
 - Feeding person-verdicted entries into OS Eval as a judge-calibration set.

@@ -2095,7 +2095,8 @@
       "ship": "发布",
       "brain_skill": "Brain 技能",
       "context_staging": "上下文文件",
-      "repeat_class": "重复犯错"
+      "repeat_class": "重复犯错",
+      "cdf_health": "CDF 健康检查"
     },
     "fillHint": "放进聊天输入框",
     "sendNow": "直接发送",
@@ -2372,8 +2373,8 @@
     "perUsefulLabel": "每条有用的知识",
     "fixes": "要修的",
     "fixesNone": "没有要修的：检查都通过，每个去处都达标。",
+    "noItem": "已没有待处理的条目：下次检查会确认是否修好",
     "lowLine": "评了 {{scored}} 条 · 一般 {{weak}} · 该撤 {{withdraw}}",
-    "fixPrompt": "认知沉淀有一处要修：{{what}}。{{detail}}。找到原因并修好，然后用两句话告诉我哪里错了、改了什么。健康评审的建议：\n{{suggest}}",
     "destinations": "每个去处",
     "fewSamples": "样本不够",
     "scored": "评了 {{n}} 条",

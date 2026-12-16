@@ -3,12 +3,15 @@
  * 2026-11-24-needs-you-redesign.html), the same visual language as the Pipeline and
  * Swarm Out panels: a card, a zone label with its count, one big number with what it is
  * compared to, a row of small numbers, and the grow-in that bars use when their data
- * changes (not on every refetch).
+ * changes (not on every refetch), and how Swarm carries one of its items (AutoState: the
+ * Needs You Swarm column and the Health tab's fix rows show the same state).
  *
- * Exports: CARD, MUTED, DIM, ZoneLabel, Big, Compare, Kpis, useGrown, agoText
+ * Exports: CARD, MUTED, DIM, ZoneLabel, Big, Compare, Kpis, useGrown, agoText, AutoState, autoStateOf
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import type { AttentionEntry } from '../../services/attention';
 
 export const CARD = 'so-card rounded-xl border border-[var(--color-border)] bg-[var(--color-card)]';
 export const MUTED = 'text-[var(--color-text-muted)]';
@@ -104,4 +107,44 @@ export function agoText(t: TFunction, iso: string | null | undefined, now = Date
   const h = Math.round(min / 60);
   if (h < 48) return t('needYou.ago.h', { count: h });
   return t('needYou.ago.d', { count: Math.round(h / 24) });
+}
+
+/** The colour of a Swarm item's state: on it and next up in the Swarm zone colour, done in
+ *  success, not resolved in warning, handed to the person in warning (plain text, never a chip). */
+const STATE_COLOR: Record<string, string> = {
+  queued: 'var(--color-text-secondary)',
+  running: 'var(--color-zone-cognitive)',
+  resolved: 'var(--color-status-success)',
+  not_resolved: 'var(--color-status-warning)',
+  person: 'var(--color-status-warning)',
+};
+
+/** The state Swarm carries an item in (backend core/attention_auto.apply_records); an item
+ *  with no record yet is next up. `person`: its attempts are spent and it is the person's. */
+export function autoStateOf(it: AttentionEntry): string {
+  return it.auto?.state ?? 'queued';
+}
+
+/** One item's state, attempts and when, read-only: no button, Swarm carries it itself.
+ *  `person` is shown only where the caller lets it through (`showPerson`), else as queued. */
+export function AutoState({ it, showPerson = false, testid = 'needs-you-auto' }: {
+  it: AttentionEntry; showPerson?: boolean; testid?: string;
+}) {
+  const { t } = useTranslation();
+  const raw = autoStateOf(it);
+  const state = raw === 'person' && !showPerson ? 'queued' : raw;
+  const when = agoText(t, it.auto?.at ?? null);
+  return (
+    <span className="inline-flex items-center whitespace-nowrap text-small font-semibold" data-testid={testid}
+      data-state={state} style={{ color: STATE_COLOR[state] }}>
+      {state === 'running' && (
+        <span aria-hidden className="so-live mr-1.5 inline-block h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-zone-cognitive)' }} />
+      )}
+      {state === 'resolved' ? `✓ ${t('needYou.auto.resolved')}` : t(`needYou.auto.${state}`)}
+      {it.auto && it.auto.attempts > 0 && state !== 'resolved' && (
+        <span className="font-normal"> · {t('needYou.auto.attempts', { count: it.auto.attempts })}</span>
+      )}
+      {when && <span className="font-normal"> · {when}</span>}
+    </span>
+  );
 }

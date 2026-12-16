@@ -191,6 +191,20 @@ ZH = {
                             json.dumps({"summary": f"about {k}", "reason": "r", "prompt": "Add it."}))
                            for k in ("missing_section", "restored_orphan", "poison", "user_race",
                                      "writer_unknown", "id_collision")],
+    "ingestion_alarms": [(z(f"cdf_title_{k}"), summary, json.dumps(detail, ensure_ascii=False))
+                         for k, summary, detail in (
+                             ("baseline_restored_from_backup", "restored", {"summary": "restored"}),
+                             ("spawn_failed", "no process", {"summary": "no process"}),
+                             ("gave_up", "gave up", {"summary": "gave up"}),
+                             ("crash", "worker died", {"summary": "worker died"}),
+                             ("recovery_failed", "stale_plan",
+                              {"op_id": "op-2", "target_path": "x.md", "reason": "stale_plan"}),
+                             ("summary_failed", "RuntimeError: boom", {"failures": 3, "error": "RuntimeError: boom"}),
+                             ("relation_skipped", "anchor not found",
+                              {"op_id": "op-1", "reason": "anchor not found"}))],
+    "cdf_health": [(z("health_check_title"), z("health_check_summary", name="关系完整", value="dangling 53, endpoints 400"), ""),
+                   (z("health_dest_title", name="Timeline"),
+                    z("health_dest_summary", name="Timeline", rate=87, target=90), "")],
     "ingestion_credentials_aws": [_cred("cred_why_aws", "认知沉淀、会话摘要、job.custom",
                                         "NoCredentialsError: no AWS credentials")],
     "ingestion_credentials_key": [_cred("cred_why_key", "OS Eval 评审、认知沉淀", "key expired")],
