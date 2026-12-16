@@ -680,15 +680,13 @@ class TestExtractKeyToolResults:
 
 
 class TestFormatRecentTurnsExpanded:
-    def test_30_turns_max(self):
+    def test_without_a_budget_every_message_is_shown(self):
         msgs = []
         for i in range(50):
             msgs.append({"role": "user", "content": [{"type": "text", "text": f"question {i}"}]})
             msgs.append({"role": "assistant", "content": [{"type": "text", "text": f"answer {i}"}]})
-        result = _format_recent_turns(msgs, max_turns=30)
-        assert "question 49" in result  # Most recent
-        # Should not include very old turns
-        assert "question 0" not in result
+        result = _format_recent_turns(msgs)
+        assert "question 49" in result and "question 0" in result
 
     def test_a_long_message_is_whole(self):
         long_answer = "z" * 6000

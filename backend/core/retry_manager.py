@@ -400,20 +400,6 @@ class RetryManager:
         return to exit ``send()``).  The ``_retry_count`` is managed
         here and reset to 0 in ``_read_formatted_response`` on success.
         """
-        from .session_utils import (
-            FailureType,
-            _build_error_event,
-            _is_retriable_error,
-            _sanitize_sdk_error,
-            sdk_error_code,
-            classify_failure,
-            compute_backoff,
-        )
-
-        # Lazy imports to access module-level globals without circular import
-        import core.session_unit as session_unit_mod
-        from core.session_unit import SessionState
-
         error_str = initial_error_str
         # The send this retry belongs to. A user message sent during the backoff
         # starts a newer send (send() bumps _send_generation): that send resumes
@@ -472,7 +458,6 @@ class RetryManager:
                 error_str, self._parent._hook_session_context,
                 recycle_kill=_recycle, stall_kill=_stall,
             )
-            self._parent._last_error_type = failure_type.value
 
             # ── Fix 3: Per-session OOM counter (persists across send()) ──
             if failure_type == FailureType.OOM:

@@ -223,7 +223,6 @@ class ResourceMonitor:
     # Adaptive samples take over after the first lifecycle tick.
     # On 16GB: headroom ~2GB / 1200 = 1 → max_tabs=2.
     _DEFAULT_SPAWN_COST_MB: float = 1200.0
-    _HEADROOM_MB: float = 512.0  # Always keep this much free
     _MAX_SPAWN_SAMPLES: int = 20  # Rolling window for spawn cost estimation
     # Adaptive estimate must never drop below this — early samples
     # (taken ~60s after spawn, before MCPs fully load) can underestimate

@@ -62,7 +62,7 @@ class TestInjectAbandonContinuation:
             new_callable=AsyncMock,
             return_value=fake_context,
         ):
-            result, injected = await unit._inject_abandon_continuation(
+            result, injected = await unit._retry_manager._inject_abandon_continuation(
                 "What is the weather?"
             )
 
@@ -86,7 +86,7 @@ class TestInjectAbandonContinuation:
             new_callable=AsyncMock,
             return_value=fake_context,
         ):
-            result, injected = await unit._inject_abandon_continuation(
+            result, injected = await unit._retry_manager._inject_abandon_continuation(
                 list(original_blocks)  # copy to avoid mutation check issues
             )
 
@@ -106,7 +106,7 @@ class TestInjectAbandonContinuation:
             new_callable=AsyncMock,
             return_value="",
         ):
-            result, injected = await unit._inject_abandon_continuation(
+            result, injected = await unit._retry_manager._inject_abandon_continuation(
                 "original message"
             )
 
@@ -128,7 +128,7 @@ class TestInjectAbandonContinuation:
             new_callable=AsyncMock,
             return_value=None,
         ):
-            result, injected = await unit._inject_abandon_continuation(
+            result, injected = await unit._retry_manager._inject_abandon_continuation(
                 "original message"
             )
 
@@ -145,7 +145,7 @@ class TestInjectAbandonContinuation:
             new_callable=AsyncMock,
             side_effect=RuntimeError("DB locked"),
         ):
-            result, injected = await unit._inject_abandon_continuation(
+            result, injected = await unit._retry_manager._inject_abandon_continuation(
                 "original message"
             )
 
@@ -165,7 +165,7 @@ class TestInjectAbandonContinuation:
             "core.context_injector.build_resume_context",
             side_effect=slow_build,
         ):
-            result, injected = await unit._inject_abandon_continuation(
+            result, injected = await unit._retry_manager._inject_abandon_continuation(
                 "original message"
             )
 
@@ -184,7 +184,7 @@ class TestInjectAbandonContinuation:
             new_callable=AsyncMock,
             return_value="context",
         ) as mock_build:
-            await unit._inject_abandon_continuation("msg")
+            await unit._retry_manager._inject_abandon_continuation("msg")
 
         mock_build.assert_called_once()
         call_args = mock_build.call_args
@@ -206,7 +206,7 @@ class TestInjectAbandonContinuation:
                 "core.prompt_builder.PromptBuilder.get_model_context_window",
                 return_value=1_000_000,
             ):
-                await unit._inject_abandon_continuation("msg")
+                await unit._retry_manager._inject_abandon_continuation("msg")
 
         # 1M * 0.1 = 100K, but capped at 30K
         call_kwargs = mock_build.call_args[1]
@@ -227,7 +227,7 @@ class TestInjectAbandonContinuation:
                 "core.prompt_builder.PromptBuilder.get_model_context_window",
                 return_value=200_000,
             ):
-                await unit._inject_abandon_continuation("msg")
+                await unit._retry_manager._inject_abandon_continuation("msg")
 
         call_kwargs = mock_build.call_args[1]
         assert call_kwargs["token_budget"] == 20_000
@@ -253,7 +253,7 @@ class TestDoubleInjectionGuard:
             new_callable=AsyncMock,
             return_value="abandon context that should NOT be added",
         ):
-            result, injected = await unit._inject_abandon_continuation(enriched_query)
+            result, injected = await unit._retry_manager._inject_abandon_continuation(enriched_query)
 
         assert injected is False
         assert result == enriched_query  # unchanged
@@ -273,7 +273,7 @@ class TestDoubleInjectionGuard:
             new_callable=AsyncMock,
             return_value="abandon context",
         ):
-            result, injected = await unit._inject_abandon_continuation(enriched_query)
+            result, injected = await unit._retry_manager._inject_abandon_continuation(enriched_query)
 
         assert injected is False
         assert result == enriched_query
@@ -288,7 +288,7 @@ class TestDoubleInjectionGuard:
             new_callable=AsyncMock,
             return_value="fresh continuation",
         ):
-            result, injected = await unit._inject_abandon_continuation(
+            result, injected = await unit._retry_manager._inject_abandon_continuation(
                 "plain user message without any separator"
             )
 
@@ -306,7 +306,7 @@ class TestDoubleInjectionGuard:
             new_callable=AsyncMock,
             return_value="   \n\n  \t  ",
         ):
-            result, injected = await unit._inject_abandon_continuation("msg")
+            result, injected = await unit._retry_manager._inject_abandon_continuation("msg")
 
         assert injected is False
         assert result == "msg"
@@ -599,7 +599,7 @@ class TestAbandonContinuationHeaderStranglerGated:
             "core.context_injector.build_resume_context",
             new_callable=AsyncMock, return_value=fake_context,
         ):
-            result, injected = await unit._inject_abandon_continuation("now what?")
+            result, injected = await unit._retry_manager._inject_abandon_continuation("now what?")
         assert injected is True
         assert "RESUMED CONVERSATION HISTORY" not in result, (
             "flag OFF must NOT add the provenance header (byte-identical prod)"
@@ -615,7 +615,7 @@ class TestAbandonContinuationHeaderStranglerGated:
             "core.context_injector.build_resume_context",
             new_callable=AsyncMock, return_value=fake_context,
         ):
-            result, injected = await unit._inject_abandon_continuation("now what?")
+            result, injected = await unit._retry_manager._inject_abandon_continuation("now what?")
         assert injected is True
         assert "RESUMED CONVERSATION HISTORY" in result, (
             "flag ON unifies the abandon continuation under the resume provenance header"

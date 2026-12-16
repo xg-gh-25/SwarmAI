@@ -10,7 +10,7 @@ budget? deployed binary == expected? any unrecovered failure events in the windo
 any detached background child stuck at full CPU?
 
 Wedged-detection reuses the PRODUCTION-TESTED interval CPU-delta primitive
-(`resource_monitor.tree_cpu_seconds`, the same signal `session_unit._tool_hang_probe`
+(`resource_monitor.tree_cpu_seconds`, the same signal `SessionUnit._tool_free_hang_verdict`
 uses) — NOT a single-frame CPU read. RP41: a single sample reads identically for a
 healthy turn waiting on Bedrock IO and a genuinely wedged one. We require a DOUBLE
 signal — (a) CPU-delta over an interval AND (b) log-progress: did this session emit

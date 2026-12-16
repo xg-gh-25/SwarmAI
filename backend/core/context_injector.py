@@ -965,8 +965,7 @@ def _build_checkpoint(messages: list[dict], directives_char_budget: int = 0,
 # ─── Recent turns formatting ─────────────────────────────────────────
 
 def _format_recent_turns(
-    messages: list[dict], max_turns: int = 500, budget_chars: int = 0,
-    recent_chars: int = 0, included_ids: set[int] | None = None,
+    messages: list[dict], recent_chars: int = 0, included_ids: set[int] | None = None,
 ) -> str:
     """Format the last N user-assistant turn pairs.
 
@@ -981,10 +980,8 @@ def _format_recent_turns(
     explicit char budget from ``_compute_layer_caps`` — messages are taken
     whole, newest first, while they fit what is left of it; the first one that
     does not fit ends the walk, and the messages left out are counted in a line
-    that names them (``recall_filter.take_whole``). Falls back to 60% of
-    ``budget_chars`` (legacy behaviour) when ``recent_chars`` is 0.
-    ``max_turns`` is a high secondary count cap. Messages after the stop are
-    counted, never formatted.
+    that names them (``recall_filter.take_whole``). 0 takes every message.
+    Messages after the stop are counted, never formatted.
     """
     try:
         filtered = _filter_tool_only_messages(messages)
@@ -992,23 +989,14 @@ def _format_recent_turns(
         if filtered and filtered[-1].get("role") == "assistant":
             filtered = filtered[:-1]
 
-        # Take last max_turns * 2 messages (pairs of user + assistant)
-        recent = filtered[-(max_turns * 2):]
-
-        # Per-layer char budget (elastic) takes precedence; else legacy 60%.
-        if recent_chars > 0:
-            size_limit = recent_chars
-        else:
-            size_limit = int(budget_chars * 0.6) if budget_chars > 0 else 0
+        size_limit = recent_chars
 
         # Collect NEWEST-first so the budget keeps the most-recent turns, then
-        # reverse for chronological display. (Iterating `recent` forward and
-        # breaking early would keep the OLDEST turns within the window — wrong
-        # direction now that max_turns is a high cap, not the recency selector.)
+        # reverse for chronological display.
         formatted: list[str] = []
         accumulated = 0
-        omitted = len(filtered) - len(recent)  # older than the max_turns window
-        newest_first = list(reversed(recent))
+        omitted = 0
+        newest_first = list(reversed(filtered))
         for i, msg in enumerate(newest_first):
             text = _format_message(msg)
             if text is None:
@@ -1239,7 +1227,6 @@ async def build_resume_context(
         # handler below (ERROR log, no resume context), never in a raw-history
         # stand-in for the context it lost.
         conclusions_text = ""
-        budget_chars = token_budget * 4  # ~4 chars per token
         # Elastic per-layer char budgets (run_6d5f60dd): each layer fills
         # toward its share of the budget instead of a fixed item count, so a
         # complex session uses the generous budget while a simple one stays
@@ -1252,9 +1239,7 @@ async def build_resume_context(
         )
         in_recent: set[int] = set()
         recent = _format_recent_turns(
-            raw_messages, budget_chars=budget_chars,
-            recent_chars=layer_caps["recent_chars"],
-            included_ids=in_recent,
+            raw_messages, recent_chars=layer_caps["recent_chars"], included_ids=in_recent,
         )
 
         # Enrichment layer: assistant conclusions — only from messages NOT

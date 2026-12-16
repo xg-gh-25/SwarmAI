@@ -1032,7 +1032,6 @@ class SessionUnit:
         # (_last_soft_compact REMOVED, run_2b1957f8 — proactive soft-compact path deleted.)
 
         # ── Resource observability ─────────────────────────────────
-        self._last_error_type: Optional[str] = None  # FailureType.value: "oom" | "rate_limit" | "api_error" | "timeout" | "unknown"
         self._last_metrics: Optional[Any] = None      # ProcessMetrics from health_check
 
         # ── Observability callback ───────────────────────────────
@@ -3589,16 +3588,6 @@ class SessionUnit:
             query_content, options, config, initial_error_str, initial_tb_str
         ):
             yield event
-
-    async def _inject_abandon_continuation(
-        self,
-        query_content: Any,
-    ) -> tuple[Any, bool]:
-        """Build enriched continuation on retry timeout.
-
-        Implementation in RetryManager. Delegation stub.
-        """
-        return await self._retry_manager._inject_abandon_continuation(query_content)
 
     # ── Context-usage snapshot (the context ring's single authority) ──────
 

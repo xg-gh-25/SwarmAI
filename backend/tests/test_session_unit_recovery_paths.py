@@ -425,7 +425,7 @@ class TestT5AbandonContinuationTimeout:
 
         with patch("core.context_injector.build_resume_context", side_effect=_slow_resume):
             # Call the REAL method on a real (bare) SessionUnit
-            result, injected = await unit._inject_abandon_continuation(query_content)
+            result, injected = await unit._retry_manager._inject_abandon_continuation(query_content)
 
         assert result == query_content, "Original query must be returned unchanged on timeout"
         assert injected is False, "Must report no injection on timeout"
@@ -442,7 +442,7 @@ class TestT5AbandonContinuationTimeout:
             raise RuntimeError("database is locked")
 
         with patch("core.context_injector.build_resume_context", side_effect=_db_broken):
-            result, injected = await unit._inject_abandon_continuation(query_content)
+            result, injected = await unit._retry_manager._inject_abandon_continuation(query_content)
 
         assert result == query_content
         assert injected is False
@@ -459,7 +459,7 @@ class TestT5AbandonContinuationTimeout:
             return ""
 
         with patch("core.context_injector.build_resume_context", side_effect=_empty_resume):
-            result, injected = await unit._inject_abandon_continuation(query_content)
+            result, injected = await unit._retry_manager._inject_abandon_continuation(query_content)
 
         assert result == query_content
         assert injected is False
@@ -475,7 +475,7 @@ class TestT5AbandonContinuationTimeout:
             return "Here is the conversation history summary."
 
         with patch("core.context_injector.build_resume_context", side_effect=_good_resume):
-            result, injected = await unit._inject_abandon_continuation(query_content)
+            result, injected = await unit._retry_manager._inject_abandon_continuation(query_content)
 
         assert injected is True
         assert "Here is the conversation history summary." in result

@@ -9,7 +9,7 @@ centralized directory.  It is responsible for:
 
 - ``ContextFileSpec``           — Frozen dataclass defining a source file's
                                   metadata (filename, priority, section_name,
-                                  truncatable, user_customized, truncate_from)
+                                  truncatable, user_customized)
 - ``CONTEXT_FILES``             — Ordered list of all 11 ContextFileSpec entries
 - ``DEFAULT_TOKEN_BUDGET``      — Default token budget constant (30,000)
 - ``BUDGET_LARGE_MODEL``        — Token budget for >= 200K models (50,000)
@@ -24,9 +24,8 @@ The ``user_customized`` field drives two-mode copy behavior in
 ``ensure_directory()`` (always-overwrite vs copy-only-if-missing, the latter
 recording the copied template for ``core.context_template_drift`` only for a
 ``template_owned`` file) and
-readonly enforcement (0o444 vs 0o644).  The ``truncate_from`` field
-controls truncation direction in ``_enforce_token_budget()`` — ``"tail"``
-keeps the beginning (default), ``"head"`` keeps the end (newest content).
+readonly enforcement (0o444 vs 0o644).  Nothing is truncated on assembly
+(``_enforce_token_budget`` only warns on an overshoot).
 
 The existing ``SystemPromptBuilder`` continues to handle non-file sections
 (safety principles, datetime, runtime metadata).  This module provides
@@ -37,7 +36,7 @@ directory.
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Literal, Optional
+from typing import Callable, Optional
 import hashlib
 import logging
 import os
@@ -301,7 +300,6 @@ class ContextFileSpec:
         user_customized: ``True`` for user-owned files (copy-only-if-missing,
                          ``0o644``); ``False`` for system defaults
                          (always-overwrite, ``0o444``).
-        truncate_from:   Legacy truncation direction metadata.
         inject_budget_tokens: Optional whole-unit selector budget.
         selector:         Optional named selector; ``timeline`` selects whole events.
         template_owned:   ``True`` for a seeded file whose content the PRODUCT
@@ -318,7 +316,6 @@ class ContextFileSpec:
     section_name: str
     truncatable: bool
     user_customized: bool = False
-    truncate_from: Literal["head", "tail"] = "tail"
     inject_budget_tokens: int | None = None
     selector: str | None = None
     template_owned: bool = False
@@ -336,17 +333,17 @@ class ContextFileSpec:
 #     Sub-categories (enforced by convention, not code):
 #       - Product-owned (template_owned=True): SELF.md — the template IS the content.
 #         The copied template's hash is recorded (.context/.template-seeds.json); when
-#         the template later changes, core.context_template_drift raises one Need-You
-#         item and the file is updated only on the person's confirmation (never when
-#         it was edited).
+#         the template later changes, core.context_template_drift writes the new one at
+#         startup over a copy nobody edited, and raises one Need-You item for an edited
+#         copy (which it never writes).
 #       - User-owned:  USER.md, STEERING.md, TOOLS.md — user edits freely
 #       - Agent-owned: MEMORY.md, EVOLUTION.md — written by CDF's writer
 #
 CONTEXT_FILES: list[ContextFileSpec] = [
     # ── System-owned (codebase template → always overwrite) ──────────
-    ContextFileSpec("SWARMAI.md",           0,  "SwarmAI",            False, False, "tail"),
-    ContextFileSpec("IDENTITY.md",          1,  "Identity",           False, False, "tail"),
-    ContextFileSpec("SOUL.md",              2,  "Soul",               False, False, "tail"),
+    ContextFileSpec("SWARMAI.md",           0,  "SwarmAI",            False, False),
+    ContextFileSpec("IDENTITY.md",          1,  "Identity",           False, False),
+    ContextFileSpec("SOUL.md",              2,  "Soul",               False, False),
     # SELF.md — resident self-portrait (self-knowledge-loop M3). Non-truncatable,
     # always injected (priority 2 tier = strong attention). Runtime-owned, so the
     # LIVE `.context/SELF.md` is authoritative: the template is copied only when
@@ -356,25 +353,25 @@ CONTEXT_FILES: list[ContextFileSpec] = [
     # file changes only when they confirm. No code hard-blocks writes to it
     # (the protected-zone list was removed). Small enough that it never pressures the
     # budget.
-    ContextFileSpec("SELF.md",              2,  "Self-Portrait",      False, True,  "tail",
+    ContextFileSpec("SELF.md",              2,  "Self-Portrait",      False, True,
                     template_owned=True),
-    ContextFileSpec("AGENT.md",             3,  "Agent Directives",   True,  False, "tail"),
+    ContextFileSpec("AGENT.md",             3,  "Agent Directives",   True,  False),
     # ── User-owned (user edits, never overwritten) ───────────────────
-    ContextFileSpec("USER.md",              4,  "User",               True,  True,  "tail"),
-    ContextFileSpec("STEERING.md",          5,  "Steering",           True,  True,  "tail"),
-    ContextFileSpec("TOOLS.md",             6,  "Tools",              True,  True,  "tail"),
+    ContextFileSpec("USER.md",              4,  "User",               True,  True),
+    ContextFileSpec("STEERING.md",          5,  "Steering",           True,  True),
+    ContextFileSpec("TOOLS.md",             6,  "Tools",              True,  True),
     # ── Agent-owned (agent writes via hooks, never overwritten) ──────
     # NOTE: `truncatable`/`direction` remain LEGACY metadata. Generic budget
     # enforcement never slices a section. MEMORY/EVOLUTION are injected whole through
     # the CDF selector (private metadata comments removed; no budget, no score:
     # design 2026-10-30-cdf-agent-decides D11). `truncatable` is not flipped to False
     # because core_section_names() uses that flag for conceptual-core classification.
-    ContextFileSpec("MEMORY.md",            7,  "Memory",             True,  True,  "head",
+    ContextFileSpec("MEMORY.md",            7,  "Memory",             True,  True,
                     selector="cdf"),
-    ContextFileSpec("EVOLUTION.md",         8,  "Evolution Registry", True,  True,  "head",
+    ContextFileSpec("EVOLUTION.md",         8,  "Evolution Registry", True,  True,
                     selector="cdf"),
     # ── Episodic memory: whole-unit selection, private, copy-if-missing ──
-    ContextFileSpec("TIMELINE.md",          10, "Timeline",           True,  True,  "tail",
+    ContextFileSpec("TIMELINE.md",          10, "Timeline",           True,  True,
                     inject_budget_tokens=TIMELINE_BUDGET_TOKENS, selector="timeline"),
     # KNOWLEDGE.md removed (2026-11-24) — a hand-kept directory index of Knowledge/
     #   that nothing generated and SWARMAI.md § My Workspace already gives every turn.
@@ -1157,8 +1154,8 @@ class ContextDirectoryLoader:
         effective_budget = token_budget if token_budget is not None else self.token_budget
         skip_filenames: set[str] = set(exclude_filenames or ())
 
-        # Build section tuples: (priority, section_name, content, truncatable, truncate_from)
-        section_tuples: list[tuple[int, str, str, bool, str]] = []
+        # Build section tuples: (priority, section_name, content, truncatable)
+        section_tuples: list[tuple[int, str, str, bool]] = []
         for spec in CONTEXT_FILES:
             if spec.filename in skip_filenames:
                 continue
@@ -1168,7 +1165,7 @@ class ContextDirectoryLoader:
                 continue
 
             section_tuples.append(
-                (spec.priority, spec.section_name, content, spec.truncatable, spec.truncate_from)
+                (spec.priority, spec.section_name, content, spec.truncatable)
             )
 
         if not section_tuples:
@@ -1179,24 +1176,24 @@ class ContextDirectoryLoader:
 
         # Join into final assembled string
         parts: list[str] = []
-        for _, section_name, content, _, _ in section_tuples:
+        for _, section_name, content, _ in section_tuples:
             parts.append(self.section_text(section_name, content))
 
         return "\n\n".join(parts)
 
     def _enforce_token_budget(
         self,
-        sections: list[tuple[int, str, str, bool, str]],
+        sections: list[tuple[int, str, str, bool]],
         budget: int | None = None,
-    ) -> list[tuple[int, str, str, bool, str]]:
+    ) -> list[tuple[int, str, str, bool]]:
         """Budget CHECK — read-line does NOT truncate (2026-06-28 directive).
 
         Processes a list of
-        ``(priority, section_name, content, truncatable, truncate_from)``
+        ``(priority, section_name, content, truncatable)``
         tuples. On budget overshoot it emits a WARNING and returns the sections
         UNTRUNCATED — the assembly line's only job is to assemble; size governance
         is the write side's job (CDF's same / adds / overrides declarations,
-        AGENT R22). The ``truncatable``/``truncate_from`` fields are
+        AGENT R22). The ``truncatable`` field is
         retained as budget metadata + conceptual-core classification, NOT as a live
         truncation trigger (the former ``_truncate_section`` was deleted 2026-08-14).
 
@@ -1221,7 +1218,7 @@ class ContextDirectoryLoader:
         separator_tokens = self.estimate_tokens("\n\n") if len(sections) > 1 else 0
 
         # Calculate total tokens
-        per_section = [(name, _section_tokens(name, content)) for _, name, content, _, _ in sections]
+        per_section = [(name, _section_tokens(name, content)) for _, name, content, _ in sections]
         total = sum(tok for _, tok in per_section)
         total += separator_tokens * max(0, len(sections) - 1)
         # the every-turn files' size, measured when the live workspace's prompt is
@@ -1262,7 +1259,7 @@ class ContextDirectoryLoader:
     # `_enforce_token_budget` above) the read-line NEVER truncates; size governance
     # is entirely the write side's job (CDF's declarations, AGENT R22).
     # Do NOT re-add a read-line truncator:
-    # ContextFileSpec.truncatable/truncate_from are retained ONLY as budget-overflow
+    # ContextFileSpec.truncatable is retained ONLY as budget-overflow
     # metadata + the conceptual-core classification (see the field docstring), not as
     # a live truncation trigger.
 

@@ -28,7 +28,6 @@ Two responsibilities:
 Public CLI (``python -m core.daemon_guard <cmd>``) lets the shell layer reuse
 this logic without reimplementing it in bash:
 
-    ancestry-check        exit 0 if current process is a daemon descendant
     write-sentinel        write the intent sentinel before a bootout
     clear-sentinel        remove the intent sentinel after a healthy start
     guardian-decision     print SHOULD_BOOTSTRAP / SKIP for the guardian loop
@@ -353,14 +352,10 @@ def guardian_decision(*, registered: bool, port_alive: bool,
 def _main(argv: list[str]) -> int:
     if not argv:
         print("usage: python -m core.daemon_guard "
-              "<ancestry-check|write-sentinel|clear-sentinel|guardian-decision>")
+              "<reexec-if-descendant|write-sentinel|clear-sentinel|guardian-decision>")
         return 2
 
     cmd = argv[0]
-
-    if cmd == "ancestry-check":
-        # exit 0 = current process IS a daemon descendant (caller should re-exec)
-        return 0 if is_daemon_descendant() else 1
 
     if cmd == "reexec-if-descendant":
         # The production prevention path. If the current process is a daemon

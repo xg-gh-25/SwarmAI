@@ -7,7 +7,7 @@ awareness, including:
 - ``_is_empty_template()`` — structural detection of unfilled USER.md
 - ``_maybe_create_bootstrap()`` — conditional BOOTSTRAP.md creation
 - ``compute_token_budget()`` — dynamic budget tiers based on model window
-- ``_enforce_token_budget()`` — truncate_from="head" vs "tail" behavior
+- ``_enforce_token_budget()`` — never truncates, warns on an overshoot
 - ``_write_l1_cache()`` — budget header prepended to L1 cache
 - ``_load_l1_if_fresh()`` — budget-tier validation on cache load
 - ``load_all()`` — dynamic budget integration
@@ -20,7 +20,6 @@ Key properties verified:
   BOOTSTRAP.md does not already exist.
 - Property 4: Dynamic token budget tiers match model context window
   (1M/500K+, 200K+, 64K+, <64K).
-- Property 5: Truncation direction matches truncate_from field.
 - Property 11: L1 cache budget-tier consistency — cache returns None
   when budget mismatch, content when budget matches.
 """
@@ -519,7 +518,7 @@ class TestEffectiveBudgetSingleSource:
             assert "EFFECTIVE_1M_BUDGET" in src, f"{mod.__name__} not deriving from SoT"
 
 
-# ── _enforce_token_budget() truncate_from unit tests ──────────────────
+# ── _enforce_token_budget() unit tests ──────────────────
 
 
 class TestEnforceTokenBudgetNoTruncate:
@@ -529,7 +528,7 @@ class TestEnforceTokenBudgetNoTruncate:
     The assembly line does NOT arbitrate content by size. On budget overshoot it
     emits a WARNING and returns the FULL content untruncated — size governance is
     the separate write-side management line's job. These tests REPLACE the old
-    truncate_from tests (truncation behavior was removed by design).
+    truncation-direction tests (truncation behavior was removed by design).
 
     Validates: pure-filesystem recall design §3.5 (read-line does not truncate).
     """
@@ -547,13 +546,13 @@ class TestEnforceTokenBudgetNoTruncate:
         loader = self._make_loader(tmp_dirs, token_budget=50)
         long_content = " ".join(f"word{i}" for i in range(200))
         sections = [
-            (0, "Fixed", "small", False, "tail"),
-            (5, "Big", long_content, True, "tail"),
+            (0, "Fixed", "small", False),
+            (5, "Big", long_content, True),
         ]
         result = loader._enforce_token_budget(sections, budget=50)
         # Identical to input — every word preserved, no truncation indicator.
         assert result == sections
-        _, _, content, _, _ = result[1]
+        _, _, content, _ = result[1]
         assert content.startswith("word0")
         assert content.rstrip().endswith("word199")
         assert "[Truncated:" not in content
@@ -564,8 +563,8 @@ class TestEnforceTokenBudgetNoTruncate:
         loader = self._make_loader(tmp_dirs, token_budget=10)
         long_content = " ".join(f"word{i}" for i in range(500))
         sections = [
-            (0, "Fixed", "small", False, "tail"),
-            (5, "Big", long_content, True, "head"),
+            (0, "Fixed", "small", False),
+            (5, "Big", long_content, True),
         ]
         with caplog.at_level(logging.WARNING):
             loader._enforce_token_budget(sections, budget=10)
@@ -577,8 +576,8 @@ class TestEnforceTokenBudgetNoTruncate:
         """Sections under budget are returned unchanged (unchanged behavior)."""
         loader = self._make_loader(tmp_dirs, token_budget=100_000)
         sections = [
-            (0, "A", "hello world", False, "tail"),
-            (5, "B", "foo bar", True, "head"),
+            (0, "A", "hello world", False),
+            (5, "B", "foo bar", True),
         ]
         result = loader._enforce_token_budget(sections, budget=100_000)
         assert result == sections
@@ -587,7 +586,7 @@ class TestEnforceTokenBudgetNoTruncate:
         """No warning when content fits — warning is overshoot-only."""
         import logging
         loader = self._make_loader(tmp_dirs, token_budget=100_000)
-        sections = [(0, "A", "hello world", False, "tail")]
+        sections = [(0, "A", "hello world", False)]
         with caplog.at_level(logging.WARNING):
             loader._enforce_token_budget(sections, budget=100_000)
         assert not any(
@@ -603,11 +602,11 @@ class TestEnforceTokenBudgetNoTruncate:
         loader = self._make_loader(tmp_dirs, token_budget=30)
         long_content = " ".join(f"w{i}" for i in range(500))
         sections = [
-            (0, "Fixed", "small", False, "tail"),
-            (5, "Big", long_content, True, "tail"),
+            (0, "Fixed", "small", False),
+            (5, "Big", long_content, True),
         ]
         result = loader._enforce_token_budget(sections, budget=30)
-        _, _, content, truncatable, _ = result[1]
+        _, _, content, truncatable = result[1]
         assert truncatable is True
         assert content == long_content  # byte-identical, fully preserved
 
