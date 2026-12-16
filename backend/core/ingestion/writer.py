@@ -789,6 +789,23 @@ def _withdrawn_evolution_texts() -> list[str]:
     return out
 
 
+def _written_anchor(intended: bytes, target: Path, unit_id: str) -> str | None:
+    """The anchor the written entry has in *intended*, as ``parse_units`` will give it
+    once the bytes are on disk: its relations name the entry by that anchor. The
+    declared section is not it: an event goes under its month, a STEERING / USER /
+    TOOLS entry under the system appendix heading, so a relation built from the declared
+    section named no entry and was skipped as "anchor not found". None when the entry
+    is no unit of its own (a line folded into an EVOLUTION class entry)."""
+    from .units import parse_text
+
+    identity = f"cand:{unit_id}"
+    try:
+        units = parse_text(intended.decode("utf-8"), target.name, rel=_relative(target))
+    except (UnicodeError, ValueError):
+        return None
+    return next((unit.anchor for unit in units if unit.identity == identity), None)
+
+
 def _build_plan(decision: UnitDecision | Mapping[str, Any], unit_row: Any) -> dict[str, Any]:
     unit_id = str(_row_value(unit_row, "unit_id") or _decision_value(decision, "unit_id"))
     group = dict(_json_value(_row_value(unit_row, "claim_group"), {}))
@@ -849,11 +866,9 @@ def _build_plan(decision: UnitDecision | Mapping[str, Any], unit_row: Any) -> di
         manifest = {"fold": {"class": str(vector["fold"]), "block": block, "number": number}}
     else:
         intended = _compose_intended(content, target, store, section, group, block)
-    # the section the entry is written under: an event's is chosen when it is placed (its
-    # month), not declared — an anchor without it names no entry and its relations were
-    # skipped as "anchor not found"
-    placed = _timeline_section(group) if store == "TIMELINE" else section
-    new_anchor = f"{_relative(target)}#{placed}#cand:{unit_id}"
+    new_anchor = _written_anchor(intended, target, unit_id) or (
+        f"{_relative(target)}#"
+        f"{_timeline_section(group) if store == 'TIMELINE' else section}#cand:{unit_id}")
     relations = []
     for hint in vector.get("relation_hints", []):
         predicate = hint.get("predicate")

@@ -8,7 +8,8 @@ Questions:
 - a project name that is no project goes to the General Brain under that name, even in a
   session that has a project; the review is shown the projects that exist;
 - an event's plan anchors it under the section it is written in (its month), so its
-  relations are recorded, not skipped as "anchor not found";
+  relations are recorded, not skipped as "anchor not found"; a STEERING entry likewise
+  under the system appendix heading it is written in, not its declared (empty) section;
 - there is no source breaker: deferred units never pause a source.
 """
 from __future__ import annotations
@@ -115,6 +116,34 @@ def test_an_event_plan_anchors_it_under_its_month(corpus):
     rel = conn.execute("SELECT subject_anchor, object_anchor FROM ingestion_relations").fetchall()
     assert [tuple(r) for r in rel] == [(".context/TIMELINE.md#2026-10#cand:new.1",
                                         ".context/TIMELINE.md#2026-10#cand:old.1")]
+    assert conn.execute("SELECT COUNT(*) FROM ingestion_events WHERE kind='relation_skipped'").fetchone()[0] == 0
+    conn.close()
+
+
+def test_a_steering_plan_anchors_it_under_the_system_appendix(corpus):
+    from core.ingestion.writer import apply_unit
+    steering = corpus["workspace"] / ".context" / "STEERING.md"
+    steering.parent.mkdir(exist_ok=True)
+    steering.write_text("# Steering\n\n## Standing Rules\n\n### 1. Own rule\nText.\n\n"
+                        "## System appendix (auto-extracted)\n\n### Standing Rules\n\n"
+                        "- [guideline] **Earlier rule** Do the earlier thing.\n"
+                        "  <!-- cand:old.1 | source:S7 -->\n", encoding="utf-8")
+    conn = sqlite3.connect(corpus["db"])
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""DROP TABLE ingestion_relations;
+        CREATE TABLE ingestion_relations (subject_anchor TEXT NOT NULL,
+          predicate TEXT NOT NULL CHECK (predicate IN ('supersedes','derived_from')),
+          object_anchor TEXT NOT NULL, created TEXT NOT NULL, inactive INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (subject_anchor, predicate, object_anchor));""")
+    row = _unit(conn, "new.1", "Dispatch every independent part at once.", title="Dispatch at once")
+    old = ".context/STEERING.md#System appendix (auto-extracted)#cand:old.1"
+    decision = _decision("new.1", "STEERING", ".context/STEERING.md", None)
+    decision["version_vector"] = {"relation_hints": [
+        {"predicate": "derived_from", "object_anchor": old}]}
+    assert apply_unit(decision, row, conn) == "done"
+    rel = conn.execute("SELECT subject_anchor, object_anchor FROM ingestion_relations").fetchall()
+    assert [tuple(r) for r in rel] == [
+        (".context/STEERING.md#System appendix (auto-extracted)#cand:new.1", old)]
     assert conn.execute("SELECT COUNT(*) FROM ingestion_events WHERE kind='relation_skipped'").fetchone()[0] == 0
     conn.close()
 
