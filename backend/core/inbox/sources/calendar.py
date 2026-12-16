@@ -48,8 +48,8 @@ from typing import Any, Iterable, Optional
 from core.inbox.sources.common import (
     SourceUnavailable,
     ToolGate,
-    auth_fix_for,
-    looks_like_auth_failure,
+    mcp_auth_error,
+    mcp_client,
     parse_address,
     parse_addresses,
 )
@@ -295,20 +295,11 @@ class OutlookCalendar:
 
     async def _get_client(self) -> Any:
         if self._client is None:
-            import asyncio
-
-            from core.mcp_stdio_client import McpStdioClient, McpUnavailable
-            try:
-                self._client = await asyncio.to_thread(McpStdioClient.from_server_id, self.server_id)
-            except McpUnavailable as exc:
-                raise SourceUnavailable(str(exc)) from exc
+            self._client = await mcp_client(self.server_id)
         return self._client
 
     def _auth_error(self, text: str) -> Optional[SourceAuthError]:
-        if looks_like_auth_failure(text):
-            return SourceAuthError(f"MCP server {self.server_id}: login expired",
-                                   fix=auth_fix_for(text, self.server_id))
-        return None
+        return mcp_auth_error(text, self.server_id)
 
     async def events(self, first: date, last: date) -> list[CalendarEvent]:
         """The events of the days *first* .. *last* as the server gives them (the caller

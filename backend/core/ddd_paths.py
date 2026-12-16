@@ -78,7 +78,6 @@ _SECTION_KEY_TO_DIR: dict[str, str] = {
     "knowledge": KNOWLEDGE_CORPUS_DIR,   # ② recall corpus
     "gates": GATES_DIR,
     "capabilities": CAPABILITIES_DIR,
-    "skills": CAPABILITIES_DIR,          # legacy alias → ④
     "delivery": ".",                     # ⑤ bindings.yaml kept at root (see note above)
     "refresher": ".",                    # ⑥ REFRESHER.md kept at root (see note above)
 }
@@ -90,7 +89,6 @@ _SECTION_KEY_TO_OLD_DIR: dict[str, str] = {
     "knowledge": "Knowledge",     # per-DDD Knowledge/
     "gates": "gates",
     "capabilities": "skills",
-    "skills": "skills",
     "delivery": ".",              # aim.json / bindings.yaml were at root
     "refresher": ".",             # REFRESHER.md was at root
 }

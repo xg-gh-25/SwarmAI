@@ -44,8 +44,7 @@ def _options():
 def _inject(unit, options, *, ctx=None):
     from core import session_router as sr
 
-    with mock.patch("core.session_router._unified_recall_body", return_value=(None, None)), \
-         mock.patch("core.session_router._recall_for_query", return_value=BODY):
+    with mock.patch("core.session_router._unified_recall_body", return_value=(BODY, None)):
         asyncio.run(sr._maybe_inject_recall(
             user_message="How does the evolution pipeline work?", options=options, unit=unit,
             channel_context=ctx))

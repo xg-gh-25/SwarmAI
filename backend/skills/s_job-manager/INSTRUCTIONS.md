@@ -162,7 +162,7 @@ Examples for a user at UTC+8:
 ## Safety Rules
 
 - **Always confirm** before create/edit/delete — these are external actions
-- System jobs (`weekly-maintenance`, `memory-health`, `loops-health`, ...) are **read-only** from this skill
+- System jobs (`weekly-maintenance`, `ddd-refresh`, `loops-health`, ...) are **read-only** from this skill
 - Watched feeds (RSS, Hacker News, GitHub releases/trending, ...) are not jobs: the Inbox pulls them
   (its feed settings, or `feeds:` in `Services/swarm-jobs/config.yaml`)
 - Default budget for agent_task: `$5.00` per run (configurable)

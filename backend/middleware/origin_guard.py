@@ -18,7 +18,7 @@ is refused with 403 unless every ``Origin`` value is allowed:
 * an App origin (``allowed``, the same list CORS uses: ``core/app_origins.py``);
 * on a Hive only, an origin naming the very host the request was sent to (``Host``): the
   Hive's web UI is served on the Hive's own name (CloudFront forwards the browser's Host,
-  Caddy passes it on), and ``HIVE_DOMAIN`` is not set there. A page cannot set ``Host``.
+  Caddy passes it on). A page cannot set ``Host``.
   Off a Hive that host is the daemon itself, whose pages an agent writes, so it is not
   allowed. On a Hive, a route that serves an agent-written page on the Hive's own origin
   must sandbox it (CSP ``sandbox``: the raw file route, the eval reports), so the page

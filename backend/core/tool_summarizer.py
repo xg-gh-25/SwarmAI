@@ -17,16 +17,14 @@ functions only transform content for the UI replay path (SSE + SQLite).
                                  bounded window BEFORE the cut (summary, outcome, preview)
 - ``_extract_mcp_tool_name``   — Extracts server/tool from ``mcp__Server__tool`` names
 - ``MAX_SUMMARY_LENGTH``       — 200 characters
-- ``DEFAULT_TRUNCATION_LIMIT`` — 500 characters
 - ``_NAMED_SECRET``            — Key-name-anchored secret values (display only); value
                                  shapes come from ``core.credential_patterns`` (shared
                                  with channel egress)
-- ``TRUNCATION_LIMIT``         — Effective limit (env var override or default)
+- ``TRUNCATION_LIMIT``         — 500 characters
 """
 
 import hashlib
 import json
-import os as _os
 import re
 import logging
 from typing import Any, Optional
@@ -40,17 +38,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 MAX_SUMMARY_LENGTH: int = 200
-DEFAULT_TRUNCATION_LIMIT: int = 500
-
-# Read env var override ONCE at module load time (not per-call).
-# Invalid values fall back to the default.
-try:
-    _env_limit = _os.environ.get("TOOL_RESULT_TRUNCATION_LIMIT")
-    TRUNCATION_LIMIT: int = (
-        int(_env_limit) if _env_limit else DEFAULT_TRUNCATION_LIMIT
-    )
-except (ValueError, TypeError):
-    TRUNCATION_LIMIT: int = DEFAULT_TRUNCATION_LIMIT
+TRUNCATION_LIMIT: int = 500
 
 # ---------------------------------------------------------------------------
 # Name-anchored secret redaction (display only)

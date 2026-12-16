@@ -219,11 +219,6 @@ class _MaterializedCursor:
             return row
         return None
 
-    def fetchmany(self, size: int = 1):
-        rest = self._rows[self._i:self._i + size]
-        self._i += len(rest)
-        return rest
-
     def __iter__(self):
         return iter(self._rows[self._i:])
 
@@ -871,13 +866,6 @@ class GraphStore:
             self._conn.executemany(
                 "INSERT INTO code_imports (src_file, name, module, line) VALUES (?, ?, ?, ?)", rows)
 
-    @_write_locked
-    def replace_imports(self, file_path: str, imports: list) -> None:
-        """Replace one file's import rows on their own (a re-store that keeps the
-        file's symbols, e.g. only an import line changed)."""
-        self._replace_imports(file_path, imports)
-        self._conn.commit()
-
     def resolve_imports(self, files: list[str] | None = None) -> int:
         """Point import rows at the repo file (Go: package directory) they import.
 
@@ -1388,24 +1376,6 @@ class GraphStore:
 
     # ── file queries ─────────────────────────────────────────────────────
 
-    def get_nodes_by_file(self, file_path: str) -> list[dict]:
-        """Return all nodes belonging to *file_path*."""
-        rows = self._conn.execute(
-            "SELECT id, file_path, node_type, name, line_start, line_end, "
-            "language, is_export, is_entry_point, file_hash "
-            "FROM code_nodes WHERE file_path = ? ORDER BY line_start",
-            (file_path,),
-        ).fetchall()
-        return [
-            {
-                "id": r[0], "file_path": r[1], "node_type": r[2], "name": r[3],
-                "line_start": r[4], "line_end": r[5], "language": r[6],
-                "is_export": bool(r[7]), "is_entry_point": bool(r[8]),
-                "file_hash": r[9],
-            }
-            for r in rows
-        ]
-
     def get_full_graph(self) -> dict:
         """Return the ENTIRE graph — all nodes + all edges, NO limit.
 
@@ -1434,16 +1404,6 @@ class GraphStore:
             ).fetchall()
         ]
         return {"nodes": nodes, "edges": edges}
-
-    def count_files(self) -> int:
-        """Number of distinct files currently in the graph.
-
-        The denominator for grading.classify_changeset's FULL_PCT share test
-        (run_4602932d). Returns 0 for an empty graph (share test then disabled).
-        """
-        return self._conn.execute(
-            "SELECT COUNT(DISTINCT file_path) FROM code_nodes"
-        ).fetchone()[0]
 
     def count_edges(self) -> int:
         """Total edge count — a cheap pre-check so a consumer can bail BEFORE

@@ -92,12 +92,6 @@ def _release(path: str) -> None:
         entry[0].close()
 
 
-def is_held(run_dir: "str | Path") -> bool:
-    """True iff THIS thread holds the run's lock."""
-    with _held_mutex:
-        return _key(_lock_path(run_dir)) in _held
-
-
 @contextmanager
 def run_lock(run_dir: "str | Path", timeout: float = DEFAULT_TIMEOUT) -> Iterator[None]:
     """Hold the run's lock for the block (re-entrant in this thread)."""
@@ -120,15 +114,6 @@ def try_run_lock(run_dir: "str | Path") -> Iterator[bool]:
     finally:
         if got:
             _release(path)
-
-
-def acquire_for_process(run_dir: "str | Path", timeout: float = DEFAULT_TIMEOUT) -> None:
-    """Take the run lock until this (CLI) process exits. Used by artifact_cli's
-    dispatcher so a whole command is one critical section; flock is released by
-    the kernel at exit, including sys.exit paths."""
-    path = _lock_path(run_dir)
-    if not _acquire(path, timeout):
-        raise RunLockTimeout(f"run lock busy for {timeout:.0f}s: {path}")
 
 
 def atomic_write_json(path: "str | Path", data) -> None:

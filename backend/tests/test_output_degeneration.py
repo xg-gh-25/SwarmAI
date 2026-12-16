@@ -8,8 +8,7 @@ What is tested
      2250 chars of the run start, fed in random-sized chunks like real deltas;
    - it stays silent on legitimate long output: a pipeline completion box
      built from ``━`` separator lines, and this repo's own source/docs files
-     (a public stand-in for the private transcript corpus, which is replayed by
-     ``scripts/degeneration_dataset_eval.py`` locally);
+     (a public stand-in for the private transcript corpus);
    - ``find_degenerate_run`` / ``strip_degenerate_runs`` /
      ``strip_degenerate_in_value`` cut only the repeated run;
    - ``ProgressWatch`` raises each notice once per no-output episode and never
@@ -143,7 +142,7 @@ def test_detector_silent_on_repo_source_and_docs():
 
 def test_threshold_margin_documented_values():
     # The constants the measurements were taken with — changing them requires
-    # re-running scripts/degeneration_dataset_eval.py.
+    # measuring again.
     assert (WINDOW, STEP, RATIO_THRESHOLD) == (2000, 250, 15.0)
     assert compress_ratio("━" * WINDOW) > 40
     # A deliberately templated box (rows differ only by digits) is the worst

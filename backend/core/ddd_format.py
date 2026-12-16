@@ -222,14 +222,13 @@ def _slug(heading: str) -> str:
     return (s[:60].rstrip("-") or "section")
 
 
-def _meta_line(block: _Block, today: str) -> str:
+def _meta_line() -> str:
     """The metadata line an entry without one gets: a hand-moved entry, so
-    ``source:manual``. (*block* and *today* are kept for the caller's signature; the
-    dead ref/last fields they used to fill are no longer written.)"""
+    ``source:manual``."""
     return meta_comment(source="manual")
 
 
-def _typed_entry(doc: str, canon: str, block: _Block, today: str) -> tuple[str, list[str]]:
+def _typed_entry(doc: str, canon: str, block: _Block) -> tuple[str, list[str]]:
     """``(home section, lines)`` of an entry in skeleton section *canon*: typed, with a
     metadata line, and the section CDF routes its type to."""
     lines = list(block.lines)
@@ -249,7 +248,7 @@ def _typed_entry(doc: str, canon: str, block: _Block, today: str) -> tuple[str, 
             lines[0] = f"- [{new}] {m.group(1)} ({etype}){m.group(2)}"
         etype = new
     if not _has_meta(_Block("entry", lines, 0)):
-        lines.append(_meta_line(block, today))
+        lines.append(_meta_line())
     allowed = allowed_types(doc, canon)
     home = canon if (allowed is None or etype in allowed) else home_section(doc, etype)
     return home, lines
@@ -317,7 +316,7 @@ def normalize(doc: str, text: str, *, brain: str, today: Optional[str] = None) -
                 etype = _entry_type(b) if b.kind == "entry" else None
                 if etype in VALID_TYPES:
                     home = home_section(doc, etype)
-                    _h, lines = _typed_entry(doc, home, b, today)
+                    _h, lines = _typed_entry(doc, home, b)
                     skeleton[home].append(lines)
                     res.relocated += 1
                     res.meta_added += int(not _has_meta(b))
@@ -335,7 +334,7 @@ def normalize(doc: str, text: str, *, brain: str, today: Optional[str] = None) -
                 comments[canon].append(b.lines)
             elif b.kind == "entry":
                 had_type = _entry_type(b) in VALID_TYPES
-                home, lines = _typed_entry(doc, canon, b, today)
+                home, lines = _typed_entry(doc, canon, b)
                 skeleton[home].append(lines)
                 res.typed += int(not had_type)
                 res.meta_added += int(not _has_meta(b))

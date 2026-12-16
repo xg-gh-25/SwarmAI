@@ -86,3 +86,30 @@ def _own_local_root(project: str, path) -> None:
     if not any(r["path"] == real for r in rows):
         rows.append({"path": real, "state": "confirmed", "added_at": "t", "source": "test"})
     reg.write_text(json.dumps(data))
+
+
+# ── Graph inspection helpers (tests only: no production reader needs them) ──────
+
+def nodes_by_file(store, file_path: str) -> list[dict]:
+    """Every node a GraphStore holds for *file_path*, in line order."""
+    rows = store._conn.execute(
+        "SELECT id, file_path, node_type, name, line_start, line_end, "
+        "language, is_export, is_entry_point, file_hash "
+        "FROM code_nodes WHERE file_path = ? ORDER BY line_start",
+        (file_path,),
+    ).fetchall()
+    return [
+        {
+            "id": r[0], "file_path": r[1], "node_type": r[2], "name": r[3],
+            "line_start": r[4], "line_end": r[5], "language": r[6],
+            "is_export": bool(r[7]), "is_entry_point": bool(r[8]),
+            "file_hash": r[9],
+        }
+        for r in rows
+    ]
+
+
+def count_files(store) -> int:
+    """Number of distinct files a GraphStore holds nodes for."""
+    return store._conn.execute(
+        "SELECT COUNT(DISTINCT file_path) FROM code_nodes").fetchone()[0]

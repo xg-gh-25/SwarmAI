@@ -106,9 +106,9 @@ class TestQueueBeforeForceEviction:
             router._slot_available.set()
 
         with patch("core.resource_monitor.resource_monitor", mock_resource):
-            # Make chat_alive_count < chat_max so we enter the budget-check path
+            # A user chat tab is already alive, so we enter the budget-check path
             with patch.object(
-                type(router), "_chat_alive_count",
+                type(router), "_user_chat_alive_count",
                 new_callable=lambda: property(lambda self: 1)
             ):
                 # Also need alive_count > 0 to trigger budget check
@@ -158,7 +158,7 @@ class TestQueueBeforeForceEviction:
 
         with patch("core.resource_monitor.resource_monitor", mock_resource):
             with patch.object(
-                type(router), "_chat_alive_count",
+                type(router), "_user_chat_alive_count",
                 new_callable=lambda: property(lambda self: 1)
             ):
                 with patch.object(
@@ -202,7 +202,7 @@ class TestQueueBeforeForceEviction:
 
         with patch("core.resource_monitor.resource_monitor", mock_resource):
             with patch.object(
-                type(router), "_chat_alive_count",
+                type(router), "_user_chat_alive_count",
                 new_callable=lambda: property(lambda self: 1)
             ):
                 with patch.object(

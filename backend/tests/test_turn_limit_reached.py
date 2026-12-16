@@ -4,8 +4,8 @@ When the CLI hits max_turns it emits ResultMessage(is_error=True,
 subtype="error_max_turns"). The real StreamingOrchestrator._read_formatted_response
 must treat it as a pause, not an error: a `turn_limit_reached` event, a `result`
 with subtype `turn_limit_reached`, the unit back to IDLE, and the CLI process
-kept (it does not exit after this Result). The max_turns values themselves are
-pinned in test_session_healing.py (DESKTOP_MAX_TURNS / CHANNEL_MAX_TURNS).
+kept (it does not exit after this Result). The default max_turns is
+session_healing.DEFAULT_MAX_TURNS, the same for every session.
 """
 from __future__ import annotations
 

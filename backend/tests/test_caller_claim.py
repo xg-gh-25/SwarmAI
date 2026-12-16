@@ -109,8 +109,6 @@ def test_find_peer_pids_sees_every_holder_of_a_shared_socket():
         pids = caller_claim.find_peer_pids(cli.getsockname(), cli.getpeername())
         print(f"find_peer_pids: {(time.perf_counter() - t0) * 1000:.1f} ms")
         assert {os.getpid(), child.pid} <= pids
-        # the system-wide lookup the Inbox uses names one of them only
-        assert caller_claim._peer.find_peer_pid(cli.getsockname(), cli.getpeername()) in pids
     finally:
         child.kill()
         child.wait()

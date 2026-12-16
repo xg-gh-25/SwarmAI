@@ -11,7 +11,6 @@ user intervention. Components:
   Calls existing SessionUnit methods, no new process management.
 - build_rich_checkpoint(): Async function that populates TaskCheckpoint with
   git state + file tracker + context.
-- parse_self_heal_mode(): 3-mode gate parser (off/all/canary).
 
 Design principle: User sees nothing. System heals itself. Task completes.
 The only user-visible interruptions are explicit approval gates.
@@ -21,7 +20,6 @@ Key invariants:
 - 60s cooldown between heal cycles (prevents thrash)
 - HealthSensor is read-only — detection separated from action
 - TaskCheckpoint is immutable once created
-- Canary mode: only first non-channel session gets self-heal
 """
 
 from __future__ import annotations
@@ -81,12 +79,11 @@ ERROR_CASCADE_THRESHOLD = 3
 # message) and ends the message with ``error_max_turns`` when it reaches the
 # ceiling. Nothing in the HealthSensor counts that unit, so nothing here can
 # warn before it: the ceiling is a runaway guard only, never a work limit.
-# Desktop: autocompact keeps a long message inside the context window, so the
-# ceiling only has to stop a model that never finishes. 500 cut real work off
-# (one message ran 2 hours / 501 calls of varied, productive tool use); 5000 is
-# about a working day at that pace. Channel: unattended, kept at 100.
-DESKTOP_MAX_TURNS = 5000
-CHANNEL_MAX_TURNS = 100
+# Autocompact keeps a long message inside the context window, so the ceiling
+# only has to stop a model that never finishes. 500 cut real work off (one
+# message ran 2 hours / 501 calls of varied, productive tool use); 5000 is about
+# a working day at that pace. The same default for every session, channels too.
+DEFAULT_MAX_TURNS = 5000
 
 # Hang: seconds without any SSE event before declaring hang.
 # 300s (not 90s): the agent legitimately runs long tool calls (test suites,
@@ -130,16 +127,8 @@ class HealthSensor:
     def turn_count(self) -> int:
         return self._turn_count
 
-    def record_turn(
-        self, latency_ms: float, rss_mb: int, had_error: bool
-    ) -> None:
-        """Record one turn's health signals.
-
-        ``latency_ms`` is accepted for caller compatibility
-        (streaming_orchestrator.py passes it) but is no longer stored — the
-        latency_degradation signal that consumed it was removed (run_099724ca).
-        """
-        del latency_ms  # signal removed; param kept for caller compat
+    def record_turn(self, rss_mb: int, had_error: bool) -> None:
+        """Record one turn's health signals (RSS and whether it errored)."""
         self._rss_samples.append(rss_mb)
         self._turn_count += 1
         self._last_activity_time = time.time()
@@ -331,25 +320,10 @@ class HealingLoop:
         self._total_heals: int = 0
         # Observability: per-trigger breakdown for monitoring false positive rate
         self._trigger_counts: dict[str, int] = {}
-        self._last_triggers: deque[tuple[float, str]] = deque(maxlen=20)
 
     @property
     def heal_attempts(self) -> int:
         return self._heal_attempts
-
-    @property
-    def total_heals(self) -> int:
-        return self._total_heals
-
-    @property
-    def trigger_counts(self) -> dict[str, int]:
-        """Per-trigger-type count for observability dashboard."""
-        return dict(self._trigger_counts)
-
-    @property
-    def recent_triggers(self) -> list[tuple[float, str]]:
-        """Last 20 heal triggers (timestamp, trigger_name) for rate analysis."""
-        return list(self._last_triggers)
 
     def can_heal(self) -> tuple[bool, str]:
         """Check if healing is allowed (attempts + cooldown)."""
@@ -376,7 +350,6 @@ class HealingLoop:
         # Observability: track per-trigger breakdown
         if trigger:
             self._trigger_counts[trigger] = self._trigger_counts.get(trigger, 0) + 1
-            self._last_triggers.append((time.time(), trigger))
         logger.info(
             "self_heal.start attempt=%d/%d total_heals=%d trigger=%s "
             "trigger_history=%s",
@@ -453,7 +426,6 @@ class RecoveryContext:
     state-in-caller: the caller passes timestamps it owns; the policy is stateless
     w.r.t. cooldown (it reads now/last_recovery, never writes them)."""
     trigger: str
-    enabled: bool
     user_stopped: bool
     state: str
     now: float = 0.0
@@ -467,15 +439,11 @@ class RecoveryContext:
 
 
 def _universal_guard(ctx: "RecoveryContext") -> "RecoveryDecision | None":
-    """The ONLY truly cross-policy guards: never recover if self-heal is disabled
-    or the user stopped this turn. Protected-STATES are NOT here — they are
+    """The ONLY truly cross-policy guard: never recover if the user stopped this
+    turn. Protected-STATES are NOT here — they are
     policy-specific (self-heal protects WAITING_INPUT; stuck-WAITING TARGETS it),
     so each policy declares its own state eligibility. Returns a SKIP decision to
     short-circuit, or None to let the policy decide."""
-    if not ctx.enabled:
-        # Reason kept verbatim from R3 ("self_heal_disabled") for strict parity —
-        # though no current consumer reads decision.reason on the SKIP path.
-        return RecoveryDecision(RecoveryVerdict.SKIP, "self_heal_disabled")
     if ctx.user_stopped:
         return RecoveryDecision(RecoveryVerdict.SKIP, "user_stopped_current_turn")
     return None
@@ -486,7 +454,7 @@ class RecoveryPolicy:
 
     Each policy owns its gate (attempt-breaker / cooldown-threshold / bare-threshold
     / graceful-escalation) AND its state eligibility. The Coordinator dispatches to
-    the trigger's policy; the universal guard (enabled/user_stopped) is applied by
+    the trigger's policy; the universal guard (user_stopped) is applied by
     the Coordinator before dispatch. Four shapes were validated against all 8 kill
     paths (R3a); R3a implements two, R3b–g add the other two."""
 
@@ -673,14 +641,13 @@ class RecoveryCoordinator:
         self,
         trigger: str,
         *,
-        enabled: bool,
         user_stopped: bool,
         state: str,
     ) -> RecoveryDecision:
         """Self-heal recovery decision. Unchanged public API (R3). Now dispatches
         to AttemptBreakerPolicy — behavior is identical (pure extract)."""
         ctx = RecoveryContext(
-            trigger=trigger, enabled=enabled, user_stopped=user_stopped,
+            trigger=trigger, user_stopped=user_stopped,
             state=state,
         )
         return self._attempt_policy.decide(ctx)
@@ -692,7 +659,6 @@ class RecoveryCoordinator:
         now: float,
         last_recovery: float,
         cooldown_s: float,
-        enabled: bool,
         user_stopped: bool,
         state: str,
     ) -> RecoveryDecision:
@@ -702,7 +668,7 @@ class RecoveryCoordinator:
         No attempt-breaker, no escalation imposed — RSS never had them.
         cooldown passed via context (stateless policy — no per-call mutation)."""
         ctx = RecoveryContext(
-            trigger="rss_proactive", enabled=enabled, user_stopped=user_stopped,
+            trigger="rss_proactive", user_stopped=user_stopped,
             state=state, now=now, last_recovery=last_recovery, cooldown_s=cooldown_s,
         )
         return self._cooldown_policy.decide(ctx)
@@ -712,7 +678,6 @@ class RecoveryCoordinator:
         self,
         *,
         trigger: str,
-        enabled: bool,
         user_stopped: bool,
         state: str,
         eligible_states: "frozenset[str] | None" = None,
@@ -726,7 +691,7 @@ class RecoveryCoordinator:
         passes ``{"waiting_input"}``); None = any non-guarded state (M1
         RSS-streaming, gated upstream by the STREAMING-only unit list)."""
         ctx = RecoveryContext(
-            trigger=trigger, enabled=enabled, user_stopped=user_stopped,
+            trigger=trigger, user_stopped=user_stopped,
             state=state,
         )
         return BareThresholdPolicy(eligible_states=eligible_states).decide(ctx)
@@ -736,7 +701,6 @@ class RecoveryCoordinator:
         self,
         *,
         trigger: str,
-        enabled: bool,
         user_stopped: bool,
         state: str,
         attempt: int,
@@ -750,7 +714,7 @@ class RecoveryCoordinator:
         shape serves M3 (KILL→KILL_HARD) and M4 (INTERRUPT→KILL) — PIT06: share
         the shape, dispatch the trigger-specific verdicts."""
         ctx = RecoveryContext(
-            trigger=trigger, enabled=enabled, user_stopped=user_stopped,
+            trigger=trigger, user_stopped=user_stopped,
             state=state, attempt=attempt, threshold=threshold,
         )
         return GracefulEscalationPolicy(base=base, escalated=escalated).decide(ctx)
@@ -769,73 +733,6 @@ class RecoveryCoordinator:
     @property
     def heal_attempts(self) -> int:
         return self._loop.heal_attempts
-
-
-# ─── Canary Mode ────────────────────────────────────────────────────────────
-
-# Module-level canary tracking. First session to claim canary owns it.
-_canary_session_id: str | None = None
-
-
-def parse_self_heal_mode(env_value: str) -> str:
-    """Parse SWARMAI_SELF_HEAL env var into mode.
-
-    Note: the env-unset default is applied by the caller (is_self_heal_enabled),
-    which defaults to "1"/all. This parser's fallback for empty/unknown input is
-    "off" (safe parse fallback, not the runtime default).
-
-    Returns:
-        "off" — self-healing disabled (also the fallback for empty/unknown input)
-        "all" — enabled for all sessions
-        "canary" — enabled for first non-channel session only
-    """
-    v = env_value.strip().lower()
-    if v == "1":
-        return "all"
-    if v == "canary":
-        return "canary"
-    return "off"
-
-
-def is_self_heal_enabled(session_id: str, is_channel: bool = False) -> bool:
-    """Check if self-healing is enabled for this specific session.
-
-    Respects the 3-mode gate:
-    - off: always False
-    - all: always True
-    - canary: True only for the first non-channel session that claims it
-    """
-    global _canary_session_id
-
-    # Default "1" (all): self-heal is ON by default. The recovery path is now
-    # hardened — every kill→COLD respawn (voluntary self-heal AND involuntary
-    # RSS/stuck/watchdog kills) arms a rich continuation checkpoint, and the
-    # --resume fallback preserves context on timeout-abandon. Set SWARMAI_SELF_HEAL
-    # to "0" to disable or "canary" for first-session-only.
-    mode = parse_self_heal_mode(os.environ.get("SWARMAI_SELF_HEAL", "1"))
-
-    if mode == "off":
-        return False
-    if mode == "all":
-        return True
-    # canary mode
-    if is_channel:
-        return False  # channels never get canary self-heal
-    if _canary_session_id is None:
-        _canary_session_id = session_id
-        logger.info(
-            "[canary] Self-heal canary claimed by session_id=%s", session_id
-        )
-        return True
-    return _canary_session_id == session_id
-
-
-def release_canary(session_id: str) -> None:
-    """Release canary ownership (called on session close)."""
-    global _canary_session_id
-    if _canary_session_id == session_id:
-        logger.info("[canary] Self-heal canary released by session_id=%s", session_id)
-        _canary_session_id = None
 
 
 # ─── Rich Checkpoint Builder ────────────────────────────────────────────────

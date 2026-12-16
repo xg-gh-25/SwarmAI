@@ -37,7 +37,7 @@ def _class_default_origins():
 def test_production_default_excludes_dev_origins():
     """A default (non-debug, non-dev) daemon must not trust the dev browser origins."""
     for origins in (set(_class_default_origins()),
-                    set(app_origins(_class_default_origins(), dev=False, hive_domain=""))):
+                    set(app_origins(_class_default_origins(), dev=False))):
         assert not (origins & DEV_ONLY_ORIGINS), origins & DEV_ONLY_ORIGINS
         assert not any(":1420" in o or ":5173" in o or ":3000" in o for o in origins), origins
 
@@ -47,7 +47,7 @@ def test_production_default_keeps_the_tauri_origins():
 
 
 def test_dev_mode_adds_dev_origins():
-    dev = set(app_origins(_class_default_origins(), dev=True, hive_domain=""))
+    dev = set(app_origins(_class_default_origins(), dev=True))
     assert dev >= DEV_ONLY_ORIGINS | TAURI_ORIGINS
     assert set(DEV_ORIGINS) <= dev
     assert dev_mode(True, {}) is True
@@ -62,10 +62,10 @@ def test_a_configured_dev_origin_is_dropped_out_of_dev_mode():
     """An older .env.example put localhost:1420 in CORS_ORIGINS; a checkout that copied it
     must not trust port 1420 outside dev mode."""
     stale = ["http://localhost:1420", "tauri://localhost", "http://127.0.0.1:4173"]
-    prod = app_origins(stale, dev=False, hive_domain="")
+    prod = app_origins(stale, dev=False)
     assert "http://localhost:1420" not in prod
     assert "tauri://localhost" in prod and "http://127.0.0.1:4173" in prod  # others kept
-    assert "http://localhost:1420" in app_origins(stale, dev=True, hive_domain="")
+    assert "http://localhost:1420" in app_origins(stale, dev=True)
 
 
 def _launch_line(script: Path) -> str:

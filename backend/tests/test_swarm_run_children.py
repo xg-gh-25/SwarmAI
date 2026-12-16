@@ -352,14 +352,6 @@ def test_another_version_of_a_frozen_brain_is_not_put_where_the_run_uses_it(lead
     _child_dispatch(rev, wp="W2")
     leads[RUN] = swarm_run.Lead(RUN, "Lib", LEAD, "completed", "reflect")
     asyncio.run(swarm_out.dispatch_spec("hive3", "t", "Lib", "x", "y", **plain))
-    # pick_hive leaves the held Hives out, and says so when nothing else is left
-    hives = [{"id": "i1", "name": "a", "status": "running", "reachable": True, "saturated": False,
-              "streaming": 0, "capable": True},
-             {"id": "i2", "name": "b", "status": "running", "reachable": True, "saturated": False,
-              "streaming": 3, "capable": True}]
-    assert swarm_out.pick_hive(hives, exclude=frozenset({"i1"}))[0] == "b"
-    with pytest.raises(swarm_out.SwarmOutError, match="holds this Brain"):
-        swarm_out.pick_hive(hives, exclude=frozenset({"i1", "i2"}))
 
 
 def test_an_ended_runs_freeze_is_dropped(leads, env, monkeypatch, tmp_path):

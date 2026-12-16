@@ -5,8 +5,6 @@ identified in the bugfix spec. They are designed to FAIL on the current
 unfixed code, confirming that the bugs exist.
 
 Bug conditions tested:
-- C1: vm_stat memory inflation (inactive pages included in available)
-- C1b: compute_max_tabs accuracy (inflated available → wrong tab count)
 - C2: wrapper FD leak on crash path (_crash_to_cold_async skips __aexit__)
 - C3: slot race condition (concurrent _acquire_slot exceeds max_tabs)
 
@@ -24,108 +22,6 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-
-# ---------------------------------------------------------------------------
-# C1 — vm_stat memory inflation
-# ---------------------------------------------------------------------------
-
-VM_STAT_OUTPUT = """\
-Mach Virtual Memory Statistics: (page size of 16384 bytes)
-Pages free:                               12800.
-Pages active:                            500000.
-Pages inactive:                          576000.
-Pages speculative:                         3200.
-Pages throttled:                              0.
-Pages wired down:                        200000.
-Pages purgeable:                          10000.
-Pages stored in compressor:              100000.
-"""
-
-TOTAL_MEM = 36 * 1024**3  # 36 GB
-
-
-def _make_subprocess_side_effect():
-    """Return a side_effect function that handles both vm_stat and sysctl calls."""
-    def side_effect(cmd, **kwargs):
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        if cmd == ["vm_stat"]:
-            mock_result.stdout = VM_STAT_OUTPUT
-        elif cmd == ["sysctl", "-n", "hw.memsize"]:
-            mock_result.stdout = str(TOTAL_MEM)
-        else:
-            mock_result.stdout = ""
-        return mock_result
-    return side_effect
-
-
-class TestC1VmStatMemoryInflation:
-    """C1: vm_stat available memory should exclude inactive pages.
-
-    Bug: _read_memory_macos_fallback() includes inactive pages in available,
-    inflating the reading by ~9GB. Correct behavior: available = free + speculative.
-
-    Validates: Requirements 1.1, 2.1
-    """
-
-    @patch("core.resource_monitor._HAS_PSUTIL", False)
-    @patch("core.resource_monitor.subprocess.run")
-    def test_available_memory_excludes_full_inactive(self, mock_run):
-        """Used memory = active + wired only (not inactive/compressed/purgeable)."""
-        mock_run.side_effect = _make_subprocess_side_effect()
-
-        from core.resource_monitor import ResourceMonitor
-        monitor = ResourceMonitor()
-        mem = monitor._read_memory_macos_fallback()
-
-        page_size = 16384
-        expected_active = 500000 * page_size   # from VM_STAT_OUTPUT
-        expected_wired = 200000 * page_size
-        expected_used = expected_active + expected_wired
-
-        # Used should be active + wired only (~10.7GB)
-        # NOT total - (free + spec) which would be ~35.6GB
-        # NOT total - (free + spec + inactive) which was the old inflated value
-        assert abs(mem.used - expected_used) < 50 * 1024 * 1024, (
-            f"Used memory should be ~{expected_used / (1024**3):.1f}GB "
-            f"(active + wired), got {mem.used / (1024**3):.1f}GB."
-        )
-
-
-# ---------------------------------------------------------------------------
-# C1b — compute_max_tabs accuracy
-# ---------------------------------------------------------------------------
-
-class TestC1bComputeMaxTabsAccuracy:
-    """C1b: compute_max_tabs uses active+wired for used, matching Activity Monitor.
-
-    With active=500K pages + wired=200K pages = ~10.7GB used on 36GB machine,
-    that's ~29% used (active+wired).  But effective_used = total - available
-    where available = free + speculative + inactive = ~9GB, so
-    effective_used ≈ 27GB.  Headroom = 36864×0.9 - 27612 = 5566MB.
-    max_tabs = min(ceiling=4, 5566/1200) = min(4, 4) = 4.
-
-    Validates: Requirements 1.2, 2.2
-    """
-
-    @patch("core.resource_monitor._HAS_PSUTIL", False)
-    @patch("core.resource_monitor.subprocess.run")
-    def test_max_tabs_with_accurate_memory(self, mock_run):
-        """compute_max_tabs uses effective_used (total-available), not used (active+wired)."""
-        mock_run.side_effect = _make_subprocess_side_effect()
-
-        from core.resource_monitor import ResourceMonitor
-        monitor = ResourceMonitor()
-        max_tabs = monitor.compute_max_tabs()
-
-        # vm_stat: available = free+spec+inactive = ~9GB
-        # effective_used = 36GB - 9GB = 27GB → headroom = 5.6GB
-        # raw = 5566/1200 = 4 → result = min(4, 4) = 4
-        assert max_tabs == 4, (
-            f"compute_max_tabs() should return 4 with vm_stat fallback "
-            f"(effective_used ≈ 27GB, headroom ≈ 5.6GB), got {max_tabs}"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -280,7 +176,6 @@ class TestP1PsutilPathPreservation:
     Validates: Requirements 3.1
     """
 
-    @patch("core.resource_monitor._HAS_PSUTIL", True)
     @patch("core.resource_monitor.psutil")
     def test_psutil_path_returns_exact_values(self, mock_psutil):
         """system_memory() should return psutil values when psutil is available."""
@@ -306,16 +201,15 @@ class TestP1PsutilPathPreservation:
 # ---------------------------------------------------------------------------
 
 class TestP2FallbackFailurePreservation:
-    """P2: When vm_stat fails, pessimistic fallback is returned.
+    """P2: When the memory read fails, pessimistic values are returned.
 
     Validates: Requirements 3.2
     """
 
-    @patch("core.resource_monitor._HAS_PSUTIL", False)
-    @patch("core.resource_monitor.subprocess.run")
-    def test_fallback_returns_pessimistic_values(self, mock_run):
-        """system_memory() should return 16GB/1600MB/90% on vm_stat failure."""
-        mock_run.side_effect = Exception("vm_stat not found")
+    @patch("core.resource_monitor.psutil")
+    def test_fallback_returns_pessimistic_values(self, mock_psutil):
+        """system_memory() should return 16GB/1600MB/90% when the read fails."""
+        mock_psutil.virtual_memory.side_effect = Exception("memory read failed")
 
         from core.resource_monitor import ResourceMonitor
         monitor = ResourceMonitor()

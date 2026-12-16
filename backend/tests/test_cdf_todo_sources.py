@@ -130,7 +130,7 @@ def test_the_host_review_records_no_todo(cdf_env, tmp_path, monkeypatch, model) 
     assert out["units"] == 0 and out["invalid"] == 1 and _s7_inbox() == []
 
 
-def test_the_worker_review_records_two_todos_of_its_own_words(cdf_env, tmp_path, monkeypatch, model) -> None:
+def test_the_worker_review_records_the_todos_of_its_own_words(cdf_env, tmp_path, monkeypatch, model) -> None:
     from core.ingestion.sources import s7_review
     monkeypatch.setattr("core.app_role.is_worker", lambda: True)
     assert "todo" in s7_review.allowed_kinds()
@@ -143,8 +143,8 @@ def test_the_worker_review_records_two_todos_of_its_own_words(cdf_env, tmp_path,
              todo(title="Third later", evidence=["r1"])]
     out = s7_review.review_session(SESSION, sdk_session_id=sdk, watermark=None,
                                    runner=_todo_runner(units))
-    assert [p["title"] for p in _s7_inbox()] == ["First later", "Second later"]
-    assert out["units"] == 2 and out["invalid"] == 2
+    assert [p["title"] for p in _s7_inbox()] == ["First later", "Second later", "Third later"]
+    assert out["units"] == 3 and out["invalid"] == 1
     from core.ingestion.store import connect_ro
     conn = connect_ro()
     try:
@@ -153,11 +153,7 @@ def test_the_worker_review_records_two_todos_of_its_own_words(cdf_env, tmp_path,
             for i in json.loads(r[0] or "[]")]
     finally:
         conn.close()
-    assert sorted(reasons) == ["todo_cap", "todo_without_own_words"]
-    # a later review of the same session counts what the earlier ones recorded
-    again = s7_review.review_session(SESSION, sdk_session_id=sdk, watermark=None,
-                                     runner=_todo_runner([todo(title="Fourth later", evidence=["r1"])]))
-    assert again["units"] == 0 and len(_s7_inbox()) == 2
+    assert reasons == ["todo_without_own_words"]
 
 
 def test_the_hive_takes_a_todo_from_a_run_or_a_review_only(cdf_env) -> None:

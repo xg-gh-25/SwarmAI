@@ -19,6 +19,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from core.code_intel.tests.conftest import nodes_by_file
 
 
 def _git_repo(path: Path) -> Path:
@@ -285,7 +286,7 @@ def test_a_root_swapped_while_it_is_parsed_is_not_written(env, tmp_path, monkeyp
     g = GraphStore(tmp_path / "g.db")
     try:
         res = rebuild(g, env["repo"], head=None)
-        assert res.empty and g.get_nodes_by_file("m.py") == []
+        assert res.empty and nodes_by_file(g, "m.py") == []
     finally:
         g.close()
 

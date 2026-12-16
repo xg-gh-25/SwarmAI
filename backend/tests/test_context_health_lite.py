@@ -81,36 +81,15 @@ class TestContextHealthLiteMatchesSources:
 
     def test_token_block_matches_builder_when_workspace_present(self, client, monkeypatch):
         """AC3: token_block equals build_context_token_block output (same total_tokens)."""
-        from core.initialization_manager import initialization_manager
-        ws = initialization_manager.get_cached_workspace_path()
-        if not ws:
-            pytest.skip("no workspace resolved in this environment")
-        from pathlib import Path
+        from config import get_swarmws
         from core.context_brain import build_context_token_block
-        expected = build_context_token_block(Path(ws) / ".context")
+        expected = build_context_token_block(get_swarmws() / ".context")
         body = client.get(LITE).json()
         assert body["token_block"] is not None
         assert body["token_block"]["total_tokens"] == expected["total_tokens"]
         assert len(body["token_block"]["per_file"]) == len(expected["per_file"])
 
 class TestContextHealthLiteFailSoft:
-    def test_no_workspace_returns_safe_defaults_not_500(self, client, monkeypatch):
-        """AC6: when the workspace can't be resolved, lite returns 200 with nulls/zeros."""
-        from core.initialization_manager import initialization_manager
-        monkeypatch.setattr(
-            initialization_manager, "get_cached_workspace_path", lambda: None
-        )
-        import core.north_star as N
-        monkeypatch.setattr(N, "measures_for_ui", lambda: None)
-        r = client.get(LITE)
-        assert r.status_code == 200
-        body = r.json()
-        assert body == {
-            "token_block": None,
-            "governance_pending_count": 0,
-            "north_star": None,
-        }
-
     def test_builder_error_fails_soft_to_null_not_500(self, client, monkeypatch):
         """AC6: if build_context_token_block raises, token_block is null and status is 200."""
         import routers.eval as eval_mod

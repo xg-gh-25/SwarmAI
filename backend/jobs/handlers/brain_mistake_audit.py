@@ -695,7 +695,7 @@ def run_brain_mistake_audit(config: dict | None = None, *, ask: Callable[[str, d
         conn.close()
     if ask.failures:
         # no report: the month's report on disk (if any) stays; an expired sign-in is retried
-        # by the scheduler on its next tick, any other failure by the circuit breaker
+        # by the scheduler on its next tick, any other failure at the job's next scheduled run
         first = ask.failures[0]
         auth = any(_is_auth_error(e) for e in ask.failures)
         return {"status": "auth_failed" if auth else "failed",

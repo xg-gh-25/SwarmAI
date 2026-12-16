@@ -16,7 +16,8 @@ Section names + ID prefixes track the current 7-type knowledge ontology in
 memory_index.py: Principles→PRI and COE Registry→COE are Permanent; Decisions→DEC,
 Guidelines→GUI, Pitfalls→PIT, Models→MOD, Processes→PRC are Active; Open Threads→OT
 always loaded. The older Recent Context / Key Decisions / Lessons Learned sections
-are no longer scanned — see PERMANENT_SECTIONS / ACTIVE_SECTIONS.
+are no longer scanned — see ddd_entry_lifecycle.MEMORY_PERMANENT_SECTIONS /
+MEMORY_ACTIVE_SECTIONS.
 """
 
 import textwrap

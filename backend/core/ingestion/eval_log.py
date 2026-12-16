@@ -142,7 +142,7 @@ def export(conn: sqlite3.Connection, since: str, until: str | None = None) -> It
         if item.get("status") != "withdrawn" or str(item.get("actor") or "user") != "user":
             continue
         # its own stage: a person's verdict on a written unit, never sampled as a judge
-        # outcome (scripts/cdf_batch_eval keeps it out of precision and recall)
+        # outcome
         yield {"stage": "withdrawn", "origin": "withdrawn", "label": "user_withdrawn",
                "unit_id": item.get("unit_id") or item.get("redact_anchor"), "at": row["created_at"],
                "source": item.get("source") or "-", "state": "withdrawn",

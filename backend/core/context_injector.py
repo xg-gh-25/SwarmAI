@@ -10,9 +10,11 @@ The checkpoint gives the new agent a full picture of what was happening;
 the enrichment layers provide enough substance to continue naturally.
 Budget is model-aware and generous (150K for 1M models).
 
-**Stability contract**: if any extraction fails, the module falls back
-to the legacy raw-history injection.  Every extraction helper is
-wrapped in its own try/except — one failure never cascades to another.
+**Stability contract**: every extraction helper is wrapped in its own
+try/except — one failure never cascades to another.  A failure outside the
+helpers ends the build with no resume context (logged at ERROR); it never
+falls back to raw history.  When the structured build is merely empty, the
+legacy raw-history injection is used.
 
 Public API (unchanged):
 - ``build_resume_context(app_session_id, ...)`` → str
@@ -92,6 +94,14 @@ _LEGACY_PREAMBLE = (
 )
 
 _TRUNCATION_NOTE = "[Earlier messages truncated to fit token budget]"
+
+
+def _not_shown_line(n: int, noun: str, nouns: str, earlier: bool = True) -> str:
+    """The line naming the units of one resume layer that did not fit its budget
+    (they are left out whole, never shown in part — AGENT R23). ``earlier=False``
+    when none of the layer's units is shown (the newest one is among those left out)."""
+    return (f"({n} {'earlier ' if earlier else ''}{noun if n == 1 else nouns} not shown "
+            "here, so that each one shown stays whole.)")
 
 
 # ─── Message helpers (shared by both paths) ──────────────────────────
@@ -249,9 +259,7 @@ def _find_last_user_text(messages: list[dict]) -> str:
             if msg.get("role") == "user":
                 text = _extract_text_from_content(msg.get("content"))
                 if text:
-                    # Cap at 4000 chars — preserves full task descriptions
-                    # including structured data like tables and checklists.
-                    return text[:4000]
+                    return text  # whole: a message is shown whole or not at all
         return ""
     except Exception:
         return ""
@@ -516,17 +524,18 @@ def _count_user_turns(messages: list[dict]) -> int:
 
 def _extract_assistant_conclusions(
     messages: list[dict], max_blocks: int = 100, char_budget: int = 0,
-    block_trunc: int = 1500, exclude_ids: set[int] | frozenset = frozenset(),
+    exclude_ids: set[int] | frozenset = frozenset(),
+    not_shown: list[int] | None = None,
 ) -> list[str]:
     """Extract the text of the last N assistant messages (non-tool).
 
     These contain the agent's analysis, conclusions, and recommendations —
     the substance that the resumed agent needs to continue.
-    Each block capped at ``block_trunc`` chars (floor 1500).
-
-    Elastic caps (run_6d5f60dd): ``char_budget`` (when >0) governs collection —
-    stop once accumulated chars reach it. ``max_blocks`` is a high secondary
-    safety cap so it never binds before the char budget.
+    Each message is taken whole, newest first, while it fits what is left of
+    ``char_budget`` (when >0); the first one that does not fit ends the walk
+    (``recall_filter.take_whole``). ``max_blocks`` is a high secondary count
+    cap. When ``not_shown`` is given, the length of every message left out is
+    appended to it, so the caller can name them.
 
     ``exclude_ids`` holds ``id()`` of messages already shown verbatim in the
     Recent Conversation layer (see ``_format_recent_turns(included_ids=...)``).
@@ -537,6 +546,7 @@ def _extract_assistant_conclusions(
     try:
         conclusions: list[str] = []
         accumulated = 0
+        full = False
         for msg in reversed(messages):
             if msg.get("role") != "assistant":
                 continue
@@ -545,13 +555,14 @@ def _extract_assistant_conclusions(
             text = _extract_text_from_content(msg.get("content"))
             if not text:
                 continue
-            block = text[:block_trunc]
-            conclusions.append(block)
-            accumulated += len(block)
-            if len(conclusions) >= max_blocks:
-                break
-            if char_budget > 0 and accumulated >= char_budget:
-                break
+            if (full or len(conclusions) >= max_blocks
+                    or (char_budget > 0 and accumulated + len(text) > char_budget)):
+                full = True
+                if not_shown is not None:
+                    not_shown.append(len(text))
+                continue
+            conclusions.append(text)
+            accumulated += len(text)
         conclusions.reverse()  # chronological order
         return conclusions
     except Exception:
@@ -713,7 +724,7 @@ def _merge_crash_checkpoint(checkpoint_path=None) -> str | None:
 
 def _extract_key_tool_results(
     messages: list[dict], max_results: int = 200,
-    char_budget: int = 0, item_trunc: int = 300,
+    char_budget: int = 0,
 ) -> str:
     """Extract detailed tool action summaries from ``tool_use.summary``.
 
@@ -727,18 +738,19 @@ def _extract_key_tool_results(
     what commands were run, what was edited — richer than the checkpoint's
     compact "Tool activity: Read×9, Bash×4" stat line.
 
-    Elastic caps (run_6d5f60dd): ``char_budget`` (when >0) governs collection
-    — stop once accumulated chars reach it — so a complex session fills more
-    of the token budget instead of being clipped at a fixed count. ``item_trunc``
-    is the per-summary truncation (floor 300, scales up with budget). ``max_results``
-    is a high secondary safety cap so it never binds before the char budget.
+    Elastic caps (run_6d5f60dd): each summary is taken whole, newest first,
+    while it fits what is left of ``char_budget`` (when >0); the first one that
+    does not fit ends the walk and the rest are counted in a line that names
+    them (``recall_filter.take_whole``). ``max_results`` is a high secondary
+    count cap.
     """
     HIGH_VALUE_TOOLS = {"Read", "Grep", "Bash", "Agent", "Edit", "Write"}
     MIN_SUMMARY_LEN = 15  # skip trivially short summaries
 
     try:
         results: list[str] = []
-        accumulated = 0  # chars collected, for char_budget early-exit
+        accumulated = 0  # chars collected, against char_budget
+        omitted = 0  # summaries left out whole (named below)
         seen_paths: set[str] = set()  # Deduplicate Read results by file path
         for msg in reversed(messages):
             content = msg.get("content")
@@ -771,26 +783,20 @@ def _extract_key_tool_results(
                     if not summary or len(summary) < MIN_SUMMARY_LEN:
                         continue
 
-                truncated = summary[:item_trunc]
-                if len(summary) > item_trunc:
-                    truncated += "..."
-                entry = f"  → {name}: {truncated}"
+                entry = f"  → {name}: {summary}"
+                if (omitted or len(results) >= max_results
+                        or (char_budget > 0 and accumulated + len(entry) > char_budget)):
+                    omitted += 1
+                    continue
                 results.append(entry)
                 accumulated += len(entry)
 
-                if len(results) >= max_results:
-                    break
-                if char_budget > 0 and accumulated >= char_budget:
-                    break
-            if len(results) >= max_results:
-                break
-            if char_budget > 0 and accumulated >= char_budget:
-                break
-
-        if not results:
+        if not results and not omitted:
             return ""
 
         results.reverse()  # chronological order
+        if omitted:
+            results.insert(0, _not_shown_line(omitted, "tool action", "tool actions"))
         return "### Key Tool Actions\n" + "\n\n".join(results)
     except Exception:
         logger.debug("Key tool actions extraction failed", exc_info=True)
@@ -800,14 +806,16 @@ def _extract_key_tool_results(
 def _trim_to_budget(
     sections: dict[str, str], token_budget: int
 ) -> dict[str, str]:
-    """Trim assembled sections to fit within token budget.
+    """Leave whole sections out until the rest fits the token budget.
 
-    Trim priority (first to go → last to go):
+    A section is shown whole or left out whole, never cut (AGENT R23); the
+    caller names the ones left out. Order (first to go → last to go):
     1. tool_results
     2. recent_turns
     3. uncommitted
     4. conclusions
-    NEVER trim: checkpoint (files, git, directives, last request)
+    5. compaction_summary
+    NEVER left out: checkpoint (files, git, directives, last request)
 
     Estimates tokens at 4 chars/token.
     """
@@ -819,8 +827,8 @@ def _trim_to_budget(
         if total_chars <= budget_chars:
             return result
 
-        # Trim in priority order. uncommitted is included (Gate-1 finding 2) so
-        # it is governed by the budget instead of bypassing it; it trims after
+        # Leave out in priority order. uncommitted is included (Gate-1 finding 2)
+        # so it is governed by the budget instead of bypassing it; it goes after
         # recent_turns (more disposable than conclusions, less than raw turns).
         # compaction_summary goes last: it is the only record of the span before
         # a compaction, and it is small (one summary, ~3-4K tokens).
@@ -832,21 +840,8 @@ def _trim_to_budget(
             val = result.get(key, "")
             if not val:
                 continue
-            excess = total_chars - budget_chars
-            val_chars = len(val)
-            if val_chars <= excess:
-                # Remove entirely
-                result[key] = ""
-                total_chars -= val_chars
-            else:
-                # Truncate at last newline boundary to avoid garbled content
-                keep = val_chars - excess
-                cut_point = val.rfind('\n', 0, keep)
-                if cut_point > 0:
-                    result[key] = val[:cut_point] + "\n[trimmed to fit budget]"
-                else:
-                    result[key] = val[:keep] + "\n[trimmed to fit budget]"
-                total_chars = budget_chars
+            result[key] = ""
+            total_chars -= len(val)
 
         return result
     except Exception:
@@ -879,7 +874,8 @@ def _compaction_section(row: dict | None) -> str:
 
 # ─── Checkpoint assembly ─────────────────────────────────────────────
 
-def _build_checkpoint(messages: list[dict], directives_char_budget: int = 0) -> str:
+def _build_checkpoint(messages: list[dict], directives_char_budget: int = 0,
+                      request_char_budget: int = 0) -> str:
     """Build a structured task checkpoint from raw messages.
 
     Pure mechanical extraction — no LLM calls.  Each section is
@@ -887,6 +883,8 @@ def _build_checkpoint(messages: list[dict], directives_char_budget: int = 0) -> 
 
     ``directives_char_budget`` bounds the user-directives sub-section (the
     checkpoint is UNtrimmable, so this layer must self-limit — Gate-1 finding 2).
+    ``request_char_budget`` (when >0) is the most the last request may take: a
+    longer one is named with its length instead, never shown in part.
 
     Returns empty string only if all extractions fail.
     """
@@ -894,7 +892,11 @@ def _build_checkpoint(messages: list[dict], directives_char_budget: int = 0) -> 
 
     # 1. Last user request (= the task)
     last_request = _find_last_user_text(messages)
-    if last_request:
+    if last_request and request_char_budget and len(last_request) > request_char_budget:
+        sections.append(
+            f"**Last request:** (the last user message, {len(last_request)} characters, "
+            "is not shown here, so that it stays whole.)")
+    elif last_request:
         sections.append(f"**Last request:** {last_request}")
 
     # 2. Session stats
@@ -972,16 +974,18 @@ def _format_recent_turns(
     When ``included_ids`` is given, the ``id()`` of every message that made it
     into the output is added to it, so the conclusions layer can skip them.
 
-    4K per message preserves detailed assistant reasoning, code snippets,
-    and multi-paragraph analyses.  First principle: the resumed agent should
+    Every message is shown whole, with its reasoning, code snippets and
+    multi-paragraph analyses.  First principle: the resumed agent should
     feel like it was there.
 
     Elastic caps (run_6d5f60dd): ``recent_chars`` (when >0) is this layer's
-    explicit char budget from ``_compute_layer_caps`` — collect newest-first
-    until accumulated chars reach it. Falls back to 60% of ``budget_chars``
-    (legacy behaviour) when ``recent_chars`` is 0. ``max_turns`` is a high
-    secondary safety cap. The in-loop early-break is PRESERVED (Gate-1
-    finding 4) — we never format-all-then-trim.
+    explicit char budget from ``_compute_layer_caps`` — messages are taken
+    whole, newest first, while they fit what is left of it; the first one that
+    does not fit ends the walk, and the messages left out are counted in a line
+    that names them (``recall_filter.take_whole``). Falls back to 60% of
+    ``budget_chars`` (legacy behaviour) when ``recent_chars`` is 0.
+    ``max_turns`` is a high secondary count cap. Messages after the stop are
+    counted, never formatted.
     """
     try:
         filtered = _filter_tool_only_messages(messages)
@@ -1004,24 +1008,29 @@ def _format_recent_turns(
         # direction now that max_turns is a high cap, not the recency selector.)
         formatted: list[str] = []
         accumulated = 0
-        for msg in reversed(recent):
+        omitted = len(filtered) - len(recent)  # older than the max_turns window
+        newest_first = list(reversed(recent))
+        for i, msg in enumerate(newest_first):
             text = _format_message(msg)
-            if text is not None:
-                # Cap each message at 4000 chars — preserves reasoning
-                if len(text) > 4000:
-                    text = text[:3997] + "..."
-                formatted.append(text)
-                accumulated += len(text)
-                if included_ids is not None:
-                    included_ids.add(id(msg))
-                # Stop collecting once we have enough for the budget
-                if size_limit and accumulated >= size_limit:
-                    break
+            if text is None:
+                continue
+            if size_limit and accumulated + len(text) > size_limit:
+                # this one and every older one that would have been shown
+                omitted += 1 + sum(1 for m in newest_first[i + 1:]
+                                   if _format_message(m) is not None)
+                break
+            formatted.append(text)
+            accumulated += len(text)
+            if included_ids is not None:
+                included_ids.add(id(msg))
 
-        if not formatted:
+        if not formatted and not omitted:
             return ""
 
         formatted.reverse()  # restore chronological order for display
+        if omitted:
+            formatted.insert(0, _not_shown_line(omitted, "message", "messages",
+                                                earlier=bool(formatted)))
         return "### Recent Conversation\n" + "\n\n".join(formatted)
     except Exception:
         logger.debug("Recent turns formatting failed", exc_info=True)
@@ -1055,10 +1064,10 @@ def _compute_resume_budget(
 
 
 # Per-layer char-budget shares of the total token budget (run_6d5f60dd).
-# These sum to 0.85 — deliberately < 1.0 so the UNTRIMMABLE checkpoint base
-# + uncommitted git state (Gate-1 finding 2) have ~15% headroom before the
-# final clamp engages. Larger shares would push checkpoint+layers past the
-# budget on every large session. recent_turns dominates (it carries the
+# These sum to 0.85 — deliberately < 1.0 so the checkpoint (never left out)
+# + uncommitted git state (Gate-1 finding 2) have ~15% headroom before
+# _trim_to_budget leaves a whole section out. Larger shares would push
+# checkpoint+layers past the budget on every large session. recent_turns dominates (it carries the
 # actual conversational substance), tool_results next, then the smaller
 # conclusions/directives layers.
 _LAYER_SHARES = {
@@ -1067,13 +1076,6 @@ _LAYER_SHARES = {
     "conclusions_chars": 0.10,
     "directives_chars": 0.05,
 }
-# Per-ITEM truncation floor — today's value, NEVER regress below it even on a
-# tiny (channel) budget (Gate-1 finding 3: the floor is per-ITEM, not a
-# per-layer aggregate; a per-layer floor = today's max would blow the 32K
-# channel). Scales UP with budget so a large session keeps more of each
-# tool-result summary.
-_TOOL_ITEM_TRUNC_FLOOR = 300
-_TOOL_ITEM_TRUNC_MAX = 4_000
 
 
 def _compute_layer_caps(token_budget: int) -> dict[str, int]:
@@ -1084,51 +1086,21 @@ def _compute_layer_caps(token_budget: int) -> dict[str, int]:
     that capped a 972-message session at ~6K tokens even with a 150K budget
     (~4% utilisation). These caps make each layer's size a pure function of
     the budget — complex sessions fill toward the budget, simple stay lean,
-    channel (32K) stays small — while ``_trim_to_budget`` + the final clamp
-    remain the hard safety bound.
+    channel (32K) stays small — while ``_trim_to_budget`` remains the bound on
+    the whole (it leaves whole sections out, never cuts one).
 
-    Returns a dict of char budgets per layer + the per-item tool truncation:
+    Returns a dict of char budgets per layer:
     ``recent_chars``, ``tool_results_chars``, ``conclusions_chars``,
-    ``directives_chars``, ``tool_item_trunc``.
+    ``directives_chars``.
 
     Monotonic in ``token_budget`` (larger budget → larger caps), so channel
     < 200K-model < 1M-model automatically.
     """
     budget_chars = max(0, token_budget) * 4  # ~4 chars per token
-    caps = {
+    return {
         key: int(budget_chars * share)
         for key, share in _LAYER_SHARES.items()
     }
-    # Per-item tool-summary truncation: floor 300 (today), scales up with the
-    # tool_results layer budget, capped so a single summary can't dominate.
-    caps["tool_item_trunc"] = max(
-        _TOOL_ITEM_TRUNC_FLOOR,
-        min(_TOOL_ITEM_TRUNC_MAX, caps["tool_results_chars"] // 12),
-    )
-    return caps
-
-
-_CLAMP_MARKER = "\n[resume context clamped to budget]"
-
-
-def _hard_clamp(text: str, max_chars: int) -> tuple[str, bool]:
-    """Inviolable backstop: bound ``text`` to ``max_chars`` chars INCLUSIVE of
-    the clamp marker (Gate-2 finding 7 — the marker length is reserved before
-    slicing so the returned string is never longer than ``max_chars``).
-
-    Cuts on the last newline before the body limit (clean section boundary);
-    falls back to a hard cut for a single giant line. Returns
-    ``(clamped_text, did_clamp)`` — ``did_clamp`` False (text unchanged) when
-    already within budget. Guarantee: ``len(out) <= max_chars`` always, for
-    any ``max_chars >= len(_CLAMP_MARKER)``.
-    """
-    if len(text) <= max_chars:
-        return text, False
-    body_limit = max(0, max_chars - len(_CLAMP_MARKER))
-    cut = text.rfind("\n", 0, body_limit)
-    if cut <= 0:
-        cut = body_limit
-    return text[:cut] + _CLAMP_MARKER, True
 
 
 # ─── Legacy assembly (kept for backward compat + fallback) ───────────
@@ -1184,51 +1156,6 @@ _RESUME_CACHE_MAX = 10  # 10 sessions × ~600KB ≈ 6MB max (was 50 = 30MB)
 _resume_cache: OrderedDict[str, tuple[int, str]] = OrderedDict()
 
 
-# ─── Resume-context observability counters (R1: fail-loud not fail-hard) ──
-# Every build_resume_context() outcome bumps a DISTINCT key here. The whole
-# point: a data-loss EXCEPTION (failed_exception) must never be conflated with
-# a legitimate-empty result (empty_*). All four used to return "" identically —
-# silent data loss masquerading as "no context to inject". This counter makes
-# the failure observable + distinguishable WITHOUT changing the return contract
-# (still str, empty-string semantics preserved — startup is never blocked).
-# Mirrors _resume_cache: module-level, advisory (never gates control flow).
-# int += under the GIL is atomic for these single-op increments.
-_resume_stats: dict[str, int] = {
-    "cache_hit": 0,
-    "enriched_success": 0,
-    "legacy_success": 0,
-    "empty_no_session": 0,
-    "empty_no_messages": 0,
-    "empty_legacy": 0,
-    "failed_exception": 0,
-    # Enrichment helpers (checkpoint/conclusions/tool-results/git) raised and we
-    # fell back to legacy raw-history. NOT a clean build — the rich context was
-    # LOST and silently degraded. Distinct from failed_exception (loses
-    # everything) and enriched_success (clean build). Without this key a degraded
-    # build is indistinguishable from a clean one — the same conflation R1 fixes
-    # at the top level, one layer down (adversarial MED, run_fe0122b5).
-    "enrichment_degraded": 0,
-}
-
-
-def get_resume_stats() -> dict[str, int]:
-    """Return a COPY of the resume-context outcome counters (observability).
-
-    Backend can grep/expose these to tell "resume produced no context because
-    there was nothing to inject" (empty_*) apart from "resume FAILED and we lost
-    the context" (failed_exception) — the distinction the silent "" hid.
-    """
-    return dict(_resume_stats)
-
-
-def reset_resume_stats() -> None:
-    """Zero all counters. Used for test isolation (no daemon caller — counters
-    are cumulative over process lifetime; Python ints are arbitrary-precision so
-    unbounded growth is not an overflow/memory risk)."""
-    for k in _resume_stats:
-        _resume_stats[k] = 0
-
-
 # ─── Public API ──────────────────────────────────────────────────────
 
 async def build_resume_context(
@@ -1246,15 +1173,18 @@ async def build_resume_context(
     1. **Structured checkpoint** (~5-10K) — task state, files, git activity,
        user directives, crash checkpoint merge.
     2. **Uncommitted state** (~500) — ``git status --short`` + diff stat.
-    3. **Assistant conclusions** (~5-8K) — last 5 assistant text blocks.
-    4. **Key tool results** (~5-15K) — truncated output from Read/Grep/Bash.
-    5. **Recent conversation** (~20-60K) — last 30 turn pairs × 4K chars.
+    3. **Assistant conclusions** (~5-8K) — whole assistant text blocks from
+       before the recent window.
+    4. **Key tool results** (~5-15K) — whole action summaries from Read/Grep/Bash.
+    5. **Recent conversation** (~20-60K) — the newest whole messages.
     6. **Compaction summary** (~3-4K) — the record of the span before a compaction.
 
-    Budget is model-aware and generous (150K for 1M models).
-    Trimming priority: tool_results → recent_turns → uncommitted → conclusions →
-    compaction_summary (see ``trim_order``). Only the checkpoint is never trimmed;
-    a final hard clamp bounds the assembled total.
+    Budget is model-aware and generous (150K for 1M models). No unit is cut:
+    each layer takes whole units newest first within its share and names the
+    ones that did not fit; if the whole still exceeds the budget, sections are
+    left out whole in the order tool_results → recent_turns → uncommitted →
+    conclusions → compaction_summary (see ``trim_order``) and named. Only the
+    checkpoint is never left out.
 
     Falls back to legacy raw-history injection if the structured path
     produces nothing.
@@ -1277,7 +1207,6 @@ async def build_resume_context(
     max_messages = max_messages if max_messages is not None else auto_max
     db_fetch_limit = db_fetch_limit if db_fetch_limit is not None else auto_fetch
     if app_session_id is None:
-        _resume_stats["empty_no_session"] += 1
         return ""
 
     try:
@@ -1293,7 +1222,6 @@ async def build_resume_context(
         cached = _resume_cache.get(app_session_id)
         if cached and cached[0] == cache_key:
             _resume_cache.move_to_end(app_session_id)  # LRU touch
-            _resume_stats["cache_hit"] += 1
             logger.info("Resume context cache hit: session=%s count=%d",
                         app_session_id[:12], msg_count)
             return cached[1]
@@ -1303,73 +1231,66 @@ async def build_resume_context(
         )
 
         if not raw_messages:
-            _resume_stats["empty_no_messages"] += 1
             logger.info("Resume context skipped: no messages for session %s",
                         app_session_id)
             return ""
 
-        # ── Try enriched structured checkpoint + layers ──────────
-        checkpoint = ""
+        # ── Enriched structured checkpoint + layers ──────────────
+        # An exception here is not caught on its own: it ends the build in the
+        # handler below (ERROR log, no resume context), never in a raw-history
+        # stand-in for the context it lost.
         conclusions_text = ""
-        tool_results_text = ""
-        recent = ""
-        uncommitted = ""
-        try:
-            budget_chars = token_budget * 4  # ~4 chars per token
-            # Elastic per-layer char budgets (run_6d5f60dd): each layer fills
-            # toward its share of the budget instead of a fixed item count, so a
-            # complex session uses the generous budget while a simple one stays
-            # lean. _trim_to_budget + the final clamp remain the hard bound.
-            layer_caps = _compute_layer_caps(token_budget)
-            checkpoint = _build_checkpoint(
-                raw_messages,
-                directives_char_budget=layer_caps["directives_chars"],
-            )
-            in_recent: set[int] = set()
-            recent = _format_recent_turns(
-                raw_messages, budget_chars=budget_chars,
-                recent_chars=layer_caps["recent_chars"],
-                included_ids=in_recent,
-            )
+        budget_chars = token_budget * 4  # ~4 chars per token
+        # Elastic per-layer char budgets (run_6d5f60dd): each layer fills
+        # toward its share of the budget instead of a fixed item count, so a
+        # complex session uses the generous budget while a simple one stays
+        # lean. _trim_to_budget remains the bound on the whole.
+        layer_caps = _compute_layer_caps(token_budget)
+        checkpoint = _build_checkpoint(
+            raw_messages,
+            directives_char_budget=layer_caps["directives_chars"],
+            request_char_budget=layer_caps["recent_chars"],
+        )
+        in_recent: set[int] = set()
+        recent = _format_recent_turns(
+            raw_messages, budget_chars=budget_chars,
+            recent_chars=layer_caps["recent_chars"],
+            included_ids=in_recent,
+        )
 
-            # Enrichment layer: assistant conclusions — only from messages NOT
-            # already in Recent Conversation, so the layer extends coverage
-            # backwards instead of duplicating the tail. (_trim_to_budget can
-            # still trim recent_turns afterwards, but real builds sit far below
-            # budget: 140 enriched builds in the daemon log, ~42-47K of 150K
-            # tokens, zero clamps — so an excluded message is not later lost.)
-            conclusions = _extract_assistant_conclusions(
-                raw_messages, char_budget=layer_caps["conclusions_chars"],
-                exclude_ids=in_recent,
-            )
-            if conclusions:
-                conclusion_lines = "\n\n".join(
-                    f"**[{i+1}]** {c}" for i, c in enumerate(conclusions)
-                )
-                conclusions_text = f"### Assistant Conclusions\n{conclusion_lines}"
+        # Enrichment layer: assistant conclusions — only from messages NOT
+        # already in Recent Conversation, so the layer extends coverage
+        # backwards instead of duplicating the tail. (_trim_to_budget can
+        # still leave recent_turns out afterwards, but real builds sit far below
+        # budget: 140 enriched builds in the daemon log, ~42-47K of 150K
+        # tokens — so an excluded message is not later lost.)
+        conclusions_not_shown: list[int] = []
+        conclusions = _extract_assistant_conclusions(
+            raw_messages, char_budget=layer_caps["conclusions_chars"],
+            exclude_ids=in_recent, not_shown=conclusions_not_shown,
+        )
+        if conclusions or conclusions_not_shown:
+            conclusion_lines = [
+                f"**[{i+1}]** {c}" for i, c in enumerate(conclusions)
+            ]
+            if conclusions_not_shown:
+                conclusion_lines.insert(0, _not_shown_line(
+                    len(conclusions_not_shown), "assistant message",
+                    "assistant messages"))
+            conclusions_text = ("### Assistant Conclusions\n"
+                                + "\n\n".join(conclusion_lines))
 
-            # Enrichment layer: key tool results
-            tool_results_text = _extract_key_tool_results(
-                raw_messages,
-                char_budget=layer_caps["tool_results_chars"],
-                item_trunc=layer_caps["tool_item_trunc"],
-            )
+        # Enrichment layer: key tool results
+        tool_results_text = _extract_key_tool_results(
+            raw_messages,
+            char_budget=layer_caps["tool_results_chars"],
+        )
 
-            # Enrichment layer: uncommitted git state (async, with timeout)
-            # Use caller-provided working_directory; fall back to SwarmWS default
-            from jobs.paths import SWARMWS as _swarmws_ci
-            ws_dir = working_directory or str(_swarmws_ci)
-            uncommitted = await _extract_uncommitted_state(ws_dir)
-        except Exception:
-            # Enrichment failed → we'll fall through to legacy raw-history (or
-            # empty). Count it: a degraded build (rich context LOST) must be
-            # distinguishable from a clean enriched_success or a legitimate
-            # empty_legacy — else the conflation R1 fixes recurs here.
-            _resume_stats["enrichment_degraded"] += 1
-            logger.warning("Structured checkpoint extraction failed — resume "
-                           "context degraded to legacy raw-history (rich "
-                           "context lost for this session)",
-                           exc_info=True)
+        # Enrichment layer: uncommitted git state (async, with timeout)
+        # Use caller-provided working_directory; fall back to SwarmWS default
+        from jobs.paths import SWARMWS as _swarmws_ci
+        ws_dir = working_directory or str(_swarmws_ci)
+        uncommitted = await _extract_uncommitted_state(ws_dir)
 
         has_content = any([checkpoint, recent, conclusions_text,
                            tool_results_text, uncommitted])
@@ -1389,8 +1310,10 @@ async def build_resume_context(
                 "compaction_summary": _compaction_section(compaction),
             }
 
-            # Apply budget trimming
+            # Whole sections left out to fit the budget, then named below
             trimmed = _trim_to_budget(raw_sections, token_budget)
+            left_out = [v for k, v in raw_sections.items()
+                        if v and not trimmed.get(k)]
 
             parts = [_SECTION_HEADER, "", _CHECKPOINT_PREAMBLE]
             if trimmed.get("checkpoint"):
@@ -1413,25 +1336,25 @@ async def build_resume_context(
             if trimmed.get("recent_turns"):
                 parts.append("")
                 parts.append(trimmed["recent_turns"])
+            if left_out:
+                names = ", ".join(
+                    f"{v.split(chr(10), 1)[0].lstrip('# ')} ({len(v)} characters)"
+                    for v in left_out
+                )
+                parts.append("")
+                parts.append(
+                    f"({len(left_out)} resume section{'' if len(left_out) == 1 else 's'} "
+                    f"not shown here, so that each one shown stays whole: {names}.)"
+                )
+                logger.warning(
+                    "Resume context over budget (%d tok): left out whole: %s",
+                    token_budget, names,
+                )
 
             result = "\n".join(parts)
-
-            # Final hard clamp (Gate-1 finding 2): _trim_to_budget never trims
-            # the checkpoint, so checkpoint + uncommitted alone could exceed the
-            # budget. This is the inviolable backstop.
-            clamped_result, did_clamp = _hard_clamp(result, token_budget * 4)
-            if did_clamp:
-                result = clamped_result
-                _resume_stats["clamped"] = _resume_stats.get("clamped", 0) + 1
-                logger.warning(
-                    "Resume context hit hard clamp: %d > %d chars (budget=%d tok) "
-                    "— checkpoint+uncommitted dominate",
-                    len("\n".join(parts)), token_budget * 4, token_budget,
-                )
             _resume_cache[app_session_id] = (cache_key, result)
             if len(_resume_cache) > _RESUME_CACHE_MAX:
                 _resume_cache.popitem(last=False)  # evict oldest
-            _resume_stats["enriched_success"] += 1
             logger.info(
                 "Resume context built (enriched): checkpoint=%d "
                 "conclusions=%d tool_results=%d recent=%d "
@@ -1450,23 +1373,19 @@ async def build_resume_context(
             _resume_cache[app_session_id] = (cache_key, result)
             if len(_resume_cache) > _RESUME_CACHE_MAX:
                 _resume_cache.popitem(last=False)  # evict oldest
-            _resume_stats["legacy_success"] += 1
             logger.info(
                 "Resume context built (legacy fallback): ~%d tokens",
                 len(result) // 4,
             )
         else:
-            _resume_stats["empty_legacy"] += 1
             logger.info("Resume context skipped: no injectable messages")
         return result
 
     except Exception:
         # fail-LOUD (ERROR, not WARNING) + fail-SOFT (still return "" so the
-        # rule holds: context-load failure NEVER blocks agent startup). The counter is what makes this distinguishable from the
-        # legitimate-empty paths above — that conflation WAS the silent
-        # data-loss bug (R1). We return "" exactly as before; only the
-        # observability (ERROR log + failed_exception counter) is new.
-        _resume_stats["failed_exception"] += 1
+        # rule holds: context-load failure NEVER blocks agent startup). The ERROR
+        # log is what tells this data loss apart from the legitimate-empty paths
+        # above (R1).
         logger.error(
             "Resume context BUILD FAILED for session %s — context lost, "
             "session will resume with NO prior context (fail-soft). This is a "

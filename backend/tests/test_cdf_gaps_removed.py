@@ -118,8 +118,8 @@ def test_the_gap_close_code_is_gone() -> None:
     hits = []
     for path in [*BACKEND.glob("core/**/*.py"), *BACKEND.glob("routers/**/*.py"),
                  *BACKEND.glob("scripts/*.py")]:
-        if path.name in ("migrate_gaps_out_of_ddd.py", "migrate_followups_to_todos.py"):
-            continue            # the migrations read the old shape on purpose
+        if path.name == "migrate_gaps_out_of_ddd.py":
+            continue            # the migration reads the old shape on purpose
         if "brain_bootstrap" in path.parts:
             continue            # a new Brain's "no evidence yet" entries: no CDF gap (W11)
         text = path.read_text(encoding="utf-8")
@@ -226,7 +226,6 @@ _LIFECYCLE = (r"open gaps?\b|\(open gap\)|clos\w* (?:an? |the |its |every )?(?:o
     ("backend/core/ingestion/untrusted_fence.py", r"gap bullet"),
     ("backend/core/ingestion/store.py", r"stale gaps"),
     ("backend/core/recall_multi.py", r"\[x\]` done items skipped|done items left out"),
-    ("backend/scripts/cdf_replay_invalid.py", r"\bgaps?\b"),
     ("backend/core/ingestion/sources/s7_review.py", _LIFECYCLE + r"|\(gap\)|as gaps"),
     ("backend/core/ingestion/pipeline_v2.py", _LIFECYCLE),
     ("backend/core/ingestion/overrides.py", r"\bgaps?\b"),

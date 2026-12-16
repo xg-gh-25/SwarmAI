@@ -195,7 +195,6 @@ for _name in ("slack_bolt.App", "slack_sdk.web.base_client", "slack_sdk.socket_m
 # ---------------------------------------------------------------------------
 
 _BACKEND_JSON_DEFAULT = str(Path(get_app_data_dir()) / "backend.json")
-_backend_start_monotonic: float = 0.0  # set during lifespan startup
 
 # Unique boot identifier — changes on every process restart.
 # Tauri daemon watchdog compares this to detect silent restarts
@@ -208,9 +207,7 @@ def _resolve_sdk_version() -> str:
 
     Frozen-env-safe: PyInstaller strips dist-info, so importlib.metadata
     fails in production. The SDK ships a ``__version__`` attribute on the
-    package itself, which survives freezing. Fallback chain:
-    ``claude_agent_sdk.__version__`` → env ``CLAUDE_AGENT_SDK_VERSION`` →
-    literal ``"unknown"``. Never raises.
+    package itself, which survives freezing. Fallback: ``"unknown"``. Never raises.
     """
     try:
         import claude_agent_sdk
@@ -219,7 +216,7 @@ def _resolve_sdk_version() -> str:
             return str(v)
     except Exception:
         pass
-    return os.environ.get("CLAUDE_AGENT_SDK_VERSION") or "unknown"
+    return "unknown"
 
 
 def _resolve_cli_version() -> str:
@@ -852,7 +849,7 @@ async def _deferred_refresh_defaults(label: str) -> None:
             from core.mcp_config_loader import merge_catalog_template
             from utils.bundle_paths import get_resources_dir
 
-            ws_path = Path(initialization_manager.get_cached_workspace_path())
+            ws_path = get_swarmws()
             await migrate_if_needed(ws_path)
 
             # Also merge catalog template (adds new entries from product updates)
@@ -891,11 +888,8 @@ async def _set_aside_inherited_cognition() -> None:
     """A Hive that becomes a worker moves aside the cognition it wrote as a full SwarmAI
     (core/worker_reset: moved, never deleted; once, by its marker). Never raises."""
     try:
-        from core.initialization_manager import initialization_manager
         from core.worker_reset import set_aside
-        ws = initialization_manager.get_cached_workspace_path()
-        if ws:
-            await asyncio.to_thread(set_aside, Path(ws))
+        await asyncio.to_thread(set_aside, get_swarmws())
     except Exception:
         logger.exception("Worker Hive: setting aside inherited cognition failed")
 
@@ -1006,8 +1000,8 @@ def _prewarm_recall_body() -> None:
     two things a fresh startup query legitimately warms and that PERSIST across
     the fresh per-call connections recall opens:
       (a) the OS page cache of the session/library DB files, and
-      (b) the function-local deferred imports (sqlite_vec native lib,
-          RecallEngine/KnowledgeStore/SessionRecall) → sys.modules, process-wide.
+      (b) the function-local deferred imports (RecallEngine/KnowledgeStore/
+          SessionRecall) → sys.modules, process-wide.
     NOTE (Gate-1, verified vec_db.py:155 + session_recall.py:227): recall opens
     and CLOSES its connection per call, so this does NOT keep a warm connection —
     page-cache + import-cache are what survive, which is enough. This is a
@@ -1024,7 +1018,7 @@ def _prewarm_recall_body() -> None:
     try:
         from core import recall_multi
         recall_multi.recall_all(
-            "warmup", domains=("session", "library"), allow_embed=False,
+            "warmup", domains=("session", "library"),
         )
         logger.info("recall pre-warmed (session + library legs)")
     except Exception:
@@ -1110,10 +1104,7 @@ async def lifespan(app: FastAPI):
         from database import db as _db
         from core.swarm_workspace_manager import swarm_workspace_manager
         try:
-            workspace = await swarm_workspace_manager.ensure_default_workspace(_db)
-            initialization_manager._cached_workspace_path = (
-                swarm_workspace_manager.expand_path(workspace["file_path"])
-            )
+            await swarm_workspace_manager.ensure_default_workspace(_db)
             logger.info("Workspace filesystem verified on fast startup path")
         except Exception as e:
             logger.error("Failed to ensure workspace on fast startup: %s", e)
@@ -1348,12 +1339,9 @@ async def lifespan(app: FastAPI):
 
     # Generate permissions.json for user visibility
     try:
-        ws_path = getattr(initialization_manager, '_cached_workspace_path', None)
-        if ws_path:
-            _generate_permissions_json(Path(ws_path), dangerous_patterns)
-            logger.info("permissions.json generated at %s/.claude/settings/", ws_path)
-        else:
-            logger.warning("Workspace path not available — skipping permissions.json generation")
+        ws_path = get_swarmws()
+        _generate_permissions_json(ws_path, dangerous_patterns)
+        logger.info("permissions.json generated at %s/.claude/settings/", ws_path)
     except Exception as exc:
         logger.warning("Failed to generate permissions.json (non-critical): %s", exc)
 
@@ -1406,20 +1394,6 @@ async def lifespan(app: FastAPI):
     logger.info("SessionRouter architecture initialized")
     await session_registry.start_lifecycle()
     logger.info("LifecycleManager started at startup")
-
-    # Desktop prewarm pool (方案A, run_f107f442): warm a depth-2 pool of
-    # baseline-prompt subprocesses off the hot path so a new desktop tab's first
-    # message ADOPTS one (skipping the 8-14s cold __aenter__ handshake). Gated by
-    # SWARM_DESKTOP_PREWARM (default OFF) — a no-op when unset. Fire-and-forget,
-    # best-effort, never blocks startup (mirrors _prewarm_boto3/_prewarm_recall).
-    async def _prewarm_desktop_pool():
-        try:
-            router = session_registry.session_router
-            if router is not None:
-                await router.warm_desktop_pool(depth=2)
-        except Exception:
-            logger.debug("desktop pool pre-warm failed (non-critical)", exc_info=True)
-    asyncio.create_task(_prewarm_desktop_pool())
 
     # A Hive closes the turns its daemon's death left open (core/hive_boot), awaited
     # here: before the claimed messages are reopened and before the Swarm Out bridge
@@ -1500,8 +1474,6 @@ async def lifespan(app: FastAPI):
             logger.warning("Killed %d leftover claude process(es) at startup", startup_killed)
 
     # Write backend.json so Tauri (or other processes) can discover us
-    global _backend_start_monotonic
-    _backend_start_monotonic = time.monotonic()
     backend_port = _detect_backend_port()
     backend_mode = _detect_run_mode()
     _bjson_written = write_backend_json(port=backend_port, mode=backend_mode)
@@ -1632,7 +1604,7 @@ async def lifespan(app: FastAPI):
 
     async def _deferred_services_startup() -> None:
         try:
-            ws_path = initialization_manager.get_cached_workspace_path()
+            ws_path = str(get_swarmws())
             backend_port = _detect_backend_port()
             await _svc_mgr.start_all(ws_path, backend_port, owns_data_dir=_bjson_written)
         except Exception:
@@ -2026,12 +1998,8 @@ app = FastAPI(
 # Origin guard (who may change anything), so the two cannot drift (core/app_origins.py).
 # Production holds the Tauri origins only (or what CORS_ORIGINS sets); the dev UIs'
 # origins (Vite on 1420, 5173, CRA on 3000) only in dev mode (SWARMAI_DEV_ORIGINS=1,
-# SWARMAI_MODE=dev or settings.debug); https://$HIVE_DOMAIN when set. Never the daemon's
-# own origin.
-cors_origins = list(app_origins(
-    settings.cors_origins, dev=dev_mode(settings.debug),
-    hive_domain=os.environ.get("HIVE_DOMAIN", ""),
-))
+# SWARMAI_MODE=dev or settings.debug). Never the daemon's own origin.
+cors_origins = list(app_origins(settings.cors_origins, dev=dev_mode(settings.debug)))
 
 # Hive app-layer auth (defense-in-depth INNER layer). Pure-ASGI, mode-gated to
 # SWARMAI_MODE=hive; a no-op pass-through off-hive. Added BEFORE CORSMiddleware so
@@ -2343,27 +2311,13 @@ async def verify_native(path: str):
 
 
 def _verify_native_probe(path: str) -> dict:
-    import sqlite3
-    # path format: "sqlite_vec/vec0" (without .dylib suffix)
+    # path format: "<package>/<probe>"
     parts = path.split("/", 1)
-    if len(parts) == 2 and parts[0] == "sqlite_vec":
-        try:
-            import sqlite_vec
-            conn = sqlite3.connect(":memory:")
-            conn.enable_load_extension(True)
-            sqlite_vec.load(conn)
-            conn.enable_load_extension(False)
-            version = conn.execute("select vec_version()").fetchone()[0]
-            conn.close()
-            return {"loadable": True, "detail": f"sqlite-vec {version}"}
-        except Exception as e:
-            return {"loadable": False, "detail": str(e)}
     # tree_sitter/parse: a FUNCTIONAL AST probe, not a bare import. verify-import
     # only does __import__('tree_sitter'), which SUCCEEDS even when the AST path is
     # broken (run_2e46f2af: the old get_parser returned an old-ABI object whose
     # .parse(bytes) raised — import fine, parsing dead). So the real gate must
-    # construct a parser and confirm a node comes back — mirroring the sqlite_vec
-    # load-and-call probe above.
+    # construct a parser and confirm a node comes back.
     if len(parts) == 2 and parts[0] == "tree_sitter":
         try:
             import tree_sitter
@@ -2378,67 +2332,6 @@ def _verify_native_probe(path: str) -> dict:
         except Exception as e:
             return {"loadable": False, "detail": f"tree-sitter AST non-functional: {e}"}
     return {"loadable": False, "detail": f"unknown native extension: {path}"}
-
-
-@app.get("/api/system/capabilities")
-async def get_capabilities():
-    """Report all capability flags for this binary. Shows dev/prod divergence at a glance.
-
-    Intentionally NOT gated behind SWARMAI_VERIFY_BUILD — this endpoint
-    is always available for runtime diagnostics (e.g., Titus reports a
-    broken feature → curl capabilities to see what's degraded). The
-    verify-import/verify-data/verify-native endpoints are gated because
-    they accept arbitrary input; this one has no parameters.
-    """
-    caps = {}
-
-    # sqlite_vec
-    try:
-        from core.vec_db import VEC_AVAILABLE
-        caps["sqlite_vec"] = VEC_AVAILABLE
-    except ImportError:
-        caps["sqlite_vec"] = False
-
-    # psutil
-    try:
-        import psutil  # noqa: F401
-        caps["psutil"] = True
-    except ImportError:
-        caps["psutil"] = False
-
-    # Slack
-    try:
-        import slack_bolt  # noqa: F401
-        caps["slack_bolt"] = True
-    except ImportError:
-        caps["slack_bolt"] = False
-
-    # Key local modules
-    for mod in ["core.recall_engine", "core.manifest_loader", "core.ingestion.worker"]:
-        try:
-            __import__(mod)
-            caps[mod.split(".")[-1]] = True
-        except ImportError:
-            caps[mod.split(".")[-1]] = False
-
-    # Frozen mode
-    import sys as _sys
-    caps["frozen"] = getattr(_sys, "frozen", False)
-    caps["mode"] = os.environ.get("SWARMAI_MODE", "unknown")
-
-    return {"capabilities": caps}
-
-
-@app.get("/api/system/mode")
-async def get_system_mode():
-    """Return the backend's running mode (daemon or hive)."""
-    uptime = time.monotonic() - _backend_start_monotonic if _backend_start_monotonic else 0
-    return {
-        "mode": _detect_run_mode(),
-        "pid": os.getpid(),
-        "port": _detect_backend_port(),
-        "uptime_seconds": round(uptime, 1),
-    }
 
 
 # The current lifespan's shutdown steps (registered before it yields) and the one
@@ -2591,17 +2484,6 @@ async def shutdown(request: Request):
             background=BackgroundTask(_schedule_child_exit),
         )
     return {"status": "shutting_down"}
-
-
-@app.get("/")
-async def root():
-    """Root endpoint."""
-    return {
-        "name": settings.app_name,
-        "version": settings.app_version,
-        "docs": "/docs",
-        "health": "/health",
-    }
 
 
 if __name__ == "__main__":

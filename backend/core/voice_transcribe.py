@@ -11,7 +11,6 @@ Public API:
 
 import asyncio
 import logging
-import os
 import tempfile
 import time
 from pathlib import Path
@@ -45,8 +44,8 @@ NOT_AVAILABLE = ("ffmpeg is not available: SwarmAI installs it on first use and 
 # Transcribe streaming timeout — matches frontend's 60s Axios timeout
 TRANSCRIBE_TIMEOUT = 60
 
-# Default AWS region — override via TRANSCRIBE_REGION env var or parameter
-DEFAULT_REGION = os.environ.get("TRANSCRIBE_REGION", "us-east-1")
+# Default AWS region — override via the parameter
+DEFAULT_REGION = "us-east-1"
 
 
 class _TranscriptHandler(TranscriptResultStreamHandler):
@@ -168,7 +167,7 @@ async def _transcribe_with_streaming(
     Args:
         pcm_data: 16-bit signed LE PCM at 16kHz mono
         language: BCP-47 language code (default en-US)
-        region: AWS region (defaults to TRANSCRIBE_REGION env var or us-east-1)
+        region: AWS region (defaults to us-east-1)
 
     Returns:
         Transcribed text string
@@ -221,7 +220,7 @@ async def transcribe_audio(
     Args:
         audio_data: Raw audio bytes in any format supported by ffmpeg
         language: BCP-47 language code (default "en-US"). Pass "zh-CN" for Chinese.
-        region: AWS region (defaults to TRANSCRIBE_REGION env var or us-east-1)
+        region: AWS region (defaults to us-east-1)
 
     Returns:
         {"transcript": str, "language": str, "duration_ms": int}

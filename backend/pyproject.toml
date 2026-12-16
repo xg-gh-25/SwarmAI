@@ -28,8 +28,6 @@ dependencies = [
     "boto3>=1.44.7",
     # System monitoring
     "psutil>=5.9.0",
-    # Vector search for hybrid memory retrieval
-    "sqlite-vec>=0.1.6",
     # Utilities
     "pyyaml>=6.0.0",
     "anyio>=4.0.0",

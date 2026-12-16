@@ -2,7 +2,6 @@
 
 Acceptance criteria tested:
   AC2: Tauri discovers existing backend via backend.json + /health probe
-  AC3: GET /api/system/mode returns mode, pid, port
   AC5: Gateway sets Slack presence on start/stop
   AC6: backend.json written on startup, deleted on shutdown, stale PID detection
 
@@ -131,37 +130,6 @@ class TestBackendJsonLifecycle:
 
         data = read_backend_json(path=str(json_path))
         assert data is None
-
-
-# ---------------------------------------------------------------------------
-# AC3: /api/system/mode endpoint
-# ---------------------------------------------------------------------------
-
-
-class TestSystemModeEndpoint:
-    """GET /api/system/mode returns running mode info."""
-
-    @pytest.mark.asyncio
-    async def test_mode_endpoint_returns_mode(self):
-        """The /api/system/mode endpoint returns mode, pid, port."""
-        from main import get_system_mode
-
-        result = await get_system_mode()
-        assert "mode" in result
-        assert result["mode"] in ("daemon", "hive")
-        assert "pid" in result
-        assert "port" in result
-        assert isinstance(result["pid"], int)
-        assert isinstance(result["port"], int)
-
-    @pytest.mark.asyncio
-    async def test_mode_endpoint_includes_uptime(self):
-        """The mode endpoint includes uptime_seconds."""
-        from main import get_system_mode
-
-        result = await get_system_mode()
-        assert "uptime_seconds" in result
-        assert result["uptime_seconds"] >= 0
 
 
 # ---------------------------------------------------------------------------

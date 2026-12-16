@@ -25,7 +25,7 @@ no ref and no write.
 - ``state(checkout)`` — {branch, sha, dirty} of a checkout; raises ShipError
 - ``resolve(checkout, ref)`` — the commit a ref or sha names in the checkout; raises ShipError
 - ``contains(checkout, sha, branch)`` — whether the commit is in the branch's history
-- ``pack(checkout, url, branch, sha, full=False, pinned=False)`` — (bundle path or None,
+- ``pack(checkout, url, branch, sha, pinned=False)`` — (bundle path or None,
   base or None, bytes)
 """
 from __future__ import annotations
@@ -158,10 +158,9 @@ def _tracking_base(checkout: Path, url: str, branch: str, sha: str,
 
 
 def pack(checkout: Path, url: str, branch: str, sha: str,
-         full: bool = False, timeout: float = GIT_TIMEOUT_S,
+         timeout: float = GIT_TIMEOUT_S,
          pinned: bool = False) -> tuple[Optional[Path], Optional[str], int]:
-    """A bundle whose ``HEAD`` is ``sha``: thin (``base..sha``) unless ``full`` or there is
-    no base. ``(None, sha, 0)`` when the remote has ``sha`` already (nothing to send). The
+    """A bundle whose ``HEAD`` is ``sha``: thin (``base..sha``) unless there is no base. ``(None, sha, 0)`` when the remote has ``sha`` already (nothing to send). The
     caller removes the file. Raises ShipError, also when HEAD moved off ``sha`` (unless
     ``pinned``: then ``sha`` is the commit asked for, whatever HEAD is; see the module doc).
     ``timeout``: how long its git calls may run in all (a dispatch passes what is left
@@ -171,7 +170,7 @@ def pack(checkout: Path, url: str, branch: str, sha: str,
 
     def left(cap: float = 60.0) -> float:
         return max(0.001, min(cap, end - time.monotonic()))
-    base = None if full else _tracking_base(checkout, url, branch, sha, left)
+    base = _tracking_base(checkout, url, branch, sha, left)
     if base == sha:
         return None, sha, 0
     fd, name = tempfile.mkstemp(prefix="swarm-repo-", suffix=".bundle")

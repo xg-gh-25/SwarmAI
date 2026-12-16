@@ -26,9 +26,9 @@ features:
 """
 
 
-def _event(repo, *, tree=TREE, n_fail=0, blocking=True):
+def _event(repo, *, tree=TREE, n_fail=0):
     return {"kind": "feature_checks", "payload": {"repo": repo, "code_tree": tree,
-                                                   "blocking": blocking, "n_fail": n_fail,
+                                                   "blocking": True, "n_fail": n_fail,
                                                    "n_rows": 2, "report_json": "{}"}}
 
 
@@ -46,9 +46,6 @@ def test_fm1_decides_from_recorded_facts(tmp_path, app_data):  # noqa: F811
     assert not ok and "1 reached feature walk(s) failed" in detail
     # facts for an older tree are not this tree's: nothing to refuse (TS-1 refuses that report)
     assert checks._feature_check(_ctx([_event("app", tree="b" * 40, n_fail=1)]))[0]
-    # the switch: listed only
-    ok, detail = checks._feature_check(_ctx([_event("app", n_fail=1, blocking=False)]))
-    assert ok and "listed only" in detail
     # no event (no map, nothing reached): nothing to refuse
     assert checks._feature_check(_ctx([]))[0]
 
@@ -72,16 +69,14 @@ def test_fm1_decides_from_recorded_facts(tmp_path, app_data):  # noqa: F811
                                line(key_r, "regular", "pass", tree="c" * 40),     # older tree
                                line(key_r, "regular", "pass", run="run_other")])  # other run
     facts = pipeline.facts(project_dir=None, project="B", repo="app", root=root, base=base,
-                           code_tree=TREE, run_id="run_x", changed=["site/index.html"],
-                           blocking=True)
+                           code_tree=TREE, run_id="run_x", changed=["site/index.html"])
     rows = {r["project"]: r for r in facts["rows"]}
     assert rows["regular"]["result"] == "fail" and not rows["regular"]["pre_existing"]
     assert rows["compact"]["pre_existing"] is True
     assert [r["project"] for r in pipeline.failures(facts)] == ["regular"]
     # a reached feature with no line at this tree is listed as missing, never failed
     none_here = pipeline.facts(project_dir=None, project="B", repo="app", root=root, base=base,
-                               code_tree="d" * 40, run_id="run_x", changed=["site/index.html"],
-                               blocking=True)
+                               code_tree="d" * 40, run_id="run_x", changed=["site/index.html"])
     assert none_here["rows"] == [] and none_here["missing"][0]["feature"] == "title-a1"
     assert pipeline.failures(none_here) == []
 
@@ -136,7 +131,7 @@ def test_report_and_view_feature_checks(tmp_path, app_data):  # noqa: F811
     facts = pipeline.facts(project_dir=None, project="B", repo="app", root=root, base=base,
                            code_tree=tree, run_id="run_x",
                            changed=[".swarmai/features/specs/title.spec.ts",
-                                    ".swarmai/features/features.yaml"], blocking=True)
+                                    ".swarmai/features/features.yaml"])
     changes = {(c["change"], c["line"]) for c in facts["changed_expectations"]}
     assert any(c == "-" and "toHaveText('Hello')" in line for c, line in changes)
     assert any(c == "+" and "toHaveText('Hi')" in line for c, line in changes)
@@ -182,10 +177,6 @@ def test_fm1_refuses_unreplayed_and_undecided():
     # facts not decided (the run made the folder invalid, or they could not be computed)
     ok, detail = checks._feature_check(_ctx([_payload(error_blocks=True, error="bad key x")]))
     assert not ok and "could not be decided" in detail and "bad key x" in detail
-    # the switch lists both
-    ok, detail = checks._feature_check(_ctx([_payload(n_unreplayed=1, error_blocks=True,
-                                                      blocking=False)]))
-    assert ok and "listed only" in detail
     # a record from before these fields: nothing new to refuse
     assert checks._feature_check(_ctx([_payload()]))[0]
     # a folder this SwarmAI cannot read and the run did not break: passes, and says so
@@ -199,7 +190,7 @@ def test_facts_folder_error_blocks_only_when_the_run_changed_it(tmp_path, app_da
     fy = root / ".swarmai/features/features.yaml"
     fy.write_text(fy.read_text() + "unknown_key: 1\n")
     common = dict(project_dir=None, project="B", repo="app", root=root, base=base,
-                  code_tree=TREE, run_id="run_x", blocking=True)
+                  code_tree=TREE, run_id="run_x")
     mine = pipeline.facts(changed=[".swarmai/features/features.yaml"], **common)
     assert mine["error"] and mine["error_blocks"] is True
     theirs = pipeline.facts(changed=["site/index.html"], **common)
@@ -215,7 +206,7 @@ def test_facts_a_newer_schema_is_listed_even_when_the_run_changed_the_folder(tmp
     fy = root / ".swarmai/features/features.yaml"
     fy.write_text(re.sub(r"(?m)^schema: *\d+", "schema: 999", fy.read_text()))
     common = dict(project_dir=None, project="B", repo="app", root=root, base=base,
-                  code_tree=TREE, run_id="run_x", blocking=True)
+                  code_tree=TREE, run_id="run_x")
     mine = pipeline.facts(changed=[".swarmai/features/features.yaml"], **common)
     assert "newer than this SwarmAI reads" in mine["error"] and mine["error_blocks"] is False
 
@@ -247,8 +238,7 @@ def test_brain_folder_changes_reach_and_are_listed(tmp_path, app_data):  # noqa:
     base = git(root, "rev-parse", "HEAD")
     assert pipeline.brain_folder_changes(folder, since) == ["specs/title.spec.ts"]
     facts = pipeline.facts(project_dir=project_dir, project="B", repo="app", root=root,
-                           base=base, code_tree=TREE, run_id="run_x", changed=[],
-                           blocking=True, since=since)
+                           base=base, code_tree=TREE, run_id="run_x", changed=[], since=since)
     assert facts["mode"] == "brain" and facts["reached"] == ["title-a1"]
     assert facts["changed_expectations"][0]["file"] == "specs/title.spec.ts"
     assert pipeline.unreplayed(facts), "an edited walk not replayed keeps TEST red"

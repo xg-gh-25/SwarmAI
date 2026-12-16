@@ -47,39 +47,6 @@ class ValidationException(AppException):
         self.fields = fields or []
 
 
-# Authentication Errors (401)
-class AuthException(AppException):
-    """Base class for authentication errors."""
-
-    code = "AUTH_ERROR"
-    message = "Authentication required"
-    status_code = 401
-    suggested_action = "Please log in and try again"
-
-
-class TokenMissingException(AuthException):
-    """Raised when no authentication token is provided."""
-
-    code = "AUTH_TOKEN_MISSING"
-    message = "Authentication token is required"
-
-
-class TokenInvalidException(AuthException):
-    """Raised when the token is invalid."""
-
-    code = "AUTH_TOKEN_INVALID"
-    message = "Invalid authentication token"
-    suggested_action = "Please log in again"
-
-
-class TokenExpiredException(AuthException):
-    """Raised when the token has expired."""
-
-    code = "AUTH_TOKEN_EXPIRED"
-    message = "Authentication token has expired"
-    suggested_action = "Please refresh your token or log in again"
-
-
 # Not Found Errors (404)
 class NotFoundException(AppException):
     """Base class for not found errors."""
@@ -112,13 +79,6 @@ class ConflictException(AppException):
     message = "The request conflicts with the current state"
     status_code = 409
     suggested_action = "Please refresh and try again"
-
-
-class DuplicateException(ConflictException):
-    """Raised when trying to create a duplicate resource."""
-
-    code = "DUPLICATE_RESOURCE"
-    message = "A resource with this identifier already exists"
 
 
 # Rate Limit Errors (429)

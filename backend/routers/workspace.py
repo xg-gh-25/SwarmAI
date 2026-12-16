@@ -166,9 +166,9 @@ def get_workspace_root(agent_id: str, base_path: str | None = None) -> Path:
     permit ``~/.aws``. An allowlist (never a denylist of sensitive dirs) is used
     so a path we did not anticipate is denied by default, not allowed.
     """
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
 
-    workspace = Path(initialization_manager.get_cached_workspace_path())
+    workspace = get_swarmws()
     if base_path:
         workspace_resolved = workspace.resolve()
         requested = Path(base_path).resolve()

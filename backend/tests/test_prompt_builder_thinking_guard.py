@@ -171,3 +171,24 @@ async def test_arn_mapped_model_is_judged_by_its_name():
     )
     assert options.thinking == {"type": "adaptive"}
     assert options.effort == "high"
+
+
+@pytest.mark.asyncio
+async def test_a_channel_session_gets_the_same_turn_limit_and_effort():
+    """A channel session runs with the configured effort and the one default
+    max_turns, like any other session (no channel cap on either)."""
+    from core.session_healing import DEFAULT_MAX_TURNS
+    values = {"thinking_mode": "adaptive", "thinking_effort": "max"}
+    cfg = MagicMock()
+    cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
+    cfg.get_model = MagicMock(return_value="claude-opus-5-5")
+    pb = PromptBuilder(cfg)
+    options = await pb.build_options(
+        agent_config={"model": "claude-opus-5-5"},
+        enable_skills=False, enable_mcp=False, resume_session_id=None,
+        session_context={"sdk_session_id": "sid"},
+        channel_context={"channel_type": "slack", "is_owner": True, "chat_type": "im"},
+        editor_context=None, terminal_context=None, cached_system_prompt="CACHED",
+    )
+    assert options.max_turns == DEFAULT_MAX_TURNS
+    assert options.effort == "max"

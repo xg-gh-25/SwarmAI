@@ -2,7 +2,7 @@
 Swarm Job Scheduler — Core Engine
 
 Product-level scheduler that evaluates and executes due jobs.
-Can be triggered by launchd (hourly), backend startup, or API call.
+Runs in-process in the backend (main.py's scheduler loop), or from the CLI below.
 
 Usage (standalone CLI — backwards compatible):
     python -m backend.jobs.scheduler               # Normal run
@@ -18,11 +18,11 @@ import json
 import logging
 import sys
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import yaml
 
-from .models import Feed, FeedType, Job, JobSafety, SchedulerDefaults, SchedulerState
+from .models import Feed, FeedType, Job, JobSafety, SchedulerState
 from .executor import FILE_WRITE_TOOLS, execute_job, _FAILURE_ALERT_THRESHOLD
 from .cron_utils import is_cron_due
 from .paths import (
@@ -263,10 +263,9 @@ def save_state_reconciled(
 def emit_event_atomic(event_name: str, data: dict | None = None) -> str:
     """Atomically emit an event into state without clobbering other fields.
 
-    Unlike emit_event() which operates on an in-memory state object,
-    this function does a targeted load→append→save cycle under the shared
-    state lock. Use this from hooks and external callers that don't own the
-    full scheduler state.
+    Events are consumed by jobs with schedule "on:<event_name>". This does a
+    targeted load→append→save cycle under the shared state lock, so hooks and
+    external callers that don't own the full scheduler state can emit safely.
 
     This prevents the race condition where a hook loads stale state (with
     old job statuses) and saves it back, overwriting the scheduler's
@@ -302,36 +301,6 @@ def emit_event_atomic(event_name: str, data: dict | None = None) -> str:
 _MAX_PENDING_EVENTS = 50  # Cap to prevent unbounded queue growth
 
 
-def emit_event(state: SchedulerState, event_name: str, data: dict | None = None) -> str:
-    """Emit an event into the scheduler's pending event queue.
-
-    Events are consumed by jobs with schedule "on:<event_name>".
-    Returns the event_id for tracking.
-
-    NOTE: Caller must handle load_state/save_state atomicity.
-    The append itself is safe (Python GIL), but the full
-    load→emit→save cycle is NOT atomic across processes/threads.
-    Hooks serialize via BackgroundHookExecutor, so in practice
-    concurrent corruption is unlikely but not impossible.
-    """
-    import uuid
-    event_id = str(uuid.uuid4())
-
-    # Cap queue size: evict oldest events when at capacity
-    if len(state.pending_events) >= _MAX_PENDING_EVENTS:
-        state.pending_events = state.pending_events[-(_MAX_PENDING_EVENTS // 2):]
-        logger.warning("Event queue at capacity — evicted oldest events")
-
-    state.pending_events.append({
-        "event_id": event_id,
-        "event_name": event_name,
-        "emitted_at": datetime.now(timezone.utc).isoformat(),
-        "data": data or {},
-    })
-    logger.info(f"Event emitted: {event_name} (id={event_id[:8]})")
-    return event_id
-
-
 def consume_events_for_job(state: SchedulerState, schedule: str) -> None:
     """Remove pending events that match a job's on:<event> schedule.
 
@@ -360,7 +329,8 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
     The dependent job is responsible for handling missing/partial data.
     The time-based gate (my_last_run >= dep_last_run) prevents re-running.
 
-    Skipped dependencies (circuit breaker, disabled) don't update last_run,
+    A failing job is not held back: it runs again at its next scheduled time.
+    Skipped dependencies (a gate declined the run) don't update last_run,
     so the dependent job correctly stays dormant until the dep actually executes.
     """
     if not job.enabled:
@@ -420,94 +390,8 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
         return False
 
 
-_BREAKER_THRESHOLD = 3
-_BREAKER_BASE_BACKOFF = timedelta(hours=1)
-_BREAKER_MAX_COOLDOWN = timedelta(hours=24)
-
-
-def circuit_breaker_backoff(consecutive_failures: int) -> timedelta:
-    """Half-open retry delay for a tripped breaker: 1h, 2h, 4h ... capped at 24h.
-
-    Measured from ``last_run`` (the last failed attempt). At the threshold (3)
-    the delay is 1h; each further failed half-open retry doubles it.
-    """
-    exponent = max(0, consecutive_failures - _BREAKER_THRESHOLD)
-    if exponent >= 5:  # 2**5 h = 32h > cap; also avoids huge ints
-        return _BREAKER_MAX_COOLDOWN
-    return min(_BREAKER_BASE_BACKOFF * (2 ** exponent), _BREAKER_MAX_COOLDOWN)
-
-
-def check_circuit_breaker(job: Job, state: SchedulerState) -> bool:
-    """Skip jobs that have failed too many times consecutively.
-
-    Exponential half-open retry: once tripped (>= 3 failures), one retry is
-    allowed after ``circuit_breaker_backoff`` (1h, 2h, 4h ... ) since the last
-    failed run. The retry does NOT reset the streak — a success resets it in
-    _update_job_state, another failure bumps it and doubles the next wait.
-    After the 24h cap the breaker fully resets (counter + last_error) so
-    transient issues (network, auth, DNS, DB contention) recover without manual
-    state.json editing.
-    """
-    job_state = state.jobs.get(job.id)
-    if job_state and job_state.consecutive_failures >= _BREAKER_THRESHOLD:
-        if job_state.last_run:
-            # last_run may be naive (from datetime.now()) or aware (from
-            # tests / future code).  Normalize both sides to UTC-aware.
-            last = job_state.last_run
-            if last.tzinfo is None:
-                last = last.replace(tzinfo=timezone.utc)
-            cooldown = datetime.now(timezone.utc) - last
-            # Full reset is checked FIRST: a tripped job idle past the 24h cap
-            # resets regardless of streak length. Checking half-open first would
-            # let a 3..7-failure streak retry at 25h WITHOUT clearing the counter,
-            # so one more failure would re-trip at a longer backoff instead of
-            # starting clean (and the 24h-reset contract would only hold for >=8).
-            if cooldown > _BREAKER_MAX_COOLDOWN:
-                logger.info(
-                    f"Circuit breaker reset for '{job.id}' "
-                    f"(24h cooldown elapsed, was {job_state.consecutive_failures} failures)"
-                )
-                job_state.consecutive_failures = 0
-                # last_error must stay in lockstep with consecutive_failures
-                # everywhere (not just _update_job_state) — else a cooldown-reset
-                # job shows 0 failures but a stale error in 🔔 diagnostics.
-                job_state.last_error = None
-                return True
-            backoff = circuit_breaker_backoff(job_state.consecutive_failures)
-            if cooldown > backoff:
-                # Half-open: counter + last_error are left untouched (the streak
-                # is still live). The retry's own result goes through
-                # _update_job_state: success clears both, failure bumps the
-                # counter and stamps last_run, which re-trips the breaker with
-                # the next (doubled) backoff measured from that failure.
-                logger.info(
-                    f"Circuit breaker half-open for '{job.id}' "
-                    f"({job_state.consecutive_failures} failures, "
-                    f"{backoff} backoff elapsed) — allowing one retry"
-                )
-                return True
-        logger.warning(
-            f"Circuit breaker: skipping '{job.id}' "
-            f"({job_state.consecutive_failures} consecutive failures)"
-        )
-        return False
-    return True
-
-
-def load_defaults(config: dict) -> SchedulerDefaults:
-    """Parse scheduler defaults from config.yaml."""
-    raw = config.get("defaults", {})
-    try:
-        return SchedulerDefaults(**raw)
-    except Exception as e:
-        logger.warning(f"Invalid defaults in config, using built-in: {e}")
-        return SchedulerDefaults()
-
-
 def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
     """Main scheduler loop — evaluate and execute due jobs."""
-    config = load_config()
-    defaults = load_defaults(config)
     jobs = load_jobs()
     state = load_state()
 
@@ -526,7 +410,7 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
             sys.exit(1)
         logger.info(f"Force-running job: {job.id}")
         if not dry_run:
-            result = execute_job(job, state, defaults, all_job_ids)
+            result = execute_job(job, state, all_job_ids)
             logger.info(f"Result: {result.status} — {result.summary}")
             # Reconciled save preserves any events hooks emitted during the
             # forced run (this path doesn't consume events).
@@ -556,7 +440,7 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
     # Phase 1: Evaluate and execute time-based jobs
     due_jobs: list[Job] = []
     for job in time_based_jobs:
-        if is_job_due(job, state) and check_circuit_breaker(job, state):
+        if is_job_due(job, state):
             due_jobs.append(job)
 
     if due_jobs:
@@ -567,17 +451,17 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
             logger.info(f"[DRY RUN] Would execute: {job.id} ({job.type})")
         # Still check deps for dry-run visibility
         for job in dep_based_jobs:
-            if is_job_due(job, state) and check_circuit_breaker(job, state):
+            if is_job_due(job, state):
                 logger.info(f"[DRY RUN] Would execute (dep): {job.id} ({job.type})")
         # Check event-triggered jobs for dry-run visibility
         for job in event_based_jobs:
-            if is_job_due(job, state) and check_circuit_breaker(job, state):
+            if is_job_due(job, state):
                 logger.info(f"[DRY RUN] Would execute (event): {job.id} ({job.type})")
         return
 
     results = []
     for job in due_jobs:
-        result = execute_job(job, state, defaults, all_job_ids)
+        result = execute_job(job, state, all_job_ids)
         results.append(result)
         logger.info(f"  {job.id}: {result.status} — {result.summary}")
 
@@ -586,13 +470,13 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
     # dependency ran — not deferred to the next hourly tick.
     due_deps: list[Job] = []
     for job in dep_based_jobs:
-        if is_job_due(job, state) and check_circuit_breaker(job, state):
+        if is_job_due(job, state):
             due_deps.append(job)
 
     if due_deps:
         logger.info(f"{len(due_deps)} dependency jobs now due: {[j.id for j in due_deps]}")
         for job in due_deps:
-            result = execute_job(job, state, defaults, all_job_ids)
+            result = execute_job(job, state, all_job_ids)
             results.append(result)
             logger.info(f"  {job.id}: {result.status} — {result.summary}")
 
@@ -604,18 +488,19 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
     if event_based_jobs and state.pending_events:
         due_events: list[Job] = []
         for job in event_based_jobs:
-            if is_job_due(job, state) and check_circuit_breaker(job, state):
+            if is_job_due(job, state):
                 due_events.append(job)
 
         if due_events:
             logger.info(f"{len(due_events)} event jobs triggered: {[j.id for j in due_events]}")
             for job in due_events:
-                result = execute_job(job, state, defaults, all_job_ids)
+                result = execute_job(job, state, all_job_ids)
                 results.append(result)
                 logger.info(f"  {job.id}: {result.status} — {result.summary}")
-                # Only consume events on success — failed jobs should retry
-                # on next tick (circuit breaker handles repeated failures)
-                if result.status in ("success", "partial", "skipped"):
+                # The run consumes its events whatever it returned: a failed event
+                # job runs again at its next event, not on every hourly tick. Only
+                # an auth failure keeps them, for the bounded fast retry above.
+                if result.status != "auth_failed":
                     # Record IDs being consumed BEFORE removing them, so the
                     # reconciled save drops exactly these from disk.
                     event_name = job.schedule[3:] if job.schedule.startswith("on:") else None
@@ -668,7 +553,6 @@ def show_status() -> None:
     print(f"Swarm Job Scheduler — Status")
     print(f"{'='*60}")
     print(f"Monthly job spend: {_job_spend_text()}")
-    print(f"Monthly tokens used: {state.monthly_tokens_used} (legacy)")
     print()
 
     for job in jobs:
@@ -710,12 +594,17 @@ def list_jobs() -> None:
 
 
 def toggle_job(job_id: str, enabled: bool) -> None:
-    """Enable or disable a job in jobs.yaml or user-jobs.yaml."""
+    """Enable or disable a user job in user-jobs.yaml. System jobs are defined in code
+    (system_jobs.py), not in a file, so they cannot be toggled here."""
     action = "enable" if enabled else "disable"
 
-    for path in (JOBS_FILE, USER_JOBS_FILE):
-        if not path.exists():
-            continue
+    if job_id in SYSTEM_JOB_IDS:
+        print(f"Job '{job_id}' is a system job (defined in code); it cannot be {action}d here",
+              file=sys.stderr)
+        sys.exit(1)
+
+    path = USER_JOBS_FILE
+    if path.exists():
         with open(path) as f:
             data = yaml.safe_load(f) or {}
 
@@ -780,9 +669,6 @@ def validate_config() -> None:
         print("\n✅ All configuration valid")
 
 
-    # install_launchd removed — use install_scheduler.py instead
-
-
 def main():
     parser = argparse.ArgumentParser(description="Swarm Job Scheduler")
     parser.add_argument("--dry-run", action="store_true", help="Show what would run")
@@ -792,7 +678,6 @@ def main():
     parser.add_argument("--enable", type=str, metavar="JOB_ID", help="Enable a job")
     parser.add_argument("--disable", type=str, metavar="JOB_ID", help="Disable a job")
     parser.add_argument("--validate", action="store_true", help="Validate config and jobs")
-    parser.add_argument("--install", action="store_true", help="Generate and install launchd plist")
     args = parser.parse_args()
 
     if args.status:
@@ -805,9 +690,6 @@ def main():
         toggle_job(args.disable, False)
     elif args.validate:
         validate_config()
-    elif args.install:
-        from .install_scheduler import install
-        install()
     else:
         run_scheduler(dry_run=args.dry_run, force_job=args.run_now)
 

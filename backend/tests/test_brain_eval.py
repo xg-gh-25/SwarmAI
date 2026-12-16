@@ -102,7 +102,7 @@ def _id(ws, title):
     return next(u.id for u in ddd_units("P").units if title in u.text)
 
 
-def test_health_uses_the_persons_verdict_and_lists_weak_entries_still_in_force(ws):
+def test_health_uses_the_persons_verdict(ws):
     from core import brain_eval
     rows = [(f"cand-u{i}.unit", "DDD", "P", "useful", None) for i in range(8)]
     rows += [("cand-weak.unit", "DDD", "P", "useful", "weak"),         # the person overrides
@@ -114,9 +114,7 @@ def test_health_uses_the_persons_verdict_and_lists_weak_entries_still_in_force(w
     assert h["scored"] == 10
     assert h["counts"] == {"useful": 8, "weak": 1, "withdraw": 1}
     assert h["rate"] == 0.8
-    assert [(f["unit_id"], f["verdict"], f["by_person"], f["rel"]) for f in h["flagged"]] == [
-        ("cand-weak.unit", "weak", True, "Projects/P/2-understanding/TECH.md")]
-    assert h["flagged"][0]["line"] == 7
+    assert "flagged" not in h
 
 
 def test_too_few_scored_entries_give_no_rate(ws):

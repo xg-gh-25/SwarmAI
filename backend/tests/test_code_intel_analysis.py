@@ -111,9 +111,9 @@ def _real_graph(tmp_path: Path) -> tuple[GraphStore, Path]:
     (repo / "pkg" / "a.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
     (repo / "pkg" / "b.py").write_text(
         "from pkg.a import helper\n\ndef caller():\n    return helper()\n", encoding="utf-8")
-    from core.code_intel.parser import parse_repo
+    from core.code_intel.parser import parse_repo_with_coverage
     graph = GraphStore(tmp_path / "g.db")
-    graph.bulk_insert(parse_repo(repo), repo_root=repo)
+    graph.bulk_insert(parse_repo_with_coverage(repo).results, repo_root=repo)
     return graph, repo
 
 

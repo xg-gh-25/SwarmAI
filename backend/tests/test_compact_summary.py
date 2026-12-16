@@ -55,11 +55,11 @@ def test_extract_strips_leak_and_glitch_word():
     assert "core 跑" not in out
 
 
-def test_extract_unclosed_analysis_drops_the_rest_and_caps():
+def test_extract_unclosed_analysis_drops_the_rest_and_keeps_a_long_summary_whole():
     assert cs.extract_summary("<summary>x</summary><analysis>never closed") == "x"
     # Non-repetitive filler: a repeated word is (correctly) collapsed as a degenerate run.
-    big = cs.extract_summary("<summary>" + " ".join(f"w{i}" for i in range(12_000)) + "</summary>")
-    assert len(big) <= cs.MAX_SUMMARY_CHARS + 40 and big.endswith("[summary truncated]")
+    body = " ".join(f"w{i}" for i in range(12_000))
+    assert cs.extract_summary("<summary>" + body + "</summary>") == body
 
 
 # ── 2. transcript compact-summary record ────────────────────────────────────
@@ -475,39 +475,17 @@ async def test_manual_compact_persists_and_clears_the_fallback_flag():
     assert stored and stored[0][0] == "sess-cs" and stored[0][1]["summary"] == "manual S"
 
 
-# ── retention: compactions do not outlive their messages ───────────────────
-
 @pytest.mark.asyncio
-async def test_compactions_expire_with_the_messages_ttl_and_with_their_last_message(tmp_path):
-    from datetime import datetime, timedelta
-    from database.sqlite import SQLiteDatabase, SQLiteMessagesTable
-    db = SQLiteDatabase(str(tmp_path / "ttl.db"))
+async def test_deleting_a_sessions_messages_deletes_its_compactions(tmp_path):
+    """Messages are never deleted by age any more, so a compaction summary goes in the
+    same transaction as its session's messages, not in a later sweep."""
+    from database.sqlite import SQLiteDatabase
+    db = SQLiteDatabase(str(tmp_path / "del.db"))
     await db.initialize()
-    await db.messages.put({"session_id": "live", "role": "user", "content": [{"type": "text", "text": "q"}]})
-    old_at = (datetime.now() - timedelta(seconds=SQLiteMessagesTable.TTL_SECONDS + 3600)).isoformat()
-    recent = {**cs.build_record(None, "keep"), "created_at": datetime.now().isoformat()}
-    stale = {**cs.build_record(None, "past the TTL"), "created_at": old_at}
-    orphan = {**cs.build_record(None, "its messages are gone"), "created_at": datetime.now().isoformat()}
-    await db.insert_compaction("live", recent)
-    await db.insert_compaction("live", stale)
-    await db.insert_compaction("gone", orphan)
-    assert await db.cleanup_expired_compactions() == 2
-    assert [r["id"] for r in await db.list_compactions("live")] == [recent["id"]]
-    assert await db.list_compactions("gone") == []
-    assert await db.cleanup_expired_compactions() == 0  # idempotent
-
-
-@pytest.mark.asyncio
-async def test_maintenance_runs_compaction_cleanup_even_if_message_cleanup_fails():
-    from core.lifecycle_manager import LifecycleManager
-    mgr = LifecycleManager.__new__(LifecycleManager)
-    fake_db = MagicMock()
-    fake_db.cleanup_expired_messages = AsyncMock(side_effect=RuntimeError("locked"))
-    fake_db.cleanup_expired_compactions = AsyncMock(return_value=3)
-    with patch("database.db", fake_db):
-        await mgr._cleanup_expired_messages()  # must not raise
-    fake_db.cleanup_expired_compactions.assert_awaited_once()
-    fake_db.cleanup_expired_messages = AsyncMock(return_value=1)
-    fake_db.cleanup_expired_compactions = AsyncMock(side_effect=RuntimeError("no table"))
-    with patch("database.db", fake_db):
-        await mgr._cleanup_expired_messages()  # a compaction failure is contained too
+    await db.messages.put({"id": "m1", "session_id": "s1", "role": "user", "content": "[]",
+                           "created_at": "2026-12-15T10:00:00"})
+    await db.insert_compaction("s1", cs.build_record(None, "summary"))
+    await db.insert_compaction("s2", cs.build_record(None, "other"))
+    await db.messages.delete_by_session("s1")
+    assert await db.count_compactions("s1") == 0
+    assert await db.count_compactions("s2") == 1

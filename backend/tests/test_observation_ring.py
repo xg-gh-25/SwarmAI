@@ -178,21 +178,6 @@ class TestObservationRing:
         ring.pending_cleanup()
         assert "stale_id" not in ring._pending
 
-    def test_last_completed_returns_most_recent(self):
-        """last_completed returns the most recently completed observation."""
-        from core.observation_ring import ObservationRing
-
-        ring = ObservationRing()
-        ring.record_pre("t1", "Read", {"file_path": "/a.py"})
-        ring.record_post("t1", error=None)
-        ring.record_pre("t2", "Edit", {"file_path": "/b.py"})
-        ring.record_post("t2", error=None)
-        ring.record_pre("t3", "Bash", {"command": "ls"})  # NOT completed
-
-        last = ring.last_completed()
-        assert last is not None
-        assert last.tool_name == "Edit"
-
 
 # ── Observation Hooks tests ───────────────────────────────────────────────
 

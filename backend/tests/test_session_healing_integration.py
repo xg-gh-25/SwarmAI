@@ -36,7 +36,7 @@ class TestSessionUnitHealingWiring:
     def test_health_sensor_records_turn(self):
         """HealthSensor.record_turn should be callable from unit context."""
         unit = SessionUnit(session_id="test-123", agent_id="agent-1")
-        unit._health_sensor.record_turn(100.0, 1400, False)
+        unit._health_sensor.record_turn(1400, False)
         assert unit._health_sensor.turn_count == 1
 
 
@@ -55,7 +55,7 @@ class TestSelfHealTrigger:
 
         # 3 consecutive errors → error_cascade
         for _ in range(ERROR_CASCADE_THRESHOLD):
-            sensor.record_turn(100.0, 1400, True)
+            sensor.record_turn(1400, True)
 
         # Should trigger
         should, trigger = sensor.should_checkpoint()
@@ -71,9 +71,9 @@ class TestSelfHealTrigger:
         unit = SessionUnit(session_id="test-errors", agent_id="agent-1")
         sensor = unit._health_sensor
 
-        sensor.record_turn(100.0, 1400, True)
-        sensor.record_turn(100.0, 1400, True)
-        sensor.record_turn(100.0, 1400, True)
+        sensor.record_turn(1400, True)
+        sensor.record_turn(1400, True)
+        sensor.record_turn(1400, True)
 
         should, trigger = sensor.should_checkpoint()
         assert should is True
@@ -85,7 +85,7 @@ class TestSelfHealTrigger:
         sensor = unit._health_sensor
 
         for _ in range(50):
-            sensor.record_turn(100.0, 1500, False)
+            sensor.record_turn(1500, False)
 
         should, _ = sensor.should_checkpoint()
         assert should is False
@@ -101,7 +101,7 @@ class TestSelfHealExecution:
 
         # Force heal trigger (error_cascade — latency_degradation removed)
         for _ in range(ERROR_CASCADE_THRESHOLD):
-            unit._health_sensor.record_turn(100.0, 1400, True)
+            unit._health_sensor.record_turn(1400, True)
 
         # Mock _crash_to_cold_async
         unit._crash_to_cold_async = AsyncMock()
@@ -180,13 +180,13 @@ class TestNegativeHealCycle:
 
         # Phase 1: healthy
         for _ in range(10):
-            unit._health_sensor.record_turn(100.0, 1400, False)
+            unit._health_sensor.record_turn(1400, False)
         should, _ = unit._health_sensor.should_checkpoint()
         assert not should, "Should not trigger during healthy phase"
 
         # Phase 2: degrade (consecutive errors)
         for _ in range(ERROR_CASCADE_THRESHOLD):
-            unit._health_sensor.record_turn(300.0, 1800, True)
+            unit._health_sensor.record_turn(1800, True)
 
         # Phase 3: verify trigger
         should, trigger = unit._health_sensor.should_checkpoint()
@@ -212,11 +212,11 @@ class TestE2EHealCycle:
 
         # Phase 1: Record baseline turns
         for _ in range(10):
-            unit._health_sensor.record_turn(100.0, 1400, False)
+            unit._health_sensor.record_turn(1400, False)
 
         # Phase 2: Trigger degradation (error_cascade — latency_degradation removed)
         for _ in range(ERROR_CASCADE_THRESHOLD):
-            unit._health_sensor.record_turn(300.0, 1600, True)
+            unit._health_sensor.record_turn(1600, True)
 
         # Phase 3: Verify trigger fires
         should, trigger = unit._health_sensor.should_checkpoint()

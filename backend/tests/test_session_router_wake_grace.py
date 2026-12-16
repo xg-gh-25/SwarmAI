@@ -114,7 +114,7 @@ class TestWakeGraceProtection:
         mock_resource.invalidate_cache = MagicMock()
 
         with patch("core.resource_monitor.resource_monitor", mock_resource):
-            with patch.object(type(router), "_chat_alive_count",
+            with patch.object(type(router), "_user_chat_alive_count",
                               new_callable=lambda: property(lambda self: 3)):
                 with patch.object(type(router), "alive_count",
                                   new_callable=lambda: property(lambda self: 3)):
@@ -182,7 +182,7 @@ class TestWakeGraceProtection:
         mock_resource.invalidate_cache = MagicMock()
 
         with patch("core.resource_monitor.resource_monitor", mock_resource):
-            with patch.object(type(router), "_chat_alive_count",
+            with patch.object(type(router), "_user_chat_alive_count",
                               new_callable=lambda: property(lambda self: 3)):
                 with patch.object(type(router), "alive_count",
                                   new_callable=lambda: property(lambda self: 3)):
@@ -220,7 +220,7 @@ class TestWakeGraceProtection:
         mock_resource.invalidate_cache = MagicMock()
 
         with patch("core.resource_monitor.resource_monitor", mock_resource):
-            with patch.object(type(router), "_chat_alive_count",
+            with patch.object(type(router), "_user_chat_alive_count",
                               new_callable=lambda: property(lambda self: 3)):
                 with patch.object(type(router), "alive_count",
                                   new_callable=lambda: property(lambda self: 3)):
@@ -281,7 +281,7 @@ class TestWakeEvictsAtMostOnce:
         mock_resource.invalidate_cache = MagicMock()
 
         with patch("core.resource_monitor.resource_monitor", mock_resource):
-            with patch.object(type(router), "_chat_alive_count",
+            with patch.object(type(router), "_user_chat_alive_count",
                               new_callable=lambda: property(lambda self: 3)):
                 with patch.object(type(router), "alive_count",
                                   new_callable=lambda: property(lambda self: 3)):
@@ -320,7 +320,7 @@ class TestWakeEvictsAtMostOnce:
         with patch("core.resource_monitor.resource_monitor", mock_resource), \
                 patch.object(type(router), "_user_chat_alive_count",
                              new_callable=lambda: property(lambda self: 3)):
-            with patch.object(type(router), "_chat_alive_count",
+            with patch.object(type(router), "_user_chat_alive_count",
                               new_callable=lambda: property(lambda self: 3)):
                 with patch.object(type(router), "alive_count",
                                   new_callable=lambda: property(lambda self: 3)):
@@ -358,7 +358,7 @@ class TestWakeEvictsAtMostOnce:
         with patch("core.resource_monitor.resource_monitor", mock_resource), \
                 patch.object(type(router), "_user_chat_alive_count",
                              new_callable=lambda: property(lambda self: 3)):
-            with patch.object(type(router), "_chat_alive_count",
+            with patch.object(type(router), "_user_chat_alive_count",
                               new_callable=lambda: property(lambda self: 3)):
                 with patch.object(type(router), "alive_count",
                                   new_callable=lambda: property(lambda self: 3)):

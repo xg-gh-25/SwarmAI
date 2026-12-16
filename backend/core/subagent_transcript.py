@@ -118,14 +118,8 @@ def _literal(path: str) -> str:
 _READ_LINE = re.compile(r"^\s*(\d+)(?:\t|\u2192)", re.MULTILINE)
 
 
-def _result_text(content) -> str:
-    if isinstance(content, list):
-        return "\n".join(b.get("text", "") for b in content
-                         if isinstance(b, dict) and b.get("type") == "text")
-    return content if isinstance(content, str) else ""
-
-
-def _message_text(content) -> str:
+def _text(content) -> str:
+    """The text of a message's or a tool result's content (a string, or its text blocks)."""
     if isinstance(content, list):
         return "\n".join(b.get("text", "") for b in content
                          if isinstance(b, dict) and b.get("type") == "text")
@@ -167,10 +161,10 @@ def spawn_evidence(transcript_path: str, prompt_file: "str | None") -> "dict | N
                 msg = rec.get("message", rec)
                 content = msg.get("content") if isinstance(msg, dict) else None
                 if rec.get("type") == "user" and first is None:
-                    first = _message_text(content)
+                    first = _text(content)
                     continue
                 if rec.get("type") == "user":
-                    later = _message_text(content).strip()
+                    later = _text(content).strip()
                     if later and not later.startswith(_INTERRUPTED):
                         told = True
                 if not isinstance(content, list):
@@ -196,7 +190,7 @@ def spawn_evidence(transcript_path: str, prompt_file: "str | None") -> "dict | N
                         if b.get("tool_use_id") in pending:
                             read_ok = True
                         lines_read.update(int(m) for m in
-                                          _READ_LINE.findall(_result_text(b.get("content"))))
+                                          _READ_LINE.findall(_text(b.get("content"))))
         if first is None:
             return None
         variants = {first, first + "\n"}   # a host may drop the final newline

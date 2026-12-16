@@ -21,7 +21,6 @@ Key scenarios tested:
 """
 
 import contextlib
-import os
 import subprocess
 from unittest.mock import patch, MagicMock
 
@@ -131,13 +130,12 @@ class TestHealthEndpointVersionObservability:
             assert body["sdk_version"] == expected
 
     def test_sdk_version_fallback_to_unknown(self):
-        """_resolve_sdk_version returns 'unknown' (never raises) when both the
-        __version__ attribute and the env var are absent."""
+        """_resolve_sdk_version returns 'unknown' (never raises) when the
+        __version__ attribute is absent."""
         import main
         import claude_agent_sdk
         had_attr = hasattr(claude_agent_sdk, "__version__")
         saved = getattr(claude_agent_sdk, "__version__", None)
-        env_saved = os.environ.pop("CLAUDE_AGENT_SDK_VERSION", None)
         try:
             if had_attr:
                 del claude_agent_sdk.__version__
@@ -145,8 +143,6 @@ class TestHealthEndpointVersionObservability:
         finally:
             if had_attr:
                 claude_agent_sdk.__version__ = saved
-            if env_saved is not None:
-                os.environ["CLAUDE_AGENT_SDK_VERSION"] = env_saved
 
     def test_healthy_response_includes_cli_version(self, test_client):
         """cli_version must be present in the healthy response (the cached boot

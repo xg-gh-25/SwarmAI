@@ -26,17 +26,6 @@ from .agent_defaults import resolve_default_model
 logger = logging.getLogger(__name__)
 
 
-# Legacy status → new status mapping for backward compatibility
-# Requirements: 5.4
-_LEGACY_STATUS_MAP = {
-    "pending": "draft",
-    "running": "wip",
-    "failed": "blocked",
-}
-
-# All valid new statuses
-_VALID_STATUSES = {"draft", "wip", "blocked", "completed", "cancelled"}
-
 class TaskManager:
     """Manages background agent tasks that persist across frontend connections.
 
@@ -62,27 +51,6 @@ class TaskManager:
         self._max_buffer_size = 100
         # Buffer retention time after task completion (seconds)
         self._buffer_retention_seconds = 300  # 5 minutes
-
-    @staticmethod
-    def _map_legacy_status(status: str) -> str:
-        """Map legacy task status to new status values.
-
-        Provides backward compatibility by transparently converting:
-        - pending → draft
-        - running → wip
-        - failed → blocked
-
-        If the status is already a valid new status, it is returned as-is.
-
-        Args:
-            status: The status string (legacy or new).
-
-        Returns:
-            The mapped new status string.
-
-        Validates: Requirements 5.4
-        """
-        return _LEGACY_STATUS_MAP.get(status, status)
 
     async def _get_default_workspace_id(self) -> str:
         """Get the default workspace (SwarmWS) ID.
@@ -501,14 +469,8 @@ class TaskManager:
         return True
 
     async def get_task(self, task_id: str) -> Optional[dict]:
-        """Get task by ID, with legacy status mapping.
-
-        Validates: Requirements 5.4
-        """
-        task = await db.tasks.get(task_id)
-        if task and task.get("status"):
-            task["status"] = self._map_legacy_status(task["status"])
-        return task
+        """Get task by ID."""
+        return await db.tasks.get(task_id)
 
     async def list_tasks(
         self,
@@ -521,37 +483,28 @@ class TaskManager:
 
         Args:
             status: Filter by status.  Supports comma-separated values with
-                OR semantics (e.g. ``"wip,draft,blocked"``).  Legacy statuses
-                are mapped automatically per value.
+                OR semantics (e.g. ``"wip,draft,blocked"``).
             agent_id: Filter by agent ID.
             workspace_id: Filter by workspace ID.
             completed_after: ISO 8601 date string.  Return only tasks whose
                 ``completed_at`` is after this value.
 
         Returns:
-            List of task dicts with statuses mapped to new values.
+            List of task dicts.
 
         Validates: Requirements 5.1, 5.4, 5.7, 6.1, 6.4, 6.7
         """
-        # Split comma-separated statuses and map legacy values
-        mapped_statuses: Optional[list[str]] = None
+        # Split comma-separated statuses
+        statuses: Optional[list[str]] = None
         if status:
-            raw_statuses = [s.strip() for s in status.split(",") if s.strip()]
-            mapped_statuses = [self._map_legacy_status(s) for s in raw_statuses]
+            statuses = [s.strip() for s in status.split(",") if s.strip()]
 
-        tasks = await db.tasks.list_all(
-            statuses=mapped_statuses,
+        return await db.tasks.list_all(
+            statuses=statuses,
             agent_id=agent_id,
             workspace_id=workspace_id,
             completed_after=completed_after,
         )
-
-        # Map legacy statuses in returned results for backward compatibility
-        for task in tasks:
-            if task.get("status"):
-                task["status"] = self._map_legacy_status(task["status"])
-
-        return tasks
 
     async def delete_task(self, task_id: str) -> bool:
         """Delete a task (cancels if running).
@@ -579,10 +532,7 @@ class TaskManager:
 
     async def get_running_count(self) -> int:
         """Get count of running (wip) tasks."""
-        # Check both old and new status names for backward compatibility
-        wip_count = await db.tasks.count_by_status("wip")
-        running_count = await db.tasks.count_by_status("running")
-        return wip_count + running_count
+        return await db.tasks.count_by_status("wip")
 
 
 # Global instance

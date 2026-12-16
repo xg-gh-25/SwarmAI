@@ -234,10 +234,6 @@ def _script_name_re(repo: Path, changed: list[str]) -> "re.Pattern | None":
     return re.compile(r"(?<![\w.-])(?:" + "|".join(map(re.escape, scripts)) + r")\b")
 
 
-def _changed_modules(repo: Path, changed: list[str]) -> list[tuple[str, bool]]:
-    return [(m, pkg) for _, m, pkg in _changed_module_files(repo, changed)]
-
-
 class _Deps:
     """File-level backend-local import edges (memoized). Importing ``a.b.c`` depends on
     ``a/__init__.py``, ``a/b/__init__.py`` and ``a/b/c.py`` — whichever exist."""
@@ -267,23 +263,6 @@ class _Deps:
             out.discard(rel)
             self._edges[rel] = out
         return self._edges[rel]
-
-    def closure(self, roots) -> set[str]:
-        seen: set[str] = set()
-        stack = [r for r in roots if r]
-        while stack:
-            f = stack.pop()
-            if f in seen:
-                continue
-            seen.add(f)
-            if f.endswith(".py"):
-                stack.extend(self.deps(f) - seen)
-        return seen
-
-
-def import_closure(repo: Path, sgraph: dict[str, list[str]] | None, roots) -> set[str]:
-    """``roots`` plus every backend-local file they transitively import."""
-    return _Deps(repo, sgraph).closure(roots)
 
 
 def reverse_distances(repo: Path, sgraph: dict[str, list[str]], roots,
@@ -328,7 +307,6 @@ _SOURCE_SCAN_SUITES = (
     # skill scripts import backend modules by name: a module rename can break them
     "backend/tests/test_skill_scripts_import.py",
     "backend/tests/test_app_config_manager.py",
-    "backend/tests/test_bash_misuse_report.py",
     "backend/tests/test_cjk_encoding.py",
     "backend/tests/test_ddd_canonical_docs_single_source.py",
     "backend/tests/test_ddd_paths_single_source.py",

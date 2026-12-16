@@ -118,30 +118,3 @@ async def test_directory_delete_rejects_governed_descendant(monkeypatch, tmp_pat
 @pytest.mark.asyncio
 async def _async_value(value):
     return value
-
-
-def test_memory_health_is_read_only(monkeypatch, tmp_path):
-    from jobs.handlers import memory_health
-
-    memory = tmp_path / "MEMORY.md"
-    evolution = tmp_path / "EVOLUTION.md"
-    memory.write_text("## Principles\nkeep\n")
-    evolution.write_text("## Corrections Captured\nkeep\n")
-    monkeypatch.setattr(memory_health, "CONTEXT_DIR", tmp_path)
-    monkeypatch.setattr(memory_health, "DAILY_DIR", tmp_path / "DailyActivity")
-    monkeypatch.setattr(memory_health, "SWARMWS", tmp_path)
-    monkeypatch.setattr(memory_health, "_run_integrity_checks", lambda text: [])
-    monkeypatch.setattr(memory_health, "_call_llm", lambda prompt: {"stale_memories": [{"entry_prefix": "keep"}]})
-    for gone in ("_apply_report", "_resolve_open_thread", "_remove_memory_entry",
-                 "_remove_evolution_entry"):
-        assert not hasattr(memory_health, gone), gone   # the legacy mutators are deleted
-    monkeypatch.setattr(memory_health, "_write_summary_to_daily", lambda *a: None)
-    monkeypatch.setattr(memory_health, "_update_health_findings", lambda *a: None)
-
-    result = memory_health.run_memory_health(dry_run=False)
-    assert result["actions"] == ["Would review 1 stale memories"]
-    assert memory.read_text() == "## Principles\nkeep\n"
-    assert evolution.read_text() == "## Corrections Captured\nkeep\n"
-
-
-

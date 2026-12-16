@@ -95,9 +95,9 @@ def _description(meta: dict) -> str:
     return f"{desc} - {when}" if when else desc
 
 
-def collect_entries(cwd: Path, env: Optional[Mapping[str, str]] = None) -> list[ListingEntry]:
-    """Every skill the CLI will list for a session started in *cwd*. *env* is kept for
-    callers that pass one; nothing outside the workspace is read."""
+def collect_entries(cwd: Path) -> list[ListingEntry]:
+    """Every skill the CLI will list for a session started in *cwd*; nothing outside the
+    workspace is read."""
     entries: list[ListingEntry] = []
     for skill_md in sorted((cwd / ".claude" / "skills").glob("*/SKILL.md")):
         meta = _meta(skill_md)

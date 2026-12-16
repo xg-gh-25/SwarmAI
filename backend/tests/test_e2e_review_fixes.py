@@ -4,9 +4,7 @@ Covers:
   F1  MemoryGuard bypass (distillation, health hook, memory_health)
   F2  UserObserver dead-end output
   F3  SkillCreatorTool dead code removal
-  F4  SkillRegistry singleton cache
   F5  Transcript dir resolution (most-recent heuristic)
-  F6  SkillGuard at discovery time
   F7  SessionRecall always-on (not fallback-only)
   F8  EntryRefs 1-hop loading
 """
@@ -101,33 +99,7 @@ class TestF3SkillCreatorToolRemoved:
             import core.skill_creator_tool  # noqa: F401
 
 
-# ── F4: SkillRegistry singleton cache ────────────────────────────────
-
-
 # ── F5: Transcript dir resolution ────────────────────────────────────
-
-
-# ── F6: SkillGuard at discovery time ─────────────────────────────────
-
-
-class TestF6SkillGuardAtDiscovery:
-    """SkillRegistry should scan skills at discovery time."""
-
-    def test_discover_skills_includes_trust_annotation(self, tmp_path):
-        """Compact registry should annotate skills with trust status."""
-        from core.skill_registry import SkillRegistry
-
-        # Create a skill
-        skill_dir = tmp_path / "s_test-skill"
-        skill_dir.mkdir()
-        (skill_dir / "SKILL.md").write_text(
-            "---\nname: test-skill\ndescription: A test skill\n---\n\nJust testing.\n",
-            encoding="utf-8",
-        )
-        registry = SkillRegistry(tmp_path)
-        compact = registry.generate_compact_registry()
-        # Should contain the skill
-        assert "test-skill" in compact
 
 
 # ── F7: SessionRecall always-on ──────────────────────────────────────

@@ -64,7 +64,7 @@ from core import session_registry
 from core import swarm_out_card as _swarm_out_card
 from core.send_requests import channel_client_id
 from core.session_manager import session_manager
-from core.initialization_manager import initialization_manager
+from config import get_swarmws
 from database import db
 
 logger = logging.getLogger(__name__)
@@ -1794,7 +1794,9 @@ class ChannelGateway:
 
         # 5. Run agent conversation -----------------------------------------------
         enable_skills = bool(channel.get("enable_skills", False))
-        enable_mcp = bool(channel.get("enable_mcp", False))
+        # A channel session carries MCP tools like every other session; the channel
+        # row's enable_mcp column is not read. A non-owner sender gets only the MCPs
+        # its tier may reach (prompt_builder.mcps_for_tier, restricted_session_policy).
 
         # Build channel context for MCP tool injection (e.g. send_file)
         channel_config = channel.get("config", {})
@@ -2051,7 +2053,7 @@ class ChannelGateway:
                 user_message=final_text,
                 session_id=resume_sid,
                 enable_skills=enable_skills,
-                enable_mcp=enable_mcp,
+                enable_mcp=True,
                 channel_context=channel_context,
                 # the platform message id: a redelivery of this message is the
                 # same send, answered once (core/send_requests)
@@ -2580,7 +2582,7 @@ class ChannelGateway:
         (see tests/test_router_async_blocking.py, which now also scans channels/).
         """
         try:
-            ws_root = Path(initialization_manager.get_cached_workspace_path())
+            ws_root = get_swarmws()
             if sender_identity and not sender_identity.is_owner:
                 # Sender-scoped directory — matches file_access_handler sandbox
                 base_dir = ws_root / "channel_files" / sender_identity.external_id

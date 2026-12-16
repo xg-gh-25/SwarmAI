@@ -244,13 +244,13 @@ async def _target(dispatch_id: str) -> dict[str, Any]:
         session = await asyncio.to_thread(accounts.session_for, acct, inst["region"], "manage")
     except accounts.ACCOUNT_ERRORS as e:
         raise NotReachable(f"other_account: {str(e)[:200]}") from None
-    from core.swarm_out_settle import _final
+    from core.swarm_out_settle import _final, _iso
     kept = await asyncio.to_thread(swarm_out_results.load, dispatch_id) or {}
     res = kept.get("result") if isinstance(kept.get("result"), dict) else {}
     recs = kept.get("records") if isinstance(kept.get("records"), dict) else {}
-    times = [t for t in (_parse(row.get("sent_at")), _parse(res.get("ended_at")), _parse(recs.get("last_at"))) if t]
+    times = [t for t in (_iso(row.get("sent_at")), _iso(res.get("ended_at")), _iso(recs.get("last_at"))) if t]
     now = datetime.now(timezone.utc)
-    since = (_parse(row.get("sent_at")) or now - timedelta(hours=1)) - PAD
+    since = (_iso(row.get("sent_at")) or now - timedelta(hours=1)) - PAD
     # a run whose result is not final (still running, cut off, its Hive silent) may have
     # died after its last record: read up to now. A final result's run: up to its last
     # activity, so later runs on the same Hive do not crowd its lines out of the budgets
@@ -366,9 +366,10 @@ async def _read_carrier(dispatch_id: str, row: dict, handle: Any, car: Any) -> d
         raise ValueError("not a session id this read can use")
     terms = [sid] + [x for x in (handle.session,) if isinstance(x, str) and SESSION_ID_RE.fullmatch(x)
                      and x != sid]
+    from core.swarm_out_settle import _iso
     now = time.time()
     opened = handle.opened_at if isinstance(handle.opened_at, (int, float)) else None
-    since = (opened if opened is not None else (_parse(row.get("sent_at")) or datetime.now(timezone.utc)
+    since = (opened if opened is not None else (_iso(row.get("sent_at")) or datetime.now(timezone.utc)
                                                  - timedelta(hours=1)).timestamp()) - PAD.total_seconds()
     end_at = getattr(car, "writes_end_at", None)
     last = end_at(handle) if end_at is not None else None
@@ -431,16 +432,6 @@ async def _read_carrier(dispatch_id: str, row: dict, handle: Any, car: Any) -> d
             "log_groups": list(got.get("groups") or []), "older_lines_not_kept": older,
             # the read stopped at its budget before the window's start: older lines were not read
             "truncated": bool(got.get("truncated")), "hive_written": True, "cached": False}
-
-
-def _parse(v: Any) -> Optional[datetime]:
-    if not isinstance(v, str) or not v:
-        return None
-    try:
-        t = datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
 def _ssm_run(session: Any, region: str, ec2_id: str, text: str) -> str:

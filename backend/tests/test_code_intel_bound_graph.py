@@ -21,6 +21,7 @@ import pytest
 
 from core.code_intel.graph_store import GraphStore
 from core.code_intel import CodeIntelDb as _CIDb
+from core.code_intel.tests.conftest import nodes_by_file
 _REF = _CIDb(db_path=Path("code_intel.db"))  # a project db ref for loader mocks
 
 
@@ -60,9 +61,9 @@ def _two_file_graph(tmp_path: Path) -> tuple[GraphStore, Path]:
     (repo / "a.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
     (repo / "b.py").write_text("from a import helper\n\ndef caller():\n    return helper()\n",
                                encoding="utf-8")
-    from core.code_intel.parser import parse_repo
+    from core.code_intel.parser import parse_repo_with_coverage
     graph = GraphStore(tmp_path / "g.db")
-    graph.bulk_insert(parse_repo(repo), repo_root=repo)
+    graph.bulk_insert(parse_repo_with_coverage(repo).results, repo_root=repo)
     return graph, repo
 
 
@@ -91,7 +92,7 @@ class TestIncrementalKeepsCallers:
             (repo / "a.py").write_text("def renamed():\n    return 1\n", encoding="utf-8")
             graph.incremental_update(repo, ["a.py"])
             assert _callers(graph, "a.py::helper") == []
-            ids = [n["id"] for n in graph.get_nodes_by_file("a.py")]
+            ids = [n["id"] for n in nodes_by_file(graph, "a.py")]
             assert ids == ["a.py::renamed"]
         finally:
             graph.close()
@@ -105,7 +106,7 @@ class TestIncrementalKeepsCallers:
                 "def added():\n    return helper()\n", encoding="utf-8")
             out = graph.incremental_update(repo, ["b.py"])
             assert out["updated"] == ["b.py"]
-            assert "b.py::added" in [n["id"] for n in graph.get_nodes_by_file("b.py")]
+            assert "b.py::added" in [n["id"] for n in nodes_by_file(graph, "b.py")]
         finally:
             graph.close()
 
@@ -132,7 +133,7 @@ class TestIncrementalKeepsCallers:
             assert out["skipped"] == ["a.py"]
             (repo / "b.py").unlink()
             graph.incremental_update(repo, ["b.py"])
-            assert graph.get_nodes_by_file("b.py") == []
+            assert nodes_by_file(graph, "b.py") == []
             assert _callers(graph, "a.py::helper") == []
         finally:
             graph.close()
@@ -509,7 +510,7 @@ class TestBindLock:
         assert build_graph(ref) is not None
         graph = GraphStore(tmp_path / "g.db")
         try:
-            assert [n["id"] for n in graph.get_nodes_by_file("a.py")] == ["a.py::a"]
+            assert [n["id"] for n in nodes_by_file(graph, "a.py")] == ["a.py::a"]
         finally:
             graph.close()
 
@@ -551,7 +552,7 @@ class TestGraphWriteAtomicity:
             seen: list = []
 
             def reader():
-                seen.append(len(graph.get_nodes_by_file("a.py")))
+                seen.append(len(nodes_by_file(graph, "a.py")))
 
             real = gs._sanitize_name
             started = []
@@ -632,7 +633,7 @@ class TestRouterNeverMixesRepos:
         main(["--project", "Demo", "--full"])
         graph = GraphStore(db)
         try:
-            assert graph.get_nodes_by_file("o.py") == []
+            assert nodes_by_file(graph, "o.py") == []
         finally:
             graph.close()
 
@@ -690,7 +691,7 @@ class TestIncrementalWritersResolve:
         _git(repo, "commit", "-qam", "drop")
         ref, graph = project_graph("P")
         assert ensure_fresh(tmp_path / "ws" / "Projects" / "P", ref, graph).state == "updated"
-        assert [n["id"] for n in graph.get_nodes_by_file("a.py")] == ["a.py::keep"]
+        assert [n["id"] for n in nodes_by_file(graph, "a.py")] == ["a.py::keep"]
 
 
 # ── review round 2 fixes ─────────────────────────────────────────────────────
@@ -753,7 +754,7 @@ class TestRebuildTiming:
             main(["--project", "Demo", "--full"])
         graph = GraphStore(db)
         try:
-            assert graph.get_nodes_by_file("keep.py") == []
+            assert nodes_by_file(graph, "keep.py") == []
         finally:
             graph.close()
 

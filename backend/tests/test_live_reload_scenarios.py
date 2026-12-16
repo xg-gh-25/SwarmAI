@@ -466,14 +466,14 @@ async def _run(turns: list[dict], sid: str, hub) -> tuple[list[dict], SessionRou
         flush(upto + 1 if upto != float("inf") else upto)
 
     def disconnect() -> int:
-        head = hub.current_seq(sid)
+        head = hub._logs[sid].seq
         marks.append((head, {"kind": "disconnect"}))
         return head
 
     async def reconnect(cursor: int) -> None:
         """The window's subscription back, with the cursor of the last envelope it got;
         ``history`` is what its resync's DB read returns at this moment."""
-        head = hub.current_seq(sid)
+        head = hub._logs[sid].seq
         envs = await _resubscribe(hub, {sid: cursor}, hub.epoch)
         marks.append((head, {"kind": "reconnect", "envs": envs,
                              "history": await _history(router, sid)}))
@@ -614,8 +614,7 @@ async def _run(turns: list[dict], sid: str, hub) -> tuple[list[dict], SessionRou
             if stop is not None:
                 receipt.extend(await router._persist_stop_receipt(sid, unit))
             await ended()
-        with patch.object(SessionRouter, "_steer_enabled", classmethod(lambda cls: True)):
-            await chat(cid, text, _scripted(unit, frames, pause=None, after=after, at=at))
+        await chat(cid, text, _scripted(unit, frames, pause=None, after=after, at=at))
         collect()
         if stop is not None:
             steps.append({"kind": "stop", "receipt": json.loads(json.dumps(receipt))})
@@ -647,7 +646,7 @@ async def _run(turns: list[dict], sid: str, hub) -> tuple[list[dict], SessionRou
 
             async def die(drop=at[frame(net["at"])]):
                 await drop()
-                cut["kill"] = hub.current_seq(sid)
+                cut["kill"] = hub._logs[sid].seq
                 killed.set()
                 await asyncio.Event().wait()   # the process is gone
             at[frame(net["at"])] = die
@@ -735,7 +734,7 @@ async def _run(turns: list[dict], sid: str, hub) -> tuple[list[dict], SessionRou
                 await reconnect(cut["seq"])          # back after the turn ended
             collect()
         if net and net["kind"] == "restart_idle":
-            await restart(hub.current_seq(sid), float("inf"))
+            await restart(hub._logs[sid].seq, float("inf"))
         if pause is not None:
             if turn["pause"] == "question":
                 pending_q = pause

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from core import pipeline_profiles as pp
+from core.run_protocol.lifecycle import PROFILE_STAGES
 from core import pipeline_stage_events as pse
 
 AT = "2026-10-19T13:00:00+08:00"
@@ -69,7 +69,7 @@ class TestRunBlock:
     def test_run_block_carries_the_checklist(self):
         rb = pse.run_block("run_c1", _state("bugfix"), AT)
         assert rb["checklist"] == pse.checklist("bugfix")
-        assert rb["stages"] == pp.PIPELINE_PROFILES["bugfix"]
+        assert rb["stages"] == list(PROFILE_STAGES["bugfix"])
 
     def test_run_block_before_evaluate_has_an_empty_checklist(self):
         rb = pse.run_block("run_c1", _state(None), AT)

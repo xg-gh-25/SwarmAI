@@ -25,7 +25,7 @@ import time
 
 from core import executors
 from core.session_hooks import HookContext
-from core.initialization_manager import initialization_manager
+from config import get_swarmws
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +140,7 @@ class WorkspaceAutoCommitHook:
 
     async def execute(self, context: HookContext) -> None:
         """Analyze changes and commit with a smart message."""
-        ws_path = initialization_manager.get_cached_workspace_path()
+        ws_path = str(get_swarmws())
         # R29 fix: files another LIVE session is mid-edit must NOT be swept into
         # THIS session's commit (DEC30). Computed here (async ctx) so _smart_commit
         # stays a pure thread body.

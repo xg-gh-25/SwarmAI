@@ -166,20 +166,17 @@ class TestScheduling:
 
         memory = type("Memory", (), {"pressure_level": pressure})()
         monkeypatch.setattr(resource_monitor, "system_memory", lambda: memory)
-        monkeypatch.setattr("core.session_unit.is_any_chat_streaming", lambda: False)
         assert ingestion_admission("immediate").run
         assert not ingestion_admission("session").run
-        floor = ingestion_admission("maintenance", maintenance_floor=True)
-        assert floor.run and not floor.llm
 
-    def test_streaming_holds_no_lane(self, monkeypatch):
-        """A streaming chat holds no lane (2026-10-29-cdf-chat-coexistence.md)."""
+    def test_ok_memory_holds_no_lane(self, monkeypatch):
+        """Admission reads memory pressure only, never chat streaming, so a
+        streaming chat holds no lane (2026-10-29-cdf-chat-coexistence.md)."""
         from core.ingestion.worker import ingestion_admission
         from core.resource_monitor import resource_monitor
 
         memory = type("Memory", (), {"pressure_level": "ok"})()
         monkeypatch.setattr(resource_monitor, "system_memory", lambda: memory)
-        monkeypatch.setattr("core.session_unit.is_any_chat_streaming", lambda: True)
         assert ingestion_admission("immediate").llm
         assert ingestion_admission("run").run
         assert ingestion_admission("session").run

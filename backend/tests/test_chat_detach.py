@@ -171,7 +171,7 @@ async def test_events_endpoint_hello_replay_live(hub, monkeypatch):
     live = _data(await asyncio.wait_for(body.__anext__(), 1.0))
     assert live["eventSeq"] == 3
     await body.aclose()
-    assert hub.subscriber_count() == 0
+    assert len(hub._subs) == 0
 
 
 async def test_events_endpoint_heartbeat_and_disconnect_ends_it(hub, monkeypatch):
@@ -186,7 +186,7 @@ async def test_events_endpoint_heartbeat_and_disconnect_ends_it(hub, monkeypatch
         while True:
             await asyncio.wait_for(body.__anext__(), 1.0)
     await asyncio.sleep(0)
-    assert hub.subscriber_count() == 0
+    assert len(hub._subs) == 0
 
 
 async def test_events_endpoint_malformed_cursor_subscribes_from_now(hub, monkeypatch):

@@ -202,7 +202,7 @@ else:
 
 #### Swarm Job System Health
 
-The job scheduler runs independently via launchd (hourly). Read its state file to report job health without needing the scheduler process to be running:
+The job scheduler runs inside the backend (hourly). Read its state file to report job health without needing the scheduler process to be running:
 
 ```python
 # === SWARM JOBS ===
@@ -218,7 +218,6 @@ try:
         state = json.loads(jobs_state.read_text())
         for jid, js in state.get("jobs", {}).items():
             print(f"{jid}|{js.get('last_status','never')}|{js.get('consecutive_failures',0)}|{js.get('total_runs',0)}|{js.get('last_run','never')}")
-        print(f"SPEND|{state.get('monthly_spend_usd',0):.2f}|{state.get('monthly_tokens_used',0)}")
 except Exception:
     print("NOT_INSTALLED")
 ```
@@ -284,12 +283,11 @@ Output a **single structured report** with 4 sections. Use this exact format:
 
 | Job | Status | Runs | Failures | Last Run |
 |-----|--------|------|----------|----------|
-| memory-health | ✅ success | 4 | 0 | 2026-03-23 05:30 |
 | ddd-refresh | ✅ success | 4 | 0 | 2026-03-23 05:45 |
 | weekly-maintenance | ✅ success | 1 | 0 | 2026-03-22 06:17 |
 | morning-inbox | 🔴 disabled | 0 | 0 | never |
 
-**Monthly spend:** $0.52 | **Scheduler:** launchd (hourly)
+**Scheduler:** in the backend (hourly)
 
 ## 4. Suggestions
 
@@ -374,10 +372,9 @@ Apply these thresholds to determine status and generate suggestions:
 **Data source:** `~/.swarm-ai/SwarmWS/Services/swarm-jobs/state.json` (always readable, no API needed)
 
 - If `SWARM_JOBS` output is `NOT_INSTALLED` or `ERROR` → **skip the entire "Swarm Job System" subsection silently**. Don't show an empty table, don't show "not installed". Most users won't have it — the report should look clean without it.
-- Any job with `consecutive_failures >= 3` → 🔴 "Job 'X' circuit-breaker tripped (N failures)"
+- Any job with `consecutive_failures >= 3` → 🔴 "Job 'X' keeps failing (N runs in a row)"
 - Any job with `consecutive_failures >= 1` → ⚠️ "Job 'X' failed last run"
 - Agent task jobs (morning-inbox, etc.) spawn a Claude CLI + MCP servers per run (~500MB for ~90s). This is transient — no long-running processes. Flag only if a swarm-jobs process appears stuck (running > 10min).
-- Monthly spend > $50 → ⚠️ "Job system monthly spend at $X"
 - All jobs healthy → "Job system: ✅ all jobs healthy"
 
 #### Suggestions Rules

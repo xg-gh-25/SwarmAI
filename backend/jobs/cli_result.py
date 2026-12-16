@@ -21,7 +21,7 @@ import re
 
 # An API error the CLI reports in its result text. Auth-like errors are routed
 # to the scheduler's transient auth path (``auth_failed``: next-tick retry, not
-# counted by the circuit breaker); throttling / overload / 5xx are transient
+# counted in consecutive_failures); throttling / overload / 5xx are transient
 # (one opt-in retry); anything else (e.g. "model not supported") is a real error.
 _AUTH_PATTERNS = re.compile(
     r"\b(401|403)\b|expired|security token|credential|not authori[sz]ed|mwinit|"

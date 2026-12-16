@@ -1,5 +1,5 @@
-"""Unit tests for TaskManager updates: legacy status mapping, workspace_id
-default assignment, blocked_reason handling, and new field support.
+"""Unit tests for TaskManager updates: get/list, workspace_id default
+assignment, blocked_reason handling, and new field support.
 
 Requirements: 5.1-5.8
 """
@@ -7,7 +7,7 @@ import pytest
 from uuid import uuid4
 
 from database import db
-from core.task_manager import TaskManager, _LEGACY_STATUS_MAP
+from core.task_manager import TaskManager
 from tests.helpers import now_iso, create_workspace
 
 
@@ -46,63 +46,12 @@ async def _insert_task_raw(overrides: dict = None) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Tests: Legacy Status Mapping
+# Tests: get / list
 # ---------------------------------------------------------------------------
 
 
-class TestLegacyStatusMapping:
-    """Tests for TaskManager._map_legacy_status().
-
-    Validates: Requirements 5.4
-    """
-
-    def test_pending_maps_to_draft(self):
-        assert TaskManager._map_legacy_status("pending") == "draft"
-
-    def test_running_maps_to_wip(self):
-        assert TaskManager._map_legacy_status("running") == "wip"
-
-    def test_failed_maps_to_blocked(self):
-        assert TaskManager._map_legacy_status("failed") == "blocked"
-
-    def test_new_statuses_pass_through(self):
-        for status in ("draft", "wip", "blocked", "completed", "cancelled"):
-            assert TaskManager._map_legacy_status(status) == status
-
-    def test_unknown_status_passes_through(self):
-        assert TaskManager._map_legacy_status("some_unknown") == "some_unknown"
-
-    def test_legacy_map_is_complete(self):
-        """Verify the mapping dict covers all expected legacy statuses."""
-        assert set(_LEGACY_STATUS_MAP.keys()) == {"pending", "running", "failed"}
-
-
-class TestGetTaskLegacyMapping:
-    """Tests that get_task maps legacy statuses in DB rows.
-
-    Validates: Requirements 5.4
-    """
-
-    async def test_get_task_maps_pending_to_draft(self):
-        await _create_default_workspace()
-        task = await _insert_task_raw({"status": "pending"})
-        tm = TaskManager()
-        result = await tm.get_task(task["id"])
-        assert result["status"] == "draft"
-
-    async def test_get_task_maps_running_to_wip(self):
-        await _create_default_workspace()
-        task = await _insert_task_raw({"status": "running"})
-        tm = TaskManager()
-        result = await tm.get_task(task["id"])
-        assert result["status"] == "wip"
-
-    async def test_get_task_maps_failed_to_blocked(self):
-        await _create_default_workspace()
-        task = await _insert_task_raw({"status": "failed"})
-        tm = TaskManager()
-        result = await tm.get_task(task["id"])
-        assert result["status"] == "blocked"
+class TestGetTask:
+    """Tests that get_task returns the stored row."""
 
     async def test_get_task_preserves_new_statuses(self):
         await _create_default_workspace()
@@ -117,38 +66,11 @@ class TestGetTaskLegacyMapping:
         assert result is None
 
 
-class TestListTasksLegacyMapping:
-    """Tests that list_tasks maps legacy statuses and supports workspace_id.
+class TestListTasks:
+    """Tests that list_tasks supports workspace_id.
 
-    Validates: Requirements 5.4, 5.7
+    Validates: Requirements 5.7
     """
-
-    async def test_list_maps_legacy_statuses(self):
-        await _create_default_workspace()
-        await _insert_task_raw({"status": "pending"})
-        await _insert_task_raw({"status": "running"})
-        await _insert_task_raw({"status": "failed"})
-
-        tm = TaskManager()
-        tasks = await tm.list_tasks()
-        statuses = {t["status"] for t in tasks}
-        # Should contain mapped statuses, not legacy ones
-        assert "pending" not in statuses
-        assert "running" not in statuses
-        assert "failed" not in statuses
-        assert statuses == {"draft", "wip", "blocked"}
-
-    async def test_list_filter_by_legacy_status_maps_query(self):
-        """Filtering by 'pending' should find tasks with 'draft' status."""
-        ws = await _create_default_workspace()
-        await _insert_task_raw({"status": "draft", "workspace_id": ws["id"]})
-        await _insert_task_raw({"status": "wip", "workspace_id": ws["id"]})
-
-        tm = TaskManager()
-        # Query with legacy status "pending" should map to "draft"
-        tasks = await tm.list_tasks(status="pending")
-        assert len(tasks) == 1
-        assert tasks[0]["status"] == "draft"
 
     async def test_list_filter_by_workspace_id(self):
         ws1 = await _create_default_workspace()
@@ -244,21 +166,6 @@ class TestBlockedReasonPreservation:
         tm = TaskManager()
         result = await tm.get_task(task["id"])
         assert result["blocked_reason"] is None
-
-    async def test_failed_legacy_maps_to_blocked_with_reason(self):
-        """Legacy 'failed' status maps to 'blocked' and reason is preserved."""
-        await _create_default_workspace()
-        error_msg = "Connection refused"
-        task = await _insert_task_raw({
-            "status": "failed",
-            "blocked_reason": error_msg,
-            "error": error_msg,
-        })
-
-        tm = TaskManager()
-        result = await tm.get_task(task["id"])
-        assert result["status"] == "blocked"
-        assert result["blocked_reason"] == error_msg
 
 
 # ---------------------------------------------------------------------------

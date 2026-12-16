@@ -5363,7 +5363,6 @@
       "healthHow": "Of the entries written into this Brain that the CDF health review scored, the share judged useful; your own verdict replaces the reviewer's. Each Brain gets at least {{min}} scored per pass.",
       "factEntries": "Entries in the main files",
       "factDuplicates": "Duplicate entries (across main files)",
-      "toHandle": "To handle ({{n}})",
       "dupList": "Duplicates ({{n}})",
       "usedHow": "Of this Brain's pipeline Runs in the last {{days}} days that wrote requirements or a design, how many cite an entry still in this Brain's main files (a Library passage or a pipeline lesson does not count).",
       "factWrittenUsed": "Written over {{days}} days ago, later read or cited",

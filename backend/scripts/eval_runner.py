@@ -759,8 +759,8 @@ def _verify_canary_teeth(case: dict, expected: str, root: Path,
     This is deliberate: two negative-command conventions coexist in the repo and
     are output-identical for "success" so they cannot be auto-discriminated —
       • recall_chain_probe.py negatives print `<NAME>_FAIL` + exit 1 (marker gone)
-      • eval_spine_probe.py negatives print `<NAME>_OK` + exit 0 (marker PRESENT)
-    A marker-absence rule would false-FAIL every spine probe (Gate-2 CRITICAL-1),
+      • other negatives print `<NAME>_OK` + exit 0 (marker PRESENT)
+    A marker-absence rule would false-FAIL every probe of the second kind (Gate-2 CRITICAL-1),
     and "marker merely absent" is unfalsifiable — a typo'd/no-op negative
     (`true`, exit 127) prints nothing and would pass vacuously (Gate-2 HIGH-1).
     Requiring the negative to AFFIRMATIVELY print its own FAIL token closes both:
@@ -1524,7 +1524,7 @@ def _eval_trajectory_tool_strict(case: dict, actual: list[str]) -> dict:
     expected = case.get("expected_trajectory", [])
     if not expected:
         return {"status": "skipped", "notes": "No expected_trajectory defined"}
-    # actual is always a list here (run_scenario returns list, infra-fail raised).
+    # actual is always a list here (run_scenario_raw returns one, infra-fail raised).
     # Filter actual steps so only those headed by the expected tool name survive,
     # THEN run the normal matcher. An expected step "Read X" with no actual Read
     # step → no surviving candidate → matcher fails (correct: behavior absent).
@@ -2161,19 +2161,16 @@ def run_eval(golden_set: dict, trigger: str, case_filter: list[str] | None, root
     #   1. include_behavior=True  — the intended full-sweep opt-in (biweekly
     #      scheduled handler + CLI --include-behavior + the HTTP API's
     #      TriggerRunRequest.include_behavior). Default False keeps every path
-    #      that does NOT opt in safe: canary (programmatic_only) and the
-    #      change-trigger hook both call trigger_run/_execute_run WITHOUT
-    #      include_behavior, so they can never spawn agents. _execute_run only
+    #      that does NOT opt in safe: canary (programmatic_only) calls
+    #      trigger_run/_execute_run WITHOUT include_behavior, so it can never
+    #      spawn agents. _execute_run only
     #      forwards it when its caller (the manual /api/eval/run route) opts in.
     #   2. behavior_trajectory in tags — legacy explicit-tag path.
     #   3. the case's OWN id in case_filter — named individually.
     #
     # Structural safety (adversarial Gate-2 MED, run_75b656c1): a non-empty
-    # case_filter is NOT blanket consent. The change-trigger hook
-    # (eval_hooks → get_affected_cases) already filters eval_method!=behavior at
-    # SOURCE (eval_service.py) so behavior ids never reach here from a hook; this
-    # per-id check is the defense-in-depth backstop. An affected_by sweep that
-    # merely includes a behavior id does NOT auto-spawn.
+    # case_filter is NOT blanket consent. A filter that merely includes a behavior
+    # id among others does NOT auto-spawn it.
     _behavior_allowed = bool(tags and "behavior_trajectory" in tags) or include_behavior
     if not _behavior_allowed:
         _filter_set = set(case_filter) if case_filter else set()

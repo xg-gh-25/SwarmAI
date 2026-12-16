@@ -592,8 +592,7 @@ class ParseResult:
 class ParseRepoResult:
     """Coverage-correctness return (Run AB) for ``parse_repo_with_coverage``.
 
-    - ``results``        — the list[ParseResult] (identical to what the legacy
-                           ``parse_repo`` returns, so callers can use it the same way)
+    - ``results``        — the list[ParseResult], one per parsed file
     - ``coverage_holes`` — every file/repo that was SEEN but NOT turned into nodes,
                            each ``{ref, kind, reason}`` where kind ∈ {file, repo}.
                            This is the "never silently under-report" ledger: an
@@ -1035,17 +1034,14 @@ def _resolve_call_target(
 #   (Fix 1) `extends` edges: a subclass -> its base class(es). A base class with
 #           live subclasses used to get ZERO incoming edges (the parser never
 #           edged `class Sub(Base)` -> Base), so find_dead_code flagged every base
-#           class as dead (AuthException/ConflictException etc.).
+#           class as dead (ConflictException etc.).
 #   (Fix 3) module-level `calls` edges: a callee invoked ONLY at module scope had
 #           no edge because the calls branch was gated on `enclosing_func`. Now a
 #           module-level call sources from a MODULE SENTINEL id (file::<module>).
 #
-# Both feature flags default True; tests flip them to prove the edges are
-# non-vacuous (mutation → edge vanishes). Deferred (NOT here): argument-reference
-# edges (register(handler) -> handler) and string-literal dynamic dispatch — the
-# Fix-2 family, twice-blocked (Gate-0 EXTREME FP risk + Gate-1 self-edge risk).
-_EMIT_EXTENDS_EDGES = True
-_EMIT_MODULE_LEVEL_CALL_EDGES = True
+# Deferred (NOT here): argument-reference edges (register(handler) -> handler)
+# and string-literal dynamic dispatch — the Fix-2 family, twice-blocked (Gate-0
+# EXTREME FP risk + Gate-1 self-edge risk).
 
 # The synthetic source_id for a module-level (no enclosing function) edge. By
 # design this is NOT a real code_node — find_dead_code / orphan-cleanup /
@@ -1439,7 +1435,7 @@ def _extract_from_tree(tree, path_str: str, language: str,
                 # Fix 1: inheritance `extends` edges (dead-code FP #1). MUST be
                 # emitted HERE — inside the `if name:` block, before the recursion
                 # + early `return` below (Gate-1: code after the return is dead).
-                if is_class and _EMIT_EXTENDS_EDGES:
+                if is_class:
                     for base_name in _extract_base_names(node, language):
                         if base_name == name:
                             continue  # a class cannot extend itself (self-edge guard)
@@ -1468,7 +1464,7 @@ def _extract_from_tree(tree, path_str: str, language: str,
         # scope (no enclosing_func) → Fix 3: source from the module sentinel so the
         # callee still gets an incoming edge (dead-code FP #3). Before, module-level
         # calls produced NO edge, so a module-level-only callee looked dead.
-        if ntype in call_types and (enclosing_func or _EMIT_MODULE_LEVEL_CALL_EDGES):
+        if ntype in call_types:
             call_name, receiver = _call_parts(node)
             if call_name:
                 call_name = _sanitize_name(call_name)
@@ -2396,18 +2392,6 @@ def parse_file_with_status(path: Path, repo_root: Path) -> tuple[ParseResult, st
     fallback = _regex_fallback(path, repo_root)
     fallback.imports = imports
     return fallback, "ok"
-
-
-def parse_repo(repo_root: Path, languages: list[str] | None = None) -> list[ParseResult]:
-    """
-    Walk repo, parse all files matching LANGUAGE_MAP. Returns list[ParseResult].
-
-    A thin wrapper over ``parse_repo_with_coverage`` that discards the coverage
-    ledger, for callers that only want the results (the parser tests). A rebuild
-    records the coverage holes in graph meta, so ``build.rebuild`` calls
-    ``parse_repo_with_coverage`` directly.
-    """
-    return parse_repo_with_coverage(repo_root, languages).results
 
 
 def parse_repo_with_coverage(

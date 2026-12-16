@@ -158,38 +158,33 @@ class SessionLifecycleHookManager:
 class _HookWorkItem:
     """Internal work item for the hook serialization queue.
 
-    Each item represents either a full hook chain (``fire()``) or a
-    single hook (``fire_single()``).  The worker processes items one
-    at a time, guaranteeing no two hook executions overlap.
+    Each item represents a full hook chain (``fire()``).  The worker
+    processes items one at a time, guaranteeing no two hook executions
+    overlap.
     """
 
-    __slots__ = ("context", "skip_hooks", "single_hook", "single_timeout")
+    __slots__ = ("context", "skip_hooks")
 
     def __init__(
         self,
         context: HookContext,
         skip_hooks: list[str] | None = None,
-        single_hook: SessionLifecycleHook | None = None,
-        single_timeout: float = 30.0,
     ) -> None:
         self.context = context
         self.skip_hooks = skip_hooks
-        self.single_hook = single_hook
-        self.single_timeout = single_timeout
 
 
 class BackgroundHookExecutor:
     """Fire-and-forget hook execution, serialized through a single queue.
 
-    All hook work — whether a full hook chain (``fire()``) or a single
-    hook (``fire_single()``) — is enqueued and processed one at a time
-    by a single background worker.  This prevents concurrent hook runs
+    All hook work (``fire()``, a full hook chain) is enqueued and
+    processed one at a time by a single background worker.  This prevents concurrent hook runs
     across sessions, eliminating race conditions on shared resources
     (git index, DailyActivity files, EVOLUTION_CHANGELOG).
 
     The chat path (session cleanup, shutdown, idle check) never blocks
-    waiting for hook completion — ``fire()`` / ``fire_single()`` return
-    immediately after enqueuing.
+    waiting for hook completion — ``fire()`` returns immediately after
+    enqueuing.
 
     A shared ``git_lock`` serializes git operations within hooks that
     need it (e.g. ``WorkspaceAutoCommitHook``).
@@ -198,8 +193,8 @@ class BackgroundHookExecutor:
     hooks a bounded grace period, then cancels stragglers.
 
     Key design decisions:
-    - ``fire()`` / ``fire_single()`` enqueue and return immediately —
-      caller is never blocked.
+    - ``fire()`` enqueues and returns immediately — caller is never
+      blocked.
     - A single ``_worker`` task processes items sequentially — no two
       hook executions overlap across sessions.
     - Each item is fully error-isolated — a failing hook does not
@@ -357,22 +352,6 @@ class BackgroundHookExecutor:
         item = _HookWorkItem(context=context, skip_hooks=skip_hooks)
         self._queue.put_nowait(item)
 
-    def fire_single(
-        self,
-        hook: SessionLifecycleHook,
-        context: HookContext,
-        timeout: float = 30.0,
-    ) -> None:
-        """Enqueue a single hook for serialized background execution.
-
-        Returns immediately — the caller is never blocked.
-        """
-        self._ensure_started()
-        item = _HookWorkItem(
-            context=context, single_hook=hook, single_timeout=timeout
-        )
-        self._queue.put_nowait(item)
-
     @property
     def pending_count(self) -> int:
         """Number of hook items queued plus any currently executing.
@@ -479,13 +458,8 @@ class BackgroundHookExecutor:
             self._queue.task_done()
 
     async def _process_item(self, item: _HookWorkItem) -> None:
-        """Execute a single work item (full chain or single hook)."""
-        if item.single_hook is not None:
-            await self._run_single_safe(
-                item.single_hook, item.context, item.single_timeout
-            )
-        else:
-            await self._run_all_safe(item.context, item.skip_hooks)
+        """Execute a single work item (a full hook chain)."""
+        await self._run_all_safe(item.context, item.skip_hooks)
 
     async def _run_all_safe(
         self,
@@ -558,46 +532,6 @@ class BackgroundHookExecutor:
             elapsed,
             completed,
         )
-
-    async def _run_single_safe(
-        self,
-        hook: SessionLifecycleHook,
-        context: HookContext,
-        timeout: float,
-    ) -> None:
-        """Run a single hook with timeout and error isolation."""
-        try:
-            await asyncio.wait_for(hook.execute(context), timeout=timeout)
-            self._record_hook_result(hook.name, True)
-            logger.info(
-                "Background hook '%s' completed for session %s",
-                hook.name,
-                context.session_id,
-            )
-        except asyncio.TimeoutError:
-            self._record_hook_result(hook.name, False, "timeout", is_timeout=True)
-            logger.error(
-                "Background hook '%s' timed out for session %s",
-                hook.name,
-                context.session_id,
-            )
-        except asyncio.CancelledError:
-            logger.info(
-                "Background hook '%s' cancelled for session %s (shutdown)",
-                hook.name,
-                context.session_id,
-            )
-            raise  # Re-raise to let task cancellation propagate
-        except Exception as exc:
-            self._record_hook_result(hook.name, False, str(exc))
-            logger.error(
-                "Background hook '%s' failed for session %s: %s",
-                hook.name,
-                context.session_id,
-                exc,
-                exc_info=True,
-            )
-
 
 
 def register_default_hooks(manager: "SessionLifecycleHookManager", *, git_lock: Any,

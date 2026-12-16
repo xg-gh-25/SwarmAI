@@ -56,12 +56,9 @@ async def get_memory_health():
     - Distillation: flag status, last distillation date
     - Compliance: recent extraction success/failure counts
     """
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
 
-    try:
-        ws_path = Path(initialization_manager.get_cached_workspace_path())
-    except Exception:
-        return {"status": "error", "message": "Workspace not initialized"}
+    ws_path = get_swarmws()
 
     health: dict = {"status": "ok", "checks": {}}
 

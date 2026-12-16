@@ -206,7 +206,7 @@ def test_release_mid_turn_leaves_no_open_turn(env):
         assert hub.open_turn_id(SID) is None
         assert log_of().active is None and not log_of().buf
         assert log_of().seq == seq                                           # numbering kept
-        assert not hub.is_relayed(SID) and m.state_entry(SID) is None
+        assert SID not in hub._relayed and m.state_entry(SID) is None
     asyncio.run(go())
 
 
@@ -238,11 +238,11 @@ def test_concurrent_starts_and_two_clients_keep_one_upstream(env):
         await asyncio.sleep(0.05)
         assert len(env.connects) == 1
         await m.release(SID, "w2")
-        assert m.is_relayed(SID)                                             # w1 still holds it
+        assert SID in m._relays                                             # w1 still holds it
         env.push(hello(), ev("turn_start", 1))
         await until(lambda: len(published()) == 1)
         await m.release(SID, "w1")
-        assert not m.is_relayed(SID)
+        assert SID not in m._relays
         n = len(published())
         env.push(ev("assistant", 2))                                         # a late event of a stopped relay
         await asyncio.sleep(0.05)
@@ -297,7 +297,7 @@ def test_a_hive_that_cannot_give_its_state_starts_no_relay(env):
         m = swarm_out_relay.manager()
         with pytest.raises(RemoteError):
             await m.acquire(SID, "w1", INST)
-        assert not m.is_relayed(SID) and env.connects == []
+        assert SID not in m._relays and env.connects == []
     asyncio.run(go())
 
 
@@ -312,7 +312,7 @@ def test_a_malformed_state_answer_starts_no_relay(env, reply):
         m = swarm_out_relay.manager()
         with pytest.raises(RemoteError):
             await m.acquire(SID, "w1", INST)
-        assert not m.is_relayed(SID)
+        assert SID not in m._relays
     asyncio.run(go())
 
 
@@ -400,7 +400,7 @@ def test_an_unexpected_error_on_hive_data_reconnects(env, monkeypatch):
         await until(lambda: env.feeds)
         env.push(hello(), ev("turn_start", 1))                               # the second call raises
         await until(lambda: len(env.connects) >= 2)                          # it reconnected
-        assert m.is_relayed(SID)
+        assert SID in m._relays
         await m.release(SID, "w1")
     asyncio.run(go())
 

@@ -86,8 +86,12 @@ logger = logging.getLogger(__name__)
 ROOT = ("Hive", "records")
 MANIFEST = "manifest.jsonl"
 KINDS = ("bundle", "turn", "lessons", "closed", "file")
+# what the host keeps of one run on disk (see pull); also the only bound on a returned
+# file (a deliverable): one the host could never keep is not sealed, named "too_large"
+# (decisions 2026-12-16 §4: no per-file cap of its own)
+MAX_KEPT_BYTES = 300 * 1024 * 1024
 MAX_BYTES = {"bundle": 100 * 1024 * 1024, "turn": 1024 * 1024, "lessons": 512 * 1024, "closed": 4096,
-             "file": 20 * 1024 * 1024}
+             "file": MAX_KEPT_BYTES}
 PAGE = 100
 LISTED_MAX = 1000                 # a file entry's listed path (core/hive_files)
 RETENTION_DAYS = 30
@@ -705,7 +709,6 @@ DISPATCH_RE = re.compile(r"so_[0-9a-f]{12}")
 PULL_PAGES = 5
 LISTING_MAX = 256 * 1024
 MAX_KEPT_ENTRIES = 2_000
-MAX_KEPT_BYTES = 300 * 1024 * 1024
 # kinds kept past the caps above: a run's lessons and its close are small and are what
 # the host acts on; a cap that stopped the pull lost them for good
 ALWAYS_KEPT = frozenset({"lessons", "closed"})

@@ -382,8 +382,8 @@ def survey_repo(name: str, root: str | Path, db_path: Path | None = None) -> dic
     return out
 
 
-def survey_project(project_dir: str | Path, *, write: bool = True) -> dict:
-    """Survey every repo *project_dir* owns; write ``survey.json`` when *write*.
+def survey_project(project_dir: str | Path) -> dict:
+    """Survey every repo *project_dir* owns and write ``survey.json``.
 
     A project that owns no local repo gets ``repos: []`` (a pure-knowledge brain is
     complete without one). Each code graph is first brought to its repo's HEAD when
@@ -400,8 +400,7 @@ def survey_project(project_dir: str | Path, *, write: bool = True) -> dict:
         "repos": [survey_repo(r["name"], r["root"], r["db_path"])
                   for r in owned_repos(project_dir)],
     }
-    if write:
-        write_survey(project_dir, result)
+    write_survey(project_dir, result)
     return result
 
 

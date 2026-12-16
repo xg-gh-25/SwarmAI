@@ -137,12 +137,6 @@ def extract_human_answers(engine: Any, *, llm: Any | None = None) -> list[Any]:
     return []
 
 
-def extract_run(engine: Any, *, llm: Any | None = None) -> dict[str, list[Any]]:
-    """Both passes in order (trusted pass first, §9.1); used by tests and replay."""
-    human = extract_human_answers(engine, llm=llm)
-    return {"human_answer": human, "main": enqueue_report(engine)}
-
-
 def previous_pending_run(data_dir: Any, workspace: Any, project: str,
                          current_run_id: str) -> str | None:
     """Newest previous run with a non-terminal S3 unit, or None; never waits."""

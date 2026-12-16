@@ -22,8 +22,6 @@ on:
       - 'backend/scripts/eval_runner.py'
       - 'backend/scripts/ci_eval_gate.py'
       - 'backend/scripts/golden_case_validator.py'
-      - 'backend/scripts/stamp_golden_cases.py'
-      - 'backend/scripts/eval_spine_probe.py'
       - 'backend/core/eval_service.py'
       - 'backend/tests/test_bvt_admission.py'
       - 'backend/tests/test_golden_case_stamp.py'

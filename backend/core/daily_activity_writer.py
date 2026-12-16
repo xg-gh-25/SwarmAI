@@ -493,17 +493,6 @@ def _sanitize_summary_injection(summary: StructuredSummary) -> None:
                 setattr(summary, fname, kept)
 
 
-def render_session(summary: StructuredSummary, context: HookContext) -> "tuple[str, dict[str, Any]]":
-    """The marked day-file block and the sidecar row of *summary*, through the same
-    injection gate and credential redaction as ``write_daily_activity`` — for a
-    writer that rebuilds a whole day file at once (scripts/da_resummarize.py)."""
-    _sanitize_summary_injection(summary)
-    text = _neutralize_markers(redact_credentials(_format_session_entry(summary, context)))
-    block = (f"{_start_marker('summary', context.session_id)}\n"
-             f"{text.strip(chr(10))}\n{_END_MARKER}")
-    return block, _redact_value(_summary_to_jsonl_record(summary, context))
-
-
 async def write_daily_activity(
     summary: StructuredSummary,
     context: HookContext,
@@ -517,8 +506,8 @@ async def write_daily_activity(
     the structured fields read by the injection and the other readers.
     """
     if workspace_path is None:
-        from .initialization_manager import initialization_manager
-        workspace_path = Path(initialization_manager.get_cached_workspace_path())
+        from config import get_swarmws
+        workspace_path = get_swarmws()
 
     # ── Write-time injection gate (run_6af300b3): sanitize BEFORE either write ──
     # Both the .md (written first, below) and the JSONL sidecar are serialized from

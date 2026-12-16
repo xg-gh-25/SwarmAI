@@ -503,7 +503,6 @@ class RetryManager:
                 from .session_healing import RecoveryVerdict as _RV
                 _oom_decision = self._parent._recovery_coordinator.decide_graceful(
                     trigger="oom",
-                    enabled=True,
                     user_stopped=self._parent._user_stopped_current_turn,
                     state=self._parent.state.value,
                     attempt=self._parent._consecutive_oom_kills,

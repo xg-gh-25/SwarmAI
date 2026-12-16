@@ -64,7 +64,6 @@ def _make_config() -> AppConfigManager:
     cfg._cache = {
         "use_bedrock": True,
         "aws_region": "us-east-1",
-        "anthropic_base_url": None,
     }
     return cfg
 

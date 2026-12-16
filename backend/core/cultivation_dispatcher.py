@@ -184,10 +184,6 @@ class EventDispatcher:
         events.sort(key=lambda e: e.priority)
         return events
 
-    def reset_dedup(self) -> None:
-        """Clear dedup history. Useful for testing or manual override."""
-        self._last_emit.clear()
-
 
 # ── Channel Executor ───────────────────────────────────────────────────────
 
@@ -278,8 +274,7 @@ class ChannelExecutor:
 # ── Module-Level Singleton ─────────────────────────────────────────────────
 
 # Shared dispatcher instance. All event sources import and use this.
-# Initialized once at module import. Reset via get_dispatcher().reset_dedup()
-# for testing.
+# Initialized once at module import.
 _dispatcher: EventDispatcher | None = None
 
 

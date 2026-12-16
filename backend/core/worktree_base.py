@@ -77,6 +77,8 @@ def _subs() -> "tuple[str, ...]":
 
 
 def _data_dir() -> Path:
+    """The app data dir, real path (``~/.swarm-ai``; $SWARM_DATA_DIR in tests and other
+    installs), so a test or a second install never sees this install's worktrees."""
     from config import get_app_data_dir
     return Path(os.path.realpath(str(get_app_data_dir())))
 

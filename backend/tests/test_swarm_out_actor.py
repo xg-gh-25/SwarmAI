@@ -30,7 +30,14 @@ def _agent(why="the acceptance holds"):
     return act.actor("agent", "s-abc123", why)
 
 
+def _agent_reruns() -> int:
+    """The agent's re-sends the run's record counts (failed ones do not count)."""
+    cmds = swarm_out_settle.load(DID).get("commands") or []
+    return act._counted([c for c in cmds if isinstance(c, dict) and c.get("by", "agent") == "agent"])
+
+
 # ── who gives a command ─────────────────────────────────────────────────────
+
 
 def test_a_request_that_does_not_say_person_is_an_agents():
     assert act.actor(None, None, None).agent
@@ -158,7 +165,7 @@ def test_two_re_sends_at_once_cannot_pass_the_limit_and_a_failed_one_does_not_co
     with pytest.raises(act.ActorError, match="2 times"):
         act.reserve_rerun(DID, a)
     act.release_rerun(DID, first)
-    assert act.agent_reruns(DID) == 1
+    assert _agent_reruns() == 1
     act.reserve_rerun(DID, a)
     assert act.reserve_rerun(DID, act.actor("person", None, "")) is None
 
@@ -265,7 +272,7 @@ def test_a_re_send_that_may_have_reached_the_hive_keeps_counting(client, monkeyp
         raise swarm_out.SwarmOutMaybeSent("the Hive did not answer in time")
     monkeypatch.setattr(swarm_out, "rerun", maybe)
     assert c.post(f"/api/swarm-out/runs/{DID}/rerun", json={**AGENT, "text": "x"}).status_code == 504
-    assert act.agent_reruns(DID) == 1
+    assert _agent_reruns() == 1
 
 
 def test_the_verdict_route_takes_an_agents_accept_only_on_the_final_result(client, monkeypatch):

@@ -1,13 +1,13 @@
 """The Swarm Out dispatch card and the autonomous dispatch (design
 docs/design/2026-10-30-swarm-out-dispatch-card.md).
 
-Questions: (1) does pick_hive choose deterministically and refuse when none can take a
-task; (2) is a gone-out card built from this machine's dispatch log row only (a printed
-row the log does not hold is no card), with every field the card shows; (3) is a refused
-dispatch a failure card that says nothing was sent; (4) does a real Bash dispatch call
-through the orchestrator yield one persisted card after its tool_result, also when the
-call failed; (5) is the card non-conversational, and does its text reach a channel
-reply; (6) are non-owner channel sessions refused by the CLI and by the Bash handler.
+Questions: (1) is a gone-out card built from this machine's dispatch log row only (a
+printed row the log does not hold is no card), with every field the card shows; (2) is a
+refused dispatch a failure card that says nothing was sent; (3) does a real Bash dispatch
+call through the orchestrator yield one persisted card after its tool_result, also when
+the call failed; (4) is the card non-conversational, and does its text reach a channel
+reply; (5) are non-owner channel sessions refused by the CLI and by the Bash handler;
+and does the open-run count by Hive count only unsettled runs.
 """
 from __future__ import annotations
 
@@ -31,20 +31,6 @@ CMD = ('cd ~/.swarm-ai/SwarmWS && "$SWARM_BACKEND_BIN" py -m scripts.swarm_out d
        '--title "SwarmAI weekly report" --brief "x" --brain SwarmAI --task-file /tmp/t.md --acceptance a --revision r')
 
 
-def H(name, status="running", reachable=True, saturated=False, streaming=0, mem=40.0, capable=True):
-    return {"name": name, "status": status, "reachable": reachable, "saturated": saturated,
-            "streaming": streaming, "memory_percent": mem, "capable": capable}
-
-
-def test_a_hive_holding_a_run_that_waits_on_the_person_is_not_idle():
-    """design agent-owns-its-runs §2.8: two runs went to demo while explorer was free,
-    because a run waiting on the person streams nothing."""
-    both_quiet = [H("demo", streaming=0, mem=10), H("explorer", streaming=0, mem=10)]
-    assert swarm_out.pick_hive(both_quiet) == ("demo", "idle")
-    assert swarm_out.pick_hive(both_quiet, {"demo": 1}) == ("explorer", "idle")
-    assert swarm_out.pick_hive(both_quiet, {"demo": 2, "explorer": 1}) == ("explorer", "least_busy:1")
-
-
 def test_open_runs_count_only_unsettled_runs_under_a_project_agent(tmp_path, monkeypatch):
     from core import swarm_out_settle
     rows = [{"dispatch_id": f"so_{i:012x}", "hive": h, **({"project_agent": {}} if pa else {})}
@@ -59,24 +45,6 @@ def test_open_runs_count_only_unsettled_runs_under_a_project_agent(tmp_path, mon
     assert swarm_out.open_runs_by_hive() == {}
     monkeypatch.setattr(swarm_out, "_read_log", lambda: [{"dispatch_id": 7, "hive": "demo", "project_agent": {}}])
     assert swarm_out.open_runs_by_hive() == {}
-
-
-def test_pick_hive_is_deterministic_and_refuses_when_none_can_take_it():
-    assert swarm_out.pick_hive([H("b", streaming=1), H("a", streaming=1, mem=20), H("c", streaming=2)]) \
-        == ("a", "least_busy:1")
-    assert swarm_out.pick_hive([H("b", streaming=0, mem=10), H("a", streaming=0, mem=10)])[0] == "a"   # name breaks a tie
-    assert swarm_out.pick_hive([H("x"), H("y", saturated=True)]) == ("x", "only_free")
-    assert swarm_out.pick_hive([H("x"), H("z", streaming=3)]) == ("x", "idle")
-    for none in ([], [H("s", status="stopped")], [H("u", reachable=False)], [H("f", saturated=True)],
-                 [H("n", streaming=None)]):
-        with pytest.raises(swarm_out.SwarmOutError, match="no running Hive"):
-            swarm_out.pick_hive(none)
-    # zero-touch Z6: a Hive whose version lacks a required capability is never picked,
-    # even when it is the idle one; with none capable, the agent is told to update one
-    assert swarm_out.pick_hive([H("old", capable=False), H("new", streaming=2)]) == ("new", "only_free")
-    for none in ([H("old", capable=False)], [H("unknown", capable=None)]):
-        with pytest.raises(swarm_out.SwarmOutError, match="update one"):
-            swarm_out.pick_hive(none)
 
 
 def test_a_card_comes_from_the_dispatch_log_never_from_the_printed_row(monkeypatch):

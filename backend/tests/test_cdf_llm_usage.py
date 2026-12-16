@@ -4,7 +4,7 @@ What is tested:
 - A Bedrock call's input/output tokens land in ingestion_llm_usage under the source the
   caller attributed (worker per candidate, extractor per source, S1 entailment), and
   calls outside any attribution land under "-".
-- Two calls the same day for one source add up in one row; ``totals`` sums all rows.
+- Two calls the same day for one source add up in one row.
 - Recording is fail-open: a broken store never fails the call.
 - A v5 database migrates to v6: the usage table appears and the daily-stats
   llm_calls/tokens columns (which never held usage) are gone.
@@ -50,7 +50,6 @@ def test_calls_are_recorded_under_the_attributed_source(data_dir, monkeypatch) -
         _call(1000, 50)
     _call(1000, 50)
     assert _rows(data_dir) == [("-", 1, 1000, 50), ("S2", 2, 2000, 100), ("S4", 1, 1000, 50)]
-    assert llm_usage.totals() == {"calls": 4, "input_tokens": 4000, "output_tokens": 200}
 
 
 def test_extractor_attributes_its_source(data_dir, monkeypatch) -> None:

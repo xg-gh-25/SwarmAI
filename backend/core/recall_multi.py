@@ -18,8 +18,8 @@ scattered sites with no unified fan-out. This module closes that gap (READ-only)
 - ``_codeintel_recall``    — buckets every project graph's ``search_symbols`` +
   ``find_callers`` into a code-intel hit list. None-safe (no graph → empty bucket).
 - ``recall_all``           — fans a query across all 5 domains into one
-  ``BucketedRecall``. ``allow_embed=False`` by default → zero Bedrock embeds, zero
-  writes (the READ-only anti-scope guard, run_4358cc95).
+  ``BucketedRecall``. Zero Bedrock embeds, zero writes (the READ-only anti-scope
+  guard, run_4358cc95).
 
 ANTI-SCOPE (hard): this module READS existing indexes/embeddings only. It never
 triggers an embed (default), never persists a hit-log, never writes a used/verified
@@ -350,7 +350,7 @@ def _graph_codeintel_hits(query: str, ref, graph, limit: int, *,
                           project: Optional[str] = None, refresh: bool = False) -> list[dict]:
     """One graph's hits, freshness-stamped, each with repo, line and signature.
 
-    *refresh* (the recall CLI, out of the daemon): the graph is first brought to its
+    *refresh* (the ``cognition`` CLI, out of the daemon): the graph is first brought to its
     repo's HEAD (``code_intel.build.ensure_fresh``). Otherwise (a reader in the
     daemon, which never writes a graph) one ``git rev-parse`` against the graph's
     commit marker stamps the hits: grep is always live, the graph can be behind, and
@@ -401,32 +401,22 @@ def recall_all(
     *,
     project: Optional[str] = None,
     domains: tuple[str, ...] = DOMAINS,
-    allow_embed: bool = False,
     max_sections: int = 3,
     policy_excluded_files: frozenset[str] = frozenset(),
     exclude_session_id: Optional[str] = None,
     deadline: Optional[float] = None,
     prompt_text: Optional[str] = None,
-    refresh_code: bool = False,
 ) -> BucketedRecall:
     """Fan ``query`` across all (or the requested) READ recall domains.
 
     Composes the existing per-domain verbs into ONE bucketed result. READ-only:
-    ``allow_embed=False`` (default) guarantees no Bedrock embed and no write in
-    ANY leg — context-files/DDD use keyword scoring, Library uses FTS5-only,
-    session uses FTS5, codeintel reads the existing graph. The one exception is
-    ``refresh_code``: the recall CLI (out of the daemon) brings each code graph up to
-    its repo's HEAD before searching it; a caller in the daemon never passes it.
+    no Bedrock embed and no write in ANY leg — context-files/DDD use keyword scoring,
+    Library uses FTS5-only, session uses FTS5, codeintel reads the existing graph.
 
     Args:
         query: natural-language recall query.
         project: project name for the DDD + codeintel domains (e.g. "SwarmAI").
         domains: subset of DOMAINS to fan across (default: all 5).
-        allow_embed: INERT — retained for caller-compat only. The context_files
-            vector leg was removed 2026-08-14 (recall is pure FTS5+BM25), so this
-            flag no longer enables anything; every prod caller passes False. Kept
-            in the signature so existing callers don't break. All legs are
-            keyword/FTS-only; none honors this flag anymore.
         max_sections: per-text-domain section cap.
         policy_excluded_files: files the current session excludes by POLICY
             (privacy), passed through to the file-reading legs so multi-domain
@@ -486,7 +476,7 @@ def recall_all(
     # context_files + ddd are markdown ##-section domains.
     if _go("context_files"):
         result.buckets["context_files"], result.hit_layers["context_files"] = \
-            _recall_context_files(query, allow_embed, max_sections,
+            _recall_context_files(query, max_sections,
                                   policy_excluded_files, prompt_text)
 
     if _go("ddd"):
@@ -495,14 +485,14 @@ def recall_all(
 
     if _go("library"):
         result.buckets["library"], result.hit_layers["library"] = \
-            _recall_library(query, allow_embed, project=project)
+            _recall_library(query, project=project)
 
     if _go("session"):
         result.buckets["session"], result.hit_layers["session"] = \
             _recall_session(query, exclude_session_id)
 
     if _go("codeintel"):
-        hits = _codeintel_recall(query, project=project, refresh=refresh_code)
+        hits = _codeintel_recall(query, project=project)
         result.buckets["codeintel"] = hits
         result.hit_layers["codeintel"] = "graph" if hits else "none"
 
@@ -603,12 +593,11 @@ def _query_implies_domain(query_lc: str, tokens: tuple[str, ...]) -> bool:
 def render_bucketed_recall(
     result: "BucketedRecall",
     project: Optional[str] = None,
-    graph_context: str = "",
 ) -> str:
     """Render a BucketedRecall into an injectable system-prompt block.
 
-    Returns "" when there is nothing to inject (all buckets empty AND no graph
-    context) — the caller then injects nothing (no empty "## Recalled" noise).
+    Returns "" when there is nothing to inject (all buckets empty) — the caller
+    then injects nothing (no empty "## Recalled" noise).
 
     Provenance:
       - a top-level ``[RECALLED]`` header (the whole block is retrieved context,
@@ -616,7 +605,7 @@ def render_bucketed_recall(
       - the DDD block additionally carries ``[DDD:<project>]`` so the project
         cognition layer is distinguishable from generic recall.
     """
-    body = render_recall_body(result, project=project, graph_context=graph_context)
+    body = render_recall_body(result, project=project)
     if not body:
         return ""
     provenance = (
@@ -704,7 +693,6 @@ def is_repo_doc_source(source: str) -> bool:
 def render_recall_body(
     result: "BucketedRecall",
     project: Optional[str] = None,
-    graph_context: str = "",
 ) -> str:
     """The domain-blocks body of a rendered recall — WITHOUT the outer
     ``## Recalled Knowledge`` header + [RECALLED] provenance.
@@ -715,7 +703,7 @@ def render_recall_body(
     Returns "" when nothing to render.
     """
     if result is None:
-        return graph_context or ""
+        return ""
     parts: list[str] = []
     external: list = []
     repo_docs: list = []
@@ -739,8 +727,6 @@ def render_recall_body(
     if repo_docs:
         parts.append(f"{REPO_DOC_BLOCK_HEADER}\n{REPO_DOC_BLOCK_NOTE}\n"
                      + _render_repo_doc_hits(repo_docs))
-    if graph_context:
-        parts.append("### Graph-Connected\n" + graph_context)
 
     # Surprise-only coverage gap line (run_3416ad35). When recall FOUND something
     # (parts non-empty) but a REQUESTED leg came back empty AND a query token
@@ -885,7 +871,7 @@ def _memory_outside_prompt(content: str, prompt_text: str,
     return "\n".join(out)
 
 
-def _recall_context_files(query: str, allow_embed: bool, max_sections: int,
+def _recall_context_files(query: str, max_sections: int,
                           policy_excluded_files: frozenset[str] = frozenset(),
                           prompt_text: Optional[str] = None,
                           ) -> tuple[list, str]:
@@ -893,7 +879,7 @@ def _recall_context_files(query: str, allow_embed: bool, max_sections: int,
 
     Reads the live MEMORY.md (the highest-value excluded-section domain). Other
     context files are policy/budget-excluded per session; MEMORY is the canonical
-    one a recall query targets. Keyword-only when allow_embed=False.
+    one a recall query targets. Keyword-only.
 
     ``prompt_text`` (session recall): score only the MEMORY entries that prompt
     lacks (``_memory_outside_prompt``); none -> ``([], "in_prompt")`` without
@@ -924,7 +910,7 @@ def _recall_context_files(query: str, allow_embed: bool, max_sections: int,
             return hits, "in_prompt"
     res = recall_context("MEMORY.md", query, memory_content=content,
                          policy_excluded_files=policy_excluded_files,
-                         max_sections=max_sections, allow_embed=allow_embed)
+                         max_sections=max_sections)
     if res.allowed and res.sections:
         # the MEMORY units CDF's store records as external, fenced (the store decides,
         # never the file's comments; core.ingestion.untrusted_fence)
@@ -1835,7 +1821,7 @@ def _knowledge_shape_text(source_file: str, heading: str, fallback: str,
 _REPO_DOC_TOP_K = 4
 
 
-def _recall_library(query: str, allow_embed: bool = False,
+def _recall_library(query: str,
                     project: Optional[str] = None) -> tuple[list, str]:
     """Recall over the Knowledge Library via RecallEngine (pure FTS5+BM25).
 
@@ -1845,10 +1831,8 @@ def _recall_library(query: str, allow_embed: bool = False,
     ``brain_bootstrap.doc_index``) give up to ``_REPO_DOC_TOP_K`` more, in their own
     search so a repo with hundreds of documents cannot crowd the Library out. Another
     project's repo documents are never returned. Repo-document hits are rendered in
-    an untrusted block (``is_repo_doc_source``).
-
-    ``allow_embed`` is a dead, inert parameter retained for caller-compat — recall
-    has no vector leg (removed 2026-08-14, PRI11).
+    an untrusted block (``is_repo_doc_source``). Pure FTS5: recall has no vector
+    leg (removed 2026-08-14, PRI11).
     """
     try:
         from core.knowledge_store import KnowledgeStore
@@ -1880,8 +1864,7 @@ def _recall_library(query: str, allow_embed: bool = False,
         return [], "none"
     # Carry `content` (the matched body), not just source/heading. C-full M1
     # (run_ccd1b6c5): the bucket dropped content, so rendering it gave the model
-    # a bare file list instead of the recalled text — a regression vs the
-    # production _recall_for_query which returns full content.
+    # a bare file list instead of the recalled text.
     hits = []
     for result in results:
         source = result.get("source_file", "")

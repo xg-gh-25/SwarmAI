@@ -8,7 +8,7 @@ generic-settings-pipeline spec:
 - **PUT /api/settings** — partial dict merge via WRITABLE_KEYS whitelist;
   unknown and secret keys silently discarded.
 - **Validation** — ``default_model`` must be in ``available_models``;
-  auto-reset when list changes; ``anthropic_base_url`` empty-string clearing.
+  auto-reset when list changes.
 - **Extensibility** — monkey-patching a new key into DEFAULT_CONFIG makes it
   available via GET and PUT with zero router changes.
 
@@ -217,15 +217,6 @@ class TestGenericPUTContract:
         assert "aws_access_key_id" not in data
         assert "anthropic_api_key" not in data
         assert data["aws_region"] == "us-west-2"
-
-    def test_anthropic_base_url_empty_string_clears_to_none(self, client: TestClient):
-        """Empty string for anthropic_base_url clears it to None."""
-        # Set a value first
-        client.put("/api/settings", json={"anthropic_base_url": "https://proxy.example.com"})
-        # Clear it
-        resp = client.put("/api/settings", json={"anthropic_base_url": ""})
-        assert resp.status_code == 200
-        assert resp.json()["anthropic_base_url"] is None
 
     def test_default_model_not_in_available_models_returns_400(self, client: TestClient):
         """400 when default_model is not in available_models."""

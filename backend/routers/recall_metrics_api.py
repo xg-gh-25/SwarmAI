@@ -83,10 +83,8 @@ def _general_library() -> Optional[dict]:
         return None
 
 
-def _archives(ws: Optional[str]) -> Optional[dict]:
+def _archives(ws: str) -> Optional[dict]:
     """{files, entries}: MEMORY + EVOLUTION archive shards and their entries."""
-    if not ws:
-        return None
     try:
         from core.archive_browse import list_archive_files
         files = entries = 0
@@ -100,7 +98,7 @@ def _archives(ws: Optional[str]) -> Optional[dict]:
         return None
 
 
-def _file_stores(ws: Optional[str]) -> dict:
+def _file_stores(ws: str) -> dict:
     return {"projects": _project_brains(), "general": _general_library(), "archives": _archives(ws)}
 
 
@@ -109,9 +107,9 @@ async def get_recall_knowledge() -> dict:
     """Recall hits per context over 7-day windows + what each recalled store holds
     (module docstring). Read-only; every part degrades on its own (empty contexts, a
     null store), never a 500."""
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
 
-    ws = initialization_manager.get_cached_workspace_path()
+    ws = str(get_swarmws())
 
     async def _hits() -> dict:
         from database import db

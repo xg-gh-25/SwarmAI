@@ -24,7 +24,6 @@ class JobType(str, Enum):
     NOTIFY = "notify"
     MAINTENANCE = "maintenance"
     DDD_REFRESH = "ddd_refresh"
-    MEMORY_HEALTH = "memory_health"
     BRAIN_MISTAKE_AUDIT = "brain_mistake_audit"
     SESSION_HEALTH_PROBE = "session_health_probe"
     EVAL_SCHEDULED = "eval_scheduled"
@@ -195,21 +194,8 @@ class JobState(BaseModel):
 
 
 class SchedulerState(BaseModel):
-    """Full scheduler runtime state, persisted to state.json."""
+    """Full scheduler runtime state, persisted to state.json. Job spend is the usage
+    ledger's (core/usage_report.month_spend), not a field here."""
     jobs: dict[str, JobState] = {}
     pending_events: list[dict[str, Any]] = []  # event queue for on:<event> jobs
     last_scheduler_run: datetime | None = None
-    monthly_tokens_used: int = 0       # legacy, kept for backwards compat
-    monthly_spend_usd: float = 0.0     # legacy, no longer written: spend is the usage ledger's
-    monthly_reset_date: str = ""       # YYYY-MM for token/spend reset tracking
-
-
-# ── Config Models ─────────────────────────────────────────────────────
-
-class SchedulerDefaults(BaseModel):
-    """Global scheduler defaults from config.yaml."""
-    max_age_hours: int = 48
-    dedup_window_days: int = 7
-    relevance_threshold: float = 0.3
-    max_active_feeds: int = 15
-    max_daily_agent_tasks: int = 20

@@ -229,9 +229,7 @@ def _readers(d: Path) -> tuple:
 
 def test_existing_bindings_read_the_same_and_only_a_new_binding_takes_the_profile(
         tmp_path, monkeypatch, internal_sources):
-    import core.task_spec as ts
     from core.ddd_bindings import _default_bindings_root
-    monkeypatch.setattr(ts, "private_hosts", lambda: [])
     (_default_bindings_root() / "ext").mkdir(parents=True)        # the bind-managed clone
     brains = {n: _brain(tmp_path, n, text) for n, text in EXISTING.items()}
     _profiles(tmp_path, monkeypatch, None)
@@ -558,7 +556,7 @@ def test_no_job_or_session_may_write_the_toolkit(tmp_path, monkeypatch, installe
     (rule,) = pp.toolkit_rules()
     assert rule in pp.control_rules() and rule in pp.job_write_denied_rules()
     for p in (tk.profiles_dir() / "corp.yaml", tk.skills_dir() / "s_x" / "SKILL.md",
-              tk.gates_dir() / "g.py", tk.terms_file(), tk.toolkit_dir() / "toolkit.toml"):
+              tk.gates_dir() / "g.py", tk.toolkit_dir() / "terms.txt", tk.toolkit_dir() / "toolkit.toml"):
         assert pp.job_denied(p), p
 
 

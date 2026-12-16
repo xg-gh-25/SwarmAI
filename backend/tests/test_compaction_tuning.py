@@ -129,7 +129,7 @@ class TestBuildOptionsTurnCeiling:
 
     Desktop is a runaway guard only (autocompact keeps a long message in the
     window): one productive message ran 501 model calls in 2 hours and was cut
-    off at the old 500. Channel stays at the unattended 100.
+    off at the old 500. A channel session gets the same default.
     """
 
     @pytest.mark.asyncio
@@ -138,9 +138,9 @@ class TestBuildOptionsTurnCeiling:
         assert opts.max_turns == 5000
 
     @pytest.mark.asyncio
-    async def test_channel_ceiling_stays_100(self):
+    async def test_channel_ceiling_is_the_same_default(self):
         opts = await _options(channel_context={"channel_id": "c1", "channel_type": "slack"})
-        assert opts.max_turns == 100
+        assert opts.max_turns == 5000
 
 
 # ---------------------------------------------------------------------------

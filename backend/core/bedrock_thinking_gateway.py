@@ -31,7 +31,7 @@ every request with the user's own AWS credentials. The route:
 Never logs request/response bodies or credential material.
 
 EXIT: temporary shim for an upstream CLI bug. When the CLI sends ``display`` on
-Bedrock, set ``bedrock_thinking_gateway: false`` and delete this module + route.
+Bedrock, delete this module + route.
 
 Key symbols:
 - ``router`` — FastAPI router (POST ``/bedrock-gw/model/{id}/invoke[-with-response-stream]``)
@@ -88,7 +88,7 @@ def gateway_env_for_session(
 ) -> dict[str, str]:
     """Env that routes ONE session's CLI through the gateway, or ``{}``.
 
-    Only for: switch on, Bedrock SigV4 auth (not bearer-token mode, which has no
+    Only for: Bedrock SigV4 auth (not bearer-token mode, which has no
     signature to verify), desktop sessions that want the summary
     (``thinking_display == "summarized"`` — channel sessions never render it), not
     hive mode (HiveAuthMiddleware would 401 the CLI), and a known listen port.
@@ -96,8 +96,6 @@ def gateway_env_for_session(
     inherit it (claude_environment writes process-global os.environ).
     """
     if config is None or _listen_port is None:
-        return {}
-    if not config.get("bedrock_thinking_gateway", True):
         return {}
     from core.aws_account import get_chat_via
     if get_chat_via(config) != "aws":  # no SigV4 signature to verify (a Bedrock API key)

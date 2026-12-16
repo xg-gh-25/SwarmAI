@@ -29,7 +29,7 @@ function transformKeys<T>(
   obj: Record<string, unknown>,
   keyFn: (k: string) => string,
 ): T {
-  // Shallow transform only — nested objects (bedrock_model_map, evolution)
+  // Shallow transform only — nested objects (bedrock_model_map)
   // keep their original key casing. This matches the backend contract where
   // nested dicts are opaque blobs, not individually-keyed config fields.
   const result: Record<string, unknown> = {};

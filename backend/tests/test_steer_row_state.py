@@ -93,7 +93,6 @@ async def test_an_inflight_steer_is_neither_history_nor_queue(pending, db_path: 
     # not the queue: the list, the count and the drain's input see only the queued one
     assert [p["id"] for p in await pending.list_pending(SID)] == [queued.id]
     assert await pending.count_pending(SID) == 1
-    assert [p.id for p in await pending.peek_pending_batch(SID)] == [queued.id]
     assert [p.id for p in await pending.claim_pending_batch(SID)] == [queued.id]
     # not cancellable: it is already on stdin
     assert await pending.cancel_unclaimed(SID, "c-steer") == "claimed"
@@ -304,7 +303,7 @@ async def test_a_steer_keeps_its_terminal_output_back_in_the_queue_and_drops_it_
     await _live_user_row(db_path, "steer-1", "c-steer")
     await pending.mark_steer_inflight(SID, "steer-1", terminal_context=tc)
     await pending.release_steer(SID, "steer-1")
-    (queued,) = await pending.peek_pending_batch(SID)
+    (queued,) = await pending.claim_pending_batch(SID)
     assert queued.terminal_context == tc
     await _live_user_row(db_path, "steer-2", "c-steer2")
     await pending.mark_steer_inflight(SID, "steer-2", terminal_context=tc)

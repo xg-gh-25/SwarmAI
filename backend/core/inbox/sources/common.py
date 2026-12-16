@@ -25,6 +25,9 @@
   when no value came (``runner.backoff_delay``); ``rate_limit_from_text`` reads one from an
   error text, ``parse_retry_after`` from a header value.
 - Address helpers for mail: ``parse_address``, ``domain_of``.
+- MCP-backed sources (mail, Slack, calendar): ``mcp_client`` opens the server's client
+  (each source caches its own), ``mcp_auth_error`` turns an expired-login text into
+  ``SourceAuthError``.
 - Sign-in hints for MCP-backed sources: ``auth_fix_for`` (from the server's own error text);
   ``signin_like`` / ``likely_signin_fix`` for failures that most likely mean an expired
   sign-in without saying so (an ``McpTimeout``: a server whose company sign-in expired often
@@ -34,7 +37,7 @@ Key public symbols: ``ReadToolRefused``, ``ToolGate``, ``Deadline``, ``BudgetExh
 ``normalize_text``, ``matches_sent``, ``strip_mail_quotes``, ``parse_address``,
 ``domain_of``, ``parse_time``, ``SourceUnavailable``, ``RateLimited``, ``rate_limit_from_text``,
 ``parse_retry_after``, ``DEFAULT_PULL_BUDGET_S``, ``auth_fix_for``, ``signin_like``,
-``likely_signin_fix``,
+``likely_signin_fix``, ``mcp_client``, ``mcp_auth_error``,
 ``source_text`` (the sources' card text in the app's language).
 """
 from __future__ import annotations
@@ -401,6 +404,27 @@ def auth_fix_for(text: str, server_id: str) -> str:
     if any(word in low for word in _MIDWAY_WORDS):
         return source_text("mcp_mwinit")
     return source_text("mcp_relogin", server=server_id)
+
+
+async def mcp_client(server_id: str) -> Any:
+    """The stdio client of MCP server *server_id*, opened off the event loop;
+    ``SourceUnavailable`` when it cannot be started."""
+    import asyncio
+
+    from core.mcp_stdio_client import McpStdioClient, McpUnavailable
+    try:
+        return await asyncio.to_thread(McpStdioClient.from_server_id, server_id)
+    except McpUnavailable as exc:
+        raise SourceUnavailable(str(exc)) from exc
+
+
+def mcp_auth_error(text: str, server_id: str) -> Any:
+    """``SourceAuthError`` (with the fix to show) when *text* says the MCP server's login
+    expired; else None."""
+    if not looks_like_auth_failure(text):
+        return None
+    from core.inbox.sources.base import SourceAuthError
+    return SourceAuthError(f"MCP server {server_id}: login expired", fix=auth_fix_for(text, server_id))
 
 
 def signin_like(exc: BaseException, text: str = "") -> bool:

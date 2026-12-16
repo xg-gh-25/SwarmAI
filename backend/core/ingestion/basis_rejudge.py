@@ -37,8 +37,7 @@ found verbatim in a person's message it cites (a user-trust ``event:``), and
   them out of EVOLUTION or MEMORY into a project's DDD or the General Brain
   (``pipeline_v2._home`` stamps ``destination.rerouted_from`` with the store the producing
   agent declared). Their producer declared a lesson about the agent or the world, not a
-  requirement of the Brain: the lesson's home is EVOLUTION / MEMORY (re-admitted there by
-  ``scripts/readmit_rerouted_corrections.py`` when the person's words hold), so the DDD
+  requirement of the Brain: the lesson's home is EVOLUTION / MEMORY, so the DDD
   copy is never raised to ``user`` here and is never a policy (``project_agent_ddd``). The
   fact is read from the router's record, never from the ``rerouted_from:`` text the writer
   puts in the entry's marker: a file's text is not provenance.

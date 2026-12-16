@@ -13,14 +13,13 @@ from uuid import uuid4
 import pytest
 from hypothesis import given, strategies as st
 
-from core.swarm_workspace_manager import SwarmWorkspaceManager
+from core.swarm_workspace_manager import FOLDER_STRUCTURE, SwarmWorkspaceManager
 from tests.helpers import PROPERTY_SETTINGS
 
 
 
 
 
-FOLDER_STRUCTURE = SwarmWorkspaceManager.FOLDER_STRUCTURE
 
 # ---------------------------------------------------------------------------
 # Strategies

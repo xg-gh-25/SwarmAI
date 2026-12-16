@@ -2,10 +2,9 @@
 
 Validates:
 - AC1: Job with on:git_commit schedule executes on next scheduler tick
-- AC2: emit_event creates pending event in state
+- AC2: emit_event_atomic creates pending event in state
 - AC3: Event dedup — same event twice, job runs once
 - AC4: Code_intel reindex handler works
-- AC5: >50 stale files triggers background full reindex
 - AC6: Existing cron/after:X unchanged (regression-free)
 """
 
@@ -71,19 +70,23 @@ class TestEventTriggeredJobDue:
         assert is_job_due(job, state) is False
 
 
-# ── AC2: emit_event creates pending event in state ──────────────────
+# ── AC2: emit_event_atomic creates pending event in state ───────────
 
 
 class TestEmitEvent:
-    """emit_event() should add an entry to state.pending_events."""
+    """emit_event_atomic() should add an entry to the on-disk pending_events."""
 
-    def test_emit_event_adds_to_pending(self):
-        """Calling emit_event adds one entry to pending_events."""
-        from jobs.scheduler import emit_event
+    @pytest.fixture
+    def sched(self, tmp_path, monkeypatch):
+        import jobs.scheduler as sched
+        monkeypatch.setattr(sched, "STATE_FILE", tmp_path / "state.json")
+        return sched
 
-        state = SchedulerState()
-        emit_event(state, "git_commit", data={"message": "chore: test"})
+    def test_emit_event_adds_to_pending(self, sched):
+        """Calling emit_event_atomic adds one entry to pending_events."""
+        sched.emit_event_atomic("git_commit", data={"message": "chore: test"})
 
+        state = sched.load_state()
         assert len(state.pending_events) == 1
         event = state.pending_events[0]
         assert event["event_name"] == "git_commit"
@@ -91,15 +94,12 @@ class TestEmitEvent:
         assert "event_id" in event
         assert "emitted_at" in event
 
-    def test_emit_event_generates_unique_ids(self):
+    def test_emit_event_generates_unique_ids(self, sched):
         """Each emit produces a unique event_id."""
-        from jobs.scheduler import emit_event
+        sched.emit_event_atomic("git_commit", data={})
+        sched.emit_event_atomic("git_commit", data={})
 
-        state = SchedulerState()
-        emit_event(state, "git_commit", data={})
-        emit_event(state, "git_commit", data={})
-
-        ids = [e["event_id"] for e in state.pending_events]
+        ids = [e["event_id"] for e in sched.load_state().pending_events]
         assert ids[0] != ids[1]
 
 
@@ -141,31 +141,6 @@ class TestEventDedup:
 
         assert len(state.pending_events) == 1
         assert state.pending_events[0]["event_name"] == "file_change"
-
-
-# ── AC5: >50 stale files triggers background full reindex ───────────
-
-
-class TestAutoFullReindex:
-    """When context_health_hook detects >50 stale files, it should trigger
-    a background full reindex rather than just logging a suggestion."""
-
-    def test_suggest_full_rebuild_triggers_background_reindex(self):
-        """When freshness.suggest_full_rebuild is True, a background
-        reindex task is spawned instead of just logging."""
-
-        # This test validates the behavioral change in context_health_hook
-        # The actual wiring is integration-level; here we verify the
-        # function that triggers background reindex exists and is callable
-        from jobs.scheduler import emit_event
-
-        state = SchedulerState()
-        emit_event(state, "code_intel_full_reindex", data={
-            "project": "SwarmAI",
-            "reason": "50+ stale files detected at session start",
-        })
-        assert len(state.pending_events) == 1
-        assert state.pending_events[0]["event_name"] == "code_intel_full_reindex"
 
 
 # ── AC6: Existing cron/after:X unchanged (regression-free) ──────────
@@ -291,3 +266,31 @@ class TestSaveStateReconciled:
         sched.save_state_reconciled(sched.load_state(), consumed_event_ids=set())
         disk = sched.load_state()
         assert len(disk.pending_events) <= sched._MAX_PENDING_EVENTS
+
+
+class TestFailedEventJobWaitsForItsNextEvent:
+    """A failing event job is not retried on every hourly tick: its run consumes the
+    events it was triggered by, so it runs again at its next event (the scheduler's
+    circuit breaker that used to stop it after 3 failures is gone)."""
+
+    def _run(self, tmp_path, monkeypatch, status):
+        import jobs.scheduler as sched
+        from jobs.models import Job, JobResult
+        monkeypatch.setattr(sched, "STATE_FILE", tmp_path / "state.json")
+        job = Job(id="on-commit", name="on commit", type="script", schedule="on:git_commit",
+                  category="user")
+        monkeypatch.setattr(sched, "load_jobs", lambda: [job])
+        monkeypatch.setattr(sched, "execute_job",
+                            lambda j, s, ids=None: JobResult(job_id=j.id, status=status))
+        sched.save_state(SchedulerState(pending_events=[{
+            "event_id": "c1", "event_name": "git_commit",
+            "emitted_at": datetime.now(timezone.utc).isoformat(), "data": {},
+        }]))
+        sched.run_scheduler()
+        return [e["event_name"] for e in sched.load_state().pending_events]
+
+    def test_a_failed_run_consumes_its_event(self, tmp_path, monkeypatch):
+        assert self._run(tmp_path, monkeypatch, "failed") == []
+
+    def test_an_auth_failure_keeps_its_event_for_the_fast_retry(self, tmp_path, monkeypatch):
+        assert self._run(tmp_path, monkeypatch, "auth_failed") == ["git_commit"]

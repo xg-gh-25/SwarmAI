@@ -55,7 +55,6 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARMWS", str(tmp_path))
     monkeypatch.delenv(knowledge_cli.RESTRICTED_ENV, raising=False)
     monkeypatch.delenv(knowledge_cli.OFF_ENV, raising=False)
-    monkeypatch.delenv("SWARMAI_ROLE", raising=False)
     monkeypatch.chdir(tmp_path / "..")            # refs never depend on the cwd
     ctx = tmp_path / ".context"
     ctx.mkdir()
@@ -222,7 +221,6 @@ def test_worker_get_reads_only_the_synced_general_brain(ws, capsys, monkeypatch)
     code, out = _cli(["find", "--in", "library", "--query", "kookaburra laughter territory"], capsys)
     uid, _loc = next((i, l) for i, l in _id_refs(out) if l.startswith("Learned/"))
     monkeypatch.setenv("SWARMAI_MODE", "hive")
-    monkeypatch.setenv("SWARMAI_ROLE", "worker")
     for ref in (uid, "Learned/2026-04-29-kookaburra.md", "MEMORY.md:5", ".context/MEMORY.md:5"):
         code, got = _cli(["get", ref], capsys)
         assert code in (1, 3) and "Kookaburra" not in got and "Quokkas" not in got, (ref, got)

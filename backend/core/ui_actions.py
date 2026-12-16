@@ -404,7 +404,7 @@ def get_ui_mcp_server():
         (
             "SENSE your unified 'Need You' queue — everything across the whole OS "
             "that structurally needs the user: paused pipeline decisions, blocked "
-            "escalations, pending knowledge/governance proposals, circuit-broken "
+            "escalations, pending knowledge/governance proposals, failing "
             "jobs. Use when the user asks to see, review, or handle 'Need You' / "
             "attention items, or when you want to check what is waiting before "
             "acting. Returns the SAME queue the user's Need You overlay shows "

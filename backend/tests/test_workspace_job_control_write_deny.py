@@ -44,10 +44,7 @@ def tmp_ws(tmp_path, monkeypatch):
     for f in (user_jobs, config_yaml, state_json):
         f.write_text("original\n", encoding="utf-8")
 
-    monkeypatch.setattr(
-        "core.initialization_manager.initialization_manager.get_cached_workspace_path",
-        lambda: str(workspace),
-    )
+    monkeypatch.setenv("SWARMWS", str(workspace))
     # The sibling router (workspace_api) resolves the workspace via its own
     # DB-backed _get_workspace_path — patch it to the same tmp workspace.
     async def _fake_ws_path():
@@ -91,13 +88,14 @@ def test_write_job_state_json_denied(client: TestClient, tmp_ws):
 
 
 def test_write_normal_file_allowed(client: TestClient, tmp_ws):
-    """A normal in-workspace file write is unaffected (no false-block)."""
+    """A normal in-workspace file write is unaffected (no false-block). Not under
+    Knowledge/: a governed corpus file there needs an expected_revision."""
     resp = client.put(
         "/api/workspace/agent1/write",
-        json={"path": "Knowledge/Notes/hello.md", "content": "# hi\n"},
+        json={"path": "Attachments/hello.md", "content": "# hi\n"},
     )
     assert resp.status_code == 200, resp.text
-    assert (tmp_ws / "Knowledge" / "Notes" / "hello.md").read_text() == "# hi\n"
+    assert (tmp_ws / "Attachments" / "hello.md").read_text() == "# hi\n"
 
 
 def test_write_other_services_file_allowed(client: TestClient, tmp_ws):
@@ -142,7 +140,7 @@ class TestSecondWriteEndpoint:
         """A normal file via the sibling endpoint still writes (no false-block)."""
         resp = client.put(
             "/api/workspace/file",
-            params={"path": "Knowledge/Notes/note.md"},
+            params={"path": "Attachments/note.md"},
             json={"content": "# note\n"},
         )
         assert resp.status_code == 200, resp.text

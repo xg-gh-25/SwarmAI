@@ -3,7 +3,7 @@ docs/design/2026-10-30-dispatch-center.md §2, invariant 1; a private network si
 2026-11-24-swarm-out-ssh-machine §4.4: placement, not admission, refuses it).
 
 Questions: (1) does each source of "needs a private network" mark the spec — an
-internal repository, a clone host in the user's private hosts, a skill with
+internal repository, a skill with
 ``network: private``, the agent's own reason — and does a task on public repositories
 pass, also when it names an address (an address is not judged by its name); (2) is a refusal recorded in ``refusals.jsonl`` and never in
 the dispatch log, before a Hive is chosen or the Brain synced, answered 422 with
@@ -38,7 +38,6 @@ def _private(r):
 
 
 def test_each_source_of_a_private_need_refuses_and_a_public_task_passes(ws, monkeypatch):
-    monkeypatch.setattr(ts, "private_hosts", lambda: ["*.corp.example"])
     b = _brain(ws)
     assert _private(_build(ws, "Lib", "fix the signer", "tests pass")) == []        # public: taken
     # the agent's reason adds a refusal
@@ -53,31 +52,20 @@ def test_each_source_of_a_private_need_refuses_and_a_public_task_passes(ws, monk
     assert "skill s_lib-release" in _private(_build(ws, "Lib", "release it", "released"))[0]
     (b / "4-capabilities" / "s_lib-release" / "SKILL.md").write_text("---\nname: s_lib-release\n---\nx\n")
     # neither a host nor an IP named in the task refuses it; a body line is not frontmatter
-    monkeypatch.setattr(ts, "private_hosts", lambda: ["corp.example", "10.*"])
     assert _private(_build(ws, "Lib", "see https://git.corp.example/x", "ok")) == []
     assert _private(_build(ws, "Lib", "call http://10.1.2.3/api", "ok")) == []
     (b / "4-capabilities" / "s_lib-release" / "SKILL.md").write_text(
         "---\nname: s_lib-release\n---\nx\n```\nnetwork: private\n```\n")
     assert _private(_build(ws, "Lib", "release it", "released")) == []
-    monkeypatch.setattr(ts, "private_hosts", lambda: ["*.corp.example"])
     # an internal repository the mode does not list still goes to the Hive: refused
     doc = __import__("yaml").safe_load((b / "project-agent.yaml").read_text())
     doc["modes"][0]["repos"] = ["lib"]
     (b / "project-agent.yaml").write_text(__import__("yaml").safe_dump(doc))
     (b / "bindings.yaml").write_text((b / "bindings.yaml").read_text() + INTERNAL.split("bindings:\n", 1)[1])
     assert "svc is an internal repository" in _private(_build(ws, "Lib", "fix", "ok"))[0]
-    (b / "bindings.yaml").write_text((b / "bindings.yaml").read_text().split("  - repo: svc")[0])
-    # a repository cloned from a private host (a bare pattern covers its subdomains), and an
-    # internal one
-    (b / "bindings.yaml").write_text((b / "bindings.yaml").read_text().replace("github.com", "git.corp.example"))
-    assert "cloned from git.corp.example" in _private(_build(ws, "Lib", "fix", "ok"))[0]
-    monkeypatch.setattr(ts, "private_hosts", lambda: ["corp.example"])
-    assert "cloned from git.corp.example" in _private(_build(ws, "Lib", "fix", "ok"))[0]
-    monkeypatch.setattr(ts, "private_hosts", lambda: ["*.corp.example"])
     (b / "bindings.yaml").write_text(INTERNAL)
     assert "svc is an internal repository" in ts.private_needs(b, "code-change", {"repos": [], "skills": []}, "x", "y")
-    # the product ships no private host: nothing named in a task is private by default
-    monkeypatch.setattr(ts, "private_hosts", lambda: [])
+    # nothing named in a task is private by default
     assert ts.private_needs(b.parent / "nope", "m", {"repos": [], "skills": []}, "see code.example.test", "") == []
 
 

@@ -9,9 +9,8 @@ in daemon / hive mode.
 
 The loop sleeps until the next source is due (``interval_s`` since its last attempt; a new
 row gets ``store.default_interval_s``: 150 s for a conversation source, 900 s for mail,
-21,600 s for the feed source; never before the end of a rate-limit backoff), pulls only inside
-the local pull window (default 07:00-22:00, app setting ``inbox_pull_window`` like
-``"07:00-22:00"``), one source at a time, and after a sleep pulls once from the cursor
+21,600 s for the feed source; never before the end of a rate-limit backoff), pulls at any
+hour, one source at a time, and after a sleep pulls once from the cursor
 (no catch-up of missed intervals). The person's refresh and retry pull now
 (``pull_now``), under the same lock.
 
@@ -35,7 +34,7 @@ One pull of a source:
    ``McpTimeout``, or an auth-like text: ``common.signin_like``) keeps in ``fix`` the line
    ``common.likely_signin_fix`` reads from that server's MCP configuration (on the Inbox
    pool); any other ``error`` has an empty ``fix``. Each ``error`` also adds to the source's
-   failing streak (``failing_s``: pull-window time covered by consecutive failed pulls,
+   failing streak (``failing_s``: the time covered by consecutive failed pulls,
    ``health.streak_seconds``; any other outcome resets it); a conversation source whose
    streak passes ``health.stall_threshold_s`` is stalled and reaches Needs You. An error
    with no message keeps its class and code (``health.describe_error``). A source
@@ -70,7 +69,7 @@ Triage, drafting and the trend summary are async contract functions (``core/inbo
 own blocking work (file reads) runs on the Inbox pool (``store.run_blocking``).
 
 Public: ``should_run``, ``start``, ``stop``, ``wake``, ``pull_now``, ``run_cycle``,
-``pull_source``, ``remove_source``, ``pull_window``, ``next_delay``, ``kick_summary``,
+``pull_source``, ``remove_source``, ``next_delay``, ``kick_summary``,
 ``backoff_delay``, ``backoff_of``.
 """
 from __future__ import annotations
@@ -78,7 +77,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, time as dtime, timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
 from core.inbox import health as source_health
@@ -90,7 +89,6 @@ from core.inbox.sources.common import RateLimited
 logger = logging.getLogger(__name__)
 
 RUN_MODES = ("daemon", "subprocess")
-DEFAULT_WINDOW = (dtime(7, 0), dtime(22, 0))
 TRIAGE_BATCH = 40
 MAX_SLEEP_S = 900.0   # also how soon a config.yaml feed edit made elsewhere is seen
 MIN_SLEEP_S = 5.0
@@ -134,29 +132,6 @@ def wake() -> None:
 
 # ── schedule ─────────────────────────────────────────────────────────────────
 
-def _parse_window(value: object) -> tuple[dtime, dtime]:
-    try:
-        start, end = str(value).split("-")
-        a, b = dtime.fromisoformat(start.strip()), dtime.fromisoformat(end.strip())
-        return (a, b) if a < b else DEFAULT_WINDOW
-    except (ValueError, AttributeError):
-        return DEFAULT_WINDOW
-
-
-def pull_window() -> tuple[dtime, dtime]:
-    try:
-        from core.app_config_manager import AppConfigManager
-        value = AppConfigManager.instance().get("inbox_pull_window")
-    except Exception as exc:  # noqa: BLE001 — no config: the default window
-        logger.debug("inbox: pull window setting unreadable (%s)", type(exc).__name__)
-        value = None
-    return _parse_window(value) if value else DEFAULT_WINDOW
-
-
-def _in_window(local: datetime, window: tuple[dtime, dtime]) -> bool:
-    return window[0] <= local.time() < window[1]
-
-
 def backoff_delay(previous_s: float, retry_after: Optional[float]) -> float:
     """Seconds to wait after a rate limit: the backend's Retry-After when it sent one (at
     most ``RETRY_AFTER_CAP_S``), else double the previous backoff, from ``BACKOFF_BASE_S``
@@ -196,15 +171,8 @@ def due_sources(rows: list[dict], at: datetime) -> list[dict]:
     return [r for r in rows if r["enabled"] and _due_at(r) <= at]
 
 
-def next_delay(rows: list[dict], at: datetime, window: tuple[dtime, dtime]) -> float:
-    """Seconds to sleep: until the next due source, or until the window opens."""
-    local = at.astimezone()
-    if not _in_window(local, window):
-        start = local.replace(hour=window[0].hour, minute=window[0].minute, second=0,
-                              microsecond=0)
-        if start <= local:
-            start += timedelta(days=1)
-        return max(MIN_SLEEP_S, min((start - local).total_seconds(), 6 * 3600.0))
+def next_delay(rows: list[dict], at: datetime) -> float:
+    """Seconds to sleep: until the next due source."""
     enabled = [r for r in rows if r["enabled"]]
     if not enabled:
         return MAX_SLEEP_S
@@ -239,7 +207,7 @@ async def run_forever() -> None:
         except Exception as exc:  # noqa: BLE001
             logger.warning("inbox runner: sources unreadable (%s)", type(exc).__name__)
             rows = []
-        delay = next_delay(rows, store.now(), pull_window())
+        delay = next_delay(rows, store.now())
         try:
             await asyncio.wait_for(event.wait(), timeout=delay)
         except asyncio.TimeoutError:
@@ -279,11 +247,9 @@ async def stop() -> None:
 
 
 async def run_cycle(at: Optional[datetime] = None) -> int:
-    """Pull every due source (inside the window), one at a time. Returns how many."""
+    """Pull every due source, one at a time. Returns how many."""
     from database import db
     at = at or store.now()
-    if not _in_window(at.astimezone(), pull_window()):
-        return 0
     await store.sync_feed_source()
     pulled = 0
     for row in due_sources(await db.inbox_list_sources(), at):
@@ -297,7 +263,7 @@ async def run_cycle(at: Optional[datetime] = None) -> int:
 
 
 async def pull_now(source_ids: Optional[list[str]] = None) -> int:
-    """The person's refresh / retry: pull now, ignoring interval and window."""
+    """The person's refresh / retry: pull now, ignoring the interval."""
     from database import db
     await store.sync_feed_source()
     rows = [r for r in await db.inbox_list_sources() if r["enabled"]]
@@ -441,7 +407,7 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
         # the failure is recorded first: working out its fix can never lose it
         await db.inbox_update_source(sid, store.ts(store.now()), health=SourceHealth.ERROR.value,
                                      fix="", last_error=error,
-                                     failing_s=source_health.streak_seconds(row, attempt, pull_window()))
+                                     failing_s=source_health.streak_seconds(row, attempt))
         try:
             fix = await _error_fix(row, exc, error)
         except Exception as fix_exc:  # noqa: BLE001 — the error stands without a fix line

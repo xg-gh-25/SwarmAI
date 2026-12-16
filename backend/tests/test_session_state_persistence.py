@@ -329,12 +329,11 @@ class TestLazyInjectAtSessionCreation:
 
 
 class TestDisconnectAllPreservesIdentity:
-    """AC1: disconnect_all must NOT call clear_session_identity."""
+    """AC1: disconnect_all must NOT clear the units' sdk_session_id."""
 
-    def test_disconnect_all_does_not_call_clear_identity(self):
+    def test_disconnect_all_does_not_clear_identity(self):
         """After disconnect_all, sdk_session_id is preserved (for state file)."""
-        # Verify the method doesn't CALL clear_session_identity.
-        # Check for actual call invocations (`.clear_session_identity()`), not comments.
+        # Verify the method clears no identity, in code (not comments).
         import inspect
         from core.session_router import SessionRouter
 
@@ -345,9 +344,11 @@ class TestDisconnectAllPreservesIdentity:
             if not line.strip().startswith("#") and not line.strip().startswith("//")
         ]
         code_only = "\n".join(code_lines)
-        # Check for actual method call pattern
-        assert ".clear_session_identity()" not in code_only, (
-            "disconnect_all must NOT call .clear_session_identity() (PE F1/2C)"
+        assert "_sdk_session_id = None" not in code_only, (
+            "disconnect_all must NOT clear sdk_session_id (PE F1/2C)"
+        )
+        assert "clear_identity=True" not in code_only, (
+            "disconnect_all must NOT clear sdk_session_id (PE F1/2C)"
         )
 
 

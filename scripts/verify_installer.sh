@@ -218,8 +218,7 @@ start_job() {
     local label="$1" out="$2"; shift 2
     if [ "$LAUNCHER" = direct ]; then
         local mode=daemon; [ "$OS" = macos ] || mode=subprocess
-        local -a envs=(HOME="$TEST_HOME" PATH="$CLEAN_PATH" SWARMAI_MODE="$mode" SWARMAI_PORT="$PORT"
-                       SWARM_DESKTOP_PREWARM=0)
+        local -a envs=(HOME="$TEST_HOME" PATH="$CLEAN_PATH" SWARMAI_MODE="$mode" SWARMAI_PORT="$PORT")
         if [ "$OS" = windows ]; then
             envs+=(USERPROFILE="$(cygpath -w "$TEST_HOME")" LOCALAPPDATA="$(cygpath -w "$TEST_LOCALAPPDATA")"
                    APPDATA="$(cygpath -w "$TEST_HOME/AppData/Roaming")" SYSTEMROOT="${SYSTEMROOT:-C:\\Windows}"
@@ -244,7 +243,6 @@ start_job() {
         echo "<key>PATH</key><string>$(xml_escape "$CLEAN_PATH")</string>"
         echo '<key>SWARMAI_MODE</key><string>daemon</string>'
         echo "<key>SWARMAI_PORT</key><string>$PORT</string>"
-        echo '<key>SWARM_DESKTOP_PREWARM</key><string>0</string>'
         echo '</dict>'
         echo "<key>WorkingDirectory</key><string>$(xml_escape "$TEST_HOME")</string>"
         echo "<key>StandardOutPath</key><string>$(xml_escape "$out")</string>"

@@ -1,8 +1,8 @@
 """Tests for session self-healing module.
 
 Tests HealthSensor trigger detection, TaskCheckpoint serialization,
-HealingLoop state management, rich checkpoint population, and canary
-mode gating. Pure unit tests — no
+HealingLoop state management and rich checkpoint population. Pure unit
+tests — no
 subprocess spawning or SessionUnit integration.
 """
 
@@ -21,7 +21,6 @@ from core.session_healing import (
     HealthSensor,
     TaskCheckpoint,
     build_rich_checkpoint,
-    parse_self_heal_mode,
 )
 
 
@@ -50,10 +49,10 @@ class TestHealthSensorLatency:
         sensor = HealthSensor()
         # Baseline: 10 turns at 100ms
         for _ in range(10):
-            sensor.record_turn(100.0, 1400, False)
+            sensor.record_turn(1400, False)
         # Recent: 5 turns at 300ms (3x baseline — would have been >2.5x trigger)
         for _ in range(5):
-            sensor.record_turn(300.0, 1400, False)
+            sensor.record_turn(1400, False)
         should, trigger = sensor.should_checkpoint()
         assert trigger != "latency_degradation"
         # With stable RSS + no errors + turns far from the limit, nothing fires.
@@ -68,9 +67,9 @@ class TestHealthSensorLatency:
         """
         sensor = HealthSensor()
         for _ in range(10):
-            sensor.record_turn(50.0, 1400, False)
+            sensor.record_turn(1400, False)
         for _ in range(5):
-            sensor.record_turn(500.0, 1400, False)  # 10x
+            sensor.record_turn(1400, False)  # 10x
         should, trigger = sensor.should_checkpoint()
         assert trigger != "latency_degradation"
         assert not should
@@ -83,7 +82,7 @@ class TestHealthSensorRSS:
         sensor = HealthSensor()
         for i in range(RSS_WINDOW):
             rss = 1400 + (i * 50)  # 1400 → 1850 (450MB growth)
-            sensor.record_turn(100.0, rss, False)
+            sensor.record_turn(rss, False)
         should, trigger = sensor.should_checkpoint()
         assert should
         assert trigger == "memory_growth"
@@ -92,7 +91,7 @@ class TestHealthSensorRSS:
         """Stable RSS should not trigger."""
         sensor = HealthSensor()
         for _ in range(RSS_WINDOW):
-            sensor.record_turn(100.0, 1500, False)
+            sensor.record_turn(1500, False)
         should, trigger = sensor.should_checkpoint()
         assert not should
 
@@ -104,7 +103,7 @@ class TestHealthSensorErrors:
         """N consecutive errors should trigger."""
         sensor = HealthSensor()
         for _ in range(ERROR_CASCADE_THRESHOLD):
-            sensor.record_turn(100.0, 1400, True)
+            sensor.record_turn(1400, True)
         should, trigger = sensor.should_checkpoint()
         assert should
         assert trigger == "error_cascade"
@@ -112,10 +111,10 @@ class TestHealthSensorErrors:
     def test_error_resets_on_success(self):
         """A successful turn resets the error counter."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, True)
-        sensor.record_turn(100.0, 1400, True)
-        sensor.record_turn(100.0, 1400, False)  # success resets
-        sensor.record_turn(100.0, 1400, True)
+        sensor.record_turn(1400, True)
+        sensor.record_turn(1400, True)
+        sensor.record_turn(1400, False)  # success resets
+        sensor.record_turn(1400, True)
         should, trigger = sensor.should_checkpoint()
         assert not should  # only 1 consecutive error, not 3
 
@@ -126,7 +125,7 @@ class TestHealthSensorHang:
     def test_trigger_on_hang(self, monkeypatch):
         """No activity for HANG_TIMEOUT_S should trigger."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         # Simulate time passing
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 1
@@ -150,7 +149,7 @@ class TestHealthSensorHang:
         mid-response' bug that forces users to re-send their message.
         """
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         # Simulate time passing well beyond hang threshold
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 60
@@ -170,7 +169,7 @@ class TestHealthSensorHang:
         Extended thinking can take 5-10 minutes without SDK events.
         """
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 60
         )
@@ -187,7 +186,7 @@ class TestHealthSensorReset:
         sensor = HealthSensor()
         # Build up to a trigger state
         for _ in range(ERROR_CASCADE_THRESHOLD):
-            sensor.record_turn(100.0, 1400, True)
+            sensor.record_turn(1400, True)
         should, _ = sensor.should_checkpoint()
         assert should  # confirm trigger
         # Reset
@@ -200,7 +199,7 @@ class TestHealthSensorReset:
         """Turn count resets because respawned subprocess has its own counter."""
         sensor = HealthSensor()
         for _ in range(50):
-            sensor.record_turn(100.0, 1400, False)
+            sensor.record_turn(1400, False)
         assert sensor.turn_count == 50
         sensor.reset()
         assert sensor.turn_count == 0
@@ -307,7 +306,7 @@ class TestHealingLoop:
         loop._last_heal_time = 0  # bypass cooldown
         loop.record_heal_start()
         loop.record_heal_success()
-        assert loop.total_heals == 2
+        assert loop._total_heals == 2
 
     def test_should_escalate(self):
         """After max attempts, should escalate to user."""
@@ -341,13 +340,13 @@ class TestSensorHealIntegration:
 
         # Phase 1: Healthy operation (100 turns)
         for _ in range(100):
-            sensor.record_turn(100.0, 1400, False)
+            sensor.record_turn(1400, False)
             should, _ = sensor.should_checkpoint()
             assert not should
 
         # Phase 2: Errors start cascading
         for _ in range(ERROR_CASCADE_THRESHOLD):
-            sensor.record_turn(300.0, 1500, True)
+            sensor.record_turn(1500, True)
 
         # Should now trigger
         should, trigger = sensor.should_checkpoint()
@@ -365,7 +364,7 @@ class TestSensorHealIntegration:
         sensor.reset()
 
         # After heal: back to healthy
-        sensor.record_turn(100.0, 1200, False)
+        sensor.record_turn(1200, False)
         should, _ = sensor.should_checkpoint()
         assert not should
 
@@ -376,7 +375,7 @@ class TestSensorHealIntegration:
         """
         sensor = HealthSensor()
         for _ in range(ERROR_CASCADE_THRESHOLD):
-            sensor.record_turn(300.0, 1900, True)
+            sensor.record_turn(1900, True)
         should, trigger = sensor.should_checkpoint()
         assert should is True
         assert trigger == "error_cascade"
@@ -482,34 +481,6 @@ class TestBuildRichCheckpoint:
 class TestWrapUpPrompt:
     """Test the graceful pre-kill wrap-up prompt."""
 
-# ─── Canary Mode Tests ──────────────────────────────────────────────────────
-
-
-class TestCanaryMode:
-    """Test the 3-mode SWARMAI_SELF_HEAL parsing."""
-
-    def test_parse_mode_off(self):
-        """'0' means off."""
-        assert parse_self_heal_mode("0") == "off"
-
-    def test_parse_mode_all(self):
-        """'1' means all sessions."""
-        assert parse_self_heal_mode("1") == "all"
-
-    def test_parse_mode_canary(self):
-        """'canary' means first non-channel session only."""
-        assert parse_self_heal_mode("canary") == "canary"
-
-    def test_parse_mode_empty(self):
-        """Empty string defaults to off."""
-        assert parse_self_heal_mode("") == "off"
-
-    def test_parse_mode_invalid(self):
-        """Invalid values default to off (safe default)."""
-        assert parse_self_heal_mode("yes") == "off"
-        assert parse_self_heal_mode("true") == "off"
-
-
 # ─── Whitelist Hang Detection Tests ─────────────────────────────────────────
 
 
@@ -519,7 +490,7 @@ class TestHangDetectionWhitelist:
     def test_idle_triggers_hang(self, monkeypatch):
         """IDLE state should trigger hang_detected after timeout."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 60
         )
@@ -530,7 +501,7 @@ class TestHangDetectionWhitelist:
     def test_cold_triggers_hang(self, monkeypatch):
         """COLD state should trigger hang_detected after timeout."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 60
         )
@@ -541,7 +512,7 @@ class TestHangDetectionWhitelist:
     def test_none_triggers_hang_backward_compat(self, monkeypatch):
         """None state (no arg) should trigger — backward compatibility."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 60
         )
@@ -552,7 +523,7 @@ class TestHangDetectionWhitelist:
     def test_streaming_never_triggers_hang(self, monkeypatch):
         """STREAMING state must NEVER trigger hang_detected."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 600
         )
@@ -562,7 +533,7 @@ class TestHangDetectionWhitelist:
     def test_waiting_input_never_triggers_hang(self, monkeypatch):
         """WAITING_INPUT state must NEVER trigger hang_detected."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 600
         )
@@ -572,7 +543,7 @@ class TestHangDetectionWhitelist:
     def test_dead_never_triggers_hang(self, monkeypatch):
         """DEAD state must NEVER trigger hang_detected (nothing to heal)."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 600
         )
@@ -582,7 +553,7 @@ class TestHangDetectionWhitelist:
     def test_unknown_future_state_never_triggers_hang(self, monkeypatch):
         """Any unknown/future state must NOT trigger hang_detected (whitelist)."""
         sensor = HealthSensor()
-        sensor.record_turn(100.0, 1400, False)
+        sensor.record_turn(1400, False)
         monkeypatch.setattr(
             time, "time", lambda: sensor._last_activity_time + HANG_TIMEOUT_S + 600
         )
@@ -627,31 +598,19 @@ class TestHealingLoopObservability:
         loop.record_heal_start(trigger="hang_detected")
         loop.record_heal_start(trigger="hang_detected")
         loop.record_heal_start(trigger="memory_growth")
-        assert loop.trigger_counts == {"hang_detected": 2, "memory_growth": 1}
-
-    def test_recent_triggers_capped_at_20(self):
-        """recent_triggers deque never exceeds 20 entries."""
-        loop = HealingLoop()
-        # Reset attempts counter between calls to avoid max_attempts
-        for i in range(25):
-            loop._heal_attempts = 0  # Reset to allow more heals
-            loop.record_heal_start(trigger=f"trigger_{i}")
-        assert len(loop.recent_triggers) == 20
-        # Most recent should be trigger_24
-        assert loop.recent_triggers[-1][1] == "trigger_24"
+        assert loop._trigger_counts == {"hang_detected": 2, "memory_growth": 1}
 
     def test_trigger_counts_empty_trigger_not_tracked(self):
         """Empty trigger string should not be tracked."""
         loop = HealingLoop()
         loop.record_heal_start(trigger="")
-        assert loop.trigger_counts == {}
-        assert len(loop.recent_triggers) == 0
+        assert loop._trigger_counts == {}
 
     def test_total_heals_still_increments(self):
         """total_heals increments regardless of trigger tracking."""
         loop = HealingLoop()
         loop.record_heal_start(trigger="test_trigger")
-        assert loop.total_heals == 1
+        assert loop._total_heals == 1
         loop._heal_attempts = 0  # Allow next
         loop.record_heal_start(trigger="")
-        assert loop.total_heals == 2
+        assert loop._total_heals == 2

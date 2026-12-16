@@ -74,19 +74,6 @@ def test_mount_symbols_surface_in_recall(tmp_path: Path, store: LibraryMounts, m
     assert all(h.get("mount_id") == mid for h in hits)
 
 
-def test_disabled_mount_does_not_surface(tmp_path: Path, store: LibraryMounts, monkeypatch) -> None:
-    ext = _make_code_dir(tmp_path)
-    mounts_root = tmp_path / "mounts"
-    monkeypatch.setattr("core.library_mounts._mounts_dir", lambda: mounts_root)
-
-    mid = store.add_mount(scope="SwarmAI", path=str(ext), kind="code")
-    index_code_mount(store, mid)
-    store.set_enabled(mid, False)
-
-    hits = recall_mounts("widget", scope="SwarmAI", store=store)
-    assert hits == []
-
-
 def test_index_only_touches_code_kind(tmp_path: Path, store: LibraryMounts, monkeypatch) -> None:
     """A docs mount is NOT code-indexed here (that's the docs-mount cycle)."""
     d = tmp_path / "docsdir"; d.mkdir()
@@ -134,19 +121,6 @@ def test_delete_mount_evicts_graph_cache(tmp_path: Path, store: LibraryMounts, m
     assert mid in lm._mount_graph_cache
     store.delete_mount(mid)
     assert mid not in lm._mount_graph_cache  # evicted (handle closed)
-
-
-def test_disable_mount_evicts_graph_cache(tmp_path: Path, store: LibraryMounts, monkeypatch) -> None:
-    """Gate-2 #4: disabling a mount evicts its cached handle too."""
-    import core.library_mounts as lm
-    ext = _make_code_dir(tmp_path)
-    monkeypatch.setattr("core.library_mounts._mounts_dir", lambda: tmp_path / "mounts")
-    mid = store.add_mount(scope="SwarmAI", path=str(ext), kind="code")
-    index_code_mount(store, mid)
-    recall_mounts("widget", scope="SwarmAI", store=store)
-    assert mid in lm._mount_graph_cache
-    store.set_enabled(mid, False)
-    assert mid not in lm._mount_graph_cache
 
 
 def test_empty_code_mount_does_not_stamp_last_synced(tmp_path: Path, store: LibraryMounts, monkeypatch) -> None:

@@ -5,8 +5,7 @@ the verify-import endpoint, which does only ``__import__(module)``. That passes 
 when the AST path is non-functional (the get_parser old-ABI bug fixed in run_2e46f2af:
 ``import tree_sitter`` succeeded while ``.parse(bytes)`` raised). A bare-import gate
 therefore gives FALSE CONFIDENCE — it cannot detect a broken AST. The verify-native
-endpoint is the functional-probe pattern (load + call + assert a real result, as it
-already does for sqlite_vec). This test drives the tree_sitter branch of that endpoint.
+endpoint is the functional-probe pattern (load + call + assert a real result). This test drives the tree_sitter branch of that endpoint.
 
 Testing methodology: FastAPI TestClient against /api/system/verify-native with
 SWARMAI_VERIFY_BUILD=1, exactly mirroring the endpoint's real dispatch. No mock of
@@ -43,16 +42,6 @@ class TestVerifyNativeTreeSitter:
         # detail should evidence a real parse (e.g. the root node type 'module')
         assert "module" in data.get("detail", "").lower(), (
             f"probe detail must evidence a real AST parse (root type 'module'), got: {data}")
-
-    def test_sqlite_vec_native_probe_still_works(self, client):
-        """Regression: the pre-existing sqlite_vec verify-native branch is unaffected."""
-        resp = client.get("/api/system/verify-native", params={"path": "sqlite_vec/vec0"})
-        assert resp.status_code == 200
-        # loadable may be True or False depending on the sqlite build, but it must
-        # still dispatch to the sqlite_vec branch (NOT "unknown native extension").
-        data = resp.json()
-        assert "unknown native extension" not in data.get("detail", ""), (
-            f"sqlite_vec branch must still be reachable, got: {data}")
 
     def test_unknown_native_still_rejected(self, client):
         """A genuinely unknown native path is still rejected (dispatch integrity)."""

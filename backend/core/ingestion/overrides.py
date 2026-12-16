@@ -31,15 +31,14 @@ only if, deterministically:
 ``check`` runs while the unit is judged and returns the anchors to retire; ``apply`` retires
 them (``governed_edit.withdraw``, status ``overridden``) after the unit is written, once per
 (unit, anchor), recorded in ``ingestion_events``; a retirement a concurrent edit made stale
-is retried by the daily maintenance (``apply_declared``).
+is retried by the daily maintenance (``worker._apply_overrides`` → ``apply``).
 
 An event (S7 only) declares overrides of its own session's earlier events, held by
 ``check_session_own``; ``apply`` retires them as ``overridden``. Like ``check``, it trusts
 the unit's cited evidence (``cited_external``); what the session read but did not cite is
 not looked at, and what it retires is bounded to this session's own CDF entries.
 
-Public: ``Checked``, ``check``, ``check_session_own``, ``apply``, ``apply_declared``,
-``APPLIED_EVENT``.
+Public: ``Checked``, ``check``, ``check_session_own``, ``apply``, ``APPLIED_EVENT``.
 """
 from __future__ import annotations
 
@@ -432,8 +431,3 @@ def _apply(conn: sqlite3.Connection, unit_id: str | None) -> int:
                                    APPLIED_EVENT, uid, anchor))
             conn.commit()
     return retired
-
-
-def apply_declared(conn: sqlite3.Connection) -> int:
-    """The daily maintenance pass: every written unit's declared overrides not yet applied."""
-    return apply(conn)

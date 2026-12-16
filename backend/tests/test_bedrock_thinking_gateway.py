@@ -418,7 +418,6 @@ class TestSessionEnv:
         assert self._env({"use_bedrock": False}) == self._env()
 
     @pytest.mark.parametrize("kw", [
-        {"cfg": {"bedrock_thinking_gateway": False}},
         {"cfg": {"auth_method": "bedrock_api_key"}},
         {"channel": {"channel_id": "c1"}},
         {"display": None},

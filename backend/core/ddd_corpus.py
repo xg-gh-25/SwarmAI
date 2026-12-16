@@ -871,20 +871,6 @@ def _writer_state(key: tuple[str, tuple[str, str]]) -> str:
     return "changed"
 
 
-def wait_refreshed(timeout: float = 30.0) -> bool:
-    """Wait until no writer-side refresh is due or running (tests, measurements, the
-    startup prebuild); False on timeout."""
-    end = time.monotonic() + timeout
-    with _DIRTY_CV:
-        while _DIRTY or _REFRESHING:
-            left = end - time.monotonic()
-            if left <= 0:
-                return False
-            _DIRTY_CV.notify_all()
-            _DIRTY_CV.wait(timeout=min(left, 0.05))
-    return True
-
-
 def stats() -> dict:
     """Copies of the counters and the cache's shape (tests, observability):
     ``writer_updates`` path -> {"incremental" | "rebuild" | "unchanged": n},

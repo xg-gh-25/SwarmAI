@@ -24,8 +24,8 @@ Q = {"atomic": True, "valuable": True, "self_contained": True, "durable": True,
 
 def test_layer_is_a_function_of_type_only():
     assert set(c.TYPE_TO_LAYER) == set(c.TYPES)
-    assert {c.layer_of(t) for t in c.TYPES} == {"meta", "cognitive", "operational"}
-    assert c.layer_of("guideline") == "operational" and c.layer_of("correction") == "meta"
+    assert set(c.TYPE_TO_LAYER.values()) == {"meta", "cognitive", "operational"}
+    assert c.TYPE_TO_LAYER["guideline"] == "operational" and c.TYPE_TO_LAYER["correction"] == "meta"
 
 
 def test_conditional_fields_never_invented():
@@ -88,13 +88,11 @@ def test_source_url_credentials():
     assert not c.semantic_urls_have_credentials("see https://x.io/a?q=1", None)
 
 
-def test_trusted_passes_s1_cap_and_fanout():
+def test_trusted_passes_and_s1_cap():
     assert c.TRUSTED_PASS_ROOT_KINDS["user_utterance"] == {"user_message"}
     assert c.TRUSTED_PASS_ROOT_KINDS["human_answer"] == {"human_answer"}
     assert "human_answer" in c.EvidenceRootKind.__args__ and "decision_answer" not in c.EvidenceRootKind.__args__
     assert c.S1_MAX_UNITS_PER_MESSAGE == 3
-    assert c.expand_projects("u1", ["B", "A", "A"]) == [("u1.p-a", "A"), ("u1.p-b", "B")]
-    assert c.expand_projects("u1", ["A"]) == [("u1", "A")]
 
 
 def test_event_kind_values():

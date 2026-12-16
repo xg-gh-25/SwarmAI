@@ -24,10 +24,6 @@ core/data_safety.py:isolate_store._relocate  # exempt: moves a damaged database 
 core/data_safety.py:write_recovery_marker  # exempt: recovery marker in the app data dir
 core/exec_shims.py:_write_if_changed  # exempt: writes SwarmAI's own exec-time shim scripts, their protected list, approvals and env files under <app data>/exec-shims; the module names Knowledge/ only to protect it from deletion
 core/ddd_native_skills.py:_save  # exempt: the kept-copy state JSON in the app data dir, never a governed file
-core/ddd_bindings.py:_clear_worktree_for_reclone  # exempt: bound repo clone dir
-core/ddd_bindings.py:_open_lock  # exempt: binding lock file
-core/ddd_bindings.py:sync_back  # exempt: sync report file; the DDD changes themselves land via the user's pull + ingest sync-record
-core/ddd_job_registry.py:_write_manifest_atomic  # exempt: DDD job manifest
 core/ddd_packager.py:_copy_corpus  # exempt: writes the package output dir
 core/ddd_packager.py:_copy_deliverables  # exempt: writes the package output dir
 core/ddd_packager.py:_copy_gates  # exempt: writes the package output dir
@@ -43,7 +39,7 @@ core/ddd_packager.py:emit_install_script  # exempt: writes the package output di
 core/ddd_packager.py:emit_target_aim  # exempt: writes the package output dir
 core/ddd_packager.py:emit_target_open_plugin  # exempt: writes the package output dir
 core/ddd_packager.py:package_ddd  # exempt: writes the package output dir
-core/ddd_skill_registry.py:_write_manifest_atomic  # exempt: DDD skill manifest
+core/ddd_skill_registry.py:_write_manifest_atomic  # exempt: DDD skill and job manifests
 core/escalation.py:save_escalation  # exempt: escalation JSON under the escalations dir
 core/eval_service.py:EvalService._clear_inflight_marker  # exempt: eval in-flight marker
 core/eval_service.py:EvalService._persist_golden_set  # exempt: private golden set YAML
@@ -72,8 +68,6 @@ core/internal_provisioning.py:_refresh_gate  # exempt: provisioning; replaces an
 core/internal_provisioning.py:_refresh_skill  # exempt: provisioning; replaces an unmodified skill copy in 4-capabilities/, the old copy moved under .artifacts/ first
 core/internal_provisioning.py:_write_record  # exempt: the provenance record .artifacts/internal-provisioning.json (atomic replace); not a governed file
 core/internal_provisioning.py:provision  # exempt: takes the Brain's provisioning lock file under .artifacts/ and runs _provision
-core/knowledge_graph.py:_locked_read_modify_write  # exempt: .knowledge-graph.yaml (derived relation graph) lock
-core/knowledge_graph.py:save_graph  # exempt: .knowledge-graph.yaml (derived relation graph)
 core/library_health.py:_archive_move  # exempt: moves raw logs (DailyActivity/JobResults, not governed corpus files) into Knowledge/Archives/
 core/library_health.py:write_report_atomic  # exempt: Knowledge/.library-health.json report
 core/memory_injection.py:select_context_file  # writes only injection_selection in ingestion.db; source MEMORY/EVOLUTION files are read-only
@@ -149,8 +143,6 @@ jobs/executor.py:_write_failure_streak_alert  # exempt: job results JSONL
 jobs/executor.py:_write_job_result  # exempt: Knowledge/JobResults (unmanaged log folder)
 jobs/executor.py:execute_job  # exempt: via run_worktree_sweep: pipeline worktrees
 jobs/handlers/brain_mistake_audit.py:run_brain_mistake_audit  # exempt: writes only its report under Knowledge/JobResults/ (not a governed store)
-jobs/handlers/memory_health.py:_update_health_findings  # exempt: health_findings.json
-jobs/handlers/memory_health.py:_write_summary_to_daily  # exempt: DailyActivity summary line (working memory)
 main.py:_deferred_refresh_defaults  # exempt: via mcp_migration: MCP config
 main.py:_generate_permissions_json  # exempt: permissions.json in the app data dir
 main.py:_purge_corrupt_db  # exempt: a corrupt database file
@@ -164,13 +156,6 @@ routers/workspace_api.py:create_file._create  # exempt: non-governed paths only:
 routers/workspace_api.py:delete_folder._delete  # exempt: non-governed paths only; a dir with governed descendants is refused by forbid_dir_op
 routers/workspace_api.py:put_workspace_file._write  # exempt: non-governed paths only; governed files go through apply_user_edit before this
 routers/workspace_api.py:rename_item._rename  # exempt: non-governed paths only; governed trees go through move_tree
-scripts/cdf_backfill_user_words_timeline.py:run  # exempt: one-time CDF repair; moves TIMELINE events through apply_user_edit after a verified backup
-scripts/cdf_backfill_user_words_timeline.py:take_backups  # exempt: copies the files it will touch into <data dir>/backups before any write (SHA-256 compared)
-scripts/cdf_relink_skipped.py:run  # exempt: one-time CDF repair; records relations through the CDF writer
-scripts/clean_daily_activity.py:main  # exempt: DailyActivity cleanup tool (working memory)
-scripts/da_resummarize.py:backup  # exempt: copies DailyActivity (working memory) into ~/.swarm-ai/backups
-scripts/da_resummarize.py:rebuild_day  # exempt: one-time DailyActivity history repair (working memory)
-scripts/da_resummarize.py:restore_archives  # exempt: restores archived DailyActivity day files from git history
 scripts/ddd_verbatim_sync.py:sync  # exempt: dev tool; re-copies product template files inside the repo
 scripts/eval_runner.py:eval_trajectory_capture  # exempt: via fixture_workspace: a temp fixture workspace
 scripts/eval_runner.py:generate_html_report  # exempt: eval HTML report
@@ -183,11 +168,6 @@ scripts/probe_knowledge.py:_mount_holds  # exempt: probe writes into its own tem
 scripts/probe_memory.py:_inject_holds  # exempt: probe writes into its own temp workspace
 scripts/probe_recall.py:_archive_holds  # exempt: probe writes into its own temp workspace
 scripts/probe_recall.py:_seed_projects  # exempt: probe writes into its own temp workspace
-scripts/readmit_rerouted_corrections.py:_relations  # exempt: the session review's relation turn (s7_review._relations); its only file write removes the turn's own CLI conversation
-scripts/readmit_rerouted_corrections.py:run  # exempt: one-time CDF repair; writes through run_unit_v2 and the CDF writer after a verified backup
-scripts/recall_replay.py:cmd_replay  # exempt: replay output dir
-scripts/recall_replay.py:cmd_sample  # exempt: replay output dir
-scripts/recall_replay.py:cmd_score  # exempt: replay output dir
 scripts/scenario_runner.py:run_scenario_raw  # exempt: temp scenario files
 scripts/swarm_select_tests.py:_write_json  # exempt: test selector cache
 scripts/update_convergence.py:append_to_convergence  # exempt: release tool; appends to docs/CONVERGENCE.md in the repo
@@ -204,7 +184,6 @@ scripts/eval_runner.py:product_tree_hash  # exempt: a private temporary git inde
 core/project_agent_session.py:_run_one  # exempt: the gate subprocess I/O files in its own temp dir (in.json / err.txt)
 core/code_intel/local_roots.py:_locked  # exempt: local-roots registry JSON lock (bindings dir)
 core/code_intel/local_roots.py:_write  # exempt: local-roots registry JSON (bindings dir)
-core/ddd_bindings.py:_bind_locked  # exempt: a binding's repo checkout and its code_intel.db
 core/library_mounts.py:index_code_mount  # exempt: a Library mount's code_intel.db
 core/recall_multi.py:_graph_codeintel_hits  # exempt: via code_intel.build.ensure_fresh: the code graph DB
 routers/library_api.py:register_mount._work  # exempt: via library_mounts: mount registry and its code_intel.db
@@ -238,13 +217,8 @@ desktop_main.py:run_hook  # exempt: via host_hooks.main: the pipeline run oplock
 desktop_main.py:run_ingest  # exempt: eval-export writes the --out JSONL; governed writes are the daemon's CDF writer (marker only in the module docstring)
 desktop_main.py:run_pipeline_v1  # exempt: via run_protocol cli_main: pipeline run state (marker only in the module docstring)
 desktop_main.py:write_startup_log  # exempt: startup.log in the log dir (marker only in the module docstring)
-scripts/da_resummarize.py:_rewrite_rows  # exempt: via daily_activity_writer._atomic_write: re-renders DailyActivity day files (working memory) after backup
 scripts/meta_shape_migrate.py:_identities  # exempt: writes a copy into a TemporaryDirectory to parse it (marker only in the module docstring)
 scripts/meta_shape_migrate.py:main  # exempt: one-time; governed files go through governed_edit.apply_user_edit, os.replace only for non-governed deep-reference files, copy2 for the backup
-scripts/migrate_followups_to_todos.py:_append  # exempt: the migration's decision record JSONL
-scripts/migrate_followups_to_todos.py:_tar_backup  # exempt: tar.gz backup of IMPROVEMENT/TIMELINE before the migration; the docs are only read
-scripts/migrate_followups_to_todos.py:backups  # exempt: ToDo list backup JSON (and the tar.gz via _tar_backup)
-scripts/migrate_followups_to_todos.py:review_closed  # exempt: backs up and rewrites the migration's decision record JSONL
 scripts/migrate_gaps_out_of_ddd.py:_append  # exempt: the migration's record JSONL (a path the caller names, app data by default)
 scripts/migrate_gaps_out_of_ddd.py:_tar_backup  # exempt: tar.gz backup of the files before the migration; they are only read
 scripts/migrate_gaps_out_of_ddd.py:_write_archive  # exempt: the retired-gaps archive under Knowledge/Archives (not a governed root; written before any withdrawal)

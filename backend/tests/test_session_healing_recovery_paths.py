@@ -17,7 +17,6 @@ from core.session_healing import (
     TaskCheckpoint,
     build_rich_checkpoint,
     get_process_rss_mb,
-    parse_self_heal_mode,
 )
 
 
@@ -176,22 +175,3 @@ class TestT10RichCheckpointGitFailures:
         assert "3 edge cases" in cp.key_findings
         assert cp.completed_steps == ["Wrote tests", "Fixed parser"]
         assert cp.pending_steps == ["Update docs"]
-
-
-# ═══════════════════════════════════════════════════════════════════
-# Bonus: parse_self_heal_mode fallback behavior
-# ═══════════════════════════════════════════════════════════════════
-
-
-class TestSelfHealModeParsing:
-    """Unknown env values default to 'off' (safe fallback)."""
-
-    def test_unknown_value_defaults_to_off(self):
-        assert parse_self_heal_mode("garbage") == "off"
-        assert parse_self_heal_mode("") == "off"
-        assert parse_self_heal_mode("  ") == "off"
-
-    def test_known_values(self):
-        assert parse_self_heal_mode("1") == "all"
-        assert parse_self_heal_mode("canary") == "canary"
-        assert parse_self_heal_mode(" CANARY ") == "canary"

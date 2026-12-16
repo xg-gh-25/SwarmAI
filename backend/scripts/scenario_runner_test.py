@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from backend.scripts.scenario_runner import (
     parse_trajectory,
     parse_final_text,
-    run_scenario,
+    run_scenario_raw,
     ScenarioInfraError,
 )
 
@@ -107,8 +107,13 @@ class TestParseTrajectory:
         assert parse_trajectory("") == []
 
 
+def run_scenario(prompt, allowed_tools=None, timeout=5):
+    """The trajectory part of run_scenario_raw."""
+    return run_scenario_raw(prompt, allowed_tools=allowed_tools, timeout=timeout)[0]
+
+
 class TestRunScenario:
-    """run_scenario: spawn (mocked) -> parsed trajectory list."""
+    """run_scenario_raw: spawn (mocked) -> parsed trajectory list."""
 
     def _mock_proc(self, stdout, returncode=0, stderr=""):
         m = MagicMock()

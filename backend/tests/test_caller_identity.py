@@ -368,23 +368,6 @@ def test_flush_failure_keeps_counts(tmp_path, monkeypatch):
     assert log.snapshot() == {"PUT /b": {"agent": 1}}
 
 
-def test_report_lists_unsafe_routes_reached_without_credential(tmp_path, capsys):
-    from scripts import caller_report
-    path = tmp_path / "caller_counts.json"
-    CallerLog.write({"POST /api/x": {"none": 3, BAD_KEY: 1, "person": 2},
-                     "GET /api/y": {"none": 5},
-                     "DELETE /api/z/{id}": {"agent": 1}}, None, path)
-    assert caller_report.main(["--file", str(path)]) == 0
-    out = capsys.readouterr().out
-    assert "POST /api/x: 3, 1 with an unknown key" in out
-    assert "GET /api/y:" not in out  # reads are not in the unsafe list
-    assert "DELETE /api/z/{id}:" not in out
-    assert caller_report.main(["--file", str(path), "--json"]) == 0
-    summary = json.loads(capsys.readouterr().out)
-    assert summary["totals"] == {"none": 8, "person": 2, "agent": 1}
-    assert summary["unsafe_none"] == [{"method": "POST", "route": "/api/x", "none": 3, BAD_KEY: 1}]
-
-
 # -- the real app's wiring ------------------------------------------------------------------
 
 def test_main_app_wires_identity_inside_hive_auth_and_allows_the_header():

@@ -54,7 +54,7 @@ class TestHangDetectedStreamingAware:
         sensor = HealthSensor()
         # Set up error cascade
         for _ in range(5):
-            sensor.record_turn(100.0, 1400, True)
+            sensor.record_turn(1400, True)
         should, trigger = sensor.should_checkpoint(session_state="streaming")
         assert should
         assert trigger == "error_cascade"

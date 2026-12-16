@@ -447,7 +447,8 @@ def test_a_process_without_children_has_no_descendants():
     import subprocess
     from pathlib import Path
     backend = Path(task_checks.__file__).resolve().parents[1]
-    out = subprocess.run([sys.executable, "-c", "from scripts import task_checks; print(task_checks._descendants())"],
+    out = subprocess.run([sys.executable, "-c", "from scripts import task_checks; "
+                          "print([p for p, st in task_checks._tree() if not st.startswith('Z')])"],
                          cwd=str(backend), capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "[]"

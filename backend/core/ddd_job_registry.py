@@ -46,20 +46,20 @@ Design invariants:
   instead of dropping X's jobs. A genuine parse-to-0 (file readable, declares no
   jobs) still writes empty for X — that is a real removal, not a transient failure.
 - **Atomic write.** tmp + ``os.replace`` so a concurrent reader never sees a
-  half-written file. (Mirrors ``ddd_skill_registry._write_manifest_atomic``.)
+  half-written file: the manifest is written and read by ``ddd_skill_registry``'s
+  pair (``_write_manifest_atomic`` / ``read_manifest``) with this file's path and key.
 - **field mapping.** bindings.yaml declares a job asset's id under ``name``; the
   manifest exposes it as ``job_id`` (design schema §2.2).
 """
 from __future__ import annotations
 
 import logging
-import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from core import ddd_skill_registry
 
 logger = logging.getLogger(__name__)
 
@@ -108,10 +108,8 @@ def _resolved_skill_names(workspace_root: Path) -> set[str]:
     Used to compute ``depends_on_skill_resolved``. Fail-soft: if the skill manifest
     is missing (fresh workspace, skill refresh hasn't run yet), returns an empty set
     → every ``depends_on_skill`` resolves to False (dangling, surfaced not crashed).
-    One-directional import (ddd_skill_registry imports only stdlib → no cycle).
     """
     try:
-        from core import ddd_skill_registry
         return {r["skill"] for r in ddd_skill_registry.read_manifest(workspace_root)}
     except Exception as exc:  # noqa: BLE001 — resolution is best-effort, never fatal
         logger.debug("ddd_job_registry: skill manifest unavailable for resolve: %s", exc)
@@ -206,55 +204,17 @@ def build_manifest_jobs(workspace_root: Path) -> list[dict[str, Any]]:
             )
             return existing
 
-    _write_manifest_atomic(workspace_root, records)
+    ddd_skill_registry._write_manifest_atomic(workspace_root, records, relpath=MANIFEST_RELPATH,
+                                              key="jobs")
     return records
 
 
-def _write_manifest_atomic(workspace_root: Path, records: list[dict[str, Any]]) -> None:
-    """Write the manifest via tmp + os.replace. Fail-soft (log, don't raise)."""
-    manifest_path = workspace_root / MANIFEST_RELPATH
-    try:
-        manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(
-            {"version": 1, "jobs": records}, indent=2, ensure_ascii=False, sort_keys=True,
-        )
-        fd, tmp = tempfile.mkstemp(dir=str(manifest_path.parent), suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(payload)
-            os.replace(tmp, manifest_path)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-    except OSError as exc:
-        logger.warning("ddd_job_registry: could not write manifest: %s", exc)
-
-
 def read_manifest(workspace_root: Path) -> list[dict[str, Any]]:
-    """Read the cached job manifest records. Fail-soft → [] on missing OR malformed.
+    """Read the cached job manifest records (``ddd_skill_registry.read_manifest`` of
+    this manifest). Fail-soft → [] on missing OR malformed.
 
     MUST NEVER raise — consumers (diagnostics, s_ddd-manager) treat missing ==
     malformed == empty == "no DDD jobs".
     """
-    manifest_path = workspace_root / MANIFEST_RELPATH
-    try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
-    except (json.JSONDecodeError, OSError, ValueError) as exc:
-        logger.warning("ddd_job_registry: malformed manifest treated as empty: %s", exc)
-        return []
-    if not isinstance(data, dict):
-        return []
-    jobs = data.get("jobs")
-    if not isinstance(jobs, list):
-        return []
-    out: list[dict[str, Any]] = []
-    for r in jobs:
-        if (
-            isinstance(r, dict)
-            and isinstance(r.get("job_id"), str)
-            and isinstance(r.get("owner_ddd"), str)
-        ):
-            out.append(r)
-    return out
+    return ddd_skill_registry.read_manifest(workspace_root, relpath=MANIFEST_RELPATH, key="jobs",
+                                            required_fields=("job_id", "owner_ddd"))

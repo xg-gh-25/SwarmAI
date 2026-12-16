@@ -6,7 +6,7 @@ instead of the database. Validates:
 - CLAUDE_CODE_USE_BEDROCK is always set: chat runs on Bedrock (an old
   use_bedrock=false Anthropic-direct setting is ignored and never injects a key)
 - AWS_REGION and AWS_DEFAULT_REGION set from config when Bedrock enabled
-- ANTHROPIC_BASE_URL set/removed based on config
+- ANTHROPIC_BASE_URL is always removed (Bedrock only)
 - AWS credential env vars are NEVER set by this function
 
 **Validates: Requirements 2.3, 13.1, 13.2, 13.3, 13.5, 13.6, 13.7**
@@ -24,7 +24,6 @@ def _make_config(overrides: dict | None = None) -> AppConfigManager:
     cfg._cache = {
         "use_bedrock": True,
         "aws_region": "us-east-1",
-        "anthropic_base_url": None,
     }
     if overrides:
         cfg._cache.update(overrides)
@@ -108,17 +107,10 @@ class TestBedrockToggle:
 # Base URL (Req 13.3)
 # ---------------------------------------------------------------------------
 class TestBaseUrl:
-    def test_base_url_set_when_configured(self):
-        """Req 13.3: anthropic_base_url set → ANTHROPIC_BASE_URL in env."""
-        cfg = _make_config({"anthropic_base_url": "https://custom.example.com"})
-        _configure_claude_environment(cfg)
-
-        assert os.environ["ANTHROPIC_BASE_URL"] == "https://custom.example.com"
-
-    def test_base_url_removed_when_none(self):
-        """Req 13.3: anthropic_base_url None → ANTHROPIC_BASE_URL removed."""
+    def test_base_url_removed(self):
+        """Chat runs on Bedrock: an inherited ANTHROPIC_BASE_URL is not passed on."""
         os.environ["ANTHROPIC_BASE_URL"] = "https://old.example.com"
-        cfg = _make_config({"anthropic_base_url": None})
+        cfg = _make_config()
         _configure_claude_environment(cfg)
 
         assert "ANTHROPIC_BASE_URL" not in os.environ

@@ -1,11 +1,10 @@
 """CDF r16.7 safety acceptance tests.
 
 The suite uses isolated data and workspace roots to verify repository-sync
-journaling, cutover recovery, installed-package taint, and provenance anchors.
+journaling, installed-package taint, and provenance anchors.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sqlite3
@@ -15,7 +14,7 @@ import pytest
 
 from core.ingestion import api
 from core.ingestion.governed_edit import StaleRevision, apply_sync, revision_of
-from core.ingestion.writer import detect_out_of_band, ensure_baseline
+from core.ingestion.writer import ensure_baseline
 
 
 def _connect(path: Path) -> sqlite3.Connection:
@@ -79,7 +78,6 @@ def test_apply_sync_revises_baseline_and_records_writer(safety_corpus: dict[str,
     assert tuple(row) == ("user_edit", "done")
     assert event[0] == "sync_applied"
     assert json.loads(event[1])["writer"] == "sync:git:origin/main"
-    assert detect_out_of_band(connection) == []
     connection.close()
 
 
@@ -119,70 +117,6 @@ def test_sync_back_pull_chains_sync_record(tmp_path: Path) -> None:
     assert '"${SWARM_BACKEND_BIN:?}" ingest sync-record' in command
     assert "--origin ddd-binding:Demo" in command
     assert str(target) in command
-
-
-def test_cutover_snapshot_restore_drill(safety_corpus: dict[str, Path]) -> None:
-    from core.ingestion.governed_edit import apply_user_edit
-    from scripts.cdf_cutover_snapshot import restore, snapshot, verify
-
-    workspace = safety_corpus["workspace"]
-    memory = workspace / ".context" / "MEMORY.md"
-    tech = workspace / "Projects" / "Demo" / "2-understanding" / "TECH.md"
-    memory.parent.mkdir()
-    tech.parent.mkdir(parents=True)
-    memory.write_text("# Memory\n\n## Guidelines\n\n- [guideline] **Before** Stable.\n")
-    tech.write_text("# Tech\n\n## Conventions\n\n- [guideline] **Before** Stable.\n")
-    ensure_baseline()
-
-    selected = snapshot(safety_corpus["data"], workspace)
-    manifest = verify(safety_corpus["data"], workspace, snapshot_dir=selected)
-    expected = {
-        (entry["root"], entry["path"]): entry["sha256"] for entry in manifest["files"]
-    }
-
-    apply_user_edit(
-        memory,
-        b"# Memory\n\n## Guidelines\n\n- [guideline] **Writer** Mutated.\n",
-        expected_revision=revision_of(memory),
-        actor="user",
-    )
-    tech.write_text("# Tech\n\n## Conventions\n\n- [guideline] **Manual** Mutated.\n")
-    connection = _connect(safety_corpus["database"])
-    connection.execute(
-        "INSERT INTO ingestion_events(at,kind,detail) VALUES('later','test','{}')"
-    )
-    connection.commit()
-    connection.close()
-
-    assert restore(safety_corpus["data"], workspace, snapshot_dir=selected) == selected
-    for entry in manifest["files"]:
-        root = workspace if entry["root"] == "workspace" else safety_corpus["data"]
-        assert hashlib.sha256((root / entry["path"]).read_bytes()).hexdigest() == expected[
-            (entry["root"], entry["path"])
-        ]
-    connection = _connect(safety_corpus["database"])
-    assert connection.execute("SELECT COUNT(*) FROM ingestion_events").fetchone()[0] == 0
-    connection.close()
-
-
-def test_cutover_restore_refuses_live_owner_lock(safety_corpus: dict[str, Path]) -> None:
-    from scripts.cdf_cutover_snapshot import restore, snapshot
-    from utils.file_lock import flock_exclusive_nb, flock_unlock
-
-    workspace = safety_corpus["workspace"]
-    target = workspace / ".context" / "MEMORY.md"
-    target.parent.mkdir()
-    target.write_text("# Memory\n\n## Guidelines\n")
-    selected = snapshot(safety_corpus["data"], workspace)
-    lock_path = safety_corpus["data"] / "state" / "ingestion_owner.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+", encoding="utf-8") as lock_file:
-        flock_exclusive_nb(lock_file)
-        try:
-            with pytest.raises(RuntimeError, match="owner lock is live"):
-                restore(safety_corpus["data"], workspace, snapshot_dir=selected)
-        finally:
-            flock_unlock(lock_file)
 
 
 def test_install_script_writes_package_provenance_marker(tmp_path: Path) -> None:
@@ -263,7 +197,6 @@ def test_installed_package_rule_stays_out_of_per_turn_stores(
     )
 
     monkeypatch.setattr("core.ingestion.wake.wake", lambda _lane=None: None)
-    monkeypatch.setattr("core.session_unit.is_any_chat_streaming", lambda: False)
     monkeypatch.setattr(
         "core.ingestion.worker.ingestion_admission",
         lambda lane, **kwargs: type("Admission", (), {"run": True, "llm": True})(),
@@ -381,30 +314,6 @@ def test_apply_sync_records_completed_directory_move(
     assert connection.execute("SELECT op_kind,step FROM ingestion_writes").fetchone()[0:2] == (
         "user_tree_move", "done"
     )
-    assert detect_out_of_band(connection) == []
     connection.close()
     moved = ensure_baseline()["files"]["Projects/New/2-understanding/TECH.md"]
     assert moved["units"][0]["trust"] == "external"
-
-
-def test_cutover_snapshot_runs_as_a_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The rehearsal runs the snapshot as `python scripts/cdf_cutover_snapshot.py` from any
-    directory; it must import this checkout's backend, not fail on `core` (found in the
-    2026-10-28 rehearsal: every module-import test above passed while the CLI could not)."""
-    import subprocess
-    import sys
-    data, workspace = tmp_path / "data", tmp_path / "SwarmWS"
-    (workspace / ".context").mkdir(parents=True)
-    data.mkdir()
-    (workspace / ".context" / "MEMORY.md").write_text("# Memory\n")
-    monkeypatch.setenv("SWARM_DATA_DIR", str(data))
-    from core.ingestion.store import connect_rw
-    connect_rw().close()
-    script = Path(__file__).resolve().parents[1] / "scripts" / "cdf_cutover_snapshot.py"
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    env.update(SWARM_DATA_DIR=str(data), SWARM_WORKSPACE=str(workspace))
-    result = subprocess.run(
-        [sys.executable, str(script), "--data-dir", str(data), "--workspace", str(workspace),
-         "snapshot"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
-    assert "No module named" not in result.stderr, result.stderr[-800:]
-    assert result.returncode == 0, result.stderr[-800:]

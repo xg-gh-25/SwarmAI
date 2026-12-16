@@ -1,9 +1,7 @@
 """Layer-4 Cross-Boundary E2E — the boot-recovery → attention seam (run_a456640f).
 
 EVALUATE set cross_boundary=true (kinds: multi-subsystem shared path). The live
-seam this run introduces is NOT the guard_destructive↔PermissionManager path
-(deliberately unwired — the destroy sinks are sessionless boot/HTTP paths that
-cannot await), but the RECOVERY MARKER CONTRACT between two subsystems:
+seam this run introduces is the RECOVERY MARKER CONTRACT between two subsystems:
 
     BOOT subsystem (main._init_db_bounded, on real DB corruption)
         --writes--> .db-recovery-pending.json marker

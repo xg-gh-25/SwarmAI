@@ -365,7 +365,7 @@ def test_startup_refresh_runs_the_check_off_loop(tmp_path, monkeypatch):
         return fn(*args) if fn is im.refresh_context_files else False
 
     monkeypatch.setattr(executors, "run_in", fake_run_in)
-    monkeypatch.setattr(im.initialization_manager, "get_cached_workspace_path", lambda: str(ws))
+    monkeypatch.setenv("SWARMWS", str(ws))
     import core.skill_manager as sm_mod
 
     class _NoSkills:

@@ -16,11 +16,11 @@ and never required). At TEST the engine computes, per repo with a feature folder
   remove or change an ``expect(`` call or a ``reach`` / ``expect`` field — computed from
   the diff, never reported by the agent.
 
-The engine records this as one ``feature_checks`` event; check FM-1 reads it. With
-``blocking`` on (the ``feature_checks_block`` setting when it was recorded) TEST stays red
-for a failed reached walk, for a reached feature not replayed on this tree (a missing
+The engine records this as one ``feature_checks`` event; check FM-1 reads it. TEST stays
+red for a failed reached walk, for a reached feature not replayed on this tree (a missing
 replay is the agent's to run; an environment problem is a ``not_run`` line, never a
-missing one), and for a feature folder this run made invalid. Off, all of it is listed.
+missing one), and for a feature folder this run made invalid. The event's ``blocking`` is
+always true (the event schema and the run card still carry it).
 
 What the gate guards against is a missed or mistaken replay. The ledger is a local file:
 an agent with a shell could write lines into it as it could edit any local record, so
@@ -90,14 +90,14 @@ def _changed_expectations(root: Path, base: str, tree: str, folder_rel: str) -> 
 
 
 def facts(*, project_dir: Path | None, project: str, repo: str, root: Path, base: str,
-          code_tree: str, run_id: str, changed: Sequence[str], blocking: bool,
+          code_tree: str, run_id: str, changed: Sequence[str],
           since: float | None = None) -> dict | None:
     """The ``feature_checks`` payload for one repo, or None when it has no feature folder.
     *since*: the run's creation (epoch seconds), for a Brain-home folder's own changes."""
     folder, mode = files.location(project_dir, repo, Path(root))
     if folder is None:
         return None
-    payload: dict[str, Any] = {"repo": repo, "mode": mode, "blocking": bool(blocking),
+    payload: dict[str, Any] = {"repo": repo, "mode": mode, "blocking": True,
                                "code_tree": code_tree, "reached": [], "rows": [],
                                "missing": [], "unplaced": [], "changed_expectations": [],
                                "error": "", "error_blocks": False}
@@ -204,8 +204,7 @@ def report_lines(facts_list: Sequence[Mapping[str, Any]]) -> list[str]:
         return []
     lines = ["## Feature checks", ""]
     for repo, p in sorted(latest.items()):
-        mode = "" if p.get("blocking", True) else " (blocking off: listed only)"
-        lines.append(f"**{_text(repo, 120)}**{mode}:")      # never a line-leading heading
+        lines.append(f"**{_text(repo, 120)}**:")      # never a line-leading heading
         if p.get("error") and p.get("error_blocks", True):
             lines.append(f"- the feature checks could not be decided: {_text(p['error'], 600)}")
         elif p.get("error"):

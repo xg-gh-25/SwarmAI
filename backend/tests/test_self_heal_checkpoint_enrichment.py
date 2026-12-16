@@ -168,7 +168,6 @@ class TestBugConditionCheckpointEnrichment:
 
 import time  # noqa: E402
 
-from core import session_healing  # noqa: E402
 from core.session_healing import (  # noqa: E402
     HEAL_COOLDOWN_S,
     HANG_TIMEOUT_S,
@@ -176,22 +175,7 @@ from core.session_healing import (  # noqa: E402
     HealingLoop,
     HealthSensor,
     TaskCheckpoint,
-    is_self_heal_enabled,
-    parse_self_heal_mode,
-    release_canary,
 )
-
-
-@pytest.fixture
-def _reset_canary():
-    """Reset the module-level canary owner around canary tests (test infra only).
-
-    Guarantees no module-level state leaks BETWEEN tests — supports clause 3.8's
-    "no new module-level mutable state introduced by tests" invariant.
-    """
-    session_healing._canary_session_id = None
-    yield
-    session_healing._canary_session_id = None
 
 
 class TestPreservationHealLimits:
@@ -207,7 +191,7 @@ class TestPreservationHealLimits:
         loop = HealingLoop()
         assert loop.can_heal() == (True, "")
         assert loop.heal_attempts == 0
-        assert loop.total_heals == 0
+        assert loop._total_heals == 0
 
     def test_3_1_cooldown_active_after_one_start(self):
         """After one heal start, cooldown blocks the next heal (attempts < max)."""
@@ -217,7 +201,7 @@ class TestPreservationHealLimits:
         assert ok is False
         assert reason.startswith("cooldown_active")
         assert loop.heal_attempts == 1
-        assert loop.total_heals == 1
+        assert loop._total_heals == 1
 
     def test_3_1_max_attempts_exhausted_and_escalate(self):
         """Three starts exhaust attempts; can_heal denies and should_escalate True."""
@@ -239,7 +223,7 @@ class TestPreservationHealLimits:
         assert loop.heal_attempts == 0
         assert loop.should_escalate() is False
         # total_heals is cumulative and not reset by success
-        assert loop.total_heals == MAX_HEAL_ATTEMPTS
+        assert loop._total_heals == MAX_HEAL_ATTEMPTS
 
     def test_3_1_record_heal_failure_is_side_effect_free_logging(self):
         """record_heal_failure only logs — never raises, never changes counters."""
@@ -262,23 +246,23 @@ class TestPreservationSensor:
         """Latency degradation was REMOVED (run_099724ca): a >2.5x shape must NOT heal."""
         sensor = HealthSensor()
         for _ in range(10):
-            sensor.record_turn(latency_ms=10.0, rss_mb=100, had_error=False)
+            sensor.record_turn(rss_mb=100, had_error=False)
         for _ in range(5):
-            sensor.record_turn(latency_ms=100.0, rss_mb=100, had_error=False)
+            sensor.record_turn(rss_mb=100, had_error=False)
         assert sensor.should_checkpoint() == (False, "")
 
     def test_3_2_memory_growth_trigger(self):
         """RSS growth over the window >400MB → memory_growth (signal 2)."""
         sensor = HealthSensor()
         for v in (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000):
-            sensor.record_turn(latency_ms=10.0, rss_mb=v, had_error=False)
+            sensor.record_turn(rss_mb=v, had_error=False)
         assert sensor.should_checkpoint() == (True, "memory_growth")
 
     def test_3_2_error_cascade_trigger(self):
         """Three consecutive errored turns → error_cascade (signal 3)."""
         sensor = HealthSensor()
         for _ in range(3):
-            sensor.record_turn(latency_ms=10.0, rss_mb=100, had_error=True)
+            sensor.record_turn(rss_mb=100, had_error=True)
         assert sensor.should_checkpoint() == (True, "error_cascade")
 
     def test_3_2_hang_detected_trigger(self):
@@ -299,17 +283,17 @@ class TestPreservationSensor:
 
         s2 = HealthSensor()
         for v in (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000):
-            s2.record_turn(latency_ms=10.0, rss_mb=v, had_error=False)
+            s2.record_turn(rss_mb=v, had_error=False)
         observed.add(s2.should_checkpoint()[1])
 
         s3 = HealthSensor()
         for _ in range(3):
-            s3.record_turn(latency_ms=10.0, rss_mb=100, had_error=True)
+            s3.record_turn(rss_mb=100, had_error=True)
         observed.add(s3.should_checkpoint()[1])
 
         s4 = HealthSensor()
         for _ in range(20_000):
-            s4.record_turn(latency_ms=10.0, rss_mb=100, had_error=False)
+            s4.record_turn(rss_mb=100, had_error=False)
         assert s4.should_checkpoint() == (False, "")
 
         s5 = HealthSensor()
@@ -384,51 +368,6 @@ class TestPreservationKillContract:
         assert cp.original_request == ""
 
 
-class TestPreservationWrapUpAndGate:
-    """3.4 wrap-up prompt constant + 3.5 three-mode gate semantics unchanged."""
-
-    def test_3_5_parse_self_heal_mode_semantics(self):
-        """parse_self_heal_mode maps env values to off/all/canary as today."""
-        assert parse_self_heal_mode("0") == "off"
-        assert parse_self_heal_mode("1") == "all"
-        assert parse_self_heal_mode("canary") == "canary"
-        assert parse_self_heal_mode("") == "off"
-        # strip + lowercase normalization preserved
-        assert parse_self_heal_mode("  CANARY  ") == "canary"
-        assert parse_self_heal_mode("1 ") == "all"
-        # any other value defaults to off
-        assert parse_self_heal_mode("anything") == "off"
-
-    def test_3_5_gate_off(self, monkeypatch, _reset_canary):
-        """Gate off → is_self_heal_enabled always False."""
-        monkeypatch.setenv("SWARMAI_SELF_HEAL", "0")
-        assert is_self_heal_enabled("s1") is False
-        assert is_self_heal_enabled("s1", is_channel=True) is False
-
-    def test_3_5_gate_all(self, monkeypatch, _reset_canary):
-        """Gate all → is_self_heal_enabled always True."""
-        monkeypatch.setenv("SWARMAI_SELF_HEAL", "1")
-        assert is_self_heal_enabled("s1") is True
-        assert is_self_heal_enabled("s2") is True
-
-    def test_3_5_gate_canary_keyed_by_session(self, monkeypatch, _reset_canary):
-        """Canary: first non-channel session claims; others denied; channels denied."""
-        monkeypatch.setenv("SWARMAI_SELF_HEAL", "canary")
-        assert is_self_heal_enabled("sessA") is True   # first claims
-        assert is_self_heal_enabled("sessA") is True   # same session keeps it
-        assert is_self_heal_enabled("sessB") is False  # a different session denied
-        assert is_self_heal_enabled("chan", is_channel=True) is False  # channels never
-
-    def test_3_5_release_canary_frees_ownership(self, monkeypatch, _reset_canary):
-        """release_canary frees the owner so a later session can claim it."""
-        monkeypatch.setenv("SWARMAI_SELF_HEAL", "canary")
-        assert is_self_heal_enabled("sessA") is True
-        release_canary("sessA")
-        assert session_healing._canary_session_id is None
-        # next session can now claim canary
-        assert is_self_heal_enabled("sessB") is True
-
-
 class TestPreservationContinuationPrompt:
     """3.6 consumption-path shape + 3.10 healthy/no-progress rendering unchanged."""
 
@@ -456,28 +395,6 @@ class TestPreservationContinuationPrompt:
         assert "**Next:**" not in prompt
         assert "**Pipeline:**" not in prompt
         assert "**Original request:** X" in prompt
-
-
-class TestPreservationIdentityIsolation:
-    """3.8 — identity/isolation: canary is the only module-level mutable state and
-    it resets cleanly via release_canary; tests introduce no new module-level state.
-    """
-
-    def test_3_8_canary_resets_via_release_and_no_leak(self, monkeypatch, _reset_canary):
-        """_canary_session_id is claimed on a non-owner no-op release, freed by owner."""
-        monkeypatch.setenv("SWARMAI_SELF_HEAL", "canary")
-        assert is_self_heal_enabled("owner") is True
-        assert session_healing._canary_session_id == "owner"
-        # releasing a non-owner is a no-op (does not steal ownership)
-        release_canary("not-owner")
-        assert session_healing._canary_session_id == "owner"
-        # owner release frees it back to None
-        release_canary("owner")
-        assert session_healing._canary_session_id is None
-
-    def test_3_8_canary_state_is_clean_at_start(self, _reset_canary):
-        """With the reset fixture applied, no canary owner leaks in from prior tests."""
-        assert session_healing._canary_session_id is None
 
 
 # ═════════════════════════════════════════════════════════════════════════════

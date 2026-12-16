@@ -401,11 +401,6 @@ class StreamingOrchestrator:
         except Exception:
             logger.debug("_record_token_usage_bg: usage ledger not written", exc_info=True)
 
-    @property
-    def stall_seconds(self) -> Optional[float]:
-        """Proxy to parent's streaming_stall_seconds."""
-        return self._parent.streaming_stall_seconds
-
     def _pipeline_stage_snapshot(self) -> dict:
         """Session-scoped ``run_id → last-seen stage state`` (pipeline_stage_events).
 
@@ -1290,16 +1285,14 @@ class StreamingOrchestrator:
         if cur is not None and not cur[1].done():
             cur[1].cancel()
 
-    def _tool_hang_tier_owns_liveness(self, current_timeout: float) -> bool:
+    def _tool_hang_tier_owns_liveness(self) -> bool:
         """True if an open tool's liveness is really owned by the watchdog.
 
         The read-loop timeout defers to SessionUnit's tool-aware hang tier only
         when that tier can still end the turn: a tool is open, the unit is
-        STREAMING, ``_pid_watchdog_task`` is alive, and the oldest open tool is
-        no older than the watchdog's hard ceiling + interrupt grace + one read
-        timeout of slack. A dead/absent watchdog or a tool past that bound
-        means nothing else would ever stop the turn, so the caller falls back
-        to its own probe/raise path. Never raises (any doubt → False).
+        STREAMING and ``_pid_watchdog_task`` is alive. A dead/absent watchdog
+        means nothing else would ever stop a wedged tool, so the caller falls
+        back to its own probe/raise path. Never raises (any doubt → False).
         """
         from .session_unit import SessionState  # local: session_unit imports this module
 
@@ -1315,20 +1308,6 @@ class StreamingOrchestrator:
                     "open but the PID watchdog is %s; the read timeout keeps liveness",
                     parent.session_id, len(open_tools),
                     "absent" if wd is None else "finished",
-                )
-                return False
-            oldest_start = min(float(v[0]) for v in open_tools.values())
-            bound = (
-                float(parent.TOOL_HANG_HARD_CEILING_S)
-                + float(parent.TOOL_HANG_INTERRUPT_GRACE_S)
-                + float(current_timeout)
-            )
-            age = awake_time() - oldest_start
-            if age > bound:
-                logger.warning(
-                    "session_unit.tool_timeout_not_deferred session_id=%s — oldest "
-                    "open tool is %.0fs old (> %.0fs watchdog bound)",
-                    parent.session_id, age, bound,
                 )
                 return False
             return True
@@ -1912,11 +1891,10 @@ class StreamingOrchestrator:
                 # 2026-10-17 20:12 (a CPU-busy 5-min fuzz run, force_kill_tree
                 # tree_killed=3). Mirrors the watchdog backstop's `tool_open` skip.
                 # Deferring is only safe while that tier can actually act: the
-                # unit is STREAMING, its watchdog task is alive, and the oldest
-                # tool is still inside the watchdog's own hard ceiling (+grace,
-                # +one timeout of slack). Otherwise nobody would ever end the
-                # turn — fall through to the probe/raise path below.
-                if self._tool_hang_tier_owns_liveness(current_timeout):
+                # unit is STREAMING and its watchdog task is alive. Otherwise
+                # nobody would ever end a wedged tool — fall through to the
+                # probe/raise path below.
+                if self._tool_hang_tier_owns_liveness():
                     logger.info(
                         "session_unit.%s_timeout_deferred session_id=%s — no SDK "
                         "message for %.0fs but %d tool(s) open — the tool-aware "
@@ -3361,15 +3339,13 @@ class StreamingOrchestrator:
                     yield meta_event
 
                 # ── Health sensor: record turn metrics ─────────────
-                # Duration and fresh RSS feed the self-healing system.
+                # Fresh RSS feeds the self-healing system.
                 # Uses get_process_rss_mb() for real-time sampling instead
                 # of _peak_tree_rss_bytes (which only updates every 60s via
                 # LifecycleManager). Falls back to peak if sampling returns 0.
-                turn_duration = getattr(message, "duration_ms", 0) or 0
                 fresh_rss = get_process_rss_mb(self._parent.pid) if self._parent.pid else 0
                 turn_rss = fresh_rss or (self._parent._peak_tree_rss_bytes // (1024 * 1024))
                 self._parent._health_sensor.record_turn(
-                    latency_ms=float(turn_duration),
                     rss_mb=turn_rss,
                     had_error=False,
                 )

@@ -66,12 +66,6 @@ def _deliverables_block(files: list) -> dict:
         block["omitted"] = len(files) - MAX_TURN_DELIVERABLES
     return block
 
-# ── SDK multimodal support flag ────────────────────────────────────
-# False = always convert image/document blocks to path hints.
-# Claude Code CLI does not currently support image/document content blocks
-# via stdin JSON.  When SDK support lands, flip this to True.
-_SDK_SUPPORTS_MULTIMODAL: bool = False
-
 # ── Pre-response recall (G3: post-first-message injection) ────────
 # Activates RecallEngine L2/L3 using the user's actual query.  Runs once per
 # session, on the first user message.
@@ -82,8 +76,8 @@ _SDK_SUPPORTS_MULTIMODAL: bool = False
 # Measured ~1-3s; that latency is accepted, correctness > the seconds.
 #
 # PURE-FILESYSTEM (commit 6540970e, run_e9b8507e, 2026-06-28): recall is now
-# keyword/FTS5/BM25 ONLY — the vector/Bedrock-Titan leg was torn out. _recall_for_query
-# is called with allow_embed=False (see _maybe_inject_recall). The "right idea,
+# keyword/FTS5/BM25 ONLY — the vector/Bedrock-Titan leg was torn out (see
+# _maybe_inject_recall). The "right idea,
 # different words" blind spot is covered by AGENTIC re-search (footer hint nudges the
 # agent to re-grep with synonyms), NOT by an embedding leg. (Prior text here said
 # "BOTH legs keyword + vector" — stale lie, the embed leg was already gone. PIT31 class.)
@@ -91,17 +85,10 @@ _SDK_SUPPORTS_MULTIMODAL: bool = False
 # The OLD 400ms daily timeout (run_bbd79e84/e9b15722) SILENTLY dropped recall when
 # cold/slow/corpus-grown — a recurring time-bomb. It is replaced by a DISASTER
 # timeout that ONLY bounds a recall code-HANG (bug / pathological query), never a
-# daily latency judge. For the cap to be a REAL bound (not theater — asyncio
-# wait_for cannot cancel a to_thread C-hang), the recall DB connection uses a
-# SHORTER busy_timeout (_RECALL_DB_BUSY_TIMEOUT_MS) than the cap, so a sqlite lock
-# wait cannot out-hang the cap. On trigger → LOUD (logger.error + metric), because
+# daily latency judge (asyncio wait_for cannot cancel a to_thread C-hang, so the
+# unified leg is also handed a deadline). On trigger → LOUD (logger.error + metric), because
 # silent degradation is exactly why recall was dead for months unnoticed.
 _RECALL_DISASTER_TIMEOUT_S = 8.0       # hang-guard only; normal recall ~1-3s
-_RECALL_DB_BUSY_TIMEOUT_MS = 5000      # < disaster cap → sqlite lock can't out-hang it
-# Recall budget is intentionally lower than the 15K default in recall_engine.py.
-# This injection is additive to an already-assembled system prompt (~30-50K),
-# so we cap at 8K to avoid pushing context over budget on large sessions.
-_RECALL_MAX_TOKENS = 8_000
 
 # recall#5 cap (run_a16d61ad): a zero-keyword opener no longer latches the
 # once-per-session guard (so a later substantive message can still recall), but
@@ -122,13 +109,13 @@ PREWARM_SESSION_PREFIX = "prewarm-"
 # empty due to a failure/timeout rather than a genuine no-match. Surfaces silent
 # degradation that the old logger.debug+return"" pattern hid for months. Read for
 # observability (e.g. a health probe); the LOG is the primary signal, this is the
-# aggregate. Reasons: "recall_db_unavailable", "exception:<Type>", "disaster_timeout".
+# aggregate. Reasons: "unified_exception:<Type>", "disaster_timeout", ...
 #
 # ⚠️ NOT ALL KEYS ARE FAILURES. "empty_with_keywords" (recall ran fine but matched
 # nothing — a genuine no-match, expected for novel queries) is INFORMATIONAL, not a
 # failure. A health probe / alarm MUST NOT sum this dict as a failure rate — it would
 # false-alarm on every legitimate empty recall. Aggregate ONLY the true-failure keys
-# (recall_db_unavailable / exception:* / disaster_timeout / leg_failure / inject_exception:*),
+# (unified_exception:* / disaster_timeout / followup_timeout / inject_exception:* / ...),
 # and treat "empty_with_keywords" as a separate signal-quality metric (synonym-miss rate).
 _recall_degraded_count: dict[str, int] = {}
 
@@ -312,21 +299,20 @@ def _record_ddd_inject(outcome: str) -> None:
 # = ran fine but matched nothing / declined by design — NEVER counted as failure
 # (summing them would false-alarm on every legitimate empty recall; see :98).
 _RECALL_TRUE_FAILURE_REASONS: frozenset[str] = frozenset({
-    "recall_db_unavailable", "leg_failure", "disaster_timeout", "followup_timeout",
+    "disaster_timeout", "followup_timeout",
 })
-# exception-family reasons are dynamic ("exception:<Type>") → prefix-matched.
-# Each prefix is listed in FULL: startswith("exception:") does NOT match
+# exception-family reasons are dynamic ("unified_exception:<Type>", ...) → prefix-matched.
+# Each prefix is listed in FULL: startswith("unified_exception:") does NOT match
 # "inject_exception:Foo", so a new family needs its own entry here.
 # "flatten_exception:" is a TSCC-panel-side break — recall itself was unaffected
 # and the injected block still shipped — but it is a genuine structural defect
 # (BucketedRecall shape drift), so it alarms as a failure rather than being filed
 # as by-design informational. Under-alarming on a real bug is the worse error.
 _RECALL_TRUE_FAILURE_PREFIXES: tuple[str, ...] = (
-    "exception:", "inject_exception:", "unified_exception:", "flatten_exception:",
+    "inject_exception:", "unified_exception:", "flatten_exception:",
     "toplevel_exception:", "followup_exception:",
 )
-# INFORMATIONAL (NOT failures): "empty_with_keywords" (genuine no-match),
-# "unified_empty_fallback_legacy" (strangler-fig fallback to legacy, expected).
+# INFORMATIONAL (NOT failures): "empty_with_keywords" (genuine no-match).
 _DDD_TRUE_FAILURE_REASONS: frozenset[str] = frozenset({
     "declined:disaster_timeout",
 })
@@ -341,9 +327,7 @@ _DDD_TRUE_FAILURE_PREFIXES: tuple[str, ...] = ("declined:exception:",)
 # is UNCLASSIFIED → the reader surfaces it (else a future writer's new reason silently
 # vanishes from every signal — the dead-signal recursion Gate-2 flagged, run_e9861490).
 _RECALL_KNOWN_INFORMATIONAL: frozenset[str] = frozenset({
-    "empty_with_keywords", "unified_empty_fallback_legacy",
-    # the failure itself is already counted as unified_exception:*
-    "unified_failed_fallback_legacy",
+    "empty_with_keywords",
     # the session's recall budget (_RECALL_SESSION_CHARS) is spent: a resource cap
     "budget_stopped",
 })
@@ -466,33 +450,6 @@ from .recall_filter import (  # noqa: E402,F401
 )
 
 
-def _prepend_ui_state_to_query(
-    query_content: Any,
-    editor_context: Optional[dict],
-    should_prefix: bool,
-) -> Any:
-    """Prefix the request-time UI-state (SENSE) onto the user query (run_5d460dd5).
-    Pure — no IO, no mutation of inputs.
-
-    Why the query channel (not system_prompt): the system prompt never carries the
-    UI state (it stays byte-identical across sessions), and a reused live
-    ClaudeSDKClient is only handed ``system_prompt`` at ``_spawn`` — subsequent
-    turns send ONLY the query. send() itself goes through ``_compose_turn_prefix``;
-    this is the SENSE-only form of the same builder. ``should_prefix`` False returns
-    the query unchanged.
-
-    Returns ``query_content`` UNCHANGED when: not reusing, or the UI-state block is
-    empty (no file/canvas/overlay — e.g. channel sessions). For a ``str`` query the
-    block is prepended as text; for a multimodal ``list`` it is inserted as a
-    leading ``{type:text}`` block (valid before image/document blocks).
-    """
-    # Strangler: delegate to the generalized dynamic-context prefixer with no
-    # recall_block (SENSE-only) — preserves the exact original behavior/signature.
-    return _prepend_dynamic_context_to_query(
-        query_content, editor_context, recall_block=None, should_prefix=should_prefix,
-    )
-
-
 # ── UI state without piling up (canvas-proprioception.md §10) ─────────────────
 # A warm turn's query prefix stays in the model's conversation, so a UI-state block
 # identical to the one this subprocess last received is replaced by one line. Both
@@ -570,8 +527,6 @@ def _prepend_dynamic_context_to_query(
 ) -> Any:
     """Prefix the per-turn DYNAMIC segment (session context on a first query,
     recall, UI-SENSE) onto the user query. Pure — no IO, no mutation of inputs.
-    Generalizes ``_prepend_ui_state_to_query`` (which delegates here with
-    ``recall_block=None``).
 
     Why the query channel (not system_prompt): the system prompt is kept
     byte-identical across sessions so its prompt cache is reused, and a reused live
@@ -841,7 +796,7 @@ def _compose_full_text(base_system_prompt: str, delivered_prefix: Optional[str])
     return f"{base}{_FULLTEXT_PREFIX_SEPARATOR}{delivered_prefix}"
 
 
-def _is_warm_reuse(unit: Any) -> bool:
+def _is_warm_reuse(unit: Any, sender_key: Optional[tuple] = None) -> bool:
     """Single source of the warm-reuse predicate (阶段二 R27 — was duplicated at
     two send() sites: the system-prompt cache gate + the first-query decision,
     ``_first_query_due``). A warm turn reuses the LIVE subprocess via
@@ -849,10 +804,11 @@ def _is_warm_reuse(unit: Any) -> bool:
     dynamic content rides ``query_content`` anyway (``_compose_turn_prefix``).
 
     This is the EXACT COMPLEMENT of the poison-guard recycle in
-    ``session_unit.send()`` (IDLE ∧ client ∧ NOT clean ∧ NOT prewarm →
-    recycle→COLD→respawn, whose new subprocess gets the session context): within the
-    (IDLE ∧ client-alive) domain, warm-reuse ⟺ (last-turn-clean OR prewarm),
-    poison-recycle ⟺ (NOT last-turn-clean AND NOT prewarm). Keeping both off this
+    ``session_unit.send()`` (IDLE ∧ client ∧ ((NOT clean ∧ NOT prewarm) ∨ sender
+    changed) → recycle→COLD→respawn, whose new subprocess gets the session context):
+    within the (IDLE ∧ client-alive) domain, warm-reuse ⟺ (same sender AND
+    (last-turn-clean OR prewarm)), recycle ⟺ (sender changed OR (NOT
+    last-turn-clean AND NOT prewarm)). Keeping both off this
     ONE predicate makes the session context provably sent once per subprocess.
 
     Gate-1 F1: a fresh PREWARM unit (never streamed → last_turn_clean=False) is
@@ -865,6 +821,9 @@ def _is_warm_reuse(unit: Any) -> bool:
     return (
         unit.state == SessionState.IDLE
         and unit._client is not None
+        # spawned for another channel sender than this turn's (``sender_key``) →
+        # send() recycles it (_sender_changed)
+        and getattr(unit, "_spawned_sender_key", None) == sender_key
         and (
             unit._last_turn_clean
             or unit.session_id.startswith(PREWARM_SESSION_PREFIX)
@@ -944,82 +903,6 @@ def _compose_turn_prefix(
         editor_context, recall_block, ui_block=ui_block,
         session_block=(session_block or "") if first_query else None,
     )
-
-
-def _recall_for_query(query: str, max_tokens: int, allow_embed: bool = False) -> str:
-    """Run keyword FTS5+BM25 recall across Knowledge + Memory.
-
-    Thin wrapper around RecallEngine. Uses ``open_vec_db()`` for a thread-safe
-    sqlite3 connection (this runs in ``asyncio.to_thread``).
-
-    Recall is PURE FTS5+BM25 (the vector/Bedrock-Titan leg was removed — see PRI11:
-    FTS5-only, zero-embedding is the intended architecture). ``allow_embed`` is a
-    dead, inert parameter retained only for caller-compat; it is ignored. The
-    connection uses a SHORT busy_timeout (_RECALL_DB_BUSY_TIMEOUT_MS) so a sqlite
-    write-lock wait cannot exceed the caller's disaster cap.
-
-    Graph enrichment: extracts entities from query, queries knowledge graph
-    for related entry IDs/titles, appends them to enrich the recall context.
-
-    Returns formatted recalled content or empty string.
-
-    LOUD-ON-DEGRADATION (run_4d06640b W5): an internal failure logs at WARNING
-    with a metric, so a degraded recall (sqlite error) is VISIBLE, not silent.
-    """
-    try:
-        from .vec_db import open_vec_db
-        from .knowledge_store import KnowledgeStore
-        from .recall_engine import RecallEngine
-
-        # Short busy_timeout so a write-lock wait cannot out-hang the caller's
-        # disaster cap (run_4d06640b B3 — makes the cap a real bound).
-        with open_vec_db(busy_timeout_ms=_RECALL_DB_BUSY_TIMEOUT_MS) as conn:
-            if conn is None:
-                _record_recall_degraded("recall_db_unavailable")
-                logger.warning("_recall_for_query: recall DB connect failed — recall empty")
-                return ""
-
-            store = KnowledgeStore(conn)
-
-            # No transcript leg: transcript_chunks was dropped in schema v13.
-            # Past conversations are recalled from messages_fts by the unified
-            # path's `session` domain. No memory leg either: MemoryRecallStore
-            # read a `memory_entries` table nothing has written since the vector
-            # subsystem was removed, so it always returned nothing (design
-            # 2026-10-26 D4); live MEMORY is recalled by the unified path's
-            # context_files leg, its archives by the library index.
-            engine = RecallEngine(store)
-
-            recalled = engine.recall_knowledge(query, max_tokens=max_tokens)
-
-            # LOUD one layer down (run_4d06640b Gate-2 HIGH-2): RecallEngine.search
-            # swallows per-leg failures to []. An empty result from a LEG FAILURE is
-            # indistinguishable from a genuine no-match unless we inspect the engine's
-            # error trail — otherwise a fully-degraded recall is silent (the W5 bug,
-            # one frame deeper). Surface it: if legs errored, log + metric even when
-            # we still return (partial) content.
-            leg_errors = getattr(engine, "last_search_errors", None) or []
-            if leg_errors:
-                _record_recall_degraded("leg_failure")
-                logger.warning(
-                    "recall leg(s) failed (recall may be degraded): %s",
-                    ", ".join(leg_errors[:6]),
-                )
-
-            # Graph enrichment: append related entry context
-            graph_context = _graph_enrich_recall(query)
-            if graph_context and recalled:
-                recalled = recalled + "\n\n" + graph_context
-            elif graph_context:
-                recalled = graph_context
-
-            return recalled
-    except Exception as exc:
-        # LOUD, not silent (W5): a swallowed failure here is the dead-path class.
-        _record_recall_degraded(f"exception:{type(exc).__name__}")
-        logger.warning("_recall_for_query failed (recall degraded to empty): %s: %s",
-                        type(exc).__name__, exc)
-        return ""
 
 
 def _flatten_recall_hits(result: Any) -> list[dict]:
@@ -1174,22 +1057,19 @@ def _unified_recall_body(
     BucketedRecall that recall_all() already produced, BEFORE it was stringified.
     NOT a re-run: it is the exact object that fed the injected block.
 
-    Callers use the STRING for the empty→fallback strangler-fig check (body falsy
-    → legacy path); the structured list is purely additive (None on the failure/
-    fallback branches).
+    The structured list is purely additive (None on the failure branch).
 
     C-full (run_ccd1b6c5): the UNIFIED recall path — one recall_all fan-out over
     context_files / library / session, rendered to an injectable body, sharing ONE
     code path with the CLI (no more edit-twice drift). DDD has its own leg (below);
     code symbols are not per-turn at all (design 2026-10-29-code-intel-unification
-    §0.1) and stay on demand through the recall CLI and ``impact``.
+    §0.1) and stay on demand through ``cognition`` and ``impact``.
 
     The active project is resolved by the caller, off the event loop.
 
-    STRANGLER-FIG (R26): this is the NEW path. On ANY failure or empty result it
-    returns "" and the caller FALLS BACK to the legacy _recall_for_query 3-leg
-    path — recall never degrades to empty because the new path broke. keyword/
-    FTS5-only (allow_embed=False); graph-enrich preserved via render.
+    On ANY failure it returns ``(None, None)``: the failure is counted
+    (unified_exception:*) and logged, and the caller carries no recall this turn.
+    keyword/FTS5-only.
 
     DDD is EXCLUDED here on purpose: the project-DDD leg has a DIFFERENT trigger
     lifecycle — it must fire on a keyword-LESS opener via signal-1 (a user editing
@@ -1198,11 +1078,9 @@ def _unified_recall_body(
     query with an active project. So unified = the 4 keyword-gated domains;
     ddd stays on its independent leg. (run_ccd1b6c5 M2/M3.)
     """
-    # Own try/except so ANY unified-path exception returns "" (→ caller falls
-    # back to legacy), not just an empty result. Without this, an exception here
-    # escapes to the caller's outer handler which proceeds with ZERO recall —
-    # breaking the "recall NEVER degrades to empty because the new path broke"
-    # invariant the whole strangler-fig leans on. (Gate-2 C1, run_ccd1b6c5.)
+    # Own try/except so ANY unified-path exception is counted as
+    # unified_exception:* (a true failure) and logged here, before the caller
+    # goes on without recall. (Gate-2 C1, run_ccd1b6c5.)
     try:
         from .recall_multi import recall_all, render_recall_body, DOMAINS
         # Active project is RESOLVED ONCE by the caller (_maybe_inject_recall via
@@ -1212,18 +1090,16 @@ def _unified_recall_body(
         project = active_project[0] if active_project else None
         # Code symbols are not in the per-turn recall (design 2026-10-29-code-intel-
         # unification §0.1–§0.2: measured, they were rarely present and almost never
-        # followed). They stay on demand (`impact`, `context_recall_cli --domains
-        # codeintel`).
+        # followed). They stay on demand (`impact`, `cognition find --in code`).
         non_ddd = tuple(d for d in DOMAINS if d not in ("ddd", "codeintel"))
-        result = recall_all(query, project=project, domains=non_ddd, allow_embed=False,
+        result = recall_all(query, project=project, domains=non_ddd,
                             exclude_session_id=exclude_session_id, deadline=deadline,
                             prompt_text=prompt_text)
         # Relevance gate + "not already in the prompt" + size budget
         # (core/recall_filter.py): ranking alone never says "nothing relevant".
         from .recall_filter import filter_recall
         result = filter_recall(result, prompt_text, followup=followup)
-        graph_context = _graph_enrich_recall(query)
-        body = render_recall_body(result, project=project, graph_context=graph_context)
+        body = render_recall_body(result, project=project)
         if body:
             # recorded after this turn's send, on the io pool (_flush_recall_usage):
             # it does not change what is sent, so it is not pre-send work
@@ -1233,59 +1109,11 @@ def _unified_recall_body(
         # `result`. None-safe: on empty body the caller falls back and ignores this.
         structured = _flatten_recall_hits(result)
         return body, structured
-    except Exception as exc:  # noqa: BLE001 — fail to "" so caller falls back to legacy
+    except Exception as exc:  # noqa: BLE001 — counted + logged; caller goes on without recall
         _record_recall_degraded(f"unified_exception:{type(exc).__name__}")
-        logger.warning("unified recall raised (falling back to legacy 3-leg): %s: %s",
+        logger.warning("unified recall raised (no recall this turn): %s: %s",
                         type(exc).__name__, exc)
         return None, None
-
-
-def _graph_enrich_recall(query: str) -> str:
-    """Extract entities from query, find graph-connected knowledge entries.
-
-    Returns a short context block of related entry IDs or empty string.
-    Best-effort: any failure returns empty (never blocks recall).
-    """
-    try:
-        import re as _re
-        from .knowledge_graph import load_graph, query_related_entries
-
-        from config import get_swarmws as _get_swarmws
-        graph_path = _get_swarmws() / ".context" / ".knowledge-graph.yaml"
-        if not graph_path.exists():
-            return ""
-
-        # Extract entities from query
-        entities: list[str] = []
-        # File patterns
-        files = _re.findall(r'\b([\w\-/]+\.(?:py|ts|tsx|rs|sh|md|yaml|json))\b', query)
-        entities.extend(f for f in files if len(f) >= 6)
-        # MEMORY entry IDs
-        ids = _re.findall(r'\b(COE\d+|KD\d+|LL\d+|RC\d+|C\d{3,}|E\d{3,})\b', query)
-        entities.extend(ids)
-        # Module names (snake_case, ≥8 chars)
-        modules = _re.findall(r'\b([\w_]{8,})\b', query)
-        entities.extend(m for m in modules if "_" in m and not m.startswith("__"))
-
-        if not entities:
-            return ""
-
-        rels = load_graph(graph_path)
-        if not rels:
-            return ""
-
-        related = query_related_entries(rels, entities)
-        if not related:
-            return ""
-
-        # Format as a brief context hint (not full content — just IDs for awareness)
-        lines = ["## Graph-Connected Knowledge"]
-        lines.append(f"Entities in query: {', '.join(entities[:5])}")
-        lines.append(f"Related via knowledge graph: {', '.join(related[:10])}")
-        return "\n".join(lines)
-    except Exception:
-        logger.debug("_graph_enrich_recall: suppressed exception on a fail-safe path", exc_info=True)
-        return ""
 
 
 def _resolve_active_project(
@@ -1504,6 +1332,21 @@ def _is_new_topic(prev: "frozenset | None", terms: "frozenset") -> bool:
     return len(terms & prev) / len(terms | prev) < _RECALL_TOPIC_OVERLAP
 
 
+def _channel_sender_key(channel_context: Optional[dict]) -> Optional[tuple]:
+    """Who a channel turn's subprocess must be spawned for: the owner, or a
+    non-owner tier together with its sender id (prompt_builder gives a non-owner
+    sender its own sandbox folder and MCP allowlist at spawn). None outside a
+    channel. SessionUnit recycles a live subprocess spawned for another key."""
+    if not channel_context:
+        return None
+    sender = channel_context.get("sender_identity") or {}
+    tier = sender.get("permission_tier", "public")
+    tier = getattr(tier, "value", tier)
+    if tier == "owner":
+        return ("owner",)
+    return (str(tier), str(sender.get("external_id", "anonymous")))
+
+
 def _channel_recall_allowed(channel_context: Optional[dict]) -> bool:
     """Whether this message may get recall (design
     docs/design/2026-10-25-knowledge-delivery-gaps.md §3.3, G4). A desktop tab (no
@@ -1684,7 +1527,7 @@ async def _maybe_inject_recall_inner(
         cap (asyncio wait_for cannot cancel a to_thread C-hang — the cap would be
         theater otherwise; run_4d06640b B3).
       - LOUD on degradation (W5): timeout → logger.error + metric; an internal
-        failure inside _recall_for_query → logger.warning + metric. NEVER silent —
+        failure inside _unified_recall_body → logger.warning + metric. NEVER silent —
         silent empty recall is the exact dead-path class that hid for months.
     """
     # Returns the recall-leg wall-clock (ms) IF recall actually RAN this turn, else
@@ -1764,16 +1607,13 @@ async def _maybe_inject_recall_inner(
     _recall_ms: Optional[float] = None  # set once the recall leg completes (any outcome)
 
     try:
-        # C-full (run_ccd1b6c5): try the UNIFIED 5-domain path first. STRANGLER-
-        # FIG — on empty/failure we fall back to the legacy 3-leg _recall_for_query
-        # so recall NEVER degrades to empty because the new path broke.
-        # keyword/FTS5-only (allow_embed=False); disaster cap only fires on a hang.
+        # C-full (run_ccd1b6c5): the UNIFIED recall path (one recall_all fan-out).
+        # keyword/FTS5-only; disaster cap only fires on a hang.
         # The unified leg consumes the SHARED (project, signal) resolved once at the
         # top of this function (run_6ebf6479) — it no longer re-detects; that removes
         # the redundant iterdir AND the DDD-leg/unified-leg project-disagreement.
-        # _unified_recall_body now returns (body_str, structured_hits|None). The
-        # empty→fallback strangler-fig check stays on the BODY string (unchanged
-        # semantics); structured is additive for the TSCC panel (None on fallback).
+        # _unified_recall_body returns (body_str, structured_hits|None); structured
+        # is additive for the TSCC panel (None on failure).
         _unified_out = await asyncio.wait_for(
             # 'io' pool, not the default one (run_c8ad52f8): FTS5/sqlite recall on
             # the session-init hot path — must not compete for a default-pool worker
@@ -1786,16 +1626,9 @@ async def _maybe_inject_recall_inner(
         )
         recalled, _structured_hits = _unified_out
         if recalled is None:
-            # Fallback to legacy path ONLY when the unified path FAILED. An empty
-            # body is a real answer ("nothing relevant passed the relevance gate")
-            # and must not be replaced by the ungated legacy legs. Legacy returns
-            # a bare string and has no structured hits.
-            _record_recall_degraded("unified_failed_fallback_legacy")
-            recalled = await asyncio.wait_for(
-                executors.run_in("io", _recall_for_query, keywords, _RECALL_MAX_TOKENS, False),
-                timeout=_RECALL_DISASTER_TIMEOUT_S,
-            )
-            _structured_hits = None
+            # The unified path FAILED (already counted as unified_exception:* and
+            # logged): this turn carries no recall, as for a no-match.
+            recalled = ""
         _recall_ms = (time.perf_counter() - _t_recall_start) * 1000.0
         # Recall metrics substrate (run_40091f5c): record ONE sample for this
         # session-prompt recall — total latency + whether it hit. Fire-and-forget
@@ -1857,7 +1690,7 @@ async def _maybe_inject_recall_inner(
             # turn. NO new recall computation and NO re-run: _structured_hits was
             # extracted from the SAME BucketedRecall that produced the injected block
             # above — it is the real session state, not a simulation. `body` is kept
-            # ONLY as a fallback for rendering when structured is None (legacy path).
+            # ONLY as a fallback for rendering when structured is None.
             # O(1) reference assignment (list already built); guarded so a panel
             # stash can never raise into the chat recall leg.
             try:
@@ -1883,7 +1716,7 @@ async def _maybe_inject_recall_inner(
             )
         else:
             # Keyword recall RAN successfully but matched NOTHING. This is not an
-            # exception (those are counted inside _recall_for_query), but after the
+            # exception (those are counted inside _unified_recall_body), but after the
             # vector leg was retired (pure-filesystem) it IS the load-bearing
             # failure mode: "right idea, different words" now silently returns zero.
             #
@@ -2312,59 +2145,14 @@ def _get_access_hint(ext: str, filename: str) -> str:
         return f"use Read tool to access this file"
 
 
-# MIME types that Claude API accepts natively in content blocks.
-# Everything else must be converted to path hints even when SDK supports multimodal.
-_CLAUDE_NATIVE_MIMES = {
-    # Images
-    "image/jpeg", "image/png", "image/gif", "image/webp",
-    # Documents (PDF only)
-    "application/pdf",
-}
-
-
 async def _convert_attachment_blocks(query_content: Any, session_id: Optional[str]) -> Any:
-    """The attachments of a message as the CLI can take them: with no SDK multimodal
-    support every image / document block becomes a path hint, otherwise only the
-    non-native ones (office docs, audio, video). Files go to Attachments/. A send
-    and a steer (design chat-steer D2, H6) both deliver through here."""
+    """The attachments of a message as the CLI can take them: the Claude Code CLI
+    takes no image / document content blocks via stdin JSON, so every one becomes a
+    path hint. Files go to Attachments/. A send and a steer (design chat-steer D2,
+    H6) both deliver through here."""
     if not isinstance(query_content, list):
         return query_content
-    if not _SDK_SUPPORTS_MULTIMODAL:
-        return await _convert_unsupported_blocks_to_path_hints(query_content, session_id)
-    return await _convert_non_native_blocks_to_path_hints(query_content, session_id)
-
-
-async def _convert_non_native_blocks_to_path_hints(
-    content: list[dict],
-    session_id: str | None,
-) -> list[dict]:
-    """Convert non-native image/document blocks when SDK supports multimodal.
-
-    Passes through Claude-native blocks (jpeg/png/gif/webp images, PDF docs)
-    and converts everything else (office docs, audio, video, non-native images)
-    to path hints via the same save-to-Attachments mechanism.
-    """
-    converted: list[dict] = []
-    non_native: list[dict] = []
-    for block in content:
-        block_type = block.get("type")
-        if block_type in ("image", "document"):
-            media_type = block.get("source", {}).get("media_type", "")
-            if media_type in _CLAUDE_NATIVE_MIMES:
-                converted.append(block)  # pass through natively
-            else:
-                non_native.append(block)
-        else:
-            converted.append(block)
-
-    if non_native:
-        # Reuse the same save-and-hint mechanism for non-native blocks
-        hints = await _convert_unsupported_blocks_to_path_hints(
-            non_native, session_id,
-        )
-        converted.extend(hints)
-
-    return converted
+    return await _convert_unsupported_blocks_to_path_hints(query_content, session_id)
 
 
 async def _convert_unsupported_blocks_to_path_hints(
@@ -2439,15 +2227,10 @@ async def _convert_unsupported_blocks_to_path_hints(
 
             # Save to SwarmWS/Attachments/{date}/ for Workspace Explorer visibility
             from datetime import date as _date
-            from core.initialization_manager import initialization_manager
+            from config import get_swarmws
 
-            ws_path = initialization_manager.get_cached_workspace_path()
-            if ws_path:
-                date_str = _date.today().isoformat()
-                attach_dir = Path(ws_path) / "Attachments" / date_str
-            else:
-                from jobs.paths import SWARMWS as _SWARMWS
-                attach_dir = _SWARMWS / "Attachments"
+            ws_path = str(get_swarmws())
+            attach_dir = Path(ws_path) / "Attachments" / _date.today().isoformat()
             attach_dir.mkdir(parents=True, exist_ok=True)
 
             # Preserve original filename if provided by frontend
@@ -2466,10 +2249,10 @@ async def _convert_unsupported_blocks_to_path_hints(
                 decoded = base64.b64decode(data)
                 await asyncio.to_thread(file_path.write_bytes, decoded)
                 logger.warning(
-                    "SDK multimodal fallback: saved %s block to %s (session %s)",
+                    "attachment path hint: saved %s block to %s (session %s)",
                     block_type, file_path, session_id or "unknown",
                 )
-                rel_path = file_path.relative_to(ws_path) if ws_path else file_path
+                rel_path = file_path.relative_to(ws_path)
                 # Generate file-type-specific guidance for the agent
                 access_hint = _get_access_hint(ext, file_path.name)
                 converted.append({
@@ -2629,26 +2412,6 @@ class SessionRouter:
         # CLI-initiated turns (core/cli_stream_reader.py): one sink task per
         # session at a time, running the unit's queued injected turns in order.
         self._injected_tasks: dict[str, asyncio.Task] = {}
-
-        # ── Desktop prewarm pool (方案A, design v2 §4/§5, run_f107f442) ───────
-        # Maps a bucket key → the prewarm-prefixed session_id of a pre-spawned,
-        # IDLE, baseline-prompt subprocess ready for a desktop tab's first
-        # message to ADOPT (skipping the 8-14s cold __aenter__ handshake).
-        #   bucket key = (session_type, agent_id, model)
-        # Model dim is kept for CORRECTNESS of adopt (wrong model = wrong
-        # persona) but only the MAIN bucket is ever warmed (1M models are
-        # isomorphic — design §HIGH-1: 校验≠分桶). NO is_prewarm field on
-        # SessionUnit — pool MEMBERSHIP is the `prewarm-` prefix, the single
-        # server-mint-only authority (IMPROVEMENT.md:1400 REJECT of the field).
-        # Both dicts are guarded by self._slot_lock (same as _units mutation).
-        # INVARIANT (Gate-1 #4): all desktop tabs in ONE daemon share one
-        # working_directory, so the bucket key can omit it safely — a
-        # multi-workspace daemon would need it added.
-        self._desktop_prewarm_pool: dict[tuple, str] = {}
-        # prewarm_session_id → {"ctx_hash": str, "spawned_monotonic": float}
-        # for staleness (context files changed since spawn) + TTL bound.
-        self._desktop_prewarm_meta: dict[str, dict] = {}
-        self._DESKTOP_PREWARM_TTL_S: float = 60.0  # staleness upper bound
 
         # Load persisted sdk_session_ids for lazy injection at unit creation.
         # Design §2B fix: old restore_session_state() iterated _units which is
@@ -3101,7 +2864,8 @@ class SessionRouter:
                 channel_context=channel_context,
             )
 
-            # Spawn subprocess → COLD → IDLE
+            # Spawn subprocess → COLD → IDLE, for the owner the context names
+            unit._turn_sender_key = _channel_sender_key(channel_context)
             async for event in unit._ensure_spawned(options, self._config):
                 if event.get("_abort"):
                     return None
@@ -3172,199 +2936,6 @@ class SessionRouter:
             )
             return True
 
-    # ── Desktop prewarm pool (方案A, run_f107f442) ──────────────────
-
-    @staticmethod
-    def _now_monotonic() -> float:
-        """Wall-clock-independent clock for TTL (test-overridable)."""
-        return time.monotonic()
-
-    @staticmethod
-    def _desktop_ctx_hash() -> str:
-        """A cheap staleness fingerprint of the context files that
-        build_default_system_prompt reads (the .context/*.md set). If it changes
-        between prewarm-spawn and adopt, the baseline prompt固化 in the pooled
-        subprocess is stale → discard-and-cold. Uses mtime_ns of each governed
-        file (fast, no read); missing dir → empty string (no pool, cold path).
-        """
-        import hashlib
-        try:
-            # AC6: derive the .context dir from the ACTUAL workspace path (what the
-            # prewarm subprocess built its baseline prompt from — prompt_builder
-            # reads Path(working_directory)/".context"), NOT a hardcoded
-            # ~/.swarm-ai/SwarmWS/.context. The hardcode ignores the SWARM_DATA_DIR
-            # / non-default workspace_path escape hatch (config.get_app_data_dir),
-            # so under a custom data dir the fingerprint would read the WRONG dir →
-            # staleness detection blind (false-fresh adopt or permanent-stale "").
-            from core.initialization_manager import initialization_manager
-            ctx_dir = Path(initialization_manager.get_cached_workspace_path()) / ".context"
-            if not ctx_dir.is_dir():
-                return ""
-            parts = []
-            for p in sorted(ctx_dir.glob("*.md")):
-                try:
-                    parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
-                except OSError:
-                    continue
-            return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
-        except Exception:  # noqa: BLE001 — staleness is best-effort, never fatal
-            logger.debug("_desktop_ctx_hash: suppressed exception on a fail-safe path", exc_info=True)
-            return ""
-
-    def _desktop_prewarm_enabled(self) -> bool:
-        """Strangler flag — default OFF. Flag-off path is byte-identical to the
-        pre-prewarm cold spawn (empty pool → adopt intercept is a no-op)."""
-        import os
-        return os.environ.get("SWARM_DESKTOP_PREWARM", "").lower() in ("1", "true", "yes")
-
-    async def warm_desktop_pool(self, depth: int = 2) -> None:
-        """Best-effort: warm the MAIN desktop bucket to `depth` IDLE baseline
-        units. No-op unless the strangler flag is on. Never fatal (mirrors
-        _prewarm_boto3). Called from the daemon lifespan.
-
-        Main bucket = (desktop, default_agent, default_model) — design §HIGH-1
-        warms ONLY the main bucket (1M models isomorphic; other buckets go cold).
-        """
-        if not self._desktop_prewarm_enabled():
-            return
-        try:
-            from .agent_defaults import DEFAULT_AGENT_ID, resolve_default_model
-            agent_id = DEFAULT_AGENT_ID
-            model = resolve_default_model() or ""  # global default model
-            key = ("desktop", agent_id, model)
-            while len([1 for v in self._desktop_prewarm_pool.values()]) < depth:
-                have = sum(1 for k in self._desktop_prewarm_pool if k == key)
-                if have >= depth:
-                    break
-                # prewarm_channel_session with channel_context=None → desktop
-                # baseline prompt (no channel security section).
-                pid = await self.prewarm_channel_session(agent_id, channel_context=None)
-                if not pid:
-                    break  # spawn failed/blocked — stop, stay cold
-                async with self._slot_lock:
-                    # Depth-2 pool: allow >1 unit under the same bucket key by
-                    # storing the FIRST free slot; a dict keyed by (bucket, i).
-                    slot = 0
-                    while (key + (slot,)) in self._desktop_prewarm_pool:
-                        slot += 1
-                    if slot >= depth:
-                        # Pool already full for this bucket — release the extra.
-                        break
-                    self._desktop_prewarm_pool[key + (slot,)] = pid
-                    self._desktop_prewarm_meta[pid] = {
-                        "ctx_hash": self._desktop_ctx_hash(),
-                        "spawned_monotonic": self._now_monotonic(),
-                    }
-                logger.info("session_router.desktop_prewarm_ready bucket=%s slot=%d id=%s",
-                            key, slot, pid)
-        except Exception as exc:  # noqa: BLE001 — warm is best-effort
-            logger.warning("session_router.desktop_prewarm_failed: %s", exc)
-
-    async def _try_adopt_desktop_pool(
-        self, session_id: str, agent_id: str, model: str, *, unattended: bool = False,
-        work_id: Optional[str] = None,
-    ) -> bool:
-        """Adopt a pooled unit for a real desktop session if a fresh, non-stale,
-        bucket-matching IDLE unit exists. Returns True on adopt (unit now in
-        _units under session_id), False → caller falls through to cold create.
-
-        Validates bucket = (desktop, agent_id, model) — a mismatch NEVER adopts
-        (wrong model/agent = wrong persona, Gate-1 M2). Validates staleness
-        (ctx_hash unchanged) + TTL. All under _slot_lock (composes with
-        adopt_prewarmed_unit which also takes the lock — see note).
-        """
-        if not self._desktop_prewarm_enabled():
-            return False
-        # An unattended automatic run (core.attention_auto) needs its own scoped CLI
-        # process (Bash allowlist hook, denied tools, no UI tool); a pooled baseline one
-        # was built from the normal config and has none of them.
-        if unattended:
-            return False
-        # A Hive work order's session (*work_id*) runs its Bash commands with its setup's
-        # environment, set in its CLI's env at spawn (_resolve_task_env); a pooled
-        # process was spawned without it, and its env cannot change after.
-        if work_id is not None:
-            return False
-        # ── AC1 (CRITICAL) history guard: a session that ALREADY HAS history must
-        # NEVER adopt a baseline prewarm subprocess. An adopted unit is IDLE with
-        # _sdk_session_id set → is_cold_resume is False (run_conversation :2978) and
-        # desktop has no channel_context → needs_channel_resume is False → the resume
-        # block is NEVER built → warm-reuse via query() discards the baseline
-        # system_prompt → the reopened tab's prior conversation is silently lost.
-        # A history-bearing session must fall through to the cold/--resume path.
-        # ⚠️ Threshold is >= 1, NOT > 1: this runs at the adopt-intercept, which is
-        # BEFORE the current user message is persisted (session_router :2855). So the
-        # count here is PRIOR-history rows only — even one prior row means "has
-        # history". (The > 1 threshold at :2995/:3034 is for the POST-persist point,
-        # where the current message is already counted.)
-        from database import db
-        if await db.messages.count_by_session(session_id) >= 1:
-            logger.info(
-                "session_router.desktop_adopt_skip_history session_id=%s "
-                "(has prior history → cold/--resume, never adopt)",
-                session_id,
-            )
-            return False
-        # Find any slot for this bucket (base key + slot index).
-        base = ("desktop", agent_id, model)
-        current_hash = self._desktop_ctx_hash()
-        now = self._now_monotonic()
-        # Snapshot candidate under lock-free read; validate + adopt under lock.
-        pool_key = None
-        prewarm_id = None
-        for k, pid in list(self._desktop_prewarm_pool.items()):
-            if k[:3] == base:
-                pool_key, prewarm_id = k, pid
-                break
-        if prewarm_id is None:
-            return False
-        # SINGLE critical section (Gate-2 fix): validate staleness + claim the
-        # pool entry atomically under _slot_lock, so no concurrent adopt can
-        # double-claim and no lock-free mutation races the warmer. All pool/meta
-        # MUTATIONS live under the lock (the ONLY exceptions are the read-only
-        # snapshot above and the sync DEAD-sink callback — which is lock-free BY
-        # DESIGN because it runs on the _transition stack that ALREADY holds
-        # _slot_lock via _evict_idle; taking it there would re-entrant-deadlock,
-        # and a no-await sync callback is atomic in the single-loop anyway — same
-        # precedent as enqueue_drain/_slot_available.set()). This method is async
-        # and NOT on that stack, so it CAN and DOES take the lock.
-        # adopt_prewarmed_unit takes _slot_lock itself → claim + drop here, then
-        # call it AFTER releasing (no re-entrancy).
-        stale = False
-        async with self._slot_lock:
-            if self._desktop_prewarm_pool.get(pool_key) != prewarm_id:
-                return False  # raced — another adopt took it
-            meta = self._desktop_prewarm_meta.get(prewarm_id, {})
-            if meta.get("ctx_hash") != current_hash or (
-                now - meta.get("spawned_monotonic", 0.0) > self._DESKTOP_PREWARM_TTL_S
-            ):
-                stale = True
-            # Claim it either way (adopt OR discard-stale) so it can't be
-            # double-claimed; the unadopted unit is reclaimed by the prefix-exempt
-            # kill paths (P-a) — we do NOT block adopt on killing it.
-            self._desktop_prewarm_pool.pop(pool_key, None)
-            self._desktop_prewarm_meta.pop(prewarm_id, None)
-        if stale:
-            # AC3: KILL the discarded prewarm unit — do NOT leak it. A
-            # prewarm-prefixed unit is EXEMPT from the TTL killer and the orphan
-            # reaper (P-a), so the old "reclaimed by the prefix-exempt kill paths"
-            # assumption was wrong: nothing reclaims it until memory pressure. Kill
-            # it here, outside the _slot_lock critical section above (:2125-2137,
-            # released), so kill → _transition → _on_unit_state_change does NOT
-            # re-enter _slot_lock (this method is not on the _transition stack).
-            stale_unit = self._units.get(prewarm_id)
-            if stale_unit is not None:
-                try:
-                    await stale_unit.kill()
-                finally:
-                    self._units.pop(prewarm_id, None)
-            logger.info("session_router.desktop_prewarm_stale id=%s → cold (killed)", prewarm_id)
-            return False
-        ok = await self.adopt_prewarmed_unit(prewarm_id, session_id)
-        if not ok:
-            logger.info("session_router.desktop_adopt_rejected id=%s (not IDLE)", prewarm_id)
-        return ok
-
     def list_units(self) -> list[SessionUnit]:
         """Return all registered SessionUnits."""
         return list(self._units.values())
@@ -3398,22 +2969,12 @@ class SessionRouter:
         return sum(1 for u in self._units.values() if u.is_alive and u.is_channel_session)
 
     @property
-    def _chat_alive_count(self) -> int:
-        """Number of alive chat (non-channel) session units.
-
-        NOTE: this INCLUDES unadopted prewarm units — correct for spawn_budget
-        (they are real subprocesses consuming real RAM; excluding them would
-        under-count RAM and re-open the OOM door). For the sacred-first-tab USER
-        check, use `_user_chat_alive_count` instead (AC4)."""
-        return sum(1 for u in self._units.values() if u.is_alive and not u.is_channel_session)
-
-    @property
     def _user_chat_alive_count(self) -> int:
         """Alive chat units that are a USER's tab — EXCLUDES unadopted prewarm
         units (AC4). The sacred-first-tab guarantee (":2260") asks "does the user
-        already have a chat tab?"; a warm prewarm pool is NOT a user tab, so
-        counting it there would silently disable the first-tab grant whenever the
-        pool is warm. Budget accounting still uses the prewarm-inclusive counts —
+        already have a chat tab?"; an unadopted prewarmed unit is NOT a user tab, so
+        counting it there would silently disable the first-tab grant while one is
+        alive. Budget accounting still uses the prewarm-inclusive counts —
         this split is UX (whose tab) vs RAM (real subprocess), not one number."""
         return sum(
             1 for u in self._units.values()
@@ -3792,7 +3353,7 @@ class SessionRouter:
         # Resource-aware eviction: prefer the unit consuming the most
         # memory (RSS) so the freed slot gives maximum headroom for the
         # incoming spawn.  Falls back to oldest-idle when metrics are
-        # unavailable (e.g. psutil not installed).
+        # unavailable (e.g. no health-check sample yet).
         def _eviction_key(u: SessionUnit) -> tuple:
             metrics = getattr(u, "_last_metrics", None)
             rss = metrics.rss_bytes if metrics else 0
@@ -3845,34 +3406,14 @@ class SessionRouter:
             session_state.refresh_activity(session_id, self._units.get(session_id))
             session_state.publish(self, session_id)
 
-        # H2 single-sink desktop-pool cleanup (方案A, run_f107f442): EVERY kill
-        # path (evict / TTL / orphan / crash / poison / shutdown) funnels through
-        # _transition(DEAD) → here. Keyed on the `prewarm-` PREFIX (no is_prewarm
-        # field, IMPROVEMENT.md:1400). One point covers all kill paths — an
-        # unadopted pooled unit that dies leaves no dangling pool/meta entry.
-        #
-        # ⚠️ INTENTIONALLY LOCK-FREE (Gate-2 verified, NOT a protocol violation):
-        # this callback fires SYNCHRONOUSLY from SessionUnit._transition, and
-        # _evict_idle calls `await victim.kill()` → _transition(DEAD) → here WHILE
-        # HOLDING _slot_lock. Taking _slot_lock here would be a re-entrant
-        # asyncio-lock DEADLOCK (asyncio.Lock is non-reentrant). It is safe
-        # without the lock because: (a) a no-await sync callback is atomic in the
-        # single-thread event loop — no coroutine (incl. the warmer, which only
-        # yields at its own `await`) can interleave between the snapshot and the
-        # pops; (b) the `list(...)` snapshot prevents dict-changed-during-iteration.
-        # Same lock-free-by-design precedent as `_slot_available.set()` +
-        # `enqueue_drain` above (the F1 no-re-enter-send rule). _transition is
-        # never invoked from a worker thread (only run_in_executor for RSS/kill
-        # subprocess work, never for a transition).
+        # EVERY kill path (evict / TTL / orphan / crash / poison / shutdown) funnels
+        # through _transition(DEAD) → here, keyed on the `prewarm-` PREFIX.
         if new_state == SessionState.DEAD and session_id.startswith(PREWARM_SESSION_PREFIX):
             # a prewarmed unit that died unadopted is never respawned: its caller key goes
             # (an adopted one was re-bound to the real session already). A real session's
             # key outlives DEAD: a retry reuses the options that carry it.
             from core import caller_identity
             caller_identity.revoke_agent(session_id)
-            for k in [k for k, v in list(self._desktop_prewarm_pool.items()) if v == session_id]:
-                self._desktop_prewarm_pool.pop(k, None)
-            self._desktop_prewarm_meta.pop(session_id, None)
 
         # Root-1 SSOT Phase 2 (L3): a transition INTO a clean IDLE is the trigger
         # to drain any pending messages that arrived while the session was busy.
@@ -4877,18 +4418,6 @@ class SessionRouter:
 
     # ── Steer: a message written into the running turn (design chat-steer) ──
 
-    STEER_SETTING = "steer_busy_send"   # app config, on by default (app_config_manager)
-
-    @classmethod
-    def _steer_enabled(cls) -> bool:
-        try:
-            from .app_config_manager import AppConfigManager
-            return AppConfigManager.instance().get(cls.STEER_SETTING, True) is True
-        except Exception as e:  # noqa: BLE001 — config unreadable: off
-            # debug, not warning: this runs on every busy send and state publish
-            logger.debug("steer setting unreadable, steer off: %s", e)
-            return False
-
     def _steer_blocker(self, unit: Any) -> Optional[str]:
         """Why a message to this unit cannot be steered into its running turn now,
         or None (design chat-steer D1). Synchronous: the write path checks it again
@@ -4932,7 +4461,7 @@ class SessionRouter:
         is on the CLI's stdin as a ``priority: next`` message and its row is a steer
         in flight; False: nothing written, the caller queues it as before."""
         from . import session_pending
-        if not (row_id and client_id and content) or not self._steer_enabled():
+        if not (row_id and client_id and content):
             return False
         if self._steer_blocker(unit) is not None:
             return False
@@ -5171,29 +4700,6 @@ class SessionRouter:
                 return
             reserved_send = client_id
 
-        # ── Desktop prewarm adopt-intercept (方案A, run_f107f442) ────────────
-        # A brand-new DESKTOP tab first message (no channel_context, session_id
-        # not yet a live unit) may ADOPT a pooled baseline subprocess, skipping
-        # the 8-14s cold __aenter__ handshake. Flag-gated + desktop-only +
-        # bucket/staleness-validated; on any miss it falls through to the
-        # unchanged cold get_or_create_unit path (byte-identical, AC8). Done
-        # BEFORE get_or_create_unit so the adopted unit (re-keyed into _units
-        # under session_id) is what get_or_create_unit then returns — one atomic
-        # get-or-adopt-or-create (Gate-1 #2: no TOCTOU double-create).
-        if (
-            self._desktop_prewarm_enabled()
-            and channel_context is None
-            and session_id not in self._units
-        ):
-            try:
-                from .agent_defaults import resolve_default_model
-                _model = (agent_config or {}).get("model") or resolve_default_model() or ""
-                await self._try_adopt_desktop_pool(
-                    session_id, agent_id, _model,
-                    unattended=bool((agent_config or {}).get("unattended")), work_id=work_id)
-            except Exception as exc:  # noqa: BLE001 — adopt is best-effort, never fatal
-                logger.warning("session_router.desktop_adopt_intercept_failed: %s", exc)
-
         unit = self.get_or_create_unit(session_id, agent_id)
 
         # Tag channel sessions so slot isolation works correctly.
@@ -5212,6 +4718,9 @@ class SessionRouter:
         # can't clear it.
         if channel_context and not unit._has_channel_context:
             unit._has_channel_context = True
+        # the sender this turn's subprocess must be spawned for: passed as a value to
+        # the warm-reuse decision, the early spawn and send() (never shared state)
+        turn_sender_key = _channel_sender_key(channel_context)
 
         # ── Persist user message BEFORE slot acquisition ──
         # Critical: If slot acquisition times out (QUEUE_TIMEOUT), the
@@ -5328,23 +4837,28 @@ class SessionRouter:
                 # unless it can go into the running turn now (a steer, design
                 # docs/design/2026-10-24-chat-steer.md D1/D2).
                 if opener is not None and not opener.open(session_id, unit):
-                    if not channel_context and await self._try_steer(
-                            unit, session_id, persisted_msg_id, client_id,
-                            content if content else user_message,
-                            editor_context, terminal_context):
-                        receipt["steer"] = True
-                        yield receipt
-                        return
-                    if self._steer_enabled():   # off: the receipt keeps its shape
+                    # A channel message is neither steered nor queued: a queued row is
+                    # drained later without its channel context (no sender, no reply
+                    # route), which would run a non-owner sender's text with the
+                    # owner's tools. It goes on to unit.send, which answers a busy unit
+                    # with SESSION_BUSY, and the gateway tells the sender to retry.
+                    if not channel_context:
+                        if await self._try_steer(
+                                unit, session_id, persisted_msg_id, client_id,
+                                content if content else user_message,
+                                editor_context, terminal_context):
+                            receipt["steer"] = True
+                            yield receipt
+                            return
                         receipt["queuedReason"] = self._steer_blocker(unit) or "busy"
-                    queued_events = await self._queue_admitted_send(
-                        receipt, session_id, persisted_msg_id, terminal_context)
-                    for _qev in queued_events:
-                        yield _qev
-                    if receipt.get("queued"):
-                        return
-                    # the pending conversion failed: run the send as before
-                    # (unit.send decides; a busy unit answers SESSION_BUSY)
+                        queued_events = await self._queue_admitted_send(
+                            receipt, session_id, persisted_msg_id, terminal_context)
+                        for _qev in queued_events:
+                            yield _qev
+                        if receipt.get("queued"):
+                            return
+                    # the pending conversion failed (or a channel message): run the
+                    # send as before (unit.send decides; a busy unit answers SESSION_BUSY)
                 else:
                     yield receipt
             elif opener is not None and not opener.open(session_id, unit):
@@ -5594,7 +5108,7 @@ class SessionRouter:
         # evicted→respawn turn keeps _sdk_session_id, so is_cold_resume is False).
         # And only STORE the cache from a NON-resume build: a resume build carries a
         # one-shot history block that must not be re-served on a later turn (Gate-2 MED).
-        _will_reuse_live = _is_warm_reuse(unit)
+        _will_reuse_live = _is_warm_reuse(unit, turn_sender_key)
         _first_query = _first_query_due(unit, _will_reuse_live)
         _cache_in = _system_prompt_cache_to_pass(
             unit._cached_system_prompt, will_reuse_live=not _first_query
@@ -5656,7 +5170,7 @@ class SessionRouter:
         # query, never the system prompt), and send() writes the query only after
         # they are done, so the first answer is still built on the full recall.
         if unit.state == SessionState.COLD:
-            unit.start_early_spawn(options, self._config)
+            unit.start_early_spawn(options, self._config, sender_key=turn_sender_key)
 
         # Delegate to SessionUnit — stream response
 
@@ -5665,10 +5179,6 @@ class SessionRouter:
         # Convert image/document blocks to text path hints, saving the file
         # data to SwarmWS/Attachments/{date}/ so they're browsable in the
         # Workspace Explorer and persist for the user.
-        #
-        # When _SDK_SUPPORTS_MULTIMODAL is True, we STILL convert non-native
-        # blocks (office docs, audio, video) — Claude API only accepts
-        # native images (jpeg/png/gif/webp) and PDF documents natively.
         query_content = await _convert_attachment_blocks(query_content, session_id)
 
         # ── Resolve user text once (used by recall injection + shadow) ──
@@ -5755,7 +5265,7 @@ class SessionRouter:
         # this query the first one of its replacement (only False → True can flip).
         # This turn's build came from the prompt cache, which makes no session
         # block, so the sections the previous first query carried are sent again.
-        if not _first_query and _first_query_due(unit, _is_warm_reuse(unit)):
+        if not _first_query and _first_query_due(unit, _is_warm_reuse(unit, turn_sender_key)):
             _first_query = True
             _session_block = (agent_config.get("_session_context_block")
                               or _kept_session_sections(unit))
@@ -5888,10 +5398,13 @@ class SessionRouter:
         # here would double-handle it. A channel/desktop cold-spawn resend is NOT
         # excluded: a claimed pending row is the same user-content category whether
         # the resend arrives from a tab or a channel, so coalescing is correct for
-        # both. Steady-state (nothing claimed) returns [] fast → zero added cost.
+        # both — except a non-owner channel turn: pending rows are never a channel
+        # message's (they are not queued), so they are the owner's, and must not
+        # ride a turn whose reply goes to another sender.
+        # Steady-state (nothing claimed) returns [] fast → zero added cost.
         _coalesced_pending_seqs: list[int] = []
         try:
-            if not _drained_pending:
+            if not _drained_pending and turn_sender_key in (None, ("owner",)):
                 _claimed_pending = await self._claim_cold_spawn_pending(unit, session_id)
                 if _claimed_pending:
                     # into the unprefixed body, then the same prefixes, so the queued
@@ -5915,14 +5428,9 @@ class SessionRouter:
                     # it here; it is idempotent on already-converted (path-hint/text)
                     # blocks, so the arriving portion is untouched.
                     if isinstance(query_content, list):
-                        if not _SDK_SUPPORTS_MULTIMODAL:
-                            query_content = await _convert_unsupported_blocks_to_path_hints(
-                                query_content, session_id,
-                            )
-                        else:
-                            query_content = await _convert_non_native_blocks_to_path_hints(
-                                query_content, session_id,
-                            )
+                        query_content = await _convert_unsupported_blocks_to_path_hints(
+                            query_content, session_id,
+                        )
                     _coalesced_pending_seqs = [c.pending_seq for c in _claimed_pending]
                     logger.info(
                         "session_router.cold_spawn_coalesce session_id=%s "
@@ -5952,6 +5460,7 @@ class SessionRouter:
                 options=options,
                 app_session_id=session_id,
                 config=self._config,
+                sender_key=turn_sender_key,
             ):
                 # Observe the coalesced pending set's delivery outcome (F4): a
                 # terminal `result` with no `error` → mark_sent; else roll back.
@@ -6194,7 +5703,9 @@ class SessionRouter:
                 # being the durability owner. The cold-resume sent=1 filter (L0/L1)
                 # keeps the pending row out of replayed context until it drains.
                 pending_seq: Optional[int] = None
-                if user_content and persisted_msg_id:
+                # not a channel message: a drained row runs without its channel
+                # context (see the admission branch above)
+                if user_content and persisted_msg_id and not channel_context:
                     try:
                         from . import session_pending
                         pending_seq = await session_pending.mark_pending_by_id(
@@ -6810,7 +6321,7 @@ class SessionRouter:
 
         Design §2C: Persists session state BEFORE killing so that sdk_session_ids
         survive daemon restart (enables fast --resume instead of cold resume).
-        clear_session_identity() is intentionally NOT called — identity is
+        The units' sdk_session_id is intentionally NOT cleared — identity is
         preserved in the state file for restore on next startup.
         """
         # Root-1 SSOT Phase 2 (L3): cancel the serial drain worker so it doesn't
@@ -6855,8 +6366,8 @@ class SessionRouter:
                                unit.session_id, exc)
             try:
                 await unit.kill()
-                # NOTE: clear_session_identity() intentionally REMOVED (Design §2C).
-                # sdk_session_id is preserved in session_state.json for fast resume.
+                # NOTE: the sdk_session_id is intentionally NOT cleared (Design §2C):
+                # it is preserved in session_state.json for fast resume.
             except Exception as exc:
                 logger.warning(
                     "Failed to kill unit %s during disconnect_all: %s",

@@ -670,21 +670,18 @@ class SQLiteTable(BaseTable[T], Generic[T]):
 
 
 class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for messages with session_id querying support and TTL."""
+    """Specialized SQLite table for messages with session_id querying support.
 
-    # TTL duration in seconds (90 days — aligned with DailyActivity retention)
-    TTL_SECONDS = 90 * 24 * 60 * 60  # 7_776_000 seconds
+    A message is never deleted by age. The ``expires_at`` column is no longer
+    written or read; the values older rows carry stay as they are."""
 
     async def put(self, item: T) -> T:
-        """Insert or update a message with TTL expiration (90 days)."""
+        """Insert or update a message."""
         if "id" not in item:
             item["id"] = str(uuid4())
         if "created_at" not in item:
             item["created_at"] = datetime.now().isoformat()
         item["updated_at"] = datetime.now().isoformat()
-
-        # Set TTL: expires 90 days from now (Unix epoch timestamp in seconds)
-        item["expires_at"] = int(time.time()) + self.TTL_SECONDS
 
         # CJK-searchable index text (run_4ed75215, schema v10). messages_fts
         # indexes `content_seg`, not `content`, because a 2-character Chinese
@@ -1121,12 +1118,16 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
 
 
     async def delete_by_session(self, session_id: str) -> int:
-        """Delete all messages for a session. Returns count of deleted items."""
+        """Delete all messages for a session, and in the same transaction the
+        compaction summaries derived from them (a summary can quote tool output,
+        paths, secrets, so it never outlives its messages). Returns the count of
+        messages deleted."""
         async with self._get_connection() as conn:
             cursor = await conn.execute(
                 f"DELETE FROM {self.table_name} WHERE session_id = ?",
                 (session_id,)
             )
+            await conn.execute("DELETE FROM compactions WHERE session_id = ?", (session_id,))
             await conn.commit()
             return cursor.rowcount
 
@@ -1192,26 +1193,6 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
             async with conn.execute(query, params) as cursor:
                 row = await cursor.fetchone()
                 return self._row_to_dict(row) if row else None
-
-    async def cleanup_expired(self) -> int:
-        """Delete expired messages based on TTL. Returns count of deleted items.
-
-        Skips undelivered pending messages (``sent = 0``): a pending row carries
-        the same 90-day TTL as any message, but deleting it mid-flight would lose
-        an undelivered user message (violates the Root-1 F4 "never lose a message"
-        invariant). Only delivered rows (``sent = 1``) and legacy rows (``sent``
-        NULL on pre-v6 DBs) are TTL-reaped. A pending row is reaped only after it
-        is drained (becomes ``sent = 1``) or its session is explicitly deleted.
-        """
-        current_time = int(time.time())
-        async with self._get_connection() as conn:
-            cursor = await conn.execute(
-                f"DELETE FROM {self.table_name} "
-                f"WHERE expires_at < ? AND (sent IS NULL OR sent = 1)",
-                (current_time,)
-            )
-            await conn.commit()
-            return cursor.rowcount
 
 
 class SQLiteMCPServersTable(SQLiteTable[T], Generic[T]):
@@ -2355,7 +2336,7 @@ class SQLiteDatabase(BaseDatabase):
     CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_agent_id ON sessions(agent_id);
 
-    -- Messages table (with TTL support)
+    -- Messages table (expires_at: an old TTL column, no longer written or read)
     CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL,
@@ -3305,8 +3286,8 @@ class SQLiteDatabase(BaseDatabase):
             # Re-point the index.            # Re-point the index. A virtual table cannot be ALTERed, so this is
             # DROP + CREATE. Safe: the index is DERIVED from messages, carries no
             # unique data, and is repopulated by 'rebuild' below once content_seg
-            # is filled (scripts/backfill_cjk_escapes.py --apply does that for
-            # history; new rows are populated by the writers).
+            # is filled (_populate_messages_seg does that for history; new rows
+            # are populated by the writers).
             try:
                 await conn.execute("DROP TRIGGER IF EXISTS messages_fts_insert")
                 await conn.execute("DROP TRIGGER IF EXISTS messages_fts_delete")
@@ -3323,8 +3304,8 @@ class SQLiteDatabase(BaseDatabase):
                 # is exactly what was indexed, so a delete reverses the right postings.
                 # REBUILD IMMEDIATELY, before the triggers exist.
                 # A freshly created external-content index is EMPTY, while its
-                # source column already has a value for every row (NULL until the
-                # backfill runs). Those two states disagree, and the first
+                # source column already has a value for every row (NULL until it
+                # is populated). Those two states disagree, and the first
                 # `UPDATE messages` then issues a 'delete' for postings that were
                 # never inserted → "database disk image is malformed". Verified on
                 # a copy of the real database: without this line the seg-population
@@ -3336,11 +3317,8 @@ class SQLiteDatabase(BaseDatabase):
                 # rebuilding first yields an EMPTY index and silently kills ALL
                 # historical message search — English included — while
                 # integrity-check still reports OK (reproduced). Deferring this to
-                # the operator-run backfill script was the original design; that
-                # left a window on every deploy where search was dead. The script
-                # is still the right tool for the ESCAPE re-encoding (it rewrites
-                # `content` itself, which needs a backup + a human token), but
-                # merely deriving an index column does not.
+                # an operator-run script was the original design; that left a
+                # window on every deploy where search was dead.
                 await self._populate_messages_seg(conn)
                 await conn.execute(
                     "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
@@ -3369,8 +3347,7 @@ class SQLiteDatabase(BaseDatabase):
                 """)
                 logger.info(
                     "Migration v10: messages_fts re-pointed at content_seg "
-                    "(CJK-segmented); run backfill_cjk_escapes.py --apply to "
-                    "populate history"
+                    "(CJK-segmented)"
                 )
                 v10_ok = True
             except Exception as exc:
@@ -4695,10 +4672,6 @@ class SQLiteDatabase(BaseDatabase):
         except Exception:
             return False
 
-    async def cleanup_expired_messages(self) -> int:
-        """Clean up expired messages. Returns count of deleted messages."""
-        return await self._messages.cleanup_expired()
-
     # ── Token Usage Tracking ─────────────────────────────────────────────
     async def insert_usage_rows(self, rows: list[dict]) -> int:
         """Insert usage ledger rows (core/usage_accounting); a row whose ``dedup_key``
@@ -4810,15 +4783,6 @@ class SQLiteDatabase(BaseDatabase):
                 f"SELECT row_id, rev FROM transcript_revs WHERE row_id IN ({', '.join('?' for _ in row_ids)})",
                 tuple(row_ids))
             return {r[0]: int(r[1]) for r in await cursor.fetchall()}
-
-    async def prune_send_requests(self, before: str) -> int:
-        """Drop requests created before ``before`` (ISO): past the messages TTL there
-        is no row left for a retry to duplicate."""
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            cursor = await conn.execute(
-                "DELETE FROM send_requests WHERE created_at < ?", (before,))
-            await conn.commit()
-            return cursor.rowcount
 
     # ── Inbox (schema v20, core/inbox/store.py) ───────────────────────
     # Thin typed access; the domain rules (what a state change means, which source a row
@@ -5545,26 +5509,6 @@ class SQLiteDatabase(BaseDatabase):
                 "WHERE session_id = ?", (session_id,))
             row = await cursor.fetchone()
         return f"{int(row[0])}.{int(row[1])}" if row else "0.0"
-
-    async def cleanup_expired_compactions(self, max_age_s: Optional[int] = None) -> int:
-        """Delete compactions that outlived the conversation they summarize.
-
-        A compaction summary is DERIVED from messages, so it must not outlive
-        them (it can quote tool output, paths, secrets). Two rules, one pass:
-        older than the messages TTL (same 90 days; created_at is the messages'
-        naive-local ISO format, so the string compare is exact), or its session
-        has no message left at all (the source is gone). Returns rows deleted.
-        """
-        from datetime import timedelta
-        age = SQLiteMessagesTable.TTL_SECONDS if max_age_s is None else max_age_s
-        cutoff = (datetime.now() - timedelta(seconds=age)).isoformat()
-        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
-            cursor = await conn.execute(
-                "DELETE FROM compactions WHERE created_at < ? OR NOT EXISTS "
-                "(SELECT 1 FROM messages m WHERE m.session_id = compactions.session_id)",
-                (cutoff,))
-            await conn.commit()
-            return cursor.rowcount
 
     async def delete_compactions_by_session(self, session_id: str) -> int:
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:

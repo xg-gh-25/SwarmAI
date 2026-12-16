@@ -91,22 +91,6 @@ class ToDoManager:
             raise ValueError("SwarmWS workspace config not found. Please initialize the application first.")
         return default_workspace["id"]
 
-    async def _check_workspace_not_archived(self, workspace_id: str) -> None:
-        """Raise PermissionError if the workspace is archived.
-
-        In the single-workspace model, SwarmWS is never archived.
-        This method is kept for backward compatibility but is now a no-op
-        since the archive concept no longer applies.
-
-        Args:
-            workspace_id: The workspace ID to check.
-
-        Validates: Requirements 36.6, 36.7
-        """
-        # In single-workspace model, SwarmWS is never archived
-        pass
-
-
     async def create(self, data: ToDoCreate) -> ToDoResponse:
         """Create a new ToDo.
 
@@ -127,9 +111,6 @@ class ToDoManager:
         if not workspace_id:
             workspace_id = await self._get_default_workspace_id()
             logger.debug(f"Defaulting workspace_id to SwarmWS: {workspace_id}")
-
-        # Enforce archived workspace read-only (Requirement 36.6)
-        await self._check_workspace_not_archived(workspace_id)
 
         # Dedup gate: if a pending/in_discussion todo with same title(+source)
         # already exists, return it instead of creating a duplicate.

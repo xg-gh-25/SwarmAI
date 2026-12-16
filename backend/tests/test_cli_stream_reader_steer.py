@@ -34,6 +34,11 @@ S2 = "00000000-0000-4000-8000-0000000000b2"
 H2 = "00000000-0000-4000-8000-0000000000a2"
 
 
+def _unread_steer(r):
+    """The earliest-written steer claim the CLI has not read yet, or None."""
+    return next((ts for ts in r._claims.values() if ts.kind == "steer"), None)
+
+
 def _state(s):
     return {"type": "system", "subtype": "session_state_changed", "state": s, "session_id": "S"}
 
@@ -134,14 +139,14 @@ async def test_t1_a_steer_read_at_a_tool_result_is_folded_into_the_running_turn(
     r = _reader(c, calls)
     first = await _human_turn_open(c, r, calls)
     steer = r.claim(S1, "steer", client_id="c-s1")
-    assert r.next_steer() is steer and not r.quiescent
+    assert _unread_steer(r) is steer and not r.quiescent
     c.feed([_tool_result("t1"), _echo(S1), _text("OK, skipping it"), _result(), _state("idle")])
     await _settle(c)
 
     got = await asyncio.wait_for(_drain(first), 1)
     assert _kinds(got) == ["init", "tool_use", "tool_result", "steer:folded:c-s1",
                            "text:OK, skipping it", "result"]
-    assert r._merged is None and r.next_steer() is None and r.quiescent
+    assert r._merged is None and _unread_steer(r) is None and r.quiescent
     assert calls.echo == [(S1, "folded")]
     assert calls.end == [(S1, "folded", True)]
     assert steer.closed and steer.echo_seen
@@ -282,7 +287,7 @@ async def test_t4_an_idle_after_running_drops_a_human_claim_but_not_a_steer_clai
     await _settle(c)
     with pytest.raises(MessageNotConsumed):
         await asyncio.wait_for(_drain(human), 1)
-    assert not steer.closed and r.next_steer() is steer
+    assert not steer.closed and _unread_steer(r) is steer
     assert calls.end == []
     r.close()
 
@@ -331,7 +336,7 @@ async def test_a_withdrawn_steer_claim_is_not_reported():
     await _human_turn_open(c, r, calls)
     r.claim(S1, "steer", client_id="c-s1")
     r.drop_claim(S1)
-    assert r.next_steer() is None
+    assert _unread_steer(r) is None
     r.close()
     assert calls.end == []
 
@@ -366,7 +371,7 @@ async def test_take_steer_hands_out_a_round_the_reader_already_opened():
     c.feed([_text("A"), _result(), _state("idle"), _state("running"), _init(), _echo(S1),
             _text("B"), _result(), _state("idle")])
     await _settle(c)
-    assert s0._steer_outcome == "folded" and r.next_steer() is None
+    assert s0._steer_outcome == "folded" and _unread_steer(r) is None
     assert await asyncio.wait_for(_drain(first), 1)
     got = r.take_steer()
     assert got is s1

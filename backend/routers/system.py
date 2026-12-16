@@ -15,7 +15,6 @@ from core.caller_policy import person_only
 from pydantic import BaseModel
 
 from config import get_bedrock_model_id, get_app_data_dir
-from jobs.paths import PORT_FILE
 from database import db
 from core.agent_defaults import build_agent_config, DEFAULT_AGENT_ID
 from core.app_config_manager import AppConfigManager, DEFAULT_CONFIG
@@ -321,11 +320,9 @@ def _get_auth_config(override: Optional[dict] = None) -> dict:
     try:
         config = AppConfigManager.instance()
         base = {
-            "use_bedrock": config.get("use_bedrock", True),
             "aws_region": config.get("aws_region", "us-east-1"),
             "default_model": config.get("default_model", DEFAULT_CONFIG["default_model"]),
             "bedrock_model_map": config.get("bedrock_model_map"),
-            "anthropic_base_url": config.get("anthropic_base_url"),
             "auth_method": config.get("auth_method"),
             # Persisted secret (durable store) — so verify-auth can validate a
             # token the user entered in-app without it being in os.environ.
@@ -334,17 +331,15 @@ def _get_auth_config(override: Optional[dict] = None) -> dict:
     except Exception:
         # AppConfigManager not initialized (e.g., during tests)
         base = {
-            "use_bedrock": True,
             "aws_region": "us-east-1",
             "default_model": DEFAULT_CONFIG["default_model"],
             "bedrock_model_map": None,
-            "anthropic_base_url": None,
             "auth_method": None,
             "aws_bearer_token_bedrock": None,
         }
     if override:
         for k in (
-            "aws_region", "default_model", "anthropic_base_url",
+            "aws_region", "default_model",
             "auth_method", "aws_bearer_token_bedrock",
         ):
             if k in override and override[k] is not None:
@@ -367,7 +362,7 @@ async def verify_auth(request: Request):
     """Verify LLM authentication by making a minimal API call.
 
     Accepts an OPTIONAL JSON body (aws_region, auth_method, default_model,
-    anthropic_base_url, aws_bearer_token_bedrock) merged over the stored config — so the onboarding wizard
+    aws_bearer_token_bedrock) merged over the stored config — so the onboarding wizard
     can verify a config the user has entered but NOT yet persisted, and only
     persist it AFTER a successful verify. An empty/absent body falls back to the
     stored config (the Settings-tab caller sends no body).
@@ -978,52 +973,6 @@ async def get_managed_services():
     """Get status of all managed subsidiary services (Slack bot, etc.)."""
     from core.service_manager import service_manager
     return {"services": service_manager.get_status()}
-
-
-@router.post("/uninstall-cleanup", dependencies=[Depends(person_only("the uninstall cleanup"))])
-async def uninstall_cleanup():
-    """Clean up before the app is deleted: the legacy macOS scheduler plist (if any),
-    the managed subsidiary services and the port file. Each step records what it did
-    (the scheduler step: removed / not_installed / not_applicable off macOS; the port
-    file: removed / already gone). Safe to call multiple times — idempotent.
-    """
-    results: dict[str, str] = {}
-
-    # 1. The legacy launchd scheduler plist (macOS only; the scheduler runs in-process)
-    try:
-        from jobs.install_scheduler import uninstall as uninstall_scheduler
-        results["scheduler_plist"] = uninstall_scheduler()
-    except Exception as e:
-        logger.error("Failed to remove scheduler plist: %s", e)
-        results["scheduler_plist"] = "error"  # detail stays in the log, never to the client
-
-    # 2. Stop managed services
-    try:
-        from core.service_manager import service_manager
-        await service_manager.stop_all()
-        results["services"] = "stopped"
-    except Exception as e:
-        logger.error("Failed to stop services: %s", e)
-        results["services"] = "error"  # detail stays in the log, never to the client
-
-    # 3. Remove port file — unlink is blocking FS I/O, off the loop (run_6ea3cb12).
-    port_file = PORT_FILE
-
-    def _remove_port_file() -> str:
-        try:
-            port_file.unlink()
-            return "removed"
-        except FileNotFoundError:
-            return "already gone"
-
-    try:
-        results["port_file"] = await asyncio.to_thread(_remove_port_file)
-    except Exception as e:
-        logger.error("Failed to remove port file: %s", e)
-        results["port_file"] = "error"
-
-    logger.info("Uninstall cleanup completed: %s", results)
-    return {"status": "cleaned", "details": results}
 
 
 # ── Workspace Backup & Restore ────────────────────────────────────

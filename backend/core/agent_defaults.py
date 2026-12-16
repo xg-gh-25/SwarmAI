@@ -17,7 +17,6 @@ Key public symbols:
 - ``build_agent_config``                  — Build fresh runtime config (files for default, DB for custom)
 - ``agent_exists``                        — Lightweight existence check (True for default, DB for custom)
 - ``ensure_default_agent``                — Idempotent DB marker creation at startup
-- ``get_default_agent``                   — [deprecated] Fetch stale DB record
 - ``expand_allowed_skills_with_plugins``  — Combine allowed_skills with plugin folder names
 """
 
@@ -92,19 +91,6 @@ def _load_default_agent_json() -> dict | None:
         return None
 
 
-async def get_default_agent() -> dict | None:
-    """Get the default agent config (file-based, always fresh).
-
-    .. deprecated:: Prefer ``build_agent_config(DEFAULT_AGENT_ID)`` directly.
-        This is a thin wrapper kept for backward compatibility with existing
-        callers (e.g. ``routers/system.py``).
-
-    Returns:
-        The freshly assembled default agent config, or None if misconfigured.
-    """
-    return await build_agent_config(DEFAULT_AGENT_ID)
-
-
 async def agent_exists(agent_id: str) -> bool:
     """Check whether an agent exists (lightweight, no config assembly).
 
@@ -162,7 +148,7 @@ async def build_agent_config(agent_id: str) -> dict | None:
 
         # Behavior from default-agent.json
         "permission_mode": base.get("permission_mode", "default"),
-        "max_turns": base.get("max_turns"),  # None → prompt_builder applies platform default (500 desktop, 100 channel)
+        "max_turns": base.get("max_turns"),  # None → prompt_builder applies DEFAULT_MAX_TURNS (every session)
         "enable_bash_tool": base.get("enable_bash_tool", True),
         "enable_file_tools": base.get("enable_file_tools", True),
         "enable_web_tools": base.get("enable_web_tools", True),
@@ -266,12 +252,11 @@ async def ensure_default_agent() -> dict:
         from core.app_config_manager import AppConfigManager
         cfg = AppConfigManager.instance()
         _model = cfg.get("default_model")
-        _bedrock = cfg.get("use_bedrock", False)
         _perm = config.get("permission_mode")
         _sandbox_default = cfg.get("sandbox_enabled_default", False)
         logger.info(
-            "Agent config chain: model=%s, bedrock=%s, permission=%s, sandbox=%s (app-level)",
-            _model, _bedrock, _perm, _sandbox_default,
+            "Agent config chain: model=%s, permission=%s, sandbox=%s (app-level)",
+            _model, _perm, _sandbox_default,
         )
 
     return config

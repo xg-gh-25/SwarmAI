@@ -25,7 +25,6 @@ bindings:
 
 
 def test_admit_and_private_refusal(ws, monkeypatch, tmp_path):
-    monkeypatch.setattr(ts, "private_hosts", lambda: [])
     b = _brain(ws)
     (b / "bindings.yaml").write_text((b / "bindings.yaml").read_text() + INTERNAL.split("bindings:\n", 1)[1])
     spec = _build(ws, "Lib", "fix", "ok")

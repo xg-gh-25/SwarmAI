@@ -555,17 +555,6 @@ def test_overlay_and_cli_leave_bind_keys_virtual_and_marked() -> None:
     assert _normalize_hit_source("library", "Notes/x.md") == "Knowledge/Notes/x.md"
 
 
-def test_recall_cli_marks_repo_doc_hits_untrusted(repo: Path, kdb, capsys) -> None:
-    from core.brain_bootstrap.doc_index import index_repo_docs
-    from scripts.context_recall_cli import main
-    index_repo_docs("Acme", "acme", repo)
-    assert main(["--domains", "library", "--query", "gizmo", "--project", "Acme",
-                 "--session-type", "desktop"]) == 0
-    hits = json.loads(capsys.readouterr().out)["buckets"]["library"]
-    bind = [h for h in hits if h["source"].startswith("bind:")]
-    assert bind and all(h.get("untrusted") is True for h in bind)
-
-
 def test_a_folder_inside_another_repo_gets_none_of_its_git_facts(repo: Path) -> None:
     # src/ sits inside acme's repo but is not its top level: acme's HEAD and its fix
     # commits on src/a.py are not src/'s history (list_files already walks it as a tree).

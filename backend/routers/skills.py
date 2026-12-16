@@ -33,7 +33,7 @@ from core.caller_policy import refuse_job_writes
 from fastapi.responses import StreamingResponse
 
 from core import session_registry  # Skill creator uses SessionRouter
-from core.initialization_manager import initialization_manager
+from config import get_swarmws
 from core.projection_layer import ProjectionLayer
 from core.skill_manager import SkillInfo, skill_manager
 from core.skill_registry import derive_category, derive_visibility
@@ -158,7 +158,7 @@ def _load_skill_success_inputs() -> tuple[dict[str, int], dict[str, int]]:
 async def _trigger_projection() -> None:
     """Best-effort re-projection after CRUD."""
     try:
-        workspace_path = initialization_manager.get_cached_workspace_path()
+        workspace_path = str(get_swarmws())
         await projection_layer.project_skills(
             Path(workspace_path), allow_all=True,
         )

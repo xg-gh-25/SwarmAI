@@ -10,7 +10,6 @@ Key behaviors tested:
 - Failed validation invalidates cache immediately
 - Cache expiry triggers a fresh STS call
 - ``invalidate()`` forces re-check on next call
-- ``get_identity()`` returns caller identity dict or None
 - Graceful handling of NoCredentialsError, ClientError, BotoCoreError
 - ``asyncio.to_thread`` is used for the synchronous boto3 call
 """
@@ -189,41 +188,6 @@ def test_invalidate_clears_all_state(validator: CredentialValidator):
     assert validator._last_check == 0
     assert validator._last_result is False
     assert validator._last_identity is None
-
-
-# ---------------------------------------------------------------------------
-# get_identity() tests
-# ---------------------------------------------------------------------------
-
-
-async def test_get_identity_returns_dict_on_success(validator: CredentialValidator):
-    """get_identity() returns caller identity when credentials are valid."""
-    with patch.object(validator, "_call_sts", return_value=FAKE_IDENTITY):
-        identity = await validator.get_identity("us-east-1")
-
-    assert identity == FAKE_IDENTITY
-
-
-async def test_get_identity_returns_none_on_failure(validator: CredentialValidator):
-    """get_identity() returns None when credentials are invalid."""
-    with patch.object(
-        validator, "_call_sts", side_effect=RuntimeError("no creds")
-    ):
-        identity = await validator.get_identity("us-east-1")
-
-    assert identity is None
-
-
-async def test_get_identity_uses_cache(validator: CredentialValidator):
-    """get_identity() shares cache with is_valid()."""
-    mock_sts = MagicMock(return_value=FAKE_IDENTITY)
-    with patch.object(validator, "_call_sts", mock_sts):
-        await validator.is_valid("us-east-1")
-        identity = await validator.get_identity("us-east-1")
-
-    # Only one STS call — get_identity reuses the cached result
-    mock_sts.assert_called_once()
-    assert identity == FAKE_IDENTITY
 
 
 # ---------------------------------------------------------------------------

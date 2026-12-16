@@ -5,7 +5,8 @@ have, and never bundled in the app: ``<app data>/media_tools/<pin id>/`` holds `
 ``ffprobe[.exe]``, the build's licence text (and SwarmAI's BUILD-INFO.txt) when its archive carries
 them, and ``ready.json``. The same pattern as the browser runtime (``core.feature_map.runtime``):
 pinned versions, SHA-256 checksums, one versioned folder per pin, ``ready.json`` written last (inside
-a staged folder that is renamed into place), so a half-written folder is never used.
+a staged folder that is renamed into place), so a half-written folder is never used. The runtime
+installs with this module's ``_platform``, ``_download``, ``_sha256`` and ``_lock``/``_unlock``.
 
 **Two builds per platform.** SwarmAI builds ffmpeg itself, from FFmpeg and x264 only
 (``scripts/media-tools/build_ffmpeg.py``, static, ``--disable-autodetect``; its self-test runs every
@@ -713,14 +714,18 @@ def _sweep_stale(parent: Path) -> None:
         pass
 
 
-def _lock(folder: Path) -> tuple[Path, str]:
+def _lock(folder: Path, *, error: type[Exception] = MediaToolsUnavailable,
+          stale_s: float | None = None) -> tuple[Path, str]:
     """One installer at a time: an exclusive lock directory holding its owner's token, waited on.
-    A live installer refreshes the lock's mtime (``_beat``); a lock with no beat for LOCK_STALE_S
-    (its installer was killed) is taken over."""
+    A live installer refreshes the lock's mtime (``_beat``); a lock with no beat for *stale_s*
+    (LOCK_STALE_S when None; its installer was killed) is taken over. Also the browser runtime's lock
+    (``core.feature_map.runtime``: its own *error*, and *stale_s* its whole install cap, since
+    its npm and Chromium steps do not beat)."""
     lock = folder.with_name(folder.name + ".lock")
     folder.parent.mkdir(parents=True, exist_ok=True)
     token = f"{os.getpid()}-{uuid.uuid4().hex}"
-    deadline = time.time() + INSTALL_TIMEOUT_S + LOCK_STALE_S
+    stale_s = LOCK_STALE_S if stale_s is None else stale_s
+    deadline = time.time() + INSTALL_TIMEOUT_S + stale_s
     while True:
         try:
             lock.mkdir()
@@ -728,13 +733,13 @@ def _lock(folder: Path) -> tuple[Path, str]:
             return lock, token
         except FileExistsError:
             try:
-                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
+                if time.time() - lock.stat().st_mtime > stale_s:
                     shutil.rmtree(lock, ignore_errors=True)
                     continue
             except OSError:
                 continue
             if time.time() > deadline:
-                raise MediaToolsUnavailable("another install of the media tools did not finish")
+                raise error(f"another install of {folder.name} did not finish")
             time.sleep(1)
 
 

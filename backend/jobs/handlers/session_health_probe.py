@@ -21,7 +21,7 @@ from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-_DAEMON_BASE = os.environ.get("SWARMAI_HEALTH_BASE", "http://127.0.0.1:18321")
+_DAEMON_BASE = "http://127.0.0.1:18321"
 
 
 def _resolve_log_path() -> Path:
@@ -199,7 +199,6 @@ def _deployed_commit() -> Optional[str]:
 
 
 def run_session_health_probe(
-    dry_run: bool = False,
     *,
     expected_commit: Optional[str] = None,
     notifier: Optional[Callable[..., dict]] = None,
@@ -208,7 +207,6 @@ def run_session_health_probe(
     """Run the runtime probe; on RED, notify Slack. Returns a JobResult dict.
 
     Args:
-        dry_run: if True, never send a notification (still returns the result).
         expected_commit: if set, the probe checks deployed==expected.
         notifier: injected send fn (test seam); defaults to s_notify.
         probe_fn: injected probe (test seam); defaults to the real probe wired
@@ -239,29 +237,28 @@ def run_session_health_probe(
     # red→green recovery). Prevents a 15-min alarm storm on a sustained issue
     # (notification fatigue → humans mute → probe effectively dead).
     notified = False
-    if not dry_run:
-        fingerprint = ",".join(sorted(c["name"] for c in failed))  # "" when green
-        prev = _read_alert_state()
-        if result.red and fingerprint != prev:
-            send = notifier or _default_notifier
-            title = "🔴 SwarmAI runtime health DEGRADED"
-            msg = result.summary + "\n" + "\n".join(
-                f"- {c['name']}: {c['detail']}" for c in failed)
-            try:
-                send(message=msg, title=title, channels=["slack"])
-                notified = True
-            except Exception as e:
-                logger.error("session-health notify failed: %s", e)
-        elif not result.red and prev:
-            # red → green: one recovery message, then clear state.
-            send = notifier or _default_notifier
-            try:
-                send(message="✅ SwarmAI runtime health RECOVERED",
-                     title="SwarmAI runtime health", channels=["slack"])
-                notified = True
-            except Exception as e:
-                logger.error("session-health recovery notify failed: %s", e)
-        _write_alert_state(fingerprint)
+    fingerprint = ",".join(sorted(c["name"] for c in failed))  # "" when green
+    prev = _read_alert_state()
+    if result.red and fingerprint != prev:
+        send = notifier or _default_notifier
+        title = "🔴 SwarmAI runtime health DEGRADED"
+        msg = result.summary + "\n" + "\n".join(
+            f"- {c['name']}: {c['detail']}" for c in failed)
+        try:
+            send(message=msg, title=title, channels=["slack"])
+            notified = True
+        except Exception as e:
+            logger.error("session-health notify failed: %s", e)
+    elif not result.red and prev:
+        # red → green: one recovery message, then clear state.
+        send = notifier or _default_notifier
+        try:
+            send(message="✅ SwarmAI runtime health RECOVERED",
+                 title="SwarmAI runtime health", channels=["slack"])
+            notified = True
+        except Exception as e:
+            logger.error("session-health recovery notify failed: %s", e)
+    _write_alert_state(fingerprint)
 
     return {
         "status": "degraded" if result.red else "healthy",

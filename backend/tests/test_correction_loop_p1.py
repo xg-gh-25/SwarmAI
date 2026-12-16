@@ -401,10 +401,6 @@ def test_capability_gap_path_is_gone():
     assert "skill_proposer" not in {t.value for t in JobType}
     from core import attention_authority as aa
     assert "job.skill_proposer" not in aa._CALLER_LABELS
-    from jobs.handlers import memory_health as mh
-    assert "capability_gaps" not in mh._REPORT_SCHEMA["properties"]
-    assert "capability_gaps" not in mh._REPORT_SCHEMA["required"]
-    assert "capability_gaps" not in mh._build_prompt("m", "e", "g", "d")
 
 
 # ── § 4 the open-tab measure ─────────────────────────────────────────────────────

@@ -5,22 +5,12 @@ with prompt_builder.py.
 """
 
 import sqlite3
-from unittest.mock import MagicMock
 
-import pytest
 
 
 def _make_conn():
-    """Create an in-memory SQLite conn with sqlite-vec loaded."""
-    conn = sqlite3.connect(":memory:")
-    try:
-        import sqlite_vec
-        conn.enable_load_extension(True)
-        sqlite_vec.load(conn)
-        conn.enable_load_extension(False)
-    except (ImportError, AttributeError):
-        pytest.skip("sqlite-vec not installed")
-    return conn
+    """Create an in-memory SQLite conn (FTS5 needs no extension)."""
+    return sqlite3.connect(":memory:")
 
 
 def _seed_store(conn):
@@ -74,23 +64,9 @@ class TestRecallEngine:
         store = _seed_store(conn)
         engine = RecallEngine(store)
 
-        results = engine.search("credential chain", embed_fn=None)
+        results = engine.search("credential chain")
         assert len(results) >= 1
         assert any("credential" in r["content"].lower() for r in results)
-
-    def test_embed_fn_arg_is_ignored(self):
-        """embed_fn is a dead, inert param (recall is FTS5-only) — passing one must
-        NOT change results and must NOT be called."""
-        from core.recall_engine import RecallEngine
-
-        conn = _make_conn()
-        store = _seed_store(conn)
-        engine = RecallEngine(store)
-
-        embed_fn = MagicMock(return_value=[0.5] * 1024)
-        results = engine.search("credential chain", embed_fn=embed_fn)
-        assert len(results) >= 1
-        embed_fn.assert_not_called()  # inert — recall never embeds
 
     def test_empty_query_returns_empty(self):
         from core.recall_engine import RecallEngine
@@ -99,7 +75,7 @@ class TestRecallEngine:
         store = _seed_store(conn)
         engine = RecallEngine(store)
 
-        results = engine.search("", embed_fn=None)
+        results = engine.search("")
         assert results == []
 
     def test_no_results_returns_empty(self):
@@ -109,9 +85,9 @@ class TestRecallEngine:
         store = _seed_store(conn)
         engine = RecallEngine(store)
 
-        results = engine.search("quantum physics dark matter", embed_fn=None)
+        results = engine.search("quantum physics dark matter")
         # Might be empty or low-score
-        # FTS5 won't match, no embed_fn → empty
+        # FTS5 won't match → empty
         assert isinstance(results, list)
 
     def test_results_have_provenance(self):
@@ -122,7 +98,7 @@ class TestRecallEngine:
         store = _seed_store(conn)
         engine = RecallEngine(store)
 
-        results = engine.search("credential", embed_fn=None)
+        results = engine.search("credential")
         assert len(results) >= 1
         r = results[0]
         assert "source_file" in r
@@ -196,5 +172,5 @@ def test_clean_search_has_no_errors():
     from core.knowledge_store import KnowledgeStore
     conn = _make_conn()
     engine = RecallEngine(KnowledgeStore(conn))
-    engine.search("anything", embed_fn=None)  # keyword-only, no failure
+    engine.search("anything")  # keyword-only, no failure
     assert engine.last_search_errors == []

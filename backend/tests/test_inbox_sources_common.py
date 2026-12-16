@@ -24,9 +24,10 @@ from tests.inbox_source_fakes import FakeImap
 
 
 
-def test_builtin_registers_all_kinds():
-    import core.inbox.sources.builtin  # noqa: F401 - importing it registers every kind
+def test_the_loader_registers_all_kinds():
     from core.inbox.feeds import ADAPTER_MAP
+    from core.inbox.store import ensure_sources_loaded
+    ensure_sources_loaded()
 
     kinds = set(registered_kinds())
     assert {"slack", "mail", "github"} <= kinds

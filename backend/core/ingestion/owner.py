@@ -2,7 +2,7 @@
 
 - ``acquire`` takes the process-wide non-blocking owner lock.
 - ``Owner.adopt`` re-epochs unfinished database work atomically.
-- ``Owner.claim_unit_step`` and ``claim_write_step`` enforce stale-owner fencing.
+- ``Owner.claim_unit_step`` enforces stale-owner fencing.
 """
 from __future__ import annotations
 
@@ -106,17 +106,6 @@ class Owner:
             f"UPDATE ingestion_units SET {', '.join(assignments)} "
             "WHERE unit_id=? AND state=? AND owner_epoch=?",
             values,
-        )
-        return cursor.rowcount == 1
-
-    def claim_write_step(
-        self, conn: sqlite3.Connection, op_id: str, from_step: str, *, step_owner: str
-    ) -> bool:
-        """Fence a writer filesystem step before its side effect."""
-        cursor = conn.execute(
-            """UPDATE ingestion_writes SET step_owner=?, updated_at=?
-               WHERE op_id=? AND step=? AND owner_epoch=?""",
-            (step_owner, datetime.now(timezone.utc).isoformat(), op_id, from_step, self.epoch),
         )
         return cursor.rowcount == 1
 

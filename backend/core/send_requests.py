@@ -27,16 +27,15 @@ running is the session's event hub. The receipt reads them, it does not copy.
   only, never published: they are not part of any turn).
 - ``channel_client_id(...)``: a channel message's client_id from its platform
   message id (Slack ``ts`` …), so a redelivery is the same send.
-- ``prune()``: requests older than the messages TTL (no row left to duplicate).
 
 Public: ``Reservation``, ``reserve``, ``persisted``, ``failed``, ``release``, ``accepted``, ``receipt``,
-``channel_client_id``, ``prune``, ``OWNER``.
+``channel_client_id``, ``OWNER``.
 """
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 from uuid import uuid4
 
@@ -144,12 +143,3 @@ def channel_client_id(channel_type: str, channel_id: str, chat_id: Optional[str]
     if not external_message_id:
         return None
     return f"channel:{channel_type or '?'}:{channel_id}:{chat_id or ''}:{external_message_id}"
-
-
-async def prune() -> int:
-    """Drop requests older than the messages TTL: their rows are gone, so there is
-    nothing left for a late retry to duplicate."""
-    from database import db
-    from database.sqlite import SQLiteMessagesTable
-    before = (datetime.now() - timedelta(seconds=SQLiteMessagesTable.TTL_SECONDS)).isoformat()
-    return await db.prune_send_requests(before)

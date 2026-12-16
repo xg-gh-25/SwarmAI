@@ -420,7 +420,7 @@ class TestHelpers:
         assert unit._tool_open_window("Edit") == unit.TOOL_HANG_OPEN_S
 
 
-# ── v2 adversarial fixes: episode reset, hard ceiling, stale-tool ───────
+# ── v2 adversarial fixes: episode reset, stale-tool ───────
 
 
 class TestEpisodeReset:
@@ -440,35 +440,6 @@ class TestEpisodeReset:
         unit._tool_hang_interrupt_at = None
         unit._tool_hang_episodes = 0
         assert unit._tool_hang_episodes == 0
-
-
-class TestHardCeiling:
-    @pytest.mark.asyncio
-    async def test_cpu_busy_tool_force_killed_at_ceiling(self):
-        """A tool open past the absolute ceiling is force-killed even if CPU is
-        live (the infinite-CPU-loop case the warm tier never escapes)."""
-        unit = _make_unit()
-        unit.state = SessionState.STREAMING
-        unit._last_event_time = time.time() - 4000
-        unit._open_tool_uses = _open_tool(
-            "Read", age=unit.TOOL_HANG_HARD_CEILING_S + 60
-        )
-
-        # CPU probe would say "live" (rising), but ceiling overrides.
-        with patch("os.kill", return_value=None), \
-             patch("core.resource_monitor.resource_monitor.tree_cpu_seconds",
-                   side_effect=[10.0, 20.0]):
-            task = asyncio.create_task(unit._pid_watchdog_loop(12345))
-            await asyncio.sleep(0.2)
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-
-        unit._force_kill.assert_called_once()
-        unit.interrupt.assert_not_called()
-        assert unit.state == SessionState.DEAD
 
 
 class TestStaleToolDuringProbe:
@@ -509,37 +480,7 @@ class TestStaleToolDuringProbe:
         unit.interrupt.assert_not_called()
 
 
-# ── Hard ceiling stays reachable after a successful warm interrupt ──────
-
-
-def _spy_ceiling(unit: SessionUnit) -> list:
-    """Replace the unit's shared ceiling function with a recording wrapper.
-
-    Each call appends (tool_age, killed). Installed on the instance so both
-    callers — the watchdog loop and _maybe_escape_wedged_tool — go through it.
-    """
-    calls: list = []
-    real = unit._kill_if_past_tool_ceiling
-
-    async def spy(pid, tool_age, tool_name):
-        killed = await real(pid, tool_age, tool_name)
-        calls.append((tool_age, killed))
-        return killed
-
-    unit._kill_if_past_tool_ceiling = spy
-    return calls
-
-
-def _count_escape_calls(unit: SessionUnit) -> list:
-    calls: list = []
-    real = unit._maybe_escape_wedged_tool
-
-    async def spy(*args, **kwargs):
-        calls.append(args)
-        return await real(*args, **kwargs)
-
-    unit._maybe_escape_wedged_tool = spy
-    return calls
+# ── After a successful warm interrupt ──────
 
 
 async def _wait_for(cond, timeout: float = 2.0) -> bool:
@@ -559,71 +500,18 @@ async def _stop(task: asyncio.Task) -> None:
         pass
 
 
-class TestCeilingAfterWarmInterrupt:
+class TestAfterWarmInterrupt:
     @pytest.mark.asyncio
-    async def test_ceiling_fires_when_latched_tool_never_returns(self):
-        """tool open → warm interrupt succeeds (latch set) → the tool never
-        sends a ToolResultBlock → it ages past TOOL_HANG_HARD_CEILING_S. The
-        watchdog must still force-kill, through the shared ceiling function,
-        without a second warm interrupt. Before the fix the latch gated the
-        ceiling too and the session stayed in STREAMING forever."""
-        unit = _make_unit()
-        unit.state = SessionState.STREAMING
-        unit._last_event_time = time.time() - 700
-        unit._open_tool_uses = _open_tool("Read", age=unit.TOOL_HANG_OPEN_S + 60)
-        # interrupt() reports success but changes nothing: the tool stays open
-        # and the session stays STREAMING (the defect's real-world shape).
-        unit.interrupt = AsyncMock(return_value=True)
-        ceiling_calls = _spy_ceiling(unit)
-        escape_calls = _count_escape_calls(unit)
-
-        with patch("os.kill", return_value=None), \
-             patch("core.resource_monitor.resource_monitor.tree_cpu_seconds",
-                   return_value=5.0):
-            task = asyncio.create_task(unit._pid_watchdog_loop(12345))
-            try:
-                # Phase 1: one warm interrupt, latch set, nothing killed.
-                assert await _wait_for(lambda: unit._tool_hang_interrupted)
-                await asyncio.sleep(0.2)  # several more watchdog ticks
-                assert unit.interrupt.await_count == 1
-                unit._force_kill.assert_not_called()
-                assert unit.state == SessionState.STREAMING
-                escapes_before = len(escape_calls)
-
-                # Phase 2: the same tool, still without a result, ages past
-                # the ceiling while the latch is still set.
-                assert unit._tool_hang_interrupted is True
-                unit._open_tool_uses["toolu_x"] = (
-                    time.time() - (unit.TOOL_HANG_HARD_CEILING_S + 60), "Read",
-                )
-                assert await _wait_for(lambda: unit._force_kill.await_count > 0)
-                assert await _wait_for(task.done)
-            finally:
-                await _stop(task)
-
-        unit._force_kill.assert_awaited_once()
-        assert unit.state == SessionState.DEAD
-        assert unit.interrupt.await_count == 1, "no second warm interrupt"
-        # The kill came from the shared ceiling function, called by the loop
-        # itself (the latch-gated _maybe_escape_wedged_tool was not re-entered).
-        assert len(escape_calls) == escapes_before
-        killed = [age for age, k in ceiling_calls if k]
-        assert len(killed) == 1
-        assert killed[0] > unit.TOOL_HANG_HARD_CEILING_S
-
-    @pytest.mark.asyncio
-    async def test_latched_tool_under_ceiling_not_reinterrupted_nor_killed(self):
-        """Latch set, tool past its open window but under the ceiling, CPU
-        flat, event-silent past the message timeout, grace expired: no second
-        warm interrupt and no force-kill (the backstop stays off while a tool
-        is open)."""
+    async def test_latched_tool_not_reinterrupted_nor_killed(self):
+        """Latch set, tool past its open window, CPU flat, event-silent past the
+        message timeout, grace expired: no second warm interrupt and no
+        force-kill (the backstop stays off while a tool is open)."""
         unit = _make_unit()
         unit.state = SessionState.STREAMING
         unit._last_event_time = time.time() - 2000
         unit._open_tool_uses = _open_tool("Read", age=unit.TOOL_HANG_OPEN_S + 60)
         unit._tool_hang_interrupted = True
         unit._tool_hang_interrupt_at = None  # grace not holding the backstop
-        ceiling_calls = _spy_ceiling(unit)
         # Precondition: silence is past the message timeout, so only the open
         # tool keeps the backstop from killing.
         assert unit._compute_message_timeout() < 2000
@@ -633,36 +521,39 @@ class TestCeilingAfterWarmInterrupt:
                    return_value=5.0):
             task = asyncio.create_task(unit._pid_watchdog_loop(12345))
             try:
-                assert await _wait_for(lambda: len(ceiling_calls) >= 3)
+                await asyncio.sleep(0.2)  # several watchdog ticks
             finally:
                 await _stop(task)
 
         unit.interrupt.assert_not_called()
         unit._force_kill.assert_not_called()
         assert unit.state == SessionState.STREAMING
-        assert all(k is False for _, k in ceiling_calls)
 
     @pytest.mark.asyncio
-    async def test_escape_helper_uses_shared_ceiling(self):
-        """_maybe_escape_wedged_tool's own ceiling goes through the same
-        function and force-kills before any CPU probe."""
+    async def test_latch_rearms_after_the_interrupt_grace(self):
+        """A warm interrupt reported success but the same tool is still open with
+        a flat CPU after the grace: the CPU probe runs again, so the stuck tool
+        reaches the next episode (another warm interrupt, then the escalation
+        kill) instead of staying open until the person presses Stop."""
+        from core.session_unit import awake_time
         unit = _make_unit()
         unit.state = SessionState.STREAMING
-        age = unit.TOOL_HANG_HARD_CEILING_S + 60
-        unit._open_tool_uses = _open_tool("Read", age=age)
-        ceiling_calls = _spy_ceiling(unit)
+        unit._last_event_time = time.time() - 2000
+        unit._open_tool_uses = _open_tool("Read", age=unit.TOOL_HANG_OPEN_S + 60)
+        unit._tool_hang_interrupted = True
+        unit._tool_hang_interrupt_at = awake_time() - unit.TOOL_HANG_INTERRUPT_GRACE_S - 1
 
-        with patch("core.resource_monitor.resource_monitor.tree_cpu_seconds",
-                   return_value=5.0) as cpu:
-            killed = await unit._maybe_escape_wedged_tool(
-                12345, age, "Read", "toolu_x")
-
-        assert killed is True
-        assert ceiling_calls == [(age, True)]
-        cpu.assert_not_called()
-        unit._force_kill.assert_awaited_once()
-        unit.interrupt.assert_not_called()
-        assert unit.state == SessionState.DEAD
+        with patch("os.kill", return_value=None), \
+             patch("core.resource_monitor.resource_monitor.tree_cpu_seconds",
+                   return_value=5.0):
+            task = asyncio.create_task(unit._pid_watchdog_loop(12345))
+            try:
+                assert await _wait_for(
+                    lambda: unit.interrupt.called or unit._force_kill.called,
+                    timeout=10.0), "a still-wedged tool was never probed again"
+            finally:
+                await _stop(task)
+        assert unit._tool_hang_episodes >= 1
 
     @pytest.mark.asyncio
     async def test_loop_ends_after_escalation_kill(self):
@@ -708,9 +599,9 @@ class TestCeilingAfterWarmInterrupt:
         assert unit._tool_hang_interrupted is True
 
     @pytest.mark.asyncio
-    async def test_coordinator_failure_keeps_watchdog_and_ceiling(self):
+    async def test_coordinator_failure_keeps_watchdog(self):
         """A raising escalation policy must not end the watchdog task: the
-        episode increment is backed out, and the ceiling still kills later."""
+        episode increment is backed out and the watchdog keeps watching."""
         unit = _make_unit()
         unit.state = SessionState.STREAMING
         unit._last_event_time = time.time() - 700
@@ -727,14 +618,9 @@ class TestCeilingAfterWarmInterrupt:
                     lambda: unit._recovery_coordinator.decide_graceful.call_count >= 2)
                 assert not task.done(), "watchdog died on the policy error"
                 assert unit._tool_hang_episodes == 0
-                unit._open_tool_uses["toolu_x"] = (
-                    time.time() - (unit.TOOL_HANG_HARD_CEILING_S + 60), "Read",
-                )
-                assert await _wait_for(task.done)
             finally:
                 await _stop(task)
 
-        assert task.exception() is None
-        unit._force_kill.assert_awaited_once()
+        unit._force_kill.assert_not_called()
         unit.interrupt.assert_not_called()
-        assert unit.state == SessionState.DEAD
+        assert unit.state == SessionState.STREAMING

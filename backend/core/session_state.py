@@ -177,13 +177,10 @@ def _queued_reason(unit, router, pending: list) -> dict:
     (frontend design 2026-10-25 §4): what the running turn waits on (``question`` /
     ``permission``) or ``busy``. The send's receipt carries the reason only to the
     tab that sent it; this one follows the state (a question answered) and reaches
-    every tab and a reload. Only with the steer switch on: off, the snapshot keeps
-    the shape it always had."""
+    every tab and a reload."""
     if router is None or not any(not p.get("claimed") for p in pending):
         return {}
     try:
-        if not router._steer_enabled():
-            return {}
         return {"queued_reason": router._steer_blocker(unit) or "busy"}
     except Exception:  # noqa: BLE001 — a display aid
         logger.debug("queued_reason failed session=%s", getattr(unit, "session_id", None), exc_info=True)

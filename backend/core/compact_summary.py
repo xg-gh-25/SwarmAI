@@ -39,8 +39,6 @@ from .leak_transcript import clean_model_text
 
 logger = logging.getLogger(__name__)
 
-# A real auto summary measured ~13.5K chars; the cap only stops a runaway.
-MAX_SUMMARY_CHARS = 40_000
 _PENDING_KEY = "_compact_summary"
 _UNSUMMARIZED_KEY = "_compact_unsummarized_id"
 _LATE_WINDOW_S = 30.0
@@ -79,7 +77,7 @@ def precompact_settings_hooks() -> dict:
 def extract_summary(raw: Any) -> str:
     """The text the CLI keeps from a raw ``compact_summary``: ``<analysis>``
     dropped, the ``<summary>`` body if present, cleaned (leak / glitch /
-    degenerate runs), capped. ``""`` for anything that is not a string.
+    degenerate runs), whole. ``""`` for anything that is not a string.
     Linear: str.find, no backtracking regex over model output."""
     if not isinstance(raw, str):
         return ""
@@ -92,10 +90,7 @@ def extract_summary(raw: Any) -> str:
     if s != -1:
         e = text.find("</summary>", s)
         text = text[s + len("<summary>"):e if e != -1 else len(text)]
-    text = clean_model_text(text.strip()).strip()
-    if len(text) > MAX_SUMMARY_CHARS:
-        text = text[:MAX_SUMMARY_CHARS].rstrip() + "\n\n[summary truncated]"
-    return text
+    return clean_model_text(text.strip()).strip()
 
 
 async def on_post_compact(ctx: Optional[dict], raw: Any) -> None:

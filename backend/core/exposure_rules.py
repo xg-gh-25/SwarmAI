@@ -195,15 +195,6 @@ def text_lines(path: "Path | str") -> "list[str] | None":
     return lines[:-1] if lines and lines[-1] == "" else lines
 
 
-def file_findings(path: "Path | str") -> "list[tuple[int, str]]":
-    """(line number, rule id) of every built-in rule the file at *path* breaks; [] for a
-    binary file."""
-    lines = text_lines(path)
-    if lines is None:
-        return []
-    return [(n, rule) for n, line in enumerate(lines, 1) for rule in line_rules(line)]
-
-
 #: the repository's list of findings the person let through (``ship_range_scan.py``)
 ALLOWLIST = ".swarmai/range-scan-allowlist.txt"
 

@@ -79,12 +79,16 @@ def _on_writer_thread(fn):
     return value
 
 
-def _settle() -> None:
-    """The time until the next session: the writer side's refresh is done (the base has
-    no refresher: nothing to wait for)."""
-    wait = getattr(ddd_corpus, "wait_refreshed", None)
-    if wait is not None:
-        assert wait(30), "the refresher did not finish"
+def _settle(timeout: float = 30.0) -> None:
+    """The time until the next session: wait until no writer-side refresh is due or
+    running."""
+    end = time.monotonic() + timeout
+    with ddd_corpus._DIRTY_CV:
+        while ddd_corpus._DIRTY or ddd_corpus._REFRESHING:
+            left = end - time.monotonic()
+            assert left > 0, "the refresher did not finish"
+            ddd_corpus._DIRTY_CV.notify_all()
+            ddd_corpus._DIRTY_CV.wait(timeout=min(left, 0.05))
 
 
 @pytest.fixture

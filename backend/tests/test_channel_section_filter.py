@@ -20,7 +20,6 @@ from core.context_directory_loader import (
     THRESHOLD_USE_L1,
     ContextDirectoryLoader,
     channel_sections,
-    filter_channel_sections,
 )
 
 OPEN, CLOSE = "<!-- channel -->", "<!-- /channel -->"
@@ -74,7 +73,7 @@ def _ctx(tmp_path: Path, steering: str = STEERING) -> Path:
 
 
 def test_only_the_wrapped_text_is_kept_verbatim():
-    out = filter_channel_sections(STEERING)
+    out = channel_sections(STEERING)[0]
     assert out.startswith("### 6. Slack Bot")
     for text in ("RULE6-BODY", "# a shell comment", "RULE6-FENCE-BODY",
                  "- > ## a heading shape", "Still rule 6: no cross-user leakage."):
@@ -86,7 +85,7 @@ def test_only_the_wrapped_text_is_kept_verbatim():
 
 def test_several_pairs_keep_file_order():
     text = f"x\n{OPEN}\nA-BODY\n{CLOSE}\nB-SECRET\n<!--CHANNEL-->C-BODY<!-- / channel -->\nD-SECRET\n"
-    out = filter_channel_sections(text)
+    out = channel_sections(text)[0]
     assert out.index("A-BODY") < out.index("C-BODY")
     assert "B-SECRET" not in out and "D-SECRET" not in out
 
@@ -99,7 +98,7 @@ def test_several_pairs_keep_file_order():
     f"SECRET\n{CLOSE}\n{OPEN}\nA\n{CLOSE}\n",               # closing marker with nothing open
 ])
 def test_missing_or_malformed_markup_shares_nothing(text):
-    assert filter_channel_sections(text) == ""
+    assert channel_sections(text)[0] == ""
 
 
 @pytest.mark.parametrize("shape", [
@@ -111,7 +110,7 @@ def test_no_markdown_shape_after_a_pair_leaks(shape):
     """The shapes that leaked through the heading-boundary parsers (review rounds 1-3):
     after the closing marker, nothing is shared whatever the markdown is."""
     text = f"{OPEN}\nRULE6-BODY\n{CLOSE}\n{shape}\nSECRET-AFTER\n"
-    out = filter_channel_sections(text)
+    out = channel_sections(text)[0]
     assert out == "RULE6-BODY"
 
 
@@ -119,7 +118,7 @@ def test_a_marker_quoted_in_a_code_sample_breaks_the_pair_and_shares_nothing():
     """An example of the markup inside a private rule: the stray opening marker makes
     the file ambiguous, so nothing is shared (fail closed)."""
     text = (f"{OPEN}\nRULE6-BODY\n{CLOSE}\n### 19. Docs\n```md\n{OPEN}\n```\nSECRET19\n")
-    assert filter_channel_sections(text) == ""
+    assert channel_sections(text)[0] == ""
 
 
 # ── non-owner assembly ───────────────────────────────────────────────
@@ -229,17 +228,6 @@ def test_non_owner_exclusion_sets_are_never_empty():
     """The filter runs when exclude_filenames is non-empty; an empty non-owner set
     would inject STEERING whole (review LOW)."""
     assert GROUP_CHANNEL_EXCLUDE and CHANNEL_LIGHT_EXCLUDE
-
-
-# ── recall is another door into a channel session ────────────────────
-
-
-@pytest.mark.parametrize("session_type", ["group_channel", "nonowner_channel"])
-def test_recall_refuses_steering_for_non_owner_sessions(session_type):
-    from scripts import context_recall_cli as cli
-    assert "STEERING.md" in cli._POLICY_EXCLUSIONS[session_type]
-    assert "STEERING.md" not in cli._POLICY_EXCLUSIONS["desktop"]
-    assert "STEERING.md" not in cli._POLICY_EXCLUSIONS["owner_channel"]
 
 
 @pytest.mark.parametrize("text,problem", [

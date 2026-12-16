@@ -19,8 +19,6 @@ Questions answered:
 - I10: does ``GET /plans?scope=all`` answer this person's plans only (and the lead runs
   with a live child of theirs), reading the log once, skipping old plan files, and from
   its cache the second time?
-- I11: does plan_metrics report the share of plans with an ``after`` edge and the share of
-  re-sends made with ``--again``, and no longer the share of sessions that used a plan?
 - does a batch call with no answer say "may have been sent" for every package?
 """
 from __future__ import annotations
@@ -320,35 +318,6 @@ def test_i10_scope_all_is_this_persons_plans_read_once_and_cached(daemon, monkey
     assert {v["plan"] for v in own} <= {mine, old, old_live} and other_s not in {v["plan"] for v in own}
     assert client.get("/api/swarm-out/plans", params={"scope": "mine"}).status_code == 400
     assert client.get("/api/swarm-out/plans", params={"scope": "all", "session": SID}).status_code == 400
-
-
-# ── I11: plan_metrics ───────────────────────────────────────────────────────
-
-from tests.test_plan_metrics import NOW, data  # noqa: E402,F401 — the fixture
-
-
-def test_i11_plan_metrics_reports_the_two_new_measures(data):  # noqa: F811
-    from scripts import plan_metrics
-    state = data / "state" / "swarm-out"
-    # a loose re-send: s-seven's dispatch discarded, then the same task sent anew without a plan
-    rows = [{"dispatch_id": "so_0000000000a1", "title": "Fix  the parser", "sent_at": "2026-11-29T16:00:00Z",
-             "dispatched_from": "s-seven"},
-            {"dispatch_id": "so_0000000000a2", "title": "Fix the parser", "sent_at": "2026-11-29T17:00:00Z",
-             "dispatched_from": "s-seven"}]
-    with (state / "dispatches.jsonl").open("a", encoding="utf-8") as f:
-        f.writelines(json.dumps(r) + "\n" for r in rows)
-    (state / "settle").mkdir(exist_ok=True)
-    (state / "settle" / "so_0000000000a1.json").write_text(json.dumps({"abandoned_at": "2026-11-29T16:30:00Z"}))
-    m = plan_metrics.compute(now=NOW)
-    # A, B and D wait on something; C is one package
-    assert m["plans_with_after"] == {"plans": 4, "with_after": 3, "share": 0.75}
-    # A.W4 and D.W1 went out again in their plans; s-seven discarded and sent anew
-    assert m["resends"] == {"again": 2, "discard_then_new": 1, "share": 0.667}
-    assert "sessions" not in m
-    text = plan_metrics.render(m)
-    assert "plans with an after edge  3 of 4 (75%)" in text
-    assert "package re-sends  2 with --again, 1 discarded then sent anew (67% with --again)" in text
-    assert "used a plan" not in text and "sessions with" not in text
 
 
 # ── a batch with no answer ──────────────────────────────────────────────────

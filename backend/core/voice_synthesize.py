@@ -26,7 +26,6 @@ Internal (exported for tests):
 
 import asyncio
 import logging
-import os
 import re
 from functools import lru_cache
 
@@ -52,9 +51,9 @@ DEFAULT_VOICE = ("Ruth", "generative", "en-US")
 # Polly neural engine limit
 MAX_TEXT_LENGTH = 3000
 
-# The region without a SwarmAI account (TRANSCRIBE_REGION, else us-east-1); with one,
-# voice uses the account's main region (design §5.4)
-DEFAULT_REGION = os.environ.get("TRANSCRIBE_REGION", "us-east-1")
+# The region without a SwarmAI account; with one, voice uses the account's main region
+# (design §5.4)
+DEFAULT_REGION = "us-east-1"
 
 
 def voice_region() -> str:

@@ -10,6 +10,11 @@ import pytest
 from pathlib import Path
 
 
+def _stats(store, skill_name: str):
+    """One skill's row of the live aggregate (get_all_stats), or None."""
+    return next((s for s in store.get_all_stats() if s.skill_name == skill_name), None)
+
+
 class TestSkillMetricsStore:
     """Test suite for SkillMetricsStore."""
 
@@ -28,7 +33,7 @@ class TestSkillMetricsStore:
                 duration_seconds=1.0 + i,
                 user_satisfaction="accepted",
             )
-        stats = store.get_stats("test-skill")
+        stats = _stats(store, "test-skill")
         assert stats is not None
         assert stats.skill_name == "test-skill"
         assert stats.invocation_count == 5
@@ -42,7 +47,7 @@ class TestSkillMetricsStore:
             store.record("calc-skill", "s1", "success", 1.0)
         for _ in range(2):
             store.record("calc-skill", "s1", "failure", 1.0)
-        stats = store.get_stats("calc-skill")
+        stats = _stats(store, "calc-skill")
         assert stats is not None
         assert stats.success_rate == pytest.approx(0.6, abs=0.01)
 
@@ -53,7 +58,7 @@ class TestSkillMetricsStore:
             store.record("corr-skill", f"s{i}", "success", 1.0, "accepted")
         for i in range(2):
             store.record("corr-skill", f"s{i+3}", "success", 1.0, "correction")
-        stats = store.get_stats("corr-skill")
+        stats = _stats(store, "corr-skill")
         assert stats is not None
         assert stats.correction_rate == pytest.approx(0.4, abs=0.01)
 
@@ -80,7 +85,7 @@ class TestSkillMetricsStore:
     def test_empty_stats(self, tmp_path):
         """Nonexistent skill returns None."""
         store = self._make_store(tmp_path)
-        assert store.get_stats("nonexistent") is None
+        assert _stats(store, "nonexistent") is None
 
     def test_concurrent_writes(self, tmp_path):
         """Thread safety: concurrent writes don't corrupt."""
@@ -119,6 +124,6 @@ class TestSkillMetricsStore:
         assert db_path.exists()
         # Should be able to record immediately
         store.record("init-skill", "s1", "success", 1.0)
-        stats = store.get_stats("init-skill")
+        stats = _stats(store, "init-skill")
         assert stats is not None
         assert stats.invocation_count == 1

@@ -120,12 +120,11 @@ def _entry_health_counts(filename: str, content: str) -> "dict | None":
     if filename not in _LIFECYCLE_FILES:
         return None
     try:
-        from datetime import date
         from core.ddd_entry_lifecycle import parse_entries, reclaim_duplicate_entries
         entries = parse_entries(content)
         if not entries:
             return None
-        dup = reclaim_duplicate_entries(content, date.today(), Path("/tmp"))
+        dup = reclaim_duplicate_entries(content)
         return {"entries": len(entries), "duplicate": len(dup.candidates)}
     except Exception as exc:  # never crash telemetry (O030)
         logger.debug("context_brain: entry-health calc failed for %s: %s", filename, exc)

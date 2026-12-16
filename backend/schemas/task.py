@@ -23,10 +23,9 @@ from pydantic import BaseModel
 class TaskStatus(str, Enum):
     """Task execution status.
 
-    These are the canonical status values used throughout the system.
-    Legacy values (pending, running, failed) stored in older DB rows are
-    transparently mapped by ``TaskManager._map_legacy_status()``:
-      pending → draft, running → wip, failed → blocked.
+    These are the canonical status values used throughout the system (older
+    rows' pending / running / failed are rewritten to draft / wip / blocked by the
+    database migration ``_migrate_existing_task_data``).
     """
     DRAFT = "draft"
     WIP = "wip"

@@ -196,15 +196,6 @@ def test_z5_admission_and_p6_agree(tmp_path):
 
 # ── Z6 / F1: only a capable Hive takes a Brain's task ───────────────────────
 
-def test_z6_pick_hive_skips_hives_without_capabilities():
-    def h(name, capable):
-        return {"name": name, "status": "running", "reachable": True, "saturated": False,
-                "streaming": 0, "memory_percent": 10.0, "capable": capable}
-    assert swarm_out.pick_hive([h("a-old", False), h("b-new", True)]) == ("b-new", "only_free")
-    with pytest.raises(swarm_out.SwarmOutError, match="update one"):
-        swarm_out.pick_hive([h("a-old", False), h("b-unknown", None)])
-
-
 def test_f1_old_hive_gets_nothing(monkeypatch):
     import httpx
     for missing in swarm_out.REQUIRED_CAPS:

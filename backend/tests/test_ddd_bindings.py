@@ -5,7 +5,7 @@ Acceptance criteria tested:
   docs with a field-specific error. ≥3 invalid shapes go RED (non-vacuous — each
   passes only because the validator rejects it).
 - AC2: bind_repo() clones a non-Midway target (local git fixture) into a worktree and
-  builds a codeIntel graph via parse_repo + bulk_insert. node_count > 0.
+  builds a codeIntel graph via parse_repo_with_coverage + bulk_insert. node_count > 0.
 - AC4: the shipped Projects/AIDLC/bindings.yaml parses via load_bindings() with 0 errors.
 
 Design: Projects/AIDLC/.artifacts/runs/run_bb2c5bbe/GAP-REPORT-AND-SCHEMA.md §2c (frozen schema).

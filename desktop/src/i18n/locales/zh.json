@@ -5363,7 +5363,6 @@
       "healthHow": "写进这个 Brain 的条目里，CDF 健康评审判「有用」的比例；你改判过的用你的。每次每个 Brain 至少抽 {{min}} 条。",
       "factEntries": "主文件里的条目",
       "factDuplicates": "重复的条目（跨主文件）",
-      "toHandle": "要处理（{{n}}）",
       "dupList": "重复（{{n}}）",
       "usedHow": "这个 Brain 近 {{days}} 天写了需求或设计的 pipeline run 里，引用了这个 Brain 主文件里仍有效条目的个数（Library 段落、pipeline lesson 的引用不算）。",
       "factWrittenUsed": "写入 {{days}} 天以上，后来被读或被引用",

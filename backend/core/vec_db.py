@@ -17,75 +17,15 @@ Public symbols:
                       the old "None if sqlite-vec missing" path was a silent
                       single-point-of-failure that killed FTS5 recall when an
                       unrelated dependency was absent (Gate-1 run_f8675981).
-- ``get_vec_conn``  — Module-level singleton connection (reused across calls
-                      within the same process). Faster for hot paths.
-- ``VEC_AVAILABLE`` — Retained as ``True`` for caller-compat; there is no vector
-                      dependency anymore, so a connection is always obtainable.
 """
 
-import logging
 import sqlite3
-import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator, Optional
 
-logger = logging.getLogger(__name__)
-
-# Recall is FTS5-only — no vector extension to probe. Kept True for the handful
-# of callers that still branch on it (they all treat True as "DB obtainable").
-VEC_AVAILABLE = True
-
 # Default database path (all SwarmAI data lives under ~/.swarm-ai/)
 from jobs.paths import DB_PATH as _DEFAULT_DB_PATH
-
-# Module-level singleton connection (thread-safe init via lock).
-_singleton_conn: Optional[sqlite3.Connection] = None
-_singleton_lock = threading.Lock()
-
-
-def get_vec_conn(db_path: Optional[Path] = None) -> Optional[sqlite3.Connection]:
-    """Get a module-level singleton sqlite3 connection (FTS5-ready).
-
-    Faster than ``open_vec_db()`` for hot paths (session start, recall).
-    The connection is NOT closed — it lives for the process lifetime.
-    Callers must NOT close the returned connection.
-
-    Validates connection health on each call — if the connection is dead
-    (e.g. DB file deleted), recreates it transparently. Returns None only on a
-    genuine connect failure.
-    """
-    global _singleton_conn
-
-    # Fast path: existing connection — validate it's still alive
-    if _singleton_conn is not None:
-        try:
-            _singleton_conn.execute("SELECT 1")
-            return _singleton_conn
-        except (sqlite3.ProgrammingError, sqlite3.OperationalError):
-            logger.debug("Singleton recall connection dead, recreating")
-            _singleton_conn = None
-
-    with _singleton_lock:
-        # Double-check after lock
-        if _singleton_conn is not None:
-            try:
-                _singleton_conn.execute("SELECT 1")
-                return _singleton_conn
-            except (sqlite3.ProgrammingError, sqlite3.OperationalError):
-                _singleton_conn = None
-
-        path = db_path or _DEFAULT_DB_PATH
-        try:
-            conn = sqlite3.connect(str(path), check_same_thread=False)
-            # WAL mode enables concurrent reads during writes — required
-            # since check_same_thread=False allows multi-task access.
-            conn.execute("PRAGMA journal_mode=WAL")
-            _singleton_conn = conn
-        except Exception:
-            logger.debug("Failed to create singleton recall connection")
-            return None
-    return _singleton_conn
 
 
 @contextmanager
@@ -118,10 +58,6 @@ def open_vec_db(
         failure RAISES (loud-on-degradation), it is not swallowed into a silent
         empty-recall. (Callers may still guard ``if conn is None`` defensively;
         that branch is now unreachable on this path.)
-
-    Note:
-        For hot paths (session start), prefer ``get_vec_conn()`` which
-        reuses a singleton connection.
     """
     path = db_path or _DEFAULT_DB_PATH
     # All fallible setup happens BEFORE the yield so a failure PROPAGATES (loud —

@@ -209,11 +209,6 @@ def _parse(value: Any) -> datetime | None:
     return out if out.tzinfo else out.replace(tzinfo=timezone.utc)
 
 
-def _has(conn: sqlite3.Connection, table: str) -> bool:
-    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                        (table,)).fetchone() is not None
-
-
 def record_change(conn: sqlite3.Connection, class_id: str, on: date, ref: str, why: str,
                   *, now: datetime | None = None) -> int:
     """Record a change made for *class_id* on *on* (its commit or file *ref*, one line
@@ -234,7 +229,8 @@ def record_change(conn: sqlite3.Connection, class_id: str, on: date, ref: str, w
 
 def changes(conn: sqlite3.Connection | None) -> list[dict]:
     """Every recorded change, oldest first: ``{class_id, on: date, ref, why, recorded_at}``."""
-    if conn is None or not _has(conn, "class_changes"):
+    from .queries import _table_exists
+    if conn is None or not _table_exists(conn, "class_changes"):
         return []
     out = []
     for class_id, on, ref, why, recorded in conn.execute(
@@ -257,7 +253,8 @@ def _latest(found: list[dict]) -> dict[str, dict]:
 
 def open_items(conn: sqlite3.Connection | None) -> list[dict]:
     """The open repeat_class items: ``{class_id, opened_at, updated_at, detail}``."""
-    if conn is None or not _has(conn, "class_items"):
+    from .queries import _table_exists
+    if conn is None or not _table_exists(conn, "class_items"):
         return []
     out = []
     for class_id, opened, updated, detail in conn.execute(

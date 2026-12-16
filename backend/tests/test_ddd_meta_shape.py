@@ -34,11 +34,11 @@ def test_a_marker_comment_is_not_metadata():
 
 def test_every_writer_writes_the_new_shape():
     from core.ddd_entry_lifecycle import EntryMetadata, format_memory_entry
-    from core.ddd_format import _meta_line, _Block
+    from core.ddd_format import _meta_line
     _lead, meta = format_memory_entry("guideline", "T", "Body.", "2026-11-02", source="S7")
     assert meta.strip() == "<!-- source:S7 -->"
     assert "ref:" not in EntryMetadata(title="T", entry_type="pitfall", raw_text="x", source="S7").to_comment()
-    line = _meta_line(_Block("entry", ["- [pitfall] **T** x (2026-10-01)"], 0), "2026-11-02")
+    line = _meta_line()
     assert line.strip() == "<!-- source:manual -->"
 
 

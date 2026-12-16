@@ -24,7 +24,7 @@ def extract_and_enqueue(source: str, source_ref: str, source_text: str,
                         read_root_ids: tuple[str, ...] = (),
                         project_snapshot: dict[str, Any] | None = None,
                         extraction_pass: str = "main", allowed_kinds: tuple[str, ...],
-                        llm: Any | None = None, causal_text_is_inferred: bool = False,
+                        llm: Any | None = None,
                         unit_filter: Any | None = None) -> list[Any]:
     """Extract one source input, enqueue valid units, and finish one audit attempt."""
     attempt = api_v2.ExtractionAttempt(
@@ -35,7 +35,7 @@ def extract_and_enqueue(source: str, source_ref: str, source_text: str,
     try:
         extracted = extract_units(
             source, source_text, evidence_anchors, allowed_kinds=allowed_kinds,
-            llm=llm, causal_text_is_inferred=causal_text_is_inferred,
+            llm=llm,
         )
         if unit_filter is not None:
             kept = []

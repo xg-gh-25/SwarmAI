@@ -14,8 +14,7 @@ reply). The summary is shown every open ToDo and names the ones the session fini
 Key public symbols:
 
 - ``DailyActivityExtractionHook`` — Implements ``SessionLifecycleHook``.
-- ``summarize_session_day``       — One session-day's summary (also used by
-                                    ``scripts/da_resummarize.py``).
+- ``summarize_session_day``       — One session-day's summary.
 - ``messages_on_day``             — The messages of one local day.
 - ``open_todos_shown``            — The open ToDos a summary is shown.
 - ``apply_todo_actions``          — Send the ToDos a summary says are finished to review.
@@ -624,8 +623,8 @@ class DailyActivityExtractionHook:
             )
             return
 
-        from core.initialization_manager import initialization_manager
-        activity_workspace = Path(initialization_manager.get_cached_workspace_path())
+        from config import get_swarmws
+        activity_workspace = get_swarmws()
         written = False
         for day, day_messages in work:
             written |= await self._summarize_day(context, day, day_messages, activity_workspace)
@@ -765,8 +764,8 @@ class DailyActivityExtractionHook:
             if workspace is not None:
                 ws = Path(workspace)
             else:
-                from core.initialization_manager import initialization_manager
-                ws = Path(initialization_manager.get_cached_workspace_path())
+                from config import get_swarmws
+                ws = get_swarmws()
             projects_dir = ws / "Projects"
             if projects_dir.is_dir():
                 for project_dir in sorted(projects_dir.iterdir()):

@@ -63,8 +63,6 @@ async def test_pending_row_keeps_terminal_output_until_delivered(pending, db_pat
     seq = await pending.mark_pending_by_id("s1", "m1", terminal_context=tc)
     assert (await _metadata(db_path, "m1")) == {"client_id": "c-1", "terminal_context": tc}
 
-    [peeked] = await pending.peek_pending_batch("s1")
-    assert peeked.terminal_context == tc
     claimed = await pending.claim_pending_batch("s1")
     assert [c.terminal_context for c in claimed] == [tc]
     assert pending.combine_terminal(claimed) == tc
@@ -88,7 +86,7 @@ async def test_malformed_terminal_context_is_ignored(pending, db_path: Path):
     await pending.mark_pending_by_id("s3", "m3", terminal_context={"buffer_tail": 42})
     assert "terminal_context" not in await _metadata(db_path, "m3")
     await pending.mark_pending_by_id("s3", "m3", terminal_context={"buffer_tail": ""})
-    [row] = await pending.peek_pending_batch("s3")
+    [row] = await pending.claim_pending_batch("s3")
     assert row.terminal_context is None
 
 

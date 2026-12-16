@@ -99,7 +99,6 @@ def test_section_dirs_map_to_numbered_layout(tmp_path):
 
     assert ddd_paths.ddd_path(proj, "gates") == proj / "3-gates"
     assert ddd_paths.ddd_path(proj, "capabilities") == proj / "4-capabilities"
-    assert ddd_paths.ddd_path(proj, "skills") == proj / "4-capabilities"  # legacy alias
     assert ddd_paths.ddd_path(proj, "knowledge") == proj / "2-understanding" / "knowledge"
 
 

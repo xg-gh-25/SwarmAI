@@ -1,4 +1,4 @@
-"""Tests for OS Eval P4 — auto-growth hooks (seeder, change-trigger, stable promotion, IV)."""
+"""Tests for OS Eval P4 — auto-growth hooks (seeder, stable promotion, IV)."""
 
 import json
 from pathlib import Path
@@ -81,54 +81,6 @@ def eval_workspace(tmp_path, monkeypatch):
 @pytest.fixture
 def svc(eval_workspace):
     return EvalService(workspace_root=eval_workspace)
-
-
-# ─── Change-Triggered Eval ───────────────────────────────────────────────────
-
-
-class TestChangeTrigger:
-    def test_get_affected_cases(self, svc):
-        """Cases affected by AGENT.md are returned."""
-        cases = svc.get_affected_cases(["AGENT.md"])
-        assert len(cases) == 1
-        assert cases[0]["id"] == "GS001"
-
-    def test_get_affected_cases_multiple_files(self, svc):
-        """Cases affected by AGENT.md or MEMORY.md."""
-        cases = svc.get_affected_cases(["AGENT.md", "MEMORY.md"])
-        assert len(cases) == 2
-
-    def test_get_affected_cases_no_match(self, svc):
-        """No cases affected by random file."""
-        cases = svc.get_affected_cases(["RANDOM.md"])
-        assert len(cases) == 0
-
-    def test_get_affected_cases_excludes_live_tier(self, svc):
-        """A live-tier case is NOT auto-triggered by get_affected_cases.
-
-        get_affected_cases is a tier-set site (P8): a 'live' case depends on
-        runtime state (a built index) and must NEVER be auto-triggered by a
-        file edit via the change-trigger hook — a transient runtime-state miss
-        would surface as a spurious canary failure for an ordinary edit (the
-        exact flap the live tier exists to prevent). Same class as the behavior
-        exclusion already enforced here.
-        """
-        svc._cases.append({
-            "id": "GS_LIVE_AFF",
-            "category": "recall",
-            "dimension": "factual_accuracy",
-            "level": "session",
-            "title": "Live case affected by AGENT.md",
-            "affected_by": ["AGENT.md"],
-            "evaluators": ["file_contains"],
-            "tier": "live",
-            "verification": {"file": "test.py", "grep": "x"},
-        })
-        cases = svc.get_affected_cases(["AGENT.md"])
-        ids = [c["id"] for c in cases]
-        # GS001 (active, affected_by AGENT.md) is still returned; the live one is NOT
-        assert "GS001" in ids
-        assert "GS_LIVE_AFF" not in ids
 
 
 # ─── Stable Tier Promotion ───────────────────────────────────────────────────

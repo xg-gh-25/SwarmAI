@@ -28,7 +28,7 @@ from core.context_directory_loader import (
     EFFECTIVE_1M_BUDGET as _CDL_EFFECTIVE_1M_BUDGET,
     EMERGENCY_MARGIN as _CDL_EMERGENCY_MARGIN,
 )  # budget-threshold SoT (run_72ca2a97) — derived, not hand-typed
-from core.initialization_manager import initialization_manager
+from config import get_swarmws
 from core.project_registry import DDD_CANONICAL_DOCS  # Run 0: single source of truth
 from core.ddd_paths import ddd_path  # six-section layout resolver (SSOT)
 from core.session_hooks import HookContext
@@ -106,9 +106,7 @@ class ContextHealthHook:
         self._token_measurement: dict = {}
 
     async def execute(self, context: HookContext) -> None:
-        ws_path = initialization_manager.get_cached_workspace_path()
-        if not ws_path:
-            return
+        ws_path = str(get_swarmws())
 
         root = Path(ws_path)
         if not root.is_dir():
@@ -575,11 +573,7 @@ class ContextHealthHook:
         """
         try:
             from core import ddd_skill_registry
-            from core.skill_manager import skill_manager
-            builtin = skill_manager.builtin_path
-            if builtin is None:
-                return  # skill_manager not wired yet → no-op (production-safe)
-            ddd_skill_registry.build_manifest(root, builtin)
+            ddd_skill_registry.build_manifest(root)
         except Exception as exc:  # noqa: BLE001 — must never break context-health
             logger.debug("context_health: DDD skill registry refresh skipped: %s", exc)
 
@@ -704,46 +698,19 @@ class ContextHealthHook:
         # 2. Git health
         findings += self._check_git_health(root, ws_path)
 
-        # 3. DDD Cultivation — event-driven (v2).
-        #    Emits SESSION_CLOSE event via dispatcher. Channels subscribed to
-        #    SESSION_CLOSE fire via the event-driven path. orchestrator.run()
-        #    is retained as fallback if dispatcher isn't warmed up yet.
+        # 3. DDD Cultivation — event-driven: a SESSION_CLOSE event reaches the
+        #    channels subscribed to it through the cultivation dispatcher (started
+        #    by the lifecycle manager).
         try:
-            from core.cultivation_dispatcher import (
-                EventType, emit_cultivation_event_threadsafe, get_dispatcher,
+            from core.cultivation_dispatcher import EventType, emit_cultivation_event_threadsafe
+            emit_cultivation_event_threadsafe(
+                EventType.SESSION_CLOSE,
+                source="context_health_hook",
+                payload={"trigger": "deep_check"},
+                priority=2,
             )
-            dispatcher = get_dispatcher()
-            if dispatcher.loop is not None:
-                # Dispatcher is warmed up — use event-driven path only
-                emit_cultivation_event_threadsafe(
-                    EventType.SESSION_CLOSE,
-                    source="context_health_hook",
-                    payload={"trigger": "deep_check"},
-                    priority=2,
-                )
-            else:
-                # Dispatcher not yet warmed (first session) — fallback to legacy
-                from core.ddd_orchestrator import DddCultivationOrchestrator
-                orchestrator = DddCultivationOrchestrator()
-                findings += orchestrator.run(root, ws_path)
-                # Also emit to warm up the dispatcher for next session
-                emit_cultivation_event_threadsafe(
-                    EventType.SESSION_CLOSE,
-                    source="context_health_hook",
-                    payload={"trigger": "deep_check_warmup"},
-                    priority=2,
-                )
         except Exception as exc:
-            # Ultimate fallback: if dispatcher fails entirely, run legacy
-            try:
-                from core.ddd_orchestrator import DddCultivationOrchestrator
-                orchestrator = DddCultivationOrchestrator()
-                findings += orchestrator.run(root, ws_path)
-            except Exception as inner_exc:
-                logger.warning(
-                    "context_health: DDD cultivation failed (non-blocking): %s / %s",
-                    exc, inner_exc,
-                )
+            logger.warning("context_health: DDD cultivation event not sent (non-blocking): %s", exc)
 
         # 3h. Adversarial meta-monitoring — record degradation in the findings
         try:
@@ -1520,9 +1487,10 @@ class ContextHealthHook:
         to surface health alerts. Structured as:
         {
             "timestamp": "ISO8601",
-            "findings": [{"level": "warning|info|critical", "message": "..."}],
-            "memory_health": null  // populated by weekly maintenance job
+            "findings": [{"level": "warning|info|critical", "message": "..."}]
         }
+        A ``memory_health`` result an older file carries (written by the retired
+        weekly memory-health job) is kept as it is.
         """
         import json
 
@@ -1540,11 +1508,10 @@ class ContextHealthHook:
         data = {
             "timestamp": datetime.now().isoformat(),
             "findings": structured,
-            "memory_health": None,  # Populated by weekly-maintenance job
         }
 
         try:
-            # Merge memory_health from previous run (weekly job may have written it)
+            # Keep the stored memory_health result of the retired weekly job (stored data)
             if findings_file.exists():
                 try:
                     prev = json.loads(findings_file.read_text(encoding="utf-8"))

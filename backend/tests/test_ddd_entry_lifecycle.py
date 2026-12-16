@@ -315,7 +315,6 @@ class TestReclaimDuplicateEntries:
 
     def test_exact_dup_stripped_survivor_kept(self, tmp_path):
         from core.ddd_entry_lifecycle import reclaim_duplicate_entries
-        today = date(2026, 8, 8)
         # Two plain guidelines with the SAME content_signature (identical text,
         # different attribution date). Survivor = higher ref.
         content = (
@@ -325,10 +324,7 @@ class TestReclaimDuplicateEntries:
             "- [guideline] **Cache warmup** — preload the index at boot (2026-06-01, run_bbb)\n"
             + self._meta(ref=0) + "\n"
         )
-        report = reclaim_duplicate_entries(
-            content, today, tmp_path, archive_name="T-archive.md",
-            source_path=None
-        )
+        report = reclaim_duplicate_entries(content)
         # exactly ONE non-survivor selected for reclaim (the ref=0 dup)
         assert len(report.candidates) == 1
 
@@ -337,7 +333,6 @@ class TestReclaimDuplicateEntries:
         within one section (a second identical principle carries nothing the first
         lacks); only COE Registry is excluded."""
         from core.ddd_entry_lifecycle import reclaim_duplicate_entries
-        today = date(2026, 8, 8)
         content = (
             "## Principles\n"
             "- [principle] **Verify dont infer** — read the source, not memory (2026-01-01)\n"
@@ -350,15 +345,11 @@ class TestReclaimDuplicateEntries:
             "- [pitfall] **Disk full** — 🔍 Investigating. Sessions: 2026-06-01 (2026-06-01)\n"
             + self._meta(ref=0) + "\n"
         )
-        report = reclaim_duplicate_entries(
-            content, today, tmp_path, archive_name="T-archive.md",
-            source_path=None
-        )
+        report = reclaim_duplicate_entries(content)
         assert report.candidates == ["Verify dont infer"]
 
     def test_no_dup_is_noop(self, tmp_path):
         from core.ddd_entry_lifecycle import reclaim_duplicate_entries
-        today = date(2026, 8, 8)
         content = (
             "## Guidelines\n"
             "- [guideline] **Alpha** — first distinct lesson (2026-01-01)\n"
@@ -366,8 +357,5 @@ class TestReclaimDuplicateEntries:
             "- [guideline] **Beta** — second distinct lesson (2026-01-01)\n"
             + self._meta(ref=0) + "\n"
         )
-        report = reclaim_duplicate_entries(
-            content, today, tmp_path, archive_name="T-archive.md",
-            source_path=None
-        )
+        report = reclaim_duplicate_entries(content)
         assert report.candidates == []

@@ -8,8 +8,8 @@ so the FIRST session eats the cold cost.
 What a startup warmup actually persists (Gate-1 correction, verified against
 vec_db.py:155 + session_recall.py:227): connections are opened+CLOSED per call,
 so NOT a warm connection — what survives is (a) the OS page cache of the DB
-files and (b) the function-local deferred imports (sqlite_vec native load,
-RecallEngine/KnowledgeStore/SessionRecall) populating sys.modules process-wide.
+files and (b) the function-local deferred imports (RecallEngine/KnowledgeStore/
+SessionRecall) populating sys.modules process-wide.
 Both persist across the fresh per-call connections, which is enough to remove
 the cold penalty from the first real recall.
 
@@ -44,8 +44,6 @@ def test_prewarm_recall_body_warms_only_the_two_cold_legs(main):
         assert set(kwargs.get("domains", ())) == {"session", "library"}, (
             f"must warm exactly session+library, got {kwargs.get('domains')}"
         )
-        # embed-free warmup — never a Bedrock call at startup
-        assert kwargs.get("allow_embed") is False
 
 
 def test_prewarm_recall_body_swallows_exceptions(main):

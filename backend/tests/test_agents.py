@@ -57,7 +57,7 @@ class TestDefaultAgentMaxTurns:
 
     The original bug: default-agent.json hardcoded ``max_turns: 100``, so
     ``base.get("max_turns")`` returned 100 instead of None. prompt_builder's
-    ``elif max_turns is None`` branch (which sets desktop=500 / channel=100)
+    ``if max_turns is None`` branch (which applies DEFAULT_MAX_TURNS)
     never fired, and the CLI ran every session at 100 turns. The fix deletes
     the JSON key so build_agent_config returns None → prompt_builder applies the
     correct platform default. This test locks that contract.

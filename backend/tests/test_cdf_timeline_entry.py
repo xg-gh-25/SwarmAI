@@ -312,7 +312,8 @@ def test_summary_and_supplements_are_not_written_again(tmp_path, monkeypatch):
 
     (tmp_path / ".context").mkdir()
     _write_timeline(tmp_path, [("First decision", "a"), ("Late decision", "b")])
-    anchors = summary_lane._month_anchors(tmp_path / ".context" / "TIMELINE.md", "2026-10")
+    anchors = [anchor for anchor, _text in
+               summary_lane._month_units(tmp_path / ".context" / "TIMELINE.md", "2026-10")]
     conn = sqlite3.connect(":memory:")
     conn.execute("CREATE TABLE ingestion_inbox(source_ref TEXT, payload TEXT, created_at TEXT)")
     conn.execute("INSERT INTO ingestion_inbox VALUES (?,?,?)", (

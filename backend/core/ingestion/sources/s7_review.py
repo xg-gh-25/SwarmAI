@@ -59,10 +59,9 @@ ALLOWED_KINDS = ("cognition", "reference", "event")
 # On a worker Hive the review may also leave a todo (design 2026-11-30-cdf-gaps-out-of-ddd
 # §2.2): the person's ToDos are not on the Hive, so no ToDo can be made in the session, and
 # the dispatched task ends with its last reply. Each todo cites an item of what the agent
-# itself said (that it leaves the work for later), at most TODOS_PER_SESSION per session.
-# On the host the session's own agent makes a ToDo, with the person there.
+# itself said (that it leaves the work for later). On the host the session's own agent
+# makes a ToDo, with the person there.
 WORKER_KINDS = ALLOWED_KINDS + ("todo",)
-TODOS_PER_SESSION = 2
 CORRECTIONS_SHOWN = 8   # the captured corrections closest to a new correction, for `repeats`
 EARLIER_SHOWN = 10      # this session's earlier units closest to a unit: a long session has hundreds,
                         # and all of them under every unit made the relations prompt pass 1M tokens
@@ -401,9 +400,8 @@ def _left_work(allowed: tuple[str, ...]) -> str:
     if "todo" not in allowed:
         return ("Work left for later is not recorded here: the session's activity row says "
                 "where it stopped.")
-    return (f"Work you said in the record that you leave for later is a todo, at most "
-            f"{TODOS_PER_SESSION} for this conversation: one piece of work of one project, "
-            "what is to be done and why it is not done yet, its first concrete step, citing "
+    return ("Work you said in the record that you leave for later is a todo: one piece of "
+            "work of one project, what is to be done and why it is not done yet, its first concrete step, citing "
             "the item of what you said where you left it for later. Never a release step "
             "(push, build, restart, deploy), never work you only inferred was unfinished.")
 
@@ -984,25 +982,6 @@ def _candidates(units: list[Any], workspace: Path, project: str | None,
     return out
 
 
-def _todos_recorded(session_id: str) -> int:
-    """How many todos earlier reviews of this session recorded (its inbox rows)."""
-    from core.ingestion.store import connect_ro
-    try:
-        conn = connect_ro()
-    except Exception:  # noqa: BLE001 -- unknown: none more may be left
-        logger.warning("s7_review: inbox unreadable; no todo recorded", exc_info=True)
-        return TODOS_PER_SESSION
-    try:
-        return int(conn.execute(
-            "SELECT COUNT(*) FROM ingestion_inbox WHERE source_v2='S7' AND source_ref=? "
-            "AND unit_kind='todo'", (session_id,)).fetchone()[0])
-    except sqlite3.Error:
-        logger.warning("s7_review: inbox unreadable; no todo recorded", exc_info=True)
-        return TODOS_PER_SESSION
-    finally:
-        conn.close()
-
-
 def _own_words(session_id: str, evidence: list[str]) -> bool:
     """Whether *evidence* cites an item of what the agent itself said in this session
     (a text block of its reply, ``s2_session.window_roots``), read from the record of
@@ -1024,24 +1003,19 @@ def _own_words(session_id: str, evidence: list[str]) -> bool:
         return False
 
 
-def _todos_kept(units: list[Any], result: Any, session_id: str, left: int) -> tuple[list[Any], int]:
+def _todos_kept(units: list[Any], result: Any, session_id: str) -> list[Any]:
     """*units* with only the todos a worker review may record: each citing the agent's own
-    words, at most *left* of them (the rest recorded invalid, with why); and how many may
-    still follow."""
+    words (the rest recorded invalid, with why)."""
     out = []
     for unit in units:
         if getattr(unit, "kind", "") != "todo":
             out.append(unit)
-            continue
-        if not _own_words(session_id, list(unit.evidence)):
+        elif _own_words(session_id, list(unit.evidence)):
+            out.append(unit)
+        else:
             result.invalid_units.append({"raw": unit.model_dump(mode="json"),
                                          "reason": "todo_without_own_words"})
-        elif left <= 0:
-            result.invalid_units.append({"raw": unit.model_dump(mode="json"), "reason": "todo_cap"})
-        else:
-            out.append(unit)
-            left -= 1
-    return out, left
+    return out
 
 
 def review_session(session_id: str, *, sdk_session_id: str | None, watermark: str | None,
@@ -1101,7 +1075,6 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
     calls = tool_calls(transcript)
     schema = review_schema()
     allowed = allowed_kinds()
-    todos_left = TODOS_PER_SESSION - _todos_recorded(session_id) if "todo" in allowed else 0
     from core.project_registry import list_project_names
     projects = list_project_names()
     from core.ingestion.queries import read_general_subjects
@@ -1148,7 +1121,7 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
                                                  # cites an anchor it was not shown
                                                  "reason": "evidence_not_in_index"})
                 units = [u for u in result.units if u not in bad]
-                units, todos_left = _todos_kept(units, result, session_id, todos_left)
+                units = _todos_kept(units, result, session_id)
                 if units:
                     own = _earlier_units(session_id, workspace, project)
                     shown = _candidates(units, workspace, project, own + recorded)

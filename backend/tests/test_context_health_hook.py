@@ -355,8 +355,7 @@ class TestDailyGate:
         """Deep check only runs once per calendar day."""
         with patch.object(hook, '_light_refresh'), \
              patch.object(hook, '_deep_check') as mock_deep, \
-             patch('hooks.context_health_hook.initialization_manager') as mock_init:
-            mock_init.get_cached_workspace_path.return_value = str(workspace)
+             patch.dict('os.environ', {'SWARMWS': str(workspace)}):
 
             await hook.execute(hook_context)
             assert mock_deep.call_count == 1
@@ -369,8 +368,7 @@ class TestDailyGate:
         """Deep check runs again on a new calendar day."""
         with patch.object(hook, '_light_refresh'), \
              patch.object(hook, '_deep_check') as mock_deep, \
-             patch('hooks.context_health_hook.initialization_manager') as mock_init:
-            mock_init.get_cached_workspace_path.return_value = str(workspace)
+             patch.dict('os.environ', {'SWARMWS': str(workspace)}):
 
             await hook.execute(hook_context)
             assert mock_deep.call_count == 1
@@ -407,27 +405,27 @@ class TestRecallDegradationReader:
     # AC1: getters read live counts
     def test_getters_snapshot_live_counts(self):
         import core.session_router as sr
-        sr._record_recall_degraded("recall_db_unavailable")
+        sr._record_recall_degraded("disaster_timeout")
         sr._record_ddd_inject("injected")
-        assert sr.get_recall_degraded_snapshot()["recall_db_unavailable"] == 1
+        assert sr.get_recall_degraded_snapshot()["disaster_timeout"] == 1
         assert sr.get_ddd_inject_snapshot()["injected"] == 1
 
     # AC4: getter returns a COPY (mutation doesn't leak into the live counter)
     def test_getter_returns_copy_not_live_ref(self):
         import core.session_router as sr
-        sr._record_recall_degraded("leg_failure")
+        sr._record_recall_degraded("followup_timeout")
         snap = sr.get_recall_degraded_snapshot()
-        snap["leg_failure"] = 999
-        assert sr._recall_degraded_count["leg_failure"] == 1  # live unchanged
+        snap["followup_timeout"] = 999
+        assert sr._recall_degraded_count["followup_timeout"] == 1  # live unchanged
 
     # AC2: true-failure aggregation excludes informational no-match keys
     def test_true_failure_excludes_informational(self):
         import core.session_router as sr
-        sr._record_recall_degraded("recall_db_unavailable")  # failure
+        sr._record_recall_degraded("followup_timeout")       # failure
         sr._record_recall_degraded("disaster_timeout")       # failure
-        sr._record_recall_degraded("exception:ValueError")   # failure (prefix)
+        sr._record_recall_degraded("unified_exception:ValueError")   # failure (prefix)
         sr._record_recall_degraded("empty_with_keywords")    # INFORMATIONAL
-        sr._record_recall_degraded("unified_empty_fallback_legacy")  # INFORMATIONAL
+        sr._record_recall_degraded("budget_stopped")         # INFORMATIONAL
         assert sr.recall_true_failure_total() == 3  # only the 3 real failures
         # ddd side
         sr._record_ddd_inject("declined:disaster_timeout")   # failure
@@ -440,9 +438,9 @@ class TestRecallDegradationReader:
     # AC3: a true failure surfaces a finding; only-informational surfaces none
     def test_deep_check_finding_on_true_failure(self, hook):
         import core.session_router as sr
-        sr._record_recall_degraded("recall_db_unavailable")
+        sr._record_recall_degraded("disaster_timeout")
         findings = hook._check_recall_degradation()
-        assert any("RECALL DEGRADED" in f and "recall_db_unavailable" in f for f in findings)
+        assert any("RECALL DEGRADED" in f and "disaster_timeout" in f for f in findings)
 
     def test_no_finding_when_only_informational(self, hook):
         import core.session_router as sr
@@ -487,10 +485,9 @@ class TestRecallDegradationReader:
     def test_all_known_reasons_no_unclassified_line(self, hook):
         import core.session_router as sr
         # every string a current writer actually emits — none should be 'unclassified'
-        for r in ("recall_db_unavailable", "leg_failure", "disaster_timeout",
-                  "exception:ValueError", "inject_exception:OSError",
-                  "unified_exception:KeyError", "empty_with_keywords",
-                  "unified_empty_fallback_legacy"):
+        for r in ("followup_timeout", "disaster_timeout",
+                  "inject_exception:OSError", "unified_exception:KeyError",
+                  "empty_with_keywords", "budget_stopped"):
             sr._record_recall_degraded(r)
         for o in ("injected", "declined:disaster_timeout", "declined:exception:X",
                   "declined:no_ddd_hits", "declined:no_projects",

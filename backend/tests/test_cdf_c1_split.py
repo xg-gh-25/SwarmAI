@@ -10,14 +10,9 @@ Questions:
   entry is external; with the store unreadable a CDF entry is inferred.
 - v8 → v9: a backup is taken and checked before the evidence_roots rebuild; rows are
   kept; ``inferred`` is accepted; ``unit_basis`` exists.
-- the one-time unmark: an entry marked only because it was rerouted loses the mark and
-  is registered inferred; one citing external content keeps it; an entry citing a
-  now-inferred entry follows on the next round (fixed point); a second run changes
-  nothing.
 """
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -142,49 +137,3 @@ def test_a_v8_store_is_backed_up_then_migrated_to_v9(tmp_path, monkeypatch):
         assert check.execute("SELECT root_id FROM evidence_roots").fetchall() == [("r1",)]
     finally:
         check.close()
-
-
-def _candidate(conn, cand, lineage):
-    conn.execute("INSERT INTO ingestion_inbox(id,idem_key,source,source_ref,lane,payload,payload_schema,"
-                 "content_hash,envelope,project_snapshot,created_at) VALUES(?,?,'S7','s','immediate','{}',"
-                 "'v','h',?,'{}','now')", (cand, cand, json.dumps({"lineage_root_ids": lineage})))
-
-
-def test_the_one_time_unmark_reaches_a_fixed_point(cdf_env):
-    from core.ingestion.api_v2 import register_root
-    from core.ingestion.store import connect_rw
-    from core.ingestion.writer import ensure_baseline
-    from scripts import cdf_unmark_inferred as mig
-    path = cdf_env["ddd"] / "TECH.md"
-    if "## Conventions" not in path.read_text(encoding="utf-8"):
-        path.write_text("# Tech\n\n## Conventions\n", encoding="utf-8")
-    _ddd_entry(cdf_env, "Rerouted rule", "cand-1111", marked=True)
-    _ddd_entry(cdf_env, "Web rule", "cand-2222", marked=True)
-    _ddd_entry(cdf_env, "Follower rule", "cand-3333", marked=True)
-    ensure_baseline()
-    user = register_root("user_message", "s:input:1", "the rule", "user")
-    web = register_root("web_document", "https://example.com/w", "page", "external")
-    conn = connect_rw()
-    try:
-        # the follower cites the rerouted entry's root, external while it is marked
-        rerouted_root = conn.execute("SELECT root_id FROM evidence_roots WHERE root_kind='corpus_unit' "
-                                     "AND locator LIKE '%#cand:cand-1111.unit'").fetchone()[0]
-        _candidate(conn, "cand-1111", [user])
-        _candidate(conn, "cand-2222", [web])
-        _candidate(conn, "cand-3333", [rerouted_root])
-        conn.commit()
-    finally:
-        conn.close()
-    assert mig.run(cdf_env["workspace"], apply=False) == {"unmark": 2, "stay_external": 1, "applied": False}
-    got = mig.run(cdf_env["workspace"], apply=True)
-    assert (got["unmark"], got["stay_external"], got["files"]) == (2, 1, 1)
-    text = path.read_text(encoding="utf-8")
-    for title, marked in [("Rerouted rule", False), ("Follower rule", False), ("Web rule", True)]:
-        block = text[text.index(title):].split("\n", 2)[1]
-        assert ("taint:external" in block) is marked, (title, block)
-    units = {u["identity"]: u["trust"] for u in ensure_baseline()["files"]["Projects/P/2-understanding/TECH.md"]["units"]}
-    assert units["cand:cand-1111.unit"] == units["cand:cand-3333.unit"] == "inferred"
-    assert units["cand:cand-2222.unit"] == "external"
-    before = path.read_bytes()
-    again = mig.run(cdf_env["workspace"], apply=True)
-    assert (again["unmark"], again["files"]) == (0, 0) and path.read_bytes() == before

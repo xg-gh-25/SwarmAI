@@ -108,8 +108,8 @@ def _entry_recall(negative: bool = False) -> int:
     surface a query-matching entry sitting at the BOTTOM of a large section,
     instead of returning the section body front-truncated at RECALL_MAX_TOKENS
     (which drops the matching entry). Drives the REAL recall_context +
-    _slice_section_entries on a live string with allow_embed=False — so it also
-    proves the no-embed / keyword-only path is no longer dead. Nothing under test
+    _slice_section_entries on a live string — so it also proves the keyword-only
+    path is live. Nothing under test
     is mocked (GUI26 prompt-source = answer-source).
 
     POSITIVE: the bottom entry's unique marker MUST appear in content, the result
@@ -127,7 +127,7 @@ def _entry_recall(negative: bool = False) -> int:
     mem = _entry_recall_fixture()
     res = recall_context(
         "MEMORY.md", f"{_ENTRY_MARKER} desktop channel 800K token limit",
-        memory_content=mem, allow_embed=False,
+        memory_content=mem,
     )
     marker_present = _ENTRY_MARKER in res.content
     within_budget = (
@@ -179,7 +179,8 @@ def _resume_fill(negative: bool = False) -> int:
          scale with budget).
       2. LEAN: a trivial 2-msg session stays small at 1M budget (does not
          balloon to the generous cap).
-      3. CLAMP: output never exceeds token_budget*4 chars (the hard backstop).
+      3. BUDGET: output never exceeds token_budget*4 chars (whole units left
+         out and named, never cut).
 
     negative=True (teeth, mirrors _recall_budget): demand the OLD hard-coded-caps
     invariant — "a 10x-larger budget does NOT grow the fill." That is TRUE on a
@@ -232,7 +233,7 @@ def _resume_fill(negative: bool = False) -> int:
     # The elastic delta must be meaningful, not a rounding sliver.
     grew = big > small + 1000
     lean = trivial < 20_000
-    # Hard clamp: 128K model → 20K token budget → 80K char ceiling.
+    # Budget: 128K model → 20K token budget → 80K char ceiling.
     clamp_budget, _, _ = ci._compute_resume_budget(128_000)
     clamped_ok = small <= clamp_budget * 4
 
@@ -256,7 +257,7 @@ def _resume_fill(negative: bool = False) -> int:
 # NOTE: the vector/semantic scenarios (synonym_guard, stale_index, missing_vector,
 # knowledge_live, recall_budget) were REMOVED with their golden cases (retired via
 # s_golden-case) when the pure-filesystem recall design (run_e9b8507e, 2026-06-28)
-# deleted the vector/Titan leg. Recall is keyword/FTS5/graph only — these remaining
+# deleted the vector/Titan leg. Recall is keyword/FTS5 only — these remaining
 # scenarios exercise the surviving deterministic paths.
 _SCENARIOS = {
     "codeintel_live": _codeintel_live,

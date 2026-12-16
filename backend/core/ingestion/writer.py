@@ -4,7 +4,7 @@
   routed to store TODO becomes a ToDo instead (``_apply_todo``: its plan records the
   intent, then the ToDo it made).
 - ``recover`` resumes plans from postconditions and abandons stale plans.
-- ``ensure_baseline`` and ``detect_out_of_band`` preserve baseline sovereignty.
+- ``ensure_baseline`` preserves baseline sovereignty.
 """
 
 from __future__ import annotations
@@ -1813,30 +1813,3 @@ def _apply_baseline_patch(patch: Mapping[str, Any], *, conn: sqlite3.Connection 
     path.parent.mkdir(parents=True, exist_ok=True)
     with md_lock(path, blocking=True):
         _apply_baseline_patch_unlocked(patch, conn=conn)
-
-
-def detect_out_of_band(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Observe unknown corpus changes without ever revising the baseline."""
-    baseline = ensure_baseline(conn=conn)
-    known_files = baseline["files"]
-    current = {_relative(path): _manifest_entry(path) for path in iter_governed_files()}
-    known_candidates = {row[0] for row in conn.execute(
-        "SELECT unit_id FROM ingestion_writes WHERE op_kind='ingestion_unit' AND step='done' AND unit_id IS NOT NULL"
-    )}
-    findings: list[dict[str, Any]] = []
-    for path_value in sorted(set(known_files) | set(current)):
-        old = known_files.get(path_value, {"units": []})
-        new = current.get(path_value, {"units": []})
-        baseline_hashes = {unit["byte_hash"] for unit in old.get("units", [])}
-        unknown = [unit for unit in new.get("units", [])
-                   if unit["byte_hash"] not in baseline_hashes
-                   and not (str(unit.get("identity", "")).startswith("cand:")
-                            and str(unit["identity"])[5:] in known_candidates)]
-        missing = [unit for unit in old.get("units", [])
-                   if unit["byte_hash"] not in {item["byte_hash"] for item in new.get("units", [])}]
-        if unknown or missing:
-            detail = {"target_path": path_value, "unknown": unknown, "missing": missing}
-            _event(conn, "writer_unknown", detail)
-            findings.append(detail)
-    conn.commit()
-    return findings

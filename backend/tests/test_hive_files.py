@@ -75,10 +75,8 @@ def test_what_is_never_sealed(hive_ws, tmp_path, monkeypatch):
     link.symlink_to(outside)
     (hive_ws / "linked").symlink_to(tmp_path / "outside", target_is_directory=True)
     paths = [str(link), outside, str(hive_ws / "linked" / "secret.md"),
-             _write(hive_ws / "Hive" / "repos" / "x.md"), _write(hive_ws / ".env", "KEY=1"),
-             _write(hive_ws / "big.md", "x" * 50)]
+             _write(hive_ws / "Hive" / "repos" / "x.md"), _write(hive_ws / ".env", "KEY=1")]
     _write(hive_ws / "secret.md", "inside")   # same name, a different file: never taken for the outside one
-    monkeypatch.setitem(hr.MAX_BYTES, "file", 10)
     hr.seal_turn(hive_ws, SID, _rows_listing(*paths))
     assert _files(hive_ws) == []
     with pytest.raises(ValueError):
@@ -181,13 +179,17 @@ def test_a_brain_no_longer_here_is_never_made_the_file_goes_to_general(host, hiv
 def test_a_file_over_the_kept_budget_never_stops_the_pull(host, hive_ws, tmp_path, monkeypatch):
     from core import hive_records as hr
     _host_ws(tmp_path, monkeypatch)
-    hr.seal_turn(hive_ws, SID, _rows_listing(_write(hive_ws / "big.md", "x" * 5000)))
+    big = _write(hive_ws / "big.md", "x" * 5000)
+    hr.seal_turn(hive_ws, SID, _rows_listing(big))
     hr.seal_end(hive_ws, SID, "done")
     monkeypatch.setattr(hr, "MAX_KEPT_BYTES", 3000)
     got = asyncio.run(hr.pull(ROW, {"id": "h"}))
     assert got["error"] is None and got["closed"]                   # the close after it is kept
     (f,) = [e for e in hr.local_entries(DID) if e["kind"] == "file"]
     assert f["skipped"] == "record_too_large"
+    # and the person is told why it did not come (no bytes came, so it never counts as back)
+    from core import hive_files
+    assert hive_files.not_sealed(DID) == {big: "too_large"}
 
 
 def test_returned_files_are_not_knowledge(tmp_path):
@@ -274,11 +276,9 @@ def test_seal_turn_records_why_each_listed_file_was_not_sealed(hive_ws, tmp_path
     via_link = str(out / "linked" / "x.md")
     fifo = out / "pipe.md"
     os.mkfifo(fifo)
-    monkeypatch.setitem(hr.MAX_BYTES, "file", 20)
     want = {scratch: "gone", in_gone_dir: "gone", str(link): "link", str(dangling): "link",
             via_link: "link", str(fifo): "not_regular", outside: "outside",
-            _write(hive_ws / "Hive" / "repos" / "x.md"): "hive", _write(hive_ws / ".env", "KEY=1"): "secret",
-            _write(out / "big.md", "x" * 50): "too_large"}
+            _write(hive_ws / "Hive" / "repos" / "x.md"): "hive", _write(hive_ws / ".env", "KEY=1"): "secret"}
     hr.seal_turn(hive_ws, SID, _rows_listing(report, *want))
     (body,) = _turn_bodies(hive_ws)
     assert {x["listed"]: x["why"] for x in body["not_sealed"]} == want
@@ -300,20 +300,20 @@ def test_the_host_keeps_why_a_listed_file_did_not_come(host, hive_ws, tmp_path, 
     _host_ws(tmp_path, monkeypatch)
     out = hive_ws / "Outputs" / "so_aaaaaaaaaaaa"
     report = _write(out / "report.md", "# the report")
-    scratch, big = str(out / "scratch.md"), _write(out / "big.md", "x" * 50)
-    monkeypatch.setitem(hr.MAX_BYTES, "file", 20)
+    scratch, big = str(out / "scratch.md"), str(out / "big.md")
+    os.symlink(_write(tmp_path / "outside" / "big.md", "not here"), big)   # a link: not sealed
     hr.seal_turn(hive_ws, SID, _rows_listing(report, scratch, big))
     assert hive_files.not_sealed(DID) == {}                              # nothing pulled yet
     got = asyncio.run(hr.pull(ROW, {"id": "h"}))
     assert got["error"] is None
     assert [e["seq"] for e in hr.local_entries(DID)] == [e["seq"] for e in hr.entries(hive_ws, SID)["entries"]]
     assert [r["id"] for r in hr.turn_rows(DID)[0]] == [r["id"] for r in _rows_listing(report)]
-    assert hive_files.not_sealed(DID) == {scratch: "gone", big: "too_large"}
+    assert hive_files.not_sealed(DID) == {scratch: "gone", big: "link"}
     result = {"work": {"files": [{"path": p, "abs": p} for p in (report, scratch, big)]}}
     swarm_out_results.attach_local(result, hive_files.placed(DID), hive_files.not_sealed(DID))
     files = result["work"]["files"]
     assert files[0].get("local") and "not_sealed" not in files[0]
-    assert files[1]["not_sealed"] == "gone" and files[2]["not_sealed"] == "too_large"
+    assert files[1]["not_sealed"] == "gone" and files[2]["not_sealed"] == "link"
     # a later turn: the scratch file is written and comes back, the big one was deleted
     _write(out / "scratch.md", "now here")
     os.remove(big)
@@ -359,14 +359,14 @@ def test_a_newer_reason_outranks_an_older_copy_and_paths_match_in_either_form(ho
     hr.seal_turn(hive_ws, SID, _rows_listing(report))
     asyncio.run(hr.pull(ROW, {"id": "h"}))
     assert hive_files.placed(DID)[0]["local"]
-    monkeypatch.setitem(hr.MAX_BYTES, "file", 20)
-    _write(out / "report.md", "x" * 50)                                 # rewritten past the cap
+    os.remove(report)                                                   # replaced by a link
+    os.symlink(_write(tmp_path / "outside" / "report.md", "v2 elsewhere"), report)
     hr.seal_turn(hive_ws, SID, _rows_listing(report, i="b"))
     asyncio.run(hr.pull(ROW, {"id": "h"}))
-    assert hive_files.not_sealed(DID) == {report: "too_large"}
+    assert hive_files.not_sealed(DID) == {report: "link"}
     result = {"work": {"files": [{"path": report, "abs": report}]}}
     swarm_out_results.attach_local(result, hive_files.placed(DID), hive_files.not_sealed(DID))
-    assert result["work"]["files"][0] == {"path": report, "abs": report, "not_sealed": "too_large"}
+    assert result["work"]["files"][0] == {"path": report, "abs": report, "not_sealed": "link"}
     # gone under the configured name, sealed under the link-resolved one: it came back
     other = "/elsewhere/ws/Outputs/so_aaaaaaaaaaaa/moved.md"
     hr.append(hive_ws, SID, "turn", data=json.dumps({"rows": [], "not_sealed": [
@@ -389,3 +389,32 @@ def test_a_newer_reason_outranks_an_older_copy_and_paths_match_in_either_form(ho
     late.with_name("away").rename(late)
     hive_files.note_not_sealed(d)
     assert hive_files.not_sealed(DID)["/ws/Outputs/late.md"] == "gone"
+
+
+def test_a_deliverable_past_the_old_20_mib_cap_comes_back_whole(hive_ws):
+    """Question: is a deliverable bigger than the old 20 MiB per-file cap sealed whole
+    (decisions 2026-12-16 §4: the cap kept real deliverables from coming back)? Its only
+    bound is what the host keeps of a run (MAX_KEPT_BYTES)."""
+    from core import hive_records as hr
+    out = hive_ws / "Outputs" / "so_aaaaaaaaaaaa"
+    out.mkdir(parents=True, exist_ok=True)
+    big = out / "video.mp4"
+    with open(big, "wb") as f:
+        f.truncate(21 * 1024 * 1024)
+    hr.seal_turn(hive_ws, SID, _rows_listing(str(big)))
+    (f,) = _files(hive_ws)
+    assert f["path"] == "Outputs/so_aaaaaaaaaaaa/video.mp4" and f["size"] == 21 * 1024 * 1024
+    assert hr._valid_entry({**f, "seq": f["seq"]}, f["seq"]) is None      # the host takes it
+
+
+def test_a_deliverable_the_host_could_never_keep_is_named_not_sent(hive_ws, monkeypatch):
+    """Question: is a file larger than what the host keeps of a run left unsealed with the
+    reason ``too_large`` (never cut, never shipped only to be dropped)?"""
+    from core import hive_records as hr
+    out = hive_ws / "Outputs" / "so_aaaaaaaaaaaa"
+    big = _write(out / "big.md", "x" * 50)
+    monkeypatch.setitem(hr.MAX_BYTES, "file", 20)
+    hr.seal_turn(hive_ws, SID, _rows_listing(big))
+    assert _files(hive_ws) == []
+    (body,) = _turn_bodies(hive_ws)
+    assert {x["listed"]: x["why"] for x in body["not_sealed"]} == {big: "too_large"}

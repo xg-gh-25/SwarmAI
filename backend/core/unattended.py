@@ -35,8 +35,7 @@ What a session may do is set here, from three arguments, and enforced by the CLI
   restart too: the mark is also a file, ``seal``), so nothing derived from it reaches
   DailyActivity or Cognitive Distillation.
 
-Every unattended session skips the desktop prewarm pool (``session_router``), gets no
-UI tool and no MCP, and a skill is never enabled.
+Every unattended session gets no UI tool and no MCP, and a skill is never enabled.
 
 It runs on the backend's main event loop, through ``session_registry.session_router``:
 a process where that router was never initialized (the job scheduler, a script) is

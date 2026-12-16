@@ -81,13 +81,6 @@ class ObservationRing:
         completed = [o for o in self._ring if o.completed]
         return [self._to_dict(o) for o in completed[-last_n:]]
 
-    def last_completed(self) -> Observation | None:
-        """Most recent completed observation (for DDD event check)."""
-        for obs in reversed(self._ring):
-            if obs.completed:
-                return obs
-        return None
-
     def all_completed(self) -> list[Observation]:
         """All completed observations (for future pattern mining)."""
         return [o for o in self._ring if o.completed]

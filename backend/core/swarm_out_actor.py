@@ -71,7 +71,7 @@ speed bump against the agent's own mistakes, not a boundary (ops-registry design
 the agent and the daemon share an OS user.
 
 Public: ``Actor``, ``actor``, ``MAX_AGENT_RERUNS``, ``check``, ``row_blocker``,
-``record``, ``record_wait_answer``, ``reserve_rerun``, ``release_rerun``, ``agent_reruns``,
+``record``, ``record_wait_answer``, ``reserve_rerun``, ``release_rerun``,
 ``discard_blocker``, ``land_blocker``, ``files_blocker``, ``adopt_blocker``, ``adopt``,
 ``hand_over`` (a session's open plans move with its runs; an adopted run's plan moves
 only when its owner session is gone: core/swarm_out_plans ``adopt_plan``).
@@ -440,16 +440,6 @@ def host_answers(dispatch_id: str) -> list[dict[str, Any]]:
 def _counted(cmds: list) -> int:
     return sum(1 for c in cmds if isinstance(c, dict) and c.get("command") == "rerun"
                and c.get("failed") is not True)
-
-
-def agent_reruns(dispatch_id: str) -> int:
-    from core import swarm_out_settle
-    try:
-        rec = swarm_out_settle.load(dispatch_id)
-    except swarm_out_settle.SettleError:
-        return 0
-    cmds = rec.get("commands") if isinstance(rec.get("commands"), list) else []
-    return _counted([c for c in cmds if isinstance(c, dict) and c.get("by", "agent") == "agent"])
 
 
 def reserve_rerun(dispatch_id: str, a: Actor) -> Optional[str]:

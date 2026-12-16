@@ -17,7 +17,7 @@ The single output is `collect()` → `AttentionResult` (items + counts), consume
 
 Two tiers (design §2 — "does the user NOT-acting break something?"):
     - BLOCKING : work is STOPPED, nothing moves without the user
-                 (L2 escalation · paused pipeline `pause_kind=="decision"` · circuit-broken job)
+                 (L2 escalation · paused pipeline `pause_kind=="decision"` · a job failing run after run)
     - REVIEW   : nothing is stopped; the item waits until it is decided (governance ·
                  a staged context change). An L1 consult is no item: it goes ahead on its own.
 
@@ -71,12 +71,13 @@ from config import get_app_data_dir
 
 logger = logging.getLogger(__name__)
 
-# Circuit-breaker threshold — a job enters BLOCKING only when it has failed this
-# many times in a row (matches jobs.scheduler check_circuit_breaker at
-# _FAILURE_ALERT_THRESHOLD=3). This is a FILTER TIGHTENING vs the old frontend
-# behaviour (`consecutive_failures > 0`): transient one-off failures self-heal on
-# the next scheduled run and are NOT the user's problem — only a broken streak is.
-_JOB_CIRCUIT_BREAKER_THRESHOLD = 3
+# Failure-streak threshold — a job enters BLOCKING only when it has failed this
+# many times in a row (matches jobs.executor _FAILURE_ALERT_THRESHOLD=3). The job
+# keeps running at its schedule; the item stays until a run succeeds. This is a
+# FILTER TIGHTENING vs the old frontend behaviour (`consecutive_failures > 0`):
+# transient one-off failures self-heal on the next scheduled run and are NOT the
+# user's problem — only a broken streak is.
+_JOB_FAILURE_STREAK_THRESHOLD = 3
 
 # R3 闭环 dispatch: a fresh result of a DDD-owned job surfaces as REVIEW for this many
 # hours, then ages out (the window IS the state — no read-marker file, keeps collect()
@@ -233,7 +234,7 @@ _TEXT_EN = {
     "run_title_idle": "A pipeline run is active but nobody is driving it",
     "run_title_abandoned": "A pipeline run was dropped before it landed",
     # scheduled jobs
-    "job_title_failing": "A scheduled job keeps failing and was paused",
+    "job_title_failing": "A scheduled job keeps failing",
     "job_summary_failing": "{name} · failed {n} runs in a row",
     "job_title_auth": "A scheduled job can't sign in",
     "job_summary_auth": "{name} · sign-in failed {n} times in a row",
@@ -429,7 +430,7 @@ _TEXT_ZH = {
     "run_title_worktree": "一个 Pipeline 运行没能建好工作副本",
     "run_title_idle": "一个 Pipeline 运行还开着，但没有会话在推进",
     "run_title_abandoned": "一个 Pipeline 运行没落地就被放弃了",
-    "job_title_failing": "一个定时任务连续失败，已暂停",
+    "job_title_failing": "一个定时任务连续失败",
     "job_summary_failing": "{name} · 连续 {n} 次运行失败",
     "job_title_auth": "一个定时任务登录不上",
     "job_summary_auth": "{name} · 连续 {n} 次登录失败",
@@ -931,7 +932,8 @@ def _run_decision(run_id: str) -> dict[str, Any]:
 def _collect_jobs() -> list[AttentionItem]:
     """Broken jobs → BLOCKING. Two classes, both gated on a >=threshold STREAK:
 
-    1. Circuit-broken (consecutive_failures) — a real job bug that stopped it.
+    1. Failing run after run (consecutive_failures) — a real job bug; the job keeps
+       running at its schedule and the item stays until a run succeeds.
     2. Persistently auth-failing (consecutive_auth_failures) — auth failures
        self-heal + auto-retry (so a blip does NOT surface), but a PERSISTENT one
        (revoked IdC, wrong region) would otherwise retry invisibly forever with
@@ -953,7 +955,7 @@ def _collect_jobs() -> list[AttentionItem]:
             fails = js.consecutive_failures or 0
             auth_fails = getattr(js, "consecutive_auth_failures", 0) or 0
 
-            if fails >= _JOB_CIRCUIT_BREAKER_THRESHOLD:
+            if fails >= _JOB_FAILURE_STREAK_THRESHOLD:
                 items.append(AttentionItem(
                     id=f"job:{job_id}",
                     source="job",
@@ -965,10 +967,10 @@ def _collect_jobs() -> list[AttentionItem]:
                     since=_iso(getattr(js, "last_run", None)),
                     dispatch={
                         "message": _prompt(
-                            (f"The scheduled job \u201c{name}\u201d failed {fails} runs in a row, so "
-                             "SwarmAI stopped running it. Find out why and fix the cause, run it once "
-                             "to confirm the fix, and resume it. Then tell me in two plain lines what "
-                             "was wrong and what you changed."),
+                            (f"The scheduled job \u201c{name}\u201d failed {fails} runs in a row. It "
+                             "keeps running at its schedule, and this item stays until a run succeeds. "
+                             "Find out why and fix the cause, and run it once to confirm the fix. Then "
+                             "tell me in two plain lines what was wrong and what you changed."),
                             [("Last recorded error (raw)", _one_line(js.last_error or "", 400))],
                             [f"job {job_id}"],
                         ),
@@ -976,7 +978,7 @@ def _collect_jobs() -> list[AttentionItem]:
                                     "consecutive_failures": fails},
                     },
                 ))
-            elif auth_fails >= _JOB_CIRCUIT_BREAKER_THRESHOLD:
+            elif auth_fails >= _JOB_FAILURE_STREAK_THRESHOLD:
                 # Persistent auth failure — not a job bug, an auth problem the user
                 # must fix (re-login / refresh SSO IdC). Distinct id + wording so it
                 # doesn't read as a code failure.
@@ -1194,7 +1196,7 @@ def _collect_job_digests(workspace_root: Path) -> list[AttentionItem]:
     Which jobs qualify comes only from the DDD job registry (each DDD's bindings.yaml
     `kind: job`, indexed in .context/ddd_job_registry.json); no job-name pattern and
     no project name (usable-by-anyone P7; this was GitHub_Community-only). Distinct
-    from _collect_jobs (circuit-BROKEN jobs as BLOCKING).
+    from _collect_jobs (jobs failing run after run, as BLOCKING).
 
     Time-windowed + read-only (design constraint: collect() never writes disk): a
     digest surfaces for _DIGEST_FRESH_HOURS then ages out on its own — no marker

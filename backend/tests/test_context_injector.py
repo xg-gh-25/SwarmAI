@@ -5,7 +5,7 @@ Covers:
 - _summarize_tool_blocks: tool_use extraction
 - _format_message: text-only, tool-only, mixed, empty
 - _filter_tool_only_messages: filtering logic
-- _apply_token_budget: O(n) truncation, edge cases
+- _apply_token_budget: oldest whole messages dropped, edge cases
 - _assemble_context: header, preamble, truncation note
 """
 
@@ -96,7 +96,7 @@ class TestComputeLayerCaps:
     def test_returns_all_layer_keys(self):
         caps = _compute_layer_caps(150_000)
         for key in ("recent_chars", "tool_results_chars",
-                    "conclusions_chars", "directives_chars", "tool_item_trunc"):
+                    "conclusions_chars", "directives_chars"):
             assert key in caps, f"missing layer cap: {key}"
 
     def test_monotonic_in_budget(self):
@@ -112,7 +112,7 @@ class TestComputeLayerCaps:
 
     def test_shares_leave_checkpoint_headroom(self):
         """Trimmable layer shares must sum to < 100% of budget so the
-        untrimmable checkpoint + uncommitted have room (Gate-1 finding 2)."""
+        checkpoint (never left out) + uncommitted have room (Gate-1 finding 2)."""
         caps = _compute_layer_caps(150_000)
         budget_chars = 150_000 * 4
         trimmable = (caps["recent_chars"] + caps["tool_results_chars"]
@@ -120,17 +120,6 @@ class TestComputeLayerCaps:
         assert trimmable < budget_chars, "no headroom for checkpoint"
         # headroom should be a meaningful fraction (≥10%), not a sliver
         assert (budget_chars - trimmable) >= 0.10 * budget_chars
-
-    def test_tool_item_trunc_has_floor(self):
-        """Per-item truncation floor = 300 (today's value) — never regress
-        below it even on a tiny budget (Gate-1 finding 3: per-item floor)."""
-        assert _compute_layer_caps(32_000)["tool_item_trunc"] >= 300
-        assert _compute_layer_caps(150_000)["tool_item_trunc"] >= 300
-
-    def test_tool_item_trunc_scales_up_with_budget(self):
-        """A large budget allows keeping more than 300 chars per tool summary."""
-        assert (_compute_layer_caps(150_000)["tool_item_trunc"]
-                > _compute_layer_caps(32_000)["tool_item_trunc"])
 
 
 # ── _compact_tool_args ─────────────────────────────────────────────
@@ -422,7 +411,7 @@ class TestAssembleContext:
         assert "truncated to fit" not in result
 
 
-# ── _find_last_user_text (expanded cap) ──────────────────────────────
+# ── _find_last_user_text ──────────────────────────────
 
 
 class TestFindLastUserText:
@@ -434,11 +423,10 @@ class TestFindLastUserText:
         ]
         assert _find_last_user_text(msgs) == "second"
 
-    def test_caps_at_4000_chars(self):
+    def test_a_long_request_is_whole(self):
         long_text = "x" * 5000
         msgs = [{"role": "user", "content": [{"type": "text", "text": long_text}]}]
-        result = _find_last_user_text(msgs)
-        assert len(result) == 4000
+        assert _find_last_user_text(msgs) == long_text
 
     def test_returns_empty_on_no_user_messages(self):
         msgs = [{"role": "assistant", "content": [{"type": "text", "text": "hi"}]}]
@@ -467,11 +455,19 @@ class TestExtractAssistantConclusions:
         assert len(result) == 1
         assert "real conclusion" in result[0]
 
-    def test_caps_each_at_1500_chars(self):
+    def test_a_long_block_is_whole(self):
         long_text = "y" * 3000
         msgs = [{"role": "assistant", "content": [{"type": "text", "text": long_text}]}]
         result = _extract_assistant_conclusions(msgs)
-        assert len(result[0]) == 1500
+        assert result == [long_text]
+
+    def test_budget_takes_whole_blocks_newest_first_and_counts_the_rest(self):
+        msgs = [{"role": "assistant", "content": [{"type": "text", "text": f"{i}" * 100}]}
+                for i in range(5)]
+        left_out: list[int] = []
+        result = _extract_assistant_conclusions(msgs, char_budget=250, not_shown=left_out)
+        assert result == ["3" * 100, "4" * 100]   # whole, newest, chronological
+        assert left_out == [100, 100, 100]
 
     def test_empty_messages(self):
         assert _extract_assistant_conclusions([]) == []
@@ -656,7 +652,7 @@ class TestExtractKeyToolResults:
         result = _extract_key_tool_results(msgs, max_results=5)
         assert result.count("→") <= 5
 
-    def test_caps_long_summaries(self):
+    def test_a_long_summary_is_whole(self):
         long_summary = "Reading " + "x" * 500
         msgs = [
             {"role": "assistant", "content": [
@@ -665,8 +661,21 @@ class TestExtractKeyToolResults:
             ]},
         ]
         result = _extract_key_tool_results(msgs, max_results=1)
-        assert "..." in result
-        assert len(result) < 500  # 300 char cap + header
+        assert long_summary in result
+
+    def test_budget_names_the_summaries_left_out(self):
+        msgs = []
+        for i in range(6):
+            msgs.append({"role": "assistant", "content": [
+                {"type": "tool_use", "id": f"t{i}", "name": "Grep", "input": {},
+                 "summary": f"Searching for pattern_{i} " + "q" * 60},
+            ]})
+        result = _extract_key_tool_results(msgs, char_budget=250)
+        assert "pattern_5" in result and "pattern_0" not in result
+        assert "earlier tool actions not shown here" in result
+        for i in range(6):   # every summary shown is whole
+            if f"pattern_{i}" in result:
+                assert f"pattern_{i} " + "q" * 60 in result
 
 
 # ── _format_recent_turns (expanded) ──────────────────────────────────
@@ -683,7 +692,7 @@ class TestFormatRecentTurnsExpanded:
         # Should not include very old turns
         assert "question 0" not in result
 
-    def test_4k_char_cap_per_message(self):
+    def test_a_long_message_is_whole(self):
         long_answer = "z" * 6000
         msgs = [
             {"role": "user", "content": [{"type": "text", "text": "ask"}]},
@@ -691,9 +700,18 @@ class TestFormatRecentTurnsExpanded:
             {"role": "user", "content": [{"type": "text", "text": "follow up"}]},
         ]
         result = _format_recent_turns(msgs)
-        # The long answer should be truncated
-        assert "z" * 4000 not in result
-        assert "..." in result
+        assert long_answer in result
+
+    def test_a_message_that_does_not_fit_is_left_out_whole_and_counted(self):
+        msgs = [
+            {"role": "user", "content": [{"type": "text", "text": "old " + "a" * 500}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "b" * 500}]},
+            {"role": "user", "content": [{"type": "text", "text": "newest"}]},
+        ]
+        result = _format_recent_turns(msgs, recent_chars=300)
+        assert "User: newest" in result
+        assert "b" * 10 not in result and "a" * 10 not in result
+        assert "(2 earlier messages not shown here" in result
 
 
 # ── _trim_to_budget ──────────────────────────────────────────────────
@@ -711,20 +729,21 @@ class TestTrimToBudget:
         assert result["tool_results"] == "short results"
         assert result["recent_turns"] == "short turns"
 
-    def test_trims_tool_results_first(self):
+    def test_leaves_tool_results_out_first(self):
         sections = {
             "checkpoint": "important " * 100,
             "conclusions": "critical " * 100,
-            "tool_results": "expendable " * 5000,  # ~20K tokens
-            "recent_turns": "conversation " * 5000,  # ~20K tokens
+            "tool_results": "expendable " * 5000,  # ~14K tokens
+            "recent_turns": "conversation " * 1000,  # ~3K tokens
         }
         result = _trim_to_budget(sections, token_budget=5_000)
-        # Tool results trimmed first (lowest priority)
-        assert len(result.get("tool_results", "")) < len(sections["tool_results"])
-        # Checkpoint never trimmed
+        # Tool results go first (lowest priority), whole; the rest stay whole
+        assert result["tool_results"] == ""
+        assert result["recent_turns"] == sections["recent_turns"]
+        # Checkpoint never left out
         assert result["checkpoint"] == sections["checkpoint"]
 
-    def test_trims_uncommitted_before_conclusions(self):
+    def test_leaves_uncommitted_out_before_conclusions(self):
         """Gate-1 finding 2: uncommitted is in the trim view and goes
         before conclusions (more disposable), after recent_turns."""
         sections = {
@@ -734,14 +753,19 @@ class TestTrimToBudget:
             "recent_turns": "turns " * 2000,     # 12000 chars
             "uncommitted": "diff " * 2000,       # 10000 chars
         }
-        # Budget tight enough that trimming tool_results + recent_turns is NOT
-        # enough — the trimmer must reach into uncommitted (4th in order) while
-        # leaving conclusions (5th, last) untouched.
+        # Budget tight enough that leaving out tool_results + recent_turns is
+        # NOT enough — uncommitted (3rd in order) goes too, while conclusions
+        # (4th) stays whole.
         result = _trim_to_budget(sections, token_budget=4_000)  # 16000 chars
-        # uncommitted shrinks (reached) before conclusions is spent
-        assert len(result.get("uncommitted", "")) < len(sections["uncommitted"])
-        # conclusions is the last trimmable to go — survives more than uncommitted
-        assert len(result.get("conclusions", "")) >= len(result.get("uncommitted", ""))
+        assert result["uncommitted"] == ""
+        assert result["conclusions"] == sections["conclusions"]
+
+    def test_never_cuts_a_section(self):
+        sections = {"checkpoint": "c " * 10, "tool_results": "t " * 3000,
+                    "recent_turns": "r " * 3000, "conclusions": "k " * 3000}
+        result = _trim_to_budget(sections, token_budget=2_000)
+        for key, val in result.items():
+            assert val in ("", sections[key]), f"{key} was cut"
 
 
 # ── build_resume_context — END-TO-END elasticity (the seam) ──────────
@@ -815,16 +839,29 @@ class TestBuildResumeContextElastic:
         # 150K-token budget = 600K chars; a 2-turn session must stay far under.
         assert len(out) < 20_000, f"short session ballooned to {len(out)} chars"
 
-    def test_never_exceeds_hard_clamp(self):
-        """AC4: output never exceeds token_budget*4 chars even when the
-        untrimmable checkpoint + content are huge (final clamp backstop)."""
+    def test_never_exceeds_budget(self):
+        """AC4: output stays within token_budget*4 chars for a huge session on
+        a small budget — by whole units left out and named, never a cut."""
         huge = _mk_session(80, answer_chars=4000)
-        # Force a tiny budget so the clamp must engage.
         out = _run_resume(huge, model_context_window=128_000)
         budget, _, _ = _compute_resume_budget(128_000)
         assert len(out) <= budget * 4, (
-            f"output {len(out)} exceeds hard clamp {budget * 4}"
+            f"output {len(out)} exceeds budget {budget * 4}"
         )
+        assert "earlier messages not shown here" in out
+        for i in range(80):   # each assistant message is whole or absent
+            if f"turn{i} " in out:
+                assert f"turn{i} " + "z" * 4000 in out
+
+    def test_an_over_budget_section_is_named(self):
+        """The checkpoint is never left out; when it and the layers exceed the
+        budget, a whole layer is left out and named, with its length."""
+        import core.context_injector as ci
+        with patch.object(ci, "_build_checkpoint", return_value="### Task Checkpoint\n" + "c" * 70_000):
+            out = _run_resume(_mk_session(30, answer_chars=1000),
+                              model_context_window=128_000)
+        assert "resume section" in out and "not shown here" in out
+        assert "Recent Conversation (" in out
 
 
 def _section(out: str, header: str) -> str:
@@ -882,54 +919,8 @@ class TestConclusionsDedupAgainstRecent:
             "conclusions should come from before the recent window")
 
 
-class TestHardClamp:
-    """Direct unit tests of the _hard_clamp backstop. The full-pipeline test
-    above can't reliably ENGAGE the clamp (every layer is now budget-bounded),
-    so the exact-boundary guarantee — INCLUSIVE of the marker (Gate-2 finding
-    7) — must be pinned here, where the clamp can be forced."""
-
-    def test_noop_when_within_budget(self):
-        from core.context_injector import _hard_clamp
-        text = "short text"
-        out, did = _hard_clamp(text, 1000)
-        assert did is False
-        assert out == text  # byte-identical, untouched
-
-    def test_clamps_and_stays_within_bound_inclusive_of_marker(self):
-        # The exact-bound regression Gate-2 caught: result must be <= max_chars
-        # INCLUDING the appended marker, not max_chars + len(marker).
-        from core.context_injector import _hard_clamp, _CLAMP_MARKER
-        text = "line\n" * 1000  # 5000 chars, many newlines
-        max_chars = 500
-        out, did = _hard_clamp(text, max_chars)
-        assert did is True
-        assert len(out) <= max_chars, (
-            f"clamp overshot: {len(out)} > {max_chars}"
-        )
-        assert out.endswith(_CLAMP_MARKER)
-
-    def test_single_giant_line_no_newline(self):
-        # No newline before body_limit → hard cut fallback, still in bound.
-        from core.context_injector import _hard_clamp, _CLAMP_MARKER
-        text = "x" * 5000  # one giant line, zero newlines
-        max_chars = 500
-        out, did = _hard_clamp(text, max_chars)
-        assert did is True
-        assert len(out) <= max_chars
-        assert out.endswith(_CLAMP_MARKER)
-
-    def test_cut_on_newline_boundary(self):
-        from core.context_injector import _hard_clamp
-        # Body limit lands inside "CCC..."; cut should retreat to the newline
-        # after the BBB block, so no partial line leaks past the boundary.
-        text = "A" * 100 + "\n" + "B" * 100 + "\n" + "C" * 1000
-        max_chars = 260  # body_limit = 260-35 = 225 → last \n at idx 201
-        out, did = _hard_clamp(text, max_chars)
-        assert did is True
-        assert len(out) <= max_chars
-        # The retained body ends at a newline boundary (no partial "C" line).
-        body = out[:-len("\n[resume context clamped to budget]")]
-        assert not body.endswith("C")
+class TestBuildResumeContextSelection:
+    """End-to-end selection on the real build: empty input, newest kept."""
 
     def test_empty_session_returns_empty(self):
         """Fallback preserved: no messages → empty string, no crash."""
@@ -943,6 +934,29 @@ class TestHardClamp:
         out = _run_resume(session, model_context_window=128_000)
         assert "task 39" in out          # newest user directive present
         assert "turn0 " not in out       # oldest assistant turn dropped
+
+
+class TestEnrichmentFailureGivesNoContext:
+    """An exception while building the structured layers ends the build with
+    no resume context. It is never replaced by the raw-history fallback, which
+    only serves a structured build that is merely empty."""
+
+    def test_an_enrichment_exception_returns_empty_not_raw_history(self):
+        import core.context_injector as ci
+        with patch.object(ci, "_compute_layer_caps", side_effect=RuntimeError("boom")):
+            out = _run_resume(_mk_session(4, answer_chars=50),
+                              model_context_window=1_000_000)
+        assert out == ""
+
+    def test_an_empty_structured_build_still_uses_raw_history(self):
+        import core.context_injector as ci
+        with patch.object(ci, "_build_checkpoint", return_value=""), \
+             patch.object(ci, "_format_recent_turns", return_value=""), \
+             patch.object(ci, "_extract_assistant_conclusions", return_value=[]), \
+             patch.object(ci, "_extract_key_tool_results", return_value=""):
+            out = _run_resume(_mk_session(4, answer_chars=50),
+                              model_context_window=1_000_000)
+        assert "## Previous Conversation Context" in out
 
 
 class TestCheckpointPreambleCompletenessCaveat:
@@ -976,3 +990,29 @@ class TestDisplayCardsAreNotConversation:
                 "text": "plan pl_0123abcd · t · 2 packages"}
         messages = [{"content": [card]}, {"content": [{"type": "text", "text": "sent"}]}]
         assert _filter_tool_only_messages(messages) == [messages[1]]
+
+
+class TestCheckpointLastRequestStaysWhole:
+    """The checkpoint is never left out of the resume, so the last request in it is
+    bounded by the recent-turns layer's share: a longer one is named, never cut."""
+
+    def test_a_request_over_its_budget_is_named_not_cut(self):
+        from core.context_injector import _build_checkpoint
+        msgs = [{"role": "user", "content": [{"type": "text", "text": "x" * 5000}]}]
+        out = _build_checkpoint(msgs, request_char_budget=1000)
+        assert "x" * 1001 not in out
+        assert "5000 characters" in out and "not shown here" in out
+
+    def test_a_request_within_its_budget_is_shown_whole(self):
+        from core.context_injector import _build_checkpoint
+        msgs = [{"role": "user", "content": [{"type": "text", "text": "please fix the parser"}]}]
+        assert "please fix the parser" in _build_checkpoint(msgs, request_char_budget=1000)
+
+
+class TestRecentTurnsNamesWhatIsLeftOut:
+    def test_when_the_newest_message_is_left_out_the_line_does_not_say_earlier(self):
+        from core.context_injector import _format_recent_turns
+        msgs = [{"role": "user", "content": [{"type": "text", "text": "short"}]}, {"role": "user", "content": [{"type": "text", "text": "y" * 5000}]}]
+        out = _format_recent_turns(msgs, recent_chars=100)
+        assert "earlier" not in out
+        assert "(2 messages not shown here" in out

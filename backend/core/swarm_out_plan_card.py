@@ -146,10 +146,6 @@ def _plan_id(got: Optional[dict], output: str, tail: str) -> Optional[str]:
     return next((p for p in found if swarm_out_plans.valid_id(p)), None)
 
 
-def _s(v: Any, n: int) -> Optional[str]:
-    return " ".join(v.split())[:n] if isinstance(v, str) and v.strip() else None
-
-
 def cards(command: str, output: str, since: Optional[float], session_id: Optional[str]) -> list[dict]:
     """The card of a literal plan call's result (see the module doc), ``[]`` when it
     wrote or sent nothing this card may show. Reads the plan and the dispatch log
@@ -158,7 +154,7 @@ def cards(command: str, output: str, since: Optional[float], session_id: Optiona
     it off the event loop."""
     import time
     from core import swarm_out, swarm_out_card, swarm_out_dispatch_index as index, swarm_out_plans
-    from core.swarm_out_card import _json_head, _sent_at, _without_heredoc_bodies
+    from core.swarm_out_card import _json_head, _s, _sent_at, _without_heredoc_bodies
     text = _without_heredoc_bodies(command or "")
     call = _call_of(text)
     if not call or not session_id or swarm_out_card._USAGE_RE.search(output or ""):
@@ -276,6 +272,7 @@ def _dirty(row: dict) -> int:
 def _block(doc: dict, did: str, rows: list[dict], not_sent: list[dict], log: list[dict]) -> dict:
     """The block: ids and what this call did (``did``: sent / wrote / rewrote / unsure);
     each sent package's ``attempt`` counted now, from the plan's rows in *log*."""
+    from core.swarm_out_card import _s
     pid = str(doc.get("plan"))
     title = _s(doc.get("title"), 120) or pid
     plan_rows = [r for r in log if isinstance(r, dict) and r.get("plan") == pid and not r.get("parent_run")]

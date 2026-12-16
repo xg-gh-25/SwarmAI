@@ -491,7 +491,7 @@ def test_the_skill_refresh_rescans_and_projects(tmp_path, monkeypatch):
     import core.projection_layer as pl
     from core.skill_manager import skill_manager
     calls = []
-    monkeypatch.setattr(ddd_skill_registry, "build_manifest", lambda w, b: calls.append(("manifest", w)))
+    monkeypatch.setattr(ddd_skill_registry, "build_manifest", lambda w: calls.append(("manifest", w)))
 
     async def scan_all():
         calls.append(("scan",))

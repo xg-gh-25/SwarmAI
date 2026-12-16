@@ -26,8 +26,7 @@ THE GATE-1 FIX (the load-bearing design point)
     un-gating secrets/scratch (the allowlist is narrow: product dirs only).
 
 DELEGATION (never a parallel walk — run_847ed9f9 / run_4de279ca)
-    Location (owned vs external) → ``artifact_source.classify_source`` /
-    ``needs_human_review._owning_tree``. Content-kind → ``needs_human_review.
+    Location (owned vs external) → ``needs_human_review._owning_tree``. Content-kind → ``needs_human_review.
     _classify_kind``. This module adds only the PRODUCT-role mapping + the store.
 
 CONCURRENCY & DURABILITY
@@ -718,10 +717,6 @@ class ProductRegistry:
                            "displayLabel": display_label(prod, str(self.workspace_root), cache) if prod
                            else os.path.basename(rel)}
         return out
-
-    def register_product(self, abs_path: str) -> None:
-        """Register ONE product path (no-op if not a product)."""
-        self.register_batch([abs_path])
 
     def register_batch(
         self, paths: list[str], times: Optional[dict[str, str]] = None

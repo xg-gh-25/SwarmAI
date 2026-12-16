@@ -13,20 +13,6 @@ def test_skips_when_no_projects(tmp_path, monkeypatch):
     assert ddd_refresh.run_ddd_refresh()["status"] == "skipped"
 
 
-def test_dry_run_reads_commits_but_does_not_enqueue(tmp_path, monkeypatch):
-    projects = tmp_path / "Projects"; project = projects / "P"; project.mkdir(parents=True)
-    repo = tmp_path / "repo"; repo.mkdir()
-    monkeypatch.setattr(ddd_refresh, "PROJECTS_DIR", projects)
-    monkeypatch.setattr(ddd_refresh, "governed_repo_roots", lambda p: [repo])
-    monkeypatch.setattr(ddd_refresh, "_new_commits", lambda p, seen: ([{"sha": "abc", "record": "full"}], "h"))
-    monkeypatch.setattr(ddd_refresh, "_state_path", lambda: tmp_path / "state.json")
-    monkeypatch.setattr(ddd_refresh, "extract_commits", lambda *a, **k:
-                        (_ for _ in ()).throw(AssertionError("dry run enqueued")))
-    result = ddd_refresh.run_ddd_refresh(dry_run=True)
-    assert result["commits_seen"] == 1 and result["units_queued"] == 0
-    assert not (project / ".artifacts").exists()
-
-
 def test_job_delegates_complete_rows_to_s4(tmp_path, monkeypatch):
     projects = tmp_path / "Projects"; project = projects / "P"; project.mkdir(parents=True)
     repo = tmp_path / "repo"; repo.mkdir()
@@ -70,9 +56,7 @@ def test_each_scan_reads_the_commits_since_the_last_one(tmp_path, monkeypatch):
     monkeypatch.setattr(ddd_refresh, "_state_path", lambda: tmp_path / "state" / "s4.json")
     seen = []
     monkeypatch.setattr(ddd_refresh, "extract_commits", lambda rows, **k: seen.append(len(rows)) or [])
-    assert ddd_refresh.run_ddd_refresh(dry_run=True)["commits_seen"] == 2
-    assert not (tmp_path / "state" / "s4.json").exists()        # a dry run marks nothing
-    ddd_refresh.run_ddd_refresh()
+    assert ddd_refresh.run_ddd_refresh()["commits_seen"] == 2
     _commit(repo, "c")
     ddd_refresh.run_ddd_refresh()
     ddd_refresh.run_ddd_refresh()

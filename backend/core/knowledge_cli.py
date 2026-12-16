@@ -20,8 +20,7 @@ The rest of this docstring is the knowledge addressing design's (§2.4), which s
 
 Knowledge addressing design §2.4. What recall pushes is a starting set; this is how an
 agent finds the rest with the words of its own solution, from any working directory
-(it is a subcommand of the backend program, so it never imports modules from the cwd,
-unlike ``py -m scripts.context_recall_cli``):
+(it is a subcommand of the backend program, so it never imports modules from the cwd):
 
     knowledge map --project P [--brief]      what the DDD holds: paths, sizes, ## lines
     knowledge map --projects                 every project and whether it has a DDD

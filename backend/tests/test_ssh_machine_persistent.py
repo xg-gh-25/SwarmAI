@@ -590,14 +590,10 @@ def test_no_worker_hive_runs_log_patrol_or_session_health_probe(monkeypatch, tmp
     from jobs.system_jobs import SYSTEM_JOB_IDS
     monkeypatch.setattr(scheduler, "USER_JOBS_FILE", tmp_path / "user-jobs.yaml")
     monkeypatch.setenv("SWARMAI_MODE", "hive")
-    for role in (None, "worker"):
-        if role:
-            monkeypatch.setenv("SWARMAI_ROLE", role)
-        ids = {j.id for j in scheduler.load_jobs()}
-        assert not ids & {"log-patrol", "session-health-probe"}, ids
-        assert {"worktree-sweep", "records-sweep"} <= ids
+    ids = {j.id for j in scheduler.load_jobs()}
+    assert not ids & {"log-patrol", "session-health-probe"}, ids
+    assert {"worktree-sweep", "records-sweep"} <= ids
     monkeypatch.delenv("SWARMAI_MODE")
-    monkeypatch.delenv("SWARMAI_ROLE")
     assert {"log-patrol", "session-health-probe"} <= SYSTEM_JOB_IDS
     assert {"log-patrol", "session-health-probe"} <= {j.id for j in scheduler.load_jobs()}, "the desktop keeps them"
 

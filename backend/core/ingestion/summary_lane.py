@@ -88,10 +88,6 @@ def _month_units(timeline: Path, month: str) -> list[tuple[str, str]]:
     ]
 
 
-def _month_anchors(timeline: Path, month: str) -> list[str]:
-    return [anchor for anchor, _text in _month_units(timeline, month)]
-
-
 def _previous_month(today: date) -> str:
     return (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
 

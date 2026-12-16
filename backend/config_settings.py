@@ -16,7 +16,6 @@ and must never configure this backend. Validation errors never carry the value t
 refused (``hide_input_in_errors``): a key or token in a bad line stays out of the
 message, the terminal and the logs.
 """
-import secrets
 from functools import lru_cache
 from pathlib import Path
 
@@ -48,11 +47,6 @@ class Settings(BaseSettings):
     # are added only in dev mode (core/app_origins.dev_mode).
     cors_origins: list[str] = ["tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"]
 
-    # Feature Map (design 2026-11-18-feature-map §13 D2): a failed walk that a pipeline
-    # run's change reaches keeps the run in TEST. False = the one switch that makes those
-    # failures listed only (env FEATURE_CHECKS_BLOCK=false).
-    feature_checks_block: bool = True
-
     # Database
     database_type: str = "sqlite"
 
@@ -61,12 +55,6 @@ class Settings(BaseSettings):
 
     # AWS (credentials resolved via standard AWS credential chain, not stored here)
     # aws_region is in config.json via AppConfigManager
-
-    # JWT Authentication
-    jwt_secret_key: str = ""  # Set via JWT_SECRET_KEY env var; auto-generated if empty
-    jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 15
-    refresh_token_expire_days: int = 7
 
     # Hive app-layer auth (defense-in-depth INNER layer; Caddy basic_auth is the OUTER layer).
     # ONLY enforced when SWARMAI_MODE=hive (see middleware/hive_auth.py). Desktop/daemon/
@@ -80,12 +68,19 @@ class Settings(BaseSettings):
     hive_user: str = ""  # Set via HIVE_USER env var
     hive_pass_hash: str = ""  # Set via HIVE_PASS_HASH env var (bcrypt hash)
 
-    # Rate Limiting
-    rate_limit_per_minute: int = 100
+    # Read by nothing. Declared only so a backend/.env copied from an older .env.example
+    # (which listed them), or one that set the retired FEATURE_CHECKS_BLOCK switch, still
+    # loads: Settings forbids unknown keys in the env file.
+    feature_checks_block: bool = True
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = ""
+    access_token_expire_minutes: int = 0
+    refresh_token_expire_days: int = 0
+    rate_limit_per_minute: int = 0
 
     # NOTE: The following settings have been moved to SwarmWS/config.json
     # (managed by AppConfigManager, single source of truth):
-    #   - anthropic_api_key, anthropic_base_url, default_model
+    #   - anthropic_api_key, default_model
     #   - claude_code_use_bedrock
     #   - aws_region, available_models, bedrock_model_map
     #   - sandbox_enabled_default, sandbox_auto_allow_bash, sandbox_excluded_commands
@@ -98,10 +93,7 @@ class Settings(BaseSettings):
 @lru_cache()
 def get_settings() -> Settings:
     """Get cached settings instance."""
-    s = Settings()
-    if not s.jwt_secret_key:
-        s.jwt_secret_key = secrets.token_hex(32)
-    return s
+    return Settings()
 
 
 settings = get_settings()

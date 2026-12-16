@@ -7,9 +7,8 @@ Each job runs in a try/except — one failure never affects another.
 Handlers:
   agent_task      — Headless Claude CLI subprocess with MCP tools
   script          — Deterministic subprocess (no AI, no tokens)
-  maintenance     — Prune caches, reset counters (lightweight, no LLM)
+  maintenance     — Prune orphaned state, purge old todos, trim logs (no LLM)
   ddd_refresh     — Weekly read of bound repos' new commits, handed to CDF (S4)
-  memory_health   — LLM-powered memory analysis + stale entry pruning
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ from .models import (
     JobResult,
     JobSafety,
     JobState,
-    SchedulerDefaults,
     SchedulerState,
 )
 
@@ -185,10 +183,10 @@ def _monitor_result_status(
 ) -> str:
     """Classify a MONITOR handler's domain verdict into a JobResult status.
 
-    Monitor-type jobs (eval_scheduled, memory_health, session_health_probe,
-    ddd_refresh) run a check and return a *domain verdict*, not an execution
-    outcome. A verdict of "the thing I monitor is unhealthy" (regression,
-    degraded, drift) means the JOB SUCCEEDED at its purpose — the finding is
+    Monitor-type jobs (eval_scheduled, session_health_probe, ddd_refresh) run a
+    check and return a *domain verdict*, not an execution outcome. A verdict of
+    "the thing I monitor is unhealthy" (regression, degraded, drift) means the
+    JOB SUCCEEDED at its purpose — the finding is
     alerted independently inside the handler (e.g. eval_scheduled Slack alert).
     Collapsing such a finding into JobResult "failed" wrongly increments
     consecutive_failures and pins the job in the 🔔 Needs-You queue forever
@@ -213,7 +211,6 @@ def _monitor_result_status(
 def execute_job(
     job: Job,
     state: SchedulerState,
-    defaults: SchedulerDefaults | None = None,
     known_job_ids: set[str] | None = None,
 ) -> JobResult:
     """
@@ -222,7 +219,6 @@ def execute_job(
     Args:
         job: Job definition from jobs.yaml
         state: Mutable scheduler state
-        defaults: Global scheduler defaults (for budget checks)
         known_job_ids: All valid job IDs (for maintenance orphan cleanup)
 
     Returns:
@@ -231,22 +227,16 @@ def execute_job(
     logger.info(f"Executing job '{job.id}' (type: {job.type})")
     start = datetime.now(timezone.utc)
 
-    if defaults is None:
-        defaults = SchedulerDefaults()
-
     try:
         if job.type == "agent_task":
-            daily_err = _check_daily_agent_limit(state, defaults)
             # RAM admission gate (run_409392d4): defer the CLI spawn if system
             # memory can't safely host another subprocess, so job bursts don't
-            # starve chat-tab spawns. Checked last (cheapest to recover — retry
-            # next tick) and only when the count gate already passed.
-            mem_err = _check_spawn_ram_budget() if not daily_err else None
-            gate_err = daily_err or mem_err
-            if gate_err:
+            # starve chat-tab spawns (retry next tick).
+            mem_err = _check_spawn_ram_budget()
+            if mem_err:
                 result = JobResult(
                     job_id=job.id, timestamp=start,
-                    status="skipped", summary=gate_err,
+                    status="skipped", summary=mem_err,
                     duration_seconds=0,
                 )
             else:
@@ -260,15 +250,11 @@ def execute_job(
                 # its own next-tick fast-retry, and retrying a side-effecting,
                 # non-idempotent cycle risks double-acting.
                 if job.safety.retryable and _is_retryable_failure(result):
-                    # Re-check the SAME admission gates before the retry spawn —
-                    # the retry is a SECOND ~$-and-RAM subprocess, so it must not
-                    # escape the daily-agent-limit / RAM caps the
-                    # first attempt passed (a retry that bypassed them could double
-                    # a job's spend in one tick — Gate-2 O-1). If a gate now
-                    # declines, skip the retry and keep the original failure.
-                    retry_daily_err = _check_daily_agent_limit(state, defaults)
-                    retry_mem_err = _check_spawn_ram_budget() if not retry_daily_err else None
-                    retry_gate_err = retry_daily_err or retry_mem_err
+                    # Re-check the RAM admission gate before the retry spawn — the
+                    # retry is a SECOND CLI subprocess, so it must not escape the
+                    # memory check the first attempt passed. If it now declines,
+                    # skip the retry and keep the original failure.
+                    retry_gate_err = _check_spawn_ram_budget()
                     if retry_gate_err:
                         logger.warning(
                             "Job '%s' failed transiently (%s) but retry gate "
@@ -314,25 +300,6 @@ def execute_job(
                 output_path=audit.get("output_path"),
                 duration_seconds=duration,
                 error=audit.get("error"),
-            )
-
-        elif job.type == "memory_health":
-            from .handlers.memory_health import run_memory_health
-            health_result = run_memory_health()
-            duration = (datetime.now(timezone.utc) - start).total_seconds()
-            h_status = health_result.get("status", "unknown")
-            h_actions = health_result.get("actions", [])
-            summary = "; ".join(h_actions) if h_actions else health_result.get("error", "Memory health: all clear")
-            # Monitor verdict: success = ran + maintained; integrity_only/dry_run
-            # = ran + benign (nothing to maintain / dry run); error = LLM crash =
-            # real failure (DoD2 — was collapsing integrity_only/dry_run to failed).
-            result = JobResult(
-                job_id=job.id, timestamp=datetime.now(timezone.utc),
-                status=_monitor_result_status(
-                    h_status, ok={"success"}, benign={"integrity_only", "dry_run"},
-                ),
-                summary=summary,
-                duration_seconds=duration,
             )
 
         elif job.type == "brain_setup_resume":
@@ -776,10 +743,9 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
     #
     # status="auth_failed" (NOT "failed"): a dead SSO/IdC token is TRANSIENT and
     # not the job's bug — the same class as the mid-run MCP auth failure at ~L857.
-    # Routing it through auth_failed means _update_job_state does NOT count it
-    # toward the circuit breaker (L2116), and should_run_job auto-retries it on the
-    # next scheduler tick once auth is restored (L378) — instead of tripping the
-    # breaker after 3 strikes and forcing a 24h cooldown or manual reset.
+    # Routing it through auth_failed means _update_job_state does NOT count it in
+    # consecutive_failures (so it raises no failure alert), and should_run_job
+    # auto-retries it on the next scheduler tick once auth is restored.
     auth_err = _check_claude_auth(claude_path)
     if auth_err:
         return JobResult(
@@ -953,7 +919,7 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
         if (api_err := cli_api_error(output)) is not None:
             # The CLI exited 0 but the run was an API error (is_error / "API
             # Error: ..." result). Never a success: auth-like errors take the
-            # transient auth path (not counted by the circuit breaker),
+            # transient auth path (not counted in consecutive_failures),
             # throttling/overload is a retryable failure, anything else fails.
             kind, detail = api_err
             if kind == "auth":
@@ -1157,7 +1123,7 @@ def _output_tail(data: bytes | str | None, limit: int) -> str:
 def _handle_maintenance(
     job: Job, state: SchedulerState, known_job_ids: set[str] | None = None,
 ) -> JobResult:
-    """Maintenance job: prune old state, reset counters, clean orphans."""
+    """Maintenance job: prune old state, purge old terminal todos, trim the results index."""
     start = datetime.now(timezone.utc)
     actions = []
 
@@ -1168,16 +1134,6 @@ def _handle_maintenance(
             del state.jobs[jid]
         if orphaned:
             actions.append(f"Pruned orphaned state: {', '.join(orphaned)}")
-
-    # Reset the legacy monthly token counter on the 1st of the month (spend is the
-    # usage ledger's, core/usage_report.month_spend)
-    current_month = start.strftime("%Y-%m")
-    if state.monthly_reset_date != current_month:
-        old_tokens = state.monthly_tokens_used
-        state.monthly_tokens_used = 0
-        state.monthly_reset_date = current_month
-        if old_tokens > 0:
-            actions.append(f"Reset monthly token counter (was {old_tokens} tokens)")
 
     # An open ToDo is never closed on a timer (design 2026-10-31-continue-lookback-todo
     # r3: only a person closes the person's work); one untouched for long is shown in
@@ -1199,10 +1155,9 @@ def _handle_maintenance(
             JOB_RESULTS_JSONL.write_text("\n".join(lines[-500:]) + "\n")
             actions.append(f"Trimmed job results JSONL: {len(lines)} → 500")
 
-    # NOTE: memory_health and ddd_refresh are now
-    # standalone system jobs with their own schedules. They were extracted
-    # from maintenance to allow independent monitoring, scheduling, and
-    # failure isolation. See system_jobs.py for their definitions.
+    # NOTE: ddd_refresh is a standalone system job with its own schedule, extracted
+    # from maintenance for independent monitoring, scheduling and failure isolation.
+    # See system_jobs.py for its definition.
 
     summary = "; ".join(actions) if actions else "No maintenance needed"
     duration = (datetime.now(timezone.utc) - start).total_seconds()
@@ -1239,7 +1194,7 @@ def _handle_notify(job: Job, state: SchedulerState) -> JobResult:
         )
 
     # Pre-flight: verify notify config exists and Slack is enabled.
-    # Prevents circuit-breaker death from config-not-found errors.
+    # Slack not enabled: the job is skipped, not failed.
     try:
         from skills.s_notify.notify import load_notify_config
         config = load_notify_config()
@@ -1561,21 +1516,6 @@ def _check_spawn_ram_budget() -> str | None:
     except Exception as exc:  # never block the scheduler on a gate error
         logger.debug("spawn RAM budget check skipped (non-fatal): %s", exc)
         return None
-
-
-def _check_daily_agent_limit(state: SchedulerState, defaults: SchedulerDefaults) -> str | None:
-    """Return error message if daily agent_task run limit exceeded, else None."""
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    daily_count = sum(
-        1 for js in state.jobs.values()
-        if js.last_run and js.last_run.strftime("%Y-%m-%d") == today
-        and js.last_status in ("success", "failed")
-    )
-    # This is a rough count — includes all job types. Acceptable since
-    # agent_task jobs are the expensive ones and the cap is generous (20).
-    if daily_count >= defaults.max_daily_agent_tasks:
-        return f"Daily agent task limit reached ({daily_count}/{defaults.max_daily_agent_tasks})."
-    return None
 
 
 def _bedrock_api_key() -> str | None:
@@ -1984,7 +1924,7 @@ def _write_job_result(
     job: Job, result_text: str, run_at: datetime,
     tokens: int, duration: float, status: str = "success",
 ) -> Path:
-    """Write job result as markdown + append to JSONL.
+    """Write job result as markdown + append to the .job-results.jsonl index.
 
     Args:
         status: Actual job status — "success", "failed", "auth_failed",
@@ -2025,31 +1965,6 @@ duration: {duration:.1f}s
     with open(JOB_RESULTS_JSONL, "a") as f:
         f.write(json.dumps(jsonl_entry) + "\n")
 
-    # JSONL sidecar for distillation (agent-task jobs only — they produce real insights)
-    # Script jobs (tokens_used=0) are just logs, not worth distilling.
-    if tokens > 0:
-        try:
-            from utils.file_lock import flock_exclusive, flock_unlock
-            sidecar_path = JOB_RESULTS_DIR / f"{date_str}-{slug}.jsonl"
-            sidecar_record = {
-                "job_id": job.id,
-                "job_name": job.name,
-                "run_at": run_at.isoformat(),
-                "tokens_used": tokens,
-                "duration_seconds": duration,
-                "result_text": result_text[:5000],  # Cap for sanity
-            }
-            line = json.dumps(sidecar_record, ensure_ascii=False, separators=(",", ":")) + "\n"
-            with open(sidecar_path, "a") as sf:
-                flock_exclusive(sf)
-                try:
-                    sf.write(line)
-                    sf.flush()
-                finally:
-                    flock_unlock(sf)
-        except Exception as exc:
-            logger.warning("Job JSONL sidecar write failed (non-blocking): %s", exc)
-
     return md_path
 
 
@@ -2067,7 +1982,7 @@ def _is_retryable_failure(result: JobResult) -> bool:
 
     Deliberately NARROW — NOT retried:
     - `auth_failed` — has its own next-tick fast-retry.
-    - `skipped` — a gate (budget/RAM/daily) declined it; a retry hits the same gate.
+    - `skipped` — a gate (the RAM admission gate) declined it; a retry hits the same gate.
     - `partial` — budget exceeded; a retry would burn budget again.
     - a CLI exit-nonzero `failed` — its `error` is raw stderr (a DETERMINISTIC
       bug in the agent's own commands, usually); retrying re-runs the same broken
@@ -2116,7 +2031,7 @@ def _update_job_state(state: SchedulerState, job_id: str, result: JobResult) -> 
             _write_failure_streak_alert(job_id, js.consecutive_failures, result)
     elif result.status == "auth_failed":
         # Transient by default — don't touch consecutive_failures (would hide real
-        # failures / trip the breaker on a blip). But track auth failures separately:
+        # failures / raise the failure alert on a blip). But track auth failures separately:
         # a PERSISTENT auth failure must not retry invisibly forever. Persist the
         # reason and, once the streak crosses the threshold, write a streak alert so
         # it surfaces in the briefing + the BLOCKING Need-You queue (see
@@ -2196,8 +2111,7 @@ def _write_failure_streak_alert(
             "summary": (
                 f"Job '{job_id}' has failed {streak} consecutive times. "
                 f"Last error: {last}. "
-                f"Circuit breaker tripped — one retry after 1h, then 2h, 4h ... "
-                f"(each failed retry doubles the wait); full reset after 24h idle."
+                f"It keeps running at its schedule; this alert stays until a run succeeds."
             ),
         }
 
@@ -2215,6 +2129,6 @@ def _write_failure_streak_alert(
 
 def _audit_status(audit: dict) -> str:
     """The job status of a brain mistake audit result: ``auth_failed`` passes through (the
-    scheduler retries it on its next tick, the circuit breaker does not count it)."""
+    scheduler retries it on its next tick, and it is not counted in consecutive_failures)."""
     status = audit.get("status")
     return status if status in ("success", "skipped", "auth_failed") else "failed"

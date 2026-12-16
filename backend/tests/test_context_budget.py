@@ -1,8 +1,6 @@
 """Tests for Context Budget Optimizer — token measurement and compression.
 
-Tests the two new capabilities:
-1. Token budget measurement in context_health_hook (_check_token_budget)
-2. EVOLUTION auto-compression in memory_health (Phase 1 Rule 1)
+Tests token budget measurement in context_health_hook (_check_token_budget).
 
 run_3f25a73a: _check_token_budget now delegates to the CANONICAL
 ContextDirectoryLoader.estimate_tokens (calibrated CJK 1.1 tok/char,
@@ -327,95 +325,3 @@ class TestSelfReportDrift:
         before = (ctx / "MEMORY.md").read_text()
         hook._check_self_report_drift(ctx)
         assert (ctx / "MEMORY.md").read_text() == before
-
-
-# ── EVOLUTION Auto-Compression Tests ─────────────────────────────────
-
-
-class TestEvolutionAutoCompress:
-    """Test Phase 1 Rule 1: compress resolved/mitigated EVOLUTION corrections."""
-
-    SAMPLE_EVOLUTION = """\
-# SwarmAI Evolution Registry
-
-## Corrections Captured
-
-### C001 | 2025-12-01 [Bias B]
-- **Correction**: Tab-switch streaming loss reported 4x without fix.
-- **Pattern**: Streaming content loss on tab switch.
-- **Status**: resolved — COE06/07, 3-layer guard deployed.
-
-### C011 | 2026-04-25 [Bias A]
-- **Correction**: Voice Conversation Mode — pipeline 10/10 confidence, feature 100% non-functional.
-- **Pattern**: State machine declaration ≠ implementation.
-- **Status**: active — root cause (confidence bias) recurred as C021, C025
-
-### C013 | 2025-11-15 [Bias D]
-- **Correction**: Ran full test suite proactively, caused deadlock.
-- **Pattern**: Full suite has known xdist deadlock.
-- **Status**: mitigated — PreToolUse hook blocks it.
-
-## Capabilities Built
-
-### E001 | 2026-03-15
-- **Capability**: SSE Streaming Pipeline
-- **Status**: active
-"""
-
-
-    def test_preserves_active_corrections(self, tmp_path):
-        """Active corrections are never compressed regardless of age."""
-        from jobs.handlers.memory_health import _compress_evolution_entries
-
-        evo_path = tmp_path / "EVOLUTION.md"
-        evo_path.write_text(self.SAMPLE_EVOLUTION, encoding="utf-8")
-
-        result = _compress_evolution_entries(
-            evo_path,
-            active_bias_classes={"A"},
-            recent_da_refs=set(),
-
-        )
-
-        content = evo_path.read_text(encoding="utf-8")
-        # C011 (active) must stay full
-        assert "- **Correction**: Voice Conversation Mode" in content
-        assert "C011" not in result["compressed"]
-
-    def test_preserves_protective_bias_class(self, tmp_path):
-        """If bias class has any active correction, ALL of that class stay full."""
-        from jobs.handlers.memory_health import _compress_evolution_entries
-
-        evo_path = tmp_path / "EVOLUTION.md"
-        evo_path.write_text(self.SAMPLE_EVOLUTION, encoding="utf-8")
-
-        result = _compress_evolution_entries(
-            evo_path,
-            active_bias_classes={"A", "D"},  # D has active — protects C013
-            recent_da_refs=set(),
-
-        )
-
-        content = evo_path.read_text(encoding="utf-8")
-        # C013 has Bias D which is active → stays full
-        assert "- **Correction**: Ran full test suite" in content
-        assert "C013" not in result["compressed"]
-
-
-    def test_dry_run_no_writes(self, tmp_path):
-        """Dry run reports what would compress without writing."""
-        from jobs.handlers.memory_health import _compress_evolution_entries
-
-        evo_path = tmp_path / "EVOLUTION.md"
-        evo_path.write_text(self.SAMPLE_EVOLUTION, encoding="utf-8")
-        original = evo_path.read_text()
-
-        result = _compress_evolution_entries(
-            evo_path, active_bias_classes={"A"}, recent_da_refs=set()
-        )
-
-        # File unchanged
-        assert evo_path.read_text() == original
-        # But reports what it would do
-        assert len(result["would_compress"]) > 0
-

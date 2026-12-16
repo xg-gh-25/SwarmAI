@@ -51,8 +51,8 @@ if _os.path.isdir(_VENV_DIR) and not _os.path.realpath(_sys.prefix).startswith(
 # Inherited runtime-flag strip — must fire BEFORE any app module is imported
 # ---------------------------------------------------------------------------
 # A pytest launched from an agent shell inherits the DAEMON's environment
-# (launchd plist): SWARM_RESUME_VIA_QUERY, SWARM_DESKTOP_PREWARM, SWARMAI_MODE,
-# SWARMAI_SELF_HEAL, SWARMAI_OWNER_PID, ... Production code branches on these,
+# (launchd plist): SWARM_RESUME_VIA_QUERY, SWARMAI_MODE,
+# SWARMAI_OWNER_PID, ... Production code branches on these,
 # so the same test went green on CI (no flags) and red on the dev box (flags
 # inherited) — e.g. the abandon-continuation tests asserted the flag-OFF shape
 # while the shell carried SWARM_RESUME_VIA_QUERY=true. A flag a test depends on
@@ -946,7 +946,7 @@ def _no_live_bound_repos_for_landings(monkeypatch):
     """core.session_landings reads the bound repos of get_swarmws(), which in tests is
     the LIVE ~/.swarm-ai/SwarmWS unless SWARMWS is set: every turn card and Canvas read
     in a test would run git in the user's real repos. Pinned to none; a test that
-    reads landings calls read_repo on its own repo or patches this itself."""
+    reads landings points this at its own repo itself."""
     try:
         from core import session_landings
     except Exception:  # noqa: BLE001 — module absent in an old checkout

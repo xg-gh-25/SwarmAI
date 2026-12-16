@@ -13,7 +13,7 @@ sources point at are stubbed):
 - ``refresh`` is idempotent, reads only new entries, marks ``pushed`` from
   ``refs/remotes/origin/<branch>`` and runs no network command;
 - a corrupt ledger is renamed aside and rebuilt; concurrent writers lose nothing;
-- ``owners_of_range`` / ``steward_for`` (including nobody to steward);
+- the owners of ``landings_in_range`` / ``steward_for`` (including nobody to steward);
 - a direct commit under ``commit_action``'s ``GIT_REFLOG_ACTION`` is its session's, and
   ``session_worktree land``'s own stamp still wins for its moves under it;
 - the Swarm Out refresh loop runs the ledger refresh on its own pool and survives it failing.
@@ -158,12 +158,22 @@ def _fixture(repo, monkeypatch):
     return moves
 
 
+def _landings(repo, branch="main"):
+    """*branch*'s landings as ``refresh`` records them, oldest first."""
+    return [lg for lg in ship_ledger.refresh(repo, branch)["landings"] if lg["branch"] == branch]
+
+
+def _owners(ledger, last_green_sha, red_sha):
+    """The owner of each landing in ``(last_green, red]``, oldest first."""
+    return [lg["owner"] for lg in ship_ledger.landings_in_range(ledger, last_green_sha, red_sha)]
+
+
 # ── invariant 1 ──────────────────────────────────────────────────────────────
 
 def test_every_landing_maps_to_one_owner(tmp_path, monkeypatch, owners):
     repo = _repo(tmp_path / "r")
     moves = _fixture(repo, monkeypatch)
-    landings = ship_ledger.read_landings(repo, "main")
+    landings = _landings(repo)
     assert [(lg["onto"], lg["new"]) for lg in landings] == list(moves.values())
     by = dict(zip(moves, landings))
     want = {
@@ -207,7 +217,7 @@ def test_owner_resolution_order(tmp_path, monkeypatch, owners):
     onto = _head(repo)
     _side(repo, "run-tip", ("c", f"c\n\nAgent-Run: {RUN}"))
     _ff(repo, "run-tip", f"swarm-land run/{RUN} session=none turn=none onto={onto}")
-    kinds = [lg["owner"]["kind"] for lg in ship_ledger.read_landings(repo, "main")]
+    kinds = [lg["owner"]["kind"] for lg in _landings(repo)]
     assert kinds == ["session", "dispatch", "run"]
 
 
@@ -221,7 +231,7 @@ def test_unknown_dispatch_or_run_is_still_its_kind(tmp_path, monkeypatch, owners
     onto = _head(repo)
     _side(repo, "r", ("b", f"b\n\nAgent-Run: {RUN}"))
     _ff(repo, "r", f"swarm-land run/{RUN} session=none turn=none onto={onto}")
-    got = [lg["owner"] for lg in ship_ledger.read_landings(repo, "main")]
+    got = [lg["owner"] for lg in _landings(repo)]
     assert got == [{"kind": "dispatch", "id": DISPATCH, "session": None},
                    {"kind": "run", "id": RUN, "session": None}]
 
@@ -239,7 +249,7 @@ def test_copied_trailers_stay_outside(tmp_path, monkeypatch, owners):
     _ff(repo, "other", f"swarm-land hive/so_bbbbbbbbbbbb session=none turn=none onto={onto}")
     _commit(repo, "c", "commit" + trailers,
             env={"GIT_REFLOG_ACTION": session_landings.commit_action(SID)})
-    got = [lg["owner"] for lg in ship_ledger.read_landings(repo, "main")]
+    got = [lg["owner"] for lg in _landings(repo)]
     outside = {"kind": "outside", "id": None, "session": None}
     assert got == [outside, outside, outside, _session(KEY)]
 
@@ -261,7 +271,7 @@ def test_landings_without_trailers_keep_their_owner_from_the_stamp(tmp_path, own
     onto = _head(repo)
     _side(repo, "x", ("x", "x"))
     _ff(repo, "x", f"swarm-land hive/not-an-id session=none turn=none onto={onto}")
-    got = [lg["owner"] for lg in ship_ledger.read_landings(repo, "main")]
+    got = [lg["owner"] for lg in _landings(repo)]
     outside = {"kind": "outside", "id": None, "session": None}
     assert got == [{"kind": "dispatch", "id": DISPATCH, "session": asi.session_key(HIVE_OWNER)},
                    {"kind": "run", "id": RUN, "session": asi.session_key(RUN_OWNER)},
@@ -283,7 +293,7 @@ def test_non_forward_entries_are_no_landing(tmp_path, owners):
     _g(repo, "reset", "-q", "--hard", b)               # forward again (a reset that adds b)
     _g(repo, "reset", "-q", "--hard", c)               # a rewrite: c is not after b
     _g(repo, "update-ref", "refs/heads/main", c)       # no move at all
-    got = ship_ledger.read_landings(repo, "main")
+    got = _landings(repo)
     init = _g(repo, "rev-list", "--max-parents=0", "main").strip()
     # the reset back to b moves main forward again: a landing of its own (b came back)
     assert [(lg["onto"], lg["new"]) for lg in got] == [(init, a), (a, b), (a, b)]
@@ -302,7 +312,7 @@ def test_reftable_repo_reads_the_same(tmp_path, owners):
     a = _commit(path, "a")
     b = _commit(path, "b")
     init = _g(path, "rev-list", "--max-parents=0", "main").strip()
-    news = [(lg["onto"], lg["new"]) for lg in ship_ledger.read_landings(path, "main")]
+    news = [(lg["onto"], lg["new"]) for lg in _landings(path)]
     assert news == [(init, a), (a, b)]
 
 
@@ -548,7 +558,7 @@ def test_refresh_keeps_progress_when_an_entry_fails(tmp_path, monkeypatch, owner
     led = ship_ledger.refresh(repo, "main")
     assert calls["n"] == 9                                # the next pass resolved only c3-c6
     assert [lg["new"] for lg in led["landings"]] == \
-        [lg["new"] for lg in ship_ledger.read_landings(repo, "main")]
+        _g(repo, "rev-list", "--reverse", "main").split()[1:]
 
 
 def test_record_calls_can_be_scoped_to_a_branch(tmp_path, monkeypatch, owners):
@@ -608,18 +618,18 @@ def test_the_steward_is_the_newest_live_owner_within_one_second(tmp_path, monkey
     assert ship_ledger.steward_for(split, only_out, [asi.session_key(HIVE_OWNER), SID]) == KEY
 
 
-def test_owners_of_range_and_steward(tmp_path, monkeypatch, owners):
+def test_owners_in_range_and_steward(tmp_path, monkeypatch, owners):
     repo, moves, led = _ledger(tmp_path, monkeypatch)
     run_o = {"kind": "run", "id": RUN, "session": asi.session_key(RUN_OWNER)}
     outside = {"kind": "outside", "id": None, "session": None}
-    got = ship_ledger.owners_of_range(led, moves["hive"][1], moves["merge"][1])
+    got = _owners(led, moves["hive"][1], moves["merge"][1])
     assert got == [run_o, outside, outside, outside]
     assert ship_ledger.steward_for(led, got, []) == run_o["session"]
     # a red mid-landing still names that landing
     mid = _fp(repo, *moves["kiro"])[0]
-    assert ship_ledger.owners_of_range(led, moves["run"][1], mid) == [outside]
+    assert _owners(led, moves["run"][1], mid) == [outside]
     # only outside landings: the newest live owner session of the repo
-    only_out = ship_ledger.owners_of_range(led, moves["run"][1], moves["merge"][1])
+    only_out = _owners(led, moves["run"][1], moves["merge"][1])
     assert only_out == [outside] * 3
     assert ship_ledger.steward_for(led, only_out, [HIVE_OWNER, "unrelated"]) == \
         asi.session_key(HIVE_OWNER)
@@ -628,7 +638,7 @@ def test_owners_of_range_and_steward(tmp_path, monkeypatch, owners):
     assert ship_ledger.steward_for(led, only_out, ["unrelated"]) is None
     assert ship_ledger.steward_for(led, [], []) is None
     # no green yet: everything up to the red
-    assert len(ship_ledger.owners_of_range(led, None, moves["run"][1])) == 3
+    assert len(_owners(led, None, moves["run"][1])) == 3
 
 
 # ── direct commits: the session's GIT_REFLOG_ACTION ──────────────────────────
@@ -640,7 +650,7 @@ def test_commit_action_stamps_a_direct_commit(tmp_path, owners):
     _commit(repo, "d", "direct", env=env)
     msg = _g(repo, "reflog", "show", "--format=%gs", "-n1", "main").strip()
     assert msg == f"swarm-commit session={KEY}: direct"
-    (lg,) = ship_ledger.read_landings(repo, "main")
+    (lg,) = _landings(repo)
     assert lg["owner"] == {"kind": "session", "id": KEY, "session": KEY}
 
 
@@ -671,7 +681,7 @@ def test_land_stamp_wins_under_session_env(tmp_path, monkeypatch, owners):
     assert rc == 0 and landed["landed"], landed
     msg = _g(repo, "reflog", "show", "--format=%gs", "-n1", "main").strip()
     assert msg.startswith(f"swarm-land {out['branch']} session={KEY} ")
-    (lg,) = ship_ledger.read_landings(repo, "main")
+    (lg,) = _landings(repo)
     assert lg["owner"] == {"kind": "session", "id": KEY, "session": KEY}
 
 

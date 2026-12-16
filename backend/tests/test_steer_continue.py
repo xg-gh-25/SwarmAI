@@ -24,6 +24,7 @@ from core.session_unit import SessionState
 from tests.test_cli_stream_reader import FakeClient, _settle
 from tests.test_cli_stream_reader_steer import (
     S1, U1, _echo, _init, _notification, _result, _state, _text, _tool_result, _tool_use,
+    _unread_steer,
 )
 from tests.test_tool_call_leak_guard import _make_orchestrator
 
@@ -189,7 +190,7 @@ async def test_a_user_stop_ends_the_turn_without_reading_the_steer():
     events, raised = await env.run([
         _state("running"), _init(), _echo(U1), _text("A"), _res(), _state("idle")])
     assert _texts(events) == ["A"] and _types(events, "result") == ["result"]
-    assert env.reader.next_steer() is not None             # left for the Stop's path (D8)
+    assert _unread_steer(env.reader) is not None             # left for the Stop's path (D8)
 
 
 # ── the round the reader abandoned (idle before its Result) ──────────────────

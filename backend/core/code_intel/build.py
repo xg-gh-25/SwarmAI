@@ -198,8 +198,7 @@ def rebuild(graph: GraphStore, repo_root: str | Path, *, head: str | None,
                          coverage_holes=out.coverage_holes)
 
 
-def routes_for(graph: GraphStore, repo_root: str | Path, files: list[str], *,
-               prefixes: bool = True) -> int:
+def routes_for(graph: GraphStore, repo_root: str | Path, files: list[str]) -> int:
     """Re-store the routes of *files* (repo-relative; a missing file loses its routes),
     then re-apply the router prefixes. Returns the number of routes stored."""
     root = Path(repo_root)
@@ -213,7 +212,7 @@ def routes_for(graph: GraphStore, repo_root: str | Path, files: list[str], *,
         except sqlite3.Error as exc:
             # One file's store error must not leave every later file's routes stale.
             logger.warning("storing routes for %s failed: %s", rel, exc)
-    if prefixes and files:
+    if files:
         _apply_prefixes(graph, root)
     return n
 

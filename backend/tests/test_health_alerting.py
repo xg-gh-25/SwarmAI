@@ -3,7 +3,7 @@ Tests for Health Alerting — ContextHealthHook persists its findings.
 
 Acceptance criteria:
 1. ContextHealthHook persists findings to health_findings.json
-2. A later write keeps the weekly memory_health results
+2. A later write keeps a stored memory_health result (from the retired weekly job)
 """
 
 from __future__ import annotations
@@ -39,11 +39,11 @@ class TestHealthFindingsPersistence:
         assert data["findings"][2]["level"] == "info"       # AUTO-FIXED
 
     def test_persist_findings_preserves_memory_health(self, tmp_path):
-        """_persist_findings should keep existing memory_health data."""
+        """_persist_findings keeps a stored memory_health result (stored data stays)."""
         from hooks.context_health_hook import ContextHealthHook
         hook = ContextHealthHook()
 
-        # Pre-existing health_findings.json with memory_health from weekly job
+        # Pre-existing health_findings.json with memory_health from the retired weekly job
         findings_dir = tmp_path / "Services" / "swarm-jobs"
         findings_dir.mkdir(parents=True)
         (findings_dir / "health_findings.json").write_text(json.dumps({

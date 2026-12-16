@@ -4,13 +4,13 @@ Every ``scripts/artifact_cli.py`` call is a fresh process — the pipeline makes
 per run and the CLI test suites spawn thousands per test run. Importing any ``core.*``
 submodule used to run ``core/__init__.py``'s eager imports (session_manager → database
 → config → pydantic_settings, ~150 ms), and ``config``'s path helpers dragged in
-pydantic_settings too. These tests pin the lazy package inits:
+pydantic_settings too. These tests pin the light package inits:
 
 - importing artifact_cli (and resolving the workspace) loads neither pydantic_settings
   nor core.session_manager / database;
-- ``core.<Name>`` and ``config.settings`` still resolve, to the same objects as their
-  defining modules, and unknown names still raise AttributeError (so
-  ``from core import <submodule>`` keeps importing the submodule).
+- ``config.settings`` still resolves, to the same object as its defining module, and
+  unknown names still raise AttributeError (so ``from core import <submodule>`` keeps
+  importing the submodule).
 
 Methodology: a clean subprocess per check (sys.modules of THIS process is polluted by
 other tests).
@@ -48,14 +48,9 @@ def test_config_path_helpers_skip_pydantic_settings():
     assert "pydantic_settings" not in mods
 
 
-def test_lazy_names_resolve_to_the_defining_objects():
+def test_config_lazy_names_resolve_to_the_defining_objects():
     import config
     import config_settings
-    import core
-    from core.session_router import SessionRouter
-    from core.session_unit import SessionUnit
-    assert core.SessionUnit is SessionUnit and core.SessionRouter is SessionRouter
-    from core import LifecycleManager, PromptBuilder  # noqa: F401 — from-import path
     assert config.settings is config_settings.settings
     assert config.get_settings() is config.settings
     assert config.Settings is config_settings.Settings

@@ -210,9 +210,6 @@ class SessionEventHub:
     def unmark_relayed(self, session_id: str) -> None:
         self._relayed.discard(session_id)
 
-    def is_relayed(self, session_id: str) -> bool:
-        return session_id in self._relayed
-
     def reset_relayed(self, session_id: str) -> None:
         """Forget a relayed session's buffer and turn in progress, keeping its seq.
 
@@ -285,10 +282,6 @@ class SessionEventHub:
         for sub in tuple(self._subs):
             sub.offer(env)
         return env
-
-    def current_seq(self, session_id: str) -> int:
-        log = self._logs.get(session_id)
-        return log.seq if log is not None else 0
 
     # ── the open turn and the session's activity (chat-turn-liveness S1) ─────
     def try_claim_turn(self, session_id: str, turn_id: str) -> bool:
@@ -427,9 +420,6 @@ class SessionEventHub:
             # the session is gone: it is idle now (new seq, so a tab never keeps an
             # old "streaming"; the seq itself only grows)
             self.set_activity(session_id, "idle")
-
-    def subscriber_count(self) -> int:
-        return len(self._subs)
 
     # ── subscribing ──────────────────────────────────────────────────
     async def subscribe(self, cursors: Mapping[str, int],

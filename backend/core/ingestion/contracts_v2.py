@@ -6,8 +6,8 @@ Every source submits one ``SourceUnit`` (Cognition | Event | Todo | Reference).
 validated against this module; nothing re-declares them.
 
 Key public symbols:
-- ``TYPES`` / ``TYPE_TO_LAYER`` / ``layer_of`` — the seven cognition types; layer is
-  derived from type only (source never supplies it).
+- ``TYPES`` / ``TYPE_TO_LAYER`` — the seven cognition types; layer is derived from
+  type only (source never supplies it).
 - ``CognitionUnit`` / ``EventUnit`` / ``TodoUnit`` / ``ReferenceUnit`` / ``SourceUnit`` /
   ``SOURCE_UNIT`` — what a source submits; ``SEMANTIC_FIELDS`` lists the fields that
   must never be truncated (first principle).
@@ -18,7 +18,6 @@ Key public symbols:
   — §5.12 credential handling (before secret scan).
 - ``S1_MAX_UNITS_PER_MESSAGE``, ``ExtractionPass``, ``TRUSTED_PASS_ROOT_KINDS`` — §9.1.
 - ``DeferReason`` / ``PARKED_DEFER_REASONS`` — deferrals that consume no retry.
-- ``expand_projects`` — §7 D6 deterministic multi-project fan-out.
 - ``SOURCES_V2`` — S1..S6 lane and owned evidence-root kinds (§5.2).
 - ``EvidenceRootKind`` / ``RootTrust`` / ``ROOT_TRUST_ORDER`` — §9 provenance tiers.
 - ``UnitOutcome`` — terminal/non-terminal unit states incl. ``reinforced``.
@@ -63,11 +62,6 @@ TYPE_LABEL_ZH: dict[str, str] = {
     "principle": "原则", "correction": "纠错", "decision": "决定", "model": "心智模型",
     "guideline": "经验", "pitfall": "坑", "process": "流程",
 }
-
-
-def layer_of(type_: str) -> str:
-    """The cognitive layer is derived from the type and nothing else."""
-    return TYPE_TO_LAYER[type_]
 
 
 Scope = str  # "user" | "agent" | "world" | "project:<name>"
@@ -575,17 +569,6 @@ DeferReason = Literal["ambiguous_project", "missing_section", "brain_setting_up"
 # automatic resumes spent, or the unit 7 days old), so a chat's lesson never lands beside
 # the first knowledge the setup is still writing (design 2026-12-07-brain-setup §3.2).
 PARKED_DEFER_REASONS: frozenset[str] = frozenset({"missing_section", "brain_setting_up"})
-
-
-def expand_projects(unit_id: str, projects: list[str]) -> list[tuple[str, str]]:
-    """§7 D6: one unit about N projects becomes N units (deterministic order, stable ids),
-    each its own write op, sharing the same evidence roots."""
-    uniq = sorted({p for p in projects if p})
-    if not uniq:
-        raise ValueError("expand_projects needs at least one project")
-    if len(uniq) == 1:
-        return [(unit_id, uniq[0])]
-    return [(f"{unit_id}.p-{slugify(p)}", p) for p in uniq]
 
 
 UnitOutcome = Literal[

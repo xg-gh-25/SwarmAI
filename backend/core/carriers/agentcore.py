@@ -55,7 +55,7 @@ and its ``runtime_arn`` (one per account, §6.8). A run round is one runtime ses
   location's account session (core/hive_diagnostics shapes them).
 - **Correction** (``next_round``, the carrier interface ``core.swarm_out.rerun`` calls,
   D7): while the round's session is open the correction goes into it (the same handle);
-  after it ended, a new session as the next round (``open_next_round``), its repositories
+  after it ended, a new session as the next round (``_open_next``), its repositories
   starting at the newest commits the earlier rounds sealed here (``refs/hive/<dispatch>/<key>``,
   shipped with ``repo_ship.pack(..., pinned=True)``: ``_returned_starts``). Nothing is sent
   to the old session. Each step (taking those commits back, packing, opening the round,
@@ -1869,7 +1869,7 @@ class AgentCoreCarrier:
     async def next_round(self, handle: RunHandle, dispatch_id: str, deadline: Any = None) -> RunHandle:
         """Where a correction of the run goes (D7; core/carriers/base.Carrier): *handle*
         itself while its session is open (the correction goes into it), else a new round
-        (``open_next_round``'s), which the caller appends to ``rounds`` once it took the
+        (``_open_next``'s), which the caller appends to ``rounds`` once it took the
         correction. Sends nothing to the session: whether it ended is read here and from
         S3. AgentCoreError when that cannot be read or the new round cannot be opened."""
         from core import swarm_out
@@ -1894,32 +1894,14 @@ class AgentCoreCarrier:
             return handle
         return await self._open_next(row, handle, deadline)
 
-    async def open_next_round(self, row: dict, correction: str, deadline: Any = None) -> RunHandle:
-        """A correction after the round's session ended (D7): a new session as the next
-        round, its repositories starting at the previous round's returned commits
-        (``refs/hive/<dispatch>/<key>``, each shipped pinned). Nothing is sent to the old
-        session. Returns the new handle for the caller to append to ``rounds``; its
+    async def _open_next(self, row: dict, prev: RunHandle, deadline: Any) -> RunHandle:
+        """The next round after *prev* (ended): a new session, its repositories packed at
+        the previous round's returned commits (``refs/hive/<dispatch>/<key>``, each shipped
+        pinned), each bundle put into its inbox. Nothing is sent to the old session. A
+        failure after the start releases the new round. The new handle's
         ``extra["repos"]`` names each repository's start (``{url, ref, sha, name}``, and
         ``base``, the run's own start, when it differs: ``_returned_starts``) for the work
         order the caller prepares with the correction."""
-        from core import swarm_out
-        text = (correction or "").strip()
-        if not text:
-            raise AgentCoreError("say what to change")
-        if len(text) > swarm_out.MAX_TASK_CHARS:
-            raise AgentCoreError(f"the correction is longer than {swarm_out.MAX_TASK_CHARS} characters")
-        prev = current_handle(row)
-        if prev.carrier != AGENTCORE:
-            raise AgentCoreError("the run's last round is not on Elastic Workers")
-        _parse_handle(prev)
-        if not await self.ended(prev):
-            raise AgentCoreError("the run's session is still open: send the correction into it")
-        return await self._open_next(row, prev, deadline)
-
-    async def _open_next(self, row: dict, prev: RunHandle, deadline: Any) -> RunHandle:
-        """The next round after *prev* (ended): its repositories packed at the returned
-        commits, its session started, each bundle put into its inbox. A failure after the
-        start releases the new round."""
         from core import repo_ship
         did = str(row.get("dispatch_id") or "")
         starts = await _step(deadline, "taking back the earlier rounds' commits",

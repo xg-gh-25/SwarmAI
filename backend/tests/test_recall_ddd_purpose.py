@@ -230,23 +230,6 @@ def test_no_project_unknown_project_and_unknown_purpose(ddd):
         rm.recall_ddd("quokka", P, "nonsense")
 
 
-def test_case_set_script_compares_before_and_after(ddd):
-    """scripts/ddd_recall_eval.py: the shared-corpus 'before' misses what the
-    per-doc 'after' finds (the run_85e81059 shape, in a fixture)."""
-    import importlib.util
-    from pathlib import Path
-    ddd("TECH.md", "# TECH\n\n## Traps\n\n" + _entries(40, "quokka"))
-    ddd("PROJECT.md", "# PROJECT\n\n## Recent Decisions\n\n"
-                      "- [decision] **quokka tier**: the quokka gate stays observe-only.\n")
-    path = Path(__file__).resolve().parents[1] / "scripts" / "ddd_recall_eval.py"
-    spec = importlib.util.spec_from_file_location("ddd_recall_eval", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    out = mod.evaluate([{"id": "c1", "purpose": "requirement", "request": "quokka",
-                         "expect": ["quokka tier"]}], P, [1.0])
-    assert out["summary"]["requirement"] == {"expect": 1, "before": 0, "after@1.0": 1}
-
-
 def test_a_preamble_unit_is_located_even_with_an_empty_name_heading(tmp_path):
     """A unit before the first heading has section ""; a later ``##`` heading with no
     name also has section "", and its span used to be the only one searched."""

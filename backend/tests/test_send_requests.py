@@ -12,12 +12,11 @@
   - a ledger that raises fails open (the send runs, one user row).
 - Channel: the gateway's client_id is the platform message id, scoped by channel
   and chat; none without one.
-- Prune drops only requests past the messages TTL.
 """
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -107,18 +106,6 @@ def test_channel_client_id_is_scoped_and_optional():
     assert a != sr.channel_client_id("slack", "C2", "D1", "17.1")
     assert a == sr.channel_client_id("slack", "C1", "D1", "17.1")
     assert sr.channel_client_id("slack", "C1", "D1", None) is None
-
-
-@pytest.mark.asyncio
-async def test_prune_keeps_requests_within_the_ttl():
-    from database import db
-    from database.sqlite import SQLiteMessagesTable
-    old = (datetime.now() - timedelta(seconds=SQLiteMessagesTable.TTL_SECONDS + 60)).isoformat()
-    await db.reserve_send_request(_row("cid-old", at=old))
-    await db.reserve_send_request(_row("cid-new"))
-    await sr.prune()
-    assert await db.get_send_request("cid-old") is None
-    assert await db.get_send_request("cid-new") is not None
 
 
 # ── real path ─────────────────────────────────────────────────────────────────

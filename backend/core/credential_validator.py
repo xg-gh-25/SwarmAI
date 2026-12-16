@@ -23,8 +23,8 @@ Key design decisions:
 
 Public API:
 
-- ``CredentialValidator`` — Main class with ``is_valid()``,
-  ``get_identity()``, and ``invalidate()`` methods.
+- ``CredentialValidator`` — Main class with ``is_valid()`` and ``invalidate()``
+  methods.
 
 Usage::
 
@@ -120,8 +120,6 @@ class CredentialValidator:
         if not await validator.is_valid("us-east-1"):
             # emit CREDENTIALS_EXPIRED SSE error
             ...
-        identity = await validator.get_identity("us-east-1")
-        # identity == {"Account": "123456789012", "Arn": "...", "UserId": "..."}
     """
 
     CACHE_TTL: int = 1800  # 30 minutes (ADA credentials typically last 1 hour)
@@ -222,15 +220,6 @@ class CredentialValidator:
             logger.warning("Unexpected error during credential validation: %s", exc)
             self._invalidate_cache()
             return False
-
-    async def get_identity(self, region: str) -> dict[str, Any] | None:
-        """Return the STS caller identity if valid, ``None`` otherwise.
-
-        Calls :meth:`is_valid` internally so the cache is shared.
-        """
-        if await self.is_valid(region):
-            return self._last_identity
-        return None
 
     def _call_sts_typed(self, region: str) -> dict[str, Any]:
         """STS GetCallerIdentity that PRESERVES the botocore exception type.

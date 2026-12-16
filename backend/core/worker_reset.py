@@ -12,7 +12,7 @@ that exists is MOVED (``os.replace``, never deleted or overwritten) into
 ``Hive/pre-worker/<utc time>/``, keeping its relative path; the context loader then
 recreates the private files from their templates. The marker is written last, with the
 list of what moved, so a start that fails half way moves the rest next time. A person's
-instance and a reference Hive are never touched.
+instance is never touched.
 """
 from __future__ import annotations
 

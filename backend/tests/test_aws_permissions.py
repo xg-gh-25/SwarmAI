@@ -45,6 +45,27 @@ _ELASTIC_CLIENTS = {"iam": "iam", "sts": "sts", "ecr": "ecr", "s3": "s3", "logs"
 _CLIENT_CONSTANTS = {"SERVICE": "bedrock-agentcore", "CONTROL_SERVICE": "bedrock-agentcore-control"}
 #: botocore service -> its IAM action prefix, where they differ
 _IAM_PREFIX = {"bedrock-agentcore-control": "bedrock-agentcore", "service-quotas": "servicequotas"}
+#: a provisioner method whose IAM action is not its CamelCase name
+_METHOD_ACTION = {
+    "create_distribution": "cloudfront:CreateDistribution",
+    "delete_distribution": "cloudfront:DeleteDistribution",
+    "get_distribution": "cloudfront:GetDistribution",
+    "update_distribution": "cloudfront:UpdateDistribution",
+    # HeadBucket has no IAM action of its own: S3 authorizes it as ListBucket
+    "head_bucket": "s3:ListBucket",
+    "list_objects_v2": "s3:ListBucket",
+}
+
+
+def action_for_method(service: str, method: str) -> str:
+    """boto3 ``ec2.run_instances`` -> ``ec2:RunInstances``."""
+    if method in _METHOD_ACTION:
+        return _METHOD_ACTION[method]
+    return f"{service}:" + "".join(w.capitalize() for w in method.split("_"))
+
+
+def all_actions() -> set:
+    return {a for actions in ap.ACTIONS.values() for a in actions}
 
 
 def test_every_provisioner_call_is_in_the_action_list():
@@ -52,8 +73,8 @@ def test_every_provisioner_call_is_in_the_action_list():
     calls = set(re.findall(r"\b(ec2|iam|s3|ssm|cf)\.([a-z_]+)\(", src)) - {("ec2", "get_waiter")}
     assert ("ec2", "create_vpc_block_public_access_exclusion") in calls
     assert calls, "found no AWS calls: the pattern no longer matches the provisioner"
-    missing = sorted(ap.action_for_method(_SERVICE.get(svc, svc), m) for svc, m in calls
-                     if ap.action_for_method(_SERVICE.get(svc, svc), m) not in ap.all_actions())
+    missing = sorted(action_for_method(_SERVICE.get(svc, svc), m) for svc, m in calls
+                     if action_for_method(_SERVICE.get(svc, svc), m) not in all_actions())
     # S3 object/bucket calls map to their IAM action names
     missing = [a for a in missing if a not in ("s3:HeadObject", "s3:PutPublicAccessBlock")]
     assert not missing, f"provisioner calls without a permission in the list: {missing}"
@@ -93,19 +114,19 @@ def test_every_elastic_call_is_in_the_action_list():
             ("iam", "update_assume_role_policy"), ("iam", "put_role_permissions_boundary"),
             ("logs", "filter_log_events"), ("ecr", "describe_images")} <= calls, \
         "the pattern no longer finds the Elastic modules' AWS calls"
-    missing = sorted({ap.action_for_method(_IAM_PREFIX.get(svc, svc), m) for svc, m in calls}
-                     - ap.all_actions())
+    missing = sorted({action_for_method(_IAM_PREFIX.get(svc, svc), m) for svc, m in calls}
+                     - all_actions())
     assert not missing, f"Elastic Workers calls without a permission in the list: {missing}"
     # what AWS checks besides the call itself (Service Authorization Reference: the
     # dependent actions of CreateAgentRuntime and DeleteAgentRuntime)
     assert {"bedrock-agentcore:CreateAgentRuntimeEndpoint", "bedrock-agentcore:TagResource",
             "bedrock-agentcore:DeleteAgentRuntimeEndpoint",
-            "bedrock-agentcore:DeleteWorkloadIdentity", "iam:PassRole"} <= set(ap.ACTIONS["elastic"]) | ap.all_actions()
+            "bedrock-agentcore:DeleteWorkloadIdentity", "iam:PassRole"} <= set(ap.ACTIONS["elastic"]) | all_actions()
 
 
 def test_every_listed_action_is_in_the_template():
     granted = {a for st in _statements() for a in _actions(st)}
-    assert not ap.all_actions() - granted, sorted(ap.all_actions() - granted)
+    assert not all_actions() - granted, sorted(all_actions() - granted)
 
 
 def test_the_elastic_names_are_the_provisioners():
@@ -222,8 +243,8 @@ def test_every_ssh_identity_call_is_in_the_action_list():
     assert {("ra", "create_trust_anchor"), ("ra", "create_profile"), ("ra", "delete_profile"),
             ("ra", "list_profiles"), ("iam", "update_assume_role_policy"), ("iam", "create_role"),
             ("iam", "get_role")} <= calls, "the pattern no longer finds the SSH modules' calls"
-    listed = ap.all_actions()
-    missing = sorted({ap.action_for_method(_SSH_CLIENTS[svc], m) for svc, m in calls} - listed)
+    listed = all_actions()
+    missing = sorted({action_for_method(_SSH_CLIENTS[svc], m) for svc, m in calls} - listed)
     assert not missing, f"SSH identity calls without a permission in the list: {missing}"
     # what AWS checks besides the call (Service Authorization Reference): tagging on create,
     # passing the role on CreateProfile, UpdateProfile and EnableProfile
@@ -488,8 +509,7 @@ def test_a_hive_tags_only_its_own_resources_and_never_as_managed():
 def test_subnet_and_exclusion_actions_only_on_managed_resources():
     """The Hive subnet's actions (hive/bpa_subnet.py): a subnet is created only tagged,
     changed or deleted only when SwarmAI's, excluded from BPA only when SwarmAI's (a VPC
-    never), and BPA itself cannot be turned off. Real IAM evaluates the same cases in
-    scripts/verify_permission_template.py."""
+    never), and BPA itself cannot be turned off."""
     managed = {"StringEquals": {"ec2:ResourceTag/swarmai:managed": "true"}}
     tagged = {"StringEquals": {"aws:RequestTag/swarmai:managed": "true"}}
     create = _with("ec2:CreateSubnet")

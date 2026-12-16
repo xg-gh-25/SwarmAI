@@ -64,7 +64,7 @@ export function _resetDispatchPoll(): void {
 
 // ── words ──────────────────────────────────────────────────────────────────────
 
-/** Why this Hive (backend swarm_out.pick_hive's code). */
+/** Why this Hive (backend core/carriers/placement's code). */
 export function hiveReasonLabel(t: TFunction, code: string | null): string | null {
   if (!code) return null;
   const busy = /^least_busy:(\d+)$/.exec(code);

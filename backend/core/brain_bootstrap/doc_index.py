@@ -106,9 +106,9 @@ def prune_unowned(project: str, keep_repos: set[str]) -> int:
     return removed
 
 
-def sync_project(project_dir: str | Path, *, survey: bool = True) -> dict:
-    """Index every repo *project_dir* owns, prune repos it no longer owns, and (with
-    *survey*) rewrite its survey.json. The one entry point for "learn this project's
+def sync_project(project_dir: str | Path) -> dict:
+    """Index every repo *project_dir* owns, prune repos it no longer owns, and rewrite
+    its survey.json. The one entry point for "learn this project's
     repos" (bind, ``artifact_cli survey``).
 
     Each repo is handled on its own: one that fails is reported and the others still
@@ -131,14 +131,13 @@ def sync_project(project_dir: str | Path, *, survey: bool = True) -> dict:
         out["pruned"] = prune_unowned(project, {r["name"] for r in repos})
     except Exception as exc:  # noqa: BLE001
         logger.warning("doc_index %s: prune failed: %s", project, exc)
-    if survey:
-        try:
-            out["survey"] = str(Path(project_dir) / ".artifacts" / "bootstrap" / "survey.json")
-            survey_project(project_dir)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("survey %s failed: %s: %s", project, type(exc).__name__, exc)
-            out["survey"] = None
-            out["survey_error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+    try:
+        out["survey"] = str(Path(project_dir) / ".artifacts" / "bootstrap" / "survey.json")
+        survey_project(project_dir)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("survey %s failed: %s: %s", project, type(exc).__name__, exc)
+        out["survey"] = None
+        out["survey_error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
     return out
 
 

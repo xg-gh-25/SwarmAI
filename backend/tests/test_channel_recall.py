@@ -47,7 +47,7 @@ def _ctx(chat_type, owner=True):
 
 
 async def _recall(unit, options, ctx, msg="How does the evolution pipeline work?"):
-    with patch("core.session_router._recall_for_query", return_value="REMEMBERED") as rq:
+    with patch("core.session_router._unified_recall_body", return_value=("REMEMBERED", None)) as rq:
         await sr._maybe_inject_recall(user_message=msg, options=options, unit=unit,
                                       channel_context=ctx)
     return rq

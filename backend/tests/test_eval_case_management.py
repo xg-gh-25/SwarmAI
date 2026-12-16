@@ -239,13 +239,3 @@ def test_the_cap_is_rechecked_after_the_admission(svc, monkeypatch):
 def test_assertions_read_back_so_an_edit_does_not_wipe_them(svc):
     svc.add_case({**_offline("OFF_ASSERT"), "assertions": ["reply_cjk"]})
     assert svc.get_case_detail("OFF_ASSERT")["assertions"] == ["reply_cjk"]
-
-
-def test_stamp_dry_run_reports_what_the_real_run_would_reject(svc):
-    from scripts.stamp_golden_cases import stamp_all
-    svc._cases.append({**_quick("QC_STALE", neg_prints="OK"), "_origin": "private",
-                       "validated_by_4gate": "stale"})
-    out = stamp_all(svc, dry_run=True)
-    assert "QC_STALE" not in out["stamped"]
-    assert [r["id"] for r in out["rejected"]] == ["QC_STALE"]
-    assert "trial run failed" in out["rejected"][0]["reason"]

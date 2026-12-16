@@ -89,28 +89,18 @@ class TestMaybeInjectRecall:
     """Test the pre-response recall injection hook."""
 
     @pytest.fixture(autouse=True)
-    def _force_recall_fallback_leg(self):
-        """Deterministically route recall through the leg these tests mock.
-
-        Runtime recall now tries ``_unified_recall_body`` FIRST (strangler-fig,
-        run_ccd1b6c5) and only falls back to ``_recall_for_query`` when the
-        unified leg FAILS (returns None; an empty body is a real "nothing
-        relevant" answer and is not replaced). Every test below mocks ``_recall_for_query``
-        to control the recall result, but NOT the unified leg — so without this
-        the unified leg runs against the REAL filesystem, the mocked result is
-        bypassed, and the assertions become machine-state-dependent (the
-        2026-07-18 GS_RCALL canary staleness: green on one machine, red on
-        another). Forcing the unified leg to fail makes the code fall through to
-        the mocked ``_recall_for_query`` on every run — restoring determinism
-        without changing any test's intent. The provenance header, degraded
-        counter, and opener-unlatch behaviors under test all live in the shared
-        post-recall code, so mutation-proofing is preserved either leg.
+    def _no_real_recall(self):
+        """Deterministic recall: the unified leg (``_unified_recall_body``) is the
+        only one, and without a patch it runs against the REAL filesystem, so the
+        assertions would be machine-state-dependent (the 2026-07-18 GS_RCALL canary
+        staleness: green on one machine, red on another). Default: a no-match;
+        a test that needs a result patches the leg itself (the inner patch wins).
 
         Autouse-safe: tests that never reach recall (channel/opener/second-msg
         early-returns) simply never call the patched leg.
         """
-        # _unified_recall_body now returns (body_str, structured_hits|None).
-        with patch("core.session_router._unified_recall_body", return_value=(None, None)):
+        # _unified_recall_body returns (body_str, structured_hits|None).
+        with patch("core.session_router._unified_recall_body", return_value=("", None)):
             yield
 
     @pytest.fixture
@@ -132,7 +122,7 @@ class TestMaybeInjectRecall:
     async def test_first_message_triggers_recall(self, mock_unit, mock_options):
         from core.session_router import _maybe_inject_recall
 
-        with patch("core.session_router._recall_for_query", return_value="Some recalled knowledge"):
+        with patch("core.session_router._unified_recall_body", return_value=("Some recalled knowledge", None)):
             await _maybe_inject_recall(
                 user_message="How does the evolution pipeline work?",
                 options=mock_options,
@@ -151,7 +141,7 @@ class TestMaybeInjectRecall:
         own reasoning (confabulation boundary). Mutation: strip the prefix → RED."""
         from core.session_router import _maybe_inject_recall
 
-        with patch("core.session_router._recall_for_query", return_value="Some recalled knowledge"):
+        with patch("core.session_router._unified_recall_body", return_value=("Some recalled knowledge", None)):
             await _maybe_inject_recall(
                 user_message="How does the evolution pipeline work?",
                 options=mock_options,
@@ -174,7 +164,7 @@ class TestMaybeInjectRecall:
         into "the feature never fired" (review run_abab234c, MED #6)."""
         from core.session_router import _maybe_inject_recall
 
-        with patch("core.session_router._recall_for_query", return_value=""):
+        with patch("core.session_router._unified_recall_body", return_value=("", None)):
             await _maybe_inject_recall(
                 user_message="How does the evolution pipeline work?",
                 options=mock_options,
@@ -253,7 +243,7 @@ class TestMaybeInjectRecall:
         be short-circuited by the guard and inject nothing → this test goes RED."""
         from core.session_router import _maybe_inject_recall
 
-        with patch("core.session_router._recall_for_query", return_value="Recalled X"):
+        with patch("core.session_router._unified_recall_body", return_value=("Recalled X", None)):
             # Turn 1: opener with no extractable keywords.
             await _maybe_inject_recall(
                 user_message="hi",
@@ -286,7 +276,7 @@ class TestMaybeInjectRecall:
         from core.session_router import _maybe_inject_recall, _RECALL_KEYWORD_MISS_CAP
 
         # Feed CAP keyword-less openers. _extract_query_keywords("hi") → [] each time.
-        with patch("core.session_router._recall_for_query", return_value="X"):
+        with patch("core.session_router._unified_recall_body", return_value=("X", None)):
             for i in range(_RECALL_KEYWORD_MISS_CAP):
                 assert mock_unit._recall_injected is False, f"guard latched too early at turn {i}"
                 await _maybe_inject_recall(user_message="hi", options=mock_options, unit=mock_unit)
@@ -311,9 +301,9 @@ class TestMaybeInjectRecall:
 
         def hang(*args, **kwargs):
             time.sleep(2)  # way past the 0.1s test cap
-            return "This should never be injected"
+            return ("This should never be injected", None)
 
-        with patch("core.session_router._recall_for_query", side_effect=hang):
+        with patch("core.session_router._unified_recall_body", side_effect=hang):
             start = time.monotonic()
             await sr._maybe_inject_recall(
                 user_message="Tell me about the architecture",
@@ -331,7 +321,7 @@ class TestMaybeInjectRecall:
     async def test_recall_exception_does_not_block(self, mock_unit, mock_options):
         from core.session_router import _maybe_inject_recall
 
-        with patch("core.session_router._recall_for_query", side_effect=RuntimeError("DB corrupt")):
+        with patch("core.session_router._unified_recall_body", side_effect=RuntimeError("DB corrupt")):
             # Should not raise
             await _maybe_inject_recall(
                 user_message="Check the memory pipeline",
@@ -347,7 +337,7 @@ class TestMaybeInjectRecall:
     async def test_recall_empty_result_no_injection(self, mock_unit, mock_options):
         from core.session_router import _maybe_inject_recall
 
-        with patch("core.session_router._recall_for_query", return_value=""):
+        with patch("core.session_router._unified_recall_body", return_value=("", None)):
             await _maybe_inject_recall(
                 user_message="Tell me about something obscure",
                 options=mock_options,
@@ -372,7 +362,7 @@ class TestMaybeInjectRecall:
         from core import session_router as sr
 
         before = sr._recall_degraded_count.get("empty_with_keywords", 0)
-        with patch("core.session_router._recall_for_query", return_value=""):
+        with patch("core.session_router._unified_recall_body", return_value=("", None)):
             await sr._maybe_inject_recall(
                 user_message="How does the obscure subsystem handle edge cases?",
                 options=mock_options,
@@ -387,13 +377,13 @@ class TestMaybeInjectRecall:
 
 # ── REAL-PATH integration (the test that was missing — run_bbd79e84) ──
 #
-# The mock-based tests above patch _recall_for_query, so they NEVER exercised
+# The mock-based tests above patch the recall leg, so they NEVER exercised
 # the real timeout-vs-latency reality. Production measured: keyword(FTS5) recall
 # = 150-265ms, Bedrock embed = 430ms warm / 2343ms cold. With the old 150ms hard
 # timeout, the real path TimeoutError'd EVERY first message → zero knowledge
 # injected, while every mocked test passed (test-theater, GUI16/PIT13 class).
 #
-# These tests drive the REAL _maybe_inject_recall + _recall_for_query (NOT mocked)
+# These tests drive the REAL _maybe_inject_recall + recall leg (NOT mocked)
 # through the real asyncio timeout wrapper, against a REAL seeded sqlite DB (the
 # same _build_db / patch("jobs.paths.DB_PATH") pattern recall_chain_probe.py uses).
 # The embed leg is a DELAYED STUB simulating Bedrock latency. Non-creds-dependent.
@@ -434,7 +424,7 @@ def _seeded_db():
 
 
 class TestRealRecallPathBudget:
-    """Drive the REAL recall path (no mock of _recall_for_query) through the
+    """Drive the REAL recall path (no mock of the recall leg) through the
     real timeout wrapper against a real seeded DB. Proves the keyword floor
     lands within budget even when the embed (vector) leg is slow — the reality
     the mocked tests missed."""
@@ -501,17 +491,11 @@ class TestRealRecallPathBudget:
 
 class TestRecallLoudOnDegradation:
     @pytest.fixture(autouse=True)
-    def _force_recall_fallback_leg(self):
-        """Route recall through the mocked ``_recall_for_query`` leg by forcing the
-        unified leg (tried FIRST, strangler-fig run_ccd1b6c5) to fail. Without this a
-        prior real-DB test (TestRealRecallPathBudget / TestMaybeInjectRecall real
-        legs) leaves module/DB state that makes ``_unified_recall_body`` return
-        content here — so ``_recall_for_query`` (the intended hang target) is never
-        reached and the disaster-timeout ERROR never fires. Mirrors the identical
-        autouse fixture on TestMaybeInjectRecall; this class was missing it (a
-        PRE-EXISTING test-isolation gap, independent of 阶段二 — pure-HEAD reproduces
-        the same order-dependent failure)."""
-        with patch("core.session_router._unified_recall_body", return_value=(None, None)):
+    def _no_real_recall(self):
+        """Deterministic recall (see TestMaybeInjectRecall._no_real_recall): a prior
+        real-DB test leaves module/DB state that would make the real unified leg
+        return content here; each test patches the leg it drives."""
+        with patch("core.session_router._unified_recall_body", return_value=("", None)):
             yield
 
     @pytest.fixture
@@ -536,18 +520,18 @@ class TestRecallLoudOnDegradation:
         returned empty — why recall was dead for months unnoticed.)"""
         from core import session_router as sr
 
-        # Force a hang: _recall_for_query sleeps far past a tiny test cap.
+        # Force a hang: the recall leg sleeps far past a tiny test cap.
         monkeypatch.setattr(sr, "_RECALL_DISASTER_TIMEOUT_S", 0.05)
         sr._recall_degraded_count.clear()
 
         def _hang(*a, **k):
             time.sleep(0.5)  # > 0.05s cap → triggers the disaster path
-            return "should not arrive"
+            return ("should not arrive", None)
 
         errors = []
         monkeypatch.setattr(sr.logger, "error", lambda *a, **k: errors.append((a, k)))
 
-        with patch("core.session_router._recall_for_query", side_effect=_hang):
+        with patch("core.session_router._unified_recall_body", side_effect=_hang):
             await sr._maybe_inject_recall(
                 user_message="session lifecycle crash recovery resume",
                 options=mock_options, unit=mock_unit,
@@ -558,23 +542,6 @@ class TestRecallLoudOnDegradation:
         assert sr._recall_degraded_count.get("disaster_timeout", 0) == 1
         assert "should not arrive" not in _delivered(mock_unit)
         assert mock_unit._recall_injected is True  # guard set, no retry-storm
-
-    @pytest.mark.asyncio
-    async def test_internal_failure_is_loud_not_silent(self, monkeypatch):
-        """W5: a failure INSIDE _recall_for_query (Bedrock auth, sqlite error) must
-        log at WARNING + metric, not the old silent logger.debug + return ''."""
-        from core import session_router as sr
-        sr._recall_degraded_count.clear()
-        warnings = []
-        monkeypatch.setattr(sr.logger, "warning", lambda *a, **k: warnings.append((a, k)))
-
-        # Force open_vec_db to raise inside _recall_for_query.
-        with patch("core.vec_db.open_vec_db", side_effect=RuntimeError("sqlite boom")):
-            out = sr._recall_for_query("sigkill oom crash", 8000, allow_embed=True)
-
-        assert out == ""  # degrades to empty...
-        assert warnings, "internal recall failure was SILENT — the dead-path class (W5)"
-        assert any("exception" in k for k in sr._recall_degraded_count)
 
 
 class TestKeywordOnlyOneTurn:
@@ -608,9 +575,8 @@ class TestRecallWarmColdSplit:
     injected EXACTLY ONCE — never both, never neither."""
 
     @pytest.fixture(autouse=True)
-    def _force_fallback(self):
-        with patch("core.session_router._recall_for_query", return_value="RECALL_BODY"), \
-                patch("core.session_router._unified_recall_body", return_value=(None, None)):
+    def _recall_body(self):
+        with patch("core.session_router._unified_recall_body", return_value=("RECALL_BODY", None)):
             yield
 
     def _unit(self):
@@ -710,12 +676,12 @@ class TestRecallDynamicSeamE2E:
     """阶段二 Layer-4 Cross-Boundary E2E (cross_boundary=true): drive the REAL
     recall→query_content seam end-to-end — _maybe_inject_recall stashes the block
     on a WARM turn, then the REAL _prepend_dynamic_context_to_query consumes it
-    into the query prefix. NEITHER function is mocked (only the leaf _recall_for_query
+    into the query prefix. NEITHER function is mocked (only the leaf _unified_recall_body
     leg supplies deterministic recall content). Mutation-verified below."""
 
     @pytest.fixture(autouse=True)
-    def _force_fallback(self):
-        with patch("core.session_router._unified_recall_body", return_value=(None, None)):
+    def _no_real_recall(self):
+        with patch("core.session_router._unified_recall_body", return_value=("", None)):
             yield
 
     def _unit(self):
@@ -737,7 +703,7 @@ class TestRecallDynamicSeamE2E:
         base = opts.system_prompt
 
         # Real recall leg (stash, not system_prompt)
-        with patch("core.session_router._recall_for_query", return_value="SEAM_RECALL_BODY"):
+        with patch("core.session_router._unified_recall_body", return_value=("SEAM_RECALL_BODY", None)):
             await _maybe_inject_recall(
                 user_message="evolution pipeline crash recovery resume",
                 options=opts, unit=unit,
@@ -762,7 +728,7 @@ class TestRecallDynamicSeamE2E:
         from core.session_router import _maybe_inject_recall, _prepend_dynamic_context_to_query
         unit = self._unit()
         opts = MagicMock(); opts.system_prompt = "## Base"
-        with patch("core.session_router._recall_for_query", return_value="SEAM_RECALL_BODY"):
+        with patch("core.session_router._unified_recall_body", return_value=("SEAM_RECALL_BODY", None)):
             await _maybe_inject_recall(
                 user_message="evolution pipeline crash recovery resume",
                 options=opts, unit=unit, session_block="## My North Star\nNS",

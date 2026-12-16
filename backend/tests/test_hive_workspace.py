@@ -20,7 +20,9 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -66,7 +68,9 @@ def world(tmp_path, monkeypatch):
 
 def _ship(w, full=False) -> str:
     st = repo_ship.state(w["host"])
-    path, _base, _ = repo_ship.pack(w["host"], URL, st["branch"], st["sha"], full)
+    # the whole branch: as for a checkout that tracks no branch of the remote
+    with patch.object(repo_ship, "_tracking_base", return_value=None) if full else nullcontext():
+        path, _base, _ = repo_ship.pack(w["host"], URL, st["branch"], st["sha"])
     if path is not None:
         inbox = hi.Inbox(w["ws"], st["sha"])
         inbox.write(path.read_bytes())

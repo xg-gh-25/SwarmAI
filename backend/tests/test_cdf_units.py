@@ -1,11 +1,11 @@
 """The CDF unit model (core/ingestion/units): offsets never define identity, the active
-head follows only supersedes and fails closed, the layer table is closed."""
+head follows only supersedes and fails closed."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from core.ingestion.units import Supersedes, active_head, layer_for, parse_units
+from core.ingestion.units import Supersedes, active_head, parse_units
 
 
 def test_parse_units_identity_survives_offset_shift(tmp_path: Path):
@@ -24,16 +24,3 @@ def test_active_head_only_follows_supersedes_and_fails_closed():
     assert active_head("old", edges, existing_anchors={"old", "new", "newest"}) == "newest"
     assert active_head("old", edges + [Supersedes("old", "newest")]) is None
     assert active_head("missing", edges, existing_anchors={"old", "new", "newest"}) is None
-
-
-def test_layer_for_is_closed():
-    assert layer_for("Guidelines", "guideline") == "operational"
-    assert layer_for("Architecture", "principle") == "domain"
-    assert layer_for("What Makes It Different", "model") == "domain"
-    assert layer_for("Key Subsystems", "model") == "domain"
-    try:
-        layer_for("Guidelines", "model")
-    except ValueError as exc:
-        assert str(exc) == "invalid_layer_combination"
-    else:
-        raise AssertionError("invalid pair was accepted")

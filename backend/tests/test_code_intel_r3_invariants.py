@@ -13,7 +13,7 @@ second process.
    ``confirmed`` state.
 4. The daemon never parses: no module the daemon serves requests from calls a graph
    writer; the recall leg in the daemon stamps with one git call and writes nothing;
-   the recall CLI (out of the daemon) brings graphs to HEAD first.
+   the ``cognition`` CLI (out of the daemon) brings graphs to HEAD first.
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ import pytest
 
 from core.code_intel import CodeIntelDb
 from core.code_intel.graph_store import GraphStore
+from core.code_intel.tests.conftest import nodes_by_file
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -171,8 +172,8 @@ def test_an_error_inside_the_rebuild_rolls_back_to_the_old_graph(built):
         g.insert_routes = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk full"))
         with pytest.raises(RuntimeError, match="disk full"):
             rebuild(g, repo, head="new")
-        assert [n["id"] for n in g.get_nodes_by_file("old.py")] == ["old.py::old"]
-        assert g.get_nodes_by_file("n0.py") == []
+        assert [n["id"] for n in nodes_by_file(g, "old.py")] == ["old.py::old"]
+        assert nodes_by_file(g, "n0.py") == []
         assert not g._conn.in_transaction
     finally:
         g.close()
@@ -189,7 +190,7 @@ def test_a_write_that_rolled_back_inside_fails_the_whole_transaction(built):
             with g.transaction():
                 g.clear()
                 g._conn.rollback()                    # what a failing write method does
-        assert [n["id"] for n in g.get_nodes_by_file("old.py")] == ["old.py::old"]
+        assert [n["id"] for n in nodes_by_file(g, "old.py")] == ["old.py::old"]
     finally:
         g.close()
 
@@ -229,7 +230,7 @@ def test_ensure_fresh_is_busy_while_another_writer_holds_the_graph(fresh_env, tm
         assert held
         fr = build.ensure_fresh(tmp_path, ref, g)
     assert fr.state == "busy" and fr.changed
-    assert g.get_nodes_by_file("n0.py") == [], "written while another writer held it"
+    assert nodes_by_file(g, "n0.py") == [], "written while another writer held it"
 
 
 def test_ensure_fresh_is_busy_while_the_repo_is_being_bound(fresh_env, tmp_path):
@@ -237,7 +238,7 @@ def test_ensure_fresh_is_busy_while_the_repo_is_being_bound(fresh_env, tmp_path)
     build, repo, g, ref, spawned = fresh_env
     with _bind_lock(repo, "repo"):
         assert build.ensure_fresh(tmp_path, ref, g).state == "busy"
-    assert g.get_nodes_by_file("n0.py") == [] and spawned == []
+    assert nodes_by_file(g, "n0.py") == [] and spawned == []
 
 
 def test_a_never_indexed_graph_starts_a_child_and_parses_nothing_here(tmp_path, monkeypatch):
@@ -307,7 +308,7 @@ def test_only_bind_local_and_the_job_migration_add_a_local_root():
 
 _WRITERS = frozenset({
     "rebuild", "build_graph", "ensure_graph", "update_files", "ensure_fresh",
-    "index_code_mount", "parse_repo", "parse_repo_with_coverage", "incremental_update",
+    "index_code_mount", "parse_repo_with_coverage", "incremental_update",
     "bulk_insert", "bind_repo", "bind_project", "store_file_nodes_edges"})
 
 
@@ -369,20 +370,6 @@ def test_the_daemon_recall_leg_stamps_with_one_git_call_and_writes_nothing(built
         g.close()
     assert [h["id"] for h in hits] == ["old.py::old"] and hits[0]["graph_stale"] is True
     assert calls == [["rev-parse", "HEAD"]]
-
-
-def test_the_recall_cli_refreshes_code_graphs(monkeypatch, capsys):
-    import core.recall_multi as rm
-    import scripts.context_recall_cli as cli
-    seen = {}
-
-    def fake_recall_all(query, **kw):
-        seen.update(kw)
-        return rm.BucketedRecall(query=query)
-    monkeypatch.setattr(rm, "recall_all", fake_recall_all)
-    cli.main(["--domains", "codeintel", "--query", "save", "--session-type", "desktop",
-              "--project", "Demo"])
-    assert seen.get("refresh_code") is True
 
 
 def test_the_job_starts_a_child_for_a_graph_not_built_yet(tmp_path, monkeypatch, own_local_root):

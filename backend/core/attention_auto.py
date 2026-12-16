@@ -15,8 +15,7 @@ which an unattended run cannot give, so they keep "Hand to Swarm":
 - every **other** agent item runs one unattended SwarmAI session that carries out the
   item's ``dispatch.message``, through the core shared with a Bot's research step
   (``core.unattended.run_unattended``). Its agent config is marked ``unattended``: web, MCP, the
-  UI tool, questions, file writes and sub-agents are denied, the desktop prewarm pool
-  is not used, and Bash passes only the short allowlist in ``core.unattended_gate``,
+  UI tool, questions, file writes and sub-agents are denied, and Bash passes only the short allowlist in ``core.unattended_gate``,
   whose changing commands are bound to the item's own job or CDF kind
   (``unattended_scope``). The session ends with a line
   ``RESULT: resolved`` or ``RESULT: not resolved — <why>``.
@@ -27,7 +26,7 @@ prints no RESULT line, is stopped by the hang guard (``HANG_GUARD_S``, a real ha
 or is cut by a daemon restart is **failed** (or **interrupted**). A run that said
 resolved did not work either when its item comes back in a new state (a job Swarm said
 it fixed fails again), or is still queued unchanged ``STALE_DONE_S`` later (a CDF item)
-or ``STALE_JOB_DONE_S`` later (a job, whose next run may be up to a day away).
+or ``STALE_JOB_DONE_S`` later (a job, which the fixing run is asked to run once).
 ``apply_records``
 (called by ``attention_authority.collect``) shows each record on its item as ``auto``,
 with a note saying what was tried and where it stopped. An item whose automatic run did
@@ -86,9 +85,10 @@ _ENDED_BADLY = (FAILED, INTERRUPTED)
 HANG_GUARD_S = 2 * 60 * 60
 #: a CDF run that said resolved, whose item is still queued this long after, did not work
 STALE_DONE_S = 30 * 60
-#: the same for a job: a tripped job is retried within 24 h by the scheduler's circuit
-#: breaker (success clears the item, failure makes a new state, and at 24 h the breaker
-#: resets), so a job item still queued unchanged past this never ran again (paused)
+#: the same for a job: the fix is confirmed by running the job once (its item asks for
+#: that; success clears the item, failure makes a new state), so a job item still queued
+#: unchanged past this was not confirmed. A job not run by hand runs again only at its
+#: next scheduled time.
 STALE_JOB_DONE_S = 26 * 60 * 60
 #: how often the daemon loop looks at the queue
 PASS_EVERY_S = 5 * 60

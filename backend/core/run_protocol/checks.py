@@ -379,8 +379,7 @@ UNREVIEWED_MARK = "landed without review of:"
 
 def _feature_check(context: CheckContext) -> Result:
     """FM-1: per repo, the latest ``feature_checks`` event at the repo's current code
-    tree. Recorded with blocking on, TEST stays red for its ``n_fail`` failed reached
-    walks, its ``n_unreplayed`` reached features not replayed on this tree, and facts
+    tree. TEST stays red for its ``n_fail`` failed reached walks, its ``n_unreplayed`` reached features not replayed on this tree, and facts
     not decided (``error_blocks``). No event at the current tree (no Feature Map, or
     facts from an older tree that TS-1 already refuses) is nothing to refuse."""
     current = context.run.get("code_trees")
@@ -398,12 +397,6 @@ def _feature_check(context: CheckContext) -> Result:
         n_fail = int(payload.get("n_fail") or 0)
         n_unreplayed = int(payload.get("n_unreplayed") or 0)
         undecided = bool(payload.get("error_blocks"))
-        if not payload.get("blocking", True):
-            if n_fail or n_unreplayed or undecided:
-                listed.append(f"{repo}: {n_fail} failed, {n_unreplayed} not replayed"
-                              + (", not decided" if undecided else "")
-                              + " (blocking off: listed only)")
-            continue
         if payload.get("error") and not undecided:
             listed.append(f"{repo}: feature checks not run here ({str(payload.get('error'))[:200]}), listed only")
         if n_fail:

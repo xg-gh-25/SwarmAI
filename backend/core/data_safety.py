@@ -1,4 +1,4 @@
-"""Unified pre-action destruction guard for irreplaceable data stores.
+"""Preserve-not-destroy primitives for irreplaceable data stores.
 
 WHY THIS EXISTS (COE data.db loss, 2026-08-12): the entire user data.db was wiped
 (months of chat/channel/agent data, no backup) and destructive operations were
@@ -20,54 +20,28 @@ live production DB and full-init'ing a fresh one (the upstream `get_app_data_dir
 no approval/backup), DIFFERENT path. This module hardens the anti-pattern regardless
 of which path fired; the lesson holds either way.
 
-THE FIX — a shared PRESERVE-not-DESTROY primitive (`isolate_store`) plus a
-full pre-action-approval chokepoint (`guard_destructive`) for the destroy sites
-that CAN await a human:
-
-    ISOLATE (rename, never delete)  →  PRE-ACTION approval (reuse PermissionManager)
-                                     →  approve: return (caller destroys)
-                                     →  deny/timeout/no-session/cold-start: raise
-                                        DestructionBlocked (data already isolated → preserved)
+THE FIX — a shared PRESERVE-not-DESTROY primitive (`isolate_store`): ISOLATE
+(rename, never delete) before anything replaces a store.
 
 WHAT ROUTES THROUGH WHAT (be precise — do not claim more wiring than exists):
   * `isolate_store` (rename + sidecars, never unlink) is the shared preserve
     primitive. The BOOT DB-corruption path (`main._init_db_bounded` →
     `_purge_corrupt_db`) uses it DIRECTLY: boot cannot await an approval (it would
-    wedge the daemon in `initializing` until launchd kills it — the cold_start
-    degraded branch), so it isolates + re-seeds a fresh store + drops a recovery
+    wedge the daemon in `initializing` until launchd kills it), so it isolates + re-seeds a fresh store + drops a recovery
     marker that surfaces the recover-vs-discard decision at the next session open.
   * `delete_project` (a user-initiated delete) applies the SAME preserve invariant
-    as a directory trash-move (rename into `Projects/.trash/`), not this async guard
-    — a user who clicked delete should not be blocked on a 4h approval.
-  * `guard_destructive` is the FULL chokepoint (isolate → await approval → raise on
-    deny) for any FUTURE destroy site that runs in a live chat-session context and
-    genuinely can await a human. It is intentionally NOT yet on a hot path — the two
-    current destroy sites above are structurally sessionless (boot / HTTP DELETE),
-    so wiring them through the awaiting guard would only ever hit its degraded
-    branch. Kept as the canonical entry for session-context destroys to come.
+    as a directory trash-move (rename into `Projects/.trash/`).
 
 DESIGN INVARIANTS (run_a456640f — do NOT regress):
   * PRESERVE, never DESTROY: `isolate_store` RENAMES (target + -wal/-shm sidecars
     together) to `<name>.corrupt-<ts>`; it NEVER unlink/replace-over the original.
-    Reverting the rename to an unlink turns test_ac1_* RED (mutation-proven).
   * SELECTIVE, not blanket: `classify_store` returns REPLACEABLE for
-    index/cache/*.tmp → guard returns IMMEDIATELY, permission engine untouched
-    (no latency on rebuildable stores). Fail-CLOSED: an unknown path → IRREPLACEABLE.
-  * PRE-ACTION, not post-hoc: approval is awaited BEFORE the destroy, surfaced in
-    the initiating chat session; a deny leaves the isolated copy intact.
-  * REUSE, don't rebuild: the approval flow is the SAME `permission_manager`
-    (store_pending_request → request_decision: publish on the prompt board + wait)
-    + the SAME `cmd_permission_request` SSE event that `dangerous_command_gate` uses.
-    Only an additive `kind: "destructive_data"` field is added. No new engine/queue/event.
-  * NEVER await on a sessionless path: cold-start (`cold_start=True`) and the
-    no-session case (`session_id is None`, e.g. an HTTP DELETE with no chat context)
-    take the DEGRADED branch — isolate + raise, NEVER enqueue to a None/unmonitored
-    queue, NEVER block boot. (An awaited approval at boot would wedge the daemon in
-    `initializing` until launchd kills it.)
-  * NON-BLOCKING: all async/await; the isolate rename is a sync-fast (<1ms) op run
-    inline (NOT via `asyncio.to_thread` / the default pool — COE run_b36c7880's
-    16-worker saturation). The guard fires ONLY at the rare destroy-moment; it is
-    never on the send/streaming hot path.
+    index/cache/*.tmp (rebuildable stores). Fail-CLOSED: an unknown path →
+    IRREPLACEABLE.
+  * NON-BLOCKING: the isolate rename is a sync-fast (<1ms) op run inline (NOT via
+    `asyncio.to_thread` / the default pool — COE run_b36c7880's 16-worker
+    saturation). It runs ONLY at the rare destroy-moment; it is never on the
+    send/streaming hot path.
 """
 from __future__ import annotations
 
@@ -80,8 +54,6 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from uuid import uuid4
-
-from core.permission_manager import permission_manager
 
 logger = logging.getLogger(__name__)
 
@@ -212,15 +184,6 @@ class StoreClass(str, Enum):
     REPLACEABLE = "replaceable"      # index/cache/tmp — rebuildable from source → pass
 
 
-class DestructionBlocked(Exception):
-    """Raised when a destructive op is NOT authorized.
-
-    On raise, the target has ALREADY been isolated (renamed) — so the data is
-    preserved, not lost. The caller MUST treat this as "do not proceed with the
-    destroy"; it is the safe outcome, not an error to swallow.
-    """
-
-
 class IsolationError(Exception):
     """Raised when isolate_store() COULD NOT preserve the store (rename failed and
     no recovery was possible — e.g. a read-only filesystem or a Windows open handle).
@@ -240,7 +203,7 @@ class IsolationError(Exception):
 # dominates a basename hint. A file living under .context / Projects / Knowledge/
 # Library is IRREPLACEABLE no matter what its basename contains — otherwise
 # `.context/knowledge_fts_notes.md` (basename has "_fts") would misclassify
-# REPLACEABLE and skip BOTH the Bash gate AND guard_destructive's isolation (a
+# REPLACEABLE and skip BOTH the Bash gate AND isolate-before-replace (a
 # fail-OPEN in the one authority both layers trust). So the dir check runs FIRST,
 # and the REPLACEABLE markers are ANCHORED (exact/suffix), never loose substrings.
 
@@ -318,11 +281,10 @@ def isolate_store(target: Path | str, label: str = "corrupt") -> Path:
     Renames the target AND its -wal/-shm sidecars together to `<name>.<label>-<ts>`
     (``corrupt`` by default; ``replaced`` for the store a recovery set aside,
     ``apply_recovery_choices``) so no orphan sidecar is left behind. Sync-fast (<1ms) — safe to call inline on
-    an event loop; never uses a thread pool. This is the ONLY action the guard takes
-    WITHOUT approval, precisely because it is non-destructive.
+    an event loop; never uses a thread pool.
 
     ⚠️ This function must NEVER unlink / os.replace-over the original. That reversal
-    is what turns test_ac1_* RED (the mutation guard).
+    is what turns test_isolate_renames_not_deletes RED (the mutation guard).
     """
     target = Path(target)
     # A deterministic-enough, collision-resistant stamp (uuid tail avoids clobber if
@@ -347,7 +309,7 @@ def isolate_store(target: Path | str, label: str = "corrupt") -> Path:
                 # a shutil.Error) — that failure MUST surface as IsolationError too,
                 # never a bare OSError: the boot caller relies on IsolationError to skip
                 # reseed (else it would os.replace over the un-moved live store = 2nd
-                # wipe), and guard_destructive relies on it to raise DestructionBlocked.
+                # wipe).
                 try:
                     shutil.move(str(src), str(dst))
                 except (OSError, shutil.Error) as move_exc:
@@ -389,109 +351,10 @@ def isolate_store(target: Path | str, label: str = "corrupt") -> Path:
                         "reseed target may replay foreign WAL", sidecar, _rm_exc,
                     )
     logger.warning(
-        "data_safety: ISOLATED %s -> %s (preserved, not destroyed; awaiting authorization)",
+        "data_safety: ISOLATED %s -> %s (preserved, not destroyed)",
         target, isolated,
     )
     return isolated
-
-
-async def guard_destructive(
-    target: Path | str,
-    action: str,
-    reason: str,
-    *,
-    session_id: str | None = None,
-    cold_start: bool = False,
-) -> None:
-    """Pre-action authorization chokepoint for destroying an irreplaceable store.
-
-    Call this BEFORE any whole-store destroy (unlink data.db, rmtree a DDD project,
-    overwrite a live context file). On return, the caller is authorized to proceed.
-    On DestructionBlocked, the caller MUST NOT proceed — the target has been isolated
-    (data preserved) and the destroy is not authorized.
-
-    Args:
-        target: the store about to be destroyed.
-        action: short verb for the approval prompt ("purge" / "delete" / "overwrite").
-        reason: why the destroy was proposed (surfaced to the user).
-        session_id: the initiating chat session (routes the approval). None → degraded.
-        cold_start: True on the boot/lifespan path → NEVER await approval.
-
-    Raises:
-        DestructionBlocked: not authorized (denied / timed out / no session / cold-start).
-                            Target already isolated → data preserved.
-    """
-    kind = classify_store(target)
-    if kind == StoreClass.REPLACEABLE:
-        # Rebuildable (index/cache/tmp) — not gated, zero overhead, no isolation.
-        return
-
-    # PRESERVE first: isolate before anything can go wrong (and before any await).
-    # If isolation itself CANNOT preserve (read-only fs / held handle), that is still
-    # a "do not destroy" outcome — surface it as DestructionBlocked (never let the
-    # caller proceed to destroy an un-preservable store). EXDEV is already recovered
-    # inside isolate_store (shutil.move), so it does not reach here.
-    try:
-        isolate_store(target)
-    except IsolationError as exc:
-        logger.error(
-            "data_safety: destroy of %s (%s) BLOCKED — isolation failed, store left "
-            "in place (NOT destroyed): %s", target, action, exc,
-        )
-        raise DestructionBlocked(
-            f"{action} of {target} blocked: could not isolate ({exc}); store preserved in place"
-        ) from exc
-
-    # DEGRADED branch — no live session or a cold boot: never await, never enqueue.
-    if cold_start or session_id is None:
-        logger.warning(
-            "data_safety: destroy of %s (%s) BLOCKED — %s; isolated + degraded, "
-            "NOT destroyed. Reason: %s",
-            target, action,
-            "cold-start (no session to authorize)" if cold_start else "no active session",
-            reason,
-        )
-        raise DestructionBlocked(
-            f"{action} of {target} blocked: "
-            f"{'cold-start' if cold_start else 'no active session'} — isolated, not destroyed"
-        )
-
-    # PRE-ACTION approval — reuse the existing PermissionManager flow + SSE event.
-    request_id = f"destroy_{uuid4().hex[:12]}"
-    permission_manager.store_pending_request({
-        "id": request_id,
-        "session_id": session_id,
-        "tool_name": "destructive_data",
-        "kind": "destructive_data",  # additive field — UI may surface more prominently
-        "tool_input": f"{action}: {target}",
-        "reason": reason,
-        "status": "pending",
-        "created_at": datetime.now().isoformat(),
-    })
-    logger.warning(
-        "data_safety: destroy of %s (%s) AWAITING approval in session %s (request %s)",
-        target, action, session_id, request_id,
-    )
-    decision = await permission_manager.request_decision(session_id, {
-        "sessionId": session_id,
-        "requestId": request_id,
-        "toolName": "destructive_data",
-        "kind": "destructive_data",
-        "toolInput": {"action": action, "target": str(target), "reason": reason},
-        "reason": reason,
-        "options": ["approve", "deny"],
-        "approval_class": __import__("core.approval_class", fromlist=["x"]).for_destructive_data(),
-    })
-    permission_manager.remove_pending_request(request_id)
-
-    if decision != "approve":
-        raise DestructionBlocked(
-            f"{action} of {target} blocked: user decision={decision} — isolated, not destroyed"
-        )
-    # Approved: the target has already been isolated; the caller proceeds with its
-    # own destroy/recreate. (The isolated copy remains as a recoverable backup.)
-
-
 
 
 # ── The person's decision on an isolated store (its Needs You card) ─────────────────

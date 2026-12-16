@@ -9,36 +9,28 @@ Invariants:
 """
 from pathlib import Path
 
-from core.archive_browse import list_archive_entries, search_archive
+from core.archive_browse import _parse_evolution_shard, _parse_memory_shard, search_archive
 
 
-# ── list: MEMORY shard (native bullet format) ──────────────────────────────
-def test_list_memory_shard_parses_bullets(tmp_path: Path):
-    ctx = tmp_path / ".context"
-    ctx.mkdir()
-    (ctx / "MEMORY-archive-2026-03.md").write_text(
+# ── parse: MEMORY shard (native bullet format) ─────────────────────────────
+def test_memory_shard_parses_bullets():
+    entries = _parse_memory_shard(
         "# Memory Archive — 2026-03\n\n"
         "- [pitfall] **stale subprocess reused** — resolved 3/17. (2026-03-15)\n"
         "  <!-- ref:0 | last:2026-03-15 | decay:archived -->\n\n"
         "- [guideline] **tab switch content loss** — resolved 3/15. (2026-03-14)\n"
-        "  <!-- ref:0 | last:2026-03-14 | decay:archived -->\n",
-        encoding="utf-8",
+        "  <!-- ref:0 | last:2026-03-14 | decay:archived -->\n"
     )
-    out = list_archive_entries(tmp_path, "memory")
-    assert out["source"] == "memory"
-    assert out["total"] == 2
-    titles = [e["title"] for e in out["entries"]]
+    assert len(entries) == 2
+    titles = [e["title"] for e in entries]
     assert any("stale subprocess" in t for t in titles)
-    types = {e["type"] for e in out["entries"]}
+    types = {e["type"] for e in entries}
     assert "pitfall" in types and "guideline" in types
-    assert out["shards"] == ["MEMORY-archive-2026-03.md"]
 
 
-# ── list: EVOLUTION shard (### block + provenance comment) ──────────────────
-def test_list_evolution_shard_parses_blocks_and_provenance(tmp_path: Path):
-    ctx = tmp_path / ".context"
-    ctx.mkdir()
-    (ctx / "EVOLUTION-archive-2026-08.md").write_text(
+# ── parse: EVOLUTION shard (### block + provenance comment) ─────────────────
+def test_evolution_shard_parses_blocks_and_provenance():
+    entries = _parse_evolution_shard(
         "# EVOLUTION Archive — size-evicted entries\n\n"
         "<!-- size-evicted from Failed Evolutions -->\n"
         "### F001 | 2026-04-12\n"
@@ -46,42 +38,17 @@ def test_list_evolution_shard_parses_blocks_and_provenance(tmp_path: Path):
         "- **Lesson**: Pre-Implementation Checkpoint\n\n"
         "<!-- size-evicted from Corrections Captured -->\n"
         "### C049 | 2026-08-11 [Bias A]\n"
-        "- **Pattern**: improve-before-justify\n",
-        encoding="utf-8",
+        "- **Pattern**: improve-before-justify\n"
     )
-    out = list_archive_entries(tmp_path, "evolution")
-    assert out["total"] == 2
-    f001 = next(e for e in out["entries"] if e["title"].startswith("F001"))
+    assert len(entries) == 2
+    f001 = next(e for e in entries if e["title"].startswith("F001"))
     assert f001["date"] == "2026-04-12"
     assert f001["type"] == "failed-evolution"
     assert f001["archived_from"] == "Failed Evolutions"  # provenance from the comment
-    c049 = next(e for e in out["entries"] if e["title"].startswith("C049"))
+    c049 = next(e for e in entries if e["title"].startswith("C049"))
     assert c049["date"] == "2026-08-11"
     assert c049["type"] == "correction"
     assert c049["archived_from"] == "Corrections Captured"
-
-
-def test_evolution_parser_not_used_on_memory_and_vice_versa(tmp_path: Path):
-    # A MEMORY shard fed to the evolution family (wrong glob) yields its OWN shards
-    # list — the two families are keyed by distinct globs, never cross-read.
-    ctx = tmp_path / ".context"
-    ctx.mkdir()
-    (ctx / "MEMORY-archive-2026-03.md").write_text("- [pitfall] **x** — y\n", encoding="utf-8")
-    evo = list_archive_entries(tmp_path, "evolution")
-    assert evo["total"] == 0 and evo["shards"] == []  # no EVOLUTION-archive* shard
-
-
-# ── empty-but-valid ─────────────────────────────────────────────────────────
-def test_list_empty_when_no_shards(tmp_path: Path):
-    (tmp_path / ".context").mkdir()
-    for src in ("memory", "evolution"):
-        out = list_archive_entries(tmp_path, src)
-        assert out == {"entries": [], "total": 0, "shards": [], "source": src}
-
-
-def test_list_no_context_dir_is_empty_not_crash(tmp_path: Path):
-    out = list_archive_entries(tmp_path, "memory")
-    assert out["total"] == 0 and out["shards"] == []
 
 
 # ── search: blank query short-circuits (no DB touch) ────────────────────────

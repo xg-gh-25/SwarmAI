@@ -164,15 +164,6 @@ def test_sweep_without_reindex_only_probes(tmp_path, store, spawned):
     assert spawned == []
 
 
-def test_sweep_skips_a_disabled_mount(tmp_path, store, spawned):
-    d = _docs(tmp_path)
-    mid = store.add_mount(scope="S", path=str(d), kind="docs"); store.mark_synced(mid)
-    store.set_enabled(mid, False)                  # disabling takes its chunks out of recall
-    _touch_after(d / "a.md")
-    refresh_all_mounts(store, reindex=True)
-    assert spawned == [["rm", mid]]                # and no index child is started for it
-
-
 def test_sweep_does_not_start_a_second_index_behind_a_running_one(tmp_path, store, spawned):
     import core.library_mounts as lm
     from core.code_intel.build import write_lock

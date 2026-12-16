@@ -57,7 +57,6 @@ class RecallEngine:
     def search(
         self,
         query: str,
-        embed_fn=None,  # DEAD param kept for signature compat — recall is FTS5-only
         top_k: int = 20,
         threshold: float = RECALL_THRESHOLD,
         bind_project: str | None = None,
@@ -65,13 +64,10 @@ class RecallEngine:
         """Pure FTS5+BM25 keyword search across all stores, merged and ranked.
 
         Recall is keyword-only (the vector leg was removed 2026-08-14 — see PRI11:
-        FTS5-only, zero-embedding is the intended architecture). ``embed_fn`` is an
-        inert parameter retained only so existing call sites don't break; it is
-        ignored.
+        FTS5-only, zero-embedding is the intended architecture).
 
         Args:
             query: Natural language query string.
-            embed_fn: IGNORED (dead — see above).
             top_k: Max results per store.
             threshold: Minimum recall score to include.
             bind_project: None searches the knowledge namespaces and never returns a

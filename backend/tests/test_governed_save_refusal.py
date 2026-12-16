@@ -31,8 +31,7 @@ def refusing(tmp_path, monkeypatch):
     workspace = tmp_path / "SwarmWS"
     workspace.mkdir()
     (workspace / "a.md").write_text("old\n", encoding="utf-8")
-    monkeypatch.setattr("core.initialization_manager.initialization_manager.get_cached_workspace_path",
-                        lambda: str(workspace))
+    monkeypatch.setenv("SWARMWS", str(workspace))
 
     async def _ws():
         return str(workspace)

@@ -296,14 +296,14 @@ def test_a_failed_resolution_keeps_the_unresolved_edges(tmp_path, monkeypatch):
     """Unresolved is not orphaned: when resolution raises, the cleanup is skipped,
     so the cross-file edges wait for the next run instead of being deleted."""
     import core.code_intel.parser as parser
-    from core.code_intel.parser import parse_repo
+    from core.code_intel.parser import parse_repo_with_coverage
     repo = tmp_path / "r"
     repo.mkdir()
     (repo / "a.py").write_text("from b import f\n\n\ndef g():\n    return f()\n")
     (repo / "b.py").write_text("def f():\n    return 1\n")
     g = GraphStore(tmp_path / "g.db")
     try:
-        for pr in parse_repo(repo):
+        for pr in parse_repo_with_coverage(repo).results:
             g.upsert_nodes(pr.nodes)
             g.upsert_edges(pr.edges)
         g._conn.commit()

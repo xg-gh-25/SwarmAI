@@ -47,8 +47,7 @@ def _run(ws, messages, *, answer=None, commits=(), prompts=None):
 
     hook = H.DailyActivityExtractionHook(SummarizationPipeline(), MagicMock())
     with patch.object(H, "_read_complete_transcript", return_value=messages), \
-         patch("core.initialization_manager.initialization_manager.get_cached_workspace_path",
-               return_value=str(ws)), \
+         patch.dict("os.environ", {"SWARMWS": str(ws)}), \
          patch.object(H, "_open_problem_titles", return_value=[]), \
          patch.object(H, "STATE_DIR", ws / "state"), \
          patch.object(H.DailyActivityExtractionHook, "_capture_git_activity",
@@ -294,8 +293,7 @@ def test_every_part_is_shown_the_open_todos_and_its_done_is_applied(tmp_path, to
     prompts: list[str] = []
     hook = H.DailyActivityExtractionHook(SummarizationPipeline(), MagicMock())
     with patch.object(H, "_read_complete_transcript", return_value=msgs), \
-         patch("core.initialization_manager.initialization_manager.get_cached_workspace_path",
-               return_value=str(tmp_path)), \
+         patch.dict("os.environ", {"SWARMWS": str(tmp_path)}), \
          patch.object(H, "_open_problem_titles", return_value=[]), \
          patch.object(H, "STATE_DIR", tmp_path / "state"), \
          patch.object(H.DailyActivityExtractionHook, "_capture_git_activity",

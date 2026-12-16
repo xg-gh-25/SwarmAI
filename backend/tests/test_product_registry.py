@@ -60,7 +60,7 @@ class TestAC1WorkspaceStore:
         p = ws / "Knowledge" / "Designs" / "deck.html"
         p.parent.mkdir(parents=True)
         p.write_text("<html>")
-        reg.register_product(str(p))
+        reg.register_batch([str(p)])
 
         store = ws / ".artifacts" / "products.json"
         assert store.is_file(), "products.json must live at WORKSPACE root .artifacts/"
@@ -81,7 +81,7 @@ class TestAC1WorkspaceStore:
             (d / f"f{i}.html").write_text("x")
 
         def worker(i):
-            ProductRegistry(ws).register_product(str(d / f"f{i}.html"))
+            ProductRegistry(ws).register_batch([str(d / f"f{i}.html")])
 
         threads = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
         for t in threads:
@@ -307,7 +307,7 @@ class TestAC4ExternalSkipped:
         )
         store = ws / ".artifacts" / "products.json"
         products = json.loads(store.read_text())["products"] if store.is_file() else []
-        assert products == [], "external / tmp paths must be skipped (classify_source copy)"
+        assert products == [], "external / tmp paths must be skipped (not an owned tree)"
 
 
 # ── AC5: backfill idempotent ────────────────────────────────────────────────

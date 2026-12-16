@@ -9,7 +9,9 @@ replay user has no way into.
 
 - **Node**: the official archive for the platform, checked against the SHA-256 constant
   below (from nodejs.org SHASUMS256 of the pinned version). Same pattern as the Hive's
-  pinned Caddy and mise: pinned, checksummed, downloaded on first use, not bundled.
+  pinned Caddy and mise: pinned, checksummed, downloaded on first use, not bundled. The
+  download (https only, redirects checked, a short body refused), the checksum and the
+  install lock are ``core.media_tools``'s.
 - **@playwright/test**: ``runtime_lock/package.json`` + ``package-lock.json`` ship with the
   backend; the pinned Node's npm runs ``npm ci --ignore-scripts``, so every package is
   checked against the lockfile's sha512 integrity.
@@ -36,21 +38,21 @@ missing_libraries, runtime_dir.
 """
 from __future__ import annotations
 
-import hashlib
+import http.client
 import json
 import os
-import platform
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
-import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+
+from core.media_tools import _download, _lock, _platform, _sha256, _unlock
 
 NODE_VERSION = "22.21.1"
 PLAYWRIGHT_VERSION = "1.63.0"
@@ -90,13 +92,6 @@ class Runtime:
     def env(self) -> dict[str, str]:
         return {"PLAYWRIGHT_BROWSERS_PATH": str(self.browsers),
                 "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1"}
-
-
-def _platform() -> tuple[str, str]:
-    system = {"Darwin": "darwin", "Linux": "linux", "Windows": "win32"}.get(platform.system(), "")
-    machine = platform.machine().lower()
-    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(machine, machine)
-    return system, arch
 
 
 def runtime_dir() -> Path:
@@ -202,19 +197,6 @@ def _ready(rt: Runtime) -> bool:
     return (rt.folder / "ready.json").is_file() and rt.node.is_file() and rt.playwright_cli.is_file()
 
 
-def _download(url: str, dest: Path) -> None:
-    with urllib.request.urlopen(url, timeout=60) as resp, open(dest, "wb") as out:  # noqa: S310 — pinned https URL
-        shutil.copyfileobj(resp, out)
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _safe_extract(archive: Path, dest: Path) -> Path:
     """Extract the Node archive refusing any member outside *dest*; returns its top folder."""
     dest = dest.resolve()
@@ -267,7 +249,7 @@ def _install(folder: Path, download: Callable[[str, Path], None]) -> Runtime:
         archive = work / archive_name
         try:
             download(NODE_BASE_URL + archive_name, archive)
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:   # HTTPException: a body cut short
             raise RuntimeUnavailable(f"node download failed: {exc}") from exc
         got = _sha256(archive)
         if got != expected:
@@ -306,28 +288,6 @@ def _install(folder: Path, download: Callable[[str, Path], None]) -> Runtime:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _lock(folder: Path):
-    """One installer at a time: an exclusive lock directory, waited on (an install
-    takes minutes); a stale lock older than the install cap is taken over."""
-    lock = folder.with_name(folder.name + ".lock")
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.time() + INSTALL_TIMEOUT_S
-    while True:
-        try:
-            lock.mkdir()
-            return lock
-        except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime > INSTALL_TIMEOUT_S:
-                    shutil.rmtree(lock, ignore_errors=True)
-                    continue
-            except OSError:
-                continue
-            if time.time() > deadline:
-                raise RuntimeUnavailable("another install of the runtime did not finish")
-            time.sleep(1)
-
-
 def ensure(*, install: bool = True,
            download: Callable[[str, Path], None] = _download) -> Runtime:
     """The ready runtime; installed first when missing (and *install*). Raises
@@ -344,13 +304,15 @@ def ensure(*, install: bool = True,
         return _checked(rt)
     if not install:
         raise RuntimeUnavailable("the pinned runtime is not installed")
-    lock = _lock(folder)
+    # one installer at a time; an install takes minutes and its npm and Chromium steps do
+    # not refresh the lock, so only a lock older than the install cap is taken over
+    lock, token = _lock(folder, error=RuntimeUnavailable, stale_s=INSTALL_TIMEOUT_S)
     try:
         if _ready(rt):
             return _checked(rt)
         return _checked(_install(folder, download))
     finally:
-        shutil.rmtree(lock, ignore_errors=True)
+        _unlock(lock, token)
 
 
 if __name__ == "__main__":  # pragma: no cover — manual provisioning, hive/smoke_package.sh

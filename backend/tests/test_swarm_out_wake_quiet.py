@@ -397,14 +397,7 @@ def test_every_refresh_puts_the_hives_time_on_a_running_row(tmp_path, monkeypatc
     assert not rc.actionable(rows["so_cccccccccccc"], [])
 
 
-def test_the_threshold_is_above_the_hives_own_bound_on_one_tool_call():
-    """A foreground tool call publishes only its start and its result. The Hive's PID
-    watchdog force-ends one still open past its hard ceiling (polling every few seconds; a
-    warm interrupt's backstop waits its grace), and that end publishes events: a healthy
-    session is never quiet this long."""
-    from core.session_unit import SessionUnit
-    unit = SessionUnit(session_id="S-bound", agent_id="default")
-    bound = (SessionUnit.TOOL_HANG_HARD_CEILING_S + SessionUnit.TOOL_HANG_INTERRUPT_GRACE_S
-             + unit._PID_WATCHDOG_INTERVAL)
-    assert silence.QUIET_AFTER_S > bound
+def test_the_quiet_threshold_is_above_the_silent_one():
+    """A foreground tool call publishes only its start and its result; a foreground
+    Bash call is capped at ten minutes by the CLI. Quiet comes well after silent."""
     assert silence.QUIET_AFTER_S > silence.SILENT_AFTER_S

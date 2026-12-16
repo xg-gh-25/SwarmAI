@@ -32,7 +32,7 @@ def _py(*args: str) -> str:
 
 # All times in UTC
 SYSTEM_JOBS: list[Job] = [
-    # --- Maintenance (lightweight: prune caches, trim state, reset counters) ---
+    # --- Maintenance (lightweight: prune orphaned state, purge old todos, trim logs) ---
     # Monday 11:00 ICT (03:00 UTC) — start of work week, user is at desk.
     # If laptop was closed, cron_utils catch-up (48h window) retriggers on next boot.
     Job(
@@ -40,17 +40,6 @@ SYSTEM_JOBS: list[Job] = [
         name="Weekly Maintenance",
         type="maintenance",
         schedule="0 6 * * 1",          # Monday UTC 06:00 = ICT 14:00
-        enabled=True,
-        category="system",
-        config={},
-    ),
-
-    # --- Memory Health (LLM-powered: stale entry pruning, gap detection) ---
-    Job(
-        id="memory-health",
-        name="Memory Health Check",
-        type="memory_health",
-        schedule="15 6 * * 1",         # Monday UTC 06:15 = ICT 14:15
         enabled=True,
         category="system",
         config={},
@@ -248,7 +237,7 @@ SYSTEM_JOBS: list[Job] = [
     # (The SwarmAI Monthly Report job was removed: an MBR of SwarmAI's own subsystems
     # is not a product job. Design 2026-10-24-swarmai-usable-by-anyone P7.)
 
-    # (The Skill Proposer job was removed: it turned memory-health's capability gaps into
+    # (The Skill Proposer job was removed: it turned the retired memory-health job's capability gaps into
     # SKILL.md drafts and produced none. A correction class that keeps growing now becomes
     # Swarm's own repeat_class work item, core/ingestion/repeat_classes.py; design
     # 2026-12-02-correction-loop-gaps § 2.4.)

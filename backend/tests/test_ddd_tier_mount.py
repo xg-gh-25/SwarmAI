@@ -56,7 +56,7 @@ async def test_domain_skill_discovered_as_ddd_tier(env):
     ws, builtin, sm = env
     _mkskill(builtin, "s_persist")  # a real built-in
     _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
-    reg.build_manifest(ws, builtin)
+    reg.build_manifest(ws)
 
     cache = await sm.scan_all()
     assert "s_acme-weekly-report" in cache
@@ -70,7 +70,7 @@ async def test_builtin_shadows_same_named_ddd_skill(env):
     ws, builtin, sm = env
     _mkskill(builtin, "s_acme-weekly-report")  # ALSO in built-in (pre-Run-3 reality)
     _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
-    reg.build_manifest(ws, builtin)
+    reg.build_manifest(ws)
 
     cache = await sm.scan_all()
     # built-in wins → this run's ddd entry is a harmless shadow (the strangler no-op)
@@ -82,7 +82,7 @@ async def test_ddd_skill_projected_when_allow_all(env, tmp_path):
     """apply: allow_all agent (SwarmAI default) projects the ddd domain skill."""
     ws, builtin, sm = env
     _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
-    reg.build_manifest(ws, builtin)
+    reg.build_manifest(ws)
     await sm.scan_all()
 
     proj = ProjectionLayer(sm)
@@ -98,7 +98,7 @@ async def test_ddd_skill_NOT_projected_when_restricted_and_not_allowlisted(env, 
     must NOT receive a ddd domain skill — it is allow-list-gated, NOT always-on."""
     ws, builtin, sm = env
     _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
-    reg.build_manifest(ws, builtin)
+    reg.build_manifest(ws)
     await sm.scan_all()
 
     proj = ProjectionLayer(sm)
@@ -112,7 +112,7 @@ async def test_ddd_skill_NOT_projected_when_restricted_and_not_allowlisted(env, 
 async def test_ddd_skill_projected_when_explicitly_allowlisted(env, tmp_path):
     ws, builtin, sm = env
     _mk_ddd(ws, "ACME", ["s_acme-weekly-report"])
-    reg.build_manifest(ws, builtin)
+    reg.build_manifest(ws)
     await sm.scan_all()
 
     proj = ProjectionLayer(sm)

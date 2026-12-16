@@ -414,9 +414,11 @@ class TestGenericChannelContext:
         adapter = AsyncMock()
         gateway._adapters["slack-1"] = adapter
         seen: list = []
+        mcp: list = []
 
         async def duplicate(**kwargs):
             seen.append(kwargs.get("client_id"))
+            mcp.append(kwargs.get("enable_mcp"))
             yield {"type": "accepted", "duplicate": True, "clientId": kwargs.get("client_id"),
                    "sessionId": "sid-1", "status": "persisted", "queued": False}
 
@@ -427,6 +429,8 @@ class TestGenericChannelContext:
                     await gateway.handle_inbound_message(msg)
 
         assert seen == [channel_client_id("slack", "slack-1", "D017ZD4PUKT", "1729600000.0001")]
+        # the session carries MCP tools whatever the channel row's old enable_mcp says
+        assert mcp == [True]
         # at most this delivery's ack ("let me look"), taken back again; never a reply
         sent = [c.args[0].text for c in adapter.send_message.await_args_list]
         assert len(sent) <= 1

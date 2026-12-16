@@ -64,8 +64,6 @@ from .session_healing import (
     RecoveryVerdict,
     TaskCheckpoint,
     build_rich_checkpoint,
-    is_self_heal_enabled,
-    release_canary,
 )
 
 if TYPE_CHECKING:
@@ -88,8 +86,6 @@ from concurrent.futures import ThreadPoolExecutor
 subprocess_executor = ThreadPoolExecutor(
     max_workers=8, thread_name_prefix="subprocess"
 )
-# Legacy alias for internal callers
-_subprocess_executor = subprocess_executor
 
 
 # ── Expected-kill log classification ──────────────────────────────────────
@@ -168,7 +164,7 @@ _rss_executor = rss_executor
 # This is a VISIBILITY signal only — it never kills anything (no false-kill
 # risk). Auto-abort of provably-stuck tools IS implemented separately: see the
 # "Tool-aware hang tier v2 — CPU-liveness gated (run_fb6e94a9)" constants below
-# (TOOL_HANG_OPEN_S / CPU_LIVE_EPSILON / TOOL_HANG_HARD_CEILING_S) and the PID
+# (TOOL_HANG_OPEN_S / CPU_LIVE_EPSILON) and the PID
 # watchdog. That path warm-interrupts a tool whose process tree burns ~0 CPU and
 # works headless (no human required) — this heartbeat is the visibility layer
 # on top of it, not a substitute for it.
@@ -209,33 +205,6 @@ def _enable_stream_reader_options(options: Any) -> None:
     # come through PromptBuilder.build_options; idempotent for those that did
     from core import exec_shims
     options.env = exec_shims.agent_env(env)
-
-# ── Resume-degrade observability (run_af851c26) ──────────────────────────────
-# The persisted-`_sdk_session_id` fast-resume path can strand a history-bearing
-# tab when the CLI transcript is gone (long downtime / ~/.claude tmp cleanup /
-# host reboot) → --resume fails session-not-found. The OLD fallback silently
-# cold-spawned a HISTORY-LESS subprocess (options built on a non-cold-resume
-# turn) → the entire conversation was lost for that subprocess's life, with NO
-# signal. This counter makes that data-loss-recovery event LOUD (mirrors
-# context_injector._resume_stats). Bumped ONLY in the session-not-found fallback
-# branch of _ensure_spawned — NOT in _crash_to_cold_async (called from ~6
-# unrelated sites; would over-count every refresh/give-up — Gate-1 Check5).
-_resume_degrade_count: dict[str, int] = {
-    # --resume hit session-not-found; we dropped the stale id + re-armed a true
-    # cold-resume so the DB history is re-injected next turn (recovered, not lost).
-    "session_not_found_recovered": 0,
-}
-
-
-def get_resume_degrade_count() -> dict[str, int]:
-    """Read the resume-degrade counters (test/observability)."""
-    return dict(_resume_degrade_count)
-
-
-def reset_resume_degrade_count() -> None:
-    """Reset counters (test isolation)."""
-    for k in _resume_degrade_count:
-        _resume_degrade_count[k] = 0
 
 # Global OOM cooldown: after any session gets OOM-killed, ALL sessions must
 # wait before retrying.  Prevents the death spiral where two sessions retry
@@ -306,11 +275,6 @@ def stream_admission_blocked(mem: "Any" = None) -> bool:
     except Exception:
         logger.debug("stream_admission_blocked: memory read failed", exc_info=True)
         return False
-
-
-def is_any_chat_streaming() -> bool:
-    """Whether any chat session is currently producing streamed output."""
-    return _get_streaming_count() > 0
 
 
 # Threshold for a "dumb spawn": a subprocess that entered STREAMING but
@@ -472,7 +436,7 @@ def _kill_tree_psutil(pid: int, reason: str) -> tuple[int, int, bool]:
     is killed, deepest first, and the CLI last. psutil compares each process's creation
     time, so a pid reused meanwhile is never killed. Returns (descendants in the
     snapshot, descendants killed, whether the CLI itself was killed). Blocking: run it
-    on ``_subprocess_executor``."""
+    on ``subprocess_executor``."""
     import psutil
     try:
         root = psutil.Process(pid)
@@ -538,64 +502,6 @@ def _kill_surviving(procs: list, reason: str) -> int:
     return killed
 
 
-# ---------------------------------------------------------------------------
-# OOM / SIGKILL detection
-# ---------------------------------------------------------------------------
-
-# Patterns that indicate the subprocess was killed by the OS (jetsam / OOM-killer).
-# Multiple patterns guard against SDK error message format changes — if any
-# single pattern matches, we treat it as OOM.  The spawn-budget fallback
-# (checked separately) catches cases where ALL patterns miss.
-_OOM_PATTERNS = [
-    "exit code -9",          # SDK format variant 1
-    "exit code: -9",         # SDK format variant 2
-    "exit code=-9",          # Defensive: possible future format
-    "sigkill",               # Generic SIGKILL mention
-    "signal 9",              # Numeric signal reference
-    "killed by signal",      # Linux OOM-killer phrasing
-    "jetsam",                # macOS memory pressure killer
-    "terminated process",    # "Cannot write to terminated process"
-]
-
-
-def _is_oom_signal(error_str: str) -> bool:
-    """Detect whether an error indicates an OOM / SIGKILL subprocess death.
-
-    Uses a multi-pattern approach so we don't silently regress if the
-    Claude SDK changes its error message format.  Also checks the
-    spawn budget as a heuristic fallback — if the system is currently
-    under memory pressure AND the process died, it's very likely OOM
-    even if the error message doesn't match any known pattern.
-
-    Returns True if OOM is likely, False otherwise.
-    """
-    error_lower = error_str.lower()
-
-    # Primary: explicit pattern match
-    for pattern in _OOM_PATTERNS:
-        if pattern in error_lower:
-            return True
-
-    # Fallback heuristic: process died + system is under memory pressure.
-    # This catches the case where the SDK changes its error format but
-    # the system is clearly memory-constrained.
-    try:
-        from .resource_monitor import resource_monitor
-        mem = resource_monitor.system_memory()
-        if mem.pressure_level == "critical":
-            logger.info(
-                "OOM heuristic: no pattern match but memory pressure is "
-                "critical (%.1f%%) — treating as OOM",
-                mem.percent_used,
-            )
-            return True
-    except Exception:
-        logger.debug("_is_oom_signal: suppressed exception on a fail-safe path", exc_info=True)
-        pass  # Resource monitor unavailable — rely on patterns only
-
-    return False
-
-
 class SessionState(Enum):
     """Lifecycle states for a single chat-tab subprocess.
 
@@ -652,6 +558,7 @@ class _EarlySpawn:
     claimed: bool = False
     closed: bool = False
     watch: Optional["asyncio.Task"] = None
+    sender_key: Optional[tuple] = None     # the channel sender its options were built for
 
 
 async def _close_spawned(spawned: Optional["_SpawnedClient"], session_id: str, why: str) -> None:
@@ -1006,6 +913,18 @@ class SessionUnit:
         # a per-instance attribute (NEVER module/class level) so the guard
         # never crosses sessions/tabs.
         self._last_turn_clean: bool = False
+        # ── Channel sender the subprocess was spawned for ──────────────
+        # A channel sender's tier (and, below owner, its own sandbox folder and MCP
+        # allowlist) is fixed into the subprocess at spawn (prompt_builder
+        # .build_options). One channel session serves a whole thread, so a turn
+        # from a different sender must not reuse a subprocess spawned for another:
+        # send() takes the turn's key as a value (session_router._channel_sender_key;
+        # None outside channels) once the turn holds the unit, every adoption of a
+        # client records the key its options were built for (_spawn, the early
+        # spawn's record), and send() recycles when they differ
+        # (_should_poison_guard_recycle).
+        self._turn_sender_key: Optional[tuple] = None
+        self._spawned_sender_key: Optional[tuple] = None
 
         # ── Prewarm-adopt warm-reuse bridge (Gate-1 #5, run_f107f442) ─
         # TRANSIENT one-shot: True only between adopt_prewarmed_unit() re-keying
@@ -1088,10 +1007,9 @@ class SessionUnit:
         # the model emits, cleared when its ToolResultBlock arrives. The PID
         # watchdog reads this to distinguish a stuck tool from live thinking.
         # _tool_hang_interrupted is the once-per-episode guard so the watchdog
-        # warm-interrupts a stuck tool exactly once (cleared on STREAMING entry
-        # and on any ToolResultBlock). It gates only the warm tier: the
-        # TOOL_HANG_HARD_CEILING_S force-kill is checked before it and fires
-        # whatever its value. Reset at every turn boundary alongside
+        # warm-interrupts a stuck tool once per episode (cleared on STREAMING entry
+        # and on any ToolResultBlock; the CPU probe runs again once
+        # TOOL_HANG_INTERRUPT_GRACE_S has passed with the tool still open). Reset at every turn boundary alongside
         # _active_agent_tools (GC15 matched-cleanup clist).
         # tool_use_id → (start_time, tool_name). Value is a tuple so the
         # watchdog can apply a per-tool-type open window (Agent/Bash run long).
@@ -1779,14 +1697,6 @@ class SessionUnit:
         return True
 
     @property
-    def is_protected(self) -> bool:
-        """Cannot be evicted (STREAMING or WAITING_INPUT)."""
-        return self.state in (
-            SessionState.STREAMING,
-            SessionState.WAITING_INPUT,
-        )
-
-    @property
     def pid(self) -> Optional[int]:
         """PID of the owned subprocess, if alive.
 
@@ -2107,25 +2017,18 @@ class SessionUnit:
                         oldest = self._oldest_open_tool()
                         if oldest is not None:
                             tool_age, tool_name, tool_id = oldest
-                            # The absolute ceiling is checked BEFORE the
-                            # once-per-episode latch: a warm interrupt that
-                            # returned ok but never produced a ToolResultBlock
-                            # leaves the latch set and the tool open, and the
-                            # backstop below skips while a tool is open — so a
-                            # latch-gated ceiling would leave the session in
-                            # STREAMING forever. Same function as the ceiling
-                            # inside _maybe_escape_wedged_tool.
-                            if await self._kill_if_past_tool_ceiling(
-                                pid, tool_age, tool_name
-                            ):
-                                return
-                            # The latch gates only the warm tier: at most one
-                            # warm interrupt per episode.
+                            # The latch: one warm interrupt per episode. Once its
+                            # grace has passed with the same tool still open, the
+                            # CPU probe runs again (a tool that stays wedged after
+                            # a reported-successful interrupt reaches the episode
+                            # escalation instead of waiting for the person's Stop).
                             window = self._tool_open_window(tool_name)
-                            if (
-                                not self._tool_hang_interrupted
-                                and tool_age > window
-                            ):
+                            latched = self._tool_hang_interrupted and (
+                                self._tool_hang_interrupt_at is None
+                                or (awake_time() - self._tool_hang_interrupt_at)
+                                < self.TOOL_HANG_INTERRUPT_GRACE_S
+                            )
+                            if not latched and tool_age > window:
                                 if await self._maybe_escape_wedged_tool(
                                     pid, tool_age, tool_name, tool_id
                                 ):
@@ -2244,12 +2147,9 @@ class SessionUnit:
     CPU_PROBE_INTERVAL_S: float = 2.0     # tree-CPU sampling window
     CPU_LIVE_EPSILON: float = 0.05        # cpu-seconds delta above which = "working"
     _TOOL_HANG_EPISODE_LIMIT: int = 2     # warm interrupts before force-kill escalation
-    # Absolute ceiling: a single tool open longer than this is force-killed
-    # regardless of CPU liveness — the last-resort bound for a tool that pegs
-    # CPU forever (infinite loop in user code) which the CPU probe would never
-    # flag as wedged. Generous (> longest legit Agent/Bash run) to avoid killing
-    # genuine long work; the user-facing soft signal fires long before this.
-    TOOL_HANG_HARD_CEILING_S: float = 3600.0  # 1 hour
+    # No wall-clock ceiling on an open tool: a tool whose tree burns CPU is
+    # working, however long it runs (a slow tool is not a hang); the user's Stop
+    # ends it.
     # After a SUCCESSFUL warm interrupt, suppress the destructive force-kill
     # backstop this long to let interrupt() end the turn (STREAMING → IDLE).
     TOOL_HANG_INTERRUPT_GRACE_S: float = 60.0
@@ -2322,32 +2222,6 @@ class SessionUnit:
             return self.TOOL_HANG_OPEN_S_LONG
         return self.TOOL_HANG_OPEN_S
 
-    async def _kill_if_past_tool_ceiling(
-        self, pid: int, tool_age: float, tool_name: str,
-    ) -> bool:
-        """Force-kill when the oldest open tool is past TOOL_HANG_HARD_CEILING_S.
-
-        The one hard-ceiling path, shared by the PID watchdog (checked before
-        the once-per-episode latch) and ``_maybe_escape_wedged_tool``. A tool
-        open this long is force-killed REGARDLESS of CPU and of the latch: a
-        tool pegging CPU forever (an infinite loop in user code) is never
-        flagged wedged, and a warm interrupt that returned ok without ending
-        the tool leaves the latch set while the open-tool backstop gate stays
-        shut. Returns True when it killed, False when under the ceiling.
-        """
-        if tool_age <= self.TOOL_HANG_HARD_CEILING_S:
-            return False
-        logger.error(
-            "session_unit.tool_hang_ceiling session_id=%s pid=%d tool=%s "
-            "age=%.0fs > ceiling=%.0fs — force-killing regardless of CPU",
-            self.session_id, pid, tool_name, tool_age,
-            self.TOOL_HANG_HARD_CEILING_S,
-        )
-        self._pid_watchdog_task = None  # prevent self-cancel
-        self._transition(SessionState.DEAD)
-        await self._force_kill()
-        return True
-
     async def _maybe_escape_wedged_tool(
         self, pid: int, tool_age: float, tool_name: str, tool_id: str,
     ) -> bool:
@@ -2370,17 +2244,11 @@ class SessionUnit:
         sleep we re-verify it is STILL the oldest open tool, else a tool that
         completed mid-sleep could be falsely attributed an interrupt (v2 MED).
 
-        Returns True when it force-killed the session (hard ceiling or episode
-        escalation), so the watchdog loop ends instead of polling on: its task
-        reference is already cleared, so nothing would cancel it later.
+        Returns True when it force-killed the session (episode escalation), so
+        the watchdog loop ends instead of polling on: its task reference is
+        already cleared, so nothing would cancel it later.
         """
         from .resource_monitor import resource_monitor
-
-        # Absolute hard ceiling first. The watchdog checks it before the latch,
-        # so from the loop this never fires; it stays for direct callers. Both
-        # go through the one function.
-        if await self._kill_if_past_tool_ceiling(pid, tool_age, tool_name):
-            return True
 
         cpu0 = resource_monitor.tree_cpu_seconds(pid)
         if cpu0 is None:
@@ -2432,7 +2300,6 @@ class SessionUnit:
         try:
             _decision = self._recovery_coordinator.decide_graceful(
                 trigger="tool_hang",
-                enabled=True,
                 user_stopped=self._user_stopped_current_turn,
                 state=self.state.value,
                 attempt=self._tool_hang_episodes,
@@ -2445,9 +2312,8 @@ class SessionUnit:
             # failure must NOT leave the speculative increment (line above)
             # inflated, which would skew the next escalation boundary. Back it
             # out and bail WITHOUT raising: an exception here would end the
-            # watchdog task (it catches only CancelledError) and take the hard
-            # ceiling with it. Returning keeps the watchdog polling, so the
-            # ceiling still owns a truly-wedged tool as last resort.
+            # watchdog task (it catches only CancelledError) and every hang
+            # check with it. Returning keeps the watchdog polling.
             self._tool_hang_episodes -= 1
             logger.exception(
                 "session_unit.tool_hang_decide_failed session_id=%s — "
@@ -2490,11 +2356,9 @@ class SessionUnit:
         # Arm the backstop grace window AND the once-per-episode latch ONLY on a
         # SUCCESSFUL interrupt — a failed interrupt must not suppress the
         # force-kill backstop (adversarial v1 MED) NOR latch the warm tier off
-        # (F2: the latch gates the warm tier via `not self._tool_hang_interrupted`
-        # in the watchdog; latching it on a failed interrupt makes the
-        # escalation unreachable for a still-wedged tool). The hard ceiling is
-        # checked before the latch (_kill_if_past_tool_ceiling), so it stays
-        # reachable either way.
+        # (F2: the latch holds the warm tier off for TOOL_HANG_INTERRUPT_GRACE_S
+        # in the watchdog, after which the CPU probe runs again; latching it on a
+        # failed interrupt would delay the escalation for a still-wedged tool).
         if ok:
             self._tool_hang_interrupt_at = awake_time()
             # Once-per-episode guard (cleared on STREAMING entry + ToolResultBlock).
@@ -2638,8 +2502,9 @@ class SessionUnit:
         drive it instead of recomputing the boolean inline, which would be
         vacuous test-theater; Gate-2, run_f107f442).
 
-        Recycle a warm IDLE subprocess before reuse IFF it may be poisoned:
-        IDLE ∧ live client ∧ last-turn-NOT-clean ∧ NOT fresh-prewarm. This is the
+        Recycle a warm IDLE subprocess before reuse IFF it may be poisoned or was
+        spawned for another channel sender: IDLE ∧ live client ∧
+        ((last-turn-NOT-clean ∧ NOT fresh-prewarm) ∨ sender changed). This is the
         EXACT COMPLEMENT of session_router._is_warm_reuse.
 
         `_is_fresh_prewarm` (Gate-1 #5, R27): a fresh `prewarm-` unit OR a
@@ -2656,9 +2521,18 @@ class SessionUnit:
         return (
             self.state == SessionState.IDLE
             and self._client is not None
-            and not self._last_turn_clean
-            and not _is_fresh_prewarm
+            and (
+                (not self._last_turn_clean and not _is_fresh_prewarm)
+                or self._sender_changed()
+            )
         )
+
+    def _sender_changed(self) -> bool:
+        """True when this turn's channel sender is not the one the live subprocess
+        was spawned for (its tier, sandbox folder and MCP allowlist are fixed at
+        spawn). Outside channels both keys are None."""
+        return (getattr(self, "_spawned_sender_key", None)
+                != getattr(self, "_turn_sender_key", None))
 
     async def send(
         self,
@@ -2666,6 +2540,7 @@ class SessionUnit:
         options: ClaudeAgentOptions,
         app_session_id: Optional[str] = None,
         config: Optional[Any] = None,
+        sender_key: Optional[tuple] = None,
     ) -> AsyncIterator[dict]:
         """Send a message.  Spawns subprocess if COLD, reuses if IDLE.
 
@@ -2697,6 +2572,10 @@ class SessionUnit:
         config:
             ``AppConfigManager`` instance for environment configuration.
             Required when state is COLD (needs subprocess spawn).
+        sender_key:
+            The channel sender ``options`` were built for
+            (``session_router._channel_sender_key``; None outside channels). A live
+            subprocess spawned for another sender is recycled before reuse.
         """
         from .session_utils import (
             LEAK_RESTART_MARKER,
@@ -2919,6 +2798,9 @@ class SessionUnit:
             )
 
         self._reset_turn_state()
+        # set only now that this turn holds the unit: the recycle check below, the
+        # adoption of an early spawn and every respawn of this turn read it
+        self._turn_sender_key = sender_key
 
         # ── Resume-poison guard (fail-closed) — recycle-before-reuse ────
         # If we are about to REUSE a warm IDLE subprocess that did NOT end its
@@ -2955,12 +2837,19 @@ class SessionUnit:
             await self._shed_transcript_media_if_due()
 
         if self._should_poison_guard_recycle():
-            logger.info(
-                "session_unit.poison_guard_recycle session_id=%s — warm IDLE "
-                "subprocess not clean (last turn did not complete via result); "
-                "recycling to COLD before reuse to avoid zombie first-send",
-                self.session_id,
-            )
+            if self._sender_changed():
+                logger.info(
+                    "session_unit.sender_change_recycle session_id=%s — the live "
+                    "subprocess was spawned for another channel sender; recycling "
+                    "to COLD so this sender's tier applies", self.session_id,
+                )
+            else:
+                logger.info(
+                    "session_unit.poison_guard_recycle session_id=%s — warm IDLE "
+                    "subprocess not clean (last turn did not complete via result); "
+                    "recycling to COLD before reuse to avoid zombie first-send",
+                    self.session_id,
+                )
             await self._arm_recovery_checkpoint("poison_guard_recycle")
             # on the send path, a CLI in a corrupt turn-state: no grace (SIGKILL at once)
             await self._crash_to_cold_async(clear_identity=False, graceful=False)
@@ -3143,24 +3032,16 @@ class SessionUnit:
             # After successful stream, check if session health is degrading.
             # If so, proactively heal (kill → respawn) so next turn starts fresh.
             # User sees nothing — this happens between turns, not mid-stream.
-            #
-            # Gate: SWARMAI_SELF_HEAL=1 (all, default) | 0 (off) | canary (first tab only)
-            # Default is ON now that the recovery path is hardened (rich checkpoint
-            # on every respawn + --resume context fallback). Set "0" to disable.
-            _self_heal_enabled = is_self_heal_enabled(
-                self.session_id, is_channel=bool(getattr(self, "_channel_id", None))
-            )
             should_heal, trigger = self._health_sensor.should_checkpoint(
                 session_state=self.state.value
             )
             # R3: the self-heal DECISION now goes through the one recovery
-            # authority. The Coordinator encapsulates the guard (enabled /
-            # user-stopped / protected-state) + breaker (can_heal) + escalation. It DELEGATES to _healing_loop, so behavior is
+            # authority. The Coordinator encapsulates the guard (user-stopped /
+            # protected-state) + breaker (can_heal) + escalation. It DELEGATES to _healing_loop, so behavior is
             # identical — this is a decision-routing change, not a behavior change.
             if should_heal:
                 decision = self._recovery_coordinator.decide(
                     trigger,
-                    enabled=_self_heal_enabled,
                     user_stopped=self._user_stopped_current_turn,
                     state=self.state.value,
                 )
@@ -3374,7 +3255,6 @@ class SessionUnit:
             from . import executors as _executors
 
             _cfg = AppConfigManager.instance()
-            _use_bedrock = _cfg.get("use_bedrock", True)
             _auth_method = _cfg.get("auth_method")
             _chat_via = aws_account.get_chat_via(_cfg)
             # Skip the AWS STS check when the active auth uses NO sigv4 identity:
@@ -3383,9 +3263,9 @@ class SessionUnit:
             # an STS call would falsely report "expired" and block the spawn (AC4/AC5).
             if _chat_via != "aws":
                 logger.debug(
-                    "session_unit.preflight session_id=%s use_bedrock=%s "
+                    "session_unit.preflight session_id=%s "
                     "auth_method=%s — skipping AWS STS check (no sigv4 identity)",
-                    self.session_id, _use_bedrock, _auth_method,
+                    self.session_id, _auth_method,
                 )
             elif aws_account.active():
                 # The pinned SwarmAI account (core/aws_account): the CLI gets exactly
@@ -3416,8 +3296,8 @@ class SessionUnit:
                 _validator = session_registry.get_credential_validator()
                 _auth = await _validator.check(_region)
                 if _auth == "expired":
-                    # Remediation must match the actual method — use_bedrock can't
-                    # tell ada from sso, so read the persisted auth_method (AC5).
+                    # Remediation must match the actual method, so read the
+                    # persisted auth_method (AC5).
                     # No sign-in method and no credentials on this machine at all =
                     # nothing was ever connected: say so, with its own code, rather than
                     # "expired" (design 2026-11-01 §3.1). Credentials that exist but
@@ -3542,7 +3422,6 @@ class SessionUnit:
                     "DB history (was silently lost pre-fix)",
                     self.session_id,
                 )
-                _resume_degrade_count["session_not_found_recovered"] += 1
                 # clear_identity=True drops _sdk_session_id → next send() is a
                 # true cold resume (is_cold_resume requires id is None).
                 await self._crash_to_cold_async(clear_identity=True)
@@ -4277,6 +4156,8 @@ class SessionUnit:
         State: COLD → IDLE (on success). A unit that already has a client (another
         path spawned it first) keeps it.
         """
+        # the channel sender these options were built for (see _turn_sender_key)
+        self._spawned_sender_key = getattr(self, "_turn_sender_key", None)
         spawned = await self._spawn_client(options, config)
         if spawned is None:
             return
@@ -4502,7 +4383,8 @@ class SessionUnit:
 
     # ── Early spawn: the cold turn's CLI starts while its recall runs ────────
 
-    def start_early_spawn(self, options: ClaudeAgentOptions, config: Optional[Any]) -> bool:
+    def start_early_spawn(self, options: ClaudeAgentOptions, config: Optional[Any],
+                          sender_key: Optional[tuple] = None) -> bool:
         """Start this COLD unit's CLI now, before the turn's recall has finished.
 
         The router calls it right after ``build_options`` on a cold turn: the options
@@ -4528,7 +4410,8 @@ class SessionUnit:
         opts = self._build_retry_options(options, resume) if resume else options
         task = loop.create_task(self._early_spawn_job(opts, config),
                                 name=f"early-spawn-{self.session_id}")
-        early = _EarlySpawn(resume=resume, options=opts, task=task, started=time.perf_counter())
+        early = _EarlySpawn(resume=resume, options=opts, task=task, started=time.perf_counter(),
+                            sender_key=sender_key)
         self._early_spawn = early
         # held on the record: the loop keeps only weak references to tasks
         early.watch = loop.create_task(self._watch_early_spawn(early))
@@ -4604,11 +4487,13 @@ class SessionUnit:
         early, self._early_spawn = self._early_spawn, None
         if early is None:
             return False
-        if early.resume != self._sdk_session_id or early.closed:
+        if (early.resume != self._sdk_session_id or early.closed
+                or early.sender_key != getattr(self, "_turn_sender_key", None)):
             # closed in the background: this send spawns at once, without waiting
-            # for the discarded handshake and its close
+            # for the discarded handshake and its close (built for another resume id,
+            # or for another channel sender than this turn's)
             self._early_spawn = early
-            self.release_early_spawn("resume id changed")
+            self.release_early_spawn("resume id or sender changed")
             return False
         t0 = time.perf_counter()
         spawned = await asyncio.shield(early.task)
@@ -4616,6 +4501,7 @@ class SessionUnit:
             return False
         early.claimed = True
         early.adopted.set()
+        self._spawned_sender_key = early.sender_key
         await self._adopt_client(spawned, early.options,
                                  waited_ms=(time.perf_counter() - t0) * 1000)
         return True
@@ -5305,8 +5191,8 @@ class SessionUnit:
         # authority (CooldownThresholdPolicy). The Coordinator owns the
         # cooldown verdict; this method still owns the RSS threshold
         # measurement + the compact/kill mechanics + the timestamp write.
-        # enabled=True/user_stopped=False: RSS-proactive is not gated by the
-        # self-heal env flag and runs post-turn (no user turn in flight). The
+        # user_stopped=False: RSS-proactive runs post-turn (no user turn in
+        # flight). The
         # threshold check below is the RSS-specific gate the policy intentionally
         # does not model.
         from .session_healing import RecoveryVerdict
@@ -5314,7 +5200,6 @@ class SessionUnit:
             now=time.monotonic(),
             last_recovery=self._last_proactive_restart,
             cooldown_s=self.PROACTIVE_COOLDOWN,
-            enabled=True,
             user_stopped=False,
             state=self.state.value,
         )
@@ -5645,7 +5530,7 @@ class SessionUnit:
                 pgid = os.getpgid(pid)
                 group = pgid if pgid != os.getpgid(os.getpid()) else None
             children = await loop.run_in_executor(
-                _subprocess_executor, _snapshot_descendant_procs, pid)
+                subprocess_executor, _snapshot_descendant_procs, pid)
             await asyncio.wait_for(transport.end_input(), timeout=_GRACEFUL_END_INPUT_CAP_S)
             await asyncio.wait_for(process.wait(), timeout=GRACEFUL_EXIT_GRACE_S)
         except Exception as exc:  # noqa: BLE001 — any failure ends in the SIGKILL sweep
@@ -5658,7 +5543,7 @@ class SessionUnit:
             return False
         exit_ms = (time.perf_counter() - t0) * 1000
         swept = await loop.run_in_executor(
-            _subprocess_executor, _kill_surviving, children,
+            subprocess_executor, _kill_surviving, children,
             f"session {self.session_id} children")
         if group is not None:
             try:
@@ -5698,7 +5583,7 @@ class SessionUnit:
         L2 FIX: Tree snapshot and kill sweep use subprocess.run / os.kill
         (blocking I/O).  Previously ran directly in this async method,
         starving health checks and aiosqlite on the default thread pool.
-        Now runs on _subprocess_executor (dedicated pool) to prevent
+        Now runs on subprocess_executor (dedicated pool) to prevent
         priority inversion with the default executor.
         """
         pid = self.pid
@@ -5714,7 +5599,7 @@ class SessionUnit:
             # snapshot the tree, then kill it (psutil; the CLI last)
             loop = asyncio.get_running_loop()
             tree_size, tree_killed, cli_killed = await loop.run_in_executor(
-                _subprocess_executor, _kill_tree_psutil, pid,
+                subprocess_executor, _kill_tree_psutil, pid,
                 f"session {self.session_id}",
             )
             logger.info(
@@ -5742,16 +5627,16 @@ class SessionUnit:
                     #
                     # Offload to dedicated subprocess executor:
                     # _snapshot_descendant_tree walks the whole process table,
-                    # which blocks. Using _subprocess_executor (not default pool)
+                    # which blocks. Using subprocess_executor (not default pool)
                     # prevents priority inversion with health/aiosqlite.
                     loop = asyncio.get_running_loop()
                     tree = await loop.run_in_executor(
-                        _subprocess_executor, _snapshot_descendant_tree, pid
+                        subprocess_executor, _snapshot_descendant_tree, pid
                     )
                     # Offload kill sweep to same executor — 17× os.kill can
                     # take non-trivial time under process pressure.
                     tree_killed = await loop.run_in_executor(
-                        _subprocess_executor, _kill_pids, tree
+                        subprocess_executor, _kill_pids, tree
                     )
                     # Kill parent last (after all children are dead)
                     os.kill(pid, signal.SIGKILL)
@@ -5928,8 +5813,6 @@ class SessionUnit:
         self._recall_followups = 0
         self._recall_history = ""
         self._recall_chars = 0
-        # Release canary ownership if this session held it (Fix #1: canary leak)
-        release_canary(self.session_id)
 
     def _full_cleanup(self) -> None:
         """Full cleanup for non-retriable crashes where the session should NOT be resumable.
@@ -6348,7 +6231,6 @@ class SessionUnit:
         from .session_healing import RecoveryVerdict
         _decision = self._recovery_coordinator.decide_graceful(
             trigger="streaming_timeout",
-            enabled=True,
             user_stopped=self._user_stopped_current_turn,
             state=self.state.value,
             attempt=self._consecutive_unstick_timeouts,
@@ -6470,10 +6352,3 @@ class SessionUnit:
         # resume → mechanism-B structured-summary injection (see docstring).
         await self._crash_to_cold_async(clear_identity=True)
 
-    def clear_session_identity(self) -> None:
-        """Clear ``_sdk_session_id`` so the unit cannot resume.
-
-        Called by ``SessionRouter.disconnect_all()`` after ``kill()``
-        to ensure shutdown fully cleans up session identity.
-        """
-        self._sdk_session_id = None

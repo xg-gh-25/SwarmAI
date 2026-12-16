@@ -48,7 +48,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import uuid4
@@ -56,14 +55,6 @@ from uuid import uuid4
 import aiosqlite
 
 logger = logging.getLogger(__name__)
-
-# TTL for pending rows — mirrors SQLiteMessagesTable.TTL_SECONDS (90 days) so an
-# abandoned pending message (session never drained, never explicitly deleted) is
-# eventually TTL-reaped instead of leaking forever. The TTL sweeper is taught to
-# skip sent=0 rows (see SQLiteMessagesTable.cleanup_expired) so a slow-but-live
-# drain is never deleted mid-flight — only rows whose 90-day window fully elapses
-# are reaped, by which point the session is unambiguously dead.
-_PENDING_TTL_SECONDS = 90 * 24 * 60 * 60
 
 #: metadata.steer of a steer written to stdin and not yet read (module docstring)
 STEER_INFLIGHT = "inflight"
@@ -184,19 +175,11 @@ def _get_seq_lock(session_id: str) -> asyncio.Lock:
     function MUST remain await-free, else two coroutines for the same new
     session could hold divergent locks and break seq monotonicity.
 
-    NOTE (bounded growth): one Lock accrues per session_id and is pruned only by
-    :func:`forget_session` (called from session teardown in Phase 2) or tests.
-    Until Phase 2 wires teardown, growth is ~1 small Lock per session — bounded
-    by session churn, not unbounded data accumulation.
+    NOTE (bounded growth): one Lock accrues per session_id and nothing prunes it
+    outside tests: growth is ~1 small Lock per session — bounded by session
+    churn, not unbounded data accumulation.
     """
     return _SEQ_LOCKS.setdefault(session_id, asyncio.Lock())
-
-
-def forget_session(session_id: str) -> None:
-    """Drop the per-session seq lock when a session is finalized (Phase 2
-    teardown hook). Idempotent. Prevents _SEQ_LOCKS from growing unbounded over
-    the daemon's lifetime."""
-    _SEQ_LOCKS.pop(session_id, None)
 
 
 def _valid_terminal(tc: object) -> dict | None:
@@ -236,7 +219,7 @@ def _row_to_pending(row: aiosqlite.Row | tuple) -> PendingMessage:
         # form; surface it as text when it's EXACTLY that, else as content blocks.
         # Guard every element access: a legacy/seed row stores '[]' (empty list,
         # handled by the `and parsed` above) and a malformed row could store a
-        # non-dict first element — neither may crash peek/claim.
+        # non-dict first element — neither may crash a claim.
         first = parsed[0]
         if (
             len(parsed) == 1
@@ -327,7 +310,6 @@ async def persist_pending(
 
     db_path = _get_db_path()
     now = datetime.now().isoformat()
-    expires_at = int(time.time()) + _PENDING_TTL_SECONDS
     msg_id = str(uuid4())
     # Attachment bytes go to files, the row keeps a reference; the drain
     # (_row_to_pending) turns it back into base64 before re-sending.
@@ -370,11 +352,11 @@ async def persist_pending(
                 await conn.execute(
                     "INSERT INTO messages "
                     "(id, session_id, role, content, content_seg, model, metadata, "
-                    " sent, pending_seq, claimed_at, expires_at, "
+                    " sent, pending_seq, claimed_at, "
                     " created_at, updated_at) "
-                    "VALUES (?, ?, 'user', ?, ?, NULL, ?, 0, ?, NULL, ?, ?, ?)",
+                    "VALUES (?, ?, 'user', ?, ?, NULL, ?, 0, ?, NULL, ?, ?)",
                     (msg_id, session_id, payload, message_content_seg(payload),
-                     metadata_json, next_seq, expires_at, now, now),
+                     metadata_json, next_seq, now, now),
                 )
                 await conn.commit()
                 return next_seq
@@ -452,28 +434,6 @@ async def mark_pending_by_id(session_id: str, message_id: str, *,
                 return next_seq
 
     return await _with_retry(_do)
-
-
-async def peek_pending_batch(session_id: str) -> list[PendingMessage]:
-    """Return ALL unsent rows for the session, ordered by pending_seq (FIFO).
-
-    Read-only. Empty list if none. This is the coalesce input set.
-    """
-    db_path = _get_db_path()
-
-    async def _do() -> list:
-        async with _pooled(db_path, readonly=True) as conn:
-            await conn.execute("PRAGMA busy_timeout=5000")
-            cursor = await conn.execute(
-                "SELECT id, session_id, pending_seq, content, created_at, metadata "
-                f"FROM messages WHERE session_id = ? AND sent = 0 AND {_NOT_STEER_SQL} "
-                "ORDER BY pending_seq ASC",
-                (session_id,),
-            )
-            return await cursor.fetchall()
-
-    rows = await _with_retry(_do)
-    return [_row_to_pending(r) for r in rows]
 
 
 async def claim_pending_batch(session_id: str) -> list[PendingMessage]:
@@ -706,11 +666,6 @@ async def list_pending(session_id: str) -> list[dict]:
             "claimed": claimed_at is not None,
         })
     return out
-
-
-async def list_unclaimed(session_id: str) -> list[dict]:
-    """The queued messages no drain has taken yet (the ones that can be cancelled)."""
-    return [p for p in await list_pending(session_id) if not p["claimed"]]
 
 
 async def cancel_unclaimed(session_id: str, client_id: str) -> str:

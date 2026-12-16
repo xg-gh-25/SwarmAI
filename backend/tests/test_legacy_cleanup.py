@@ -30,7 +30,6 @@ import pytest
 from database.sqlite import SQLiteDatabase
 from core.swarm_workspace_manager import (
     FOLDER_STRUCTURE,
-    SYSTEM_MANAGED_ROOT_FILES,
     SwarmWorkspaceManager,
 )
 
@@ -311,12 +310,6 @@ class TestFreshSwarmWSAfterCleanup:
         for folder in FOLDER_STRUCTURE:
             assert os.path.isdir(os.path.join(tmp_workspace, folder)), (
                 f"Folder {folder} should exist after fresh init"
-            )
-
-        # Verify root system files exist
-        for filename in SYSTEM_MANAGED_ROOT_FILES:
-            assert os.path.isfile(os.path.join(tmp_workspace, filename)), (
-                f"Root file {filename} should exist after fresh init"
             )
 
 

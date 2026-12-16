@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from core.code_intel.graph_store import GraphStore
-from core.code_intel.parser import _build_file_scope_regex, parse_file, parse_repo
+from core.code_intel.parser import _build_file_scope_regex, parse_file, parse_repo_with_coverage
 
 
 def _parse(tmp_path: Path, name: str, src: str):
@@ -87,7 +87,7 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> GraphStore:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(src, encoding="utf-8")
     g = GraphStore(tmp_path / "g.db")
-    g.bulk_insert(parse_repo(tmp_path), repo_root=tmp_path)
+    g.bulk_insert(parse_repo_with_coverage(tmp_path).results, repo_root=tmp_path)
     return g
 
 
@@ -102,7 +102,7 @@ def test_an_ambiguous_call_resolves_through_the_import(tmp_path) -> None:
     assert not g.find_callers("pkg/b.py::helper", depth=1)
 
 
-# A file that defines nothing is not in the graph (parse_repo keeps files with symbols
+# A file that defines nothing is not in the graph (parse_repo_with_coverage keeps files with symbols
 # only): it has no call to disambiguate, and an import of it cannot pick between
 # definitions. So both sides of each fixture define a function.
 @pytest.mark.parametrize("files, src_file, dst", [
@@ -214,7 +214,7 @@ def test_codeintel_hits_name_their_place_and_every_graph_is_searched(tmp_path, m
         (root / "src" / "w.py").write_text(f"# {repo}\n\ndef widget_{repo}(x, y):\n    return x\n",
                                            encoding="utf-8")
         g = GraphStore(tmp_path / f"{repo}.db")
-        g.bulk_insert(parse_repo(root), repo_root=root)
+        g.bulk_insert(parse_repo_with_coverage(root).results, repo_root=root)
         graphs.append((CodeIntelDb(db_path=tmp_path / f"{repo}.db", repo=repo, repo_root=root), g))
     monkeypatch.setattr("core.code_intel.load_project_graphs", lambda p: graphs)
     hits = rm._project_codeintel_recall("widget", project="P")
@@ -240,7 +240,7 @@ def test_freshness_is_computed_once_per_head(tmp_path, monkeypatch) -> None:
     git("add", "-A")
     git("commit", "-q", "-m", "1")
     g = GraphStore(tmp_path / "g.db")
-    g.bulk_insert(parse_repo(root), repo_root=root)
+    g.bulk_insert(parse_repo_with_coverage(root).results, repo_root=root)
     first = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     g.mark_indexed(full=True, head=first)
     from core.code_intel.build import PARSER_VERSION
@@ -498,7 +498,7 @@ def test_signatures_are_read_for_the_kept_hits_only(tmp_path, monkeypatch) -> No
     (root / "w.py").write_text("".join(f"def widget_{i}():\n    pass\n" for i in range(20)),
                                encoding="utf-8")
     g = GraphStore(tmp_path / "g.db")
-    g.bulk_insert(parse_repo(root), repo_root=root)
+    g.bulk_insert(parse_repo_with_coverage(root).results, repo_root=root)
     monkeypatch.setattr("core.code_intel.load_project_graphs",
                         lambda p: [(CodeIntelDb(db_path=tmp_path / "g.db", repo="r"), g)] * 2)
     reads = []

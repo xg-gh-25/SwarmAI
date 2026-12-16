@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from core.code_intel.tests.conftest import nodes_by_file
 
 
 def _git_repo(path: Path) -> Path:
@@ -84,7 +85,7 @@ def test_a_declared_root_gets_a_graph_keyed_by_its_path(env):
     assert code_intel_dbs(env["project"]) == []                # not built yet
     rows = ensure_graph(env["project"])
     assert [r["action"] for r in rows] == ["built"]
-    assert [n["id"] for n in project_graph("Demo")[1].get_nodes_by_file("m.py")] == ["m.py::f"]
+    assert [n["id"] for n in nodes_by_file(project_graph("Demo")[1], "m.py")] == ["m.py::f"]
     assert [r["action"] for r in ensure_graph(env["project"])] == ["exists"]
 
 

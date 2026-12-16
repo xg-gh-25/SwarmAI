@@ -32,7 +32,7 @@ from typing import Optional, TYPE_CHECKING
 
 from .session_unit import (
     SessionState,
-    subprocess_executor as _subprocess_executor,
+    subprocess_executor,
     rss_executor as _rss_executor,
 )
 from core.project_registry import DEFAULT_PROJECT_NAME
@@ -90,15 +90,13 @@ class LifecycleManager:
     # never mistaken for an orphan; far shorter than the 24h TTL it backstops.
     ORPHAN_GRACE_SECONDS: float = 600.0  # 10 min unowned + IDLE → orphan
 
-    # Memory pressure thresholds (configurable via env vars).
-    # SWARMAI_MEMORY_EVICT_PCT: % used → start evicting IDLE sessions
-    # SWARMAI_MEMORY_EVICT_PCT is also where, once no IDLE unit is left to evict,
-    # the heaviest STREAMING session is killed (_check_memory_pressure).
-    # SWARMAI_MEMORY_CIRCUIT_BREAKER_PCT: % used → log memory as critical
-    MEMORY_EVICT_PCT: float = float(os.environ.get("SWARMAI_MEMORY_EVICT_PCT", "90"))
-    MEMORY_CIRCUIT_BREAKER_PCT: float = float(
-        os.environ.get("SWARMAI_MEMORY_CIRCUIT_BREAKER_PCT", "95")
-    )
+    # Memory pressure thresholds.
+    # MEMORY_EVICT_PCT: % used → start evicting IDLE sessions; it is also where,
+    # once no IDLE unit is left to evict, the heaviest STREAMING session is killed
+    # (_check_memory_pressure).
+    # MEMORY_CIRCUIT_BREAKER_PCT: % used → log memory as critical
+    MEMORY_EVICT_PCT: float = 90.0
+    MEMORY_CIRCUIT_BREAKER_PCT: float = 95.0
 
     def __init__(
         self,
@@ -306,7 +304,6 @@ class LifecycleManager:
                     if cycle % 10 == 0:
                         await self._purge_stale_cold()
                         await self._cleanup_stale_channel_sessions()
-                        await self._cleanup_expired_messages()
                     # Radar ToDo sweep every 30th cycle (~30 min)
                     if cycle % 30 == 0 and cycle > 0:
                         await self._sweep_todos()
@@ -599,7 +596,6 @@ class LifecycleManager:
                     from .session_healing import RecoveryVerdict
                     _decision = unit._recovery_coordinator.decide_bare(
                         trigger="rss_streaming",
-                        enabled=True,
                         user_stopped=unit._user_stopped_current_turn,
                         state=unit.state.value,
                     )
@@ -659,7 +655,7 @@ class LifecycleManager:
             # bug run_fb6e94a9 fixed: a healthy long tool force-killed at the
             # 300s silence mark, before the in-session 1800s CPU-liveness probe
             # ever runs. Tool-liveness is judged by the in-session PID watchdog
-            # (CPU probe + 1h hard ceiling), which OWNS the wedged-open-tool
+            # (CPU probe), which OWNS the wedged-open-tool
             # case. The lifecycle loop has no CPU probe, so it must not judge
             # tool liveness — only the pure-API-hang case (no open tool) below.
             if getattr(unit, "_open_tool_uses", None):
@@ -920,7 +916,6 @@ class LifecycleManager:
                 from .session_healing import RecoveryVerdict
                 _decision = unit._recovery_coordinator.decide_bare(
                     trigger="stuck_waiting",
-                    enabled=True,
                     user_stopped=False,
                     state=unit.state.value,
                     eligible_states=frozenset({"waiting_input"}),
@@ -1301,48 +1296,6 @@ class LifecycleManager:
         except Exception as exc:
             logger.debug("Channel session cleanup skipped: %s", exc)
 
-    async def _cleanup_expired_messages(self) -> None:
-        """Delete messages past their 90-day TTL, then the compaction summaries
-        derived from them (``cleanup_expired_compactions``).
-
-        Runs every ~10 minutes (cycle % 10 block).  Non-fatal — failures
-        are logged and skipped so they never block the maintenance loop.
-        """
-        try:
-            from database import db
-
-            deleted = await db.cleanup_expired_messages()
-            if deleted > 0:
-                logger.info(
-                    "lifecycle_manager.ttl_cleanup deleted=%d expired messages",
-                    deleted,
-                )
-        except Exception as exc:
-            logger.warning("lifecycle_manager.ttl_cleanup failed: %s", exc)
-        # Compaction summaries are derived from the messages: same TTL, and gone
-        # with their last message. Separate guard so one failure never hides the other.
-        try:
-            from database import db
-
-            dropped = await db.cleanup_expired_compactions()
-            if dropped > 0:
-                logger.info(
-                    "lifecycle_manager.ttl_cleanup deleted=%d expired compactions",
-                    dropped,
-                )
-        except Exception as exc:
-            logger.warning("lifecycle_manager.compaction_cleanup failed: %s", exc)
-        # The send ledger (core/send_requests): same TTL — past it there is no row
-        # left for a late retry to duplicate.
-        try:
-            from core import send_requests
-
-            pruned = await send_requests.prune()
-            if pruned > 0:
-                logger.info("lifecycle_manager.ttl_cleanup deleted=%d send requests", pruned)
-        except Exception as exc:
-            logger.warning("lifecycle_manager.send_request_cleanup failed: %s", exc)
-
     # ── Radar ToDo sweep ─────────────────────────────────────────────
 
     async def _sweep_todos(self) -> None:
@@ -1485,16 +1438,14 @@ class LifecycleManager:
                 ChannelExecutor, get_dispatcher,
             )
             from core.ddd_orchestrator import DddCultivationOrchestrator
-            from core.initialization_manager import initialization_manager
+            from config import get_swarmws
 
             dispatcher = get_dispatcher()
             events = await dispatcher.drain()
             if not events:
                 return
 
-            ws_path = initialization_manager.get_cached_workspace_path()
-            if not ws_path:
-                return
+            ws_path = str(get_swarmws())
 
             from pathlib import Path
             root = Path(ws_path)
@@ -1762,7 +1713,7 @@ class LifecycleManager:
             from pathlib import Path
             from .session_manager import session_manager
             from database import db
-            from .initialization_manager import initialization_manager
+            from config import get_swarmws
 
             cutoff = (datetime.now() - timedelta(hours=24)).isoformat()
             sessions = await session_manager.list_sessions(limit=50)
@@ -1771,7 +1722,7 @@ class LifecycleManager:
 
             # Check today's DailyActivity file for already-processed session IDs
             today_str = datetime.now().strftime("%Y-%m-%d")
-            ws_path = Path(initialization_manager.get_cached_workspace_path())
+            ws_path = get_swarmws()
             da_path = ws_path / "Knowledge" / "DailyActivity" / f"{today_str}.md"
             # OFF-LOOP (run_a1f4c2d8): exists + read in one hop. A DailyActivity file
             # grows all day, so this is not a trivially small read.
@@ -1931,7 +1882,7 @@ class LifecycleManager:
         """
         from .session_utils import read_owner_pid
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(_subprocess_executor, read_owner_pid, pid)
+        return await loop.run_in_executor(subprocess_executor, read_owner_pid, pid)
 
     async def _reap_by_pattern(
         self,
@@ -1962,10 +1913,10 @@ class LifecycleManager:
         loop = asyncio.get_running_loop()
         if is_windows():
             pids = await loop.run_in_executor(
-                _subprocess_executor, find_pids_by_cmdline, pattern)
+                subprocess_executor, find_pids_by_cmdline, pattern)
         else:
             result = await loop.run_in_executor(
-                _subprocess_executor,
+                subprocess_executor,
                 functools.partial(
                     subprocess.run,
                     ["pgrep", "-f", pattern],
@@ -2035,11 +1986,9 @@ class LifecycleManager:
         """
         _FALLBACK_PATTERNS: list[str] = []
         try:
-            from core.initialization_manager import initialization_manager
+            from config import get_swarmws
 
-            ws_path = initialization_manager.get_cached_workspace_path()
-            if not ws_path:
-                return _FALLBACK_PATTERNS
+            ws_path = str(get_swarmws())
 
             mcp_config_path = Path(ws_path) / ".claude" / "mcps" / "mcp-dev.json"
             if not mcp_config_path.exists():

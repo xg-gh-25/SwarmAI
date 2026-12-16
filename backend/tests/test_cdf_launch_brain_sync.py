@@ -21,7 +21,7 @@ def _package(root: Path, body: str, product: bool = True) -> dict[str, bytes]:
 
 
 def test_an_install_is_recorded_as_a_sync(safety_corpus, tmp_path):
-    from core.ingestion.writer import detect_out_of_band, ensure_baseline
+    from core.ingestion.writer import ensure_baseline
     ws = safety_corpus["workspace"]
     first = _package(tmp_path / "host1", "# TECH\n\n## Conventions\n\n- [guideline] **A** One.\n")
     bs.install(ws, "Lib", first, bs.content_digest(first))
@@ -39,7 +39,6 @@ def test_an_install_is_recorded_as_a_sync(safety_corpus, tmp_path):
     writers = [json.loads(r[0])["writer"] for r in conn.execute(
         "SELECT detail FROM ingestion_events WHERE kind='sync_applied'")]
     assert writers and all(w == "sync:brain-sync" for w in writers)
-    assert detect_out_of_band(conn) == []
     conn.close()
 
 
@@ -58,7 +57,6 @@ def test_a_worker_hive_journals_nothing(safety_corpus, tmp_path, monkeypatch):
     bs.install(ws, "Lib", first, bs.content_digest(first))
     ensure_baseline()
     monkeypatch.setenv("SWARMAI_MODE", "hive")
-    monkeypatch.setenv("SWARMAI_ROLE", "worker")
     second = _package(tmp_path / "host2", "# TECH\n\n## Conventions\n\n- [guideline] **B** Two.\n")
     bs.install(ws, "Lib", second, bs.content_digest(second))
     conn = _connect(safety_corpus["database"])

@@ -1,8 +1,8 @@
 """Property-based tests for PromptBuilder.
 
 Tests the ``PromptBuilder`` class from ``core/prompt_builder.py`` using
-Hypothesis-generated inputs to verify determinism, MCP merge, channel
-injection, watchdog formula, and context warning thresholds.
+Hypothesis-generated inputs to verify determinism, channel
+injection and context warning thresholds.
 
 # Feature: multi-session-rearchitecture
 """
@@ -48,8 +48,8 @@ class TestPromptBuilderDeterminism:
 
     # Feature: multi-session-rearchitecture, Property 7: PromptBuilder determinism
 
-    *For any* agent configuration, calling resolve_model, resolve_allowed_tools,
-    compute_watchdog_timeout, and build_context_warning twice with identical
+    *For any* agent configuration, calling resolve_model, resolve_allowed_tools
+    and build_context_warning twice with identical
     inputs must produce identical outputs.
 
     **Validates: Requirements 3.1**
@@ -144,51 +144,6 @@ class TestToolAccessBlacklistModel:
 
 
 # ---------------------------------------------------------------------------
-# Property 10: Watchdog timeout formula
-# ---------------------------------------------------------------------------
-
-class TestWatchdogTimeoutFormula:
-    """Property 10: Watchdog timeout formula.
-
-    # Feature: multi-session-rearchitecture, Property 10: Watchdog timeout formula
-
-    *For any* non-negative input token count and turn count,
-    compute_watchdog_timeout must return clamp(180 + tokens/100K*30 + turns*5, 180, 600).
-
-    **Validates: Requirements 3.5**
-    """
-
-    @given(
-        tokens=st.integers(min_value=0, max_value=500_000),
-        turns=st.integers(min_value=0, max_value=100),
-    )
-    @PROPERTY_SETTINGS
-    def test_formula_matches_spec(self, tokens: int, turns: int):
-        """Timeout matches the specified formula."""
-        builder = _make_builder()
-        result = builder.compute_watchdog_timeout(
-            session_id="test", input_tokens=tokens, user_turns=turns,
-        )
-        expected = 180 + int((tokens / 100_000) * 30) + (turns * 5)
-        expected = min(expected, 600)
-        expected = max(expected, 180)
-        assert result == expected
-
-    def test_base_timeout_with_no_metrics(self):
-        """Returns base timeout (180) when no metrics provided."""
-        builder = _make_builder()
-        assert builder.compute_watchdog_timeout() == 180
-
-    def test_max_timeout_cap(self):
-        """Never exceeds 600s."""
-        builder = _make_builder()
-        result = builder.compute_watchdog_timeout(
-            input_tokens=500_000, user_turns=100,
-        )
-        assert result <= 600
-
-
-# ---------------------------------------------------------------------------
 # Property 11: Context warning thresholds
 # ---------------------------------------------------------------------------
 
@@ -233,29 +188,6 @@ class TestContextWarningThresholds:
         """Returns None for None tokens."""
         builder = _make_builder()
         assert builder.build_context_warning(None, "claude-sonnet-4-6") is None
-
-
-# ---------------------------------------------------------------------------
-# Property 8: MCP server merge is a union (trivial — merge is deprecated no-op)
-# ---------------------------------------------------------------------------
-
-class TestMCPServerMerge:
-    """Property 8: MCP server merge is a union.
-
-    # Feature: multi-session-rearchitecture, Property 8: MCP merge union
-
-    merge_user_local_mcp_servers is deprecated (no-op). Verify it doesn't
-    modify the input.
-
-    **Validates: Requirements 3.3**
-    """
-
-    def test_merge_is_noop(self):
-        """Deprecated merge doesn't modify servers."""
-        builder = _make_builder()
-        servers = {"builder-mcp": {"command": "uvx"}}
-        builder.merge_user_local_mcp_servers(servers, [], set())
-        assert "builder-mcp" in servers
 
 
 # ---------------------------------------------------------------------------

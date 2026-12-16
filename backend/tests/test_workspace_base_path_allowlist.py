@@ -24,13 +24,10 @@ from routers import workspace as ws
 
 @pytest.fixture
 def tmp_workspace(tmp_path, monkeypatch):
-    """Point get_cached_workspace_path() at a tmp workspace root."""
+    """Point the SwarmWS root (SWARMWS) at a tmp workspace root."""
     workspace = tmp_path / "SwarmWS"
     workspace.mkdir()
-    monkeypatch.setattr(
-        "core.initialization_manager.initialization_manager.get_cached_workspace_path",
-        lambda: str(workspace),
-    )
+    monkeypatch.setenv("SWARMWS", str(workspace))
     return workspace
 
 

@@ -76,21 +76,30 @@ def test_line_rules(line, rules):
     assert er.line_rules(line) == rules
 
 
+def _findings(path) -> "list[tuple[int, str]]":
+    """(line number, rule id) of every built-in rule the file at *path* breaks; [] for a
+    binary file (``text_lines`` + ``line_rules``, as the range scan reads a file)."""
+    lines = er.text_lines(path)
+    if lines is None:
+        return []
+    return [(n, rule) for n, line in enumerate(lines, 1) for rule in er.line_rules(line)]
+
+
 def test_the_module_spells_no_host_it_looks_for():
     module = BACKEND / "core" / "exposure_rules.py"
     text = module.read_text()
     for p in er.INTERNAL_CODE_HOSTS:
         assert not p.search(text), p.pattern
-    assert er.file_findings(module) == []          # its examples are placeholders only
+    assert _findings(module) == []          # its examples are placeholders only
     assert set(er.SELF_PATHS) == {"backend/core/exposure_rules.py", "scripts/ship_range_scan.py"}
 
 
 def test_a_binary_file_is_not_read(tmp_path):
     f = tmp_path / "blob.bin"
     f.write_bytes(b"\0\1" + f"deploy {MADE_UP}".encode())
-    assert er.file_findings(f) == []
+    assert _findings(f) == []
     f.write_bytes(f"x\ndeploy {MADE_UP}\n".encode())
-    assert er.file_findings(f) == [(2, "account-number")]
+    assert _findings(f) == [(2, "account-number")]
 
 
 def _sample(pattern: str, tld: "str | None" = None) -> str:
@@ -120,7 +129,7 @@ def test_lines_are_counted_as_git_counts_them(tmp_path):
     """A form feed or a Unicode line separator does not start a new line (git splits at \\n)."""
     f = tmp_path / "doc.md"
     f.write_bytes(("one\x0ctwo three\r\ndeploy " + MADE_UP + "\n").encode())
-    assert er.file_findings(f) == [(2, "account-number")]
+    assert _findings(f) == [(2, "account-number")]
 
 
 def test_the_fingerprint_is_the_range_scans():

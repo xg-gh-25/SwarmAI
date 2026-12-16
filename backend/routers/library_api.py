@@ -28,7 +28,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from core.initialization_manager import initialization_manager
+from config import get_swarmws
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/library", tags=["library"])
@@ -41,9 +41,7 @@ _RECENT_WINDOW_SECONDS = 7 * 24 * 3600
 
 
 def _knowledge_dir() -> Path:
-    ws_path = initialization_manager.get_cached_workspace_path()
-    if not ws_path:
-        raise HTTPException(status_code=503, detail="Workspace not initialized")
+    ws_path = str(get_swarmws())
     kdir = Path(ws_path) / "Knowledge"
     if not kdir.is_dir():
         raise HTTPException(status_code=404, detail="Knowledge/ directory not found")

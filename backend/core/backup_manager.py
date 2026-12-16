@@ -7,7 +7,6 @@ Key design:
 - backup() and restore() share the same GitSyncEngine
 - DB export uses sqlite3 .backup (WAL-safe) → per-table streaming gzip
 - Token stored in macOS Keychain via `security` CLI, never plaintext
-- Env var SWARM_BACKUP_TOKEN overrides Keychain (for CI/testing)
 - backup_state.json tracks last_backup, repo_url, schedule
 - asyncio.Lock prevents concurrent backup/restore (A4 fix)
 """
@@ -111,9 +110,6 @@ L2_TABLES = [
 CONFIG_FILES = [
     "notify-channels.yaml",
     "user-mcp-servers.json",
-    "pollinate-prefs.json",
-    "pollinate-accounts.yaml",
-    "pollinate-backlog.json",
     "estimation_learner.json",
 ]
 
@@ -121,25 +117,6 @@ CONFIG_FILES = [
 # ---------------------------------------------------------------------------
 # Keychain token storage
 # ---------------------------------------------------------------------------
-
-def _keychain_get_token() -> str | None:
-    """Read token from macOS Keychain. Returns None if not found."""
-    try:
-        result = subprocess.run(
-            ["security", "find-generic-password", "-a", "swarm-backup",
-             "-s", "com.swarmai.backup", "-w"],
-            capture_output=True, text=True, timeout=5,
-        )
-        return result.stdout.strip() if result.returncode == 0 else None
-    except Exception as exc:  # noqa: BLE001
-        # DEBUG on purpose: get_backup_token() calls this on EVERY platform, so off-macOS
-        # this raises FileNotFoundError (no `security` binary) by design and falls
-        # through to _file_get_token(). Expected miss, not an incident — but still say
-        # something, because a genuine macOS keychain fault currently reads identically
-        # to "the user never configured a backup token".
-        logger.debug("keychain token lookup unavailable (%s); trying file fallback", exc)
-        return None
-
 
 def _keychain_set_token(token: str) -> bool:
     """Write token to macOS Keychain. Returns True on success."""
@@ -151,25 +128,13 @@ def _keychain_set_token(token: str) -> bool:
         )
         return True
     except Exception as exc:  # noqa: BLE001
-        # WARNING, unlike the getter above: set_backup_token() only routes here when
+        # WARNING: set_backup_token() only routes here when
         # sys.platform == "darwin", so this is never the "no keychain on Linux" case —
         # it is a real macOS keychain failure. The caller does propagate False, but
         # without the reason the user just sees "couldn't save token" and has nothing
         # to act on.
         logger.warning("failed to store backup token in keychain: %s", exc)
         return False
-
-
-def _file_get_token() -> str | None:
-    """Read token from <app data>/.backup-token (Linux/Hive fallback)."""
-    from config import get_app_data_dir
-    path = get_app_data_dir() / ".backup-token"
-    if path.exists():
-        try:
-            return path.read_text().strip()
-        except Exception:
-            pass
-    return None
 
 
 def _file_set_token(token: str) -> bool:
@@ -195,17 +160,6 @@ def _file_set_token(token: str) -> bool:
         # will fail later at a point far from the cause.
         logger.warning("failed to write backup token to %s: %s", path, exc)
         return False
-
-
-def get_backup_token() -> str | None:
-    """Get backup token. Priority: env var > Keychain (macOS) > file (Linux)."""
-    env_token = os.environ.get("SWARM_BACKUP_TOKEN")
-    if env_token:
-        return env_token
-    token = _keychain_get_token()
-    if token:
-        return token
-    return _file_get_token()
 
 
 def set_backup_token(token: str) -> bool:

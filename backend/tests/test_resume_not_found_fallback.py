@@ -10,8 +10,8 @@ silently lost for that subprocess's life, with no signal.
 
 Fix: the session-not-found fallback no longer cold-spawns a history-less unit.
 It transitions to COLD + clears identity (reusing refresh_context's proven
-cold-resume pattern) so the NEXT send() rebuilds with the DB history, bumps a
-data-loss counter, and marks the aborted event `history_dropped` so the router
+cold-resume pattern) so the NEXT send() rebuilds with the DB history, logs a
+warning, and marks the aborted event `history_dropped` so the router
 DURABLY SAVES the current message as a pending (sent=0) row. Recovery is
 NEXT-INTERACTION, not autonomous (Gate-2): the unit is left COLD and the drain
 worker only fires on a transition INTO IDLE, so the saved message + full DB
@@ -27,11 +27,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from core.session_unit import (
-    SessionUnit,
-    get_resume_degrade_count,
-    reset_resume_degrade_count,
-)
+from core.session_unit import SessionUnit
 
 
 def _unit_with_stale_resume(session_id: str = "test-restart-resume") -> SessionUnit:
@@ -48,13 +44,6 @@ async def _collect(unit, options=None, config=None):
     async for ev in unit._ensure_spawned(options, config):
         events.append(ev)
     return events
-
-
-@pytest.fixture(autouse=True)
-def _reset_counters():
-    reset_resume_degrade_count()
-    yield
-    reset_resume_degrade_count()
 
 
 def _session_not_found_exc():
@@ -89,22 +78,6 @@ async def test_session_not_found_fallback_does_not_land_historyless_idle():
     _, kwargs = crash.call_args
     assert kwargs.get("clear_identity") is True, \
         "fallback must clear identity so next send() cold-resumes with history"
-
-
-@pytest.mark.asyncio
-async def test_session_not_found_fallback_bumps_dataloss_counter():
-    """AC3: the data-loss-recovery event is observable (counter bumps in the
-    fallback branch, not silently)."""
-    unit = _unit_with_stale_resume()
-    spawn = AsyncMock(side_effect=_session_not_found_exc())
-
-    before = get_resume_degrade_count()["session_not_found_recovered"]
-    with patch.object(unit, "_spawn", new=spawn), \
-         patch.object(unit, "_crash_to_cold_async", new=AsyncMock()):
-        await _collect(unit, options=_FakeOpts(), config=None)
-    after = get_resume_degrade_count()["session_not_found_recovered"]
-
-    assert after == before + 1, "session-not-found history-recovery must bump the counter"
 
 
 @pytest.mark.asyncio

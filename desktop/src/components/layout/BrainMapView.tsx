@@ -462,8 +462,7 @@ const ROW_COLS = { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.2fr)' };
 function EvalPanel({ ev, failed, onOpenFile }: {
   ev: BrainEvalReport | null; failed: boolean; onOpenFile?: (path: string) => void;
 }) {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language?.startsWith('zh');
+  const { t } = useTranslation();
   if (failed) return <div className="text-small text-[var(--color-text-muted)]" data-testid="bm-eval-failed">{t('ui.BrainMapView.evalUnreadable')}</div>;
   if (!ev) return <div className="text-small text-[var(--color-text-muted)]">{t('ui.BrainMapView.evalReading')}</div>;
   const { health, used } = headlines(ev, t);
@@ -498,24 +497,6 @@ function EvalPanel({ ev, failed, onOpenFile }: {
           <Fact label={t('ui.BrainMapView.factEntries')} value={h.entries == null ? none : h.entries.toLocaleString()} />
           <Fact label={t('ui.BrainMapView.factDuplicates')} value={dups} testId="bm-eval-dups" />
         </div>
-        {h.flagged.length > 0 && (
-          <ToDo title={t('ui.BrainMapView.toHandle', { n: h.flagged_total ?? h.flagged.length })} testId="bm-eval-flagged">
-            {h.flagged.map((f) => (
-              <button key={f.unit_id} className={ROW} style={ROW_COLS} onClick={() => onOpenFile?.(f.rel)}
-                title={`${f.rel}:${f.line}`} data-testid={`bm-eval-flag-${f.unit_id}`}>
-                <span className="truncate text-small">
-                  <span className={`text-meta px-1.5 mr-1.5 rounded ${f.verdict === 'withdraw'
-                    ? 'text-[var(--color-status-error)] bg-[color-mix(in_srgb,var(--color-status-error)_13%,transparent)]'
-                    : 'text-[var(--color-status-warning)] bg-[color-mix(in_srgb,var(--color-status-warning)_13%,transparent)]'}`}>{f.verdict}</span>
-                  {f.title}
-                </span>
-                <span className="truncate text-meta text-[var(--color-text-muted)]">
-                  {(zh ? f.reason_zh : f.reason_en) || '—'} · {f.rel.split('/').pop()}:{f.line}
-                </span>
-              </button>
-            ))}
-          </ToDo>
-        )}
         {h.duplicates && h.duplicates.shown.length > 0 && (
           <ToDo title={t('ui.BrainMapView.dupList', { n: h.duplicates.groups })} testId="bm-eval-duplist">
             {h.duplicates.shown.map((d) => (

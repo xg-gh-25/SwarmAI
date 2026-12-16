@@ -21,8 +21,8 @@ far, never as exhaustive — grep for the glob pattern to find the current set:
   non-``ddd`` domain — `library` included — to `recall_all` on the session's first
   keyword-bearing message, so archived text can land in the prompt on its own. Bounded,
   though: once per session (latched), and a CHANNEL session skips recall entirely.
-- Explicit body-BM25 — `context_recall_cli.py --file <shard>` reads the shard and hands
-  its text to `_section_body_scores` below. Index-free, so it survives ``Knowledge/``
+- Explicit body-BM25 — `context_recall.recall_context` on one shard hands its text
+  to `_section_body_scores` below. Index-free, so it survives ``Knowledge/``
   being absent — but it is NOT universal, and the boundary is per-SHARD, not per-family:
   `parse_memory_sections` needs ``## `` headers, so a shard built from ``### `` blocks
   early-returns ``reason:"no sections parsed"`` before the scorer runs. Measured: MEMORY
@@ -72,7 +72,6 @@ import threading
 from collections import OrderedDict
 from datetime import datetime, date
 from pathlib import Path
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -87,38 +86,9 @@ MEMORY_INDEX_END = "<!-- MEMORY_INDEX_END -->"
 
 # ── Section definitions: imported from single source of truth ─────────
 from .ddd_entry_lifecycle import (
-    MEMORY_PERMANENT_SECTIONS,
-    MEMORY_ACTIVE_SECTIONS,
     MEMORY_EVERGREEN_SECTIONS,
-    MEMORY_PREFIX_MAP,
     MEMORY_PREFIX_TO_SECTION,
 )
-
-# Re-export for backward compat with existing callers
-PERMANENT_SECTIONS = MEMORY_PERMANENT_SECTIONS
-ACTIVE_SECTIONS = MEMORY_ACTIVE_SECTIONS
-
-# Sections always loaded in L1 regardless of keyword matching (CYCLE 2/7).
-# = the MEMORY_EVERGREEN_SECTIONS SSOT (Principles / Corrections / COE Registry /
-# Standing Preferences / Open Threads): query-INDEPENDENT judgment that shapes
-# every turn, so it is injected in FULL every turn — never keyword-gated or
-# budget-skipped. Derived from the schema (NOT a hand-list) so adding an evergreen
-# section to MEMORY_SECTIONS auto-updates injection (P8 one-brain consistency).
-# Was {"Open Threads"} only — which dropped Principles/Corrections on a keyword
-# miss (the cross-language recall gap: a CJK query not matching a principle's
-# English body silently omitted the whole Principles section).
-ALWAYS_LOAD_SECTIONS = set(MEMORY_EVERGREEN_SECTIONS)
-
-
-# Prefix patterns: derived from single source of truth
-SECTION_KEY_PREFIX = {
-    **MEMORY_PREFIX_MAP,
-    # Legacy names (backward compat — old MEMORY.md format still parseable)
-    "Recent Context": "RC",
-    "Key Decisions": "KD",
-    "Lessons Learned": "LL",
-    "COE Registry": "COE",
-}
 
 # Common stop words to filter from keyword matching
 _STOP_WORDS = frozenset({
@@ -377,7 +347,7 @@ _DOC_TOKEN_CACHE: "OrderedDict[str, list[str]]" = OrderedDict()
 _doc_cache_saturated = False
 
 # Recall runs CONCURRENTLY from multiple threads — the io-worker pool
-# (`executors.run_in("io", _unified_recall_body / _recall_for_query / ...)`) and
+# (`executors.run_in("io", _unified_recall_body / ...)`) and
 # `asyncio.to_thread` (library-overlay / ddd-brain recall). The cache's
 # read-modify-write (`get` → `move_to_end` → insert → `popitem`) and the
 # `_doc_cache_saturated` flag are check-then-act sequences spanning several
@@ -572,18 +542,6 @@ def _get_session_recall(db_path: Path) -> object:
     return _session_recall_cache[key]
 
 
-# ── Key→Section mapping ──────────────────────────────────────────────
-#
-# Derived from the SINGLE SOURCE OF TRUTH (_REF_PREFIX_TO_SECTION, which itself
-# expands ddd_entry_lifecycle.MEMORY_PREFIX_TO_SECTION + the legacy KD/RC/LL
-# aliases). The old hand-maintained _KEY_TO_SECTION literal listed only
-# RC/KD/LL/COE and drifted: the live index uses GUI/PIT/DEC/OT/PRI/MOD/COR/SP,
-# so the pure-keyword leg mapped 10/443 entries and returned {} for non-COE
-# queries (run_c1624c89 G2). Deriving from the source-of-truth fixes the root
-# cause once and cannot drift again.
-_KEY_TO_SECTION = _REF_PREFIX_TO_SECTION
-
-
 def _strip_superseded_entries(body: str, superseded_keys: set[str]) -> str:
     """Remove entry blocks whose key ∈ superseded_keys from a section body.
 
@@ -737,64 +695,5 @@ def extract_body_without_index(content: str) -> str:
     # If stripping the index left nothing meaningful, return as-is
     stripped = result.strip()
     return stripped + "\n" if stripped else ""
-
-
-# ── Temporal Validity (P2) ───────────────────────────────────────────
-# HTML comment metadata on MEMORY.md entries:
-#   <!-- valid_from: YYYY-MM-DD | superseded_by: KEY | confidence: high -->
-# A superseded entry's text is stripped before recall scoring
-# (_strip_superseded_entries).
-
-_TEMPORAL_RE = re.compile(
-    r"<!--\s*valid_from:\s*(\S+)\s*\|\s*superseded_by:\s*(\S+)\s*\|\s*confidence:\s*(\S+)\s*-->"
-)
-
-
-def parse_temporal_metadata(text: str) -> Optional[dict]:
-    """Extract temporal metadata from an HTML comment string.
-
-    Args:
-        text: String that may contain a temporal metadata HTML comment.
-
-    Returns:
-        Dict with keys valid_from, superseded_by (str or None), confidence.
-        Returns None if no temporal metadata found.
-    """
-    if not text:
-        return None
-
-    m = _TEMPORAL_RE.search(text)
-    if not m:
-        return None
-
-    superseded = m.group(2)
-    if superseded.lower() == "null":
-        superseded = None
-
-    return {
-        "valid_from": m.group(1),
-        "superseded_by": superseded,
-        "confidence": m.group(3),
-    }
-
-
-def format_temporal_metadata(
-    valid_from: str,
-    superseded_by: Optional[str] = None,
-    confidence: str = "high",
-) -> str:
-    """Generate an HTML comment string with temporal metadata.
-
-    Args:
-        valid_from: Date string (YYYY-MM-DD).
-        superseded_by: Key of the superseding entry, or None.
-        confidence: Confidence level (high/medium/low).
-
-    Returns:
-        HTML comment string like
-        ``<!-- valid_from: 2026-04-11 | superseded_by: null | confidence: high -->``
-    """
-    sup = superseded_by if superseded_by else "null"
-    return f"<!-- valid_from: {valid_from} | superseded_by: {sup} | confidence: {confidence} -->"
 
 

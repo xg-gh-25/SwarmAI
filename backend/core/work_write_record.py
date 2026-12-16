@@ -790,9 +790,9 @@ def create_work_write_hooks(session_context: "dict[str, Any]"):
     change the call, add no context; bounded and fail-open.
 
     Cost, measured on an 8-core Linux host through the hooks themselves (pre + post, the
-    hop to the ``work_writes`` pool included; ``scripts/bench_work_write_record.py``, 300
-    calls each, every work a deck.html of 120 KB, a shared.css and 6 assets of 200 KB, files
-    last changed more than ``RACY_NS`` before): a Bash call outside every work with nothing
+    hop to the ``work_writes`` pool included; 300 calls each, every work a deck.html of
+    120 KB, a shared.css and 6 assets of 200 KB, files last changed more than ``RACY_NS``
+    before): a Bash call outside every work with nothing
     registered p50 0.20 / p95 0.24 ms; the same call with 20 registered works p50 3.5 / p95
     3.6 ms, with ``MAX_REGISTERED_WORKS`` (64) p50 10.1 / p95 10.3 ms, and 64 works of 48 files
     each, past ``MAX_REGISTERED_FILES``, p50 17.7 / p95 18.0 ms; a Bash call in a work

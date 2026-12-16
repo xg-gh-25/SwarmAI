@@ -29,16 +29,9 @@ def _coord():
 # ─── AC1: decision branch matrix ──────────────────────────────────────────
 
 
-def test_disabled_returns_skip():
-    c = _coord()
-    d = c.decide("hang_detected", enabled=False, user_stopped=False,
-                 state="streaming")
-    assert d.verdict is RecoveryVerdict.SKIP
-
-
 def test_user_stopped_returns_skip():
     c = _coord()
-    d = c.decide("hang_detected", enabled=True, user_stopped=True,
+    d = c.decide("hang_detected", user_stopped=True,
                  state="streaming")
     assert d.verdict is RecoveryVerdict.SKIP
 
@@ -46,7 +39,7 @@ def test_user_stopped_returns_skip():
 def test_waiting_input_returns_skip():
     """WAITING_INPUT is protected — user is mid-answer, never self-heal-kill it."""
     c = _coord()
-    d = c.decide("hang_detected", enabled=True, user_stopped=False,
+    d = c.decide("hang_detected", user_stopped=False,
                  state="waiting_input")
     assert d.verdict is RecoveryVerdict.SKIP
 
@@ -54,7 +47,7 @@ def test_waiting_input_returns_skip():
 def test_immediate_trigger_proceeds_to_kill():
     for trigger in ("memory_growth", "error_cascade", "hang_detected"):
         c = _coord()
-        d = c.decide(trigger, enabled=True, user_stopped=False,
+        d = c.decide(trigger, user_stopped=False,
                      state="streaming")
         assert d.verdict is RecoveryVerdict.PROCEED_KILL, trigger
 
@@ -63,7 +56,7 @@ def test_cooldown_returns_defer():
     c = _coord()
     # One heal start arms the cooldown.
     c.record_heal_start("hang_detected")
-    d = c.decide("hang_detected", enabled=True, user_stopped=False,
+    d = c.decide("hang_detected", user_stopped=False,
                  state="streaming")
     assert d.verdict is RecoveryVerdict.DEFER
     assert "cooldown" in d.reason.lower()
@@ -76,7 +69,7 @@ def test_max_attempts_returns_escalate():
     for _ in range(MAX_HEAL_ATTEMPTS):
         c.record_heal_start("hang_detected")
     c._loop._last_heal_time = 0.0  # clear cooldown so ESCALATE (not DEFER) wins
-    d = c.decide("hang_detected", enabled=True, user_stopped=False,
+    d = c.decide("hang_detected", user_stopped=False,
                  state="streaming")
     assert d.verdict is RecoveryVerdict.ESCALATE
 
@@ -92,12 +85,12 @@ def test_terminal_signal_fires_exactly_once_at_max():
 
     assert c.terminal_recovery_reached is False
     # First ESCALATE decision trips the terminal signal.
-    c.decide("hang_detected", enabled=True, user_stopped=False,
+    c.decide("hang_detected", user_stopped=False,
              state="streaming")
     assert c.terminal_recovery_reached is True
     assert c.terminal_signal_count == 1
     # A second ESCALATE decision must NOT double-fire.
-    c.decide("hang_detected", enabled=True, user_stopped=False,
+    c.decide("hang_detected", user_stopped=False,
              state="streaming")
     assert c.terminal_signal_count == 1
 
@@ -108,7 +101,7 @@ def test_terminal_signal_resets_on_success():
     for _ in range(MAX_HEAL_ATTEMPTS):
         c.record_heal_start("hang_detected")
     c._loop._last_heal_time = 0.0
-    c.decide("hang_detected", enabled=True, user_stopped=False,
+    c.decide("hang_detected", user_stopped=False,
              state="streaming")
     assert c.terminal_recovery_reached is True
 
@@ -161,12 +154,12 @@ def test_session_unit_coordinator_decide_matches_breaker_state():
     coord = unit._recovery_coordinator
 
     # Healthy → an immediate trigger proceeds to kill.
-    d = coord.decide("hang_detected", enabled=True, user_stopped=False,
+    d = coord.decide("hang_detected", user_stopped=False,
                      state="streaming")
     assert d.verdict is RecoveryVerdict.PROCEED_KILL
 
     # Protected state always skips (the ordering subtlety: before the breaker).
-    d = coord.decide("hang_detected", enabled=True, user_stopped=False,
+    d = coord.decide("hang_detected", user_stopped=False,
                      state="waiting_input")
     assert d.verdict is RecoveryVerdict.SKIP
 
@@ -174,7 +167,7 @@ def test_session_unit_coordinator_decide_matches_breaker_state():
     for _ in range(MAX_HEAL_ATTEMPTS):
         coord.record_heal_start("hang_detected")
     unit._healing_loop._last_heal_time = 0.0
-    d = coord.decide("hang_detected", enabled=True, user_stopped=False,
+    d = coord.decide("hang_detected", user_stopped=False,
                      state="streaming")
     assert d.verdict is RecoveryVerdict.ESCALATE
     assert coord.terminal_recovery_reached is True

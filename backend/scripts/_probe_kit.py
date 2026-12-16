@@ -78,10 +78,3 @@ def tempdir():
 
 def arun(coro):
     return asyncio.run(coro)
-
-
-def all_hold(*checks: "tuple[bool, str]") -> "tuple[bool, str]":
-    for holds, why in checks:
-        if not holds:
-            return False, why
-    return True, ""

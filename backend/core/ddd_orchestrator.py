@@ -1,10 +1,10 @@
 """DDD Cultivation Orchestrator — self-contained DDD feed engine.
 
-Runs the DDD check channels. Each channel runs in its own try/except — one crash
-never affects others. Returns merged findings list.
+Holds the DDD check channels; the cultivation dispatcher runs the channels an event
+subscribes to (``get_tasks_for_event`` + ``ChannelExecutor``), each in its own
+try/except — one crash never affects others.
 
 All channel logic lives HERE — no delegation back to context_health_hook.
-context_health_hook calls orchestrator.run(), not the other way around.
 
 Channels (see self.channels in __init__ for the live set) — one today:
     - DDD staleness detection (``ddd_staleness``): flags a project's TECH.md /
@@ -144,36 +144,6 @@ class DddCultivationOrchestrator:
             # months (0 refresh-log written, Layer-2 0 proposals) and its target
             # class (stored drift-numbers) is banned upstream by R30#4. Module deleted.
         ]
-
-    def run(self, root: Path, ws_path: str) -> list[str]:
-        """Execute all channels (legacy batch mode), return merged findings.
-
-        Each channel runs independently. Failures are captured as findings
-        (not re-raised). Returns all findings from all successful channels
-        plus error notices from failed ones.
-
-        Note: In v2, prefer get_tasks_for_event() + ChannelExecutor for
-        event-driven execution. This method is kept for backward compat
-        and manual health-check triggers.
-        """
-        all_findings: list[str] = []
-
-        for name, channel_fn, _events in self.channels:
-            try:
-                findings = channel_fn(root, ws_path)
-                if findings:
-                    all_findings.extend(findings)
-            except Exception as exc:
-                # Capture error as finding — never let one channel kill others
-                logger.warning(
-                    "ddd_orchestrator: channel '%s' failed (non-blocking): %s",
-                    name, exc,
-                )
-                all_findings.append(
-                    f"CHANNEL_ERROR: {name} — {type(exc).__name__}: {exc}"
-                )
-
-        return all_findings
 
     def get_tasks_for_event(
         self, event_type: EventType, root: Path, ws_path: str

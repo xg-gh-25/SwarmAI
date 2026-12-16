@@ -85,12 +85,12 @@ def test_a_parse_is_cached_until_the_file_changes(tmp_path, monkeypatch):
     assert any(u.title.startswith("New") for u in U.parse_units(path, root=tmp_path))
 
 
-def test_a_streaming_chat_does_not_hold_the_session_lane(monkeypatch):
+def test_only_memory_pressure_holds_the_session_lane(monkeypatch):
+    # Admission reads no chat-streaming state at all: a streaming chat holds no lane.
     from core.ingestion.worker import ingestion_admission
     from core.resource_monitor import resource_monitor
     memory = type("Memory", (), {"pressure_level": "ok"})()
     monkeypatch.setattr(resource_monitor, "system_memory", lambda: memory)
-    monkeypatch.setattr("core.session_unit.is_any_chat_streaming", lambda: True)
     for lane in ("session", "scheduled", "summary", "run", "immediate"):
         assert ingestion_admission(lane).run, lane
     warning = type("Memory", (), {"pressure_level": "warning"})()

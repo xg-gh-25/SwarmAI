@@ -421,9 +421,9 @@ class TestComputeTokenBudget:
     def test_1m_budget_stays_bounded_below_window(self, tmp_dirs):
         """The raised 1M budget must stay strictly inside the model window.
 
-        Mirrors the eval_spine_probe PROMPT_BUDGET invariant (0 < b < window):
-        an over-window budget = silent truncation = degraded cognition. 150K
-        is far below the 500K tier floor, so this holds by a wide margin.
+        The invariant is 0 < b < window: an over-window budget = silent
+        truncation = degraded cognition. 150K is far below the 500K tier floor,
+        so this holds by a wide margin.
         """
         loader = self._make_loader(tmp_dirs)
         for window in (500_000, 1_000_000):

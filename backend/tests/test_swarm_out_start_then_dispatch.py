@@ -240,16 +240,6 @@ def test_no_hive_named_skips_a_stopped_hive_another_swarm_run_holds(hive, stoppe
     assert refs[0] == INST["id"] and out["hive_reason"] == "started" and stopped["starts"] == 1
 
 
-def test_a_running_hive_another_swarm_run_holds_is_skipped_by_name():
-    # the fleet's rows carry no id: the held set reaches pick_hive as names too
-    row = {"status": "running", "reachable": True, "saturated": False, "streaming": 0,
-           "capable": True, "memory_percent": 10}
-    rows = [{**row, "name": "worker-0"}, {**row, "name": "worker-1"}]
-    assert so.pick_hive(rows, exclude=frozenset({"h0", "worker-0"}))[0] == "worker-1"
-    with pytest.raises(so.SwarmOutError, match="every Hive that could take it holds"):
-        so.pick_hive(rows, exclude=frozenset({"worker-0", "worker-1"}))
-
-
 def test_no_hive_named_skips_a_running_hive_another_swarm_run_holds(hive, stopped, monkeypatch, ws):
     # the held id leaves its Hive out of placement (by id: offers carry it)
     from core import brain_sync_host as host

@@ -1054,53 +1054,6 @@ def _pin_request(agent: Optional[dict], task: str = "") -> Optional[dict]:
 MAX_BRIEF_CHARS = 400
 
 
-def pick_hive(hives: list[dict[str, Any]], open_runs: Optional[dict[str, int]] = None,
-              exclude: frozenset = frozenset()) -> tuple[str, str]:
-    """Not on the dispatch path: since the dispatch layer, placement chooses
-    (core/carriers/placement ``place``, the same order and reason codes); kept with its
-    tests until they move. (name, reason) of the Hive a task goes to when none is named:
-    running and reachable, not saturated; the fewest of this Host's runs still open there
-    (``open_runs`` by Hive name: a run waiting on the person is not streaming but still
-    holds its Hive), then the fewest streaming sessions, then the lowest memory, then the
-    name; only a Hive whose version has ``REQUIRED_CAPS`` (``capable``). Deterministic.
-    Raises SwarmOutError when none can take a task. ``reason`` is a
-    code the card words (core/swarm_out_card, the desktop card): ``only_free``, ``idle``
-    (nothing open, nothing streaming) or ``least_busy:<n>`` (n: the larger of the two);
-    a named Hive's is ``named``. ``exclude``: Hive ids or names not to choose (another
-    Swarm Run holds the task's Brain there at another version, core/swarm_run.held_hives;
-    the fleet's rows carry names only)."""
-    held = open_runs or {}
-    up = [h for h in hives if h.get("status") == "running" and h.get("reachable") is True
-          and h.get("saturated") is False and isinstance(h.get("streaming"), int)]
-    ok = [h for h in up if h.get("capable") is True]
-
-    def excluded(h: dict[str, Any]) -> bool:
-        # by id, or by name: the fleet's rows carry no id (FLEET_KEYS)
-        return str(h.get("id")) in exclude or str(h.get("name")) in exclude
-    if exclude and ok and all(excluded(h) for h in ok):
-        raise SwarmOutError("every Hive that could take it holds this Brain for a running Swarm Run "
-                            "at another version; send it when that run ends")
-    ok = [h for h in ok if not excluded(h)]
-    if not ok and up:
-        raise SwarmOutError("no running Hive has this version yet: update one with no open runs "
-                            "(update-hive), then send the task")
-    if not ok:
-        raise SwarmOutError("no running Hive can take a task now (none is running, reachable "
-                            "and not full): start a stopped one (start-hive)")
-    ok.sort(key=lambda h: (held.get(str(h.get("name")), 0), h["streaming"],
-                           h["memory_percent"] if isinstance(h.get("memory_percent"), (int, float)) else 101.0,
-                           str(h.get("name"))))
-    best = ok[0]
-    busy = max(held.get(str(best.get("name")), 0), best["streaming"])
-    if len(ok) == 1:
-        reason = "only_free"
-    elif busy == 0:
-        reason = "idle"
-    else:
-        reason = f"least_busy:{busy}"
-    return str(best["name"]), reason
-
-
 def open_runs_by_hive(strict: bool = False) -> "dict[str, int] | None":
     """This Host's runs still open on each Hive (by name): dispatched under a Project
     Agent and neither settled nor discarded. A row without one never settles
@@ -2196,8 +2149,6 @@ def _too_old(asked_at: str, now: float) -> bool:
 #: why a Hive did not use an answer (``closed/`` ``reason``); anything else is "other"
 REFUSAL_REASONS = ("no_option", "changed", "too_long", "run_refused", "not_recorded",
                    "not_host_class")
-#: a wait's phase on the Host (design 2026-10-31-swarm-out-single-loop-fixes §2.1)
-WAIT_PHASES = ("waiting", "sent", "taken", "refused", "gone")
 MAX_CHOSEN_CHARS = 1000
 #: bodies that never change once written (an answer, a delivered close), and the ask a
 #: card answered, by object key and its LastModified: read once, not every poll
@@ -3394,17 +3345,11 @@ class _round_lock:
         return False
 
 
-#: how much of the last round's report a new round's message carries
-MAX_ROUND_REPORT_CHARS = 6000
-
-
 def _round_message(row: dict[str, Any], kept: dict[str, Any], text: str, round_no: int) -> str:
     """A new round's message (design D7): the original task (the row's ``round_task``),
     what the last round reported, and the correction."""
     res = kept.get("result") if isinstance(kept.get("result"), dict) else {}
     report = res.get("report") if isinstance(res.get("report"), str) else ""
-    if len(report) > MAX_ROUND_REPORT_CHARS:
-        report = report[:MAX_ROUND_REPORT_CHARS] + "\n[... the rest of the report is cut here]"
     task = row.get("round_task") if isinstance(row.get("round_task"), str) else ""
     # the report is the last round's own output (it may quote what it read): fenced as
     # data, so no line of it reads as a section of this message

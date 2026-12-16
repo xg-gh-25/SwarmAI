@@ -93,11 +93,11 @@ from core.inbox.sources.common import (
     ReadToolRefused,
     SourceUnavailable,
     ToolGate,
-    auth_fix_for,
     call_timeout,
     domain_of,
-    looks_like_auth_failure,
     matches_sent,
+    mcp_auth_error,
+    mcp_client,
     normalize_text,
     parse_address,
     parse_addresses,
@@ -549,18 +549,11 @@ class OutlookMcpSource(_MailSource):
 
     async def _get_client(self) -> Any:
         if self._client is None:
-            from core.mcp_stdio_client import McpStdioClient, McpUnavailable
-
-            try:
-                self._client = await asyncio.to_thread(McpStdioClient.from_server_id, self.server_id)
-            except McpUnavailable as exc:
-                raise SourceUnavailable(str(exc)) from exc
+            self._client = await mcp_client(self.server_id)
         return self._client
 
     def _auth_error(self, text: str) -> Optional[SourceAuthError]:
-        if looks_like_auth_failure(text):
-            return SourceAuthError(f"MCP server {self.server_id}: login expired", fix=auth_fix_for(text, self.server_id))
-        return None
+        return mcp_auth_error(text, self.server_id)
 
     async def _call(self, tool: str, args: dict) -> Any:
         from core.mcp_stdio_client import McpError, McpTimeout, McpToolError, parse_tool_result

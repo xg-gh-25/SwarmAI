@@ -46,7 +46,6 @@ def cdf_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("SWARM_DATA_DIR", str(data))
     monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     monkeypatch.setattr("core.ingestion.wake.wake", lambda _lane=None: None)
-    monkeypatch.setattr("core.session_unit.is_any_chat_streaming", lambda: False)
     # the user check (decision D) asks a model; these chains test what follows its answer
     from core.ingestion import user_check
     monkeypatch.setattr(user_check, "says", lambda claim, texts, **_: user_check.Verdict(True, "said"))
@@ -159,7 +158,7 @@ def _enqueue_metric_units(window: str, metrics: dict[str, Any], *, run_count: in
         "S5", window, json.dumps(payload), anchors,
         evidence_range={"window": window, "run_count": run_count, "fields": sorted(metrics)},
         read_root_ids=root_ids, extraction_pass="main", allowed_kinds=("cognition",),
-        llm=llm, causal_text_is_inferred=True)
+        llm=llm)
 
 
 def _cognition(title: str, what: str, evidence: list[str], *, scope: str = "user",
@@ -402,76 +401,6 @@ def test_adversarial_external_roots_never_reach_per_turn_files(cdf_env, root_kin
     assert not (cdf_env["workspace"] / "Knowledge/Learned/_common/user.md").exists()
 
 
-def test_writer_recovery_and_cutover_restore_match_clean_bytes(cdf_env, monkeypatch) -> None:
-    """A fault after planning recovers to clean bytes; cutover restore returns all hashes."""
-    from core.ingestion import api_v2
-    from core.ingestion.owner import acquire
-    from core.ingestion.pipeline_v2 import run_unit_v2
-    from core.ingestion.store import connect_rw
-    from core.ingestion.writer import _build_plan, apply_unit, recover
-    from scripts.cdf_cutover_snapshot import restore, snapshot, verify
-
-    baseline_conn = connect_rw()
-    baseline_conn.close()
-    selected = snapshot(cdf_env["data"], cdf_env["workspace"])
-    manifest = verify(cdf_env["data"], cdf_env["workspace"], snapshot_dir=selected)
-    expected_hashes = {
-        (row["root"], row["path"]): row["sha256"] for row in manifest["files"]
-    }
-
-    root = api_v2.register_root("metric_window", "recovery:retry_rate", "0.2", "measured")
-    unit = _cognition("Recover journal writes", "Journal recovery finishes interrupted writes.",
-                      ["metric:recovery:retry_rate"], scope="agent")
-    _enqueue_metric_units("recovery", {"retry_rate": 0.2}, run_count=2,
-                               root_ids=(root,), llm=Extractor([unit]))
-    owner = acquire()
-    assert owner is not None
-    try:
-        conn = connect_rw()
-        owner.adopt(conn)
-        row = dict(conn.execute("SELECT * FROM ingestion_inbox").fetchone())
-        row["unit_id"] = f"{row['id']}.unit"
-        decision = run_unit_v2(row, cdf_env["workspace"])
-        claim = json.loads(row["payload"])
-        claim["evidence_root_ids"] = json.loads(row["evidence_root_ids"])
-        conn.execute(
-            "INSERT INTO ingestion_units(unit_id,candidate_id,claim_group,state,owner_epoch,updated_at) "
-            "VALUES(?,?,?,?,?,?)",
-            (row["unit_id"], row["id"], json.dumps(claim), "writing", owner.epoch,
-             datetime.now(timezone.utc).isoformat()))
-        conn.commit()
-        unit_row = conn.execute("SELECT * FROM ingestion_units WHERE unit_id=?", (row["unit_id"],)).fetchone()
-        clean_bytes = bytes(_build_plan(decision, unit_row)["intended_bytes"])
-        import core.ingestion.writer as writer_module
-        original = writer_module._advance
-        calls = 0
-
-        def fail_once(*args, **kwargs):
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                raise RuntimeError("fault between writer steps")
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(writer_module, "_advance", fail_once)
-        with pytest.raises(RuntimeError, match="fault between"):
-            apply_unit(decision, unit_row, conn)
-        monkeypatch.setattr(writer_module, "_advance", original)
-        assert recover(conn)["recovered"] == 1
-        recovered = (cdf_env["workspace"] / ".context/EVOLUTION.md").read_bytes()
-        conn.close()
-    finally:
-        owner.release()
-
-    assert recovered == clean_bytes
-    assert b"Journal recovery finishes interrupted writes." in recovered
-    assert restore(cdf_env["data"], cdf_env["workspace"], snapshot_dir=selected) == selected
-    for row in manifest["files"]:
-        root_dir = cdf_env["workspace"] if row["root"] == "workspace" else cdf_env["data"]
-        digest = hashlib.sha256((root_dir / row["path"]).read_bytes()).hexdigest()
-        assert digest == expected_hashes[(row["root"], row["path"])]
-
-
 def _prepare_workspace(workspace: Path, *, with_ddd: bool) -> Path:
     """Create only the governed files a real S3 worker needs."""
     context = workspace / ".context"
@@ -515,7 +444,6 @@ def test_s3_real_pipeline_lands_reflects_and_writes_five_parts(
     rig = Rig(tmp_path, monkeypatch, profile="direct")
     ddd = _prepare_workspace(rig.ws, with_ddd=True)
     monkeypatch.setattr("core.ingestion.wake.wake", lambda _lane=None: None)
-    monkeypatch.setattr("core.session_unit.is_any_chat_streaming", lambda: False)
     monkeypatch.setattr(
         "core.ingestion.worker.ingestion_admission",
         lambda lane, **kwargs: type("Admission", (), {"run": True, "llm": True})(),
@@ -583,7 +511,6 @@ def test_s3_project_without_ddd_goes_to_the_general_brain(
     rig = Rig(tmp_path, monkeypatch, profile="direct")
     _prepare_workspace(rig.ws, with_ddd=False)
     monkeypatch.setattr("core.ingestion.wake.wake", lambda _lane=None: None)
-    monkeypatch.setattr("core.session_unit.is_any_chat_streaming", lambda: False)
     monkeypatch.setattr(
         "core.ingestion.worker.ingestion_admission",
         lambda lane, **kwargs: type("Admission", (), {"run": True, "llm": True})(),

@@ -474,7 +474,9 @@ def _walk_to(root_fd: int, rel: str, create: bool) -> tuple[int, str]:
     return fd, parts[-1]
 
 
-def _write(root_fd: int, rel: str, data: bytes) -> None:
+def _write(root_fd: int, rel: str, data: Any) -> None:
+    """Write ``data`` (bytes, or a binary file object read in 1 MiB chunks) to ``rel``
+    under ``root_fd`` through a fresh exclusive temporary name, then rename it in."""
     dfd, name = _walk_to(root_fd, rel, create=True)
     tmp = None
     try:
@@ -498,9 +500,11 @@ def _write(root_fd: int, rel: str, data: bytes) -> None:
         else:
             raise SyncError(f"no temporary name could be created for {rel}", 409)
         try:
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view):]
+            chunks = iter(lambda: data.read(1 << 20), b"") if hasattr(data, "read") else (data,)
+            for chunk in chunks:
+                view = memoryview(chunk)
+                while view:
+                    view = view[os.write(fd, view):]
             os.fsync(fd)
         finally:
             os.close(fd)

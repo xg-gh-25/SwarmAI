@@ -82,9 +82,8 @@ class _ClaudeClientWrapper:
         structure may vary across SDK versions:
         1. client -> _transport -> _process -> pid (v0.2.x primary path)
         2. client -> _query -> transport -> _process -> pid (v0.2.x query.transport is public)
-        3. client -> _query -> _transport -> _process -> pid (v0.1.x legacy path)
-        4. client -> _process -> pid (direct, future-proofing)
-        5. Walk all attributes (last resort)
+        3. client -> _process -> pid (direct, future-proofing)
+        4. Walk all attributes (last resort)
 
         Returns None if all paths fail.
         """
@@ -114,25 +113,14 @@ class _ClaudeClientWrapper:
                         if pid is not None:
                             return pid
 
-            # Path 3: client -> _query -> _transport -> _process -> pid
-            # Legacy path for SDK v0.1.x (Query used private _transport)
-            if query is not None:
-                transport = getattr(query, "_transport", None)
-                if transport is not None:
-                    process = getattr(transport, "_process", None)
-                    if process is not None:
-                        pid = getattr(process, "pid", None)
-                        if pid is not None:
-                            return pid
-
-            # Path 4: client -> _process -> pid (direct)
+            # Path 3: client -> _process -> pid (direct)
             process = getattr(self.client, "_process", None)
             if process is not None:
                 pid = getattr(process, "pid", None)
                 if pid is not None:
                     return pid
 
-            # Path 5: Walk all attributes looking for a process-like object with pid
+            # Path 4: Walk all attributes looking for a process-like object with pid
             for attr_name in dir(self.client):
                 if attr_name.startswith("__"):
                     continue
@@ -185,7 +173,7 @@ def _configure_claude_environment(config: AppConfigManager) -> None:
     - ``CLAUDE_CODE_USE_BEDROCK`` — always ``"true"``: chat runs on Bedrock (Anthropic-direct
       keys are no longer supported, design 2026-11-01-settings-account-merge §3)
     - ``AWS_REGION`` / ``AWS_DEFAULT_REGION`` — the main region (``aws_account.region``)
-    - ``ANTHROPIC_BASE_URL`` — optional custom endpoint from cached config
+    - ``ANTHROPIC_BASE_URL`` — removed: it is the Anthropic-API endpoint, and chat runs on Bedrock
     - ``CLAUDE_CODE_DISABLE_AUTO_MEMORY`` — always ``"1"``; SwarmAI owns its
       memory pipeline (DailyActivity → distillation → MEMORY.md)
     - ``ENABLE_PROMPT_CACHING_1H_BEDROCK`` / ``ENABLE_PROMPT_CACHING_1H`` — ``"1"``
@@ -249,12 +237,8 @@ def _configure_claude_environment(config: AppConfigManager) -> None:
         os.environ.pop("AWS_BEARER_TOKEN_BEDROCK", None)
         _injected_bearer_token = None
 
-    # 2. Base URL (optional custom endpoint)
-    base_url = config.get("anthropic_base_url")
-    if base_url:
-        os.environ["ANTHROPIC_BASE_URL"] = base_url
-    else:
-        os.environ.pop("ANTHROPIC_BASE_URL", None)
+    # 2. No Anthropic-API endpoint: chat runs on Bedrock
+    os.environ.pop("ANTHROPIC_BASE_URL", None)
 
     # 3. Disable CLI auto-memory — SwarmAI owns its own memory pipeline
     # (DailyActivity → distillation → MEMORY.md). CLI auto-memory would
@@ -347,4 +331,4 @@ def _configure_claude_environment(config: AppConfigManager) -> None:
     # credential chain at query time; session_unit's pre-flight and retry logic handle
     # an expiry.
 
-    logger.info(f"Claude environment configured - Bedrock, Base URL: {base_url or 'default'}")
+    logger.info("Claude environment configured - Bedrock")

@@ -51,10 +51,10 @@ def _enabled_plugins_config(tmp_path: Path) -> Path:
     return cfg
 
 
-def test_collects_workspace_skills_and_no_plugin_skills(tmp_path):
+def test_collects_workspace_skills_and_no_plugin_skills(tmp_path, monkeypatch):
     _skill(tmp_path / "ws" / ".claude" / "skills", "s_a", "Does a. TRIGGER: a.")
-    cfg = _enabled_plugins_config(tmp_path)
-    names = [e.name for e in collect_entries(tmp_path / "ws", env={"CLAUDE_CONFIG_DIR": str(cfg)})]
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(_enabled_plugins_config(tmp_path)))
+    names = [e.name for e in collect_entries(tmp_path / "ws")]
     assert names == ["s_a"]
 
 

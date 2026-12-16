@@ -74,7 +74,7 @@ def _slice_section_entries(body: str, query: str, budget_tokens: int, where: str
     the query with the SAME Okapi-BM25 scorer the FTS5 recall leg uses and emits them
     highest-first until the budget is hit — so the matching entry surfaces
     regardless of its position. Works purely on the live string (no DB / embed),
-    which is why it also revives the ``allow_embed=False`` path.
+    which is why recall needs no embed.
 
     Returns the top entries, each WHOLE, in on-disk order, then one line naming the
     matching entries that did not fit (title, length, *where*): an entry is shown
@@ -190,7 +190,6 @@ def recall_context(
     memory_content: str,
     policy_excluded_files: frozenset[str] = frozenset(),
     max_sections: int = 3,
-    allow_embed: bool = False,  # pure-filesystem: vector leg removed (§5.3); inert, kept for caller compat
 ) -> RecallResult:
     """Return the top relevant EXCLUDED sections of ``file`` for ``query``.
 
@@ -251,7 +250,7 @@ def recall_context(
         # (``_bm25_tokenize`` CJK bigrams), which the old index ``_cjk_match``
         # missed. Pure keyword (pure-filesystem design §3.3/§5.4): the vector leg
         # was removed; the synonym blind spot is covered by AGENTIC re-search, not a
-        # vector leg. ``allow_embed`` is retained in the signature but INERT.
+        # vector leg.
         #
         # ACCEPTED TRADEOFF (STEP5a, reverses the run_94e602ad section_name_signal
         # fix ON PURPOSE): body-BM25 has NO section-name boost, so a query naming a

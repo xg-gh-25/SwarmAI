@@ -6,8 +6,7 @@ Swarm Out); runs are read only to see whether the Brain's knowledge was used.
 - **health** — is what the Brain holds right and clean: of the entries written into the
   Brain that the CDF health judge scored (destination DDD, and GAP for what it scored
   before CDF stopped writing into IMPROVEMENT's watch list; the person's verdict over the
-  judge's), the share judged useful, against the target; the entries judged weak /
-  withdraw that are still in force (where they are); exact duplicates across the main
+  judge's), the share judged useful, against the target; exact duplicates across the main
   files (PRODUCT / TECH / IMPROVEMENT / PROJECT, which the per-file sweep does not
   compare).
 - **used** — did the knowledge reach the work: of the Brain's pipeline runs that wrote a
@@ -103,29 +102,6 @@ def _verdicts(project: str, since: datetime) -> list[sqlite3.Row] | None:
         conn.close()
 
 
-def _texts(root: Path) -> list[tuple[str, str]]:
-    """The Brain's docs as (path relative to the workspace, text)."""
-    out = []
-    for path in sorted(root.rglob("*.md")):
-        if ".artifacts" in path.parts:
-            continue
-        try:
-            out.append((str(path.relative_to(root.parent.parent)), path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeDecodeError, ValueError):
-            continue
-    return out
-
-
-def _where(unit_id: str, texts: list[tuple[str, str]]) -> tuple[str, int] | None:
-    """Where an entry is in force now: the file and line carrying its ``cand:`` marker."""
-    marker = re.compile(rf"cand:{re.escape(unit_id)}(?![\w.-])")
-    for rel, text in texts:
-        found = marker.search(text)
-        if found:
-            return rel, text.count("\n", 0, found.start()) + 1
-    return None
-
-
 def _duplicates(units: list) -> dict:
     """Exact duplicates among the main files' entries (``content_signature`` with the
     markers removed): groups of two or more, and the extra copies."""
@@ -146,25 +122,13 @@ def health(project: str, root: Path | None, now: datetime) -> dict:
     rows = _verdicts(project, now - WINDOW)
     out: dict[str, Any] = {"target": TARGET, "min_sample": MIN_SAMPLE}
     if rows is None:
-        out.update(rate=None, scored=None, since=None, counts=None, flagged=[])
+        out.update(rate=None, scored=None, since=None, counts=None)
     else:
-        eff = [(r, r["user_verdict"] or r["verdict"]) for r in rows]
-        counts = {v: sum(e == v for _, e in eff) for v in ("useful", "weak", "withdraw")}
-        texts = _texts(root) if root is not None else []
-        flagged = []
-        for r, e in eff:
-            if e == "useful":
-                continue
-            where = _where(r["unit_id"], texts)
-            if where is None:
-                continue                      # already gone from the Brain: nothing to handle
-            flagged.append({"unit_id": r["unit_id"], "dest": r["dest"], "title": r["title"],
-                            "verdict": e, "klass": r["klass"], "reason_en": r["reason_en"],
-                            "reason_zh": r["reason_zh"], "by_person": bool(r["user_verdict"]),
-                            "rel": where[0], "line": where[1]})
+        # the person's verdict over the judge's
+        eff = [r["user_verdict"] or r["verdict"] for r in rows]
+        counts = {v: sum(e == v for e in eff) for v in ("useful", "weak", "withdraw")}
         out.update(rate=_rate(counts["useful"], len(rows)), scored=len(rows),
-                   since=min((r["written_at"] for r in rows), default=None), counts=counts,
-                   flagged=flagged[:SHOWN], flagged_total=len(flagged))
+                   since=min((r["written_at"] for r in rows), default=None), counts=counts)
     units = []
     if root is not None:
         from core.addressing import ddd_units

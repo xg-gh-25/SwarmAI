@@ -2877,19 +2877,16 @@ class RunEngine:
                                bases: Mapping[str, Any], changed: Mapping[str, Any]) -> None:
         """One ``feature_checks`` event per repo with a feature folder: the reached
         walks' results at the run's current tree, read from the ledger the CLI wrote
-        (never from the agent's report rows), the switch's value, and the evidence copied
+        (never from the agent's report rows), and the evidence copied
         into the run's records so the REPORT and the card keep it after the ledger's sweep;
         then the copies of the project's runs that finished more than
         ``FEATURE_COPY_DAYS`` ago are deleted (``_sweep_feature_copies``).
         Facts that cannot be computed never crash the TEST report and never pass in
-        silence: the event records the error as not decided (FM-1 refuses it while the
-        switch is on)."""
-        from config import settings
+        silence: the event records the error as not decided (FM-1 refuses it)."""
         from core.feature_map import ledger as fm_ledger
         from core.feature_map import pipeline as fm_pipeline
         project_dir = self._project_dir()
         brain = fm_ledger.brain_key(self.contract.get("project"))
-        blocking = bool(getattr(settings, "feature_checks_block", True))
         try:
             since = datetime.fromisoformat(str(self.contract.get("created_at"))).timestamp()
         except (TypeError, ValueError):
@@ -2903,7 +2900,7 @@ class RunEngine:
                 facts = fm_pipeline.facts(
                     project_dir=project_dir, project=brain, repo=name, root=Path(root),
                     base=base, code_tree=tree, run_id=self.run_id,
-                    changed=list(changed.get(name) or ()), blocking=blocking, since=since)
+                    changed=list(changed.get(name) or ()), since=since)
             except Exception as exc:  # noqa: BLE001 — recorded as not decided, never a crash
                 logging.getLogger(__name__).warning("run %s: feature checks of %s unreadable",
                                                     self.run_id, name, exc_info=True)
@@ -2914,7 +2911,7 @@ class RunEngine:
                 except Exception:  # noqa: BLE001 — even where the folder is is unknown: not decided
                     logging.getLogger(__name__).debug("run %s: feature folder of %s unknown",
                                                       self.run_id, name, exc_info=True)
-                facts = {"repo": name, "blocking": blocking, "code_tree": tree, "rows": [],
+                facts = {"repo": name, "blocking": True, "code_tree": tree, "rows": [],
                          "missing": [], "reached": [], "unplaced": [], "changed_expectations": [],
                          "error": f"the facts could not be computed: {type(exc).__name__}: {exc}"[:600],
                          "error_blocks": True}

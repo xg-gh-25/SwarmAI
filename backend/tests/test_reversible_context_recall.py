@@ -39,7 +39,7 @@ def _large_memory() -> str:
     30K-token threshold, forcing selective mode where most sections are excluded.
     """
     pad = ("lorem ipsum dolor sit amet consectetur adipiscing elit " * 60 + "\n")
-    # Index keys map to section names via memory_index._KEY_TO_SECTION:
+    # Index keys map to section names via memory_index._REF_PREFIX_TO_SECTION:
     #   COE→"COE Registry", LL→"Lessons Learned", KD→"Key Decisions", RC→"Recent Context".
     index = (
         "## Memory Index\n"
@@ -174,74 +174,6 @@ def test_ac4_gate_resists_path_traversal_in_recall():
     assert res.content == ""
 
 
-def test_cli_group_channel_denies_case_and_traversal(tmp_path):
-    """CRITICAL-1+2 at the CLI (the production enforcement point)."""
-    import json as _json
-    import io
-    from contextlib import redirect_stdout
-    from scripts import context_recall_cli as cli
-
-    # Plant a sensitive file in a fake context dir.
-    (tmp_path / "MEMORY.md").write_text(_large_memory(), encoding="utf-8")
-
-    def run(file_arg):
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            cli.main(["--file", file_arg, "--query", "exit code -9",
-                      "--session-type", "group_channel", "--context-dir", str(tmp_path)])
-        return _json.loads(buf.getvalue())
-
-    for variant in ("MEMORY.md", "memory.md", "../MEMORY.md", "./MEMORY.md"):
-        out = run(variant)
-        assert out["allowed"] is False, f"{variant!r} leaked in group channel"
-        assert out["content"] == ""
-
-
-def test_cli_denies_hardlink_alias_to_policy_file(tmp_path):
-    """Gate-2 residual: a hardlink is a 2nd name for the same inode that
-    .resolve() can't unmask. The inode-identity gate must still deny it."""
-    import json as _json
-    import io
-    import os
-    from contextlib import redirect_stdout
-    from scripts import context_recall_cli as cli
-
-    mem = tmp_path / "MEMORY.md"
-    mem.write_text(_large_memory(), encoding="utf-8")
-    alias = tmp_path / "NOTES.md"
-    os.link(mem, alias)  # hardlink: same inode, different name
-
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        cli.main(["--file", "NOTES.md", "--query", "exit code -9",
-                  "--session-type", "group_channel", "--context-dir", str(tmp_path)])
-    out = _json.loads(buf.getvalue())
-    assert out["allowed"] is False, "hardlink alias bypassed the privacy gate"
-    assert out["content"] == ""
-
-
-def test_cli_desktop_serves_and_requires_session_type(tmp_path):
-    import json as _json
-    import io
-    import pytest
-    from contextlib import redirect_stdout
-    from scripts import context_recall_cli as cli
-
-    (tmp_path / "MEMORY.md").write_text(_large_memory(), encoding="utf-8")
-
-    # Desktop: serves (no policy exclusions).
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        cli.main(["--file", "MEMORY.md", "--query", "exit code -9 sigkill",
-                  "--session-type", "desktop", "--context-dir", str(tmp_path)])
-    out = _json.loads(buf.getvalue())
-    assert out["allowed"] is True
-
-    # MEDIUM-4: session-type is REQUIRED (no permissive default).
-    with pytest.raises(SystemExit):
-        cli.main(["--file", "MEMORY.md", "--query", "x", "--context-dir", str(tmp_path)])
-
-
 def test_recall_helper_failure_is_structured_not_crash(monkeypatch):
     """HIGH-3: a helper exception returns a structured result, never a traceback."""
     from core import memory_index
@@ -302,7 +234,7 @@ def test_g1_entry_level_surfaces_bottom_matching_entry():
     mem = _memory_with_bottom_entry()
     res = context_recall.recall_context(
         "MEMORY.md", "task_budget desktop channel 800K token limit",
-        memory_content=mem, allow_embed=False,
+        memory_content=mem,
     )
     assert res.allowed is True
     assert res.content, "recall returned empty content"
@@ -323,22 +255,22 @@ def test_g1_sections_field_still_carries_section_names():
     mem = _memory_with_bottom_entry()
     res = context_recall.recall_context(
         "MEMORY.md", "task_budget desktop channel 800K",
-        memory_content=mem, allow_embed=False,
+        memory_content=mem,
     )
     assert "Decisions" in res.sections, f"sections lost section-name semantics: {res.sections}"
     assert res.drilled is True
 
 
 def test_g1_no_embed_non_coe_query_not_dead():
-    """AC3: allow_embed=False (recall_all anti-scope / Bedrock-down path) for a
-    non-COE query must still surface the matching entry — was structurally dead
-    because the pure-keyword leg mapped only COE."""
+    """AC3: the keyword-only recall (the recall_all path) for a non-COE query must
+    still surface the matching entry — was structurally dead because the
+    pure-keyword leg mapped only COE."""
     from core import context_recall
 
     mem = _memory_with_bottom_entry()
     res = context_recall.recall_context(
         "MEMORY.md", "task_budget desktop channel 800K",
-        memory_content=mem, allow_embed=False,
+        memory_content=mem,
     )
     assert res.hit_layer != "none", "no-embed recall is dead for non-COE query"
     assert "task_budget" in res.content

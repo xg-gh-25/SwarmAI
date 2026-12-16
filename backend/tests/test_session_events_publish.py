@@ -221,7 +221,7 @@ def test_session_release_frees_the_event_log_buffer(hub):
     hub.publish("S9", {"type": "text_delta"}, turn_id="t")
     LifecycleManager._release_session_state("S9")
     assert _published(hub, "S9") == []
-    assert hub.current_seq("S9") == 1
+    assert hub._logs["S9"].seq == 1
 
 
 async def test_injected_turn_publishes_its_deliverables(hub, monkeypatch):

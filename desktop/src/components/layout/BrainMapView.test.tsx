@@ -60,10 +60,7 @@ const EVAL = {
   health: {
     target: 0.9, min_sample: 10, rate: 0.8919, scored: 37, since: '2026-10-29T08:34:00Z',
     counts: { useful: 33, weak: 4, withdraw: 0 },
-    flagged: [{ unit_id: 'cand-w.unit', dest: 'DDD', title: 'A weak entry', verdict: 'weak', klass: 'lookup',
-      reason_en: 'only names one commit', reason_zh: '只绑定到一次提交', by_person: false,
-      rel: 'Projects/P/2-understanding/TECH.md', line: 7 }],
-    flagged_total: 1, entries: 1931,
+    entries: 1931,
     duplicates: { groups: 0, extra: 0, shown: [] },
   },
   used: {
@@ -200,10 +197,6 @@ describe('BrainMapView', () => {
     expect(screen.getByTestId('bm-eval-top-used').textContent).toContain('too few to rate (8)');
     expect(screen.queryByTestId('bm-eval-gaps')).toBeNull();
     expect(screen.getByTestId('bm-eval-written-used').textContent).toContain('nothing written 14 days ago yet');
-    // an entry to handle opens its file in the Canvas
-    fireEvent.click(screen.getByTestId('bm-eval-flag-cand-w.unit'));
-    expect(open).toHaveBeenCalledWith('Projects/P/2-understanding/TECH.md');
-    expect(screen.getByTestId('bm-eval-flagged').textContent).toContain('TECH.md:7');
     // a missed use opens its run in Pipelines
     const shown: CustomEvent[] = [];
     const listen = (e: Event) => shown.push(e as CustomEvent);
@@ -217,13 +210,12 @@ describe('BrainMapView', () => {
 
   it('Eval: a store nobody could read says not measured, a small sample says too few, never a number', () => {
     evalData = { ...EVAL,
-      health: { ...EVAL.health, rate: null, scored: null, counts: null, flagged: [], duplicates: null, entries: null },
+      health: { ...EVAL.health, rate: null, scored: null, counts: null, duplicates: null, entries: null },
       used: { ...EVAL.used, runs: 0, citing: 0, shown: [], missed: null, missed_total: null, written_used: null } };
     render(<BrainEvalView name="P" />);
     expect(screen.getByTestId('bm-eval-top-health').textContent).toContain('not measured');
     expect(screen.getByTestId('bm-eval-top-used').textContent).toContain('no Run wrote requirements or a design');
     expect(screen.getByTestId('bm-eval-dups').textContent).toContain('not measured');
-    expect(screen.queryByTestId('bm-eval-flagged')).toBeNull();
     cleanup();
     evalData = { ...EVAL, health: { ...EVAL.health, rate: null, scored: 3 } };
     render(<BrainEvalView name="P" />);

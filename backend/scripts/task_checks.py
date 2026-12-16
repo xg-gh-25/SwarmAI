@@ -423,7 +423,7 @@ PS_WAIT_S = 2
 
 def _adopt_orphans() -> None:
     """On Linux, make this process a child subreaper, so a check's process whose parent
-    ends is reparented here and still found by ``_descendants``. Elsewhere a no-op."""
+    ends is reparented here and still found by ``_tree``. Elsewhere a no-op."""
     if not sys.platform.startswith("linux"):
         return
     import ctypes
@@ -516,11 +516,6 @@ def _tree() -> list[tuple[int, str]]:
         found.append(pid)
         todo.extend(children.get(pid, []))
     return [(p, state.get(p, "")) for p in found]
-
-
-def _descendants() -> list[int]:
-    """The live processes of ``_tree`` (a zombie holds nothing)."""
-    return [p for p, st in _tree() if not st.startswith("Z")]
 
 
 def _reap(pids) -> None:

@@ -87,7 +87,7 @@ def test_moved_readers_follow_swarm_data_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("SWARM_GATE_LOG", raising=False)
     from core import gate_decision_log, kill_audit, sel, tool_risk
-    from core.backup_manager import _file_set_token, _file_get_token
+    from core.backup_manager import _file_set_token
     from jobs.handlers import log_patrol
     from utils import runtime_paths
     assert gate_decision_log.log_path() == tmp_path / "logs" / "gate_decisions.jsonl"
@@ -99,7 +99,6 @@ def test_moved_readers_follow_swarm_data_dir(monkeypatch, tmp_path):
     assert runtime_paths._app_data() == tmp_path
     assert log_patrol._log_dir() == tmp_path / "logs"
     assert _file_set_token("t0k") and (tmp_path / ".backup-token").read_text().strip() == "t0k"
-    assert _file_get_token() == "t0k"
 
 
 def test_system_jobs_run_in_the_app_data_dir():

@@ -90,13 +90,10 @@ async def run_job(req: RunJobRequest):
     """Force-run a specific job immediately."""
     try:
         from jobs.scheduler import (
-            load_jobs, load_config, load_state,
-            save_state_reconciled, load_defaults,
+            load_jobs, load_state, save_state_reconciled,
         )
         from jobs.executor import execute_job
 
-        config = load_config()
-        defaults = load_defaults(config)
         jobs = load_jobs()
         state = load_state()
 
@@ -116,7 +113,7 @@ async def run_job(req: RunJobRequest):
         all_job_ids = {j.id for j in jobs}
 
         def _run_and_save():
-            r = execute_job(job, state, defaults, all_job_ids)
+            r = execute_job(job, state, all_job_ids)
             # Reconciled save preserves events hooks emitted during the run.
             save_state_reconciled(state)
             return r

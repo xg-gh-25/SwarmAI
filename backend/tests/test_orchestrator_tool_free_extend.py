@@ -162,7 +162,7 @@ async def test_ac6_init_path_extends_too():
 
 # ── 2026-10-18 offline-dive follow-ups ────────────────────────────────────
 # - an OPEN tool defers the timeout to the tool-aware hang tier (no kill);
-# - the hard ceiling is measured from the last SDK event, not turn start;
+# - the tool-free hard ceiling is measured from the last SDK event, not turn start;
 # - a prompt on the board surfaces at once (no queue, no rescue);
 # - the stream task's OWN cancellation propagates and ends its read.
 
@@ -187,16 +187,12 @@ async def test_open_tool_defers_timeout_instead_of_killing():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["no_watchdog", "watchdog_done", "not_streaming", "past_ceiling"])
+@pytest.mark.parametrize("case", ["no_watchdog", "watchdog_done", "not_streaming"])
 async def test_open_tool_does_not_defer_when_hang_tier_cannot_act(case):
-    """H1: deferring with a dead watchdog / non-STREAMING unit / a tool past the
-    watchdog's own hard ceiling would never end the turn → probe/raise path."""
+    """H1: deferring with a dead watchdog / non-STREAMING unit would never end
+    the turn → probe/raise path."""
     orch, parent = _make_orchestrator(verdict="wedged")
     start = time.time() - 400
-    if case == "past_ceiling":
-        start = time.time() - (
-            SessionUnit.TOOL_HANG_HARD_CEILING_S + SessionUnit.TOOL_HANG_INTERRUPT_GRACE_S + 60
-        )
     parent._open_tool_uses = {"toolu_1": (start, "Bash")}
     wd = None
     if case != "no_watchdog":

@@ -14,7 +14,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from jobs.models import Job, SchedulerState, SchedulerDefaults
+from jobs.models import Job, SchedulerState
 from jobs.executor import execute_job
 
 
@@ -24,20 +24,19 @@ def _agent_job() -> Job:
 
 
 def _base_state() -> SchedulerState:
-    return SchedulerState(jobs={}, monthly_spend_usd=0.0)
+    return SchedulerState(jobs={})
 
 
 def test_agent_task_deferred_under_memory_pressure():
     """spawn_budget.can_spawn=False → job skipped, _handle_agent_task NOT called."""
     job = _agent_job()
     state = _base_state()
-    defaults = SchedulerDefaults()
 
     denied = SimpleNamespace(can_spawn=False, reason="projected 94% > 90% threshold")
     with patch("core.resource_monitor.resource_monitor.spawn_budget",
                return_value=denied) as mock_budget, \
          patch("jobs.executor._handle_agent_task") as mock_handle:
-        result = execute_job(job, state, defaults=defaults)
+        result = execute_job(job, state)
 
     assert mock_budget.called, "spawn_budget gate was not consulted"
     assert not mock_handle.called, "CLI spawn ran despite memory pressure — gate failed"
@@ -49,7 +48,6 @@ def test_agent_task_proceeds_when_memory_ok():
     """spawn_budget.can_spawn=True → job runs normally (_handle_agent_task called)."""
     job = _agent_job()
     state = _base_state()
-    defaults = SchedulerDefaults()
 
     ok = SimpleNamespace(can_spawn=True, reason="ok")
     sentinel = MagicMock()
@@ -57,7 +55,7 @@ def test_agent_task_proceeds_when_memory_ok():
     with patch("core.resource_monitor.resource_monitor.spawn_budget",
                return_value=ok), \
          patch("jobs.executor._handle_agent_task", return_value=sentinel) as mock_handle:
-        result = execute_job(job, state, defaults=defaults)
+        result = execute_job(job, state)
 
     assert mock_handle.called, "agent_task did not run despite healthy memory"
     assert result is sentinel
@@ -67,7 +65,6 @@ def test_ram_gate_never_raises_if_router_absent():
     """spawn_budget with alive_count fallback must not crash when router is None."""
     job = _agent_job()
     state = _base_state()
-    defaults = SchedulerDefaults()
 
     ok = SimpleNamespace(can_spawn=True, reason="ok")
     sentinel = MagicMock(status="success")
@@ -76,7 +73,7 @@ def test_ram_gate_never_raises_if_router_absent():
          patch("core.resource_monitor.resource_monitor.spawn_budget",
                return_value=ok) as mock_budget, \
          patch("jobs.executor._handle_agent_task", return_value=sentinel):
-        result = execute_job(job, state, defaults=defaults)
+        result = execute_job(job, state)
 
     # alive_count fell back to 0, gate still consulted, no crash
     assert mock_budget.called

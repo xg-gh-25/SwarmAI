@@ -39,7 +39,7 @@ tier: lazy
 TRIGGER: "run pipeline", "autonomous pipeline", "pipeline for", "full pipeline".
 DO NOT USE: for a single stage (use the specific skill directly).
 
-## Flow (stages per profile, from `core/pipeline_profiles.py`)
+## Flow (stages per profile, from `core/run_protocol/lifecycle.py`)
 
 | profile | stages |
 |---|---|

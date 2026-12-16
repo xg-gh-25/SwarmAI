@@ -359,13 +359,13 @@ async def test_t5_an_injected_turn_whose_process_dies_is_retried_with_a_reason(h
 async def test_t8_a_queued_message_is_listed_and_cancellable_until_claimed():
     from core import session_pending
     sid = "s-t8"
-    assert hasattr(session_pending, "list_unclaimed"), "no queue list (spec S3)"
+    assert hasattr(session_pending, "list_pending"), "no queue list (spec S3)"
     assert hasattr(session_pending, "cancel_unclaimed"), "no queue cancel (spec S3)"
     await session_pending.persist_pending(sid, user_message="later", content=None,
                                           agent_id="default", client_id="local-t8a")
     await session_pending.persist_pending(sid, user_message="much later", content=None,
                                           agent_id="default", client_id="local-t8b")
-    listed = await session_pending.list_unclaimed(sid)
+    listed = [p for p in await session_pending.list_pending(sid) if not p["claimed"]]
     assert [p["client_id"] for p in listed] == ["local-t8a", "local-t8b"]
     assert await session_pending.cancel_unclaimed(sid, "local-t8a") == "cancelled"
     await session_pending.claim_pending_batch(sid)

@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Literal
 
 __all__ = [
-    "list_archive_entries", "list_archive_files", "search_archive",
+    "list_archive_files", "search_archive",
     "ARCHIVE_GLOBS", "is_real_evolution_entry",
 ]
 
@@ -195,33 +195,6 @@ def _evolution_kind(header: str) -> str:
     if re.match(r"^K\d{2,}\b", h):
         return "competence"
     return "entry"
-
-
-def list_archive_entries(ws_path: Path, source: ArchiveSource) -> dict:
-    """List archived entries for a family. Empty-but-valid when no shards exist.
-
-    Returns {entries: [...], total: int, shards: [names]}. NEWEST shard first; within
-    a shard, document order (the archive's own newest-first append convention)."""
-    shards = _shards(ws_path, source)
-    entries: list[dict] = []
-    for shard in shards:
-        try:
-            text = shard.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        rows = (
-            _parse_memory_shard(text) if source == "memory"
-            else _parse_evolution_shard(text)
-        )
-        for r in rows:
-            r["shard"] = shard.name
-        entries.extend(rows)
-    return {
-        "entries": entries,
-        "total": len(entries),
-        "shards": [p.name for p in shards],
-        "source": source,
-    }
 
 
 def list_archive_files(ws_path: Path, source: ArchiveSource) -> dict:

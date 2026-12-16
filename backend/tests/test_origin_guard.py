@@ -12,7 +12,6 @@ never a real handler (no test here can run a command or write data).
 
 from __future__ import annotations
 
-import os
 import re
 
 import pytest
@@ -161,7 +160,7 @@ def test_daemon_and_content_origins_refused_locally(monkeypatch):
 
 def test_hive_own_host_origin_passes_only_in_hive_mode(monkeypatch):
     """A Hive's web UI is served on the Hive's own name (CloudFront forwards the browser's
-    Host); HIVE_DOMAIN is not set there. Off a Hive the same rule would let the daemon's
+    Host). Off a Hive the same rule would let the daemon's
     own origin (agent pages) through."""
     monkeypatch.setenv("SWARMAI_MODE", "hive")
     c = _client()
@@ -177,18 +176,12 @@ def test_hive_own_host_origin_passes_only_in_hive_mode(monkeypatch):
     assert _refused_by_guard(r), r.status_code
 
 
-def test_hive_domain_is_an_app_origin():
-    assert "https://hive.example.com" in app_origins([], dev=False, hive_domain="hive.example.com")
-    assert not any("hive" in o for o in app_origins([], dev=False, hive_domain=""))
-
-
 def test_cors_and_guard_share_one_allowlist():
     by_cls = {m.cls: m for m in main.app.user_middleware}
     cors, guard = by_cls[CORSMiddleware], by_cls[OriginGuardMiddleware]
     assert list(cors.kwargs["allow_origins"]) == list(guard.kwargs["allowed"]) == list(main.cors_origins)
     assert list(main.cors_origins) == list(app_origins(
-        settings.cors_origins, dev=dev_mode(settings.debug),
-        hive_domain=os.environ.get("HIVE_DOMAIN", "")))
+        settings.cors_origins, dev=dev_mode(settings.debug)))
     # outermost first: the guard answers before CORS, Hive auth and every route
     order = [m.cls for m in main.app.user_middleware]
     assert order.index(OriginGuardMiddleware) < order.index(CORSMiddleware)
@@ -223,11 +216,10 @@ def test_wildcard_and_duplicate_origins_do_not_open_the_guard(monkeypatch):
 def test_eval_report_is_sandboxed(tmp_path, monkeypatch):
     """An eval report opens as a page in the backend's own origin; on a Hive that origin is
     trusted, so the page must be an opaque origin (it would send Origin: null)."""
-    from core.initialization_manager import initialization_manager
     reports = tmp_path / "Eval" / "EvalHistory"
     reports.mkdir(parents=True)
     (reports / "r.html").write_text("<html><script>fetch('/api/x',{method:'POST'})</script></html>")
-    monkeypatch.setattr(initialization_manager, "get_cached_workspace_path", lambda: str(tmp_path))
+    monkeypatch.setenv("SWARMWS", str(tmp_path))
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
     r = TestClient(main.app, base_url=BASE).get("/api/eval/reports/r.html")
     assert r.status_code == 200, r.text

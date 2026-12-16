@@ -35,7 +35,6 @@ from core.ingestion.writer import (
     _insert_plan,
     _load_plan,
     apply_unit,
-    detect_out_of_band,
     ensure_baseline,
     recover,
 )
@@ -366,7 +365,7 @@ def test_tree_move_is_journaled_and_baseline_paths_follow(corpus: dict[str, Path
     conn.close()
 
 
-def test_forbid_dir_op_and_out_of_band_detection_never_revise_baseline(corpus: dict[str, Path]) -> None:
+def test_forbid_dir_op_and_an_out_of_band_edit_never_revise_baseline(corpus: dict[str, Path]) -> None:
     target = corpus["workspace"] / ".context/MEMORY.md"
     target.parent.mkdir()
     target.write_text("# M\n\n## Guidelines\n\n- [guideline] **Base** text\n", encoding="utf-8")
@@ -374,12 +373,8 @@ def test_forbid_dir_op_and_out_of_band_detection_never_revise_baseline(corpus: d
     with pytest.raises(PermissionError):
         forbid_dir_op(target.parent)
     target.write_text("# M\n\n## Guidelines\n\n- [guideline] **Unknown** changed\n", encoding="utf-8")
-    conn = _connect(corpus["db"])
-    findings = detect_out_of_band(conn)
-    assert findings and findings[0]["target_path"] == ".context/MEMORY.md"
     after = json.dumps(ensure_baseline(), sort_keys=True)
     assert after == before
-    conn.close()
 
 
 class _FaultConnection(sqlite3.Connection):

@@ -253,14 +253,6 @@ async def test_mark_pending_by_id_missing_row_returns_none(pending):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_peek_returns_fifo_order(pending):
-    await pending.persist_pending("sess-p", user_message="first", content=None, agent_id="a")
-    await pending.persist_pending("sess-p", user_message="second", content=None, agent_id="a")
-    rows = await pending.peek_pending_batch("sess-p")
-    assert [r.user_message for r in rows] == ["first", "second"]
-
-
-@pytest.mark.asyncio
 async def test_a_queued_message_is_ordered_where_it_was_delivered(pending, db_path: Path):
     """A message queued while a turn runs enters the record when it is claimed:
     after every row that turn writes later, before its own answer; a set keeps
@@ -344,7 +336,7 @@ async def test_claim_is_exactly_once_under_concurrency(pending):
 async def test_combine_pending_text_fifo_latest_last(pending):
     await pending.persist_pending("sess-t", user_message="first", content=None, agent_id="a")
     await pending.persist_pending("sess-t", user_message="second", content=None, agent_id="a")
-    rows = await pending.peek_pending_batch("sess-t")
+    rows = await pending.claim_pending_batch("sess-t")
     text, content = pending.combine_pending(rows)
     assert content is None
     assert text == "first\n\nsecond", f"got {text!r}"
@@ -360,7 +352,7 @@ async def test_combine_pending_multimodal_concatenates_blocks(pending):
         "sess-mm", user_message=None,
         content=[{"type": "image", "source": {"x": 1}}], agent_id="a",
     )
-    rows = await pending.peek_pending_batch("sess-mm")
+    rows = await pending.claim_pending_batch("sess-mm")
     text, content = pending.combine_pending(rows)
     assert content == [
         {"type": "text", "text": "a"},
@@ -408,7 +400,7 @@ async def test_reopen_does_not_touch_sent_rows(pending, db_path: Path):
 async def test_row_to_pending_survives_empty_and_nondict_payloads(pending, db_path: Path):
     """CORR-MED: _row_to_pending must not crash on '[]' (legacy/seed shape) or a
     non-dict first element — these must surface as degenerate rows, not propagate
-    IndexError/AttributeError out of peek/claim."""
+    IndexError/AttributeError out of claim."""
     # Insert raw pending rows with adversarial content payloads.
     async with aiosqlite.connect(str(db_path)) as conn:
         for i, payload in enumerate(["[]", '["just a string"]', "[123]", "not json"]):
@@ -420,8 +412,6 @@ async def test_row_to_pending_survives_empty_and_nondict_payloads(pending, db_pa
             )
         await conn.commit()
     # Must not raise.
-    rows = await pending.peek_pending_batch("sess-bad")
-    assert len(rows) == 4
     claimed = await pending.claim_pending_batch("sess-bad")
     assert len(claimed) == 4
 
@@ -461,43 +451,20 @@ async def test_persist_threads_client_id_into_metadata(pending, db_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_persist_sets_expires_at(pending, db_path: Path):
-    """OP: pending rows must carry expires_at so a drained row is eventually
-    TTL-reaped (no permanent leak once delivered)."""
+async def test_no_message_is_deleted_by_age(pending, db_path: Path):
+    """A message is never deleted by age (decisions D4-19): no TTL is written and
+    nothing reaps by expires_at; an old row's stored value stays as it is."""
+    from database.sqlite import SQLiteDatabase, SQLiteMessagesTable
+    assert not hasattr(SQLiteMessagesTable, "cleanup_expired")
+    assert not hasattr(SQLiteDatabase, "cleanup_expired_messages")
+    assert not hasattr(SQLiteDatabase, "cleanup_expired_compactions")
     msg = await pending.persist_pending("sess-exp", user_message="x", content=None, agent_id="a")
-    async with aiosqlite.connect(str(db_path)) as conn:
-        cur = await conn.execute("SELECT expires_at FROM messages WHERE id=?", (msg.id,))
-        expires_at = (await cur.fetchone())[0]
-    assert expires_at is not None and expires_at > 0
-
-
-@pytest.mark.asyncio
-async def test_ttl_cleanup_skips_pending_rows(pending, db_path: Path):
-    """OP-3 (F4 durability): cleanup_expired must NOT delete an undelivered
-    pending row even if its expires_at is in the past — only sent/legacy rows."""
-    from database.sqlite import SQLiteMessagesTable
-    # Pending row with a PAST expires_at (simulate a long-orphaned pending msg).
-    await pending.persist_pending("sess-ttl", user_message="keep-me", content=None, agent_id="a")
-    async with aiosqlite.connect(str(db_path)) as conn:
-        await conn.execute(
-            "UPDATE messages SET expires_at = 1 WHERE session_id='sess-ttl'"
-        )
-        # Also a delivered (sent=1) expired row that SHOULD be reaped.
-        await conn.execute(
-            "INSERT INTO messages (id, session_id, role, content, sent, "
-            "expires_at, created_at, updated_at) "
-            "VALUES ('sent-old', 'sess-ttl', 'user', '[]', 1, 1, '2026-01-01', '2026-01-01')"
-        )
-        await conn.commit()
-
     table = SQLiteMessagesTable(table_name="messages", db_path=db_path)
-    await table.cleanup_expired()
-
-    # Pending row preserved; delivered expired row deleted.
-    assert await pending.count_pending("sess-ttl") == 1, "pending row must survive TTL"
+    put = await table.put({"session_id": "sess-exp", "role": "assistant", "content": []})
     async with aiosqlite.connect(str(db_path)) as conn:
-        cur = await conn.execute("SELECT COUNT(*) FROM messages WHERE id='sent-old'")
-        assert (await cur.fetchone())[0] == 0, "delivered expired row should be reaped"
+        for mid in (msg.id, put["id"]):
+            cur = await conn.execute("SELECT expires_at FROM messages WHERE id=?", (mid,))
+            assert (await cur.fetchone())[0] is None
 
 
 @pytest.mark.asyncio

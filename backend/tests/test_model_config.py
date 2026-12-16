@@ -175,6 +175,12 @@ class TestSessionAwareThinking:
         effort = pb._build_effort(channel_context={"is_owner": True})
         assert effort == "high"
 
+    def test_channel_gets_the_configured_effort(self):
+        """A channel session runs with the same effort as any other session."""
+        for level in ("xhigh", "max"):
+            pb = PromptBuilder({"thinking_mode": "adaptive", "thinking_effort": level})
+            assert pb._build_effort(channel_context={"is_owner": True}) == level
+
     def test_desktop_disabled_effort_none(self):
         """AC5: desktop disabled-mode short-circuit preserved — effort is None."""
         pb = PromptBuilder({"thinking_mode": "disabled", "thinking_effort": "max"})
@@ -223,7 +229,7 @@ class TestThinkingDisplay:
     has no `display` field. extra_args is the correct transport.
 
     Policy: desktop gets `summarized`; channel sessions skip it (zero-streaming,
-    thinking summary not rendered to Slack) — mirrors the _build_effort channel cap.
+    thinking summary not rendered to Slack).
     Disabled thinking → no display (no thinking to show).
     """
 

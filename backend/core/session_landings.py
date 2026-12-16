@@ -41,7 +41,7 @@ same way. ``run_landing`` reads the run or dispatch of a pipeline or Hive landin
 carry no ``Agent-Run`` / ``Hive-Dispatch`` trailer (core/repo_attribution).
 
 Public: ``stamp``, ``commit_action``, ``run_landing``, ``Deadline``, ``read_turn``,
-``read_repo``, ``read_session``, ``landed_path``, ``TURN_CAP``, ``CANVAS_CAP``.
+``read_session``, ``landed_path``, ``TURN_CAP``, ``CANVAS_CAP``.
 """
 from __future__ import annotations
 
@@ -295,24 +295,14 @@ def read_turn(session_id: str, turn_id: str, *, deadline: Deadline,
     return _expand(scans, deadline, limit)
 
 
-def read_repo(root: str, key: str, *, deadline: Deadline, turn_id: "Optional[str]" = None,
-              cap: int = TURN_CAP, since_days: "Optional[int]" = None,
-              limit: "Optional[int]" = None) -> dict:
-    """This session's landings into the checkout *root*'s current branch, newest first:
-    ``{landed, unverified, truncated, unknown}`` (``unknown``: one reason or None).
-    ``turn_id``: only that turn's. ``since_days`` / ``limit``: Canvas's window (by the
-    reflog's own date, judged on every entry)."""
-    res = _expand([_scan(root, key, deadline, turn_id, cap, since_days)], deadline, limit)
-    res["unknown"] = res["unknown"][0]["reason"] if res["unknown"] else None
-    return res
-
-
 def read_session(session_id: str, *, deadline: Deadline, turn_id: "Optional[str]" = None,
                  cap: int = TURN_CAP, since_days: "Optional[int]" = None,
                  limit: "Optional[int]" = None) -> dict:
-    """``read_repo`` over every bound main checkout, with ONE *limit* for the session
-    and newest first across them: ``{landed, unverified, truncated, unknown: [{repo,
-    reason}]}``. Blocking: run it on a dedicated pool."""
+    """This session's landings into every bound main checkout's current branch, with ONE
+    *limit* for the session and newest first across them: ``{landed, unverified,
+    truncated, unknown: [{repo, reason}]}``. ``turn_id``: only that turn's.
+    ``since_days`` / ``limit``: Canvas's window (by the reflog's own date, judged on every
+    entry). Blocking: run it on a dedicated pool."""
     from core.app_session_id import session_key, valid_app_session_id
     if not valid_app_session_id(session_id):
         return {"landed": [], "unverified": 0, "truncated": False, "unknown": []}

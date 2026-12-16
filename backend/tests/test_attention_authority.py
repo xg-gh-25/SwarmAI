@@ -5,7 +5,7 @@ Covers the load-bearing logic (design 2026-08-08):
   - tier assignment (BLOCKING vs REVIEW) per source + escalation level
   - brain attribution + governance=None (OS-level)
   - per-brain query EXCLUDES governance (the badge-lie fix)
-  - job circuit-breaker threshold (>=3, not >0)
+  - job failure-streak threshold (>=3, not >0)
   - counts + BLOCKING-first ordering
   - fail-soft: a broken source does not blank the channel
 """
@@ -17,7 +17,7 @@ import pytest
 from core import attention_authority as aa
 from core.attention_authority import (
     AttentionItem, collect, TIER_BLOCKING, TIER_REVIEW,
-    _JOB_CIRCUIT_BREAKER_THRESHOLD,
+    _JOB_FAILURE_STREAK_THRESHOLD,
 )
 
 
@@ -233,8 +233,8 @@ def test_item_to_dict_shape(patched_sources):
                              "handler", "since", "auto"}
 
 
-def test_circuit_breaker_threshold_is_three():
-    assert _JOB_CIRCUIT_BREAKER_THRESHOLD == 3
+def test_failure_streak_threshold_is_three():
+    assert _JOB_FAILURE_STREAK_THRESHOLD == 3
 
 
 # ── FLOW 4: agent SENSE — format_attention_for_agent (the read-the-queue tool) ──
@@ -640,7 +640,7 @@ def test_collect_sets_the_handler_counts_it_and_puts_the_persons_first(monkeypat
     assert res.counts["blocking"] == 1 and res.counts["review"] == 1
 
 
-def test_a_failing_job_is_fixed_and_resumed_and_says_when_it_last_ran(monkeypatch):
+def test_a_failing_job_is_fixed_and_says_when_it_last_ran(monkeypatch):
     from datetime import datetime, timezone
     import jobs.scheduler as sch
 
@@ -662,7 +662,8 @@ def test_a_failing_job_is_fixed_and_resumed_and_says_when_it_last_ran(monkeypatc
     (it,) = aa._collect_jobs()
     assert it.since == "2026-11-23T12:00:00+00:00"
     msg = it.dispatch["message"]
-    assert "resume it" in msg and "until I agree" not in msg
+    assert "run it once to confirm the fix" in msg and "until I agree" not in msg
+    assert "keeps running at its schedule" in msg and "stopped running" not in msg
     assert aa.handler_of(it) == aa.HANDLER_AGENT
 
 

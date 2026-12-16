@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from core.code_intel import parser as P
+from core.code_intel.tests.conftest import nodes_by_file
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -79,16 +80,16 @@ def test_the_incremental_update_keeps_a_skipped_directory_out(tmp_path) -> None:
     g = GraphStore(tmp_path / "g.db")
     try:
         g.incremental_update(repo, ["node_modules/x/i.js", "src/app.js"])
-        assert g.get_nodes_by_file("node_modules/x/i.js") == []
-        assert g.get_nodes_by_file("src/app.js") != []
+        assert nodes_by_file(g, "node_modules/x/i.js") == []
+        assert nodes_by_file(g, "src/app.js") != []
         # A graph built before this rule holds the file already: the next update of
         # it removes its nodes, or the stale nodes would stay past the commit marker.
         from core.code_intel.parser import parse_file
         stale = parse_file(repo / "node_modules/x/i.js", repo)
         g.store_file_nodes_edges("node_modules/x/i.js", stale.nodes, stale.edges, "old")
-        assert g.get_nodes_by_file("node_modules/x/i.js") != []
+        assert nodes_by_file(g, "node_modules/x/i.js") != []
         out = g.incremental_update(repo, ["node_modules/x/i.js"])
-        assert g.get_nodes_by_file("node_modules/x/i.js") == []
+        assert nodes_by_file(g, "node_modules/x/i.js") == []
         assert out["updated"] == ["node_modules/x/i.js"]
     finally:
         g.close()

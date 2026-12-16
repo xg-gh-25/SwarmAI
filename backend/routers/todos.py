@@ -506,10 +506,8 @@ def _attachments_root_for(todo_id: str) -> Path:
     """
     if not _UUID_SEG_RE.match(todo_id) or todo_id in (".", ".."):
         raise HTTPException(status_code=400, detail="Invalid todo_id")
-    from core.initialization_manager import initialization_manager
-    ws = initialization_manager.get_cached_workspace_path()
-    if not ws:
-        raise HTTPException(status_code=500, detail="Workspace path unavailable")
+    from config import get_swarmws
+    ws = str(get_swarmws())
     base = (Path(ws) / "Attachments" / "todos").resolve()
     target = (base / todo_id).resolve()
     # Defense-in-depth: the resolved dir MUST stay under the attachments base.

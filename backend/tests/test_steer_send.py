@@ -23,7 +23,7 @@ from core import session_events, session_pending, session_state
 from core.session_router import SessionRouter
 from core.session_unit import SessionState
 from tests.test_cli_stream_reader import FakeClient, _settle
-from tests.test_cli_stream_reader_steer import _echo, _init, _state, _tool_result, _tool_use
+from tests.test_cli_stream_reader_steer import _echo, _init, _state, _tool_result, _tool_use, _unread_steer
 
 U1 = "00000000-0000-4000-8000-0000000000c1"
 
@@ -44,8 +44,7 @@ class _SDK(FakeClient):
 
 
 @pytest.fixture(autouse=True)
-def _switch(monkeypatch):
-    monkeypatch.setattr(SessionRouter, "_steer_enabled", classmethod(lambda cls: True))
+def _no_drain(monkeypatch):
     async def _skip(self, session_id):
         return None
     monkeypatch.setattr(SessionRouter, "drain_pending", _skip)
@@ -128,18 +127,6 @@ async def test_a_busy_send_is_written_into_the_running_turn():
     b.close()
 
 
-@pytest.mark.asyncio
-async def test_switch_off_queues_exactly_as_before(monkeypatch):
-    monkeypatch.setattr(SessionRouter, "_steer_enabled", classmethod(lambda cls: False))
-    b = _Busy("s-steer-off")
-    await b.open_turn()
-    events = await b.send()
-    assert events[0]["queued"] is True and "steer" not in events[0] and "queuedReason" not in events[0]
-    assert events[1]["code"] == "SESSION_BUSY"
-    assert b.sdk.written == []
-    b.close()
-
-
 @pytest.mark.parametrize("why,setup", [
     ("busy", lambda u: setattr(u, "_steer_accepting", False)),          # the turn reads no more steers
     ("busy", lambda u: setattr(u._turn_stream, "kind", "injected")),     # a CLI-started turn
@@ -164,11 +151,17 @@ async def test_t5_each_condition_alone_queues_it_with_a_reason(why, setup):
 
 
 @pytest.mark.asyncio
-async def test_a_channel_message_is_queued():
+async def test_a_channel_message_is_answered_busy_not_queued():
+    """A queued row is drained without its channel context (no sender, no reply
+    route), so a channel message on a busy session is answered SESSION_BUSY and the
+    gateway tells the sender to retry; it never becomes a pending row."""
     b = _Busy("s-steer-channel")
     await b.open_turn()
     events = await b.send(channel_context={"channel_id": "C1", "channel_type": "slack"})
-    assert events[0]["queued"] is True and b.sdk.written == []
+    assert not any(e.get("queued") for e in events), events
+    assert any(e.get("code") == "SESSION_BUSY" for e in events), events
+    assert b.sdk.written == []
+    assert await session_pending.list_pending(b.sid) == []
     b.close()
 
 
@@ -186,7 +179,7 @@ async def test_the_recheck_after_the_row_write_queues_it_when_the_turn_moved_on(
     with patch.object(session_pending, "mark_steer_inflight", mark):
         events = await b.send()
     assert events[0]["queued"] is True and b.sdk.written == []
-    assert b.reader.next_steer() is None
+    assert _unread_steer(b.reader) is None
     r = await b.row()
     assert r["sent"] == 0 and r["pending_seq"] is not None and "steer" not in (r.get("metadata") or {})
     b.close()
@@ -198,7 +191,7 @@ async def test_t8_a_failed_write_queues_it_and_withdraws_the_claim():
     await b.open_turn()
     events = await b.send()
     assert events[0]["queued"] is True and events[1]["code"] == "SESSION_BUSY"
-    assert b.reader.next_steer() is None and b.unit._steer_rows == {}
+    assert _unread_steer(b.reader) is None and b.unit._steer_rows == {}
     r = await b.row()
     assert r["sent"] == 0 and r["pending_seq"] is not None
     b.close()
@@ -340,7 +333,7 @@ async def test_a_steer_queued_after_the_recheck_keeps_its_terminal_output():
     with patch.object(session_pending, "mark_steer_inflight", mark):
         events = await b.send(terminal_context={"buffer_tail": "Traceback: boom", "cwd": "/tmp"})
     assert events[0]["queued"] is True
-    (queued,) = await session_pending.peek_pending_batch(b.sid)
+    (queued,) = await session_pending.claim_pending_batch(b.sid)
     assert queued.terminal_context and "boom" in queued.terminal_context["buffer_tail"]
     b.close()
 
@@ -365,14 +358,9 @@ async def test_the_snapshot_says_why_the_queue_waits_and_follows_the_state():
 
 
 @pytest.mark.asyncio
-async def test_no_queued_reason_without_a_queue_or_with_the_switch_off(monkeypatch):
+async def test_no_queued_reason_without_a_queue():
     b = _Busy("s-steer-qreason-off")
     await b.open_turn()
     snap = await session_state.session_state_entry(b.unit, b.router)
     assert "queued_reason" not in snap                     # nothing queued
-    b.unit._steer_accepting = False
-    await b.send()                                         # queued (busy)
-    monkeypatch.setattr(SessionRouter, "_steer_enabled", classmethod(lambda cls: False))
-    snap = await session_state.session_state_entry(b.unit, b.router)
-    assert snap["pending"] and "queued_reason" not in snap
     b.close()

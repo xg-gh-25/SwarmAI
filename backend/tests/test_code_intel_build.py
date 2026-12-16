@@ -18,6 +18,7 @@ import pytest
 
 from core.code_intel.graph_store import GraphStore
 from core.code_intel import CodeIntelDb as _CIDb
+from core.code_intel.tests.conftest import count_files, nodes_by_file
 _REF = _CIDb(db_path=Path("code_intel.db"))  # a project db ref for loader mocks
 
 _ROUTER = ('from fastapi import APIRouter\n\nrouter = APIRouter()\n\n'
@@ -65,7 +66,7 @@ class TestRebuild:
             with _empty_parse():
                 out = rebuild(g, repo, head="new")
             assert out.empty is True
-            assert g.get_nodes_by_file("a.py")
+            assert nodes_by_file(g, "a.py")
             assert g.get_meta("last_indexed_commit") == "old"
         finally:
             g.close()
@@ -138,7 +139,7 @@ class TestRebuild:
             rebuild(g, repo, head="h", routes=False, stamp=False)
             assert _route_paths(g) == set()
             assert g.get_meta("last_full_index") is None
-            assert g.get_nodes_by_file("api/items.py")
+            assert nodes_by_file(g, "api/items.py")
         finally:
             g.close()
 
@@ -206,7 +207,7 @@ def test_the_rebuild_child_leaves_an_empty_parse_unstamped(local_project):
         assert main(["--project", "P", "--full"]) == 0
     g = _reopen(repo)
     try:
-        assert g.get_nodes_by_file("a.py"), "an empty parse cleared the graph"
+        assert nodes_by_file(g, "a.py"), "an empty parse cleared the graph"
         assert g.get_meta("last_indexed_commit") == "first"
     finally:
         g.close()
@@ -280,7 +281,7 @@ class TestUpdateFiles:
                 (repo / f).write_text("def x():\n    return 1\n", encoding="utf-8")
             out = update_files(g, repo, files)
             assert out.needs_full and not out.complete
-            assert g.count_files() == 0
+            assert count_files(g) == 0
         finally:
             g.close()
 
@@ -323,7 +324,7 @@ def test_ensure_fresh_indexes_every_changed_file(tmp_path, monkeypatch):
     g, fresh, spawned = _behind(tmp_path, monkeypatch, changed)
     try:
         assert fresh.state == "updated" and spawned == []
-        assert all(g.get_nodes_by_file(f) for f in changed), "files after the 50th were dropped"
+        assert all(nodes_by_file(g, f) for f in changed), "files after the 50th were dropped"
         assert g.get_meta("last_indexed_commit") == "new"
     finally:
         g.close()
@@ -336,7 +337,7 @@ def test_ensure_fresh_keeps_its_marker_when_a_file_failed(tmp_path, monkeypatch)
     try:
         assert fresh.state == "rebuilding" and "1 changed files" in fresh.message
         assert spawned == [(("P",), {"repo": "repo", "full": True, "only_if_stale": True})]
-        assert g.get_nodes_by_file("a.py")
+        assert nodes_by_file(g, "a.py")
         assert g.get_meta("last_indexed_commit") == "old"
     finally:
         g.close()
@@ -357,8 +358,8 @@ def test_ensure_fresh_drops_a_renamed_files_old_path(tmp_path):
             fresh = ensure_fresh(tmp_path, _CIDb(db_path=tmp_path / "g.db", repo="r",
                                                  repo_root=repo), g)
         assert fresh.state == "updated"
-        assert g.get_nodes_by_file("old/mod.py") == []
-        assert g.get_nodes_by_file("new/mod.py")
+        assert nodes_by_file(g, "old/mod.py") == []
+        assert nodes_by_file(g, "new/mod.py")
         assert g.get_meta("last_indexed_commit") == _git(repo, "rev-parse", "HEAD").strip()
     finally:
         g.close()
@@ -438,7 +439,7 @@ def test_ensure_fresh_starts_a_rebuild_child_when_an_update_is_too_big(tmp_path,
     try:
         assert fresh.state == "rebuilding"
         assert spawned == [(("P",), {"repo": "repo", "full": True, "only_if_stale": True})]
-        assert not g.get_nodes_by_file("m0.py"), "a big update was parsed in-process"
+        assert not nodes_by_file(g, "m0.py"), "a big update was parsed in-process"
         assert g.get_meta("last_indexed_commit") == "old"
     finally:
         g.close()
@@ -469,7 +470,7 @@ def test_the_job_leaves_an_empty_parse_unstamped(local_project, tmp_path, monkey
     assert [r["status"] for r in out["projects"] if r["project"] == "P"] == ["empty"], out
     g = _reopen(repo)
     try:
-        assert g.count_files() > 0 and g.get_meta("last_indexed_commit") == "first"
+        assert count_files(g) > 0 and g.get_meta("last_indexed_commit") == "first"
     finally:
         g.close()
 
@@ -504,7 +505,7 @@ def test_ensure_fresh_never_applies_one_repos_diff_to_another(tmp_path, monkeypa
         spawned.clear()
         fresh = build.ensure_fresh(tmp_path / "Projects" / "P", ref, g)
         assert fresh.state == "rebuilding" and "another directory" in fresh.message
-        assert g.get_nodes_by_file("a.py") == [] and len(spawned) == 1
+        assert nodes_by_file(g, "a.py") == [] and len(spawned) == 1
     finally:
         g.close()
 

@@ -80,10 +80,9 @@ def _new_commits(repo: Path, seen: dict[str, Any] | None) -> tuple[list[dict[str
     return _recent_commits(repo, since=str((seen or {}).get("at") or FIRST_SCAN)), head_sha
 
 
-def run_ddd_refresh(dry_run: bool = False) -> dict[str, Any]:
+def run_ddd_refresh() -> dict[str, Any]:
     """Run S4 for every bound repo over the commits since its last scan; a repo's scan
-    is marked done only after its commits were handed to S4. Dry-run reports counts and
-    enqueues nothing."""
+    is marked done only after its commits were handed to S4."""
     from datetime import datetime, timezone
     if not PROJECTS_DIR.is_dir():
         return {"status": "skipped", "reason": "no Projects/ directory"}
@@ -97,13 +96,10 @@ def run_ddd_refresh(dry_run: bool = False) -> dict[str, Any]:
             started = datetime.now(timezone.utc).isoformat()
             rows, head = _new_commits(repo, scanned.get(str(repo)))
             commits += len(rows)
-            if dry_run:
-                continue
             queued += len(extract_commits(
                 rows, workspace=SWARMWS, project_hint=project_dir.name,
                 project_snapshot={"project": project_dir.name, "repo": str(repo)}))
             if head:
                 _mark_scanned(repo, head, started)
     return {"status": "success", "repositories_checked": checked,
-            "commits_seen": commits, "units_queued": queued,
-            "dry_run": dry_run}
+            "commits_seen": commits, "units_queued": queued}

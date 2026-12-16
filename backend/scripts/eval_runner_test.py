@@ -332,8 +332,8 @@ class TestCanaryTeeth:
     negative_command and require it to AFFIRMATIVELY emit its FAIL token
     (negative_expected_contains) AND omit the positive marker. Teeth are
     OPT-IN (only fire when negative_expected_contains is declared) — so cases
-    using the opposite convention (eval_spine_probe prints _OK on a successful
-    negative) are NOT runtime-executed. OFF by default at the param level too."""
+    using the opposite convention (a negative that prints _OK on success) are
+    NOT runtime-executed. OFF by default at the param level too."""
 
     def _case(self, command, expected, negative=None, neg_expected=None):
         c = {
@@ -389,7 +389,7 @@ class TestCanaryTeeth:
 
     def test_not_opted_in_skips_teeth(self):
         """CRITICAL-1: a case with negative_command but NO
-        negative_expected_contains is NOT runtime-executed (spine-probe
+        negative_expected_contains is NOT runtime-executed (the `_OK`
         convention is left alone). Even a vacuous negative passes."""
         repo = _THIS_CHECKOUT
         case = self._case("echo M_OK", "M_OK", negative="echo M_OK")  # no neg_expected
@@ -595,8 +595,8 @@ class TestTrajectoryCaptureDispatch:
     programmatic_only=True (the every-session canary path).
 
     NOTE: eval_trajectory_capture imports `from scripts.scenario_runner import
-    run_scenario` at call time, so the patch target MUST be
-    `scripts.scenario_runner.run_scenario` (not `backend.scripts....`).
+    run_scenario_raw` at call time, so the patch target MUST be
+    `scripts.scenario_runner.run_scenario_raw` (not `backend.scripts....`).
     """
 
     _CASE = {

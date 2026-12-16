@@ -137,7 +137,7 @@ floor so the budget remains strictly inside the model window."""
 # EPHEMERAL_HEADROOM was computed function-locally inside prompt_builder — so a base
 # change had to be hand-synced across every mirror (the drift class run_1b2655df hit).
 # Everything below is DERIVED by arithmetic from module constants, so a change to
-# BUDGET_1M_MODEL or TOKEN_CAP_PER_DAILY_FILE propagates to all consumers automatically.
+# BUDGET_1M_MODEL or DAILY_ACTIVITY_INJECTION_BUDGET propagates to all consumers automatically.
 DAILY_ACTIVITY_INJECTION_BUDGET = 12000
 """Whole-unit budget for the DailyActivity rows of the two most recent days with rows
 (~100-250 tokens a row, 6-15 sessions a day; measured 2026-10-31 at ~2.4K). The slack
@@ -147,10 +147,6 @@ core.memory_injection selects with it; the headroom below reserves it."""
 
 TIMELINE_BUDGET_TOKENS = 1500
 """Whole-unit budget for current/previous summaries and recent TIMELINE events."""
-
-# Backward-compatible import name; it now denotes the total whole-unit budget,
-# not a per-file truncation cap.
-TOKEN_CAP_PER_DAILY_FILE = DAILY_ACTIVITY_INJECTION_BUDGET
 
 RESUME_CONTEXT_HEADROOM = 5000
 """Reserve for the resume-context block appended after the budgeted assembly."""
@@ -286,13 +282,6 @@ def channel_sections(raw: str) -> "tuple[str, str | None]":
     if start is not None:
         return "", "unclosed"
     return "\n\n".join(part for part in kept if part.strip()), None
-
-
-def filter_channel_sections(raw: str) -> str:
-    """The shared text of *raw* (``channel_sections``), ``""`` on any markup problem.
-    Runs on the RAW text: the markers are HTML comments that ``_clean_content``
-    strips."""
-    return channel_sections(raw)[0]
 
 
 # ── Data Models ────────────────────────────────────────────────────────

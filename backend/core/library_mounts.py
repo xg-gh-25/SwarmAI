@@ -441,8 +441,8 @@ class LibraryMounts:
         # every sweep and be re-indexed forever. Added to tables made before it.
         # index_version: the DOCS_INDEX_VERSION a docs index was written with.
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(library_mounts)")}
-        # enabled_changes: counts set_enabled calls, so an indexer can tell that its
-        # mount was disabled (and maybe enabled again) while it ran.
+        # enabled_changes: counts enable/disable changes, so an indexer can tell that
+        # its mount was disabled (and maybe enabled again) while it ran.
         for name, decl in (("indexed_empty_at", "TEXT"), ("index_version", "INTEGER"),
                            ("enabled_changes", "INTEGER NOT NULL DEFAULT 0")):
             if name not in cols:
@@ -503,32 +503,6 @@ class LibraryMounts:
         # clear them so recall never hits an orphan chunk of an unmounted dir. Best-effort: a store-open failure must
         # not fail the unmount (the registry row is already gone).
         _remove_mount_knowledge_chunks(mount_id)
-        return cur.rowcount > 0
-
-    def set_enabled(self, mount_id: str, enabled: bool) -> bool:
-        """Toggle a mount. Disabling takes it out of recall: its cached graph handle is
-        evicted (recall_mounts reads enabled code mounts only) and its chunks leave the
-        shared Knowledge FTS5, which has no enabled filter (a docs mount's text, a code
-        mount's documentation). The index stamps and version are cleared with them, so
-        once the mount is enabled again the sweep reads it as never indexed and
-        rebuilds it. An indexer of the mount already running when it is disabled
-        checks the row again once it has written (index_code_mount): a change of
-        ``enabled_changes`` since it started means a disable came in between, even
-        when the mount was enabled again since."""
-        if enabled:
-            sql = ("UPDATE library_mounts SET enabled = 1, "
-                   "enabled_changes = enabled_changes + 1 WHERE id = ?")
-        else:
-            sql = ("UPDATE library_mounts SET enabled = 0, last_synced = NULL, "
-                   "indexed_empty_at = NULL, index_version = NULL, "
-                   "enabled_changes = enabled_changes + 1 WHERE id = ?")
-        cur = self._conn.execute(sql, (mount_id,))
-        self._conn.commit()
-        # Gate-2 #4 (HIGH): disabling evicts the cached handle (freed now, re-loaded
-        # fresh if re-enabled) — no lingering open connection, no stale-graph serve.
-        if not enabled:
-            _invalidate_mount_graph(mount_id)
-            _remove_mount_knowledge_chunks(mount_id)
         return cur.rowcount > 0
 
     def mark_synced(self, mount_id: str, index_ref: Optional[str] = None,
@@ -648,23 +622,6 @@ class LibraryMounts:
         """Alias for check_health — re-probe + persist one mount's health."""
         return self.check_health(mount_id)
 
-    def is_registered(self, scope: str, path: str) -> bool:
-        """True iff `path` is an ENABLED mount registered under `scope`.
-
-        Per-scope + enabled-only by design: a disabled mount (toggle off) or a
-        mount registered under a DIFFERENT scope does NOT authorize indexing —
-        anything looser is a global allowlist, which reopens run_1950e67e.
-        Path match is normalization-tolerant (expanduser + rstrip + resolve) so a
-        trailing-slash / ~ difference doesn't silently fail a legit mount, but it
-        never widens to a prefix/substring match (that would authorize siblings).
-        """
-        want = _norm_path(path)
-        for row in self.list_mounts(scope=scope):
-            if not row["enabled"]:
-                continue
-            if _norm_path(row["path"]) == want:
-                return True
-        return False
 
 
 def _norm_path(path: str) -> str:
@@ -824,46 +781,6 @@ def _index_running(mount_id: str, kind: str) -> bool:
             if not held:
                 return True
     return False
-
-
-# ── Ownership plan A — parallel predicate + composed oracle ──────────────────
-#
-# The contamination guard `repo_root_is_owned` (run_1950e67e) stays UNTOUCHED and
-# strict at its 3 project-loop sites. Mount indexing (Cycle 4) uses the composed
-# oracle below instead — owned OR explicitly-registered — so an external dir the
-# user opted in via the registry is indexable WITHOUT loosening the project guard.
-
-
-def mount_path_is_registered(store: "LibraryMounts", scope: str, path: str) -> bool:
-    """Free-function form of LibraryMounts.is_registered (the parallel predicate).
-
-    Kept as a module function (not only a method) so the mount-index call site can
-    compose it with repo_root_is_owned without holding a store method reference."""
-    return store.is_registered(scope, path)
-
-
-def is_mount_indexable(
-    project_dir,
-    path: str,
-    scope: str,
-    store: "LibraryMounts",
-) -> bool:
-    """The composed ownership oracle for the MOUNT-index path: owned OR registered.
-
-    `owned` = the project's TECH.md declares `path` as its repo (the existing
-    guard); `registered` = `path` is an enabled mount in THIS scope. Either branch
-    authorizes indexing; neither → reject (the invariant that keeps a random
-    external path out). This is ONLY for the new mount-index path — the 3
-    project-loop sites keep calling repo_root_is_owned directly (a project reindex
-    must never pick up a mount).
-    """
-    try:
-        from core.code_intel import repo_root_is_owned
-        if repo_root_is_owned(project_dir, path):
-            return True
-    except Exception:  # noqa: BLE001 — ownership check must never raise into the gate
-        pass
-    return mount_path_is_registered(store, scope, path)
 
 
 # ── Code-dir mount: per-mount graph + additive recall pass (Cycle 4) ─────────

@@ -656,30 +656,18 @@ def test_sweep_leaves_run_of_active_owner(env):
     assert rw.wt_path(RUN, "swarmai").exists() and rep["kept"]
 
 
-# ── marks ─────────────────────────────────────────────────────────────────────
-def test_mark_and_diff_since(env):
-    e = rw.create(RUN, "swarmai", env["main"])
-    wt = rw.wt_path(RUN, "swarmai")
-    (wt / "a.py").write_text("a = 2\n")
-    rw.mark(RUN, e, env["main"], "cycle1")
-    (wt / "b.py").write_text("b = 2\n")
-    d = rw.diff_since(RUN, e, env["main"], "cycle1")
-    assert "b.py" in d and "a.py" not in d
-    assert "a.py" in rw.diff_since(RUN, e, env["main"], None)
-
-
 # ── run lock ──────────────────────────────────────────────────────────────────
 def test_run_lock_reentrant_and_excludes_other_process(tmp_path):
+    code = ("import sys; sys.path.insert(0, %r); from core import run_lock as r;\n"
+            "with r.try_run_lock(%r) as got: print('got' if got else 'busy')\n") % (
+                str(Path(__file__).parents[1]), str(tmp_path))
     with run_lock.run_lock(tmp_path):
         with run_lock.run_lock(tmp_path):      # re-entrant: no self-deadlock
-            assert run_lock.is_held(tmp_path)
-        code = ("import sys; sys.path.insert(0, %r); from core import run_lock as r;\n"
-                "try:\n  r.acquire_for_process(%r, timeout=0.3); print('got')\n"
-                "except r.RunLockTimeout: print('busy')\n") % (str(Path(__file__).parents[1]),
-                                                              str(tmp_path))
+            pass
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         assert out.stdout.strip() == "busy", out.stderr
-    assert not run_lock.is_held(tmp_path)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert out.stdout.strip() == "got", out.stderr      # released with the outer block
 
 
 def test_update_run_is_atomic_read_modify_write(tmp_path):

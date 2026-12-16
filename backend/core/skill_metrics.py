@@ -104,36 +104,6 @@ class SkillMetricsStore:
             )
             self._conn.commit()
 
-    def get_stats(self, skill_name: str) -> SkillStats | None:
-        """Get aggregated stats for a skill. Returns None if no data."""
-        with self._lock:
-            row = self._conn.execute(
-                """
-                SELECT
-                    COUNT(*) as cnt,
-                    SUM(CASE WHEN outcome = 'success' THEN 1 ELSE 0 END) as successes,
-                    AVG(duration_seconds) as avg_dur,
-                    SUM(CASE WHEN user_satisfaction = 'correction' THEN 1 ELSE 0 END) as corrections,
-                    MAX(invocation_date) as last_used
-                FROM skill_metrics
-                WHERE skill_name = ?
-                """,
-                (skill_name,),
-            ).fetchone()
-
-        if row is None or row[0] == 0:
-            return None
-
-        cnt, successes, avg_dur, corrections, last_used = row
-        return SkillStats(
-            skill_name=skill_name,
-            invocation_count=cnt,
-            success_rate=successes / cnt if cnt > 0 else 0.0,
-            avg_duration=avg_dur or 0.0,
-            correction_rate=corrections / cnt if cnt > 0 else 0.0,
-            last_used=last_used or "",
-        )
-
     def get_all_stats(self) -> list[SkillStats]:
         """Get stats for all tracked skills in a single atomic query."""
         with self._lock:

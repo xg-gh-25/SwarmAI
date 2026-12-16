@@ -11,7 +11,7 @@ Key public symbols:
 - ``StructuredSummary``     — one session's record for one day.
 - ``SummarizationPipeline`` — messages in, ``StructuredSummary`` out.
 
-Used by ``DailyActivityExtractionHook`` and ``scripts/da_resummarize.py``.
+Used by ``DailyActivityExtractionHook``.
 """
 
 from __future__ import annotations
@@ -518,9 +518,6 @@ class SummarizationPipeline:
                             seen.add(path)
                             files.append(path)
         return files
-
-    # Keep backward compatibility — old callers may use _extract_files
-    _extract_files = _extract_files_modified
 
     def _extract_open_questions(self, messages: list[dict]) -> list[str]:
         """Extract open questions from the conversation.

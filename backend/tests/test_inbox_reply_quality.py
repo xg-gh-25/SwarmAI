@@ -91,7 +91,6 @@ async def env(monkeypatch):
                              due=answers.get("due", "")) for c in candidates]
 
     monkeypatch.setattr(triage, "triage", fake_triage)
-    monkeypatch.setattr(runner, "pull_window", lambda: (runner.dtime(0, 0), runner.dtime(23, 59, 59)))
     async with fx.client() as http:
         yield fake, http, answers
 

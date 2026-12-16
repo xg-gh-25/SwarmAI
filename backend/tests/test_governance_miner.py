@@ -53,14 +53,12 @@ def evolution(cdf_env):
 
 def test_a_verdict_goes_through_the_governed_path(evolution):
     from core.ingestion.api import connect_rw
-    from core.ingestion.writer import detect_out_of_band
     assert gm.mark_gc_decision(evolution, "GC1", accepted=True, today=date(2026, 10, 31)) is True
     text = evolution.read_text(encoding="utf-8")
     assert "| GC1 | \"Always verify generated artifacts\" | run-a, run-b | ✔ ACCEPTED 2026-10-31 |" in text
     assert text.replace(" ✔ ACCEPTED 2026-10-31 ", " 3/5 ") == CONTENT      # nothing else changed
     conn = connect_rw()
     try:
-        assert detect_out_of_band(conn) == []                                  # CDF saw its own write
         archived = conn.execute("SELECT COUNT(*) FROM ingestion_writes WHERE op_kind='user_edit'").fetchone()[0]
     finally:
         conn.close()

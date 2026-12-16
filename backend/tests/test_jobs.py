@@ -7,6 +7,7 @@ Covers: models, cron_utils, system_jobs, scheduler, paths, API router.
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,7 +30,6 @@ class TestModels:
         from jobs.models import SchedulerState
         state = SchedulerState()
         assert state.jobs == {}
-        assert state.monthly_spend_usd == 0.0
 
     def test_job_result_fields(self):
         from jobs.models import JobResult
@@ -48,12 +48,17 @@ class TestModels:
         from jobs.models import SchedulerState, JobState
         state = SchedulerState(
             jobs={"test": JobState(last_run=datetime(2026, 3, 24, tzinfo=timezone.utc), last_status="success")},
-            monthly_spend_usd=1.23,
         )
         data = json.loads(state.model_dump_json())
         restored = SchedulerState.model_validate(data)
         assert restored.jobs["test"].last_status == "success"
-        assert restored.monthly_spend_usd == 1.23
+
+    def test_scheduler_state_loads_retired_counter_keys(self):
+        """An old state.json with the retired monthly counters still loads."""
+        from jobs.models import SchedulerState
+        old = {"jobs": {}, "monthly_tokens_used": 7, "monthly_spend_usd": 1.23,
+               "monthly_reset_date": "2026-03"}
+        assert SchedulerState.model_validate(old).jobs == {}
 
 
 # ── Cron Utils ──────────────────────────────────────────────────────────
@@ -160,18 +165,23 @@ class TestSystemJobs:
         assert all(j.category == "system" for j in SYSTEM_JOBS)
 
     def test_standalone_jobs_have_weekly_schedule(self):
-        """memory-health, ddd-refresh run on their own weekly schedule."""
+        """ddd-refresh runs on its own weekly schedule."""
         from jobs.system_jobs import SYSTEM_JOBS
-        mh = next(j for j in SYSTEM_JOBS if j.id == "memory-health")
         ddd = next(j for j in SYSTEM_JOBS if j.id == "ddd-refresh")
-        # Both run on Mondays (day 1)
-        assert "* * 1" in mh.schedule
-        assert "* * 1" in ddd.schedule
+        assert "* * 1" in ddd.schedule   # Mondays (day 1)
+
+    def test_memory_health_job_is_gone(self):
+        """The weekly memory-health job (model-proposed "stale" removals) is deleted."""
+        import importlib.util
+        from jobs.models import JobType
+        from jobs.system_jobs import SYSTEM_JOB_IDS
+        assert "memory-health" not in SYSTEM_JOB_IDS
+        assert "memory_health" not in {t.value for t in JobType}
+        assert importlib.util.find_spec("jobs.handlers.memory_health") is None
 
     def test_new_job_types_in_enum(self):
         """All new job types are registered in JobType enum."""
         from jobs.models import JobType
-        assert JobType("memory_health") == JobType.MEMORY_HEALTH
         assert JobType("ddd_refresh") == JobType.DDD_REFRESH
 
     def test_get_all_returns_copy(self):
@@ -281,7 +291,7 @@ class TestScheduler:
         jobs = load_jobs()
         ids = {j.id for j in jobs}
         assert "weekly-maintenance" in ids
-        assert "memory-health" in ids
+        assert "ddd-refresh" in ids
 
     def test_is_job_due_disabled(self):
         from jobs.models import Job, SchedulerState
@@ -320,7 +330,7 @@ class TestScheduler:
         assert is_job_due(job, state) is True
 
     def test_is_job_due_dependency_skipped_does_not_run(self):
-        """Skipped deps (circuit breaker) don't trigger dependents."""
+        """Skipped deps (a gate declined the run) don't trigger dependents."""
         from jobs.models import Job, JobState, SchedulerState
         from jobs.scheduler import is_job_due
         dep_time = datetime(2026, 3, 24, 10, 0, tzinfo=timezone.utc)
@@ -330,23 +340,53 @@ class TestScheduler:
         job = Job(id="digest", name="Digest", type="script", schedule="after:fetch")
         assert is_job_due(job, state) is False
 
-    def test_circuit_breaker(self):
-        from jobs.models import Job, JobState, SchedulerState
-        from jobs.scheduler import check_circuit_breaker
-        state = SchedulerState(
-            jobs={"test": JobState(consecutive_failures=3)}
-        )
-        job = Job(id="test", name="Test", type="script", schedule="0 * * * *")
-        assert check_circuit_breaker(job, state) is False
+    def test_cli_enable_disable_toggles_a_user_job(self, monkeypatch, tmp_path, capsys):
+        """``python -m jobs.scheduler --disable/--enable <id>`` flips the user job's
+        ``enabled`` in user-jobs.yaml (it crashed with NameError: JOBS_FILE)."""
+        import jobs.scheduler as sch
+        path = tmp_path / "user-jobs.yaml"
+        path.write_text(yaml.dump({"jobs": [{"id": "mine", "name": "Mine", "type": "script",
+                                             "schedule": "0 9 * * *", "enabled": True}]}))
+        monkeypatch.setattr(sch, "USER_JOBS_FILE", path)
+        monkeypatch.setattr(sys, "argv", ["scheduler", "--disable", "mine"])
+        sch.main()
+        assert yaml.safe_load(path.read_text())["jobs"][0]["enabled"] is False
+        monkeypatch.setattr(sys, "argv", ["scheduler", "--enable", "mine"])
+        sch.main()
+        assert yaml.safe_load(path.read_text())["jobs"][0]["enabled"] is True
+        assert "Job 'mine' enabled in user-jobs.yaml" in capsys.readouterr().out
 
-    def test_circuit_breaker_below_threshold(self):
-        from jobs.models import Job, JobState, SchedulerState
-        from jobs.scheduler import check_circuit_breaker
-        state = SchedulerState(
-            jobs={"test": JobState(consecutive_failures=2)}
-        )
-        job = Job(id="test", name="Test", type="script", schedule="0 * * * *")
-        assert check_circuit_breaker(job, state) is True
+    def test_cli_toggle_refuses_a_system_job_and_an_unknown_one(self, monkeypatch, tmp_path, capsys):
+        import jobs.scheduler as sch
+        monkeypatch.setattr(sch, "USER_JOBS_FILE", tmp_path / "user-jobs.yaml")
+        for job_id in ("weekly-maintenance", "nope"):
+            with pytest.raises(SystemExit) as e:
+                sch.toggle_job(job_id, False)
+            assert e.value.code == 1
+        err = capsys.readouterr().err
+        assert "'weekly-maintenance' is a system job" in err and "Job 'nope' not found" in err
+
+    def test_failing_job_runs_at_its_next_scheduled_time(self, monkeypatch):
+        """A job that failed many runs in a row is not held back: it is due at its next
+        cron time and the scheduler runs it."""
+        from datetime import timedelta
+        import jobs.scheduler as sch
+        from jobs.models import Job, JobResult, JobState, SchedulerState
+        assert not hasattr(sch, "check_circuit_breaker")
+        job = Job(id="flaky", name="Flaky", type="script", schedule="0 * * * *")
+        state = SchedulerState(jobs={"flaky": JobState(
+            last_run=datetime.now(timezone.utc) - timedelta(hours=2),
+            last_status="failed", consecutive_failures=9, last_error="boom")})
+        assert sch.is_job_due(job, state) is True
+        ran = []
+        monkeypatch.setattr(sch, "load_config", lambda: {})
+        monkeypatch.setattr(sch, "load_jobs", lambda: [job])
+        monkeypatch.setattr(sch, "load_state", lambda: state)
+        monkeypatch.setattr(sch, "save_state_reconciled", lambda *a, **k: None)
+        monkeypatch.setattr(sch, "execute_job", lambda j, *a, **k: ran.append(j.id) or JobResult(
+            job_id=j.id, status="failed", summary="boom"))
+        sch.run_scheduler()
+        assert ran == ["flaky"]
 
 
 # ── Tier System ──────────────────────────────────────────────────────

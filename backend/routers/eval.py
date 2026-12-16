@@ -332,7 +332,7 @@ async def get_context_health_lite():
     pattern).
     """
     from pathlib import Path
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
 
     result = {"token_block": None, "governance_pending_count": 0, "north_star": None}
 
@@ -343,9 +343,7 @@ async def get_context_health_lite():
     except Exception as exc:
         logger.debug("context-health/lite: north star failed: %s", exc)
 
-    ws_path = initialization_manager.get_cached_workspace_path()
-    if not ws_path:
-        return result
+    ws_path = str(get_swarmws())
     root = Path(ws_path)
 
     # 1. Calibrated per-file token block (the one unavoidable cost — bounded file reads
@@ -375,11 +373,9 @@ async def get_context_health():
     DDD staleness signals.
     """
     from pathlib import Path
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
 
-    ws_path = initialization_manager.get_cached_workspace_path()
-    if not ws_path:
-        return {"refresh_log": [], "staleness": [], "weeks_available": 0}
+    ws_path = str(get_swarmws())
 
     root = Path(ws_path)
     result = {
@@ -521,14 +517,12 @@ async def get_brain_trend(source: str = "memory"):
     points → frontend shows "collecting since launch" (R30 — never fabricates).
     """
     from pathlib import Path
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
     from core.brain_size_series import (
         SERIES_RELPATH, is_prompt_measured, read_series, row_disk_per_file,
     )
 
-    ws_path = initialization_manager.get_cached_workspace_path()
-    if not ws_path:
-        return {"points": [], "count": 0, "launch_date": None}
+    ws_path = str(get_swarmws())
 
     src = source if source in _ARCHIVE_SOURCES else "memory"
     is_evo = src == "evolution"
@@ -569,16 +563,14 @@ async def get_brain_graph(source: str = "memory"):
     first. Empty-but-valid when the file is absent.
     """
     from pathlib import Path
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
     from core.brain_graph import build_brain_graph, build_evolution_graph
 
     src = source if source in _ARCHIVE_SOURCES else "memory"
     is_evo = src == "evolution"
     fname = "EVOLUTION.md" if is_evo else "MEMORY.md"
 
-    ws_path = initialization_manager.get_cached_workspace_path()
-    if not ws_path:
-        return build_evolution_graph("") if is_evo else build_brain_graph("")
+    ws_path = str(get_swarmws())
 
     file_path = Path(ws_path) / ".context" / fname
 
@@ -608,13 +600,11 @@ async def get_archive_list(source: str = "memory"):
     find one entry. ``source`` = memory (MEMORY-archive-*) | evolution
     (EVOLUTION-archive*). Empty-but-valid ({files:[],total_files:0}) when no shards."""
     from pathlib import Path
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
     from core.archive_browse import list_archive_files
 
     src = source if source in _ARCHIVE_SOURCES else "memory"
-    ws_path = initialization_manager.get_cached_workspace_path()
-    if not ws_path:
-        return {"files": [], "total_files": 0, "source": src}
+    ws_path = str(get_swarmws())
 
     return await executors.run_nav(list_archive_files, Path(ws_path), src)
 
@@ -643,11 +633,9 @@ ROUTINE_REPORT_TRIGGERS = frozenset({"scheduled", "deploy"})
 async def list_reports():
     """List available HTML eval reports (newest first)."""
     from pathlib import Path
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
 
-    ws_path = initialization_manager.get_cached_workspace_path()
-    if not ws_path:
-        return []
+    ws_path = str(get_swarmws())
 
     reports_dir = Path(ws_path) / "Eval" / "EvalHistory"
     if not reports_dir.is_dir():
@@ -677,15 +665,13 @@ async def get_report(filename: str):
     """Return HTML content of a specific eval report."""
     from pathlib import Path
     from fastapi.responses import HTMLResponse
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
 
     # Safety: only allow .html files, no path traversal
     if not filename.endswith(".html") or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
 
-    ws_path = initialization_manager.get_cached_workspace_path()
-    if not ws_path:
-        raise HTTPException(status_code=404, detail="Workspace not found")
+    ws_path = str(get_swarmws())
 
     reports_dir = Path(ws_path) / "Eval" / "EvalHistory"
     report_path = reports_dir / filename

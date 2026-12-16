@@ -19,7 +19,8 @@ flags read .context/SELF.md and emitted a parseable Read tool_use event.
 
 Key public symbols:
 - ``parse_trajectory`` — pure parser: stream-json text -> list[str]
-- ``run_scenario`` — spawn headless agent on a prompt, return tool-call trajectory
+- ``run_scenario_raw`` — spawn headless agent on a prompt, return its tool-call
+  trajectory, final answer text and raw stream-json stdout
 """
 from __future__ import annotations
 
@@ -50,11 +51,10 @@ except Exception:  # pragma: no cover - import path fallback
     except Exception:  # pragma: no cover
         _validate_canary_command = None  # type: ignore
 
-# Default per-scenario timeout for the run_scenario/run_scenario_full wrappers.
+# Default per-scenario timeout of run_scenario_raw.
 # ⚠️ NOT the production eval path: eval_trajectory_capture (eval_runner.py) passes
 # an EXPLICIT timeout (case.get("scenario_timeout", 240)) — THAT is the operative
-# value for behavior-eval spawns. This default only bounds the test-only wrapper
-# callers. Kept aligned at 240 for consistency. Cold real-agent turns run 82-95s
+# value for behavior-eval spawns. Kept aligned at 240 for consistency. Cold real-agent turns run 82-95s
 # (run_e6921209); a hung spawn is still hard-bounded here.
 DEFAULT_TIMEOUT_SECONDS = 240
 
@@ -301,27 +301,6 @@ def _swarmai_system_prompt(workspace=None) -> str:
     return text
 
 
-def run_scenario_full(
-    prompt: str,
-    allowed_tools: list[str] | None = None,
-    timeout: int = DEFAULT_TIMEOUT_SECONDS,
-) -> tuple[list[str], str]:
-    """Spawn a headless agent and return BOTH its tool-call trajectory AND its
-    final answer text.
-
-    The decision-class behavior case needs the answer text to verify the read
-    content actually DROVE the conclusion (not just that a Read happened). Most
-    callers only need the trajectory and use ``run_scenario`` (which wraps this).
-
-    Returns:
-        (trajectory, final_text). Raises ScenarioInfraError on any infra failure
-        (CLI missing, timeout, spawn crash, unsafe prompt, or non-zero exit with
-        zero tool calls) so the caller scores `error`, never a misleading `failed`.
-    """
-    trajectory, final_text, _stdout = run_scenario_raw(prompt, allowed_tools, timeout)
-    return trajectory, final_text
-
-
 def run_scenario_raw(
     prompt: str,
     allowed_tools: list[str] | None = None,
@@ -329,7 +308,13 @@ def run_scenario_raw(
     system: str = "bare",
     workspace=None,
 ) -> tuple[list[str], str, str]:
-    """``run_scenario_full`` plus the raw stream-json stdout, with a choice of agent.
+    """Spawn a headless agent; return its tool-call trajectory, its final answer text
+    (the decision-class behavior case verifies the read content DROVE the conclusion)
+    and the raw stream-json stdout, with a choice of agent.
+
+    Raises ScenarioInfraError on any infra failure (CLI missing, timeout, spawn
+    crash, unsafe prompt, or non-zero exit with zero tool calls) so the caller
+    scores `error`, never a misleading `failed`.
 
     ``system="bare"`` (default): a plain Sonnet CLI that reaches the governed
     files only by reading them — tests whether the DOCUMENTS drive a decision.
@@ -442,21 +427,3 @@ def run_scenario_raw(
             )
 
     return trajectory, final_text, proc.stdout or ""
-
-
-def run_scenario(
-    prompt: str,
-    allowed_tools: list[str] | None = None,
-    timeout: int = DEFAULT_TIMEOUT_SECONDS,
-) -> list[str]:
-    """Spawn a headless agent on ``prompt`` and return its tool-call trajectory.
-
-    Thin wrapper over ``run_scenario_full`` for the common case (trajectory
-    only). Signature preserved for existing callers.
-
-    Returns:
-        list[str]: tool-call trajectory, one string per tool_use. Raises
-        ScenarioInfraError on infra failure (caller scores `error`).
-    """
-    trajectory, _ = run_scenario_full(prompt, allowed_tools=allowed_tools, timeout=timeout)
-    return trajectory

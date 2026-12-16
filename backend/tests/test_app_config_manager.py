@@ -430,21 +430,6 @@ class TestSingletonAccessorContract:
         ]
         assert offenders == [], f"use AppConfigManager.instance(): {offenders}"
 
-    def test_persist_workspace_path_writes_through_singleton(
-        self, tmp_config: Path, monkeypatch
-    ):
-        from core.initialization_manager import InitializationManager
-
-        mgr = AppConfigManager(config_path=tmp_config)
-        mgr.load()
-        monkeypatch.setattr(AppConfigManager, "_instance", mgr)
-
-        InitializationManager._persist_workspace_path("/tmp/ws-under-test")
-
-        assert mgr.get("workspace_path") == "/tmp/ws-under-test"
-        on_disk = json.loads(tmp_config.read_text(encoding="utf-8"))
-        assert on_disk["workspace_path"] == "/tmp/ws-under-test"
-
 
 # ---------------------------------------------------------------------------
 # Corruption handling — PRESERVE, never destroy (STEERING #20)

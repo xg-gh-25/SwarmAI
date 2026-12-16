@@ -8,8 +8,9 @@ workspace. The file is read once, before the turn's entry, through directory des
 opened without following a link and only as a regular file, into a temporary file of the
 record; it is sealed from there after the turn's entry. Not sealed: a path outside the
 workspace, under ``Hive/`` (repositories come back as bundles, the record and inbox live
-there), a secret path, a link, a file over ``hive_records.MAX_BYTES["file"]`` (never cut),
-a file that is gone. Each listed file not sealed is named with its reason (one of
+there), a secret path, a link, a file larger than what the host keeps of a run
+(``hive_records.MAX_KEPT_BYTES``: ``too_large``, never cut), a file that is gone.
+Each listed file not sealed is named with its reason (one of
 ``NOT_SEALED``) and, when known, its ``path`` in the turn entry's ``not_sealed`` list,
 which a host before it ignores. A file read but then not sealed (sealing it failed after
 the turn's entry) has no reason: it holds the run like any file not heard of.
@@ -299,14 +300,14 @@ def _place_one(ws: Path, row: dict, src: Path, rel: str) -> str:
     if not safe_rel(rel):
         raise ValueError("not a path that comes back")
     root, folder = destination(ws, row)
-    data = src.read_bytes()
     pfd = os.open(str(root.parent), brain_sync._DIR_FLAGS)
     try:
         rfd = brain_sync._open_dir(pfd, root.name, create=False)
     finally:
         os.close(pfd)
     try:
-        brain_sync._write(rfd, f"{folder}/{rel}", data)
+        with open(src, "rb") as data:            # streamed: a deliverable may be large
+            brain_sync._write(rfd, f"{folder}/{rel}", data)
     finally:
         os.close(rfd)
     return str((root / folder / rel).relative_to(ws))
@@ -408,7 +409,8 @@ def note_not_sealed(record_dir: Path) -> dict[str, dict]:
     """Keep the reasons the kept turn entries not read yet give for their listed files not
     sealed: ``not-sealed.json`` = ``{through: the last seq read, why: {listed: {why, seq,
     path?}}}``, ``seq`` the turn entry's, a later turn's reason replacing an earlier one's.
-    A turn kept without its bytes (over the record's budget) gives none; one whose body
+    A file kept without its bytes (over the record's budget) gives ``too_large`` for its
+    listed path; a turn kept without its bytes gives none; one whose body
     cannot be read stops the reading there, so the next pull reads it again. Written
     under the record's lock; never raises."""
     from core import hive_records
@@ -419,7 +421,12 @@ def note_not_sealed(record_dir: Path) -> dict[str, dict]:
             new = [e for e in hive_records._read_manifest(d) if e["seq"] > through]
             read_to = through
             for e in new:
-                if e.get("kind") == "turn" and not e.get("skipped"):
+                if e.get("kind") == "file" and e.get("skipped") and isinstance(e.get("listed"), str):
+                    # kept without its bytes (over what the host keeps of a run): the
+                    # listed file did not come, and says so
+                    why[e["listed"]] = {"why": "too_large", "seq": e["seq"],
+                                        **({"path": e["path"]} if isinstance(e.get("path"), str) else {})}
+                elif e.get("kind") == "turn" and not e.get("skipped"):
                     p = hive_records._entry_path(d, e)
                     try:
                         body = json.loads(p.read_text(encoding="utf-8")) if p is not None else None
@@ -458,7 +465,7 @@ def not_sealed(dispatch_id: str) -> dict[str, str]:
         return {}
     came: dict[str, int] = {}                    # listed or path -> newest file entry's seq
     for e in hive_records._read_manifest(d):
-        if e.get("kind") == "file":
+        if e.get("kind") == "file" and not e.get("skipped"):   # a skipped one brought no bytes
             for k in (e.get("listed"), e.get("path")):
                 if isinstance(k, str):
                     came[k] = max(came.get(k, 0), e["seq"])

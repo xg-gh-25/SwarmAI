@@ -6,23 +6,14 @@ multi-store RecallEngine) are actually wired into production hooks.
 import sqlite3
 from unittest.mock import patch
 
-import pytest
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
 
 
 def _make_conn():
-    """In-memory sqlite-vec connection."""
-    conn = sqlite3.connect(":memory:")
-    try:
-        import sqlite_vec
-        conn.enable_load_extension(True)
-        sqlite_vec.load(conn)
-        conn.enable_load_extension(False)
-    except (ImportError, AttributeError):
-        pytest.skip("sqlite-vec not installed")
-    return conn
+    """In-memory SQLite connection."""
+    return sqlite3.connect(":memory:")
 
 
 # ── W1: transcript indexing is gone (schema v13) ─────────────────────
@@ -95,19 +86,3 @@ class TestW2TemporalWeightInScoring:
 
 
 # ── W4: memory_health uses mark_entry_superseded ─────────────────────
-
-
-# ── W5: prompt_builder RecallEngine gets additional_stores ───────────
-
-
-class TestW5RecallFallbackStores:
-    """The legacy fallback recall reads the library only: no transcript store, and
-    no MemoryRecallStore (it read a memory_entries table nothing writes; design
-    2026-10-26 D4 -- live MEMORY is the unified path's context_files leg)."""
-
-    def test_recall_for_query_has_no_dead_stores(self):
-        import inspect
-        from core.session_router import _recall_for_query
-        source = inspect.getsource(_recall_for_query)
-        assert "TranscriptStore" not in source and "transcript_indexer" not in source
-        assert "memory_recall_store" not in source

@@ -829,8 +829,7 @@ LEAK_RESTART_KIND_PREFIX = "kind=prefix"
 # - prefix form: word, optional colon/comma, then a CJK char or an UPPERCASE
 #   ASCII letter (English prose starts a sentence with "Count", not "count X");
 # - bare form: the word alone on its line.
-# The word list is the single source shared with
-# scripts/tool_call_glitch_metrics.py; add a new word here when the metric shows one.
+# Add a new word here when a new glitch word shows up.
 GLITCH_WORDS = ("count", "court", "core", "card", "care", "call", "coute")
 _GLITCH_ALT = "|".join(GLITCH_WORDS)
 _GLITCH_PREFIX_RE = re.compile(

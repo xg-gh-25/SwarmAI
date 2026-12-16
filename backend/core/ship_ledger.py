@@ -60,7 +60,6 @@ pushed shas (part C).
 
 Public (parts C and D of the design build on these; the shapes are the contract):
 
-- ``read_landings(repo, branch) -> list[Landing]``
 - ``refresh(repo, branch) -> Ledger``; ``load(repo) -> Ledger``; ``ledger_path(repo)``
 - ``record_push(repo, sha, at, branch=None)``, ``record_ci(repo, sha, runs, state,
   branch=None)`` (``branch``: only that branch's landings),
@@ -75,7 +74,6 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   returns the written Ledger; ``count(repo, landing_id, kind,
   add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
 - ``landings_in_range(ledger, last_green_sha, red_sha)``,
-  ``owners_of_range(ledger, last_green_sha, red_sha) -> list[owner]``,
   ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``,
   ``on_branch(repo, branch, landings)`` (those the local branch still holds)
 - ``repo_key(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
@@ -149,7 +147,7 @@ class Landing(TypedDict, total=False):
     owner: Owner
     at: int              # the reflog entry's time (unix seconds)
     reflog: str          # the reflog message (capped)
-    # the ledger's own fields (refresh adds them; read_landings does not)
+    # the ledger's own fields (refresh adds them)
     state: str           # STATES
     why: Optional[str]
     on_remote: bool      # refs/remotes/origin/<branch> was seen to contain ``new``
@@ -333,19 +331,6 @@ def _landing(repo: Path, branch: str, entry: "tuple[str, str, int, str]") -> Opt
     return {"id": _landing_id(branch, old, new, at, msg), "branch": branch, "onto": old, "new": new,
             "shas": [c[0] for c in reversed(commits)], "owner": _owner(msg, commits),
             "at": at, "reflog": msg[:MAX_REFLOG_CHARS]}
-
-
-def read_landings(repo: "str | Path", branch: str) -> "list[Landing]":
-    """Every landing on *branch* its reflog still holds, oldest first:
-    ``{id, branch, onto, new, shas, owner, at, reflog}``. Local git reads only."""
-    repo = _real(repo)
-    _check_branch(branch)
-    out = []
-    for entry in _entries(repo, branch):
-        lg = _landing(repo, branch, entry)
-        if lg is not None:
-            out.append(lg)
-    return out
 
 
 # ── the ledger file ─────────────────────────────────────────────────────────
@@ -786,7 +771,7 @@ def record_ci(repo: "str | Path", sha: str, runs: "list[dict]", state: str,
     §3 "Shipped"; a later success ships the earlier landings it contains), so a landing
     above a hold that reached it is shipped too. Keeping a hold and what is above it off
     the remote is the push's floor (design §5.2), not this record's. Any other state
-    changes no landing's state (who owns a red is ``owners_of_range``'s question)."""
+    changes no landing's state (who owns a red is ``landings_in_range``'s question)."""
     if state not in CI_STATES:
         raise LedgerError(f"CI state {str(state)[:20]!r} is not one of {', '.join(CI_STATES)}")
     if not isinstance(sha, str) or not _SHA.fullmatch(sha):
@@ -995,11 +980,6 @@ def landings_in_range(ledger: dict, last_green_sha: Optional[str], red_sha: str)
         args.append(f"^{last_green_sha}")
     rng = set(_git(repo, *args, "--")[1].split())
     return [lg for lg in ledger["landings"] if any(s in rng for s in lg.get("shas") or ())]
-
-
-def owners_of_range(ledger: dict, last_green_sha: Optional[str], red_sha: str) -> "list[Owner]":
-    """The owner of each landing in ``(last_green, red]``, oldest first (one per landing)."""
-    return [lg["owner"] for lg in landings_in_range(ledger, last_green_sha, red_sha)]
 
 
 def steward_for(ledger: dict, red_range_owners: "list[Owner]",

@@ -247,7 +247,6 @@ hiddenimports += [
 hiddenimports += ['psutil']
 hiddenimports += collect_submodules('slack_bolt')
 hiddenimports += collect_submodules('slack_sdk')
-hiddenimports += ['sqlite_vec']  # Vector search extension (try/except import in vec_db.py)
 hiddenimports += collect_submodules('amazon_transcribe')  # Voice transcription (Transcribe Streaming)
 hiddenimports += collect_submodules('awscrt')  # AWS Common Runtime (native C extensions)
 hiddenimports += ['tree_sitter', 'tree_sitter._binding']  # Code Intelligence AST parsing (native C extension)
@@ -280,7 +279,6 @@ hiddenimports += sorted(_m.name for _m in _pkgutil.iter_modules() if _m.name.end
 datas = []
 datas += collect_data_files('claude_agent_sdk')
 datas += collect_data_files('certifi')
-datas += collect_data_files('sqlite_vec')  # vec0.dylib native extension for vector search
 datas += collect_data_files('awscrt')  # AWS CRT native libraries (.dylib/.so)
 for _m in SKILL_PY_DEPS:  # e.g. python-pptx's default template, markitdown's resources
     datas += collect_data_files(_m)

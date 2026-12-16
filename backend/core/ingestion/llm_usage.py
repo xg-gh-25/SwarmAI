@@ -5,7 +5,6 @@
 - ``record(usage)`` adds one call's ``input_tokens`` / ``output_tokens`` to
   ``ingestion_llm_usage`` under the current source ("-" when none is set). Fail-open:
   a failed write is logged and never fails the judge or extractor.
-- ``totals()`` sums every recorded call (the rehearsal replay's budget reads it).
 
 Calls run outside any worker transaction (judging and extraction never hold the
 ingestion write lock), so the short write here does not wait on the caller.
@@ -65,17 +64,3 @@ def record(usage: dict[str, Any]) -> None:
             conn.close()
     except Exception:
         logger.warning("CDF LLM usage not recorded (source=%s)", current_source(), exc_info=True)
-
-
-def totals() -> dict[str, int]:
-    """Sum of every recorded call: ``calls``, ``input_tokens``, ``output_tokens``."""
-    from .api import connect_rw
-    conn = connect_rw()
-    try:
-        row = conn.execute(
-            """SELECT COALESCE(SUM(calls),0), COALESCE(SUM(input_tokens),0),
-                      COALESCE(SUM(output_tokens),0) FROM ingestion_llm_usage"""
-        ).fetchone()
-    finally:
-        conn.close()
-    return {"calls": int(row[0]), "input_tokens": int(row[1]), "output_tokens": int(row[2])}

@@ -130,7 +130,6 @@ def test_library_leg_never_creates_an_index(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     from core import vec_db
     monkeypatch.setattr(vec_db, "_DEFAULT_DB_PATH", tmp_path / "data" / "data.db")
-    monkeypatch.setattr(vec_db, "_singleton_conn", None, raising=False)
     assert rk._library_leg("quokka feeder midnight") == []
     assert not (tmp_path / "data" / "data.db").exists()
 

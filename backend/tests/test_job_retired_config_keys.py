@@ -50,7 +50,6 @@ def test_auth_failure_runs_no_fallback_script():
                             status="auth_failed", summary="MCP auth expired", duration_seconds=1)
     with patch("jobs.executor._handle_agent_task", return_value=auth_failed), \
          patch("jobs.executor._handle_script") as script, \
-         patch("jobs.executor._check_daily_agent_limit", return_value=None), \
          patch("jobs.executor._check_spawn_ram_budget", return_value=None), \
          patch("jobs.executor._update_job_state"), \
          patch("jobs.executor.send_post_job_notification"):

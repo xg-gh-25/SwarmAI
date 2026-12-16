@@ -75,6 +75,8 @@ SECRET_KEYS: frozenset[str] = frozenset({
 })
 
 DEFAULT_CONFIG: dict[str, Any] = {
+    # Always true: chat runs on Bedrock, and no backend code reads it. It stays a key only
+    # because the desktop reads it from GET /api/settings (AgentFormModal's Bedrock note).
     "use_bedrock": True,
     "aws_region": "us-east-1",
     # All three DERIVE from model_registry (the single authority) — never
@@ -90,10 +92,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bedrock_model_map": default_bedrock_model_map(),
     "thinking_mode": "adaptive",       # "adaptive" | "enabled" | "disabled"
     "thinking_effort": "high",         # "low" | "medium" | "high" | "xhigh" | "max"
-    # Route desktop Bedrock sessions through the loopback thinking-display shim
-    # (core/bedrock_thinking_gateway.py). Turn off once the CLI sends `display`.
-    "bedrock_thinking_gateway": True,
-    "anthropic_base_url": None,
     # Persisted, non-secret. The active auth method chosen at setup, so error
     # remediation (CredentialBanner + spawn pre-flight) can be method-aware:
     # use_bedrock alone can't distinguish "ada" from "sso" (both are Bedrock).
@@ -132,15 +130,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # did not. Short name; resolved to a Bedrock ID via bedrock_model_map /
     # the registry, never passed raw to converse().
     "eval_judge_model": DEFAULT_JUDGE_MODEL,
-    # Chat steer (design 2026-10-24-chat-steer): a message sent while a turn
-    # streams is written into the running turn instead of queued. On by default
-    # (XG 2026-10-26: no way back, problems are fixed forward).
-    "steer_busy_send": True,
-    # Swarm Out intake (design 2026-10-30-dispatch-center §2.2): host patterns (fnmatch,
-    # e.g. "*.corp.example.com") a Hive cannot reach. A task whose Brain binds a repository
-    # cloned from one is refused before anything is sent (an address in the task text is
-    # not judged by its name). The user's own list; the product ships none.
-    "swarm_out_private_hosts": [],
     # In-place markers (core/run_worktree.repo_for_write): repositories a pipeline run edits
     # in place instead of in a run worktree, recognized by their layout, for a repository
     # that cannot commit [worktree] isolate = false to its own .swarmai/pipeline.toml (a
@@ -171,20 +160,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The account row Elastic Workers uses when several AWS accounts are connected in the
     # old mode; only the person's PUT /api/hive/elastic/standby writes it. Empty = none chosen.
     "hive_elastic_account": "",
-    "evolution": {
-        "enabled": True,
-        "max_retries": 3,
-        "verification_timeout_seconds": 120,
-        "auto_approve_skills": False,
-        "auto_approve_scripts": False,
-        "auto_approve_installs": False,
-        "proactive_enabled": True,
-        "stuck_detection_enabled": True,
-        "max_triggers_per_session": 3,
-        "same_type_cooldown_seconds": 60,
-        "max_active_entries": 30,
-        "deprecation_days": 30,
-    },
 }
 
 

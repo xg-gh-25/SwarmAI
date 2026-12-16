@@ -1,8 +1,8 @@
 """Forward-compatible schema migrations for ``.project.json`` metadata.
 
 This module keeps all migration logic isolated from the workspace manager
-so that each version-step function can be independently tested.  Migrations
-are registered via a decorator and chained automatically when the running
+so that each version-step function can be independently tested.  Migration
+steps are entries of ``MIGRATION_REGISTRY``, chained automatically when the running
 application encounters a ``.project.json`` whose ``schema_version`` is older
 than ``CURRENT_SCHEMA_VERSION``.
 
@@ -10,7 +10,6 @@ Key public symbols:
 
 - ``CURRENT_SCHEMA_VERSION``   — The version the running app expects
 - ``MIGRATION_REGISTRY``       — OrderedDict of ``(from, to) → fn`` steps
-- ``register_migration``       — Decorator to register a new step
 - ``migrate_if_needed``        — Entry point: brings any older dict up to date
 - ``get_migration_chain``      — Introspection helper for planned migrations
 - ``compare_versions``         — Semver comparison returning -1, 0, or 1
@@ -70,35 +69,6 @@ def compare_versions(a: str, b: str) -> int:
     if ta > tb:
         return 1
     return 0
-
-
-def register_migration(from_ver: str, to_ver: str) -> Callable:
-    """Decorator to register a schema migration step.
-
-    The decorated function must accept a ``dict`` (the raw metadata) and
-    return a new ``dict`` with the migration applied.  It should be a pure
-    function — no side effects.
-
-    Example::
-
-        @register_migration("1.0.0", "1.1.0")
-        def _migrate_1_0_0_to_1_1_0(data: dict) -> dict:
-            data = {**data}
-            data.setdefault("new_field", "default_value")
-            data["schema_version"] = "1.1.0"
-            return data
-    """
-    # Validate version ordering
-    if compare_versions(from_ver, to_ver) >= 0:
-        raise ValueError(
-            f"Migration from_ver ({from_ver}) must be less than to_ver ({to_ver})"
-        )
-
-    def decorator(fn: Callable[[dict], dict]) -> Callable[[dict], dict]:
-        MIGRATION_REGISTRY[(from_ver, to_ver)] = fn
-        return fn
-
-    return decorator
 
 
 def get_migration_chain(

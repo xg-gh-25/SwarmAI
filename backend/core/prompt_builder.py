@@ -19,11 +19,9 @@ Key public symbols:
 - ``resolve_model()``            — Model ID with Bedrock conversion
 - ``resolve_allowed_tools()``    — Allowed tool list from agent config
 - ``build_mcp_config()``         — MCP server dict + disallowed tools
-- ``merge_user_local_mcp_servers()`` — Merge user-local MCP servers (deprecated, no-op)
 - ``inject_channel_mcp()``       — Channel-specific MCP injection
 - ``build_sandbox_config()``     — Sandbox settings from config.json
 - ``additional_dirs()``          — CLI add_dirs: the app data dir + configured paths
-- ``compute_watchdog_timeout()`` — Dynamic timeout from session metrics
 - ``build_context_warning()``    — Context window warning event
 - ``get_model_context_window()`` — Context window size for a model
 - ``sum_usage_input_tokens()``   — Sum all input token fields (static)
@@ -258,8 +256,8 @@ AUTOCOMPACT_TRIGGER_FRACTION = 0.75
 AUTOCOMPACT_TRIGGER_FLOOR = 128_000
 # CLI-internal gap between autoCompactWindow and the threshold it yields (measured).
 AUTOCOMPACT_CLI_BUFFER = 33_000
-# Channel (unattended Slack) sessions trigger at a fixed 400K, paired with
-# max_turns=100 — an unattended-safety line, not a window fraction.
+# Channel (unattended Slack) sessions trigger at a fixed 400K — an
+# unattended-safety line, not a window fraction.
 CHANNEL_AUTOCOMPACT_TRIGGER = 400_000
 
 
@@ -823,12 +821,6 @@ class PromptBuilder:
     No subprocess lifecycle, routing, or hook logic.
     """
 
-    # ── Watchdog timeout parameters ────────────────────────────────
-    WATCHDOG_BASE_TIMEOUT: int = 180
-    WATCHDOG_SECONDS_PER_100K_TOKENS: int = 30
-    WATCHDOG_SECONDS_PER_TURN: int = 5
-    WATCHDOG_MAX_TIMEOUT: int = 600
-
     # ── Model context window sizes (tokens) for L0/L1 selection ───
     # DERIVED from model_registry — there is deliberately NO per-model table
     # here. A hardcoded ``{model: window}`` dict returned the 1M window for any
@@ -1083,23 +1075,6 @@ class PromptBuilder:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------
-    # merge_user_local_mcp_servers
-    # ------------------------------------------------------------------
-
-    def merge_user_local_mcp_servers(
-        self,
-        mcp_servers: dict,
-        disallowed_tools: list[str],
-        used_names: set,
-    ) -> None:
-        """Load user-local MCP servers.  DEPRECATED — kept for backward compat.
-
-        This method is a no-op.  User-local MCP servers are now managed
-        entirely through the two-layer file system in ``.claude/mcps/``.
-        """
-        pass
-
-    # ------------------------------------------------------------------
     # inject_channel_mcp
     # ------------------------------------------------------------------
 
@@ -1184,59 +1159,6 @@ class PromptBuilder:
         # SwarmAI's control files reach the sandbox as Edit deny rules (_chat_cli_settings).
         logger.info(f"Sandbox enabled: {sandbox_settings}")
         return sandbox_settings
-
-    # ------------------------------------------------------------------
-    # compute_watchdog_timeout
-    # ------------------------------------------------------------------
-
-    def compute_watchdog_timeout(
-        self,
-        session_id: Optional[str] = None,
-        input_tokens: int = 0,
-        user_turns: int = 0,
-    ) -> int:
-        """Compute a dynamic watchdog timeout based on session complexity.
-
-        Scales the base timeout by:
-        - Cached/input tokens: +30s per 100K tokens (heavy sessions need more time)
-        - User turns: +5s per turn (accumulated context grows with conversation)
-
-        Capped at ``WATCHDOG_MAX_TIMEOUT`` to prevent infinite waits.
-        Returns ``WATCHDOG_BASE_TIMEOUT`` when no session data is available.
-
-        Accepts metrics as explicit parameters (IO-at-boundaries) rather
-        than reading from internal state dicts.
-
-        Args:
-            session_id: Optional session ID (used only for logging).
-            input_tokens: Last known input token count for the session.
-            user_turns: Number of user turns in the session.
-
-        Returns:
-            Watchdog timeout in seconds, clamped to [base, max].
-        """
-        timeout = self.WATCHDOG_BASE_TIMEOUT
-
-        # Scale by input token count
-        if input_tokens > 0:
-            hundreds_of_k = input_tokens / 100_000
-            timeout += int(hundreds_of_k * self.WATCHDOG_SECONDS_PER_100K_TOKENS)
-
-        # Scale by conversation depth (user turns)
-        if user_turns > 0:
-            timeout += user_turns * self.WATCHDOG_SECONDS_PER_TURN
-
-        clamped = min(timeout, self.WATCHDOG_MAX_TIMEOUT)
-        if clamped != self.WATCHDOG_BASE_TIMEOUT:
-            logger.debug(
-                "Dynamic watchdog: %ds (base=%d, tokens=%d, turns=%d) for session %s",
-                clamped,
-                self.WATCHDOG_BASE_TIMEOUT,
-                input_tokens,
-                user_turns,
-                session_id[:8] if session_id else "?",
-            )
-        return clamped
 
     # ------------------------------------------------------------------
     # build_context_warning
@@ -2140,7 +2062,7 @@ class PromptBuilder:
         (open). Do not add ``display`` here — it is a dead write. Desktop Bedrock
         sessions get the summary through the loopback gateway instead, which adds
         ``display`` to the request after the CLI strips it
-        (core/bedrock_thinking_gateway.py, switch ``bedrock_thinking_gateway``).
+        (core/bedrock_thinking_gateway.py).
         (Also keeps PIT59 satisfied: no unknown subfield for older SDKs to drop.)
         """
         # Defensive: config is contractually an AppConfigManager (always
@@ -2182,9 +2104,9 @@ class PromptBuilder:
         "disabled" that an opus>=5 model runs as adaptive still gets its effort.
 
         ``channel_context`` is accepted for call-site symmetry with
-        :meth:`_build_thinking_config`. Effort stays meaningful for channel
-        sessions: they force *adaptive* (not disabled), so thinking can still
-        occur and a depth level still applies. Only a globally ``disabled``
+        :meth:`_build_thinking_config`. A channel session gets the same effort as
+        every other session: it forces *adaptive* (not disabled), so thinking can
+        still occur and the configured depth applies. Only a globally ``disabled``
         mode yields ``None`` — and that short-circuit fires for desktop and
         channel alike, since disabled is a hard kill the channel cannot undo.
         """
@@ -2207,10 +2129,6 @@ class PromptBuilder:
             logger.warning(
                 "Invalid thinking_effort %r — falling back to 'high'", effort
             )
-            return "high"
-
-        # Channel sessions cap at "high" for cost/latency — desktop uses full config.
-        if channel_context is not None and effort in ("xhigh", "max"):
             return "high"
 
         return effort
@@ -2319,8 +2237,7 @@ class PromptBuilder:
           as adaptive is NOT disabled) — no thinking, no display.
         - ``None`` for channel sessions — zero-streaming human-like delivery
           (the thinking summary is never rendered to Slack), and channels
-          already force adaptive + cap effort. Mirrors :meth:`_build_effort`'s
-          channel handling.
+          already force adaptive.
 
         ``channel_context`` is accepted for call-site symmetry with
         :meth:`_build_thinking_config` and :meth:`_build_effort`.
@@ -2345,8 +2262,8 @@ class PromptBuilder:
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
-    # Knowledge Recall (Layer 6) — moved to session_router._recall_for_query()
-    # Post-first-message injection via _maybe_inject_recall() in session_router.py
+    # Knowledge Recall (Layer 6) — moved to session_router: per-turn injection via
+    # _maybe_inject_recall() (the unified recall_all path)
     # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------
@@ -2425,7 +2342,7 @@ class PromptBuilder:
         # Compaction SUMMARIZES earlier context and CONTINUES the turn; it never
         # truncates in-flight work, so this is a trigger line, not a cost cap
         # (STEERING #2). Desktop triggers at 75% of the window (XG 2026-10-14);
-        # channel at a fixed 400K (unattended-safety line, with max_turns=100).
+        # channel at a fixed 400K (unattended-safety line).
         #
         # History: this used to be passed as `task_budget`, which turned out NOT to
         # move the CLI threshold at all (measured 2026-10-17: still 967K on a 1M
@@ -2506,7 +2423,7 @@ class PromptBuilder:
         desktop session. Reads the configuration and the AWS account record: call it off
         the event loop."""
         from .bedrock_thinking_gateway import gateway_env_for_session
-        from .initialization_manager import initialization_manager
+        from config import get_swarmws
 
         model = self.resolve_model({})
         rule_model = (self._config.get("default_model") if self._config is not None
@@ -2517,7 +2434,7 @@ class PromptBuilder:
             "model": model,
             "settings": json.dumps(self._chat_cli_settings(model, None)),
             "setting_sources": ["project"],
-            "cwd": initialization_manager.get_cached_workspace_path(),
+            "cwd": str(get_swarmws()),
             "cli_path": None,
             "env": gateway_env_for_session(self._config, channel_context=None,
                                            thinking_display=display),
@@ -2571,7 +2488,7 @@ class PromptBuilder:
         from .security_hooks import create_file_access_permission_handler
         from .hook_builder import build_hooks
         from .permission_manager import permission_manager as _pm
-        from .initialization_manager import initialization_manager
+        from config import get_swarmws
 
         logger.debug(f"agent_config:{agent_config}")
 
@@ -2589,7 +2506,7 @@ class PromptBuilder:
             if tier != "owner":
                 sender_id = sender.get("external_id", "anonymous")
                 _channel_sender_dir = str(
-                    Path(initialization_manager.get_cached_workspace_path())
+                    get_swarmws()
                     / "channel_files"
                     / sender_id
                 )
@@ -2608,7 +2525,7 @@ class PromptBuilder:
         )
 
         # 3. Resolve working directory and file access
-        working_directory = initialization_manager.get_cached_workspace_path()
+        working_directory = str(get_swarmws())
 
         # setting_sources tells Claude SDK where to discover skills/config.
         # "project" means: look in {cwd}/.claude/ subdirectory for skills.
@@ -2764,7 +2681,7 @@ class PromptBuilder:
 
         # Assemble final options
         permission_mode = agent_config.get("permission_mode", "bypassPermissions")
-        max_buffer_size = int(os.environ.get("MAX_BUFFER_SIZE", 10 * 1024 * 1024))
+        max_buffer_size = 10 * 1024 * 1024
 
         # Build add_dirs: the app data dir, always, then sandbox_additional_write_paths.
         add_dirs = additional_dirs(self._config) if not _restricted else []
@@ -2863,26 +2780,21 @@ class PromptBuilder:
         # stops the turn — causing "Interrupted" in the UI mid-pipeline. (The
         # CLI then waits for the next message; it does not exit.)
         #
-        # FIX: Explicit DESKTOP_MAX_TURNS for desktop, CHANNEL_MAX_TURNS for
-        # channels (values + why in session_healing.py). The CLI counts model
-        # calls within ONE user message; the ceiling is a runaway guard only.
+        # FIX: an explicit DEFAULT_MAX_TURNS for every session, channels too
+        # (value + why in session_healing.py). The CLI counts model calls within
+        # ONE user message; the ceiling is a runaway guard only.
         #
         # Safety: max_turns is an INDEPENDENT runaway cap, orthogonal to the
         # autocompact trigger (75% window desktop / 400K channel — NOT a cost
         # cap; see the autocompact block below). The user can always press Stop
         # for true runaway scenarios.
-        from .session_healing import CHANNEL_MAX_TURNS, DESKTOP_MAX_TURNS
+        from .session_healing import DEFAULT_MAX_TURNS
 
         max_turns = agent_config.get("max_turns") or None
-        if channel_context and (max_turns is None or max_turns > CHANNEL_MAX_TURNS):
-            # Channel: generous limit for skill execution (was 15, too small).
-            # Channel's real safety comes from its 400K autocompact line, not turn count.
-            # 100 covers all skills (max observed: ~60 turns for complex research).
-            max_turns = CHANNEL_MAX_TURNS
-        elif not channel_context and max_turns is None:
-            # Desktop: override CLI default (100). A long autonomous message can
-            # make hundreds of model calls; autocompact keeps it in the window.
-            max_turns = DESKTOP_MAX_TURNS
+        if max_turns is None:
+            # Override the CLI default (100). A long autonomous message can make
+            # hundreds of model calls; autocompact keeps it in the window.
+            max_turns = DEFAULT_MAX_TURNS
 
         cli_settings = self._chat_cli_settings(
             model, channel_context, _restricted,
@@ -3000,12 +2912,12 @@ class PromptBuilder:
             Sorted list of absolute file paths, read-only-granted. Empty if no
             project is shareable or on any failure.
         """
-        from .initialization_manager import initialization_manager
+        from config import get_swarmws
 
         def _scan() -> list[str]:
             paths: list[str] = []
             try:
-                ws = initialization_manager.get_cached_workspace_path()
+                ws = str(get_swarmws())
                 projects_dir = Path(ws) / "Projects"
                 if not projects_dir.is_dir():
                     return []

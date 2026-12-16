@@ -16,9 +16,9 @@ def folder(client):
     """A "work in a folder" root. base_path must sit inside the workspace (403
     otherwise, routers/workspace.get_workspace_root, 804abf96), so use a
     subdirectory of the test's workspace rather than an arbitrary folder."""
-    from core.initialization_manager import initialization_manager
+    from config import get_swarmws
 
-    d = Path(initialization_manager.get_cached_workspace_path()) / "agent-meta-folder"
+    d = get_swarmws() / "agent-meta-folder"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

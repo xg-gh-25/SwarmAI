@@ -119,8 +119,8 @@ mkdir -p "${STAGING}"
 # The backend files that ship are the ones the repo ships — the same rule the desktop
 # installer uses (backend/scripts/shipped_skills.py): git-tracked plus untracked-but-not-
 # ignored, node_modules/__pycache__ always skipped. Walking the directory instead put the
-# checkout's gitignored files on every Hive: backend/.env (a placeholder JWT secret that
-# stopped the per-boot random one), a stray data.db, test-leak junk, the s_internal-*
+# checkout's gitignored files on every Hive: backend/.env (the dev checkout's own
+# settings), a stray data.db, test-leak junk, the s_internal-*
 # skills and templates/ddd-gates (internal-only), and node_modules installed on macOS
 # (darwin-only native binaries that cannot run on linux-arm64). A failing git ls-files
 # aborts the build (set -e) rather than falling back to the walk.

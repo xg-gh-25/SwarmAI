@@ -52,7 +52,7 @@ Bash, like any of the owner's own commands, is not bounded by these rules, and n
 edit of ``config.json``, the one place that names the directory.
 
 Public: ``CONFIG_KEY``, ``MANIFEST``, ``ToolkitError``, ``Manifest``, ``toolkit_dir()``,
-``installed()``, ``profiles_dir()``, ``skills_dir()``, ``gates_dir()``, ``terms_file()``,
+``installed()``, ``profiles_dir()``, ``skills_dir()``, ``gates_dir()``,
 ``manifest()``, ``gate_source(name)``, ``is_internal_skill(name)``.
 """
 from __future__ import annotations
@@ -137,10 +137,6 @@ def skills_dir() -> Path:
 
 def gates_dir() -> Path:
     return toolkit_dir() / "gates"
-
-
-def terms_file() -> Path:
-    return toolkit_dir() / "terms.txt"
 
 
 def _names(table: dict, key: str, rule: re.Pattern[str], what: str) -> tuple[str, ...]:

@@ -394,10 +394,6 @@ class CliStreamReader:
             self._steers[uuid] = ts
         return ts
 
-    def next_steer(self) -> Optional[TurnStream]:
-        """The earliest-written steer claim the CLI has not read yet, or None."""
-        return next((ts for ts in self._claims.values() if ts.kind == "steer"), None)
-
     def take_steer(self) -> Optional[TurnStream]:
         """Hand the running turn the earliest steer whose stream nobody reads yet:
         still waiting, or already its own round (this reader can be ahead of the

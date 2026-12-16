@@ -122,9 +122,6 @@ class RelayManager:
     def state_entries(self) -> dict[str, dict[str, Any]]:
         return {sid: e for sid in list(self._relays) if (e := self.state_entry(sid)) is not None}
 
-    def is_relayed(self, sid: str) -> bool:
-        return sid in self._relays
-
     # ── lifecycle ──────────────────────────────────────────────────────
     async def acquire(self, sid: str, client_id: str, inst: dict[str, Any]) -> dict[str, Any]:
         """Start (or join) the relay of ``sid`` for ``client_id``; returns the state entry.

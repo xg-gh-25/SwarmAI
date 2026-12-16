@@ -74,6 +74,7 @@ from .contracts_v2 import (
     SourceUnit,
     semantic_urls_have_credentials,
 )
+from .worker import _json_value
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,7 @@ def read_user_texts(unit: SourceUnit, row: Any) -> list[str] | None:
     import sqlite3
     from core import session_inputs
     ids = [a[len("event:"):] for a in unit.evidence if a.startswith("event:")]
-    envelope = _json(_get(row, "envelope"), {})
+    envelope = _json_value(_get(row, "envelope"), {})
     if str(_get(row, "source_v2", "")) == "S1":
         ids += [str(e) for e in envelope.get("source_event_ids") or envelope.get("event_ids") or []]
     if not ids:
@@ -215,17 +216,6 @@ def _get(row: Any, key: str, default: Any = None) -> Any:
         return getattr(row, key, default)
 
 
-def _json(value: Any, default: Any) -> Any:
-    if value is None:
-        return default
-    if isinstance(value, str):
-        try:
-            return json.loads(value)
-        except (TypeError, ValueError):
-            return default
-    return value
-
-
 def _unit_text(unit: SourceUnit) -> str:
     """Join complete semantic fields without clipping or rewriting their contents."""
     if isinstance(unit, CognitionUnit):
@@ -241,8 +231,8 @@ def _unit_text(unit: SourceUnit) -> str:
 
 
 def _resolved(row: Any) -> api_v2.ResolvedEvidence:
-    envelope = _json(_get(row, "envelope"), {})
-    roots = tuple(_json(_get(row, "evidence_root_ids"), envelope.get("root_ids", [])))
+    envelope = _json_value(_get(row, "envelope"), {})
+    roots = tuple(_json_value(_get(row, "evidence_root_ids"), envelope.get("root_ids", [])))
     lineage = tuple(envelope.get("lineage_root_ids", roots))
     # an envelope from before cdf-fixing-spec C1 holds one "tainted" (the read set's);
     # what the unit itself cites is then read from its lineage's current trust
@@ -382,7 +372,7 @@ def _event_key(unit: EventUnit, roots: tuple[str, ...]) -> str:
 
 def _root_rows(conn: sqlite3.Connection) -> dict[str, tuple[str, tuple[str, ...], str]]:
     rows = conn.execute("SELECT root_id,locator,parent_root_ids,trust FROM evidence_roots").fetchall()
-    return {str(row[0]): (str(row[1]), tuple(_json(row[2], [])), str(row[3])) for row in rows}
+    return {str(row[0]): (str(row[1]), tuple(_json_value(row[2], [])), str(row[3])) for row in rows}
 
 
 def _descends_from_target(root_id: str, target_anchor: str,
@@ -789,7 +779,7 @@ def requeue_missing_sections(workspace_root: Path | str, target_path: Path | str
         conn.close()
     keys: list[str] = []
     for row in rows:
-        value = _json(row[0], {})
+        value = _json_value(row[0], {})
         try:
             destination = DestinationV2.model_validate(value)
         except Exception as exc:
@@ -910,7 +900,7 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     root = Path(workspace_root)
     unit_id = str(_get(row, "unit_id") or f"{_get(row, 'id', 'unit')}.unit")
     vectors: list[dict[str, Any]] = []
-    payload = _json(_get(row, "payload"), {})
+    payload = _json_value(_get(row, "payload"), {})
     if isinstance(payload, dict) and payload.get("kind") == "gap":
         # a gap left in the inbox when the kind was retired (design 2026-11-30-cdf-gaps-
         # out-of-ddd §2.1): refused once, with its reason, never retried as a malformed
@@ -927,7 +917,7 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     # otherwise the unit's own scope=project:X. The project the session worked in is not
     # a declaration: it is the project of a project unit that names one that does not
     # exist.
-    snapshot = _json(_get(row, "project_snapshot"), {})
+    snapshot = _json_value(_get(row, "project_snapshot"), {})
     declared = _get(row, "project_hint") or snapshot_project(snapshot)
     session_project = snapshot.get("session_project") if isinstance(snapshot, dict) else None
     scope = getattr(unit, "scope", None) or ""

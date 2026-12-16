@@ -27,10 +27,8 @@ from core.caller_identity import ENV, HEADER, Caller
 
 async def _options(sid, tmp_path, monkeypatch):
     from unittest.mock import MagicMock
-    from core import initialization_manager as im
     from core.prompt_builder import PromptBuilder
-    monkeypatch.setattr(im.initialization_manager, "get_cached_workspace_path",
-                        lambda: str(tmp_path), raising=False)
+    monkeypatch.setenv("SWARMWS", str(tmp_path))
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
@@ -182,17 +180,6 @@ def test_ingestion_wake_sends_the_key(captured, monkeypatch, tmp_path):
     monkeypatch.delenv(ENV)
     wake_mod.wake()
     assert len(captured) == 1
-
-
-def test_followups_migration_sends_the_key_only_to_this_machine(captured, monkeypatch):
-    from scripts import migrate_followups_to_todos as mig
-    monkeypatch.setattr(json, "load", lambda r: {})
-    cls = next(v for v in vars(mig).values()
-               if isinstance(v, type) and hasattr(v, "_call") and hasattr(v, "_caller"))
-    cls("http://127.0.0.1:18321")._call("GET", "/api/todos")
-    cls("https://elsewhere.example")._call("GET", "/api/todos")
-    assert _hdr(captured[0]) == "agent-key-xyz"
-    assert _hdr(captured[1]) is None
 
 
 def test_cli_without_a_key_sends_no_header(captured, monkeypatch):

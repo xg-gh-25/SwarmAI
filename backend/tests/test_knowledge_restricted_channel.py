@@ -64,10 +64,8 @@ def test_cli_rejects_abbreviated_options(monkeypatch):
 
 async def _options(channel_context, tmp_path, monkeypatch, *, enable_mcp=False, agent_config=None):
     from unittest.mock import MagicMock
-    from core import initialization_manager as im
     from core.prompt_builder import PromptBuilder
-    monkeypatch.setattr(im.initialization_manager, "get_cached_workspace_path",
-                        lambda: str(tmp_path), raising=False)
+    monkeypatch.setenv("SWARMWS", str(tmp_path))
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))

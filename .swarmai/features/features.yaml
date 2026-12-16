@@ -158,7 +158,6 @@ features:
     target: app
     owns:
       - backend/core/carriers/
-      - backend/core/expert_bench/
       - backend/core/feature_map/
       - backend/core/hive_agentcore.py
       - backend/core/hive_boot.py

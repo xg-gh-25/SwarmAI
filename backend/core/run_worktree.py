@@ -16,7 +16,7 @@ gate and the daemon sweep call it. Invariants:
 Key public symbols: ``WorktreeError``, ``wt_root``, ``wt_path``, ``branch_ref``,
 ``create``, ``validate``, ``change_tree``,
 ``untracked_new_files``, ``changed_paths``, ``sync``, ``landing_base``, ``land``, ``release``,
-``snapshot_to_ledger``, ``sweep``, ``purge_quarantine``, ``mark``, ``diff_since``, ``own_isolated_run``,
+``snapshot_to_ledger``, ``sweep``, ``purge_quarantine``, ``own_isolated_run``,
 ``own_isolated_runs``,
 ``run_for_path``, ``active_worktree_roots``, ``last_activity``.
 """
@@ -35,6 +35,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
+
+from core.worktree_base import _data_dir
 
 logger = logging.getLogger(__name__)
 
@@ -81,13 +83,6 @@ class WorktreeError(Exception):
 # ── locations ────────────────────────────────────────────────────────────────
 def _home() -> Path:
     return Path(os.path.realpath(os.path.expanduser("~")))
-
-
-def _data_dir() -> Path:
-    """The app data dir (``~/.swarm-ai``; $SWARM_DATA_DIR in tests and other installs),
-    so a test or a second install never sees this install's worktrees."""
-    from config import get_app_data_dir
-    return Path(os.path.realpath(str(get_app_data_dir())))
 
 
 def wt_root() -> Path:
@@ -1503,34 +1498,6 @@ def release(run_id: str, run_state: dict, mains: "dict[str, Path]", reason: str,
     from core.run_protocol import base_tree
     base_tree.remove(run_id)
     return results
-
-
-# ── goal-cycle anchors (§6.3) ────────────────────────────────────────────────
-_MARK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-
-
-def mark(run_id: str, entry: dict, main, name: str) -> str:
-    """Snapshot the current change set as ``refs/run/<run_id>/marks/<name>``."""
-    if not _MARK_RE.fullmatch(name or ""):
-        raise WorktreeError("bad_mark", f"invalid mark name {name!r}")
-    wt = validate(run_id, entry, main)
-    snap = _snapshot(wt, _rev(wt, "HEAD"), change_tree(wt, run_id), f"swarm: mark {name}")
-    _out(wt, "update-ref", f"refs/run/{run_id}/marks/{name}", snap)
-    return snap
-
-
-def diff_since(run_id: str, entry: dict, main, name: "str | None", stat: bool = False) -> str:
-    """Diff of the change set since mark *name* (None = since base)."""
-    wt = validate(run_id, entry, main)
-    if name is None:
-        start = entry["base"]
-    else:
-        if not _MARK_RE.fullmatch(name):
-            raise WorktreeError("bad_mark", f"invalid mark name {name!r}")
-        start = _rev(wt, f"refs/run/{run_id}/marks/{name}")
-    tree = change_tree(wt, run_id)
-    args = ["diff", "--no-renames"] + (["--stat"] if stat else ["--binary"])
-    return _out(wt, *args, start, tree, timeout=120)
 
 
 # ── run discovery ────────────────────────────────────────────────────────────

@@ -39,7 +39,7 @@ def test_publish_assigns_increasing_seq_per_session():
     assert a1["sessionId"] == "A" and a1["turnId"] == "t1"
     assert b1["turnClientId"] == "local-x-asst"
     assert "turnClientId" not in a1
-    assert hub.current_seq("A") == 2 and hub.current_seq("missing") == 0
+    assert hub._logs["A"].seq == 2 and "missing" not in hub._logs
 
 
 def test_publish_does_not_mutate_the_callers_event():
@@ -62,7 +62,7 @@ async def test_subscribe_hello_then_replay_after_cursor_then_live():
     live = await _take(sub, 2)
     assert [(e["sessionId"], e["eventSeq"]) for e in live] == [("A", 4), ("B", 1)]
     await sub.aclose()
-    assert hub.subscriber_count() == 0
+    assert len(hub._subs) == 0
 
 
 async def test_event_published_during_replay_is_not_duplicated():
@@ -152,7 +152,7 @@ async def test_overflowing_subscriber_is_closed_and_others_keep_receiving():
     hub.publish("A", _ev(6), turn_id="t1")
     assert (await _take(fast, 1))[0]["eventSeq"] == 6
     await fast.aclose()
-    assert hub.subscriber_count() == 0
+    assert len(hub._subs) == 0
 
 
 async def test_drop_session_frees_the_buffer_but_keeps_the_seq():

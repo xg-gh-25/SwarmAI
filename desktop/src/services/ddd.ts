@@ -432,17 +432,12 @@ export async function getBrainKnowledge(name: string, since: KnowledgeRange): Pr
 /** GET /ddd/brains/{name}/eval (core/brain_eval): is the Brain's knowledge healthy, and
  *  was it used. Keys are the backend's (snake_case). A rate below the minimum sample is
  *  null with its count; a store that could not be read is null, never 0. */
-export interface BrainEvalFlagged {
-  unit_id: string; dest: string; title: string; verdict: 'weak' | 'withdraw'; klass: string | null;
-  reason_en: string; reason_zh: string; by_person: boolean; rel: string; line: number;
-}
 export interface BrainEvalCited { id: string; head: string; rel: string; line: number }
 export interface BrainEvalReport {
   project: string; computed_at: string; window_days: number;
   health: {
     target: number; min_sample: number; rate: number | null; scored: number | null; since: string | null;
     counts: { useful: number; weak: number; withdraw: number } | null;
-    flagged: BrainEvalFlagged[]; flagged_total?: number;
     entries: number | null;
     duplicates: { groups: number; extra: number; shown: { head: string; places: { rel: string; line: number }[] }[] } | null;
   };

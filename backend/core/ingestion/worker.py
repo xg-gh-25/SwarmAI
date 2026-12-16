@@ -56,7 +56,7 @@ class Admission:
     llm: bool
 
 
-def ingestion_admission(lane: Lane, *, maintenance_floor: bool = False) -> Admission:
+def ingestion_admission(lane: Lane) -> Admission:
     """Return the memory-pressure × lane admission decision.
 
     A streaming chat does not hold any lane: the CPU the two shared was a quadratic
@@ -66,8 +66,6 @@ def ingestion_admission(lane: Lane, *, maintenance_floor: bool = False) -> Admis
     from core.resource_monitor import resource_monitor
 
     pressure = resource_monitor.system_memory().pressure_level
-    if maintenance_floor:
-        return Admission(True, False)
     if pressure in {"warning", "critical"} and lane != "immediate":
         return Admission(False, False)
     return Admission(True, True)
@@ -308,7 +306,7 @@ def _json_value(value: Any, default: Any) -> Any:
 
 
 def _row_dict(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
-    """Return a mutable row copy while tolerating pre-v2 test schemas."""
+    """Return a mutable row copy."""
     return dict(row)
 
 

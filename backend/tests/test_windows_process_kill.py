@@ -414,8 +414,7 @@ def test_new_session_children_are_never_killed_with_a_bare_killpg():
     os.killpg does not exist on Windows."""
     root = Path(__file__).resolve().parents[1]
     offenders = []
-    for rel in ("core/aws_detect.py", "core/project_agent_session.py",
-                "core/expert_bench/cases.py"):
+    for rel in ("core/aws_detect.py", "core/project_agent_session.py"):
         tree = ast.parse((root / rel).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)

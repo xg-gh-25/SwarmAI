@@ -18,14 +18,12 @@ import fcntl
 import re
 import threading
 import time
-from datetime import date
 from pathlib import Path
 
 import pytest
 
 from core.ddd_entry_lifecycle import format_memory_entry, parse_entries
 
-TODAY = date(2026, 10, 25)
 META_RE = re.compile(r"^\s*<!-- ref:\d+ \|")
 
 
@@ -99,13 +97,9 @@ def _id_blocks(text: str, prefix: str) -> dict[str, list[str]]:
 
 # ── Sweeps remove whole spans (S5, S7) and judge duplicates by one signature ─
 
-def _sweep(path: Path) -> str:
+def _duplicates(path: Path) -> list[str]:
     from core.ddd_entry_lifecycle import reclaim_duplicate_entries
-    reclaim_duplicate_entries(
-        path.read_text(encoding="utf-8"), TODAY, path.parent,
-        archive_name="MEMORY-archive-test.md", source_path=path
-    )
-    return path.read_text(encoding="utf-8")
+    return reclaim_duplicate_entries(path.read_text(encoding="utf-8")).candidates
 
 
 def _with_tail(etype, title, body, d, run_id=None, detail=None) -> str:
@@ -131,7 +125,7 @@ def test_same_entry_in_two_sections_is_kept(tmp_path, etype, sections):
     """Section-scoped: a deliberate cross-section repeat is not a duplicate."""
     e = _entry(etype, "Cross reference", "identical body text here", "2026-10-24")
     mem = _memory(tmp_path, {sections[0]: e, sections[1]: e})
-    assert _sweep(mem).count("Cross reference") == 2
+    assert _duplicates(mem) == []
 
 
 EVOLUTION_WITH_BLOCKS = """# EVOLUTION

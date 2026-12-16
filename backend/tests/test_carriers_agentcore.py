@@ -652,14 +652,10 @@ def _returned_repo(w, did):
     return repo, url, returned
 
 
-async def test_open_next_round_never_calls_the_old_session(world):
+async def test_the_next_round_never_calls_the_old_session(world):
     prev = await _open(world)
     repo, url, returned = _returned_repo(world, DID)
     row = {"dispatch_id": DID, "repos": [{"url": url, "ref": "main", "name": "demo"}], "rounds": [prev.to_row()]}
-    with pytest.raises(ac.AgentCoreError):                               # still open: into the same session
-        await world.carrier.open_next_round(row, "fix the typo")
-    assert len(world.data.invokes) == 1
-
     _close_in_s3(world, prev.run_ref)
     heads = []
 
@@ -671,7 +667,7 @@ async def test_open_next_round_never_calls_the_old_session(world):
         return httpx.Response(200, json={"bundle": hive_repo_inbox.bundle_rel(request.url.params["sha"]),
                                          "bytes": len(request.content)})
     world.handler = keep
-    h = await world.carrier.open_next_round(row, "fix the typo")
+    h = await world.carrier._open_next(row, prev, None)
     assert (h.round, h.run_ref) == (2, ac.session_id_for(DID, 2))
     assert world.data.invokes[-1]["runtimeSessionId"] == h.run_ref
     assert heads == [returned]                                          # the new round starts at the returned commit
@@ -705,7 +701,7 @@ async def test_a_corrections_deadline_records_the_new_rounds_steps_without_short
         given["t"] = timeout
         return real(self, session, runtime_arn, region, sid, payload, timeout, **kw)
     monkeypatch.setattr(ac.AgentCoreLocation, "_invoke", spy)
-    h = await world.carrier.open_next_round(row, "fix the typo", deadline=d)
+    h = await world.carrier._open_next(row, prev, d)
     assert h.round == 2
     assert ac.START_TIMEOUT_S - 5 < given["t"] <= ac.START_TIMEOUT_S      # the start's own window
     steps = [x["step"] for x in d.timings]
@@ -727,7 +723,7 @@ async def test_the_next_round_names_the_runs_own_start_as_its_base(world, monkey
     _close_in_s3(world, prev.run_ref)
     world.handler = lambda request: httpx.Response(200, json={
         "bundle": hive_repo_inbox.bundle_rel(request.url.params["sha"]), "bytes": len(request.content)})
-    h = await world.carrier.open_next_round(row, "fix the typo")
+    h = await world.carrier._open_next(row, prev, None)
     assert h.extra["repos"] == [{"url": url, "ref": "main", "sha": returned, "base": one, "name": "demo"}]
     assert swarm_out._new_round_work(row, h.extra["repos"]) == [
         {"url": url, "ref": "main", "sha": returned, "base": one, "name": "demo", "access": "write"}]

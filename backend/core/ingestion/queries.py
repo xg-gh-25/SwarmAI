@@ -3,7 +3,6 @@
 - ``flow_overview`` returns bounded unit-level audit counts.
 - ``list_items`` and ``item_detail`` expose recent candidates safely.
 - ``daily_stats`` and ``health`` expose aggregate history and health.
-- ``drain_access_log`` lets the ingestion worker persist queued detail reads.
 - ``brain_changes`` / ``brain_change_summary``: what was added, overridden, withdrawn
   (and the judge's unresolved conflicts) in the main cognition files, from the records.
 - ``general_subjects`` / ``read_general_subjects``: the subjects the General Brain
@@ -20,13 +19,11 @@
 """
 from __future__ import annotations
 
-from collections import deque
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
-import threading
 from typing import Any, Iterable
 
 from config import get_swarmws
@@ -35,8 +32,6 @@ from .api import connect_ro, ingestion_db_path
 
 _WINDOWS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 _MAX_FIELD_BYTES = 16 * 1024
-_ACCESS_LOG: deque[tuple[str, str, str]] = deque(maxlen=512)
-_ACCESS_LOCK = threading.Lock()
 
 
 def _utc_now() -> datetime:
@@ -324,26 +319,7 @@ def item_detail(item_id: str, workspace_root: Path | None = None,
               "detail_offset": offset, "has_more": has_more,
               "next_offset": offset + _MAX_FIELD_BYTES if has_more else None,
               "paged_fields": [page["path"] for page in pages]}
-    with _ACCESS_LOCK:
-        _ACCESS_LOG.append((_iso(_utc_now()), item_id, "dashboard"))
     return result
-
-
-def drain_access_log(conn: sqlite3.Connection) -> int:
-    """Persist queued detail reads on the worker's writable connection."""
-    with _ACCESS_LOCK:
-        rows = list(_ACCESS_LOG)
-        _ACCESS_LOG.clear()
-    if not rows:
-        return 0
-    try:
-        conn.executemany("INSERT INTO ingestion_access_log(at,item_id,actor) VALUES(?,?,?)", rows)
-    except Exception:
-        with _ACCESS_LOCK:
-            for row in rows[-_ACCESS_LOG.maxlen:]:
-                _ACCESS_LOG.append(row)
-        raise
-    return len(rows)
 
 
 def daily_stats(range: int = 30) -> dict[str, Any]:
@@ -624,11 +600,6 @@ def review_health(conn: sqlite3.Connection, since: str) -> dict[str, Any]:
       person: not one the agent made, not one undone).
     """
     by_type = {kind: {"reviews": 0, "units": 0, "invalid": 0} for kind in REVIEW_TYPES}
-    if not (_column_exists(conn, "extraction_attempts", "source")
-            and _column_exists(conn, "ingestion_inbox", "source_v2")):
-        # a pre-v2 database (only old fixtures): nothing to report
-        return {"by_type": by_type, "agent_self_written": 0, "agent_self_withdrawn": 0,
-                "agent_self_withdrawn_rate": None}
     for row in conn.execute("""SELECT evidence_range, units_emitted, units_invalid
                                FROM extraction_attempts WHERE source='S7' AND started_at>=?""",
                             (since,)):
@@ -763,14 +734,12 @@ def health() -> dict[str, Any]:
     with closing(connect_ro()) as conn:
         conn.row_factory = sqlite3.Row
         # a parked unit waits on purpose (for a section, for its Brain's setup): it is
-        # no backlog age; unknown_domain is the pre-v2 parked reason
+        # no backlog age
         from .contracts_v2 import PARKED_DEFER_REASONS
-        parked = ",".join(f"'{r}'" for r in sorted({"unknown_domain", *PARKED_DEFER_REASONS}))
+        parked = ",".join(f"'{r}'" for r in sorted(PARKED_DEFER_REASONS))
         oldest_expr = (
             "MIN(CASE WHEN u.state='deferred' AND u.defer_reason IN "
             f"({parked}) THEN NULL ELSE i.created_at END)"
-            if _column_exists(conn, "ingestion_units", "defer_reason")
-            else "MIN(i.created_at)"
         )
         backlog_rows = conn.execute(f"""SELECT i.lane, COUNT(*) count,
             {oldest_expr} oldest

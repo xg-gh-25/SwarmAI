@@ -1,7 +1,7 @@
 """Skill manifest loader — reads manifest.yaml for skill package metadata.
 
 Parses skill package descriptors and validates and provisions their dependencies.
-Used by skill_registry.py for tier classification. Dependency provisioning runs on
+Used by skill_manager.py for tier classification. Dependency provisioning runs on
 first use per skill.
 
 Key public symbols:

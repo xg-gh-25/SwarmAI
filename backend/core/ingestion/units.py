@@ -2,7 +2,6 @@
 
 - ``parse_units`` parses bullet, EVOLUTION, TIMELINE, link, and document units
   (``parse_text``: the same parser over a text, not a path).
-- ``layer_for`` is the closed layer table.
 - ``active_head`` follows only active ``supersedes`` edges.
 """
 from __future__ import annotations
@@ -18,7 +17,6 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from core.ddd_entry_lifecycle import (
-    MEMORY_SECTIONS,
     EntryMetadata,
     parse_entries,
 )
@@ -287,27 +285,6 @@ def _parse_content(content: str, file_path: Path, rel: str,
     title_match = re.search(r"^#\s+(.+?)\s*$", stripped, re.MULTILINE)
     title = title_match.group(1).strip() if title_match else file_path.stem
     return [_unit(rel, "", stripped, _Offsets(content), start, title, None, known)]
-
-
-def layer_for(target_section: str, entry_type: str) -> str:
-    """Return the one valid layer for a section/type combination."""
-    memory = MEMORY_SECTIONS.get(target_section)
-    if memory and memory["type"] == entry_type:
-        return str(memory["layer"])
-    if target_section in {"Corrections Captured", "Competence Learned"}:
-        if entry_type in {"correction", "guideline", "process", "model", "principle", "decision", "pitfall"}:
-            return "meta-cognitive"
-    ddd_sections = {
-        "Recent Decisions", "Vision", "What Makes It Different", "Strategic Priorities",
-        "Success Criteria", "Non-Goals", "Architecture", "Key Subsystems",
-        "Conventions", "Runtime Traps", "What Worked", "What Failed",
-        "What to Watch For", "Open Items",
-    }
-    if target_section in ddd_sections and entry_type in {
-        "guideline", "pitfall", "decision", "model", "process", "principle", "correction"
-    }:
-        return "domain"
-    raise ValueError("invalid_layer_combination")
 
 
 def active_head(anchor: str, relations: Sequence[Supersedes], *,

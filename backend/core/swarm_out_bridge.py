@@ -60,7 +60,6 @@ import contextlib
 import hashlib
 import json
 import logging
-import os
 import re
 import time
 import urllib.request
@@ -79,7 +78,7 @@ MAX_ANSWER_CHARS = 4000
 MAX_COMMAND_CHARS = 2000
 DECISIONS = frozenset({"approve", "deny"})
 _IMDS = "http://169.254.169.254"
-_BUCKET_FILE = Path(os.environ.get("SWARMAI_HIVE_BUCKET_FILE", "/opt/swarmai/.hive-bucket"))
+_BUCKET_FILE = Path("/opt/swarmai/.hive-bucket")
 
 
 class Store(Protocol):

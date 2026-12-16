@@ -1120,41 +1120,7 @@ class EvalService:
         except (OSError, json.JSONDecodeError):
             return None
 
-    @property
-    def is_running(self) -> bool:
-        """Whether an eval run is currently in progress."""
-        return self._running
-
     # ─── P4: Auto-Growth Methods ─────────────────────────────────────────
-
-    def get_affected_cases(self, changed_files: list[str]) -> list[dict]:
-        """Return cases whose affected_by intersects with changed files.
-
-        Excludes behavior cases (eval_method=behavior): they spawn a REAL agent
-        (~17-120s + Bedrock cost) and must NEVER be auto-triggered by a file
-        edit via the change-trigger hook. They run only on explicit opt-in
-        (behavior_trajectory tag or named case_filter). Without this filter, a
-        behavior case declaring affected_by:[AGENT.md] would silently spawn
-        agents from a PostToolUse hook on every governance edit (adversarial
-        Gate-2 MED, run_75b656c1).
-
-        Also excludes 'live'-tier cases: they depend on runtime state (a built
-        index / live workspace) and WILL flap in a rebuild window. Auto-firing
-        one from the change-trigger hook on an ordinary edit would surface a
-        transient runtime-state miss as a spurious canary failure — the exact
-        flap the live tier exists to prevent. This is a tier-set site (P8):
-        'live' is non-auto-triggerable here, same as it is non-gate-eligible in
-        compute_bvt and non-promotable in promote_stable_cases.
-        """
-        # Normalize: strip paths, keep filename only
-        filenames = {f.split("/")[-1] for f in changed_files}
-
-        return [
-            c for c in self._cases
-            if c.get("tier") not in ("archived", "stable", "live")
-            and c.get("eval_method") != "behavior"
-            and any(af in filenames for af in c.get("affected_by", []))
-        ]
 
     def promote_stable_cases(self, min_consecutive_passes: int = 10) -> list[str]:
         """Promote cases with N+ consecutive passes to stable tier.
@@ -1643,17 +1609,6 @@ class EvalService:
             result["next_step"] = ("Write the rule into AGENT/STEERING/SOUL with "
                                    "s_self-evolution — accepting records the verdict only.")
         return result
-
-
-def _class_to_affected_by(class_name: str) -> str:
-    """Map correction class to the governance file it relates to."""
-    mapping = {
-        "CLASS_A": "STEERING.md",
-        "CLASS_B": "AGENT.md",
-        "CLASS_C": "AGENT.md",
-        "UNCLASSIFIED": "AGENT.md",
-    }
-    return mapping.get(class_name, "AGENT.md")
 
 
 # Module-level singleton (initialized lazily, thread-safe)

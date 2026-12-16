@@ -309,9 +309,9 @@
   {
    "detail": "boom",
    "id": "job:j1",
-   "message": "The scheduled job “Nightly scan” failed 5 runs in a row, so SwarmAI stopped running it. Find out why and fix the cause, run it once to confirm the fix, and resume it. Then tell me in two plain lines what was wrong and what you changed.\n\nLast recorded error (raw): boom\n\nReferences: job j1",
+   "message": "The scheduled job “Nightly scan” failed 5 runs in a row. It keeps running at its schedule, and this item stays until a run succeeds. Find out why and fix the cause, and run it once to confirm the fix. Then tell me in two plain lines what was wrong and what you changed.\n\nLast recorded error (raw): boom\n\nReferences: job j1",
    "summary": "Nightly scan · failed 5 runs in a row",
-   "title": "A scheduled job keeps failing and was paused"
+   "title": "A scheduled job keeps failing"
   }
  ],
  "repeat_class": [

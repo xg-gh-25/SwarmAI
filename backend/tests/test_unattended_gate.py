@@ -187,14 +187,12 @@ async def test_an_unattended_session_is_built_without_the_ui_tool_or_mcp(tmp_pat
     """The real build_options: an unattended config gets no UI tool and every denied
     tool; the same build for an attended desktop session keeps the UI tool."""
     from unittest.mock import MagicMock
-    from core import initialization_manager as im
     from core.attention_auto import unattended_config
     from core.attention_authority import AttentionItem
     from core.prompt_builder import PromptBuilder
     from core.ui_actions import UI_MCP_SERVER_NAME
 
-    monkeypatch.setattr(im.initialization_manager, "get_cached_workspace_path",
-                        lambda: str(tmp_path), raising=False)
+    monkeypatch.setenv("SWARMWS", str(tmp_path))
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))
@@ -215,40 +213,3 @@ async def test_an_unattended_session_is_built_without_the_ui_tool_or_mcp(tmp_pat
         assert tool in auto.disallowed_tools, tool
     attended = await build({"id": "default", "model": "claude-opus-5-5"})
     assert UI_MCP_SERVER_NAME in (attended.mcp_servers or {})
-
-
-def test_a_turn_tells_the_adopt_whether_it_is_unattended(monkeypatch):
-    """The call site: a turn passes its agent config's ``unattended`` flag (and the Hive
-    work order it was started for) to the adopt, so an automatic run or a task session
-    never takes a pooled process (the adopt's own refusals are tested above, and in
-    test_task_session_env)."""
-    import pytest as _pytest
-    from core.session_router import SessionRouter
-    monkeypatch.setenv("SWARM_DESKTOP_PREWARM", "1")
-    router = SessionRouter(prompt_builder=object())
-    seen: list = []
-
-    async def spy(session_id, agent_id, model, *, unattended=False, work_id=None):
-        seen.append((unattended, work_id))
-        return False
-
-    class Stop(Exception):
-        pass
-
-    def stop(*_a, **_k):
-        raise Stop()
-
-    router._try_adopt_desktop_pool = spy
-    router.get_or_create_unit = stop
-
-    async def first_event(agent_config, work_id=None):
-        gen = router._run_conversation_impl(
-            "agent-default", user_message="hi", agent_config=agent_config, writer=None,
-            work_id=work_id)
-        with _pytest.raises(Stop):
-            await gen.__anext__()
-
-    asyncio.run(first_event({"model": "m", "unattended": True}))
-    asyncio.run(first_event({"model": "m"}))
-    asyncio.run(first_event({"model": "m"}, work_id="so_" + "a" * 12))
-    assert seen == [(True, None), (False, None), (False, "so_" + "a" * 12)]

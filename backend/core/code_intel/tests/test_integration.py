@@ -62,9 +62,9 @@ class TestE2EFlow:
 
     def test_parse_and_store(self, repo_dir, graph_db):
         """Parse a mini repo and store results."""
-        from core.code_intel.parser import parse_repo
+        from core.code_intel.parser import parse_repo_with_coverage
 
-        results = parse_repo(repo_dir)
+        results = parse_repo_with_coverage(repo_dir).results
         assert len(results) > 0
 
         # Store all results
@@ -76,9 +76,9 @@ class TestE2EFlow:
 
     def test_symbol_search(self, repo_dir, graph_db):
         """Parse, store, and search for symbols."""
-        from core.code_intel.parser import parse_repo
+        from core.code_intel.parser import parse_repo_with_coverage
 
-        results = parse_repo(repo_dir)
+        results = parse_repo_with_coverage(repo_dir).results
         graph_db.bulk_insert(results)
 
         # Search for a function
@@ -87,9 +87,9 @@ class TestE2EFlow:
 
     def test_keyword_search(self, repo_dir, graph_db):
         """Keyword LIKE search."""
-        from core.code_intel.parser import parse_repo
+        from core.code_intel.parser import parse_repo_with_coverage
 
-        results = parse_repo(repo_dir)
+        results = parse_repo_with_coverage(repo_dir).results
         graph_db.bulk_insert(results)
 
         hits = graph_db.keyword_search("helper")
@@ -97,9 +97,9 @@ class TestE2EFlow:
 
     def test_module_map(self, repo_dir, graph_db):
         """Module clustering."""
-        from core.code_intel.parser import parse_repo
+        from core.code_intel.parser import parse_repo_with_coverage
 
-        results = parse_repo(repo_dir)
+        results = parse_repo_with_coverage(repo_dir).results
         graph_db.bulk_insert(results)
 
         modules = graph_db.get_module_map()
@@ -126,9 +126,9 @@ class TestE2EFlow:
 
     def test_clear_and_rebuild(self, repo_dir, graph_db):
         """Clear graph and rebuild from scratch."""
-        from core.code_intel.parser import parse_repo
+        from core.code_intel.parser import parse_repo_with_coverage
 
-        results = parse_repo(repo_dir)
+        results = parse_repo_with_coverage(repo_dir).results
         graph_db.bulk_insert(results)
 
         initial_count = graph_db.get_codebase_summary()["total_nodes"]

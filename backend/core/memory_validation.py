@@ -12,7 +12,6 @@ the full ScanResult — notably ``locked_write.py`` which calls
 Public symbols:
 
 - ``validate_memory_content``  — Check text against known injection patterns.
-- ``INJECTION_PATTERNS``       — Re-exported from MemoryGuard (for testing).
 """
 
 import logging
@@ -58,11 +57,3 @@ def validate_memory_content(text: str) -> tuple[bool, str | None]:
         # Fall through to allow write (locked_write has its own guard).
         logger.debug("memory_guard not importable — skipping validation")
         return (True, None)
-
-
-# Re-export for test inspection (legacy compatibility)
-try:
-    from core.memory_guard import _INJECTION_PATTERNS as _guard_patterns
-    INJECTION_PATTERNS = _guard_patterns
-except ImportError:
-    INJECTION_PATTERNS = []

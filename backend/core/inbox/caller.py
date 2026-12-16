@@ -1,5 +1,5 @@
-"""Who holds a request's TCP connection: the process-tree peer check used by the person-key
-claim (``core/caller_claim.py``, ``POST /api/caller/claim``) and nothing else.
+"""The process-tree peer rules of the person-key claim (``core/caller_claim.py``,
+``POST /api/caller/claim``), which finds who holds a request's TCP connection and nothing else.
 
 The claim hands the person key only to a process outside the backend's tree. Every
 agent CLI, job and script SwarmAI runs is in the backend's process tree; the desktop UI
@@ -15,16 +15,16 @@ Residual risk (accepted): a descendant that double-forks and is re-parented to i
 leaves the tree. ``background_command_guard`` already refuses long-lived background
 processes from an agent, so the path is narrow.
 
-Blocking (psutil walks the machine's sockets): call it off the event loop.
+Blocking (psutil reads the process table): call it off the event loop.
 
-Public: ``CallerRefused``, ``check_caller``, ``find_peer_pid``, ``in_backend_tree``.
+Public: ``CallerRefused``, ``in_backend_tree``.
 """
 from __future__ import annotations
 
 import ipaddress
 import logging
 import os
-from typing import Iterable, Optional
+from typing import Optional
 
 import psutil
 
@@ -56,36 +56,6 @@ def _same(addr, want: Address) -> bool:
     return bool(addr) and addr.port == want[1] and _norm_ip(addr.ip) == want[0]
 
 
-def _tcp_connections() -> Iterable[tuple[object, object, Optional[int]]]:
-    """(laddr, raddr, pid) of every TCP connection psutil can see. The system-wide call
-    needs no privilege on Linux and Windows; on macOS it needs root, so there each process
-    of this user is asked for its own connections instead."""
-    try:
-        for c in psutil.net_connections(kind="tcp"):
-            yield c.laddr, c.raddr, c.pid
-        return
-    except psutil.AccessDenied:
-        pass
-    for proc in psutil.process_iter(["pid"]):
-        try:
-            conns = proc.net_connections(kind="tcp")
-        except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess):
-            continue
-        for c in conns:
-            yield c.laddr, c.raddr, proc.pid
-
-
-def find_peer_pid(client: Address, server: Address) -> Optional[int]:
-    """The pid of the process whose socket is ``client`` connected to ``server`` (the
-    request's two ends as the server sees them), or None."""
-    want_local = (_norm_ip(client[0]), int(client[1]))
-    want_remote = (_norm_ip(server[0]), int(server[1]))
-    for laddr, raddr, pid in _tcp_connections():
-        if _same(laddr, want_local) and _same(raddr, want_remote) and pid:
-            return int(pid)
-    return None
-
-
 def in_backend_tree(pid: int, backend_pid: Optional[int] = None) -> Optional[str]:
     """``backend_process`` / ``backend_descendant`` when ``pid`` is the backend or below
     it, else None. A process that vanished counts as not found (``no_peer``)."""
@@ -102,17 +72,3 @@ def in_backend_tree(pid: int, backend_pid: Optional[int] = None) -> Optional[str
     if any(p.pid == backend_pid for p in parents):
         return "backend_descendant"
     return None
-
-
-def check_caller(client: Optional[Address], server: Optional[Address]) -> int:
-    """Raise ``CallerRefused`` unless the request's peer is a process outside the
-    backend's tree; returns the peer pid."""
-    if not client or not server or client[1] is None or server[1] is None:
-        raise CallerRefused("no_peer")
-    pid = find_peer_pid((str(client[0]), int(client[1])), (str(server[0]), int(server[1])))
-    if pid is None:
-        raise CallerRefused("no_peer")
-    reason = in_backend_tree(pid)
-    if reason:
-        raise CallerRefused(reason)
-    return pid

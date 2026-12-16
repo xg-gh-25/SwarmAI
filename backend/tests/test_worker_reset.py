@@ -23,9 +23,8 @@ def ws(tmp_path):
     return w
 
 
-def _role(monkeypatch, mode, role=None):
+def _role(monkeypatch, mode):
     monkeypatch.setenv("SWARMAI_MODE", mode) if mode else monkeypatch.delenv("SWARMAI_MODE", raising=False)
-    monkeypatch.setenv("SWARMAI_ROLE", role) if role else monkeypatch.delenv("SWARMAI_ROLE", raising=False)
 
 
 def test_a_new_worker_moves_its_private_cognition_aside_once(ws, monkeypatch):
@@ -49,10 +48,10 @@ def test_a_new_worker_moves_its_private_cognition_aside_once(ws, monkeypatch):
     assert (ws / ".context" / "MEMORY.md").read_text() == "the template, recreated"
 
 
-@pytest.mark.parametrize("mode,role", [(None, None), ("daemon", None), ("hive", "reference")])
-def test_a_person_s_instance_and_a_reference_hive_are_never_touched(ws, monkeypatch, mode, role):
+@pytest.mark.parametrize("mode", [None, "daemon"])
+def test_a_person_s_instance_is_never_touched(ws, monkeypatch, mode):
     from core import worker_reset
-    _role(monkeypatch, mode, role)
+    _role(monkeypatch, mode)
     assert worker_reset.set_aside(ws) is None
     assert (ws / ".context" / "MEMORY.md").read_text() == "hive's own MEMORY.md"
     assert not (ws / worker_reset.MARKER).exists()

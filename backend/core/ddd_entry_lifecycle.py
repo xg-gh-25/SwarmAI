@@ -16,14 +16,13 @@ Public API:
     parse_entries(content) → list[EntryMetadata]
     split_entries(body) → list[str]  (recall's entry splitter)
     classify_entry_type(text) → str
-    reclaim_duplicate_entries(...) → ReclaimReport  (exact duplicates, read-only)
+    reclaim_duplicate_entries(content) → ReclaimReport  (exact duplicates, read-only)
 """
 
 import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import date
-from pathlib import Path
 from typing import Optional
 
 
@@ -57,7 +56,6 @@ MEMORY_SECTION_NAMES = tuple(MEMORY_SECTIONS.keys())
 MEMORY_EVERGREEN_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v["evergreen"])
 MEMORY_PERMANENT_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v["layer"] == "meta-cognitive")
 MEMORY_ACTIVE_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v["layer"] in ("cognitive", "operational"))
-MEMORY_PREFIX_MAP = {k: v["prefix"] for k, v in MEMORY_SECTIONS.items()}
 MEMORY_PREFIX_TO_SECTION = {v["prefix"]: k for k, v in MEMORY_SECTIONS.items()}
 
 # ── EVOLUTION.md Evergreen Sections ───────────────────────────────────────────
@@ -139,11 +137,6 @@ _TYPE_SIGNALS: dict[str, list[str]] = {
 _ENTRY_RE = re.compile(
     r"^- (?:\[(\w+)\] )?\*\*(.+?)\*\*"
 )
-
-# Leading author-declared "[type] " prefix on a RAW lesson string (NOT a bullet).
-# Used by route_lesson_type to honor an author-declared type over a keyword guess
-# (run_4ad5a44b). Anchored at start; group(1)=type.
-_DECLARED_TYPE_RE = re.compile(r"^\[(\w+)\]\s+")
 
 # ── Shared boundary-detection fragments (SSOT, run_3cb6b9ae Cycle-5 #5) ────────
 # The MEMORY entry-boundary detectors deliberately DIFFER in scope (each is tuned
@@ -281,7 +274,7 @@ def format_memory_entry(
 
     IDEMPOTENT / build-time only: this builds a NEW entry from PARTS. It never scans or
     rewrites existing entries, so the entries already in MEMORY.md are untouched. The
-    caller derives (type, title, body) — e.g. via `route_lesson_type` + a title split —
+    caller derives (type, title, body) — e.g. via `classify_entry_type` + a title split —
     BEFORE calling this; this function does not re-parse, it trusts its args (writer≠parser).
 
     Args:
@@ -824,65 +817,7 @@ def parse_entries(content: str, *, include_prose: bool = False,
     return entries
 
 
-# Types an automated writer never auto-writes into MEMORY (route_lesson_type): a
-# principle, correction, decision or model goes through its own review path.
-_KEEP_TYPES = frozenset({"principle", "correction", "decision", "model"})
-
-
-
-def route_lesson_type(lesson: str) -> "tuple[str | None, str]":
-    """Shared type-routing decision for auto-written MEMORY lessons.
-
-    ONE source of truth for "which MEMORY section does this lesson belong to,
-    and may it be auto-written at all?" — used by BOTH the distillation hook
-    (cross-day recurring themes) and context_health (single-run REFLECT lessons)
-    so the KEEP_TYPES hold-back rule can never drift between the two writers.
-
-    Returns ``(section, entry_type)``:
-      • ``entry_type`` — the author-declared leading [type] tag if valid (one of
-        the 7 VALID_TYPES), else the classify_entry_type keyword guess.
-      • ``section`` — the target MEMORY.md section for auto-write, OR ``None``
-        when the type is a KEEP_TYPE (principle/correction/decision/model).
-
-    Why ``None`` for KEEP_TYPES (the load-bearing invariant): those tiers are
-    evergreen — decay can NEVER reclaim them, so a wrong auto-commit is
-    PERMANENT. They must never be auto-written to ANY section (not their own,
-    and — the bug this fixes — not silently buried in Guidelines either). A
-    ``None`` section signals the caller to HOLD BACK (log + drop, or escalate to
-    human review), never to auto-sink. Operational types (guideline/pitfall/
-    process) are decay-reclaimable + git-revertable, so they route to their
-    section. classify_entry_type is a fallible keyword classifier: a KEEP-type
-    lesson phrased without its signal token may misroute to 'guideline' — that
-    is graceful degradation (reclaimable), NOT a hole; the guarantee is "no
-    PERMANENT auto-commit of protected knowledge", not "no protected lesson is
-    ever auto-written".
-    """
-    # run_4ad5a44b: HONOR an author-declared leading [type] tag as the PRIMARY
-    # signal — the type was KNOWN at author-time (REFLECT lessons carry a
-    # "[pitfall]"/"[principle]" prefix), so re-guessing it from prose keywords
-    # is strictly worse (measured 82% keyword accuracy, with a systematic skew
-    # that demotes principle/correction -> pitfall/guideline because the pitfall
-    # signal words bug/wrong/failed are greedy). Honoring it HERE makes every
-    # caller consistent (P8) with no caller change. classify_entry_type stays the
-    # fallback for untagged lessons (the DailyActivity distillation path, which has
-    # no author tag).
-    _m = _DECLARED_TYPE_RE.match(lesson)
-    declared = _m.group(1).lower() if _m else None
-    etype = declared if (declared in VALID_TYPES) else classify_entry_type(lesson)
-    if etype in _KEEP_TYPES:
-        return (None, etype)
-    return (MEMORY_TYPE_TO_SECTION.get(etype, "Guidelines"), etype)
-
-
-def reclaim_duplicate_entries(
-    content: str,
-    today: date,
-    project_dir: Path,
-    *,
-    archive_name: str = "IMPROVEMENT-archive.md",
-    source_path: "Path | None" = None,
-    skip_h3_spans: bool = False,
-) -> ReclaimReport:
+def reclaim_duplicate_entries(content: str) -> ReclaimReport:
     """Select ALREADY-ACCUMULATED EXACT duplicates (read-only).
 
     Distinct from the two adjacent mechanisms — this fills a real gap:
@@ -903,14 +838,13 @@ def reclaim_duplicate_entries(
     similarity-based deletion is a non-goal.
 
     It writes nothing (CDF stage B, design 2026-10-26 CDF §8): the candidates feed
-    the C&M entry-health counts. *project_dir*, *archive_name* and *source_path* are
-    unused, kept for the callers' signature.
+    the C&M entry-health counts.
     """
     report = ReclaimReport()
     if not content or not content.strip():
         return report
 
-    entries = parse_entries(content, skip_h3_spans=skip_h3_spans)
+    entries = parse_entries(content)
     if not entries:
         return report
 

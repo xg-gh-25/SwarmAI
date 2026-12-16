@@ -88,7 +88,7 @@ def test_recall_all_skips_legs_after_deadline(monkeypatch):
 
 
 def test_the_per_turn_recall_never_runs_the_code_symbol_leg(monkeypatch):
-    """Not even for a code-like term: code symbols are on demand only (the recall CLI,
+    """Not even for a code-like term: code symbols are on demand only (``cognition``,
     ``impact``), design 2026-10-29-code-intel-unification §0.1."""
     import core.recall_multi as rm
     from core.session_router import _unified_recall_body

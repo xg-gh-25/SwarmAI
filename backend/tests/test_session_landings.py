@@ -79,8 +79,17 @@ def _land(monkeypatch, repo, name, files, *, sid=SID, turn=T1):
     return out
 
 
-def _read(repo, **kw):
-    return sl.read_repo(str(repo), asi.session_key(SID), deadline=sl.Deadline(10), **kw)
+def _read(repo, *, deadline=None, **kw):
+    """This session's landings in *repo* alone: read_session with *repo* the one bound
+    checkout; ``unknown`` is that checkout's reason or None."""
+    real = sl._bound_checkouts
+    sl._bound_checkouts = lambda: [str(repo)]
+    try:
+        res = sl.read_session(SID, deadline=deadline or sl.Deadline(10), **kw)
+    finally:
+        sl._bound_checkouts = real
+    res["unknown"] = res["unknown"][0]["reason"] if res["unknown"] else None
+    return res
 
 
 def test_a_landing_is_read_from_its_stamp(tmp_path, monkeypatch):
@@ -163,11 +172,11 @@ def test_exactly_the_cap_is_truncated(tmp_path, monkeypatch):
     for _ in range(3):
         _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "x")
     # main's reflog, newest first: 3 commits, the landing, init (5 entries)
-    res = sl.read_repo(str(repo), asi.session_key(SID), deadline=sl.Deadline(10), cap=3)
+    res = _read(repo, cap=3)
     assert res["truncated"] and len(res["landed"]) == 0
-    res = sl.read_repo(str(repo), asi.session_key(SID), deadline=sl.Deadline(10), cap=5)
+    res = _read(repo, cap=5)
     assert res["truncated"] and len(res["landed"]) == 1     # a match, still maybe more
-    res = sl.read_repo(str(repo), asi.session_key(SID), deadline=sl.Deadline(10), cap=6)
+    res = _read(repo, cap=6)
     assert not res["truncated"] and len(res["landed"]) == 1
 
 
@@ -191,7 +200,7 @@ def test_an_exhausted_deadline_starts_no_git(tmp_path, monkeypatch):
     repo = _repo(tmp_path / "proj")
     called = []
     monkeypatch.setattr(sl.subprocess, "run", lambda *a, **k: called.append(a))
-    res = sl.read_repo(str(repo), asi.session_key(SID), deadline=sl.Deadline(0))
+    res = _read(repo, deadline=sl.Deadline(0))
     assert res["unknown"] == "timeout" and called == []
 
 

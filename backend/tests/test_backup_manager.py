@@ -440,28 +440,6 @@ class TestMaliciousSqlRejection:
         assert rows == 2
 
 
-class TestKeychainToken:
-    """Keychain read/write round-trip (mocked on non-macOS)."""
-
-    def test_set_and_get_token_roundtrip(self):
-        """set_token → get_token returns same value."""
-        from core.backup_manager import get_backup_token
-
-        # Use env var fallback for testability (avoid real Keychain in CI)
-        with patch.dict(os.environ, {"SWARM_BACKUP_TOKEN": "ghp_test123"}):
-            token = get_backup_token()
-        assert token == "ghp_test123"
-
-    def test_get_token_returns_none_when_unset(self):
-        """get_token returns None when no token configured."""
-        from core.backup_manager import get_backup_token
-
-        with patch.dict(os.environ, {}, clear=True):
-            with patch("core.backup_manager._keychain_get_token", return_value=None):
-                token = get_backup_token()
-        assert token is None
-
-
 class TestFileTokenPermissions:
     """The file fallback stores a SECRET, so 0600 is a security invariant.
 
@@ -485,7 +463,7 @@ class TestFileTokenPermissions:
     def test_preexisting_loose_perms_are_tightened(self, tmp_path, monkeypatch):
         """O_CREAT keeps an existing file's mode, so the explicit chmod must still run."""
         monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / ".swarm-ai"))  # the token follows the app data dir
-        from core.backup_manager import _file_get_token, _file_set_token
+        from core.backup_manager import _file_set_token
 
         assert _file_set_token("first") is True
         path = tmp_path / ".swarm-ai" / ".backup-token"
@@ -495,7 +473,6 @@ class TestFileTokenPermissions:
         assert oct(path.stat().st_mode & 0o777) == "0o600"
         # and the longer previous value must be fully truncated, not overwritten in place
         assert path.read_text() == "second\n"
-        assert _file_get_token() == "second"
 
     def test_write_failure_is_reported_and_logged(self, tmp_path, monkeypatch, caplog):
         """The last-resort writer failing means the token is stored NOWHERE — the

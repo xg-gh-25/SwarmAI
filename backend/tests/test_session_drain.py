@@ -864,13 +864,11 @@ async def test_cold_spawn_merge_puts_session_context_first(wired):
 
 
 @pytest.mark.asyncio
-async def test_cold_spawn_merge_multimodal_session_context_first(wired, monkeypatch):
-    """A queued row with content blocks makes the merged query a block list (an SDK
-    that takes blocks): its first block is the session context, the queued blocks
-    follow it."""
-    from core import session_router as sr
+async def test_cold_spawn_merge_multimodal_session_context_first(wired):
+    """A queued row with content blocks makes the merged query a block list: its
+    first block is the session context, the queued blocks follow it, and the image
+    reaches the CLI as a path hint (it takes no image blocks)."""
     from core.injected_blocks import SESSION_CONTEXT_HEADER
-    monkeypatch.setattr(sr, "_SDK_SUPPORTS_MULTIMODAL", True)
     router, sp = wired
     sid = "sess-ctx-first-mm"
     router.get_or_create_unit(sid, "default")
@@ -883,8 +881,9 @@ async def test_cold_spawn_merge_multimodal_session_context_first(wired, monkeypa
     assert isinstance(qc, list), type(qc)
     assert qc[0]["type"] == "text" and qc[0]["text"].startswith(SESSION_CONTEXT_HEADER)
     texts = [b.get("text", "") for b in qc]
-    kinds = [b.get("type") for b in qc]
-    assert 0 < texts.index("queued-block") < kinds.index("image") < texts.index("arriving-now")
+    assert all(b.get("type") == "text" for b in qc), qc
+    hint = next(i for i, t in enumerate(texts) if t.startswith("[Attached file:"))
+    assert 0 < texts.index("queued-block") < hint < texts.index("arriving-now")
 
 
 @pytest.mark.asyncio

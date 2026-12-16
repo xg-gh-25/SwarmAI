@@ -4,7 +4,6 @@ Tests:
 - distillation_hook, user_observer_hook, evolution_maintenance_hook and
   data_point_folding are gone, and nothing registers them (EVOLUTION.md has one
   writer, CDF).
-- memory_health reports MEMORY size against the injection budget, not a valve.
 - context_health's write-governance check keeps the orphan-section alarm, no caps.
 - s_ddd-persist's bundled writer refuses inside SwarmAI and appends elsewhere.
 """
@@ -32,14 +31,6 @@ def _day(daily: Path, stem: str, sessions: int, delivered: list[str]) -> None:
     body = "\n".join(f"- {d}" for d in delivered)
     (daily / f"{stem}.md").write_text(
         f"---\nsessions_count: {sessions}\n---\n\n**Delivered:**\n{body}\n", encoding="utf-8")
-
-
-def test_memory_health_reports_the_size_and_caps_nothing():
-    from jobs.handlers.memory_health import _run_integrity_checks
-
-    findings = _run_integrity_checks("## Decisions\n" + "- [DEC01] entry with words\n" * 20000)
-    size = next(f for f in findings if f["check"] == "body_size")
-    assert size["status"] == "pass" and "injected whole" in size["detail"]
 
 
 def test_write_governance_keeps_orphan_alarm_without_caps(tmp_path: Path):

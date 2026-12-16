@@ -202,11 +202,6 @@ def list_snapshots(root: Path) -> list[Snapshot]:
     return out
 
 
-def latest_complete(root: Path) -> Optional[Snapshot]:
-    done = [s for s in list_snapshots(root) if s.complete]
-    return done[-1] if done else None
-
-
 def read_manifest(snap_dir: Path) -> dict:
     return json.loads((snap_dir / _MANIFEST).read_text(encoding="utf-8"))
 

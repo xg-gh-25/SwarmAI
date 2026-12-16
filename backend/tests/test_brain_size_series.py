@@ -172,10 +172,9 @@ def test_deep_check_snapshot_records_the_prompt_figure(tmp_path: Path):
 
 def _serve_trend(monkeypatch, root: Path, source: str = "memory") -> dict:
     import asyncio
-    from core.initialization_manager import initialization_manager
     from routers.eval import get_brain_trend
 
-    monkeypatch.setattr(initialization_manager, "get_cached_workspace_path", lambda: str(root))
+    monkeypatch.setenv("SWARMWS", str(root))
     return asyncio.run(get_brain_trend(source=source))
 
 

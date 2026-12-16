@@ -1,9 +1,8 @@
 """Tests for the multi-domain READ-recall closure (run_4358cc95, goal B1).
 
 Covers the 5 DoD criteria:
-- AC5 (NEGATIVE/anti-scope): recall with allow_embed=False triggers NO Bedrock
-  embed — the hardcoded EmbeddingClient.embed_text in _hybrid_section_scores must
-  be suppressible by the caller. This is the Gate-1 blocker fix.
+- AC5 (NEGATIVE/anti-scope): recall triggers NO Bedrock embed (there is no embed
+  path left; a keyword miss never escalates).
 - AC1: generic ##-section keyword scorer drills DDD docs (no MEMORY-keyed index).
 - AC2: _codeintel_recall buckets load_project_graph search results.
 - AC3: recall_all fans 5 domains into ONE BucketedRecall.
@@ -16,7 +15,7 @@ import json
 
 
 # ===========================================================================
-# Cycle 1 — AC5: allow_embed=False provably suppresses the Bedrock embed
+# Cycle 1 — AC5: recall never embeds
 # ===========================================================================
 
 _MEMORY_FIXTURE = """\
@@ -32,25 +31,25 @@ _MEMORY_FIXTURE = """\
 
 class TestAntiScopeNoEmbed:
     """AC5 (the negative test): a keyword-MISS must NOT fall through to a
-    Bedrock embed when the caller passes allow_embed=False."""
+    Bedrock embed."""
 
     def test_keyword_miss_returns_no_hybrid_layer(self):
         """NEW ARCHITECTURE (2026-08-14): the vector leg was removed. A keyword
         miss returns cleanly with no sections and never escalates to a "hybrid"
-        layer (there is no embed path). ``allow_embed`` is an inert param."""
+        layer (there is no embed path)."""
         from core.context_recall import recall_context
 
         # Query with zero keyword overlap → guaranteed keyword miss.
         res = recall_context(
             "MEMORY.md", "zzz totally unrelated qqq xyzzy",
-            memory_content=_MEMORY_FIXTURE, allow_embed=False,
+            memory_content=_MEMORY_FIXTURE,
         )
         assert res.allowed is True
         assert res.hit_layer in ("keyword", "none")  # never "hybrid"
 
-    def test_default_allow_embed_true_preserves_existing_behavior(self):
-        """Regression guard: recall_context default (allow_embed=True) keeps the
-        keyword-first behavior unchanged for a keyword HIT (no embed needed)."""
+    def test_keyword_hit_is_a_keyword_layer(self):
+        """Regression guard: recall_context keeps the keyword-first behavior for a
+        keyword HIT (no embed needed)."""
         from core.context_recall import recall_context
 
         res = recall_context(
@@ -529,7 +528,7 @@ class TestRecallAll:
         # Stub the heavy domain readers to isolate the fan-out/bucketing logic.
         monkeypatch.setattr(recall_multi, "_codeintel_recall", lambda q, project=None, **kw: [])
         result = recall_multi.recall_all(
-            "exit code sigkill", project="SwarmAI", allow_embed=False,
+            "exit code sigkill", project="SwarmAI",
         )
         # AC4: per-domain buckets present.
         assert hasattr(result, "buckets")
@@ -548,7 +547,7 @@ class TestRecallAll:
         monkeypatch.setattr(recall_multi, "_codeintel_recall", lambda q, project=None, **kw: [])
         # MEMORY.md excluded by policy → context_files bucket must be empty.
         result = recall_multi.recall_all(
-            "exit code sigkill oom", project="SwarmAI", allow_embed=False,
+            "exit code sigkill oom", project="SwarmAI",
             domains=("context_files",),
             policy_excluded_files=frozenset({"memory.md"}),
         )

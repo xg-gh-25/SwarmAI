@@ -28,10 +28,9 @@ from pathlib import Path
 from unittest.mock import patch
 from core.swarm_workspace_manager import (
     SwarmWorkspaceManager,
+    DEFAULT_WORKSPACE_CONFIG,
     swarm_workspace_manager,
     FOLDER_STRUCTURE,
-    SYSTEM_MANAGED_ROOT_FILES,
-    SYSTEM_MANAGED_SECTION_FILES,
     SYSTEM_MANAGED_FOLDERS,
     GITIGNORE_CONTENT,
 )
@@ -51,11 +50,11 @@ class TestSwarmWorkspaceManagerConstants:
             "Attachments",
             "Services",
         ]
-        assert SwarmWorkspaceManager.FOLDER_STRUCTURE == required_dirs
+        assert FOLDER_STRUCTURE == required_dirs
 
     def test_default_workspace_config_has_required_fields(self):
         """Verify DEFAULT_WORKSPACE_CONFIG has all required fields."""
-        config = SwarmWorkspaceManager.DEFAULT_WORKSPACE_CONFIG
+        config = DEFAULT_WORKSPACE_CONFIG
         assert config["name"] == "SwarmWS"
         assert config["file_path"] == "{app_data_dir}/SwarmWS"
         assert "icon" in config
@@ -67,14 +66,6 @@ class TestSwarmWorkspaceManagerConstants:
             f"Knowledge/{sub}" for sub in KNOWLEDGE_SUBDIRS
         }
         assert SYSTEM_MANAGED_FOLDERS == expected
-
-    def test_system_managed_root_files(self):
-        """Verify SYSTEM_MANAGED_ROOT_FILES is empty (no system-managed root files)."""
-        assert SYSTEM_MANAGED_ROOT_FILES == set()
-
-    def test_system_managed_section_files(self):
-        """Verify SYSTEM_MANAGED_SECTION_FILES is empty (no system-managed section files)."""
-        assert SYSTEM_MANAGED_SECTION_FILES == set()
 
     def test_depth_limits_has_project_user(self):
         """Verify DEPTH_LIMITS has project_user limit."""
@@ -161,9 +152,6 @@ class TestGlobalInstance:
         assert swarm_workspace_manager is not None
         assert isinstance(swarm_workspace_manager, SwarmWorkspaceManager)
 
-    def test_global_instance_has_folder_structure(self):
-        assert len(swarm_workspace_manager.FOLDER_STRUCTURE) == 4
-
 
 class TestCreateFolderStructure:
     """Tests for create_folder_structure() method (new hierarchical layout).
@@ -187,7 +175,7 @@ class TestCreateFolderStructure:
 
         await manager.create_folder_structure(workspace_path)
 
-        for folder_name in SwarmWorkspaceManager.FOLDER_STRUCTURE:
+        for folder_name in FOLDER_STRUCTURE:
             folder_path = os.path.join(workspace_path, folder_name)
             assert os.path.isdir(folder_path), f"Directory {folder_name} should exist"
 
@@ -211,7 +199,7 @@ class TestCreateFolderStructure:
         await manager.create_folder_structure(workspace_path)
 
         assert os.path.isdir(workspace_path)
-        for folder_name in SwarmWorkspaceManager.FOLDER_STRUCTURE:
+        for folder_name in FOLDER_STRUCTURE:
             folder_path = os.path.join(workspace_path, folder_name)
             assert os.path.isdir(folder_path)
 
@@ -224,7 +212,7 @@ class TestCreateFolderStructure:
         await manager.create_folder_structure(workspace_path)
         await manager.create_folder_structure(workspace_path)
 
-        for folder_name in SwarmWorkspaceManager.FOLDER_STRUCTURE:
+        for folder_name in FOLDER_STRUCTURE:
             folder_path = os.path.join(workspace_path, folder_name)
             assert os.path.isdir(folder_path)
 
@@ -258,37 +246,13 @@ class TestCreateFolderStructure:
             await manager.create_folder_structure(workspace_path)
 
             assert os.path.isdir(expanded_path)
-            for folder_name in SwarmWorkspaceManager.FOLDER_STRUCTURE:
+            for folder_name in FOLDER_STRUCTURE:
                 folder_path = os.path.join(expanded_path, folder_name)
                 assert os.path.isdir(folder_path)
         finally:
             parent_dir = os.path.expanduser("~/tmp_swarm_test")
             if os.path.exists(parent_dir):
                 shutil.rmtree(parent_dir)
-
-    @pytest.mark.asyncio
-    async def test_creates_root_level_system_files(self, temp_dir):
-        """Verify root-level system files are created."""
-        manager = SwarmWorkspaceManager()
-        workspace_path = os.path.join(temp_dir, "test_workspace")
-
-        await manager.create_folder_structure(workspace_path)
-
-        for filename in SYSTEM_MANAGED_ROOT_FILES:
-            file_path = os.path.join(workspace_path, filename)
-            assert os.path.isfile(file_path), f"System file {filename} should exist"
-
-    @pytest.mark.asyncio
-    async def test_creates_section_level_context_files(self, temp_dir):
-        """Verify section-level context files are created for Artifacts, Notebooks, Projects."""
-        manager = SwarmWorkspaceManager()
-        workspace_path = os.path.join(temp_dir, "test_workspace")
-
-        await manager.create_folder_structure(workspace_path)
-
-        for section_file in SYSTEM_MANAGED_SECTION_FILES:
-            file_path = os.path.join(workspace_path, section_file)
-            assert os.path.isfile(file_path), f"Section file {section_file} should exist"
 
     @pytest.mark.asyncio
     async def test_does_not_overwrite_existing_files(self, temp_dir):
@@ -413,26 +377,9 @@ class TestEnsureDefaultWorkspace:
         try:
             await manager.ensure_default_workspace(mock_db)
             assert os.path.isdir(test_path)
-            for folder_name in SwarmWorkspaceManager.FOLDER_STRUCTURE:
+            for folder_name in FOLDER_STRUCTURE:
                 folder_path = os.path.join(test_path, folder_name)
                 assert os.path.isdir(folder_path), f"Directory {folder_name} should exist"
-        finally:
-            swm_mod.DEFAULT_WORKSPACE_CONFIG.update(original)
-
-    @pytest.mark.asyncio
-    async def test_creates_system_files_for_default_workspace(self, mock_db, temp_dir):
-        """Verify system files are created for default workspace."""
-        manager = SwarmWorkspaceManager()
-        test_path = os.path.join(temp_dir, "SwarmWS")
-        import core.swarm_workspace_manager as swm_mod
-        original = swm_mod.DEFAULT_WORKSPACE_CONFIG.copy()
-        swm_mod.DEFAULT_WORKSPACE_CONFIG["file_path"] = test_path
-
-        try:
-            await manager.ensure_default_workspace(mock_db)
-            for filename in SYSTEM_MANAGED_ROOT_FILES:
-                file_path = os.path.join(test_path, filename)
-                assert os.path.isfile(file_path), f"System file {filename} should exist"
         finally:
             swm_mod.DEFAULT_WORKSPACE_CONFIG.update(original)
 
@@ -1524,15 +1471,7 @@ class TestInitializationIdempotence:
                         f"User file '{rel}' content changed after second init"
                     )
 
-            # (c) System files still exist
-            for sys_file in SYSTEM_MANAGED_ROOT_FILES:
-                assert sys_file in files_after_second, (
-                    f"System root file '{sys_file}' missing after second init"
-                )
-            for sys_file in SYSTEM_MANAGED_SECTION_FILES:
-                assert sys_file in files_after_second, (
-                    f"System section file '{sys_file}' missing after second init"
-                )
+            # (c) System folders still exist
             for folder in FOLDER_STRUCTURE:
                 assert folder in dirs_after_second, (
                     f"System folder '{folder}' missing after second init"
@@ -1733,8 +1672,7 @@ class TestPerSpawnSentinelWiring:
         # Patch boundaries: workspace path → tmp, hooks/mcp/system-prompt → stubs.
         with patch("core.swarm_workspace_manager._assert_ai_instruction_sentinels",
                    side_effect=_spy) as _m, \
-             patch("core.initialization_manager.initialization_manager"
-                   ".get_cached_workspace_path", return_value=str(tmp_root)), \
+             patch.dict("os.environ", {"SWARMWS": str(tmp_root)}), \
              patch("core.hook_builder.build_hooks",
                    new=AsyncMock(return_value=([], [], False))), \
              patch.object(pb, "build_mcp_config", return_value=({}, [], [])), \

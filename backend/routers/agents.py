@@ -113,8 +113,8 @@ async def get_agent_working_directory(agent_id: str):
     global_user_mode = agent.get("global_user_mode", True)
 
     # All agents use the single SwarmWorkspace path
-    from core.initialization_manager import initialization_manager
-    working_dir = initialization_manager.get_cached_workspace_path()
+    from config import get_swarmws
+    working_dir = str(get_swarmws())
 
     return WorkingDirectoryResponse(
         path=working_dir,
@@ -147,7 +147,7 @@ async def create_agent(request: AgentCreateRequest):
         "allowed_skills": allowed_skills,
         "allow_all_skills": allow_all_skills,
         "mcp_ids": request.mcp_ids,
-        "working_directory": None,  # Uses cached SwarmWorkspace path via initialization_manager
+        "working_directory": None,  # Uses the SwarmWS root (config.get_swarmws)
         "enable_bash_tool": request.enable_bash_tool,
         "enable_file_tools": request.enable_file_tools,
         "enable_web_tools": request.enable_web_tools,

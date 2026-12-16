@@ -136,9 +136,9 @@ def test_there_is_no_monthly_budget():
     """No budget setting anywhere: the scheduler holds no job to a monthly spend, the
     API has no budget route, the report no budget (the user's decision, 2026-10-30)."""
     from jobs import executor
-    from jobs.models import SchedulerDefaults
+    from jobs import models
     from routers import usage
     assert not hasattr(executor, "_check_monthly_budget")
-    assert "max_monthly_spend_usd" not in SchedulerDefaults.model_fields
+    assert not hasattr(models, "SchedulerDefaults")
     assert not [r for r in usage.router.routes if "budget" in r.path]
     assert "budget" not in ur.report("7d", _conn([]), NOW)

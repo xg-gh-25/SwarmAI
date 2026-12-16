@@ -2,8 +2,7 @@
 
 Singleton module providing lightweight, cached system and process metrics
 for spawn gating, OOM-aware retry, resource-aware eviction, and API/UI
-surface.  Uses ``psutil`` for cross-platform metrics with a pure-macOS
-fallback via ``vm_stat`` / ``ps`` if psutil is unavailable.
+surface.  Uses ``psutil`` (a hard dependency) for cross-platform metrics.
 
 Public symbols:
 
@@ -30,11 +29,12 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+import psutil
 
 logger = logging.getLogger(__name__)
 
@@ -112,20 +112,6 @@ def replay_person_key() -> Optional[str]:
     if not raw or not 20 <= len(raw) <= 256 or not set(raw) <= _KEY_CHARS:
         return None
     return raw if in_replay_backend() else None
-
-
-# ── Attempt psutil import ──────────────────────────────────────────
-
-try:
-    import psutil
-    _HAS_PSUTIL = True
-except ImportError:
-    psutil = None  # type: ignore[assignment]
-    _HAS_PSUTIL = False
-    logger.warning(
-        "psutil not installed — resource_monitor will use macOS fallback "
-        "(limited accuracy). Install with: pip install psutil"
-    )
 
 
 # ── Dataclasses ─────────────────────────────────────────────────────
@@ -309,81 +295,14 @@ class ResourceMonitor:
         self._cache_time = 0.0
 
     def _read_system_memory(self) -> SystemMemory:
-        """Read system memory via psutil or macOS fallback."""
-        if _HAS_PSUTIL:
-            vm = psutil.virtual_memory()
-            return SystemMemory(
-                total=vm.total,
-                available=vm.available,
-                used=vm.used,
-                percent_used=vm.percent,
-            )
-        # macOS fallback via vm_stat
-        return self._read_memory_macos_fallback()
-
-    def _read_memory_macos_fallback(self) -> SystemMemory:
-        """Parse ``vm_stat`` output for macOS memory info."""
-        try:
-            result = subprocess.run(
-                ["vm_stat"], capture_output=True, text=True, timeout=5,
-            )
-            lines = result.stdout.strip().split("\n")
-            # First line: "Mach Virtual Memory Statistics: (page size of 16384 bytes)"
-            page_size = 16384
-            if "page size of" in lines[0]:
-                page_size = int(lines[0].split("page size of ")[1].split(" ")[0])
-
-            stats: dict[str, int] = {}
-            for line in lines[1:]:
-                if ":" in line:
-                    key, val = line.split(":", 1)
-                    val = val.strip().rstrip(".")
-                    try:
-                        stats[key.strip()] = int(val) * page_size
-                    except ValueError:
-                        pass
-
-            free = stats.get("Pages free", 0)
-            speculative = stats.get("Pages speculative", 0)
-            active = stats.get("Pages active", 0)
-            wired = stats.get("Pages wired down", 0)
-
-            # Get total from sysctl
-            sysctl_result = subprocess.run(
-                ["sysctl", "-n", "hw.memsize"],
-                capture_output=True, text=True, timeout=5,
-            )
-            total = int(sysctl_result.stdout.strip())
-
-            # "used" stores active + wired for Activity Monitor compatibility.
-            # But "available" uses free + speculative + inactive for accurate
-            # resource gating — this matches psutil.virtual_memory().available
-            # and what macOS jetsam considers when killing processes.
-            used = active + wired
-            available = free + speculative + stats.get("Pages inactive", 0)
-
-            logger.debug(
-                "vm_stat: active=%dMB wired=%dMB → used=%dMB (%.1f%%), "
-                "available=%dMB",
-                active // (1024 * 1024),
-                wired // (1024 * 1024),
-                used // (1024 * 1024),
-                (used / total * 100) if total else 0,
-                available // (1024 * 1024),
-            )
-
-            # percent_used must match (total - available) / total, NOT
-            # used / total — the same metric psutil.percent uses.
-            effective_used = total - available
-            return SystemMemory(
-                total=total,
-                available=available,
-                used=used,
-                percent_used=round((effective_used / total) * 100, 1) if total else 90.0,
-            )
-        except Exception as exc:
-            logger.warning("macOS memory fallback failed: %s", exc)
-            raise
+        """Read system memory via psutil."""
+        vm = psutil.virtual_memory()
+        return SystemMemory(
+            total=vm.total,
+            available=vm.available,
+            used=vm.used,
+            percent_used=vm.percent,
+        )
 
     # ── Spawn budget ────────────────────────────────────────────
 
@@ -545,8 +464,6 @@ class ResourceMonitor:
         Returns None if the process is dead or metrics collection fails.
         No caching — called per health check cycle (60s interval).
         """
-        if not _HAS_PSUTIL:
-            return self._process_metrics_fallback(pid, session_id, state)
         try:
             proc = psutil.Process(pid)
             mem_info = proc.memory_info()
@@ -567,41 +484,6 @@ class ResourceMonitor:
             logger.debug("process_metrics failed for pid %d: %s", pid, exc)
             return None
 
-    def _process_metrics_fallback(
-        self, pid: int, session_id: str, state: str,
-    ) -> Optional[ProcessMetrics]:
-        """macOS fallback using ``ps`` for process metrics."""
-        try:
-            result = subprocess.run(
-                ["ps", "-o", "rss=,pcpu=,nlwp=,etime=", "-p", str(pid)],
-                capture_output=True, text=True, timeout=5,
-            )
-            if result.returncode != 0:
-                return None
-            line = result.stdout.strip()
-            if not line:
-                return None
-            parts = line.split()
-            rss_kb = int(parts[0]) if len(parts) > 0 else 0
-            cpu = float(parts[1]) if len(parts) > 1 else 0.0
-            return ProcessMetrics(
-                pid=pid,
-                session_id=session_id,
-                rss_bytes=rss_kb * 1024,
-                cpu_percent=cpu,
-                num_threads=1,  # ps doesn't reliably report threads on macOS
-                state=state,
-                uptime_seconds=0.0,
-            )
-        except Exception as exc:  # noqa: BLE001
-            # This is the FALLBACK reader (psutil unavailable / ps path). A silent None
-            # here means "no metrics for this process", which callers read as nothing to
-            # act on — so both the primary and the fallback failing looks identical to a
-            # healthy idle process. Log so the fallback's own failures are visible.
-            logger.warning("ps-based process metrics fallback failed for pid=%s: %s",
-                           pid, exc)
-            return None
-
     def process_rss(self, pid: int) -> int:
         """Get RSS of the main process only (bytes), excluding children.
 
@@ -610,8 +492,6 @@ class ResourceMonitor:
         includes MCP children that inflate the estimate 5×).
         Returns 0 on failure.
         """
-        if not _HAS_PSUTIL:
-            return 0
         try:
             return psutil.Process(pid).memory_info().rss
         except (psutil.NoSuchProcess, psutil.AccessDenied):
@@ -632,8 +512,6 @@ class ResourceMonitor:
         Useful for measuring actual memory footprint (CLI + MCP subprocesses).
         Returns 0 on failure.
         """
-        if not _HAS_PSUTIL:
-            return 0
         try:
             parent = psutil.Process(pid)
             total = parent.memory_info().rss
@@ -663,12 +541,10 @@ class ResourceMonitor:
         means nothing in the tree is doing work — a genuine deadlock.
 
         Returns the cumulative CPU seconds across the tree, or ``None`` when
-        the value cannot be obtained (psutil missing, process gone, or
-        platform fallback unavailable). Callers MUST treat ``None`` as
+        the value cannot be obtained (process gone or not readable).
+        Callers MUST treat ``None`` as
         "cannot prove dead" and fail SAFE — never interrupt on ``None``.
         """
-        if not _HAS_PSUTIL:
-            return self._tree_cpu_seconds_fallback(pid)
         try:
             parent = psutil.Process(pid)
             t = parent.cpu_times()
@@ -685,44 +561,6 @@ class ResourceMonitor:
         except Exception as exc:
             logger.debug("tree_cpu_seconds failed for pid %d: %s", pid, exc)
             return None
-
-    def _tree_cpu_seconds_fallback(self, pid: int) -> Optional[float]:
-        """macOS/no-psutil fallback: cumulative CPU seconds via ``ps``.
-
-        ``ps -o cputime=`` reports cumulative CPU time as ``[dd-]hh:mm:ss``
-        for the single PID. Children are NOT summed in the fallback (``ps``
-        has no cheap recursive-tree sum), so this is a conservative
-        UNDER-estimate of tree CPU — which is the safe direction: it can
-        only make a busy tree look less busy, biasing toward NOT interrupting.
-        Returns ``None`` on any failure (caller fails safe).
-        """
-        try:
-            result = subprocess.run(
-                ["ps", "-o", "cputime=", "-p", str(pid)],
-                capture_output=True, text=True, timeout=5,
-            )
-            if result.returncode != 0:
-                return None
-            raw = result.stdout.strip()
-            if not raw:
-                return None
-            # Parse [dd-]hh:mm:ss or mm:ss into seconds.
-            days = 0
-            if "-" in raw:
-                d, raw = raw.split("-", 1)
-                days = int(d)
-            parts = [float(p) for p in raw.split(":")]
-            secs = 0.0
-            for p in parts:
-                secs = secs * 60 + p
-            return secs + days * 86400
-        except Exception as exc:  # noqa: BLE001
-            # Parsing ps's elapsed-time format. None reads as "no CPU time known", which
-            # silently removes this process from any CPU-based judgement. Low stakes
-            # relative to RSS, but the same lying-None shape — log it.
-            logger.debug("cpu-seconds fallback parse failed for pid=%s: %s", pid, exc)
-            return None
-
 
 # ── Module-level singleton ──────────────────────────────────────────
 

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from core.code_intel.graph_store import GraphStore
+from core.code_intel.tests.conftest import nodes_by_file
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -72,7 +73,7 @@ def _graph(repo: str) -> GraphStore:
 
 
 def _ids(graph: GraphStore, rel: str) -> list[str]:
-    return [n["id"] for n in graph.get_nodes_by_file(rel)]
+    return [n["id"] for n in nodes_by_file(graph, rel)]
 
 
 def test_every_graph_is_reached_and_one_can_be_picked(two_repos):

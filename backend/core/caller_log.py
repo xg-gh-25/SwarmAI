@@ -13,9 +13,9 @@ File shape (version 1)::
      "routes": {"POST /api/x/{id}": {"person": 3, "none": 1, "bad_key": 1}}}
 
 ``bad_key`` counts requests that carried a key this daemon did not issue (also counted
-under ``none``). ``scripts/caller_report.py`` prints the file.
+under ``none``).
 
-Public: ``CallerLog``, ``caller_log``, ``counts_path``, ``read_counts``, ``UNSAFE_METHODS``.
+Public: ``CallerLog``, ``caller_log``, ``counts_path``, ``read_counts``.
 """
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 FLUSH_INTERVAL_S = 60.0
-UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 #: A request no route matched (a 404, a static mount): one bucket, so the file stays bounded.
 UNMATCHED = "<unmatched>"
 BAD_KEY = "bad_key"

@@ -63,13 +63,11 @@ report counts:
   fixed text (core/swarm_out_wake ``QUIET_WAKE_TEXT``), then by the re-wake and Needs You
   rules. A wake only asks the agent to look: nothing here stops, interrupts or cuts a run.
 - **Why ``QUIET_AFTER_S`` is 75 minutes.** A foreground tool call publishes its start and
-  its result and nothing in between, so the start is the last event while it runs. The
-  Hive's PID watchdog (it polls every few seconds) force-ends a tool still open after
-  ``SessionUnit.TOOL_HANG_HARD_CEILING_S`` (one hour) whatever its CPU, and that end
-  publishes events; a foreground Bash call is capped at ten minutes by the CLI, and a
-  foreground sub-agent's own frames are events. So healthy work never stays quiet that
-  long: a run that does is stuck, whatever the Hive's own recovery does about it later,
-  and the wake only asks its agent to look. A turn that ended with background work
+  its result and nothing in between, so the start is the last event while it runs. A
+  foreground Bash call is capped at ten minutes by the CLI, and a foreground sub-agent's
+  own frames are events. So healthy work rarely stays quiet that long: a run that does is
+  likely stuck, whatever the Hive's own recovery does about it later, and the wake only
+  asks its agent to look. A turn that ended with background work
   counts too: a background sub-agent's progress publishes events, a background command
   does not, and a turn waiting on one for this long is worth one look.
 

@@ -356,10 +356,6 @@ async def update_app_configuration(request: Request):
                 detail=f"Invalid type for '{k}': expected {expected.__name__}, got {type(v).__name__}",
             )
 
-    # anthropic_base_url empty-string → None
-    if updates.get("anthropic_base_url") == "":
-        updates["anthropic_base_url"] = None
-
     # repos_dir: where bind --url clones a Brain's repository. Empty resets the default;
     # a folder a repository may not be cloned into (SwarmWS, the home directory itself,
     # a credential location...) is refused here, not only at the next clone.

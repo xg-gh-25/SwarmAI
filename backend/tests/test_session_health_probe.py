@@ -305,21 +305,6 @@ def test_ac3_handler_silent_when_healthy():
     assert sent == {}, "must NOT notify when healthy"
 
 
-def test_ac3_dry_run_never_notifies():
-    from jobs.handlers import session_health_probe as h
-    from core.session_health_probe import ProbeResult, Check
-
-    called = {"n": 0}
-    def fake_notifier(**kwargs):
-        called["n"] += 1; return {}
-
-    def fake_probe():
-        return ProbeResult(status="degraded", checks=[Check("x", False)], summary="bad")
-
-    h.run_session_health_probe(dry_run=True, notifier=fake_notifier, probe_fn=fake_probe)
-    assert called["n"] == 0
-
-
 # ── M1: alarm dedup (no 15-min storm) ──────────────────────────────────────
 
 def test_m1_no_alarm_storm_same_failure_notifies_once():

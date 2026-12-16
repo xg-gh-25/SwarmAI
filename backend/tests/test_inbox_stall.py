@@ -4,9 +4,9 @@
 Invariants under test:
 
 - an enabled conversation source with health ``error`` whose run of failed pulls covers more
-  than max(3 x interval, 30 min) of pull-window time is exactly one BLOCKING Needs You item
+  than max(3 x interval, 30 min) of time is exactly one BLOCKING Needs You item
   ``inbox:<id>``, carrying the fix the runner kept; the next successful pull ends it;
-- a shorter failure, time outside the pull window, a gap when nobody pulled (one failure
+- a shorter failure, a gap when nobody pulled (one failure
   after a quiet weekend), a rate limit, a feed / disabled / healthy / read-only source give
   none;
 - the row (``store.source_out``) says since when it has not been read and its error in plain
@@ -20,7 +20,7 @@ Invariants under test:
 from __future__ import annotations
 
 import json
-from datetime import datetime, time as dtime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -34,8 +34,6 @@ from core.mcp_stdio_client import McpServerSpec, McpTimeout, McpUnavailable
 from schemas.inbox import SourceOut
 from tests import inbox_fakes as fx
 
-ALL_DAY = (dtime(0, 0), dtime(23, 59, 59, 999999))
-WINDOW = (dtime(7, 0), dtime(22, 0))
 SERVER = "work-slack"
 
 
@@ -59,7 +57,6 @@ async def env(monkeypatch, tmp_path):
         "me": store.identity_to_json(fx.ME), "can_send": 1, "health": "ok", "fix": "",
         "last_pull_at": None, "last_attempt_at": None, "last_error": "",
         "created_at": stamp, "updated_at": stamp})
-    monkeypatch.setattr(runner, "pull_window", lambda: ALL_DAY)
     toolbox = tmp_path / ".toolbox" / "bin"
     toolbox.mkdir(parents=True)
     (tmp_path / ".midway").mkdir()
@@ -157,7 +154,6 @@ def _local(day: int, hour: int, minute: int) -> datetime:
 async def test_one_failure_after_a_quiet_weekend_is_not_a_stall(env, monkeypatch):
     """The last success on Friday evening, the machine asleep until Monday: the first
     failures on Monday morning count from Monday, not from Friday."""
-    monkeypatch.setattr(runner, "pull_window", lambda: WINDOW)
     await _fail_times(env, _local(27, 18, 0), [_local(30, 9, 0), _local(30, 9, 2)], _timeout())
     row = await _row()
     assert row["failing_s"] == pytest.approx(120) and _items(row) == []
@@ -165,20 +161,6 @@ async def test_one_failure_after_a_quiet_weekend_is_not_a_stall(env, monkeypatch
     await _fail_times(env, _local(27, 21, 40), [_local(27, 21, 50), _local(30, 7, 0)], _timeout())
     row = await _row()
     assert row["failing_s"] == pytest.approx(2 * 150) and _items(row) == []
-
-
-async def test_time_outside_the_pull_window_is_not_counted(env, monkeypatch):
-    from database import db
-    monkeypatch.setattr(runner, "pull_window", lambda: WINDOW)
-    await db.inbox_update_source("s1", store.ts(store.now()), interval_s=1800)   # threshold 90 min
-    # 21:30 -> 07:59 the next day: 10.5 h of wall clock, 59 min inside 07:00-22:00
-    fails = [_local(27, 21, 30), _local(27, 21, 59), _local(28, 7, 29), _local(28, 7, 59)]
-    await _fail_times(env, _local(27, 21, 0), fails, _timeout())
-    row = await _row()
-    assert row["failing_s"] == pytest.approx(89 * 60) and _items(row) == []
-    assert await _pull(_local(28, 8, 29)) == "error"
-    assert len(_items(await _row())) == 1
-    assert health.window_seconds(_local(27, 21, 50), _local(28, 7, 10), WINDOW) == 20 * 60
 
 
 def _stall_row(**over) -> dict:

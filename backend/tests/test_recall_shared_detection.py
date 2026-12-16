@@ -54,16 +54,14 @@ class TestSharedActiveProjectDetection:
 
         NOTE: we do NOT mock _unified_recall_body (that would hide its OWN internal
         detect call and make the double-count invisible). We let both real legs run
-        and mock only the leaf deps (detect + recall_all + render + graph enrich)."""
+        and mock only the leaf deps (detect + recall_all + render)."""
         from core.session_router import _maybe_inject_recall
 
         detect = MagicMock(return_value=("SwarmAI", "signal1_project_path"))
         with patch("core.recall_multi.detect_active_project", detect), \
              patch("core.recall_multi.recall_all", return_value=MagicMock(buckets={"ddd": []})), \
              patch("core.recall_multi.render_recall_body", return_value=""), \
-             patch("core.session_router._graph_enrich_recall", return_value=""), \
-             patch("core.session_router._flatten_recall_hits", return_value=[]), \
-             patch("core.session_router._recall_for_query", return_value=""):
+             patch("core.session_router._flatten_recall_hits", return_value=[]):
             await _maybe_inject_recall(
                 user_message="How does the evolution pipeline recall work?",
                 options=_make_options(),
@@ -93,9 +91,7 @@ class TestSharedActiveProjectDetection:
         with patch("core.recall_multi.detect_active_project", side_effect=_detect), \
              patch("core.recall_multi.recall_all", return_value=MagicMock(buckets={"ddd": []})), \
              patch("core.recall_multi.render_recall_body", return_value=""), \
-             patch("core.session_router._graph_enrich_recall", return_value=""), \
-             patch("core.session_router._flatten_recall_hits", return_value=[]), \
-             patch("core.session_router._recall_for_query", return_value=""):
+             patch("core.session_router._flatten_recall_hits", return_value=[]):
             await _maybe_inject_recall(
                 user_message="please help with the evolution pipeline thing",
                 options=_make_options(),
@@ -123,7 +119,6 @@ class TestSharedActiveProjectDetection:
         detect = MagicMock(return_value=("SwarmAI", "signal1_project_path"))
         with patch("core.recall_multi.detect_active_project", detect), \
              patch("core.session_router._unified_recall_body", return_value=("", None)), \
-             patch("core.session_router._recall_for_query", return_value=""), \
              patch("core.recall_multi.recall_all", return_value=MagicMock(buckets={"ddd": []})):
             await _maybe_inject_recall(
                 user_message="how does recall detection work in the pipeline",
@@ -200,8 +195,7 @@ class TestRecallFaultIsolation:
         core = options.system_prompt
         with patch("core.recall_multi.detect_active_project",
                    side_effect=RuntimeError("iterdir blew up")), \
-             patch("core.session_router._unified_recall_body", return_value=("", None)), \
-             patch("core.session_router._recall_for_query", return_value=""):
+             patch("core.session_router._unified_recall_body", return_value=("", None)):
             # Must NOT raise even though detection is the very first shared step.
             await _maybe_inject_recall(
                 user_message="how does recall detection resolve the active project",
@@ -240,8 +234,7 @@ class TestTriggerTimingPreserved:
             injected["ddd"] = True
 
         with patch("core.session_router._inject_ddd_for_active_project", side_effect=_fake_ddd), \
-             patch("core.session_router._unified_recall_body", return_value=("", None)), \
-             patch("core.session_router._recall_for_query", return_value=""):
+             patch("core.session_router._unified_recall_body", return_value=("", None)):
             await _maybe_inject_recall(
                 user_message="继续",  # zero technical keywords
                 options=_make_options(),

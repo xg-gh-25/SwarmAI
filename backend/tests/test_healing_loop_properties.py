@@ -64,11 +64,11 @@ class TestProperty1TotalHealsMonotonic:
                 loop.record_heal_failure("test_reason")
             # "check" does nothing (just reads state)
 
-            assert loop.total_heals >= prev_total, (
-                f"total_heals decreased: {prev_total} -> {loop.total_heals} "
+            assert loop._total_heals >= prev_total, (
+                f"total_heals decreased: {prev_total} -> {loop._total_heals} "
                 f"after action={action}"
             )
-            prev_total = loop.total_heals
+            prev_total = loop._total_heals
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -201,8 +201,8 @@ class TestProperty5HealthSensorTriggers:
 
         for run_results in [results_a, results_b]:
             sensor = HealthSensor()
-            for latency, rss, is_err in turns:
-                sensor.record_turn(latency, rss, is_err)
+            for _latency, rss, is_err in turns:
+                sensor.record_turn(rss, is_err)
                 should, trigger = sensor.should_checkpoint()
                 run_results.append((should, trigger))
 

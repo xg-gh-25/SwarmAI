@@ -4,17 +4,17 @@ Design: ``docs/design/2026-11-20-inbox.md`` §9. A conversation source can fail 
 ever answering "sign in again": an MCP server whose company sign-in expired often hangs instead
 of refusing (measured: a Slack MCP source failed every pull for two days with ``McpTimeout`` and
 showed only "error"). So a source is also judged by how long it has gone without a successful
-pull, counted in time the runner was allowed to pull.
+pull.
 
 - **Stalled** (``stalled_since``): an enabled conversation source with health ``error`` whose
   current run of failed pulls covers more than ``stall_threshold_s``
-  (``max(STALL_INTERVALS x interval_s, STALL_MIN_S)``) of pull-window time. The runner keeps
+  (``max(STALL_INTERVALS x interval_s, STALL_MIN_S)``) of time. The runner keeps
   that time in ``inbox_sources.failing_s`` (``streak_seconds``): each failed pull adds the
-  pull-window time since the previous attempt, at most ``STREAK_GAP_INTERVALS`` intervals (a
+  time since the previous attempt, at most ``STREAK_GAP_INTERVALS`` intervals (a
   longer gap means nobody was pulling: the app closed, the machine asleep, the source off),
   the first failure after a success or another health starts it at 0, and any pull that is
-  not an ``error`` resets it. So one failure after a quiet weekend is not a stall, time
-  outside the window is never counted, and the next successful pull ends it. The item and
+  not an ``error`` resets it. So one failure after a quiet weekend is not a stall, and the
+  next successful pull ends it. The item and
   the row say since when the channel has not been read: ``last_pull_at`` (``created_at``
   when it never pulled). ``auth_failed`` has its own Needs You item; ``ok`` / ``read_only``
   (a rate-limited source keeps those) never stall. Readers: ``store.source_out`` (the
@@ -29,12 +29,12 @@ pull, counted in time the runner was allowed to pull.
 Pure functions; nothing here does I/O.
 
 Public: ``STALL_INTERVALS``, ``STALL_MIN_S``, ``STREAK_GAP_INTERVALS``, ``stall_threshold_s``,
-``window_seconds``, ``streak_seconds``, ``stalled_since``, ``plain_problem``, ``describe_error``.
+``streak_seconds``, ``stalled_since``, ``plain_problem``, ``describe_error``.
 """
 from __future__ import annotations
 
 import re
-from datetime import datetime, time as dtime, timedelta
+from datetime import datetime
 from typing import Any, Optional
 
 from core.inbox.models import SourceCategory, SourceHealth
@@ -81,29 +81,6 @@ def _local(dt: datetime) -> datetime:
     return dt.astimezone()   # aware -> local; a naive time is local time
 
 
-def window_seconds(start: datetime, end: datetime, window: tuple[dtime, dtime],
-                   *, enough: Optional[float] = None) -> float:
-    """Seconds of [start, end) that fall inside the daily local *window*. Counted from *end*
-    backwards; stops once *enough* seconds are found (a source stalled for months costs a few
-    steps, not one per day of it)."""
-    s, e = _local(start), _local(end)
-    if e <= s:
-        return 0.0
-    total = 0.0
-    day = e.date()
-    while day >= s.date():
-        # naive local wall times -> aware local times (DST of that day)
-        opens = datetime.combine(day, window[0]).astimezone()
-        closes = datetime.combine(day, window[1]).astimezone()
-        lo, hi = max(opens, s), min(closes, e)
-        if hi > lo:
-            total += (hi - lo).total_seconds()
-            if enough is not None and total > enough:
-                return total
-        day -= timedelta(days=1)
-    return total
-
-
 def _parse(value: Any) -> Optional[datetime]:
     if not value:
         return None
@@ -114,10 +91,10 @@ def _parse(value: Any) -> Optional[datetime]:
     return dt if dt.tzinfo else dt.astimezone()
 
 
-def streak_seconds(row: dict, attempt: datetime, window: tuple[dtime, dtime]) -> float:
+def streak_seconds(row: dict, attempt: datetime) -> float:
     """``failing_s`` after a failed pull at *attempt*, from the source's row as it was before
     that pull: 0 when the previous pull was not an ``error`` (the streak starts here), else
-    the row's ``failing_s`` plus the pull-window time since its previous attempt, at most
+    the row's ``failing_s`` plus the time since its previous attempt, at most
     ``STREAK_GAP_INTERVALS`` intervals."""
     previous = _parse(row.get("last_attempt_at"))
     if row.get("health") != SourceHealth.ERROR.value or previous is None:
@@ -127,7 +104,8 @@ def streak_seconds(row: dict, attempt: datetime, window: tuple[dtime, dtime]) ->
     except (TypeError, ValueError):
         streak = 0.0
     cap = STREAK_GAP_INTERVALS * _interval(row.get("interval_s"))
-    return streak + min(window_seconds(previous, attempt, window, enough=cap), cap)
+    gap = max(0.0, (_local(attempt) - _local(previous)).total_seconds())
+    return streak + min(gap, cap)
 
 
 def stalled_since(row: dict) -> Optional[datetime]:

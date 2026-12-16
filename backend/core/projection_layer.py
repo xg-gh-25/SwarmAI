@@ -608,7 +608,7 @@ async def refresh_workspace_skills(workspace: Path, *, why: str) -> None:
     async with _refresh_lock:
         try:
             skill_manager.workspace_root = workspace
-            await asyncio.to_thread(ddd_skill_registry.build_manifest, workspace, skill_manager.builtin_path)
+            await asyncio.to_thread(ddd_skill_registry.build_manifest, workspace)
             # project_skills reads the cache; scan_all() alone returns a fresh dict and
             # leaves the cache from boot, so a Brain installed or deleted since then
             # would keep its old skill set

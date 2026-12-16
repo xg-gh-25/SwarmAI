@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from core.code_intel.graph_store import GraphStore, _sanitize_name
+from core.code_intel.tests.conftest import nodes_by_file
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────
@@ -492,7 +493,7 @@ class TestStoreFileNodesEdges:
         new_edge = _make_edge("new1", "other", edge_type="calls")
         store.store_file_nodes_edges("src/a.py", [new_node], [new_edge], "hash123")
 
-        nodes = store.get_nodes_by_file("src/a.py")
+        nodes = nodes_by_file(store, "src/a.py")
         assert len(nodes) == 1
         assert nodes[0]["id"] == "new1"
 
@@ -508,7 +509,7 @@ class TestStoreFileNodesEdges:
             store.store_file_nodes_edges("src/b.py", [bad_node], [], "badhash")
 
         # Original node should still exist.
-        nodes = store.get_nodes_by_file("src/b.py")
+        nodes = nodes_by_file(store, "src/b.py")
         assert len(nodes) == 1
         assert nodes[0]["id"] == "keep"
 
@@ -544,7 +545,7 @@ class TestIncrementalUpdate:
         result = store.incremental_update(tmp_path, ["gone.py"])
         assert "gone.py" in result["updated"]
         # Node should be removed.
-        nodes = store.get_nodes_by_file("gone.py")
+        nodes = nodes_by_file(store, "gone.py")
         assert len(nodes) == 0
 
 
@@ -686,7 +687,7 @@ class TestFullRebuildPersistsFileHash:
             # deliberately NO file_hash attribute — mirrors real CodeNode
 
         store.upsert_nodes([_N()])
-        rows = store.get_nodes_by_file("a.py")
+        rows = nodes_by_file(store, "a.py")
         assert rows and rows[0]["file_hash"] == "deadbeefhash", \
             "full-rebuild must persist sha256 into file_hash (NONE-detection depends on it)"
 
@@ -697,7 +698,7 @@ class TestFullRebuildPersistsFileHash:
             "line_start": 1, "line_end": 2, "language": "python",
             "is_export": 1, "is_entry_point": 0, "file_hash": "explicit123",
         }])
-        rows = store.get_nodes_by_file("b.py")
+        rows = nodes_by_file(store, "b.py")
         assert rows[0]["file_hash"] == "explicit123"
 
 
@@ -1006,7 +1007,7 @@ class TestConnectionThreadSafety:
         def reader():
             try:
                 for _ in range(40):
-                    store.get_nodes_by_file("src/f1.py")
+                    nodes_by_file(store, "src/f1.py")
                     store.find_callers("src/f1.py::fn1")
                     store.get_module_map()
             except Exception as e:  # noqa: BLE001

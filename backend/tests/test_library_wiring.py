@@ -25,7 +25,7 @@ def client(tmp_path, monkeypatch):
     # Point every workspace dependency at the tmp tree.
     monkeypatch.setattr("jobs.paths.DB_PATH", db_path, raising=False)
     monkeypatch.setattr("core.library_mounts._mounts_dir", lambda: mounts_root)
-    # _knowledge_dir() reads initialization_manager — point it at tmp.
+    # _knowledge_dir() reads the workspace root — point it at tmp.
     import routers.library_api as lib
     monkeypatch.setattr(lib, "_knowledge_dir", lambda: kdir)
     # DB_PATH is imported inside functions via `from jobs.paths import DB_PATH`,

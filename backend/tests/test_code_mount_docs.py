@@ -197,28 +197,19 @@ def test_a_vendored_dir_is_never_descended(tmp_path, store, monkeypatch):
     assert "deep.md" not in seen
 
 
-@pytest.mark.parametrize("change", ["disable", "unmount", "disable-enable"])
-def test_a_disable_or_unmount_while_indexing_leaves_no_chunk(tmp_path, store, monkeypatch, change):
+def test_an_unmount_while_indexing_leaves_no_chunk(tmp_path, store, monkeypatch):
     repo = _repo(tmp_path)
     mid = store.add_mount(scope="GLOBAL", path=str(repo), kind="code")
     real = lm._code_doc_items
 
     def racing(src):
-        # the person disables or unmounts it while the index reads the files
-        if change == "unmount":
-            store.delete_mount(mid)
-        else:
-            store.set_enabled(mid, False)
-            if change == "disable-enable":
-                store.set_enabled(mid, True)
+        # the person unmounts it while the index reads the files
+        store.delete_mount(mid)
         yield from real(src)
     monkeypatch.setattr(lm, "_code_doc_items", racing)
     out = index_code_mount(store, mid)
-    assert out["status"] == ("unmounted" if change == "unmount" else "disabled")
+    assert out["status"] == "unmounted"
     assert _mount_keys(mid) == set()
-    if change != "unmount":
-        row = store.get_mount(mid)          # reads never indexed: an enabled one is rebuilt
-        assert row["last_synced"] is None and row["index_version"] is None
 
 
 def test_a_code_row_left_with_a_docs_version_is_reindexed(tmp_path, store, monkeypatch):
@@ -266,27 +257,6 @@ def test_unmount_removes_the_chunks(tmp_path, store):
     assert store.delete_mount(mid) is True
     assert _mount_keys(mid) == set()
     assert _hits(README_WORD) == []
-
-
-@pytest.mark.parametrize("kind", ["code", "docs"])
-def test_disable_removes_the_chunks_and_reenable_reindexes(tmp_path, store, monkeypatch, kind):
-    repo = _repo(tmp_path)
-    mid = store.add_mount(scope="GLOBAL", path=str(repo), kind=kind)
-    (index_code_mount if kind == "code" else index_docs_mount)(store, mid)
-    assert _mount_keys(mid)
-    store.set_enabled(mid, False)
-    assert _mount_keys(mid) == set() and _hits(README_WORD) == []
-    row = store.get_mount(mid)
-    assert row["last_synced"] is None and row["indexed_empty_at"] is None
-    spawned: list = []
-    import core.code_intel.build as build
-    monkeypatch.setattr(build, "spawn_child", lambda args: spawned.append(args))
-    monkeypatch.setattr(lm, "_judge_kind", lambda path: kind)
-    lm.refresh_all_mounts(store, reindex=True)
-    assert spawned == []                                   # disabled: left alone
-    store.set_enabled(mid, True)
-    lm.refresh_all_mounts(store, reindex=True)
-    assert spawned == [["-m", "core.library_mounts", f"index-{kind}", mid]]
 
 
 def test_a_code_mount_indexed_before_this_version_is_reindexed_once(tmp_path, store, monkeypatch):
@@ -361,8 +331,7 @@ def test_a_docs_mount_reads_no_symlink_nor_a_file_under_a_linked_folder(tmp_path
     assert _mount_keys(mid) == {f"mount:{mid}/real.md"}
 
 
-@pytest.mark.parametrize("change", ["disable", "unmount", "disable-enable"])
-def test_a_docs_mount_disabled_or_unmounted_while_indexing_leaves_no_chunk(tmp_path, store, monkeypatch, change):
+def test_a_docs_mount_unmounted_while_indexing_leaves_no_chunk(tmp_path, store, monkeypatch):
     import core.knowledge_store as ks
     docs = tmp_path / "notes"
     docs.mkdir()
@@ -372,14 +341,9 @@ def test_a_docs_mount_disabled_or_unmounted_while_indexing_leaves_no_chunk(tmp_p
 
     def racing(kstore, prefix, items):
         out = real(kstore, prefix, items)
-        if change == "unmount":
-            store.delete_mount(mid)
-        else:
-            store.set_enabled(mid, False)
-            if change == "disable-enable":
-                store.set_enabled(mid, True)
+        store.delete_mount(mid)
         return out
     monkeypatch.setattr(ks, "index_text_items", racing)
     out = index_docs_mount(store, mid)
-    assert out["status"] == ("unmounted" if change == "unmount" else "disabled")
+    assert out["status"] == "unmounted"
     assert _mount_keys(mid) == set()

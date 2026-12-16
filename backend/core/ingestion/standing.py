@@ -7,8 +7,8 @@ here. The ingestion tables stay private to ``core.ingestion``: when their meanin
 changes (trust levels, write records), these functions change with them and the readers
 do not. A store that cannot be read gives the empty answer, never an error.
 
-Public: ``connect``, ``Standing``, ``unit_standing``, ``Selection``, ``latest_selection``,
-``record_selection``, ``recent_run_refs``, ``lesson_rows``, ``unit_states``, ``llm_usage_rows``.
+Public: ``connect``, ``Selection``, ``latest_selection``, ``record_selection``,
+``recent_run_refs``, ``lesson_rows``, ``unit_states``, ``llm_usage_rows``.
 """
 from __future__ import annotations
 
@@ -34,91 +34,6 @@ def connect(*, write: bool = False, busy_timeout_ms: int = 500) -> Optional[sqli
     except (OSError, sqlite3.Error):
         logger.debug("CDF store unavailable", exc_info=True)
         return None
-
-
-@dataclass(frozen=True)
-class Standing:
-    """How much a unit is borne out and used: what the injection ranking reads."""
-    support: float = 0.0          # summed weight of supporting evidence (incl. the origin)
-    refute: float = 0.0           # summed weight of refuting evidence
-    strength: int = 0             # 3 user's words, 2 measured, 1 a run's lesson, 0 other
-    evidence_at: Optional[str] = None   # newest observed_at of its evidence (ISO)
-    used: int = 0                 # times it was shown or cited
-    last_used: Optional[str] = None     # ISO
-    written_at: Optional[str] = None    # when CDF last wrote it (ISO), CDF units only
-
-
-def unit_standing(conn: Optional[sqlite3.Connection], anchor: str) -> Standing:
-    """The standing of the unit at *anchor*; the empty standing when there is no store or
-    it cannot be read."""
-    if conn is None:
-        return Standing()
-    return _standing(conn, anchor)
-
-
-def _standing(conn: sqlite3.Connection, anchor: str) -> Standing:
-    """Three lookups, each on its own: one that fails keeps what the others read."""
-    support = refute = 0.0
-    strength, evidence_at, used, last_used, written_at = 0, None, 0, None, None
-    try:
-        support, refute, strength, evidence_at = _evidence(conn, anchor)
-    except sqlite3.Error:
-        logger.debug("CDF evidence lookup failed for %s", anchor, exc_info=True)
-    try:
-        usage = conn.execute("SELECT COUNT(*),MAX(at) FROM unit_usage WHERE anchor=?", (anchor,)).fetchone()
-        if usage:
-            used, last_used = int(usage[0] or 0), (str(usage[1]) if usage[1] else None)
-    except sqlite3.Error:
-        logger.debug("CDF usage lookup failed for %s", anchor, exc_info=True)
-    identity = anchor.rsplit("#", 1)[-1]
-    if identity.startswith("cand:"):
-        try:
-            row = conn.execute(
-                "SELECT updated_at FROM ingestion_writes WHERE unit_id=? AND step='done' "
-                "ORDER BY updated_at DESC LIMIT 1", (identity[5:],),
-            ).fetchone()
-            written_at = str(row[0]) if row and row[0] else None
-        except sqlite3.Error:
-            logger.debug("CDF write lookup failed for %s", anchor, exc_info=True)
-    return Standing(support=support, refute=refute, strength=strength, evidence_at=evidence_at,
-                    used=used, last_used=last_used, written_at=written_at)
-
-
-def _evidence(conn: sqlite3.Connection, anchor: str):
-    rows = conn.execute(
-        """SELECT cs.weight,cs.polarity,r.trust,r.root_kind,r.observed_at
-           FROM claim_support cs JOIN evidence_roots r ON r.root_id=cs.root_id
-           WHERE cs.claim_anchor=? AND cs.inactive=0""",
-        (anchor,),
-    ).fetchall()
-    identity = anchor.rsplit("#", 1)[-1]
-    if identity.startswith("cand:"):
-        unit_id = identity[5:]
-        initial = conn.execute(
-            """SELECT i.evidence_root_ids FROM ingestion_units u
-               JOIN ingestion_inbox i ON i.id=u.candidate_id WHERE u.unit_id=?""",
-            (unit_id,),
-        ).fetchone()
-        if initial:
-            try:
-                root_ids = [str(item) for item in json.loads(str(initial[0]) or "[]")]
-            except (TypeError, ValueError, json.JSONDecodeError):
-                root_ids = []
-            if root_ids:
-                marks = ",".join("?" for _ in root_ids)
-                rows = [*rows, *conn.execute(
-                    f"SELECT 0.0,'origin',trust,root_kind,observed_at FROM evidence_roots "
-                    f"WHERE root_id IN ({marks})", root_ids,
-                ).fetchall()]
-    support = sum(float(row[0]) for row in rows if str(row[1]) in {"support", "origin"})
-    refute = sum(float(row[0]) for row in rows if str(row[1]) == "refute")
-    strength = 0
-    observed = [str(row[4]) for row in rows if row[4]]
-    for row in rows:
-        trust, kind = str(row[2]), str(row[3])
-        strength = max(strength, 3 if trust == "user" else 2 if trust == "measured" else
-                       1 if kind.startswith("run_") else 0)
-    return support, refute, strength, max(observed) if observed else None
 
 
 @dataclass(frozen=True)

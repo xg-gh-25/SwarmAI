@@ -51,7 +51,7 @@ def test_user_stopped_run_says_you_stopped_it_and_keeps_ids(monkeypatch):
     assert refs == "run run_811d · its chat session 086356df"
 
 
-def test_circuit_broken_job_reads_as_a_paused_job(monkeypatch):
+def test_failing_job_says_it_keeps_running(monkeypatch):
     import jobs.scheduler as sch
     js = SimpleNamespace(consecutive_failures=7, consecutive_auth_failures=0,
                          last_error='{"stop_reason":"tool_use"}')
@@ -59,9 +59,11 @@ def test_circuit_broken_job_reads_as_a_paused_job(monkeypatch):
     monkeypatch.setattr(sch, "load_jobs", lambda: [SimpleNamespace(id="gh-evening", name="GitHub Evening Scan")])
     it = aa._collect_jobs()[0]
     body, refs = _plain(it)
-    assert it.title == "A scheduled job keeps failing and was paused"
+    assert it.title == "A scheduled job keeps failing"
     assert it.summary == "GitHub Evening Scan · failed 7 runs in a row"
-    assert body.startswith("The scheduled job \u201cGitHub Evening Scan\u201d failed 7 runs in a row")
+    assert body.startswith("The scheduled job \u201cGitHub Evening Scan\u201d failed 7 runs in a row. "
+                           "It keeps running at its schedule, and this item stays until a run succeeds.")
+    assert "stopped" not in body and "resume" not in body
     assert "Last recorded error (raw):" in body
     assert refs == "job gh-evening"
 

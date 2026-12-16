@@ -242,10 +242,6 @@ def _strs(v: Any) -> list[str]:
     return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
 
 
-def _n(v: Any) -> int:
-    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
-
-
 async def _get_body(client: Any, path: str) -> tuple[Optional[int], Any]:
     """(status, parsed body) of a GET, never reading more than MAX_BODY_BYTES."""
     async with client.stream("GET", path) as r:

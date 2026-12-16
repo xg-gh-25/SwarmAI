@@ -8,8 +8,6 @@ This eliminates the class of bugs where renaming a project requires editing
 
 Key functions:
     list_projects()       — discover all DDD projects from filesystem
-    get_output_dir(name)  — resolve output directory for a project (creates if missing)
-    get_project_dir(name) — resolve project root directory
     get_swarmws()         — resolve SwarmWS root path
 """
 
@@ -29,21 +27,14 @@ from pathlib import Path
 # ~15 files were the GUI10/OT07 "add-a-doc → hunt-every-file" bug class.
 DDD_CANONICAL_DOCS = ("PRODUCT.md", "TECH.md", "IMPROVEMENT.md", "PROJECT.md")
 
-# Backward-compat alias (pre-Run-0 name). New code uses DDD_CANONICAL_DOCS.
-_DDD_FILES = DDD_CANONICAL_DOCS
-
-# Well-known project names — used as defaults/fallbacks only.
-# The authoritative source is always filesystem discovery (list_projects()).
-# On rename: just `mv` the directory. These constants are convenience aliases
-# that auto-resolve on next import if the prefix pattern still matches.
+# The authoritative source of projects is always filesystem discovery (list_projects()).
 # The default project every workspace is seeded with (protected: never renamed or
 # deleted). The ONE definition: swarm_workspace_manager provisions it, and any feature
 # that needs "a project" when it truly has none uses this instead of a literal.
 DEFAULT_PROJECT_NAME = "SwarmAI"
-SWARMAI = DEFAULT_PROJECT_NAME  # older alias
 
 
-# ─── Core Functions (must be defined before alias discovery) ─────────────────
+# ─── Core Functions ──────────────────────────────────────────────────────────
 
 def get_swarmws() -> Path:
     """The SwarmWS root: ``config.get_swarmws`` (the one resolver)."""
@@ -76,45 +67,6 @@ def canonical_project_name(name: str) -> str:
     return folded[0] if len(folded) == 1 else name
 
 
-def get_project_dir(name: str) -> Path:
-    """Resolve a specific project's root directory.
-
-    Args:
-        name: Project directory name (e.g., "MyProject")
-
-    Returns:
-        Path to the project directory.
-
-    Raises:
-        FileNotFoundError: If the project directory does not exist.
-    """
-    project_dir = get_projects_dir() / name
-    if not project_dir.is_dir():
-        raise FileNotFoundError(
-            f"Project '{name}' not found at {project_dir}. "
-            f"Available: {[p.name for p in list_projects()]}"
-        )
-    return project_dir
-
-
-def get_output_dir(name: str, *, create: bool = True) -> Path:
-    """Resolve the output directory for a project.
-
-    All skill generators should use this instead of hardcoding paths.
-
-    Args:
-        name: Project directory name (e.g., "MyProject")
-        create: If True, create the directory if it doesn't exist.
-
-    Returns:
-        Path to the project's outputs/ directory.
-    """
-    output_dir = get_projects_dir() / name / "outputs"
-    if create:
-        output_dir.mkdir(parents=True, exist_ok=True)
-    return output_dir
-
-
 def _has_any_ddd_doc(d: Path) -> bool:
     """True if the project dir has at least one canonical DDD doc, in EITHER layout.
 
@@ -129,11 +81,11 @@ def _has_any_ddd_doc(d: Path) -> bool:
     """
     try:  # ddd-six-section-fallback
         from core.ddd_paths import ddd_path
-        return any(ddd_path(d, f).exists() for f in _DDD_FILES)
+        return any(ddd_path(d, f).exists() for f in DDD_CANONICAL_DOCS)
     except ImportError:
         return any(
             (d / "2-understanding" / f).exists() or (d / f).exists()
-            for f in _DDD_FILES
+            for f in DDD_CANONICAL_DOCS
         )
 
 

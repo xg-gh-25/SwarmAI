@@ -767,12 +767,9 @@ class TestListFilesHidesLockAndTmp:
         base_path must resolve inside the workspace (804abf96), so the workspace is
         pinned to tmp_path's parent."""
         import asyncio
-        from core.initialization_manager import initialization_manager
         from routers.workspace import list_files
         from schemas.workspace import WorkspaceListRequest
-        monkeypatch.setattr(
-            initialization_manager, "get_cached_workspace_path", lambda: str(tmp_path.parent)
-        )
+        monkeypatch.setenv("SWARMWS", str(tmp_path.parent))
         (tmp_path / "Cargo.lock").write_text("", encoding="utf-8")
         (tmp_path / "main.rs").write_text("fn main(){}\n", encoding="utf-8")
 

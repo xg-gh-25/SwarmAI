@@ -136,28 +136,6 @@ ACTIONS: dict[str, list[str]] = {
     "checks": ["sts:GetCallerIdentity", "iam:SimulatePrincipalPolicy", "iam:GetPolicyVersion"],
 }
 
-#: the provisioner method -> action it needs (a test reads the provisioner's calls)
-_METHOD_ACTION = {
-    "create_distribution": "cloudfront:CreateDistribution",
-    "delete_distribution": "cloudfront:DeleteDistribution",
-    "get_distribution": "cloudfront:GetDistribution",
-    "update_distribution": "cloudfront:UpdateDistribution",
-    # HeadBucket has no IAM action of its own: S3 authorizes it as ListBucket
-    "head_bucket": "s3:ListBucket",
-    "list_objects_v2": "s3:ListBucket",
-}
-
-
-def action_for_method(service: str, method: str) -> str:
-    """boto3 ``ec2.run_instances`` -> ``ec2:RunInstances``."""
-    if method in _METHOD_ACTION:
-        return _METHOD_ACTION[method]
-    return f"{service}:" + "".join(w.capitalize() for w in method.split("_"))
-
-
-def all_actions() -> set:
-    return {a for actions in ACTIONS.values() for a in actions}
-
 
 def boundary_policy(account_id: Optional[str] = None) -> dict:
     """The ceiling of every Hive role (and of the Elastic Workers role): what such a role

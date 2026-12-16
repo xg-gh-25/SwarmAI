@@ -15,12 +15,10 @@ environment file read at spawn, before setup ran; (2) does any other session get
 (3) does a value with shell metacharacters arrive as literal text, with nothing run;
 (4) does a second setup run no line and keep the environment file; (5) does
 ``setup --again`` remove what setup made, keep the agent's own files, and run again;
-(6) does a failed ``setup --again`` keep the earlier environment files; (7) does a task
-session never adopt a prewarmed process.
+(6) does a failed ``setup --again`` keep the earlier environment files.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import shlex
 import stat
@@ -259,23 +257,6 @@ def test_a_failed_setup_again_keeps_the_earlier_environment(world, order, tmp_pa
     flag.unlink()
     assert task_checks.main(["setup", W1]) == 0
     assert json.loads((cdir / task_checks.ENV_FILE).read_text())["env"] == {"V": "second"}
-
-
-def test_a_task_session_never_adopts_a_prewarmed_process(monkeypatch):
-    from tests.test_desktop_prewarm import _idle_prewarm_unit, _router
-    monkeypatch.setenv("SWARM_DESKTOP_PREWARM", "1")
-    router = _router()
-    unit = _idle_prewarm_unit()
-    router._units[unit.session_id] = unit
-    key = ("desktop", "agent-default", "claude-opus-4-8")
-    router._desktop_prewarm_pool[key] = unit.session_id
-    router._desktop_prewarm_meta[unit.session_id] = {
-        "ctx_hash": router._desktop_ctx_hash(), "spawned_monotonic": router._now_monotonic()}
-    ok = asyncio.run(router._try_adopt_desktop_pool(
-        "task-1", "agent-default", "claude-opus-4-8", work_id=W1))
-    assert ok is False
-    assert router._desktop_prewarm_pool.get(key) == unit.session_id
-    assert "task-1" not in router._units
 
 
 @pytest.mark.asyncio

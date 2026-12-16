@@ -15,7 +15,6 @@ from core.code_intel.parser import (
     _should_skip_dir,
     parse_file,
     parse_file_with_status,
-    parse_repo,
     parse_repo_with_coverage,
 )
 
@@ -257,7 +256,7 @@ class TestParseRepo:
     def test_basic_repo(self, tmp_path):
         (tmp_path / "main.py").write_text("def main():\n    pass\n")
         (tmp_path / "utils.py").write_text("def helper():\n    return 1\n")
-        results = parse_repo(tmp_path)
+        results = parse_repo_with_coverage(tmp_path).results
         all_nodes = [n for r in results for n in r.nodes]
         names = {n.name for n in all_nodes}
         assert "main" in names
@@ -268,7 +267,7 @@ class TestParseRepo:
         nm.mkdir(parents=True)
         (nm / "index.js").write_text("function internal() {}\n")
         (tmp_path / "app.py").write_text("def app():\n    pass\n")
-        results = parse_repo(tmp_path)
+        results = parse_repo_with_coverage(tmp_path).results
         all_nodes = [n for r in results for n in r.nodes]
         names = {n.name for n in all_nodes}
         assert "internal" not in names
@@ -283,7 +282,7 @@ class TestParseRepo:
         bundle.mkdir(parents=True)
         (bundle / "vendored.py").write_text("def bundled_dep():\n    return 1\n")
         (tmp_path / "app.py").write_text("def app():\n    pass\n")
-        results = parse_repo(tmp_path)
+        results = parse_repo_with_coverage(tmp_path).results
         names = {n.name for r in results for n in r.nodes}
         assert "bundled_dep" not in names   # sidecar bundle skipped
         assert "app" in names
@@ -296,7 +295,7 @@ class TestParseRepo:
         binz.mkdir()
         (binz / "tool.py").write_text("def real_tool():\n    return 42\n")
         (tmp_path / "app.py").write_text("def app():\n    pass\n")
-        results = parse_repo(tmp_path)
+        results = parse_repo_with_coverage(tmp_path).results
         names = {n.name for r in results for n in r.nodes}
         assert "real_tool" in names   # top-level binaries/ source PRESERVED
         assert "app" in names
@@ -306,32 +305,32 @@ class TestParseRepo:
         cache.mkdir()
         (cache / "mod.cpython-312.pyc").write_bytes(b"\x00")
         (tmp_path / "real.py").write_text("def real_func():\n    pass\n")
-        results = parse_repo(tmp_path)
+        results = parse_repo_with_coverage(tmp_path).results
         all_nodes = [n for r in results for n in r.nodes]
         assert all("__pycache__" not in n.file_path for n in all_nodes)
 
     def test_language_filter(self, tmp_path):
         (tmp_path / "code.py").write_text("def py_func():\n    pass\n")
         (tmp_path / "code.ts").write_text("function ts_func(): void {}\n")
-        results = parse_repo(tmp_path, languages=["python"])
+        results = parse_repo_with_coverage(tmp_path, languages=["python"]).results
         all_nodes = [n for r in results for n in r.nodes]
         languages = {n.language for n in all_nodes}
         assert "python" in languages
         assert "typescript" not in languages
 
     def test_empty_repo(self, tmp_path):
-        results = parse_repo(tmp_path)
+        results = parse_repo_with_coverage(tmp_path).results
         assert results == []
 
     def test_nonexistent_dir(self, tmp_path):
-        results = parse_repo(tmp_path / "missing")
+        results = parse_repo_with_coverage(tmp_path / "missing").results
         assert results == []
 
     def test_nested_directories(self, tmp_path):
         pkg = tmp_path / "pkg" / "sub"
         pkg.mkdir(parents=True)
         (pkg / "mod.py").write_text("def nested():\n    pass\n")
-        results = parse_repo(tmp_path)
+        results = parse_repo_with_coverage(tmp_path).results
         all_nodes = [n for r in results for n in r.nodes]
         assert any(n.name == "nested" for n in all_nodes)
 
@@ -357,13 +356,6 @@ class TestParseRepoWithCoverage:
         assert any(n.name == "main" for r in out.results for n in r.nodes)
         assert isinstance(out.coverage_holes, list)
         assert out.status in ("complete", "partial")
-
-    # --- back-compat: parse_repo (the list API) is UNCHANGED ---
-    def test_parse_repo_still_returns_bare_list(self, tmp_path):
-        (tmp_path / "main.py").write_text("def main():\n    pass\n")
-        results = parse_repo(tmp_path)
-        assert isinstance(results, list)  # NOT a tuple/dataclass — 3 callers depend on this
-        assert all(isinstance(r, ParseResult) for r in results)
 
     # --- A1: unknown-extension source-like file is a coverage-hole, not silent ---
     def test_a1_unknown_extension_recorded_as_hole(self, tmp_path):
@@ -1853,20 +1845,6 @@ class TestInheritanceEdges:
         cls = _find(t.root_node)
         assert P._extract_base_names(cls, "typescript") == ["Component"], \
             "TS dotted base must resolve to the trailing property_identifier, not the head"
-
-    def test_extends_edges_absent_when_disabled_mutation(self, tmp_path, monkeypatch):
-        """Mutation guard: with DEFINITION emit disabled the extends edge vanishes —
-        proves the test is non-vacuous (goes RED on revert)."""
-        pytest.importorskip("tree_sitter_language_pack")
-        import core.code_intel.parser as P
-        if not P._tree_sitter_live("python"):
-            pytest.skip("tree-sitter python grammar not live in this env")
-        monkeypatch.setattr(P, "_EMIT_EXTENDS_EDGES", False, raising=False)
-        f = tmp_path / "m.py"
-        f.write_text("class Base:\n    pass\n\nclass Sub(Base):\n    pass\n")
-        r = P.parse_file(f, tmp_path)
-        assert [e for e in r.edges if e.edge_type == "extends"] == [], \
-            "extends edges must be gated by _EMIT_EXTENDS_EDGES (mutation → none)"
 
 
 class TestModuleLevelEdges:

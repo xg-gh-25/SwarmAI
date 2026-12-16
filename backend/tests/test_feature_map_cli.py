@@ -78,7 +78,7 @@ def test_run_writes_the_ledger_the_engine_reads(tmp_path, app_data, monkeypatch,
     assert rows and rows[0]["run"] == "run_x" and rows[0]["code_tree"] == tree
     facts = pipeline.facts(project_dir=None, project=ledger.brain_key(""), repo="app",
                            root=root, base="HEAD", code_tree=tree, run_id="run_x",
-                           changed=["site/index.html"], blocking=True)
+                           changed=["site/index.html"])
     assert [r["result"] for r in facts["rows"]] == ["pass"] and not facts["missing"]
 
 

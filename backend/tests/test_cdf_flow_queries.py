@@ -1,6 +1,6 @@
 """CDF Flow query and route tests against a seeded temporary ingestion.db.
 
-The tests use the frozen SCHEMA_DDL, patch only the read-only connection factory,
+The tests build the store's current schema, patch only the read-only connection factory,
 and assert bounds, redaction, complete audit detail, and no database mutation.
 """
 from __future__ import annotations
@@ -15,7 +15,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from core.ingestion.api import SCHEMA_DDL
 from core.ingestion import queries
 from routers import ingestion
 
@@ -30,10 +29,8 @@ def iso(delta: timedelta = timedelta()) -> str:
 @pytest.fixture
 def seeded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     db = tmp_path / "ingestion.db"
-    conn = sqlite3.connect(db)
-    conn.executescript(SCHEMA_DDL)
-    from core.ingestion.store import _V6_DDL
-    conn.executescript(_V6_DDL)
+    from core.ingestion.store import _create
+    conn = _create(db, 5000)                     # the current schema, as the store makes it
     payload = {"text": "keep this", "secret": _REDACTABLE}
     conn.execute("""INSERT INTO ingestion_inbox
         (id,idem_key,source,source_ref,lane,payload,payload_schema,content_hash,envelope,
@@ -164,16 +161,6 @@ def test_routes_have_response_models_and_run_successfully(seeded: Path, monkeypa
     schema = app.openapi()["paths"]
     for path in ("/api/ingestion/flow", "/api/ingestion/items", "/api/ingestion/items/{item_id}", "/api/ingestion/stats", "/api/ingestion/health", "/api/ingestion/bootstrap-progress"):
         assert schema[path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
-
-
-def test_access_log_queue_is_drained_only_by_worker(seeded: Path, tmp_path: Path):
-    queries.item_detail("c1", tmp_path)
-    rw = sqlite3.connect(seeded)
-    count = queries.drain_access_log(rw)
-    rw.commit()
-    assert count >= 1
-    assert rw.execute("SELECT item_id,actor FROM ingestion_access_log ORDER BY id DESC").fetchone() == ("c1", "dashboard")
-    rw.close()
 
 
 def test_redaction_route_is_the_persons_only(monkeypatch: pytest.MonkeyPatch):

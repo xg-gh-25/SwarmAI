@@ -8,22 +8,13 @@ import hashlib
 import sqlite3
 import textwrap
 
-import pytest
 
 
-# ── Helper: create an in-memory SQLite connection with sqlite-vec loaded ──
+# ── Helper: create an in-memory SQLite connection ──
 
 def _make_conn():
-    """Create an in-memory SQLite conn with sqlite-vec loaded."""
-    conn = sqlite3.connect(":memory:")
-    try:
-        import sqlite_vec
-        conn.enable_load_extension(True)
-        sqlite_vec.load(conn)
-        conn.enable_load_extension(False)
-    except (ImportError, AttributeError):
-        pytest.skip("sqlite-vec not installed")
-    return conn
+    """Create an in-memory SQLite conn (FTS5 needs no extension)."""
+    return sqlite3.connect(":memory:")
 
 
 # ── chunk_markdown ──

@@ -164,14 +164,13 @@ def test_the_service_reads_the_online_state_and_the_health_route_carries_the_lis
 def test_reports_are_marked_routine_only_for_scheduled_and_deploy(tmp_path, monkeypatch):
     import asyncio
 
-    from core.initialization_manager import initialization_manager
     from routers import eval as eval_router
 
     d = tmp_path / "Eval" / "EvalHistory"
     d.mkdir(parents=True)
     for name in ("2026-10-24_scheduled.html", "2026-10-15_manual.html", "2026-07-07___lockprobe__.html"):
         (d / name).write_text("<html></html>")
-    monkeypatch.setattr(initialization_manager, "get_cached_workspace_path", lambda: str(tmp_path))
+    monkeypatch.setenv("SWARMWS", str(tmp_path))
     got = {r["filename"]: r["routine"] for r in asyncio.run(eval_router.list_reports())}
     assert got == {"2026-10-24_scheduled.html": True, "2026-10-15_manual.html": False,
                    "2026-07-07___lockprobe__.html": False}

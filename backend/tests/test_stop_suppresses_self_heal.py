@@ -46,7 +46,7 @@ class TestStopSuppressesSelfHeal:
         longer suppress self-heal (the 'can't stop / auto-resume' regression).
         """
         source = inspect.getsource(SessionUnit.send)
-        assert "_self_heal_enabled" in source, "self-heal gate not found in send()"
+        assert "self._recovery_coordinator.decide(" in source, "self-heal decision not found in send()"
         assert "user_stopped=self._user_stopped_current_turn" in source, (
             "send() must pass user_stopped=self._user_stopped_current_turn into "
             "the recovery decision (RecoveryCoordinator.decide) — otherwise a "
@@ -65,7 +65,7 @@ class TestStopSuppressesSelfHeal:
         coordinator = unit._recovery_coordinator
 
         stopped = coordinator.decide(
-            "turn_timeout", enabled=True, user_stopped=True,
+            "turn_timeout", user_stopped=True,
             state="streaming",
         )
         assert stopped.verdict is RecoveryVerdict.SKIP, (
@@ -74,7 +74,7 @@ class TestStopSuppressesSelfHeal:
         assert stopped.reason == "user_stopped_current_turn"
 
         not_stopped = coordinator.decide(
-            "turn_timeout", enabled=True, user_stopped=False,
+            "turn_timeout", user_stopped=False,
             state="streaming",
         )
         assert not_stopped.verdict is not RecoveryVerdict.SKIP or (

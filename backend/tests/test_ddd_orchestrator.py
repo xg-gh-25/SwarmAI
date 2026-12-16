@@ -52,24 +52,13 @@ class TestDddDocLockConvergence:
 
 
 class TestOrchestratorExists:
-    """AC1: DddCultivationOrchestrator class exists with run() method."""
+    """AC1: DddCultivationOrchestrator class exists and hands its channels out per event."""
 
     def test_import_and_instantiate(self):
         from core.ddd_orchestrator import DddCultivationOrchestrator
 
         orch = DddCultivationOrchestrator()
-        assert hasattr(orch, "run")
-
-    def test_run_returns_findings_list(self, tmp_path):
-        from core.ddd_orchestrator import DddCultivationOrchestrator
-
-        # Minimal workspace structure
-        (tmp_path / ".context").mkdir()
-        (tmp_path / "Projects" / "SwarmAI").mkdir(parents=True)
-
-        orch = DddCultivationOrchestrator()
-        findings = orch.run(tmp_path, str(tmp_path))
-        assert isinstance(findings, list)
+        assert hasattr(orch, "get_tasks_for_event")
 
     def test_orchestrator_has_expected_channels(self):
         from core.ddd_orchestrator import DddCultivationOrchestrator
@@ -88,89 +77,10 @@ class TestOrchestratorExists:
         assert {"auto_apply_proposals", "entry_lifecycle", "code_intel_drift"}.isdisjoint(names)
 
 
-class TestChannelIsolation:
-    """AC3: Each channel executes independently — one crash doesn't stop others."""
-
-    def test_one_channel_raises_others_still_run(self, tmp_path):
-        from core.ddd_orchestrator import DddCultivationOrchestrator
-
-        (tmp_path / ".context").mkdir()
-        (tmp_path / "Projects" / "SwarmAI").mkdir(parents=True)
-        (tmp_path / "Projects" / "SwarmAI" / ".artifacts" / "proposals").mkdir(parents=True)
-
-        orch = DddCultivationOrchestrator()
-
-        # Mock first channel to raise
-        original_channels = orch.channels.copy()
-        call_log = []
-
-        def make_channel(name, should_raise=False):
-            def channel_fn(root, ws_path):
-                if should_raise:
-                    raise RuntimeError(f"Channel {name} exploded")
-                call_log.append(name)
-                return []
-            return channel_fn
-
-        from core.cultivation_dispatcher import EventType
-        orch.channels = [
-            ("ch_raises", make_channel("ch_raises", should_raise=True), {EventType.SESSION_CLOSE}),
-            ("ch_ok_1", make_channel("ch_ok_1"), {EventType.SESSION_CLOSE}),
-            ("ch_ok_2", make_channel("ch_ok_2"), {EventType.SESSION_CLOSE}),
-        ]
-
-        findings = orch.run(tmp_path, str(tmp_path))
-
-        # Other channels still executed despite first one crashing
-        assert "ch_ok_1" in call_log
-        assert "ch_ok_2" in call_log
-
-    def test_channel_error_logged_as_finding(self, tmp_path):
-        from core.ddd_orchestrator import DddCultivationOrchestrator
-
-        (tmp_path / ".context").mkdir()
-        (tmp_path / "Projects" / "SwarmAI").mkdir(parents=True)
-        (tmp_path / "Projects" / "SwarmAI" / ".artifacts" / "proposals").mkdir(parents=True)
-
-        orch = DddCultivationOrchestrator()
-
-        def exploding_channel(root, ws_path):
-            raise ValueError("boom")
-
-        from core.cultivation_dispatcher import EventType
-        orch.channels = [("exploder", exploding_channel, {EventType.SESSION_CLOSE})]
-
-        findings = orch.run(tmp_path, str(tmp_path))
-        # Error should be captured, not swallowed silently
-        assert any("exploder" in f.lower() or "boom" in f.lower() for f in findings)
-
-    def test_channels_return_findings_merged(self, tmp_path):
-        from core.ddd_orchestrator import DddCultivationOrchestrator
-
-        (tmp_path / ".context").mkdir()
-        (tmp_path / "Projects" / "SwarmAI").mkdir(parents=True)
-        (tmp_path / "Projects" / "SwarmAI" / ".artifacts" / "proposals").mkdir(parents=True)
-
-        orch = DddCultivationOrchestrator()
-
-        def channel_a(root, ws_path):
-            return ["finding_A"]
-
-        def channel_b(root, ws_path):
-            return ["finding_B"]
-
-        from core.cultivation_dispatcher import EventType
-        orch.channels = [("a", channel_a, {EventType.SESSION_CLOSE}), ("b", channel_b, {EventType.SESSION_CLOSE})]
-
-        findings = orch.run(tmp_path, str(tmp_path))
-        assert "finding_A" in findings
-        assert "finding_B" in findings
-
-
 class TestDeepCheckDelegation:
-    """AC2: context_health_hook._deep_check delegates DDD section to orchestrator."""
+    """AC2: context_health_hook._deep_check hands DDD cultivation to the dispatcher."""
 
-    def test_deep_check_calls_orchestrator(self, tmp_path):
+    def test_deep_check_emits_session_close(self, tmp_path):
         from hooks.context_health_hook import ContextHealthHook
 
         # Create minimal workspace
@@ -182,29 +92,13 @@ class TestDeepCheckDelegation:
 
         hook = ContextHealthHook()
 
-        # Phase E: _deep_check uses event-driven path when dispatcher.loop is set,
-        # fallback to legacy orchestrator.run() only when loop is None.
-        # Force legacy path by ensuring dispatcher singleton has loop=None.
-        from core.cultivation_dispatcher import get_dispatcher
-        dispatcher = get_dispatcher()
-        original_loop = dispatcher.loop
-        dispatcher.loop = None  # Force legacy fallback
-
-        try:
-            # autospec=True: bind to the real DddCultivationOrchestrator API so a
-            # renamed/removed/signature-changed .run() fails this test rather than
-            # silently passing (mock-masks-breakage precedent — _create_health_todo).
-            with patch("core.ddd_orchestrator.DddCultivationOrchestrator", autospec=True) as MockOrch:
-                mock_instance = MockOrch.return_value
-                mock_instance.run.return_value = ["test_finding"]
-
-                hook._deep_check(tmp_path, str(tmp_path))
-
-                # Verify orchestrator was called via legacy path
-                MockOrch.assert_called_once()
-                mock_instance.run.assert_called_once_with(tmp_path, str(tmp_path))
-        finally:
-            dispatcher.loop = original_loop
+        from core.cultivation_dispatcher import EventType
+        # autospec=True: bound to the real emit's signature, so a renamed or changed
+        # emit fails this test rather than silently passing.
+        with patch("core.cultivation_dispatcher.emit_cultivation_event_threadsafe",
+                   autospec=True) as emit:
+            hook._deep_check(tmp_path, str(tmp_path))
+        assert [c.args[0] for c in emit.call_args_list] == [EventType.SESSION_CLOSE]
 
 
 class TestStalenessStrategies:

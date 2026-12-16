@@ -174,7 +174,7 @@ def _read_native_skills(aim_path: Path) -> set[str]:
     return {s for s in native if isinstance(s, str) and s}
 
 
-def build_manifest(workspace_root: Path, builtin_dir: Path) -> list[dict[str, Any]]:
+def build_manifest(workspace_root: Path) -> list[dict[str, Any]]:
     """Scan ``<workspace_root>/Projects/*/4-capabilities/`` and return domain-skill records.
 
     FOLDER-AS-SOURCE: each DDD's domain skills are discovered by scanning its
@@ -182,9 +182,6 @@ def build_manifest(workspace_root: Path, builtin_dir: Path) -> list[dict[str, An
     declared list. The declared list is consulted only as a fail-loud cross-check
     (declared-but-absent → warning). Each record: ``{skill, class:"domain",
     owner_ddd, path}``. Writes atomically to ``.context/ddd_skill_registry.json``.
-
-    ``builtin_dir`` is retained for signature compatibility (29 callers) but is no
-    longer a discovery source — domain skills live in their DDD package, not built-in.
 
     Fail-soft: any per-project error is logged and skipped; the function returns
     whatever it could resolve (possibly empty) and NEVER raises.
@@ -275,13 +272,20 @@ def build_manifest(workspace_root: Path, builtin_dir: Path) -> list[dict[str, An
     return records
 
 
-def _write_manifest_atomic(workspace_root: Path, records: list[dict[str, Any]]) -> None:
-    """Write the manifest via tmp + os.replace. Fail-soft (log, don't raise)."""
-    manifest_path = workspace_root / MANIFEST_RELPATH
+#: the fields a skill record must carry as strings (``read_manifest``)
+SKILL_FIELDS = ("skill", "path", "owner_ddd")
+
+
+def _write_manifest_atomic(workspace_root: Path, records: list[dict[str, Any]], *,
+                           relpath: Path = MANIFEST_RELPATH, key: str = "skills") -> None:
+    """Write the manifest ``{"version": 1, <key>: records}`` at *relpath* via tmp +
+    os.replace. Fail-soft (log, don't raise). Also the DDD job manifest's writer
+    (``core.ddd_job_registry``: its own *relpath* and *key*)."""
+    manifest_path = workspace_root / relpath
     try:
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(
-            {"version": 1, "skills": records}, indent=2, ensure_ascii=False, sort_keys=True,
+            {"version": 1, key: records}, indent=2, ensure_ascii=False, sort_keys=True,
         )
         fd, tmp = tempfile.mkstemp(dir=str(manifest_path.parent), suffix=".tmp")
         try:
@@ -292,39 +296,33 @@ def _write_manifest_atomic(workspace_root: Path, records: list[dict[str, Any]]) 
             if os.path.exists(tmp):
                 os.unlink(tmp)
     except OSError as exc:
-        logger.warning("ddd_registry: could not write manifest: %s", exc)
+        logger.warning("ddd_registry: could not write manifest %s: %s", relpath, exc)
 
 
-def read_manifest(workspace_root: Path) -> list[dict[str, Any]]:
-    """Read the cached manifest records. Fail-soft → [] on missing OR malformed.
+def read_manifest(workspace_root: Path, *, relpath: Path = MANIFEST_RELPATH, key: str = "skills",
+                  required_fields: tuple[str, ...] = SKILL_FIELDS) -> list[dict[str, Any]]:
+    """Read the cached manifest records (``<key>`` of the file at *relpath*). Fail-soft →
+    [] on missing OR malformed. Also the DDD job manifest's reader (``core.ddd_job_registry``).
 
     This is called from ``SkillManager.scan_all`` (the choke point for ALL skill
     discovery) — it MUST NEVER raise. Missing == malformed == empty == no-op tier.
     """
-    manifest_path = workspace_root / MANIFEST_RELPATH
+    manifest_path = workspace_root / relpath
     try:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
     except (json.JSONDecodeError, OSError, ValueError) as exc:
-        logger.warning("ddd_registry: malformed manifest treated as empty: %s", exc)
+        logger.warning("ddd_registry: malformed manifest %s treated as empty: %s", relpath, exc)
         return []
     if not isinstance(data, dict):
         return []
-    skills = data.get("skills")
-    if not isinstance(skills, list):
+    records = data.get(key)
+    if not isinstance(records, list):
         return []
     # Defensive: only well-formed records with the required fields.
-    out: list[dict[str, Any]] = []
-    for r in skills:
-        if (
-            isinstance(r, dict)
-            and isinstance(r.get("skill"), str)
-            and isinstance(r.get("path"), str)
-            and isinstance(r.get("owner_ddd"), str)
-        ):
-            out.append(r)
-    return out
+    return [r for r in records
+            if isinstance(r, dict) and all(isinstance(r.get(f), str) for f in required_fields)]
 
 
 # ---------------------------------------------------------------------------
@@ -340,15 +338,12 @@ def _cli() -> None:  # pragma: no cover - thin CLI wrapper over tested functions
                                 description="DDD skill registry ops (list/refresh/inspect)")
     p.add_argument("cmd", choices=["list", "refresh", "inspect"])
     p.add_argument("--workspace", required=True, help="SwarmWS workspace root")
-    p.add_argument("--builtin", help="built-in skills dir (required for refresh)")
     p.add_argument("--skill", help="skill name (for inspect)")
     a = p.parse_args()
     ws = Path(a.workspace)
 
     if a.cmd == "refresh":
-        if not a.builtin:
-            p.error("--builtin is required for refresh")
-        recs = build_manifest(ws, Path(a.builtin))
+        recs = build_manifest(ws)
         print(json.dumps({"refreshed": len(recs), "skills": [r["skill"] for r in recs]},
                          indent=2, ensure_ascii=False))
     elif a.cmd == "list":

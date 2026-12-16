@@ -7,7 +7,6 @@ Questions:
 - Does the login-PATH probe use the person's own shell (never a hard-coded zsh), skip
   Windows, and leave PATH alone when the probe fails?
 - Do the feature-map modules import where the Unix-only ``pwd`` module does not exist?
-- Does the scheduler uninstall stay off launchctl outside macOS, and still use it on macOS?
 - Does the workspace sentinel name every governed context file the prompt builder loads,
   and is a new Brain's AGENTS.md template plain English?
 """
@@ -240,77 +239,6 @@ def test_feature_map_imports_without_pwd():
     proc = subprocess.run([sys.executable, "-c", code], cwd=str(backend), env=env,
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0 and proc.stdout.strip() == "ok", proc.stderr[-2000:]
-
-
-# ── 4. the scheduler uninstall outside macOS ─────────────────────────────────────
-
-def test_uninstall_noop_off_darwin(monkeypatch, tmp_path):
-    from jobs import install_scheduler as ins
-    calls: list = []
-    monkeypatch.setattr(ins.subprocess, "run", lambda *a, **k: calls.append(a))
-    monkeypatch.setattr(ins, "LAUNCH_AGENTS", tmp_path)
-    for platform in ("linux", "win32"):
-        monkeypatch.setattr(ins.sys, "platform", platform)
-        assert ins.uninstall() == "not_applicable"
-    assert calls == []
-
-
-def test_uninstall_darwin_still_boots_out(monkeypatch, tmp_path):
-    from jobs import install_scheduler as ins
-    calls: list = []
-    monkeypatch.setattr(ins.subprocess, "run", lambda cmd, **k: calls.append(cmd))
-    monkeypatch.setattr(ins, "LAUNCH_AGENTS", tmp_path)
-    monkeypatch.setattr(ins, "_uid", lambda: 501, raising=False)
-    monkeypatch.setattr(ins.sys, "platform", "darwin")
-    plist = tmp_path / f"{ins.NEW_LABEL}.plist"
-    plist.write_text("<plist/>")
-    assert ins.uninstall() == "removed"
-    assert calls == [["launchctl", "bootout", f"gui/501/{ins.NEW_LABEL}"]]
-    assert not plist.exists()
-    assert ins.uninstall() == "not_installed"
-
-
-def test_uninstall_cleanup_reports_what_the_scheduler_step_did(monkeypatch, tmp_path):
-    """/api/system/uninstall-cleanup records the step's own status, never a fixed
-    "removed" when nothing ran (Windows, Linux)."""
-    import asyncio
-    from unittest.mock import AsyncMock
-    from jobs import install_scheduler as ins
-    from core import service_manager as sm
-    from routers import system
-    monkeypatch.setattr(ins, "uninstall", lambda: "not_applicable")
-    monkeypatch.setattr(sm.service_manager, "stop_all", AsyncMock())
-    monkeypatch.setattr(system, "PORT_FILE", tmp_path / "backend.port")
-    out = asyncio.run(system.uninstall_cleanup())
-    assert out["details"]["scheduler_plist"] == "not_applicable"
-    assert out["details"]["port_file"] == "already gone"   # there was none
-    (tmp_path / "backend.port").write_text("18321")
-    out = asyncio.run(system.uninstall_cleanup())
-    assert out["details"]["port_file"] == "removed"
-    assert not (tmp_path / "backend.port").exists()
-
-
-def test_uninstall_cleanup_never_returns_internal_error_text(monkeypatch, tmp_path):
-    """A failing step is reported as "error"; its exception text (paths, internals)
-    stays in the log and never reaches the client (secure-coding baseline: generic
-    client errors)."""
-    import asyncio
-    from unittest.mock import AsyncMock
-    from jobs import install_scheduler as ins
-    from core import service_manager as sm
-    from routers import system
-
-    def boom():
-        raise RuntimeError("/Users/someone/Library/LaunchAgents/secret.plist denied")
-
-    monkeypatch.setattr(ins, "uninstall", boom)
-    monkeypatch.setattr(sm.service_manager, "stop_all",
-                        AsyncMock(side_effect=RuntimeError("internal service detail")))
-    monkeypatch.setattr(system, "PORT_FILE", tmp_path / "backend.port")
-    out = asyncio.run(system.uninstall_cleanup())
-    assert out["details"]["scheduler_plist"] == "error"
-    assert out["details"]["services"] == "error"
-    assert "secret.plist" not in str(out) and "internal service detail" not in str(out)
 
 
 # ── 5. the sentinel and the new-Brain template ───────────────────────────────────

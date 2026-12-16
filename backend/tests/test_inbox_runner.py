@@ -50,7 +50,6 @@ async def env(monkeypatch):
 
     monkeypatch.setattr(triage, "rule_lane", rule_lane)
     monkeypatch.setattr(triage, "triage", fake_triage)
-    monkeypatch.setattr(runner, "pull_window", lambda: (runner.dtime(0, 0), runner.dtime(23, 59, 59)))
     yield fake, calls, answers
 
 
@@ -179,24 +178,15 @@ async def test_other_error_marks_error_and_hides_secrets(env):
     assert token_like not in src["last_error"]
 
 
-async def test_pulls_only_inside_the_window_and_only_due_sources(env, monkeypatch):
+async def test_pulls_at_any_hour_and_only_due_sources(env, monkeypatch):
     fake, _, _ = env
-    monkeypatch.setattr(runner, "pull_window", lambda: (runner.dtime(7, 0), runner.dtime(22, 0)))
     night = datetime.now().astimezone().replace(hour=23, minute=0)
-    assert await runner.run_cycle(at=night) == 0 and fake.calls["pull"] == 0
-    day = datetime.now().astimezone().replace(hour=10, minute=0)
-    assert await runner.run_cycle(at=day) == 1
-    assert await runner.run_cycle(at=day + timedelta(minutes=10)) == 0, "not due before 900 s"
+    assert await runner.run_cycle(at=night) == 1 and fake.calls["pull"] == 1
+    assert await runner.run_cycle(at=night + timedelta(minutes=10)) == 0, "not due before 900 s"
     rows = [await _source()]
-    delay = runner.next_delay(rows, day + timedelta(minutes=10), runner.pull_window())
+    delay = runner.next_delay(rows, night + timedelta(minutes=10))
     assert 0 < delay <= 900
-    assert runner.next_delay(rows, night, runner.pull_window()) >= 3600, "sleeps until morning"
-
-
-def test_window_setting_is_parsed_and_bad_values_fall_back():
-    assert runner._parse_window("08:30-20:00") == (runner.dtime(8, 30), runner.dtime(20, 0))
-    assert runner._parse_window("nonsense") == runner.DEFAULT_WINDOW
-    assert runner._parse_window("22:00-07:00") == runner.DEFAULT_WINDOW
+    assert not hasattr(runner, "pull_window")
 
 
 async def _unknown_send(item):

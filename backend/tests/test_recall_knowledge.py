@@ -93,7 +93,6 @@ class TestMessageSessions:
 def knowledge_client(fresh_db, monkeypatch, tmp_path):
     import database
     import routers.recall_metrics_api as api_mod
-    from core.initialization_manager import initialization_manager
 
     monkeypatch.setattr(database, "db", fresh_db, raising=False)
     ws = tmp_path / "ws"
@@ -102,7 +101,7 @@ def knowledge_client(fresh_db, monkeypatch, tmp_path):
         "- [pitfall] **a** — x\n- [pitfall] **b** — y\n", encoding="utf-8")
     (ws / ".context" / "EVOLUTION-archive-2026-11.md").write_text(
         "### C001 | 2026-11-01\n- x\n", encoding="utf-8")
-    monkeypatch.setattr(initialization_manager, "get_cached_workspace_path", lambda: str(ws))
+    monkeypatch.setenv("SWARMWS", str(ws))
     monkeypatch.setattr(api_mod, "_project_brains", lambda: {"brains": 2, "entries": 40})
     monkeypatch.setattr(api_mod, "_general_library", lambda: {"files": 7})
     app = FastAPI()
@@ -138,11 +137,6 @@ class TestKnowledgeEndpoint:
         assert resp.status_code == 200
         stores = resp.json()["stores"]
         assert stores["projects"] is None and stores["general"] is None and stores["archives"] is None
-
-    def test_no_workspace_has_no_archives(self, knowledge_client, monkeypatch):
-        from core.initialization_manager import initialization_manager
-        monkeypatch.setattr(initialization_manager, "get_cached_workspace_path", lambda: None)
-        assert knowledge_client.get("/api/recall/knowledge").json()["stores"]["archives"] is None
 
 
 def test_project_brains_counts_as_brain_hub_does(monkeypatch, tmp_path):

@@ -34,7 +34,6 @@ nothing an agent wrote into a spec is trusted beyond those choices.
 """
 from __future__ import annotations
 
-import logging
 import re
 from pathlib import Path
 from typing import Any, Optional
@@ -44,8 +43,6 @@ import yaml
 from core.project_agent import (GENERAL_BRAIN, PROJECT_AGENT_FILE, RESERVED_ACTIONS, _bindings, _list_of_dicts,
                                 _mode_view, _skills, dispatch_problems, normalize, revision, validate)
 from core.project_agent_session import PinError, brain_dir
-
-logger = logging.getLogger(__name__)
 
 MAX_ACCEPTANCE_CHARS = 2000
 #: why this execution was chosen, one sentence for the dispatch card
@@ -122,18 +119,6 @@ def parse_execution(text: Any) -> dict[str, Any]:
                     f"{', '.join(PROFILE_STAGES)} (got {t[:40]!r})")
 
 
-def private_hosts() -> list[str]:
-    """The user's private host patterns (``swarm_out_private_hosts``), matched against the
-    host a bound repository is cloned from; [] when unset or unreadable."""
-    try:
-        from core.app_config_manager import AppConfigManager
-        v = AppConfigManager.instance().get("swarm_out_private_hosts", [])
-    except Exception as e:  # noqa: BLE001 — no settings: no pattern
-        logger.debug("task_spec: private host patterns unreadable: %s", e)
-        return []
-    return [p.strip().lower() for p in v if isinstance(p, str) and p.strip()] if isinstance(v, list) else []
-
-
 def _private_host(host: str, patterns: list[str]) -> Optional[str]:
     """The first pattern that covers *host*: an fnmatch pattern (``*.corp.example``, an
     IP range like ``10.*``), or a bare name, which covers itself and its subdomains."""
@@ -157,7 +142,7 @@ def private_needs(d: Path, mid: str, view: dict[str, Any], task: str, acceptance
     only some locations reach (an SSH machine; placement keeps the task to those, design
     2026-11-24-swarm-out-ssh-machine §4.4), from facts that decide it: its repositories (the
     ones it carries, *carried*, ``_brain_repos``; None: every one the Brain binds)
-    bound ``kind: internal`` or cloned from a private host (the Hive cannot get the code);
+    bound ``kind: internal`` (the Hive cannot get the code);
     a skill of the mode with ``network: private``; an internal toolchain skill any mode
     names (``project_agent.internal_skills``: it travels only to such a location, and the
     pin needs it); and the reason the agent gave when it
@@ -167,20 +152,12 @@ def private_needs(d: Path, mid: str, view: dict[str, Any], task: str, acceptance
     sites), so the Hive tries it and says in its result what it could not reach.
     Deterministic but for the agent's reason."""
     from core.project_agent import skill_network
-    patterns = private_hosts()
     out: list[str] = []
     bindings = _bindings(d)
     for name in list(bindings) if carried is None else carried:
         b = bindings.get(name)
-        if b is None:
-            continue
-        if b.kind == "internal":
+        if b is not None and b.kind == "internal":
             out.append(f"{name} is an internal repository")
-            continue
-        host = _clone_host(b.clone)
-        hit = _private_host(host, patterns) if host else None
-        if hit:
-            out.append(f"{name} is cloned from {host} (a private host: {hit})")
     from core.ddd_skill_registry import scan_domain_skill_dirs
     try:
         dirs = {p.name: p for p in scan_domain_skill_dirs(d)}

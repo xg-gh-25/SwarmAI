@@ -61,7 +61,6 @@ async def _turn(send, order: list, records: list):
          patch("core.recall_multi.recall_all", side_effect=lambda q, **k: _result(q)), \
          patch("core.recall_filter.filter_recall", side_effect=lambda r, *a, **k: r), \
          patch("core.recall_multi.render_recall_body", return_value="RECALLED BODY"), \
-         patch("core.session_router._graph_enrich_recall", return_value=""), \
          patch("core.ingestion.usage.record_recalled_result", new=record), \
          patch.object(SessionUnit, "send", side_effect=send):
         try:

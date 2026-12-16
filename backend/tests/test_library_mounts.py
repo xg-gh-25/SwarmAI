@@ -65,14 +65,6 @@ def test_delete_mount(tmp_path: Path, store: LibraryMounts) -> None:
     assert store.delete_mount("nope") is False
 
 
-def test_set_enabled_toggle(tmp_path: Path, store: LibraryMounts) -> None:
-    mid = store.add_mount(scope="SwarmAI", path=str(tmp_path), kind="docs")
-    store.set_enabled(mid, False)
-    assert store.get_mount(mid)["enabled"] == 0
-    store.set_enabled(mid, True)
-    assert store.get_mount(mid)["enabled"] == 1
-
-
 def test_health_fresh_when_source_exists(tmp_path: Path, store: LibraryMounts) -> None:
     mid = store.add_mount(scope="SwarmAI", path=str(tmp_path), kind="docs")
     assert store.check_health(mid) == "fresh"

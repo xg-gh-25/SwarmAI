@@ -2,8 +2,8 @@
 
 Why: a deny is only useful when the agent can run what it says. On 2026-10-21 the
 pytest guard suggested `pytest … > file`, which its own second rule denied, so
-agents were refused twice in a row (bash_misuse_report: 95 sessions with 3+ denials
-by that gate in a week). This file checks the suggestion of each gate against the
+agents were refused twice in a row (95 sessions with 3+ denials by that gate in a
+week). This file checks the suggestion of each gate against the
 REAL PreToolUse chain built by hook_builder.build_hooks, not one gate alone.
 
 Methodology: build_hooks with a STRICT permission manager (nothing is pre-approved;

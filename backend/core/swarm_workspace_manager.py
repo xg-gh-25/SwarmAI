@@ -36,11 +36,6 @@ from core.ddd_setup_state import write_setup_state  # Brain setup: setting-up un
 
 logger = logging.getLogger(__name__)
 
-# Write lock for DDD file modifications.
-# Prevents interleaved writes from concurrent refresh triggers.
-# Lazily initialized to avoid binding to wrong event loop in tests.
-_cultivation_write_lock: asyncio.Lock | None = None
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Module-level constants
@@ -168,10 +163,6 @@ def _assert_ai_instruction_sentinels(root: Path) -> None:
                 "ai-instruction-sentinel: failed to assert %s (non-blocking): %s",
                 name, exc,
             )
-
-SYSTEM_MANAGED_ROOT_FILES: set[str] = set()
-
-SYSTEM_MANAGED_SECTION_FILES: set[str] = set()
 
 PROJECT_SYSTEM_FILES = {".project.json"}
 
@@ -382,13 +373,6 @@ feeds:
       max_stories: 15
     tags: [ai, community]
     enabled: true
-
-defaults:
-  max_age_hours: 48
-  dedup_window_days: 7
-  relevance_threshold: 0.3
-  max_active_feeds: 20
-  max_daily_agent_tasks: 50
 """
 
 
@@ -919,9 +903,6 @@ class SwarmWorkspaceManager:
     folder structure creation, integrity verification, and project CRUD.
     All async filesystem operations use ``anyio.to_thread.run_sync()``.
 
-    Module-level constants are re-exported as class attributes for backward
-    compatibility (e.g. ``SwarmWorkspaceManager.DEFAULT_WORKSPACE_CONFIG``).
-
     Marker files:
     - ``.legacy_cleaned`` — Written to the workspace root when
       ``ensure_default_workspace()`` creates the root (a workspace this code
@@ -930,12 +911,6 @@ class SwarmWorkspaceManager:
       entirely when this marker exists, so files a user creates under a
       legacy name are never touched.
     """
-
-    # Re-export module-level constants as class attributes for backward compat
-    FOLDER_STRUCTURE = FOLDER_STRUCTURE
-    SYSTEM_MANAGED_FOLDERS = SYSTEM_MANAGED_FOLDERS
-    PROJECT_SYSTEM_FILES = PROJECT_SYSTEM_FILES
-    DEFAULT_WORKSPACE_CONFIG = DEFAULT_WORKSPACE_CONFIG
 
     def __init__(self):
         """Initialize the SwarmWorkspaceManager.
@@ -1849,9 +1824,6 @@ class SwarmWorkspaceManager:
                 "privacy-untrack failed (non-blocking): %s", exc
             )
 
-    # ── Context reading (backward compat) ────────────────────────────────
-
-
     # ── Workspace lifecycle ──────────────────────────────────────────────
 
     async def ensure_default_workspace(self, db) -> dict:
@@ -2468,6 +2440,9 @@ class SwarmWorkspaceManager:
         if sys.platform == "darwin":
             self._remove_legacy_scheduler_plist()
 
+    #: launchd label of the pre-1.13 external scheduler plist removed on boot
+    _LEGACY_SCHEDULER_LABEL = "com.swarmai.scheduler"
+
     def _remove_legacy_scheduler_plist(self) -> None:
         """Remove the legacy external scheduler launchd plist if present.
 
@@ -2480,16 +2455,14 @@ class SwarmWorkspaceManager:
         5. No monitoring (nobody checks "has it run recently?")
         """
         try:
-            from jobs.install_scheduler import LAUNCH_AGENTS, NEW_LABEL, _uid
-
-            dest = LAUNCH_AGENTS / f"{NEW_LABEL}.plist"
+            dest = Path.home() / "Library" / "LaunchAgents" / f"{self._LEGACY_SCHEDULER_LABEL}.plist"
             if not dest.exists():
                 return
 
             # Bootout (unregister from launchd) then delete file
-            uid = _uid()
+            uid = os.getuid()
             subprocess.run(
-                ["launchctl", "bootout", f"gui/{uid}/{NEW_LABEL}"],
+                ["launchctl", "bootout", f"gui/{uid}/{self._LEGACY_SCHEDULER_LABEL}"],
                 capture_output=True, timeout=10,
             )
             dest.unlink(missing_ok=True)
@@ -2520,36 +2493,6 @@ class SwarmWorkspaceManager:
             from config import get_swarmws
             return str(get_swarmws())
         return self.expand_path(workspace_path)
-
-    @staticmethod
-    def _scan_all_project_metadata(projects_dir: Path) -> list[tuple[Path, dict]]:
-        """Scan Projects/ directory and read all .project.json files.
-
-        Synchronous method intended for use inside ``anyio.to_thread.run_sync()``.
-
-        Args:
-            projects_dir: Absolute path to the Projects/ directory.
-
-        Returns:
-            List of (project_dir, metadata_dict) tuples for valid projects.
-        """
-        results = []
-        if not projects_dir.exists():
-            return results
-        for candidate in projects_dir.iterdir():
-            if not candidate.is_dir():
-                continue
-            meta_file = candidate / ".project.json"
-            if not meta_file.exists():
-                continue
-            try:
-                meta = json.loads(meta_file.read_text(encoding="utf-8"))
-                results.append((candidate, meta))
-            except (json.JSONDecodeError, OSError):
-                logger.warning(
-                    "Skipping project with invalid .project.json: %s", candidate.name
-                )
-        return results
 
     # ── Private helper methods (Cadence 2) ─────────────────────────────
 

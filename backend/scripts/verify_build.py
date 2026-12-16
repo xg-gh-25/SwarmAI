@@ -50,7 +50,6 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
 
 CAPABILITY_MANIFEST = [
     # ── Core modules (try/except imports) ──
-    ("sqlite_vec",          "sqlite_vec",                    "critical"),
     ("psutil",              "psutil",                        "critical"),
     ("slack_bolt",          "slack_bolt",                    "important"),
     ("slack_sdk",           "slack_sdk",                     "important"),
@@ -109,16 +108,13 @@ CAPABILITY_MANIFEST = [
     ("cli_tools",           "__data__:required-cli-tools.json", "critical"),
 
     # ── Native extensions ──
-    # vec0_dylib: CI runners often bundle sqlite3 without enable_load_extension.
-    # App gracefully degrades (VEC_AVAILABLE guards), so "important" not "critical".
-    ("vec0_dylib",          "__native__:sqlite_vec/vec0",    "important"),
     # tree_sitter/parse: FUNCTIONAL AST probe (constructs Parser, parses bytes,
     # asserts a node) — CRITICAL because code-intel is now source-level AST and a
     # build where the grammar imports but fails to parse would silently revert the
     # whole indexer to the regex fallback (run_2e46f2af). The parser DOES fall back
     # to regex (parser.py _tree_sitter_live gate), so nothing crashes — but that
     # degrade is a SILENT quality regression (approximate symbols, no precise spans),
-    # not a benign one like vec0's CI-runner sqlite limitation. tree_sitter needs
+    # not a benign CI-runner limitation. tree_sitter needs
     # only pure-Python wheels + the bundled grammar (no env-specific fragility), so
     # a failing probe means a genuinely broken build, not a benign CI difference →
     # critical is safe (won't false-block) and warranted (catches the silent revert).

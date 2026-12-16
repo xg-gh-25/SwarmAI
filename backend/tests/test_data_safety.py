@@ -1,22 +1,10 @@
-"""Tests for core.data_safety — the unified pre-action destruction guard.
+"""Tests for core.data_safety — the preserve-not-destroy primitives.
 
 Covers the design ACs for run_a456640f (irreplaceable-data destruction guard):
-  AC1  a code-path destroy of an IRREPLACEABLE store is intercepted; on non-approval
-       the ORIGINAL still exists (isolated, not deleted).
-  AC2  isolate-before-any-wait; never unlink/replace-over. Mutation-proven:
-       reverting isolate->unlink turns test_ac1_* RED.
-  AC3  a REPLACEABLE target (index/cache/*.tmp) is NOT gated — returns immediately,
-       permission engine NOT invoked (anti-vacuity).
-  AC4  cold-start branch does NOT await approval — isolate + DestructionBlocked,
-       enqueue NOT called (does not wedge boot).
-  AC7  with a live session_id, approval routes to THAT session's queue; with NO
-       session, degraded branch (isolate + block), enqueue NOT called, no hang.
+  AC2  isolate renames, never unlink/replace-over.
+  AC3  a REPLACEABLE target (index/cache/*.tmp) classifies as rebuildable.
   AC2-sidecar  isolate moves target + -wal/-shm together (no orphan WAL).
-
-Methodology: guard_destructive is async; permission_manager is mocked at the
-boundary (its wait_for_permission_decision / enqueue) — never the guard's own logic.
 """
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -25,8 +13,6 @@ from core.data_safety import (
     StoreClass,
     classify_store,
     isolate_store,
-    guard_destructive,
-    DestructionBlocked,
     IsolationError,
     is_corruption_error,
     write_recovery_marker,
@@ -166,8 +152,8 @@ def test_isolate_exdev_copy_failure_raises_isolation_error(tmp_path, monkeypatch
     """AC4: if rename→EXDEV falls back to shutil.move and the CROSS-DEVICE COPY itself
     fails (ENOSPC on a full dest, EROFS mid-copy), it MUST raise IsolationError — never a
     bare OSError. The boot caller relies on IsolationError to skip reseed (a bare OSError
-    would still skip reseed by propagating, but guard_destructive relies on IsolationError
-    to raise DestructionBlocked, and the marker/no-reseed contract is keyed on it)."""
+    would still skip reseed by propagating, but the marker/no-reseed contract is keyed
+    on IsolationError)."""
     import errno as _errno
     target = tmp_path / "data.db"
     target.write_text("real user data")
@@ -208,109 +194,6 @@ def test_isolate_deletes_orphan_sidecar_when_it_cannot_relocate(tmp_path, monkey
     moved = isolate_store(target)  # must NOT raise (sidecar failure is non-fatal)
     assert moved.exists() and moved.read_text() == "real user data", "primary preserved"
     assert not wal.exists(), "orphan sidecar must be deleted, never left to replay into a fresh db"
-
-
-# ---------------------------------------------------------------------------
-# guard_destructive — the chokepoint
-# ---------------------------------------------------------------------------
-
-class _SpyPM:
-    """Boundary spy for the permission engine (never mocks guard's own logic)."""
-    def __init__(self, decision="approve"):
-        self.decision = decision
-        self.enqueue_calls = []
-        self.stored = []
-        self.waited = []
-
-    def store_pending_request(self, req):
-        self.stored.append(req)
-
-    async def request_decision(self, session_id, req, timeout=None):
-        self.enqueue_calls.append((session_id, req))
-        return await self.wait_for_permission_decision(req["requestId"])
-
-    async def wait_for_permission_decision(self, request_id, timeout=None):
-        self.waited.append(request_id)
-        return self.decision
-
-    def remove_pending_request(self, request_id):
-        pass
-
-
-def test_ac3_replaceable_not_gated(tmp_path, monkeypatch):
-    """AC3: REPLACEABLE returns immediately; permission engine NOT touched."""
-    spy = _SpyPM()
-    monkeypatch.setattr("core.data_safety.permission_manager", spy)
-    target = tmp_path / "knowledge_fts.db"
-    target.write_text("index")
-    asyncio.run(guard_destructive(target, "drop", "reindex", session_id="s1"))
-    assert target.exists(), "REPLACEABLE target must not be isolated"
-    assert spy.enqueue_calls == [], "REPLACEABLE must not enqueue an approval"
-    assert spy.waited == [], "REPLACEABLE must not wait for approval"
-
-
-def test_ac1_irreplaceable_denied_preserves_original(tmp_path, monkeypatch):
-    """AC1+AC2: on deny, original is isolated (preserved), not deleted; blocks."""
-    spy = _SpyPM(decision="deny")
-    monkeypatch.setattr("core.data_safety.permission_manager", spy)
-    target = tmp_path / "data.db"
-    target.write_text("months of user data")
-    with pytest.raises(DestructionBlocked):
-        asyncio.run(guard_destructive(target, "purge", "suspected corrupt", session_id="s1"))
-    assert not target.exists(), "target isolated (renamed away) before wait"
-    isolated = list(tmp_path.glob("data.db.*"))
-    assert isolated, "an isolated copy must exist — data preserved"
-    assert isolated[0].read_text() == "months of user data"
-
-
-def test_ac1_irreplaceable_approved_proceeds(tmp_path, monkeypatch):
-    """AC1: on approve, guard returns normally (caller then does its destroy)."""
-    spy = _SpyPM(decision="approve")
-    monkeypatch.setattr("core.data_safety.permission_manager", spy)
-    target = tmp_path / "data.db"
-    target.write_text("data")
-    # should NOT raise
-    asyncio.run(guard_destructive(target, "purge", "reason", session_id="s1"))
-    assert spy.waited, "approval was awaited"
-    assert spy.enqueue_calls and spy.enqueue_calls[0][0] == "s1", "routed to session s1"
-
-
-def test_ac4_cold_start_no_await(tmp_path, monkeypatch):
-    """AC4: cold_start=True never awaits approval — isolate + block, enqueue NOT called."""
-    spy = _SpyPM(decision="approve")  # even if approve were reachable, it must NOT be reached
-    monkeypatch.setattr("core.data_safety.permission_manager", spy)
-    target = tmp_path / "data.db"
-    target.write_text("boot-time db")
-    with pytest.raises(DestructionBlocked):
-        asyncio.run(guard_destructive(target, "purge", "boot corrupt", cold_start=True))
-    assert spy.enqueue_calls == [], "cold-start must NOT enqueue (no session to answer)"
-    assert spy.waited == [], "cold-start must NOT await approval (would wedge boot)"
-    assert not target.exists() and list(tmp_path.glob("data.db.*")), "isolated, not destroyed"
-
-
-def test_ac7_no_session_degraded_branch(tmp_path, monkeypatch):
-    """AC7: session_id=None → degraded branch: isolate + block, never enqueue to None."""
-    spy = _SpyPM(decision="approve")
-    monkeypatch.setattr("core.data_safety.permission_manager", spy)
-    target = tmp_path / "Projects" / "SwarmAI"
-    target.mkdir(parents=True)
-    (target / "PRODUCT.md").write_text("ddd")
-    with pytest.raises(DestructionBlocked):
-        asyncio.run(guard_destructive(target, "delete", "http delete", session_id=None))
-    assert spy.enqueue_calls == [], "must NOT enqueue to a None/unmonitored queue"
-    assert spy.waited == [], "must NOT hang waiting"
-    assert not target.exists(), "isolated"
-
-
-def test_ac7_session_routes_to_that_session(tmp_path, monkeypatch):
-    """AC7: a live session_id routes the approval to that session's queue."""
-    spy = _SpyPM(decision="approve")
-    monkeypatch.setattr("core.data_safety.permission_manager", spy)
-    target = tmp_path / ".context" / "MEMORY.md"
-    target.parent.mkdir(parents=True)
-    target.write_text("memory")
-    asyncio.run(guard_destructive(target, "overwrite", "reason", session_id="sessX"))
-    assert spy.enqueue_calls[0][0] == "sessX", "approval routed to the initiating session"
 
 
 # ---------------------------------------------------------------------------

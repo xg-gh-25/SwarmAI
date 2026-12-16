@@ -87,8 +87,7 @@ def test_every_field_name_in_the_cards_exists_in_the_protocol():
     """A backticked snake_case name (`budget_seconds`, `reflect: degraded`'s key) must
     appear in the protocol code: a renamed field leaves no stale card behind."""
     source = "\n".join(p.read_text(encoding="utf-8") for p in
-                       [*(ROOT.parents[2] / "core" / "run_protocol").glob("*.py"),
-                        ROOT.parents[2] / "core" / "pipeline_profiles.py"])
+                       (ROOT.parents[2] / "core" / "run_protocol").glob("*.py"))
     missing = []
     for doc in DOCS:
         for span in _code_spans(doc.read_text(encoding="utf-8")):

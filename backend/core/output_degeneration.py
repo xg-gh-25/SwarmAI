@@ -12,8 +12,7 @@ a loop compresses tens-fold. Measured on 2026-10-17 over the local CLI
 transcripts (2000-char windows, checked every 250 chars): legitimate text blocks
 peaked at 2.76 (421 blocks), tool inputs at 5.07 (3,492 blocks), the 8 degenerate
 blocks were all at or above 52.6. ``RATIO_THRESHOLD = 15`` leaves a >3x margin on
-both sides. Re-measure with ``scripts/degeneration_dataset_eval.py`` before
-changing any constant here.
+both sides. Re-measure over the transcripts before changing any constant here.
 
 The same functions serve both the live stream (``DegenerationDetector``, used by
 ``streaming_orchestrator``) and the CLI-transcript cleaner (``strip_*``, used by

@@ -62,14 +62,15 @@ def test_s3_option_only_human_answer_records_no_unit(monkeypatch):
                         calls.append((a, k)) or SimpleNamespace(status="queued"))
     monkeypatch.setattr(api_v2, "record_extraction_attempt", lambda *a, **k:
                         attempts.append((a, k)) or "a")
-    result = s3_run.extract_run(engine, llm=FakeLLM([]))   # no LLM call at all
-    assert result["human_answer"] == [] and len(result["main"]) == 1
+    human = s3_run.extract_human_answers(engine, llm=FakeLLM([]))   # no LLM call at all
+    main = s3_run.enqueue_report(engine)
+    assert human == [] and len(main) == 1
     assert attempts[0][1]["status"] == "no_unit"
     assert calls[0][1]["extraction_pass"] == "main"
     assert calls[0][1]["read_root_ids"] == ("root:e1",)
 
 
-def test_s3_human_text_is_trusted_pass_first(monkeypatch):
+def test_s3_human_text_pass_reads_only_the_human_answer(monkeypatch):
     events = [{"event_id": "h1", "kind": "human_answer",
                "payload": {"option_id": "B", "human_text": "Prefer the smaller design."}},
               {"event_id": "e1", "kind": "land"}]
@@ -85,9 +86,11 @@ def test_s3_human_text_is_trusted_pass_first(monkeypatch):
                  "title": "Prefer smaller designs", "what": "Prefer the smallest design that meets the need.",
                  "applicability": "When architecture choices have equal value.",
                  "evidence": ["run_event:h1"]}
-    s3_run.extract_run(engine, llm=FakeLLM([[cognition]]))   # one LLM call: human text only
-    assert [call[1]["extraction_pass"] for call in calls] == ["human_answer", "main"]
-    assert calls[0][1]["read_root_ids"] == ("run_event:h1",)
+    s3_run.enqueue_report(engine)
+    s3_run.extract_human_answers(engine, llm=FakeLLM([[cognition]]))   # one LLM call: human text only
+    passes = {call[1]["extraction_pass"]: call[1] for call in calls}
+    assert set(passes) == {"main", "human_answer"}
+    assert passes["human_answer"]["read_root_ids"] == ("run_event:h1",)
     assert len(attempts) == 2
 
 
