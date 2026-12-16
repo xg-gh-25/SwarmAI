@@ -164,6 +164,17 @@ def test_hardlink_in_worktree_denied(env):
     assert _denied(wg.judge(_call("Edit", file_path=str(target)), env["own"]))
 
 
+def test_a_directory_in_the_worktree_is_not_a_hard_link(env):
+    """A directory's link count is 2 plus its subdirectories: a write or delete aimed at
+    one is the run's own work, not a hard link to the main checkout."""
+    d = env["wt"] / "pkg"
+    (d / "sub").mkdir(parents=True)
+    assert os.lstat(d).st_nlink > 1
+    for call in (_call("Bash", command=f"rm -r {d}"),
+                 _call("Write", file_path=str(d))):
+        assert wg.judge(call, env["own"]) is None, call
+
+
 def test_read_of_main_gets_reminder(env):
     v = wg.judge(_call("Read", file_path=str(env["main"] / "a.py")), env["own"])
     assert v["decision"] == "approve" and str(env["wt"] / "a.py") in v["additionalContext"]

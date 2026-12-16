@@ -36,7 +36,8 @@ A file-write deny of rule 1 whose target is already an uncommitted change in the
 main checkout (an untracked leftover, a stray edit) adds a note: the worktree is made
 from HEAD and does not have that file (``_main_edit_note``).
 
-Also: a hardlinked file (st_nlink > 1) in the worktree is not writable; Read / Grep
+Also: a hardlinked regular file (st_nlink > 1) in the worktree is not writable (a
+directory's link count is its subdirectories, never a shared file); Read / Grep
 of the main checkout gets a reminder (allow + additionalContext). Bash parsing is
 fixed at today's parsers — gaps are caught by the sync-time check (§7.2), not by
 growing this parser. Public: ``create_worktree_write_gate``, ``judge``.
@@ -46,6 +47,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import stat
 import sys
 import threading
 import time
@@ -193,7 +195,8 @@ def _file_verdict(p: str, own: "_Own | list[_Own] | None") -> "dict | None":
             return _deny(reserved)
         try:
             st = os.lstat(p)
-            if st.st_nlink > 1 and not os.path.islink(p):
+            # a directory's st_nlink counts its subdirectories; a symlink is not a file
+            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
                 return _deny(f"{p} is a hard link (it shares its data with another file, "
                              "possibly in the main checkout); recreate it as a normal file "
                              "with `cp --remove-destination` style replacement first")
