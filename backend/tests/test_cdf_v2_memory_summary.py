@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from core.ingestion import summary_lane
 from core.ingestion.summary_lane import enqueue_month_summary
 from core.ingestion.worker import LANE_WEIGHTS, MAX_WAIT
+from tests.test_cdf_v2_e2e import cdf_env  # noqa: F401
 
 
 def _records(path, rows):
@@ -128,3 +129,55 @@ def test_an_unreachable_model_is_not_a_counted_failure(tmp_path, monkeypatch):
                 pass
     assert lane.consecutive_failures == 0
     assert conn.execute("SELECT COUNT(*) FROM ingestion_events").fetchone()[0] == 0
+
+
+def test_a_month_summary_cites_events_cdf_wrote_after_the_baseline(cdf_env):
+    """On any machine past its first run the baseline exists before the month's events,
+    and an ingestion write never revises it (only a person's edit does): the events CDF
+    wrote since had no corpus_unit root, so every summary citing them was refused as
+    missing_evidence (2026-12: 89 of November's 342 events, the lane failing each day).
+    Their roots are registered as TIMELINE holds them now, with the trust a baseline
+    revision would give (a CDF event's recorded basis, a hand-written one inferred), and
+    the baseline is left as it is."""
+    from tests.test_cdf_third_party_timeline import _enqueue, _event
+    from tests.test_cdf_v2_e2e import _drain, _record_person_message
+    from core import session_inputs
+    from core.ingestion import api
+    from core.ingestion.writer import baseline_path, ensure_baseline
+
+    ensure_baseline()
+    user = _record_person_message(cdf_env, "m1", "ship the tab")[0]
+    own = session_inputs.record_tool_result("cdf-e2e-session", "3 passed", ref="t-own",
+                                            tool=("Bash", "pytest -q"))[0]
+    _enqueue(_event("Chose the tab design", [f"event:{user}", f"event:{own}"]))
+    assert [r["state"] for r in _drain(cdf_env)] == ["written"]
+    manifest = baseline_path().read_bytes()
+    timeline = json.loads(manifest)["files"][".context/TIMELINE.md"]
+    assert not [u for u in timeline["units"] if str(u["identity"]).startswith("cand:")]
+    # an event written by hand outside a governed edit: of unknown origin
+    path = cdf_env["workspace"] / ".context" / "TIMELINE.md"
+    text = path.read_text(encoding="utf-8")
+    assert text.count("## 2026-11\n") == 1
+    path.write_text(text.replace("## 2026-11\n", "## 2026-11\n\n### 2026-11-21 Shipped the tab by hand\n"
+                                 "- what: the tab shipped.\n- impact: later work uses it.\n", 1),
+                    encoding="utf-8")
+
+    conn = api.connect_rw()
+    try:
+        writer = lambda month, kind, events: "- Chose the tab design, after its tests passed."  # noqa: E731
+        assert enqueue_month_summary(conn, cdf_env["workspace"], "2026-11", writer=writer) == "month_summary"
+        row = conn.execute("SELECT payload, envelope FROM ingestion_inbox "
+                           "WHERE source_ref='summary:2026-11'").fetchone()
+        evidence = json.loads(row[0])["evidence"]
+        trust = {a: conn.execute("SELECT trust FROM evidence_roots WHERE root_kind='corpus_unit' "
+                                 "AND locator=?", (a[len("unit:"):],)).fetchone()[0] for a in evidence}
+        bases = dict(conn.execute("SELECT unit_id, basis FROM unit_basis"))
+    finally:
+        conn.close()
+    (cdf_anchor,) = [a for a in evidence if "#cand:" in a]
+    (hand_anchor,) = [a for a in evidence if "#cand:" not in a]
+    # never raised above what the event rests on, nor a hand-written one above inferred
+    assert trust[cdf_anchor] == bases[cdf_anchor.rsplit("#cand:", 1)[1]]
+    assert trust[hand_anchor] == "inferred"
+    assert json.loads(row[1])["strength"] != "user_explicit"
+    assert baseline_path().read_bytes() == manifest

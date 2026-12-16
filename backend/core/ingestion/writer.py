@@ -1772,6 +1772,32 @@ def ensure_baseline(*, conn: sqlite3.Connection | None = None) -> dict[str, Any]
         return manifest
 
 
+def register_file_roots(path: Path, *, conn: sqlite3.Connection | None = None) -> None:
+    """Register the evidence roots of the units *path* holds, without revising the
+    baseline: the units of the file's baseline entry as recorded (``ensure_baseline``
+    registers the same), and each unit the file holds now that the entry does not know,
+    with the trust and origin a baseline revision of the file would give it
+    (``_manifest_entry``, the entry as *previous*: a CDF entry's recorded basis, anything
+    else inferred). The baseline changes only on a person's edit (an ingestion write
+    carries no baseline patch), so a unit CDF wrote since the file's last revision has no
+    ``corpus_unit`` root until then; a citation of it (the month summary's of the month's
+    events) needs one now. A unit the entry knows keeps the root of its recorded bytes. A
+    root is immutable and content-addressed: one already registered is kept as it is. A
+    file that does not exist holds no unit: only the entry's roots are registered."""
+    path_value = _relative(Path(path))
+    target = _absolute(path_value)
+    baseline_path().parent.mkdir(parents=True, exist_ok=True)
+    with md_lock(baseline_path(), blocking=True):
+        manifest = _read_baseline(conn=conn)
+        previous = manifest["files"].get(path_value) or {}
+        units = list(previous.get("units", []))
+        if target.is_file():
+            known = {(str(u.get("section", "")), str(u.get("identity"))) for u in units}
+            units += [u for u in _manifest_entry(target, conn=conn, previous=previous)["units"]
+                      if (str(u["section"]), str(u["identity"])) not in known]
+        _register_baseline_roots({"files": {path_value: {"units": units}}}, conn)
+
+
 def _apply_baseline_patch_unlocked(patch: Mapping[str, Any], *, conn: sqlite3.Connection | None = None) -> None:
     manifest = _read_baseline(conn=conn)
     files = manifest["files"]

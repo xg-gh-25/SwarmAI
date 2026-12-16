@@ -189,11 +189,12 @@ def enqueue_month_summary(conn: sqlite3.Connection, workspace: Path, month: str,
         evidence=[f"unit:{anchor}" for anchor, _t in units],
     )
     from . import api_v2
-    from .writer import ensure_baseline
+    from .writer import register_file_roots
 
-    # the evidence is the month's events as corpus units: their roots are registered from
-    # the writer's baseline (a unit the writer just wrote may not be registered yet)
-    ensure_baseline(conn=conn)
+    # the evidence is the month's events as corpus units, cited as TIMELINE holds them
+    # now: the baseline has only the units of its last revision (a person's edit), so
+    # every event CDF wrote since would be refused as missing evidence without its root
+    register_file_roots(timeline, conn=conn)
     result = api_v2.enqueue_stored(
         "S0", source_ref, unit, session_id=None, run_id=None,
         read_root_ids=(), project_snapshot={}, extraction_pass="main",
