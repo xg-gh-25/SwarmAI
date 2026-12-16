@@ -77,7 +77,6 @@ Verify before you assert: an echidna is not a hedgehog.
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv(knowledge_cli.RESTRICTED_ENV, raising=False)
     monkeypatch.delenv(knowledge_cli.OFF_ENV, raising=False)
@@ -217,7 +216,6 @@ def test_knowledge_output_is_unchanged_from_main(tmp_path, monkeypatch):
     import io
     golden = json.loads((FIXTURES / "knowledge_cli_golden.json").read_text(encoding="utf-8"))
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv(knowledge_cli.OFF_ENV, raising=False)
     und = tmp_path / "Projects" / "P" / "2-understanding"

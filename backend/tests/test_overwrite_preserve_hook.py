@@ -28,8 +28,7 @@ def ws(tmp_path, monkeypatch):
     w = tmp_path / "ws"
     for d in ("Projects/P/2-understanding", "Knowledge/Library", "Knowledge/Notes", ".context"):
         (w / d).mkdir(parents=True)
-    monkeypatch.setenv("SWARMWS", str(w))
-    monkeypatch.delenv("SWARM_WORKSPACE", raising=False)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(w))
     monkeypatch.setenv("SWARM_PRESERVE_DIR", str(tmp_path / "store"))
     monkeypatch.setenv("SWARM_GATE_LOG", str(tmp_path / "gate.jsonl"))
     return w

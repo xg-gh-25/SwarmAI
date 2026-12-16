@@ -135,7 +135,7 @@ class TestDddRuntimeInjection:
             "Reconciles community roster membership on a nightly cadence.\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("SWARMWS", str(tmp_path))
+        monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
         yield
 
     def test_e1_editor_path_injects_ddd_provenance(self):

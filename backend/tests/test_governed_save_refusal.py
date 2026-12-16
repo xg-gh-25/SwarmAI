@@ -31,7 +31,7 @@ def refusing(tmp_path, monkeypatch):
     workspace = tmp_path / "SwarmWS"
     workspace.mkdir()
     (workspace / "a.md").write_text("old\n", encoding="utf-8")
-    monkeypatch.setenv("SWARMWS", str(workspace))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
 
     async def _ws():
         return str(workspace)

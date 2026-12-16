@@ -24,7 +24,6 @@ from scripts import eval_runner as er  # noqa: E402
 def fresh_ws(tmp_path, monkeypatch):
     ws = tmp_path / "SwarmWS"
     ws.mkdir()
-    monkeypatch.setenv("SWARMWS", str(ws))
     monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
     # The daemon exports this; a terminal or test run starts without it.
@@ -55,10 +54,9 @@ def test_every_product_case_passes_on_a_fresh_install(fresh_ws):
 def test_a_run_never_writes_outside_its_temp_dirs(fresh_ws, tmp_path):
     case = {"id": "P", "_origin": PRODUCT_ORIGIN}
     out = er._run_case_command(
-        'echo "$SWARM_DATA_DIR|$HOME|$SWARMWS|$SWARM_BACKEND_BIN|$PWD|$SWARM_WORKSPACE"',
+        'echo "$SWARM_DATA_DIR|$HOME|$SWARM_WORKSPACE|$SWARM_BACKEND_BIN|$PWD"',
         case, fresh_ws, 20).stdout.strip()
-    data, home, ws, binp, cwd, ws2 = out.split("|")
-    assert ws2 == ws, "SWARM_WORKSPACE (read first by get_swarmws) must match"
+    data, home, ws, binp, cwd = out.split("|")
     real_home = str(Path.home())
     for p in (data, home, ws, cwd):
         assert p and not p.startswith(real_home + "/.swarm-ai"), p
@@ -66,7 +64,7 @@ def test_a_run_never_writes_outside_its_temp_dirs(fresh_ws, tmp_path):
     assert binp, "SWARM_BACKEND_BIN must be set for the case command"
 
     private = {"id": "Q", "_origin": PRIVATE_ORIGIN}
-    out = er._run_case_command('echo "$SWARMWS|$PWD"', private, fresh_ws, 20).stdout.strip()
+    out = er._run_case_command('echo "$SWARM_WORKSPACE|$PWD"', private, fresh_ws, 20).stdout.strip()
     ws, cwd = out.split("|")
     assert ws == str(fresh_ws), "a private case checks the user's own workspace"
     assert cwd != str(fresh_ws), "cwd is never the workspace (py -m would import from it)"

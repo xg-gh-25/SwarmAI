@@ -355,7 +355,7 @@ class TestDailyGate:
         """Deep check only runs once per calendar day."""
         with patch.object(hook, '_light_refresh'), \
              patch.object(hook, '_deep_check') as mock_deep, \
-             patch.dict('os.environ', {'SWARMWS': str(workspace)}):
+             patch.dict('os.environ', {'SWARM_WORKSPACE': str(workspace)}):
 
             await hook.execute(hook_context)
             assert mock_deep.call_count == 1
@@ -368,7 +368,7 @@ class TestDailyGate:
         """Deep check runs again on a new calendar day."""
         with patch.object(hook, '_light_refresh'), \
              patch.object(hook, '_deep_check') as mock_deep, \
-             patch.dict('os.environ', {'SWARMWS': str(workspace)}):
+             patch.dict('os.environ', {'SWARM_WORKSPACE': str(workspace)}):
 
             await hook.execute(hook_context)
             assert mock_deep.call_count == 1

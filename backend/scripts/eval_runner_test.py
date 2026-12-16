@@ -107,8 +107,7 @@ class TestPathResolution:
     """Test workspace/repo discovery."""
 
     def test_workspace_is_the_configured_one(self, monkeypatch, tmp_path):
-        monkeypatch.delenv("SWARM_WORKSPACE", raising=False)
-        monkeypatch.setenv("SWARMWS", str(tmp_path))
+        monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
         assert _find_workspace_root() == tmp_path
 
     def test_this_checkout_is_the_repo_root(self):

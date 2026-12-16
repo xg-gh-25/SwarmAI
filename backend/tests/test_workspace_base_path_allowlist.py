@@ -27,7 +27,7 @@ def tmp_workspace(tmp_path, monkeypatch):
     """Point the SwarmWS root (SWARMWS) at a tmp workspace root."""
     workspace = tmp_path / "SwarmWS"
     workspace.mkdir()
-    monkeypatch.setenv("SWARMWS", str(workspace))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     return workspace
 
 

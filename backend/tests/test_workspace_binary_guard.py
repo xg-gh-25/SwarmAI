@@ -38,7 +38,7 @@ def client():
 def tmp_ws(tmp_path, monkeypatch):
     workspace = tmp_path / "SwarmWS"
     workspace.mkdir()
-    monkeypatch.setenv("SWARMWS", str(workspace))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
 
     async def _fake_ws_path():
         return str(workspace)

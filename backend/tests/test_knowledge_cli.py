@@ -15,7 +15,6 @@ BACKEND = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
     und = tmp_path / "Projects" / "P" / "2-understanding"
     und.mkdir(parents=True)
     (und / "TECH.md").write_text(
@@ -70,7 +69,7 @@ def test_from_another_repo_cwd_it_never_imports_that_repos_modules(ws, tmp_path)
     for pkg in ("core", "scripts"):
         (repo / pkg / "__init__.py").write_text("print('HIJACKED')\n", encoding="utf-8")
     (repo / "core" / "addressing.py").write_text("print('HIJACKED')\n", encoding="utf-8")
-    env = {**os.environ, "SWARM_WORKSPACE": str(ws), "SWARMWS": str(ws)}
+    env = {**os.environ, "SWARM_WORKSPACE": str(ws)}
     proc = subprocess.run(
         [sys.executable, str(BACKEND / "desktop_main.py"), "knowledge", "find",
          "--project", "P", "--query", "quokkas"],

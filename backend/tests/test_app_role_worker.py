@@ -202,7 +202,7 @@ def test_the_worker_startup_replay_skips_sessions_with_a_job(as_role, tmp_path, 
     import core.session_manager as sm
     import database
     monkeypatch.setattr(sm.session_manager, "list_sessions", lambda limit=50: _async(sessions))
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(database, "db", SimpleNamespace(messages=SimpleNamespace(
         count_by_session=lambda sid: _async(5))))
     monkeypatch.setattr("core.session_inputs.session_input_ids", lambda sid: [])
@@ -350,7 +350,7 @@ def test_the_set_aside_helper_moves_a_workers_memory(as_role, tmp_path, monkeypa
     ws = tmp_path / "ws"
     (ws / ".context").mkdir(parents=True)
     (ws / ".context" / "MEMORY.md").write_text("EARLIER DISPATCH COE")
-    monkeypatch.setenv("SWARMWS", str(ws))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
     as_role("hive")
     asyncio.run(main._set_aside_inherited_cognition())
     assert not (ws / ".context" / "MEMORY.md").exists() and (ws / worker_reset.MARKER).exists()
@@ -367,7 +367,7 @@ def test_the_startup_replay_queues_every_session_that_missed_its_hooks(as_role, 
     import core.session_manager as sm
     import database
     monkeypatch.setattr(sm.session_manager, "list_sessions", lambda limit=50: _async(sessions))
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(database, "db", SimpleNamespace(messages=SimpleNamespace(
         count_by_session=lambda sid: _async(5))))
     monkeypatch.setattr("core.session_inputs.session_input_ids", lambda sid: [])

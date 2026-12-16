@@ -36,8 +36,8 @@ ALLOWED = {
     "core/backup_manager.py": "a backup's layout under an explicit swarm_dir argument",
     "database/sqlite.py": "legacy cleanup also keeps the default <app data>/SwarmWS",
     "scripts/artifact_cli.py": "asks whether SWARM_WORKSPACE is explicitly set (a test workspace)",
-    "scripts/eval_runner.py": "sets SWARM_WORKSPACE/SWARMWS for a check's subprocess",
-    "scripts/probe_pipeline.py": "sets SWARM_WORKSPACE/SWARMWS for a sandbox run",
+    "scripts/eval_runner.py": "sets SWARM_WORKSPACE for a check's subprocess",
+    "scripts/probe_pipeline.py": "sets SWARM_WORKSPACE for a sandbox run",
     "skills/s_repo-to-ddd/scripts/ai_ready_helpers.py":
         "asks whether SWARM_WORKSPACE is explicitly set (collect output there)",
 }
@@ -45,12 +45,11 @@ ALLOWED = {
 SKILL_RESOLVER = '''
 def _swarmws() -> Path:
     """The SwarmWS root, resolved exactly as backend config.get_swarmws (a skill script
-    cannot import backend config): SWARM_WORKSPACE, then SWARMWS, then
-    $SWARM_DATA_DIR/SwarmWS, then ~/.swarm-ai/SwarmWS."""
-    for var in ("SWARM_WORKSPACE", "SWARMWS"):
-        value = os.environ.get(var, "").strip()
-        if value:
-            return Path(os.path.expanduser(value))
+    cannot import backend config): SWARM_WORKSPACE, then $SWARM_DATA_DIR/SwarmWS, then
+    ~/.swarm-ai/SwarmWS."""
+    value = os.environ.get("SWARM_WORKSPACE", "").strip()
+    if value:
+        return Path(os.path.expanduser(value))
     return Path(os.environ.get("SWARM_DATA_DIR") or Path.home() / ".swarm-ai") / "SwarmWS"
 '''
 _SKILL_RESOLVER_DUMP = ast.dump(ast.parse(SKILL_RESOLVER).body[0])
@@ -58,13 +57,13 @@ _SKILL_RESOLVER_DUMP = ast.dump(ast.parse(SKILL_RESOLVER).body[0])
 
 def test_order_and_default(monkeypatch, tmp_path):
     from config import get_swarmws
-    for var in ("SWARM_WORKSPACE", "SWARMWS", "SWARM_DATA_DIR"):
+    for var in ("SWARM_WORKSPACE", "SWARM_DATA_DIR"):
         monkeypatch.delenv(var, raising=False)
     assert get_swarmws() == Path.home() / ".swarm-ai" / "SwarmWS"
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
     assert get_swarmws() == tmp_path / "data" / "SwarmWS"
-    monkeypatch.setenv("SWARMWS", str(tmp_path / "b"))
-    assert get_swarmws() == tmp_path / "b"
+    monkeypatch.setenv("SWARMWS", str(tmp_path / "b"))     # the old name is not read
+    assert get_swarmws() == tmp_path / "data" / "SwarmWS"
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path / "a"))
     assert get_swarmws() == tmp_path / "a"
 
@@ -75,7 +74,6 @@ def test_recall_and_pipeline_read_the_same_workspace(monkeypatch, tmp_path):
     doc.parent.mkdir(parents=True)
     doc.write_text("# TECH\n\n## Traps\n\n- **Quokka rule**: never feed quokkas after midnight.\n",
                    encoding="utf-8")
-    monkeypatch.delenv("SWARMWS", raising=False)
     monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
     from core import project_registry
     from core.recall_multi import recall_ddd
@@ -158,7 +156,7 @@ def test_skill_resolver_agrees_with_config(monkeypatch, tmp_path):
     from config import get_swarmws
     ns = {"os": os, "Path": Path}
     exec(SKILL_RESOLVER, ns)
-    names = ("SWARM_WORKSPACE", "SWARMWS", "SWARM_DATA_DIR")
+    names = ("SWARM_WORKSPACE", "SWARMWS", "SWARM_DATA_DIR")   # SWARMWS: read by neither
     for mask in range(8):
         for i, var in enumerate(names):
             if mask & (1 << i):

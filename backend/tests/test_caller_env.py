@@ -28,7 +28,7 @@ from core.caller_identity import ENV, HEADER, Caller
 async def _options(sid, tmp_path, monkeypatch):
     from unittest.mock import MagicMock
     from core.prompt_builder import PromptBuilder
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))

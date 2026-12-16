@@ -42,7 +42,7 @@ def tmp_ws(tmp_path, monkeypatch):
     for f in (user_jobs, config_yaml, state_json):
         f.write_text("original\n", encoding="utf-8")
 
-    monkeypatch.setenv("SWARMWS", str(workspace))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     # workspace_api resolves the workspace via its DB-backed _get_workspace_path:
     # patch it to the same tmp workspace.
     async def _fake_ws_path():

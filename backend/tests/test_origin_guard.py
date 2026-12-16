@@ -219,7 +219,7 @@ def test_eval_report_is_sandboxed(tmp_path, monkeypatch):
     reports = tmp_path / "Eval" / "EvalHistory"
     reports.mkdir(parents=True)
     (reports / "r.html").write_text("<html><script>fetch('/api/x',{method:'POST'})</script></html>")
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
     r = TestClient(main.app, base_url=BASE).get("/api/eval/reports/r.html")
     assert r.status_code == 200, r.text

@@ -52,7 +52,6 @@ def _id_refs(out: str) -> list[tuple[str, str]]:
 def ws(tmp_path, monkeypatch):
     """A workspace with every store kind and a real Knowledge index (FTS5) of it."""
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
     monkeypatch.delenv(knowledge_cli.RESTRICTED_ENV, raising=False)
     monkeypatch.delenv(knowledge_cli.OFF_ENV, raising=False)
     monkeypatch.chdir(tmp_path / "..")            # refs never depend on the cwd

@@ -101,7 +101,7 @@ def knowledge_client(fresh_db, monkeypatch, tmp_path):
         "- [pitfall] **a** — x\n- [pitfall] **b** — y\n", encoding="utf-8")
     (ws / ".context" / "EVOLUTION-archive-2026-11.md").write_text(
         "### C001 | 2026-11-01\n- x\n", encoding="utf-8")
-    monkeypatch.setenv("SWARMWS", str(ws))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
     monkeypatch.setattr(api_mod, "_project_brains", lambda: {"brains": 2, "entries": 40})
     monkeypatch.setattr(api_mod, "_general_library", lambda: {"files": 7})
     app = FastAPI()

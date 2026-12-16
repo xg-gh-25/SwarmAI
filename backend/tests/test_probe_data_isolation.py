@@ -15,7 +15,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def test_a_probe_run_by_hand_writes_nothing_under_the_users_home(tmp_path):
-    env = {k: v for k, v in os.environ.items() if k not in {"SWARM_DATA_DIR", "SWARM_WORKSPACE", "SWARMWS"}}
+    env = {k: v for k, v in os.environ.items() if k not in {"SWARM_DATA_DIR", "SWARM_WORKSPACE"}}
     env.update(HOME=str(tmp_path), PYTHONPATH=str(BACKEND))
     done = subprocess.run([sys.executable, "-m", "scripts.probe_memory", "inject"], cwd=str(BACKEND),
                           env=env, capture_output=True, text=True, timeout=90)

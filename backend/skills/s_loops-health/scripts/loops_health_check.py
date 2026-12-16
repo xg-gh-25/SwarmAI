@@ -26,12 +26,11 @@ from pathlib import Path
 
 def _swarmws() -> Path:
     """The SwarmWS root, resolved exactly as backend config.get_swarmws (a skill script
-    cannot import backend config): SWARM_WORKSPACE, then SWARMWS, then
-    $SWARM_DATA_DIR/SwarmWS, then ~/.swarm-ai/SwarmWS."""
-    for var in ("SWARM_WORKSPACE", "SWARMWS"):
-        value = os.environ.get(var, "").strip()
-        if value:
-            return Path(os.path.expanduser(value))
+    cannot import backend config): SWARM_WORKSPACE, then $SWARM_DATA_DIR/SwarmWS, then
+    ~/.swarm-ai/SwarmWS."""
+    value = os.environ.get("SWARM_WORKSPACE", "").strip()
+    if value:
+        return Path(os.path.expanduser(value))
     return Path(os.environ.get("SWARM_DATA_DIR") or Path.home() / ".swarm-ai") / "SwarmWS"
 
 WORKSPACE = _swarmws()

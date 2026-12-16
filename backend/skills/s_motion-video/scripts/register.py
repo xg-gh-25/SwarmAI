@@ -6,7 +6,7 @@
 
 A film is a Pollinate work, so a new one goes where Pollinate puts a new work: under the person's project
 (Projects/<P>/assets/<slug>/) when the film belongs to one, else Knowledge/Pollinate/<yyyy-mm-dd>-<slug>/, in the
-workspace Pollinate's work.py uses (SWARM_WORKSPACE, then SWARMWS, then $SWARM_DATA_DIR/SwarmWS, then
+workspace Pollinate's work.py uses (SWARM_WORKSPACE, then $SWARM_DATA_DIR/SwarmWS, then
 ~/.swarm-ai/SwarmWS). --new makes that folder (refusing an unknown project, a slug that is not one folder name, and a
 folder that already holds files) and prints its path, nothing else, on stdout. A film made before this rule (under
 Services/motion-video/projects/) stays where it is: every script takes its folder with --project, wherever it is.
@@ -55,12 +55,11 @@ class NewFolderError(Exception):
 
 def _swarmws() -> Path:
     """The SwarmWS root, resolved exactly as backend config.get_swarmws (a skill script
-    cannot import backend config): SWARM_WORKSPACE, then SWARMWS, then
-    $SWARM_DATA_DIR/SwarmWS, then ~/.swarm-ai/SwarmWS."""
-    for var in ("SWARM_WORKSPACE", "SWARMWS"):
-        value = os.environ.get(var, "").strip()
-        if value:
-            return Path(os.path.expanduser(value))
+    cannot import backend config): SWARM_WORKSPACE, then $SWARM_DATA_DIR/SwarmWS, then
+    ~/.swarm-ai/SwarmWS."""
+    value = os.environ.get("SWARM_WORKSPACE", "").strip()
+    if value:
+        return Path(os.path.expanduser(value))
     return Path(os.environ.get("SWARM_DATA_DIR") or Path.home() / ".swarm-ai") / "SwarmWS"
 
 

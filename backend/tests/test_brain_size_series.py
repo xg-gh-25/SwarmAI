@@ -174,7 +174,7 @@ def _serve_trend(monkeypatch, root: Path, source: str = "memory") -> dict:
     import asyncio
     from routers.eval import get_brain_trend
 
-    monkeypatch.setenv("SWARMWS", str(root))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(root))
     return asyncio.run(get_brain_trend(source=source))
 
 

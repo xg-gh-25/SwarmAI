@@ -60,7 +60,7 @@ def _env():
     with tempdir() as d:
         data, ws = d / "data", d / "workspace"
         (ws / "Projects" / "P").mkdir(parents=True)
-        env = {"SWARM_DATA_DIR": str(data), "SWARM_WORKSPACE": str(ws), "SWARMWS": str(ws),
+        env = {"SWARM_DATA_DIR": str(data), "SWARM_WORKSPACE": str(ws),
                "SWARM_WORKTREE_ROOT": str(d / "worktrees"),
                "SWARM_WORKTREE_LEDGER": str(d / "ledger")}
         with mock.patch.dict(os.environ, env):

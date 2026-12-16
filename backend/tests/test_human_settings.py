@@ -57,7 +57,6 @@ def ws(tmp_path, monkeypatch, cfg):
     """A workspace with the Brains Alpha and Beta, the Bot of tests/bots_fixtures, and a
     checkout ``widget`` bound to Alpha."""
     w = bf.make_workspace(tmp_path, monkeypatch)
-    monkeypatch.delenv("SWARMWS", raising=False)
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
     r = tmp_path / "widget"

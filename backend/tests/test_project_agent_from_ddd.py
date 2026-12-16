@@ -99,7 +99,6 @@ BASES = {"cand-a1": "user", "cand-a2": "inferred", "cand-b1": "external", "cand-
 def ws(tmp_path, monkeypatch):
     workspace = tmp_path / "ws"
     monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
-    monkeypatch.setenv("SWARMWS", str(workspace))
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
     _brain(workspace)
     _basis(BASES)
@@ -484,7 +483,6 @@ def test_skeleton_means_no_identity_or_no_mode_with_when(ws, monkeypatch):
         assert ("not drafted yet" in verify._check_project_agent(d)[2]) is skeleton, name
         monkeypatch.undo()
         monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
-        monkeypatch.setenv("SWARMWS", str(ws))
     from core.project_agent_ddd import identity
     assert identity(ws / "Projects" / "Added") == "Refunds for the shop."
     # off a SwarmAI host (the core module not importable) the verifier reads it the same way

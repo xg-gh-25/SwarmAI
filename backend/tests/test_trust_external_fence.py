@@ -73,7 +73,6 @@ def ws(tmp_path, monkeypatch):
     (root / ".context").mkdir(parents=True)
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "app"))
     monkeypatch.setenv("SWARM_WORKSPACE", str(root))
-    monkeypatch.setenv("SWARMWS", str(root))
     connect_rw().close()                      # the CDF store, as an install has it
     return root
 

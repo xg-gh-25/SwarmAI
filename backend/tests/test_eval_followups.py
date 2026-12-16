@@ -170,7 +170,7 @@ def test_reports_are_marked_routine_only_for_scheduled_and_deploy(tmp_path, monk
     d.mkdir(parents=True)
     for name in ("2026-10-24_scheduled.html", "2026-10-15_manual.html", "2026-07-07___lockprobe__.html"):
         (d / name).write_text("<html></html>")
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     got = {r["filename"]: r["routine"] for r in asyncio.run(eval_router.list_reports())}
     assert got == {"2026-10-24_scheduled.html": True, "2026-10-15_manual.html": False,
                    "2026-07-07___lockprobe__.html": False}

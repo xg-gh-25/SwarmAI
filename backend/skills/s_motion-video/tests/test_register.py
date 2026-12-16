@@ -43,7 +43,7 @@ def fake_backend_bin(tmp_path):
 
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items()
-           if k not in ("SWARM_WORKSPACE", "SWARMWS", "SWARM_DATA_DIR", "SWARM_BACKEND_BIN", "PYTHONPATH", "SKILL_DIR",
+           if k not in ("SWARM_WORKSPACE", "SWARM_DATA_DIR", "SWARM_BACKEND_BIN", "PYTHONPATH", "SKILL_DIR",
                         "SWARM_APP_SESSION_ID")}
     env.update({k: str(v) for k, v in extra.items()})
     return env

@@ -119,7 +119,7 @@ class TestShareableScan:
         from core.prompt_builder import PromptBuilder
 
         pb = PromptBuilder.__new__(PromptBuilder)  # skip heavy __init__
-        with patch.dict("os.environ", {"SWARMWS": str(ws_root)}):
+        with patch.dict("os.environ", {"SWARM_WORKSPACE": str(ws_root)}):
             return await pb._collect_shareable_ddd_paths()
 
     @pytest.mark.asyncio

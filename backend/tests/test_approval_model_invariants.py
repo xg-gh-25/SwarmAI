@@ -77,8 +77,7 @@ def _iso(tmp_path, monkeypatch):
     (ws / "Projects" / "X" / "doc.md").write_text("doc\n")
     (ws / "Knowledge" / "Library").mkdir(parents=True)
     (ws / ".context").mkdir()
-    monkeypatch.setenv("SWARMWS", str(ws))
-    monkeypatch.delenv("SWARM_WORKSPACE", raising=False)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
     home = tmp_path / "home"
     (home / "Documents").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))

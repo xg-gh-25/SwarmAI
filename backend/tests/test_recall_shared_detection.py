@@ -224,7 +224,7 @@ class TestTriggerTimingPreserved:
         a sandbox workspace (it used to rely on the live one having SwarmAI)."""
         from core.session_router import _maybe_inject_recall
         (tmp_path / "Projects" / "SwarmAI").mkdir(parents=True)
-        monkeypatch.setenv("SWARMWS", str(tmp_path))
+        monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
 
         unit = _make_unit()
         injected = {"ddd": False}

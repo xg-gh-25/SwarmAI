@@ -134,7 +134,7 @@ def test_the_harness_literals_equal_the_constants_they_mirror(monkeypatch):
     assert run_trailer("run_x") == f"{exposure_rules.HARNESS_RUN_KEY} run_x"
     assert SWARM_ATTRIBUTION["pr"].endswith(exposure_rules.HARNESS_PRODUCT)
     assert exposure_rules.HARNESS_DATA_DIR == config.default_app_data_dir().name + "/"
-    for var in ("SWARM_WORKSPACE", "SWARMWS", "SWARM_DATA_DIR"):
+    for var in ("SWARM_WORKSPACE", "SWARM_DATA_DIR"):
         monkeypatch.delenv(var, raising=False)
     assert config.get_swarmws().name == exposure_rules.HARNESS_WORKSPACE
     assert set(exposure_rules.HARNESS_IDENTITY) == {

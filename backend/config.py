@@ -79,14 +79,12 @@ def get_swarmws() -> Path:
     pipeline, recall, project registry, hooks, jobs -- calls this, so a test or
     sandbox that relocates the workspace relocates all of them at once.
 
-    Order: ``SWARM_WORKSPACE`` (the pipeline's and the plugin scripts' variable),
-    then ``SWARMWS`` (the tests' variable), then ``get_app_data_dir() / "SwarmWS"``.
+    Order: ``SWARM_WORKSPACE``, then ``get_app_data_dir() / "SwarmWS"``.
     With none set this is ``~/.swarm-ai/SwarmWS``, as before. Read on every call:
     never freeze it in a module constant."""
-    for var in ("SWARM_WORKSPACE", "SWARMWS"):
-        value = os.environ.get(var, "").strip()
-        if value:
-            return Path(os.path.expanduser(value))
+    value = os.environ.get("SWARM_WORKSPACE", "").strip()
+    if value:
+        return Path(os.path.expanduser(value))
     return get_app_data_dir() / "SwarmWS"
 
 

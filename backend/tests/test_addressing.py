@@ -31,7 +31,6 @@ TECH = """# TECH
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
     root = tmp_path / "Projects" / "P"
     und = root / "2-understanding"
     und.mkdir(parents=True)

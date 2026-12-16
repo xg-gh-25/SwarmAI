@@ -4,7 +4,7 @@ from pathlib import Path
 backend = sys.argv[1]
 sys.path.insert(0, backend)
 tmp = Path(tempfile.mkdtemp(prefix="cogfix"))
-os.environ["SWARM_WORKSPACE"] = str(tmp); os.environ["SWARMWS"] = str(tmp)
+os.environ["SWARM_WORKSPACE"] = str(tmp)
 os.environ["SWARM_DATA_DIR"] = str(tmp / "data")
 und = tmp / "Projects" / "P" / "2-understanding"; und.mkdir(parents=True)
 (und / "TECH.md").write_text(

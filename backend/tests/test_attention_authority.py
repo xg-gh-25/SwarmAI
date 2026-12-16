@@ -710,4 +710,3 @@ def test_the_person_reasons_are_the_four_and_no_spent_budget():
     for rule in aa.PERSON_KINDS.values():
         if not callable(rule):
             assert rule in aa.PERSON_REASONS
-

@@ -192,7 +192,7 @@ async def test_an_unattended_session_is_built_without_the_ui_tool_or_mcp(tmp_pat
     from core.prompt_builder import PromptBuilder
     from core.ui_actions import UI_MCP_SERVER_NAME
 
-    monkeypatch.setenv("SWARMWS", str(tmp_path))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path))
     cfg = MagicMock()
     values = {"thinking_mode": "adaptive", "thinking_effort": "high"}
     cfg.get = MagicMock(side_effect=lambda k, d=None: values.get(k, d))

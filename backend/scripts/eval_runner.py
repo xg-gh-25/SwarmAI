@@ -651,8 +651,8 @@ def _run_case_command(command: str, case: dict, root: Path, timeout: int) -> sub
       backend's modules.
     - A product case gets its own temporary data dir, workspace and HOME, so it
       can never read or write the user's real data. A private case is the user's
-      own check about their own workspace and sees it (``SWARM_WORKSPACE`` /
-      ``SWARMWS``, the variables config.get_swarmws reads).
+      own check about their own workspace and sees it (``SWARM_WORKSPACE``, the
+      variable config.get_swarmws reads).
     """
     import tempfile
     from core.golden_set_store import is_product_case
@@ -671,9 +671,9 @@ def _run_case_command(command: str, case: dict, root: Path, timeout: int) -> sub
             env.update({"SWARM_DATA_DIR": str(t / "data"), "HOME": str(t / "home")})
         else:
             ws = str(root)
-        # Both variables config.get_swarmws reads, so neither can point the probe
-        # at a different workspace (SWARM_WORKSPACE wins when set).
-        env.update({"SWARM_WORKSPACE": ws, "SWARMWS": ws})
+        # The variable config.get_swarmws reads, so an inherited one cannot point the
+        # probe at a different workspace.
+        env["SWARM_WORKSPACE"] = ws
         return subprocess.run(command, shell=True, capture_output=True, text=True,
                               timeout=timeout, cwd=str(cwd), env=env)
 

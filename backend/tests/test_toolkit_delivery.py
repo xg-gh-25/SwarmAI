@@ -67,8 +67,7 @@ def _iso(tmp_path, monkeypatch):
     ws = data / "SwarmWS"
     (ws / "Projects").mkdir(parents=True)
     monkeypatch.setattr("config.get_app_data_dir", lambda: data)
-    monkeypatch.delenv("SWARM_WORKSPACE", raising=False)
-    monkeypatch.setenv("SWARMWS", str(ws))
+    monkeypatch.setenv("SWARM_WORKSPACE", str(ws))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
     for k, v in {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
@@ -145,7 +144,7 @@ def repo(tmp_path, monkeypatch):
 
 
 def _bind(r: Path, contract_extra: str = "", top_extra: str = "") -> None:
-    d = Path(os.environ["SWARMWS"]) / "Projects" / "Widget"
+    d = Path(os.environ["SWARM_WORKSPACE"]) / "Projects" / "Widget"
     d.mkdir(parents=True, exist_ok=True)
     (d / "bindings.yaml").write_text(f"""{top_extra}bindings:
   - repo: widget

@@ -977,7 +977,7 @@ def _isolate_app_data_dir(tmp_path_factory, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_live_bound_repos_for_landings(monkeypatch):
     """core.session_landings reads the bound repos of get_swarmws(), which in tests is
-    the LIVE ~/.swarm-ai/SwarmWS unless SWARMWS is set: every turn card and Canvas read
+    the LIVE ~/.swarm-ai/SwarmWS unless SWARM_WORKSPACE is set: every turn card and Canvas read
     in a test would run git in the user's real repos. Pinned to none; a test that
     reads landings points this at its own repo itself."""
     try:
@@ -990,7 +990,7 @@ def _no_live_bound_repos_for_landings(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_live_bound_repos_for_ship_ci(monkeypatch):
     """core.ship_ci reads the reds of ship_ledger.bound_repos(), the LIVE SwarmWS's bound
-    repos in a test unless SWARMWS is set: every wake pass in a test would run git in the
+    repos in a test unless SWARM_WORKSPACE is set: every wake pass in a test would run git in the
     user's real repos. Pinned to none; a test of the CI watch patches ``_bound`` itself."""
     try:
         from core import ship_ci

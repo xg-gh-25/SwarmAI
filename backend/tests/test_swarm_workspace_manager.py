@@ -1672,7 +1672,7 @@ class TestPerSpawnSentinelWiring:
         # Patch boundaries: workspace path → tmp, hooks/mcp/system-prompt → stubs.
         with patch("core.swarm_workspace_manager._assert_ai_instruction_sentinels",
                    side_effect=_spy) as _m, \
-             patch.dict("os.environ", {"SWARMWS": str(tmp_root)}), \
+             patch.dict("os.environ", {"SWARM_WORKSPACE": str(tmp_root)}), \
              patch("core.hook_builder.build_hooks",
                    new=AsyncMock(return_value=([], [], False))), \
              patch.object(pb, "build_mcp_config", return_value=({}, [], [])), \
