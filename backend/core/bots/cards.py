@@ -13,8 +13,11 @@ keys, one namespace per kind of action:
 
 - ``reply:<thread>``: an Inbox thread that waits on the person's reply (the Inbox Bot only:
   every other Bot gets an empty set, which is "not applicable", not "unread");
-- ``escalation:<id>``: an open escalation, except one that asks for an SOP proposal still
-  waiting: that proposal and its escalation are one decision (one row on the Bot page);
+- ``escalation:<subject>``: an open escalation, keyed on what it is about
+  (``ledger.escalation_subject``: several open ones that ask the person to decide about one
+  thread, as an older version recorded once per rewording, are one thing to do), except one
+  that asks for an SOP proposal still waiting: that proposal and its escalation are one
+  decision (one row on the Bot page);
 - ``proposal:<id>``: an SOP proposal still waiting;
 - ``records:<bot>``: its protected records were changed outside the Bots page.
 
@@ -75,9 +78,10 @@ def attention(bot_id: str, *, draft: bool, open_escalations: Optional[Iterable[d
         return 1
     if open_escalations is None or inbox_reply_keys is None or proposals is None or changed is None:
         return None
+    from core.bots.ledger import escalation_subject
     waiting = {str(p) for p in proposals}
     keys = {str(k) for k in inbox_reply_keys}
-    keys |= {f"escalation:{e.get('escalation')}" for e in open_escalations
+    keys |= {f"escalation:{escalation_subject(e)}" for e in open_escalations
              if not (e.get("proposal") and str(e.get("proposal")) in waiting)}
     keys |= {f"proposal:{p}" for p in waiting}
     if changed:

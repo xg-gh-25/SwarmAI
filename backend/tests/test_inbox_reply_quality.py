@@ -64,7 +64,7 @@ def test_rule_lane_quiet_sender_is_aware_without_floor():
 
 def test_result_keeps_the_models_action_for_the_runner_to_judge_by_final_lane():
     c = Candidate(id="a", source_kind="fake", message=fx.msg("e1"), rule_lane=Lane.REPLY, floor=Lane.AWARE)
-    r = triage._result(c, {"id": "a", "lane": "reply", "priority": 1, "reason": "r",
+    r = triage._result(c, {"id": "a", "lane": "reply", "waiting_on_reply": True, "priority": 1, "reason": "r",
                            "needs_action": True, "due": "2026-12-24"})
     assert r.lane is Lane.REPLY and r.needs_action is True and r.due == "2026-12-24"
 
@@ -177,7 +177,7 @@ async def test_quiet_sender_keeps_needs_action_when_the_model_said_reply(env):
     monkey = triage.triage
 
     async def real_result(candidates, context):
-        return [triage._result(c, {"id": c.id, "lane": "reply", "priority": 1, "reason": "r",
+        return [triage._result(c, {"id": c.id, "lane": "reply", "waiting_on_reply": True, "priority": 1, "reason": "r",
                                    "needs_action": True, "due": "2026-12-01"}) for c in candidates]
 
     triage.triage = real_result

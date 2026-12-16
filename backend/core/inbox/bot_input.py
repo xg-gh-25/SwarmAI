@@ -350,8 +350,10 @@ class InboxAdapter:
         on the thread's newest item, found by ``(source_id, thread_key)`` in any state --
         the person's own message, the one that waits, closed the item they answered --
         made by ``bots:<bot>:follow-up:<loop item>``, once per loop. An item that is not
-        open is opened again, so the person can send the follow-up from the app; one they
-        dismissed is not. Never a send."""
+        open is opened again (meta ``woken_at``: its one-week age counts from then), so the
+        person can send the follow-up from the app; one they dismissed is not, while one
+        the one-week window dismissed (meta ``expired_at``, ``store.sweep_items``) is.
+        Never a send."""
         from database import db
         sid, tk = str(thread.ref.get("source_id") or ""), str(thread.ref.get("thread_key") or "")
         if not sid or not tk:
@@ -363,12 +365,13 @@ class InboxAdapter:
         maker = f"{drafting.BOT_MAKER_PREFIX}{thread.ref.get('bot') or 'bot'}:follow-up:{loop_item}"
         if maker in await db.inbox_item_draft_models(item["id"]):
             return "already prepared"
-        if item["state"] == "dismissed":
+        if item["state"] == "dismissed" and not _meta(item).get("expired_at"):
             return "not done: you dismissed this thread in the Inbox"
         if item["state"] not in _OPEN:
-            stamp = store.ts(store.now())
-            if not await db.inbox_update_item(item["id"], stamp, expect_state=item["state"],
-                                              state="open", snooze_until=None):
+            at = store.now()
+            if not await db.inbox_update_item(item["id"], store.ts(at), expect_state=item["state"],
+                                              state="open", snooze_until=None,
+                                              meta=store.woken_meta(item, at)):
                 return "not done: the item changed meanwhile"
             item = await db.inbox_get_item(item["id"]) or item
         try:
@@ -503,6 +506,9 @@ async def deliver_to_owner(dm) -> str:
         from core.inbox import slack_button
         bot = slack_button.interactive_adapter()
         if bot is not None:
+            # the bot's own ids first: what it posts into this DM is pulled back by this
+            # source, and is never an item (store.delivery_bot_ids)
+            await _remember_bot(row["id"], bot)
             result = await slack_button.deliver(bot, dm)
             if result is not None:
                 return result       # posted through the bot, or why not
@@ -522,6 +528,18 @@ async def deliver_to_owner(dm) -> str:
             await source.close()
         except Exception:  # noqa: BLE001
             logger.debug("bots: source close failed", exc_info=True)
+
+
+async def _remember_bot(source_id: str, bot) -> None:
+    """Keep the delivery bot's Slack ids on the person's Slack source
+    (``store.remember_delivery_bot``); a failure is logged, the delivery goes on."""
+    ids = getattr(bot, "own_ids", None)
+    try:
+        ids = tuple(ids() if callable(ids) else ids or ())
+        if ids:
+            await store.remember_delivery_bot(source_id, ids)
+    except Exception as exc:  # noqa: BLE001 — the next delivery records it again
+        logger.info("bots: the delivery bot's id was not kept (%s)", type(exc).__name__)
 
 
 def install() -> None:

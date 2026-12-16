@@ -47,10 +47,29 @@ Rules this module keeps:
   says when the item was opened. ``latency_overall`` pools them over the conversation
   sources (the Inbox Bot's measures).
 
+- **An open item lives one week** (``ITEM_TTL_DAYS``, the person's decision). Its age
+  counts from the later of its arrival and the last time it was opened again (meta
+  ``woken_at``: a snooze that woke it, ``inbox_wake_snoozed`` clearing ``snooze_until``, or
+  a reopen, ``woken_meta``). ``sweep_items`` dismisses an open item of a shown lane older
+  than that, with meta ``expired_at``; a snoozed item is never swept. An expiry is not the
+  person's action: it writes no ``inbox_owner_feedback`` row (the Inbox Bot's measures and
+  triage examples never see it) and never touches ``inbox_sends``; an expired item may be
+  opened again (``bot_input.follow_up_draft``), one the person dismissed may not. The
+  runner sweeps every cycle, and ``settle_items`` before the list and the counts answer.
+- **The product's own notices are never items.** The Inbox Bot posts through the SwarmAI
+  Slack bot into its DM with the person, which the person's Slack source pulls back. The
+  bot's ids are kept in that source's config (``delivery_bot_ids``, written by
+  ``remember_delivery_bot`` when a delivery goes through it; never shown as an option); the
+  runner stores their messages as SKIP with no triage candidate, and ``sweep_items``
+  dismisses open items of theirs stored before (meta ``product_notice``). Decided by id,
+  never by text.
+
 Key public symbols: ``ts`` / ``parse_ts`` / ``now``, ``run_blocking``, ``channel_label``,
 ``ensure_sources_loaded``, ``sync_feed_source``, ``open_source``, ``identity_from_row``,
 ``message_to_item_row``, ``item_message``, ``item_out``, ``quiet_senders``, ``send_out``, ``source_out``,
-``counts``, ``mark_auth_failed``, ``delete_source_rows``, ``purge_send``, ``SendInFlight``,
+``counts``, ``settle_items``, ``sweep_items``, ``woken_meta``, ``delivery_bot_ids``,
+``remember_delivery_bot``, ``ITEM_TTL_DAYS``, ``mark_auth_failed``, ``delete_source_rows``,
+``purge_send``, ``SendInFlight``,
 ``latency_by_source``, ``latency_overall``, ``FEED_SOURCE_ID``, ``DEFAULT_INTERVAL_S``, ``default_interval_s``.
 """
 from __future__ import annotations
@@ -87,6 +106,8 @@ KIND_INTERVAL_S = {"mail": 900}
 LATENCY_DAYS = 7
 EXCERPT_CHARS = 2_000
 LATE_AFTER = timedelta(days=2)
+ITEM_TTL_DAYS = 7          # an open item older than this is dismissed (module docstring)
+MAX_DELIVERY_BOT_IDS = 20  # the ids of the delivery bots a source keeps, newest last
 
 _CHANNEL_LABELS = {"slack": "Slack", "github": "GitHub"}
 
@@ -306,9 +327,11 @@ def _recipients(extra: dict) -> Optional[list[str]]:
 def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optional[Lane],
                         *, origin: str = "pull", state: ItemState = ItemState.OPEN,
                         reason: str = "", producer: Optional[str] = None,
-                        triaged: bool = False) -> dict:
+                        triaged: bool = False, product_notice: bool = False) -> dict:
     """A new ``inbox_items`` row for one message. Only facts the UI shows are kept: the
-    excerpt is the first 2,000 characters (drafts and sends fetch the thread again)."""
+    excerpt is the first 2,000 characters (drafts and sends fetch the thread again).
+    ``product_notice``: written by the product's own Slack delivery bot (meta
+    ``product_notice``)."""
     stamp = ts(now())
     meta = {"is_direct": msg.is_direct, "mentions_me": msg.mentions_me, "is_bot": msg.is_bot,
             "is_bulk": msg.is_bulk, "watched": msg.watched,
@@ -322,6 +345,8 @@ def message_to_item_row(source_id: str, msg: Message, lane: Lane, floor: Optiona
         meta["recipients"] = recipients
     if producer:
         meta["producer"] = producer
+    if product_notice:
+        meta["product_notice"] = True
     return {
         "id": new_id("it"), "source_id": source_id, "external_id": msg.external_id,
         "source_kind": msg.thread.source_kind, "thread_key": msg.thread.key(),
@@ -434,6 +459,91 @@ def quiet_senders(row: dict) -> frozenset[str]:
         return frozenset()
     values = options.get("quiet_senders") if isinstance(options, dict) else None
     return frozenset(str(v).strip().lower() for v in values or [] if str(v).strip())
+
+
+def delivery_bot_ids(row: dict) -> frozenset[str]:
+    """The Slack ids of the product's own delivery bot that posted into this source's DM
+    with the person (the source's ``delivery_bot_ids``, lowercased): their messages are
+    never items (module docstring)."""
+    try:
+        options = json.loads(row.get("config") or "{}")
+    except ValueError:
+        return frozenset()
+    values = options.get("delivery_bot_ids") if isinstance(options, dict) else None
+    if not isinstance(values, list):
+        return frozenset()
+    return frozenset(str(v).strip().lower() for v in values if str(v).strip())
+
+
+async def remember_delivery_bot(source_id: str, ids: Any) -> bool:
+    """Keep *ids* (the delivery bot's Slack user id, and its bot id when known) in the
+    source's ``delivery_bot_ids``, once each, the newest ``MAX_DELIVERY_BOT_IDS``. True when
+    the config changed. The other options are kept as they are."""
+    from database import db
+    wanted = [str(i).strip() for i in ids or () if str(i or "").strip()]
+    row = await db.inbox_get_source(source_id)
+    if not wanted or row is None:
+        return False
+    try:
+        options = json.loads(row.get("config") or "{}")
+    except ValueError:
+        options = {}
+    if not isinstance(options, dict):
+        options = {}
+    known = [str(v) for v in options.get("delivery_bot_ids") or [] if str(v).strip()] \
+        if isinstance(options.get("delivery_bot_ids"), list) else []
+    lowered = {k.lower() for k in known}
+    added = [i for i in dict.fromkeys(wanted) if i.lower() not in lowered]
+    if not added:
+        return False
+    options["delivery_bot_ids"] = (known + added)[-MAX_DELIVERY_BOT_IDS:]
+    await db.inbox_update_source(source_id, ts(now()), config=json.dumps(options, ensure_ascii=False))
+    return True
+
+
+def woken_meta(row: dict, at: datetime) -> str:
+    """The item's meta for opening it again at *at*: ``woken_at`` set (its age counts from
+    then), ``expired_at`` removed."""
+    try:
+        meta = json.loads(row.get("meta") or "{}")
+    except ValueError:
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    meta["woken_at"] = ts(at)
+    meta.pop("expired_at", None)
+    return json.dumps(meta, ensure_ascii=False)
+
+
+async def sweep_items(at: Optional[datetime] = None) -> dict:
+    """Dismiss the open items older than ``ITEM_TTL_DAYS`` and the open items of a source's
+    delivery bots (module docstring). Never the person's action: no owner feedback, no
+    send. Returns ``{"expired", "notices"}``; a failure is logged and swept again next time."""
+    from database import db
+    current = at or now()
+    out = {"expired": 0, "notices": 0}
+    try:
+        out["expired"] = await db.inbox_expire_items(
+            ts(current - timedelta(days=ITEM_TTL_DAYS)), ts(current))
+        for row in await db.inbox_list_sources():
+            ids = delivery_bot_ids(row)
+            if ids:
+                out["notices"] += await db.inbox_dismiss_authors(row["id"], sorted(ids), ts(current))
+    except Exception as exc:  # noqa: BLE001 — the list still answers; the next sweep tries again
+        logger.warning("inbox: sweeping old items failed (%s)", type(exc).__name__)
+    if out["expired"] or out["notices"]:
+        logger.info("inbox: %d items expired, %d product notices dismissed",
+                    out["expired"], out["notices"])
+    return out
+
+
+async def settle_items(at: Optional[datetime] = None) -> None:
+    """Before a list or the counts answer: snoozed items due again are woken
+    (``inbox_wake_snoozed``, which records ``woken_at``), then ``sweep_items``."""
+    from database import db
+    current = at or now()
+    await db.inbox_wake_snoozed(ts(current))
+    await sweep_items(current)
 
 
 # ── sends ────────────────────────────────────────────────────────────────────
@@ -601,10 +711,11 @@ async def purge_send(send_id: str) -> None:
 
 
 async def counts() -> dict:
-    """``schemas.inbox.InboxCounts`` fields. Snoozed items due again are woken first."""
+    """``schemas.inbox.InboxCounts`` fields. Snoozed items due again are woken and old
+    items swept first (``settle_items``)."""
     from database import db
     current = now()
-    await db.inbox_wake_snoozed(ts(current))
+    await settle_items(current)
     items = await db.inbox_item_counts(ts(current - timedelta(hours=24)))
     sends = await db.inbox_send_counts(ts(current - timedelta(days=7)))
     sources = await db.inbox_list_sources()

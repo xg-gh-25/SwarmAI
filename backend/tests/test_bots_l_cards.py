@@ -62,6 +62,16 @@ def test_attention_count():
     same_thread = [{"escalation": "e-x", "thread": "ib-a"}, {"escalation": "e-x", "thread": "ib-a"}]
     assert _facts(inbox_reply_keys=frozenset({"reply:ib-a"}), open_escalations=same_thread,
                   proposals=[])["attention_count"] == 2
+    # several open escalations about one thread (an older version recorded one per rewording
+    # of the same ask) are one thing to do; an SOP proposal is told apart by its text
+    reworded = [{"escalation": f"e-{n}", "asks": "only-person-can-decide", "thread": "ib-a",
+                 "summary": f"wording {n}"} for n in range(8)]
+    assert _facts(open_escalations=reworded, proposals=[])["attention_count"] == 1
+    assert _facts(open_escalations=reworded + [{"escalation": "e-b", "asks": "only-person-can-decide",
+                                                "thread": "ib-b"}], proposals=[])["attention_count"] == 2
+    sops = [{"escalation": "s1", "asks": "sop-change-request", "text_sha": "aa"},
+            {"escalation": "s2", "asks": "sop-change-request", "text_sha": "bb"}]
+    assert _facts(open_escalations=sops, proposals=[])["attention_count"] == 2
     # a draft is one thing to do, whatever old records say
     assert _facts(draft=True, changed=None, proposals=None, inbox_reply_keys=None)["attention_count"] == 1
     # nothing waits
@@ -218,3 +228,8 @@ def test_a_list_of_many_bots_parses_no_unchanged_ledger(tmp_path, monkeypatch):
     assert again[bots[2]]["open_escalations"] == 1
     assert {card["id"]: card["open_escalations"] for card in first} == \
         {b: (0 if b != bots[2] else 0) for b in bots}
+    # a rewording of the same ask about t1 (an older version recorded one each) is one
+    ledger.append_record(bots[2], "escalation", escalation="e2", asks="only-person-can-decide",
+                         summary="please decide", thread="t1", proposal=None)
+    card = {c_["id"]: c_ for c_ in c.get("/api/bots").json()}[bots[2]]
+    assert (card["open_escalations"], card["attention_count"]) == (1, 1)

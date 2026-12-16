@@ -629,6 +629,13 @@ def _proposal(bot_id: str, proposal_id: str) -> Optional[dict]:
     return data if isinstance(data, dict) and isinstance(data.get("text"), str) else None
 
 
+def proposal_text(bot_id: str, proposal_id: str) -> Optional[str]:
+    """The text of the Bot's proposal *proposal_id*, None when there is none (blocking: a
+    file read)."""
+    data = _proposal(bot_id, proposal_id)
+    return data["text"] if data is not None else None
+
+
 def _mark_proposal(bot_id: str, proposal_id: str, when: str) -> None:
     data = _proposal(bot_id, proposal_id)
     if data is not None:

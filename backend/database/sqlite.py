@@ -4731,12 +4731,54 @@ class SQLiteDatabase(BaseDatabase):
             await conn.commit()
             return cursor.rowcount == 1
 
+    #: an item's meta as a JSON object to set keys on (a row whose meta is not JSON starts again)
+    _INBOX_META = "CASE WHEN json_valid(meta) THEN meta ELSE '{}' END"
+
     async def inbox_wake_snoozed(self, now: str) -> int:
+        """Snoozed items whose time came are open again, with meta ``woken_at`` = ``now``:
+        ``snooze_until`` is cleared, and an item's age for ``inbox_expire_items`` counts from
+        the later of its arrival and that wake."""
         async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
             cursor = await conn.execute(
-                "UPDATE inbox_items SET state = 'open', snooze_until = NULL, updated_at = ? "
+                "UPDATE inbox_items SET state = 'open', snooze_until = NULL, updated_at = ?, "
+                f"meta = json_set({self._INBOX_META}, '$.woken_at', ?) "
                 "WHERE state = 'snoozed' AND snooze_until IS NOT NULL AND snooze_until <= ?",
-                (now, now))
+                (now, now, now))
+            await conn.commit()
+            return cursor.rowcount
+
+    async def inbox_expire_items(self, before: str, now: str) -> int:
+        """Open items of a shown lane (reply, proposed, aware, trend) whose age counts from
+        before ``before`` (the later of ``received_at`` and meta ``woken_at``) are
+        dismissed, with meta ``expired_at`` = ``now``. A snoozed item is never expired.
+        Writes nothing else: no owner feedback, no send. Returns the items expired."""
+        age_from = (f"MAX(received_at, COALESCE(CASE WHEN json_valid(meta) "
+                    "THEN json_extract(meta, '$.woken_at') END, ''))")
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                "UPDATE inbox_items SET state = 'dismissed', snooze_until = NULL, updated_at = ?, "
+                f"meta = json_set({self._INBOX_META}, '$.expired_at', ?) "
+                "WHERE state = 'open' AND lane IN ('reply', 'proposed', 'aware', 'trend') "
+                f"AND {age_from} < ?", (now, now, before))
+            await conn.commit()
+            return cursor.rowcount
+
+    async def inbox_dismiss_authors(self, source_id: str, author_ids: list[str], now: str) -> int:
+        """Open or snoozed items of a shown lane on ``source_id`` written by one of
+        ``author_ids`` (compared lowercased) are dismissed, with meta ``product_notice``
+        true: the product's own notices pulled back from the person's DM with its Slack
+        bot. No owner feedback, no send. Returns the items dismissed."""
+        wanted = sorted({a.strip().lower() for a in author_ids if a and a.strip()})
+        if not wanted:
+            return 0
+        marks = ", ".join("?" for _ in wanted)
+        async with _get_pool(str(self.db_path)).borrow(readonly=False) as conn:
+            cursor = await conn.execute(
+                "UPDATE inbox_items SET state = 'dismissed', snooze_until = NULL, updated_at = ?, "
+                f"meta = json_set({self._INBOX_META}, '$.product_notice', json('true')) "
+                "WHERE source_id = ? AND state IN ('open', 'snoozed') "
+                "AND lane IN ('reply', 'proposed', 'aware', 'trend') "
+                f"AND lower(author_id) IN ({marks})", (now, source_id, *wanted))
             await conn.commit()
             return cursor.rowcount
 

@@ -29,7 +29,9 @@ INBOX_TABLES = ("inbox_sources", "inbox_items", "inbox_drafts", "inbox_sends", "
                 "inbox_feedback", "inbox_trend_summaries", "inbox_send_buttons")
 
 ME = Identity(ids=frozenset({"U_ME", "me@example.com"}), display="@me")
-T0 = datetime(2026, 11, 20, 1, 0, tzinfo=timezone.utc)
+# a day before the run, on the hour: inside the one-week window (store.ITEM_TTL_DAYS), so
+# an item of a test is never swept as old whatever day the suite runs
+T0 = (datetime.now(timezone.utc) - timedelta(days=1)).replace(minute=0, second=0, microsecond=0)
 
 
 def ref(n: int = 1, kind: str = "fake") -> ThreadRef:

@@ -130,7 +130,7 @@ async def get_counts() -> InboxCounts:
 @router.get("/items", response_model=list[ItemOut])
 async def list_items(lane: Literal["reply", "proposed", "aware", "trend"] = Query(...)) -> list[ItemOut]:
     from database import db
-    await db.inbox_wake_snoozed(store.ts(store.now()))
+    await store.settle_items()   # snoozed items due again woken, old items swept
     return [ItemOut(**store.item_out(r)) for r in await db.inbox_list_items(lane)]
 
 
@@ -252,6 +252,13 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
         fields = {"state": ItemState.DONE.value, "snooze_until": None}
     else:
         fields = {"lane": Lane.AWARE.value, "state": ItemState.OPEN.value, "snooze_until": None}
+    reopens = fields["state"] == ItemState.OPEN.value
+
+    def _fields(row: dict) -> dict:
+        # a snoozed item opened again: its age counts from now (store.ITEM_TTL_DAYS)
+        if reopens and row["state"] == ItemState.SNOOZED.value:
+            return {**fields, "meta": store.woken_meta(row, stamp)}
+        return fields
     if body.action == "dismiss":
         # what the person did, for the Inbox Bot's measures (core.inbox.feedback)
         await feedback.record(item, "dismissed")
@@ -262,7 +269,7 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
             "from_lane": item["lane"],
             "to_lane": None if body.action == "dismiss" else Lane.AWARE.value,
             "created_at": store.ts(stamp)})
-    if not await db.inbox_update_item(item_id, store.ts(stamp), expect_state=item["state"], **fields):
+    if not await db.inbox_update_item(item_id, store.ts(stamp), expect_state=item["state"], **_fields(item)):
         raise HTTPException(status_code=409, detail={"code": "not_open",
                                                      "message": "the item changed meanwhile"})
     # a list row is its thread, except a PROPOSED draft: each is its own decision
@@ -279,7 +286,7 @@ async def item_action(item_id: str, body: ItemActionRequest) -> ItemOut:
         if row["id"] in done:
             continue
         done.add(row["id"])
-        await db.inbox_update_item(row["id"], store.ts(stamp), expect_state=row["state"], **fields)
+        await db.inbox_update_item(row["id"], store.ts(stamp), expect_state=row["state"], **_fields(row))
     return ItemOut(**store.item_out(await db.inbox_get_item(item_id)))
 
 

@@ -49,10 +49,13 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
 - ``remind`` ``{item, day, why, actions}`` — one reminder attempt of an open loop on a
   local day (``why`` due | waiting, ``actions`` ``[{action, verdict, result}]``; an action
   done, held or refused settles it for the day, ``loops.done_today``);
-- ``escalation`` ``{escalation, asks, summary, thread, proposal}`` (``asks``: the
+- ``escalation`` ``{escalation, asks, summary, thread, proposal, text_sha?}`` (``asks``: the
   escalation kind, ``actions.ESCALATIONS``; an older ledger's SOP proposal says
-  ``policy-change-request``) / ``escalation_closed`` ``{escalation, why}`` — something only
-  the person can decide. An older version's reply-class proposal (an escalation with
+  ``policy-change-request``; ``text_sha``: the proposed SOP text's sha256, on an SOP
+  proposal recorded since escalations are keyed on what they are about) /
+  ``escalation_closed`` ``{escalation, why}`` — something only the person can decide.
+  ``escalation_subject`` says what one is about: the same subject is one ask, whatever
+  its id (an older ledger's id hashed the model's wording too). An older version's reply-class proposal (an escalation with
   ``auto_class``) is never open: nothing can approve it any more (``_open_escalations``);
 - ``review`` — one revision of one change a review Bot took up (core/bots/review):
   ``{thread, key, revision, stage}`` with ``stage`` ``drafted`` (the refs of the drafts just
@@ -397,6 +400,20 @@ def _open_items(records: list[dict]) -> list[dict]:
         elif r["kind"] == "close":
             opened.pop(str(r.get("item")), None)
     return list(opened.values())
+
+
+def escalation_subject(record: dict) -> str:
+    """What an escalation record is about, for "already asked" and for counting: an ask the
+    person alone can decide about a thread is ``decide:<thread>``; an SOP proposal is
+    ``sop:<thread>:<text sha>``; anything else (an ask about no thread, an older SOP proposal
+    without ``text_sha``) is its own id, so two different asks are never one. Pure."""
+    asks = str(record.get("asks") or "")
+    thread = record.get("thread")
+    if asks == "only-person-can-decide" and isinstance(thread, str) and thread:
+        return f"decide:{thread}"
+    if asks in ("sop-change-request", "policy-change-request") and record.get("text_sha"):
+        return f"sop:{thread or ''}:{record['text_sha']}"
+    return f"id:{record.get('escalation')}"
 
 
 def _open_escalations(records: list[dict]) -> list[dict]:

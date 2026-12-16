@@ -47,8 +47,10 @@ class ItemState(str, Enum):
     OPEN = "open"
     REPLIED = "replied"      # sent from the Inbox, or the person replied elsewhere (seen on pull)
     DONE = "done"            # 知道了 / 已完成
-    DISMISSED = "dismissed"  # 不用回 / 不发
-    SNOOZED = "snoozed"      # 稍后: back to OPEN at ``snooze_until``
+    # 不用回 / 不发; also an open item past the one-week window (meta ``expired_at``) and the
+    # product's own Slack notice (meta ``product_notice``), neither the person's action
+    DISMISSED = "dismissed"
+    SNOOZED = "snoozed"      # 稍后: back to OPEN at ``snooze_until`` (meta ``woken_at``)
 
 
 class SendStatus(str, Enum):
@@ -179,7 +181,9 @@ class Candidate:
     message: Message
     rule_lane: Lane            # the lane the rules suggest
     floor: Optional[Lane]      # the lowest lane the model may move it to (REPLY items: AWARE;
-                               # REPLY when the person replied to the author in 30 days)
+                               # REPLY when the person replied to the author in 30 days, which
+                               # holds only for an answer whose waiting_on_reply is true:
+                               # triage.reply_floor)
     thread_context: tuple[Message, ...] = ()
 
 

@@ -357,6 +357,108 @@ def test_escalation_not_duplicated_on_rerun(bot, monkeypatch):
     assert len(_records("escalation")) == 1
 
 
+def test_escalation_is_keyed_on_its_thread_not_the_models_wording(bot, monkeypatch):
+    ws, adapter, _sent = bot
+    adapter.threads = [bf.thread("t1")]
+    bf.install_reader(monkeypatch, {"projects": [], "people": [], "ask_kind": "decision", "due": "",
+                                    "needs_reply": True, "commitments": []})
+    # an older version's open escalation on the thread, keyed on its summary too
+    executor.record(BOT, "escalation", escalation="0ld0ld0ld0ld", asks="only-person-can-decide",
+                    summary="Approve the budget?", thread="t1", proposal=None, wake="w-old")
+    for wording in ("Only you can approve the budget", "Please decide on the Q3 budget"):
+        bf.install_research(monkeypatch, bf.actions_block([
+            {"action": "escalate", "thread": "t1", "args": {"summary": wording}}]))
+        asyncio.run(runner.wake(BOT, {"kind": "input", "value": "inbox"}, workspace=ws, now=TUE_9))
+    assert [e["escalation"] for e in ledger.summary(BOT)["open_escalations"]] == ["0ld0ld0ld0ld"]
+    results = [a["result"] for w in _records("wake") for a in w.get("actions") or []
+               if a["action"] == "escalate"]
+    assert results and all(r == "already waiting for the person (0ld0ld0ld0ld)" for r in results), results
+
+
+def test_closing_one_reworded_escalation_closes_its_subject(bot):
+    for n in range(3):
+        executor.record(BOT, "escalation", escalation=f"old{n}", asks="only-person-can-decide",
+                        summary=f"wording {n}", thread="t1", proposal=None, wake=f"w{n}")
+    executor.record(BOT, "escalation", escalation="other", asks="only-person-can-decide",
+                    summary="another thread", thread="t2", proposal=None, wake="w9")
+    assert executor.close_escalation(BOT, "old1", "answered") is True
+    assert [e["escalation"] for e in ledger.summary(BOT)["open_escalations"]] == ["other"]
+    assert executor.close_escalation(BOT, "old0", "answered") is False, "already closed"
+
+
+async def test_an_older_sop_proposal_of_the_same_text_is_not_asked_again(bot, monkeypatch):
+    from core import executors
+    from core.bots import store as bot_store
+    pid = bot_store.add_proposal(BOT, "Reply to Priya within a day")
+    old = {"kind": "escalation", "escalation": "0ldsop0ldsop", "asks": "sop-change-request",
+           "summary": "a new SOP", "thread": None, "proposal": pid}
+
+    async def run_in(_pool, fn, *args):
+        return fn(*args)
+    monkeypatch.setattr(executors, "run_in", run_in)
+    recorded = []
+    from datetime import date
+    from core.bots.definition import BotDefinition
+    ctx = executor.WakeContext(bot_id=BOT, definition=BotDefinition(id=BOT), workspace=bot[0],
+                               wake_id="w-2", today=date(2026, 12, 1), open_escalations=[old],
+                               record_fn=lambda b, kind, **f: recorded.append(f) or {"kind": kind, **f},
+                               proposal_fn=lambda b, text, w: "p-new")
+    same = await executor._escalate(ctx, {"action": "propose_sop_change", "thread": None,
+                                          "args": {"summary": "reworded", "text": "Reply to Priya within a day"}})
+    assert same == "already waiting for the person (0ldsop0ldsop)" and recorded == []
+    other = await executor._escalate(ctx, {"action": "propose_sop_change", "thread": None,
+                                           "args": {"summary": "x", "text": "Another SOP"}})
+    assert other.startswith("waiting for the person") and len(recorded) == 1
+
+
+async def test_escalation_keys_by_subject(monkeypatch):
+    from core import executors
+
+    class Ctx:
+        wake_id = "w-1"
+
+        def __init__(self):
+            self.open_escalations, self.records, self.proposals = [], [], []
+
+        async def arecord(self, kind, **fields):
+            rec = {"kind": kind, **fields}
+            self.records.append(rec)
+            return rec
+
+        def add_proposal(self, text):
+            self.proposals.append(text)
+            return f"p{len(self.proposals)}"
+
+    async def run_in(_pool, fn, *args):
+        return fn(*args)
+    monkeypatch.setattr(executors, "run_in", run_in)
+    ctx = Ctx()
+
+    async def ask(action, thread=None, **args):
+        return await executor._escalate(ctx, {"action": action, "thread": thread, "args": args})
+
+    first = await ask("escalate", "t1", summary="Approve the budget?")
+    assert first.startswith("waiting for the person")
+    assert (await ask("escalate", "t1", summary="Decide on the budget")).startswith("already waiting")
+    assert (await ask("escalate", "t2", summary="Approve the budget?")).startswith("waiting"), \
+        "another thread is another ask"
+    # an SOP proposal: the same text is one ask, another text another
+    assert (await ask("propose_sop_change", summary="a", text="SOP one")).startswith("waiting")
+    assert (await ask("propose_sop_change", summary="b", text="SOP one")).startswith("already waiting")
+    assert (await ask("propose_sop_change", summary="a", text="SOP two")).startswith("waiting")
+    # an ask about no thread keeps its words: two different questions are two asks
+    assert (await ask("escalate", summary="Which vendor?")).startswith("waiting")
+    assert (await ask("escalate", summary="Which region?")).startswith("waiting")
+    assert len(ctx.records) == 6 and ctx.proposals == ["SOP one", "SOP two"]
+    sop = [r for r in ctx.records if r["asks"] == "sop-change-request"]
+    assert all(r["text_sha"] for r in sop)
+    # the id is what it is about: a fresh wake rewording the ask about t1 gets the same id
+    again = Ctx()
+    await executor._escalate(again, {"action": "escalate", "thread": "t1",
+                                     "args": {"summary": "Decide on the budget"}})
+    assert again.records[0]["escalation"] == ctx.records[0]["escalation"]
+
+
 # ── R12: a message that did not go out ──────────────────────────────────────
 
 def test_undelivered_digest_not_done(bot, monkeypatch):

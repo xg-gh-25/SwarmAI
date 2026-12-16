@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import timedelta
+from typing import Optional
 
 import pytest
 
@@ -44,10 +45,15 @@ def _ids_in(tool_config) -> list[str]:
     return found
 
 
-def _answer_all(lane: str):
-    """A model that puts every candidate in *lane*."""
+def _answer_all(lane: str, waiting: Optional[bool] = None):
+    """A model that puts every candidate in *lane*; *waiting*: its ``waiting_on_reply``
+    (default: whether the lane is reply). The history floor tests answer a lowered lane with
+    a reply still awaited, the case the floor exists for."""
+    waiting = lane == "reply" if waiting is None else waiting
+
     def reply(kw):
-        return tool_reply({"items": [{"id": i, "lane": lane, "priority": 1, "reason": "fyi"}
+        return tool_reply({"items": [{"id": i, "lane": lane, "waiting_on_reply": waiting,
+                                      "priority": 1, "reason": "fyi"}
                                      for i in _ids_in(kw["tool_config"])]})
     return reply
 
@@ -109,7 +115,7 @@ async def _pull_dm(fake, ext: str = "dm", *, author: str = "U_PRIYA", **flags) -
 
 async def test_direct_message_from_an_author_replied_to_stays_in_reply(env, monkeypatch):
     from database import db
-    model = FakeBedrock(monkeypatch, _answer_all("aware"))
+    model = FakeBedrock(monkeypatch, _answer_all("aware", waiting=True))
     queries: list[tuple] = []
     real = db.inbox_replied_authors
 
@@ -123,26 +129,35 @@ async def test_direct_message_from_an_author_replied_to_stays_in_reply(env, monk
     assert item["lane"] == "reply", "the model may not lower a DM from someone the person answers"
     assert json.loads(item["meta"])["floor_reason"] == triage.FLOOR_REPLIED_RECENTLY
     assert store.item_out(item)["floor_reason"] == "replied_recently"
-    assert "floor: reply, never lower" in model.user_turn, "the model is told the floor"
+    assert "floor: reply while someone waits on the person's answer" in model.user_turn, \
+        "the model is told the floor, and when it holds"
     assert queries == [("s1", ["U_PRIYA"], 0)], "one store query, before the model call"
 
 
+async def test_history_never_lifts_an_answer_nobody_waits_on_into_reply(env, monkeypatch):
+    FakeBedrock(monkeypatch, _answer_all("aware", waiting=False))
+    await _replied_item()
+    item = await _pull_dm(env)
+    assert item["lane"] == "aware", "waiting_on_reply false never lands in the reply lane"
+    assert "floor_reason" not in json.loads(item["meta"])
+
+
 async def test_a_sent_reply_to_the_author_counts_as_history(env, monkeypatch):
-    FakeBedrock(monkeypatch, _answer_all("aware"))
+    FakeBedrock(monkeypatch, _answer_all("aware", waiting=True))
     await _sent_to()
     item = await _pull_dm(env)
     assert item["lane"] == "reply"
 
 
 async def test_a_mention_from_an_author_replied_to_stays_in_reply(env, monkeypatch):
-    FakeBedrock(monkeypatch, _answer_all("aware"))
+    FakeBedrock(monkeypatch, _answer_all("aware", waiting=True))
     await _replied_item("u_priya")      # author ids compare case-insensitively
     item = await _pull_dm(env, is_direct=False, mentions_me=True)
     assert item["lane"] == "reply"
 
 
 async def test_without_reply_history_the_model_may_lower_to_aware(env, monkeypatch):
-    FakeBedrock(monkeypatch, _answer_all("aware"))
+    FakeBedrock(monkeypatch, _answer_all("aware", waiting=True))
     await _replied_item("U_SOMEONE_ELSE")
     item = await _pull_dm(env)
     assert item["lane"] == "aware", "the 2026-11-25 rule is unchanged for an author never answered"
@@ -152,7 +167,7 @@ async def test_without_reply_history_the_model_may_lower_to_aware(env, monkeypat
 
 async def test_history_on_another_source_does_not_count(env, monkeypatch):
     from database import db
-    FakeBedrock(monkeypatch, _answer_all("aware"))
+    FakeBedrock(monkeypatch, _answer_all("aware", waiting=True))
     await fx.add_source("s2")
     row = store.message_to_item_row("s2", fx.msg("other", thread=9), Lane.REPLY, Lane.AWARE)
     item_id = (await db.inbox_insert_items([row]))["other"][0]
@@ -162,7 +177,7 @@ async def test_history_on_another_source_does_not_count(env, monkeypatch):
 
 @pytest.mark.parametrize("days_ago,lane", [(29, "reply"), (31, "aware")])
 async def test_history_older_than_30_days_does_not_apply(env, monkeypatch, days_ago, lane):
-    FakeBedrock(monkeypatch, _answer_all("aware"))
+    FakeBedrock(monkeypatch, _answer_all("aware", waiting=True))
     await _replied_item(days_ago=days_ago)
     await _sent_to(days_ago=days_ago)
     assert (await _pull_dm(env))["lane"] == lane
@@ -184,7 +199,7 @@ async def test_bot_and_quiet_senders_are_unaffected(env, monkeypatch):
 
 async def test_a_failing_history_query_leaves_triage_as_before(env, monkeypatch):
     from database import db
-    FakeBedrock(monkeypatch, _answer_all("aware"))
+    FakeBedrock(monkeypatch, _answer_all("aware", waiting=True))
     await _replied_item()
 
     async def broken(*_a, **_k):

@@ -94,7 +94,15 @@ sent by a system) is never reply, even when its subject says "Action Required": 
 an answer to it. When it asks the person to act, it is aware with needs_action, never skip.
 
 Each item comes with the lane the deterministic rules suggest and, for some, a floor: the
-lowest lane it may go to. Keep the suggested lane unless the content clearly says otherwise.
+lowest lane it may go to (a floor of reply holds only when waiting_on_reply is true). The
+suggested lane is only a hint from the kind of message (every
+direct message is suggested reply): decide the lane from what the message says.
+
+For every item give waiting_on_reply: true only when a person is waiting for the person to
+write an answer in this conversation (a question to them, a request for their opinion,
+review or decision). It is false for an acknowledgement, thanks, a status update, a closing
+remark, or a sender saying they will handle it ("I'll handle it", "done", "got it"). An item
+is reply only when waiting_on_reply is true; one that is false is aware or lower.
 
 For every item also give:
 - priority: 0 (most urgent) to 3 (least).

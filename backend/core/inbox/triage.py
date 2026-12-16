@@ -14,9 +14,17 @@ carries, and that call is only parsed. Afterwards these checks decide:
 - an item the rules put in TREND (a feed) or SKIP (a bot, no-reply sender, calendar invite)
   is never put in REPLY: a feed cannot be replied to, and an automated message's own text
   must not be able to promote it into 等你回复 (``_CEILING``);
+- REPLY is given only when the answer's ``waiting_on_reply`` is true: a person is waiting
+  for the person to write an answer there. The rules suggest REPLY for every direct
+  message, so a lane of ``reply`` with ``waiting_on_reply`` false (a thanks, a status
+  update, "I'll handle it") becomes AWARE, and a floor of REPLY (``history_floor``) counts
+  as AWARE for such an answer: nothing lifts an answer nobody waits on into REPLY. Measured
+  on the owner's install: a third of the reply lane carried a reason saying no reply was
+  needed, under a prompt that told the model to keep the suggested lane;
 - no item ends below its ``floor``: a DM, an @mention or mail with the person in To may be
   lowered to AWARE, never to TREND or SKIP; and when the person replied to its author on the
-  same source in the last ``HISTORY_DAYS`` days its floor is REPLY, except for mail, whose
+  same source in the last ``HISTORY_DAYS`` days its floor is REPLY (for an answer whose
+  ``waiting_on_reply`` is true; AWARE otherwise), except for mail, whose
   sender is not verified (``history_floor``: the
   runner looks the history up in the store once per batch, before the model call). Measured
   on one week of the owner's Slack: of 22 direct messages the model lowered to AWARE and the
@@ -33,7 +41,7 @@ Message text, titles and author names go in the user turn inside a nonce fence
 ``MAX_BATCH`` is split into chunks, one call each, so a first pull after a long gap cannot
 overflow the model's context or its output limit on every retry.
 
-Key public symbols: ``RuleVerdict``, ``TriageContext``, ``rule_lane``, ``history_floor``,
+Key public symbols: ``RuleVerdict``, ``TriageContext``, ``rule_lane``, ``history_floor``, ``reply_floor``,
 ``triage``, ``TriageRejected``, ``HISTORY_DAYS``, ``FLOOR_REPLIED_RECENTLY``.
 """
 from __future__ import annotations
@@ -107,7 +115,8 @@ def rule_lane(msg: Message, me: Identity, category: SourceCategory,
 def history_floor(candidates: list[Candidate], replied: set[str]) -> tuple[list[Candidate], set[str]]:
     """Raise to REPLY the floor of every direct message or mention whose author (lowercased)
     is in *replied*: the person answered that author on this source in the last
-    ``HISTORY_DAYS`` days, so the model may not lower it out of 等你回复. Only candidates the
+    ``HISTORY_DAYS`` days, so the model may not lower it out of 等你回复 while it says a
+    reply is awaited (``waiting_on_reply`` false still ends in AWARE, ``_result``). Only candidates the
     rules already gave REPLY with floor AWARE qualify, so a bot, a no-reply sender, a feed
     (their rule lane is SKIP / TREND, under a ceiling) and a quiet sender (AWARE, no floor)
     are never raised. Mail is not raised either: its From is whatever the sender wrote, so a
@@ -177,7 +186,8 @@ def _ask(prompt: str, *, schema: dict, max_tokens: int, system: str) -> dict:
     answer tool ``structured`` carries; the answer is parsed, never executed."""
     return bedrock.structured(prompt, schema=schema, model_id=bedrock.get_model_id(),
                               max_tokens=max_tokens, system=system,
-                              description="Record the lane, priority, reason and action of every item.",
+                              description="Record the lane, whether a reply is awaited, priority, reason and "
+                                          "action of every item.",
                               feature=FEATURE)
 
 
@@ -193,6 +203,13 @@ def _schema(ids: list[str]) -> dict:
                     "properties": {
                         "id": {"type": "string", "enum": list(ids)},
                         "lane": {"type": "string", "enum": [l.value for l in MODEL_LANES]},
+                        "waiting_on_reply": {
+                            "type": "boolean",
+                            "description": "True only when a person is waiting for the person "
+                                           "to write an answer in this conversation. False for "
+                                           "an acknowledgement, thanks, a status update, a "
+                                           "closing remark, or a sender saying they will "
+                                           "handle it."},
                         "priority": {"type": "integer", "enum": [0, 1, 2, 3]},
                         "reason": {"type": "string",
                                    "description": "One plain sentence in the person's language: "
@@ -205,7 +222,7 @@ def _schema(ids: list[str]) -> dict:
                                 "description": "The date the action is due by as YYYY-MM-DD when "
                                                "the message names one, else an empty string."},
                     },
-                    "required": ["id", "lane", "priority", "reason"],
+                    "required": ["id", "lane", "waiting_on_reply", "priority", "reason"],
                 },
             },
         },
@@ -215,11 +232,15 @@ def _schema(ids: list[str]) -> dict:
 
 def _result(c: Candidate, entry: dict) -> TriageResult:
     lane = Lane(entry["lane"])
+    waiting = entry.get("waiting_on_reply") is True
+    if lane is Lane.REPLY and not waiting:
+        lane = Lane.AWARE               # REPLY only when someone waits on the person's answer
     ceiling = _CEILING.get(c.rule_lane)
     if ceiling is not None and _RANK[lane] > _RANK[ceiling]:
         lane = ceiling                  # feeds and automated senders never reach REPLY
-    if c.floor is not None and _RANK[lane] < _RANK[c.floor]:
-        lane = c.floor                  # never below the rules' floor
+    floor = reply_floor(c.floor, waiting)
+    if floor is not None and _RANK[lane] < _RANK[floor]:
+        lane = floor                    # never below the rules' floor
     # the model's own sentence only: with none, the list shows the subject itself
     # (store.item_out), and a reason is never the sender's subject carried onward (the
     # Inbox Bot's digest quotes a reason in the person's Slack DM)
@@ -229,6 +250,25 @@ def _result(c: Candidate, entry: dict) -> TriageResult:
                         reply_expected=lane is Lane.REPLY,
                         needs_action=bool(entry.get("needs_action")),  # the runner keeps it only off REPLY
                         due=due)
+
+
+def reply_floor(floor: Optional[Lane], waiting_on_reply: bool) -> Optional[Lane]:
+    """The floor that applies to an answer: a floor of REPLY only while the answer says a
+    person waits on a reply, else AWARE (module docstring)."""
+    if floor is Lane.REPLY and not waiting_on_reply:
+        return Lane.AWARE
+    return floor
+
+
+def _floor_text(floor: Optional[Lane]) -> str:
+    """The floor as the prompt states it: a floor of REPLY holds only while someone waits
+    on the person's answer (``reply_floor``), so the model is told exactly that."""
+    if floor is None:
+        return ""
+    if floor is Lane.REPLY:
+        return (" (floor: reply while someone waits on the person's answer, i.e. "
+                "waiting_on_reply true; aware otherwise)")
+    return f" (floor: {floor.value}, never lower)"
 
 
 def _signals(m: Message) -> str:
@@ -249,7 +289,7 @@ def _prompt(candidates: list[Candidate], context: TriageContext) -> str:
     blocks = []
     for c in candidates:
         m = c.message
-        floor = f" (floor: {c.floor.value}, never lower)" if c.floor is not None else ""
+        floor = _floor_text(c.floor)
         lines = [f"<item-{fence.nonce} id=\"{c.id}\">",
                  f"channel: {c.source_kind}",
                  f"suggested lane: {c.rule_lane.value}{floor}",

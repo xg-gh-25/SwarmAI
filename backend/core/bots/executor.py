@@ -30,8 +30,11 @@ The actions:
 - ``escalate`` / ``propose_sop_change`` — an ``escalation``
   ledger record (the SOP text kept as a proposal in the protected store), shown as the
   Bot's one Needs You REVIEW item; nothing changes until the person acts. Its id is the
-  hash of what it asks (action, thread, summary, the SOP text), never of the wake: a wake
-  run again asks an open one once.
+  hash of what it is about (the action and the thread; for an SOP proposal also the SOP
+  text; for an ask about no thread its summary), never of the wake nor of the model's
+  wording: asking again about a thread with an open escalation of the same subject
+  (``ledger.escalation_subject``, which an older ledger's open ones match too) is
+  "already waiting for the person".
 
 Open loops (``core.bots.loops``) are written here too: ``run_loop_activity`` reads the
 person's own messages with the tool-less reader (``reader.read_own_messages``) and opens
@@ -530,37 +533,73 @@ async def _escalate(ctx: WakeContext, action: dict) -> str:
         summary = summary or "a new SOP to accept"
     if not summary:
         return "not done: nothing to ask"
-    # keyed on what is asked, never on the wake: a wake run again (a failed one sees the
-    # same threads) asks the same thing once
+    # keyed on what it is about, never on the wake nor on the summary (model text that is
+    # reworded every wake): asking again about the same thread is one ask. Only an ask about
+    # no thread keeps its summary in the key, since nothing else says what it is about
+    thread = action.get("thread")
     text_sha = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
+    about = summary if not thread and not text_sha else ""
     escalation = hashlib.sha256(
-        f"{action['action']}\n{action.get('thread') or ''}\n{summary}\n{text_sha}".encode("utf-8")
+        f"{action['action']}\n{thread or ''}\n{text_sha}\n{about}".encode("utf-8")
     ).hexdigest()[:12]
-    if any(e.get("escalation") == escalation for e in ctx.open_escalations):
-        return f"already waiting for the person ({escalation})"
+    asks = PROPOSALS[action["action"]]
+    fields: dict = {"escalation": escalation, "asks": asks, "thread": thread}
+    if text_sha:
+        fields["text_sha"] = text_sha
+    subject = ledger.escalation_subject(fields)
+    for e in ctx.open_escalations:
+        if e.get("escalation") == escalation or ledger.escalation_subject(e) == subject \
+                or (text_sha and await _same_older_proposal(ctx, e, text_sha)):
+            return f"already waiting for the person ({e.get('escalation')})"
     proposal = await executors.run_in("bots", ctx.add_proposal, text) if text else None
-    rec = await ctx.arecord("escalation", escalation=escalation, asks=PROPOSALS[action["action"]],
-                            summary=summary, thread=action.get("thread"), proposal=proposal,
+    rec = await ctx.arecord("escalation", **fields, summary=summary, proposal=proposal,
                             wake=ctx.wake_id)
     ctx.open_escalations.append(rec)
     return f"waiting for the person ({escalation})"
 
 
+async def _same_older_proposal(ctx: WakeContext, e: dict, text_sha: str) -> bool:
+    """Whether open escalation *e* is an older SOP proposal (recorded without ``text_sha``,
+    so its subject is its own id) of the same text: its proposal's stored text, read from
+    the Bot's protected store, has *text_sha*. False when it cannot be read (a hosted Bot's
+    proposals are its Host's)."""
+    from core import executors
+    if e.get("asks") not in ("sop-change-request", "policy-change-request") or e.get("text_sha") \
+            or not isinstance(e.get("proposal"), str):
+        return False
+    from core.bots import store
+    try:
+        text = await executors.run_in("bots", store.proposal_text, ctx.bot_id, e["proposal"])
+    except Exception as exc:  # noqa: BLE001 — unreadable: asked as a new proposal
+        logger.info("bots: proposal %s unreadable (%s)", e.get("proposal"), type(exc).__name__)
+        return False
+    return text is not None and hashlib.sha256(text.encode("utf-8")).hexdigest() == text_sha
+
+
 def close_escalation(bot_id: str, escalation: str, why: str) -> bool:
     """The person answered or dismissed *escalation* on the Bot page: an
-    ``escalation_closed`` record (Needs You then drops it). False when it is not open."""
-    if not any(e.get("escalation") == escalation for e in ledger.summary(bot_id)["open_escalations"]):
+    ``escalation_closed`` record for it and for every other open escalation about the same
+    thing (``ledger.escalation_subject``: an older version recorded one per rewording of an
+    ask, and they are one decision); Needs You then drops them. False when it is not open."""
+    open_ = ledger.summary(bot_id)["open_escalations"]
+    target = next((e for e in open_ if e.get("escalation") == escalation), None)
+    if target is None:
         return False
-    record(bot_id, "escalation_closed", escalation=escalation, why=why)
+    subject = ledger.escalation_subject(target)
+    for e in open_:
+        if e.get("escalation") == escalation or ledger.escalation_subject(e) == subject:
+            record(bot_id, "escalation_closed", escalation=e["escalation"], why=why)
     return True
 
 
-def close_escalations_for_proposal(bot_id: str, proposal: str) -> int:
-    """The person accepted SOP proposal *proposal*: close the escalations that asked for it."""
+def close_escalations_for_proposal(bot_id: str, proposal: str, why: str = "accepted") -> int:
+    """The person accepted (or declined, *why*) SOP proposal *proposal*: close the
+    escalations that asked for it, and only those (another pending proposal of the same text
+    keeps its own). Returns how many were closed."""
     n = 0
     for e in ledger.summary(bot_id)["open_escalations"]:
         if e.get("proposal") == proposal:
-            record(bot_id, "escalation_closed", escalation=e["escalation"], why="accepted")
+            record(bot_id, "escalation_closed", escalation=e["escalation"], why=why)
             n += 1
     return n
 

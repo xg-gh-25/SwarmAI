@@ -86,8 +86,7 @@ async def test_retry_after_delays_the_next_pull_by_at_least_n(env):
     assert _due(row, t0 + timedelta(seconds=151)) is False, "the interval alone would pull again"
     assert _due(row, t0 + timedelta(seconds=599)) is False
     assert _due(row, t0 + timedelta(seconds=600)) is True
-    window = (runner.dtime(0, 0), runner.dtime(23, 59, 59))
-    assert runner.next_delay([row], t0 + timedelta(seconds=1), window) >= min(599, runner.MAX_SLEEP_S)
+    assert runner.next_delay([row], t0 + timedelta(seconds=1)) >= min(599, runner.MAX_SLEEP_S)
     assert "rate limited" in row["last_error"]
 
     # a pull that ends early with what it read: its messages are stored, the backoff holds

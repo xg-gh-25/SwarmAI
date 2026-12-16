@@ -23,7 +23,10 @@ One pull of a source:
    ``replied`` owner-feedback row is written for each open item it answers, any lane
    (``core.inbox.feedback``), and goes, in memory only, to the Bots' open loops
    (``core.inbox.open_loops.hand_off``, with the others' messages of a conversation
-   source, without their text). Any other
+   source, without their text). A message of the product's own Slack delivery bot (an
+   author in the source's ``store.delivery_bot_ids``: the Inbox Bot's notices pulled back
+   from the person's DM with it) is stored as SKIP, triaged, with no triage candidate, so
+   no model answer can raise it, and is not handed to the open loops. Any other
    gets ``triage.rule_lane`` and is stored (one row per ``(source_id, external_id)``); new
    items and items an earlier batch did not cover go to ``triage.triage`` in batches, each
    candidate id being the item's row id. The answer's lane is applied, never below the
@@ -53,13 +56,17 @@ One pull of a source:
 Triage floors: a direct message or mention whose author the person replied to on the same
 source in the last ``triage.HISTORY_DAYS`` days (an item of theirs closed as replied, or a
 send to one) has floor REPLY (``triage.history_floor``), looked up with one store query per
-pull before the model is called; its meta gets ``floor_reason`` so the list can say why.
+pull before the model is called; it holds only for an answer that says a reply is awaited
+(``triage.reply_floor``: AWARE otherwise), and the meta of an item it kept in REPLY gets
+``floor_reason`` so the list can say why.
 
 Removing a source (``remove_source``) takes the pull lock, so no pull of it is half-way
 when its rows go and none writes items for it afterwards.
 
 Each cycle also writes an ``ignored`` owner-feedback row for every REPLY item left open two
-days (``feedback.sweep_ignored``).
+days (``feedback.sweep_ignored``), then dismisses the open items older than
+``store.ITEM_TTL_DAYS`` and those of the product's own delivery bot (``store.sweep_items``:
+no owner feedback, the person did nothing).
 
 The first pull after 07:00 local each day also writes the trend summary
 (``trends.summarize`` over the last 24 h of TREND items).
@@ -258,6 +265,8 @@ async def run_cycle(at: Optional[datetime] = None) -> int:
         kick_summary()
     # REPLY items left unanswered for two days (core.inbox.feedback): one query a cycle
     await feedback.sweep_ignored()
+    # then the one-week window and the product's own notices (store.sweep_items)
+    await store.sweep_items()
     return pulled
 
 
@@ -440,11 +449,16 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
     from database import db
     sid = row["id"]
     quiet = store.quiet_senders(row)
+    product = store.delivery_bot_ids(row)
     own: list[Message] = []
     kept: list[tuple[Message, Lane, Optional[Lane]]] = []
+    notices: list[Message] = []
     for msg in sorted(messages, key=lambda m: m.received_at):
         if me.is_me(msg.author_id):
             own.append(msg)
+            continue
+        if (msg.author_id or "").strip().lower() in product:
+            notices.append(msg)      # the product's own notice: SKIP, never a candidate
             continue
         verdict = triage.rule_lane(msg, me, category, quiet)
         if verdict is None:          # the rules say it is the person's own
@@ -452,7 +466,9 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
             continue
         kept.append((msg, verdict.lane, verdict.floor))
     stored = await db.inbox_insert_items(
-        [store.message_to_item_row(sid, m, lane, floor) for m, lane, floor in kept])
+        [store.message_to_item_row(sid, m, lane, floor) for m, lane, floor in kept]
+        + [store.message_to_item_row(sid, m, Lane.SKIP, None, triaged=True, product_notice=True)
+           for m in notices])
     candidates: list[Candidate] = []
     seen: set[str] = set()
     by_thread: dict[str, list[Message]] = {}
@@ -466,7 +482,7 @@ async def ingest(row: dict, me, category: SourceCategory, messages: list[Message
                                         message=msg, rule_lane=lane, floor=floor,
                                         thread_context=context))
     for left in await db.inbox_untriaged_items(sid):
-        if left["id"] in seen:
+        if left["id"] in seen or (left.get("author_id") or "").strip().lower() in product:
             continue
         seen.add(left["id"])
         candidates.append(Candidate(
@@ -570,7 +586,9 @@ async def _triage(source_id: str, candidates: list[Candidate],
         stamp = store.ts(store.now())
         for res in results:
             cand = by_id[res.id]
-            lane = clamp_lane(cand.rule_lane, cand.floor, res.lane)
+            # a floor of REPLY holds only for an answer that says a reply is awaited
+            floor = triage.reply_floor(cand.floor, res.reply_expected)
+            lane = clamp_lane(cand.rule_lane, floor, res.lane)
             if lane is Lane.REPLY and (cand.message.author_id or "").strip().lower() in quiet:
                 lane = Lane.AWARE        # the person said this sender never waits on a reply
             fields: dict = {"lane": lane.value, "priority": max(0, min(3, int(res.priority))),
@@ -580,7 +598,7 @@ async def _triage(source_id: str, candidates: list[Candidate],
                 meta = json.loads(item.get("meta") or "{}")
                 meta["needs_action"] = bool(res.needs_action) and lane is not Lane.REPLY
                 meta["due"] = str(res.due or "")[:10]
-                if res.id in raised:
+                if res.id in raised and lane is Lane.REPLY:
                     meta["floor_reason"] = triage.FLOOR_REPLIED_RECENTLY
                 else:
                     meta.pop("floor_reason", None)

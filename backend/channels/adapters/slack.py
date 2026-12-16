@@ -219,6 +219,7 @@ class SlackChannelAdapter(ChannelAdapter):
         self._poll_task: Optional[asyncio.Task] = None
         self._monitor_task: Optional[asyncio.Task] = None
         self._bot_user_id: str = ""
+        self._bot_id: str = ""   # auth.test's bot_id (B...), beside the bot's user id
         # Bounded seen-map of (channel, ts) -> is_mention verdict, to drop
         # Slack's double-fire: an @mention arrives as BOTH a `message` and an
         # `app_mention` event, and a reconnect can redeliver. The value is the
@@ -997,8 +998,15 @@ class SlackChannelAdapter(ChannelAdapter):
                 None, self._slack_client.auth_test,
             )
             self._bot_user_id = info.get("user_id", "")
+            self._bot_id = info.get("bot_id", "") or ""
         except Exception:
             self._bot_user_id = ""
+
+    def own_ids(self) -> tuple[str, ...]:
+        """The ids this bot posts as (its user id, and its bot id when auth.test gave one):
+        the Inbox keeps them so the bot's own messages, pulled back from the person's DM
+        with it, are never Inbox items (``core.inbox.store.delivery_bot_ids``)."""
+        return tuple(i for i in (self._bot_user_id, self._bot_id) if i)
 
     async def send_typing_indicator(
         self,

@@ -342,6 +342,38 @@ def test_decline_is_the_persons_and_closes_its_escalation(tmp_path, monkeypatch)
     assert "v2" not in (ws / "Bots" / BOT / "SOP.md").read_text(encoding="utf-8")
 
 
+def test_decline_counts_every_escalation_it_closed(tmp_path, monkeypatch):
+    """Two open escalations asking for the same proposal are both closed
+    (executor.close_escalations_for_proposal matches on the proposal): the answer counts both."""
+    ws = bf.make_workspace(tmp_path, monkeypatch)
+    bf.ready_bot(ws)
+    pid = store.add_proposal(BOT, "# SOP v3\n")
+    for esc in ("e-a", "e-b"):
+        executor.record(BOT, "escalation", escalation=esc, asks="sop-change-request",
+                        summary=f"asked as {esc}", proposal=pid, text_sha=_sha("# SOP v3\n"))
+    app, who = _app()
+    who["caller"] = PERSON
+    r = TestClient(app).post(f"/api/bots/{BOT}/proposals/{pid}/decline")
+    assert r.status_code == 200 and r.json() == {"declined": pid, "closed": 2}
+    assert ledger.summary(BOT)["open_escalations"] == []
+
+
+def test_decline_leaves_another_pending_proposal_of_the_same_text(tmp_path, monkeypatch):
+    """An older version could leave two pending proposals of one text, each with its own
+    escalation: declining one closes only its own, as accepting does."""
+    ws = bf.make_workspace(tmp_path, monkeypatch)
+    bf.ready_bot(ws)
+    p1, p2 = store.add_proposal(BOT, "# SOP v4\n"), store.add_proposal(BOT, "# SOP v4\n")
+    for esc, pid in (("e-1", p1), ("e-2", p2)):
+        executor.record(BOT, "escalation", escalation=esc, asks="sop-change-request",
+                        summary="a new SOP", proposal=pid, text_sha=_sha("# SOP v4\n"))
+    app, who = _app()
+    who["caller"] = PERSON
+    r = TestClient(app).post(f"/api/bots/{BOT}/proposals/{p1}/decline")
+    assert r.status_code == 200 and r.json() == {"declined": p1, "closed": 1}
+    assert [e["escalation"] for e in ledger.summary(BOT)["open_escalations"]] == ["e-2"]
+
+
 def test_store_decline_marks_only_a_pending_proposal():
     pid = store.add_proposal(BOT, "# v3\n")
     assert store.decline_proposal(BOT, pid) is True

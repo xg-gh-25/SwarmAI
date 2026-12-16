@@ -234,7 +234,8 @@ def _card(bot_id: str, checking: frozenset = frozenset(),
             # a check of its home is running: the card shows the last known one meanwhile
             "home_checking": bot_id in checking,
             "runtime": defn.runtime_home, "last_wake_at": summary["last_wake_at"],
-            "open_escalations": len(summary["open_escalations"]),
+            # what they are about, counted once (ledger.escalation_subject), as attention_count
+            "open_escalations": len({ledger.escalation_subject(e) for e in summary["open_escalations"]}),
             # where it runs and what its home cannot meet (core/bots/runtime); None while
             # another place has not been checked yet
             "home": home.to_dict() if home is not None else None,
@@ -989,16 +990,14 @@ async def close_escalation(bot_id: str, escalation: str, body: CloseIn, request:
 def _decline(bot_id: str, proposal_id: str) -> Optional[int]:
     """Decline a waiting proposal and close every open escalation that asks for it: how
     many were closed, or None when no such proposal waits."""
-    from core.bots import executor, ledger, store
+    from core.bots import executor, store
     if proposal_id not in {p.get("id") for p in _waiting_proposals(bot_id)}:
         return None
     if not store.decline_proposal(bot_id, proposal_id):
         return None
-    closed = 0
-    for esc in ledger.summary(bot_id)["open_escalations"]:
-        if esc.get("proposal") == proposal_id and executor.close_escalation(bot_id, esc["escalation"], "declined"):
-            closed += 1
-    return closed
+    # the escalations that asked for this proposal, as on accept (not every one of the same
+    # subject: another pending proposal of the same text keeps its own)
+    return executor.close_escalations_for_proposal(bot_id, proposal_id, why="declined")
 
 
 @router.post("/{bot_id}/proposals/{proposal_id}/decline")
