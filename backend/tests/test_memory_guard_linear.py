@@ -33,7 +33,18 @@ def _write_gate_patterns():
     return INJECTION_PATTERNS
 
 
+def _credential_shapes():
+    """core/credential_patterns: the one credential authority (egress, tool rows, TSCC)."""
+    from core import credential_patterns as cp
+    shapes = {"pem": cp._PEM_BLOCK, "aws": cp._AWS_ACCESS_KEY, "token": cp._PREFIXED_TOKEN,
+              "bearer": cp._BEARER, "jwt": cp._JWT, "url": cp._URL_CREDENTIAL,
+              "assign": cp._SECRET_ASSIGN, "user_pass": cp._USER_PASS}
+    assert set(map(id, cp._CREDENTIAL_PATTERNS)) <= set(map(id, shapes.values()))
+    return shapes
+
+
 PATTERNS = ([(f"secret:{n}", p) for n, _r, p in mg._SECRET_PATTERNS]
+            + [(f"credential:{n}", p) for n, p in _credential_shapes().items()]
             + [(f"injection:{n}", p) for n, p in mg._INJECTION_PATTERNS]
             + [(f"role:{n}", p) for n, p in mg._ROLE_HIJACK_PATTERNS]
             + [(f"exfil:{n}", p) for n, p in mg._EXFILTRATION_PATTERNS]

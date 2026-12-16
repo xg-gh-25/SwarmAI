@@ -11,7 +11,7 @@ the one definition of the URL parameters that carry a credential (the ingestion
 contracts import them).
 
 - ``redact_credentials``  — replace every known shape with ``[REDACTED]``
-- ``_CREDENTIAL_PATTERNS`` — whole-match shapes (AWS key id, PEM block, prefixed
+- ``_CREDENTIAL_PATTERNS`` — whole-match shapes (AWS key id, PEM block (``_PemBlockShape``, linear), prefixed
   provider token, Bearer value, bare JWT), and the credential-bearing URL
   (``_URL_CREDENTIAL``: a URL is found and split in linear time; only its credential
   values are replaced, the rest of the URL stays readable)
@@ -41,11 +41,12 @@ _REDACTED: Final[str] = "[REDACTED]"
 # AWS access key id: AKIA/ASIA/AROA/AIDA + 16 uppercase-alnum.
 _AWS_ACCESS_KEY: Final[re.Pattern] = re.compile(r"\b(?:AKIA|ASIA|AROA|AIDA)[0-9A-Z]{16}\b")
 
-# PEM private-key block (multi-line).
-_PEM_BLOCK: Final[re.Pattern] = re.compile(
-    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
-    re.DOTALL,
-)
+# PEM private-key block (multi-line): ``_PEM_BLOCK`` below, a linear shape.
+# The header's words are bounded (``{0,40}``): a start costs a constant.
+_PEM_HEAD: Final[re.Pattern] = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----")
+_PEM_FOOT: Final[re.Pattern] = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY-----")
+_PEM_WHOLE: Final[re.Pattern] = re.compile(
+    r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----.*?-----END [A-Z ]{0,40}PRIVATE KEY-----", re.DOTALL)
 
 # GitHub / common provider tokens with distinctive prefixes. GitHub tokens always
 # carry the ``_`` after ``gh[pousr]`` — without it ``gho`` matched path segments
@@ -237,6 +238,47 @@ class _UrlCredentialShape:
         return "".join(out)
 
 
+class _PemBlockShape:
+    """A PEM private-key block, header to footer, with the ``re.Pattern`` methods its
+    consumers use. One lazy regex from every header to the end of the text was
+    quadratic on headers with no footer (80 KB of them took 2 s, on the synchronous
+    egress path): here each header looks for its footer once, and a header with no
+    footer after it means no later header has one either."""
+
+    def finditer(self, text: str, pos: int = 0, endpos: int = sys.maxsize):
+        endpos = min(endpos, len(text))
+        while True:
+            head = _PEM_HEAD.search(text, pos, endpos)
+            if head is None:
+                return
+            foot = _PEM_FOOT.search(text, head.end(), endpos)
+            if foot is None:
+                return
+            m = _PEM_WHOLE.match(text, head.start(), foot.end())
+            if m is not None:       # always: the same header, then its first footer
+                yield m
+            pos = foot.end()
+
+    def search(self, text: str, pos: int = 0, endpos: int = sys.maxsize):
+        return next(self.finditer(text, pos, endpos), None)
+
+    def findall(self, text: str, pos: int = 0, endpos: int = sys.maxsize) -> list[str]:
+        return [m.group(0) for m in self.finditer(text, pos, endpos)]
+
+    def sub(self, repl: str, text: str) -> str:
+        out: list[str] = []
+        last = 0
+        for m in self.finditer(text):
+            out.append(text[last:m.start()] + repl)
+            last = m.end()
+        if not out:
+            return text
+        out.append(text[last:])
+        return "".join(out)
+
+
+_PEM_BLOCK: Final[_PemBlockShape] = _PemBlockShape()
+
 # URL carrying an embedded credential (``user:pass@`` for any scheme, or a parameter
 # named in URL_CREDENTIAL_PARAMS): the password, and the URL from its first credential
 # value on, are replaced; scheme, host, path and earlier parameters stay readable.
@@ -285,7 +327,7 @@ def _mask_user_pass(m: re.Match) -> str:
     return m.group(1) + m.group(5) + _REDACTED
 
 
-_CREDENTIAL_PATTERNS: Final[tuple[Union[re.Pattern, _UrlCredentialShape], ...]] = (
+_CREDENTIAL_PATTERNS: Final[tuple[Union[re.Pattern, _UrlCredentialShape, _PemBlockShape], ...]] = (
     _PEM_BLOCK,
     _AWS_ACCESS_KEY,
     _PREFIXED_TOKEN,
