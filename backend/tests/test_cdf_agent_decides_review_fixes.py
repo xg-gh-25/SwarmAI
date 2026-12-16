@@ -87,7 +87,7 @@ def test_a_failed_forking_turn_drops_its_fork(monkeypatch, reply):
         return gen()
     monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
     with pytest.raises(Exception):
-        s7_review.sdk_runner("orig", "/w", "p", {"type": "object"}, fork=True, model="m")
+        s7_review.sdk_runner("orig", "/w", "p", {"type": "object"}, model="m")
     assert dropped == [("fork-7", "orig")]
 
 
@@ -107,10 +107,10 @@ def test_a_failed_relations_turn_leaves_the_units_as_new(cdf_env, tmp_path, monk
     run = Runner([_agent_correction(f"event:{users[1]}")])
     base = run.__call__
 
-    def failing(resume, cwd, prompt, schema, *, fork, model):
+    def failing(resume, cwd, prompt, schema, *, model):
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             raise RuntimeError("relations turn timed out")
-        return base(resume, cwd, prompt, schema, fork=fork, model=model)
+        return base(resume, cwd, prompt, schema, model=model)
     out = s7_review.review_session(SESSION, sdk_session_id=sdk, watermark=None, runner=failing)
     assert out["units"] == 1 and [p["title"] for p in _inbox(cdf_env)] == ["Mockup before code"]
 
@@ -122,7 +122,7 @@ def test_a_failed_window_enqueues_nothing_of_the_review(cdf_env, tmp_path, monke
     monkeypatch.setattr(s7_review, "WINDOW_CHARS", 900)
     calls = []
 
-    def runner(resume, cwd, prompt, schema, *, fork, model):
+    def runner(resume, cwd, prompt, schema, *, model):
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             return {"relations": []}, resume
         calls.append(prompt)
@@ -143,7 +143,7 @@ def test_a_unit_an_earlier_window_recorded_is_not_enqueued_again(cdf_env, tmp_pa
     monkeypatch.setattr(s7_review, "WINDOW_CHARS", 900)
     shown = []
 
-    def runner(resume, cwd, prompt, schema, *, fork, model):
+    def runner(resume, cwd, prompt, schema, *, model):
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             # the entry's file is on the line after the one a declaration copies
             lines = prompt.splitlines()
@@ -301,9 +301,9 @@ def test_a_failed_turn_from_the_record_drops_its_fresh_conversation(monkeypatch)
         return gen()
     monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
     with pytest.raises(Exception):
-        s7_review.sdk_runner(None, "/w", "p", {"type": "object"}, fork=True, model="m")
+        s7_review.sdk_runner(None, "/w", "p", {"type": "object"}, model="m")
     with pytest.raises(Exception):      # turn two resumes the review's own fork: kept for the caller
-        s7_review.sdk_runner("fresh-1", "/w", "p", {"type": "object"}, fork=False, model="m")
+        s7_review.sdk_runner("fresh-1", "/w", "p", {"type": "object"}, model="m")
     assert dropped == [("fresh-1", None)]
 
 
@@ -327,16 +327,10 @@ def _sdk(monkeypatch, result):
     monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
 
 
-def test_a_fork_that_gives_no_structured_answer_is_reviewed_from_the_record(monkeypatch):
-    _sdk(monkeypatch, {"result": "I compacted the conversation."})
-    with pytest.raises(s7_review.Unresumable, match="I compacted the conversation"):
-        s7_review.sdk_runner("orig", "/w", "p", {"type": "object"}, fork=True, model="m")
-
-
 def test_a_failure_says_what_the_cli_said(monkeypatch):
     _sdk(monkeypatch, {"is_error": True, "result": "Prompt is too long"})
     with pytest.raises(RuntimeError, match="Prompt is too long"):
-        s7_review.sdk_runner("fork-1", "/w", "p", {"type": "object"}, fork=False, model="m")
+        s7_review.sdk_runner("fork-1", "/w", "p", {"type": "object"}, model="m")
 
 
 def test_a_relations_turn_that_fails_in_the_review_is_asked_again_fresh(cdf_env, tmp_path, monkeypatch, model):
@@ -345,7 +339,7 @@ def test_a_relations_turn_that_fails_in_the_review_is_asked_again_fresh(cdf_env,
     dropped, calls = [], []
     monkeypatch.setattr(s7_review, "_drop_fork", lambda fork, original: dropped.append((fork, original)))
 
-    def runner(resume, cwd, prompt, schema, *, fork, model):
+    def runner(resume, cwd, prompt, schema, *, model):
         calls.append((prompt.startswith(s7_review.RELATIONS_OPENING), resume))
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             if resume == "fork-1":

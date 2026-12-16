@@ -58,19 +58,6 @@ MEMORY_PERMANENT_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v
 MEMORY_ACTIVE_SECTIONS = frozenset(k for k, v in MEMORY_SECTIONS.items() if v["layer"] in ("cognitive", "operational"))
 MEMORY_PREFIX_TO_SECTION = {v["prefix"]: k for k, v in MEMORY_SECTIONS.items()}
 
-# ── EVOLUTION.md Evergreen Sections ───────────────────────────────────────────
-#
-# Reference sections by full header text, as parse_entries records `section`.
-# Read by the duplicate selector's callers; nothing ages out of any section.
-EVOLUTION_EVERGREEN_SECTIONS = frozenset({
-    'Design Philosophy — What "Evolution" Means',
-    "Capabilities Built",
-    "Optimizations Learned",
-    "Corrections Captured",
-    "Governance Candidates",
-    "Competence Learned",
-    "Failed Evolutions",
-})
 # PRIMARY insertion target per type. When multiple sections share a type
 # (e.g. "guideline" → Guidelines AND Standing Preferences), this gives the
 # default destination for new entries. Explicitly defined, not computed.
@@ -126,14 +113,10 @@ _TYPE_SIGNALS: dict[str, list[str]] = {
 # Or:      "- **Title** — description (date, run)"
 # group(1)=type (optional), group(2)=title.
 #
-# ⚠️ This is the matcher every AUTONOMOUS lifecycle path uses (parse_entries default,
-# reclaim). It DELIBERATELY does NOT match emoji/marker-
-# prefixed hand-curated prose bullets (e.g. "- 🟡 **Title**") — because those paths
-# WRITE: inject stamps <!-- ref --> metadata, reclaim strips+archives. Making prose
-# parseable here would let the autonomous jobs mutate/strip XG's curated Open-Threads
-# prose (Gate-2 run_748f14a7: confirmed inject would stamp 8 OT bullets; ddd_orchestrator
-# reclaim would strip aged emoji bullets in IMPROVEMENT.md — neither is evergreen-guarded).
-# So prose-matching is OPT-IN, isolated to the retire path (see _ENTRY_RE_PROSE below).
+# ⚠️ This is the matcher every lifecycle path uses (parse_entries, reclaim). It
+# DELIBERATELY does NOT match emoji/marker-prefixed hand-curated prose bullets (e.g.
+# "- 🟡 **Title**"): those are the person's curated prose, never an entry an automatic
+# path stamps or selects (Gate-2 run_748f14a7).
 _ENTRY_RE = re.compile(
     r"^- (?:\[(\w+)\] )?\*\*(.+?)\*\*"
 )
@@ -158,39 +141,10 @@ _ID_LEAD_PAT = r"\[[A-Z]{2,4}\d{1,3}\]"
 # before matching, so recall must too — P8 same-vocabulary-both-doors).
 _TYPE_LEAD_PAT = r"(?i:\[(?:" + "|".join(VALID_TYPES) + r")\])"
 
-# Prose-inclusive matcher — OPT-IN (parse_entries(include_prose=True)); no production
-# caller uses it since the by-name retire path was removed.
-# Tolerates an OPTIONAL leading run of EMOJI/STATUS glyphs (🟡🟢🔵✅⚠️… VS16/ZWJ-aware)
-# before the optional [type] + **title**, so a curator can retire a hand-curated
-# Open-Threads bullet BY NAME. This is safe precisely because it is NOT on any
-# autonomous write path — retire is an explicit, single-entry, human-invoked removal.
-# The leading class is an EXPLICIT emoji/symbol range (NOT a broad negation) so it
-# cannot swallow structural markdown ('>' blockquote, '|' table, ':'/'@'/'#' leads) —
-# those must NOT become false entries (Gate-2 MED-1). group(1)=type, group(2)=title
-# stay identical to _ENTRY_RE for every non-prose bullet.
-_ENTRY_RE_PROSE = re.compile(
-    # Leading glyph class = emoji (U+1F300–1FAFF) + a CONTIGUOUS U+2190–2BFF block
-    # (←-⯿) that covers arrows, geometric shapes, media controls, dingbats, misc
-    # symbols AND VS16/ZWJ — the glyphs real curated bullets actually lead with
-    # (🟡🟢🔵✅⚠️🚀🧬 AND → ▶️ ◀️ ⏸, e.g. IMPROVEMENT.md's "- → **BLOCK…**").
-    # It starts at U+2190, ABOVE the structural markers '>'(3E) '|'(7C) '@'(40)
-    # ':'(3A) '#'(23) '~'(7E), so those can never become false entries (MED-1).
-    r"^- (?:[\U0001F300-\U0001FAFF←-⯿️‍]+\s*)?"
-    r"(?:\[(\w+)\] )?\*\*(.+?)\*\*"
-)
-
-
-def _match_entry_line(line: str, *, include_prose: bool = False):
-    """Single source of truth for 'is this line a knowledge-entry bullet?'.
-
-    include_prose=False (DEFAULT): narrow _ENTRY_RE — autonomous paths (parse/inject/
-    decay/reclaim). Never matches emoji-prefixed curated prose (protects it from being
-    stamped/stripped by background jobs).
-    include_prose=True: _ENTRY_RE_PROSE — no production caller opts in (the by-name retire path is gone), so
-    a curator can name a hand-curated Open-Threads bullet deliberately.
-    Both return group(1)=type, group(2)=title.
-    """
-    return (_ENTRY_RE_PROSE if include_prose else _ENTRY_RE).match(line)
+def _match_entry_line(line: str):
+    """Single source of truth for 'is this line a knowledge-entry bullet?' (``_ENTRY_RE``:
+    never emoji-prefixed curated prose). group(1)=type, group(2)=title."""
+    return _ENTRY_RE.match(line)
 
 # Regex for inline metadata comment
 # Current shape: "  <!-- source:auto -->", "  <!-- source:S7 | taint:external -->".
@@ -417,7 +371,6 @@ class ReclaimReport:
     """What a reclaim / retire selector picked. Read-only: since CDF stage B no
     automated path archives or strips an entry (design 2026-10-26 CDF §8)."""
     candidates: list[str] = field(default_factory=list)   # titles selected
-    kept_protected: int = 0                                # noisy-but-keep-class count
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -702,8 +655,7 @@ def unit_id(text: str) -> str:
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:8]
 
 
-def parse_entries(content: str, *, include_prose: bool = False,
-                  skip_h3_spans: bool = False) -> list[EntryMetadata]:
+def parse_entries(content: str, *, skip_h3_spans: bool = False) -> list[EntryMetadata]:
     """Parse all knowledge entries from DDD markdown content.
 
     Extracts entries from bullet lists (- **Title** ...) with optional
@@ -714,11 +666,7 @@ def parse_entries(content: str, *, include_prose: bool = False,
     record whose field bullets are not entries of their own (§3.4). Default False
     leaves every other caller unchanged.
 
-    include_prose=False (DEFAULT): narrow matcher — the shape every autonomous
-    lifecycle path (inject/decay/reclaim) must use, so emoji-prefixed curated
-    prose bullets are NOT treated as decay-managed entries (never stamped/stripped
-    by background jobs). include_prose=True (no production caller since retire went) so
-    a curator can name a hand-curated Open-Threads bullet deliberately.
+    Emoji-prefixed curated prose bullets are not entries (``_match_entry_line``).
 
     Returns list of EntryMetadata in document order.
     """
@@ -745,7 +693,7 @@ def parse_entries(content: str, *, include_prose: bool = False,
             continue
 
         # Check for entry bullet
-        m = _match_entry_line(line, include_prose=include_prose)
+        m = _match_entry_line(line)
         if m:
             entry_type = m.group(1) or ""
             title = m.group(2)

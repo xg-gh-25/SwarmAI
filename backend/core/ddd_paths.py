@@ -48,12 +48,7 @@ UNDERSTANDING_DIR = "2-understanding"
 GATES_DIR = "3-gates"
 CAPABILITIES_DIR = "4-capabilities"
 # ⑤ Delivery (bindings.yaml) + ⑥ Refresher (REFRESHER.md) are single well-known
-# files kept at ROOT for now — bindings.yaml has 67 consumers, so relocating it
-# into a 5-delivery/ dir is a separate contract migration deliberately NOT bundled
-# into this run. These constants name the FUTURE dirs (reserved) but the active
-# key map resolves ⑤⑥ to root until that migration happens.
-DELIVERY_DIR = "5-delivery"     # reserved (not yet materialized)
-REFRESHER_DIR = "6-refresher"   # reserved (not yet materialized)
+# files at the Brain's ROOT: the key map resolves ⑤⑥ there.
 
 # The recall corpus lives UNDER ② (was the per-DDD Projects/<x>/Knowledge/).
 KNOWLEDGE_CORPUS_DIR = f"{UNDERSTANDING_DIR}/knowledge"

@@ -51,7 +51,7 @@ def test_oversized_item_is_split_into_fragments() -> None:
 
 
 def test_small_session_is_one_window() -> None:
-    assert s2_session.windows(_items(3, 50), "id") == [_items(3, 50)]
+    assert s2_session.windows(_items(3, 50), "id", limit=150_000) == [_items(3, 50)]
 
 
 def test_overlap_repeats_the_tail_and_never_stands_alone() -> None:

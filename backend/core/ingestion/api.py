@@ -113,16 +113,6 @@ CREATE TABLE IF NOT EXISTS ingestion_relations (
   PRIMARY KEY (subject_anchor, predicate, object_anchor)
 );
 
-CREATE TABLE IF NOT EXISTS ingestion_quota (
-  unit_id TEXT PRIMARY KEY,
-  store TEXT NOT NULL,
-  project TEXT,
-  utc_day TEXT NOT NULL,
-  bytes INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('reserved','committed','released')),
-  expires_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS ingestion_lanes (
   lane TEXT PRIMARY KEY,
   next_due_at TEXT,

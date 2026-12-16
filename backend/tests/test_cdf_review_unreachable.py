@@ -226,11 +226,11 @@ def test_what_the_review_raises_for_the_clis_error_result_is_classified(monkeypa
     said = "API Error: Could not load AWS credentials · Could not load credentials from any providers"
     _sdk(monkeypatch, {"is_error": True, "result": said})
     with pytest.raises(RuntimeError) as error:
-        s7_review.sdk_runner(None, "/w", "p", {"type": "object"}, fork=False, model="m")
+        s7_review.sdk_runner(None, "/w", "p", {"type": "object"}, model="m")
     assert model_unreachable(str(error.value))
     _sdk(monkeypatch, {"result": said})                       # the model's words, no answer
     with pytest.raises(extract_llm.UntypedOutput) as error:
-        s7_review.sdk_runner(None, "/w", "p", {"type": "object"}, fork=False, model="m")
+        s7_review.sdk_runner(None, "/w", "p", {"type": "object"}, model="m")
     assert said in str(error.value) and not model_unreachable(str(error.value))
     assert not model_unreachable(f"{type(error.value).__name__}: {error.value}")
 
@@ -280,7 +280,7 @@ from tests.test_cdf_v2_e2e import SESSION  # noqa: E402
 
 
 def _relations_failing(users, message):
-    def runner(resume, cwd, prompt, schema, *, fork, model):
+    def runner(resume, cwd, prompt, schema, *, model):
         from core.ingestion.sources import s7_review
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             raise RuntimeError(message)

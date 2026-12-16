@@ -21,9 +21,7 @@ import pytest
 from core.summarization import SummarizationPipeline, StructuredSummary
 from core.extraction_patterns import (
     DECISION_PATTERNS_BROAD,
-    DECISION_PATTERNS_STRICT,
     AGENT_MONOLOGUE,
-    LESSON_PATTERNS,
     is_noise_entry,
 )
 
@@ -438,7 +436,7 @@ class TestModelWrittenRecord:
 # ---------------------------------------------------------------------------
 
 class TestDecisionPatterns:
-    """Test both STRICT and BROAD decision patterns."""
+    """Test the decision pattern."""
 
     @pytest.mark.parametrize("text", [
         "decided to use CDP",
@@ -446,10 +444,9 @@ class TestDecisionPatterns:
         "going with React for the frontend",
         "switched to a new approach",
         "opted for the simpler design",
-        "selected React as the framework",
     ])
-    def test_strict_matches(self, text: str):
-        assert DECISION_PATTERNS_STRICT.search(text)
+    def test_verb_phrase_matches(self, text: str):
+        assert DECISION_PATTERNS_BROAD.search(text)
 
     @pytest.mark.parametrize("text", [
         "confirmed that the fix works",
@@ -457,8 +454,7 @@ class TestDecisionPatterns:
         "rejected the proposal",
         "using CDP instead of WebSocket",
     ])
-    def test_broad_only_matches(self, text: str):
-        """These match BROAD but not STRICT."""
+    def test_loose_matches(self, text: str):
         assert DECISION_PATTERNS_BROAD.search(text)
 
     @pytest.mark.parametrize("text", [
@@ -467,7 +463,6 @@ class TestDecisionPatterns:
         "I can see the output",
     ])
     def test_non_decisions(self, text: str):
-        assert not DECISION_PATTERNS_STRICT.search(text)
         assert not DECISION_PATTERNS_BROAD.search(text)
 
 
@@ -522,32 +517,6 @@ class TestNoiseEntry:
     def test_is_not_noise(self, text: str):
         assert not is_noise_entry(text), f"Should NOT be noise: {text}"
 
-
-class TestLessonPatterns:
-    @pytest.mark.parametrize("text", [
-        "lesson learned: always check the lock file",
-        "learned that macOS GUI apps don't source .zshrc",
-        "root cause was a missing PATH entry",
-        "the bug was a race condition in tab switching",
-        "should have tested the edge case first",
-        "next time check the lock before committing",
-        "fixed by adding a retry with backoff",
-    ])
-    def test_matches(self, text: str):
-        assert LESSON_PATTERNS.search(text), f"Should match: {text}"
-
-    @pytest.mark.parametrize("text", [
-        "the weather is nice",
-        "decided to use CDP",
-        "I checked the configuration",
-    ])
-    def test_no_match(self, text: str):
-        assert not LESSON_PATTERNS.search(text), f"Should NOT match: {text}"
-
-
-# ---------------------------------------------------------------------------
-# Full pipeline (rule-based only, no LLM)
-# ---------------------------------------------------------------------------
 
 class TestFullPipeline:
     @pytest.mark.asyncio

@@ -121,10 +121,6 @@ def _valid_scope(value: str | None) -> bool:
         value.startswith("project:") and len(value) > len("project:"))
 
 
-# the entries one unit may declare it makes untrue: a change that removes a mechanism makes
-# every entry about it untrue, and each declaration is checked on its own (overrides.check)
-OVERRIDES_TOP = 10
-
 
 class _Unit(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -172,7 +168,9 @@ class CognitionUnit(_Unit):
     # extractor, who has the context, says it (design 2026-10-29-cdf-refactor §3.1)
     topic: Literal["decision", "product", "architecture", "lesson"] | None = None
     # entries this unit replaces, declared by the context that made the new decision
-    overrides: list[OverrideRef] = Field(default_factory=list, max_length=OVERRIDES_TOP)
+    # (as many as it makes untrue: a change that removes a mechanism makes every entry
+    # about it untrue, and each declaration is checked on its own, overrides.check)
+    overrides: list[OverrideRef] = Field(default_factory=list)
     # the user's own words this unit rests on, copied verbatim from a cited user message
     # (design 2026-10-30-cdf-agent-decides §2): the only thing that counts as "the user
     # said it" for the files injected every turn; checked as a substring by code
@@ -224,7 +222,7 @@ class EventUnit(_Unit):
     # retired). overrides.check_session_own holds overrides to this session's own events.
     same: OverrideRef | None = None
     adds: OverrideRef | None = None
-    overrides: list[OverrideRef] = Field(default_factory=list, max_length=OVERRIDES_TOP)
+    overrides: list[OverrideRef] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod

@@ -174,8 +174,8 @@ def test_the_count_is_computed_from_recorded_repeats_one_session_once(store, tmp
     path.write_text(ANCHORED)
     by_id = {p.gc_id: p for p in gm.generate_governance_proposals(path)}
     assert sorted(by_id) == ["GC7", "GC8"]
-    assert (by_id["GC7"].occurrence_count, by_id["GC7"].target, by_id["GC7"].count_source) == (3, 3, "computed")
-    assert (by_id["GC8"].occurrence_count, by_id["GC8"].count_source) == (3, "hand")
+    assert by_id["GC7"].occurrence_count == 3          # computed: its hand count says 1/3
+    assert by_id["GC8"].occurrence_count == 3
     assert path.read_text() == ANCHORED                                    # reading never writes
 
 
@@ -188,12 +188,12 @@ def test_a_row_without_anchors_or_store_keeps_its_hand_count(tmp_path, monkeypat
     path.write_text(ANCHORED.replace("| 1/3 |", "| 3/3 |"))
     assert gm.load_repeat_records({A1}) is None
     by_id = {p.gc_id: p for p in gm.generate_governance_proposals(path)}
-    assert (by_id["GC7"].occurrence_count, by_id["GC7"].count_source) == (3, "hand")
-    assert (by_id["GC8"].occurrence_count, by_id["GC8"].count_source) == (3, "hand")
+    assert by_id["GC7"].occurrence_count == 3          # the hand-written 3/3
+    assert by_id["GC8"].occurrence_count == 3
     one = gm.RepeatRecords(repeats=[], origins={A1: "s1"})
     loaded = {p.gc_id: p for p in gm.generate_governance_proposals(path, records_loader=lambda a: one)}
     assert "GC7" not in loaded                     # computed: one conversation, not the hand 3
-    assert loaded["GC8"].count_source == "hand"
+    assert loaded["GC8"].occurrence_count == 3     # no anchors: its hand count
 
 
 def test_a_verdict_is_given_on_a_row_pending_by_its_computed_count(evolution):

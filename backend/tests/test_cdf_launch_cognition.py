@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+
 from pathlib import Path
 
 from tests.test_cdf_v2_e2e import _drain, _enqueue_metric_units, cdf_env  # noqa: F401
@@ -32,20 +32,15 @@ def _memory_unit(env):
 
 
 def test_a_unit_is_written_however_much_was_written_today(cdf_env):
-    """No daily write quota (design 2026-10-30-cdf-agent-decides D11): an old quota row
-    of today changes nothing, and no new one is written."""
+    """No daily write quota (design 2026-10-30-cdf-agent-decides D11): a new store has no
+    quota table, and a unit is written."""
     from core.ingestion import api
-    conn = api.connect_rw()
-    today = datetime.now(timezone.utc).date().isoformat()
-    conn.execute("INSERT INTO ingestion_quota VALUES ('earlier','MEMORY',NULL,?,4096,'committed',?)",
-                 (today, (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()))
-    conn.commit(); conn.close()
     _memory_unit(cdf_env)
     rows = _drain(cdf_env)
     assert rows[-1]["state"] == "written", rows[-1]
     assert "Check the retry rate weekly" in (cdf_env["workspace"] / ".context/MEMORY.md").read_text(encoding="utf-8")
     conn = api.connect_rw()
-    assert conn.execute("SELECT COUNT(*) FROM ingestion_quota").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='ingestion_quota'").fetchone()[0] == 0
     conn.close()
 
 

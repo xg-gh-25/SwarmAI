@@ -26,13 +26,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-PAGE_SIZE = 200
-# 150,000 characters stays under a 200K-token window even if every character is CJK
-# (about one token each), with room for the prompt, schema and reply.
-WINDOW_CHARS = 150_000
-
-
-def windows(items: list[dict[str, Any]], key: str, *, limit: int = WINDOW_CHARS,
+def windows(items: list[dict[str, Any]], key: str, *, limit: int,
             overlap: float = 0.0) -> list[list[dict[str, Any]]]:
     """Consecutive windows of ``items``; ``key`` names an item's id for its fragments.
 

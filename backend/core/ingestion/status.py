@@ -207,9 +207,6 @@ def status(conn: sqlite3.Connection, *, now: datetime | None = None) -> dict[str
                                          "WHERE op_kind='ingestion_unit' AND step='done' "
                                          "AND created_at>=? GROUP BY target_path ORDER BY 2 DESC",
                                    (day,))),
-        "budget_today_bytes": dict(_rows(conn, "SELECT store,SUM(bytes) FROM ingestion_quota "
-                                               "WHERE utc_day=? AND status IN ('reserved','committed') "
-                                               "GROUP BY store", (day,))),
         "model_today": {source: {"calls": calls, "input_tokens": tin, "output_tokens": tout}
                         for source, calls, tin, tout in _rows(
                             conn, "SELECT source,calls,input_tokens,output_tokens FROM "
@@ -237,7 +234,6 @@ def render(snapshot: dict[str, Any]) -> str:
     if snapshot["events_unresolved"]:
         lines.append(f"unresolved events: {snapshot['events_unresolved']}")
     lines.append(f"written today: {snapshot['writes_today'] or 'nothing'}")
-    lines.append(f"budget today (bytes): {snapshot['budget_today_bytes'] or 'none used'}")
     lines.append(f"model calls today: {snapshot['model_today'] or 'none'}")
     rate = star["used_rate"]
     lines.append(

@@ -38,9 +38,8 @@ QUOTE_RULE = ('Text fields are JSON strings: never put a straight double quote (
               # twice (rehearsal 2026-10-29, three pairs in one session)
               'Write every unit in English, whatever the language of the source; keep a\n'
               "term or the user's exact wording in its own language inside 「」 when it matters.\n")
-# card 0 drops a longer cognition unit whole, with no model call: an extractor that is
-# not told writes its most complete lessons past it (rehearsal 2026-10-29: 66 of 108
-# refusals were not_atomic)
+# how long a cognition unit should be, as a writing rule for the extractor (nothing refuses
+# a longer unit, contracts_v2.MAX_COGNITION_CHARS): a long lesson is several units
 UNIT_SIZE_RULE = (f"A cognition unit's text fields together (title, what, how, why, applicability,\n"
                   f"rejected_alternatives) stay within {contracts_v2.MAX_COGNITION_CHARS} characters; "
                   "a longer lesson is several units,\neach complete on its own.\n")
@@ -78,8 +77,8 @@ INVALID_RETRIES = 1  # extra calls when a reply does not decode (see BedrockExtr
 class BedrockExtractor(BedrockJudge):
     """The source extractor: one ``structured()`` call per input (design §5.4 r16.14).
 
-    Its own budget: an S2 window is up to 150,000 characters and its units can run
-    past the cards' 4,096 output tokens and 25 s read timeout."""
+    Its own budget: a review window is long, and its units need more output tokens
+    and a longer read timeout than a short judge call."""
 
     max_tokens = 16000
     read_timeout = 300

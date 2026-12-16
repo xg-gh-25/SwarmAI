@@ -53,9 +53,7 @@ class COEState:
     key: str
     title: str
     open: bool = False
-    first: str = ""          # earliest known date ("" when the baseline has none)
     last: str = ""           # date of the latest known signal
-    reports: int = 0         # candidate signals counted while open
 
 
 def _registry_baseline(memory_text: str) -> dict[str, COEState]:
@@ -86,9 +84,7 @@ def _registry_baseline(memory_text: str) -> dict[str, COEState]:
         key = coe_key(e.title)
         if key:
             out[key] = COEState(key=key, title=e.title.strip("*").strip(), open=is_open,
-                                first=min(dates) if dates else "",
-                                last=max(dates) if dates else "",
-                                reports=len(set(dates)) if is_open else 0)
+                                last=max(dates) if dates else "")
     return out
 
 
@@ -149,9 +145,7 @@ def coe_states(workspace: str | Path) -> dict[str, COEState]:
             if st is None:
                 st = states[key] = COEState(key=key, title=topic.strip("*").strip())
             if signal == "candidate":
-                if not st.open:
-                    st.open, st.first, st.reports = True, st.first or day, 0
-                st.reports += 1
+                st.open = True
             else:
                 st.open = False
             st.last = day

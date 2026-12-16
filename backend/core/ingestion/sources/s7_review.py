@@ -75,7 +75,7 @@ WINDOW_OVERLAP = 0.05
 # a hang guard: a review that never answers is abandoned; a slow one is normal
 REVIEW_TIMEOUT_S = 1800
 
-# (session to resume or None, cwd, prompt, schema, fork, model) -> (answer, session id)
+# (session to resume or None, cwd, prompt, schema, model) -> (answer, session id)
 Runner = Callable[..., Any]
 
 
@@ -83,10 +83,6 @@ def allowed_kinds() -> tuple[str, ...]:
     """The kinds this machine's review records: a worker Hive's include todo."""
     from core.app_role import is_worker
     return WORKER_KINDS if is_worker() else ALLOWED_KINDS
-
-
-class Unresumable(Exception):
-    """The session cannot be resumed (no sdk id, no CLI transcript, resume failed)."""
 
 
 def _key(item: dict[str, Any]) -> str:
@@ -633,7 +629,7 @@ def apply_relations(units: list[Any], answer: dict[str, Any] | None) -> list[Any
         if relation in declared and relation in fields:
             update[relation] = str(target)
         if "overrides" in declared and "overrides" in fields:
-            update["overrides"] = [str(o) for o in item["overrides"]][:contracts_v2.OVERRIDES_TOP]
+            update["overrides"] = [str(o) for o in item["overrides"]]
         if "repeats" in declared and "repeats" in fields:
             update["repeats"] = str(item["repeats"])
         if not update:
@@ -770,16 +766,16 @@ def session_model(session_id: str, sdk_session_id: str | None) -> str | None:
         return None
 
 
-def review_options(resume: str | None, cwd: str, schema: dict, *, fork: bool, model: str | None) -> Any:
+def review_options(resume: str | None, cwd: str, schema: dict, *, model: str | None) -> Any:
     """The SDK options of a review turn: no tools, structured output, the session's model;
-    a fork of *resume* (turn one), the review's own conversation (turn two), or none."""
+    *resume* is the review's own conversation (turn two), or None (a fresh one)."""
     import json as _json
 
     from claude_agent_sdk import ClaudeAgentOptions
     from jobs.executor import _aws_settings, _build_cli_env, _get_aws_credentials, _resolve_claude_cli
     aws = _aws_settings()  # the same credentials as a job: the account's, or the API key
     return ClaudeAgentOptions(
-        resume=resume, fork_session=bool(resume) and fork, tools=[], cwd=cwd, max_turns=3,
+        resume=resume, tools=[], cwd=cwd, max_turns=3,
         model=model, output_format={"type": "json_schema", "schema": schema},
         strict_mcp_config=True, setting_sources=[], env=_build_cli_env(_get_aws_credentials()),
         settings=_json.dumps(aws) if aws else None,
@@ -795,12 +791,12 @@ def _message_session_id(message: Any) -> str | None:
     return str(sid) if sid else None
 
 
-def sdk_runner(resume: str | None, cwd: str, prompt: str, schema: dict, *, fork: bool = True,
+def sdk_runner(resume: str | None, cwd: str, prompt: str, schema: dict, *,
                model: str | None = None) -> tuple[dict, str | None]:
     """One review turn through the SDK: (structured answer, the turn's session id)."""
     from claude_agent_sdk import ResultMessage, query
     from core.ingestion import llm_usage
-    options = review_options(resume, cwd, schema, fork=fork, model=model)
+    options = review_options(resume, cwd, schema, model=model)
     seen: dict[str, str] = {}
 
     async def run() -> tuple[dict, str | None]:
@@ -827,11 +823,6 @@ def sdk_runner(resume: str | None, cwd: str, prompt: str, schema: dict, *, fork:
                 # what the CLI said, for the attempt's record: a failure named only by its
                 # subtype ("review failed: success") cannot be diagnosed
                 said = " ".join(f"{errors} {message.result or ''}".split())[:300]
-                failed = message.is_error or not isinstance(message.structured_output, dict)
-                if failed and resume and fork:
-                    # the fork could not answer (gone, too long, no structured output from
-                    # a long conversation): the same review runs from the record alone
-                    raise Unresumable(f"fork: {message.subtype}: {said}"[:300])
                 if message.is_error:
                     # s2_jobs.model_unreachable reads the start of this text: an error
                     # result that says the model could not be reached postpones the job
@@ -844,8 +835,8 @@ def sdk_runner(resume: str | None, cwd: str, prompt: str, schema: dict, *, fork:
     try:
         return asyncio.run(asyncio.wait_for(run(), REVIEW_TIMEOUT_S))
     except BaseException:
-        # a turn that fails after the CLI wrote its own conversation (a fork, or a fresh
-        # one from the record: no structured output, an error result, the timeout) leaves
+        # a turn that fails after the CLI wrote its own conversation (a fresh one from the
+        # record: no structured output, an error result, the timeout) leaves
         # no id for the caller to drop: drop it here. The conversation it resumed is kept.
         if seen.get("id") and seen["id"] != resume:
             _drop_fork(seen["id"], resume)
@@ -853,8 +844,8 @@ def sdk_runner(resume: str | None, cwd: str, prompt: str, schema: dict, *, fork:
 
 
 def _turn(runner: Runner, resume: str | None, cwd: str, prompt: str, schema: dict, *,
-          fork: bool, model: str | None) -> tuple[dict, str | None]:
-    out = runner(resume, cwd, prompt, schema, fork=fork, model=model)
+          model: str | None) -> tuple[dict, str | None]:
+    out = runner(resume, cwd, prompt, schema, model=model)
     if isinstance(out, tuple):
         return out[0] or {}, out[1]
     return out or {}, None
@@ -875,7 +866,7 @@ def _relations(run: Runner, fork_id: str | None, cwd: str, prompt: str, model: s
     last: Exception | None = None
     for resume in dict.fromkeys([fork_id, None]):
         try:
-            answer, conversation = _turn(run, resume, cwd, prompt, review_schema(), fork=False, model=model)
+            answer, conversation = _turn(run, resume, cwd, prompt, review_schema(), model=model)
         except Exception as exc:  # noqa: BLE001 — the next try, or the units as new
             failures.append(f"{'review' if resume else 'fresh'}: {type(exc).__name__}: {exc}"[:300])
             last = exc
@@ -1108,7 +1099,7 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
         fork_id = None
         try:
             with attribute("S7"):
-                answer, fork_id = _turn(run, None, cwd, prompt, schema, fork=False, model=model)
+                answer, fork_id = _turn(run, None, cwd, prompt, schema, model=model)
                 result = extract_llm._validate(
                     extract_llm.units_from_answer(_cited(answer, aliases), allowed), allowed)
                 if "todo" not in allowed:

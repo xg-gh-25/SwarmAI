@@ -62,7 +62,8 @@ _ANCHOR = re.compile(r"^[^\s#]+\.md#[^#]+#\S+$")
 _CAND = re.compile(r"#cand:(cand-[0-9a-f]+)\.unit$")
 _ACCEPTED_ON = re.compile(r"^\s*✔ ACCEPTED (\d{4}-\d{2}-\d{2})")
 _DECIDED = re.compile(r"ACCEPTED|REJECTED|PROMOTED")
-DEFAULT_TARGET = 3
+#: the evidence a GC row needs before it is shown as a proposal (SELF.md: 3x evidence)
+EVIDENCE_COUNT = 3
 
 
 @dataclass(frozen=True)
@@ -124,17 +125,17 @@ def computed_count(anchors: list[str], records: RepeatRecords) -> int:
     return len(keys)
 
 
-def _row_count(cells: list[str], records: RepeatRecords | None) -> tuple[int, int, str] | None:
-    """``(count, target, "computed" | "hand")`` of an undecided row; None for a decided row
-    or a hand-counted row whose Count cell is not N/M."""
+def _row_count(cells: list[str], records: RepeatRecords | None) -> int | None:
+    """The count of an undecided row (computed from the record for an anchored row, the
+    hand-written N of N/M otherwise); None for a decided row or a hand-counted row whose
+    Count cell is not N/M."""
     if len(cells) < 4 or _DECIDED.search(cells[3]):
         return None
     m = _COUNT.match(cells[3])
-    target = int(m.group(2)) if m else DEFAULT_TARGET
     anchors = anchors_of(cells[2])
     if anchors and records is not None:
-        return computed_count(anchors, records), target, "computed"
-    return (int(m.group(1)), target, "hand") if m else None
+        return computed_count(anchors, records)
+    return int(m.group(1)) if m else None
 
 
 def _rule_title(rule: str) -> str:
@@ -154,8 +155,6 @@ class GovernanceProposal:
     evidence: list[str] = field(default_factory=list)
     occurrence_count: int = 0
     checked: str = ""
-    target: int = DEFAULT_TARGET
-    count_source: str = "hand"      # "computed" from the record, or the row's hand-written N/M
 
     @property
     def title(self) -> str:
@@ -164,15 +163,12 @@ class GovernanceProposal:
 
     def to_proposal_dict(self) -> dict:
         return {
-            "target": "governance",
             "id": self.gc_id,
             "gc_id": self.gc_id,
             "title": self.title,
             "proposed_rule": self.proposed_rule,
             "evidence": self.evidence,
             "occurrence_count": self.occurrence_count,
-            "target": self.target,
-            "count_source": self.count_source,
             "checked": self.checked,
         }
 
@@ -205,11 +201,11 @@ def _records_for(lines: list[str], rows: range, loader: RecordsLoader, gc_id: st
     return loader(anchors) if anchors else None
 
 
-def generate_governance_proposals(evolution_md: Path, threshold: int = 3,
+def generate_governance_proposals(evolution_md: Path,
                                   records_loader: RecordsLoader = load_repeat_records
                                   ) -> list[GovernanceProposal]:
-    """The pending proposals: undecided GC rows at the threshold with Checked filled; an
-    anchored row's count computed from the record (``_row_count``)."""
+    """The pending proposals: undecided GC rows at ``EVIDENCE_COUNT`` with Checked filled;
+    an anchored row's count computed from the record (``_row_count``)."""
     if not evolution_md.exists():
         return []
     lines = evolution_md.read_text(encoding="utf-8").split("\n")
@@ -220,18 +216,16 @@ def generate_governance_proposals(evolution_md: Path, threshold: int = 3,
         if not _GC_ROW.match(lines[i]):
             continue
         cells = _cells(lines[i])
-        if not _pending(cells, threshold, records):
+        if not _pending(cells, records):
             continue
         gc_id, rule, evidence_str = cells[:3]
-        count, target, source = _row_count(cells, records)
+        count = _row_count(cells, records)
         out.append(GovernanceProposal(
             gc_id=gc_id,
             proposed_rule=rule.strip('"'),
             evidence=_evidence(evidence_str)[:5],
             occurrence_count=count,
             checked=cells[5] if len(cells) > 5 else "",
-            target=target,
-            count_source=source,
         ))
     return out
 
@@ -294,19 +288,19 @@ class GovernanceWriteRefused(Exception):
     """The governed edit path refused a verdict; the message says why."""
 
 
-def _pending(cells: list[str], threshold: int, records: RepeatRecords | None = None) -> bool:
+def _pending(cells: list[str], records: RepeatRecords | None = None) -> bool:
     """Whether a GC row's cells make it a pending proposal: an undecided count (computed
-    for an anchored row, hand-written N/M otherwise) at the threshold and a Checked cell
-    that says something."""
+    for an anchored row, hand-written N/M otherwise) at ``EVIDENCE_COUNT`` and a Checked
+    cell that says something."""
     if len(cells) < 5:
         return False
     counted = _row_count(cells, records)     # a verdict has no count
     checked = cells[5] if len(cells) > 5 else ""
-    return counted is not None and counted[0] >= threshold and checked.lower() not in _EMPTY_CHECKED
+    return counted is not None and counted >= EVIDENCE_COUNT and checked.lower() not in _EMPTY_CHECKED
 
 
 def mark_gc_decision(evolution_md: Path, gc_id: str, accepted: bool, today: date | None = None,
-                     threshold: int = 3, records_loader: RecordsLoader = load_repeat_records) -> bool:
+                     records_loader: RecordsLoader = load_repeat_records) -> bool:
     """Write the human's verdict into the Count cell of every UNDECIDED row with this id.
 
     EVOLUTION.md is a governed file: the edit goes through the governed path
@@ -338,7 +332,7 @@ def mark_gc_decision(evolution_md: Path, gc_id: str, accepted: bool, today: date
     changed = False
     for i in rows:
         m = _GC_ROW.match(lines[i])
-        if not m or m.group(1) != gc_id or not _pending(_cells(lines[i]), threshold, records):
+        if not m or m.group(1) != gc_id or not _pending(_cells(lines[i]), records):
             continue
         spans = [s.start() for s in _CELL_SPLIT.finditer(lines[i])]
         if len(spans) < 6:

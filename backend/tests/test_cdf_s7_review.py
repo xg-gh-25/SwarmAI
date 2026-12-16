@@ -87,8 +87,8 @@ class Runner:
         self.units, self.relations, self.fork = units, relations, fork
         self.calls: list[dict] = []
 
-    def __call__(self, resume, cwd, prompt, schema, *, fork, model):
-        self.calls.append(dict(resume=resume, cwd=cwd, prompt=prompt, schema=schema, fork=fork, model=model))
+    def __call__(self, resume, cwd, prompt, schema, *, model):
+        self.calls.append(dict(resume=resume, cwd=cwd, prompt=prompt, schema=schema, model=model))
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             return (self.relations or {"relations": []}), resume
         return {"cognition_units": self.units}, self.fork
@@ -115,7 +115,7 @@ def test_review_session_two_turns(cdf_env, tmp_path, monkeypatch, model) -> None
     out = s7_review.review_session(SESSION, sdk_session_id=sdk, watermark=None, runner=run)
     assert out["status"] == "reviewed" and out["units"] == 1 and out["invalid"] == 1
     first, second = run.calls
-    assert (first["resume"], first["fork"], first["model"]) == (None, False, "session-model[1m]")
+    assert (first["resume"], first["model"]) == (None, "session-model[1m]")
     from core.ingestion.sources import extract_llm
     assert first["schema"] == s7_review.review_schema()
     assert "event_units" in first["schema"]["properties"]
@@ -129,7 +129,7 @@ def test_review_session_two_turns(cdf_env, tmp_path, monkeypatch, model) -> None
     # from its own work rests on them
     shown = [json.loads(line) for line in record.split("</session-record>")[0].strip().splitlines()]
     assert all(item["id"] and "anchors" not in item for item in shown), shown
-    assert (second["resume"], second["fork"], second["schema"]) == ("fork-1", False, first["schema"])  # one schema
+    assert (second["resume"], second["schema"]) == ("fork-1", first["schema"])  # one schema
     assert entry.shown() in second["prompt"] and "Unit 1:" in second["prompt"]
     assert dropped == [("fork-1", sdk)]
 
@@ -176,7 +176,7 @@ def test_a_session_with_no_cli_conversation_is_reviewed_the_same_way(cdf_env, mo
     run = Runner([_agent_correction(f"event:{users[1]}")], fork="record-1")
     out = s7_review.review_session(SESSION, sdk_session_id=None, watermark=None, runner=run)
     assert out["status"] == "reviewed" and out["units"] == 1
-    assert (run.calls[0]["resume"], run.calls[0]["fork"]) == (None, False)
+    assert run.calls[0]["resume"] is None
     assert run.calls[1]["resume"] == "record-1"            # turn two: the review's own conversation
 
 
@@ -227,9 +227,9 @@ def test_the_job_runs_the_review_only_and_moves_the_watermark(cdf_env, tmp_path,
 
 
 def test_sdk_runner_options_per_turn(tmp_path, monkeypatch) -> None:
-    """Turn one forks the session, turn two resumes the review's own conversation, a
-    record review resumes nothing; never any tool; the session's model; structured output;
-    a fork the CLI refuses is Unresumable, any other error is not."""
+    """Turn one starts a fresh conversation from the record, turn two resumes the review's
+    own conversation (never a fork of the session); never any tool; the session's model;
+    structured output; an error result is an error."""
     import claude_agent_sdk
     seen = {}
     monkeypatch.setattr("jobs.executor._get_aws_credentials", lambda: {})
@@ -250,21 +250,16 @@ def test_sdk_runner_options_per_turn(tmp_path, monkeypatch) -> None:
         return gen()
 
     monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
-    assert s7_review.sdk_runner("orig", "/w", "p", {"type": "object"}, fork=True, model="m[1m]") == ({"units": []}, "fork-9")
+    assert s7_review.sdk_runner(None, "/w", "p", {"type": "object"}, model="m[1m]") == ({"units": []}, "fork-9")
     opts = seen["options"]
-    assert (opts.resume, opts.fork_session, opts.tools, opts.model, opts.cwd) == ("orig", True, [], "m[1m]", "/w")
+    assert (opts.resume, opts.fork_session, opts.tools, opts.model, opts.cwd) == (None, False, [], "m[1m]", "/w")
     assert opts.output_format == {"type": "json_schema", "schema": {"type": "object"}}
-    s7_review.sdk_runner("fork-9", "/w", "p", {"type": "object"}, fork=False, model="m[1m]")
+    s7_review.sdk_runner("fork-9", "/w", "p", {"type": "object"}, model="m[1m]")
     assert (seen["options"].resume, seen["options"].fork_session) == ("fork-9", False)
-    s7_review.sdk_runner(None, "/w", "p", {"type": "object"}, fork=True, model="m[1m]")
-    assert (seen["options"].resume, seen["options"].fork_session) == (None, False)
     assert seen["usage"] == {"input_tokens": 5, "output_tokens": 2}
-    seen["reply"] = result(is_error=True, errors=["Prompt is too long"], session_id="orig")
-    with pytest.raises(s7_review.Unresumable):
-        s7_review.sdk_runner("orig", "/w", "p", {"type": "object"}, fork=True, model="m")
     seen["reply"] = result(is_error=True, errors=["Prompt is too long"], session_id="fork-9")
     with pytest.raises(RuntimeError):
-        s7_review.sdk_runner("fork-9", "/w", "p", {"type": "object"}, fork=False, model="m")
+        s7_review.sdk_runner("fork-9", "/w", "p", {"type": "object"}, model="m")
 
 
 def test_the_review_runs_on_the_sessions_own_model(tmp_path, monkeypatch) -> None:
@@ -534,7 +529,7 @@ def test_the_review_reads_the_record_and_never_forks_the_session(cdf_env, tmp_pa
     run = Runner([_agent_correction(f"event:{users[1]}")])
     s7_review.review_session(SESSION, sdk_session_id=sdk, watermark=None, runner=run)
     first = run.calls[0]
-    assert (first["resume"], first["fork"]) == (None, False)
+    assert first["resume"] is None
     assert first["cwd"] == str(cdf_env["workspace"])
     record = first["prompt"].split("<session-record>")[1]
     assert "a private thought" not in record and "the whole file body" not in record

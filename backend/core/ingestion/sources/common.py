@@ -24,8 +24,7 @@ def extract_and_enqueue(source: str, source_ref: str, source_text: str,
                         read_root_ids: tuple[str, ...] = (),
                         project_snapshot: dict[str, Any] | None = None,
                         extraction_pass: str = "main", allowed_kinds: tuple[str, ...],
-                        llm: Any | None = None,
-                        unit_filter: Any | None = None) -> list[Any]:
+                        llm: Any | None = None) -> list[Any]:
     """Extract one source input, enqueue valid units, and finish one audit attempt."""
     attempt = api_v2.ExtractionAttempt(
         source=source, evidence_range=evidence_range,
@@ -37,16 +36,6 @@ def extract_and_enqueue(source: str, source_ref: str, source_text: str,
             source, source_text, evidence_anchors, allowed_kinds=allowed_kinds,
             llm=llm,
         )
-        if unit_filter is not None:
-            kept = []
-            for unit in extracted.units:
-                reason = unit_filter(unit)
-                if reason:
-                    extracted.invalid_units.append({
-                        "raw": unit.model_dump(mode="json"), "reason": reason})
-                else:
-                    kept.append(unit)
-            extracted.units = kept
         outcomes = [api_v2.enqueue_stored(
             source, source_ref, unit, session_id=session_id, run_id=run_id,
             read_root_ids=read_root_ids, project_snapshot=project_snapshot,

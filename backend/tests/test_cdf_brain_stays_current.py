@@ -26,7 +26,7 @@ def test_the_relation_turn_shows_entries_whole_and_names_removal_as_untrue():
     assert "one current entry per thing" in prompt
 
 
-def test_up_to_ten_overrides_are_kept_and_accepted():
+def test_every_declared_override_is_kept_and_accepted():
     from core.ingestion import contracts_v2
     from core.ingestion.sources import s7_review
     refs = [f"{i:08x} | - [decision] **Entry {i}**" for i in range(12)]
@@ -36,7 +36,7 @@ def test_up_to_ten_overrides_are_kept_and_accepted():
                                       evidence=["event:e1"])
     (out,) = s7_review.apply_relations([unit], {"relations": [{"unit": 1, "relation": "new",
                                                               "overrides": refs}]})
-    assert out.overrides == refs[:10] == refs[:contracts_v2.OVERRIDES_TOP]
+    assert out.overrides == refs                  # all twelve: none is dropped silently
 
 
 def test_ten_candidates_are_shown_per_unit():

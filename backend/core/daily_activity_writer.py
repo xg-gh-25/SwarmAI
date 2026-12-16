@@ -120,18 +120,14 @@ def write_frontmatter(frontmatter: dict[str, Any], body: str) -> str:
 _TITLE_MIN_LEN = 8  # a tab title shorter than this ("1", "ok") is treated as garbage
 
 
-def _validate_title(
-    summary_title: str,
-    context_title: str,
-    topics: list[str],
-) -> str:
+def _validate_title(summary_title: str, context_title: str) -> str:
     """Pick the title shown for a session.
 
     1. ``summary_title``: the model's title, or the one derived from the messages
        (already at least 10 characters). Any non-empty, non-numeric text is kept: a
        model title in CJK is often 4-6 characters.
     2. ``context_title``: the tab title, kept only at ``_TITLE_MIN_LEN`` or longer.
-    3. The first topic of that length, then "Untitled".
+    3. "Untitled".
     """
     cleaned = (summary_title or "").strip()
     if cleaned and cleaned != "Untitled session" and not cleaned.isdigit():
@@ -139,16 +135,13 @@ def _validate_title(
     cleaned = (context_title or "").strip()
     if len(cleaned) >= _TITLE_MIN_LEN and not cleaned.isdigit():
         return cleaned
-    for topic in (topics or []):
-        if len(topic) >= _TITLE_MIN_LEN and not topic.isdigit():
-            return topic
     return "Untitled"
 
 
 def _shown_title(summary: StructuredSummary, context: HookContext) -> str:
     """The title written to both files: ``_validate_title`` on one line, checked by the
     injection scanner like the other fields (the tab-title fallback included)."""
-    title = " ".join(_validate_title(summary.session_title, context.session_title, []).split())
+    title = " ".join(_validate_title(summary.session_title, context.session_title).split())
     try:
         from core.injection_patterns import scan_text
     except ImportError:  # pragma: no cover - the sanitizer logs this once
@@ -318,8 +311,7 @@ def upsert_session_block(
         fm_text, body = _split_frontmatter(content)
         if not fm_text:
             fm = {"date": _file_day(file_path),
-                  "sessions_count": 1 if (count_session and appended) else 0,
-                  "distilled": False}
+                  "sessions_count": 1 if (count_session and appended) else 0}
             if has_coe:
                 fm["has_coe"] = True
             content = write_frontmatter(fm, body)
@@ -343,7 +335,7 @@ def append_daily_text(file_path: Path, text: str) -> None:
         content = file_path.read_text(encoding="utf-8") if file_path.exists() else ""
         if not content.strip():
             content = write_frontmatter(
-                {"date": _file_day(file_path), "sessions_count": 0, "distilled": False}, "")
+                {"date": _file_day(file_path), "sessions_count": 0}, "")
         sep = "" if content.endswith("\n") or not content else "\n"
         _atomic_write(file_path, content + sep + text)
 

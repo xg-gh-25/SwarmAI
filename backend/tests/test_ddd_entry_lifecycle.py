@@ -127,10 +127,8 @@ class TestClassifyEntryType:
 # ── AC7: evaluate_demotion ───────────────────────────────────────────────────
 
 class TestParseEntriesProseOptIn:
-    """run_748f14a7 (Gate-2 convergence): emoji-prefixed prose bullets parse ONLY
-    with include_prose=True. The DEFAULT (narrow) matcher must NOT see them — that
-    is what keeps the autonomous inject path off curated prose. The
-    prose matcher is ADDITIVE for real entries: [type]/plain-bold parse identically."""
+    """run_748f14a7 (Gate-2 convergence): emoji-prefixed prose bullets are not entries,
+    which keeps every automatic path off the person's curated prose."""
 
     OT = """## Open Threads
 - 🟡 **Frontend reconcile race** — #1 recurring bug. (2026-06-25, run_x)
@@ -140,67 +138,8 @@ class TestParseEntriesProseOptIn:
 
     def test_default_narrow_does_NOT_parse_prose(self):
         """CORE SAFETY: default parse_entries must ignore emoji-prose (autonomous paths use this)."""
-        entries = parse_entries(self.OT)  # include_prose defaults False
+        entries = parse_entries(self.OT)
         assert entries == [], f"default matcher wrongly parsed prose: {[e.title for e in entries]}"
-
-    def test_include_prose_parses_emoji_entries(self):
-        entries = parse_entries(self.OT, include_prose=True)
-        titles = [e.title for e in entries]
-        assert titles == ["Frontend reconcile race", "WS1 DEPLOYED", "MCP Gateway"], titles
-
-    def test_emoji_stripped_from_title(self):
-        """group(2) title must NOT leak the leading emoji/space."""
-        content = "## Open Threads\n- 🟡 **Clean title** — text. (2026-06-25, run_x)\n"
-        entries = parse_entries(content, include_prose=True)
-        assert len(entries) == 1
-        assert entries[0].title == "Clean title", f"emoji leaked into title: {entries[0].title!r}"
-
-    def test_bracket_in_bold_stays_in_title_not_type(self):
-        """Gate-1 HIGH: '- ✅ **[CLOSED] x**' — [CLOSED] is INSIDE the bold → part of
-        the TITLE, not the [type] group."""
-        content = "## Open Threads\n- ✅ **[CLOSED] gate skeptics** — done. (2026-07-01, run_x)\n"
-        entries = parse_entries(content, include_prose=True)
-        assert len(entries) == 1
-        assert entries[0].title == "[CLOSED] gate skeptics"
-        assert entries[0].entry_type != "CLOSED", "must NOT parse [CLOSED] as a type"
-
-    def test_existing_entries_parse_identically_both_modes(self):
-        """ADDITIVE: normal [type]/plain-bold entries unchanged in BOTH modes (no group drift)."""
-        for prose in (False, True):
-            entries = parse_entries(SAMPLE_CONTENT, include_prose=prose)
-            assert len(entries) == 5, f"prose={prose}"
-            assert entries[0].entry_type == "guideline"
-            assert entries[0].title == "Adversarial review caught dead code"
-            assert entries[2].entry_type == "decision"
-
-    def test_prose_mode_covers_arrows_and_shapes(self):
-        """Gate-2 re-review MED: the glyph range must cover arrow/shape/media leads that
-        appear in REAL curated content (e.g. IMPROVEMENT.md '- → **BLOCK...**', U+2192;
-        also ▶️ ◀️ ⏸), not just circle/check emoji — else those entries are un-retirable."""
-        content = """## Open Threads
-- → **Arrow-led decision** — real curated shape. (2026-06-25, run_x)
-- ▶️ **Play-led** — media control lead. (2026-07-01, run_y)
-- ✅ **Check-led** — common status. (2026-07-01, run_z)
-"""
-        titles = [e.title for e in parse_entries(content, include_prose=True)]
-        assert titles == ["Arrow-led decision", "Play-led", "Check-led"], titles
-
-    def test_prose_mode_rejects_structural_markdown(self):
-        """Gate-2 MED-1: the emoji class is an explicit allowlist, NOT a broad negation —
-        it must NOT swallow blockquote '>', table '|', ':' '@' '#' leads as false entries."""
-        content = """## Open Threads
-- 🟡 **Real entry** — text. (2026-06-25, run_x)
-  - nested plain bullet should not parse
-- just plain text no bold
-- `code snippet` in a bullet
-- 2026-07-03: a no-bold date line
-- > **Blockquote in bullet** should not parse
-- | **Table header** | col |
-- @ **at-lead** not an entry
-"""
-        entries = parse_entries(content, include_prose=True)
-        titles = [e.title for e in entries]
-        assert titles == ["Real entry"], f"prose matcher over-matched: {titles}"
 
 
 # ── Bi-temporal supersession (失效但留链, run_24299917) ──────────────────────
