@@ -44,14 +44,14 @@ class TestSpawnBudgetFailClosed:
         assert isinstance(budget.can_spawn, bool)
 
 
-# ── G2: No duplicate pytest reap ─────────────────────────────────────
+# ── G2: A test process is never reaped by name ──────────────────────
 
-class TestNoDuplicatePytestReap:
-    """_reap_orphans must not call _reap_by_pattern('pytest', ...) twice."""
+class TestNoPytestReap:
+    """_reap_orphans reaps orphaned claude CLIs only: a pytest (or python main.py)
+    process is someone's own run, never reaped by its name."""
 
     @pytest.mark.asyncio
-    async def test_no_duplicate_pytest_reap(self):
-        """G2: pytest pattern appears exactly once in _reap_orphans."""
+    async def test_no_pytest_reap(self):
         mock_router = MagicMock()
         mock_router.list_units.return_value = []
 
@@ -59,7 +59,6 @@ class TestNoDuplicatePytestReap:
         manager = LifecycleManager(router=mock_router)
 
         calls = []
-        original_reap = manager._reap_by_pattern
 
         async def tracking_reap(pattern, label, known, require_orphaned=False):
             calls.append((pattern, label))
@@ -69,10 +68,8 @@ class TestNoDuplicatePytestReap:
             with patch.object(manager, "_get_mcp_server_patterns", return_value=["test-mcp"]):
                 await manager._reap_orphans()
 
-        pytest_calls = [(p, l) for p, l in calls if l == "pytest"]
-        assert len(pytest_calls) == 1, (
-            f"Expected exactly 1 pytest reap call, got {len(pytest_calls)}: {pytest_calls}"
-        )
+        assert calls, "the claude CLI pattern is still reaped"
+        assert not [(p, l) for p, l in calls if "pytest" in p or "main.py" in p], calls
 
 
 # ── G3: Single OOM cooldown ──────────────────────────────────────────
