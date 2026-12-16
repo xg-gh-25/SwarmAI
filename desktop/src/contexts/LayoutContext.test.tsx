@@ -1,7 +1,7 @@
 /**
  * Tests for LayoutContext — the LIVE surface after the A10 redesign
- * (run_1aab916c, Gate-2 E-3): workspace scope + validation, modal management,
- * settings-tab deep-link, and workspace-settings id.
+ * (run_1aab916c, Gate-2 E-3): workspace scope and the
+ * settings-tab deep-link.
  *
  * The former workspace-explorer collapse/width/resize/narrow-viewport machinery
  * was deleted (the explorer is overlay-only and fills its parent) — so the old
