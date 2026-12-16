@@ -94,7 +94,7 @@ def daemon(tmp_path, monkeypatch):
 
     async def hive_side(deadline, ws, lead, hive_ref, title, brain, task, acceptance, mode, execution, origin, *,
                         seen_revision, brief, why, returns, needs_private, dispatched_from, base, wp, plan=None,
-                        dispatched_by):
+                        dispatched_by, repos=None):
         did = f"so_{len(log) + 1:012x}"
         sent.append({"dispatch_id": did, "hive_ref": hive_ref, "title": title, "needs_private": needs_private,
                      "plan": plan, "wp": wp, "revision": seen_revision, "session": dispatched_from, "task": task,
