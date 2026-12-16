@@ -480,22 +480,6 @@ class TestAnthropicKeyNotUsed:
             # Bedrock mode must not set the Anthropic key.
             assert os.environ.get("ANTHROPIC_API_KEY") is None
 
-    def test_switch_apikey_to_bedrock_clears_stale_key(self, tmp_path):
-        """Gate-2 C2: a key injected in a prior API-key spawn must NOT linger in
-        the long-lived daemon's env when the user switches to Bedrock."""
-        from core.app_config_manager import AppConfigManager
-        from core import claude_environment
-        cfg = AppConfigManager(config_path=tmp_path / "config.json")
-        cfg.load()
-        cfg.set_secret("anthropic_api_key", "stale-test-key")
-        with patch.dict(os.environ, {}, clear=True):
-            os.environ.pop("ANTHROPIC_API_KEY", None)
-            # an older version injected it into this process
-            os.environ["ANTHROPIC_API_KEY"] = "stale-test-key"
-            cfg.update({"use_bedrock": False})   # even with the old flag
-            claude_environment._configure_claude_environment(cfg)
-            assert os.environ.get("ANTHROPIC_API_KEY") is None
-
     def test_bedrock_does_NOT_clobber_users_own_export(self, tmp_path):
         """If the user exported their OWN key (≠ persisted), Bedrock mode must
         not pop it — we only clear the key WE injected."""

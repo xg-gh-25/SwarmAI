@@ -191,7 +191,7 @@ IMPORT_PROBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/swarmai-import-probe.XXXXXX")"
 # EXIT trap so the probe dir never leaks.
 trap 'rm -rf "$BUILD_DIR" "${IMPORT_PROBE_DIR:-}"; _release_build_lock' EXIT
 SWARMAI_MODE=subprocess SWARM_DATA_DIR="$IMPORT_PROBE_DIR" \
-DATABASE_TYPE=sqlite python -c "
+python -c "
 import sys
 sys.path.insert(0, '.')
 import main

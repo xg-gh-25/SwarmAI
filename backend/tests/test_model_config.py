@@ -154,13 +154,14 @@ class TestSessionAwareThinking:
 
     def test_desktop_enabled_returns_enabled(self):
         """AC1: desktop session + global enabled → enabled config."""
-        pb = PromptBuilder({"thinking_mode": "enabled", "thinking_budget_tokens": 12000})
+        from core.prompt_builder import ENABLED_THINKING_BUDGET_TOKENS
+        pb = PromptBuilder({"thinking_mode": "enabled"})
         cfg = pb._build_thinking_config(channel_context=None)
-        assert cfg == {"type": "enabled", "budget_tokens": 12000}
+        assert cfg == {"type": "enabled", "budget_tokens": ENABLED_THINKING_BUDGET_TOKENS}
 
     def test_channel_enabled_forces_adaptive(self):
         """AC2: channel session + global enabled → adaptive override."""
-        pb = PromptBuilder({"thinking_mode": "enabled", "thinking_budget_tokens": 12000})
+        pb = PromptBuilder({"thinking_mode": "enabled"})
         cfg = pb._build_thinking_config(channel_context={"is_owner": True})
         assert cfg == {"type": "adaptive"}
 
@@ -241,7 +242,7 @@ class TestThinkingDisplay:
 
     def test_desktop_enabled_returns_summarized(self):
         """AC1: desktop session, enabled mode → still summarized."""
-        pb = PromptBuilder({"thinking_mode": "enabled", "thinking_budget_tokens": 12000})
+        pb = PromptBuilder({"thinking_mode": "enabled"})
         assert pb._build_thinking_display(channel_context=None) == "summarized"
 
     def test_desktop_disabled_returns_none(self):

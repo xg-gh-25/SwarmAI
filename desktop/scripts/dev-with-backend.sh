@@ -54,7 +54,7 @@ _start_backend() {
     # SWARMAI_DEV_ORIGINS=1: the Vite UI's origin (localhost:1420) is an App origin for
     # CORS and the Origin guard (backend/core/app_origins.py); production has none. It
     # changes nothing else (DEBUG=true would also turn on uvicorn reload and /api/dev).
-    SWARMAI_DEV_ORIGINS=1 DATABASE_TYPE=sqlite python main.py --port $BACKEND_PORT \
+    SWARMAI_DEV_ORIGINS=1 python main.py --port $BACKEND_PORT \
         > "$LOG_DIR/backend.log" 2>&1 &
     local pid=$!
     echo "$pid" > "$BACKEND_PID_FILE"

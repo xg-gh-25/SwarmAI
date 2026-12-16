@@ -27,7 +27,6 @@ import hashlib
 import ipaddress
 import json
 import logging
-import os
 import re
 import secrets
 import time
@@ -43,8 +42,8 @@ from hive import user_data as _user_data
 
 logger = logging.getLogger(__name__)
 
-# GitHub repo for release downloads — configurable for forks
-GITHUB_REPO = os.environ.get("SWARMAI_GITHUB_REPO", "xg-gh-25/SwarmAI")
+# GitHub repo for release downloads
+GITHUB_REPO = "xg-gh-25/SwarmAI"
 
 # Allowed instance types — ARM64 Graviton only
 ALLOWED_INSTANCE_TYPES = frozenset({

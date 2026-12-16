@@ -260,6 +260,10 @@ AUTOCOMPACT_CLI_BUFFER = 33_000
 # unattended-safety line, not a window fraction.
 CHANNEL_AUTOCOMPACT_TRIGGER = 400_000
 
+# The thinking budget for ``thinking_mode: "enabled"`` (an older model that takes no
+# adaptive thinking).
+ENABLED_THINKING_BUDGET_TOKENS = 10_000
+
 
 def _compute_desktop_autocompact_trigger(context_window: int) -> int:
     """Desktop trigger = max(FLOOR, 0.75 × context window) tokens.
@@ -2034,7 +2038,7 @@ class PromptBuilder:
         Reads ``thinking_mode`` from config.json:
 
         - ``"adaptive"`` (default) — let the model decide when to think
-        - ``"enabled"``  — always think, with optional ``thinking_budget_tokens``
+        - ``"enabled"``  — always think, with ``ENABLED_THINKING_BUDGET_TOKENS``
         - ``"disabled"`` — never use extended thinking
 
         **Session-type awareness:** The global ``thinking_mode`` is the
@@ -2082,8 +2086,7 @@ class PromptBuilder:
             return {"type": "adaptive"}
 
         if mode == "enabled":
-            budget = self._config.get("thinking_budget_tokens", 10000)
-            return {"type": "enabled", "budget_tokens": int(budget)}
+            return {"type": "enabled", "budget_tokens": ENABLED_THINKING_BUDGET_TOKENS}
         else:
             # Default: adaptive — model decides when thinking is useful
             return {"type": "adaptive"}

@@ -47,9 +47,6 @@ class Settings(BaseSettings):
     # are added only in dev mode (core/app_origins.dev_mode).
     cors_origins: list[str] = ["tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"]
 
-    # Database
-    database_type: str = "sqlite"
-
     # SQLite configuration
     sqlite_db_path: str | None = None  # If None, uses default user data directory
 
@@ -69,8 +66,9 @@ class Settings(BaseSettings):
     hive_pass_hash: str = ""  # Set via HIVE_PASS_HASH env var (bcrypt hash)
 
     # Read by nothing. Declared only so a backend/.env copied from an older .env.example
-    # (which listed them), or one that set the retired FEATURE_CHECKS_BLOCK switch, still
-    # loads: Settings forbids unknown keys in the env file.
+    # (which listed them, DATABASE_TYPE included), or one that set the retired
+    # FEATURE_CHECKS_BLOCK switch, still loads: Settings forbids unknown keys in the env file.
+    database_type: str = ""
     feature_checks_block: bool = True
     jwt_secret_key: str = ""
     jwt_algorithm: str = ""

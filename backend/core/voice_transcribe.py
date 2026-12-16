@@ -44,10 +44,6 @@ NOT_AVAILABLE = ("ffmpeg is not available: SwarmAI installs it on first use and 
 # Transcribe streaming timeout — matches frontend's 60s Axios timeout
 TRANSCRIBE_TIMEOUT = 60
 
-# Default AWS region — override via the parameter
-DEFAULT_REGION = "us-east-1"
-
-
 class _TranscriptHandler(TranscriptResultStreamHandler):
     """Collects final (non-partial) transcript results."""
 

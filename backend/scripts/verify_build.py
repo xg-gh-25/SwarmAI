@@ -292,7 +292,6 @@ def _isolated_probe_env(base: "os._Environ | dict", port: int, probe_home: str) 
         "SWARM_DATA_DIR": str(Path(probe_home) / ".swarm-ai"),
         "PORT": str(port),
         "SWARMAI_MODE": "subprocess",
-        "DATABASE_TYPE": "sqlite",
         # Gates verify-import/verify-data/verify-native endpoints, and makes the
         # binary skip startup work that reaches OUTSIDE its data dir (the
         # system-wide leftover-claude-CLI sweep).

@@ -89,11 +89,6 @@ class TestBedrockToggle:
         assert os.environ["CLAUDE_CODE_USE_BEDROCK"] == "true"
         assert "ANTHROPIC_API_KEY" not in os.environ
 
-    def test_a_key_an_older_version_injected_is_removed(self):
-        os.environ["ANTHROPIC_API_KEY"] = "sk-old"
-        _configure_claude_environment(_make_config({"anthropic_api_key": "sk-old"}))
-        assert "ANTHROPIC_API_KEY" not in os.environ
-
     def test_bedrock_default_region_us_east_1(self):
         """Default region is us-east-1 when not specified."""
         cfg = _make_config({"use_bedrock": True, "aws_region": None})

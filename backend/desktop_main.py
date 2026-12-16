@@ -588,10 +588,6 @@ def run_daemon(argv: "list[str]") -> int:
     write_startup_log(f"Executable: {sys.executable}")
     write_startup_log(f"Working directory: {os.getcwd()}")
 
-    # Set environment for desktop mode BEFORE any imports
-    os.environ.setdefault("DATABASE_TYPE", "sqlite")
-    write_startup_log(f"DATABASE_TYPE: {os.environ.get('DATABASE_TYPE')}")
-
     try:
         import asyncio
         import uvicorn

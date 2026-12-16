@@ -178,8 +178,7 @@ def _configure_claude_environment(config: AppConfigManager) -> None:
       memory pipeline (DailyActivity → distillation → MEMORY.md)
     - ``ENABLE_PROMPT_CACHING_1H_BEDROCK`` / ``ENABLE_PROMPT_CACHING_1H`` — ``"1"``
       unless already set: prompt-cache writes go to the one-hour tier
-    - ``ANTHROPIC_API_KEY`` — never injected; a key an older version injected into this
-      long-lived process (it equals the persisted secret) is removed
+    - ``ANTHROPIC_API_KEY`` — never injected
     - ``AWS_BEARER_TOKEN_BEDROCK`` — injected in Bedrock API-key
       (``auth_method=="bedrock_api_key"``) mode from the persisted secret;
       cleared for other Bedrock methods if WE injected it
@@ -203,16 +202,6 @@ def _configure_claude_environment(config: AppConfigManager) -> None:
         region = config.get("aws_region", "us-east-1") or "us-east-1"
     os.environ["AWS_REGION"] = region
     os.environ["AWS_DEFAULT_REGION"] = region
-    # Clear a stale key that WE injected in a prior API-key-mode spawn — the
-    # daemon is long-lived, so a leftover ANTHROPIC_API_KEY from a previous
-    # config would ride into this Bedrock session and confuse SDK routing.
-    # Only pop the one we injected (persisted key); never clobber a user's
-    # explicit shell export (which would === the persisted value only if they
-    # match — safest is to pop only when it equals the persisted key).
-    _persisted = config.get("anthropic_api_key")
-    if _persisted and os.environ.get("ANTHROPIC_API_KEY") == _persisted:
-        os.environ.pop("ANTHROPIC_API_KEY", None)
-
     # Bedrock API-key (bearer-token) mode — inject the persisted
     # AWS_BEARER_TOKEN_BEDROCK so the CLI subprocess authenticates to
     # bedrock-runtime with the bearer token instead of the sigv4 credential
@@ -317,15 +306,6 @@ def _configure_claude_environment(config: AppConfigManager) -> None:
     # connected MCP succeeds. "Health does not false-alarm" ≠ "the tool works".
     # Blocking mode is what currently makes that question moot.
     os.environ.setdefault("MCP_CONNECTION_NONBLOCKING", "0")
-
-    # 6b. Bash tool timeout — the CLI already defaults BASH_DEFAULT_TIMEOUT_MS
-    # to 120s (max 600s/10min). We re-assert the 120s default explicitly to
-    # document intent; we deliberately DO NOT raise the 10min max (a higher
-    # ceiling only allows longer hangs). NOTE: this only bounds FOREGROUND
-    # commands — background commands (run_in_background) ignore it entirely
-    # (anthropics/claude-code#61568), which is the real runaway hole; that is
-    # handled separately by the background-command guard, not here.
-    os.environ.setdefault("BASH_DEFAULT_TIMEOUT_MS", "120000")
 
     # 7. AWS credentials are NOT checked here — the SDK resolves them via the standard
     # credential chain at query time; session_unit's pre-flight and retry logic handle

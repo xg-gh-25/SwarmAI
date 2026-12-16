@@ -1068,7 +1068,6 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info(f"Starting {settings.app_name} v{settings.app_version}")
     logger.info(f"Debug mode: {settings.debug}")
-    logger.info(f"Database type: {settings.database_type}")
 
     # NOTE: SWARMAI_OWNER_PID is set in claude_environment._configure_claude_environment()
     # which runs before any child process is spawned.  Do NOT duplicate it here.
