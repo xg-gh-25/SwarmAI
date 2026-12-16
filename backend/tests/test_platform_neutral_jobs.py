@@ -79,7 +79,7 @@ def test_key_mode_gets_no_credential_export_even_with_an_account(cfg, monkeypatc
     cfg.update({"auth_method": "bedrock_api_key", "aws_bearer_token_bedrock": KEY})
     assert executor._aws_settings_args() == []
     monkeypatch.setattr(executor, "_resolve_claude_cli", lambda: None)
-    opts = s7_review.review_options(None, "/tmp", {"type": "object"}, fork=False, model=None)
+    opts = s7_review.review_options(None, "/tmp", {"type": "object"}, model=None)
     assert opts.settings is None
     assert opts.env["AWS_BEARER_TOKEN_BEDROCK"] == KEY and "AWS_ACCESS_KEY_ID" not in opts.env
 

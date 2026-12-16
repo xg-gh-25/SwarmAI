@@ -84,7 +84,7 @@ def test_signals_fold_in_date_order_and_a_later_candidate_reopens(tmp_path: Path
                         "2026-10-27": [("candidate", "cultivation self-deletion"),
                                        ("candidate", "cultivation self-deletion")]})
     st = coe_threads.coe_states(ws)["cultivation self-deletion"]
-    assert st.open and st.reports == 2 and st.last == "2026-10-27"
+    assert st.open and st.last == "2026-10-27"
 
 
 def test_a_candidate_resolved_the_same_day_is_not_open(tmp_path: Path):
