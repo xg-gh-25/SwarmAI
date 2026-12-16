@@ -51,18 +51,12 @@ class Level(IntEnum):
     BLOCK = 2     # Paused — pipeline waits for human decision
 
 
-# The trigger types an escalation uses (s_evaluate, the one caller). Only a question the
+# An escalation's ``trigger`` is a free short name its caller gives (s_evaluate uses, e.g.,
+# AMBIGUOUS_SCOPE, CONFLICTING_PRIORITIES, MISSING_INFORMATION). Only a question the
 # person alone can answer blocks (AGENT.md § Escalation, Needs You admission): what "done"
 # means, which of their priorities wins, facts only they have. A cost, a queue, a design
 # choice inside the work, a review finding or a failing test is Swarm's to decide, never a
 # trigger; an L1 consult goes ahead on its own and is no Needs You item.
-TRIGGER_TYPES = frozenset({
-    "AMBIGUOUS_SCOPE",           # L2: can't determine what "done" looks like
-    "CONFLICTING_PRIORITIES",    # L2: PRODUCT.md priorities contradict
-    "MISSING_INFORMATION",       # L2: can't answer 2+ of 4 DDD questions
-    "LOW_CONFIDENCE_ROI",        # L1: borderline ROI (2.5-3.5)
-    "CLEAR_EVALUATION",          # L0: high-confidence go/defer/reject
-})
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -168,7 +162,7 @@ def block(
         title: One-line summary (e.g. "Ambiguous scope: improve performance")
         situation: Full context (2-3 sentences)
         options: Choices for the human. Include a "Discuss" option if helpful.
-        trigger: Machine-readable trigger type from TRIGGER_TYPES.
+        trigger: A short machine-readable name of what raised it (free string).
         recommendation: Swarm's pick, or None if genuinely unsure.
         pipeline_stage: Current pipeline stage (evaluate/think/plan/etc.)
         project: Project name, or None for L0 sessions.

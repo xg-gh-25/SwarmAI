@@ -680,12 +680,6 @@ def test_an_ssh_machine_is_swarms_to_fix_only_for_causes_on_the_machine(monkeypa
     assert not aa._ssh_swarm_fix("m1", ssh.UNREACHABLE)      # the machine cannot be reached
 
 
-def test_the_escalation_triggers_are_only_questions_the_person_answers():
-    from core.escalation import TRIGGER_TYPES
-    assert TRIGGER_TYPES == {"AMBIGUOUS_SCOPE", "CONFLICTING_PRIORITIES", "MISSING_INFORMATION",
-                             "LOW_CONFIDENCE_ROI", "CLEAR_EVALUATION"}
-
-
 def test_swarms_run_work_never_holds_the_persons_run_question(monkeypatch):
     """A run's question and a run the person stopped are the Pipelines card's; a run that
     stopped otherwise, lost its working copy, has no session or was dropped is Swarm's."""
