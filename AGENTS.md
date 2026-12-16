@@ -419,7 +419,7 @@ the person: who decided is a required argument, a missing record reads as "not t
 `answered_by`, `resolved_by`, `origin`, session ids) come from `request.state.caller`, never
 the body. A job caller may not write through the daemon what its sandbox may not
 (`core/caller_policy.refuse_job_path`, the `core/protected_paths` deny list), nor install
-skills, MCP servers or plugins. The `X-Swarm-User-Action` header, the loopback checks, rate
+skills or MCP servers. The `X-Swarm-User-Action` header, the loopback checks, rate
 limiting and the JWT routes were removed with step 2 (`core/caller_identity.py`,
 `core/caller_policy.py`, `docs/design/2026-11-30-caller-inventory.md` § (f)).
 
