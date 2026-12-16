@@ -40,27 +40,14 @@ afterEach(() => {
 });
 
 describe('LayoutContext — workspace scope', () => {
-  it('defaults to "all" and persists a scope change to localStorage', () => {
+  it('defaults to "all", reads no stored scope and stores none', () => {
+    mockStorage.setItem('lastWorkspaceScope', 'ws-old');
     const { result } = renderHook(() => useLayout(), { wrapper });
     expect(result.current.selectedWorkspaceScope).toBe('all');
 
     act(() => result.current.setSelectedWorkspaceScope('ws-123'));
     expect(result.current.selectedWorkspaceScope).toBe('ws-123');
-    expect(mockStorage.getItem('lastWorkspaceScope')).toBe('ws-123');
-  });
-
-  it('validateWorkspaceScope resets to "all" when the stored scope no longer exists', () => {
-    const { result } = renderHook(() => useLayout(), { wrapper });
-    act(() => result.current.setSelectedWorkspaceScope('ws-gone'));
-    act(() => result.current.validateWorkspaceScope(['ws-a', 'ws-b']));
-    expect(result.current.selectedWorkspaceScope).toBe('all');
-  });
-
-  it('validateWorkspaceScope keeps a scope that still exists', () => {
-    const { result } = renderHook(() => useLayout(), { wrapper });
-    act(() => result.current.setSelectedWorkspaceScope('ws-a'));
-    act(() => result.current.validateWorkspaceScope(['ws-a', 'ws-b']));
-    expect(result.current.selectedWorkspaceScope).toBe('ws-a');
+    expect(mockStorage.getItem('lastWorkspaceScope')).toBe('ws-old');
   });
 });
 

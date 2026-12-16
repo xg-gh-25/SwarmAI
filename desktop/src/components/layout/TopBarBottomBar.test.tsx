@@ -85,7 +85,6 @@ function setupMocks(overrides: {
   mockUseLayout.mockReturnValue({
     selectedWorkspaceScope: 'all',
     setSelectedWorkspaceScope: vi.fn(),
-    validateWorkspaceScope: vi.fn(),
   });
 
   const meta = overrides.sessionMeta === undefined

@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState, useCallback, useMemo, ReactNode } from 'react';
+import { createContext, useContext, useState, useMemo, ReactNode } from 'react';
 
 // Workspace scope - 'all' for all workspaces or a specific workspace ID
 export type WorkspaceScope = 'all' | string;
@@ -44,9 +44,6 @@ export interface LayoutContextValue {
   selectedWorkspaceScope: WorkspaceScope;
   setSelectedWorkspaceScope: (scope: WorkspaceScope) => void;
 
-  // Workspace scope validation - Requirement 10.2
-  // Call this with workspace IDs to validate stored scope on startup
-  validateWorkspaceScope: (workspaceIds: string[]) => void;
 
   // Settings tab deep-link (e.g., sidebar Skills icon → settings with skills tab)
   settingsTab: string | undefined;
@@ -62,20 +59,8 @@ export interface LayoutContextValue {
  *  item on the Inbox Bot, or an old link's thread (design 2026-12-01-bots-entry-closeout §5.1). */
 export interface BotsTarget { bot: string; tab?: 'work' | 'report' | 'settings'; item?: string; thread?: string }
 
-// LocalStorage keys for persistence
-const STORAGE_KEYS = {
-  LAST_WORKSPACE_SCOPE: 'lastWorkspaceScope',
-} as const;
-
 // Create the context
 const LayoutContext = createContext<LayoutContextValue | undefined>(undefined);
-
-// Helper functions for localStorage
-function getStoredString(key: string, defaultValue: string): string {
-  if (typeof window === 'undefined') return defaultValue;
-  const stored = localStorage.getItem(key);
-  return stored ?? defaultValue;
-}
 
 // Provider props
 interface LayoutProviderProps {
@@ -83,10 +68,9 @@ interface LayoutProviderProps {
 }
 
 export function LayoutProvider({ children }: LayoutProviderProps) {
-  // Workspace scope state
-  const [selectedWorkspaceScope, setSelectedWorkspaceScopeState] = useState<WorkspaceScope>(() =>
-    getStoredString(STORAGE_KEYS.LAST_WORKSPACE_SCOPE, 'all') as WorkspaceScope
-  );
+  // Workspace scope state: starts at 'all' (a `lastWorkspaceScope` an older version
+  // stored is not read; nothing ever set it again)
+  const [selectedWorkspaceScope, setSelectedWorkspaceScope] = useState<WorkspaceScope>('all');
 
   // Settings tab deep-link (sidebar → specific settings tab)
   const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
@@ -101,30 +85,10 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
     setActiveSessionMeta,
   }), [activeSessionMeta]);
 
-  // Set workspace scope (not persisted by default, but we store last used)
-  const setSelectedWorkspaceScope = useCallback((scope: WorkspaceScope) => {
-    setSelectedWorkspaceScopeState(scope);
-    localStorage.setItem(STORAGE_KEYS.LAST_WORKSPACE_SCOPE, scope);
-  }, []);
-
-  // Validate workspace scope on initialization - Requirement 10.2
-  // If stored scope is invalid (not 'all' and not a valid workspace ID), reset to 'all'
-  const validateWorkspaceScope = useCallback((workspaceIds: string[]) => {
-    if (selectedWorkspaceScope === 'all') {
-      return; // 'all' is always valid
-    }
-    // Check if the stored workspace ID exists
-    if (!workspaceIds.includes(selectedWorkspaceScope)) {
-      // Reset to 'all' if the stored workspace no longer exists
-      console.log(`Stored workspace scope '${selectedWorkspaceScope}' is invalid, resetting to 'all'`);
-      setSelectedWorkspaceScope('all');
-    }
-  }, [selectedWorkspaceScope, setSelectedWorkspaceScope]);
 
   const value: LayoutContextValue = useMemo(() => ({
     selectedWorkspaceScope,
     setSelectedWorkspaceScope,
-    validateWorkspaceScope,
     settingsTab,
     setSettingsTab,
     botsTarget,
@@ -132,7 +96,6 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
   }), [
     selectedWorkspaceScope,
     setSelectedWorkspaceScope,
-    validateWorkspaceScope,
     settingsTab,
     setSettingsTab,
     botsTarget,
@@ -171,5 +134,4 @@ export const LAYOUT_CONSTANTS = {
   // (h-10 = 40px) = 74. The tab bar is fixed-height (overflow-x-auto, never wraps),
   // so this does NOT vary with tab count. If any of these change, update in lockstep.
   CHAT_CONTENT_TOP: 74,
-  STORAGE_KEYS,
 } as const;
