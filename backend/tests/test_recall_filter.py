@@ -73,20 +73,6 @@ def test_domain_budget():
     assert kept and len(kept) < 8
 
 
-def test_recall_all_skips_legs_after_deadline(monkeypatch):
-    """A timed-out caller cannot cancel the worker thread; the deadline makes the
-    worker skip every leg it has not started yet."""
-    import time
-    import core.recall_multi as rm
-
-    calls = []
-    monkeypatch.setattr(rm, "_recall_library", lambda q, a=False, project=None: (calls.append("library"), ([], "none"))[1])
-    monkeypatch.setattr(rm, "_recall_session", lambda q, e=None: (calls.append("session"), ([], "none"))[1])
-    r = rm.recall_all("x y", domains=("library", "session"), deadline=time.monotonic() - 1)
-    assert calls == []
-    assert r.hit_layers == {"library": "skipped_deadline", "session": "skipped_deadline"}
-
-
 def test_the_per_turn_recall_never_runs_the_code_symbol_leg(monkeypatch):
     """Not even for a code-like term: code symbols are on demand only (``cognition``,
     ``impact``), design 2026-10-29-code-intel-unification §0.1."""

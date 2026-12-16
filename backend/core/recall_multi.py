@@ -380,7 +380,6 @@ def recall_all(
     max_sections: int = 3,
     policy_excluded_files: frozenset[str] = frozenset(),
     exclude_session_id: Optional[str] = None,
-    deadline: Optional[float] = None,
     prompt_text: Optional[str] = None,
 ) -> BucketedRecall:
     """Fan ``query`` across all (or the requested) READ recall domains.
@@ -405,11 +404,6 @@ def recall_all(
         prompt_text: the asking session's prompt (plus what it already recalled).
             Given, the context_files leg scores only MEMORY entries outside it
             (``_memory_outside_prompt``); ``None`` keeps whole-file scoring.
-        deadline: ``time.monotonic()`` value after which the remaining legs are
-            skipped (``hit_layers[leg] = "skipped_deadline"``). The runtime caller
-            gives up waiting at its timeout, but a worker thread cannot be
-            cancelled; without this it runs every remaining leg anyway, adding
-            CPU at the moment the process is already contended.
 
     Returns:
         BucketedRecall with one bucket + hit_layer per requested domain.
@@ -438,16 +432,8 @@ def recall_all(
     """
     result = BucketedRecall(query=query)
 
-    import time as _time
-
     def _go(leg: str) -> bool:
-        if leg not in domains:
-            return False
-        if deadline is not None and _time.monotonic() > deadline:
-            result.buckets[leg] = []
-            result.hit_layers[leg] = "skipped_deadline"
-            return False
-        return True
+        return leg in domains
 
     # context_files + ddd are markdown ##-section domains.
     if _go("context_files"):

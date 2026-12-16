@@ -82,13 +82,11 @@ def _deliverables_block(files: list) -> dict:
 # agent to re-grep with synonyms), NOT by an embedding leg. (Prior text here said
 # "BOTH legs keyword + vector" — stale lie, the embed leg was already gone. PIT31 class.)
 #
-# The OLD 400ms daily timeout (run_bbd79e84/e9b15722) SILENTLY dropped recall when
-# cold/slow/corpus-grown — a recurring time-bomb. It is replaced by a DISASTER
-# timeout that ONLY bounds a recall code-HANG (bug / pathological query), never a
-# daily latency judge (asyncio wait_for cannot cancel a to_thread C-hang, so the
-# unified leg is also handed a deadline). On trigger → LOUD (logger.error + metric), because
-# silent degradation is exactly why recall was dead for months unnoticed.
-_RECALL_DISASTER_TIMEOUT_S = 8.0       # hang-guard only; normal recall ~1-3s
+# No timeout wraps a recall leg: slow is normal (SOUL P4). Every observed firing of
+# the old 8-second cap was process contention, not a hang, and it dropped the
+# recall, the DDD leg and the Project Agent contract for that turn. The one real
+# hang source, an sqlite lock, is bounded by the recall connection's busy timeout
+# (``_RECALL_DB_BUSY_TIMEOUT_MS``).
 
 # Single-source prefix for pre-warmed (unadopted) session ids. A prewarm unit is
 # an empty-shell subprocess spawned ahead of a channel's first message; it carries
@@ -100,16 +98,16 @@ _RECALL_DISASTER_TIMEOUT_S = 8.0       # hang-guard only; normal recall ~1-3s
 PREWARM_SESSION_PREFIX = "prewarm-"
 
 # Recall-degradation counter (run_4d06640b W5): increments whenever recall returns
-# empty due to a failure/timeout rather than a genuine no-match. Surfaces silent
+# empty due to a failure rather than a genuine no-match. Surfaces silent
 # degradation that the old logger.debug+return"" pattern hid for months. Read for
 # observability (e.g. a health probe); the LOG is the primary signal, this is the
-# aggregate. Reasons: "unified_exception:<Type>", "disaster_timeout", ...
+# aggregate. Reasons: "unified_exception:<Type>", "inject_exception:<Type>", ...
 #
 # ⚠️ NOT ALL KEYS ARE FAILURES. "empty_with_keywords" (recall ran fine but matched
 # nothing — a genuine no-match, expected for novel queries) is INFORMATIONAL, not a
 # failure. A health probe / alarm MUST NOT sum this dict as a failure rate — it would
 # false-alarm on every legitimate empty recall. Aggregate ONLY the true-failure keys
-# (unified_exception:* / disaster_timeout / followup_timeout / inject_exception:* / ...),
+# (unified_exception:* / inject_exception:* / followup_exception:* / ...),
 # and treat "empty_with_keywords" as a separate signal-quality metric (synonym-miss rate).
 _recall_degraded_count: dict[str, int] = {}
 
@@ -228,12 +226,9 @@ def _record_ddd_inject(outcome: str) -> None:
 #
 # TRUE-FAILURE vs INFORMATIONAL — co-located with the writers so the reason
 # strings the _record_* sites emit and the classifier here CANNOT drift.
-# A true failure = recall/inject broke (crash/timeout/unavailable). Informational
+# A true failure = recall/inject broke (crash/unavailable). Informational
 # = ran fine but matched nothing / declined by design — NEVER counted as failure
 # (summing them would false-alarm on every legitimate empty recall; see :98).
-_RECALL_TRUE_FAILURE_REASONS: frozenset[str] = frozenset({
-    "disaster_timeout", "followup_timeout",
-})
 # exception-family reasons are dynamic ("unified_exception:<Type>", ...) → prefix-matched.
 # Each prefix is listed in FULL: startswith("unified_exception:") does NOT match
 # "inject_exception:Foo", so a new family needs its own entry here.
@@ -246,9 +241,6 @@ _RECALL_TRUE_FAILURE_PREFIXES: tuple[str, ...] = (
     "toplevel_exception:", "followup_exception:",
 )
 # INFORMATIONAL (NOT failures): "empty_with_keywords" (genuine no-match).
-_DDD_TRUE_FAILURE_REASONS: frozenset[str] = frozenset({
-    "declined:disaster_timeout",
-})
 _DDD_TRUE_FAILURE_PREFIXES: tuple[str, ...] = ("declined:exception:",)
 # NOT failures: "injected" (success), "declined:no_ddd_hits" (project has no DDD),
 # "declined:<signal>" (fail-closed no-active-project — by design).
@@ -278,8 +270,7 @@ _DDD_KNOWN_INFORMATIONAL_PREFIXES: tuple[str, ...] = ()
 
 
 def _is_recall_true_failure(reason: str) -> bool:
-    return (reason in _RECALL_TRUE_FAILURE_REASONS
-            or reason.startswith(_RECALL_TRUE_FAILURE_PREFIXES))
+    return reason.startswith(_RECALL_TRUE_FAILURE_PREFIXES)
 
 
 def _system_prompt_cache_to_pass(
@@ -348,8 +339,7 @@ def ddd_unclassified_reasons(snapshot: "dict[str, int] | None" = None) -> dict[s
 
 
 def _is_ddd_true_failure(outcome: str) -> bool:
-    return (outcome in _DDD_TRUE_FAILURE_REASONS
-            or outcome.startswith(_DDD_TRUE_FAILURE_PREFIXES))
+    return outcome.startswith(_DDD_TRUE_FAILURE_PREFIXES)
 
 
 def get_recall_degraded_snapshot() -> dict[str, int]:
@@ -980,7 +970,7 @@ def _flush_recall_usage(session_id: Optional[str]) -> None:
 def _unified_recall_body(
     query: str, active_project: Optional[tuple[Optional[str], str]] = None,
     prompt_text: str = "", exclude_session_id: Optional[str] = None,
-    deadline: Optional[float] = None, followup: bool = False,
+    followup: bool = False,
 ) -> tuple[str, Optional[list[dict]]]:
     """Returns (rendered_body_str, structured_hits | None).
 
@@ -1026,7 +1016,7 @@ def _unified_recall_body(
         # followed). They stay on demand (`impact`, `cognition find --in code`).
         non_ddd = tuple(d for d in DOMAINS if d not in ("ddd", "codeintel"))
         result = recall_all(query, project=project, domains=non_ddd,
-                            exclude_session_id=exclude_session_id, deadline=deadline,
+                            exclude_session_id=exclude_session_id,
                             prompt_text=prompt_text)
         # Relevance gate + "not already in the prompt" + size budget
         # (core/recall_filter.py): ranking alone never says "nothing relevant".
@@ -1126,22 +1116,15 @@ async def _maybe_inject_ddd(
     Until a project is found ``unit._ddd_injected`` stays False, so each later
     message tries again: signal-2 (the bound repo the session touched,
     ``repo_guidance.session_bound_project``) usually only exists after the
-    agent's first tool calls. Never raises; DISASTER-capped like the other legs.
+    agent's first tool calls. Never raises.
     """
     from core import executors, repo_guidance
 
     editor_fp = editor_context.get("file_path") if editor_context else None
     bound = _session_bound_project(unit)
     try:
-        project = await asyncio.wait_for(
-            executors.run_in("io", _resolve_active_project, editor_fp, user_message, bound),
-            timeout=_RECALL_DISASTER_TIMEOUT_S,
-        )
-    except asyncio.TimeoutError:
-        _record_ddd_inject("declined:disaster_timeout")
-        logger.error("active-project detection DISASTER TIMEOUT (>%.0fs) — no project",
-                     _RECALL_DISASTER_TIMEOUT_S)
-        project = (None, "detect_timeout")
+        project = await executors.run_in(
+            "io", _resolve_active_project, editor_fp, user_message, bound)
     except Exception as exc:  # noqa: BLE001 — detection must never break recall
         logger.warning("active-project detection failed (proceeding, no project): %s: %s",
                        type(exc).__name__, exc)
@@ -1154,16 +1137,9 @@ async def _maybe_inject_ddd(
             _record_ddd_inject(f"declined:{project[1]}")
         return
     try:
-        await asyncio.wait_for(
-            executors.run_in(
-                "io", _inject_ddd_for_active_project, options, user_message, project,
-                lambda block: _deliver_block(unit, block)),
-            timeout=_RECALL_DISASTER_TIMEOUT_S,
-        )
-    except asyncio.TimeoutError:
-        _record_ddd_inject("declined:disaster_timeout")
-        logger.error("DDD inject DISASTER TIMEOUT (>%.0fs) — proceeding without DDD",
-                     _RECALL_DISASTER_TIMEOUT_S)
+        await executors.run_in(
+            "io", _inject_ddd_for_active_project, options, user_message, project,
+            lambda block: _deliver_block(unit, block))
     except Exception as exc:  # noqa: BLE001 — additive leg must never break recall
         _record_ddd_inject(f"declined:exception:{type(exc).__name__}")
         logger.warning("DDD inject failed (proceeding without DDD): %s: %s",
@@ -1210,8 +1186,7 @@ async def _maybe_inject_contract(project: str, options: Any, unit: Any) -> None:
             if await current_pin(ctx):
                 return
         from core import executors
-        block = await asyncio.wait_for(executors.run_in("io", _contract_block, project),
-                                       timeout=_RECALL_DISASTER_TIMEOUT_S)
+        block = await executors.run_in("io", _contract_block, project)
         if not block:
             return
         _deliver_block(unit, "\n\n" + block + "\n")
@@ -1323,12 +1298,9 @@ async def _maybe_followup_recall(
                 + (getattr(unit, "_recall_history", "") or ""))
         project = getattr(unit, "_active_project", None) or (None, "no_signal")
         t0 = time.perf_counter()
-        body, _hits = await asyncio.wait_for(
-            executors.run_in("io", _unified_recall_body, keywords, project, seen,
-                             getattr(unit, "_app_session_id", None) or unit.session_id,
-                             time.monotonic() + _RECALL_DISASTER_TIMEOUT_S, True),
-            timeout=_RECALL_DISASTER_TIMEOUT_S,
-        )
+        body, _hits = await executors.run_in(
+            "io", _unified_recall_body, keywords, project, seen,
+            getattr(unit, "_app_session_id", None) or unit.session_id, True)
         ms = (time.perf_counter() - t0) * 1000.0
         from .injected_blocks import RECALL_HEADER, RECALL_HINT, RECALL_PROVENANCE
         block = f"{RECALL_HEADER}\n{RECALL_PROVENANCE}{body}{RECALL_HINT}"
@@ -1359,11 +1331,6 @@ async def _maybe_followup_recall(
                     "keywords=%s | %.0fms", unit._recall_followups, len(body),
                     keywords[:80], ms)
         return ms
-    except asyncio.TimeoutError:
-        _record_recall_degraded("followup_timeout")
-        logger.warning("follow-up recall timed out (>%.0fs); turn proceeds without it",
-                       _RECALL_DISASTER_TIMEOUT_S)
-        return None
     except Exception as exc:  # noqa: BLE001 -- recall must never reach the send path
         _record_recall_degraded(f"followup_exception:{type(exc).__name__}")
         logger.warning("follow-up recall failed (turn proceeds): %s: %s",
@@ -1454,14 +1421,11 @@ async def _maybe_inject_recall_inner(
     Guard rails:
       - Once-per-session flag on ``unit._recall_injected``
       - Channel sessions excluded (quick exchanges don't need deep recall)
-      - DISASTER timeout (``_RECALL_DISASTER_TIMEOUT_S``): bounds a recall code-HANG
-        only (bug / pathological query) — NOT a daily latency judge. The recall DB
-        connection uses a SHORTER busy_timeout so a sqlite lock can't out-hang the
-        cap (asyncio wait_for cannot cancel a to_thread C-hang — the cap would be
-        theater otherwise; run_4d06640b B3).
-      - LOUD on degradation (W5): timeout → logger.error + metric; an internal
-        failure inside _unified_recall_body → logger.warning + metric. NEVER silent —
-        silent empty recall is the exact dead-path class that hid for months.
+      - No timeout: slow is normal. The recall DB connection's busy_timeout bounds
+        the one real hang source, a sqlite lock.
+      - LOUD on degradation (W5): a failure inside _unified_recall_body →
+        logger.warning + metric. NEVER silent — silent empty recall is the exact
+        dead-path class that hid for months.
     """
     # Returns the recall-leg wall-clock (ms) IF recall actually RAN this turn, else
     # None. None means "no fresh recall this turn" — recall runs once per session
@@ -1536,22 +1500,18 @@ async def _maybe_inject_recall_inner(
 
     try:
         # C-full (run_ccd1b6c5): the UNIFIED recall path (one recall_all fan-out).
-        # keyword/FTS5-only; disaster cap only fires on a hang.
+        # keyword/FTS5-only.
         # The unified leg consumes the SHARED (project, signal) resolved once at the
         # top of this function (run_6ebf6479) — it no longer re-detects; that removes
         # the redundant iterdir AND the DDD-leg/unified-leg project-disagreement.
         # _unified_recall_body returns (body_str, structured_hits|None); structured
         # is additive for the TSCC panel (None on failure).
-        _unified_out = await asyncio.wait_for(
-            # 'io' pool, not the default one (run_c8ad52f8): FTS5/sqlite recall on
-            # the session-init hot path — must not compete for a default-pool worker
-            # with bulk work (which would starve the readiness sampler → false offline).
-            executors.run_in("io", _unified_recall_body, keywords, _active_project,
-                             _seen_text,
-                             getattr(unit, "_app_session_id", None) or unit.session_id,
-                             time.monotonic() + _RECALL_DISASTER_TIMEOUT_S),
-            timeout=_RECALL_DISASTER_TIMEOUT_S,
-        )
+        # 'io' pool, not the default one (run_c8ad52f8): FTS5/sqlite recall on
+        # the session-init hot path — must not compete for a default-pool worker
+        # with bulk work (which would starve the readiness sampler → false offline).
+        _unified_out = await executors.run_in(
+            "io", _unified_recall_body, keywords, _active_project, _seen_text,
+            getattr(unit, "_app_session_id", None) or unit.session_id)
         recalled, _structured_hits = _unified_out
         if recalled is None:
             # The unified path FAILED (already counted as unified_exception:* and
@@ -1652,7 +1612,7 @@ async def _maybe_inject_recall_inner(
             # only — invisible to any metric — so a recall path that systematically
             # whiffs on synonyms would degrade silently (the exact dead-path class
             # vector used to cover). The counter makes empty-with-keywords a tracked
-            # degradation signal, distinct from disaster_timeout / inject_exception.
+            # degradation signal, distinct from inject_exception.
             _record_recall_degraded("empty_with_keywords")
             # Inject an agentic re-search nudge (DoD6) so a keyword miss prompts the
             # agent to try synonyms itself rather than silently proceeding with zero
@@ -1686,29 +1646,6 @@ async def _maybe_inject_recall_inner(
                 "first-msg context: base=%d tok (no recall) | recall_leg=%.0fms",
                 keywords[:80], _base_tok, _recall_ms,
             )
-    except asyncio.TimeoutError:
-        # The leg (~0.3-0.5 s measured, cold or warm) did not finish within the
-        # cap. Every observed case (7, 2026-10-12..22) was process contention, not
-        # a hang: the event loop had stalled 3-4 s, prompt assembly took 6-18 s
-        # instead of ~1 s, and 20+ threads were busy (dashboard panel scans, cold
-        # resumes after a restart) -- the recall thread could not get the GIL.
-        # The leg's deadline makes the abandoned worker skip its remaining legs.
-        # LOUD and counted: the answer goes out without recall.
-        import threading as _threading
-        _record_recall_degraded("disaster_timeout")
-        try:
-            from core.recall_metrics import record_recall_metric
-            record_recall_metric(
-                "session_prompt", ("timeout",), _RECALL_DISASTER_TIMEOUT_S * 1000.0,
-                hit_count=0, degraded_reason="disaster_timeout")
-        except Exception:  # noqa: BLE001 — metric must never break recall
-            logger.debug("recall timeout metric failed", exc_info=True)
-        logger.error(
-            "RECALL TIMEOUT (>%.0fs): the recall leg did not finish -- usually CPU/GIL "
-            "contention in this process (threads=%d), not a hang; answer proceeds "
-            "WITHOUT recall. keywords=%s",
-            _RECALL_DISASTER_TIMEOUT_S, _threading.active_count(), keywords[:80],
-        )
     except Exception as exc:
         _record_recall_degraded(f"inject_exception:{type(exc).__name__}")
         logger.warning("Recall injection failed (proceeding without recall): %s: %s",
@@ -1718,7 +1655,7 @@ async def _maybe_inject_recall_inner(
     # keyword gate — Gate-2 HIGH fix). Latch keyword-recall's guard.
     unit._recall_injected = True
     # _recall_ms is the leg wall-clock when recall RAN this turn (success or
-    # empty-match); it stays None on the disaster-timeout / exception paths (no
+    # empty-match); it stays None on the exception path (no
     # meaningful leg time to attribute). The caller labels None as "recall=n/a".
     return _recall_ms
 

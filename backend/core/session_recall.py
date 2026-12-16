@@ -30,8 +30,7 @@ logger = logging.getLogger(__name__)
 # Upper bound on FTS rows fetched by search() (run_78bd708f). WITHOUT this, a broad
 # multi-word query OR-joins its terms and matches tens of thousands of rows in the
 # messages table (measured: 41K rows / 8.6s on a 284K-message DB), which are all
-# fetchall()-ed and grouped in Python — breaching the recall subsystem's 8s
-# disaster-timeout cap (RECALL DISASTER TIMEOUT). SQLite early-terminates the
+# fetchall()-ed and grouped in Python, so one recall took seconds. SQLite early-terminates the
 # `ORDER BY fts.rank LIMIT N` sort with a top-N heap, so this returns the GLOBAL
 # top-N-by-BM25-rank rows (verified: full[:N] == limited(N)). N=500 keeps the
 # rank-primary top sessions identical to the unbounded result on real queries

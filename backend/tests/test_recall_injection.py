@@ -275,33 +275,22 @@ class TestMaybeInjectRecall:
                 assert mock_unit._recall_injected is False, f"guard latched at turn {i}"
 
     @pytest.mark.asyncio
-    async def test_recall_disaster_timeout_bounds_a_hang(self, mock_unit, mock_options, monkeypatch):
-        """CORRECTNESS-FIRST (run_4d06640b): the DISASTER cap bounds a recall HANG
-        (not a daily latency judge). A recall that hangs past the cap must NOT block
-        the turn forever — it returns within ~cap, injects nothing, sets the guard.
-        (The OLD 400ms daily-timeout assertion was deleted — it encoded the
-        speed-first objective this pipeline reversed.)"""
+    async def test_a_slow_recall_is_waited_for(self, mock_unit, mock_options):
+        """Slow is normal (SOUL P4): no timeout drops a recall that takes its time."""
         from core import session_router as sr
 
-        # Tiny cap for the test; real cap is 8s.
-        monkeypatch.setattr(sr, "_RECALL_DISASTER_TIMEOUT_S", 0.1)
+        def slow(*args, **kwargs):
+            time.sleep(0.3)
+            return ("Recalled X slowly", None)
 
-        def hang(*args, **kwargs):
-            time.sleep(2)  # way past the 0.1s test cap
-            return ("This should never be injected", None)
-
-        with patch("core.session_router._unified_recall_body", side_effect=hang):
-            start = time.monotonic()
+        with patch("core.session_router._unified_recall_body", side_effect=slow):
             await sr._maybe_inject_recall(
                 user_message="Tell me about the architecture",
                 options=mock_options,
                 unit=mock_unit,
             )
-            elapsed = time.monotonic() - start
 
-        # Bounded by the disaster cap (+ thread overhead), not the 2s hang.
-        assert elapsed < 1.0, f"Disaster cap should have bounded the hang, took {elapsed:.1f}s"
-        assert "never be injected" not in _delivered(mock_unit)
+        assert "Recalled X slowly" in _delivered(mock_unit)
         assert mock_unit._recall_injected is True
 
     @pytest.mark.asyncio
@@ -497,36 +486,6 @@ class TestRecallLoudOnDegradation:
         o = MagicMock()
         o.system_prompt = "## Base"
         return o
-
-    @pytest.mark.asyncio
-    async def test_disaster_timeout_is_loud_not_silent(self, mock_unit, mock_options, monkeypatch):
-        """W5/AC3: if recall HANGS past the disaster cap, it must log at ERROR +
-        record a metric — NEVER silent. (The old path logged at debug and silently
-        returned empty — why recall was dead for months unnoticed.)"""
-        from core import session_router as sr
-
-        # Force a hang: the recall leg sleeps far past a tiny test cap.
-        monkeypatch.setattr(sr, "_RECALL_DISASTER_TIMEOUT_S", 0.05)
-        sr._recall_degraded_count.clear()
-
-        def _hang(*a, **k):
-            time.sleep(0.5)  # > 0.05s cap → triggers the disaster path
-            return ("should not arrive", None)
-
-        errors = []
-        monkeypatch.setattr(sr.logger, "error", lambda *a, **k: errors.append((a, k)))
-
-        with patch("core.session_router._unified_recall_body", side_effect=_hang):
-            await sr._maybe_inject_recall(
-                user_message="session lifecycle crash recovery resume",
-                options=mock_options, unit=mock_unit,
-            )
-
-        # LOUD: error logged + metric incremented; recall NOT injected (it hung).
-        assert errors, "disaster timeout did NOT log at ERROR — silent degradation regression"
-        assert sr._recall_degraded_count.get("disaster_timeout", 0) == 1
-        assert "should not arrive" not in _delivered(mock_unit)
-        assert mock_unit._recall_injected is True  # guard set, no retry-storm
 
 
 class TestKeywordOnlyOneTurn:

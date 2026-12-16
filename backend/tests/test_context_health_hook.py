@@ -395,30 +395,30 @@ class TestRecallDegradationReader:
     # AC1: getters read live counts
     def test_getters_snapshot_live_counts(self):
         import core.session_router as sr
-        sr._record_recall_degraded("disaster_timeout")
+        sr._record_recall_degraded("unified_exception:OSError")
         sr._record_ddd_inject("injected")
-        assert sr.get_recall_degraded_snapshot()["disaster_timeout"] == 1
+        assert sr.get_recall_degraded_snapshot()["unified_exception:OSError"] == 1
         assert sr.get_ddd_inject_snapshot()["injected"] == 1
 
     # AC4: getter returns a COPY (mutation doesn't leak into the live counter)
     def test_getter_returns_copy_not_live_ref(self):
         import core.session_router as sr
-        sr._record_recall_degraded("followup_timeout")
+        sr._record_recall_degraded("followup_exception:OSError")
         snap = sr.get_recall_degraded_snapshot()
-        snap["followup_timeout"] = 999
-        assert sr._recall_degraded_count["followup_timeout"] == 1  # live unchanged
+        snap["followup_exception:OSError"] = 999
+        assert sr._recall_degraded_count["followup_exception:OSError"] == 1  # live unchanged
 
     # AC2: true-failure aggregation excludes informational no-match keys
     def test_true_failure_excludes_informational(self):
         import core.session_router as sr
-        sr._record_recall_degraded("followup_timeout")       # failure
-        sr._record_recall_degraded("disaster_timeout")       # failure
+        sr._record_recall_degraded("followup_exception:OSError")     # failure (prefix)
+        sr._record_recall_degraded("inject_exception:KeyError")      # failure (prefix)
         sr._record_recall_degraded("unified_exception:ValueError")   # failure (prefix)
         sr._record_recall_degraded("empty_with_keywords")    # INFORMATIONAL
         sr._record_recall_degraded("budget_stopped")         # INFORMATIONAL
         assert sr.recall_true_failure_total() == 3  # only the 3 real failures
         # ddd side
-        sr._record_ddd_inject("declined:disaster_timeout")   # failure
+        sr._record_ddd_inject("declined:exception:KeyError") # failure (prefix)
         sr._record_ddd_inject("declined:exception:OSError")  # failure (prefix)
         sr._record_ddd_inject("declined:no_ddd_hits")        # by-design
         sr._record_ddd_inject("declined:multi_project")      # by-design (signal)
@@ -428,9 +428,9 @@ class TestRecallDegradationReader:
     # AC3: a true failure surfaces a finding; only-informational surfaces none
     def test_deep_check_finding_on_true_failure(self, hook):
         import core.session_router as sr
-        sr._record_recall_degraded("disaster_timeout")
+        sr._record_recall_degraded("unified_exception:OSError")
         findings = hook._check_recall_degradation()
-        assert any("RECALL DEGRADED" in f and "disaster_timeout" in f for f in findings)
+        assert any("RECALL DEGRADED" in f and "unified_exception:OSError" in f for f in findings)
 
     def test_no_finding_when_only_informational(self, hook):
         import core.session_router as sr
@@ -475,11 +475,11 @@ class TestRecallDegradationReader:
     def test_all_known_reasons_no_unclassified_line(self, hook):
         import core.session_router as sr
         # every string a current writer actually emits — none should be 'unclassified'
-        for r in ("followup_timeout", "disaster_timeout",
+        for r in ("followup_exception:OSError",
                   "inject_exception:OSError", "unified_exception:KeyError",
                   "empty_with_keywords", "budget_stopped"):
             sr._record_recall_degraded(r)
-        for o in ("injected", "declined:disaster_timeout", "declined:exception:X",
+        for o in ("injected", "declined:exception:X",
                   "declined:no_ddd_hits", "declined:no_projects",
                   "declined:ambiguous", "declined:no_signal"):
             sr._record_ddd_inject(o)
