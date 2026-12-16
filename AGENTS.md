@@ -94,7 +94,7 @@ background jobs run only in `daemon`/`hive`. Fixed port 18321 on all platforms.
 ```
 backend/
 ├── main.py                    # FastAPI entry, startup lifespan, health endpoint
-├── config.py                  # Settings from ~/.swarm-ai/config.json
+├── config.py                  # App paths, version, Bedrock model map; env Settings (config_settings.py)
 ├── core/                      # session management, prompt building, lifecycle, DDD, evolution
 │   ├── session_router.py      # Multi-session routing, dynamic slot management (1-4 tabs via RAM)
 │   ├── session_unit.py        # 5 states: COLD, IDLE, STREAMING, WAITING_INPUT, DEAD (flow: COLD→STREAMING→IDLE, STREAMING↔WAITING_INPUT)
