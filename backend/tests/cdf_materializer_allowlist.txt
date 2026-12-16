@@ -156,7 +156,6 @@ routers/workspace_api.py:create_file._create  # exempt: non-governed paths only:
 routers/workspace_api.py:delete_folder._delete  # exempt: non-governed paths only; a dir with governed descendants is refused by forbid_dir_op
 routers/workspace_api.py:put_workspace_file._write  # exempt: non-governed paths only; governed files go through apply_user_edit before this
 routers/workspace_api.py:rename_item._rename  # exempt: non-governed paths only; governed trees go through move_tree
-scripts/ddd_verbatim_sync.py:sync  # exempt: dev tool; re-copies product template files inside the repo
 scripts/eval_runner.py:eval_trajectory_capture  # exempt: via fixture_workspace: a temp fixture workspace
 scripts/eval_runner.py:generate_html_report  # exempt: eval HTML report
 scripts/eval_runner.py:write_run  # exempt: eval run under EvalHistory/
@@ -175,7 +174,6 @@ skills/s_loops-health/scripts/loops_health_check.py:SelfLoopsHealthEngine._recor
 skills/s_loops-health/scripts/loops_health_check.py:main  # exempt: loops health report output
 skills/s_pollinate/scripts/render_style_thumbnails.py:main  # exempt: style thumbnail output
 skills/s_project-manager/scripts/verify_ddd_complete.py:record_setup_state  # exempt: .artifacts/setup.json
-templates/ddd-skills/s_ddd-persist/scripts/locked_write.py:locked_field_modify  # exempt: runs only on hosts without SwarmAI; refuses when SWARM_BACKEND_BIN is set (CDF writes DDD docs there)
 templates/ddd-skills/s_ddd-persist/scripts/locked_write.py:locked_read_modify_write  # exempt: runs only on hosts without SwarmAI; refuses when SWARM_BACKEND_BIN is set (CDF writes DDD docs there)
 utils/file_lock.py:md_lock  # exempt: the .lock sidecar
 scripts/probe_ddd.py:_bootstrap_holds  # exempt: eval probe fixture in a temp workspace

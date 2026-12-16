@@ -7,7 +7,7 @@ knowledge it OWNs domain skills (④ Capabilities). This module builds a **cache
 manifest** of every mounted DDD's *domain* skills so the App can discover + apply
 them — WITHOUT re-scanning the filesystem on every session.
 
-Two layers (this module is the engine; the ops face lives in ``s_ddd-manager``):
+Two layers:
 - **Engine (this file)**: product-level — every SwarmAI user has it in the codebase.
 - **Manifest (data)**: per-workspace — ``<workspace>/.context/ddd_skill_registry.json``.
   A new user's is EMPTY unless a default DDD ships. Content = each DDD's DOMAIN
@@ -323,42 +323,3 @@ def read_manifest(workspace_root: Path, *, relpath: Path = MANIFEST_RELPATH, key
     # Defensive: only well-formed records with the required fields.
     return [r for r in records
             if isinstance(r, dict) and all(isinstance(r.get(f), str) for f in required_fields)]
-
-
-# ---------------------------------------------------------------------------
-# Ops face (list / refresh / inspect) — referenced by s_ddd-manager.
-# Read-only except `refresh`, which reuses build_manifest (no forked rebuild).
-# ---------------------------------------------------------------------------
-
-def _cli() -> None:  # pragma: no cover - thin CLI wrapper over tested functions
-    import argparse
-    import sys
-
-    p = argparse.ArgumentParser(prog="ddd_skill_registry",
-                                description="DDD skill registry ops (list/refresh/inspect)")
-    p.add_argument("cmd", choices=["list", "refresh", "inspect"])
-    p.add_argument("--workspace", required=True, help="SwarmWS workspace root")
-    p.add_argument("--skill", help="skill name (for inspect)")
-    a = p.parse_args()
-    ws = Path(a.workspace)
-
-    if a.cmd == "refresh":
-        recs = build_manifest(ws)
-        print(json.dumps({"refreshed": len(recs), "skills": [r["skill"] for r in recs]},
-                         indent=2, ensure_ascii=False))
-    elif a.cmd == "list":
-        recs = read_manifest(ws)
-        print(json.dumps(
-            [{"skill": r["skill"], "owner_ddd": r["owner_ddd"]} for r in recs],
-            indent=2, ensure_ascii=False))
-    elif a.cmd == "inspect":
-        recs = read_manifest(ws)
-        match = [r for r in recs if not a.skill or r["skill"] == a.skill]
-        if not match:
-            print(f"no domain skill found (skill={a.skill!r})", file=sys.stderr)
-            sys.exit(1)
-        print(json.dumps(match, indent=2, ensure_ascii=False))
-
-
-if __name__ == "__main__":  # pragma: no cover
-    _cli()
