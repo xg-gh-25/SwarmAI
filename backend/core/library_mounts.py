@@ -230,12 +230,14 @@ _DOCX_XML_MAX_BYTES = 30 * 1024 * 1024     # a docx's text part bigger than this
 _DOCUMENT_SECONDS = 60                     # a document not read within this is given up
 
 
-def _document_text(path: Path) -> str:
+def _document_text(path: Path) -> "str | None":
     """The text of a pptx, docx or pdf (``_read_document``), read in a short-lived
     process of its own: a mounted file is untrusted, and a parser that a hostile file
     keeps busy, crashes (a segfault) or blows up in memory then takes only that process
-    with it. One that does not answer within ``_DOCUMENT_SECONDS`` is killed. Any
-    failure is "no text" (""), logged, never an exception."""
+    with it. One that does not answer within ``_DOCUMENT_SECONDS`` is killed. A reader
+    that ended (a crash included) gives its text, "" for none; one that did not finish
+    (killed at the limit, or not started) gives None: not read, so the next sweep reads
+    it again. Logged, never an exception."""
     import subprocess
     from utils.backend_bin import py_command
     try:
@@ -243,11 +245,12 @@ def _document_text(path: Path) -> str:
                              stdin=subprocess.DEVNULL, capture_output=True,
                              timeout=_DOCUMENT_SECONDS, check=False)
     except subprocess.TimeoutExpired:
-        logger.warning("mount document %s: not read within %ss", path.name, _DOCUMENT_SECONDS)
-        return ""
+        logger.warning("mount document %s: not read within %ss (read again next sweep)",
+                       path.name, _DOCUMENT_SECONDS)
+        return None
     except OSError as exc:
         logger.warning("mount document %s: reader not started: %s", path.name, exc)
-        return ""
+        return None
     if out.returncode != 0:
         logger.warning("mount document %s: reader ended with %s", path.name, out.returncode)
         return ""
@@ -1233,12 +1236,19 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
                 if before.get("mtime") == stamp:
                     # read before and unchanged since: its chunks stand (None keeps
                     # them), or it gave no text (nothing to read again, a document that
-                    # timed out or crashed its reader included)
+                    # crashed its reader included)
                     documents[rel] = before
                     if before.get("text"):
                         yield rel, None
                     continue
-                text = _in_parts(_document_text(p))
+                got = _document_text(p)
+                if got is None:
+                    # not read (timed out, reader not started): not recorded, so the
+                    # next sweep reads it again; its earlier chunks, if any, stand
+                    if before.get("text"):
+                        yield rel, None
+                    continue
+                text = _in_parts(got)
                 documents[rel] = {"mtime": stamp, "text": bool(text.strip())}
                 yield rel, text
                 continue

@@ -296,7 +296,7 @@ def test_a_reader_that_does_not_answer_is_killed(tmp_path, monkeypatch):
     monkeypatch.setattr(bb, "py_command", lambda *a: [sys.executable, "-c", "import time; time.sleep(60)"])
     monkeypatch.setattr(lm, "_DOCUMENT_SECONDS", 1)
     t0 = _t.monotonic()
-    assert lm._document_text(tmp_path / "x.pdf") == ""
+    assert lm._document_text(tmp_path / "x.pdf") is None      # not read: read again next sweep
     assert _t.monotonic() - t0 < 10
 
 
@@ -336,6 +336,21 @@ def test_an_unchanged_document_is_not_read_again(tmp_path, monkeypatch):
     store._conn.execute("UPDATE library_mounts SET index_version = 1")
     lm.index_docs_mount(store, mid)                            # another version: all again
     assert sorted(read) == ["deck.pptx", "pics.pdf"]
+
+
+def test_a_document_that_was_not_read_is_read_again_next_sweep(tmp_path, monkeypatch):
+    """A reader killed at the time limit is not "no text": the document is not recorded,
+    so the next sweep reads it again although it is unchanged."""
+    d = tmp_path / "decks"; d.mkdir()
+    deck = _deck(d / "deck.pptx")
+    store, mid, vec = _index(tmp_path, monkeypatch, d)
+    read, answers = [], iter([None, _read_document(deck)])
+    monkeypatch.setattr(lm, "_document_text", lambda p: read.append(p.name) or next(answers))
+    lm.index_docs_mount(store, mid)
+    assert vec.execute("SELECT count(*) FROM knowledge_chunks").fetchone()[0] == 0
+    lm.index_docs_mount(store, mid)
+    assert read == ["deck.pptx", "deck.pptx"]
+    assert vec.execute("SELECT count(*) FROM knowledge_chunks").fetchone()[0] > 0
 
 
 def test_a_kept_file_without_chunks_is_not_counted_seen():
