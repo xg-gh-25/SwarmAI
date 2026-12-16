@@ -102,6 +102,38 @@ def test_a_ref_move_or_safe_op_is_not_a_discard(cmd):
 def test_amend_is_still_caught():
     assert _is_commit_amend("git add -A && git commit --amend --no-edit")
     assert _is_commit_amend("bash <<'EOF'\ngit commit --amend -m x\nEOF")
+    assert _is_commit_amend("python3 - <<'EOF'\nimport subprocess\n"
+                            "subprocess.run(['git', 'commit', '--amend', '--no-edit'])\nEOF")
+    assert _is_commit_amend("python3 -c \"import subprocess; "
+                            "subprocess.run(['git', 'commit', '--amend'])\"")
+    # a body that runs a shell or a command it does not show cannot be told: still caught
+    assert _is_commit_amend("python3 - <<'EOF'\nimport subprocess\n"
+                            "subprocess.run(cmd, shell=True)  # commit --amend\nEOF")
+    # a word the code computes may be the flag (review round 1)
+    assert _is_commit_amend("python3 -c \"import subprocess; A = '--amend'; "
+                            "subprocess.run(['git', 'commit', A, '--no-edit'])\"")
+    assert _is_commit_amend("python3 - <<'EOF'\nimport subprocess\nf = ['--amend']\n"
+                            "subprocess.run(['git', 'commit', *f])\nEOF")
+    # a computed subcommand, or a computed global option before it (review round 2)
+    assert _is_commit_amend("python3 - <<'EOF'\nimport subprocess\ncmd = 'commit'\n"
+                            "subprocess.run(['git', cmd, '--amend', '--no-edit'])\nEOF")
+    assert _is_commit_amend("python3 - <<'EOF'\nimport subprocess\no = '--no-pager'\n"
+                            "subprocess.run(['git', o, 'commit', '--amend'])\nEOF")
+
+
+@pytest.mark.parametrize("cmd", [
+    # a python edit script whose text names the flag (the sampled false deny)
+    "python3 - <<'EOF'\nimport os\np = 'AGENTS.md'\ns = open(p).read()\n"
+    "s = s.replace('never git commit --amend', 'never amend')\nopen(p, 'w').write(s)\nEOF",
+    "python3 -c \"import os; print('git commit --amend is refused')\"",
+    # a computed message or directory is an option's value, never the flag
+    "python3 - <<'EOF'\nimport subprocess\n# never --amend here\nmsg = 'x'\n"
+    "subprocess.run(['git', '-C', repo, 'commit', '-m', msg])\nEOF",
+    "python3 - <<'EOF'\nimport subprocess  # no --amend\n"
+    "subprocess.run(f'git commit --message={msg} -- {path}', shell=True)\nEOF",
+])
+def test_python_that_only_names_an_amend_is_not_one(cmd):
+    assert not _is_commit_amend(cmd)
 
 
 def test_the_directory_of_each_discard_is_followed(tmp_path):

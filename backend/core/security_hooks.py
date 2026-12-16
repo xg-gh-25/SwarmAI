@@ -1939,9 +1939,11 @@ def _segment_is_commit_amend(seg: list[str]) -> bool:
 
 def _is_commit_amend(command: str) -> bool:
     """Is any segment of *command* a ``git commit --amend``? Same tokenizing and
-    heredoc rule as ``_discards_work``; unparseable input naming ``commit`` and
-    ``--amend`` → True."""
-    return _judge_with_bodies(command, _segment_is_commit_amend, _AMEND_SIG_RE, 0)
+    heredoc rule as ``_discards_work``: a Python body (and ``python -c CODE``) counts
+    only by the git calls it makes (_body_amends); unparseable input naming ``commit``
+    and ``--amend`` → True."""
+    return _judge_with_bodies(command, _segment_is_commit_amend, _AMEND_SIG_RE, 0,
+                              _body_amends)
 
 
 # Fail-closed text signature for a discard (unparseable input, interpreter bodies).
@@ -1966,6 +1968,9 @@ _SCRIPT_RETARGET_RE = re.compile(r"\bcwd\s*=|\bchdir\b|" + _PY_Q + r"-C" + _PY_Q
 # The discard check runs `git status` per repo (2.5 s cap each, shared_checkout).
 _DISCARD_CHECK_TIMEOUT = 6.0
 _AMEND_SIG_RE = re.compile(r"\bcommit\b.*--amend\b", re.S)
+# a python body: both words in either order (the code may set the flag before it names
+# commit); anchored, so a body without them costs one linear scan
+_PY_AMEND_SIG_RE = re.compile(r"\A(?=.*\bcommit\b)(?=.*--amend\b)", re.S)
 _STDIN_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 # Script operands that are stdin itself.
 _STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
@@ -2215,12 +2220,13 @@ def _py_argv_line(node) -> "str | None":
 
 
 @functools.lru_cache(maxsize=32)
-def _python_discards(code: str) -> "bool | None":
-    """Does Python *code* run a git discard? Only a call git would run counts: an argv
-    list / tuple literal (anywhere) whose shell line _discards_work judges a discard, or
-    a string / f-string handed to a process call (_PY_PROCESS_CALLS by its last name, or
-    a name imported as one) whose text _discards_work judges a discard. Prose in other
-    string literals and in comments is data. False only when every call is visible and
+def _python_runs(code: str, judge) -> "bool | None":
+    """Does Python *code* run a command *judge* (a shell-line predicate:
+    _discards_work, _is_commit_amend) holds for? Only a call git would run counts: an
+    argv list / tuple literal (anywhere) whose shell line *judge* holds for, or a string
+    / f-string handed to a process call (_PY_PROCESS_CALLS by its last name, or a name
+    imported as one) whose text *judge* holds for. Prose in other string literals and in
+    comments is data. False only when every call is visible and
     known: a process call with a literal command, a callee of _PY_DATA_CALLS, or a
     function / class the code defines (allowlist). None (cannot tell, the caller keeps
     its signature rule) otherwise: a process call runs a shell, an interpreter or a path
@@ -2263,7 +2269,7 @@ def _python_discards(code: str) -> "bool | None":
     unknown = False
     for node in nodes:
         line = _py_argv_line(node)
-        if line is not None and "git" in line and _discards_work(line):
+        if line is not None and "git" in line and judge(line):
             return True
         if not isinstance(node, ast.Call):
             continue
@@ -2277,7 +2283,7 @@ def _python_discards(code: str) -> "bool | None":
             words = [_py_text(a) for a in node.args[1 if fn.startswith("exec") else 2:]]
             if not words or any(w is None for w in words):
                 unknown = True
-            elif _discards_work(" ".join(shlex.quote(w) for w in words)):
+            elif judge(" ".join(shlex.quote(w) for w in words)):
                 return True
             continue
         exprs = node.args[:1] + [k.value for k in node.keywords
@@ -2290,7 +2296,7 @@ def _python_discards(code: str) -> "bool | None":
             if line is None:
                 unknown = True     # a variable, a call, a list not starting with a literal
                 continue
-            if "git" in line and _discards_work(line):
+            if "git" in line and judge(line):
                 return True
             if _py_runs_a_script(line):
                 unknown = True     # a shell or interpreter reading stdin / a file, or a path
@@ -2315,23 +2321,82 @@ def _py_runs_a_script(line: str) -> bool:
         or bool(_PY_SCRIPT_RUNNERS_RE.match(os.path.basename(prog)))
 
 
-def _body_discards(kind: str, body: str) -> bool:
-    """Does a script body an interpreter runs (kind 'python' / 'code') discard work?
-    Python: only when the code can execute something, the call-shape signature
-    (_DISCARD_SIG_RE) is in it, and the parsed code makes such a git call
-    (_python_discards); when the code cannot be told, the signature alone. So a body
-    without the signature is never a discard (and is not parsed); for a body with it,
-    only a parse that shows no git call clears it (measured: a 38 KB edit script that
-    matches costs about 22 ms more to judge, once per gate call: the parse is cached).
-    Other interpreters: the signature."""
-    if not _DISCARD_SIG_RE.search(body):
+def _body_runs(kind: str, body: str, sig_re, judge) -> bool:
+    """Does a script body an interpreter runs (kind 'python' / 'code') run a command
+    *judge* holds for? Python: only when the code can execute something, the call-shape
+    signature *sig_re* is in it, and the parsed code makes such a git call
+    (_python_runs); when the code cannot be told, the signature alone. So a body
+    without the signature never holds it (and is not parsed); for a body with it, only
+    a parse that shows no such git call clears it (measured: a 38 KB edit script that
+    matches costs about 22 ms more to judge, once per body and judge: _python_runs is
+    cached). Other interpreters: the signature."""
+    if not sig_re.search(body):
         return False
     if kind != "python":
         return True
     if not _code_can_execute(body):
         return False
-    verdict = _python_discards(body)
+    verdict = _python_runs(body, judge)
     return True if verdict is None else verdict
+
+
+def _body_discards(kind: str, body: str) -> bool:
+    """Does a script body an interpreter runs discard work? (_body_runs)"""
+    return _body_runs(kind, body, _DISCARD_SIG_RE, _discards_work)
+
+
+# git's global options and ``commit``'s options that take the next word as their value:
+# a computed word there is a path, a config pair, a message, never the --amend flag
+_GIT_GLOBAL_VALUE_OPTS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                                    "--exec-path", "--config-env"})
+_COMMIT_VALUE_OPTS = frozenset({"-m", "--message", "-F", "--file", "-C", "--reuse-message",
+                                "-c", "--reedit-message", "--author", "--date", "--fixup",
+                                "--squash", "-t", "--template", "--cleanup", "--trailer",
+                                "--pathspec-from-file"})
+
+
+def _py_line_amends(line: str) -> bool:
+    """_is_commit_amend for a command line python code makes: a word the code computes
+    (``$_X``: a variable, a call, a ``*`` splat) may be ``--amend`` where git reads an
+    option or the subcommand: before the subcommand (unless it is a global option's
+    value), or among ``commit``'s options before ``--`` (unless it is an option's value).
+    Only reached for a body whose text names ``commit`` and ``--amend`` (_body_runs)."""
+    if _is_commit_amend(line):
+        return True
+    for seg in _gate_shell_segments(line) or []:
+        prog = _unwrap_program(seg)
+        if not prog or os.path.basename(prog[0]) != "git":
+            continue
+        i = 1
+        while i < len(prog):
+            word = prog[i]
+            if _PY_UNKNOWN_WORD in word:
+                return True                 # a computed global option or subcommand
+            if word in _GIT_GLOBAL_VALUE_OPTS:
+                i += 2
+            elif word.startswith("-"):
+                i += 1
+            else:
+                break
+        if i >= len(prog) or prog[i] != "commit":
+            continue
+        i += 1
+        while i < len(prog) and prog[i] != "--":
+            word = prog[i]
+            if word in _COMMIT_VALUE_OPTS:
+                i += 2
+                continue
+            if _PY_UNKNOWN_WORD in word and not (word.startswith("--") and "=" in word):
+                return True
+            i += 1
+    return False
+
+
+def _body_amends(kind: str, body: str) -> bool:
+    """Does a script body an interpreter runs make a ``git commit --amend``? A python
+    edit script whose text only names ``--amend`` makes none. (_body_runs)"""
+    sig = _PY_AMEND_SIG_RE if kind == "python" else _AMEND_SIG_RE
+    return _body_runs(kind, body, sig, _py_line_amends)
 
 
 def _nested_command_lines(command: str, segments: "list[list[str]]") -> list[str]:
