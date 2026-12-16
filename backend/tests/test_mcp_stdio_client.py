@@ -352,3 +352,35 @@ async def test_close_waits_for_a_stop_in_the_background(make_client):
             await asyncio.wait_for(client.call_tool("hang_ignoring_term", {}), 0.3)
         await client.close()
         assert proc.returncode is not None
+
+
+async def test_the_start_lock_is_never_left_held_when_a_timed_wait_ends(make_client):
+    """A timed wait for the start lock that ends (timeout or cancellation) in the moment the
+    lock frees never leaves it held: the next call still starts the server."""
+    client = make_client()
+    for _ in range(50):
+        await client._lock.acquire()
+        waiter = asyncio.ensure_future(client._acquire_within(0.01))
+        await asyncio.sleep(0.005)
+        client._lock.release()
+        got = await waiter
+        if got:
+            client._lock.release()
+        assert not client._lock.locked()
+    # a cancelled caller
+    await client._lock.acquire()
+    waiter = asyncio.ensure_future(client._acquire_within(5))
+    await asyncio.sleep(0)
+    client._lock.release()
+    waiter.cancel()
+    try:
+        got = await waiter
+    except asyncio.CancelledError:
+        got = False
+    if got:
+        client._lock.release()
+    assert not client._lock.locked()
+    try:
+        assert await client.call_tool("echo", {}, timeout=20) is not None
+    finally:
+        await client.close()

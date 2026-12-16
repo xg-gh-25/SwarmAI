@@ -484,12 +484,9 @@ class McpStdioClient:
         end = None if timeout is None else asyncio.get_running_loop().time() + timeout
         if end is None:
             await self._lock.acquire()
-        else:
-            try:
-                await asyncio.wait_for(self._lock.acquire(), max(self._left(end), 0.001))
-            except asyncio.TimeoutError:
-                raise McpNotSent(f"{self._name}: another call's start of the server did not end "
-                                 f"within {timeout:.1f}s") from None
+        elif not await self._acquire_within(max(self._left(end), 0.001)):
+            raise McpNotSent(f"{self._name}: another call's start of the server did not end "
+                             f"within {timeout:.1f}s")
         try:
             conn = self._conn
             if conn is not None and conn.alive and self._initialized:
@@ -528,6 +525,33 @@ class McpStdioClient:
             return conn
         finally:
             self._lock.release()
+
+    async def _acquire_within(self, seconds: float) -> bool:
+        """Take the start lock within *seconds*; False when it was not free in time. Never
+        leaves the lock held by nobody: ``wait_for(lock.acquire())`` can time out (or be
+        cancelled) in the same moment the acquire succeeds, and that lock is then never
+        released. Here the acquire is its own task: on a timeout or a cancellation of the
+        caller it is cancelled and awaited, and a lock it took at the last moment is
+        released before returning or re-raising."""
+        acquire = asyncio.ensure_future(self._lock.acquire())
+
+        async def drop() -> None:
+            acquire.cancel()
+            try:
+                await acquire
+            except asyncio.CancelledError:
+                return
+            self._lock.release()          # taken at the last moment: given back
+
+        try:
+            done, _ = await asyncio.wait({acquire}, timeout=seconds)
+        except asyncio.CancelledError:
+            await asyncio.shield(drop())
+            raise
+        if acquire in done:
+            return True
+        await drop()
+        return False
 
     async def close(self) -> None:
         """Terminate the server. The client can be used again afterwards."""
