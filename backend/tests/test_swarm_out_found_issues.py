@@ -346,11 +346,10 @@ def test_the_landing_message_has_the_summary_and_files_and_no_hive_text():
     assert "hive: fix get\n\nFiles:" in hive_return.landing_message("fix get", "h1", DID, "r", files, [], None)
 
 
-def test_a_summary_too_long_or_with_control_characters_is_refused_not_cut():
+def test_a_summary_with_control_characters_is_refused_a_long_one_taken_whole():
     from core import hive_return
     assert hive_return._summary("  a  \n b ") == "a\n b"
-    with pytest.raises(hive_return.ReturnError, match="at most"):
-        hive_return._summary("x" * (hive_return.SUMMARY_MAX + 1))
+    assert hive_return._summary("x" * 6000) == "x" * 6000
     for bad in ("a\x1b[2Jb", "a\u202eb", "a\u200bb", "a\x7fb"):
         with pytest.raises(hive_return.ReturnError, match="control or invisible"):
             hive_return._summary(bad)

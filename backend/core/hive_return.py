@@ -1313,10 +1313,6 @@ def file_versions(dispatch_id: str, url: str, path: str) -> dict[str, Any]:
             "binary": binary, "too_large": too_large}
 
 
-#: the longest landing summary taken (refused past it, never cut)
-SUMMARY_MAX = 4000
-
-
 def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: list,
                     protected: list, summary: Optional[str], mapped: Optional[dict] = None,
                     reviewed: Optional[list] = None, attribution: bool = True) -> str:
@@ -1373,8 +1369,6 @@ def _summary(summary: Optional[str]) -> Optional[str]:
     if summary is None:
         return None
     text = "\n".join(line.rstrip() for line in str(summary).strip().splitlines())
-    if len(text) > SUMMARY_MAX:
-        raise ReturnError(f"the landing summary is {len(text)} characters; at most {SUMMARY_MAX}")
     if _BAD_CHARS.search(text.replace("\n", "").replace("\t", "")):
         # the same set refused in a path: control, zero-width and direction characters
         raise ReturnError("the landing summary has control or invisible characters")
@@ -1507,7 +1501,6 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
 
 #: a commit id the agent names: hex only, so git never reads it as an option or a ref name
 _COMMIT_ID_RE = re.compile(r"[0-9a-f]{7,64}")
-MAX_HAND_COMMITS = 50
 _SHOWN = 10
 #: a dropped path scoped to one repository: ``<url>::<path>``
 _SCOPE = "::"
@@ -1675,8 +1668,6 @@ def verify_hand_landing(states: list[dict], commits: list[str], dropped: list[st
             wanted.append(c)
     if not wanted:
         raise ReturnError("name the commit(s) that landed the run's change on the branch (--commit)")
-    if len(wanted) > MAX_HAND_COMMITS:
-        raise ReturnError(f"name at most {MAX_HAND_COMMITS} commits")
     if not states:
         raise ReturnError("no repository of this run waits to land")
     returned = [_changed(Path(s["repo"]), s["base"], s["tip"]) for s in states]
