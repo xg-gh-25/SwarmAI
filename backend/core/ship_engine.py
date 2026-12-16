@@ -161,7 +161,8 @@ a pass applies them (no model decides any of them):
   to command delivery during a pass is never pushed by it: ``delivery_changed``). In
   order, and any step that fails sends nothing further, records ``delivery_failed`` with
   the step and why (``ship[<b>].delivery``, and ``pending_delivery[<b>]``, which no later
-  pass overwrites) and raises one Needs You item for the landings' owners
+  pass overwrites; a pass that finds its tip on origin, delivered some other way, drops
+  it) and raises one Needs You item for the landings' owners
   (core/attention_authority ``_collect_ship_deliveries``); the automatic pass does not
   run the commands again on the same origin and tip, whatever passes ran in between;
   ``ship now`` does:
@@ -1134,6 +1135,11 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         facts.update(outcome="no_remote_branch", why=f"origin has no branch {branch}")
         return _done(real, branch, facts)
     facts["origin"] = origin
+    stopped = (ship_ledger.load(real).get("pending_delivery") or {}).get(branch)
+    if isinstance(stopped, dict) and isinstance(stopped.get("tip"), str) and stopped["tip"] \
+            and _ancestor(real, stopped["tip"], origin):
+        # the stopped delivery's tip reached origin another way: nothing is left to deliver
+        ship_ledger.clear_delivery_failure(real, branch, stopped["tip"])
     if origin == local:
         facts.update(outcome="up_to_date")
         return _done(real, branch, facts)

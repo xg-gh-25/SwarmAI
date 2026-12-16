@@ -938,7 +938,8 @@ def record_delivery_failure(repo: "str | Path", branch: str, failure: dict) -> d
     """A command delivery SHIP stopped (core/ship_engine ``_command_delivery``): kept as
     ``pending_delivery[branch]`` (its origin, tip, step, why, the review it made if the
     deliver command ran, the landings, a fingerprint) until a delivery of the branch is
-    accepted (``record_delivery``) or another one stops. Its own field, not the last pass's
+    accepted (``record_delivery``), another one stops, or its tip is on origin
+    (``clear_delivery_failure``). Its own field, not the last pass's
     facts, which any later pass overwrites (a failed fetch, a hold): the engine reads it so
     the commands are not run again on the same origin and tip, and the Needs You item reads
     it too."""
@@ -950,6 +951,19 @@ def record_delivery_failure(repo: "str | Path", branch: str, failure: dict) -> d
         if {k: v for k, v in old.items() if k != "at"} != failure:
             pending[branch] = {**failure, "at": _now()}
         return led
+
+
+def clear_delivery_failure(repo: "str | Path", branch: str, tip: str) -> bool:
+    """Drop ``pending_delivery[branch]`` when it names *tip*: a stopped delivery whose tip
+    reached origin some other way (its review merged by hand, another delivery) has
+    nothing left to deliver (core/ship_engine ``_pass_locked``). True when one went."""
+    _check_branch(branch)
+    with _update(repo) as led:
+        pending = led.get("pending_delivery") or {}
+        if (pending.get(branch) or {}).get("tip") != tip:
+            return False
+        pending.pop(branch, None)
+        return True
 
 
 def count(repo: "str | Path", landing_id: str, kind: str, add: int = 1) -> int:

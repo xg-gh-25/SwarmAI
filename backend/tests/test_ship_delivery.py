@@ -696,3 +696,32 @@ def test_nothing_read_from_the_ledger_reaches_the_commands(repo, fake):
     assert d["previous"] is None and d["args"] == [d["desc_path"], d["range"]]
     assert [r["ref"] for r in st["readbacks"]] == ["review-1", "review-2"]
     assert "other-review" not in json.dumps(st)
+
+
+def test_a_stopped_delivery_whose_tip_reached_origin_another_way_is_dropped(repo, fake):
+    """The landed commits reached origin some other way (the review merged by hand, a push
+    from elsewhere): nothing is left to deliver, so the next pass drops the stopped
+    delivery and its Needs You item goes; the commands are not run again."""
+    _command(repo, fake)
+    tip = _land(repo, "one")
+    fake.mode("draft")
+    assert _pass(repo)["outcome"] == "delivery_failed"
+    assert len(_items()) == 1
+    _g(repo, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+    assert _origin(repo) == tip
+    f = _pass(repo)
+    assert f["outcome"] == "up_to_date", f
+    assert "main" not in (ship_ledger.load(repo).get("pending_delivery") or {})
+    assert _items() == []
+    assert len(fake.state()["delivers"]) == 1
+
+
+def test_a_stopped_delivery_stays_while_origin_moved_without_its_tip(repo, fake):
+    _command(repo, fake)
+    _land(repo, "one")
+    fake.mode("draft")
+    assert _pass(repo)["outcome"] == "delivery_failed"
+    _push_elsewhere(repo, "x", {"x.txt": "x\n"})
+    _pass(repo)
+    assert "main" in (ship_ledger.load(repo).get("pending_delivery") or {})
+    assert len(_items()) == 1
