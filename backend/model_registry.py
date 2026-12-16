@@ -119,13 +119,9 @@ LARGE_CONTEXT_WINDOW: int = 1_000_000
 # a custom-ARN deployment report `warn` at 150K tokens. Only the haiku/gen-3
 # case is intentionally lowered here.
 #
-# ⚠️ FLOOR: this value must stay >= context_directory_loader.THRESHOLD_USE_L1
-# (64_000). A window below that threshold routes the session onto the L0
-# compact-cache path, so a too-small default would silently send those models
-# down a different prompt-assembly branch. 200_000 also matches what the sibling
-# modules (compaction_guard, retry_manager, context_injector) already used as
-# their own conservative default, so the duplicate literals collapse onto it
-# without changing their values.
+# 200_000 also matches what the sibling modules (compaction_guard, retry_manager,
+# context_injector) already used as their own conservative default, so the
+# duplicate literals collapse onto it without changing their values.
 DEFAULT_CONTEXT_WINDOW: int = 200_000
 
 # The self-eval judge model.

@@ -382,15 +382,10 @@ class TestComputeTokenBudget:
         loader = self._make_loader(tmp_dirs)
         assert loader.compute_token_budget(199_999) == DEFAULT_TOKEN_BUDGET
 
-    def test_small_model_below_64k(self, tmp_dirs):
-        """<64K → instance token_budget (self.token_budget)."""
+    def test_a_small_window_gets_the_default_budget(self, tmp_dirs):
+        """There is no small-window path: below 200K is DEFAULT_TOKEN_BUDGET."""
         loader = self._make_loader(tmp_dirs, token_budget=15_000)
-        assert loader.compute_token_budget(32_000) == 15_000
-
-    def test_small_model_63999(self, tmp_dirs):
-        """Just below 64K boundary → instance token_budget."""
-        loader = self._make_loader(tmp_dirs, token_budget=20_000)
-        assert loader.compute_token_budget(63_999) == 20_000
+        assert loader.compute_token_budget(32_000) == DEFAULT_TOKEN_BUDGET
 
     def test_none_falls_back_to_default(self, tmp_dirs):
         """None model_context_window → DEFAULT_TOKEN_BUDGET."""

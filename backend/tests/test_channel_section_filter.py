@@ -17,7 +17,6 @@ from core.context_directory_loader import (
     CHANNEL_LIGHT_EXCLUDE,
     GROUP_CHANNEL_EXCLUDE,
     SYSTEM_APPENDIX_NOTICE,
-    THRESHOLD_USE_L1,
     ContextDirectoryLoader,
     channel_sections,
 )
@@ -141,15 +140,6 @@ def test_nonowner_without_a_pair_has_no_steering_section(tmp_path):
     for secret in SECRETS:
         assert secret not in prompt
     assert "You are SwarmAI." in prompt
-
-
-def test_nonowner_small_model_l0_path_is_filtered(tmp_path):
-    loader = ContextDirectoryLoader(context_dir=_ctx(tmp_path))
-    prompt = loader.load_all(model_context_window=THRESHOLD_USE_L1 - 1,
-                             exclude_filenames=set(GROUP_CHANNEL_EXCLUDE))
-    assert "RULE6-BODY" in prompt
-    for secret in SECRETS:
-        assert secret not in prompt
 
 
 def test_private_files_stay_excluded_and_shared_files_stay_whole(tmp_path):

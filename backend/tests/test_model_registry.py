@@ -27,7 +27,6 @@ import pytest
 import model_registry as reg
 from config import get_bedrock_model_id
 from core.app_config_manager import DEFAULT_CONFIG
-from core.context_directory_loader import THRESHOLD_USE_L1
 from core.prompt_builder import PromptBuilder
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -264,18 +263,6 @@ class TestWindowFamilyAgreement:
     overflowed.
     """
 
-    MODELS = [
-        "claude-opus-5", "claude-opus-4-8", "claude-opus-4-6", "claude-sonnet-4-6",
-        "claude-sonnet-4-20250514", "claude-haiku-3", "claude-haiku-4-5",
-        "gpt-4",
-        "us.anthropic.claude-opus-5", "us.anthropic.claude-opus-4-6-v1",
-    ]
-    # Falsy inputs are EXCLUDED from the contradiction matrix on purpose: they
-    # mean "not resolved yet" and stand in for the flagship, so the family
-    # predicate (which correctly answers False for an empty string) is not the
-    # right comparison. They get their own tests below.
-    UNRESOLVED = [None, ""]
-
     # NOTE: the contradiction matrix lives in
     # TestAdversarialRegressions::test_window_and_predicate_NEVER_disagree,
     # which covers ALL inputs (including the falsy ones this class used to
@@ -284,19 +271,6 @@ class TestWindowFamilyAgreement:
     # every input, which contradicted that split — two locks disagreeing about
     # the same invariant is worse than one, so it was removed rather than
     # weakened.
-
-    @pytest.mark.parametrize("model", MODELS + UNRESOLVED)
-    def test_window_respects_the_l0_routing_floor(self, model):
-        """Teeth: lowering DEFAULT_CONTEXT_WINDOW below 64K turns this RED.
-
-        context_directory_loader routes model_context_window < THRESHOLD_USE_L1
-        onto the L0 compact-cache branch, so a too-small default would silently
-        send every unrecognized model down a different assembly path.
-        """
-        assert PromptBuilder.get_model_context_window(model) >= THRESHOLD_USE_L1
-
-    def test_registry_default_is_above_the_floor(self):
-        assert reg.DEFAULT_CONTEXT_WINDOW >= THRESHOLD_USE_L1
 
     def test_large_models_get_the_large_window(self):
         assert PromptBuilder.get_model_context_window(reg.FLAGSHIP_MODEL) == reg.LARGE_CONTEXT_WINDOW

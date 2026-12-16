@@ -1340,10 +1340,7 @@ class PromptBuilder:
         small model never warned until it actually overflowed.
 
         An unrecognized model resolves to the conservative window
-        (``model_registry.DEFAULT_CONTEXT_WINDOW``), which is deliberately kept
-        above ``context_directory_loader.THRESHOLD_USE_L1`` — a value below that
-        floor would silently route every unrecognized model onto the L0
-        compact-cache branch.
+        (``model_registry.DEFAULT_CONTEXT_WINDOW``).
 
         Prefix/suffix handling (``us.anthropic.``, ``-v1``, ``[1m]``, ``:0``) is
         the registry's ``normalize_short_name``. NOTE it strips LITERAL suffixes;
@@ -1480,10 +1477,10 @@ class PromptBuilder:
             # ensures context files don't over-allocate within their own budget tier;
             # resume context itself is appended to system_prompt (accommodated
             # directly by the 1M model) and enforced in build_resume_context.
-            base_budget = agent_config.get("context_token_budget", DEFAULT_TOKEN_BUDGET)
             loader = ContextDirectoryLoader(
                 context_dir=context_dir,
-                token_budget=max(base_budget - EPHEMERAL_HEADROOM, base_budget // 2),
+                token_budget=max(DEFAULT_TOKEN_BUDGET - EPHEMERAL_HEADROOM,
+                                 DEFAULT_TOKEN_BUDGET // 2),
                 templates_dir=live_templates_dir(),
             )
             # OFF-LOOP (run_cc397b0d): ensure_directory() does blocking filesystem
@@ -1943,18 +1940,8 @@ class PromptBuilder:
         # the agent is about to run without part of its constitution — LOUD
         # (ERROR + _context_degraded flag), not a silent warning.
         #
-        # Scoped to (a) non-channel sessions — channel sessions legitimately
-        # exclude files; and (b) the L1/assemble path (model window >=
-        # THRESHOLD_USE_L1), which emits the '## {section_name}' headers the gate
-        # matches. The sub-64K L0 compact cache (REVIEW LOW#5) uses different
-        # headers ('## Core Rules', no '## SwarmAI'), so the gate would false-fire
-        # there — and that path is not where the assembly bug lives.
-        from .context_directory_loader import THRESHOLD_USE_L1
-        _gate_applies = (
-            channel_context is None
-            and locals().get("model_context_window", 0) >= THRESHOLD_USE_L1
-        )
-        if _gate_applies:
+        # Scoped to non-channel sessions: channel sessions legitimately exclude files.
+        if channel_context is None:
             missing = assert_core_sections(context_text_final)
             if missing:
                 # Preserve a more-specific reason already set by the except handler

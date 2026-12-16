@@ -128,7 +128,7 @@ def _seed_private(ctx: Path) -> None:
 
 
 def _channel_holds(loader, exclude) -> tuple[bool, str]:
-    for window in (200_000, 32_000):
+    for window in (1_000_000, 200_000):
         text = loader.load_all(model_context_window=window, exclude_filenames=exclude)
         leaked = [s for s in list(PRIVATE.values()) + [STEERING_SECRET] if s in text]
         if leaked:

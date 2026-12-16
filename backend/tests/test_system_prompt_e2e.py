@@ -652,25 +652,6 @@ class TestE2EGroupChannel:
         assert "Secret personal decision" not in prompt
         assert "project pivot" not in prompt
 
-    def test_nonowner_excludes_private_on_small_model_L0_path(self, workspace):
-        """L0 cache path (sub-64K model) must ALSO honor the private-lane
-        exclusion — Gate-2 adversarial HIGH (run_20bd4a7b): load_all previously
-        routed to _load_l0 BEFORE applying exclude_filenames, so a non-owner
-        session on a small-window model got the full context (fail-OPEN). This
-        drives model_context_window < THRESHOLD_USE_L1 (64K) for a non-owner DM
-        and asserts MEMORY.md still does not leak."""
-        nonowner = {
-            "channel_type": "slack", "channel_id": "ch_1", "chat_id": "c_1",
-            "is_group": False, "is_owner": False,
-        }
-        prompt, _ = _simulate_build(
-            workspace, channel_context=nonowner, model_context_window=30_000
-        )
-        assert "Secret personal decision" not in prompt, (
-            "MEMORY.md leaked via the L0 (small-model) cache path"
-        )
-        assert "project pivot" not in prompt
-
     def test_slack_group_channel_type_in_metadata(self, workspace):
         """Channel type appears in runtime metadata for group."""
         prompt, _ = _simulate_build(

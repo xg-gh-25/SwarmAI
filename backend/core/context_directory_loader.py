@@ -2,7 +2,7 @@
 
 Reads markdown files from ``~/.swarm-ai/.context/`` and assembles them into
 the system prompt with priority-based ordering, token budget enforcement,
-and L0/L1 compaction support.
+and an L1 cache of the assembled text.
 
 This module replaces the scattered context injection system with a single
 centralized directory.  It is responsible for:
@@ -15,8 +15,6 @@ centralized directory.  It is responsible for:
 - ``BUDGET_LARGE_MODEL``        — Token budget for >= 200K models (50,000)
 - ``BUDGET_1M_MODEL``           — Token budget for >= 500K models (150,000)
 - ``L1_CACHE_FILENAME``         — Filename for the full L1 cache
-- ``L0_CACHE_FILENAME``         — Filename for the compact L0 cache
-- ``THRESHOLD_USE_L1``          — Context window threshold for L1 usage (64K)
 - ``ContextDirectoryLoader``    — Main loader class with load_all(),
                                   ensure_directory(), and estimate_tokens()
 
@@ -102,13 +100,7 @@ DEFAULT_TOKEN_BUDGET = 30_000
 """Maximum tokens for assembled context output (default)."""
 
 L1_CACHE_FILENAME = "L1_SYSTEM_PROMPTS.md"
-"""Filename for the full concatenation cache (models >= 64K context)."""
-
-L0_CACHE_FILENAME = "L0_SYSTEM_PROMPTS.md"
-"""Filename for the compact/compressed cache (models < 64K context)."""
-
-THRESHOLD_USE_L1 = 64_000
-"""Model context window >= this value uses L1 cache or source files."""
+"""Filename for the full concatenation cache."""
 
 BUDGET_LARGE_MODEL = 50_000
 """Token budget for models with >= 200K context window (25% of 200K)."""
@@ -545,7 +537,6 @@ class ContextDirectoryLoader:
     - **Priority-ordered**: files assembled in ascending priority (0 first)
     - **Non-truncatable**: priorities 0–2 are never removed or shortened
     - **Cache-aware**: L1 cache used when fresh; regenerated on change
-    - **L0 support**: compact cache for models with < 64K context window
     - **Resilient**: all filesystem errors caught and logged; never blocks
       agent startup
     """
@@ -821,8 +812,7 @@ class ContextDirectoryLoader:
 
         - >= 500K tokens → 150,000 (``BUDGET_1M_MODEL``) — Claude 4.6 1M GA
         - >= 200K and < 500K → 50,000 (``BUDGET_LARGE_MODEL``)
-        - >= 64K and < 200K → 30,000 (``DEFAULT_TOKEN_BUDGET``)
-        - < 64K → ``self.token_budget`` (instance default, L0 path)
+        - < 200K → 30,000 (``DEFAULT_TOKEN_BUDGET``)
 
         When *model_context_window* is ``None`` or ``0``, falls back to
         ``DEFAULT_TOKEN_BUDGET`` (30,000).
@@ -845,10 +835,7 @@ class ContextDirectoryLoader:
             return BUDGET_1M_MODEL
         elif model_context_window >= 200_000:
             return BUDGET_LARGE_MODEL
-        elif model_context_window >= THRESHOLD_USE_L1:
-            return DEFAULT_TOKEN_BUDGET
-        else:
-            return self.token_budget
+        return DEFAULT_TOKEN_BUDGET
 
     def _maybe_create_bootstrap(self) -> None:
         """Create BOOTSTRAP.md if USER.md is an empty template.
@@ -1459,61 +1446,6 @@ class ContextDirectoryLoader:
         # Return content after the header line
         return raw[first_newline + 1:]
 
-    # ── L0 Cache ───────────────────────────────────────────────────────
-
-    def _load_l0(
-        self,
-        model_context_window: int,
-        exclude_filenames: set[str] | None = None,
-    ) -> str:
-        """Load L0 compact cache or fall back to aggressive truncation.
-
-        Reads ``L0_SYSTEM_PROMPTS.md`` if it exists.  If missing, falls
-        back to ``_assemble_from_sources()`` which applies the token budget.
-
-        ⚠️ PRIVACY (run_20bd4a7b): when ``exclude_filenames`` is non-empty the
-        session is a non-owner channel — the shared pre-baked L0 cache is
-        session-AGNOSTIC and would leak the private-lane files, so it is BYPASSED
-        (same policy as the L1 cache in ``load_all``). Exclusions are forwarded to
-        the fallback assembly so the private files never reach a non-owner prompt
-        on a sub-64K model. Fail-CLOSED — previously this path dropped
-        ``exclude_filenames`` on the floor (adversarial HIGH, Gate 2).
-
-        Validates: Requirements 5.1, 5.2, 5.3, 6.3, 6.4
-        """
-        # Non-owner session (exclusions active) → never serve the shared L0
-        # cache; assemble fresh WITH the exclusions applied.
-        #
-        # ⚠️ DEAD-BUT-LOAD-BEARING ASYMMETRY (be precise about which half):
-        # the EXCLUSION BYPASS below is live and test-covered (a non-owner on a
-        # sub-64K model must not receive the private-lane files —
-        # test_system_prompt_e2e.py::test_nonowner_excludes_private_on_small_model_L0_path
-        # drives exactly this branch, which is why this function must not be
-        # deleted). The CACHE READ inside the `if` is currently UNREACHABLE:
-        # nothing in the tree WRITES L0_SYSTEM_PROMPTS.md any more, and the file
-        # is absent from CONTEXT_FILES so ensure_directory never seeds it — so
-        # the owner path always falls through to _assemble_from_sources (which
-        # is strictly better than serving a stale placeholder). Do NOT cite the
-        # privacy test as coverage for the cache read; it takes this bypass and
-        # never reaches it. Either restore a generator or delete the read.
-        if not exclude_filenames:
-            l0_path = self.context_dir / L0_CACHE_FILENAME
-            try:
-                if l0_path.is_file():
-                    content = l0_path.read_text(encoding="utf-8").strip()
-                    if content:
-                        return content
-            except OSError as exc:
-                logger.warning("Failed to read L0 cache %s: %s", l0_path, exc)
-
-        # Fall back to assembly with the model's context window
-        # (will exclude low-priority files for small models) + any policy
-        # exclusions (privacy) for non-owner channel sessions.
-        return self._assemble_from_sources(
-            model_context_window=model_context_window,
-            exclude_filenames=exclude_filenames,
-        )
-
     # ── Main Entry Point ───────────────────────────────────────────────
 
     def load_all(
@@ -1523,11 +1455,7 @@ class ContextDirectoryLoader:
     ) -> str:
         """Load and assemble context based on model context window.
 
-        Main entry point.  Selects the loading strategy based on the
-        model's context window size:
-
-        - >= 64K: use L1 cache (if fresh) or assemble from sources
-        - < 64K: use L0 compact cache
+        Main entry point: the L1 cache (if fresh) or an assembly from sources.
 
         Computes a dynamic token budget via ``compute_token_budget()``
         before assembly, and passes it to ``_assemble_from_sources()``
@@ -1554,12 +1482,6 @@ class ContextDirectoryLoader:
         try:
             # Compute dynamic budget based on model window
             dynamic_budget = self.compute_token_budget(model_context_window)
-
-            if model_context_window < THRESHOLD_USE_L1:
-                # Small model: use L0 compact cache. Forward exclusions so a
-                # non-owner channel session on a sub-64K model does NOT get the
-                # shared L0 cache (privacy — fail-closed, run_20bd4a7b).
-                return self._load_l0(model_context_window, exclude_filenames=exclude_filenames)
 
             # L1 cache: skip ONLY when files are excluded (group/non-owner channels
             # produce session-specific content that would poison a shared cache).

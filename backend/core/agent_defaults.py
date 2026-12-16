@@ -172,13 +172,6 @@ async def build_agent_config(agent_id: str) -> dict | None:
         "add_dirs": base.get("add_dirs"),
     }
 
-    # Only include context_token_budget if explicitly set in default-agent.json.
-    # When absent (None), PromptBuilder falls back to DEFAULT_TOKEN_BUDGET,
-    # which is then overridden by compute_token_budget() based on model size.
-    _ctb = base.get("context_token_budget")
-    if _ctb is not None:
-        config["context_token_budget"] = _ctb
-
     # Overlay user-customizable fields from the DB marker row: an older version's
     # PUT /api/agents/default stored fields like description, allowed_skills there,
     # and they still take precedence over the static default-agent.json.
