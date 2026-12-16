@@ -149,7 +149,6 @@ def _chain_start(wt: Path, run_id: str, repo: str) -> "tuple[str, str]":
 
 
 def merge(engine, dispatch_ids: list[str], reviewed: "list[str] | None" = None) -> dict[str, Any]:
-    from core import hive_return
     from core.run_protocol import child_cli
     out: list[dict[str, Any]] = []
     taken: list[tuple[str, dict, dict, dict, list[str]]] = []    # (did, row, repo, prepared, held)

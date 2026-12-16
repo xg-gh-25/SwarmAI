@@ -209,7 +209,7 @@ def test_report_has_decisions_and_findings_whole():
 def test_no_late_stage_check_and_empty_evidence_is_silent():
     late = sorted(spec.check_id for spec in checks.CHECKS.values()
                   if set(spec.stages) & {"deliver", "land", "run_land", "reflect"})
-    assert late == ["DV-1", "LG-1", "LG-3", "LG-4", "RF-1", "RF-2", "RF-3", "RF-4", "RF-5"]
+    assert late == ["DV-1", "LG-1", "LG-3", "LG-4", "RF-1", "RF-2", "RF-3", "RF-4"]
     value = _audit(design=_design(alternatives=[{"what": "only"}], chosen="only"))
     assert value["details"]["decisions"] == [] and value["details"]["considered"] == []
     text = audit.render(value, fmt="report")

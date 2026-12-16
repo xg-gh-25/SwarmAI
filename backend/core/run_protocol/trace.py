@@ -4,7 +4,7 @@ exit criterion (design §E9.2, conformance F22; NE §9.2 reuses it).
 One definition, two readers: ``run_audit.json`` details and, later, the human-readable
 spec renderer. The structure comes from the validated DESIGN_SPEC (tasks and exit
 criteria, with the run's decisions overlaid). It has no result column (S6-4d,
-usable-by-anyone §3.3.4: TS-3 keeps the matrix without pass semantics): the pipeline
+usable-by-anyone §3.3.4: the matrix has no pass semantics): the pipeline
 runs no test, and matching an exit's reference to a command the agent reported would
 be a guess. What was tested is the TEST reports, listed separately in the audit.
 Nothing is inferred; a run without a DESIGN_SPEC has no matrix and says why.

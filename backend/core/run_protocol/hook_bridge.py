@@ -85,7 +85,6 @@ def store_for(text: str) -> "tuple[AuditStore, str] | None":
     contract = read_contract(data, binding[0])
     if not isinstance(contract, dict) or not contract.get("project"):
         return None
-    import os
     from config import get_swarmws
     workspace = get_swarmws()
     engine = RunEngine.load(data_dir=data, workspace=workspace,

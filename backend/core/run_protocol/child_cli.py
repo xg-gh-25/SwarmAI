@@ -14,7 +14,6 @@ dispatch takes minutes).
 - ``plan --file F``       the work packages (``children.json`` in the run directory)
 - ``dispatch W… [--again W --note-file F]``  dispatch packages, several at once
 - ``status``              the children's rows (Host fields) and the packages not sent yet
-- ``wait [--since T]``    ``watch`` on the children: returns when one changes
 - ``accept|rerun|stop|discard <dispatch>``  the lead run's commands on a child
 - ``card|answer|escalate <dispatch> <request>``  a child's wait
 - ``merge <dispatch>… [--reviewed <path>…]`` / ``apply``  take children's commits into the
@@ -43,7 +42,6 @@ PLAN_FILE = "children.json"
 #: the run's lock): "went out" is known before the dispatch log says so
 SENT_FILE = "children.sent.json"
 DISPATCH_TIMEOUT_S = 540
-WATCH_TIMEOUT_S = 570
 _DID_RE = re.compile(r"so_[0-9a-f]{12}")
 
 
@@ -403,17 +401,6 @@ def escalate(engine: RunEngine, dispatch_id: str, request_id: str, why: str) -> 
                  {"session": _session(), "why": why})
 
 
-def wait(engine: RunEngine, since: str = "") -> dict[str, Any]:
-    rows, err = _rows(engine.run_id)
-    if err:
-        raise ChildError(err)
-    ids = [r["dispatch_id"] for r in rows if r.get("stage") not in ("accepted", "closed")][:20]
-    if not ids:
-        return {"ok": True, "changed": False, "detail": "no child is open"}
-    return _http("POST", "/watch", {"ids": ids, "since": since or None, "session": _session()},
-                 timeout=WATCH_TIMEOUT_S)
-
-
 # ── argparse and the dispatch from cli_commands ─────────────────────────────
 
 def add_parser(sub) -> None:
@@ -436,8 +423,6 @@ def add_parser(sub) -> None:
     d.add_argument("--again", default="", help="dispatch this package again (a new child)")
     d.add_argument("--note-file", default="", help="with --again: the correction, - for stdin")
     cs.add_parser("status")
-    w = cs.add_parser("wait")
-    w.add_argument("--since", default="")
     for verb in ("accept", "rerun", "stop", "discard"):
         x = cs.add_parser(verb)
         x.add_argument("dispatch_id")
@@ -504,8 +489,6 @@ def _run(args, engine: RunEngine) -> dict[str, Any]:
             return dispatch(engine, list(args.wp), again=args.again, note=note)
         if verb == "status":
             return status(engine)
-        if verb == "wait":
-            return wait(engine, args.since)
         if verb in ("accept", "rerun", "stop", "discard"):
             text = _text(args.text_file) if verb == "rerun" else ""
             return command(engine, verb, args.dispatch_id, args.why,

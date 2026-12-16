@@ -14,13 +14,13 @@ AUTH = events.EventAuthority()
 
 EXPECTED = {
     "RQ-1", "RQ-2", "RQ-4", "RQ-5", "RQ-6", "RQ-8",
-    "DS-1", "DS-2a", "DS-3", "DS-4a", "DS-5", "DS-6",
-    "DS-7", "DS-9a", "BX-3", "RV-1a", "RV-1b", "RV-1c",
-    "DC-1", "DC-2", "RV-2", "RV-4", "RV-5", "RV-6", "FX-1", "TS-1", "TS-3", "TS-4", "DV-1",
+    "DS-1", "DS-2a", "DS-4a", "DS-5", "DS-6",
+    "DS-7", "DS-9a", "BX-3", "RV-1a",
+    "DC-2", "RV-2", "RV-4", "RV-5", "RV-6", "TS-1", "TS-4", "DV-1",
     # the Feature Map's TEST check (design 2026-11-18-feature-map §8)
     "FM-1",
     "LG-1", "LG-3", "LG-4",
-    "RF-1", "RF-2", "RF-3", "RF-4", "RF-5",
+    "RF-1", "RF-2", "RF-3", "RF-4",
 }
 
 
@@ -32,8 +32,11 @@ def test_registry_is_the_complete_v13_table():
     assert set(checks.CHECKS) == EXPECTED
     # v13's 46 + BX-2, minus the runner's checks, plus BX-3 (S6-1), plus RV-4 (S6-2),
     # minus the word-list checks RQ-3 / RQ-8b (S6-4c: Gate-0 judges wording),
-    # plus TS-4 (every DESIGN_SPEC test reference names a file of the tested code)
+    # plus TS-4 (every DESIGN_SPEC test reference names a file of the tested code),
+    # minus the checks no roster selected (DS-3, RV-1b, RV-1c, DC-1, FX-1, TS-3, RF-5:
+    # cleanup 2026-12-16 D1-16)
     assert len(checks.CHECKS) == len(EXPECTED)
+    assert all(spec.effects for spec in checks.CHECKS.values())
     assert checks.coverage_errors() == []
 
 
@@ -51,7 +54,6 @@ def test_effects_are_independent_not_one_block_advise_flag():
     assert checks.CHECKS["LG-1"].effects == {"land"}
     assert checks.CHECKS["TS-1"].effects == {"stage", "audit"}
     assert checks.CHECKS["DS-1"].effects == {"audit"}
-    assert checks.CHECKS["DS-3"].effects == set()
     assert checks.CHECKS["DV-1"].effects == {"stage"}
 
 
@@ -101,7 +103,6 @@ def test_review_and_deliver_stage_guards_are_exact():
     assert ids(checks.stage_checks("full", "deliver")) == {
         "DV-1", "RF-1", "RF-2", "RF-3", "RF-4",
     }
-    assert "RF-5" not in ids(checks.stage_checks("full", "reflect"))  # record only
 
 
 @pytest.mark.parametrize("profile", sorted(checks.PROFILES))
@@ -120,8 +121,6 @@ def test_named_exemptions_match_the_design_table():
     for check_id in ("DS-6",):
         assert "no REQUIREMENTS / DESIGN_SPEC" in checks.EXEMPTIONS[("direct", check_id)]
         assert "lite" in checks.EXEMPTIONS[("trivial", check_id)]
-    assert "Gate-0" in checks.EXEMPTIONS[("direct", "RV-1b")]
-    assert "Gate-0" in checks.EXEMPTIONS[("trivial", "RV-1b")]
     research_exempt = {cid for profile, cid in checks.EXEMPTIONS if profile == "research"}
     assert {"DS-1", "BX-3", "RV-1a", "RV-2", "TS-1", "LG-1"} <= research_exempt
 
@@ -185,14 +184,6 @@ def _signed_event(kind, payload, *, stage=None, round=None, attempt=None, ordina
         kind=kind, at="2026-10-22T00:00:00Z", payload=payload,
         stage=stage, round=round, attempt=attempt, ordinal=ordinal,
     )[0]
-
-
-def test_gate0_handout_without_parsed_answer_does_not_pass_vacuously():
-    handout = _signed_event("handout", {"expert_id": "gate0-skeptic"},
-                            stage="evaluate", round=1, attempt=1)
-    ctx = _context(events=[handout])
-    ok, detail = checks.evaluate("RV-1b", ctx)
-    assert not ok and "lacks parsed answer" in detail
 
 
 def _report(repo, stage, tree, n_fail=0, ordinal=1, prev=None):

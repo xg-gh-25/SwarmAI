@@ -16,8 +16,8 @@ The module is fail-safe (it never raises):
   stage that closed (completed / degraded) and per stage that opened between the two
   states, completions first, in the profile's order.
 - ``run_block`` / ``checklist`` — the run's alignment (requirement, planned stages).
-- ``attention_due`` / ``attention_block`` — the needs-you card with the DELIVER row
-  (a change that did not land, then the agent's own decisions).
+- ``attention_due`` / ``attention_block`` — the needs-you card, once the run's change
+  has landed (what did not land, then the agent's own decisions).
 - ``attach_stage_docs`` / ``summary_block`` — each closed stage's documents, and the
   run's execution summary once it ends.
 
@@ -197,8 +197,6 @@ def read_stage_state(run_id: object) -> Optional[dict]:
                 "updated_at": _text(data.get("updated_at")),
                 # what the run was created to do: the contract's words only (R3 review)
                 "requirement": _text(contract.get("requirement")),
-                # an isolated run's change is on main only once it LANDED
-                "isolated": contract.get("mode") == "isolated",
                 "landing": _text(data.get("landing")),
                 "reason": _text(data.get("reason")),
                 "landed": any(c.get("landed") for c in commits),
@@ -305,14 +303,12 @@ def new_stage_blocks(run_id: str, before: Optional[dict], after: Optional[dict],
     return blocks
 
 
-def attention_due(before: Optional[dict], after: Optional[dict], deliver_row_ended: bool) -> bool:
-    """With the DELIVER row for a shared run; for an isolated run only once its change
-    LANDED (``landed`` turns true): the landing can still be refused after DELIVER."""
+def attention_due(before: Optional[dict], after: Optional[dict]) -> bool:
+    """Once the run's change LANDED (``landed`` turns true): its change is on main only
+    then, and the landing can still be refused after DELIVER."""
     if not after:
         return False
-    if after.get("isolated"):
-        return bool(after.get("landed")) and not (before or {}).get("landed")
-    return deliver_row_ended
+    return bool(after.get("landed")) and not (before or {}).get("landed")
 
 
 def _agent_decisions(run_dir: Optional[str]) -> list[dict[str, Any]]:

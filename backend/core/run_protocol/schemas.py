@@ -656,8 +656,9 @@ def _design_rows(document: Mapping[str, Any], requirement_ids: set[str],
         _test_ref(row.get("test"), out, "DS-2a", f"failure_modes[{i}].test")
         test_exists(row.get("test"), f"failure_modes[{i}].test")
 
+    # a task row's own shape blocks nothing (no check reads it); its references do (DS-5)
     tasks = _id_rows(
-        document.get("tasks"), out, check="DS-3", path="tasks", pattern=TASK_ID,
+        document.get("tasks"), [], check="", path="tasks", pattern=TASK_ID,
         allowed={"id", "file", "symbol", "change", "requirements", "depends_on",
                  "creates_test_files"},
         required={"id", "file", "symbol", "change", "requirements", "depends_on",
@@ -666,9 +667,6 @@ def _design_rows(document: Mapping[str, Any], requirement_ids: set[str],
     task_ids = {row.get("id") for row in tasks if isinstance(row.get("id"), str)}
     for i, row in enumerate(tasks):
         path = f"tasks[{i}]"
-        _repo_path(row.get("file"), out, "DS-3", f"{path}.file")
-        for key in ("symbol", "change"):
-            _text(row, key, out, "DS-3", path)
         _refs(row.get("requirements"), out, f"{path}.requirements", requirement_ids)
         _refs(row.get("depends_on"), out, f"{path}.depends_on", task_ids, nonempty=False)
         files = _list(row.get("creates_test_files"), out, "DS-2a",

@@ -104,7 +104,6 @@ LG_CHECKS = frozenset({"LG-1", "LG-3", "LG-4"})
 NORMAL_LAND_CHECKS = LG_CHECKS | {"DV-1"}   # RF-1~4 are DELIVER stage checks, not guards
 REPORT_ONLY = frozenset({"DV-1"})            # the not-landed path's DELIVER attempt
 SKIP_LAND_CHECKS = frozenset({"LG-3", "LG-4"})
-LAND_CHECKS = NORMAL_LAND_CHECKS  # public compatibility name for cycle-1 tests
 PROFILE_STAGES = {
     "full": ("evaluate", "think", "plan", "build", "review", "test", "deliver", "reflect"),
     "bugfix": ("evaluate", "think", "plan", "build", "review", "test", "deliver", "reflect"),
@@ -624,7 +623,7 @@ def _land(run: dict[str, Any], event: Mapping[str, Any]) -> None:
                                  f"({run['pending_landing']['reason']})")
         attempt = run.get("open_attempt")
         if attempt is None or attempt["stage"] != "land" \
-                or set(attempt["check_ids"]) != LAND_CHECKS \
+                or set(attempt["check_ids"]) != NORMAL_LAND_CHECKS \
                 or payload.get("stage_attempt_event_id") != attempt["event_id"] \
                 or set(attempt["results"]) != set(attempt["check_ids"]) \
                 or not all(value is True for value in attempt["results"].values()):
@@ -743,8 +742,8 @@ def _partial_land(run: dict[str, Any], event: Mapping[str, Any]) -> None:
     intent, render = run.get("last_land_intent"), run.get("last_report_render")
     if run["status"] != "active" or run["stage"] != "deliver" or attempt is None \
             or attempt["stage"] != "land" or attempt["event_id"] != attempt_id \
-            or set(attempt["check_ids"]) != LAND_CHECKS \
-            or set(attempt["results"]) != LAND_CHECKS \
+            or set(attempt["check_ids"]) != NORMAL_LAND_CHECKS \
+            or set(attempt["results"]) != NORMAL_LAND_CHECKS \
             or not all(value is True for value in attempt["results"].values()) \
             or intent is None or render is None \
             or intent["stage_attempt_event_id"] != attempt_id \

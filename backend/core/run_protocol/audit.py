@@ -510,11 +510,10 @@ def build(*, run_id: str, projection: Mapping[str, Any], events: Sequence[Mappin
     expected = list(contract.get("expected_repos") or [])
     contamination = sum(1 for event in event_rows if event.get("kind") == "integrity"
                         and str(event.get("payload", {}).get("conflict_type", "")).startswith("cross_run"))
-    isolated = contract.get("mode") == "isolated"
-    # measured by the engine (repos really worked in a run worktree), else unknown
+    # measured by the engine (repos really worked in a run worktree), else unknown;
+    # fewer (or unknown) worktrees than repos: not proven
     isolated_count = repos_isolated
-    if isolated and repos_isolated != len(expected):
-        isolated = False            # fewer (or unknown) worktrees than repos: not proven
+    isolated = repos_isolated == len(expected)
     isolation = {"verdict": "BLOCK" if contamination else "PASS" if isolated else "WARN",
                  "mode": contract.get("mode"), "repos_isolated": isolated_count,
                  "repos_total": len(expected), "contamination_count": contamination}

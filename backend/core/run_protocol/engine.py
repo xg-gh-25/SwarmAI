@@ -630,7 +630,7 @@ class RunEngine:
                                               if isinstance(row, Mapping)]},
                         "transcript_ids": list(dict.fromkeys(transcript_ids)),
                         "event_authority_id": authority.authority_id,
-                        "created_at": _now(), "stage_attempt_cap": 3,
+                        "created_at": _now(),
                         # this run's REFLECT report is the one its reflect_report event
                         # records (read_reflect_report): never read from the workspace
                         # file, which only a run created before that event existed does
@@ -1052,7 +1052,7 @@ class RunEngine:
         req_variant = "lite" if lifecycle.caps(profile).requirements == "words" else "full"
         design_variant = lifecycle.caps(profile).design
         flat_changed = sorted({p for paths in changed.values() for p in paths})
-        run = {**self.projection(), "mode": self.contract["mode"],
+        run = {**self.projection(),
                "code_trees": code_trees, "run_bases": bases, "changed_paths": flat_changed,
                **self._review_facts(events, repos, code_trees, bases),
                "stale_closures": sorted(facts.stale_closures(
@@ -1064,9 +1064,7 @@ class RunEngine:
             profile=profile, requirement_variant=req_variant, design_variant=design_variant,
             requirements=requirements, design=design, events=events, authority=self.authority,
             run=run, expected_repos=set(expected),
-            existing_files=existing,
-            decision_documents=facts.decision_values(events, self.store.paths.blobs),
-            known_refs=self.decision_refs(events))
+            existing_files=existing)
 
     def _review_facts(self, events: Sequence[Mapping[str, Any]], roots: Mapping[str, str],
                       code_trees: Mapping[str, Any],
@@ -2289,13 +2287,11 @@ class RunEngine:
         return audit_protocol.render(value, fmt="report").encode()
 
     @_one_operation
-    def prepare_land_request(self, *, action: str, note: str | None = None,
-                             request_id: str | None = None) -> dict[str, Any]:
+    def prepare_land_request(self, *, action: str, note: str | None = None) -> dict[str, Any]:
         with self._landing_lock():
-            return self._prepare_land_request(action=action, note=note, request_id=request_id)
+            return self._prepare_land_request(action=action, note=note)
 
-    def _prepare_land_request(self, *, action: str, note: str | None = None,
-                              request_id: str | None = None) -> dict[str, Any]:
+    def _prepare_land_request(self, *, action: str, note: str | None = None) -> dict[str, Any]:
         from core.run_protocol import audit as audit_protocol, findings as finding_protocol, landing, tree
         if not lifecycle.caps(self.contract["profile"]).lands_code:
             raise EngineError(RESEARCH_LANDS_NOTHING)
@@ -2303,7 +2299,7 @@ class RunEngine:
         if state.get("landed_as"):
             raise EngineError(f"the run's change already landed as {state['landed_as']}: "
                               "nothing to land")
-        if self.contract["mode"] == "isolated" and set(self.effective_repos()) != set(self.contract["expected_repos"]):
+        if set(self.effective_repos()) != set(self.contract["expected_repos"]):
             if state["status"] == "abandoned" or (
                     state["status"] == "completed" and state.get("landing") == "not_landed"):
                 self.restore()
@@ -2313,7 +2309,7 @@ class RunEngine:
                     raise EngineError("run-land prepare could not recreate worktrees")
             else:
                 self.ensure_worktrees()
-        request_id = request_id or "land_" + secrets.token_hex(8)
+        request_id = "land_" + secrets.token_hex(8)
         if action == "land":
             # a tested landing needs the TEST report on the CURRENT tree (S6-1)
             current = tree.build_code_trees(self.effective_repos(), self.run_id,
@@ -2369,7 +2365,7 @@ class RunEngine:
     def _execute_land_request(self, request_id: str, *, message: str) -> dict[str, Any]:
         from core.run_protocol.landing import check_message
         message = check_message(message)    # each repo's trailer is added by the landing
-        from core.run_protocol import auth, landing
+        from core.run_protocol import landing
 
         try:
             payload = landing.request_event(self.store, request_id)
@@ -2476,9 +2472,8 @@ class RunEngine:
         """Consume the person's approval (its ``auth`` event), then perform one action.
         *expected_action*: the action the command is for (``landed-as --request`` runs
         only a confirm_landed request; the other commands never run one)."""
-        from core.run_protocol import auth, findings, landing, retention
+        from core.run_protocol import findings, landing, retention
 
-        path = self.run_dir / "artifacts" / "authorized-requests" / f"{request_id}.json"
         try:   # everything comes from the logged event; the JSON is display only (C1)
             request = landing.request_event(self.store, request_id)["request"]
         except landing.LandingError as exc:
@@ -3800,8 +3795,7 @@ class RunEngine:
         a blob the events name), and the run's DESIGN_SPEC and REQUIREMENTS with their
         recorded answers (the REPORT's Decisions and Findings)."""
         made = self._read_json(self.store.paths.run / "integration_branches.json", {}) or {}
-        isolated = (len([n for n in self.contract["expected_repos"] if n in made])
-                    if self.contract["mode"] == "isolated" else 0)
+        isolated = len([n for n in self.contract["expected_repos"] if n in made])
         manual = None          # a person's landing: from the logged chain, every rebuild (D5)
         rows = self.store.read_events()
         consumed = [e["payload"] for e in rows if e.get("kind") == "auth_consumed"

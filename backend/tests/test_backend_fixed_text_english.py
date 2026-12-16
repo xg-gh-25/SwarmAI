@@ -66,7 +66,7 @@ EXCEPTIONS = {
         "type labels in the extraction prompt, read by the model only",
     ("core/run_protocol/reflect_library.py", "LESSONS"):
         "the lessons heading of the pipeline-lessons files already on disk; nothing writes "
-        "new ones (write() is retired) and the readers match this exact heading",
+        "new ones (REFLECT goes to CDF) and the readers match this exact heading",
     ("core/run_protocol/reflect_library.py", "PENDING"):
         "the pending-review heading of the same files, matched the same way",
     ("jobs/handlers/brain_mistake_audit.py", "OUTCOMES"):

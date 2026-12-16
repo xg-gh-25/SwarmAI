@@ -89,7 +89,7 @@ def _turn(orch, monkeypatch, reader, tu):
 
 
 @pytest.mark.usefixtures("_isolated_queue")
-def test_orchestrator_announces_the_run_once_and_attention_rides_deliver(monkeypatch):
+def test_orchestrator_announces_the_run_once(monkeypatch):
     from tests.test_tool_call_leak_guard import _make_orchestrator
     orch = _make_orchestrator()
     first = _turn(orch, monkeypatch, _ScriptedReader(_S1, _S2), "tu1")
@@ -97,18 +97,18 @@ def test_orchestrator_announces_the_run_once_and_attention_rides_deliver(monkeyp
     assert first[0]["requirement"] == "Do X"
     # the same turn calling the CLI again: no second announce
     later = _turn(orch, monkeypatch, _ScriptedReader(_S3), "tu2")
-    assert [(b["type"], b.get("stage")) for b in later] == [("pipeline_stage", "deliver"), ("pipeline_attention", None)]
-    assert [i["kind"] for i in later[1]["items"]] == ["not_landed"]   # waited for DELIVER
+    # a run that did not land shows its DELIVER row, never a card (attention_due)
+    assert [(b["type"], b.get("stage")) for b in later] == [("pipeline_stage", "deliver")]
 
 
 @pytest.mark.usefixtures("_isolated_queue")
-def test_an_isolated_run_shows_the_card_only_when_its_change_lands(monkeypatch):
+def test_a_run_shows_the_card_only_when_its_change_lands(monkeypatch):
     """run_e451e4a0: deliver was recorded, the landing was refused (changed since
     review) and the run re-reviewed for minutes under a card that read as the end."""
     from tests.test_tool_call_leak_guard import _make_orchestrator
     orch = _make_orchestrator()
-    s2 = {**_S2, "isolated": True, "landed": False}
-    s3 = {**_S3, "isolated": True, "landed": False}
+    s2 = {**_S2, "landed": False}
+    s3 = {**_S3, "landed": False}
     s4 = {**s3, "landed": True}
     _turn(orch, monkeypatch, _ScriptedReader(_S1, s2), "tu1")
     refused = _turn(orch, monkeypatch, _ScriptedReader(s3), "tu2")
@@ -400,17 +400,14 @@ REAL = ("unverified: plan: plan completed DEGRADED: 1 gate error(s) recorded as 
         "passed on a recorded reason, not verified: deliver:gate2_recheck, deliver:gate2_findings")
 
 
-def test_attention_due_waits_for_an_isolated_run_to_land():
-    shared = {"isolated": False}
-    assert pse.attention_due(shared, shared, True) is True
-    assert pse.attention_due(shared, shared, False) is False
-    iso, landed = {"isolated": True, "landed": False}, {"isolated": True, "landed": True}
+def test_attention_due_waits_for_the_run_to_land():
+    iso, landed = {"landed": False}, {"landed": True}
     # deliver recorded, landing refused (changed_since_review): no card yet
-    assert pse.attention_due(iso, iso, True) is False
+    assert pse.attention_due(iso, iso) is False
     # the landing happened in this call: the card, once
-    assert pse.attention_due(iso, landed, False) is True
-    assert pse.attention_due(landed, landed, True) is False
-    assert pse.attention_due(iso, None, True) is False
+    assert pse.attention_due(iso, landed) is True
+    assert pse.attention_due(landed, landed) is False
+    assert pse.attention_due(iso, None) is False
 
 
 # ── one sentence per cause, with a code for the UI language (XG 2026-10-20) ──

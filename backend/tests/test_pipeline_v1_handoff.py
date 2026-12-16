@@ -139,8 +139,9 @@ def test_a_completion_decided_on_an_older_stage_is_refused(rig):
     r.create()
     r.edit(Rig.CHANGE)
     r.report_and_complete()                                     # BUILD → REVIEW
-    out = r.v1("stage-complete", "--expect-stage", "build")
-    assert out.get("ok") is False and "stale" in out.get("error", ""), out
+    from core.run_protocol.engine import EngineError
+    with pytest.raises(EngineError, match="stale"):
+        r.engine().stage_complete(None, expected_stage="build")
     assert r.state()["stage"] == "review"
 
 

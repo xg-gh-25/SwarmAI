@@ -1570,9 +1570,9 @@ def _signed_view(run_file: Path, data: dict) -> "dict | None":
             logged = {"session_id": engine.owner_session(), "status": state.get("status"),
                       "_last_event_at": (events[-1].get("at") if events else None),
                       "stages": dict(state.get("stages") or {}),
-                      "worktree_mode": (contract or {}).get("mode"),
                       "created_at": (contract or {}).get("created_at"),
-                      "_repos": repos_, "_landed": landed}
+                      # set either way: run.json's own `_unreadable` never reaches the view
+                      "_repos": repos_, "_landed": landed, "_unreadable": False}
         except Exception:  # noqa: BLE001 — unverifiable: keep it, claim nothing
             logger.warning("run %s: logged state unreadable; kept, claims nothing", rid,
                            exc_info=True)
@@ -1607,7 +1607,9 @@ def _signed_view(run_file: Path, data: dict) -> "dict | None":
 
 
 def active_entries(data: dict) -> "list[dict]":
-    if data.get("worktree_mode") != "isolated":
+    """The active worktree rows of a run view; a run whose logged state is unreadable
+    claims none (every v1 run is isolated: its contract's mode is always "isolated")."""
+    if data.get("_unreadable"):
         return []
     return [e for e in data.get("worktrees") or []
             if isinstance(e, dict) and e.get("state") == "active"]
@@ -2008,15 +2010,19 @@ def _sweep(workspace, owner_active, now, release_orphans) -> dict:
 
 
 def _sweep_run(rid, f, data, owner_active, now, report, update_run, RunLockTimeout) -> None:
+    if data.get("_unreadable"):
+        # its rows claim nothing (active_entries), so nothing is released: still say a
+        # worktree on disk was kept
+        if any(isinstance(e, dict) and wt_path(rid, str(e.get("repo_name"))).exists()
+               for e in data.get("worktrees") or []):
+            report["kept"].append(f"{rid}: logged state unreadable")
+        return
     entries = active_entries(data) + [e for e in data.get("worktrees") or []
                                       if isinstance(e, dict) and e.get("state") == "integrated"]
     # a row whose worktree is gone has nothing left to release (its run/<id> branch
     # is _sweep_branches' job); retrying it only logs "main checkout unknown"
     entries = [e for e in entries if wt_path(rid, str(e.get("repo_name"))).exists()]
     if not entries:
-        return
-    if data.get("_unreadable"):
-        report["kept"].append(f"{rid}: logged state unreadable")
         return
     live = data.get("status") in _LIVE
     reason = _release_reason(rid, f, data, entries, now)

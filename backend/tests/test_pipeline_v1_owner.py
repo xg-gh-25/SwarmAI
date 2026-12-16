@@ -80,7 +80,7 @@ def test_parser_recognizes_pipeline_v1_mutation(_cli_form):
              {"form": "program", "program": "$SWARM_BACKEND_BIN"})
     assert calls == [{
         "tool": "pipeline_v1", "sub": "stage-complete", "run_id": "run_one", **where,
-        "project": "proj", "stage": None, "status": None, "session_id": None,
+        "project": "proj", "session_id": None,
         "ambiguous": False, "assigns": [],
         "argv": ["stage-complete", "--project", "proj", "--run-id", "run_one"],
         "run_ids": ["run_one"], "projects": ["proj"], "session_ids": [],

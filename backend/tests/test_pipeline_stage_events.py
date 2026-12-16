@@ -178,7 +178,7 @@ class TestReadStageState:
         cp = contract_path(get_app_data_dir(), "run_iso")
         cp.write_text(json.dumps({**json.loads(cp.read_text()), "mode": "isolated"}))
         state = pse.read_stage_state("run_iso")
-        assert state["isolated"] is True and state["landed"] is True
+        assert "isolated" not in state and state["landed"] is True
         assert state["landed_shas"] == ["a" * 40]
 
     def test_missing_corrupt_or_bad_id_is_none(self, tmp_path, monkeypatch):
@@ -406,10 +406,11 @@ class TestOrchestratorWiring:
         assert [(b["stage"], b["status"]) for b in blocks if b["type"] == "pipeline_stage"] == [("deliver", "in_progress")]
         assert built == []
 
-    def test_attention_card_when_deliver_ends(self, monkeypatch):
+    def test_attention_card_when_the_change_lands(self, monkeypatch):
         from tests.test_tool_call_leak_guard import _make_result_message
         built = self._spy_attention(monkeypatch)
-        ended = {"profile": "full", "stages": {"test": self._TEST_DONE, "deliver": {"stage": "deliver", "status": "completed"}}}
+        ended = {"profile": "full", "landed": True,
+                 "stages": {"test": self._TEST_DONE, "deliver": {"stage": "deliver", "status": "completed"}}}
         monkeypatch.setattr(pse, "read_stage_state", _ScriptedReader(self._STARTED, ended))
         _, raised = _drive_stream(self._orch(), [
             _bash_use("tu2", CLI.format(rid="run_t1")), _result("tu2"), _make_result_message()])

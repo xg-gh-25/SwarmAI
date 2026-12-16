@@ -58,6 +58,16 @@ def test_a_forged_projection_does_not_change_who_owns_the_worktree(rig):
     assert run_worktree.own_isolated_run("someone_else", r.ws) is None
 
 
+def test_a_forged_unreadable_mark_does_not_drop_the_owners_worktree(rig):
+    """run.json's own `_unreadable` never reaches the signed view: the run keeps its
+    worktree for its owner (active_entries reads the flag the logged state sets)."""
+    from core import run_worktree
+    r = _isolated(rig)
+    _forge(r, _unreadable=True)
+    got = run_worktree.own_isolated_run(SESSION, r.ws)
+    assert got is not None and got["id"] == r.run_id and got["worktrees"]
+
+
 def test_a_run_json_without_a_protected_contract_is_not_a_run(rig):
     from core import run_worktree
     r = _isolated(rig)

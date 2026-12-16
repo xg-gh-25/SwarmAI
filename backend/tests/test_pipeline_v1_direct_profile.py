@@ -1,7 +1,7 @@
 """direct without PLAN (execution plan v2 N1): the registry side.
 
 - direct's stages are build → review → test → deliver → reflect, no plan;
-- no check that reads REQUIREMENTS or DESIGN_SPEC (RQ-*, DS-*, TS-3) nor a
+- no check that reads REQUIREMENTS or DESIGN_SPEC (RQ-*, DS-*, TS-4) nor a
   decision check (DC-*) is registered for direct — each has an exemption reason;
 - BX-3 (every code profile, BUILD) is the validation-report check (S6-1);
 - trivial is byte-for-byte what it was before N1: stages, every check's document /
@@ -25,9 +25,9 @@ def test_direct_has_no_plan():
 
 def test_direct_registers_no_document_or_decision_check():
     ids = {spec.check_id for spec in checks._for("direct")}
-    gone = {i for i in ids if i.startswith(("RQ-", "DS-", "DC-"))} | (ids & {"TS-3", "TS-4"})
+    gone = {i for i in ids if i.startswith(("RQ-", "DS-", "DC-"))} | (ids & {"TS-4"})
     assert not gone, gone
-    for check_id in ("RQ-1", "DS-9a", "TS-3", "TS-4", "DC-1", "DC-2"):
+    for check_id in ("RQ-1", "DS-9a", "TS-4", "DC-2"):
         assert "direct" in checks.EXEMPTIONS[("direct", check_id)].lower()
     assert [s.check_id for s in checks.stage_checks("direct", "build")] == ["BX-3"]
 
@@ -44,7 +44,9 @@ def test_trivial_keeps_its_stages_and_document_checks():
     removed = {"DS-2b", "DS-4b", "DS-9b", "BX-1", "BX-2", "TS-2", "LG-2", "LG-5",
                "QX-1", "QX-2", "MD-2",
                "RQ-3", "RQ-8b",       # S6-4c: wording is judged by Gate-0, no word list
-               "MD-1", "MD-3"}        # 2026-10-26: no push verdict
+               "MD-1", "MD-3",        # 2026-10-26: no push verdict
+               # cleanup 2026-12-16 (D1-16): registered, but no roster selected them
+               "DS-3", "RV-1b", "RV-1c", "DC-1", "FX-1", "TS-3", "RF-5"}
     assert list(lifecycle.PROFILE_STAGES["trivial"]) == snap["stages"]
     now = {s.check_id: s for s in checks._for("trivial")}
     assert set(now) == (set(snap["checks"]) - removed) | {"BX-3", "RV-4", "RV-5", "RV-6", "TS-4", "FM-1"}

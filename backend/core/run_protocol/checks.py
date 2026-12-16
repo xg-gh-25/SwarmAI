@@ -13,7 +13,6 @@ Public symbols:
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
@@ -38,8 +37,6 @@ class CheckContext:
     events: tuple[Mapping[str, Any], ...]
     authority: Any
     run: Mapping[str, Any]
-    decision_documents: Mapping[str, Mapping[str, Any]]
-    known_refs: Mapping[str, Mapping[str, Any]]
     expected_repos: frozenset[str]
     existing_files: frozenset[str]
 
@@ -80,8 +77,6 @@ def make_context(*, profile: str, requirement_variant: str,
                  events: list[Mapping[str, Any]] | tuple[Mapping[str, Any], ...] = (),
                  authority: Any = None,
                  run: Mapping[str, Any] | None = None,
-                 decision_documents: Mapping[str, Mapping[str, Any]] | None = None,
-                 known_refs: Mapping[str, Mapping[str, Any]] | None = None,
                  expected_repos: set[str] | frozenset[str] = frozenset(),
                  existing_files: set[str] | frozenset[str] = frozenset()) -> CheckContext:
     """Build a CheckContext only after its event chain and profile are valid."""
@@ -99,7 +94,7 @@ def make_context(*, profile: str, requirement_variant: str,
         raise CheckError("unknown document variant")
     return CheckContext(
         profile, requirement_variant, design_variant, requirements, design,
-        tuple(events), authority, run or {}, decision_documents or {}, known_refs or {},
+        tuple(events), authority, run or {},
         frozenset(expected_repos), frozenset(existing_files),
     )
 
@@ -132,7 +127,6 @@ _SPECS = [
 
     _c("DS-1", "design_spec", "audit", "plan", "full lite", DESIGN),
     _c("DS-2a", "design_spec", "stage", "plan", "full lite", DESIGN),
-    _c("DS-3", "design_spec", "", "plan", "full lite", DESIGN),
     _c("DS-4a", "design_spec", "stage", "plan", "full", profiles_where(lambda c: c.triad)),
     _c("DS-5", "design_spec", "stage", "plan", "full lite", DESIGN),
     _c("DS-6", "design_spec", "stage", "plan", "full", profiles_where(lambda c: c.design == "full")),
@@ -142,16 +136,12 @@ _SPECS = [
     _c("BX-3", "validation_report", "stage", "build", "run", CODE),
 
     _c("RV-1a", "review", "audit", "review", "review", CODE),
-    _c("RV-1b", "review", "", "evaluate", "review", profiles_where(lambda c: c.gate0 != "never")),
-    _c("RV-1c", "review", "", "review", "review", CODE),
-    _c("DC-1", "decision", "", "evaluate think plan", "decision", DOCS),
     _c("DC-2", "decision", "audit", "evaluate think plan", "decision", DOCS),
     _c("RV-2", "review", "audit", "review", "review", CODE),
     # S6-2: REVIEW completes only on code a review round saw
     _c("RV-4", "review", "stage", "review", "review", CODE),
     # every addressed finding went to an R2 handout (review-closure §2.3 point 7)
     _c("RV-5", "review", "stage", "review", "review", CODE),
-    _c("FX-1", "fixing_spec", "", "review", "review", CODE),
     # how much of its prompt each expert read, from its transcript (audit only, design
     # 2026-11-01-pipeline-delivery-friction D2): an incomplete review is said, never blocked
     _c("RV-6", "review", "audit", "review", "review", CODE),
@@ -162,7 +152,6 @@ _SPECS += [
     # tree keeps TEST red, decided from the facts the engine recorded from the CLI's
     # ledger, never from the agent's rows (design 2026-11-18-feature-map §8)
     _c("FM-1", "validation_report", "stage", "test", "test", CODE),
-    _c("TS-3", "test_report", "", "test", "test", DESIGN),
     # every DESIGN_SPEC test reference names a file of the tested code (DS-2a also
     # accepted a file the plan said it would create; nothing checked it was)
     _c("TS-4", "test_report", "stage", "test", "test", DESIGN),
@@ -174,7 +163,6 @@ _SPECS += [
     _c("RF-2", "reflect", "stage", "deliver", "reflect", ALL),
     _c("RF-3", "reflect", "stage", "deliver", "reflect", ALL),
     _c("RF-4", "reflect", "stage", "deliver", "reflect", ALL),
-    _c("RF-5", "reflect", "", "reflect", "reflect", ALL),
 ]
 
 CHECKS: dict[str, CheckSpec] = {spec.check_id: spec for spec in _SPECS}
@@ -189,7 +177,7 @@ def _exemption_reason(profile: str, check_id: str) -> str:
         return "profile is not bugfix and has no current/expected/unchanged triad"
     caps = lifecycle_caps(profile)
     if caps.requirements == "words" and (check_id.startswith(("RQ-", "DS-", "DC-"))
-                                or check_id in ("TS-3", "TS-4")):
+                                or check_id == "TS-4"):
         return ("direct writes no REQUIREMENTS / DESIGN_SPEC and has no exit criteria; its "
                 "requirement is the user's words in contract.json, an ambiguous one is "
                 "abandoned and re-run as trivial (execution plan v2 N1)")
@@ -197,8 +185,6 @@ def _exemption_reason(profile: str, check_id: str) -> str:
         return "research produces no code, design spec, review, tests or landing"
     if check_id in ("DS-6",) and caps.design != "full":
         return "lite DESIGN_SPEC has no design or states section"
-    if check_id == "RV-1b" and caps.gate0 == "never":
-        return "profile does not run Gate-0"
     return "check does not apply to this profile's documents or stage sequence"
 
 
@@ -535,17 +521,6 @@ def _evaluate_check(check_id: str, context: CheckContext) -> Result:
             row["payload"]["state"] == "parsed" for row in rows)
         return _result(ok, "correctness answer parsed" if ok
                        else "correctness handout has no parsed answer")
-    if check_id == "RV-1b":
-        handouts = [event for event in context.events if event.get("kind") == "handout"
-                    and event["payload"].get("expert_id") == "gate0-skeptic"]
-        if not handouts:
-            return True, "Gate-0 not dispatched"
-        rows = _answers(context, "gate0-skeptic")
-        ok = len(rows) >= len(handouts) and all(
-            row["payload"]["state"] == "parsed" for row in rows[:len(handouts)]
-        )
-        return _result(ok, "Gate-0 handouts have parsed answers" if ok
-                       else "Gate-0 handout lacks parsed answer")
     if check_id == "RV-5":
         from core.run_protocol.review import uncovered_addresses
         missing = uncovered_addresses(list(context.events))
@@ -568,56 +543,19 @@ def _evaluate_check(check_id: str, context: CheckContext) -> Result:
         return _result(not rows, "the code is what the last review saw" if not rows
                        else "changed since the last review (run review-start for an "
                             "incremental review): " + "; ".join(rows))
-    if check_id == "RV-1c":
-        handouts = {event["payload"]["expert_id"] for event in context.events
-                    if event.get("kind") == "handout" and event.get("stage") == "review"
-                    and event["payload"]["expert_id"] != "correctness"}
-        parsed = {event["payload"]["expert_id"] for event in _answers(context)
-                  if event["payload"]["state"] == "parsed"}
-        return _result(handouts <= parsed, "other review answers recorded")
-    if check_id == "DC-1":
-        from core.run_protocol import decision
-        asked = {event["payload"]["request_id"] for event in context.events
-                 if event.get("kind") == "decision"}
-        unrecorded = sorted(asked - set(context.decision_documents))
-        if unrecorded:     # the event carries no decision to validate (pre-K1 log)
-            return False, f"decision content not in its event: {unrecorded}"
-        issues = [issue for doc in context.decision_documents.values()
-                  for issue in decision.validate(doc, context.known_refs)]
-        return _result(not issues, "decisions valid" if not issues else issues[0].message)
     if check_id == "DC-2":
         return _result(not context.run.get("agent_after_cap"),
                        "no agent-after-cap choice" if not context.run.get("agent_after_cap")
                        else "agent chose after decision cap")
-    if check_id in ("RV-2", "FX-1"):
+    if check_id == "RV-2":
         from core.run_protocol import findings
         projected = findings.fold(list(context.events), context.authority)
-        if check_id == "RV-2":
-            stale = set(context.run.get("stale_closures") or ())
-            blocking = [row["canonical_id"] for row in projected if findings.push_effect(row)
-                        or (row["canonical_id"] in stale and findings.normalize_severity(
-                            row.get("severity")) in ("HIGH", "CRITICAL"))]
-            return _result(not blocking, "no open HIGH finding" if not blocking
-                           else f"open HIGH findings: {blocking}")
-        clustered = {cid for cluster in findings.cluster_findings(projected)
-                     for cid in cluster["findings"]}
-        expected = {row["canonical_id"] for row in projected if row["status"] != "refuted"}
-        return _result(clustered == expected, "every finding clustered or refuted")
-    if check_id == "TS-3":
-        required = {row.get("id") for req in context.requirements.get("requirements", [])
-                    if isinstance(req, Mapping) for row in req.get("acceptance", [])
-                    if isinstance(row, Mapping)}
-        # §A2.3: the trace covers every acceptance R, property P and failure mode F
-        for key in ("properties", "failure_modes"):
-            required |= {row.get("id") for row in (context.design or {}).get(key, [])
-                         if isinstance(row, Mapping) and isinstance(row.get("id"), str)}
-        # the agent's declared trace: which exit criteria cover what (S6-1: no runner
-        # result behind it; the REVIEW stage reviews it)
-        covers = {c for row in (context.design or {}).get("exit_criteria", [])
-                  if isinstance(row, Mapping) for c in (row.get("covers") or [])}
-        missing = sorted(i for i in required - covers if isinstance(i, str))
-        return _result(not missing, "trace covers requirements" if not missing
-                       else f"trace missing: {missing}")
+        stale = set(context.run.get("stale_closures") or ())
+        blocking = [row["canonical_id"] for row in projected if findings.push_effect(row)
+                    or (row["canonical_id"] in stale and findings.normalize_severity(
+                        row.get("severity")) in ("HIGH", "CRITICAL"))]
+        return _result(not blocking, "no open HIGH finding" if not blocking
+                       else f"open HIGH findings: {blocking}")
     if check_id == "TS-4":
         from core.run_protocol import schemas
         known = set(context.existing_files)
@@ -654,8 +592,6 @@ def _evaluate_check(check_id: str, context: CheckContext) -> Result:
                        "main moved since the run's base; sync and test again first")
     if check_id.startswith("RF-"):
         report = context.run.get("reflect_report")
-        if check_id == "RF-5":
-            return _result(True, "CDF records source outcomes in ingestion audit")
         try:
             from core.run_protocol import reflect
             anchors = {str(anchor) for rows in report.values() for row in rows

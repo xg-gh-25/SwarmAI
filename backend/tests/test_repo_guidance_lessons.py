@@ -49,20 +49,25 @@ def _repo(path):
 
 
 def _lesson(ws, repo, n, statement=None, dest="domain:P:TECH:Conventions", run="run_a"):
-    """Seed the read model directly; production REFLECT now writes only through CDF."""
+    """Seed a lesson file as older REFLECT runs left it (REFLECT now writes only through
+    CDF): the header naming the checkout, then one entry under its section."""
     root = str(repo.resolve())
-    path = reflect_library.file_for(ws, root)
-    assert path is not None
-    text = (path.read_text(encoding="utf-8") if path.exists()
-            else reflect_library._fresh(root))
-    statement = statement or f"lesson number {n}"
+    path = ws.joinpath(*reflect_library.SUBDIR, f"{repo.name}.md")
+    sections = {reflect_library.LESSONS: [], reflect_library.PENDING: []}
+    if path.exists():
+        current = None
+        for line in path.read_text(encoding="utf-8").splitlines()[1:]:
+            if line in sections:
+                current = line
+            elif current and line.startswith("- "):
+                sections[current].append(line)
     section = reflect_library.LESSONS if dest.startswith("domain:") else reflect_library.PENDING
-    entry = f"- {statement} ({run} L{n})"
-    updated = reflect_library._insert(text, section, statement, entry,
-                                      f"reinforced by {run} L{n}", f"{run} L{n}")
-    assert updated is not None
+    sections[section].append(f"- {statement or f'lesson number {n}'} ({run} L{n})")
+    text = f"<!-- swarmai pipeline lessons for: {root} -->\n# Pipeline lessons: {repo.name}\n"
+    for heading, entries in sections.items():
+        text += f"\n{heading}\n\n" + "".join(e + "\n" for e in entries)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(updated, encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
 
 
 def _read(path, sid="s1"):

@@ -1052,3 +1052,20 @@ def test_link_entries_that_fails_leaves_nothing(tmp_path, monkeypatch):
     assert not os.path.lexists(dst)
     monkeypatch.setattr(rw.os, "symlink", real_symlink)
     assert (src / "pkg").is_dir() and (src / ".package-lock.json").exists()
+
+
+def test_sweep_keeps_an_unreadable_runs_worktree_and_says_so(tmp_path, monkeypatch):
+    """A run whose logged state is unreadable claims no worktree (active_entries), so
+    nothing of it is released; a worktree it still has on disk is reported as kept."""
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    monkeypatch.setattr(rw, "wt_path", lambda rid, name: wt)
+    data = {"_unreadable": True, "worktrees": [{"repo_name": "r", "state": "active"}]}
+    assert rw.active_entries(data) == []
+    report = {"kept": [], "released": [], "errors": []}
+    rw._sweep_run("run_u", None, data, lambda sid: False, 0.0, report, None, Exception)
+    assert report["kept"] == ["run_u: logged state unreadable"]
+    wt.rmdir()
+    report = {"kept": [], "released": [], "errors": []}
+    rw._sweep_run("run_u", None, data, lambda sid: False, 0.0, report, None, Exception)
+    assert report["kept"] == []

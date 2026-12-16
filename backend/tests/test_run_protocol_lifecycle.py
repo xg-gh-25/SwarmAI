@@ -65,7 +65,7 @@ class Stream:
         stage = stage or self.projection()["stage"]
         state = self.projection()
         if stage == "land":
-            return sorted(lc.LAND_CHECKS)
+            return sorted(lc.NORMAL_LAND_CHECKS)
         if stage == "deliver":   # the not-landed path's DV-1, else RF-1~4
             report_only = state["pending_landing"] is not None or state["profile"] == "research"
             return sorted(lc.REPORT_ONLY if report_only else lc.RF_CHECKS)
@@ -242,7 +242,7 @@ def test_gate0_exhausted_only_from_evaluate_enters_unlanded_deliver(reason):
 def _land_checks(stream):
     run = stream.projection()
     number = run["stage_attempts"].get("land", 0) + 1
-    opened = stream.add("stage_attempt", {"check_ids": sorted(lc.LAND_CHECKS)},
+    opened = stream.add("stage_attempt", {"check_ids": sorted(lc.NORMAL_LAND_CHECKS)},
                         stage="land", attempt=number, transition=False)
     for check_id in ("LG-1",):
         stream.add("check", {"stage_attempt_event_id": opened["event_id"],
@@ -484,7 +484,7 @@ def test_land_requires_all_five_checks_and_land_intent_in_the_frozen_order():
 
     stream = Stream("direct")
     stream.to_stage("deliver")
-    opened = stream.add("stage_attempt", {"check_ids": sorted(lc.LAND_CHECKS)},
+    opened = stream.add("stage_attempt", {"check_ids": sorted(lc.NORMAL_LAND_CHECKS)},
                         stage="land", attempt=1, transition=False)
     # LG-3 before land_intent violates §A3.7 ordering.
     for check_id in ("LG-1", "LG-3"):
@@ -513,7 +513,7 @@ def test_stale_land_intent_from_failed_attempt_cannot_authorize_next_attempt():
     stream.to_stage("deliver")
     # Attempt 1 reaches intent/render, then LG-4 fails (retryable: no not-landed
     # outcome; LG-3 would end the run as report_mismatch).
-    opened1 = stream.add("stage_attempt", {"check_ids": sorted(lc.LAND_CHECKS)},
+    opened1 = stream.add("stage_attempt", {"check_ids": sorted(lc.NORMAL_LAND_CHECKS)},
                          stage="land", attempt=1, transition=False)
     for cid in ("LG-1",):
         stream.add("check", {"stage_attempt_event_id": opened1["event_id"],
@@ -545,20 +545,14 @@ def test_human_override_requires_a_landed_commit_sha():
         stream.projection()
 
 
-def test_a_decision_logged_before_its_content_was_stored_folds_and_fails_dc1():
+def test_a_decision_logged_before_its_content_was_stored_folds():
     """Conformance K1 review round 1 #4: an awaiting_human run whose decision event
     predates ``decision_json`` stays readable (it can be abandoned or answered by
-    nobody), and DC-1 does not pass a decision whose content it cannot see."""
-    from core.run_protocol import checks
+    nobody)."""
     stream = Stream("full")
     stream.add("decision", {"request_id": "q1", "decision_kind": "requirement_ambiguity",
                             "document": "decision-doc"})
     assert stream.projection()["status"] == "awaiting_human"
-    ctx = checks.make_context(profile="full", requirement_variant="full", requirements={},
-                              design_variant="full", design={}, events=stream.rows,
-                              authority=stream.authority)
-    ok, detail = checks.evaluate("DC-1", ctx)
-    assert ok is False and "q1" in detail, detail
 
 
 def test_every_event_kind_the_log_accepts_has_a_lifecycle_rule():

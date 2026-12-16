@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from core.doc_paths import is_doc_path
-from core.run_protocol import events as ev
 from core.run_protocol import findings as fd
 from core.run_protocol.findings import (cluster_findings, fold as fold_findings,
                                         normalize_severity, push_effect, r2_routes)
@@ -1198,12 +1197,11 @@ class ReviewOrchestrator:
         lines += [f"- {row['payload']['check_id']}: "
                   f"{'PASS' if row['payload']['passed'] else 'FAIL'} — {plain(row['payload']['detail'])}"
                   f" (event {row['event_id'][:12]})" for row in check_events]
-        effect_text = {"stage": "blocks the stage", "land": "blocks landing", "audit": "noted in the audit",
-                       "": "recorded only"}
+        effect_text = {"stage": "blocks the stage", "land": "blocks landing", "audit": "noted in the audit"}
         lines += ["", "### Decision rules", ""]
         for spec in check_registry.CHECKS.values():
             if spec.document == "review":
-                effects = sorted(spec.effects) or [""]
+                effects = sorted(spec.effects)
                 lines.append(f"- {spec.check_id} ({', '.join(spec.stages)}): a failure "
                              + " and ".join(effect_text.get(e, e) for e in effects))
         return "\n".join(lines).rstrip() + "\n"

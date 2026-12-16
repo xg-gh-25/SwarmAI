@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-from pathlib import Path
 
 def parser():
     from core.run_protocol.cli_commands import parser as _parser

@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
-from typing import Mapping, Sequence
+from typing import Mapping
 
 
 from core.run_protocol.infra import InfrastructureError

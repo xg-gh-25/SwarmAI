@@ -145,7 +145,6 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--session-id", default=None)
     create.add_argument("--repo", action="append", default=[])
     create.add_argument("--run-id")
-    create.add_argument("--transcript-id", action="append", default=[])
     create.add_argument("--requirement",
                         help="the user's request, verbatim (required for --profile direct)")
     create.add_argument("--agent-mode", default=None,
@@ -214,7 +213,6 @@ def parser() -> argparse.ArgumentParser:
     mode.add_argument("--request")
     run_land.add_argument("--skip-tests", action="store_true")
     run_land.add_argument("--note")
-    run_land.add_argument("--request-id")
     run_land.add_argument("--message")
     complete = sub.add_parser("stage-complete")
     complete.add_argument("--project", required=True)
@@ -238,8 +236,6 @@ def parser() -> argparse.ArgumentParser:
     discard.add_argument("--note")
     complete.add_argument("--run-id", required=True)
     complete.add_argument("--artifact")
-    complete.add_argument("--expect-stage",
-                          help="complete only if the run is still in this stage")
 
     reflect_prepare = sub.add_parser("reflect-prepare")
     reflect_prepare.add_argument("--project", required=True)
@@ -366,7 +362,7 @@ def execute(args) -> dict[str, Any]:
         engine, binding, knowledge, knowledge_file = create_run(
             project=args.project, profile=args.profile, session_id=args.session_id,
             repos=_repos(args.repo), run_id=args.run_id,
-            transcript_ids=[*args.transcript_id, *_this_transcript()],
+            transcript_ids=_this_transcript(),
             requirement=args.requirement, owner_source=owner_source, review_answers=review_answers,
             agent_mode=args.agent_mode)
         result = {"ok": True, "pipeline_id": engine.run_id, "project": binding.project,
@@ -483,7 +479,7 @@ _READ_ONLY = frozenset({"status", "events", "findings", "base-tree"})
 
 def _missing_worktrees(engine: RunEngine) -> bool:
     state = engine.projection()
-    return (engine.contract.get("mode") == "isolated" and state["status"] == "active"
+    return (state["status"] == "active"
             and lifecycle.caps(engine.contract["profile"]).lands_code
             and state["stage"] in engine.WORKTREE_STAGES
             and set(engine.effective_repos()) != set(engine.contract["expected_repos"]))
@@ -541,8 +537,7 @@ def _execute_loaded(args, engine: RunEngine) -> dict[str, Any]:
         return {"ok": True, **engine.gate0_start(
             _json_arg(args.artifact) if args.artifact else None)}
     if args.command == "stage-complete":
-        return engine.stage_complete(_json_arg(args.artifact),
-                                     expected_stage=args.expect_stage)
+        return engine.stage_complete(_json_arg(args.artifact))
     if args.command == "review-start":
         return {"ok": True, **engine.review_start()}
     if args.command == "review-answer":
@@ -596,8 +591,8 @@ def _execute_loaded(args, engine: RunEngine) -> dict[str, Any]:
                 raise ValueError("--message is only valid with --request")
             action = "land_skip_tests" if args.skip_tests else "land"
             return {"ok": True, **engine.prepare_land_request(
-                action=action, note=args.note, request_id=args.request_id)}
-        if args.skip_tests or args.note or args.request_id:
+                action=action, note=args.note)}
+        if args.skip_tests or args.note:
             raise ValueError("--request cannot be combined with prepare-only options")
         if not args.message:
             raise ValueError("--request requires --message")

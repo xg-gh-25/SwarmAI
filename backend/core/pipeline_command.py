@@ -31,7 +31,7 @@ SUBCOMMAND = "pipeline-v1"
 ENV_VAR = "SWARM_BACKEND_BIN"
 _ENV_REFS = frozenset({f"${ENV_VAR}", f"${{{ENV_VAR}}}"})
 _TEXT_MARKERS = (SUBCOMMAND,)
-_KEY_OPTS = ("--run-id", "--project", "--stage", "--status", "--session-id")
+_KEY_OPTS = ("--run-id", "--project", "--session-id")
 _SUBST = ("$(", "`", "<(", ">(")
 # a call word, in plain text
 _CALL_WORD_RE = re.compile(r"(?<![\w.-])pipeline-v1(?![\w.-])")
@@ -86,15 +86,14 @@ def _ambiguous(rest: "list[str]") -> bool:
 def _call(tool: str, rest: "list[str]", **extra) -> dict:
     sub = next((t for t in rest if not t.startswith("-")), None)
     return {"tool": tool, "sub": sub, "run_id": _opt(rest, "--run-id"),
-            "project": _opt(rest, "--project"), "stage": _opt(rest, "--stage"),
-            "status": _opt(rest, "--status"), "session_id": _opt(rest, "--session-id"),
+            "project": _opt(rest, "--project"), "session_id": _opt(rest, "--session-id"),
             "ambiguous": _ambiguous(rest), "argv": list(rest),
             "run_ids": _opt_all(rest, "--run-id"), "projects": _opt_all(rest, "--project"),
             "session_ids": _opt_all(rest, "--session-id"), **extra}
 
 
-_FOREIGN = {"tool": "foreign", "sub": None, "run_id": None, "project": None, "stage": None,
-            "status": None, "ambiguous": False}
+_FOREIGN = {"tool": "foreign", "sub": None, "run_id": None, "project": None,
+            "ambiguous": False}
 
 
 def recognize(prog: "list[str]") -> "dict | None":
