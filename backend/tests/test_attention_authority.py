@@ -595,6 +595,12 @@ def _ctx_item(**ctx):
     ({"kind": "ship", "fact": "delivery", "step": "settings"}, "person"),
     ({"kind": "ship", "fact": "delivery", "step": "behind"}, "agent"),
     ({"kind": "ship", "fact": "toolkit_profiles"}, "person"),
+    ({"kind": "swarm_out", "focus": "decide"}, "person"),
+    ({"kind": "swarm_out", "view": "settings", "swarm_fix": False}, "person"),   # a certificate
+    ({"kind": "swarm_out", "view": "settings", "swarm_fix": True}, "agent"),     # a full disk
+    ({"kind": "bot_input_health", "input": "code_review", "signin": True}, "person"),
+    ({"kind": "bot_input_health", "input": "code_review", "signin": False}, "agent"),
+    ({"kind": "build_workspace", "owner": "run_1"}, "agent"),
 ])
 def test_split_kinds_are_the_persons_only_in_their_persons_states(ctx, who):
     it = _ctx_item(**ctx)
@@ -700,3 +706,25 @@ def test_a_kept_brain_skill_copy_is_one_review_item_swarm_carries(tmp_path):
     assert aa._collect_brain_skill_copies() == []
     assert dns.record_kept("My Brain", copy, ["SKILL.md"]) is False  # never raised again
     assert aa._collect_brain_skill_copies() == []
+
+
+def test_an_ssh_machine_is_swarms_to_fix_only_for_causes_on_the_machine(monkeypatch):
+    from core.carriers import ssh
+    from hive import ssh_provisioner as sp
+    monkeypatch.setattr(ssh, "no_answer", lambda i: ssh.HIVE_SILENT)
+    monkeypatch.setattr(sp, "last_restart", lambda i: (0.0, sp.LIMIT))
+    for cause in (ssh.DISK_FULL, ssh.CRASH_LOOP, ssh.OUT_OF_DATE, ssh.UNREACHABLE):
+        assert aa._ssh_swarm_fix("m1", cause), cause
+    for cause in (ssh.CERT_EXPIRED, ssh.CERT_UNREADABLE, "weird"):
+        assert not aa._ssh_swarm_fix("m1", cause), cause
+    monkeypatch.setattr(sp, "last_restart", lambda i: (0.0, sp.STOPPED_BY_PERSON))
+    assert not aa._ssh_swarm_fix("m1", ssh.UNREACHABLE)      # a Hive the person stopped
+    monkeypatch.setattr(ssh, "no_answer", lambda i: ssh.TUNNEL_DOWN)
+    monkeypatch.setattr(sp, "last_restart", lambda i: (0.0, sp.LIMIT))
+    assert not aa._ssh_swarm_fix("m1", ssh.UNREACHABLE)      # the machine cannot be reached
+
+
+def test_the_escalation_triggers_are_only_questions_the_person_answers():
+    from core.escalation import TRIGGER_TYPES
+    assert TRIGGER_TYPES == {"AMBIGUOUS_SCOPE", "CONFLICTING_PRIORITIES", "MISSING_INFORMATION",
+                             "LOW_CONFIDENCE_ROI", "CLEAR_EVALUATION"}

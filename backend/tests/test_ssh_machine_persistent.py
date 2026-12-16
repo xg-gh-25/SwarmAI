@@ -157,7 +157,10 @@ def test_a_machine_blocked_for_15_minutes_is_a_needs_you_item(machines, monkeypa
     at(300)
     (item,) = _needs_you(monkeypatch)
     assert item.title == "dev-dsk cannot be reached" and item.tier == "review"
-    assert item.dispatch["context"] == {"kind": "swarm_out", "view": "settings"}
+    # a machine that cannot be reached is the person's (Swarm cannot reach it either)
+    assert item.dispatch["context"] == {"kind": "swarm_out", "view": "settings", "swarm_fix": False}
+    from core.attention_authority import handler_of
+    assert handler_of(item) == "person"
     # a snapshot from before a sleep says nothing about now
     clock["now"] += 3600
     assert _needs_you(monkeypatch) == []

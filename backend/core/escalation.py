@@ -1,22 +1,21 @@
 """Escalation Protocol — human-in-the-loop for the autonomous pipeline.
 
 Provides structured escalation from any pipeline stage when Swarm needs
-human judgment.  v2 implements all three levels with Radar todo integration.
+human judgment.
 
 Three escalation levels:
 
 - **L0 INFORM** — "FYI, I did this."  Pipeline continues.  No action needed.
 - **L1 CONSULT** — "I chose X, override within 24h."  Pipeline continues.
-  Auto-accepts recommendation on timeout.  Creates Radar todo for async review.
-- **L2 BLOCK** — "I need your input."  Pipeline pauses until human responds.
-  Creates high-priority Radar todo.
+  Auto-accepts recommendation on timeout; shown in its run's chat, never in Needs You.
+- **L2 BLOCK** — "I need your input."  Pipeline pauses until human responds; one
+  Needs You item (core/attention_authority).
 
 Escalation data is delivered to the frontend via SSE ``escalation`` events
 and rendered by ``EscalationBlock.tsx``.
 
 At L0 (no project), escalations are ephemeral (in-chat only).
-At L1+ (project exists), escalations are persisted to ``.artifacts/escalations/``
-and appear in Radar todos for async review.
+At L1+ (project exists), escalations are persisted to ``.artifacts/escalations/``.
 
 Public API:
   - ``inform()``            — L0: emit FYI annotation (no action needed)
@@ -52,56 +51,17 @@ class Level(IntEnum):
     BLOCK = 2     # Paused — pipeline waits for human decision
 
 
-# Machine-readable trigger types. Skills reference these in their
-# escalation_triggers SKILL.md metadata.
+# The trigger types an escalation uses (s_evaluate, the one caller). Only a question the
+# person alone can answer blocks (AGENT.md § Escalation, Needs You admission): what "done"
+# means, which of their priorities wins, facts only they have. A cost, a queue, a design
+# choice inside the work, a review finding or a failing test is Swarm's to decide, never a
+# trigger; an L1 consult goes ahead on its own and is no Needs You item.
 TRIGGER_TYPES = frozenset({
-    # EVALUATE stage
     "AMBIGUOUS_SCOPE",           # L2: can't determine what "done" looks like
     "CONFLICTING_PRIORITIES",    # L2: PRODUCT.md priorities contradict
-    "LOW_CONFIDENCE_ROI",        # L1: a borderline evaluation call
     "MISSING_INFORMATION",       # L2: can't answer 2+ of 4 DDD questions
+    "LOW_CONFIDENCE_ROI",        # L1: borderline ROI (2.5-3.5)
     "CLEAR_EVALUATION",          # L0: high-confidence go/defer/reject
-
-    # THINK stage (research + alternatives)
-    "INCONCLUSIVE_RESEARCH",     # L1: multiple contradictory sources
-    "NO_CLEAR_WINNER",           # L1: all alternatives have similar tradeoffs
-    "CLEAR_RECOMMENDATION",      # L0: clear winner with evidence
-
-    # PLAN stage (design doc)
-    "UNCOMMITTED_DEPENDENCY",    # L2: design requires new dep / API change
-    "DEVIATES_FROM_TECH",        # L1: approach differs from TECH.md conventions
-    "FOLLOWS_PATTERNS",          # L0: design follows established patterns
-
-    # BUILD stage
-    "EXCEEDS_SCOPE",             # L2: changes exceed design_doc scope
-    "IMPLEMENTATION_DIFFERS",    # L1: practical constraint forced deviation
-    "BUILT_AS_DESIGNED",         # L0: implemented per design
-
-    # REVIEW stage (code review + security)
-    "CRITICAL_SECURITY_FINDING", # L2: high-confidence security issue
-    "NEEDS_HUMAN_JUDGMENT",      # L1: medium findings, human decides severity
-    "CLEAN_REVIEW",              # L0: no findings or low-severity only
-
-    # TEST stage (QA)
-    "WTF_GATE_TRIGGERED",        # L2: fix attempts getting risky
-    "UNEXPECTED_REGRESSION",     # L2: failures outside changeset scope
-    "FLAKY_TESTS",               # L1: flaky — skip or investigate?
-    "ALL_PASS",                  # L0: all tests pass
-
-    # DELIVER stage
-    "UNRESOLVED_ESCALATIONS",    # L2: open L1 consultations from earlier stages
-    "PR_NEEDS_POLISH",           # L1: PR description needs human touch
-    "CLEAN_DELIVERY",            # L0: ready for merge
-
-    # REFLECT stage
-    "CONTRADICTS_LESSON",        # L1: new lesson contradicts IMPROVEMENT.md entry
-    "LESSONS_CAPTURED",          # L0: added N lessons to IMPROVEMENT.md
-
-    # Cross-cutting (any stage)
-    "FIRST_TIME_DOMAIN",         # L1: novel domain with no prior history
-    "COST_THRESHOLD",            # L2: operation exceeds token/cost budget
-    "RESOURCE_CONTENTION",       # L2: too many concurrent pipelines
-    "NON_OBVIOUS_CHOICE",        # L1: generic — used when no specific trigger fits
 })
 
 

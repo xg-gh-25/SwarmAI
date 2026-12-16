@@ -448,7 +448,9 @@ def test_needs_you_summarises_the_snapshot(monkeypatch):
             "asks": [{"id": "q1"}, {"id": "q2", "refused": True}]}
     monkeypatch.setattr(swarm_out, "snapshot", lambda: snap)
     items = {i.id: i for i in aa._collect_swarm_out()}
-    assert set(items) == {"swarm_out:questions", "swarm_out:decide", "swarm_out:cleanup"}
+    # a run cleared within days is one of the runs to decide, named in that item, not a second one
+    assert set(items) == {"swarm_out:questions", "swarm_out:decide"}
+    assert "1 of them is cleared within 3 days" in items["swarm_out:decide"].detail
     assert items["swarm_out:questions"].tier == aa.TIER_BLOCKING and items["swarm_out:questions"].title.startswith("1 ")
     assert items["swarm_out:decide"].tier == aa.TIER_REVIEW and items["swarm_out:decide"].title.startswith("3 ")
     for i in items.values():

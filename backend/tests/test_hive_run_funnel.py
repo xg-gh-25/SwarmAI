@@ -128,8 +128,8 @@ def test_needs_you_unchanged_for_runs_without_a_dispatcher(env, monkeypatch):
             {"dispatch_id": "so_aaaaaaaaaaa2", "stage": "running", "session_id": "b", "cleanup_soon": True}]
     asks = [{"hive": "h", "session_id": "a", "request_id": "q1"}]
     monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": runs, "asks": asks})
-    assert {i.id for i in aa._collect_swarm_out()} == {"swarm_out:questions", "swarm_out:decide",
-                                                         "swarm_out:cleanup"}
+    # a running run is never cleared (it does not expire), so its clean-up note is no item
+    assert {i.id for i in aa._collect_swarm_out()} == {"swarm_out:questions", "swarm_out:decide"}
 
 
 # ── waking the dispatching session ──────────────────────────────────────────
