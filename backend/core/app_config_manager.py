@@ -26,8 +26,7 @@ Key design decisions:
 
 Public API:
 
-- ``AppConfigManager``  — Main class with ``load()``, ``get()``, ``update()``,
-  ``reload()`` methods.
+- ``AppConfigManager``  — Main class with ``load()``, ``get()`` and ``update()``.
 - ``DEFAULT_CONFIG``     — Dict of default configuration values.
 - ``SECRET_KEYS``        — Frozenset of keys that must never be persisted.
 """
@@ -75,9 +74,6 @@ SECRET_KEYS: frozenset[str] = frozenset({
 })
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    # Always true: chat runs on Bedrock. Only aws_account's derivation of an older install's
-    # sign-in reads it.
-    "use_bedrock": True,
     "aws_region": "us-east-1",
     # All three DERIVE from model_registry (the single authority) — never
     # re-add a literal model name here. These used to be hand-written copies
@@ -93,8 +89,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "thinking_mode": "adaptive",       # "adaptive" | "enabled" | "disabled"
     "thinking_effort": "high",         # "low" | "medium" | "high" | "xhigh" | "max"
     # Persisted, non-secret. The active auth method chosen at setup, so error
-    # remediation (CredentialBanner + spawn pre-flight) can be method-aware:
-    # use_bedrock alone can't distinguish "ada" from "sso" (both are Bedrock).
+    # remediation (CredentialBanner + spawn pre-flight) can be method-aware: "ada" and
+    # "sso" are both Bedrock and only this key tells them apart.
     # Values: "ada" | "sso" | "iam_role" | "bedrock_api_key" (an old "apikey" is moved
     # off at startup by aws_account.retire_anthropic_direct).
     # Written on successful verify.
@@ -452,11 +448,6 @@ class AppConfigManager:
         self._cache = candidate
         self._loaded_mtime = self._file_mtime()
         logger.info("Config updated: %s", list(updates.keys()))
-
-    def reload(self) -> None:
-        """Force re-read from the config file (e.g. after manual edits)."""
-        self._cache = None
-        self.load()
 
     # -- private helpers ----------------------------------------------------
 

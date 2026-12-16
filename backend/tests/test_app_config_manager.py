@@ -1,7 +1,7 @@
 """Unit tests for AppConfigManager.
 
 Tests the in-memory cached configuration manager backed by a JSON file.
-Covers the full lifecycle: load, get, update, reload, plus edge cases
+Covers the full lifecycle: load, get, update, plus edge cases
 like missing files, invalid JSON, secret filtering, and file permissions.
 
 Key invariants verified:
@@ -9,7 +9,6 @@ Key invariants verified:
 - ``get()`` returns from cache with zero file IO after ``load()``
 - ``update()`` never writes secret keys to the config file
 - Missing / empty / invalid JSON falls back to ``DEFAULT_CONFIG`` (a present-but-unreadable file is isolated first, never overwritten)
-- ``reload()`` re-reads from disk and refreshes the cache
 - File is created with ``0o600`` permissions
 - Migration only runs when ``config.json`` is missing
 """
@@ -63,7 +62,6 @@ class TestLoad:
         from model_registry import FLAGSHIP_MODEL
         result = mgr.load()
         assert tmp_config.exists()
-        assert result["use_bedrock"] is True
         assert result["aws_region"] == "us-east-1"
         assert result["default_model"] == FLAGSHIP_MODEL
 
@@ -91,7 +89,7 @@ class TestLoad:
         result = mgr.load()
         assert result["aws_region"] == "eu-west-1"
         # Default keys still present
-        assert result["use_bedrock"] is True
+        assert result["thinking_mode"] == "adaptive"
         assert "available_models" in result
 
     def test_load_preserves_extra_keys(self, mgr, tmp_config):
@@ -127,8 +125,8 @@ class TestGet:
 
     def test_get_auto_loads_if_cache_empty(self, mgr):
         """get() triggers load() if cache is None."""
-        result = mgr.get("use_bedrock")
-        assert result is True  # from DEFAULT_CONFIG
+        result = mgr.get("thinking_mode")
+        assert result == "adaptive"  # from DEFAULT_CONFIG
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +143,7 @@ class TestUpdate:
         mgr.update({"aws_region": "us-west-2"})
         assert mgr.get("aws_region") == "us-west-2"
         # Other keys preserved
-        assert mgr.get("use_bedrock") is True
+        assert mgr.get("thinking_mode") == "adaptive"
 
     def test_update_writes_to_disk(self, mgr, tmp_config):
         """update() persists changes to the config file."""
@@ -175,26 +173,6 @@ class TestUpdate:
         """update() triggers load() if cache is None."""
         mgr.update({"aws_region": "ap-northeast-1"})
         assert mgr.get("aws_region") == "ap-northeast-1"
-
-
-# ---------------------------------------------------------------------------
-# reload() tests
-# ---------------------------------------------------------------------------
-
-
-class TestReload:
-    """Tests for AppConfigManager.reload()."""
-
-    def test_reload_picks_up_manual_edits(self, mgr, tmp_config):
-        """reload() re-reads from disk after external changes."""
-        mgr.load()
-        assert mgr.get("aws_region") == "us-east-1"
-        # Simulate manual edit
-        data = json.loads(tmp_config.read_text())
-        data["aws_region"] = "sa-east-1"
-        tmp_config.write_text(json.dumps(data))
-        mgr.reload()
-        assert mgr.get("aws_region") == "sa-east-1"
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +216,7 @@ class TestRoundTrip:
     def test_cache_matches_file_after_update(self, mgr, tmp_config):
         """After update(), cache and file have identical non-secret data."""
         mgr.load()
-        mgr.update({"aws_region": "eu-west-1", "use_bedrock": False})
+        mgr.update({"aws_region": "eu-west-1", "thinking_mode": "disabled"})
         on_disk = json.loads(tmp_config.read_text())
         # Cache should match file for non-secret keys
         for key, value in on_disk.items():

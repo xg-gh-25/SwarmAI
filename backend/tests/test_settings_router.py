@@ -170,7 +170,7 @@ class TestGenericPUTContract:
         data = resp.json()
         assert data["aws_region"] == "ap-southeast-1"
         # Other fields unchanged from DEFAULT_CONFIG
-        assert data["use_bedrock"] == DEFAULT_CONFIG["use_bedrock"]
+        assert data["thinking_mode"] == DEFAULT_CONFIG["thinking_mode"]
         assert data["default_model"] == DEFAULT_CONFIG["default_model"]
 
     def test_empty_body_is_noop(self, client: TestClient):
@@ -260,9 +260,9 @@ class TestGenericPUTContract:
 
     def test_wrong_type_returns_422(self, client: TestClient):
         """422 when a value has the wrong type (e.g. string for a bool field)."""
-        resp = client.put("/api/settings", json={"use_bedrock": "not_a_bool"})
+        resp = client.put("/api/settings", json={"sandbox_auto_allow_bash": "not_a_bool"})
         assert resp.status_code == 422
-        assert "use_bedrock" in resp.json()["detail"]
+        assert "sandbox_auto_allow_bash" in resp.json()["detail"]
 
 
 # ===================================================================

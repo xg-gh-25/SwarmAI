@@ -506,10 +506,6 @@
       "failed": "Failed"
     }
   },
-  "agents": {
-    "editAgent": "Edit Agent",
-    "createAgent": "Create New Agent"
-  },
   "skills": {
     "source": {
       "plugin": "Plugin",

@@ -100,12 +100,20 @@ class TestGetAgent:
             "mcp_ids": [], "created_at": now, "updated_at": now,
         }))
 
-        # Now get it
-        response = client.get(f"/api/agents/{agent_id}")
+    async def test_agent_stored_by_an_older_version_is_still_read(self, client: TestClient):
+        """An agent an older version created through the removed write API keeps
+        being served from its stored row."""
+        from database import db
+
+        await db.agents.put({"id": "old-custom-agent", "name": "Old Agent",
+                             "description": "made before the editor was removed"})
+        response = client.get("/api/agents/old-custom-agent")
         assert response.status_code == 200
         data = response.json()
-        assert data["id"] == agent_id
-        assert data["name"] == "Test Agent"
+        assert data["id"] == "old-custom-agent"
+        assert data["name"] == "Old Agent"
+        ids = [a["id"] for a in client.get("/api/agents").json()]
+        assert "old-custom-agent" in ids
 
     def test_get_agent_not_found(self, client: TestClient, invalid_agent_id: str):
         """Test getting non-existent agent returns 404."""

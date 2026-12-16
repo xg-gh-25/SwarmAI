@@ -111,7 +111,6 @@ def get_log_file_path() -> Path:
         return log_dir / "backend-daemon.log"
     return log_dir / "backend.log"
 
-
 def _main_region() -> str | None:
     """The main region (``aws_account.region()``), or None when it cannot be read."""
     try:
@@ -126,8 +125,7 @@ def get_bedrock_model_id(anthropic_model_id: str, config_map: dict[str, str] | N
     """Convert Anthropic model ID to AWS Bedrock model ID.
 
     Checks ``config_map`` (from config.json ``bedrock_model_map``) first,
-    then falls back to ``model_registry.MODEL_REGISTRY`` (the single authority: a new
-    model is added there, never in a table here).
+    then falls back to ``model_registry.MODEL_REGISTRY`` (the single authority).
     Unknown model IDs pass through unchanged (allows custom ARNs) — note this
     means an id absent from BOTH maps reaches Bedrock verbatim, which is only
     valid for a real ARN. Keeping the registry current is what prevents a

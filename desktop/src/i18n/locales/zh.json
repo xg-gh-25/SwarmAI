@@ -506,10 +506,6 @@
       "failed": "失败"
     }
   },
-  "agents": {
-    "editAgent": "编辑 Agent",
-    "createAgent": "创建新 Agent"
-  },
   "skills": {
     "source": {
       "plugin": "Plugin",

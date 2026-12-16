@@ -24,13 +24,10 @@ export interface Agent {
   description?: string;
   model?: string;
   permissionMode: 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
-  systemPrompt?: string;
   allowedTools: string[];
   pluginIds: string[];
   allowedSkills: string[];
   allowAllSkills: boolean;
-  mcpIds: string[];
-  workingDirectory?: string;
   enableBashTool: boolean;
   enableFileTools: boolean;
   enableWebTools: boolean;
@@ -38,9 +35,7 @@ export interface Agent {
   globalUserMode: boolean;
   enableHumanApproval: boolean;
   // sandboxEnabled removed — sandbox is app-level (config.json), not per-agent
-  isDefault: boolean;
   isSystemAgent: boolean;
-  status: 'active' | 'inactive';
   createdAt: string;
   updatedAt: string;
 }

@@ -129,7 +129,6 @@ class SeedDatabaseGenerator:
             "allowed_skills": json.dumps([]),  # Built-in skills always available without explicit listing
             "allow_all_skills": 1 if agent_config.get("allow_all_skills", True) else 0,
             "mcp_ids": json.dumps([]),  # Will be updated after MCPs are inserted
-            "working_directory": agent_config.get("working_directory"),
             "enable_bash_tool": 1 if agent_config.get("enable_bash_tool", True) else 0,
             "enable_file_tools": 1 if agent_config.get("enable_file_tools", True) else 0,
             "enable_web_tools": 1 if agent_config.get("enable_web_tools", False) else 0,
@@ -138,12 +137,9 @@ class SeedDatabaseGenerator:
             "allowed_directories": json.dumps(agent_config.get("allowed_directories", [])),
             "global_user_mode": 1 if agent_config.get("global_user_mode", False) else 0,
             "enable_human_approval": 1 if agent_config.get("enable_human_approval", True) else 0,
-            "sandbox_enabled": 1 if agent_config.get("sandbox_enabled", True) else 0,
-            "sandbox": json.dumps(agent_config.get("sandbox", {})),
             "is_default": 1 if agent_config.get("is_default", True) else 0,
             "is_system_agent": 1,  # Always true for the default agent
             "status": "active",
-            "user_id": None,
             "created_at": self._now,
             "updated_at": self._now,
         }
@@ -181,8 +177,7 @@ class SeedDatabaseGenerator:
                 "version": mcp_config.get("version"),
                 "is_active": 1 if mcp_config.get("is_active", True) else 0,
                 "is_system": 1,  # Always true for system MCPs
-                "user_id": None,
-                "created_at": self._now,
+                    "created_at": self._now,
                 "updated_at": self._now,
             }
             

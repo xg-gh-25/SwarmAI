@@ -1,8 +1,5 @@
 """Pydantic schemas for API request/response models."""
-from .agent import (
-    AgentConfig,
-    AgentResponse,
-)
+from .agent import AgentResponse
 from .skill import (
     SkillResponse,
 )
@@ -51,7 +48,6 @@ from .context import (
 )
 
 __all__ = [
-    "AgentConfig",
     "AgentResponse",
     "SkillResponse",
     "CatalogUpdateRequest",
