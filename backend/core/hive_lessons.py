@@ -102,15 +102,14 @@ def _created_by(run_id: str, session_id: str) -> bool:
 def collect(session_id: str, exclude: Optional[set] = None) -> dict[str, Any]:
     """Every lesson the Hive's sources extracted for one dispatched session, oldest
     first, each with its inbox ``id``; ``exclude``: inbox ids to leave out (already
-    sealed into the run's record). ``truncated`` is always False (kept for the record's
-    readers)."""
+    sealed into the run's record)."""
     from core.hive_bundle import SESSION_RE
     from core.ingestion import standing
     if not SESSION_RE.fullmatch(session_id or ""):
         raise ValueError("bad session")
     conn = standing.connect()
     if conn is None:
-        return {"lessons": [], "truncated": False}
+        return {"lessons": []}
     try:
         owned = [r for r in standing.recent_run_refs(conn, MAX_RUNS) if _created_by(r, session_id)]
         rows = standing.lesson_rows(conn, KINDS, session_id, owned)
@@ -130,7 +129,7 @@ def collect(session_id: str, exclude: Optional[set] = None) -> dict[str, Any]:
             continue
         if isinstance(unit, dict):
             out.append({"id": row_id, "source": source, "unit": unit})
-    return {"lessons": out, "truncated": False}
+    return {"lessons": out}
 
 
 # ── host side ──────────────────────────────────────────────────────────────────
@@ -291,7 +290,7 @@ def available(dispatch_id: str) -> list[dict]:
 
 
 def pending_state(dispatch_id: str, brain: str, prev: Optional[dict], *,
-                  error: Optional[str] = None, truncated: Optional[bool] = None) -> dict:
+                  error: Optional[str] = None) -> dict:
     """The ``lessons`` part of a run's record: what is kept here (``returned``), what this
     Brain takes that is not queued yet (``pending``: a store that could not queue them),
     what it would not take (``skipped``), and what was queued (``candidates``)."""
@@ -300,7 +299,6 @@ def pending_state(dispatch_id: str, brain: str, prev: Optional[dict], *,
            "taken": _strs(old.get("taken")),
            "refused": _strs(old.get("refused")),
            "accepted_at": old.get("accepted_at") if isinstance(old.get("accepted_at"), str) else None,
-           "truncated": old.get("truncated") is True if truncated is None else truncated,
            "error": error}
     waiting, skipped, seen = _waiting(dispatch_id, brain, set(rec["taken"]) | set(rec["refused"]))
     rec.update(returned=seen, pending=len(waiting), skipped=skipped,
@@ -336,14 +334,13 @@ def _waiting(dispatch_id: str, brain: str, settled: set) -> tuple[list[dict], in
     return waiting, skipped, len(seen) + unreadable
 
 
-def settle(dispatch_id: str, brain: str, prev: Optional[dict], *,
-           truncated: Optional[bool] = None) -> dict:
+def settle(dispatch_id: str, brain: str, prev: Optional[dict]) -> dict:
     """Queue for this machine's CDF (``ingest``) every lesson kept here that this Brain
     takes and that is not settled yet; returns the new ``lessons`` part. A store that
     cannot queue now leaves them waiting (``error``: not_queued), and the next check
     queues them."""
     old = prev if isinstance(prev, dict) else {}
-    rec = pending_state(dispatch_id, brain, old, error=None, truncated=truncated)
+    rec = pending_state(dispatch_id, brain, old, error=None)
     if rec["pending"]:
         settled = set(rec["taken"]) | set(rec["refused"])
         waiting, _skipped, _seen = _waiting(dispatch_id, brain, settled)
@@ -401,7 +398,7 @@ async def take(row: dict, inst: Any, prev: Optional[dict]) -> Optional[dict]:
     lessons = [{"source": x.get("source"), "unit": x.get("unit")} for x in body["lessons"]
                if isinstance(x, dict)]
     await asyncio.to_thread(_keep_legacy, did, lessons)
-    return await asyncio.to_thread(settle, did, brain, old, truncated=body.get("truncated") is True)
+    return await asyncio.to_thread(settle, did, brain, old)
 
 
 _DONE = ("written", "reinforced", "merged")

@@ -51,7 +51,7 @@ const repo = (over = {}) => ({
   pushed: 'no' as const, error: null, ...over,
 });
 
-const LESSONS = { returned: 3, sent: 3, written: 1, rejected: 1, pending: 1, skipped: 1, refused: 1, truncated: false, error: null };
+const LESSONS = { returned: 3, sent: 3, written: 1, rejected: 1, pending: 1, skipped: 1, refused: 1, error: null };
 
 /** A result that walks every branch of the card's lines. */
 const RICH = result({

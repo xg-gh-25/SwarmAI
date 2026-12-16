@@ -161,7 +161,7 @@ async def test_job_end_with_pending_decision_does_not_close(hive, monkeypatch):
     from core import hive_lessons, hive_records
     lessons = [{"id": "L1", "source": "S7", "unit": {"kind": "cognition", "text": "one"}}]
     monkeypatch.setattr(hive_lessons, "collect", lambda sid, exclude=None: {
-        "lessons": [x for x in lessons if x["id"] not in (exclude or set())], "truncated": False})
+        "lessons": [x for x in lessons if x["id"] not in (exclude or set())]})
     _bind(SID)
     _run(hive, SID, "awaiting_human")
     hive_records.on_session_job_end(SID, "done")
@@ -195,7 +195,7 @@ async def test_forged_run_json_holds_nothing(hive, requests, monkeypatch):
     """A run.json no protected contract backs (anything in the workspace can write one) or
     a directory no run could be created under never holds the review or ``closed``."""
     from core import hive_lessons, hive_records, hive_review
-    monkeypatch.setattr(hive_lessons, "collect", lambda sid, exclude=None: {"lessons": [], "truncated": False})
+    monkeypatch.setattr(hive_lessons, "collect", lambda sid, exclude=None: {"lessons": []})
     _bind(SID)
     _run(hive, SID, "awaiting_human", contract=False)
     _run(hive, SID, "awaiting_human", run_id="run_x.y")
@@ -279,7 +279,7 @@ async def test_agentcore_busy_counts_a_waiting_decision(hive, monkeypatch):
         # deleted while its decision waits: the record is closed and nothing can answer
         # it, so it holds the microVM no longer and state.json reads ended
         from core import hive_lessons, hive_records
-        monkeypatch.setattr(hive_lessons, "collect", lambda sid, exclude=None: {"lessons": [], "truncated": False})
+        monkeypatch.setattr(hive_lessons, "collect", lambda sid, exclude=None: {"lessons": []})
         monkeypatch.setattr(hive_agentcore, "export_pending", lambda ws: False)
         _run(hive, SID, "awaiting_human")
         hive_records.on_session_deleted(SID)
@@ -301,7 +301,7 @@ async def test_rerun_after_review_seals_its_lessons(hive, monkeypatch):
     from core.ingestion.api import connect_rw
     lessons = [{"id": "L1", "source": "S7", "unit": {"kind": "cognition", "text": "first"}}]
     monkeypatch.setattr(hive_lessons, "collect", lambda sid, exclude=None: {
-        "lessons": [x for x in lessons if x["id"] not in (exclude or set())], "truncated": False})
+        "lessons": [x for x in lessons if x["id"] not in (exclude or set())]})
     monkeypatch.setattr(worker, "ingestion_admission", lambda lane, **kw: SimpleNamespace(run=True, llm=True))
 
     def seal(ws, sid, rows, until=None):

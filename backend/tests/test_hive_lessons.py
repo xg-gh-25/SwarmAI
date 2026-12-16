@@ -74,7 +74,7 @@ def test_the_hive_gives_this_sessions_lessons_and_its_runs_only(tmp_path, monkey
     ])
     out = hive_lessons.collect(SID)
     assert sorted(x["unit"]["title"] for x in out["lessons"]) == ["review lesson", "run lesson"]
-    assert out["truncated"] is False
+    assert "truncated" not in out
     with pytest.raises(ValueError):
         hive_lessons.collect("../x")
 
@@ -86,14 +86,14 @@ def test_the_hive_gives_every_lesson_whatever_its_size(tmp_path, monkeypatch):
     big = _pitfall("big", what="a long lesson " * 1500)
     _inbox([("S7", SID, "main", _pitfall(f"l{i}")) for i in range(60)] + [("S7", SID, "main", big)])
     out = hive_lessons.collect(SID)
-    assert len(out["lessons"]) == 61 and out["truncated"] is False
+    assert len(out["lessons"]) == 61
     assert "big" in [x["unit"]["title"] for x in out["lessons"]]
 
 
 def test_a_hive_without_an_inbox_gives_nothing(tmp_path, monkeypatch):
     from core import hive_lessons
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "empty"))
-    assert hive_lessons.collect(SID) == {"lessons": [], "truncated": False}
+    assert hive_lessons.collect(SID) == {"lessons": []}
 
 
 def test_the_endpoint_is_hive_only(monkeypatch):
@@ -327,8 +327,9 @@ def test_take_keeps_the_lessons_and_queues_them_at_once(cdf_env, monkeypatch):
 
     def handler(req):
         seen.append(req.url.path)
+        # an older Hive's `truncated` is read by nothing
         return httpx.Response(200, json={"lessons": [{"source": "S7", "unit": _pitfall("from take")}],
-                                         "truncated": False})
+                                         "truncated": True})
     monkeypatch.setattr(swarm_out, "_client", _client(handler))
     rec = asyncio.run(hive_lessons.take(ROW, {"id": "h"}, None))
     assert seen == [f"/api/hive/lessons/{SID}"]
@@ -395,7 +396,7 @@ def test_the_results_fetch_keeps_the_lessons_and_runs_shows_counts_only(cdf_env,
     pub = sor.public(kept, [], ROW["project_agent"])["lessons"]
     assert pub.pop("digests") == []                                   # nothing waits
     assert pub == {"returned": 2, "pending": 0, "accepted": True, "sent": 1, "written": 0, "rejected": 0,
-                   "judging": 1, "skipped": 1, "refused": 0, "truncated": False, "error": None}
+                   "judging": 1, "skipped": 1, "refused": 0, "error": None}
     assert _inbox_count() == 1
     _drain(cdf_env)
     kept = sor._read_kept([DID])[DID]

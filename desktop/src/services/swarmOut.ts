@@ -487,7 +487,7 @@ export interface SwarmOutLessons {
   returned: number; pending: number; accepted: boolean;
   /** sent to this machine's judge, and what it decided */
   sent: number; written: number; rejected: number; judging: number;
-  skipped: number; refused: number; truncated: boolean; error: string | null;
+  skipped: number; refused: number; error: string | null;
   /** the units not yet queued, as this machine's hashes (no Hive text) */
   digests?: string[];
 }

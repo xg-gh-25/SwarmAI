@@ -1364,8 +1364,6 @@ def _public_repo(r: dict, host: dict) -> dict:
             ({"available": True} if r["bundle"].get("sha256") else {"available": False, "error": r["bundle"].get("error")})}
 
 
-#: why the run did not run the way it was dispatched to (``execution_check``)
-EXECUTION_DIFFS = ("made_a_run", "no_run", "other_profile", "other_run")
 
 
 def execution_check(res: dict, agent: Any, dispatch_id: Optional[str] = None) -> Optional[dict]:
@@ -1652,7 +1650,6 @@ def _public_lessons(record: Optional[dict]) -> Optional[dict]:
             "judging": _int(st.get("pending")),
             "skipped": _int(les.get("skipped")),
             "refused": len(les["refused"]) if isinstance(les.get("refused"), list) else 0,
-            "truncated": les.get("truncated") is True,
             # the waiting units, as this machine's hashes: what an accept takes
             "digests": [x for x in (les.get("digests") if isinstance(les.get("digests"), list) else [])
                         if isinstance(x, str) and _DIGEST_RE.fullmatch(x)][:_int(les.get("pending"))],
