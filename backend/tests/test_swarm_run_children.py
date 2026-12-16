@@ -90,7 +90,8 @@ def test_a_child_is_never_handed_to_the_person(leads, monkeypatch):
 # ── dispatching a child ─────────────────────────────────────────────────────
 
 def test_only_the_lead_runs_owner_dispatches_its_children_and_at_most_three_times(leads, monkeypatch):
-    monkeypatch.setattr(swarm_run, "_open", lambda r: False)       # the earlier ones are closed
+    from core import dispatch_plan
+    monkeypatch.setattr(dispatch_plan, "is_open", lambda r: False)  # the earlier ones are closed
     rows = []
     with pytest.raises(swarm_run.ChildRefused, match="only the session that drives"):
         swarm_run.check_child_dispatch(RUN, "W1", "s-other", rows)

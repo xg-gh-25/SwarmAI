@@ -196,7 +196,7 @@ def _json_head(output: str, skip_plan_calls: bool = False) -> Optional[dict]:
 #: what argparse prints when the command line was wrong: nothing ran
 _USAGE_RE = re.compile(r"^usage: swarm_out\b", re.M)
 #: the dispatch log's clock vs the moment the call was seen (the same machine)
-_SKEW_S = 5.0
+from core.swarm_out_dispatch_index import SKEW_S as _SKEW_S  # noqa: E402
 
 
 def _sent_at(row: dict) -> Optional[float]:

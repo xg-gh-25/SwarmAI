@@ -25,7 +25,7 @@ from typing import Any, Optional
 
 BLOCK_TYPE = "swarm_run"
 _RUN_RE = re.compile(r"run_[0-9a-f]{8,32}")
-_SKEW_S = 5.0
+from core.swarm_out_dispatch_index import SKEW_S as _SKEW_S  # noqa: E402
 
 
 def watched(command: Any) -> bool:

@@ -52,7 +52,7 @@ from core import dispatch_plan
 logger = logging.getLogger(__name__)
 
 PLAN_ID_RE = re.compile(r"pl_[0-9a-f]{8}")
-MAX_TITLE_CHARS = 120
+MAX_TITLE_CHARS = dispatch_plan.MAX_TITLE_CHARS
 #: plans of one session a view lists: the open ones, and the done ones this recent
 DONE_SHOWN_DAYS = 3
 #: guards every plan file and sent mark (held for one small read or write, and for a

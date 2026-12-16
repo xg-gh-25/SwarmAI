@@ -48,7 +48,8 @@ from typing import Any, Callable, Optional
 
 import httpx
 
-from core.swarm_out_bridge import MAX_COMMAND_CHARS, approval_digest
+from core.swarm_out_bridge import MAX_ANSWER_CHARS, MAX_COMMAND_CHARS, approval_digest
+from core.dispatch_plan import MAX_TASK_CHARS, MAX_TITLE_CHARS  # one definition each
 from core.swarm_out_decisions import DECISION_CAPS, KEY_PREFIX as DECISION_KEY_PREFIX, \
     MAX_DECISIONS, SNAPSHOT as DECISIONS_SNAPSHOT, decision_digest
 
@@ -61,9 +62,6 @@ DOMAIN_RE = re.compile(r"^[a-z0-9-]{1,63}\.cloudfront\.net$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
 KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 BUCKET_RE = re.compile(r"^[a-z0-9.-]{3,63}$")
-MAX_TASK_CHARS = 20000
-MAX_TITLE_CHARS = 120
-MAX_ANSWER_CHARS = 4000
 SESSION_ID_WAIT_S = 60       # hang-guard: the Hive names the session within seconds
 # A prompt waits at most 4 h on the Hive (permission_manager / ask_question_manager,
 # both below the WAITING_INPUT watchdog); an older ask has no waiter left, whatever
