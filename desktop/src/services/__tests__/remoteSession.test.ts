@@ -257,6 +257,13 @@ describe('the relay', () => {
     expect(relayClientId()).toBe(relayClientId());
   });
 
+  it('keeps this window id across a reload, so the relays it held are not left open', async () => {
+    expect(window.sessionStorage.getItem('swarmai.relayClientId')).toBe(relayClientId());
+    vi.resetModules();
+    const reloaded = await import('../remoteSession');
+    expect(reloaded.relayClientId()).toBe(relayClientId());
+  });
+
   it('sends relay calls in call order: a stop still in flight reaches the Host before the next start', async () => {
     const order: string[] = [];
     let finishStop: () => void = () => {};

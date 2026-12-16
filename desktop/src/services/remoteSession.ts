@@ -61,8 +61,22 @@ export function remoteWrite(sid: string | null | undefined): { headers: Record<s
 }
 
 /** This window's id for the relay's per-client hold: the same for every call from one
- *  window, so two windows never release each other's relay. */
-const RELAY_CLIENT_ID = `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+ *  window, so two windows never release each other's relay. It is kept in the window's
+ *  sessionStorage, so a reload holds the Host relays under the same id: a fresh id per
+ *  load left every relay held by the page before it open on the Host for good. */
+const RELAY_ID_KEY = 'swarmai.relayClientId';
+function windowRelayId(): string {
+  const fresh = `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    const kept = window.sessionStorage.getItem(RELAY_ID_KEY);
+    if (kept && /^[A-Za-z0-9_-]{1,128}$/.test(kept)) return kept;
+    window.sessionStorage.setItem(RELAY_ID_KEY, fresh);
+  } catch {
+    // no storage (private mode, a test without a window): one id for this load
+  }
+  return fresh;
+}
+const RELAY_CLIENT_ID = windowRelayId();
 
 export function relayClientId(): string {
   return RELAY_CLIENT_ID;
