@@ -62,7 +62,7 @@ sections, not a competing structure. The full canonical shape:
 | ② | **KNOWLEDGE** | OWN | **the 4 docs (PRODUCT/TECH/IMPROVEMENT/PROJECT.md) + `Knowledge/`** — 冷启动 + judgment BORN here as prose | ✅ the 4 docs |
 | ③ | **GATES** (the moat) | OWN | `gates/<gate>.py|sh` + tests + `gates/context/includes/*denied*.json` — executable terminus of matured judgment | ✅ `gates/` + `context/includes/` empty dir (`.gitkeep`); **content accretes** as judgment matures (养成 ladder) |
 | ④ | **CAPABILITIES** | OWN | `4-capabilities/` — project-specific skills that accrete (the 2 default DDD-native skills are declared in `aim.json`, not stored here) | ✅ empty `4-capabilities/` (`.gitkeep`); project-specific capabilities accrete |
-| ⑤ | **DELIVERY CONTRACT** | GOVERN | **`bindings.yaml`** — full delivery 全貌 per repo: build_system · version_set · branch · deploy_pipeline (ref) · review_path · refresh_policy · auto_send (all DATA) | ⬜ by **BIND**, not CREATE (repo shape is unknown at create) |
+| ⑤ | **DELIVERY CONTRACT** | GOVERN | **`bindings.yaml`** — the delivery contract per repo: remote_kind · build_system · branch · reviewers (all DATA) | ⬜ by **BIND**, not CREATE (repo shape is unknown at create) |
 | ⑥ | **CODE-INTEL REFRESHER** | GOVERN | a self-contained mechanism that REGENERATES the code-intel projection from code (ship the refresher, not the projection) | ✅ `REFRESHER.md` marker (shape-neutral: states it activates on BIND, no-op for a no-repo project); **live refresher accretes** |
 
 ### The 2 default DDD-native skills (declared in `aim.json`, taken from the templates at export)
@@ -560,11 +560,6 @@ bindings:
       remote_kind: github-pr       # github-pr | self-hosted-main | a value the host's profile gives
       build_system: none           # none | local-script | a value the host's profile gives  (ORTHOGONAL to remote_kind)
       branch: main
-      version_set: null            # the internal build system's version set (internal only); null for github
-      deploy_pipeline: null        # ⑤ ref/id of the physical deploy pipeline — GOVERNed, never run here
-      refresh_policy: null         # ⑤ policy: when the ⑥ refresher regenerates code-intel (e.g. on-develop)
-      review_path: s_expert-review # or the host's s_internal-* review skill for an internal repo
-      auto_send: on-clean-review   # pipeline reaches CR-READY → reviewer → auto-send if clean
 ```
 
 **Delivery policy lives in the binding, not STEERING.** Opening a bound external repo
@@ -645,7 +640,7 @@ When the repo already lives on this machine (the user's working checkout, e.g.
 #### Step 3: Confirm
 
 > "Bound **{repo}** to **{project}** — cloned to {worktree}, code-intel graph has {N} nodes.
-> Delivery contract: {remote_kind} via {review_path}, auto-send {auto_send}.
+> Delivery contract: {remote_kind}, branch {branch}.
 > {deferred repos, if any}: declared, PULL deferred until the host's auth is wired."
 
 #### Step 4: DEVELOP — deliver a change via the binding's delivery contract (delegate, don't hand-roll)

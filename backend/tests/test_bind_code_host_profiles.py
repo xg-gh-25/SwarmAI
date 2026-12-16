@@ -115,10 +115,10 @@ def test_a_new_binding_takes_kind_and_contract_from_the_matching_profile(
     assert local_binding.record(d, root) == "svc"
     (row,) = _rows(d)
     assert row["kind"] == "internal" and row["clone"] == origin
+    # the profile's review_path / auto_send (an older profile's keys) are accepted and
+    # written to no binding: nothing reads them
     assert row["delivery_contract"] == {"remote_kind": "self-hosted-main",
-                                        "build_system": "local-script", "branch": "trunk",
-                                        "review_path": "corp-review",
-                                        "auto_send": "on-clean-review"}
+                                        "build_system": "local-script", "branch": "trunk"}
     from core.ddd_bindings import load_bindings
     assert load_bindings(d / "bindings.yaml").bindings[0].kind == "internal"
 
@@ -136,8 +136,7 @@ def test_without_a_deployment_profile_bindings_get_todays_values(tmp_path, monke
     b = local_binding.binding_for(root, "app")
     assert b == {"repo": "app", "kind": "external", "clone": origin or str(root),
                  "worktree": str(root),
-                 "delivery_contract": {"remote_kind": remote_kind, "branch": "trunk",
-                                       "review_path": "local", "auto_send": "manual-push"}}
+                 "delivery_contract": {"remote_kind": remote_kind, "branch": "trunk"}}
 
 
 def test_a_host_named_like_github_is_not_github():
@@ -244,7 +243,7 @@ def test_existing_bindings_read_the_same_and_only_a_new_binding_takes_the_profil
     local_binding.record(d, _checkout(tmp_path / "src" / "svc", f"git@{INTERNAL_HOST}:t/svc.git"))
     old, new = _rows(d)
     assert old == yaml.safe_load(files["Ext"])["bindings"][0]
-    assert new["kind"] == "internal" and new["delivery_contract"]["review_path"] == "corp-review"
+    assert new["kind"] == "internal" and new["delivery_contract"]["build_system"] == "local-script"
     for n in ("Built", "Assets"):
         assert (brains[n] / "bindings.yaml").read_bytes() == files[n]
 

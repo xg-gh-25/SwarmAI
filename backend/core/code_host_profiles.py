@@ -15,8 +15,6 @@ A profile is data; the one command it may carry is its toolkit's own (``delivery
         delivery_contract:
           remote_kind: self-hosted-main    # a short identifier (core.ddd_bindings.CONTRACT_VALUE)
           build_system: none               # likewise; default none
-          review_path: local               # a label: lowercase letters, digits, '-' and '_'
-          auto_send: manual-push
         delivery:                          # optional, kind: internal only
           deliver: "bin/review-deliver --team widgets"
           readback: "bin/review-readback"
@@ -132,8 +130,9 @@ class ContractTemplate(BaseModel):
     # the shape DeliveryContract accepts, so a profile can only say what a binding may
     remote_kind: str = Field(pattern=CONTRACT_VALUE)
     build_system: str = Field(default="none", pattern=CONTRACT_VALUE)
-    review_path: str = Field(pattern=_LABEL)
-    auto_send: str = Field(pattern=_LABEL)
+    # an older profile file's keys: still accepted (so it loads), read by nothing
+    review_path: Optional[str] = Field(default=None, pattern=_LABEL)
+    auto_send: Optional[str] = Field(default=None, pattern=_LABEL)
 
 
 class ProfileDelivery(BaseModel):
@@ -311,12 +310,10 @@ GITHUB_CLI = RemoteCli(
 
 PUBLIC_PROFILES: tuple[Profile, ...] = (
     Profile(name="github", hosts=["github.com"], kind="external",
-            delivery_contract=ContractTemplate(remote_kind="github-pr", review_path="local",
-                                               auto_send="manual-push"),
+            delivery_contract=ContractTemplate(remote_kind="github-pr"),
             remote_cli=GITHUB_CLI),
     Profile(name="default", hosts=[], kind="external",
-            delivery_contract=ContractTemplate(remote_kind="self-hosted-main", review_path="local",
-                                               auto_send="manual-push")),
+            delivery_contract=ContractTemplate(remote_kind="self-hosted-main")),
 )
 
 

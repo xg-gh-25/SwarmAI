@@ -113,9 +113,6 @@ bindings:
       remote_kind: github-pr       # github-pr | self-hosted-main | a value the host's profile gives
       build_system: none           # none | local-script | a value the host's profile gives  (orthogonal to remote_kind)
       branch: main
-      review_path: local           # a label: local | the host's internal review skill
-      auto_send: manual-push       # required label (manual-push | on-clean-review)
-      refresh_policy: on-develop   # when the ⑥ refresher regenerates code-intel
 ```
 - **Delivery policy lives in the binding, not a global rule file** — each repo carries its own.
 - **The project's class follows its bindings (SSOT).** A DDD's class is DERIVED from its

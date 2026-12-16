@@ -456,7 +456,7 @@ everything else lives under its numbered section dir.
 | ② | Understanding | OWN | `2-understanding/{PRODUCT,TECH,IMPROVEMENT,PROJECT}.md` + `2-understanding/knowledge/` | cold-start knowledge + judgment BORN here as prose (distilled docs); `knowledge/` = recall corpus |
 | ③ | Gates (the moat) | OWN | `3-gates/<gate>.py\\|sh` + tests + `3-gates/context/includes/*_denied*.json` | a gate is born as a ② pitfall, matures via the cultivation ladder, compiled here as an exit-2 BLOCK check. Empty until the first judgment matures. |
 | ④ | Capabilities | OWN | `4-capabilities/` (portable `s_<name>/SKILL.md`) | validated portable skills the DDD distributes. Accretes as capabilities are bound. |
-| ⑤ | Delivery Contract | GOVERN | `bindings.yaml` (root) | per-asset delivery overview for whatever assets are bound (e.g. build_system·version_set·deploy_pipeline ref·review_path·refresh_policy). Added by BIND; absent for a 0-asset brain. |
+| ⑤ | Delivery Contract | GOVERN | `bindings.yaml` (root) | per-asset delivery overview for whatever assets are bound (remote_kind · build_system · branch · reviewers). Added by BIND; absent for a 0-asset brain. |
 | ⑥ | Refresher | GOVERN | `REFRESHER.md` (root) | the mechanism that REBUILDS the asset's derived projection from its source (code→the code graph, data→schema, …). Ships the refresher, not the projection. Shape follows the bound asset kind; no-op when there is no asset. |
 
 > Numbered-tree note (redesign 2026-07-21): ②③④ are numbered dirs (`2-understanding/`,

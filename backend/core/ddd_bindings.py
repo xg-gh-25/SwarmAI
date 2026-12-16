@@ -118,15 +118,12 @@ class DeliveryContract(BaseModel):
     ``EXTERNAL_BUILD_SYSTEMS``): ``remote_kind`` ``github-pr`` (public GitHub, PR-flow) /
     ``self-hosted-main`` (main-only auto-commit, no PR — e.g. SwarmAI's own product
     source); ``build_system`` ``none`` / ``local-script`` (built by a repo-local script —
-    e.g. SwarmAI's ``prod.sh`` / ``npm run build:all`` — NOT a hosted build system; the
-    exact command is recorded in ``deploy_pipeline``). NOTE: skill ROUTING on these values
-    lives in SKILL.md prose, never here.
+    e.g. SwarmAI's ``prod.sh`` / ``npm run build:all`` — NOT a hosted build system).
+    NOTE: skill ROUTING on these values lives in SKILL.md prose, never here.
 
-    ``deploy_pipeline`` + ``refresh_policy`` (§3.6 ⑤ field list) are pointer DATA:
-    ``deploy_pipeline`` names/refs the physical deploy pipeline (e.g. a deploy pipeline's
-    id) the DDD GOVERNs but never runs; ``refresh_policy`` names when the ⑥ code-intel
-    refresher regenerates the (derived, non-member) projection. Both Optional — a v1
-    bindings.yaml that omits them still loads (backward-compat).
+    ``version_set``, ``deploy_pipeline``, ``refresh_policy``, ``review_path`` and
+    ``auto_send``, which older bindings carry, are no fields of their own: nothing read
+    them. A file that holds them loads as before (they are kept as unknown fields).
 
     A field the product does not know is KEPT, not dropped: a build workspace provider
     (``core/build_workspace``) and a Hive's work order get the contract as written, and a
@@ -138,11 +135,6 @@ class DeliveryContract(BaseModel):
     remote_kind: str = Field(pattern=CONTRACT_VALUE)
     build_system: str = Field(default="none", pattern=CONTRACT_VALUE)
     branch: str
-    version_set: Optional[str] = None
-    deploy_pipeline: Optional[str] = None  # ⑤ pointer: physical deploy pipeline ref/id (GOVERNed, never run here)
-    refresh_policy: Optional[str] = None   # ⑤ policy: when ⑥ rebuilds the derived code graph
-    review_path: str
-    auto_send: str
     #: who reviews what SHIP delivers as a code review (core/ship_engine passes them to the
     #: deliver command as ``SWARM_DELIVERY_REVIEWERS``); absent: the Brain's
     #: ``default_reviewers``

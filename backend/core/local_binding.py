@@ -59,7 +59,7 @@ def binding_for(root: Path, repo: str) -> dict[str, Any]:
     contract: dict[str, Any] = {"remote_kind": t.remote_kind}
     if t.build_system != "none":     # left out like before when it is the default
         contract["build_system"] = t.build_system
-    contract.update(branch=branch, review_path=t.review_path, auto_send=t.auto_send)
+    contract["branch"] = branch
     return {"repo": repo, "kind": profile.kind, "clone": clone, "worktree": str(root),
             "delivery_contract": contract}
 
