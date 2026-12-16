@@ -16,7 +16,7 @@ contracts import them).
   (``_URL_CREDENTIAL``: a URL is found and split in linear time; only its credential
   values are replaced, the rest of the URL stays readable)
 - ``_SECRET_ASSIGN``      — ``key = value`` where the key names a secret; only the
-  value (group 1) is masked
+  value (group 1 when quoted, else group 2) is masked
 - ``_USER_PASS``          — basic-auth flag ``-u``/``--user user:pass``; only the
   password is masked (``_mask_user_pass``); a digits-only password is not a match,
   so ``docker -u 1000:1000`` is never touched
@@ -56,7 +56,7 @@ _PREFIXED_TOKEN: Final[re.Pattern] = re.compile(
 )
 
 # Bearer / Authorization header value.
-_BEARER: Final[re.Pattern] = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]{12,}")
+_BEARER: Final[re.Pattern] = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]{12,}")
 
 # Bare JWT (header.payload.signature) — matched even without a Bearer prefix,
 # since JWTs are routinely echoed/logged standalone. Anchored on the ``eyJ``
@@ -64,9 +64,13 @@ _BEARER: Final[re.Pattern] = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]{12,}")
 _JWT: Final[re.Pattern] = re.compile(r"\beyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}\b")
 
 # AWS secret access key: aws_secret_access_key = <40 base64ish>. Only when the
-# assignment key names a secret — avoids matching arbitrary 40-char strings.
+# assignment key names a secret — avoids matching arbitrary 40-char strings. A QUOTED
+# value is a secret from 8 characters on, symbols included (``password = "P@ss!word"``);
+# an unquoted one from 12 of the base64ish class. The value is group 1 (quoted) or
+# group 2 (unquoted).
 _SECRET_ASSIGN: Final[re.Pattern] = re.compile(
-    r"(?i)\b(?:aws_secret_access_key|secret_access_key|secret_key|api_key|apikey|access_token|auth_token|password|passwd)\b\s*[=:]\s*['\"]?([A-Za-z0-9/+=_\-]{12,})['\"]?"
+    r"(?i)\b(?:aws_secret_access_key|secret_access_key|secret_key|api_key|apikey|access_token|auth_token|password|passwd)\b\s*[=:]\s*"
+    r"(?:['\"]([^\s'\"]{8,}+)['\"]|['\"]?([A-Za-z0-9/+=_\-]{12,})['\"]?)"
 )
 
 # --- URL credentials ----------------------------------------------------------
@@ -353,7 +357,7 @@ def redact_credentials(text: str) -> str:
     # Secret assignments: keep the key name, redact only the value (group 1).
     def _mask_assign(m: re.Match) -> str:
         whole = m.group(0)
-        val = m.group(1)
+        val = m.group(1) or m.group(2)
         return whole.replace(val, _REDACTED, 1)
 
     text = _SECRET_ASSIGN.sub(_mask_assign, text)

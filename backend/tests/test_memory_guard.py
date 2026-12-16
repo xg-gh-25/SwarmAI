@@ -88,6 +88,21 @@ class TestMemoryGuard:
         assert "SuperSecret123!" not in result.sanitized_content
         assert any(f.category == "secrets" and f.pattern_name == "credential" for f in result.findings)
 
+    def test_a_short_or_symbol_password_in_quotes_is_redacted(self):
+        """The old memory_guard rule took any quoted value of 8+ characters; the one
+        authority must too (an 8-11 character password, or one with symbols)."""
+        guard = self._make_guard()
+        for content, secret in (('password = "hunter2abc"', "hunter2abc"),
+                                ('password: "P@ssw0rd!23"', "P@ssw0rd!23")):
+            result = guard.scan(content)
+            assert secret not in result.sanitized_content, content
+            assert "[REDACTED]" in result.sanitized_content
+
+    def test_a_base64_bearer_token_is_redacted_whole(self):
+        guard = self._make_guard()
+        out = guard.scan("Authorization: Bearer abcdefghijkl+mnop/qrstuvwxyz==").sanitized_content
+        assert "mnop" not in out and "qrstuvwxyz" not in out
+
     def test_secret_assignment_redacted_by_the_one_authority(self):
         """A secret assignment is masked as credential_patterns masks it everywhere
         (egress, tool rows): the value only, the key stays."""

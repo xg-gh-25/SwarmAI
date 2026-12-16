@@ -150,7 +150,7 @@ async def get_security_scan(session_id: str):
     cred_matches = [
         (m if isinstance(m, str) else next((g for g in m if g), "")) for m in cred_matches
     ]
-    # _SECRET_ASSIGN: findall returns the secret value (group 1) — a `key=value`
+    # _SECRET_ASSIGN: findall returns the secret value (the non-empty group) — a `key=value`
     # assignment where the value is the sensitive part.
     for m in _SECRET_ASSIGN.findall(full_text):
         cred_matches.append(m if isinstance(m, str) else next((g for g in m if g), ""))
