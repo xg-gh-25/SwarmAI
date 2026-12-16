@@ -437,8 +437,6 @@ def _next_step(engine, *, previous_stage: str | None = None,
             _note_test_checks(engine, out)
             _note_feature_map(engine, out)
         _note_main_overlap(engine, out)
-        if stage == "build":
-            _note_build_handoff(engine, out)
         if stage == "build" and previous_stage == "plan":
             _note_split(engine, out)
         if stage == "build":
@@ -470,21 +468,6 @@ def _note_feature_map(engine, out: dict[str, Any]) -> None:
         "; the run's repo has a Feature Map: in its worktree replay the features this change "
         f"reaches with `{command}` before you report (a failed reached walk, and a reached "
         "feature not replayed on this tree, keep TEST red; a walk not run for an environment reason is listed)")
-
-
-def _note_build_handoff(engine, out: dict[str, Any]) -> None:
-    """With the app setting ``pipeline_clean_build`` on: BUILD is done by one sub-agent
-    with a clean context (``run_protocol.build_handoff``). Off: nothing changes."""
-    from core.run_protocol import build_handoff
-    if not build_handoff.enabled():
-        return
-    out["build_handoff"] = _cmd(engine, "build-handoff")
-    out["why"] = ("BUILD goes to a clean-context sub-agent: run `build_handoff`, spawn one "
-                  "general-purpose sub-agent in the foreground with its `spawn_prompt` "
-                  "unchanged, then pass the sub-agent's final message (the validation "
-                  "report JSON) to `command` on stdin after you read the change it left in "
-                  "the worktree. The builder may not change the run (run_owner_gate refuses "
-                  "it); " + out["why"])
 
 
 def split_groups(tasks: Any) -> list[list[str]]:

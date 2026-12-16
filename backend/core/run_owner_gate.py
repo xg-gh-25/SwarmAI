@@ -8,9 +8,9 @@ For a ``pipeline_v1.py`` command:
   name this session. Key options given twice or abbreviated are refused (argparse
   would act on another value than the one checked here).
 - **takeover**: the run's owner is another session → if that session is not
-  STREAMING / WAITING_INPUT, this session takes the run over (run.json, the session
-  map, and an ``owner_transfer`` event, so every human authorization follows the new
-  owner); if it is, DENY. The transfer is written only after every other check of
+  STREAMING / WAITING_INPUT, this session takes the run over (an ``owner_transfer``
+  event, so every human authorization follows the new owner, and run.json); if it is,
+  DENY. The transfer is written only after every other check of
   the command passed (a denied command changes nothing).
 - **session id**: a pipeline command runs in the agent's own process (S6-3, design
   usable-by-anyone §3.3.5: no token, no daemon execution). A prewarmed subprocess
@@ -36,10 +36,6 @@ For a ``pipeline_v1.py`` command:
   from a sub-agent. So is a ``scripts.swarm_out`` or
   ``pipeline-v1`` line that names ``--reviewed`` (a Hive run's person-only files the
   dispatching session lands: core/hive_return ``reviewed_refusal``).
-- **builder**: a sub-agent spawned as a clean-context BUILD builder (its spawn prompt
-  starts with ``BUILD-HANDOFF:``) may run only read-only pipeline-v1 commands; any
-  other is denied (``run_protocol.build_handoff.builder_refusal``): the orchestrator
-  submits its report.
 - **approval**: the authorized actions (``AFTER_APPROVAL`` with ``--request``)
   are handled in the ``phase="approved"`` registration, after dangerous_command_gate
   recorded the approval for this exact command (the person's, or for a landing the
@@ -86,7 +82,7 @@ _V1_MUTATIONS = frozenset({"create", *_TAKEOVER})
 # phase="approved" registration, after dangerous_command_gate.
 AFTER_APPROVAL = frozenset({"run-land", "accept-finding", "discard-snapshot", "landed-as"})
 _DECIDE_TIMEOUT = 4.0
-# Variables that change where / whether the CLI isolates: never set on a call.
+# Command substitution in a pipeline call's words: its binding cannot be read (_token_binding).
 _SUBST = ("$(", "`", "<(", ">(")
 from core.pipeline_command import _KEY_OPTS  # noqa: E402 — one definition
 
@@ -108,15 +104,6 @@ def _opt_all(tokens: list[str], name: str) -> "list[str]":
         elif t.startswith(name + "="):
             out.append(t[len(name) + 1:])
     return out
-
-
-def _opt(tokens: list[str], name: str) -> "str | None":
-    for i, t in enumerate(tokens):
-        if t == name and i + 1 < len(tokens):
-            return tokens[i + 1]
-        if t.startswith(name + "="):
-            return t[len(name) + 1:]
-    return None
 
 
 def parse_cli_calls(command: str) -> "tuple[list[dict], bool]":
@@ -356,9 +343,7 @@ def _v1_mutation_check(sid: str, call: dict) -> "str | None":
     owner = data.get("session_id")
     if not isinstance(owner, str) or not owner:
         return "Pipeline v1 mutation has no durable owning session"
-    if owner != sid and sub not in _TAKEOVER:
-        return f"Pipeline v1 run {call.get('run_id')} belongs to session {owner}"
-    return None
+    return None     # another owner: every mutation past create is a _TAKEOVER one
 
 
 
@@ -593,8 +578,6 @@ def _with_session(command: str, sid: str) -> "str | None":
     return f"{head}{_SESSION_ENV}={shlex.quote(sid)} {rest}"
 
 
-_APPROVED_ACTIONS = AFTER_APPROVAL
-
 
 # ── session_worktree: hand it the session and the turn (no ownership rules) ──
 # design docs/design/2026-10-26-turn-cards-unified.md §3.2: any line naming the module
@@ -753,19 +736,6 @@ def create_run_owner_gate(session_context: "dict[str, Any]", phase: str = "check
         if not isinstance(command, str) or not (pipeline_command.mentions(command)
                                                 or "/api/pipelines/" in command):
             return sw_allow(command) if sw_allow else {"decision": "approve"}  # no IO
-        if phase == "check" and input_data.get("agent_id"):
-            # a clean-context BUILD sub-agent never changes the run (build_handoff):
-            # only a sub-agent's pipeline call reads its spawn prompt head, off the loop
-            from core.run_protocol import build_handoff
-            try:
-                refused = await asyncio.wait_for(
-                    executors.run_in("gate", build_handoff.builder_refusal, command,
-                                     dict(input_data)), timeout=_DECIDE_TIMEOUT)
-            except Exception:  # noqa: BLE001 — incl. TimeoutError: the checks below still run
-                logger.warning("run_owner_gate: builder check failed", exc_info=True)
-                refused = None
-            if refused:
-                return _deny(refused)
         res = await _pipeline_decision(command, tool_input, input_data, tool_use_id)
         if sw_allow is None:
             return res
