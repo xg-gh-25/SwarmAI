@@ -132,6 +132,18 @@ _check_daemon_version() {
     fi
 }
 
+# The short hash of the commit the bundle in $BACKEND_BUNDLE_DIR was built from: the
+# "commit" of its BUILD.json (desktop/scripts/build-backend.sh writes it at build time,
+# core/build_identity reads it). Fails when the bundle has none or it is not a commit of
+# this checkout.
+_bundle_commit() {
+    local f="$BACKEND_BUNDLE_DIR/_internal/BUILD.json" commit
+    [ -f "$f" ] || return 1
+    commit=$(sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{7,40\}\)".*/\1/p' "$f" | head -1)
+    [ -n "$commit" ] || return 1
+    (cd "$PROJECT_ROOT" && git rev-parse --short "${commit}^{commit}" 2>/dev/null) || return 1
+}
+
 _deploy_daemon_binary() {
     if [ ! -d "$BACKEND_BUNDLE_DIR" ]; then
         _err "No backend bundle at $BACKEND_BUNDLE_DIR"
@@ -234,7 +246,13 @@ _deploy_daemon_binary() {
     # All writers (daemon-lib, Rust auto_install, Rust sync_daemon_version) use this format.
     # Reader (_check_daemon_version) uses field 2 (git_hash) for staleness check.
     local git_hash app_version
-    git_hash=$(cd "$PROJECT_ROOT" && git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+    # the commit the bundle was BUILT from (its BUILD.json, written when the build started),
+    # never HEAD now: a commit landed while the build ran is not in the binary, and a
+    # .version naming it would hide that the daemon runs older code
+    git_hash=$(_bundle_commit) || {
+        git_hash=$(cd "$PROJECT_ROOT" && git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+        _warn "The bundle names no build commit (no BUILD.json): .version records HEAD (${git_hash}), which may be newer than the binary"
+    }
     app_version=$(cd "$PROJECT_ROOT" && grep -m1 '"version"' desktop/src-tauri/tauri.conf.json 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "0.0.0")
     echo "${app_version} ${git_hash} $(date '+%Y-%m-%d %H:%M:%S')" > "$DAEMON_VERSION_FILE" || \
         { _err "Writing $DAEMON_VERSION_FILE failed"; return 1; }
