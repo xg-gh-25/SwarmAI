@@ -473,7 +473,8 @@ export function answerQuestion(d: TurnControlDeps, toolUseId: string, answers: R
  * idempotent, so a reconnect never re-sends it, and the previous message's resend
  * must not be re-sent in its place: ``retryStreamFn`` is cleared.
  */
-export function decidePermission(d: TurnControlDeps, requestId: string, decision: 'approve' | 'deny'): void {
+export function decidePermission(d: TurnControlDeps, requestId: string, decision: 'approve' | 'deny',
+  remember = false): void {
   const tabId = d.activeTabId() ?? undefined;
   const tabState = tabId ? d.tabs().get(tabId) : undefined;
   const tabSessionId = tabState?.sessionId;
@@ -510,7 +511,8 @@ export function decidePermission(d: TurnControlDeps, requestId: string, decision
   // error / complete handlers are made when the POST settles (as before A1):
   // they read the stream generation of that moment
   const abort = d.chat.streamCmdPermissionContinue(
-    { sessionId: tabSessionId, requestId, decision, enableSkills, enableMCP },
+    { sessionId: tabSessionId, requestId, decision, enableSkills, enableMCP,
+      ...(remember && decision === 'approve' ? { remember: true } : {}) },
     d.stream.handler(assistantMessageId, tabId),
     (error) => { d.stream.error(assistantMessageId, tabId)(error); if (tabId) d.permissionLoading.delete(tabId); },
     () => { d.stream.complete(tabId)(); if (tabId) d.permissionLoading.delete(tabId); },

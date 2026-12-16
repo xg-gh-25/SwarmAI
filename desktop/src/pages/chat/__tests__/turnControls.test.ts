@@ -362,6 +362,18 @@ describe('answerQuestion / decidePermission (continuations)', () => {
     expect(previous).not.toHaveBeenCalled();
   });
 
+  it('"approve and remember" sends remember with the approve; a plain decision never does', () => {
+    const h = setup({ tabs: [waiting()] });
+    decidePermission(h.d, 'r1', 'approve', true);
+    expect(h.posts[0].req).toMatchObject({ requestId: 'r1', decision: 'approve', remember: true });
+    const h2 = setup({ tabs: [waiting()] });
+    decidePermission(h2.d, 'r1', 'approve');
+    expect(h2.posts[0].req).not.toHaveProperty('remember');
+    const h3 = setup({ tabs: [waiting()] });
+    decidePermission(h3.d, 'r1', 'deny', true);
+    expect(h3.posts[0].req).not.toHaveProperty('remember');
+  });
+
   it('a double-click decides once; the guard lifts when the POST ends (done or failed)', () => {
     const h = setup({ tabs: [waiting()] });
     decidePermission(h.d, 'r1', 'approve');

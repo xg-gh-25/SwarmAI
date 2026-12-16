@@ -950,6 +950,10 @@ class SessionUnit:
         # Set of MCP server names that were passed to the CLI at spawn.
         # Used by post-spawn health check to detect failed MCPs.
         self._configured_mcps: set[str] = set()
+        # Their configs as passed (name → config): whether a server runs here as a local
+        # process decides whether its MCP annotations may make a tool look safer
+        # (core/mcp_declarations.record_status).
+        self._mcp_server_configs: dict = {}
         # Flag: health check runs only ONCE per session (first ResultMessage).
         self._mcp_health_checked: bool = False
         # Re-probe budget for the health check when a configured MCP is still
@@ -4037,6 +4041,19 @@ class SessionUnit:
         # one-shot now (the pending-reprobe branch below may un-set it again).
         self._mcp_health_checked = True
 
+        # What each connected server declares about its tools (MCP annotations), kept for
+        # external_approval_gate (core/mcp_declarations): the hook reads this record and
+        # never asks the CLI or starts a process itself. Every status this check gets is
+        # recorded, re-probes included, so a server that was still pending is recorded once
+        # it connects. A failure only means the gate asks about those tools.
+        try:
+            from core import executors, mcp_declarations
+            await executors.run_in("io", mcp_declarations.record_status, mcp_servers,
+                                   self._mcp_server_configs)
+        except Exception:  # noqa: BLE001 — the record is advisory input to a gate that asks
+            logger.warning("session_unit.mcp_annotations_not_recorded session_id=%s",
+                           self.session_id, exc_info=True)
+
         # Build set of non-failed MCP names.
         # "pending" = still initializing (don't alert — not failed yet).
         # "disabled" = intentionally off (don't alert — user choice).
@@ -4364,10 +4381,12 @@ class SessionUnit:
         # what the CLI actually connected to.
         if isinstance(options.mcp_servers, dict) and options.mcp_servers:
             self._configured_mcps = set(options.mcp_servers.keys())
+            self._mcp_server_configs = dict(options.mcp_servers)
             self._mcp_health_checked = False
             self._mcp_pending_reprobes_left = 3  # fresh re-probe budget per spawn
         else:
             self._configured_mcps = set()
+            self._mcp_server_configs = {}
 
         logger.info(
             "session_unit.spawn session_id=%s pid=%s mcps_configured=%d",

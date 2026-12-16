@@ -1053,6 +1053,7 @@ export const chatService = {
         request_id: request.requestId,
         decision: request.decision,
         feedback: request.feedback,
+        remember: request.remember,
         enable_skills: request.enableSkills,
         enable_mcp: request.enableMCP,
       },

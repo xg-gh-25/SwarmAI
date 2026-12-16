@@ -20,7 +20,8 @@ The lists:
 - ``control_rules()``: SwarmAI's own control files (its runtime, startup script, config,
   dangerous-command list, the person's grant to push (``ship_policy_rule``), SHIP's
   ledgers (``ship_ledger_rule``), the person's database-recovery choices
-  (``db_recovery_rule``), the internal toolkit (``toolkit_rules``), CLI settings).
+  (``db_recovery_rule``), the person's approval stores for tools
+  (``approval_store_rules``), the internal toolkit (``toolkit_rules``), CLI settings).
   ``startup_rules()``: the startup hooks a shell,
   ssh, git or launchd runs on their own. ``protected_write_rules()`` is both: unattended
   jobs and non-owner channel sessions never write them. The owner's own sessions are
@@ -60,7 +61,8 @@ The daemon's own routes read the same list for a job caller (``job_denied``,
 sandbox may not write.
 
 Public: ``rule_path``, ``credential_rules``, ``credential_paths``, ``control_rules``,
-``ship_policy_rule``, ``ship_ledger_rule``, ``db_recovery_rule``, ``startup_rules``,
+``ship_policy_rule``, ``ship_ledger_rule``, ``db_recovery_rule``, ``approval_store_rules``,
+``startup_rules``,
 ``toolkit_rules``, ``protected_write_rules``, ``runs_later_rules``, ``workspace_settings_rules``,
 ``deny_rules``, ``job_write_denied_rules``, ``job_denied``, ``CREDENTIAL_ENV_VARS``.
 """
@@ -176,8 +178,8 @@ def toolkit_rules() -> list[str]:
 def control_rules() -> list[str]:
     """Rule paths of SwarmAI's own control files: its runtime, startup script, config,
     dangerous-command list, the person's grant to push, SHIP's ledgers, the person's
-    database-recovery choices, the internal toolkit and the CLI settings it is started
-    with."""
+    database-recovery choices, the person's approval stores for tools, the internal toolkit
+    and the CLI settings it is started with."""
     home = Path.home()
     data = _data_dir()
     ws = _workspace()
@@ -189,6 +191,7 @@ def control_rules() -> list[str]:
         ship_policy_rule(),
         ship_ledger_rule(),
         db_recovery_rule(),
+        *approval_store_rules(),
         *toolkit_rules(),
         rule_path(_config_file()),
         rule_path(ws / ".claude" / "settings.json"),
@@ -196,6 +199,17 @@ def control_rules() -> list[str]:
         rule_path(home / ".claude" / "settings.json"),
         rule_path(home / ".claude" / "settings.local.json"),
     ]
+
+
+def approval_store_rules() -> list[str]:
+    """Rule paths of the person's approval stores for tools (``core.mcp_declarations``:
+    the overrides, the remembered answers, the MCP annotations the backend recorded).
+    Written only by the person (their own editor, or their answer on an approval card) and
+    by the backend; one an agent wrote could exempt any tool from approval. A control file,
+    and every chat session carries an Edit deny rule for them, sandbox or not
+    (``prompt_builder._chat_cli_settings``)."""
+    from core.mcp_declarations import person_only_rules
+    return person_only_rules()
 
 
 def ship_policy_rule() -> str:

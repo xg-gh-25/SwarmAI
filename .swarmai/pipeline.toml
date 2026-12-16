@@ -25,6 +25,7 @@ link = ["desktop/node_modules", "backend/.venv"]
 protected = [
   "backend/core/security_hooks.py", "backend/core/hook_builder.py", "backend/hooks/**",
   "backend/core/project_agent_session.py", "backend/core/tool_risk.py",
+  "backend/core/mcp_declarations.py",
   ".claude/**", "CLAUDE.md", "AGENTS.md", "**/AGENTS.md", "backend/context/**",
   "scripts/**", "backend/scripts/**", ".github/**", "prod.sh", "hive/**",
   "backend/pyproject.toml", "backend/requirements*.txt", "desktop/package.json",

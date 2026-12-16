@@ -651,8 +651,9 @@ def test_a_host_approval_is_not_a_required_approval(monkeypatch):
     for by, want in (("host", []), ("person", ["s-1"])):
         counted.clear()
         gate = sh.create_external_approval_gate({"sdk_session_id": "s-1"}, "s-1", _PM(by))
-        out = asyncio.run(gate({"tool_name": "mcp__slack__post_message", "tool_input": {"text": "hi"}},
-                               "toolu_x", None))
+        # a tool declared external (the product's declaration table)
+        out = asyncio.run(gate({"tool_name": "mcp__channel-tools__send_file",
+                                "tool_input": {"file_path": "x"}}, "toolu_x", None))
         assert out == {"decision": "approve"} and counted == want, by
 
 

@@ -729,7 +729,8 @@ async def test_every_external_prompt_leaves_one_row(tmp_path, monkeypatch, answe
     monkeypatch.setenv("SWARM_GATE_LOG", str(log))
     gate = with_decision_log("external_approval_gate", sh.create_external_approval_gate(
         {"sdk_session_id": "s-1"}, "s-1", _PM(answer), True))
-    await gate({"tool_name": "mcp__slack__post_message", "tool_input": {"text": "hi"}},
+    # a tool declared external (the product's declaration table)
+    await gate({"tool_name": "mcp__channel-tools__send_file", "tool_input": {"file_path": "x"}},
                "toolu_1", None)
     executors.get_pool("pipeline_signal").submit(lambda: None).result(timeout=10)
     rows = [json.loads(x) for x in log.read_text().splitlines() if x.strip()]
@@ -738,7 +739,7 @@ async def test_every_external_prompt_leaves_one_row(tmp_path, monkeypatch, answe
     assert row["gate"] == "external_approval_gate"
     assert row["decision"] == answer
     assert row["rule"] == "external_tool"
-    assert row["match"] == "mcp__slack__post_message"
+    assert row["match"] == "mcp__channel-tools__send_file"
     assert row["prompted"] is True
 
 

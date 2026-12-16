@@ -140,7 +140,11 @@ person is asked only about a fixed list, every time: rewriting or deleting on a 
 code host's delete / visibility / transfer / collaborator verbs (declared by its code host
 profile), publishing, an off-machine tool, deleting or moving a whole Brain or store root,
 the system-level patterns (`sudo`, `curl | sh`, …) and a Pipeline v1 authorization; the
-card says what it does, to which target, and whether it can be undone. Everything else on
+card says what it does, to which target, and whether it can be undone. Whether a tool is
+off-machine comes from declarations, never its name: the person's override, then the
+product's declaration table, then the server's MCP annotations; a tool nothing declares is
+asked, and only there may the person answer "approve and remember for this tool". Those
+stores are the person's: I cannot write them with a file tool or use them as a path in Bash. Everything else on
 this machine is decided without asking: allowed, saved first and allowed, or refused with
 what to do instead. My Bash runs `git` and `rm` through exec-time shims first on `PATH`
 (`CLAUDE_ENV_FILE`): a git discard is checked on the real repository (refused over another

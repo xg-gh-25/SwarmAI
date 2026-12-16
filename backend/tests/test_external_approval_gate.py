@@ -9,8 +9,9 @@ dangerous_command_gate is Bash-scoped and the SDK can_use_tool file handler allo
 all non-file tools (and is None under global_user_mode). external_approval_gate is a
 PreToolUse hook (fires regardless of global_user_mode) that:
   - approves Bash unconditionally (dangerous_command_gate owns Bash — no double-gate)
-  - approves any non-EXTERNAL tool (READ/WRITE_LOCAL) — no prompt
-  - routes EXTERNAL tools through PermissionManager enqueue → wait → decision
+  - approves any tool declared READ/WRITE_LOCAL (core/tool_risk.decide_live) — no prompt
+  - routes EXTERNAL tools and MCP tools nothing declares through PermissionManager
+    enqueue → wait → decision (the declaration order: test_mcp_approval_by_declaration)
   - handles tool_use_id=None defensively (approve + skip tracking — Gate-1 B4)
 """
 
@@ -90,16 +91,18 @@ class TestExternalIsGated:
 
 class TestNonExternalPassesFreely:
     def test_read_mcp_tool_not_enqueued(self):
+        # declared read (the product's declaration table): never asked
         pm = _FakePM()
         gate = create_external_approval_gate({}, "sess1", pm)
-        result = _invoke(gate, "mcp__aws-sentral-mcp__search_accounts", {})
+        result = _invoke(gate, "mcp__swarm_ui__sense_attention", {})
         assert _is_approve(result)
         assert pm.enqueued == [], "READ tool must NOT prompt"
 
     def test_local_write_mcp_tool_not_enqueued(self):
+        # declared local write: never asked
         pm = _FakePM()
         gate = create_external_approval_gate({}, "sess1", pm)
-        result = _invoke(gate, "mcp__aws-outlook-mcp__email_draft", {})
+        result = _invoke(gate, "mcp__swarm_ui__ui_action", {})
         assert _is_approve(result)
         assert pm.enqueued == []
 

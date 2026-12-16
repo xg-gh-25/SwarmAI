@@ -83,7 +83,7 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "chat/stream", stream=True, body=("message", "content", "session_id", "client_id")),
     Route("POST", "chat/answer-question", stream=True, body=("session_id", "tool_use_id", "answers")),
     Route("POST", "chat/cmd-permission-continue", stream=True,
-          body=("session_id", "request_id", "decision", "feedback")),
+          body=("session_id", "request_id", "decision", "feedback", "remember")),
     Route("DELETE", "chat/sessions/{sid}/pending/{client_id}"),
     Route("GET", "chat/sessions/{sid}"),
     Route("GET", "chat/sessions/{sid}/messages", query=("turns", "before_id", "limit")),

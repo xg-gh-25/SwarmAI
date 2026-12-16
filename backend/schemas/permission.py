@@ -22,3 +22,6 @@ class PermissionResponseRequest(BaseModel):
     request_id: str = Field(..., description="ID of the permission request being responded to")
     decision: Literal["approve", "deny"] = Field(..., description="User's decision")
     feedback: Optional[str] = Field(default=None, description="Optional user feedback")
+    remember: bool = Field(default=False, description=(
+        "With an approve: also remember it for this tool, so it is not asked again. "
+        "Honoured only for a request whose card offered it (an MCP tool nothing declares)."))

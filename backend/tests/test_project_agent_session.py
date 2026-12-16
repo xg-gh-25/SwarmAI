@@ -167,24 +167,25 @@ def test_without_a_project_agent_nothing_changes():
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and pm.asked == []
 
 
-def test_an_unknown_mcp_tool_is_denied_on_a_dispatched_task(monkeypatch):
+def test_an_undeclared_mcp_tool_is_denied_on_a_dispatched_task(monkeypatch):
     import core.tool_risk as tr
     monkeypatch.setattr(tr, "user_overrides", lambda name: None)
-    name = "mcp__crm__zap_record"                               # no verb the taxonomy knows
+    name = "mcp__crm__zap_record"                               # nothing declares it
     pm = _PM()
     gate = create_external_approval_gate(_ctx(PIN), "s-pa", pm, True)
     out = asyncio.run(gate({"tool_name": name, "tool_input": {}}, "t1", None))
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and pm.asked == []
+    # a name that looks like a read decides nothing: undeclared, so refused here too
     out = asyncio.run(gate({"tool_name": "mcp__crm__get_record", "tool_input": {}}, "t2", None))
-    assert out == {"decision": "approve"} and pm.asked == []    # a read verb is still a read
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and pm.asked == []
     pm2 = _PM()
     plain = create_external_approval_gate(_ctx(None), "s-x", pm2, True)
     asyncio.run(plain({"tool_name": name, "tool_input": {}}, "t3", None))
-    assert pm2.asked == []
+    assert len(pm2.asked) == 1                                  # a person's session: asked
     monkeypatch.setattr(tr, "user_overrides", lambda n: tr.RiskClass.READ if n == name else None)
     gate = create_external_approval_gate(_ctx(PIN), "s-pa", pm2, True)
-    asyncio.run(gate({"tool_name": name, "tool_input": {}}, "t4", None))
-    assert pm2.asked == []                                      # the user's own classification wins
+    out = asyncio.run(gate({"tool_name": name, "tool_input": {}}, "t4", None))
+    assert out == {"decision": "approve"} and len(pm2.asked) == 1   # the person's override wins
 
 
 # ── the pin ──────────────────────────────────────────────────────────────────
@@ -524,7 +525,7 @@ def test_gates_changing_while_pinning_are_refused(tmp_path, monkeypatch):
         pas.make_pin(ws, "Lib")
 
 
-def test_an_unknown_mcp_tool_is_asked_under_a_broken_pin(monkeypatch):
+def test_an_undeclared_mcp_tool_is_asked_under_a_broken_pin(monkeypatch):
     import core.tool_risk as tr
     monkeypatch.setattr(tr, "user_overrides", lambda name: None)
     pm = _PM()

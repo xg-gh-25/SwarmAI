@@ -545,9 +545,10 @@ async def build_hooks(
     logger.info(f"AskUserQuestion gate attached for session_key: {session_key}")
 
     # ── PreToolUse: external-approval gate (ALL tools, no matcher) ──
-    # Routes off-machine (EXTERNAL-classed) NON-Bash tool calls — MCP send/post/
-    # CRM-mutate/etc. — through the same PermissionManager approval flow as the
-    # Bash gate, closing the hole where non-Bash external side-effects were ungated.
+    # Routes NON-Bash tool calls declared off-machine, and MCP tools nothing declares
+    # (core/tool_risk.decide_live: override > declaration table > MCP annotations), through
+    # the same PermissionManager approval flow as the Bash gate, closing the hole where
+    # non-Bash external side-effects were ungated.
     # no_timeout=True (blocks up to 4h in wait_for_permission_decision).
     #
     # ⚠️ Gate-1 B1: this hook has NO matcher, so it lands in the ("PreToolUse", None)
@@ -558,9 +559,11 @@ async def build_hooks(
     # is behavior-preserving (it early-returns approve for every other tool),
     # so external_approval_gate is the SOLO occupant of the None group (solo → no chain
     # → its no_timeout only affects itself).
+    # A session nobody watches (core/unattended) refuses what it would ask: a card there
+    # would wait hours for nobody.
     external_gate = create_external_approval_gate(
         hook_session_context, session_key, permission_manager,
-        enable_human_approval=enable_human_approval,
+        enable_human_approval=enable_human_approval and not agent_config.get("unattended"),
     )
     registry.register("PreToolUse", external_gate, "external_approval_gate", no_timeout=True)
     logger.info(f"External-approval gate attached for session_key: {session_key}")

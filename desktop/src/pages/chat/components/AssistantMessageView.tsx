@@ -188,7 +188,7 @@ export interface AssistantMessageViewProps {
   /** Callback when the user answers an ask_user_question block */
   onAnswerQuestion?: (toolUseId: string, answers: Record<string, string>) => void;
   /** Callback when the user approves/denies a permission request */
-  onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny') => void;
+  onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
   /** Callback when user clicks an escalation option — sends choice as chat message */
   onEscalationSelect?: (escalationId: string, optionLabel: string) => void;
   /** The tool_use ID currently awaiting a user answer */

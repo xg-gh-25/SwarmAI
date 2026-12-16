@@ -1800,6 +1800,21 @@ async def cmd_permission_continue(request: Request):
             suggested_action="Please check the agent ID and try again"
         )
 
+    # "Approve and remember" (an MCP tool nothing declares, core/security_hooks
+    # external_approval_gate): the person's answer for that tool of that server, recorded
+    # here, on the person-only route, once the session is known and a hook still waits on
+    # this request, and only for a request whose card offered it.
+    if permission_request.remember and permission_request.decision == "approve" \
+            and perm_req.get("rememberable") is True and _pm.is_open(permission_request.request_id):
+        from core import executors, mcp_declarations
+        try:
+            await executors.run_in("io", lambda: mcp_declarations.remember(
+                str(perm_req.get("tool_name") or ""), fp=perm_req.get("server_fp"),
+                decided_by="person"))
+        except (OSError, ValueError):
+            logger.warning("the remembered answer for %s was not saved",
+                           perm_req.get("tool_name"), exc_info=True)
+
     async def message_generator():
         """Generate messages from the permission continuation."""
         try:

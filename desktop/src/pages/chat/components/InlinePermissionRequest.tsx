@@ -6,8 +6,10 @@
  * content block within the assistant message, scoped to the tab/session, in the one
  * frame every card that waits on the user uses (ActCard; design
  * 2026-10-26-turn-cards-unified.md §1 D): "Swarm needs your approval", the timeout in
- * the header, Deny / Approve on the right. Every other state is one grey line that
- * keeps the command and what happened to it.
+ * the header, Deny / Approve on the right, and "Approve and remember" between them only
+ * when the backend offers it (options include 'remember': an MCP tool that declares
+ * nothing about what it does). Every other state is one grey line that keeps the
+ * command and what happened to it.
  *
  * States:
  * 1. Pending — command + reason + Deny/Approve buttons + countdown
@@ -45,12 +47,16 @@ interface InlinePermissionRequestProps {
   toolName: string;
   toolInput: Record<string, unknown>;
   reason: string;
+  /** The backend's options for this card; 'remember' (an MCP tool that declares nothing
+   *  about what it does) adds "Approve and remember", which approves and stops asking
+   *  about that tool. */
+  options?: string[];
   /** Whether this is the active pending permission (buttons enabled). */
   isPending: boolean;
   /** Pre-existing decision (from content block update after user acts), or
    *  'expired' when the backend says no hook waits on it any more. */
   decision?: 'approve' | 'deny' | 'expired';
-  onDecision?: (requestId: string, decision: 'approve' | 'deny') => void;
+  onDecision?: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
   /** Read-only render (History preview): a still-undecided historical request
    *  must NOT show live-looking Deny/Approve buttons or a running countdown —
    *  render a muted "awaiting decision" shell instead. */
@@ -62,6 +68,7 @@ export function InlinePermissionRequest({
   toolName: _toolName,
   toolInput,
   reason,
+  options,
   isPending,
   decision,
   onDecision,
@@ -110,6 +117,14 @@ export function InlinePermissionRequest({
     setLocalDecision('approve');
     onDecision?.(requestId, 'approve');
   }, [isPending, effectiveDecision, expired, approvable, requestId, onDecision]);
+
+  const rememberable = !!options?.includes('remember');
+  const handleApproveRemember = useCallback(() => {
+    if (!isPending || effectiveDecision || expired || !approvable || !rememberable) return;
+    if (timerRef.current) clearInterval(timerRef.current);
+    setLocalDecision('approve');
+    onDecision?.(requestId, 'approve', true);
+  }, [isPending, effectiveDecision, expired, approvable, rememberable, requestId, onDecision]);
 
   const handleDeny = useCallback(() => {
     if (!isPending || effectiveDecision || expired) return;
@@ -164,6 +179,12 @@ export function InlinePermissionRequest({
           <button type="button" onClick={handleDeny} className="btn-sm btn-secondary">
             {tf(t, 'chat.permission.deny', 'Deny')}
           </button>
+          {approvable && rememberable && (
+            <button type="button" onClick={handleApproveRemember} className="btn-sm btn-secondary"
+              data-testid="permission-approve-remember">
+              {tf(t, 'chat.permission.approveRemember', 'Approve and remember for this tool')}
+            </button>
+          )}
           {approvable && (
             <button type="button" onClick={handleApprove} className="btn-sm btn-primary">
               {tf(t, 'chat.permission.approve', 'Approve')}

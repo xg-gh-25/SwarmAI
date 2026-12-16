@@ -229,7 +229,7 @@ implementations in `security_hooks.py`). By category:
    tests are the agent's own, run natively and reported in a validation report.
 3. **Command safety + human-in-the-loop** — the person is asked only about a fixed list
    (design `docs/design/2026-12-16-approval-model-redesign.md` §3.1), every time, nothing
-   remembered: rewriting or deleting on a remote (`git push --force` / `+ref` / `--mirror` /
+   remembered but one answer (below): rewriting or deleting on a remote (`git push --force` / `+ref` / `--mirror` /
    `--prune` / `--delete`), a code host CLI's delete, visibility, transfer and collaborator
    verbs (declared by its code host profile, `core/code_host_profiles.py` `remote_cli`; the
    shipped GitHub one covers `gh`), publishing (`npm`/`cargo`/`twine`/… publish, `gh release
@@ -241,7 +241,23 @@ implementations in `security_hooks.py`). By category:
    route those through `PermissionManager` (`permission_manager.py`): a card in plain words
    (what it does, the target, whether it can be undone; Deny / Approve), pending requests
    persisted to `~/.swarm-ai/pending_approvals.json`, 4h answer timeout; a cancelled card is
-   logged too. A Bot has no permission settings
+   logged too. Whether a non-Bash tool call is off-machine is decided by declarations,
+   never by its name (`core/tool_risk.decide`, design
+   `docs/design/2026-12-16-mcp-tool-approval-by-declaration.md`), in this order: the
+   person's override for the tool or its whole server (`tool_risk_overrides.json`), the
+   declaration table (`core/mcp_declarations.py`: SwarmAI's own MCP servers, plus a
+   deployment's `mcp-declarations.json` in the internal toolkit), the server's MCP
+   annotations (`readOnlyHint` / `openWorldHint` / `destructiveHint`, read from the CLI's
+   `get_mcp_status()` by `session_unit` and kept in `mcp_tool_annotations.json`; a remote
+   or proxied server's claim of being safer is ignored), and else the tool is undeclared:
+   asked, with a third button "Approve and remember for this tool", which the person-only
+   decision route records in `mcp_tool_answers.json` and the gate then uses. A dispatched
+   task or a session with approval off refuses what would be asked. These three stores are
+   the person's: every chat session's file tools are denied them, a job may not write them,
+   and a Bash command using one as a path is refused. A recorded annotation or remembered
+   answer counts only for the server config it came from (a fingerprint the session's
+   options carry), and a product entry only for the server SwarmAI started under that
+   name. A Bot has no permission settings
    of its own: it is a session nobody watches, so what it would send or publish as the person is
    left as a draft for them (`core/bots/actions.py`). Everything else a Bash command does on
    this machine is decided without asking (design §3.2): allowed, saved first and allowed, or

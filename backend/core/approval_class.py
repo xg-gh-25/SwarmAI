@@ -114,9 +114,11 @@ def for_rules(rules: Iterable[Any], command: str = "") -> str:
     return classes[0] if classes else UNKNOWN
 
 
-def for_external_tool() -> str:
-    """The external-approval gate: a tool call with off-machine side effects."""
-    return OFF_MACHINE
+def for_external_tool(undeclared: bool = False) -> str:
+    """The external-approval gate: a tool call with off-machine side effects, or
+    (*undeclared*) an MCP tool that declares nothing about what it does: ``unknown``. Both
+    are the person's."""
+    return UNKNOWN if undeclared else OFF_MACHINE
 
 
 def for_destructive_data() -> str:

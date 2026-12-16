@@ -86,7 +86,7 @@ def test_allowed_entries_still_need_their_exception(rel):
 def test_moved_readers_follow_swarm_data_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("SWARM_GATE_LOG", raising=False)
-    from core import gate_decision_log, kill_audit, sel, tool_risk
+    from core import gate_decision_log, kill_audit, tool_risk
     from core.backup_manager import _file_set_token
     from jobs.handlers import log_patrol
     from utils import runtime_paths
@@ -94,8 +94,10 @@ def test_moved_readers_follow_swarm_data_dir(monkeypatch, tmp_path):
     assert kill_audit._path() == tmp_path / "state" / "kills.jsonl"
     # permission_manager._default_persist_path is replaced per test by conftest
     # (_isolate_permission_queues); the structural scan covers its body.
-    assert tool_risk._overrides_path() == tmp_path / "tool_risk_overrides.json"
-    assert sel._app_data_dir() == tmp_path
+    assert tool_risk.overrides_path() == tmp_path / "tool_risk_overrides.json"
+    from core import mcp_declarations
+    assert mcp_declarations.answers_path() == tmp_path / "mcp_tool_answers.json"
+    assert mcp_declarations.annotations_path() == tmp_path / "mcp_tool_annotations.json"
     assert runtime_paths._app_data() == tmp_path
     assert log_patrol._log_dir() == tmp_path / "logs"
     assert _file_set_token("t0k") and (tmp_path / ".backup-token").read_text().strip() == "t0k"

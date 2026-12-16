@@ -32,7 +32,7 @@ export interface MessageBubbleProps {
   /** The bubble's list key (TabView `bubbleKeys`): scopes the turn's view memory. */
   viewKey?: string;
   onAnswerQuestion?: (toolUseId: string, answers: Record<string, string>) => void;
-  onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny') => void;
+  onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
   onEscalationSelect?: (escalationId: string, optionLabel: string) => void;
   pendingToolUseId?: string;
   pendingPermissionRequestId?: string;

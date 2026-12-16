@@ -59,4 +59,17 @@ describe('InlinePermissionRequest timeout', () => {
     fireEvent.click(screen.getByText('Approve'));
     expect(onDecision).toHaveBeenCalledWith('perm_1', 'approve');
   });
+
+  it('offers "Approve and remember" only when the backend offers it', () => {
+    const onDecision = vi.fn();
+    const { unmount } = render(<InlinePermissionRequest {...props} onDecision={onDecision} />);
+    expect(screen.queryByText('Approve and remember for this tool')).toBeNull();
+    unmount();
+    render(<InlinePermissionRequest {...props} options={['approve', 'deny', 'remember']}
+      onDecision={onDecision} />);
+    fireEvent.click(screen.getByText('Approve and remember for this tool'));
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    expect(onDecision).toHaveBeenCalledWith('perm_1', 'approve', true);
+    expect(screen.getByText('Approved')).toBeTruthy();
+  });
 });

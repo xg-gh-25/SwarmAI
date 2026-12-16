@@ -148,7 +148,7 @@ interface ContentBlockRendererProps {
   block: ContentBlock;
   onAnswerQuestion?: (toolUseId: string, answers: Record<string, string>) => void;
   /** Callback when user approves/denies a permission request. */
-  onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny') => void;
+  onPermissionDecision?: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
   /** Callback when user clicks an escalation option — sends as chat response. */
   onEscalationSelect?: (escalationId: string, optionLabel: string) => void;
   pendingToolUseId?: string;
@@ -227,6 +227,7 @@ export function ContentBlockRenderer({
         toolName={block.toolName}
         toolInput={block.toolInput}
         reason={block.reason}
+        options={block.options}
         isPending={!readOnly && pendingPermissionRequestId === block.requestId}
         decision={block.decision}
         onDecision={readOnly ? undefined : onPermissionDecision}

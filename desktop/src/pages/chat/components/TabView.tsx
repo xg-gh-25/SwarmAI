@@ -223,7 +223,7 @@ export interface TabViewProps {
   onLoadOlder: () => void;
   /** Stable callbacks threaded into MessageBubble (keep memo intact). */
   onAnswerQuestion: (toolUseId: string, answers: Record<string, string>) => void;
-  onPermissionDecision: (requestId: string, decision: 'approve' | 'deny') => void;
+  onPermissionDecision: (requestId: string, decision: 'approve' | 'deny', remember?: boolean) => void;
   onEscalationSelect: (escalationId: string, optionLabel: string) => void;
   onCancelQueued: (tabId: string, messageId: string) => void;
   /** Re-send a user message the backend never accepted (by its id). */

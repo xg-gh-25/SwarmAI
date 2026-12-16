@@ -909,6 +909,9 @@ export interface PermissionResponse {
   requestId: string;
   decision: 'approve' | 'deny';
   feedback?: string;
+  /** With an approve: remember it for this tool (offered only when the card's options
+   *  include 'remember': an MCP tool that declares nothing about what it does). */
+  remember?: boolean;
 }
 
 // Error Types

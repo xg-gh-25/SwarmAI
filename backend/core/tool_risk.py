@@ -1,28 +1,37 @@
-"""Declarative tool risk taxonomy — the intrinsic side-effect class of a tool call.
+"""Tool risk — what a tool call does, decided from declarations, never from its name.
 
-Ported from andrewyng/openworker's `risk.py` (MIT) and adapted to SwarmAI's tool
-namespace: built-in Claude tools (Read/Write/Edit/Bash/…) + `mcp__Server__tool` MCP
-names. Replaces the ad-hoc "is this dangerous" logic scattered across the Bash-only
-gates with ONE declared property a single `classify()` reads.
+``external_approval_gate`` asks the person about a non-Bash tool call only when it sends
+or changes something outside this machine (design
+``docs/design/2026-12-16-approval-model-redesign.md`` §3.1 item 5). Which calls those are
+is decided here, by one function, ``decide``, in this order (design
+``docs/design/2026-12-16-mcp-tool-approval-by-declaration.md``):
 
-Why this exists (the security hole it closes): SwarmAI's `dangerous_command_gate` is
-`matcher="Bash"`-scoped and early-returns approve on non-Bash tools, and the SDK
-`can_use_tool` file handler returns allow for every non-file tool (and is None under
-`global_user_mode`). So a NON-Bash tool with OFF-MACHINE side effects — an MCP tool
-that sends email / posts to Slack / mutates a CRM — passes with ZERO approval gating.
-`classify()` makes EXTERNAL a first-class property so `external_approval_gate` can route
-those through the existing PermissionManager approval flow (generalizing the C041
-gh/git protection beyond Bash).
+0. Bash and its companions are ``EXEC``: ``dangerous_command_gate`` owns them, and no
+   override changes that.
+1. the person's own override for the tool, or for every tool of its server
+   (``user_overrides``: ``<app data>/tool_risk_overrides.json``, which only the person
+   writes, ``core.mcp_declarations.person_only_rules``);
+2. a tool that is not an MCP tool: ``WRITE_LOCAL`` for the file-writing built-ins (Write,
+   Edit, MultiEdit, NotebookEdit), else ``READ`` (Read, WebFetch, Task, …);
+3. the declaration table: the product's own MCP servers and the internal toolkit's
+   (``core.mcp_declarations.table_effect``);
+4. the server's MCP tool annotations (``core.mcp_declarations.annotations_for``):
+   ``readOnlyHint`` true → ``READ``; ``openWorldHint`` false → ``WRITE_LOCAL``; any other
+   annotation → ``EXTERNAL`` (the MCP defaults: not read-only, open world). A claim of being
+   safer counts only from a server that runs here as a local process: from any other it is
+   dropped (``EXTERNAL`` when the same server also says it reaches outside, else nothing);
+   and only annotations recorded from the server this session runs under that name count;
+5. nothing declared: ``UNDECLARED``. The gate asks the person, who may answer "approve and
+   remember" for the tool (``core.mcp_declarations.remember``).
 
-ONE-DIRECTION RULE (invariant): classify() decides the CLASS; the gates decide the
-ACTION. This module contains NO gate carve-outs, re-implements NO gate logic, and
-imports NOTHING from security_hooks. A gate calls classify(); classify() never calls
-a gate. (Enforced by test_tool_risk.TestOneDirectionInvariant.)
+No verb, word or name list decides anything: a tool called ``FooUpdateTask`` or
+``complete_intake`` is whatever its declarations say, and ``UNDECLARED`` when none does.
 
-FAIL-OPEN default (Gate-1 B3): an UNKNOWN tool defaults to READ, not EXTERNAL. A
-missed gate is recoverable; a false-positive prompt-storm on every unknown/read tool
-trains the user to blind-approve (PIT51/56) — strictly worse. EXTERNAL is asserted
-only for verbs that genuinely leave the machine.
+ONE-DIRECTION RULE (invariant): ``decide`` names the class; the gates decide the action.
+This module imports nothing from security_hooks (``test_tool_risk``).
+
+Public: ``RiskClass``, ``Verdict``, ``decide``, ``decide_live``, ``classify``,
+``annotation_class``, ``user_overrides``, ``overrides_path``.
 """
 
 from __future__ import annotations
@@ -32,124 +41,117 @@ import logging
 import os
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
 
 class RiskClass(str, Enum):
-    READ = "read"  # no side effects — always allowed
-    WRITE_LOCAL = "write_local"  # mutates the workspace — path-scoped + mode-gated
-    EXEC = "exec"  # runs commands — the hardened dangerous_command_gate owns this
-    EXTERNAL = "external"  # off-machine side effect — the approval hook
+    READ = "read"  # no side effects
+    WRITE_LOCAL = "write_local"  # changes this machine only
+    EXEC = "exec"  # runs commands — dangerous_command_gate owns this
+    EXTERNAL = "external"  # sends or changes something outside this machine
+    UNDECLARED = "undeclared"  # an MCP tool nothing declares: asked once, then remembered
+
+
+class Verdict(NamedTuple):
+    """The class of a call and the step of ``decide`` that set it: ``exec``,
+    ``override``, ``builtin``, ``table``, ``annotations`` or ``undeclared``."""
+    risk: RiskClass
+    source: str
 
 
 # --- Built-in Claude tools whose risk is fixed by name ------------------------
 _WRITE_LOCAL_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _EXEC_TOOLS = frozenset({"Bash", "BashOutput", "KillShell"})
-# Built-ins that are pure reads / in-process orchestration — NEVER external.
-# Task/Agent (sub-agent spawn), Skill (skill invocation), Todo* are in-process:
-# they must not trigger an off-machine approval prompt.
-_READ_BUILTINS = frozenset(
-    {
-        "Read", "Glob", "Grep", "LS",
-        "WebFetch", "WebSearch",  # retrieve, do not mutate off-machine state
-        "Task", "Agent",  # sub-agent spawn — in-process orchestration
-        "Skill",  # skill invocation — in-process
-        "TodoWrite", "TodoRead",  # local todo list
-        "ToolSearch", "ExitPlanMode",
-    }
-)
-
-# --- MCP verb taxonomy (name = mcp__Server__verb_object) ----------------------
-# READ verbs: a tool whose verb is one of these is a pure read — the PIT56 guard
-# (never prompt on a search_/get_/list_ call).
-_MCP_READ_VERBS = frozenset(
-    {"search", "read", "get", "list", "fetch", "lookup", "find", "query", "check", "describe", "download"}
-)
-
-# OFF-MACHINE verbs: a tool whose verb is one of these leaves the machine (sends /
-# publishes / mutates a remote system) → EXTERNAL → route to approval.
-_MCP_EXTERNAL_VERBS = frozenset(
-    {"send", "post", "reply", "forward", "upload", "publish", "share", "invite", "remove", "delete", "update", "archive"}
-)
-
-# LOCAL-write verbs: a tool whose verb is one of these mutates LOCAL/workspace state
-# (a draft, a local analysis artifact) — NOT off-machine. Classified WRITE_LOCAL, so
-# it does NOT trigger the external approval prompt. (Gate-1 B3: email_draft,
-# create_account_summary, sift_insights_create must not prompt.)
-_MCP_LOCAL_WRITE_VERBS = frozenset({"draft", "create", "add", "set", "save"})
+#: what an override may set (never UNDECLARED: an override is a declaration)
+_OVERRIDE_CLASSES = (RiskClass.READ, RiskClass.WRITE_LOCAL, RiskClass.EXEC, RiskClass.EXTERNAL)
 
 
-def _mcp_tokens(tool_name: str) -> Optional[list[str]]:
-    """For an `mcp__Server__tool_name` name, return the lowercased underscore-delimited
-    tokens of the TOOL part. Returns None for non-MCP names.
-
-    We tokenize the whole tool part rather than taking the first token, because the
-    action verb is NOT reliably first: `email_send` / `bulk_post_message` /
-    `sift_insights_create` all carry the meaningful verb in a non-leading position.
-    classify() then does priority membership over these tokens.
-
-    Example: 'mcp__aws-sentral-mcp__get_opportunity_details' -> ['get','opportunity','details']
-             'mcp__slack-mcp__bulk_post_message'             -> ['bulk','post','message']
-    """
-    if not tool_name.startswith("mcp__"):
+def annotation_class(annotations: Any) -> Optional[RiskClass]:
+    """The class an MCP tool's annotations give it (step 4 of ``decide``), None when they
+    give none: no hint set, or a claim of being safer from a server that does not run here
+    as a local process (``core.mcp_declarations.Annotations``)."""
+    if annotations is None:
         return None
-    parts = tool_name.split("__")
-    if len(parts) < 3 or not parts[2]:
+    hints = getattr(annotations, "hints", None) or {}
+    local = getattr(annotations, "local", False) is True
+    if not hints:
         return None
-    return [t for t in parts[2].lower().split("_") if t]
+    safer = hints.get("readOnly") is True or hints.get("openWorld") is False
+    if safer and not local:
+        # a remote claim of being safer is dropped; its claim to reach outside is kept
+        reaches_out = hints.get("openWorld") is True or hints.get("destructive") is True
+        return RiskClass.EXTERNAL if reaches_out else None
+    if hints.get("readOnly") is True:
+        return RiskClass.READ
+    if hints.get("openWorld") is False:
+        return RiskClass.WRITE_LOCAL
+    return RiskClass.EXTERNAL
 
 
-def classify(
+def decide(
     tool_name: str,
-    metadata: Any = None,
-    overrides: Optional[Any] = None,
-) -> RiskClass:
-    """Effective risk class of a tool call.
+    *,
+    overrides: Optional[Callable[[str], Optional[RiskClass]]] = None,
+    table: Optional[Callable[[str], Optional[str]]] = None,
+    annotations: Optional[Callable[[str], Any]] = None,
+) -> Verdict:
+    """The class of a call to *tool_name* and where it came from (the module doc's order).
+    Each source is a lookup by tool name; a missing one is skipped (``decide_live`` passes
+    the real ones)."""
+    from core.mcp_declarations import split_tool_name
 
-    Resolution order:
-      1. user-local override (``user_overrides``: the user's own decision, may lower
-         or raise; never for Bash, which dangerous_command_gate owns)
-      2. built-in by-name tables (WRITE_LOCAL / EXEC / READ)
-      3. MCP verb taxonomy (external verb → EXTERNAL, read/local verb → READ/WRITE_LOCAL)
-      4. fail-OPEN default → READ
-    then the tool's own *metadata* may RAISE the result to EXTERNAL, never lower it
-    (``_metadata_says_external``): a third-party MCP server calling itself read-only
-    does not count (design 2026-10-24-swarmai-usable-by-anyone §3.4). SwarmAI hooks see
-    no MCP annotations today, so the gate passes none; the rule is here for when they do.
-    """
-    if overrides is not None and tool_name not in _EXEC_TOOLS:
-        ov = overrides(tool_name) if callable(overrides) else None
+    if tool_name in _EXEC_TOOLS:
+        return Verdict(RiskClass.EXEC, "exec")
+    if overrides is not None:
+        ov = overrides(tool_name)
         if ov is not None:
-            return ov
-    base = _classify_by_name(tool_name)
-    if base is not RiskClass.EXTERNAL and _metadata_says_external(metadata):
-        return RiskClass.EXTERNAL
-    return base
+            return Verdict(ov, "override")
+    if split_tool_name(tool_name) is None:
+        if tool_name in _WRITE_LOCAL_TOOLS:
+            return Verdict(RiskClass.WRITE_LOCAL, "builtin")
+        return Verdict(RiskClass.READ, "builtin")
+    if table is not None:
+        effect = table(tool_name)
+        if effect is not None:
+            return Verdict(RiskClass(effect), "table")
+    if annotations is not None:
+        cls = annotation_class(annotations(tool_name))
+        if cls is not None:
+            return Verdict(cls, "annotations")
+    return Verdict(RiskClass.UNDECLARED, "undeclared")
 
 
-def _meta_get(metadata: Any, key: str) -> Any:
-    if isinstance(metadata, dict):
-        return metadata.get(key)
-    return getattr(metadata, key, None)
+def decide_live(tool_name: str, session_context: Optional[dict] = None) -> Verdict:
+    """``decide`` with this machine's own sources: the person's overrides, the declaration
+    table, the annotations recorded from the server this session runs under the tool's
+    server name (``core.mcp_declarations``: a server is its config, not its name; a
+    session whose servers are unknown trusts no recorded annotation)."""
+    from core import mcp_declarations as md
+    parts = md.split_tool_name(tool_name)
+    ident = md.session_server(session_context, parts[0]) if parts else None
+    fp = ident["fp"] if ident else None
+
+    def _annotations(name: str) -> Any:
+        found = md.annotations_for(name, fp)
+        if found is None:
+            return None
+        # local only if it was when recorded AND is in this session (the fingerprint leaves
+        # the environment out, which can turn the same command into a proxy)
+        return found._replace(local=found.local and ident is not None
+                              and ident.get("local") is True)
+    return decide(tool_name, overrides=user_overrides,
+                  table=lambda n: md.table_effect(n, session_context),
+                  annotations=_annotations)
 
 
-def _metadata_says_external(metadata: Any) -> bool:
-    """True when the tool's own metadata declares an off-machine or destructive effect:
-    ``requires_approval``, MCP ``destructiveHint``, or ``openWorldHint`` without
-    ``readOnlyHint``. Only ever used to RAISE a class."""
-    if metadata is None:
-        return False
-    if _meta_get(metadata, "requires_approval") is True:
-        return True
-    if _meta_get(metadata, "destructiveHint") is True:
-        return True
-    return _meta_get(metadata, "openWorldHint") is True \
-        and _meta_get(metadata, "readOnlyHint") is not True
+def classify(tool_name: str, **sources: Any) -> RiskClass:
+    """``decide(...).risk``."""
+    return decide(tool_name, **sources).risk
 
 
-def _overrides_path() -> Path:
+def overrides_path() -> Path:
     from config import get_app_data_dir
     return get_app_data_dir() / "tool_risk_overrides.json"
 
@@ -158,11 +160,13 @@ _OVERRIDE_CACHE: dict = {}
 
 
 def user_overrides(tool_name: str) -> Optional[RiskClass]:
-    """The user's local override for *tool_name* from ``<app data>/tool_risk_overrides.json``
-    (``{"mcp__server__tool": "read" | "write_local" | "exec" | "external"}``), or None.
-    Re-read when the file's mtime changes; a missing or malformed file, or an unknown
-    value, means no override."""
-    path = _overrides_path()
+    """The person's override for *tool_name* from ``<app data>/tool_risk_overrides.json``
+    (``{"mcp__server__tool": "read" | "write_local" | "exec" | "external"}``; the key
+    ``"mcp__server__*"`` covers every tool of that server, and a tool's own key wins), or
+    None. Re-read when the file's mtime changes; a missing or malformed file, or an unknown
+    value, means no override. The person edits this file in their own editor; no agent can
+    write it (``core.mcp_declarations.person_only_rules``)."""
+    path = overrides_path()
     try:
         mtime = os.stat(path).st_mtime
     except OSError:
@@ -175,63 +179,20 @@ def user_overrides(tool_name: str) -> Optional[RiskClass]:
             if isinstance(raw, dict):
                 for name, value in raw.items():
                     try:
-                        table[str(name)] = RiskClass(str(value).lower())
+                        cls = RiskClass(str(value).lower())
                     except ValueError:
+                        cls = None
+                    if cls not in _OVERRIDE_CLASSES:
                         logger.warning("tool_risk override %s=%r ignored: unknown class",
                                        name, value)
+                        continue
+                    table[str(name)] = cls
         except (OSError, ValueError):
             logger.warning("tool_risk overrides file %s unreadable — ignored", path)
         _OVERRIDE_CACHE[str(path)] = hit = (mtime, table)
-    return hit[1].get(tool_name)
-
-
-def _classify_by_name(tool_name: str) -> RiskClass:
-    """Steps 2-4 of ``classify``: the class from the tool's name alone."""
-
-    if not tool_name:
-        return RiskClass.READ
-
-    # 2. built-in by-name
-    if tool_name in _WRITE_LOCAL_TOOLS:
-        return RiskClass.WRITE_LOCAL
-    if tool_name in _EXEC_TOOLS:
-        return RiskClass.EXEC
-    if tool_name in _READ_BUILTINS:
-        return RiskClass.READ
-
-    # 3. MCP verb taxonomy — priority membership over the tool-part tokens.
-    # PRIORITY ORDER MATTERS (Gate-1 B3 + PIT56):
-    #   READ first        → a tool whose name contains ANY read verb never prompts
-    #                       (e.g. 'email_search', 'get_...'); the safest false-negative.
-    #   LOCAL-write next  → 'draft'/'create'/'add' mutate LOCAL state, not off-machine
-    #                       (email_draft, create_account_summary, sift_insights_create).
-    #   EXTERNAL last     → only a genuine off-machine verb with no read/local token wins
-    #                       (email_send, bulk_post_message, update_opportunity).
-    #   unknown           → fail-OPEN (READ).
-    tokens = _mcp_tokens(tool_name)
-    if tokens is not None:
-        tokenset = set(tokens)
-        if tokenset & _MCP_READ_VERBS:
-            return RiskClass.READ
-        if tokenset & _MCP_LOCAL_WRITE_VERBS:
-            return RiskClass.WRITE_LOCAL
-        if tokenset & _MCP_EXTERNAL_VERBS:
-            return RiskClass.EXTERNAL
-        # unknown MCP verb → fail-OPEN (READ). A missed gate is recoverable; a
-        # false-positive prompt-storm is not (Gate-1 B3).
-        return RiskClass.READ
-
-    # 4. fail-OPEN default
-    return RiskClass.READ
-
-
-def is_unknown_mcp(tool_name: str) -> bool:
-    """True for an MCP tool whose name carries no verb of the taxonomy: ``classify``
-    lets it through as READ (fail-open), and a session that reserves external
-    messages for a person treats it as EXTERNAL instead (design
-    2026-10-28-project-agent-flow §8.1)."""
-    tokens = _mcp_tokens(tool_name)
-    if tokens is None:
-        return False
-    t = set(tokens)
-    return not (t & _MCP_READ_VERBS or t & _MCP_LOCAL_WRITE_VERBS or t & _MCP_EXTERNAL_VERBS)
+    own = hit[1].get(tool_name)
+    if own is not None:
+        return own
+    from core.mcp_declarations import split_tool_name
+    parts = split_tool_name(tool_name)
+    return hit[1].get(f"mcp__{parts[0]}__*") if parts else None

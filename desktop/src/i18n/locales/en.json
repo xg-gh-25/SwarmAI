@@ -139,6 +139,7 @@
       "timesOutIn": "Times out in",
       "flagged": "Flagged:",
       "approve": "Approve",
+      "approveRemember": "Approve and remember for this tool",
       "approved": "Approved",
       "deny": "Deny",
       "denied": "Denied"

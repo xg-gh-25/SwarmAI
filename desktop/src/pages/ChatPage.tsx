@@ -2715,8 +2715,8 @@ export default function ChatPage() {
 
   // Handle inline permission decision — called from InlinePermissionRequest component
   // via ContentBlockRenderer → AssistantMessageView → MessageBubble prop chain.
-  const handlePermissionDecision = (requestId: string, decision: 'approve' | 'deny') =>
-    decidePermission(turnDepsRef.current!, requestId, decision);
+  const handlePermissionDecision = (requestId: string, decision: 'approve' | 'deny', remember?: boolean) =>
+    decidePermission(turnDepsRef.current!, requestId, decision, remember);
 
   // ── Stable callback identities for memoized MessageBubble ──────────────
   // handleAnswerQuestion and handlePermissionDecision are intentionally NOT
@@ -2736,8 +2736,8 @@ export default function ChatPage() {
   const handlePermissionDecisionRef = useRef(handlePermissionDecision);
   handlePermissionDecisionRef.current = handlePermissionDecision;
   const stableHandlePermissionDecision = useCallback(
-    (requestId: string, decision: 'approve' | 'deny') =>
-      handlePermissionDecisionRef.current(requestId, decision),
+    (requestId: string, decision: 'approve' | 'deny', remember?: boolean) =>
+      handlePermissionDecisionRef.current(requestId, decision, remember),
     [],
   );
 

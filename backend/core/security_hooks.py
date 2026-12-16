@@ -4059,6 +4059,21 @@ def create_dangerous_command_gate(
         cwd = str(input_data.get("cwd") or "")
         # what the rules read: a data heredoc's body blanked (``_command_as_run``)
         text = _command_as_run(command)
+        # The person's approval stores (overrides, remembered answers, recorded MCP
+        # annotations) are never an agent's to touch: a command naming one is refused,
+        # whatever it does (core/mcp_declarations.names_person_only_store; the file tools
+        # are denied them by the chat settings' deny rules).
+        from core.mcp_declarations import names_person_only_store
+        store = names_person_only_store(text)
+        if store:
+            reason = (f"Not run: this command names {store}, one of the person's approval "
+                      "settings for tools. Only the person changes it (in their own editor, or "
+                      "by answering an approval card); an agent neither writes nor needs to "
+                      "read it.")
+            _log_prompt({"rule": "person_only_store", "match": store}, "deny", input_data,
+                        session_key, reason, source="gate", decided_by="gate",
+                        prompted=False)
+            return _deny_result(reason)
         hit = _danger_match(text, patterns, cwd)
         # An action the product reserves for a person (core.project_agent.RESERVED_ACTIONS):
         # its class is the person's, so on a dispatched task it is denied at once (below).
@@ -4237,28 +4252,67 @@ def create_dangerous_command_gate(
 # Closes the hole that dangerous_command_gate (Bash-only) and the can_use_tool
 # file handler (file-tools only, and None under global_user_mode) both leave open:
 # a NON-Bash tool with an OFF-MACHINE side effect — an MCP tool that sends email /
-# posts to Slack / mutates a CRM / changes repo visibility — otherwise passes with
-# ZERO approval gating. This generalizes the C041 gh/git protection from "these Bash
-# commands" to "any EXTERNAL-classed tool call" (see core/tool_risk.classify).
+# posts to Slack / changes a tracker — otherwise passes with no approval at all.
+# What a call does is decided by core/tool_risk.decide_live from declarations only (the
+# person's override > the declaration table > the server's MCP annotations > nothing
+# declared), never from the tool's name (design 2026-12-16-mcp-tool-approval-by-declaration).
 #
 # It is a PreToolUse hook (fires regardless of global_user_mode, unlike can_use_tool)
 # and is registered as the SOLO occupant of the no-matcher PreToolUse group so its
 # no_timeout (4h HITL block) does NOT poison the fast governance gate's hang-guard
 # (hook_builder groups by (event, matcher); see the registration + Gate-1 B1 note).
+
+#: the card option, offered only for a tool nothing declares, that also remembers the
+#: person's approval for that tool (core/mcp_declarations.remember)
+REMEMBER_OPTION = "remember"
+
+_SOURCE_WORDS = {
+    "override": "your own setting for this tool says so",
+    "table": "SwarmAI's list of what its MCP tools do says so",
+    "annotations": "the tool's server declares it",
+    "builtin": "SwarmAI's list of built-in tools says so",
+}
+
+
+def _external_card(tool_name: str, verdict: Any) -> str:
+    """The approval card in plain words: what the call does, to which target, can it be
+    undone; for a tool nothing declares, that it says nothing about what it does."""
+    server, _, action = tool_name.removeprefix("mcp__").partition("__")
+    target = server if action else tool_name
+    name = action or tool_name
+    if verdict.source == "undeclared":
+        return _card(f"Runs the tool {name}. The tool does not declare what it does: it may "
+                     "only read, change something on this machine, or send or change "
+                     "something elsewhere.",
+                     target,
+                     "If it sends or changes something elsewhere, that may not be undoable "
+                     "from here. \"Approve and remember for this tool\" lets it run without "
+                     "asking from now on.")
+    return _card(f"Sends or changes something outside this machine ({name}); "
+                 f"{_SOURCE_WORDS.get(verdict.source, 'its declaration says so')}.",
+                 target,
+                 "What it sends or changes elsewhere may not be undoable from here.")
+
+
 def create_external_approval_gate(
     session_context: dict[str, Any],
     session_key: str,
     permission_mgr: "PermissionManager",
     enable_human_approval: bool = True,
 ) -> Callable[..., Any]:
-    """Factory: async PreToolUse hook that routes EXTERNAL-classed (off-machine) tool
-    calls through the PermissionManager approval flow.
+    """Factory: async PreToolUse hook that routes a non-Bash tool call that sends or
+    changes something outside this machine (``EXTERNAL``), or an MCP tool nothing
+    declares (``UNDECLARED``), through the PermissionManager approval flow.
 
-    Reuses the exact enqueue → wait → decision flow as dangerous_command_gate, but
-    keyed on the tool's risk CLASS (tool_risk.classify) rather than a Bash pattern.
+    The class comes from ``core.tool_risk.decide_live``. An ``UNDECLARED`` tool the person
+    answered "approve and remember" for runs without asking (not under a dispatched task
+    whose Project Agent reserves external messages for the person); its card offers that
+    answer (``REMEMBER_OPTION``), which the person-only decision route records.
+    Where nobody can be asked (a dispatched task, approval off) the call is denied.
     Bash is left entirely to dangerous_command_gate (no double-gate).
     """
-    from core.tool_risk import RiskClass, classify, user_overrides
+    from core import tool_risk
+    from core.tool_risk import RiskClass
 
     async def external_approval_gate(
         input_data: dict[str, Any],
@@ -4272,30 +4326,40 @@ def create_external_approval_gate(
         if tool_name == "Bash":
             return {"decision": "approve"}
 
-        # Only EXTERNAL (off-machine) tools are gated. READ / WRITE_LOCAL pass freely —
-        # except, under a Project Agent that reserves external messages for a person,
-        # an MCP tool whose name says nothing about what it does (§8.1), unless the
-        # user classified it themselves.
+        verdict = tool_risk.decide_live(tool_name, session_context)
+        if verdict.risk not in (RiskClass.EXTERNAL, RiskClass.UNDECLARED):
+            return {"decision": "approve"}
+        undeclared = verdict.risk is RiskClass.UNDECLARED
+        rule = {"rule": "undeclared_tool" if undeclared else "external_tool",
+                "match": tool_name}
+
         from core.project_agent_session import current_pin
         pin = await current_pin(session_context)
-        if classify(tool_name, overrides=user_overrides) is not RiskClass.EXTERNAL:
-            from core.tool_risk import is_unknown_mcp
-            # a broken pin may hide a reservation: asked too (fail closed)
-            reserves = bool(pin) and (bool(pin.get("broken"))
-                                      or "send_external_message" in (pin.get("reserved") or []))
-            if not (reserves and is_unknown_mcp(tool_name) and user_overrides(tool_name) is None):
-                return {"decision": "approve"}
+        # a broken pin may hide a reservation: read as reserving (fail closed)
+        reserves = bool(pin) and (bool(pin.get("broken"))
+                                  or "send_external_message" in (pin.get("reserved") or []))
+        # the server this session runs under the tool's server name (a remembered answer
+        # counts only for that same server: core/mcp_declarations)
+        from core import mcp_declarations
+        _parts = mcp_declarations.split_tool_name(tool_name)
+        _server = mcp_declarations.session_server(session_context, _parts[0]) if _parts else None
+        server_fp = _server["fp"] if _server else None
+        if undeclared and not reserves and mcp_declarations.remembered(tool_name, server_fp):
+            return {"decision": "approve"}             # the person's remembered answer
 
         # A dispatched task waits for nobody but the agent that dispatched it (design
         # 2026-11-01-brain-to-hive-zero-touch): an off-machine call is the person's to
         # approve (approval_class.OFF_MACHINE), and nobody is asked, so it is denied at
-        # once and no wait is created.
+        # once and no wait is created. So is a tool nothing declares: the person would be
+        # asked about it.
         if pin and not pin.get("broken"):
-            logger.warning("[DENIED] External tool on a dispatched task: %s", tool_name)
-            reason = (f"External tool {tool_name} denied: it has off-machine side effects and "
-                      "this is a dispatched task, so nobody is asked; say in your result what "
-                      "should be sent.")
-            _log_prompt({"rule": "external_tool", "match": tool_name}, "deny", input_data,
+            logger.warning("[DENIED] %s tool on a dispatched task: %s",
+                           "Undeclared" if undeclared else "External", tool_name)
+            what = ("declares nothing about what it does, so the person would be asked about it"
+                    if undeclared else "has off-machine side effects")
+            reason = (f"Tool {tool_name} denied: it {what}, and this is a dispatched task, so "
+                      "nobody is asked; say in your result what should be sent or done.")
+            _log_prompt(rule, "deny", input_data,
                         session_key, reason, gate="external_approval_gate",
                         source="dispatched_task", decided_by="gate", prompted=False)
             return {"hookSpecificOutput": {
@@ -4315,10 +4379,13 @@ def create_external_approval_gate(
         # Auto-deny when human approval is disabled (per-agent config).
         if not enable_human_approval:
             logger.warning(
-                "[BLOCKED] External tool (no human approval): %s", tool_name
+                "[BLOCKED] %s tool (no human approval): %s",
+                "Undeclared" if undeclared else "External", tool_name
             )
-            reason = f"External tool {tool_name} blocked (human approval disabled)"
-            _log_prompt({"rule": "external_tool", "match": tool_name}, "deny", input_data,
+            reason = (f"Tool {tool_name} blocked (human approval disabled): it "
+                      + ("declares nothing about what it does" if undeclared
+                         else "has off-machine side effects") + ".")
+            _log_prompt(rule, "deny", input_data,
                         session_key, reason, gate="external_approval_gate",
                         source="approval_disabled", decided_by="gate", prompted=False)
             return {
@@ -4351,7 +4418,7 @@ def create_external_approval_gate(
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "deny",
                     "permissionDecisionReason": (
-                        f"External tool call {tool_name} was already "
+                        f"Tool call {tool_name} was already "
                         f"{'denied' if decided == 'deny' else 'auto-denied (approval timed out)'}; "
                         "a decision is final."),
                 }
@@ -4360,11 +4427,15 @@ def create_external_approval_gate(
         request_id = f"perm_{uuid4().hex[:12]}"
         tool_input_data = input_data.get("tool_input", {})
         # the card in plain words: what it does, to which target, can it be undone
-        server, _, action = tool_name.removeprefix("mcp__").partition("__")
-        reason = _card(f"Sends or changes something outside this machine "
-                       f"({action or tool_name}).",
-                       server if action else tool_name,
-                       "What it sends or changes elsewhere may not be undoable from here.")
+        reason = _external_card(tool_name, verdict)
+        # "approve and remember" only for a tool nothing declares, and not where the pin
+        # reserves external messages (a remembered answer would not be used there), and
+        # only for a server this session knows (the answer is kept with its fingerprint).
+        # The person-only route that takes the decision records it (routers/chat.py
+        # cmd-permission-continue, core/mcp_declarations.remember), only for a request
+        # stored with rememberable set here.
+        rememberable = undeclared and not reserves and server_fp is not None
+        options = ["approve", "deny"] + ([REMEMBER_OPTION] if rememberable else [])
 
         permission_mgr.store_pending_request({
             "id": request_id,
@@ -4375,11 +4446,13 @@ def create_external_approval_gate(
             "reason": reason,
             "status": "pending",
             "created_at": datetime.now().isoformat(),
+            "rememberable": rememberable,
+            "server_fp": server_fp,
         })
 
         logger.warning(
-            "[PERMISSION_REQUEST] External tool requires approval: %s (request_id: %s)",
-            tool_name, request_id,
+            "[PERMISSION_REQUEST] %s tool requires approval: %s (request_id: %s)",
+            "Undeclared" if undeclared else "External", tool_name, request_id,
         )
 
         from core import approval_class as _ac
@@ -4391,13 +4464,13 @@ def create_external_approval_gate(
                 "toolName": tool_name,
                 "toolInput": tool_input_data,
                 "reason": reason,
-                "options": ["approve", "deny"],
-                "approval_class": _ac.for_external_tool(),
+                "options": options,
+                "approval_class": _ac.for_external_tool(undeclared=undeclared),
             })
         except asyncio.CancelledError:
             # the turn stopped while the card was open: the prompt still happened (the
             # stored request is left as it is, as for the Bash gate)
-            _log_prompt({"rule": "external_tool", "match": tool_name}, "cancelled",
+            _log_prompt(rule, "cancelled",
                         input_data, actual_session_id, reason, gate="external_approval_gate",
                         source="cancelled", decided_by=None, prompted=True)
             raise
@@ -4408,7 +4481,7 @@ def create_external_approval_gate(
             logger.warning("[DENIED] approval of %s has no decider record", request_id)
             decision = "deny"
         # one row per prompt, so this gate's prompt volume can be measured (r2 §G)
-        _log_prompt({"rule": "external_tool", "match": tool_name},
+        _log_prompt(rule,
                     decision if decision in ("approve", "timeout") else "deny",
                     input_data, actual_session_id, reason, gate="external_approval_gate",
                     source=_answer_source(decision, decided_by), decided_by=decided_by,
