@@ -45,7 +45,7 @@ import yaml
 from core.brain_bootstrap import repo_read as rr
 from core.brain_bootstrap.commands import _GH_BASE_REF, _uses, parse_commands
 from core import project_agent_standard as std
-from core.project_agent import (PROJECT_AGENT_FILE, _MODE_ID_RE, TOOL_RE, MAX_TOOLS,
+from core.project_agent import (PROJECT_AGENT_FILE, _MODE_ID_RE, TOOL_RE,
                                 _bindings, _skills, gate_files, repo_roots, validate)
 
 logger = logging.getLogger(__name__)
@@ -664,7 +664,7 @@ class _Builder:
                 continue
             names.add(tool.split("@", 1)[0])
             rows.append({"tool": tool, "source": src})
-        return rows[:MAX_TOOLS]
+        return rows
 
     def command_rows(self, where: str, items: Any, with_id: bool,
                      repos: list[str]) -> list[dict[str, str]]:

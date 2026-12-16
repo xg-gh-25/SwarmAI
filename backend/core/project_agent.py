@@ -77,15 +77,13 @@ _MODE_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
 #: a mode's ``tools`` row: ``<tool>@<version>`` as mise takes it (python@3.11, node@22,
 #: rust@stable). The Hive's hive/bin/task-tools checks the same pattern before it runs.
 TOOL_RE = re.compile(r"[a-z][a-z0-9-]{0,30}@[A-Za-z0-9][A-Za-z0-9._+-]{0,40}")
-#: at most this many tools per mode
-MAX_TOOLS = 20
 
 
 def mode_tools(m: dict[str, Any]) -> list[str]:
     """The ``<tool>@<version>`` strings of a mode's ``tools`` rows that are well formed,
     in order (``validate`` names the others)."""
     return [r["tool"] for r in _list_of_dicts(m.get("tools"))
-            if isinstance(r.get("tool"), str) and TOOL_RE.fullmatch(r["tool"])][:MAX_TOOLS]
+            if isinstance(r.get("tool"), str) and TOOL_RE.fullmatch(r["tool"])]
 #: files under 3-gates/ that are never part of a gate's content (byte-compiled caches)
 _GATE_SKIP_PARTS = {"__pycache__"}
 
@@ -387,8 +385,6 @@ def _tool_problems(where: str, tools: Any) -> list[str]:
         if name in names:
             out.append(f"{where}.tools[{i}]: {name} is listed twice")
         names.add(name)
-    if len(tools) > MAX_TOOLS:
-        out.append(f"{where}.tools has more than {MAX_TOOLS} rows")
     return out
 
 
