@@ -10,15 +10,7 @@ status: 已定（XG 2026-12-16：垃圾代码、垃圾设置全部清理，不�
 
 ## 0. 依据
 
-五份盘点（都在 SwarmAI Brain 的 `deliverables/hive/` 下）：
-
-| 区域 | 文件 |
-|---|---|
-| 前端 | `2026-12-15-so_85a7841fa6bb/Outputs/so_85a7841fa6bb/desktop-frontend-cleanup-inventory.md` |
-| 设置与开关 | `2026-12-15-so_39797cefd1da/Outputs/so_39797cefd1da/settings-and-switches-cleanup-inventory.md` |
-| 技能与说明文字 | `2026-12-15-so_451048efe4ea/Outputs/so_451048efe4ea/skills-text-cleanup-inventory.md` |
-| 规则与机制 | `2026-12-15-so_2fc440151fcf/Outputs/so_2fc440151fcf/rules-and-mechanisms-inventory.md` |
-| 后端 | `backend-cleanup-inventory.md`（取回任务 `so_0e050dc1056d` 带回，在它的 `deliverables/hive/*so_0e050dc1056d*/` 下） |
+盘点在仓库里：`docs/design/2026-12-16-cleanup-inventories/`（前端、设置与开关、技能与说明文字、规则与机制四份；后端那份已由 K3 做完）。
 
 每条候选已带 file:line、调用方证据和 D1-D4 判据。删除 run 删之前再 grep 一次确认，删后跑构建和受影响的测试。
 
@@ -32,13 +24,13 @@ status: 已定（XG 2026-12-16：垃圾代码、垃圾设置全部清理，不�
 
 ## 2. 分工（按文件归属，互不重叠）
 
-| 包 | 拥有的文件 | 等什么 |
+| 包 | 拥有的文件 | 状态 / 等什么 |
 |---|---|---|
-| K1 前端 | `desktop/src/**`、`desktop/scripts/**`、`desktop/tailwind.config.js` | 不等 |
-| K2 技能与说明文字 | 产品自带技能目录与工作区技能模板、`AGENTS.md`、`CLAUDE.md`、`backend/context/**`、`docs/` 中描述现状的文档 | 不等 |
-| K3 后端（非 gate、非路由） | `backend/core/**`（§2 K5 的除外）、`backend/jobs/**`、`backend/scripts/**`、`backend/hooks/**`、`backend/database/**`、`backend/channels/**`、`backend/main.py` | 后端盘点文件取回 |
-| K4 后端路由 | `backend/routers/**` 与只被死路由使用的模块 | K1、K3 |
-| K5 规则与 gate | `core/hook_builder.py` 注册的 hook、各 guard / gate 文件、`core/run_protocol/**`、`core/tool_risk.py`、pipeline 技能里描述 gate 的文字 | 审批重设计（`so_e94f1e7dfb53`）与删 Bot 权限层（`so_54fbd57d61b8`）都落地 |
+| K1 前端 | `desktop/src/**`、`desktop/scripts/**`、`desktop/tailwind.config.js` | 已落地（按自扫，未见前端盘点） |
+| K2 技能与说明文字 | 产品自带技能目录与工作区技能模板、`AGENTS.md`、`CLAUDE.md`、`backend/context/**`、`docs/` 中描述现状的文档 | 已落地（只做了 §4 项，没见到技能盘点）；余下由 K2b 做 |
+| K3 后端（非 gate、非路由） | `backend/core/**`（§2 K5 的除外）、`backend/jobs/**`、`backend/scripts/**`、`backend/hooks/**`、`backend/database/**`、`backend/channels/**`、`backend/main.py` | 已落地（只见到后端盘点）；设置与规则两份盘点里的后端项由 K6 做 |
+| K4 后端路由 | `backend/routers/**` 与只被死路由使用的模块 | 不等（K1、K3 已落地） |
+| K5 规则与 gate | `core/hook_builder.py` 注册的 hook、各 guard / gate 文件、`core/run_protocol/**`、`core/tool_risk.py`、pipeline 技能里描述 gate 的文字 | 不等（审批重设计、删 Bot 权限层已落地） |
 
 ## 3. 不碰（别的 run 正在改）
 
