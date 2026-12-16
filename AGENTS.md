@@ -345,9 +345,9 @@ implementations in `security_hooks.py`). By category:
    `land_request` event (the approval card shows the trees from that event; execution reads
    only it) and `worktree_write_gate`
    (Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep, its own group; keeps an isolated
-   run's writes in its own worktrees, denies a write into any other isolatable git repo with
-   the `pipeline-v1 create --repo` command for a run that includes it (v1 repos are fixed at
-   create), denies a write under a v1 run's `.aidlc/deliverables/` (reserved: nothing there lands),
+   run's writes in its own worktrees; a repository no owned run has a worktree for is edited
+   in place, like any native work; denies a write under a v1 run's `.aidlc/deliverables/`
+   (reserved: nothing there lands),
    denies stash / shared-ref changes from a run worktree). Run liveness everywhere
    (`run_index.LIVE_STATUSES`, the worktree sweeper, these gates) counts every non-terminal
    v1 status. Only runs with a protected v1 contract exist: the old pipeline (artifact_cli

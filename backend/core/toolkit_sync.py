@@ -12,8 +12,8 @@ sync unit of its own, with its own digest and its own install record:
   inside the toolkit (the program, and an argument that is a toolkit-relative file, such
   as a script an interpreter runs), read through their resolved paths. Nothing else of
   the toolkit: not ``bin/``'s other programs, not its skills, gates or terms. A profile's
-  ``delivery`` (SHIP's, which is off on a Hive) and ``inplace_markers`` (the layout of the
-  person's own machine) are left out of the copy, so a profile whose delivery program does
+  ``delivery`` (SHIP's, which is off on a Hive) and an older profile's retired
+  ``inplace_markers`` (the layout of the person's own machine) are left out of the copy, so a profile whose delivery program does
   not travel still loads there. Profile files are 0644, the command files 0755.
 - **The digest** (``digest``): sha256 over the sorted (path, mode, sha256(bytes)), so a
   changed file, a new one or a program that became executable is a new digest, however it

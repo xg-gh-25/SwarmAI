@@ -3,8 +3,8 @@ its own worktree (docs/design/pipeline-run-worktree.md §6.1).
 
 Matcher ``Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep``, its own hook group (not
 the 4-hour Bash chain), bounded by ``_GATE_TIMEOUT``, fail-open on its own errors,
-operator bypass ``SWARM_GATE_FORCE=worktree_write_gate`` in the daemon environment. Zero cost
-while worktree mode is off and no run worktree exists. Judgments:
+operator bypass ``SWARM_GATE_FORCE=worktree_write_gate`` in the daemon environment. Close to
+zero cost while no run worktree exists. Judgments:
 
 1. this session owns one or more isolated runs (``run_worktree.own_isolated_runs``) →
    DENY writes to the main checkout of any of them (file tools, Bash writes
@@ -17,17 +17,20 @@ while worktree mode is off and no run worktree exists. Judgments:
    judged against the run it belongs to, never against whichever run changed last;
 3. git state shared by all worktrees → DENY, for every session: ``stash`` inside any
    run worktree; ref changes of another run's ``run/*`` branch; ``worktree
-   add/remove/move/prune`` aimed at WT_ROOT. A command run INSIDE a run worktree (or by
-   a session owning an isolated run) additionally may not touch any ref but the
-   session's own ``run/*`` branches (inside an owned run's worktree: that run's branch;
-   anywhere else: the branch of any run the session owns), nor config (without
-   --worktree), gc --prune, reflog expire, replace, notes, ``push .``.
+   add/remove/move/prune`` aimed at WT_ROOT. A command run INSIDE a run worktree, or in
+   any checkout of the repository of a run the session owns (its main checkout or
+   another linked worktree: one git common dir), additionally may not touch any ref but
+   the session's own ``run/*`` branches (inside an owned run's worktree: that run's
+   branch; anywhere else: the branch of any run the session owns), nor config (without
+   --worktree), gc --prune, reflog expire, replace, notes, ``push .``. Any other
+   repository (another git common dir) is the session's own business.
 
-4. worktree mode on, the session is bound to a real app session, and it has no run
-   isolating its writes → DENY writes into any run's worktree (file tools, Bash writes,
-   git commands that write a work tree). Writes to a main checkout are NOT judged: native
-   coding there is the default (design 2026-10-24-swarmai-usable-by-anyone §3.4; the
-   rule that sent main-checkout code writes to the pipeline was removed).
+4. the session is bound to a real app session and owns no run with a worktree → DENY
+   writes into any run's worktree (file tools, Bash writes, git commands that write a
+   work tree). Writes to a main checkout are NOT judged: native coding there is the
+   default (design 2026-10-24-swarmai-usable-by-anyone §3.4). Nor is a write to a
+   repository no owned run has a worktree for: it is edited in place (cleanup decisions
+   2026-12-16 §4, P7: no gate pushes native work into a pipeline run).
 
 A file-write deny of rule 1 whose target is already an uncommitted change in the
 main checkout (an untracked leftover, a stray edit) adds a note: the worktree is made
@@ -43,7 +46,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import shlex
 import sys
 import threading
 import time
@@ -104,43 +106,18 @@ def _under(p: str, root: str) -> bool:
 
 class _Own:
     """The session's isolated run: id, {repo: worktree path}, {repo: main checkout},
-    and its project (for the commands a deny prints)."""
+    and its project."""
 
-    def __init__(self, run_id: str, wts: "list[tuple[str, str]]", project: "str | None" = None,
-                 lazy: bool = True, started: "float | None" = None):
+    def __init__(self, run_id: str, wts: "list[tuple[str, str]]", project: "str | None" = None):
         from core.run_worktree import main_of
         self.id = run_id
         self.project = project
-        self.lazy = lazy   # may still isolate new repos (running, nothing landed yet)
-        # the run's start (epoch s, from its contract): an in-place marker that changed
-        # after it is not honored (run_worktree._marker_hit); unknown: none is
-        self.started = started
         self.wts = dict(wts)
         self.mains = {}
         for name, path in wts:
             m = main_of(path)
             if m is not None:
                 self.mains[name] = os.path.realpath(str(m))
-
-    def unisolated_repo(self, p: str) -> "str | None":
-        """The main checkout of a git repo *p* lies in that this run has no worktree for
-        yet but could have one (run_worktree.repo_for_write): a v1 run's repos are fixed
-        at create, so that write belongs in a new run. None: not a repo, not isolatable,
-        or already isolated."""
-        from core.run_worktree import _ISOLATE_READ_S, repo_for_write
-        from core.security_hooks import _pipeline_runs_root
-        if not self.lazy:
-            return None
-        # its one git read (a repo's [worktree] isolate) gets only what the gate has left:
-        # with too little, the repo counts as isolated and the write is denied. An
-        # in-place marker counts only when it predates this run, so the run cannot make
-        # one (0.0 when its start is unknown: no marker counts)
-        m = repo_for_write(p, _pipeline_runs_root(), read_budget=_budget_left(_ISOLATE_READ_S),
-                           markers_before=self.started if self.started is not None else 0.0)
-        if m is None:
-            return None
-        m = os.path.realpath(str(m))
-        return None if m in self.mains.values() else m
 
     def main_hit(self, p: str) -> "tuple[str, str] | None":
         """(repo, worktree twin of p) when p lies in one of this run's main checkouts."""
@@ -168,17 +145,6 @@ def _main_run(runs: "list[_Own]", p: str) -> "tuple[_Own, tuple[str, str]] | Non
         m = r.main_hit(p)
         if m is not None:
             return r, m
-    return None
-
-
-def _unisolated(runs: "list[_Own]", p: str) -> "tuple[_Own, str] | None":
-    """(run, main checkout) when *p* is in a repo no owned run isolates but the newest
-    owned run that may still isolate repos (``_Own.lazy``) could: that write belongs in
-    a new run. Call only after ``_main_run`` found no owned run's main checkout."""
-    for r in runs:
-        if r.lazy:
-            repo = r.unisolated_repo(p)
-            return (r, repo) if repo is not None else None
     return None
 
 
@@ -216,7 +182,7 @@ def _file_verdict(p: str, own: "_Own | list[_Own] | None") -> "dict | None":
             # a session that owns no run never writes into a run's worktree, whatever
             # mode it is in (re-audit 536bb62b: this used to be allowed)
             return _deny(f"{p} is inside run {rid}'s worktree, and this session owns no "
-                         "run. Only that run's session writes there.")
+                         "run with a worktree. Only that run's session writes there.")
         mine = next((r for r in runs if r.id == rid), None)
         if mine is None or repo not in mine.wts:
             return _deny(f"{p} is inside run {rid}'s worktree, not this session's run "
@@ -241,38 +207,7 @@ def _file_verdict(p: str, own: "_Own | list[_Own] | None") -> "dict | None":
             note = _main_edit_note(r.mains[m[0]], p)
             return _deny(f"this session's run {r.id} works in its own worktree; do not "
                          f"write the main checkout. Use {m[1]} instead of {p}." + note)
-        lazy = _unisolated(runs, p)
-        if lazy is not None:
-            return _repo_add_deny(lazy[0], lazy[1], p)
     return None
-
-
-class _NoRun:
-    """Rule 4 state of a session: *run* = its own live run that does not isolate (id,
-    status, worktree_mode) or None."""
-
-    def __init__(self, run: "dict | None" = None):
-        self.run = run
-
-
-def _session_runs_light(sid: str) -> "list[dict]":
-    """This session's live v1 runs touched in the last 3 days, newest first. Owner,
-    status and mode are the logged ones (``run_worktree._iter_runs``), never run.json's
-    (re-audit 536bb62b: a forged ``worktree_mode: shared`` lifted rule 4)."""
-    from core.run_worktree import _LIVE, _iter_runs
-    from core.security_hooks import _pipeline_runs_root
-    cutoff = time.time() - 3 * 86400
-    out = []
-    for f, d in _iter_runs(_pipeline_runs_root()):
-        try:
-            mtime = f.stat().st_mtime
-        except OSError:
-            continue
-        if mtime < cutoff or d.get("session_id") != sid or d.get("status") not in _LIVE:
-            continue
-        out.append((mtime, {"id": d["id"], "project": d["project"], "status": d.get("status"),
-                            "worktree_mode": d.get("worktree_mode")}))
-    return [r for _t, r in sorted(out, key=lambda x: x[0], reverse=True)]
 
 
 def _with_deadline(deadline: float, fn, *args):
@@ -285,25 +220,12 @@ def _with_deadline(deadline: float, fn, *args):
         _TL.deadline = None
 
 
-def _epoch(at: object) -> "float | None":
-    """An ISO-8601 time (a run contract's ``created_at``) as epoch seconds; None when
-    absent or not a time."""
-    if not isinstance(at, str) or not at:
-        return None
-    from datetime import datetime
-    try:
-        return datetime.fromisoformat(at).timestamp()
-    except ValueError:
-        return None
-
-
 def _budget_left(cap: float) -> float:
     """Seconds a git read inside the judgment may take: *cap*, or less when the gate's
     deadline (``_TL.deadline``, set by ``_decide_by``) minus ``_NOTE_MARGIN`` is nearer,
-    so it can never push the judgment past ``_GATE_TIMEOUT``. Two reads are budgeted: the
-    optional deny hint (``_main_edit_note``), which a short budget drops, and a repo's
-    ``[worktree] isolate`` (``_Own.unisolated_repo``), which a short budget answers as
-    isolated. Neither ever drops a deny; the other checks keep their own fixed timeouts."""
+    so it can never push the judgment past ``_GATE_TIMEOUT``. One read is budgeted: the
+    optional deny hint (``_main_edit_note``), which a short budget drops; it never drops
+    a deny. The other checks keep their own fixed timeouts."""
     deadline = getattr(_TL, "deadline", None)
     return cap if deadline is None else min(cap, deadline - time.monotonic() - _NOTE_MARGIN)
 
@@ -337,25 +259,21 @@ def _git_maintenance(sub: str, args: "list[str]", command: str = "") -> bool:
     return not any(a == "." or a.startswith(("run/", "refs/heads/run/")) for a in pos)
 
 
-def _no_run_git_verdict(g: dict, nr: "_NoRun", command: str = "") -> "dict | None":
-    """Rule 4 for a git command that writes the work tree, index or HEAD of a project
-    repo's main checkout (``_GIT_WRITES_MAIN``, minus _git_maintenance)."""
+def _no_run_git_verdict(g: dict, command: str = "") -> "dict | None":
+    """Rule 4 (module docstring) for a git command that writes the work tree, index or
+    HEAD (``_GIT_WRITES_MAIN``, minus _git_maintenance): a session without an isolating
+    run may not run one inside a run's worktree. A file write there is rule 2's
+    (``_file_verdict``). Its own main checkouts are its own business (design
+    2026-10-24-swarmai-usable-by-anyone §3.4)."""
+    from core.run_worktree import run_for_path
     sub, args = g["sub"], g["args"]
     if sub not in _GIT_WRITES_MAIN or _git_maintenance(sub, args, command):
         return None
-    return _no_run_verdict(os.path.join(os.path.realpath(g["dir"]), ".swarm-git-op"), nr,
-                           what=f"git {sub} in {g['dir']}")
-
-
-def _no_run_verdict(p: str, nr: "_NoRun", what: "str | None" = None) -> "dict | None":
-    """Rule 4 (module docstring) for one write target (*what* names a git command): a
-    session without an isolating run may not write into a run's worktree. Its own main
-    checkouts are its own business (design 2026-10-24-swarmai-usable-by-anyone §3.4)."""
-    from core.run_worktree import run_for_path
-    hit = run_for_path(p)
+    hit = run_for_path(os.path.join(os.path.realpath(g["dir"]), ".swarm-git-op"))
     if hit is not None:
-        return _deny(f"{what or p} is inside run {hit[0]}'s worktree; this session does not "
-                     "own that run. Write only in a worktree of a run of your own.")
+        return _deny(f"git {sub} in {g['dir']} is inside run {hit[0]}'s worktree; this "
+                     "session does not own that run. Write only in a worktree of a run of "
+                     "your own.")
     return None
 
 
@@ -404,19 +322,6 @@ def v1_command(args: str) -> str:
     The variable names this backend's own program wherever the agent's cwd is."""
     from core import pipeline_command
     return pipeline_command.command_text(args)
-
-
-# direct has no REQUIREMENTS document: create takes the user's request verbatim
-_REQ = "--requirement '<the user request, verbatim>'"
-
-
-def _repo_add_deny(own: "_Own", repo: str, what: str) -> dict:
-    return _deny(f"{what} is in the git repo {repo}, which run {own.id} has no worktree for. "
-                 "A v1 run's repos are fixed when it is created, so this change belongs in "
-                 "a new run that includes it (one simple command, nothing chained):\n"
-                 "Run: " + v1_command(
-                     f"create --project {shlex.quote(str(own.project or '<project>'))} "
-                     f"--profile direct {_REQ} --repo {shlex.quote(repo)}"))
 
 
 def _git_segments(command: str, cwd: str) -> "list[dict]":
@@ -489,6 +394,21 @@ def _ref_writes(sub: str, args: "list[str]") -> "list[str] | None":
     return None
 
 
+# the git subcommands rule 3's strict part judges (resolving a common dir costs one git
+# call, so only these pay it)
+_STRICT_SUBS = frozenset({"worktree", "config", "gc", "reflog", "push", *_REF_CMDS,
+                          *_SHARED_STATE})
+
+
+def _shares_owned_repo(d: str, runs: "list[_Own]") -> bool:
+    """Whether *d* is a checkout of the repository of an owned run: the main checkout
+    its git common dir names is one of the runs' main checkouts."""
+    from core.run_worktree import main_of
+    m = main_of(d)
+    return m is not None and os.path.realpath(str(m)) in {
+        main for r in runs for main in r.mains.values()}
+
+
 def _norm_ref(name: str) -> str:
     if name.startswith("refs/"):
         return name
@@ -508,7 +428,12 @@ def _git_verdict(g: dict, own: "_Own | list[_Own] | None") -> "dict | None":
     hit_main = _main_run(runs, rd) if runs else None
     own = (next((r for r in runs if in_wt is not None and r.id == in_wt[0]), None)
            or (hit_main[0] if hit_main else None) or (runs[0] if runs else None))
-    strict = in_wt is not None or own is not None
+    # strict only where the run's worktrees live: inside a run worktree, or in a checkout
+    # sharing the git common dir of a run this session owns (its main checkout, or a
+    # linked worktree of the same repository); any other repository is the session's own
+    strict = in_wt is not None or hit_main is not None
+    if not strict and runs and sub in _STRICT_SUBS:
+        strict = _shares_owned_repo(rd, runs)
     root = os.path.realpath(str(wt_root()))
     # `stash list` / `stash show` only read refs/stash (denied 10-20 and 10-21)
     if sub == "stash" and in_wt is not None and not (args and args[0] in ("list", "show")):
@@ -544,42 +469,29 @@ def _git_verdict(g: dict, own: "_Own | list[_Own] | None") -> "dict | None":
                 or (sub == "reflog" and args[:1] == ["expire"]) or sub in _SHARED_STATE \
                 or (sub == "push" and "." in args):
             return _deny(f"git {sub} changes state shared by every worktree")
-    if runs and sub in _GIT_WRITES_MAIN:
-        if hit_main is not None:
-            r, m = hit_main
-            return _deny(f"this session's run {r.id} works in its own worktree; run git "
-                         f"{sub} in {r.wts[m[0]]}, not in the main checkout")
-        lazy = _unisolated(runs, rd)
-        if lazy is not None:
-            return _repo_add_deny(lazy[0], lazy[1], f"git {sub} in {d}")
+    if runs and sub in _GIT_WRITES_MAIN and hit_main is not None:
+        r, m = hit_main
+        return _deny(f"this session's run {r.id} works in its own worktree; run git "
+                     f"{sub} in {r.wts[m[0]]}, not in the main checkout")
     return None
 
 
-def _bash_targets(command: str, cwd: str, with_raw: bool = False):
+def _bash_targets(command: str, cwd: str) -> "list[tuple[str, str, bool]]":
+    """(path, the string as written, read from an interpreter heredoc's text) for each
+    write or delete target of *command*, relative ones resolved after its cd's."""
     from core.file_change_classifier import (parse_bash_delete_targets,
                                              parse_bash_heredoc_write_candidates,
                                              parse_bash_write_targets)
     from core.security_hooks import _cd_segment_target, _gate_shell_segments
     base = cwd
-    late_cd = False   # a cd AFTER another command: relative targets have no single base
-    other = False
     for seg in _gate_shell_segments(command) or []:
         t = _cd_segment_target(seg, base)
-        if t is None:
-            other = True
-            continue
-        late_cd = late_cd or other
         if t:
             base = t
     plain = parse_bash_write_targets(command) + parse_bash_delete_targets(command)
     heredoc = [r for r in parse_bash_heredoc_write_candidates(command) if r not in plain]
     raw = list(dict.fromkeys(plain + heredoc))
-    out = [_real(r, base) for r in raw]
-    if not with_raw:
-        return out
-    sure = [not late_cd or os.path.isabs(os.path.expanduser(r)) for r in raw]
-    # (path, sure, the string as written, read from an interpreter heredoc's text)
-    return [(p, ok, r, r in heredoc) for p, ok, r in zip(out, sure, raw)]
+    return [(_real(r, base), r, r in heredoc) for r in raw]
 
 
 def _heredoc_hint(verdict: dict, raw: str) -> dict:
@@ -597,10 +509,10 @@ def _heredoc_hint(verdict: dict, raw: str) -> dict:
     return verdict
 
 def judge(input_data: "dict[str, Any]", own: "_Own | list[_Own] | None",
-          no_run: "_NoRun | None" = None) -> "dict | None":
+          no_run: bool = False) -> "dict | None":
     """The verdict for one tool call (None = allow without comment). *own*: the runs
     this session owns (one ``_Own`` or a list, newest first; None: none). *no_run*:
-    rule 4 applies (worktree mode on, no run isolating this session's writes)."""
+    rule 4 applies (a bound session that owns no run with a worktree)."""
     tool = input_data.get("tool_name")
     ti = input_data.get("tool_input") or {}
     cwd = input_data.get("cwd") or ""
@@ -617,8 +529,7 @@ def judge(input_data: "dict[str, Any]", own: "_Own | list[_Own] | None",
         p = ti.get(_PATH_KEYS[tool])
         if not p:
             return None
-        v = _file_verdict(_real(p, cwd), own)
-        return v if v is not None or no_run is None else _no_run_verdict(_real(p, cwd), no_run)
+        return _file_verdict(_real(p, cwd), own)
     if tool != "Bash":
         return None
     command = ti.get("command") or ""
@@ -627,14 +538,12 @@ def judge(input_data: "dict[str, Any]", own: "_Own | list[_Own] | None",
     if "git" in command:
         for g in _git_segments(command, cwd):
             v = _git_verdict(g, own)
-            if v is None and no_run is not None:
-                v = _no_run_git_verdict(g, no_run, command)
+            if v is None and no_run:
+                v = _no_run_git_verdict(g, command)
             if v is not None:
                 return v
-    for p, sure, raw, from_heredoc in _bash_targets(command, cwd, with_raw=True):
+    for p, raw, from_heredoc in _bash_targets(command, cwd):
         v = _file_verdict(p, own)
-        if v is None and no_run is not None and sure:
-            v = _no_run_verdict(p, no_run)
         if v is not None:
             if from_heredoc and v.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
                 return _heredoc_hint(v, raw)
@@ -654,10 +563,8 @@ def _any_run_worktree() -> bool:
 def create_worktree_write_gate(session_context: "dict[str, Any]"):
     """Factory (module docstring). session_context: the mutable dict SessionUnit
     updates; ``sdk_session_id`` holds the app session id (read at call time). A context
-    marked ``_unbound`` (hook_builder's fallback when no session context was given, e.g.
-    a prewarm: its id is the agent id, no run can ever be linked to it) never gets
-    rule 4 — it could never start the run the deny asks for. (Prewarms pass their unit's
-    own context now, so after adoption they are judged as the real session.)"""
+    marked ``_unbound`` (hook_builder's fallback when no session context was given: its
+    id is the agent id, no run can ever be linked to it) never gets rule 4."""
     from core import executors
     cache: dict = {}
 
@@ -667,14 +574,8 @@ def create_worktree_write_gate(session_context: "dict[str, Any]"):
         # every run the session owns, not only the newest: each write is judged
         # against the run whose worktree it targets
         rs = own_isolated_runs(sid, _pipeline_runs_root()) if sid and any_wt else []
-        own = [_Own(r["id"], r["worktrees"], project=r.get("project"),
-                    lazy=not r.get("settled") and r.get("status") in ("active", "reflecting"),
-                    started=_epoch(r.get("created_at")))
-               for r in rs] or None
-        nr = None
-        if sid and own is None and not session_context.get("_unbound"):
-            runs = _session_runs_light(sid)
-            nr = _NoRun(runs[0] if runs else None)
+        own = [_Own(r["id"], r["worktrees"], project=r.get("project")) for r in rs] or None
+        nr = bool(sid) and own is None and not session_context.get("_unbound")
         return own, nr
 
     def _decide(sid: str, input_data: dict) -> "dict | None":

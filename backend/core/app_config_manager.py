@@ -130,16 +130,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # did not. Short name; resolved to a Bedrock ID via bedrock_model_map /
     # the registry, never passed raw to converse().
     "eval_judge_model": DEFAULT_JUDGE_MODEL,
-    # In-place markers (core/run_worktree.repo_for_write): repositories a pipeline run edits
-    # in place instead of in a run worktree, recognized by their layout, for a repository
-    # that cannot commit [worktree] isolate = false to its own .swarmai/pipeline.toml (a
-    # committed isolate, true or false, wins over a marker). Each entry is
-    # {"marker": "<path from the repository's top, may start with ../>", "parent": "<name
-    # of the repository's parent directory>" (optional)}, checked by
-    # run_worktree.inplace_marker_refusal. A marker counts for a run only when it changed
-    # before the run started (run_worktree._marker_hit), so a run cannot make one itself.
-    # The person's own list; the product ships none.
-    "worktree_inplace_markers": [],
     # The default idle stop: a running Hive without its own (hive_instances.idle_stop_minutes
     # NULL) idle this many minutes is stopped by the Host, and the next dispatch to it starts
     # it again (core/hive_idle); 0 turns idle stopping off for those Hives.

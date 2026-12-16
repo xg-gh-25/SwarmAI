@@ -124,10 +124,8 @@ def test_no_run_session_may_write_code_in_a_main_checkout(tmp_path, monkeypatch)
     repo.mkdir()
     _git(repo, "init", "-q")
     monkeypatch.setattr(run_worktree, "run_for_path", lambda p: None)
-    # make the repo look like a workspace project's code repo: old rule 4 denied exactly this
-    monkeypatch.setattr(run_worktree, "repo_for_write", lambda p, root: repo, raising=False)
     v = wg.judge({"tool_name": "Write", "tool_input": {"file_path": str(repo / "a.py")},
-                  "cwd": str(repo)}, None, no_run=wg._NoRun(None))
+                  "cwd": str(repo)}, None, no_run=True)
     assert v is None
 
 
@@ -136,7 +134,7 @@ def test_no_run_session_still_may_not_write_into_a_run_worktree(tmp_path, monkey
     from core import run_worktree
     monkeypatch.setattr(run_worktree, "run_for_path", lambda p: ("run_x", str(tmp_path)))
     v = wg.judge({"tool_name": "Write", "tool_input": {"file_path": str(tmp_path / "a.py")},
-                  "cwd": str(tmp_path)}, None, no_run=wg._NoRun(None))
+                  "cwd": str(tmp_path)}, None, no_run=True)
     assert v["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 

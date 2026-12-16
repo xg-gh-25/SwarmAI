@@ -29,8 +29,8 @@ by a later call). The remedy names no file: the agent acts only on those this
 session wrote. A main with no entry
 yet (a run created before this file existed) is baselined without a report. A run with
 no active worktree (not isolated, landed, released) is not scanned; a session with no
-live isolated run touched in the last 3 days returns after a stat-only scan
-(worktree_write_gate._session_runs_light). Bounded by
+live run touched in the last 3 days returns after a stat-only scan
+(``_session_runs_light``). Bounded by
 ``_SCAN_TIMEOUT`` and fail-open: on any error the Bash result is returned unchanged and
 nothing is reported.
 
@@ -43,6 +43,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -179,6 +180,24 @@ def _without_siblings(changed: "list[str]", mains: "dict[str, bool]", own: "set[
     return kept, len(changed) - len(kept)
 
 
+def _session_runs_light(sid: str) -> "list[dict]":
+    """This session's live v1 runs touched in the last 3 days, newest first. Owner and
+    status are the logged ones (``run_worktree._iter_runs``), never run.json's."""
+    from core.run_worktree import _LIVE, _iter_runs
+    from core.security_hooks import _pipeline_runs_root
+    cutoff = time.time() - 3 * 86400
+    out = []
+    for f, d in _iter_runs(_pipeline_runs_root()):
+        try:
+            mtime = f.stat().st_mtime
+        except OSError:
+            continue
+        if mtime < cutoff or d.get("session_id") != sid or d.get("status") not in _LIVE:
+            continue
+        out.append((mtime, {"id": d["id"], "project": d["project"], "status": d.get("status")}))
+    return [r for _t, r in sorted(out, key=lambda x: x[0], reverse=True)]
+
+
 def create_main_dirty_reporter(session_context: "dict[str, Any]"):
     """Factory (module docstring). *session_context*: the mutable dict SessionUnit
     updates; ``sdk_session_id`` holds the app session id (read at call time)."""
@@ -190,17 +209,15 @@ def create_main_dirty_reporter(session_context: "dict[str, Any]"):
         past the hook's wait never consumes a change unreported."""
         from core import run_worktree as rw
         from core.security_hooks import _pipeline_runs_root
-        from core.worktree_write_gate import _session_runs_light
         # no-op path (every Bash call of every session): a stat-only prefilter, so the
-        # full run scan below runs only for a session with a live isolated run
-        light = {r["id"] for r in _session_runs_light(sid)
-                 if r.get("worktree_mode") == "isolated"}
+        # full run scan below runs only for a session with a live run
+        light = {r["id"] for r in _session_runs_light(sid)}
         if not light:
             return None, None, None
         root = _pipeline_runs_root()
         # only the runs the prefilter found: parsing every run.json in the history on
         # each Bash call would grow with history, not with current work
-        run = rw.own_isolated_run(sid, root, with_empty=False, ids=light)
+        run = rw.own_isolated_run(sid, root, ids=light)
         if not run:
             return None, None, None
         run_dir = Path(root) / "Projects" / run["project"] / ".artifacts" / "runs" / run["id"]

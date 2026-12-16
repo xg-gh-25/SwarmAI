@@ -20,8 +20,6 @@ A profile is data; the one command it may carry is its toolkit's own (``delivery
         delivery:                          # optional, kind: internal only
           deliver: "bin/review-deliver --team widgets"
           readback: "bin/review-readback"
-        inplace_markers:                   # optional: the shape of worktree_inplace_markers
-          - {parent: src, marker: ../workspace.cfg}
         workspace:                         # optional: a build workspace provider
           prepare: "bin/ws-provider prepare"
           list: "bin/ws-provider list"
@@ -36,10 +34,9 @@ repository needs no per-repository delivery setting, and its ship grant defaults
 ``bin/review-deliver``): it is resolved there, and one that leaves the toolkit directory or
 names no file is refused; any other first word (an absolute path, a program on PATH) is
 used as written, as a person-set command is. Both lines are checked as the person's own
-delivery commands are (``ship_policy._command_value``). ``inplace_markers`` makes a
-repository whose origin matches the profile edited in place exactly as the same markers in
-the app config's ``worktree_inplace_markers`` would (core/run_worktree ``_marker_hit``),
-checked by the same parser (``run_worktree.parse_inplace_markers``). ``workspace`` names
+delivery commands are (``ship_policy._command_value``). An older profile's
+``inplace_markers`` is accepted and not read: a repository a run does not name is edited
+in place anyway (core/worktree_write_gate). ``workspace`` names
 the toolkit's build workspace provider for every repository whose origin matches: three
 command lines (``prepare`` lends an owner a workspace, ``list`` names the owners holding
 one, ``remove`` gives that owner's workspace back; a provider may keep long-lived
@@ -81,7 +78,7 @@ no agent may write it (``core.protected_paths.toolkit_rules``); without a toolki
 shipped profiles apply. A file there that is not a valid profile
 list, a profile whose hosts cover github.com or every host, an ``external`` profile
 with a contract of the deployment's own or a ``delivery``, a delivery command that is not
-a command line or leaves the toolkit, or an in-place marker the parser refuses, raises
+a command line or leaves the toolkit, raises
 ``ProfileError``:
 no binding is written (bind reports why), since a binding written with the wrong delivery
 rule is worse than none.
@@ -255,8 +252,8 @@ class Profile(BaseModel):
     workspace: Optional[ProfileWorkspace] = None
     #: the host's CLI and its verbs the person approves every time (§3.1 items 2-3)
     remote_cli: Optional[RemoteCli] = None
-    #: ``{parent, marker}`` objects, the shape of ``worktree_inplace_markers``
-    inplace_markers: list[dict] = Field(default_factory=list)
+    #: accepted from an older toolkit, never read (in-place markers were retired)
+    inplace_markers: list = Field(default_factory=list)
 
     @field_validator("hosts")
     @classmethod
@@ -422,20 +419,8 @@ def _load_dir(directory: Path) -> list[Profile]:
                                    f"its delivery contract sets {own}, which the product does "
                                    "not deliver or build with itself, so the profile must set "
                                    "kind: internal")
-            _check_markers(prof, f.name)
         out.extend(_resolved(prof, f.name, directory.parent) for prof in profiles)
     return out
-
-
-def _check_markers(prof: Profile, fname: str) -> None:
-    """*prof*'s ``inplace_markers``, held to ``run_worktree.parse_inplace_markers``."""
-    if not prof.inplace_markers:
-        return
-    from core.run_worktree import parse_inplace_markers
-    _markers, problems = parse_inplace_markers(prof.inplace_markers)
-    if problems:
-        raise ProfileError(f"code host profile {prof.name!r} in {fname}: in-place marker "
-                           f"refused ({problems[0][:200]})")
 
 
 def _resolved(prof: Profile, fname: str, toolkit: Path) -> Profile:

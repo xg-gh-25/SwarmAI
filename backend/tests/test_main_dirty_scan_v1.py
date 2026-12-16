@@ -109,12 +109,12 @@ def test_internal_scan_error_fails_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _repo_path, _engine = _start_v1_run(tmp_path, monkeypatch)
-    from core import worktree_write_gate
+    from core import main_dirty_scan
 
     def fail(_session_id: str) -> list[dict]:
         raise RuntimeError("simulated run-index failure")
 
-    monkeypatch.setattr(worktree_write_gate, "_session_runs_light", fail)
+    monkeypatch.setattr(main_dirty_scan, "_session_runs_light", fail)
     reporter = create_main_dirty_reporter({"sdk_session_id": "session-v1"})
     assert _invoke(reporter) == {}
 

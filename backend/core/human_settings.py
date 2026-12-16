@@ -13,8 +13,8 @@ signs in to (``aws_account``) and the Hives it spends in (``hive_fleet``,
 
 - person-only values that are configuration rather than a decision: the CI reader command
   and the delivery method of a repository (``/api/ship/ci-command``, ``/api/ship/delivery``),
-  the internal toolkit folder and the code hosts it declares, the in-place markers
-  (``worktree_inplace_markers``) and the Elastic Workers image (``hive_agentcore_image``).
+  the internal toolkit folder and the code hosts it declares, and the Elastic Workers image
+  (``hive_agentcore_image``).
   They stay person-only (an agent's write is refused exactly as before) and keep their
   routes and files; they are just not listed;
 - approvals and answers that wait on the person (Needs You: staged context changes,

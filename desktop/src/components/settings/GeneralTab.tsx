@@ -3,10 +3,7 @@
  *
  * Extracted from SettingsPage.tsx — same UI, scoped to its own tab. The repository
  * workspace (`repos_dir`) is where `artifact_cli bind --url` clones a Brain's code
- * repository (backend core/repo_placement.py). The in-place markers
- * (`worktree_inplace_markers`, InplaceMarkersEditor) are edited here: folder layouts the
- * internal toolkit does not declare (a toolkit's code host profiles carry their own), saved
- * through PUT /settings, which only the person may call. The worktree folder
+ * repository (backend core/repo_placement.py). The worktree folder
  * (`worktree_base`) is its own section (WorktreeBaseSection).
  */
 import { useEffect, useState } from 'react';
@@ -15,7 +12,6 @@ import { settingsService } from '../../services/settings';
 import { useTheme, ACCENT_PRESETS } from '../../contexts/ThemeContext';
 import { LANGUAGE_STORAGE_KEY } from '../../i18n';
 import WorktreeBaseSection from './WorktreeBaseSection';
-import { InplaceMarkersEditor } from './InplaceMarkersEditor';
 
 export default function GeneralTab() {
   const { t, i18n } = useTranslation();
@@ -29,8 +25,6 @@ export default function GeneralTab() {
 
   const [reposDir, setReposDir] = useState('');
   const [reposStatus, setReposStatus] = useState<'idle' | 'saved' | 'error'>('idle');
-  // the markers as the settings read returned them; undefined until read, null when it failed
-  const [markers, setMarkers] = useState<unknown>(undefined);
 
   useEffect(() => {
     let alive = true;
@@ -38,9 +32,8 @@ export default function GeneralTab() {
       .then((cfg) => {
         if (!alive) return;
         setReposDir(typeof cfg.reposDir === 'string' ? cfg.reposDir : '');
-        setMarkers(Array.isArray(cfg.worktreeInplaceMarkers) ? cfg.worktreeInplaceMarkers : []);
       })
-      .catch(() => { if (alive) { setReposStatus('error'); setMarkers(null); } });
+      .catch(() => { if (alive) setReposStatus('error'); });
     return () => { alive = false; };
   }, []);
   const saveReposDir = async () => {
@@ -132,15 +125,6 @@ export default function GeneralTab() {
 
       {/* Worktree folder */}
       <WorktreeBaseSection />
-
-      {/* In-place editing: folder layouts a pipeline run edits in place */}
-      <section className="bg-[var(--color-card)] rounded-lg p-6 border border-[var(--color-border)]" data-testid="general-inplace">
-        <h2 className="text-lg font-semibold text-[var(--color-text)] mb-2">{t('settings.inplace.title')}</h2>
-        <p className="text-sm text-[var(--color-text-muted)] mb-4">{t('settings.inplace.description')}</p>
-        {markers === null
-          ? <p role="alert" className="text-meta text-[var(--color-status-warning)]">{t('settings.inplace.loadError')}</p>
-          : markers !== undefined && <InplaceMarkersEditor initial={markers} />}
-      </section>
 
       {/* Accent Color */}
       <section className="bg-[var(--color-card)] rounded-lg p-6 border border-[var(--color-border)]">

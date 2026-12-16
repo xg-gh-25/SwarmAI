@@ -52,17 +52,18 @@ def test_defaults_and_valid_fields():
     "not toml [", '[landing]\nauthor = "me"\n', '[landing]\ntrailer = 3\n',
     '[worktree]\nlink = ["../etc"]\n', '[worktree]\nlink = ["/abs"]\n',
     '[worktree]\nlink = [".git/hooks"]\n', 'landing = 1\n', '[worktree]\nlink = ["a\\u0000"]\n',
-    '[worktree]\nisolate = "false"\n', '[worktree]\nisolate = 0\n',
 ])
 def test_any_invalid_field_means_defaults(text):
     assert rpc.parse(text) == rpc.DEFAULT
 
 
-def test_worktree_isolate_defaults_to_true_and_only_a_bool_turns_it_off():
-    assert rpc.DEFAULT.isolate is True
-    assert rpc.parse("[worktree]\nlink = []\n").isolate is True
-    assert rpc.parse("[worktree]\nisolate = true\n").isolate is True
-    assert rpc.parse("[worktree]\nisolate = false\n").isolate is False
+@pytest.mark.parametrize("value", ["true", "false", '"false"', "0"])
+def test_a_retired_worktree_isolate_is_accepted_and_not_read(value):
+    """[worktree] isolate is no longer read: a file that still sets it, to anything,
+    keeps its other settings."""
+    cfg = rpc.parse(f'[worktree]\nlink = ["desktop/node_modules"]\nisolate = {value}\n')
+    assert cfg.links == ("desktop/node_modules",)
+    assert not hasattr(cfg, "isolate")
 
 
 def test_load_at_reads_the_committed_file(tmp_path):

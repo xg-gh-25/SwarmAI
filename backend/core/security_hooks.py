@@ -5814,7 +5814,7 @@ def _session_run_state(app_session_id: str) -> "dict[str, str] | None":
         # session's run however long BUILD has been quiet (no 3-hour window).
         from core.run_worktree import own_isolated_run, wt_root
         if wt_root().is_dir():
-            own = own_isolated_run(app_session_id, _pipeline_runs_root(), with_empty=False)
+            own = own_isolated_run(app_session_id, _pipeline_runs_root())
             if own is not None:
                 best = {"project": own["project"], "id": own["id"]}
     return best

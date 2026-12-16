@@ -95,7 +95,7 @@ def _one(reply: dict, key: str, scope_name: str | None = None) -> dict:
 
 #: the person-only configuration values the tab does not list (module doc)
 REMOVED = ("ci_command", "delivery", "internal_toolkit_dir", "toolkit_profiles",
-           "worktree_inplace_markers", "hive_agentcore_image")
+           "hive_agentcore_image")
 
 
 async def _add_hive(carrier: str = "ec2", name: str = "hive-1") -> None:
@@ -116,8 +116,7 @@ async def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, t
     repo = os.path.realpath(tmp_path / "widget")
     ship_policy.set_grant(PERSON, repo, "auto", "main")
     ship_policy.set_ci_command(PERSON, repo, "ci-read --repo widget")
-    cfg.update({"worktree_inplace_markers": [{"parent": "src", "marker": "../ws.cfg"}],
-                "hive_elastic_standby": False, "hive_agentcore_image": "example/image:1"})
+    cfg.update({"hive_elastic_standby": False, "hive_agentcore_image": "example/image:1"})
     bf.ready_bot(ws)
     store.set_paused(bf.BOT, True)
     await _add_hive()
@@ -161,8 +160,7 @@ async def test_the_configuration_settings_are_not_listed(ws, cfg, tmp_path):
     from core import internal_toolkit as tk
     repo = os.path.realpath(tmp_path / "widget")
     ship_policy.set_ci_command(PERSON, repo, "ci-read --repo widget")
-    cfg.update({"worktree_inplace_markers": [{"parent": "src", "marker": "../ws.cfg"}],
-                "hive_agentcore_image": "example/image:1"})
+    cfg.update({"hive_agentcore_image": "example/image:1"})
     (tk.toolkit_dir() / "code-host-profiles").mkdir(parents=True)
     bf.ready_bot(ws)
     await _add_hive()
@@ -193,13 +191,10 @@ def test_an_agents_write_to_each_unlisted_setting_is_still_refused(ws, cfg, tmp_
     assert ship.put("/api/ship/delivery", json={"repo": repo, "method": "push"}).status_code == 403
     assert ship_policy.ci_command(repo) is None and not ship_policy.policy_path().exists()
     settings = _agent_client("routers.settings", monkeypatch)
-    before = cfg.get("worktree_inplace_markers", [])
     for key, value in (("internal_toolkit_dir", str(tmp_path / "mine")),
-                       ("worktree_inplace_markers", [{"parent": "src", "marker": "x"}]),
                        ("hive_agentcore_image", "example/other:2")):
         r = settings.put("/api/settings", json={key: value})
         assert r.status_code == 403, (key, r.status_code, r.text)
-    assert cfg.get("worktree_inplace_markers", []) == before
     assert cfg.get("hive_agentcore_image", "") == ""
     # the toolkit's code host profiles are files no agent's file tool may write
     profile = (tk.toolkit_dir() / "code-host-profiles" / "example.yaml").as_posix()

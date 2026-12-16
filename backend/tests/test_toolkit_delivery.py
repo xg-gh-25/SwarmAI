@@ -1,7 +1,6 @@
-"""Delivery and in-place editing from the internal toolkit's code host profiles
-(core/code_host_profiles ``delivery`` / ``inplace_markers``, core/ship_policy
-``toolkit_delivery`` and the grant's default, core/ship_engine ``_reviewers``,
-core/run_worktree ``_profile_markers``).
+"""Delivery from the internal toolkit's code host profiles (core/code_host_profiles
+``delivery``, core/ship_policy ``toolkit_delivery`` and the grant's default,
+core/ship_engine ``_reviewers``).
 
 Method: a temp toolkit (``<data dir>/internal``, conftest pins it there) holding one profile
 for the made-up host ``git.example.test`` and two small fake commands under its ``bin/``; a
@@ -20,7 +19,7 @@ Questions answered:
   repository in place of a review;
 - the binding's reviewers reach the deliver command's environment, from
   ``delivery_contract.reviewers`` and else from the Brain's ``default_reviewers``;
-- a profile's ``inplace_markers`` make a matching repository edited in place;
+- an older profile that still lists the retired ``inplace_markers`` loads;
 - with no toolkit, every one of these behaves as before.
 """
 from __future__ import annotations
@@ -30,12 +29,12 @@ import os
 import stat
 import subprocess
 import sys
-import time
+
 from pathlib import Path
 
 import pytest
 
-from core import caller_identity, code_host_profiles as chp, run_worktree, ship_engine
+from core import caller_identity, code_host_profiles as chp, ship_engine
 from core import ship_ledger, ship_policy
 from tests.test_ship_delivery import READBACK, _g, _land
 
@@ -312,38 +311,13 @@ def test_a_reviewer_name_that_is_not_one_is_refused():
         BindingsDoc.model_validate({"bindings": [], "default_reviewers": ["a b"]})
 
 
-# ── in place ──────────────────────────────────────────────────────────────────
+# ── retired in-place markers ──────────────────────────────────────────────────
 
-def _layout(tmp_path) -> Path:
-    """A repository inside a workspace layout: <ws>/src/widget, marker <ws>/workspace.cfg."""
-    ws = tmp_path / "layout"
-    r = ws / "src" / "widget"
-    r.mkdir(parents=True)
-    _g(r, "init", "-q", "-b", "main")
-    (r / "a.txt").write_text("a\n")
-    _g(r, "add", "-A")
-    _g(r, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "init")
-    _g(r, "remote", "add", "origin", HOST_URL)
-    (ws / "workspace.cfg").write_text("x")
-    return r.resolve()
-
-
-def test_a_profiles_markers_make_a_matching_repository_in_place(tmp_path):
-    r = _layout(tmp_path)
-    later = time.time() + 5
-    assert run_worktree.repo_for_write(r / "a.txt", None, markers_before=later) == r   # isolated
-    _profile("    inplace_markers:\n      - {parent: src, marker: ../../workspace.cfg}\n",
-             deliver="")
-    assert run_worktree.repo_for_write(r / "a.txt", None, markers_before=later) is None
-    # another origin: the profile's markers do not apply
-    _g(r, "remote", "set-url", "origin", "https://code.example.org/team/widget.git")
-    assert run_worktree.repo_for_write(r / "a.txt", None, markers_before=later) == r
-
-
-def test_a_marker_the_parser_refuses_makes_the_profile_unusable():
+def test_an_older_profile_with_in_place_markers_still_loads():
+    """In-place markers were retired (a repository a run does not name is edited in place
+    anyway): a profile file that still lists them loads, and they are not read."""
     _profile("    inplace_markers:\n      - {marker: /abs/path}\n", deliver="")
-    with pytest.raises(chp.ProfileError, match="in-place marker"):
-        chp.load_profiles()
+    assert chp.load_profiles()
 
 
 # ── no toolkit ────────────────────────────────────────────────────────────────
@@ -356,8 +330,6 @@ def test_without_a_toolkit_everything_is_as_before(repo, tmp_path):
     assert not ship_policy.any_auto() and not ship_engine.granted(repo, "main")
     _land(repo, "one")
     assert _pass(repo)["outcome"] == "off"
-    r = _layout(tmp_path)
-    assert run_worktree.repo_for_write(r / "a.txt", None, markers_before=time.time() + 5) == r
 
 
 def test_a_toolkit_profile_with_a_delivery_counts_for_the_gates_fast_path(kit):
