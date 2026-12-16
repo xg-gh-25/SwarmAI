@@ -6,7 +6,11 @@ SSH (hive/ssh_provisioner).
 """
 from __future__ import annotations
 
-#: the image, built on the machine from a context of this file and the checked package
+#: the image, built on the machine from a context of this file and the checked package. It
+#: carries no Feature Map browser (Chromium, its libraries and fonts, the replay user): the
+#: container has no systemd and no root at run time, so the network rule that keeps the replay
+#: user off the machine's metadata service can never be loaded in it, and replay refuses there
+#: before it fetches anything, saying so (core/feature_map/replay_user.NO_RULE_WITHOUT_SYSTEMD).
 DOCKERFILE = r"""# The SSH-machine Hive image (design docs/design/2026-11-24-swarm-out-ssh-machine.md §5.1, D2):
 # the Hive release package installed the way hive/agentcore/Dockerfile installs it, on
 # Amazon Linux 2023, so it runs on a machine whose own system is too old for the Hive's

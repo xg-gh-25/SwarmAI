@@ -205,8 +205,11 @@ the person ask for it.
 On a machine with an instance metadata service (a Hive, any cloud machine) the service
 would hand the instance's credentials to the replayed app, so every process of the replay
 runs as a separate replay user the host's firewall keeps off it, one replay at a time.
-Where that user is not set up (a Hive before its next update), the walks are `not_run:
-runtime unavailable` with the reason, never run without it.
+Where that user is not set up (a Hive before its next update), or its firewall rule can never
+be loaded (a machine systemd did not start: an Elastic Workers microVM, the Hive container on
+an SSH machine), the walks are `not_run: runtime unavailable` with the reason, never run
+without it, and nothing is downloaded for them; such walks replay on an EC2 Hive or the
+person's own computer. Report them as not run there, never as passed.
 
 Not covered by a walk: native windows, menus and dialogs of desktop apps, mobile apps,
 colour and contrast, timing races, live third-party services.

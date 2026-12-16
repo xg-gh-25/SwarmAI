@@ -2,7 +2,7 @@
 title: Feature Map — a Brain knows what its product does, and can prove each feature still works
 date: 2026-11-18
 created: 2026-11-18
-updated: 2026-12-03
+updated: 2026-12-16
 project: SwarmAI
 status: v3 — layered (own the knowledge and the loop, rent the execution) and scoped (the core loop now, the rest on measured triggers); supersedes v2.1. Owner direction 2026-11-19: "按这个分层改设计文档；先做核心闭环，walk 用 Playwright spec 格式".
 related: core/code_intel; core/brain_bootstrap; skills s_browser-agent, s_qa, s_autonomous-pipeline (TEST); core/run_protocol (validation reports, checks); core/attention_authority; jobs; hive
@@ -318,7 +318,12 @@ and nothing of the repo starts (`core/feature_map/replay_user.py`). Which machin
 is decided from fixed facts first, never only from a probe that a slow connect would turn
 into "no": a Hive (`SWARMAI_MODE=hive`) and a Linux machine where the replay user exists
 always do; elsewhere a TCP connect to the metadata service decides (a desktop: it does not
-answer), and that "no" is never remembered. One replay at a time uses the replay user on a
+answer), and that "no" is never remembered. These fixed facts (the replay user is needed, the rule's unit is active,
+the user and sudo are there) are checked before the pinned runtime is fetched, the rule first:
+a machine that can never run the repo's code as that user downloads nothing for it, and on a
+machine systemd did not start (a container Hive: the Elastic Workers microVM, the SSH machine's
+Hive container; no root and no `CAP_NET_ADMIN` at run time either) the reason says the rule can
+never be loaded there and that such walks replay on an EC2 Hive or the person's own computer. One replay at a time uses the replay user on a
 machine (a lock its CLI process holds); every process of that user is stopped before the
 replay starts (replay is refused if one survives) and again when its sandbox closes, so
 nothing a replay started outlives it, also a process that cleared its environment. The host sets the user up as root:

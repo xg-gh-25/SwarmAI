@@ -187,6 +187,24 @@ def _shown_path(path: Any) -> str:
     return text
 
 
+def _without_home(text: Any) -> str:
+    """*text* (a sentence, such as a walk's error) with the home directory written ``~``
+    wherever it stands as a path (``~/...``, or the home itself before any character that
+    cannot continue its last name), for the reason ``_shown_path`` gives; also a home cut off
+    at the end of an error shortened to its limit, once it shows a character of the user's
+    name. Saying ``~`` for a longer name that starts with the home's hides more, never less."""
+    out = str(text or "")
+    home = os.path.expanduser("~").rstrip("\\/")
+    if home in ("", "~"):
+        return out
+    out = re.sub(re.escape(home) + r"(?![A-Za-z0-9_-])", "~", out)
+    parent = len(os.path.join(os.path.dirname(home), ""))   # "/home/" or "/": no name yet
+    for k in range(len(home) - 1, parent, -1):
+        if out.endswith(home[:k]):
+            return out[:-k] + "~"
+    return out
+
+
 def report_lines(facts_list: Sequence[Mapping[str, Any]]) -> list[str]:
     """The REPORT's Feature checks section, from the latest facts of each repo (the
     ``feature_checks`` events' records, read by the engine). Every word that came from a
@@ -206,16 +224,22 @@ def report_lines(facts_list: Sequence[Mapping[str, Any]]) -> list[str]:
     for repo, p in sorted(latest.items()):
         lines.append(f"**{_text(repo, 120)}**:")      # never a line-leading heading
         if p.get("error") and p.get("error_blocks", True):
-            lines.append(f"- the feature checks could not be decided: {_text(p['error'], 600)}")
+            lines.append("- the feature checks could not be decided: "
+                         f"{_text(_without_home(p['error']), 600)}")
         elif p.get("error"):
-            lines.append(f"- not checked here, listed only: {_text(p['error'], 600)}")
+            lines.append(f"- not checked here, listed only: {_text(_without_home(p['error']), 600)}")
         rows = p.get("rows") or []
         for r in rows:
             mark = {"pass": "✓", "fail": "✗", "flaky": "~", "not_run": "–"}.get(r.get("result"), "?")
             extra = (" (red at the run's base too)" if r.get("pre_existing") else "") + \
                     (" (quarantined)" if r.get("quarantined") else "")
             why = f": {_text(r['reason'], 200)}" if r.get("reason") else (
-                f": {_text(r['error'].splitlines()[0], 200)}" if r.get("error") else "")
+                f": {_text(_without_home(r['error'].splitlines()[0]), 200)}" if r.get("error") else "")
+            if r.get("result") == "not_run" and r.get("reason") and str(r.get("error") or "").strip():
+                # why it did not run here (the machine's boundary, a missing library), not
+                # only the reason's class
+                cause = next(ln for ln in str(r["error"]).splitlines() if ln.strip())
+                why += f": {_text(_without_home(cause), 600)}"
             lines.append(f"- {mark} {_text(r.get('feature'), 120)} · {_text(r.get('walk'), 200)} "
                          f"[{_text(r.get('project'), 40)}] {_text(r.get('result'), 20)}{extra}{why}")
             for path in r.get("evidence") or []:

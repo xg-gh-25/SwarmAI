@@ -33,7 +33,10 @@ decide (a desktop: it does not answer, and the sandbox runs as the person, as be
 "not needed" answer is never cached. Where the replay user is needed, the unit that loads its
 network rule must be active (``network_rule_loaded``, a fixed fact: a container image such as
 the Elastic Workers one has no systemd and no root at run time, so it never is) before the
-probe runs at all.
+probe runs at all. Those fixed facts (``precheck``) are checked before replay fetches the pinned
+runtime, the rule before the user: a machine that can never run the repo's code as the replay
+user downloads nothing for it, and its walks say why (on a machine systemd did not start, that
+the rule can never be loaded there, ``NO_RULE_WITHOUT_SYSTEMD``).
 
 One replay at a time uses the replay user on a machine: ``resolve`` takes a lock (held until
 the process ends) and stops every process of the replay user before the replay starts, and
@@ -51,8 +54,8 @@ may not signal it). Files the replay user wrote are removed as that user first
 ``copy``), because by then a process of that user may have put links in the sandbox.
 
 Exports: REPLAY_USER, SHARED_DIR, SYSTEM_TOOL_DIRS, ReplayUser, Unavailable, current, home_only,
-imds_answers, needs_replay_user, outside_home, private_paths, publish, remove_tree, replay_path,
-resolve, shared_dir.
+imds_answers, needs_replay_user, outside_home, precheck, private_paths, publish, remove_tree,
+replay_path, resolve, shared_dir.
 """
 from __future__ import annotations
 
@@ -88,6 +91,16 @@ NO_NETWORK_RULE = (f"the network rule that keeps {REPLAY_USER} off the instance 
                    "hive/replay-host.sh loads the rule as root with nftables at boot; a machine "
                    "without nftables, without CAP_NET_ADMIN or without root at run time, such as a "
                    "container image, has none)")
+#: the folder systemd makes when it is the machine's init (sd_booted(3)): without it nothing
+#: on the machine can ever start the rule's unit
+SYSTEMD_RUN_DIR = Path("/run/systemd/system")
+#: why a replay user cannot be used on a machine systemd did not start
+NO_RULE_WITHOUT_SYSTEMD = (
+    "this machine was not started by systemd (a container, such as an Elastic Workers microVM "
+    "or the Hive container on an SSH machine), so nothing here can load the network rule that "
+    f"keeps {REPLAY_USER} off the instance metadata service, and replay never runs the repo's "
+    f"code without it; these features replay only where {NETWORK_RULE_UNIT} is active: an EC2 "
+    "Hive (hive/replay-host.sh loads the rule at boot) or the person's own computer")
 #: where the pinned runtime and the task tools live on a machine that uses the replay user,
 #: outside the Hive user's home: hive/replay-host.sh makes it as root (its SHARED_DIR), owned
 #: by the Hive user with the replay user's group. SWARM_REPLAY_SHARED_DIR names another
@@ -446,34 +459,72 @@ def _helper_in_home(user: ReplayUser) -> str:
             "and Python are outside the home")
 
 
-def resolve(paths: Iterable[Path | str] = (), *, lock_wait_s: float = LOCK_WAIT_S) -> ReplayUser | None:
+def _no_rule_reason() -> str:
+    """Why the replay user cannot be used while its network rule's unit is not active: on a
+    machine systemd did not start, that it can never be (``NO_RULE_WITHOUT_SYSTEMD``)."""
+    return NO_NETWORK_RULE if SYSTEMD_RUN_DIR.is_dir() else NO_RULE_WITHOUT_SYSTEMD
+
+
+def _fixed_facts():
+    """The fixed facts of the boundary, before anything is locked, stopped or probed: None
+    when this machine does not need the replay user; else ``(its passwd entry, sudo)``.
+    Raises ``Unavailable`` when it is needed and one of them rules it out. The network rule
+    comes before the user: without it the user could never be used, whatever else is there."""
+    if not needs_replay_user():
+        return None
+    if not sys.platform.startswith("linux"):
+        raise Unavailable("this machine has an instance metadata service, and replay keeps "
+                          "it from the replayed app only on Linux (a replay user the "
+                          "firewall keeps off it)")
+    if not network_rule_loaded():
+        raise Unavailable(_no_rule_reason())
+    try:
+        pw = pwd.getpwnam(REPLAY_USER)
+    except KeyError:
+        raise Unavailable(
+            f"this machine needs a replay user and has no {REPLAY_USER}: replay runs the "
+            f"repo's code only as a user the firewall keeps off the instance metadata "
+            f"service (on a Hive the next update sets it up, hive/replay-host.sh)") from None
+    sudo = _find_sudo()
+    if sudo is None:
+        raise Unavailable(f"no sudo to start the replay as {REPLAY_USER}")
+    return pw, sudo
+
+
+#: ``resolve``'s default: no fixed facts handed in, it works them out itself
+_UNSET = object()
+
+
+def precheck():
+    """Raise ``Unavailable`` when this machine needs the replay user and a fixed fact rules it
+    out (``_fixed_facts``); nothing is locked, stopped or probed, and nothing is remembered.
+    Replay calls it before it fetches the pinned runtime, so a machine that can never run the
+    repo's code as the replay user downloads nothing for it and reports the boundary's reason.
+    Returns what it found, for the same replay's ``resolve(..., facts=)`` (worked out once per
+    replay, never kept across replays); None when a replay user is already resolved."""
+    if _current is None:
+        return _fixed_facts()
+    return None
+
+
+def resolve(paths: Iterable[Path | str] = (), *, lock_wait_s: float = LOCK_WAIT_S,
+            facts=_UNSET) -> ReplayUser | None:
     """Who the sandbox runs as: None when this machine does not need the replay user (the
     person, as before); else the replay user, once this process holds the machine's
     replay-user lock, no process of that user is left, and a probe as that user found the
     metadata service closed, *paths* within reach and the person's data out of it (the
     shared location published first). Raises ``Unavailable`` when the
-    replay user is needed and cannot be used. Only a usable replay user is remembered."""
+    replay user is needed and cannot be used. Only a usable replay user is remembered.
+    *facts*: what ``precheck`` returned moments before in the same replay (else they are
+    worked out here)."""
     global _current
     user = _current
     if user is None:
-        if not needs_replay_user():
+        if facts is _UNSET:
+            facts = _fixed_facts()
+        if facts is None:
             return None
-        if not sys.platform.startswith("linux"):
-            raise Unavailable("this machine has an instance metadata service, and replay keeps "
-                              "it from the replayed app only on Linux (a replay user the "
-                              "firewall keeps off it)")
-        try:
-            pw = pwd.getpwnam(REPLAY_USER)
-        except KeyError:
-            raise Unavailable(
-                f"this machine needs a replay user and has no {REPLAY_USER}: replay runs the "
-                f"repo's code only as a user the firewall keeps off the instance metadata "
-                f"service (on a Hive the next update sets it up, hive/replay-host.sh)") from None
-        sudo = _find_sudo()
-        if sudo is None:
-            raise Unavailable(f"no sudo to start the replay as {REPLAY_USER}")
-        if not network_rule_loaded():
-            raise Unavailable(NO_NETWORK_RULE)
+        pw, sudo = facts
         user = ReplayUser(REPLAY_USER, pw.pw_uid, Path(pw.pw_dir), sudo, sys.executable)
         _take_lock(lock_wait_s)
     # every replay of this process, also the second (a base and a head replay): none of that

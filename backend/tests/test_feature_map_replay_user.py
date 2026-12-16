@@ -236,6 +236,7 @@ def test_no_active_network_rule_unit_refuses_before_any_probe(tmp_path, fresh, m
     monkeypatch.setattr(replay_user.ReplayUser, "probe", lambda self, paths=(): probed.append(1) or [])
     monkeypatch.setattr(replay_user.ReplayUser, "kill_all", lambda self: probed.append(2) or 0)
     monkeypatch.setattr(replay_user, "network_rule_loaded", _REAL_RULE_LOADED)
+    monkeypatch.setattr(replay_user, "SYSTEMD_RUN_DIR", tmp_path)     # a machine systemd started
     bin_ = tmp_path / "sysbin"
     bin_.mkdir()
     (bin_ / "systemctl").write_text('#!/bin/sh\necho "$*" >> "%s"\nexit 3\n' % (tmp_path / "sc.log"))
@@ -1029,3 +1030,94 @@ def test_a_tool_only_inside_the_hive_home_is_named_in_the_reason(tmp_path, monke
     with pytest.raises(FileNotFoundError) as exc:            # nowhere at all: as before
         sb.popen(["no-such-program-fm"], cwd=tmp_path, env=env)
     assert "is not on PATH" in str(exc.value) and "cannot enter" not in str(exc.value)
+
+
+WEB_FEATURE = ("schema: 1\nfeatures:\n"
+               "  - {id: title-a1, title: Title shows, target: web, spec: specs/title.spec.ts}\n")
+WEB_SPEC = ("import { test, expect } from '@playwright/test';\n"
+            "test('title', async ({ page }) => { await page.goto('/'); });\n")
+
+
+def test_a_ruled_out_boundary_fetches_no_runtime(tmp_path, fresh, monkeypatch):
+    """A machine that needs the replay user and has no active network rule (a container Hive:
+    no systemd, no root at run time) never fetches the pinned runtime for a walk it could never
+    run: every walk is not_run with the rule's reason, not a download's or a library's, and the
+    rule is named before the missing user."""
+    from core.feature_map import replay as replay_mod
+    from tests.feature_map_fixtures import make_repo as make_web_repo
+    monkeypatch.setattr(replay_user, "needs_replay_user", lambda: True)
+    monkeypatch.setattr(replay_user, "network_rule_loaded", lambda: False)
+    monkeypatch.setattr(replay_user, "REPLAY_USER", "swarm-replay-absent-user")
+    monkeypatch.setattr(replay_user, "SYSTEMD_RUN_DIR", tmp_path / "no-systemd")
+    fetched = []
+    monkeypatch.setattr(replay_mod, "ensure", lambda *a, **k: fetched.append(1))
+    root = make_web_repo(tmp_path / "r", specs={"title.spec.ts": WEB_SPEC}, features=WEB_FEATURE)
+    fmap = files.load_folder(root / ".swarmai/features")
+    results, sbdir = replay(fmap, root, Selection(list(fmap.features)))
+    assert fetched == [], "the pinned runtime was fetched on a machine that can never replay"
+    assert sbdir is None
+    assert [(r["feature"], r["result"], r["reason"]) for r in results] == [
+        ("title-a1", "not_run", "runtime unavailable")]
+    assert results[0]["error"] == replay_user.NO_RULE_WITHOUT_SYSTEMD
+    assert "absent-user" not in results[0]["error"]
+    assert replay_user.current() is None
+
+
+def test_the_rule_reason_says_when_it_can_never_load_here(tmp_path, fresh, monkeypatch):
+    """Without systemd as the machine's init the rule can never be loaded there, and the reason
+    says so and where the features replay; with systemd it stays the reason that names the
+    unit hive/replay-host.sh loads at boot."""
+    monkeypatch.setattr(replay_user, "needs_replay_user", lambda: True)
+    monkeypatch.setattr(replay_user, "network_rule_loaded", lambda: False)
+    monkeypatch.setattr(replay_user, "SYSTEMD_RUN_DIR", tmp_path / "no-systemd")
+    with pytest.raises(replay_user.Unavailable) as exc:
+        replay_user.precheck()
+    reason = exc.value.reason
+    assert reason == replay_user.NO_RULE_WITHOUT_SYSTEMD
+    assert "not started by systemd" in reason and "EC2 Hive" in reason
+    assert replay_user.NETWORK_RULE_UNIT in reason and "next update" not in reason
+    monkeypatch.setattr(replay_user, "SYSTEMD_RUN_DIR", tmp_path)
+    with pytest.raises(replay_user.Unavailable) as exc:
+        replay_user.resolve()
+    assert exc.value.reason == replay_user.NO_NETWORK_RULE
+    # a machine that does not need the replay user passes the precheck, remembering nothing
+    monkeypatch.setattr(replay_user, "needs_replay_user", lambda: False)
+    assert replay_user.precheck() is None and replay_user.current() is None
+    # resolve takes the facts precheck found in the same replay instead of working them out again
+    def asked_again():
+        raise AssertionError("resolve worked out the fixed facts precheck had just found")
+    monkeypatch.setattr(replay_user, "needs_replay_user", asked_again)
+    assert replay_user.resolve(facts=None) is None and replay_user.current() is None
+
+
+def test_a_replay_works_out_the_fixed_facts_once(tmp_path, fresh, monkeypatch):
+    """replay() hands precheck's facts to resolve: one replay asks the machine once (on a
+    desktop, needs_replay_user may end in two 0.5 s metadata connects), and nothing is kept
+    for the next replay."""
+    from core.feature_map import replay as replay_mod
+    from core.feature_map.runtime import RuntimeUnavailable
+    from tests.feature_map_fixtures import make_repo as make_web_repo
+    asked = []
+    monkeypatch.setattr(replay_user, "needs_replay_user", lambda: asked.append(1) or False)
+    resolved = []
+    real_resolve = replay_user.resolve
+
+    def resolve(*a, **k):
+        resolved.append(k.get("facts", "unset"))
+        return real_resolve(*a, **k)
+    monkeypatch.setattr(replay_user, "resolve", resolve)
+
+    def stop_after_resolve(*_a, **_k):     # the sandbox: not needed past the boundary
+        raise RuntimeUnavailable("stop here")
+    monkeypatch.setattr(replay_mod, "ensure", lambda *a, **k: SimpleNamespace(
+        node=tmp_path / "node", playwright_cli=tmp_path / "cli.js", browsers=tmp_path))
+    monkeypatch.setattr(replay_mod, "headless_shell", lambda rt: None)
+    monkeypatch.setattr(replay_mod, "Sandbox", stop_after_resolve)
+    root = make_web_repo(tmp_path / "r", specs={"title.spec.ts": WEB_SPEC}, features=WEB_FEATURE)
+    fmap = files.load_folder(root / ".swarmai/features")
+    with pytest.raises(RuntimeUnavailable):
+        replay(fmap, root, Selection(list(fmap.features)))
+    assert asked == [1] and resolved == [None], (asked, resolved)
+    with pytest.raises(RuntimeUnavailable):
+        replay(fmap, root, Selection(list(fmap.features)))
+    assert asked == [1, 1], "a 'not needed' answer was kept for the next replay"

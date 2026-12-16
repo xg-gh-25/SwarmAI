@@ -446,3 +446,60 @@ def test_copy_skips_evidence_a_sweep_removed_meanwhile(tmp_path, app_data, monke
     out = RunEngine._copy_feature_evidence(
         SimpleNamespace(run_dir=tmp_path / "run", contract={"project": "B"}), "app", facts)
     assert out["rows"][0]["evidence"] == []
+
+
+def test_report_lines_show_why_a_walk_did_not_run():
+    """A not-run walk says why on that machine (its error's first line after its reason);
+    a pass or a fail line is as before."""
+    cause = ("this machine was not started by systemd (a container), so nothing here can load "
+             "the network rule")
+    facts = {"repo": "app", "blocking": True, "error": "",
+             "rows": [{"feature": "f-1", "walk": "w", "project": "regular", "result": "not_run",
+                       "reason": "runtime unavailable", "error": "\n" + cause + "\nmore"},
+                      {"feature": "f-2", "walk": "w", "project": "regular", "result": "pass",
+                       "reason": "", "error": ""},
+                      {"feature": "f-3", "walk": "w", "project": "regular", "result": "fail",
+                       "reason": "", "error": "expected 1\nreceived 2"},
+                      {"feature": "f-4", "walk": "w", "project": "regular", "result": "not_run",
+                       "reason": "needs a service", "error": ""}],
+             "missing": []}
+    from core.run_protocol.audit import _text
+    lines = pipeline.report_lines([facts])
+    assert (f"- – f-1 · w [regular] not\\_run: runtime unavailable: {_text(cause, 600)}"
+            in lines), lines
+    assert "- ✓ f-2 · w [regular] pass" in lines
+    assert f"- ✗ f-3 · w [regular] fail: {_text('expected 1', 200)}" in lines
+    assert "- – f-4 · w [regular] not\\_run: needs a service" in lines
+
+
+
+def test_report_lines_write_the_home_in_a_cause_as_tilde(tmp_path, monkeypatch):
+    """A not-run or failed walk's cause that names a path under the machine's home shows it as
+    ``~/...``: the REPORT is read away from this machine and the home names its user."""
+    home = tmp_path / "home" / "someone-real"
+    monkeypatch.setenv("HOME", str(home))
+    facts = {"repo": "app", "blocking": True, "error": "",
+             "rows": [{"feature": "f-1", "walk": "w", "project": "regular", "result": "not_run",
+                       "reason": "launch failed",
+                       "error": f"the checkout could not be copied: [Errno 13] '{home}/ws/x'"},
+                      {"feature": "f-2", "walk": "w", "project": "regular", "result": "fail",
+                       "reason": "", "error": f"its helper runs from {home}, inside the home"}],
+             "missing": []}
+    text = "\n".join(pipeline.report_lines([facts]))
+    assert "someone-real" not in text and str(tmp_path) not in text, text
+    from core.run_protocol.audit import _text
+    assert _text("'~/ws/x'", 600) in text and _text("runs from ~, inside", 200) in text
+    # the home before a period, a home cut off by the error's limit, the repo-level error
+    cut = str(home)[:-3]
+    facts["error"] = f"no feature folder under {home}."
+    facts["error_blocks"] = False
+    facts["rows"] = [{"feature": "f-3", "walk": "w", "project": "regular", "result": "not_run",
+                      "reason": "runtime unavailable", "error": f"a long reason ending in {cut}"}]
+    text = "\n".join(pipeline.report_lines([facts]))
+    assert "someone" not in text and str(tmp_path) not in text, text
+    assert _text("under ~.", 600) in text and _text("ending in ~", 600) in text
+    # a longer name that only starts like the home is left alone
+    assert pipeline._without_home(f"{home}2/x") == f"{home}2/x"
+    # a home directly under the root: cut after its first letter, still written ~
+    monkeypatch.setenv("HOME", "/rootlike")
+    assert pipeline._without_home("x /r") == "x ~" and pipeline._without_home("x /") == "x /"

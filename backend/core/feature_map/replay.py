@@ -336,7 +336,14 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
     root = Path(root)
     needs_web = any(f.spec for f in sel.features)
     rt = runtime
+    facts = replay_user._UNSET
     if needs_web and rt is None:
+        # the boundary's fixed facts first: a machine that can never run the repo's code as
+        # the replay user fetches no runtime for it, and every walk says why
+        try:
+            facts = replay_user.precheck()
+        except replay_user.Unavailable as exc:
+            return _not_run(sel.features, "runtime unavailable", exc.reason), None
         try:
             rt = ensure()
         except RuntimeUnavailable as exc:
@@ -352,7 +359,7 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
     reach = ([rt.node, rt.playwright_cli, *filter(None, [headless_shell(rt)])]
              if rt is not None else [])
     try:
-        user = replay_user.resolve(reach)
+        user = replay_user.resolve(reach, facts=facts)
     except replay_user.Unavailable as exc:
         return _not_run(sel.features, "runtime unavailable", exc.reason), None
     in_repo = fmap.folder.resolve().is_relative_to(root.resolve())
