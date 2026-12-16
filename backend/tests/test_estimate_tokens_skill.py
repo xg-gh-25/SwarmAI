@@ -11,7 +11,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1].parent  # repo root
 PY_ENTRY = REPO / "backend/skills/s_estimate-tokens/scripts/estimate_tokens.py"
-SH_ENTRY = REPO / "backend/skills/s_estimate-tokens/scripts/estimate-tokens.sh"
 
 
 def _canonical(text: str) -> int:
@@ -39,10 +38,10 @@ class TestSkillParity:
         assert out.returncode == 0, out.stderr
         assert _parse_tokens(out.stdout) == _canonical(content)
 
-    def test_shell_wrapper_matches_canonical_stdin(self):
+    def test_python_entry_matches_canonical_stdin(self):
         content = "认知是操作系统知识是硬盘数据 The quick brown fox jumps"
         out = subprocess.run(
-            ["bash", str(SH_ENTRY)],
+            [sys.executable, str(PY_ENTRY)],
             input=content, capture_output=True, text=True, timeout=30,
         )
         assert out.returncode == 0, out.stderr
@@ -62,18 +61,6 @@ class TestSkillParity:
         assert f"{EFFECTIVE_1M_BUDGET:,} tokens" in default
         assert "200,000 tokens" in windowed
         assert f"{EFFECTIVE_1M_BUDGET:,}" not in windowed  # window actually applied
-
-    def test_no_wc_w_heuristic_remains(self):
-        """The old wc-w*1.8 + hardcoded 200000 must be gone from the shell script."""
-        # Strip comment lines — the script legitimately documents WHAT was
-        # removed (history) in comments, but no executable line may use it.
-        code = "\n".join(
-            ln for ln in SH_ENTRY.read_text().splitlines()
-            if not ln.lstrip().startswith("#")
-        )
-        assert "wc -w" not in code
-        assert "1.8" not in code
-        assert "200000" not in code  # no hardcoded window in executable shell
 
     def test_discovery_works_from_outside_repo(self, tmp_path):
         """Gate-2 finding E: invoked from a cwd with NO backend/ (projected-copy /

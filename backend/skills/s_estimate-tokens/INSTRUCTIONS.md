@@ -26,21 +26,21 @@ You **MUST** use the bundled script for all token estimation requests. You **MUS
 
 1. Run the script with the file path:
    ```bash
-   .claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh <filepath>
-   # --window N: context window used for the % calc (default 141000, our 1M-model assembly budget).
-   #             Pass a different window only when sizing against a non-default budget:
-   .claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh --window 200000 <filepath>
+   "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/estimate_tokens.py <filepath>
+   # --window N: context window used for the % calc (default: the context-file budget
+   #             of a 1M model; --help prints the live value). Pass a different window
+   #             only when sizing against another budget:
+   "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/estimate_tokens.py --window 200000 <filepath>
    ```
 
 2. **Preferred**: For command output, pipe directly from the source command:
    ```bash
-   ls ~/.swarm-ai/skills/ | .claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh
-   command | .claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh
+   command | "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/estimate_tokens.py
    ```
 
 3. Alternative: Use echo only when direct piping isn't feasible:
    ```bash
-   echo "content" | .claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh
+   echo "content" | "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/estimate_tokens.py
    ```
 
 4. Present the script output directly to the user
@@ -53,60 +53,36 @@ You **MUST** use the bundled script for all token estimation requests. You **MUS
 
 ## Deterministic Scripts
 
-### scripts/estimate-tokens.sh
+### scripts/estimate_tokens.py
 Calculates token estimates with formatted output.
 
-**When to use:** For all token estimation requests
-
 **Parameters:**
-- `<filepath>` - Path to file for token estimation
+- `<filepath> [filepath ...]` - Files for token estimation
 - Accepts piped input from stdin when no filepath provided
+- `--window N` - context window for the percentage
 
 **What it does:**
-- Counts words using `wc -w`
-- Multiplies by 1.8 (average tokens per word)
-- Calculates percentage of 200k context window
-- Displays formatted results
+- Counts tokens with the same estimator the prompt assembly uses
+  (`ContextDirectoryLoader.estimate_tokens`), so the number matches what enters context
+- Calculates the percentage of the window
+- Fails loudly if it cannot find that estimator, never a guessed number
 
 **Output format:**
 ```
 File: filename.txt
-Words: 1,234
-Estimated tokens: 2,221
-Context usage: 1.11% of 200,000 tokens
+Estimated tokens: <N>
+Context usage: <P>% of <window> tokens
 ```
 
-## Core Concepts
-
-### Token Estimation
-- **Conversion ratio**: 1.8 tokens per word (average for English text)
-- **Context window**: 200,000 tokens used as standard reference
-- **Accuracy**: Approximation suitable for planning, not exact counting
-
-### Agent Behavior
-- You **MUST** run the script for all token estimation requests
-- You **MUST NOT** perform manual calculations
-- You **MUST** present script output directly to users
-
-## Quick Reference
-
-| Operation | Command |
-|-----------|---------|
-| Estimate tokens | `.claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh file.txt` |
-| Piped input | `command \| .claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh` |
+An approximation suitable for planning, not exact counting.
 
 ## Common Mistakes
 
 ### Using Echo Instead of Source Commands
 **Problem:** Using `echo` to recreate command output instead of running the source command
-**Preferred:** `ls ~/.swarm-ai/skills/ | .claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh`
-**Acceptable:** `echo "content" | .claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh` (when source unavailable)
+**Preferred:** `command | "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/estimate_tokens.py`
+**Acceptable:** `echo "content" | "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/estimate_tokens.py` (when source unavailable)
 
-### Manual Calculation
-**Problem:** Agent performs math instead of using script
-**Fix:** Always run `.claude/skills/s_estimate-tokens/scripts/estimate-tokens.sh` - never calculate manually
-
-### Guessing Token Counts
-**Problem:** Providing estimates without running the script
-**Fix:** Execute the script for accurate, formatted results
-
+### Manual Calculation or Guessing
+**Problem:** Agent performs math or gives a number without running the script
+**Fix:** Always run the script - never calculate manually

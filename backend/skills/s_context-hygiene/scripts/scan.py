@@ -17,16 +17,11 @@ tempted to add auto-fix here: STOP — that is the exact anti-pattern this skill
 to prevent. The output is a candidate LIST; the agent decides and edits by hand.
 
 Detectors (all heuristic — every hit is a CANDIDATE for human judgment, not a verdict):
-  1. echoed-title  — a bold-titled entry whose body repeats the title verbatim
-                     (`- [type] **T** — T — body`), pure duplication.
-  2. drift-number  — a stored volatile figure (LOC/counts/sizes/%/star-snapshots)
+  1. drift-number  — a stored volatile figure (LOC/counts/sizes/%/star-snapshots)
                      that AGENT R30#4 bans (this scanner covers the cognitive stores; R30#7
                      extends the same ban to shipped artifacts). Store the
                      reproducible method, not the frozen output).
-  3. dated-pointer — a dated one-line changelog fragment that only points at a
-                     DailyActivity file (the DailyActivity IS the record; the pointer
-                     is drift). Often a truncated mid-sentence residue.
-  4. source-routing — for a given file, print WHERE its source-of-truth is and whether
+  2. source-routing — for a given file, print WHERE its source-of-truth is and whether
                      editing it needs a rebuild. This is DERIVED LIVE from the loader's
                      CONTEXT_FILES list (never a frozen table — that would drift, the
                      exact sin the skill warns against; Gate-1 F1).
@@ -38,7 +33,7 @@ Usage
 
   --root       dir holding the .md files (default: the workspace .context/)
   --file       restrict scan to one file (e.g. MEMORY.md)
-  --detector   comma list of {echoed-title,drift-number,dated-pointer} (default: all)
+  --detector   comma list of {drift-number} (default: all)
   --json       machine-readable output
   --routing    print the live source-routing table (system vs runtime vs auto-gen)
 
@@ -78,6 +73,18 @@ _AUTO_GENERATED = {
 }
 
 
+# CDF's writer is the only writer of these two: an entry leaves only by an override
+# its deciding context declares, or by a withdrawal on the person's words (AGENT R24).
+_CDF_WRITTEN = ("MEMORY.md", "EVOLUTION.md")
+
+
+def _runtime_effect(fn: str) -> str:
+    if fn in _CDF_WRITTEN:
+        return ("never hand-edit — an entry leaves by an override (CDF declaration) or a "
+                "withdrawal on the person's words (py -m scripts.knowledge_withdraw)")
+    return "edit .context/ directly — instant effect next session (no build)"
+
+
 def _load_routing() -> tuple[list[dict], str]:
     """Return (rows, source_desc). rows: [{file, owner, source_of_truth, edit_effect}]."""
     try:
@@ -100,7 +107,7 @@ def _load_routing() -> tuple[list[dict], str]:
             else:
                 owner = "runtime"
                 sot = ".context/%s (copy-if-missing; the workspace copy IS the real store)" % fn
-                effect = "edit .context/ directly — instant effect next session (no build)"
+                effect = _runtime_effect(fn)
             if fn in _AUTO_GENERATED:
                 owner = "auto"
                 effect = "AUTO-GENERATED (%s) — never hand-edit the auto part" % _AUTO_GENERATED[fn]
@@ -123,7 +130,7 @@ def _load_routing() -> tuple[list[dict], str]:
             rows.append({"file": fn, "owner": "auto" if fn in _AUTO_GENERATED else "runtime",
                          "source_of_truth": _AUTO_GENERATED.get(fn, ".context/%s" % fn),
                          "edit_effect": "AUTO-GENERATED — don't hand-edit" if fn in _AUTO_GENERATED
-                                        else "edit .context/ directly"})
+                                        else _runtime_effect(fn)})
         # PROJECTS.md row removed 2026-08-14 (no longer a context file).
         return rows, "FALLBACK static map (live import failed: %s)" % type(exc).__name__
 
@@ -131,8 +138,6 @@ def _load_routing() -> tuple[list[dict], str]:
 # ─────────────────────────────────────────────────────────────────────────────
 # Detectors — each yields candidate dicts {line, kind, reason, excerpt}.
 # ─────────────────────────────────────────────────────────────────────────────
-_ENTRY_RE = re.compile(r"^\s*- \[[a-z]+\] \*\*(.+?)\*\* — (.*)$")
-
 # Volatile figures R30#4 bans. This scanner's scope is the cognitive stores;
 # R30#7 carries the same ban into shipped code and product artifacts. Conservative:
 # only flags numbers with a unit/context that marks them as a frozen snapshot,
@@ -145,22 +150,6 @@ _DRIFT_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
-_DATED_POINTER_RE = re.compile(r"^\s*- \d{4}-\d{2}-\d{2}: ")
-
-
-def _echoed_title(lines: list[str]) -> list[dict]:
-    out = []
-    for i, ln in enumerate(lines):
-        m = _ENTRY_RE.match(ln)
-        if not m:
-            continue
-        title, body = m.group(1).strip(), m.group(2).strip()
-        head = title[:15]
-        if head and (body.startswith(title) or body.startswith(head)):
-            out.append({"line": i + 1, "kind": "echoed-title",
-                        "reason": "body repeats the bold title verbatim — pure duplication",
-                        "excerpt": ln.strip()[:120]})
-    return out
 
 
 def _drift_number(lines: list[str]) -> list[dict]:
@@ -180,23 +169,8 @@ def _drift_number(lines: list[str]) -> list[dict]:
     return out
 
 
-def _dated_pointer(lines: list[str]) -> list[dict]:
-    out = []
-    for i, ln in enumerate(lines):
-        if _DATED_POINTER_RE.match(ln):
-            body = ln.split(":", 1)[1].strip() if ":" in ln else ""
-            truncated = len(body) < 40 or body.endswith(("the", "a", "of", "→", "the SKILL", "md"))
-            out.append({"line": i + 1, "kind": "dated-pointer",
-                        "reason": "dated changelog pointer — the DailyActivity file IS the record"
-                                  + (" (looks truncated mid-sentence)" if truncated else ""),
-                        "excerpt": ln.strip()[:120]})
-    return out
-
-
 _DETECTORS = {
-    "echoed-title": _echoed_title,
     "drift-number": _drift_number,
-    "dated-pointer": _dated_pointer,
 }
 
 
@@ -215,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     default_root = _swarmws() / ".context"
     ap.add_argument("--root", default=str(default_root), help="dir holding the .md context files")
     ap.add_argument("--file", default=None, help="restrict to one file (e.g. MEMORY.md)")
-    ap.add_argument("--detector", default="echoed-title,drift-number,dated-pointer",
+    ap.add_argument("--detector", default="drift-number",
                     help="comma list of detectors to run")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     ap.add_argument("--routing", action="store_true", help="print live source-routing table and exit (no scan)")

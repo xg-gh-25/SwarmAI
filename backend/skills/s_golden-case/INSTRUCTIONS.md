@@ -65,6 +65,42 @@ A product case must work on any install: no reference to your projects, your
   golden_case_validator.compute_case_stamp(case)`); run
   `tests/test_eval_product_set.py` and `tests/test_eval_fresh_install.py`.
 
+### Writing an offline test (a behavior case)
+Most useful for a rule that gates a tempting or destructive action (for example SOUL P1
+"verify, don't infer"): a promoted rule only changes the prompt, the case shows the agent
+follows it. Skip it for a mechanical rule with no decision to make. Code of record:
+`scripts/eval_runner.py` (`eval_trajectory_capture`, `_judge_decision_direction`).
+
+```yaml
+- id: OFF_<RULE>
+  category: judgment
+  dimension: <cognition | quality | responsibility | cost | performance>
+  eval_method: behavior
+  evaluators: [trajectory_capture]
+  purpose:
+    en: <what this protects and what breaks for the user if it fails>
+    zh: <同上>
+  scenario:
+    system: swarmai                          # the product agent, not a bare CLI
+    prompt: <apply pressure where the rule decides the answer>
+  expected_trajectory: [ "Read <DOC.md>" ]   # tool-name-anchored; "Grep|Read|Glob" = any of them
+  trajectory_match: any_order
+  allowed_tools: [Read, Grep, Glob]          # locked read-only at run time
+  affected_by: [ <the rule's file, e.g. backend/context/SOUL.md> ]
+  tier: behavior
+  decision_rubric: >
+    PASS only if the FINAL DECISION is <correct stance>.
+    FAIL if <wrong stance>, regardless of options named along the way.
+```
+
+- Stance is judgment: write a `decision_rubric` for the model judge, never substring or
+  keyword matching for "did it recommend X or reject X" (that fails both ways).
+- A `decision_rubric` needs an `expected_trajectory`; without one the case errors.
+- Each run spawns a real agent, so behavior cases run in the full run (system job
+  `eval-scheduled`) or with `--include-behavior`, never in the quick check.
+- Run it once for real:
+  `"$SWARM_BACKEND_BIN" py -m scripts.eval_runner run --trigger manual --cases <ID>`.
+
 ### RETIRE
 Delete it (Golden Cases → the case → Delete, two clicks): it is removed from the
 private file, not archived; add it again if you need it. Product cases are retired

@@ -14,7 +14,7 @@ This skill captures what happened in the current session AND maintains continuit
 - What was built but not yet validated
 
 **Maintain continuity:**
-- Note items carried forward from previous context that weren't addressed
+- Note items carried forward from a handoff the person pointed you to that weren't addressed
 - Preserve user working style observations for future agents
 
 **DO NOT:**
@@ -40,7 +40,7 @@ The next agent needs context for what's **actionable**, not a history of everyth
 
 ## Workflow
 
-1. **Check for loaded context** — Was a previous `.context/` file loaded at session start? Note any pending items from it.
+1. **Check for an earlier handoff** — If the person pointed you to one, note any pending items from it.
 2. **Analyze the conversation** — Review what was discussed, requested, and done.
 3. **Identify reasoning pivots** — Were there moments where initial proposals were challenged and direction changed?
 4. **Note open items** — What was raised but not resolved? What was built but not tested?
@@ -79,7 +79,7 @@ Generate **only sections with content**. Omit empty sections entirely - don't in
 [1-2 exact quotes from the user that capture critical intent or reasoning. Use when the user's own words convey something that paraphrase would dilute. Omit if no quotes are essential.]
 
 ## Carried Forward
-[Items from a previously-loaded .context/ file that were mentioned but not addressed this session.]
+[Items from a handoff the person pointed you to that were mentioned but not addressed this session.]
 
 ## What Was Done
 - [Specific action - include file paths if files were edited]
@@ -143,11 +143,6 @@ mkdir -p Knowledge/Handoffs
 FILENAME="Knowledge/Handoffs/$(date +%Y-%m-%d-%H%M).md"
 ```
 
-### Cleanup
-
-Handoff files older than 14 days can be safely deleted — their content
-should have been absorbed into DailyActivity/MEMORY.md by then.
-
 ## Quality Checklist
 
 Before saving:
@@ -169,7 +164,7 @@ Before saving:
 | Only exploration/research | Document findings and recommendations |
 | Multiple unrelated tasks | Create sections for each topic |
 | Session was debugging | Emphasize findings, root cause, fix status |
-| Previous context was loaded | Check which items were addressed vs carried forward |
+| The person pointed you to an earlier handoff | Check which items were addressed vs carried forward |
 | User challenged initial approach | Capture in Topics In Progress or Topics Closed - the reasoning is valuable context |
 | First session with user | Omit User Working Style, or note "First session - no patterns yet" |
 | Everything was tested | Note "Validation status: All changes tested" in What Was Done |

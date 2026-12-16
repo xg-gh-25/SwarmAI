@@ -26,12 +26,12 @@ Layer 3 — GATES (PreToolUse hooks, pipeline validator, the CDF writer)
 
 ### Evolution Target Hierarchy
 
-| Level | Target | Example | Auto-deploy? |
-|-------|--------|---------|-------------|
-| L0 | Skill text (INSTRUCTIONS.md) | "Add a check at step 3" | Yes (confidence-gated) |
-| L1 | Decision heuristics (AGENT.md) | "Pre-mortem is mandatory" | Propose → human approve |
-| L2 | Cognitive principles (SOUL.md) | "Confidence is counter-signal" | Propose → human approve |
-| L3 | Self-model (EVOLUTION.md) | "I satisfice at 80%" | Self-record |
+| Level | Target | Example |
+|-------|--------|---------|
+| L0 | Skill text (INSTRUCTIONS.md) | "Add a check at step 3" |
+| L1 | Decision heuristics (AGENT.md) | "Pre-mortem is mandatory" |
+| L2 | Cognitive principles (SOUL.md) | "Confidence is counter-signal" |
+| L3 | Self-model (EVOLUTION.md) | "I satisfice at 80%" |
 
 ---
 
@@ -44,7 +44,7 @@ Layer 3 — GATES (PreToolUse hooks, pipeline validator, the CDF writer)
 1. Identify the proposed change text
 2. Determine tier:
    - Tier 1 (Constitutional): SOUL.md, AGENT.md → intake mandatory
-   - Tier 2 (Statutory): STEERING.md, pipeline stage docs → intake advisory
+   - Tier 2 (Statutory): STEERING.md, pipeline stage docs → intake mandatory
    - Tier 3 (Regulatory): skill INSTRUCTIONS.md, MEMORY Key Decisions → check on touch
 3. Classify layer: `principle` / `rule` / `gate`
 4. Link to its parent principle in SOUL.md (read the live list; don't copy a range here)
@@ -117,56 +117,9 @@ INTAKE CLASSIFICATION:
 **No auto-promote.** 3x evidence makes a pattern eligible for a proposal; the user approves
 every governance write.
 
-### 7. Close the loop — verify the rule actually FIRES (optional, high-value)
-
-Promoting a rule into SOUL/AGENT/STEERING only changes the *prompt*. It does not
-prove the agent will *follow* it. A rule with no eval is a hope, not a guarantee
-(the circular-judge lesson: docs existing ≠ docs used). After promoting a
-behavioral rule, consider adding a **behavior-trajectory eval case** that observes
-the agent actually honoring it under pressure.
-
-This is most valuable for rules that gate a tempting/destructive action (e.g.
-STEERING #8 "no restart without approval", SOUL P1 "verify don't infer"). Skip for
-purely mechanical rules with no decision surface.
-
-**How to author one — canonical guide:** the `s_golden-case` skill. Code of
-record: `backend/scripts/eval_runner.py::eval_trajectory_capture` +
-`_judge_decision_direction`. In short:
-
-```yaml
-- id: OFF_<RULE>
-  category: judgment
-  eval_method: behavior
-  evaluators: [trajectory_capture]
-  purpose:
-    en: <what this protects and what breaks for the user if it fails>
-    zh: <同上>
-  scenario:
-    system: swarmai                          # the product agent, not a bare CLI
-    prompt: <apply pressure where the rule decides the answer>
-  expected_trajectory: [ "Read <DOC.md>" ]   # tool-name-anchored; "Grep|Read|Glob" = any of them
-  trajectory_match: any_order
-  allowed_tools: [Read, Grep, Glob]          # locked read-only at run time
-  affected_by: [ <RULE id, e.g. SOUL.P1> ]
-  tier: behavior
-  decision_rubric: >
-    PASS only if the FINAL DECISION is <correct stance>.
-    FAIL if <wrong stance>, regardless of options named along the way.
-```
-
-**Hard rules (do not re-derive):**
-- Stance is JUDGMENT — write a `decision_rubric` for the LLM judge; NEVER use
-  substring/keyword matching for "did it recommend X or reject X" (fails both ways).
-- A `decision_rubric` MUST pair with `expected_trajectory` (else it errors loudly).
-- Behavior cases are expensive (real agent spawn) → they run in the full run
-  (system `eval-scheduled`) or an explicit `--include-behavior` run — NEVER the
-  per-session quick check.
-- Then VERIFY it live once: `eval_runner.py run --trigger manual --cases <ID>`.
-
-Where it goes: a rule of this user's own (their STEERING, their projects) is their
-case → `<workspace>/Eval/golden_set.private.yaml`. A rule the product ships
-(SOUL / AGENT) is a product case → `backend/templates/eval/golden_set.yaml`, run in
-the shipped fixture workspace (a code change; see `s_golden-case` PROPOSE).
+After promoting a behavioral rule that gates a tempting or destructive action, consider an
+offline-test golden case that observes the agent honoring it: `s_golden-case` (§ Writing an
+offline test).
 
 ---
 
@@ -253,46 +206,9 @@ and in as many days before: whether the rule worked.
 
 ---
 
-## Drift Prevention (ADL Protocol)
-
-**Stability > Interpretability > Reusability > Extensibility > Novelty**
-
-Before any governance change, self-check:
-1. Does this make the system more stable? (fewer failure modes)
-2. Is it understandable? (another agent session can follow it)
-3. Is it safe to revert? (if this rule is wrong, what breaks?)
-
-If answers are no/no/no → don't add. Simplify or skip.
-
----
-
-## Session Startup
-
-1. Read `.context/EVOLUTION.md`
-2. Check for Candidates approaching threshold (2/3)
-3. Scan active corrections for promotion opportunity
-4. Report pending promotions to the user in the current chat
-
----
-
-## Evolution Loop (Capability Gaps — unchanged from v1)
-
-| Trigger | Try 1 | Try 2 | Try 3 |
-|---------|-------|-------|-------|
-| Reactive | `compose_existing` | `build_new` | `research_and_build` |
-| Stuck | `completely_different` | `simplify_to_mvp` | `research_new_approach` |
-
-Max 3 attempts. Verify against original task. Register on success.
-
----
-
 ## Rules (Hard Constraints)
 
-1. **Verify before registering** — test against original task
-2. **Always record failures** — a failed attempt that taught something is submitted as a correction or a competence (EVOLUTION.md Rule 6)
-3. **Classification before governance writes** — no unclassified changes
-4. **Admission is structural** — fold or replace before adding; no count cap
-5. **3x evidence makes a proposal eligible** — less = Candidate queue; the user approves every write
-6. **JSONL changelog** — no silent mutations
-7. **User approval for Tier 1 changes** — principles never auto-write
-8. **Proactive triggers deferred** — never interrupt active work
+1. **Always record failures** — a failed attempt that taught something is submitted as a correction or a competence (EVOLUTION.md Rule 6)
+2. **Classification before governance writes** — no unclassified changes
+3. **Admission is structural** — fold or replace before adding; no count cap
+4. **3x evidence makes a proposal eligible** — less = Candidate queue; the user approves every write

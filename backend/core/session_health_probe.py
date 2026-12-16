@@ -2,7 +2,7 @@
 
 A ZERO-LLM, deterministic snapshot of "is the daemon + its live sessions
 healthy RIGHT NOW". This is the RUNTIME / dynamic-liveness axis — distinct from:
-  - s_loops-health      → static self-cognition / memory / governance
+  - s_loops-health      → static self-cognition / memory / infrastructure
   - the SwarmAI DDD's s_health-check / s_chat-brain-check → SwarmAI's own build
     and chat-contract checks (developer tooling, not shipped)
 This probe answers only: daemon up? sessions progressing (not wedged)? RAM under

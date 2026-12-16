@@ -2,7 +2,7 @@
 name: memory-distill
 description: >
   Run Cognitive Distillation Flow now and report what it did. TRIGGER: "distill now",
-  "process memory now", "沉淀一下", "run the distillation". NOT FOR: saving one specific
+  "process memory now", "run the distillation". NOT FOR: saving one specific
   fact (use s_persist).
 tier: always
 ---

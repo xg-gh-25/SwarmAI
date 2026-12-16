@@ -33,11 +33,9 @@ The script outputs JSON with:
 | Name | Checks | What It Covers |
 |------|--------|----------------|
 | Probe self-validation | P0 | The MEMORY.md anchors the probes read still exist |
-| Self-Context | C1, C2, C4 | Files present, agent-file freshness, uncommitted |
-| Self-Memory | M1, M5, M6 | Distillation recency, DailyActivity archive, duplicate entry ids |
-| Cross-Loop | X3 | DailyActivity→Memory lag |
-| Brain Safety | B1-B4 | Remote exists, push recency, push health, critical files committed |
-| Infrastructure | I1, I2, I5, I6 | Hook proof, DailyActivity today, stale locks, stale paused pipelines |
+| Self-Context | C1, C4 | Files present, uncommitted |
+| Self-Memory | M6 | Duplicate entry ids |
+| Infrastructure | I2, I5, I6 | DailyActivity today, stale locks, stale paused pipelines |
 
 Corrections are not counted here: how often they recur is the north star's measure
 (`"$SWARM_BACKEND_BIN" py -m scripts.north_star`).

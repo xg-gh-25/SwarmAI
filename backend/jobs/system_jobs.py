@@ -248,9 +248,8 @@ SYSTEM_JOBS: list[Job] = [
     # lifecycle, the system neither writes nor auto-cancels them.)
 
     # --- Loops Health (self-maintenance diagnostics) ---
-    # Scans context files, DailyActivity, Projects/, git backup and infrastructure
-    # health, and writes a report of what it found with a health score (0-100). It
-    # changes nothing.
+    # Scans context files, MEMORY.md, DailyActivity and Projects/, and writes a report
+    # of what it found with a health score (0-100). It changes nothing.
     # Script uses Path.home()/.swarm-ai — works in daemon context without shell env.
     # NOTE: directory has hyphen (s_loops-health) so `py -m` doesn't work;
     # run the script file the program ships (bundled_path).

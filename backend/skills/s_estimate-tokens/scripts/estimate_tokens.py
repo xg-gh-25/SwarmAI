@@ -21,7 +21,7 @@ Usage:
 
 --window defaults to the effective context-file assembly budget for a 1M model,
 derived at runtime from context_directory_loader.EFFECTIVE_1M_BUDGET (base budget −
-ephemeral headroom; currently 133K). Run with --help to see the live value.
+ephemeral headroom). Run with --help to see the live value.
 Override for other budgets.
 """
 from __future__ import annotations

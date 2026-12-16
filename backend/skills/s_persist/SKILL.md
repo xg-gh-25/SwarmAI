@@ -1,13 +1,14 @@
 ---
 name: persist
-description: "Save knowledge to the right store (DDD docs, MEMORY.md, Knowledge/Library, EVOLUTION.md) by content type. TRIGGER: \"remember\", \"save\", \"persist\", \"沉淀\", \"record this\", \"save lessons\". NOT FOR: governance rules (s_self-evolution)."
+description: "Save knowledge to the right store (DDD docs, MEMORY.md, Knowledge/Library, EVOLUTION.md) by content type. TRIGGER: \"remember\", \"persist\", \"沉淀\", \"record this\", \"save lessons\". NOT FOR: governance rules (s_self-evolution)."
 tier: always
 ---
 # Persist — Unified Knowledge Routing
 
-Persist knowledge to the correct destination. Routes content based on type and project context to the appropriate file and section. Replaces the old `s_save-memory` (which wrote everything to MEMORY.md).
+Persist knowledge through Cognitive Distillation Flow: you submit a unit, CDF's writer
+chooses the file and section.
 
-## Routing Decision Tree (3 steps)
+## Before submitting
 
 ### Step 0: Should this be persisted AT ALL? (admission gate — default is SKIP)
 
@@ -57,22 +58,19 @@ When in doubt → **SKIP** and say so briefly. Under-persisting costs a re-deriv
 over-persisting poisons recall with stale noise. **If Step 0 says SKIP → stop here, do
 not route.** Only content that passes Step 0 continues to Step 1.
 
-### Step 1: Locate the FILE LAYER (which file owns this — and via which APPROVAL PATH)
+### Step 1: Governance or knowledge? (which APPROVAL PATH)
 
-**Before choosing a section (Step 2), first decide WHICH FILE this content belongs to.**
-Routing wrong at the file layer is the #1 mis-persist: a system-identity or product-level
-design principle wrongly landed in a DDD's TECH.md (2026-08-15) because Step 1 used to
-only fence SOUL/AGENT/STEERING and had no home for SWARMAI/IDENTITY/SELF.
+Routing wrong here is the #1 mis-persist: a system-identity or product-level design
+principle wrongly landed in a DDD's TECH.md (2026-08-15).
 
 > **SSOT for file ownership = `SWARMAI.md` § "My 11 Context Files — Position & Ownership".**
-> The table below is the operational routing view of it — if they ever diverge, SWARMAI.md
-> wins. Key consequence encoded there: **SwarmAI product/system architecture goes to the
+> Key consequence encoded there: **SwarmAI product/system architecture goes to the
 > SwarmAI DDD's TECH.md** (or SWARMAI.md for charter-level statements), never into a file
 > read every turn.
 
 **The axis is NOT "can I write it?" — it is "which APPROVAL PATH does it change through?"**
 Everything is changeable (that is what cognitive self-evolution IS); nothing is "forbidden".
-The three paths differ only in WHO approves and WHERE the source lives. Two structural facts
+The paths differ only in WHO approves and WHERE the source lives. Two structural facts
 drive this (SSOT: `context_directory_loader.py` `CONTEXT_FILES` + `user_customized` flag):
 
 1. **Source vs projection.** SYSTEM-OWNED files (`user_customized=False`, chmod `0o444`)
@@ -83,64 +81,12 @@ drive this (SSOT: `context_directory_loader.py` `CONTEXT_FILES` + `user_customiz
    `s_self-evolution` PROMOTE, which carries the human-approval gate (model proposes, OS
    gates, human approves). This is the promotion path, not a ban.
 
-| Content it owns | File | Source location | s_persist writes directly? | Approval path |
-|---|---|---|---|---|
-| Product/system-level **design principle** (e.g. Darwinian decay), what SwarmAI IS | **SWARMAI.md** | `backend/context/` (projection is read-only) | ❌ no | edit `backend/context/` source **+ rebuild** — **user approve** (major action) |
-| Agent name / avatar / identity | **IDENTITY.md** | `backend/context/` | ❌ no | edit source + rebuild — user approve |
-| Personality / cognitive **principle** (P-level) — PRESCRIPTIVE: *how the agent must behave* across all sessions | **SOUL.md** | `backend/context/` | ❌ no | **→ `s_self-evolution` PROMOTE** (human-approve gate) |
-| Behavioral **rule** / gate | **AGENT.md** | `backend/context/` | ❌ no | **→ `s_self-evolution` PROMOTE** (human-approve gate) |
-| User standing **rule** / preference-as-rule | **STEERING.md** | `.context/` (live) | ❌ no | **→ `s_self-evolution` PROMOTE** (human-approve gate) |
-| Runtime self-portrait | **SELF.md** | `.context/` (live, runtime-owned) | ❌ no | human/distill writes only (auto-cultivation code-blocked) — do not hand-write |
-| User profile facts | **USER.md** | `.context/` (live) | ⚠️ user-domain — prefer asking | user-directed: Edit it (staged; show the person the card to adopt) |
-| Tool / MCP guidance | **TOOLS.md** | `.context/` (live) | ⚠️ | Edit it (staged; show the person the card to adopt) |
-| **Cross-project** cognitive knowledge / principle — DESCRIPTIVE: *what the agent has learned* (informs, doesn't prescribe) | **MEMORY.md** | `.context/` (live) | ✅ **yes — s_persist home** | agent-autonomous (Step 2 §Principles) |
-| Self-correction / bias | **EVOLUTION.md** | `.context/` (live) | ✅ **yes — s_persist home** | agent-autonomous (Step 2 §Corrections) |
-| **Project-domain** knowledge | **DDD** PRODUCT/TECH/IMPROVEMENT/PROJECT (`Projects/<X>/2-understanding/`) | project disk | ✅ yes | agent-autonomous (Step 2 table) |
-| Cross-project searchable **reference/fact** | **Knowledge/Library/** | project disk | ✅ yes | agent-autonomous |
-
 **Governance signals** ("new rule for STEERING", "from now on always", "add to AGENT.md",
 "behavioral gate", a P-level principle, a system/product design principle): the content is
-governance/identity, not agent-writable knowledge → route it to the approval path in the table
-above (`s_self-evolution` for SOUL/AGENT/STEERING; `backend/context` source-edit+rebuild for
-SWARMAI/IDENTITY), tell the user which path + why, do NOT hand-write the file. **If the file
-layer is one of the ✅ (MEMORY/EVOLUTION/DDD/Library) → continue to Step 2** to pick the section.
-
-### Step 2: Route by content type + project context
-
-> **⚠️ Canonical-doc LOCATION (read before writing a DDD doc — split-brain guard):**
-> the 4 canonical docs (PRODUCT/TECH/IMPROVEMENT/PROJECT) live under
-> **`Projects/<X>/2-understanding/<doc>`**, NOT the project root. The root path is the
-> PRE-migration location; the layout SSOT is `backend/core/ddd_paths.py` (`ddd_path()`
-> reads new-first, so recall only ever reads `2-understanding/`). Writing to the root
-> `Projects/<X>/TECH.md` <!-- layout-example: the wrong path, shown on purpose --> creates an ORPHAN: git-tracked but never recalled — a real bug that stranded a principle. If a `2-understanding/` subdir is
-> absent for an un-migrated project, fall back to root; when in doubt, resolve with
-> `"$SWARM_BACKEND_BIN" py -c "from core.ddd_paths import ddd_path; print(ddd_path('Projects/<X>','TECH.md'))"`.
-
-| Content type | Project-scoped? | Target |
-|---|---|---|
-| **Failure/bug/regression lesson** | Yes → `Projects/<X>/2-understanding/IMPROVEMENT.md` § What Failed | No → skip (always project-scoped) |
-| **Success/ROI/caught lesson** | Yes → `Projects/<X>/2-understanding/IMPROVEMENT.md` § What Worked | No → skip |
-| **Risk/watch-for/pattern** | Yes → `Projects/<X>/2-understanding/IMPROVEMENT.md` § What to Watch For | No → skip |
-| **Technical convention/rule** | Yes → `Projects/<X>/2-understanding/TECH.md` § Conventions | No → `.context/MEMORY.md` § Guidelines |
-| **Runtime trap/env issue** | Yes → `Projects/<X>/2-understanding/TECH.md` § Runtime Traps | No → `.context/MEMORY.md` § Guidelines |
-| **Architecture decision** | Yes → `Projects/<X>/2-understanding/TECH.md` § Architecture | No → `.context/MEMORY.md` § Models |
-| **Strategic priority** | Yes → `Projects/<X>/2-understanding/PRODUCT.md` § Strategic Priorities | No → skip |
-| **Non-goal/defer** | Yes → `Projects/<X>/2-understanding/PRODUCT.md` § Non-Goals | No → skip |
-| **Project decision** | Yes → `Projects/<X>/2-understanding/PROJECT.md` § Recent Decisions | No → skip |
-| **Cross-project principle** | — | `.context/MEMORY.md` § Principles |
-| **Self-correction/bias** | — | `.context/EVOLUTION.md` § Corrections Captured |
-| **Reference/fact/spec** | — | `Knowledge/Library/` (searchable store — recall can find it) |
-
-> **⚠️ Routing fix(R4c):** reference/fact content goes to `Knowledge/Library/`, never
-> into a `.context/` file: `sync_knowledge_index` scans `Knowledge/` only, so content
-> written beside it is invisible to FTS5/BM25 recall. (`.context/KNOWLEDGE.md`, the old
-> directory index, was retired as a context file 2026-11-24.)
-
-### The Key Question
-
-> "换一个项目，这条经验还有用吗？"
-> **YES → MEMORY.md** (cross-project cognitive knowledge)
-> **NO → Projects/<X>/...** (project-specific DDD doc)
+governance/identity, not agent-writable knowledge → route it to its approval path
+(`s_self-evolution` for SOUL/AGENT/STEERING; `backend/context` source-edit+rebuild for
+SWARMAI/IDENTITY), tell the user which path + why, do NOT hand-write the file. Anything else
+is submitted (§ How to submit).
 
 ## RETIRE / MOVE
 

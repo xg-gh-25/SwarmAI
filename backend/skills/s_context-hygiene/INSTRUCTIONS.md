@@ -9,10 +9,6 @@ Two modes: **manual** (§1-§6 — a human-directed semantic sweep of a named fi
 instructions written for an older model). Both share the same red line (§4).
 
 > **What this is NOT (scope-away — read first, avoid the trap):**
-> - **NOT `context_health_hook`** — that hook runs every session and does AUTONOMOUS
->   age-decay + dedup + archive (MEMORY/EVOLUTION lifecycle). It does NOT do semantic compression — proof: echoed-titles + dated-pointer
->   fragments + drift numbers survive it for months. This skill is the SEMANTIC sweep
->   the hook cannot do. **Never rebuild or duplicate the hook's autonomous cleanup.**
 > - **NOT `s_persist`** — that routes NEW knowledge by content-type to the right section.
 >   This skill cleans what's ALREADY there and knows which SOURCE FILE to edit + whether a
 >   rebuild is needed. Orthogonal.
@@ -38,14 +34,14 @@ The three classes (read out of `user_customized` + the auto-gen set):
 | Class | Files | Source of truth | Edit where → effect |
 |-------|-------|-----------------|---------------------|
 | **System** (`user_customized=False`) | SWARMAI · IDENTITY · SOUL · AGENT | `backend/context/<F>.md` | Startup **always-overwrites** `.context/` from source + `chmod 0444`. **Edit the SOURCE in `backend/context/`, then BUILD + RESTART.** Editing `.context/` is silently overwritten. |
-| **Runtime** (`user_customized=True`) | SELF · USER · STEERING · TOOLS · MEMORY · EVOLUTION | `.context/<F>.md` (copy-if-missing) | The `.context/` copy IS the real store. **Edit `.context/` directly — instant effect next session, no build.** |
+| **Runtime** (`user_customized=True`) | SELF · USER · STEERING · TOOLS | `.context/<F>.md` (copy-if-missing) | The `.context/` copy IS the real store. **Edit `.context/` directly — instant effect next session, no build.** |
+| **Runtime, CDF-written** (`user_customized=True`) | MEMORY · EVOLUTION | `.context/<F>.md` (copy-if-missing) | CDF's writer is their only writer: never edit an entry in place. An entry leaves only by an override its deciding context declares, or by a withdrawal the person asks for in this turn's message: `"$SWARM_BACKEND_BIN" py -m scripts.knowledge_withdraw --at <path>:<line> --said "<their words>"` (AGENT R24). |
 | **Auto-generated** | none today — PROJECTS.md (2026-08-14) and KNOWLEDGE.md (2026-11-24) were retired as context files | — | The `Knowledge/` directory map is SWARMAI.md § My Workspace. |
 
 **Discriminator code (cite, re-verify — do not memorize a frozen list):**
 - `backend/core/context_directory_loader.py` seeding block (~L490-526): `spec.user_customized`
   True → copy-if-missing + `chmod 0644`; False → always-overwrite + `chmod 0444`.
 - `backend/core/context_brain.py` tier map: `system` / `auto`.
-- `context_health_hook` autonomous cleanup (decay/dedup/archive). (The in-prompt PROJECTS.md and KNOWLEDGE.md indexes were retired, 2026-08-14 and 2026-11-24.)
 
 **Gotchas that bit me:**
 - `SELF.md` is `user_customized=True` (runtime-owned, edit `.context/`) even though it
@@ -68,18 +64,13 @@ Cut these (each is drift or noise, git-recoverable):
    prefer English for cognition text. **KEEP:** the user's verbatim quotes (they're evidence),
    detection-term lists, and direct-mode triggers ("直接做" / "just do it") — those are
    load-bearing, not decoration.
-3. **Echoed titles** — `- [type] **T** — T — body` where the body repeats the title verbatim.
-   Collapse to `- [type] **T** — body`.
-4. **Dated pointer-only fragments** — one-line `- YYYY-MM-DD: <fragment>` entries that only
-   point at a DailyActivity file. The DailyActivity IS the record; the pointer (often a
-   truncated mid-sentence residue) is drift. Delete the pointer, keep the curated `[decision]`.
-5. **Blow-by-blow incident re-tellings → pattern + tell.** A correction that narrates the whole
+3. **Blow-by-blow incident re-tellings → pattern + tell.** A correction that narrates the whole
    incident play-by-play compresses to its **pattern** (what class of error) + **durable tell**
    (the reusable reflex). Cut the narration, keep the judgment.
-6. **Historical reframe / before-after narration** once the principle is already sedimented into
+4. **Historical reframe / before-after narration** once the principle is already sedimented into
    SOUL/AGENT — the "we used to do X, now we do Y" table is history; the live principle is enough.
 
-`scan.py` surfaces classes 1/3/4 mechanically; classes 2/5/6 are pure human judgment.
+`scan.py` surfaces class 1 mechanically; classes 2-4 are pure human judgment.
 **Scanner's drift-number detector is deliberately conservative** — it flags sized/counted
 figures (LOC/tests/KB/MB/%/`~NK`) but NOT bare "line 4521" / commit hashes / "45000 tokens".
 It is a lead-surfacer, not exhaustive: treat a clean scan as "no *obvious* drift," then still
@@ -94,19 +85,21 @@ read for the subtler forms in Rule 1 by hand. (Under-catching is safe here — y
 
 ```
 1. SCAN   "$SWARM_BACKEND_BIN" py <skill>/scripts/scan.py --root .context [--file F] [--json]
-          → a candidate list (echoed-title / drift-number / dated-pointer + line #s)
+          → a candidate list (drift-number + line #s)
 2. READ   open the file, read each flagged region IN CONTEXT
 3. JUDGE  for each candidate ask: is this genuinely noise/drift, or load-bearing?
           (a "2MB data:-URL limit" figure in a lesson is a domain FACT, not drift —
            the scanner can't tell; you can. False-positives are EXPECTED and fine.)
 4. DELETE on sight, in-place, no archive — git history is the recovery net
           (CLEANUP-TIMIDITY tell: archiving noise just relocates the graveyard).
-5. For classes 2/5/6 (CJK / blow-by-blow / historical) there's no scanner — read
+          MEMORY / EVOLUTION entries: override or withdrawal only (§1).
+5. For classes 2-4 (CJK / blow-by-blow / historical) there's no scanner — read
    the section and compress by hand, diffing by SECTION (see §4).
 ```
 
 Route every edit through §1 (system file → edit source + flag rebuild; runtime → edit
-`.context/` direct; auto-gen → don't touch the auto part).
+`.context/` direct; MEMORY / EVOLUTION → override or withdrawal; auto-gen → don't touch
+the auto part).
 
 ---
 
@@ -134,8 +127,7 @@ pattern+tell / principle kernel (§4); git is the recovery net (delete noise, do
 **Ask first:** touching a SYSTEM file (needs build+restart — get the user's approval, AGENT R12);
 deleting anything borderline (not clearly noise/drift).
 
-**Never:** auto-fix / batch-delete (scan.py is read-only by iron law); rebuild
-`context_health_hook`'s autonomous cleanup; cut a pattern+tell or principle kernel; the irreversible-destructive-op gate still applies (this is about noise in git-tracked
+**Never:** auto-fix / batch-delete (scan.py is read-only by iron law); cut a pattern+tell or principle kernel; the irreversible-destructive-op gate still applies (this is about noise in git-tracked
 files — recoverable; it does NOT relax the gate on repo-visibility/force-push/deleting
 non-gitignored user data).
 
@@ -144,7 +136,7 @@ non-gitignored user data).
 ## 6. Scanner reference
 
 `scripts/scan.py` — read-only. `--routing` (live table) · `--root DIR` · `--file NAME` ·
-`--detector echoed-title,drift-number,dated-pointer` · `--json`. It has NO `--fix`/`--apply`
+`--detector drift-number` · `--json`. It has NO `--fix`/`--apply`
 mode and MUST never grow one (§3 + §4). Every hit is a lead for human judgment, not a verdict.
 
 ---
@@ -172,13 +164,10 @@ skill, a better tool result or an edit to the rule that already covers it.
 **Procedure:**
 1. List the candidates (one table: file · section · class · evidence · proposed edit · tokens).
    The user picks.
-2. Back up every gitignored file you will edit to `.context/.sweep-backups/<date>/` (git does not
-   cover them).
-3. Edit through the routing in §1; re-read each whole file afterwards (AGENT R30 (6)); append one
-   `compress` line to `.context/EVOLUTION_CHANGELOG.jsonl`.
-4. Record the audit: `"$SWARM_BACKEND_BIN" py -m core.governance_audit mark` (clears the
+2. Edit through the routing in §1; re-read each whole file afterwards (AGENT R30 (6)).
+3. Record the audit: `"$SWARM_BACKEND_BIN" py -m core.governance_audit mark` (clears the
    Governance Audit line until the default model changes again).
-5. System files are live only after rebuild + restart (needs the user's approval). After that,
+4. System files are live only after rebuild + restart (needs the user's approval). After that,
    the deploy-triggered eval runs the golden cases whose `affected_by` names a changed file plus
    every behavior case, twice (`eval_runner run --affected-by <file> --with-behavior --repeat 2`),
    and compares each case with its two newest results before the change. Judge the change by

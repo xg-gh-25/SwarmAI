@@ -23,13 +23,6 @@ printf %s '{"kind":"reference","reference_kind":"link","scope":"world","title":"
 Relay the CLI echo to the user unchanged. S1 validates that the event is the latest
 user message of this turn. A cron, auto-nudge, or injected turn must not call S1.
 
-## Background or out-of-session fetch
-
-Call `core.ingestion.sources.s6_external.extract_external` with the content already
-fetched and its `web:` or `doc:` evidence anchor. S6 does not fetch the URL itself and
-only emits Reference units. Content observed inside a session belongs to S2; content
-observed inside a run belongs to S3.
-
 ## Boundaries
 
 - Never write a Learned or Library file directly.

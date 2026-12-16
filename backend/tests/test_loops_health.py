@@ -4,14 +4,12 @@ Every test runs against a throwaway workspace built in tmp_path; no test reads o
 writes the real ~/.swarm-ai/SwarmWS. The engine resolves its paths into module
 constants at import time, so the ``workspace`` fixture repoints those constants
 (WORKSPACE, CONTEXT_DIR, KNOWLEDGE_DIR, PROJECTS_DIR, HISTORY_FILE) per test.
-The engine runs git and reads the workspace it points at; ``run(auto_fix=True)`` is
-retired (it once committed, pushed and rewrote files) and must stay harmless.
+The engine runs git and reads the workspace it points at; it changes nothing.
 
 Verified:
 - Report schema, dimension set (incl. the P0 ``meta`` probe), check ids per dimension
 - Probe anchors match the live 7-type MEMORY structure (P0 passes)
-- auto_fix leaves MEMORY.md with every MEMORY_SECTIONS header, and touches only
-  the temp workspace
+- A run touches only the temp workspace
 - Markdown report format
 """
 
@@ -24,7 +22,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "skills" / "s_loops-health" / "scripts"))
 import loops_health_check as lhc  # noqa: E402
-from loops_health_check import MEMORY_SECTIONS, SelfLoopsHealthEngine  # noqa: E402
+from loops_health_check import SelfLoopsHealthEngine  # noqa: E402
+
+# The sections CDF writes into MEMORY.md, one per type.
+MEMORY_SECTIONS = [
+    "## Principles", "## Corrections", "## Decisions", "## Guidelines",
+    "## Pitfalls", "## Processes", "## Models",
+]
 
 CONTEXT_FILES = [
     "SWARMAI.md", "IDENTITY.md", "SOUL.md", "AGENT.md", "USER.md",
@@ -86,7 +90,7 @@ def workspace(tmp_path, monkeypatch):
 @pytest.fixture
 def run_health_check(workspace):
     engine = SelfLoopsHealthEngine()
-    engine.run(auto_fix=False)
+    engine.run()
     return engine
 
 
@@ -110,17 +114,14 @@ class TestHealthCheckSchema:
         assert 0 <= health_data["overall_score"] <= 100
 
     def test_dimensions_present(self, health_data):
-        expected = {"meta", "context", "memory",
-                    "coherence", "brain_safety", "infrastructure"}
+        expected = {"meta", "context", "memory", "infrastructure"}
         actual = set(health_data["scores"].keys())
         assert actual.issubset(expected)
         assert {"context", "memory"}.issubset(actual)
 
     def test_check_count(self, health_data):
-        # 15 dimension checks + the P0 probe. C3 and K1 were removed 2026-08-14;
-        # K2-K4 and X1 went with KNOWLEDGE.md (2026-11-24). E3, E4 and X2 (correction
-        # counts) and I3, I4 (a token budget on the context files) were removed.
-        assert len(health_data["findings"]) == 16  # M2, M3 retired with the distillation hook; E1, E2 with the evolution cycle; M4 with Open Threads
+        # C1, C4, M6, I2, I5, I6 + the P0 probe.
+        assert len(health_data["findings"]) == 7
 
     def test_finding_schema(self, health_data):
         for f in health_data["findings"]:
@@ -140,41 +141,27 @@ class TestDimensionChecks:
         assert p0["status"] == "pass", p0["detail"]
 
     def test_context_checks(self, health_data):
-        assert _ids(health_data, "context") == {"C1", "C2", "C4"}
+        assert _ids(health_data, "context") == {"C1", "C4"}
 
     def test_memory_checks(self, health_data):
-        assert _ids(health_data, "memory") == {"M1", "M5", "M6"}
+        assert _ids(health_data, "memory") == {"M6"}
 
-    def test_no_correction_counts_or_token_budget(self, health_data):
+    def test_no_counts_recency_or_remote_checks(self, health_data):
         ids = {f["id"] for f in health_data["findings"]}
-        assert not ids & {"E3", "E4", "X2", "I3", "I4"}
+        assert not ids & {"E3", "E4", "X2", "I3", "I4", "C2", "M1", "M5", "X3",
+                          "B1", "B2", "B3", "B4", "I1"}
         assert "compound_score" not in health_data
 
-    def test_coherence_checks(self, health_data):
-        assert _ids(health_data, "coherence") == {"X3"}
-
-    def test_brain_safety_checks(self, health_data):
-        assert _ids(health_data, "brain_safety") == {"B1", "B2", "B3", "B4"}
-
     def test_infrastructure_checks(self, health_data):
-        assert _ids(health_data, "infrastructure") == {"I1", "I2", "I5", "I6"}
+        assert _ids(health_data, "infrastructure") == {"I2", "I5", "I6"}
 
 
-class TestAutoFix:
-    def test_auto_fix_doesnt_crash(self, workspace):
+class TestRunStaysLocal:
+    def test_run_stays_in_temp_workspace(self, workspace, tmp_path):
         engine = SelfLoopsHealthEngine()
-        engine.run(auto_fix=True)
-        assert engine.report.findings
-
-    def test_memory_not_corrupted_after_autofix(self, workspace):
-        SelfLoopsHealthEngine().run(auto_fix=True)
+        engine.run()
         mem = (workspace / ".context" / "MEMORY.md").read_text(encoding="utf-8")
-        for header in MEMORY_SECTIONS:
-            assert header in mem
-
-    def test_auto_fix_stays_in_temp_workspace(self, workspace, tmp_path):
-        engine = SelfLoopsHealthEngine()
-        engine.run(auto_fix=True)
+        assert mem == _memory_md()
         assert lhc.WORKSPACE == workspace
         assert str(lhc.CONTEXT_DIR).startswith(str(tmp_path))
         assert (workspace / ".loops-health-history.json").exists()

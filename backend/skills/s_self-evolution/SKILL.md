@@ -20,15 +20,6 @@ Read INSTRUCTIONS.md for the full protocol.
 | **RETIRE** | Rule covered by gate, or user request | Remove from active rules, record in EVOLUTION |
 | **COMPRESS** | 3+ rules share same root | Merge into single rule with broader coverage |
 
-## Trigger Detection (unchanged from v1)
-
-### 🔴 Reactive — Capability gap
-### 🟡 Proactive — Better way exists (deferred)
-### 🟢 Correction Capture — User pushback → C-entry
-### 🔵 Stuck — Going in circles
-
-**Priority:** Stuck > Reactive > Correction > Proactive
-
 ## Admission, not a count budget (enforced on PROMOTE/REFINE)
 
 There is no count cap (AGENT.md § Intake Gate): the real risk is attention dilution, which no
