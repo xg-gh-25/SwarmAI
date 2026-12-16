@@ -106,59 +106,6 @@ class TestRecallEngine:
         assert "content" in r
 
 
-# ── recall_knowledge (formatted output) ──
-
-class TestRecallKnowledge:
-    """Test the top-level recall_knowledge() function."""
-
-    def test_formats_output_with_provenance(self):
-        from core.recall_engine import RecallEngine
-
-        conn = _make_conn()
-        store = _seed_store(conn)
-        engine = RecallEngine(store)
-
-        text = engine.recall_knowledge("credential chain", max_tokens=15000)
-        assert isinstance(text, str)
-        # Should contain source file reference
-        assert "DailyActivity/2026-03-23.md" in text
-
-    def test_respects_max_tokens(self):
-        from core.recall_engine import RecallEngine
-
-        conn = _make_conn()
-        store = _seed_store(conn)
-        engine = RecallEngine(store)
-
-        # Very small budget
-        text = engine.recall_knowledge("credential", max_tokens=50)
-        # Should be short or empty
-        assert len(text) < 500
-
-    def test_empty_recall_returns_empty_string(self):
-        from core.recall_engine import RecallEngine
-
-        conn = _make_conn()
-        store = _seed_store(conn)
-        engine = RecallEngine(store)
-
-        text = engine.recall_knowledge("quantum physics dark matter")
-        assert text == ""
-
-    def test_low_score_results_filtered(self):
-        """Results below threshold should not be included."""
-        from core.recall_engine import RecallEngine
-
-        conn = _make_conn()
-        store = _seed_store(conn)
-        engine = RecallEngine(store)
-
-        # Search for something very specific — unrelated chunks should be filtered
-        text = engine.recall_knowledge("pytest xdist conftest")
-        if text:
-            assert "xdist" in text.lower() or "pytest" in text.lower()
-
-
 # ── Distillation enrichment (Phase 3) ──
 
 

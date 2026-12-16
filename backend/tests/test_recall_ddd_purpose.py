@@ -44,14 +44,15 @@ def _entries(n: int, word: str) -> str:
 
 def test_a_small_doc_is_not_crowded_out_by_a_big_one(ddd):
     ddd("TECH.md", "# TECH\n\n## Traps\n\n" + _entries(40, "quokka"))
-    ddd("PROJECT.md", "# PROJECT\n\n## Recent Decisions\n\n"
-                      "- [decision] **quokka tier**: the quokka gate stays observe-only.\n")
+    ddd("IMPROVEMENT.md", "# IMPROVEMENT\n\n## What Failed\n\n"
+                          "- [pitfall] **quokka tier**: the quokka gate stays observe-only.\n")
     _base, docs = rm._load_ddd_docs_text(P)
     shared = rm._ddd_entry_hits("quokka", docs, 8)
     assert all(h["doc"] == "TECH.md" for h in shared)   # what one shared corpus does
-    hits = rm.recall_ddd("quokka", P, "chat")
-    assert any(h["doc"] == "PROJECT.md" and "quokka tier" in h["content"] for h in hits)
-    assert sum(h["doc"] == "TECH.md" for h in hits) == 2         # its own quota only
+    hits = rm.recall_ddd("quokka", P, "design")
+    assert any(h["doc"] == "IMPROVEMENT.md" and "quokka tier" in h["content"] for h in hits)
+    quota = rm.DDD_PURPOSES["design"]["docs"]["TECH.md"][1]
+    assert sum(h["doc"] == "TECH.md" and h["kind"] != "omitted" for h in hits) <= quota  # its own quota only
 
 
 def test_no_reader_filters_a_ticked_item(ddd):
@@ -67,8 +68,8 @@ def test_typed_entries_rank_up_but_untyped_stay(ddd):
                    "- quokka cache rule: warm it.\n"
                    "- [pitfall] quokka cache rule: warm it.\n"
                    "- quokka cache note: unrelated wording here.\n")
-    plain = rm.recall_ddd("quokka cache rule", P, "review", weight=1.0)
-    weighted = rm.recall_ddd("quokka cache rule", P, "review", weight=1.5)
+    plain = rm.recall_ddd("quokka cache rule", P, "design", weight=1.0)
+    weighted = rm.recall_ddd("quokka cache rule", P, "design", weight=1.5)
     assert weighted[0]["content"].startswith("- [pitfall]")
     assert any(not h["content"].startswith("- [") for h in weighted)
     assert {h["content"] for h in plain} == {h["content"] for h in weighted}
@@ -187,25 +188,6 @@ def test_pinned_sections_do_not_spend_the_ranked_budget(ddd):
     assert sum(h["kind"] == "pinned" for h in hits) == 2
     assert any(h["kind"] == "block" and "costs nothing" in h["shown"] for h in hits)
     assert not any(h["kind"] == "omitted" for h in hits)
-
-
-def test_reflect_ranks_every_doc_together(ddd):
-    """REFLECT's dedup candidates: a duplicate that is TECH.md's second-best match is
-    still a candidate (a per-doc top-1 dropped it), and all docs' entries are ranked on
-    one scale."""
-    ddd("TECH.md", "# TECH\n\n## Traps\n\n"
-                   "- quokka loop loop closes worker thread dies db read pending quokka.\n"
-                   "- tests leave db reads pending when the loop closes; the worker thread dies.\n"
-                   + _entries(30, "wombat"))
-    ddd("PRODUCT.md", "# PRODUCT\n\n## Design Philosophy\n\n"
-                      "- [principle] prefer one loop owner.\n")
-    hits = rm.recall_ddd("tests leave db reads pending when the loop closes", P, "reflect")
-    texts = [h["content"] for h in hits]
-    assert any(t.startswith("- tests leave db reads pending") for t in texts), texts
-    assert all(h["kind"] == "entry" and h["shown"] for h in hits)
-    assert len(hits) <= rm.DDD_PURPOSES["reflect"]["pooled"]
-    scores = [h["score"] for h in hits]
-    assert scores == sorted(scores, reverse=True)                # one comparable scale
 
 
 def test_one_failing_doc_is_skipped_alone(ddd, monkeypatch):

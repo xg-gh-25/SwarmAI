@@ -313,20 +313,6 @@ def test_g1_no_entry_match_skips_section_not_head_bias():
 
 # ── run_03fc3441 P2: recall pickup NEVER mid-entry truncates ────────────────
 
-def test_valid_entry_types_matches_canonical():
-    """Gate-2 (run_03fc3441): context_recall.VALID_ENTRY_TYPES is a local literal
-    (import-cycle avoidance) and MUST stay equal to the canonical
-    ddd_entry_lifecycle.VALID_TYPES — else recall silently stops recognizing a
-    newly-added type's bare `[newtype]` entries while the valve (which imports the
-    canonical list) keeps recognizing them → the two doors drift (P8 violation)."""
-    from core import context_recall
-    from core.ddd_entry_lifecycle import VALID_TYPES
-    assert tuple(context_recall.VALID_ENTRY_TYPES) == tuple(VALID_TYPES), (
-        "context_recall.VALID_ENTRY_TYPES drifted from ddd_entry_lifecycle.VALID_TYPES "
-        f"— recall={context_recall.VALID_ENTRY_TYPES} canonical={VALID_TYPES}"
-    )
-
-
 def test_p1_recall_boundary_case_insensitive_type_and_no_body_orphan():
     """Gate-2 (run_03fc3441): recall's entry-boundary rule recognizes a
     case-insensitive `- [Type]` entry (P8: the valve lowercases before matching),

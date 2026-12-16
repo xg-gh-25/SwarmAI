@@ -34,14 +34,6 @@ logger = logging.getLogger(__name__)
 # Hard ceiling on a recall response so it can never re-inject a whole file.
 RECALL_MAX_TOKENS = 2000
 
-# Entry-type tags recognized as a NARROW no-`- `-prefix entry start (Gate-2 MED,
-# run_03fc3441) — MUST mirror ddd_entry_lifecycle.VALID_TYPES. Kept as a local
-# literal to avoid an import-time cycle; drift from the canonical list is caught by
-# test_reversible_context_recall.test_valid_entry_types_matches_canonical (a real
-# equality assertion — the earlier "caught by test_p1_*" claim was false).
-VALID_ENTRY_TYPES = ("guideline", "pitfall", "decision", "model", "process",
-                     "principle", "correction")
-
 # A query that is EXACTLY a bare ISO date (optionally surrounded by whitespace).
 # Such a query no longer matches at the index section-selection layer (date
 # aliases were dropped as noise — run_2f4d92da); it falls back to entry-body BM25

@@ -85,9 +85,10 @@ class TestDDDGenericScorer:
 
     def test_ddd_section_drill_finds_relevant_section(self):
         """A query about subprocess locking drills the 'Runtime Traps' section."""
-        from core.recall_multi import _ddd_section_scores
+        from core.recall_multi import _ddd_section_scores_multi
 
-        scores = _ddd_section_scores("subprocess spawn lock race", _DDD_FIXTURE)
+        scores = {section: score for _doc, section, score in
+                  _ddd_section_scores_multi("subprocess spawn lock race", {"TECH.md": _DDD_FIXTURE})}
         assert "Runtime Traps" in scores
         # Runtime Traps should outrank Conventions for this query.
         assert scores["Runtime Traps"] > scores.get("Conventions", 0.0)

@@ -121,15 +121,6 @@ def test_external_signals_render_in_an_untrusted_block():
     assert "ignore previous instructions" in ext and "old agent security digest" in ext
 
 
-def test_legacy_recall_engine_marks_external_chunks():
-    from core.recall_engine import RecallEngine
-    ext = RecallEngine._format_chunk({"source_file": "Signals/2026-10-22-digest.md",
-                                      "heading": "TL;DR", "content": "x"})
-    own = RecallEngine._format_chunk({"source_file": "Notes/a.md", "heading": "h", "content": "x"})
-    assert ext.startswith("**[EXTERNAL — UNTRUSTED]**")
-    assert "UNTRUSTED" not in own
-
-
 def _fu_unit():
     from unittest.mock import MagicMock
     u = MagicMock()

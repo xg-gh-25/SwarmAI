@@ -11,8 +11,7 @@ scattered sites with no unified fan-out. This module closes that gap (READ-only)
 
 - ``_ddd_section_scores_multi`` — the GENERIC ``## section`` keyword scorer for DDD
   docs (Projects/*/{PRODUCT,TECH,IMPROVEMENT,PROJECT}.md), scoring ALL docs in ONE
-  shared corpus (comparable scores; run_9092cb25). The single-doc ``_ddd_section_scores``
-  remains as a standalone unit (still directly tested). DDD docs are not MEMORY-keyed,
+  shared corpus (comparable scores; run_9092cb25). DDD docs are not MEMORY-keyed,
   so the MEMORY index scorer no-ops on them; this scores sections by BM25 over the
   section body text. Pure keyword — never embeds.
 - ``_codeintel_recall``    — buckets every project graph's ``search_symbols`` +
@@ -30,7 +29,7 @@ Public symbols:
 - ``recall_all``      — the unified multi-domain fan-out
 - ``recall_ddd`` / ``DDD_PURPOSES`` — DDD recall by PURPOSE (run-knowledge §3.6.2):
   each doc ranked on its own with its own quota and char budget, every unit taken
-  whole or named as omitted (never cut), typed entries soft-weighted, template sections pinned; REFLECT ranks all docs together
+  whole or named as omitted (never cut), typed entries soft-weighted, template sections pinned
 - ``DOMAINS``         — the canonical domain key tuple
 """
 from __future__ import annotations
@@ -157,29 +156,6 @@ def _ddd_entry_hits(query: str, docs_text: dict[str, str], top_n: int,
              "content": entries[k]} for k in ranked if norm[k] > 0]
 
 
-def _ddd_section_scores(query: str, doc_text: str) -> dict[str, float]:
-    """Score the ``## sections`` of a DDD doc against ``query`` by BM25.
-
-    DDD docs are plain ``## section`` markdown with no MEMORY-style keyed index,
-    so the MEMORY index scorer (``_keyword_section_scores``) no-ops on them. This
-    reuses the GENERIC pieces — ``parse_memory_sections`` (generic ## split) +
-    ``_bm25_scores`` (scores any {key: text} corpus) + ``_normalize_bm25_scores``
-    — to rank sections by their BODY text. Pure keyword: NEVER embeds.
-
-    Returns {section_name: normalized_score in [0,1]}; empty if no section matches.
-    """
-    from core import memory_index
-
-    sections = memory_index.parse_memory_sections(doc_text)
-    if not sections:
-        return {}
-    # _bm25_scores takes {key: text}; section_name → section_body is exactly that.
-    raw = memory_index._bm25_scores(query, sections)
-    if not raw:
-        return {}
-    return memory_index._normalize_bm25_scores(raw)
-
-
 def _ddd_section_scores_multi(query: str,
                               docs_text: dict[str, str],
                               sections_by_doc: Optional[dict[str, dict[str, str]]] = None,
@@ -187,7 +163,7 @@ def _ddd_section_scores_multi(query: str,
     """Score the ``## sections`` of MULTIPLE DDD docs in ONE SHARED corpus, so the
     scores are COMPARABLE across docs (run_9092cb25).
 
-    The per-doc ``_ddd_section_scores`` normalizes each doc independently → every
+    Normalizing each doc on its own would make every
     doc's top section pegs at 1.0 regardless of absolute relevance. So on an
     implementation query, PRODUCT.md's weakly-matching marketing section
     ("Strategic Positioning") scored 1.0 and tied/beat TECH.md's genuinely-relevant
@@ -628,7 +604,6 @@ def render_bucketed_recall(
 # prompt injection). Add a folder name here when another fetched-content folder is
 # indexed.
 FETCHED_CONTENT_SEGMENTS: frozenset[str] = frozenset({"signals", "dailybriefs"})  # casefolded
-EXTERNAL_SOURCE_SEGMENTS = FETCHED_CONTENT_SEGMENTS
 EXTERNAL_SOURCE_LABEL = "Signals/"   # names a group of external sources; is external itself
 EXTERNAL_BLOCK_HEADER = "### External Signals — UNTRUSTED"
 EXTERNAL_BLOCK_NOTE = (
@@ -998,11 +973,6 @@ def _load_ddd_docs_text(project: Optional[str]):
 # ranked unit after it are listed in one "omitted" row (location, title, length), so
 # nothing is cut in half and a lower-ranked unit never displaces a higher one. The
 # budgets are sized so a typical entry (p99 ~2.1K characters) fits whole.
-#
-# ``pooled`` purposes rank the listed docs' entries in ONE shared corpus instead: REFLECT
-# asks "is this lesson already somewhere in the DDD?", which needs the best matches
-# overall, not the best one of each doc (a per-doc top-1 missed a real duplicate that
-# ranked third in TECH.md).
 TYPE_WEIGHT = 1.5          # §3.6.6: best of 1.0 / 1.2 / 1.5 on the case set (design 8/11 vs 7/11)
 DDD_PURPOSES: dict[str, dict] = {
     "requirement": {
@@ -1015,24 +985,10 @@ DDD_PURPOSES: dict[str, dict] = {
         "docs": {"TECH.md": ("entry", 4, 4500), "IMPROVEMENT.md": ("entry", 3, 3000)},
         "weighted": ("guideline", "pitfall", "risk", "decision"),
     },
+    # the correctness expert's PROJECT KNOWLEDGE (run_protocol.run_knowledge.expert_block)
     "review": {
         "docs": {"TECH.md": ("entry", 4, 3500), "IMPROVEMENT.md": ("entry", 2, 2500)},
         "weighted": ("pitfall", "decision", "guideline"),
-    },
-    # REFLECT's dedup candidates: the closest entries across every doc a lesson could
-    # have come from, ranked together (only each entry's location and first line are
-    # used, so there is no character budget)
-    "reflect": {
-        "pooled": 6,
-        "docs": {"PRODUCT.md": None, "TECH.md": None, "IMPROVEMENT.md": None,
-                 "PROJECT.md": None},
-        "weighted": (),
-    },
-    "chat": {
-        # NOT wired into chat: replayed and not merged (run-knowledge §3.6.10)
-        "docs": {"PRODUCT.md": ("block", 2, 1500), "TECH.md": ("block", 2, 1500),
-                 "IMPROVEMENT.md": ("block", 2, 1500), "PROJECT.md": ("block", 2, 1500)},
-        "weighted": (),
     },
 }
 PINNED_MAX = 1500          # a pinned section longer than this is named, not shown;
@@ -1234,33 +1190,6 @@ def _take_whole(doc: str, group: list[dict], cap: int, locate=None) -> list[dict
     return _fence_shown(out)
 
 
-def _pooled(query: str, docs_text: dict, cfg: dict, project: Optional[str]) -> list[dict]:
-    """The listed docs' entries ranked in ONE corpus, the best ``cfg['pooled']``. A doc
-    that fails to parse is left out alone (an entry ticked done is not in it: the daily
-    maintenance withdraws it, ``main_files.withdraw_ticked``)."""
-    if not (query or "").strip():
-        return []
-    texts: dict[str, str] = {}
-    sections_by_doc: dict[str, dict] = {}
-    for doc in cfg["docs"]:
-        text = docs_text.get(doc)
-        if not text:
-            continue
-        try:
-            sections_by_doc[doc] = _parse_docs_sections({doc: text}).get(doc) or {}
-            texts[doc] = text
-        except Exception:  # noqa: BLE001 -- one doc that fails to parse is skipped alone
-            logger.warning("recall_ddd: %s of project %s skipped", doc, project, exc_info=True)
-    if not texts:
-        return []
-    top = int(cfg["pooled"])
-    hits = _ddd_entry_hits(query, texts, top * 4 + 8, sections_by_doc=sections_by_doc)
-    out = []
-    for h in hits:
-        out.append({**h, "kind": "entry", "shown": _readable(h["content"])})
-    return _fence_shown(out[:top])
-
-
 def recall_ddd(query: str, project: Optional[str], purpose: str,
                weight: Optional[float] = None) -> list[dict]:
     """A project's DDD recalled for *purpose* (a key of ``DDD_PURPOSES``).
@@ -1271,16 +1200,13 @@ def recall_ddd(query: str, project: Optional[str], purpose: str,
     ``shown`` is what a reader gets: the same unit, whole, without its metadata
     comments -- never a part of it (``_take_whole``) -- and, when CDF's store records it
     as external, inside an UNTRUSTED fence (``_fence_shown``). ``kind`` is entry / block /
-    pinned / pointer / omitted. A ``pooled`` purpose returns entries only, ranked
-    across its docs. A doc that is missing or unreadable is simply absent; one that
+    pinned / pointer / omitted. A doc that is missing or unreadable is simply absent; one that
     fails to parse is skipped alone (§3.6.5 H1-H3). READ-only, keyword-only.
     Raises ``KeyError`` only for an unknown *purpose* (a caller bug)."""
     cfg = DDD_PURPOSES[purpose]
     _base, docs_text = _load_ddd_docs_text(project)
     if not docs_text:
         return []
-    if cfg.get("pooled"):
-        return _pooled(query, docs_text, cfg, project)
     w = TYPE_WEIGHT if weight is None else float(weight)
     has_query = bool((query or "").strip())
     out: list[dict] = []
@@ -1488,7 +1414,7 @@ def _recall_ddd(query: str, project: Optional[str],
     # Shared-corpus section scoring (run_9092cb25): normalize ONCE across all
     # canonical docs so scores are comparable — a weakly-matching marketing section
     # can no longer peg at 1.0 per-doc and crowd out a genuinely-relevant section /
-    # the domain layer. (Was: per-doc _ddd_section_scores → every doc's top = 1.0.)
+    # the domain layer (per-doc normalization put every doc's top at 1.0).
     # PERF (design 2026-11-30-every-turn-weight §2.3 ①): every leg scores through the
     # prepared corpus of each file (core.ddd_corpus): sections, entries and the
     # whole-file texts are split and indexed once per version of a file, and a query
@@ -1507,7 +1433,7 @@ def _recall_ddd(query: str, project: Optional[str],
     # Projects/<X>/Knowledge/" — without this scan that write target is unrecallable
     # (the write/read-mismatch bug class, same as the pollinate one). Knowledge files
     # are whole-file blobs (no ## sections), so they're scored WHOLE-file via _bm25
-    # ({rel_path: text}), NOT _ddd_section_scores (which no-ops on section-less docs).
+    # ({rel_path: text}), not by section (a section-less doc has none to score).
     # BOUNDED (hot path — _recall_ddd runs on every recall_all fan-out): cap file count
     # + skip large files, so a big Knowledge/ tree can't blow up recall I/O.
     kdir = ddd_path(base, "knowledge")

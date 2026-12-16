@@ -119,5 +119,5 @@ def test_other_paths_are_not_external(src):
 
 def test_the_fence_and_the_no_inject_rule_share_one_set():
     from core.recall_filter import NO_INJECT_SEGMENTS
-    from core.recall_multi import EXTERNAL_SOURCE_SEGMENTS
-    assert NO_INJECT_SEGMENTS is EXTERNAL_SOURCE_SEGMENTS
+    from core.recall_multi import FETCHED_CONTENT_SEGMENTS
+    assert NO_INJECT_SEGMENTS is FETCHED_CONTENT_SEGMENTS
