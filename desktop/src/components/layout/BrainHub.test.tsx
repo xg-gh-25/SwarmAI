@@ -824,12 +824,13 @@ describe('BrainHub — What it learned tab (design 2026-10-30-brain-change-feed)
 
 describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
   async function openDistribute() {
-    render(<BrainHub defaultView="brain" />);
+    const view = render(<BrainHub defaultView="brain" />);
     await waitFor(() => expect(screen.getByTestId('dddcard-SwarmAI')).toBeTruthy());
     fireEvent.click(screen.getByTestId('dddcard-SwarmAI'));
     await waitFor(() => expect(screen.getByTestId('brainhub-tab-distribute')).toBeTruthy());
     fireEvent.click(screen.getByTestId('brainhub-tab-distribute'));
     await waitFor(() => expect(screen.getByTestId('brainhub-distribute')).toBeTruthy());
+    return view;
   }
 
   it('renders declared targets for a distributable brain', async () => {
@@ -890,6 +891,43 @@ describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
     fireEvent.click(screen.getByTestId('distribute-button'));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('distribute this ddd: SwarmAI'));
     // No server-side distribute call exists — the button only surfaces the command.
+  });
+
+  it('[Distribute a brain] a clipboard answer after unmount starts no reset timer', async () => {
+    let answer: (value?: unknown) => void = () => {};
+    const writeText = vi.fn(() => new Promise((r) => { answer = r; }));
+    Object.assign(navigator, { clipboard: { writeText } });
+    const view = await openDistribute();
+    const set = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      fireEvent.click(screen.getByTestId('distribute-button'));
+      await waitFor(() => expect(writeText).toHaveBeenCalled());
+      view.unmount();
+      answer();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(set.mock.calls.some((c) => c[1] === 2000 || c[1] === 2500)).toBe(false);
+    } finally {
+      set.mockRestore();
+    }
+  });
+
+  it('[Distribute a brain] the "copied" reset is cleared when the panel unmounts', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const view = await openDistribute();
+    const set = vi.spyOn(globalThis, 'setTimeout');
+    const clear = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      fireEvent.click(screen.getByTestId('distribute-button'));
+      await waitFor(() => expect(set.mock.calls.some((c) => c[1] === 2000)).toBe(true));
+      const timer = set.mock.results[set.mock.calls.findIndex((c) => c[1] === 2000)].value;
+      view.unmount();
+      expect(clear).toHaveBeenCalledWith(timer);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
   });
 
   // ── Run 3 enrichment (run_037ecbfb) — guided steps + Open-aim.json ────────────

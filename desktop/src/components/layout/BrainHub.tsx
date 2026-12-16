@@ -1107,6 +1107,18 @@ function DistributeView(
   // when onDispatch is absent (older webview / non-overlay mount).
   const distributeCmd = `distribute this ddd: ${name}`;
   const [copied, setCopied] = useState<'ok' | 'failed' | null>(null);
+  // the "copied" note's reset: cleared when the panel unmounts, and never started
+  // after it (the clipboard answer can come back later), so it never sets state on a
+  // component (or a test environment) that is gone
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    };
+  }, []);
   // AC3 (run_8d2ec26c): collapsed-by-default guideline (reuses the graphOpen disclosure
   // pattern — own local state, not a shared name). Progressive disclosure: no noise until asked.
   const [guidelineOpen, setGuidelineOpen] = useState(false);
@@ -1122,8 +1134,10 @@ function DistributeView(
     // Fallback: copy the command (no dispatch bridge / no active tab). Goes through
     // copyToClipboard: navigator.clipboard is denied in the Tauri webview.
     void copyToClipboard(distributeCmd).then((ok) => {
+      if (!mounted.current) return;
       setCopied(ok ? 'ok' : 'failed');
-      setTimeout(() => setCopied(null), ok ? 2000 : 2500);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(null), ok ? 2000 : 2500);
     });
   }, [distributeCmd, onDispatch, onRequestClose]);
 
