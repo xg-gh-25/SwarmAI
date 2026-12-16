@@ -308,15 +308,15 @@ def _project_codeintel_recall(query: str, project: Optional[str] = None,
 
 
 def _signature_line(repo_root: Optional[str], file_path: str, line: Optional[int]) -> str:
-    """The definition's first line, read from the repo (inside it, no secrets), cut to
-    160 characters; "" when it cannot be read."""
+    """The definition's first line, read from the repo (inside it, no secrets), whole;
+    "" when it cannot be read."""
     if not repo_root or not file_path or not line:
         return ""
     try:
         from core.brain_bootstrap.repo_read import safe_read_text
         text = safe_read_text(Path(repo_root), file_path)
         lines = (text or "").splitlines()
-        sig = lines[line - 1].strip()[:160] if 0 < line <= len(lines) else ""
+        sig = lines[line - 1].strip() if 0 < line <= len(lines) else ""
         return sig.replace("`", "'")      # it is shown inside a code span
     except Exception:  # noqa: BLE001 — navigation detail, never fatal
         return ""

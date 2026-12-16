@@ -1532,7 +1532,8 @@ class LifecycleManager:
             from config import get_swarmws
 
             cutoff = (datetime.now() - timedelta(hours=24)).isoformat()
-            sessions = await session_manager.list_sessions(limit=50)
+            # every session; the 24-hour cutoff below bounds the scan
+            sessions = await session_manager.list_sessions()
             if not sessions:
                 return
 
