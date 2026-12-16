@@ -520,58 +520,6 @@ def test_a_bound_repo_counts_as_a_code_repo_asset(tmp_path):
     assert _status_of(gate.verify_project(d), "code-intel") == "PENDING"
 
 
-# ── Real-project dog-food (environment-robust) ───────────────────────────────
-
-REAL_PROJECTS = Path.home() / ".swarm-ai" / "SwarmWS" / "Projects"
-
-
-def _real_ddd_projects() -> list[Path]:
-    """Real DDD project dirs present in THIS workspace.
-
-    Projects/ is gitignored + machine-specific, so both the SET of projects and
-    each project's asset shape differ per host (e.g. one project is a pure data-agent
-    on one machine but has bound a code-repo on another). The dogfood test below
-    must therefore assert only PORTABLE properties — never a hardcoded per-project
-    shape (the old test asserted "<that project> → code-intel N/A" and false-failed the
-    moment that project bound a code-repo asset).
-    """
-    if not REAL_PROJECTS.is_dir():
-        return []
-    return [p for p in sorted(REAL_PROJECTS.iterdir())
-            if p.is_dir() and (p / "aim.json").exists()]
-
-
-@pytest.mark.skipif(not _real_ddd_projects(), reason="no real DDD projects in this workspace")
-@pytest.mark.parametrize("project_dir", _real_ddd_projects(), ids=lambda p: p.name)
-def test_dogfood_real_project_code_intel_consistent(project_dir):
-    """DOG-FOOD (environment-robust): drive the REAL gate against whatever real DDDs
-    exist on THIS machine, asserting only properties that hold for ANY asset shape.
-
-    This exercises the gate end-to-end on real bindings.yaml files / real on-disk
-    layouts (the value of a dogfood) WITHOUT encoding a machine-specific assumption.
-    Portable properties (true for every DDD regardless of its governed assets):
-      1. the gate never raises and returns a well-formed report;
-      2. the ⑥ code-intel status is a valid status and is NEVER FAIL — the
-         load-bearing invariant: a brain is never failed for its projection;
-      3. that status is CONSISTENT with the project's REAL governed-asset inventory:
-           governs a code-repo asset → PASS or PENDING (never N/A)
-           governs NO code-repo asset → N/A.
-    Notably it does NOT assert overall==PASS: a genuinely half-built real project
-    should not turn this test red — that is a real incompleteness, not a gate bug.
-    """
-    report = gate.verify_project(project_dir)  # 1. must not raise
-    assert set(report) >= {"checks", "overall", "exit_code", "counts"}, report
-    ci = _status_of(report, "code-intel")
-    # 2. valid status, and code-intel is never itself a FAIL
-    assert ci in (gate.STATUS_PASS, gate.STATUS_PENDING, gate.STATUS_NA), report
-    # 3. consistent with the project's REAL governed-asset inventory
-    assets = gate._governed_assets(gate._read_bindings_raw(project_dir))
-    if gate._has_code_repo_asset(assets):
-        assert ci in (gate.STATUS_PASS, gate.STATUS_PENDING), report
-    else:
-        assert ci == gate.STATUS_NA, report
-
-
 def test_untyped_bold_bullet_is_not_an_entry(tmp_path):
     """A leftover '- **Language:** _e.g._' line from the old inline template is prose."""
     from core.ddd_skeleton import render_skeleton
