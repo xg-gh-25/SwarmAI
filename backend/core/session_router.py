@@ -2246,7 +2246,6 @@ class SessionRouter:
         self._slot_available: asyncio.Event = asyncio.Event()
         self._slot_available.set()  # Initially available
         self._slot_lock: asyncio.Lock = asyncio.Lock()
-        self._queue: list[asyncio.Future] = []
 
         # Root-1 SSOT Phase 2 (L3): serial drain worker. Session ids whose
         # transition reached a clean IDLE are pushed here; a single long-lived
@@ -4745,33 +4744,7 @@ class SessionRouter:
                    "_post_only": True}
             return
 
-        # Acquire concurrency slot — may queue with SSE indicator
-        # Check if we need to queue BEFORE blocking, so we can emit the
-        # queued event immediately (user sees "Waiting..." not silence)
-        from .resource_monitor import resource_monitor as _rm_check
-        # R6a: the queued-indicator precheck mirrors _acquire_chat_slot's real
-        # gate — spawn_budget (RAM), not the compute_max_tabs UX ceiling. We will
-        # need to queue iff: not already alive, RAM can't admit a fresh spawn,
-        # AND no evictable IDLE peer exists to free a slot.
-        # Mirror _evict_idle's candidate filter: a unit _evict_idle would not
-        # take must not count as a free-able slot here — otherwise we skip the
-        # "queued" indicator and then fail to evict, falling through to
-        # QUEUE_TIMEOUT without ever telling the user they were waiting.
-        _precheck_budget = _rm_check.spawn_budget(alive_count=self.alive_count)
-        needs_queue = (
-            not unit.is_alive
-            and self.alive_count > 0
-            and not _precheck_budget.can_spawn
-            and not any(
-                u.state == SessionState.IDLE
-                and not (u.has_background_work and u.is_channel_session)
-                and u is not unit
-                for u in self._units.values()
-            )
-        )
-        if needs_queue:
-            yield {"type": "queued", "position": 1, "estimatedWaitMs": self.QUEUE_TIMEOUT * 1000}
-
+        # Acquire a concurrency slot (may wait for one; QUEUE_TIMEOUT below)
         _ttft_slot_t = time.perf_counter()
         slot_result = await self._acquire_slot(unit)
         _ttft_slot_ms = (time.perf_counter() - _ttft_slot_t) * 1000.0  # incl. queue wait

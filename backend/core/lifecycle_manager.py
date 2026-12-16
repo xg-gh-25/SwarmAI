@@ -2,7 +2,8 @@
 
 Single background loop responsible for:
 - Per-session memory sampling (CLI + MCP tree RSS, peak watermark, 1.5GB warning)
-- Streaming timeout watchdog (5min no SDK events → force-unstick)
+- Streaming timeout watchdog (no SDK events past the adaptive timeout and no CPU
+  progress → force-unstick)
 - TTL-based session cleanup (24hr idle → kill)
 - Serialized hook execution (auto-commit, daily activity, distillation, evolution)
 - Startup orphan reaper (one-shot, kills unowned claude CLI processes)
