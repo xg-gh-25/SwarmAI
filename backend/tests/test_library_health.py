@@ -2,19 +2,17 @@
 
 Tested at the module level (core.library_health): the scan is a pure filesystem
 read that proposes cleanup findings; apply_action (explicit call) and auto_archive
-(the weekly job, archive only) are the mutations, reversible-first + confirm-gated
-for delete.
+(the weekly job) are the mutations, and both only move (reversible); nothing deletes.
 
 Properties:
   1. scan finds old raw-logs (>90d in JobResults) → archivable, reversible; DailyActivity
      is context_health's and never proposed
-  2. scan finds empty/tiny files (<100B) → delete finding, NOT reversible (confirm-gated)
-  3. `.lock` sidecars are never empty files and never archived; nor are dotfiles; no
-     "category is large" finding
+  2. a small or empty file is not a finding (its size says nothing about its knowledge)
+  3. `.lock` sidecars are never archived; nor are dotfiles; no "category is large" finding
   4. scan is clean when Knowledge/ is tidy
   5. curated categories (Notes/Designs) are NEVER proposed for auto-archive
   6. archive_old_logs MOVES files to Archives/ (source gone, dest present) — reversible
-  7. delete_empty WITHOUT confirm is a no-op (confirm_required); WITH confirm deletes
+  7. an unknown action kind is refused
   8. NEGATIVE: a path escaping Knowledge/ (traversal) is rejected, file untouched
   9. a stale path (already moved) is skipped, not an error
 """
@@ -42,7 +40,7 @@ def _governed_writer(monkeypatch):
 
     monkeypatch.setattr(api, "revision_of", lambda path: "revision")
 
-    def apply(path, data, *, expected_revision, actor="user"):
+    def apply(path, data, *, expected_revision):
         assert expected_revision == "revision"
         if data is None:
             path.unlink()
@@ -84,33 +82,19 @@ def test_scan_finds_old_raw_logs(kdir: Path):
     f = _find(report, "archive_old_logs")
     assert f is not None
     assert f["count"] == 2            # the two old ones, not the recent
-    assert f["reversible"] is True    # archive = one-click
-    assert f["actionable"] is True
     assert f["paths"] == ["JobResults/old-run.jsonl", "JobResults/old-run.md"]
 
 
-# ── 2. empty/tiny files ──────────────────────────────────────────────────────
-def test_scan_finds_tiny_files_confirm_gated(kdir: Path):
+# ── 2. a small file is not a finding ─────────────────────────────────────────
+def test_small_and_empty_files_are_not_findings(kdir: Path):
     _write(kdir / "Notes" / "empty.md", content="")
     _write(kdir / "Notes" / "tiny.md", content="hi")
-    _write(kdir / "Notes" / "real.md", content="x" * 500)  # NOT tiny
-
+    _write(kdir / "Notes" / "a.md.lock", content="")
     report = scan_library_health(kdir)
-    f = _find(report, "delete_empty")
-    assert f is not None
-    assert f["count"] == 2
-    assert f["reversible"] is False   # delete = destructive → confirm-gated in UI
+    assert report["findings"] == [] and report["clean"] is True
 
 
 # ── 3. infrastructure is not clutter ─────────────────────────────────────────
-def test_lock_sidecars_are_never_empty_files(kdir: Path):
-    _write(kdir / "Notes" / "a.md")
-    _write(kdir / "Notes" / "a.md.lock", content="")
-    _write(kdir / "Notes" / "tiny.md", content="hi")
-    f = _find(scan_library_health(kdir), "delete_empty")
-    assert f is not None and f["paths"] == ["Notes/tiny.md"]
-
-
 def test_old_lock_and_daily_jsonl_sidecars_are_not_archived(kdir: Path):
     old = OLD_LOG_DAYS + 5
     _write(kdir / "JobResults" / "run.md", age_days=old)
@@ -125,7 +109,7 @@ def test_old_lock_and_daily_jsonl_sidecars_are_not_archived(kdir: Path):
 def test_no_large_category_finding(kdir: Path):
     _write(kdir / "Designs" / "huge.md", content="x" * 40_000_000)
     report = scan_library_health(kdir)
-    assert {f["kind"] for f in report["findings"]} <= {"archive_old_logs", "delete_empty"}
+    assert {f["kind"] for f in report["findings"]} <= {"archive_old_logs"}
     assert report["clean"] is True
 
 
@@ -149,7 +133,7 @@ def test_curated_categories_not_archived(kdir: Path):
 # ── 6. archive MOVES raw logs to Archives/ (reversible) ──────────────────────
 def test_archive_moves_raw_logs_into_archives(kdir: Path):
     src = _write(kdir / "JobResults" / "2026-01-01-run.md", content="DAY", age_days=OLD_LOG_DAYS + 5)
-    result = apply_action(kdir, "archive_old_logs", ["JobResults/2026-01-01-run.md"], actor="user")
+    result = apply_action(kdir, "archive_old_logs", ["JobResults/2026-01-01-run.md"])
     assert result["status"] == "success" and result["applied"] == 1
     assert result["bytes"] == 3
     assert not src.exists()
@@ -163,7 +147,7 @@ def test_archive_action_refuses_what_the_scan_would_not_propose(kdir: Path):
     index = _write(kdir / "JobResults" / ".job-results.jsonl", age_days=OLD_LOG_DAYS + 5)
     day = _write(kdir / "DailyActivity" / "2026-01-01.md", age_days=OLD_LOG_DAYS + 5)
     result = apply_action(kdir, "archive_old_logs",
-                          ["JobResults/today.md", "JobResults/.job-results.jsonl", "DailyActivity/2026-01-01.md"], actor="user")
+                          ["JobResults/today.md", "JobResults/.job-results.jsonl", "DailyActivity/2026-01-01.md"])
     assert result["applied"] == 0 and len(result["errors"]) == 3
     assert young.exists() and index.exists() and day.exists()
 
@@ -171,29 +155,23 @@ def test_archive_action_refuses_what_the_scan_would_not_propose(kdir: Path):
 def test_archive_refuses_a_path_that_is_not_a_raw_log(kdir: Path):
     note = _write(kdir / "Notes" / "keep.md", age_days=OLD_LOG_DAYS + 5)
     lock = _write(kdir / "JobResults" / "x.md.lock", content="", age_days=OLD_LOG_DAYS + 5)
-    result = apply_action(kdir, "archive_old_logs", ["Notes/keep.md", "JobResults/x.md.lock"], actor="user")
+    result = apply_action(kdir, "archive_old_logs", ["Notes/keep.md", "JobResults/x.md.lock"])
     assert result["applied"] == 0 and len(result["errors"]) == 2
     assert note.exists() and lock.exists()
 
 
-# ── 7. delete requires confirm ───────────────────────────────────────────────
-def test_delete_requires_confirm(kdir: Path):
+# ── 7. only the archive action exists ───────────────────────────────────────
+def test_unknown_kind_is_refused(kdir: Path):
     empty = _write(kdir / "Notes" / "empty.md", content="")
-    # without confirm → no-op
-    r1 = apply_action(kdir, "delete_empty", ["Notes/empty.md"], confirm=False, actor="user")
-    assert r1["status"] == "confirm_required"
-    assert empty.exists()  # untouched
-    # with confirm → deleted
-    r2 = apply_action(kdir, "delete_empty", ["Notes/empty.md"], confirm=True, actor="user")
-    assert r2["status"] == "success"
-    assert r2["applied"] == 1
-    assert not empty.exists()
+    with pytest.raises(ValueError, match="unknown action kind"):
+        apply_action(kdir, "delete_empty", ["Notes/empty.md"])  # type: ignore[arg-type]
+    assert empty.exists()
 
 
 # ── 8. traversal guard ───────────────────────────────────────────────────────
 def test_traversal_path_rejected(kdir: Path, tmp_path: Path):
     outside = _write(tmp_path / "secret.txt", content="")
-    result = apply_action(kdir, "delete_empty", ["../secret.txt"], confirm=True, actor="user")
+    result = apply_action(kdir, "archive_old_logs", ["../secret.txt"])
     assert outside.exists()  # NEVER touched
     assert result["applied"] == 0
     assert any("outside Knowledge" in e for e in result["errors"])
@@ -202,7 +180,7 @@ def test_traversal_path_rejected(kdir: Path, tmp_path: Path):
 # ── 9. stale path skipped (not an error) ─────────────────────────────────────
 def test_stale_path_skipped(kdir: Path):
     # path in the report but already gone → skipped, not errored
-    result = apply_action(kdir, "archive_old_logs", ["JobResults/already-gone.md"], actor="user")
+    result = apply_action(kdir, "archive_old_logs", ["JobResults/already-gone.md"])
     assert result["status"] == "success"
     assert result["applied"] == 0
     assert result["skipped"] == 1
@@ -215,7 +193,7 @@ def test_archive_never_clobbers(kdir: Path):
                       content="ARCHIVED-ORIGINAL")
     src = _write(kdir / "JobResults" / "run.md",
                  content="INCOMING", age_days=OLD_LOG_DAYS + 5)
-    result = apply_action(kdir, "archive_old_logs", ["JobResults/run.md"], actor="user")
+    result = apply_action(kdir, "archive_old_logs", ["JobResults/run.md"])
     assert result["applied"] == 1
     assert not src.exists()
     assert existing.read_text() == "ARCHIVED-ORIGINAL"
@@ -255,16 +233,3 @@ def test_job_writes_the_report_with_what_it_archived(kdir: Path, monkeypatch):
     assert out["status"] == "success" and out["archived"] == 1
     saved = json.loads((kdir / REPORT_FILENAME).read_text(encoding="utf-8"))
     assert saved["auto_archived"]["count"] == 1
-
-
-# ── 11. old AND tiny file listed ONCE (MEDIUM fix — no double-list) ───────────
-def test_old_and_tiny_file_not_double_listed(kdir: Path):
-    # a 2-byte, >90d file in JobResults is BOTH old and tiny → must appear only
-    # in archive_old_logs (finding #1 claims it), NOT also in delete_empty.
-    _write(kdir / "JobResults" / "old-tiny.md", content="hi", age_days=OLD_LOG_DAYS + 5)
-    report = scan_library_health(kdir)
-    archive = _find(report, "archive_old_logs")
-    delete = _find(report, "delete_empty")
-    assert archive is not None and "JobResults/old-tiny.md" in archive["paths"]
-    # not double-listed in delete_empty (which should not exist at all here)
-    assert delete is None or "JobResults/old-tiny.md" not in delete["paths"]

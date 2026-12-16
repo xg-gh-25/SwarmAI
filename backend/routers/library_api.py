@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query
 
 from config import get_swarmws
 
@@ -402,34 +402,27 @@ async def library_health() -> dict:
 
 @router.post("/health/action")
 async def library_health_action(
-    http: Request,
     kind: str = Body(..., embed=True),
     paths: list[str] = Body(..., embed=True),
-    confirm: bool = Body(default=False, embed=True),
 ) -> dict:
     """Execute a cleanup action from the health report.
 
-    - archive_old_logs → MOVE files to Archives/ (reversible; one-click).
-    - delete_empty → DELETE files, ONLY when confirm=True (destructive → the
-      caller must send confirm after a user OK). Without confirm →
-      {status: 'confirm_required'} and nothing is touched.
+    - archive_old_logs → MOVE files to Archives/ (reversible; one-click). It is the
+      only action: nothing in the health report deletes a file.
 
     Every path is re-validated to live under Knowledge/ (traversal guard) and to
     still exist (a stale report skips already-moved files). After applying, the
     report is refreshed so the overlay reflects the new state immediately (keeping
     the job's `auto_archived` record)."""
     from core.library_health import apply_action, scan_library_health, write_report_atomic
-    valid_kinds = {"archive_old_logs", "delete_empty"}
-    if kind not in valid_kinds:
+    if kind != "archive_old_logs":
         raise HTTPException(status_code=400, detail=f"unknown action kind: {kind}")
     kdir = _knowledge_dir()
-    from core import caller_identity
-    actor = caller_identity.journal_actor(caller_identity.of_request(http))
 
-    # the moves / deletes and the rescan touch many files: one worker thread on the
+    # the moves and the rescan touch many files: one worker thread on the
     # action pool, never the event loop (run_a1f4c2d8)
     def _act() -> dict:
-        result = apply_action(kdir, kind, paths, confirm=confirm, actor=actor)  # type: ignore[arg-type]
+        result = apply_action(kdir, kind, paths)  # type: ignore[arg-type]
         # Refresh the cached report so the next GET (and other open overlays) are
         # current. Atomic (same helper as the job) — a concurrent GET never sees a torn file.
         if result.get("status") in ("success", "partial"):
