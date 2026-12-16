@@ -54,7 +54,7 @@ STATES = frozenset({"setting-up", "ready"})
 def _read_record(project_dir: Path) -> Optional[dict]:
     p = project_dir / SETUP_FILE
     try:
-        if not p.is_file() or p.is_symlink() or p.stat().st_size > 8192:
+        if not p.is_file() or p.is_symlink():
             return None
         body = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError) as exc:

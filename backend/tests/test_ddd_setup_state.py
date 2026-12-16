@@ -36,6 +36,18 @@ def test_round_trip_and_unknown_state(tmp_path):
         write_setup_state(tmp_path, "done")
 
 
+def test_a_record_with_every_asset_it_may_hold_reads_back(tmp_path):
+    """20 assets of 1000 characters is what write_setup_state keeps: the record is
+    read back whole (a read-side 8192-byte limit dropped it, so the Brain read as
+    having no setup record at all)."""
+    from core.ddd_setup_state import MAX_ASSETS, read_setup_assets
+    assets = [f"https://example.org/{i}/" + "x" * 970 for i in range(MAX_ASSETS)]
+    write_setup_state(tmp_path, "setting-up", assets=assets)
+    assert (tmp_path / SETUP_FILE).stat().st_size > 8192
+    assert read_setup_state(tmp_path) == "setting-up"
+    assert read_setup_assets(tmp_path) == [a[:1000] for a in assets]
+
+
 def test_malformed_reads_none(tmp_path):
     (tmp_path / ".artifacts").mkdir()
     (tmp_path / SETUP_FILE).write_text("{not json")
