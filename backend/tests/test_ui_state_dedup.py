@@ -107,5 +107,11 @@ def test_worst_case_section_fits_the_budget():
         "outputs": [{"path": "z/" * 70 + f"{i}.md", "new": True} for i in range(8)],
         "commands": [{"cmd": "open-canvas-file", "result": "ignored", "reason": "r" * 120}] * 3}}
     out = _render_ui_context_section(worst)
-    assert len(out) <= UI_SECTION_BUDGET, len(out)
+    # every line but the output rows is laid out whole first; the rows get only what
+    # is left of the budget (here nothing), the rest is counted
+    import copy
+    no_rows = copy.deepcopy(worst)
+    no_rows["canvas"]["outputs"] = []
+    base = len(_render_ui_context_section(no_rows))
+    assert len(out) <= max(UI_SECTION_BUDGET, base) + 80, (len(out), base)
     assert "40 listed" in out and "more" in out

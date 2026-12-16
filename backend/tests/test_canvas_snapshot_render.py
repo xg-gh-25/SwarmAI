@@ -82,15 +82,14 @@ def test_untrusted_names_cannot_break_out():
         assert l.count("`") % 2 == 0, l  # every code span closes on its own line
 
 
-def test_long_names_are_capped_and_budget_holds():
+def test_long_names_are_whole_and_rows_past_the_budget_are_counted():
     long = "d/" + "x" * 900 + ".md"
     out = _render_ui_context_section(_ctx(
         file={"path": long, "name": long}, output_count=40,
         outputs=[{"path": f"{long}{i}"} for i in range(8)],
     ))
-    assert len(out) < 2000
-    assert "+" in out and "more" in out
-    assert max(len(seg) for seg in out.split("`")[1::2]) <= 160  # code spans only
+    assert f"`{long}`" in out                      # a cut path is a wrong path
+    assert "+" in out and "more" in out            # the rows that do not fit are counted
 
 
 def test_schema_truncates_instead_of_rejecting():

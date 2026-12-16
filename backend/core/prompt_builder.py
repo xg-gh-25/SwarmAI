@@ -372,7 +372,6 @@ def render_terminal_data_block(buffer_tail: str, term_cwd: str = "") -> str:
     )
 
 
-_UI_NAME_MAX = 160
 # The whole "## Current UI State" section, in characters (canvas-proprioception
 # §3.3 / §10): every line but the output rows is laid out first; the rows get what
 # is left and the rest is counted as "+N more".
@@ -385,19 +384,17 @@ def _ui_code(value: object) -> str:
     """A path / file name as inline code that cannot break out of its line.
 
     Names come from the UI snapshot (the agent or the user wrote the file), so
-    newlines, backticks and leading markdown are removed and the length capped:
-    a crafted file name must not open a fake ``## header`` or instruction line.
+    newlines and backticks are removed: a crafted file name must not open a fake
+    ``## header`` or instruction line. The name is kept whole (a cut path is a
+    wrong path).
     """
     text = " ".join(str(value or "").replace("`", "'").split())
-    if len(text) > _UI_NAME_MAX:
-        text = text[: _UI_NAME_MAX - 1] + "…"
     return f"`{text}`"
 
 
-def _ui_plain(value: object, limit: int = 80) -> str:
-    """A short single-line plain value (a command result reason)."""
-    text = " ".join(str(value or "").replace("`", "'").split()).lstrip("#> ")
-    return text[:limit]
+def _ui_plain(value: object) -> str:
+    """A single-line plain value (a command result reason), whole."""
+    return " ".join(str(value or "").replace("`", "'").split()).lstrip("#> ")
 
 
 #: the Canvas tab shown, in the words of the snapshot lines (Runs: the runs the tab's
