@@ -65,7 +65,6 @@ class LifecycleManager:
     # an orphan's lifeline.
     LOOP_INTERVAL: float = 60.0  # Check every 60 seconds
     IDLE_HOOK_GRACE: float = 120.0  # Fire hooks after 120s idle (grace period)
-    STREAMING_TIMEOUT_SECONDS: float = 300.0  # 5 min no SDK events → stuck stream
     # Must stay STRICTLY GREATER than ask_question_manager.ASK_ANSWER_TIMEOUT_SECONDS
     # (4h) so a blocked AskUserQuestion expires GRACEFULLY (hook denies → "question
     # expired, re-ask") before this watchdog force-kills the whole session. 14700s
@@ -599,7 +598,8 @@ class LifecycleManager:
 
     async def _check_streaming_timeout(self) -> None:
         """Force-unstick sessions that have been STREAMING with no SDK
-        events for longer than ``STREAMING_TIMEOUT_SECONDS``.
+        events for longer than the unit's adaptive message timeout
+        (``SessionUnit._compute_message_timeout``).
 
         Root cause: The SDK subprocess accepted a query but never
         returned a ``ResultMessage`` — the session state machine stays
@@ -670,11 +670,7 @@ class LifecycleManager:
             )
             if no_event_since_spawn:
                 from .session_unit import DUMB_SPAWN_TIMEOUT_SECONDS
-                adaptive = (
-                    unit._compute_message_timeout()
-                    if hasattr(unit, "_compute_message_timeout")
-                    else self.STREAMING_TIMEOUT_SECONDS
-                )
+                adaptive = unit._compute_message_timeout()
                 if getattr(unit, "_sdk_session_id", None):
                     # A --resume spawn replays the FULL conversation before the
                     # first token (GUI66) — a large replay legitimately emits no
@@ -749,13 +745,8 @@ class LifecycleManager:
                     # arrive in seconds. Zero events past 120s = genuinely dumb.
                     effective_timeout = DUMB_SPAWN_TIMEOUT_SECONDS
             else:
-                # Use adaptive timeout from the unit (context-aware) if available,
-                # otherwise fall back to static threshold.
-                effective_timeout = (
-                    unit._compute_message_timeout()
-                    if hasattr(unit, "_compute_message_timeout")
-                    else self.STREAMING_TIMEOUT_SECONDS
-                )
+                # the unit's adaptive (context-aware) timeout
+                effective_timeout = unit._compute_message_timeout()
             if stall > effective_timeout:
                 # Circuit breaker: if this session has already been unstuck
                 # multiple times without success, don't keep trying — it's

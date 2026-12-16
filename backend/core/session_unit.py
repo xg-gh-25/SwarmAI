@@ -2109,7 +2109,6 @@ class SessionUnit:
 
     MAX_RETRY_ATTEMPTS: int = 3
     RETRY_BACKOFF_SECONDS: float = 5.0
-    STREAMING_TIMEOUT_SECONDS: float = 300.0  # 5 min base (adaptive via _compute_message_timeout)
 
     # ── Tool-aware hang tiers v2 — CPU-liveness gated (run_fb6e94a9) ──
     # v1's event-silence discriminator was UNSOUND: _last_event_time refreshes

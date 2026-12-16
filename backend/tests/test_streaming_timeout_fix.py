@@ -275,7 +275,6 @@ class TestLifecycleManagerCircuitBreaker:
 
         mgr = LifecycleManager.__new__(LifecycleManager)
         mgr._router = router
-        mgr.STREAMING_TIMEOUT_SECONDS = 300.0
 
         await mgr._check_streaming_timeout()
 
@@ -314,7 +313,6 @@ class TestLifecycleManagerCircuitBreaker:
 
         mgr = LifecycleManager.__new__(LifecycleManager)
         mgr._router = router
-        mgr.STREAMING_TIMEOUT_SECONDS = 300.0
 
         await mgr._check_streaming_timeout()
 
