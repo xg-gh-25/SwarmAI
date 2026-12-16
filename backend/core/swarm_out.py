@@ -153,6 +153,18 @@ class SwarmOutMaybeSent(SwarmOutError):
     "nothing was sent" (the router answers 504, the dispatch card says so)."""
 
 
+class SwarmOutSessionRefused(SwarmOutError):
+    """The Hive answered the session request, then ended it with an error before it named
+    a session (routers/chat: a pin it could not record, a run it could not create, any
+    refusal on that path): nothing ran there. Its message is the Hive's reason as
+    core/hive_workspace ``start_refusal`` words it (never the task's text); the dispatch
+    releases what it opened, as for any refusal."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 #: Errors on the session request that come after the request was written: the Hive may
 #: be running the task (a reply cut off, or a wait for it that ran out). An error before
 #: that (no connection, a write that failed) means nothing was sent.
@@ -854,6 +866,13 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
                     _start_session(client, task_message(segment + task, order), dispatch_id,
                                    _pin_request(agent, task), on_accepted=lambda: taken.append(True)),
                     wait)
+            except SwarmOutSessionRefused as e:
+                # the Hive ended the request before it named a session: nothing ran there,
+                # so it is a refusal like any other (its order released, the round too)
+                deadline.took(session_step, started)
+                await _release_work(client, dispatch_id)
+                raise SwarmOutError(f"Hive {name} refused the task: {e.reason}; nothing ran there, "
+                                    "so it can be sent again") from None
             except BaseException as e:
                 deadline.took(session_step, started)
                 if not (taken or isinstance(e, _MAYBE_TAKEN)):
@@ -1964,7 +1983,8 @@ async def _start_session(client: httpx.AsyncClient, message: str,
     the order's, routers/chat.py). With ``session_id`` the message goes into that
     session (a re-run with a correction) instead of a new one. ``on_accepted`` is called
     once the Hive answers 200: from then on it has the task, whatever happens to the
-    stream."""
+    stream. An error event before any event names the session is the Hive refusing to
+    start it (nothing ran): SwarmOutSessionRefused with its reason."""
     body: dict[str, Any] = {"agent_id": "default", "message": message}
     if session_id:
         body["session_id"] = session_id
@@ -2001,6 +2021,9 @@ async def _start_session(client: httpx.AsyncClient, message: str,
                 sid = ev.get("session_id") or ev.get("sessionId")
                 if isinstance(sid, str) and sid:
                     return sid
+                if ev.get("type") == "error":
+                    from core import hive_workspace
+                    raise SwarmOutSessionRefused(hive_workspace.start_refusal(ev, message))
     return None
 
 
@@ -2386,7 +2409,14 @@ def run_state(row: dict[str, Any], hive_status: Optional[str],
     Otherwise the Hive's own report of the session decides when there is one; an open
     mirrored question decides ``waiting`` only when the Hive could not be asked.
     "stopped" means the session is not working now: the Host cannot tell a finished run
-    from a failed or stopped one."""
+    from a failed or stopped one. Two stops say more: ``start_failed`` (the Hive refused
+    to start the order's session; nothing ran, the row's ``start_failed`` says why) and
+    ``not_started`` (the order is there, no start took it), both from ``_find_sessions``.
+    A run whose round is a machine of its own (Elastic Workers) is read from its carrier
+    instead (``_round_states``): stopped ``closed`` / ``idle`` / ``crashed`` /
+    ``start_failed`` / ``carrier_expired`` / ``carrier_replaced`` as S3 and the round's age
+    say (core/carriers/agentcore ``state``), so a round whose machine is most likely gone
+    reads stopped and can be stopped or discarded."""
     if hive_status == "gone":
         return "stopped", "hive_gone"
     if hive_status == "updating":
@@ -2394,6 +2424,9 @@ def run_state(row: dict[str, Any], hive_status: Optional[str],
         return "unknown", "hive_updating"
     if hive_status is not None and hive_status != "running":
         return "stopped", "hive_stopped"
+    if row.get("start_failed"):
+        # its Hive refused to start the order's session (``_find_sessions``): nothing ran
+        return "stopped", "start_failed"
     if row.get("not_started"):
         # its Hive has no started session for the order (``_find_sessions``)
         return "stopped", "not_started"
@@ -2785,11 +2818,23 @@ async def _order_state(hive_id: str, work_id: str) -> Optional[dict[str, Any]]:
     except Exception as e:                          # unreachable, timed out, not JSON
         logger.warning("swarm_out: work order probe failed (%s)", type(e).__name__)
         return None
+    return _order_answer(d)
+
+
+def _order_answer(d: Any) -> Optional[dict[str, Any]]:
+    """A Hive's answer about a work order (core/hive_workspace ``order_state``), each field
+    checked: ``exists``, ``claimed``, ``session_id`` and ``start_failed`` (why the start
+    that claimed it failed before it named a session, as the Hive worded it: kept only as
+    plain text, clipped; an older Hive sends none). None for an answer that is not one."""
     if not isinstance(d, dict) or not isinstance(d.get("exists"), bool):
         return None
     sid = d.get("session_id")
+    failed = d.get("start_failed")
+    from core import hive_workspace
+    reason = hive_workspace._plain_text(failed, hive_workspace.START_REASON_MAX) if isinstance(failed, str) else ""
     return {"exists": d["exists"], "claimed": d.get("claimed") is True,
-            "session_id": sid if isinstance(sid, str) and KEY_RE.match(sid) else None}
+            "session_id": sid if isinstance(sid, str) and KEY_RE.match(sid) else None,
+            "start_failed": reason or None}
 
 
 def _found_session(dispatch_id: str) -> Optional[str]:
@@ -2822,6 +2867,10 @@ def _lost_rows(rows: list[dict[str, Any]], status_of: dict[str, Optional[str]],
         if isinstance(found, str) and KEY_RE.match(found) and len(rounds_of(r)) == 1:
             r["session_id"] = found               # the first round's: a later one is named in its entry
             continue
+        failed = (rec.get("start_failed") or {}).get("reason") if isinstance(rec.get("start_failed"), dict) else None
+        if isinstance(failed, str) and failed and len(rounds_of(r)) == 1:
+            r["start_failed"] = failed            # final: that order's start never runs again
+            continue
         if rec.get("not_started") is True:
             todo.append(r)                 # asked again: a slow start may claim it later
             continue
@@ -2837,14 +2886,19 @@ def _lost_rows(rows: list[dict[str, Any]], status_of: dict[str, Optional[str]],
     return todo
 
 
-def _keep_found(dispatch_id: str, session_id: Optional[str]) -> None:
+def _keep_found(dispatch_id: str, session_id: Optional[str], start_failed: Optional[str] = None) -> None:
     """Record what the Hive said about a lost session: the session that claimed the
-    order, or (None) that the order is still unclaimed."""
+    order, that its start failed before it named one (*start_failed*, the Hive's reason:
+    kept for good, it outlives the order), or (neither) that the order is still
+    unclaimed."""
     from core import swarm_out_settle
 
     def change(rec: dict[str, Any]) -> None:
         if session_id:
             rec["session_found"] = session_id
+            rec.pop("not_started", None)
+        elif start_failed:
+            rec["start_failed"] = {"reason": start_failed, "at": time.time()}
             rec.pop("not_started", None)
         else:
             rec["not_started"] = True
@@ -2866,11 +2920,7 @@ async def _round_order_state(row: dict[str, Any]) -> Optional[dict[str, Any]]:
     except Exception as e:                          # ended, unreachable, timed out, not JSON
         logger.warning("swarm_out: work order probe failed (%s)", type(e).__name__)
         return None
-    if not isinstance(d, dict) or not isinstance(d.get("exists"), bool):
-        return None
-    sid = d.get("session_id")
-    return {"exists": d["exists"], "claimed": d.get("claimed") is True,
-            "session_id": sid if isinstance(sid, str) and KEY_RE.match(sid) else None}
+    return _order_answer(d)
 
 
 def _run_scoped(row: dict[str, Any]) -> Optional[tuple[RunHandle, Any]]:
@@ -2894,8 +2944,10 @@ async def _find_sessions(rows: list[dict[str, Any]], status_of: dict[str, Option
     claimed → ``not_started`` on this refresh (nothing ran yet, the agent may discard
     it). A not-started run is asked again on every refresh until the order is claimed,
     because a slow start can still claim it: the row says ``not_started`` only when this
-    refresh's answer said so. No order at all (released, a rebuilt Hive) or no answer →
-    the row stays unknown: a session may have run."""
+    refresh's answer said so. Claimed and its start failed before it named a session
+    (``start_failed``, the Hive's reason) → ``start_failed``, kept in the settle record
+    for good (nothing ran, nothing will). No order at all (released, a rebuilt Hive) or
+    no answer → the row stays unknown: a session may have run."""
     todo = await asyncio.to_thread(_lost_rows, rows, status_of, time.time())
     answers = await asyncio.gather(*(_round_order_state(r) if _run_scoped(r) else
                                      _order_state(r["hive_id"], r["dispatch_id"]) for r in todo))
@@ -2906,6 +2958,9 @@ async def _find_sessions(rows: list[dict[str, Any]], status_of: dict[str, Option
             r["session_id"] = st["session_id"]
             later = len(rounds_of(r)) > 1
             await asyncio.to_thread(_name_round if later else _keep_found, r["dispatch_id"], st["session_id"])
+        elif st["exists"] and st.get("start_failed") and len(rounds_of(r)) == 1:
+            r["start_failed"] = st["start_failed"]
+            await asyncio.to_thread(_keep_found, r["dispatch_id"], None, st["start_failed"])
         elif st["exists"] and not st["claimed"]:
             r["not_started"] = True
             await asyncio.to_thread(_keep_found, r["dispatch_id"], None)
@@ -3005,7 +3060,15 @@ async def _compute_runs() -> dict[str, Any]:
         if id(r) in scoped:
             # as run_state reads a Hive's run: its location gone, its order never started
             state, reason, event_at = ("stopped", "hive_gone", None) if id(r) not in scoped_state else \
+                ("stopped", "start_failed", None) if r.get("start_failed") else \
                 ("stopped", "not_started", None) if r.get("not_started") else scoped_state[id(r)]
+            if reason == "start_failed" and not r.get("start_failed") and len(rounds_of(r)) == 1:
+                # the round's own end says so: its Hive's reason was kept with that end (a
+                # later round's failed start is that round's alone: core/swarm_out_settle)
+                detail = getattr(scoped[id(r)][1], "end_detail", None)
+                from core import hive_workspace
+                got = await asyncio.to_thread(detail, scoped[id(r)][0]) if detail else None
+                r["start_failed"] = got or hive_workspace.START_REFUSED
             r["state"], r["state_reason"] = state, reason
             if state == "running" and event_at is not None:
                 r["last_event_at"] = event_at
@@ -3312,6 +3375,9 @@ async def _rerun(dispatch_id: str, text: str, origin: Optional[str], deadline: _
         async with registry.client_for(conn) as client:
             sid = await _start_session(client, message, project_agent=pin, session_id=session,
                                        **({"origin": origin} if origin else {}))
+    except SwarmOutSessionRefused as e:
+        raise SwarmOutError(f"the Hive did not take the correction: {e.reason}; nothing was sent "
+                            "into the run's session") from None
     finally:
         deadline.took(step, started)
     if sid != session:
@@ -3458,6 +3524,14 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
                                **({"origin": origin} if origin else {})),
                 wait)
             deadline.took(session_step, started)
+        except SwarmOutSessionRefused as e:
+            # refused before it named a session: nothing ran, so the round is not kept
+            # (the caller releases it) and a fresh round's order goes with it
+            deadline.took(session_step, started)
+            if fresh:
+                await _release_work(client, dispatch_id)
+            raise SwarmOutError(f"Hive {conn['name']} refused the correction: {e.reason}; nothing ran "
+                                "there") from None
         except BaseException as e:
             deadline.took(session_step, started)
             if not (taken or isinstance(e, _MAYBE_TAKEN)) or not isinstance(e, Exception):

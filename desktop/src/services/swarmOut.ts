@@ -49,7 +49,8 @@ export interface SwarmOutRun {
    *  decides nothing itself. Absent for a dispatch from before Project Agents. */
   stage?: SwarmOutStage;
   actions?: SwarmOutAction[];
-  /** why a run is stopped (no_session, no_result, hive_gone, nothing_to_land: a task
+  /** why a run is stopped (no_session, start_failed: its session was refused before it
+   *  started, no_result, hive_gone, nothing_to_land: a task
    *  that delivers commits came back with none, or how its result ended), or why it is
    *  closed (discarded, reverted, expired, hive_gone) */
   why?: string | null;

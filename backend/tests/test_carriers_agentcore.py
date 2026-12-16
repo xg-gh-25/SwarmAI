@@ -454,7 +454,8 @@ async def test_offers_ready_and_blocked(world):
 async def test_a_task_with_more_than_ten_repositories_goes_only_to_this_hosts_own_build(world, monkeypatch):
     """An image of the same version built before ``max_repos`` passes ``image_behind`` and
     takes only 10 repositories; an elastic round cannot be asked before it starts, so a
-    task carrying more is offered only on this Host's own build (core/task_repos)."""
+    task carrying more is offered only on this Host's own build (core/task_repos). On a
+    Host that knows its build id another build is not offered at all (``image_build``)."""
     from core import task_repos
     many = Needs(repos=task_repos.LEGACY_MAX_REPOS + 1)
     build = "2.5.5-b0123456789abcdef"
@@ -465,10 +466,11 @@ async def test_a_task_with_more_than_ten_repositories_goes_only_to_this_hosts_ow
     world.control.image = world.control.image.replace(":" + build, ":2.5.5")
     monkeypatch.setattr(ac, "_host_version", lambda: "2.5.5")
     assert (await world.carrier.offers(many))[0].blocked == ac.TOO_MANY_REPOS
-    monkeypatch.setattr(ac, "_host_version", lambda: "2.5.5-b" + "f" * 16)  # the same version, another build
-    assert (await world.carrier.offers(Needs()))[0].blocked is None
-    assert (await world.carrier.offers(Needs(repos=task_repos.LEGACY_MAX_REPOS)))[0].blocked is None
-    assert (await world.carrier.offers(many))[0].blocked == ac.TOO_MANY_REPOS
+    # the same version, another build: offered nothing at all (``image_build``,
+    # tests/test_elastic_start_refusal.py), so it never takes a task of any size
+    monkeypatch.setattr(ac, "_host_version", lambda: "2.5.5-b" + "f" * 16)
+    assert (await world.carrier.offers(Needs()))[0].blocked == "image_build"
+    assert (await world.carrier.offers(many))[0].blocked == "image_build"
 
 
 def test_carrier_capabilities():

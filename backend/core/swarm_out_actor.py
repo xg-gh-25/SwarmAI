@@ -45,8 +45,9 @@ agent the routes refuse what is the person's to decide:
   result names now is there, discarding loses nothing; when it refused after it fetched the tip, the
   verified bundle it kept and that tip hold them here, ``commits_here``), a file not
   placed in the Brain, lessons not in, the run running, waiting or its Hive not answering, or its result not final
-  (``discard_blocker``). A run whose Hive never started its session (``not_started``)
-  has nothing to lose, and neither has one whose result can no longer come (its settle's
+  (``discard_blocker``). A run whose Hive never started its session (``not_started``,
+  or ``start_failed``: the start was refused), or whose Elastic Workers round ended with no
+  session ever named (nothing of it is ever read here), has nothing to lose, and neither has one whose result can no longer come (its settle's
   ``result_lost``: an Elastic Workers round read whole after its machine could write
   nothing more, core/swarm_out_settle): what came back is here, nothing else can.
 
@@ -540,6 +541,11 @@ def land_blocker(dispatch_id: str) -> Optional[str]:
             "to fix (`swarm_out rerun`) or take it over")
 
 
+#: the run state reasons of a round that ended on its own machine (core/carriers/agentcore
+#: ``state``), as opposed to a Hive that stopped or is gone
+ROUND_ENDS = ("idle", "closed", "crashed", "carrier_expired", "carrier_replaced", "released")
+
+
 def discard_blocker(row: Optional[dict[str, Any]]) -> Optional[str]:
     """Why an agent may not discard this run now, from its ``/runs`` row, else None.
     Discarding removes the run's Hive workspace (``Hive/work/<id>``, ``Outputs/<id>``):
@@ -548,8 +554,18 @@ def discard_blocker(row: Optional[dict[str, Any]]) -> Optional[str]:
     from core.swarm_out_settle import _final
     if not isinstance(row, dict):
         return "the run is not in the list of runs now; try again in a moment"
-    if row.get("state_reason") == "not_started":
+    from core.carriers.base import rounds_of
+    only_round = len(rounds_of(row)) == 1
+    if row.get("state_reason") in ("not_started", "start_failed") and only_round:
         return None                    # its Hive never started the session: nothing came back
+    if row.get("state") == "stopped" and not row.get("session_id") and only_round \
+            and row.get("state_reason") in ROUND_ENDS:
+        # an Elastic Workers run whose only round ended (or most likely is gone) with no
+        # session ever named: a session that starts binds the order at its first event, and
+        # the refresh asks the round about the order while it answers (core/swarm_out
+        # ``_find_sessions``) and names it, so none ran there, and nothing that could still
+        # come is lost
+        return None
     if row.get("state") != "stopped":
         # running, waiting, or unknown: its Hive did not answer the probe, so a turn may be
         # running there (read it with `swarm_out diagnose`)

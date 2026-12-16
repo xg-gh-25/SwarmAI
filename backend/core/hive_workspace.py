@@ -69,6 +69,9 @@ directory its link names, ``Outputs/<work_id>/`` and the order's files).
 - ``checks_record(workspace, work_id)``  — the lines scripts/task_checks recorded.
 - ``claim(work_id)``                     — the one session start an order takes.
 - ``bind(workspace, work_id, session_id)`` — record the session that runs the order.
+- ``mark_start_failed(workspace, work_id, reason)`` — the start that claimed the order
+                                         failed before it named a session
+                                         (``start_refusal`` words the reason).
 - ``task_session_env(workspace, session_id, work_id)`` — the CLI environment of the
                                          order's session: its Bash commands run with
                                          what scripts/task_checks setup collected.
@@ -960,19 +963,92 @@ def load(workspace: Path, work_id: str) -> Optional[dict[str, Any]]:
 
 def order_state(workspace: Path, work_id: str) -> dict[str, Any]:
     """What the Host may ask about one of its orders (GET /api/hive/work/{id}): whether
-    it exists, whether a session start took it (``claimed``) and the session it named.
-    The Host asks for a dispatch that never learned its session id: claimed with a
-    session, it follows that session; no order, or one never claimed, means the task never
-    started (design 2026-11-01-brain-to-hive-zero-touch §2 item 8)."""
+    it exists, whether a session start took it (``claimed``), the session it named, and
+    why that start failed before the session was named (``start_failed``, the reason
+    ``mark_start_failed`` kept, else None). The Host asks for a dispatch that never
+    learned its session id: claimed with a session, it follows that session; no order, or
+    one never claimed, means the task never started; claimed with ``start_failed``, the
+    start was refused and nothing ran (design 2026-11-01-brain-to-hive-zero-touch §2
+    item 8)."""
     order = load(workspace, work_id)
     if order is None:
-        return {"exists": False, "claimed": False, "session_id": None}
+        return {"exists": False, "claimed": False, "session_id": None, "start_failed": None}
     try:
         claimed = _order_path(work_id, ".claim").is_file()
     except WorkError:
         claimed = False
     sid = order.get("session_id")
-    return {"exists": True, "claimed": claimed, "session_id": sid if isinstance(sid, str) else None}
+    return {"exists": True, "claimed": claimed, "session_id": sid if isinstance(sid, str) else None,
+            "start_failed": start_failed_of(order)}
+
+
+#: the longest reason a failed session start is kept and shown with
+START_REASON_MAX = 300
+#: the fixed words every start refusal's reason begins with
+START_REFUSED = "the task's session did not start"
+_CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
+#: a refusal's message that shares a run this long with the task's text is not kept
+_SHARED_RUN = 32
+
+
+def _plain_text(text: Any, cap: int) -> str:
+    """*text* on one line: control and format characters dropped, whitespace collapsed,
+    at most *cap* characters."""
+    import unicodedata
+    s = "".join(c for c in str(text or "") if unicodedata.category(c)[0] != "C" or c in " \t\n")
+    s = " ".join(s.split())
+    return s[:cap - 1] + "…" if len(s) > cap else s
+
+
+def _shares_text(msg: str, task: str) -> bool:
+    """*msg* holds a run of _SHARED_RUN characters of *task*, at any offset, both compared
+    as ``_plain_text`` leaves them (one line, control and format characters dropped), so
+    it may carry the task's own words. A shorter shared run is not seen: a reason may keep
+    a word or a short name the task also has."""
+    t = _plain_text(task, len(str(task or "")) + 1)
+    if len(msg) < _SHARED_RUN or len(t) < _SHARED_RUN:
+        return False
+    return any(msg[i:i + _SHARED_RUN] in t for i in range(len(msg) - _SHARED_RUN + 1))
+
+
+def start_refusal(event: Any, task: Any = None) -> str:
+    """The reason a session start was refused, from the error *event* the turn yielded
+    before it named a session: the fixed words, the event's code and its own message,
+    cleaned and clipped to START_REASON_MAX. The message is left out when it shares a run
+    of _SHARED_RUN characters with *task* (the message that would have started the
+    session), so a reason never carries a passage of the task. One rule for the Hive that records it and the Host that
+    words the dispatch's refusal (core/swarm_out ``_start_session``)."""
+    ev = event if isinstance(event, dict) else {}
+    code = ev.get("code") if isinstance(ev.get("code"), str) and _CODE_RE.fullmatch(ev["code"]) else "ERROR"
+    msg = _plain_text(ev.get("message") or ev.get("error") or "", START_REASON_MAX)
+    if msg and task and _shares_text(msg, str(task)):
+        msg = ""
+    return _plain_text(f"{START_REFUSED} ({code}{': ' + msg if msg else ''})", START_REASON_MAX)
+
+
+def start_failed_of(order: Any) -> Optional[str]:
+    """The reason kept on *order* by ``mark_start_failed``, cleaned, or None."""
+    got = order.get("start_failed") if isinstance(order, dict) else None
+    reason = got.get("reason") if isinstance(got, dict) else None
+    if not isinstance(reason, str):
+        return None
+    return _plain_text(reason, START_REASON_MAX) or None
+
+
+def mark_start_failed(workspace: Path, work_id: str, reason: str) -> bool:
+    """Keep on the order that the session start which claimed it failed before it named
+    a session (routers/chat): ``order_state`` answers it, and on Elastic Workers the
+    round's state.json says so (core/hive_agentcore). False when there is no order, it
+    names a session already (that session runs it), or it cannot be written."""
+    order = load(workspace, work_id)
+    if order is None or order.get("session_id") is not None:
+        return False
+    order["start_failed"] = {"reason": _plain_text(reason, START_REASON_MAX), "at": time.time()}
+    try:
+        _write_order(order)
+    except OSError:
+        return False
+    return True
 
 
 def claim(work_id: str) -> bool:

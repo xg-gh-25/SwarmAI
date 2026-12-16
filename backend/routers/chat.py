@@ -73,7 +73,7 @@ import json
 import asyncio
 import logging
 import time
-from typing import AsyncIterator, List, Optional
+from typing import Any, AsyncIterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +165,43 @@ def create_sse_error(code: str, message: str, detail: str = None, suggested_acti
     if suggested_action:
         error_data["suggested_action"] = suggested_action
     return f"data: {json.dumps(error_data)}\n\n"
+
+
+def noting_start_failure(events: AsyncIterator[dict], work_id: Optional[str],
+                         task: Optional[str]) -> AsyncIterator[dict]:
+    """*events* of a send that starts the session of the Hive work order *work_id*, passed
+    through as they are; the first error before any event names the session (the
+    ``accepted`` receipt, ``session_start``), or a stream that ends without naming one,
+    is kept on the order as its failed start (core/hive_workspace.mark_start_failed,
+    worded by ``start_refusal`` without the task's words). Nothing ran then: the Host
+    reads it from the order's state, on Elastic Workers from the round's state.json
+    (core/hive_agentcore). Without *work_id*, *events* itself."""
+    if not work_id:
+        return events
+
+    async def run() -> AsyncIterator[dict]:
+        from contextlib import aclosing
+        from core import hive_workspace
+        from core.project_registry import get_swarmws
+        named = False
+
+        async def mark(ev: Any) -> None:
+            reason = hive_workspace.start_refusal(ev, task)
+            logger.warning("hive work: the session of %s did not start: %s", work_id, reason)
+            if not await asyncio.to_thread(hive_workspace.mark_start_failed, get_swarmws(), work_id, reason):
+                logger.error("hive work: the failed start of %s could not be kept", work_id)
+        async with aclosing(events) as inner:
+            async for ev in inner:
+                if not named and isinstance(ev, dict):
+                    if ev.get("sessionId") or ev.get("session_id"):
+                        named = True
+                    elif ev.get("type") == "error":
+                        named = True                # one failed start per order
+                        await mark(ev)
+                yield ev
+        if not named:
+            await mark({"code": "NO_SESSION", "message": "the turn ended before it named a session"})
+    return run()
 
 
 def create_sse_heartbeat() -> str:
@@ -666,7 +703,8 @@ async def chat_stream(request: Request):
     _stop_evt = _unit.stop_event if _unit else None
 
     return StreamingResponse(
-        sse_with_heartbeat(message_generator(), request=request, stop_event=_stop_evt),
+        sse_with_heartbeat(noting_start_failure(message_generator(), work_id, chat_request.message),
+                           request=request, stop_event=_stop_evt),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

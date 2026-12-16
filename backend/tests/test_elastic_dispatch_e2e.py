@@ -657,3 +657,41 @@ def test_the_client_reads_the_run_credential_off_the_event_loop_at_its_first_sen
     built, status = asyncio.run(go())
     assert built == [] and status == 200
     assert len(reads) == 1                                       # once, at the first send
+
+
+# ── a session the Hive refused before it named itself (tests/test_elastic_start_refusal.py) ──
+
+_REFUSED = ('data: {"type": "error", "code": "PROJECT_AGENT_NOT_RECORDED", "message": '
+            '"This Project Agent session could not be recorded (or its pipeline run created); try again."}\n\n')
+
+
+def _refusing(world, rnd: int):
+    real = world.handle
+
+    def refuse(request):
+        if request.url.path == "/api/chat/stream" and f"8081--sess-{rnd}." in request.url.host:
+            world.seen.append((rnd, "POST", "/api/chat/stream"))
+            return httpx.Response(200, text=_REFUSED, headers={"content-type": "text/event-stream"})
+        return real(request)
+    registry._made[AGENTCORE]._transport = httpx.MockTransport(refuse)
+
+
+def test_a_refused_start_fails_the_dispatch_and_releases_its_round(world):
+    _refusing(world, 1)
+    with pytest.raises(so.SwarmOutError) as e:
+        _dispatch(world)
+    assert not isinstance(e.value, so.SwarmOutMaybeSent) and "PROJECT_AGENT_NOT_RECORDED" in str(e.value)
+    assert _log_lines(world) == []                                               # no run: nothing ran
+    assert len(world.data.stops) == 1                                            # its microVM released
+
+
+def test_a_refused_correction_on_a_new_round_keeps_no_round(world):
+    out = _dispatch(world)
+    did = out["dispatch_id"]
+    _close_round(world, ac.session_id_for(did, 1), "chat-round-1")
+    _refusing(world, 2)
+    with pytest.raises(so.SwarmOutError) as e:
+        asyncio.run(so.rerun(did, "again"))
+    assert not isinstance(e.value, so.SwarmOutMaybeSent) and "refused the correction" in str(e.value)
+    assert world.data.stops == [ac.session_id_for(did, 2)]                       # its microVM released
+    assert len(rounds_of(so._log_row_of(did))) == 1                              # round 2 not kept

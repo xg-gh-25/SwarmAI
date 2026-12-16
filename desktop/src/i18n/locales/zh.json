@@ -1247,6 +1247,7 @@
       },
       "why": {
         "no_session": "Hive 没报会话",
+        "start_failed": "会话没能在 Hive 上开始",
         "no_result": "停了，没交回结果",
         "hive_gone": "Hive 已不在",
         "error": "出错结束",

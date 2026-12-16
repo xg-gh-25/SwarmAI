@@ -44,4 +44,5 @@ def test_the_other_ends_keep_their_reasons():
     assert {k: v for k, v in car._END_REASONS.items() if k != "crashed"} == {
         "closed": "closed", "ended": "idle", "carrier_expired": "carrier_expired",
         "carrier_replaced": "carrier_replaced", "released": "released",
-        "expired_sealed": "carrier_expired", "heartbeat_lost": "idle"}
+        "expired_sealed": "carrier_expired", "heartbeat_lost": "idle",
+        "start_failed": "start_failed", "quiet": "idle"}

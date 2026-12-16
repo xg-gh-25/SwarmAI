@@ -1247,6 +1247,7 @@
       },
       "why": {
         "no_session": "the Hive never named its session",
+        "start_failed": "its session did not start on the Hive",
         "no_result": "it stopped without a result",
         "hive_gone": "its Hive is gone",
         "error": "ended with an error",

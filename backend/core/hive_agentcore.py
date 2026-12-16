@@ -35,6 +35,11 @@ What the mode changes, and where:
   by ``sync_pass`` (each bridge pass) when what they hold changed. ``checks.json`` is
   ``{"at", "orders": [<GET /api/hive/work/{id}/checks body>, ...]}``; ``usage.json`` is
   ``{"at", "rows", "last_id"}`` (``usage_accounting.rows_after`` over every row).
+  When the dispatched session was refused before it named itself (its work order keeps
+  the reason: core/hive_workspace ``mark_start_failed``, from routers/chat), nothing runs
+  and no record is exported, so state.json is ``{"state": "crashed", "restarting": false,
+  "why": "start_failed", "reason"}`` (``_state_body``): the Host ends the round at once
+  with that reason, an older Host reads it as a crash.
 - ``GET /api/hive/busy`` (routers/hive_brains, ``busy``): busy exactly while a session
   streams or has background work, a permission or question waits, a pipeline run of a
   session here waits on a decision (``core.hive_review.decision_waits``: also ``waiting`` in
@@ -77,6 +82,10 @@ REGION_RE = re.compile(r"[a-z]{2}(-[a-z]+)+-\d")
 USAGE_PAGE = 2000
 #: how often a busy backend rewrites heartbeat.json (core/carriers/agentcore reads it)
 HEARTBEAT_S = 180
+
+#: the state word of a round whose dispatched session was refused before it named itself
+#: (``_state_value``; written as a final ``crashed``, ``_state_body``)
+START_FAILED = "start_failed"
 
 #: busy reasons, in the order they are reported
 REASONS = ("streaming", "background_work", "waiting_input", "review_job", "s3_pending")
@@ -523,12 +532,43 @@ def _review_open() -> bool:
         return True
 
 
+def _start_failure(workspace: Path) -> Optional[str]:
+    """The reason the start of this microVM's work order failed before it named a session
+    (core/hive_workspace ``mark_start_failed``, from routers/chat), or None: no order
+    here failed so, or one of them names a session (that session is the run)."""
+    from core import hive_workspace
+    reasons = []
+    for w in _orders(workspace):
+        order = hive_workspace.load(workspace, w) or {}
+        if order.get("session_id"):
+            return None
+        reason = hive_workspace.start_failed_of(order)
+        if reason:
+            reasons.append(reason)
+    return reasons[-1] if reasons else None
+
+
 def _state_value(live: dict[str, Any], review: bool, pending: bool, workspace: Path) -> str:
     if live["waiting_input"]:
         return "waiting"
     if live["streaming"] or live["background_work"] or live["sealing"] or review or pending:
         return "running"
-    return "ended" if _record_closed(workspace) else "running"
+    if _record_closed(workspace):
+        return "ended"
+    # the dispatched session was refused before it named itself: nothing runs or will
+    # (no record is exported), so the round says it ended, and why (``_state_body``)
+    return START_FAILED if _cursor(workspace)[0] is None and _start_failure(workspace) else "running"
+
+
+def _state_body(word: str, workspace: Path) -> bytes:
+    """state.json for the state word ``_state_value`` gave. A failed start is the
+    supervisor's final ``crashed`` (``restarting`` false: every Host reads it as an end,
+    an older one as a crash) with ``why`` ``start_failed`` and its ``reason``
+    (core/carriers/agentcore reads them)."""
+    if word == START_FAILED:
+        return json.dumps({"state": "crashed", "restarting": False, "why": START_FAILED,
+                           "reason": _start_failure(workspace) or "", "at": time.time()}).encode()
+    return json.dumps({"state": word, "at": time.time()}).encode()
 
 
 def _decision_waits(live: dict[str, Any], workspace: Path) -> bool:
@@ -616,7 +656,7 @@ def _sync(live: dict[str, Any], workspace: Path) -> None:
         logger.warning("hive_agentcore: record export failed (%s)", type(exc).__name__)
     sid = ident[0]
     fp = _fingerprints(live, workspace)
-    bodies = {"state.json": lambda: json.dumps({"state": fp["state.json"], "at": time.time()}).encode(),
+    bodies = {"state.json": lambda: _state_body(fp["state.json"], workspace),
               "checks.json": lambda: _checks_body(workspace),
               "usage.json": _usage_body}
     for name, make in bodies.items():

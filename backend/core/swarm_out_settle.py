@@ -737,7 +737,8 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
 
     ``stage`` and ``actions`` are what the panel shows and offers (design
     2026-10-31-swarm-out-run-review §1.2, §3.2); ``why`` says why a run stopped
-    (``no_session`` / ``no_result`` / ``hive_stopped``: its Hive is stopped and its result
+    (``no_session`` / ``start_failed``: its Hive refused to start the session, nothing ran /
+    ``no_result`` / ``hive_stopped``: its Hive is stopped and its result
     was not fetched / ``nothing_to_land``: a task that delivers commits came back with
     none, and ``why_not`` then says ``nothing_back`` where it would say ``verdict`` / how
     its result ended) or how a ``closed`` run ended
@@ -750,6 +751,7 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     background work may still be going there (design
     2026-11-02-swarm-out-hive-deaths-diagnostics-states §3 S3)."""
     from core import hive_records, swarm_out_record, swarm_run
+    from core.carriers.base import rounds_of
     rec = load(row["dispatch_id"])
     child = swarm_run.is_child(row)
     handled = child and bool(rec.get("handled_at"))
@@ -841,6 +843,11 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
         stage, why = "closed", "hive_gone"
     elif state == "waiting":
         stage = "needs_answer"
+    elif row.get("state_reason") == "start_failed" and len(rounds_of(row)) == 1:
+        # its Hive refused to start the session (core/swarm_out ``_find_sessions``, an
+        # elastic round's own end): nothing ran, the row's ``start_failed`` says why. A
+        # later round's failed start is that round's alone: earlier rounds' results stand
+        stage, why = "stopped", "start_failed"
     elif not row.get("session_id"):
         stage, why = "stopped", "no_session"
     elif stopped_without_result or lost:
@@ -898,7 +905,8 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
            "settles": not why_not and (state == "stopped" or (abandoned and state != "running")
                                        or (run_end and state == "waiting")),
            "why_not": why_not, "settled": settled,
-           "result_lost": lost, "note": lost_note(row, lost) if lost else None}
+           "result_lost": lost,
+           "note": start_failed_note(row) if why == "start_failed" else lost_note(row, lost) if lost else None}
     if child:
         # the lead run's commands on its child (core/swarm_out_actor reads these for it):
         # take it (accept, variant child), correct it (rerun), stop, discard
@@ -1057,6 +1065,17 @@ def _shown(path: str, cap: int = NOTE_PATH_MAX) -> str:
     clean = "".join(c for c in path if unicodedata.category(c)[0] != "C" or c in " \t\n")
     clean = " ".join(clean.split()).replace("`", "'")
     return "`" + (clean[:cap - 1] + "…" if len(clean) > cap else clean) + "`"
+
+
+def start_failed_note(row: dict) -> str:
+    """The ``note`` of a run whose Hive refused to start its session: the Hive's reason
+    (the row's ``start_failed``, worded by core/hive_workspace ``start_refusal``: never the
+    task's text) and the way on."""
+    from core import hive_workspace
+    reason = hive_workspace._plain_text(row.get("start_failed") or hive_workspace.START_REFUSED,
+                                        hive_workspace.START_REASON_MAX).replace('"', "'")
+    return (f'Its Hive refused to start the session; the Hive said: "{reason}". Nothing ran there '
+            "and nothing will come back: discard the run and send the task again.")
 
 
 def lost_note(row: dict, lost: dict) -> str:

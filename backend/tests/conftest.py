@@ -32,10 +32,14 @@ import os as _os
 
 _VENV_DIR = _os.path.join(_os.path.dirname(__file__), "..", ".venv")
 # both sides resolved: a worktree's .venv is a symlink to the main checkout's, and the
-# python started through it reports the link's path as sys.prefix
-if _os.path.isdir(_VENV_DIR) and not _os.path.realpath(_sys.prefix).startswith(
-    _os.path.realpath(_VENV_DIR)
-):
+# python started through it reports the link's path as sys.prefix; or it is a directory
+# whose bin/ (Scripts/) links into another checkout's venv (a pipeline run's worktree
+# that scripts/task_checks linked), whose python reports that venv as sys.prefix
+_VENV_ROOTS = [_os.path.realpath(_VENV_DIR)] + [
+    _os.path.realpath(_os.path.join(_VENV_DIR, _sub, _os.pardir))
+    for _sub in ("bin", "Scripts") if _os.path.islink(_os.path.join(_VENV_DIR, _sub))]
+if _os.path.isdir(_VENV_DIR) and not any(
+        _os.path.realpath(_sys.prefix).startswith(_root) for _root in _VENV_ROOTS):
     print(
         f"\n{'=' * 60}\n"
         f"WRONG PYTHON: {_sys.executable}\n"

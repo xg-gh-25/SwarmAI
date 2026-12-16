@@ -38,7 +38,19 @@ and its ``runtime_arn`` (one per account, §6.8). A run round is one runtime ses
   (``heartbeat_lost``): the round reads as stopped and its results are read from S3 at
   once, but that end is not recorded and does not bound ``writes_end_at`` (S3 writes that
   fail for a while look the same). A round without one (an image older than the
-  heartbeat) is judged as before. An end by age is recorded once ``writes_end_at`` passed.
+  heartbeat) that reads ``running`` (or nothing) and has written nothing to its bridge
+  for ``QUIET_END_S`` (S3's own times, ``_quiet_since``) reads as stopped the same way
+  (``quiet``, reason ``idle``), never recorded either: the platform has no read of a
+  runtime session's status (``InvokeAgentRuntime`` on a stopped one boots a new microVM),
+  so S3 is the only witness. A round whose dispatched session was refused before it named
+  itself ends at once (state.json's final ``crashed`` with ``why`` ``start_failed``:
+  reason ``start_failed``, its Hive's reason kept with the end, ``end_detail``). An end
+  by age is recorded once ``writes_end_at`` passed.
+- **Offered** (``offers``, ``_readiness``): a runtime takes a task only on this Host's
+  version and, when the Host knows its build id and the image comes from a repository
+  SwarmAI fills (``_builds_own_image``), on exactly its build (``image_build`` otherwise):
+  another build of the same version may refuse the task only after its round started.
+  The standby round moves the runtime to the Host's build.
 - **Results** (``outputs``, ``state``, ``usage``): read from the run's S3 prefix only,
   never from the session. ``outputs`` keeps the record in exactly the place and shape
   ``core.hive_records.pull`` keeps (same checks, same local paths, same readers after it).
@@ -74,7 +86,10 @@ Hive side, read here):
 - ``records/<name>``: the entry's bytes, ``name`` = ``hive_records._name(seq, kind, key)``
   (recomputed here, never read from the entry);
 - ``state.json``: ``{"state": "running" | "waiting" | "ended" | "replaced"}`` from the
-  backend, ``{"state": "crashed", "exit", "log_tail", "at", "restarting"}`` or
+  backend, ``{"state": "crashed", "restarting": false, "why": "start_failed", "reason"}``
+  from the backend when its dispatched session was refused before it named itself
+  (core/hive_agentcore ``_state_body``), ``{"state": "crashed", "exit", "log_tail", "at",
+  "restarting"}`` or
   ``{"state": "expired", "at"}`` from the supervisor (hive/agentcore/supervisor.py: its
   backend died and was rescued, then started again or not; sealed before the lifetime);
 - ``heartbeat.json``: ``{"at", "every"[, "last_event_at"]}``, rewritten while the backend is
@@ -229,7 +244,12 @@ _STATES = {"running": ("running", "streaming"), "waiting": ("waiting", "waiting_
 #: its own reason, so a crash never reads as a normal end)
 _END_REASONS = {"closed": "closed", "ended": "idle", "carrier_expired": "carrier_expired",
                 "carrier_replaced": "carrier_replaced", "released": "released",
-                "expired_sealed": "carrier_expired", "crashed": "crashed", "heartbeat_lost": "idle"}
+                "expired_sealed": "carrier_expired", "crashed": "crashed", "heartbeat_lost": "idle",
+                # the dispatched session was refused before it named itself (core/
+                # hive_agentcore ``_state_body``): nothing ran, its reason is kept here
+                "start_failed": "start_failed",
+                # nothing written for longer than an idle microVM lives (``_quiet_since``)
+                "quiet": "idle"}
 #: ends after which the round writes nothing more: the supervisor stopped its backend,
 #: sealed, and wrote its last word. Their time here bounds ``writes_end_at``. A stale
 #: heartbeat is not one of them: it travels the same S3 path as the results, so S3 writes
@@ -237,7 +257,13 @@ _END_REASONS = {"closed": "closed", "ended": "idle", "carrier_expired": "carrier
 NO_MORE_WRITES = frozenset({"expired_sealed", "crashed"})
 #: ends read from S3 that are observations of now, never recorded for good (a heartbeat
 #: that comes back makes the round open again)
-UNRECORDED_ENDS = frozenset({"heartbeat_lost"})
+UNRECORDED_ENDS = frozenset({"heartbeat_lost", "quiet"})
+#: how long a round with no heartbeat (an image older than it) may write nothing to its
+#: bridge before it reads as gone: a heartbeat's cadence, the runtime's idle timeout and
+#: the clock margin, as for a stale heartbeat (``_quiet_since``)
+QUIET_END_S = HEARTBEAT_S + IDLE_TIMEOUT_S + END_MARGIN_S
+#: the longest reason of an end kept with its marker (``end_detail``)
+END_DETAIL_MAX = 300
 
 
 class _NoRunCredential(logging.Filter):
@@ -295,6 +321,17 @@ def _host_version() -> str:
     thread)."""
     from hive.agentcore_provisioner import _host_version as tag
     return tag()
+
+
+def _builds_own_image() -> bool:
+    """Whether the runtime's image comes from a repository SwarmAI fills: the released one,
+    or the private one SwarmAI pointed the setting at (hive/agentcore_provisioner
+    ``_own_image``), so the standby round can bring the runtime to this Host's build. False
+    for a repository the person chose (used as it is: its tags are theirs) and for a
+    config that cannot be read. Blocking (a config read)."""
+    from hive import agentcore_provisioner as prov
+    configured = prov.configured_image()
+    return configured is not None and configured in (prov.RELEASED_IMAGE, prov._managed_image())
 
 
 def _session_for(acct: dict, region: str, purpose: str):
@@ -648,13 +685,59 @@ def _ended_path(sid: str) -> Path:
     return d / f"{sid}.json"
 
 
-def _mark_ended(sid: str, why: str) -> None:
+def _mark_ended(sid: str, why: str, detail: Optional[str] = None) -> None:
+    """Record the round's end here for good (once): *why* and, for an end that says why
+    (``start_failed``), its *detail* (worker text, cleaned and clipped: ``end_detail``)."""
     p = _ended_path(sid)
-    if p.exists():
-        return
+    body: dict[str, Any] = {"why": why, "at": _now()}
+    if detail:
+        body["detail"] = _clean_detail(detail)
     tmp = p.with_name(f".{p.name}.{secrets.token_hex(4)}.tmp")
-    tmp.write_text(json.dumps({"why": why, "at": _now()}), encoding="utf-8")
+    tmp.write_text(json.dumps(body), encoding="utf-8")
+    try:
+        os.link(tmp, p)                 # the first check to record the end writes it
+        tmp.unlink(missing_ok=True)
+        return
+    except FileExistsError:
+        tmp.unlink(missing_ok=True)
+    except OSError:                     # no hard links on this file system: exists, then write
+        if not p.exists():
+            os.replace(tmp, p)
+            return
+        tmp.unlink(missing_ok=True)
+    if not detail:
+        return
+    try:
+        had = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    # another check recorded the same end first, without its words: they are added (the
+    # one change a recorded end takes, so two checks at once end with the words either way)
+    if not isinstance(had, dict) or had.get("why") != why or had.get("detail"):
+        return
+    tmp.write_text(json.dumps({**had, "detail": body["detail"]}), encoding="utf-8")
     os.replace(tmp, p)
+
+
+def _clean_detail(text: Any) -> str:
+    """Worker text as an end's detail: one line, control and format characters dropped,
+    at most END_DETAIL_MAX characters (core/hive_workspace ``_plain_text``, the rule the
+    Hive wrote it with)."""
+    from core.hive_workspace import _plain_text
+    return _plain_text(text if isinstance(text, str) else "", END_DETAIL_MAX)
+
+
+def end_detail(sid: str) -> Optional[str]:
+    """The detail recorded with the round's end here (a failed start's reason), or None.
+    A small file read; nothing is asked of S3."""
+    try:
+        body = json.loads(_ended_path(sid).read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    got = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(got, str):
+        return None
+    return _clean_detail(got) or None
 
 
 def _marked_end(sid: str) -> Optional[str]:
@@ -685,10 +768,10 @@ def released_at(sid: str) -> Optional[float]:
     return float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
 
 
-#: ends the round's own session wrote (state.json ``ended`` / ``replaced``, a ``closed``
-#: records entry): it writes nothing after them, so a read that starts once this host has
+#: ends the round's own session wrote (state.json ``ended`` / ``replaced``, a failed start's
+#: final ``crashed``, a ``closed`` records entry): it writes nothing after them, so a read that starts once this host has
 #: seen one holds everything the round will ever hold (``writes_end_at``)
-_SESSION_ENDS = ("closed", "ended", "carrier_replaced")
+_SESSION_ENDS = ("closed", "ended", "carrier_replaced", "start_failed")
 
 
 def _session_end_seen_at(sid: str) -> Optional[float]:
@@ -899,13 +982,19 @@ def event_time_of(hb: Any, now: float) -> Optional[float]:
     return float(t) if _finite(t) and t > 0 else None
 
 
-def _ended_in_s3(s3: Any, bucket: str, sid: str) -> Optional[str]:
+def _ended_in_s3(s3: Any, bucket: str, sid: str, opened_at: Any = None) -> Optional[str]:
     """Why the round's S3 prefix says it ended, else None: ``carrier_replaced`` / ``ended``
-    / ``expired_sealed`` / ``crashed`` (final) from state.json, ``closed`` when its records
+    / ``expired_sealed`` / ``crashed`` (final) / ``start_failed`` (a final ``crashed`` whose
+    ``why`` says the dispatched session was refused before it named itself: ``ended``
+    reads its ``reason``, ``_start_failed_reason``) from state.json, ``closed`` when its records
     manifest holds a closed entry, ``heartbeat_lost`` when its newest sign of life is older
-    than its cadence + IDLE_TIMEOUT_S + END_MARGIN_S. Reads state.json, the manifest
-    objects not read before and the heartbeat; raises when S3 does not answer (no answer
-    is no proof the round is open)."""
+    than its cadence + IDLE_TIMEOUT_S + END_MARGIN_S, and ``quiet`` for a round with no
+    sign of life at all (an image older than the heartbeat) that reads ``running`` or
+    nothing and wrote nothing to its bridge for QUIET_END_S (``_quiet_since``; only with
+    *opened_at*, the round's start, and never for one that waits: a wait writes nothing
+    while the person answers). Reads state.json, the manifest objects not read before and
+    the heartbeat (and, for ``quiet``, lists the bridge); raises when S3 does not answer
+    (no answer is no proof the round is open)."""
     st = _get_json(s3, bucket, f"bridge/{sid}/state.json", SMALL_OBJECT_MAX)
     word = st.get("state") if isinstance(st, dict) else None
     if word == "replaced":
@@ -915,6 +1004,8 @@ def _ended_in_s3(s3: Any, bucket: str, sid: str) -> Optional[str]:
     if word == "expired":
         return "expired_sealed"
     if word == "crashed" and st.get("restarting") is False:
+        if st.get("why") == "start_failed":
+            return "start_failed"
         return "crashed"
     prefix = f"bridge/{sid}/records/manifest/"
     after = _manifest_seen.get(sid, prefix)
@@ -938,6 +1029,55 @@ def _ended_in_s3(s3: Any, bucket: str, sid: str) -> Optional[str]:
     alive = _alive_at(s3, bucket, sid, st)
     if alive is not None and _now() - alive[0] > alive[1] + IDLE_TIMEOUT_S + END_MARGIN_S:
         return "heartbeat_lost"
+    # before the lifetime only: past it the round's age decides (``ended``)
+    if alive is None and word in (None, "running") and _finite(opened_at) \
+            and QUIET_END_S < _now() - float(opened_at) <= MAX_RUN_S - END_MARGIN_S:
+        last = _quiet_since(s3, bucket, sid)
+        if last is not None and _now() - max(last, float(opened_at)) > QUIET_END_S:
+            return "quiet"
+    return None
+
+
+def _start_failed_reason(s3: Any, bucket: str, sid: str) -> Optional[str]:
+    """The ``reason`` of the round's state.json when it is a failed start's final word
+    (worker text, cleaned and clipped), else None. Read by each ``ended`` that records the
+    end, so two at once each carry it (no reader drains it for the other)."""
+    try:
+        st = _get_json(s3, bucket, f"bridge/{sid}/state.json", SMALL_OBJECT_MAX)
+    except ValueError:
+        return None
+    if not (isinstance(st, dict) and st.get("state") == "crashed" and st.get("why") == "start_failed"):
+        return None
+    return _clean_detail(st.get("reason")) or None
+
+
+def _quiet_since(s3: Any, bucket: str, sid: str) -> Optional[float]:
+    """When the round last wrote anything to its bridge (S3's own ``LastModified`` of every
+    object under ``bridge/<sid>/`` but the Host's answers, ``answer/``), 0.0 when it wrote
+    nothing at all, None when that cannot be told (a listing longer than LIST_PAGES_MAX
+    pages, an object without its time). The platform stops an idle microVM IDLE_TIMEOUT_S
+    after its last work, and a busy image older than the heartbeat still writes its
+    state, records, checks and usage as it works; so nothing written for QUIET_END_S means
+    the session is most likely gone. Like a stale heartbeat it is never recorded (writes
+    that fail for a while look the same): a later write opens the round again."""
+    prefix = f"bridge/{sid}/"
+    newest = 0.0
+    token: Optional[str] = None
+    for _ in range(LIST_PAGES_MAX):
+        page = s3.list_objects_v2(Bucket=bucket, Prefix=prefix, **({"ContinuationToken": token} if token else {}),
+                                  **_owner(bucket))
+        for o in page.get("Contents") or []:
+            key = o.get("Key") or ""
+            if not key.startswith(prefix) or key.startswith(prefix + "answer/"):
+                continue
+            at = o.get("LastModified")
+            stamp = at.timestamp() if hasattr(at, "timestamp") else None
+            if not _finite(stamp):
+                return None
+            newest = max(newest, float(stamp))
+        token = page.get("NextContinuationToken")
+        if not page.get("IsTruncated") or not token:
+            return newest
     return None
 
 
@@ -1195,9 +1335,8 @@ def _session_quota(session: Any, account: str, region: str,
 
 def image_behind(image: Optional[str], host_tag: str) -> bool:
     """Whether a runtime on image tag *image* runs another version than this Host (tag
-    *host_tag*, ``hive/agentcore_provisioner._host_version``). Another build of the same
-    version is not refused here, as an EC2 Hive of another build is not: the standby round
-    moves it to the image of the Host's build once one is published."""
+    *host_tag*, ``hive/agentcore_provisioner._host_version``). Version only: another build
+    of the same version is refused by ``_readiness`` (``image_build``), from the exact tag."""
     from core import build_identity
     return build_identity.display_version((image or "").removeprefix("v")) != \
         build_identity.display_version(host_tag)
@@ -1253,19 +1392,29 @@ class AgentCoreLocation:
         out["quota"] = _session_quota(session, arn["account"], arn["region"], self._sessions)
         # a row being turned on, updated or turned off (hive/agentcore_provisioner) takes no
         # run, even while the runtime still answers READY
-        if out["status"] != "READY" or inst.get("status") in CHANGING_ROW_STATUSES:
-            out["blocked"] = "not_ready"
-        elif image_behind(out["image"], _host_version()):
-            out["blocked"] = "image_version"
-        elif out["active"] >= out["quota"]:
-            out["blocked"] = "at_quota"
         # the image is this Host's own build: it takes what this Host sends (``offers``). A
         # Host that knows no build id has a version-only tag, which an earlier image of the
         # same version also has: it is never taken for this Host's own build
         from core import build_identity
         host = _host_version()
-        out["host_build"] = (build_identity.display_version(host) != host
-                             and (out["image"] or "").removeprefix("v") == host)
+        knows_build = build_identity.display_version(host) != host
+        out["host_build"] = knows_build and (out["image"] or "").removeprefix("v") == host
+        if out["status"] != "READY" or inst.get("status") in CHANGING_ROW_STATUSES:
+            out["blocked"] = "not_ready"
+        elif image_behind(out["image"], host):
+            out["blocked"] = "image_version"
+        elif knows_build and not out["host_build"] and _builds_own_image():
+            # another build of the same version runs code this Host's build changed (a limit
+            # it no longer has, a field it does not send): it refuses the task only after
+            # its round started, so it is offered nothing until the standby round
+            # (hive/agentcore_provisioner) moves it to this Host's build (it builds that
+            # image when nobody published it, and tries again after a failure that a retry
+            # may change). A Host that knows no build id cannot tell builds apart, and an
+            # image from a repository the person chose is used as it is: both keep the
+            # version rule
+            out["blocked"] = "image_build"
+        elif out["active"] >= out["quota"]:
+            out["blocked"] = "at_quota"
         return out
 
     async def probe(self) -> dict[str, Any]:
@@ -1509,13 +1658,15 @@ class AgentCoreCarrier:
 
     async def offers(self, needs: Needs) -> list[Offer]:
         """One TIER_ELASTIC offer per runtime in an account this Host can manage; blocked
-        ``not_ready`` / ``image_version`` / ``at_quota`` / ``unreachable`` when it cannot
-        take a run now (placement decides, and records why), and ``too_many_repos`` when
-        the task carries more repositories than a Hive from before ``max_repos`` takes
-        (core/task_repos.LEGACY_MAX_REPOS) and the image is not this Host's own build: an
-        image of the same version built earlier passes ``image_behind`` and may take only
-        that many, and an elastic round cannot be asked before it starts, so placement
-        takes another location instead (an EC2 or SSH Hive says its own). Off the default executor:
+        ``not_ready`` / ``image_version`` (another version) / ``image_build`` (another
+        build of this version, on a Host that knows its build id) / ``at_quota`` /
+        ``unreachable`` when it cannot take a run now (placement decides, and records why),
+        and ``too_many_repos`` when the task carries more repositories than a Hive from
+        before ``max_repos`` takes (core/task_repos.LEGACY_MAX_REPOS) and the image is not
+        this Host's own build (only on a Host that knows no build id, whose image of the
+        same version may be one built earlier and take only that many): an elastic round
+        cannot be asked before it starts, so placement takes another location instead (an
+        EC2 or SSH Hive says its own). Off the default executor:
         the session on elastic_session (kept), the runtime read on elastic_probe."""
         from core import executors
         out: list[Offer] = []
@@ -1671,14 +1822,22 @@ class AgentCoreCarrier:
             return why
         try:
             s3 = await self._s3(handle)
-            why = await executors.run_in("elastic_s3", _ended_in_s3, s3, _bucket_of(handle), sid)
+            why = await executors.run_in("elastic_s3", _ended_in_s3, s3, _bucket_of(handle), sid,
+                                         handle.opened_at)
         except Exception:
             if _expired(handle):         # whatever S3 holds, nothing runs past the lifetime
                 return "carrier_expired"
             raise
         if why:
             if why not in UNRECORDED_ENDS:
-                await asyncio.to_thread(_mark_ended, sid, why)
+                detail = None
+                if why == "start_failed":
+                    try:
+                        detail = await executors.run_in("elastic_s3", _start_failed_reason, s3,
+                                                        _bucket_of(handle), sid)
+                    except Exception as exc:  # noqa: BLE001 — the end stands; its words are optional
+                        logger.info("agentcore: reason of %s not read (%s)", sid, type(exc).__name__)
+                await asyncio.to_thread(_mark_ended, sid, why, detail)
             return why
         if not _expired(handle):
             return None
@@ -1775,8 +1934,10 @@ class AgentCoreCarrier:
 
     async def state(self, handle: RunHandle) -> tuple[str, str]:
         """(state, reason) of the round, from S3, then its age (``ended``): stopped
-        ``closed`` / ``idle`` / ``crashed`` / ``carrier_expired`` / ``carrier_replaced``;
-        else the round's state.json."""
+        ``closed`` / ``idle`` (an idle end, a stale heartbeat, or a round with no heartbeat
+        that wrote nothing for QUIET_END_S) / ``crashed`` / ``start_failed`` (its session was
+        refused before it named itself: ``end_detail`` says why) / ``carrier_expired`` /
+        ``carrier_replaced``; else the round's state.json."""
         sid, _did, _rnd = _parse_handle(handle)
         try:
             why = await self.ended(handle)
@@ -1797,6 +1958,16 @@ class AgentCoreCarrier:
         if word in _STATES:
             return _STATES[word]
         return ("unknown", "starting") if _now() - float(handle.opened_at or 0) < 10 * START_S else ("unknown", "hive_silent")
+
+    def end_detail(self, handle: RunHandle) -> Optional[str]:
+        """Why the round ended, in the words its Hive gave, when its end carries them (a
+        failed start's reason, recorded here by ``ended``), else None. Reads a small file
+        here; asks S3 nothing."""
+        try:
+            sid, _did, _rnd = _parse_handle(handle)
+        except ValueError:
+            return None
+        return end_detail(sid)
 
     async def last_event_at(self, handle: RunHandle) -> Optional[float]:
         """When the round's backend last published an event that shows its work moving

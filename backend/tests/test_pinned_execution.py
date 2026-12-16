@@ -40,7 +40,7 @@ def test_the_hosts_choice_reaches_the_pin_unchanged(tmp_path):
     assert pas.make_pin(ws, "Lib", "release", None, native["execution"])["execution"] == {"how": "native"}
     assert "execution" not in pas.make_pin(ws, "Lib", "release")         # a dispatch from before
     long = swarm_out._pin_request(_agent(), "x" * 5000)
-    assert long["execution"]["requirement"] is None                       # the run writes its own
+    assert long["execution"]["requirement"] == "x" * 5000                 # no size limit: the run's own
     for bad in ({"how": "both"}, {"how": "pipeline", "profile": "nope", "run_id": RUN},
                 {"how": "pipeline", "profile": "full", "run_id": "../x"}):
         with pytest.raises(pas.PinError):
@@ -129,7 +129,7 @@ def test_the_project_section_names_the_run_and_admission_checks_the_pipeline(ws)
     assert f"pipeline run `{RUN}`" in text and f"--run-id {RUN}" in text and "do not create another" in text
     assert "--run-id" not in ts.segment(_build(ws, "Lib", "x", "y"), None)          # native names no run
     direct = _build(ws, "Lib", "x" * 4100, "y", execution="pipeline:direct")
-    assert any("at most" in r for r in ts.admit(direct))
+    assert not any("at most" in r for r in ts.admit(direct))               # a requirement has no size limit
     general = _build(ws, "General", "x", "y", execution="pipeline:research", returns="answer")
     assert any("belongs to a Brain's project" in r for r in ts.admit(general))
 
