@@ -1,4 +1,4 @@
-"""Reinforcement and card-3b safety invariants for CDF v2."""
+"""Reinforcement invariants for CDF v2."""
 from __future__ import annotations
 
 import json
@@ -7,16 +7,7 @@ import sqlite3
 import pytest
 
 from core.ingestion.api_v2 import ResolvedEvidence, SCHEMA_V2_DDL
-from core.ingestion.contracts import (
-    Card3bAnswer, ExistingClaim, ProjectSingle, QualityAnswers,
-)
 from core.ingestion.pipeline_v2 import reinforce_or_reject
-
-
-QUALITY = QualityAnswers(
-    atomic=True, valuable=True, self_contained=True, durable=True,
-    evidenced=True, internally_consistent=True, concise=True,
-)
 
 
 def db() -> sqlite3.Connection:
@@ -78,14 +69,3 @@ def test_independent_refute_is_recorded_as_refute() -> None:
                                  polarity="refute", conn=conn)
     assert result.reinforced
     assert conn.execute("SELECT polarity FROM claim_support").fetchone()[0] == "refute"
-
-
-def answer(claims: list[ExistingClaim], effective: str) -> Card3bAnswer:
-    card1 = ProjectSingle(
-        shape="ProjectSingle", type="guideline", applicability="When changing files.",
-        claims=["The replacement is complete."], quality=QUALITY,
-        project="P", topic="architecture",
-    )
-    return Card3bAnswer(claims=claims, effective_unit=effective, card1=card1)
-
-

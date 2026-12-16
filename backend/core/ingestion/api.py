@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS ingestion_units (
   unit_id TEXT PRIMARY KEY,           -- candidate_id + '.' + stable slot
   candidate_id TEXT NOT NULL REFERENCES ingestion_inbox(id) ON DELETE CASCADE,
   claim_group TEXT NOT NULL,          -- JSON, normalize.ClaimGroup
-  decision TEXT,                      -- JSON, contracts.UnitDecision (all card answers)
+  decision TEXT,                      -- JSON, contracts.UnitDecision (v1 rows: their card answers)
   destination TEXT,                   -- JSON, contracts.Destination
   project TEXT,
   action TEXT,

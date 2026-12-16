@@ -18,7 +18,6 @@ import pytest
 
 from tests.caller_helpers import NOT_PERSON, PERSON
 from core.ingestion import api
-from core.ingestion.contracts import HitJudgment
 from core.ingestion.contracts_v2 import SYSTEM_APPENDIX_HEADING
 from core.ingestion.governed_edit import (
     StaleRevision,
@@ -100,7 +99,7 @@ def _unit(conn: sqlite3.Connection, unit_id: str, text: str, *, title: str = "Ru
 
 def _decision(unit_id: str, store: str, relative: str, section: str | None, *,
               action: str = "add", entry_type: str = "guideline",
-              agent_kind: str | None = None, judgments: list[HitJudgment] | None = None) -> dict:
+              agent_kind: str | None = None, judgments: list[dict] | None = None) -> dict:
     card1 = {"entry_type": entry_type, "claims": ["Do the thing"]}
     if agent_kind:
         card1["agent_kind"] = agent_kind

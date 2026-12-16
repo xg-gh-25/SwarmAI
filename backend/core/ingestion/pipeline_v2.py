@@ -288,8 +288,8 @@ def _decision(unit_id: str, decision: str, action: str, reason: str, *,
     vector["prompt_hashes"] = hashes
     if hashes:
         vector["prompt_hash"] = hashlib.sha256("".join(hashes).encode("ascii")).hexdigest()
-    # model_construct permits the v2 card-1 variants while retaining the frozen
-    # UnitDecision return type and serialization used by the worker.
+    # model_construct takes the destination as built here, unvalidated, while keeping
+    # the UnitDecision return type and serialization the worker uses.
     return UnitDecision.model_construct(
         unit_id=unit_id,
         decision=decision,
@@ -298,12 +298,6 @@ def _decision(unit_id: str, decision: str, action: str, reason: str, *,
         version_vector=vector,
         destination=values.get("destination"),
         card0=values.get("card0"),
-        card1=values.get("card1"),
-        card2=values.get("card2"),
-        rules=values.get("rules", []),
-        card3=values.get("card3"),
-        hit_judgments=values.get("hit_judgments", []),
-        card3b=values.get("card3b"),
         reroutes=values.get("reroutes", 0),
     )
 

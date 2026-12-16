@@ -1,8 +1,9 @@
 """The shapes CDF's stored decisions keep, and the DDD routing matrix.
 
-- ``UnitDecision`` (with ``Card0Answer`` and the answer types its fields name): what
-  pipeline_v2 decides for a unit and the worker stores; decisions judged by the retired
-  v1 cards (2026-10-29) carry the card answers, v2 ones leave them empty.
+- ``UnitDecision`` (with ``Card0Answer`` and ``Destination``): what pipeline_v2 decides
+  for a unit and the worker stores. Decisions stored by the retired v1 cards (2026-10-29)
+  also carry card answers (card1, card2, card3, card3b, ...); readers take them from the
+  stored JSON as plain keys (writer._decision_value), never through these models.
 - ``DDD_MATRIX`` / ``validate_ddd_matrix``: which project document and section a project
   unit of a topic and type goes to (contracts_v2.route_unit).
 - The version strings a model call records (llm.BedrockJudge.version_vector).
@@ -12,9 +13,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Annotated, Literal, TypeAlias
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field
 
 from core.ddd_entry_lifecycle import VALID_TYPES
 
@@ -32,139 +33,8 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class QualityAnswers(StrictModel):
-    """The seven mandatory quality answers for card 1."""
-
-    atomic: bool
-    valuable: bool
-    self_contained: bool
-    durable: bool
-    evidenced: bool
-    internally_consistent: bool
-    concise: bool
-
-
-class RuleFields(StrictModel):
-    """Fields shared by rule-shaped card 1 answers."""
-
-    content_form: Literal["rule"] = "rule"
-    entry_type: VALID_TYPE = Field(alias="type")
-    applicability: str = Field(min_length=1)
-    claims: list[str] = Field(min_length=1, max_length=5)
-    quality: QualityAnswers
-    reroute_to: str | None = None
-
-
-class ReferenceFields(StrictModel):
-    """Fields shared by reference-shaped card 1 answers."""
-
-    content_form: Literal["reference"] = "reference"
-    quality: QualityAnswers
-    reroute_to: str | None = None
-
-
-class Reference(ReferenceFields):
-    """A retrievable reference document."""
-
-    shape: Literal["Reference"]
-    reference_kind: Literal["learned", "analysis", "spec"]
-    project: str | None = None
-
-
-class UserCross(RuleFields):
-    """A cross-project fact about the user."""
-
-    shape: Literal["UserCross"]
-    user_kind: Literal["preference", "profile", "environment"]
-
-
-class UserSingle(RuleFields):
-    """A user rule scoped to one project."""
-
-    shape: Literal["UserSingle"]
-    project: str
-    topic: Topic
-
-
-class Agent(RuleFields):
-    """A correction or competence fact about the agent."""
-
-    shape: Literal["Agent"]
-    agent_kind: Literal["correction", "competence"]
-
-
-class ProjectSingle(RuleFields):
-    """A project-owned decision or operating rule."""
-
-    shape: Literal["ProjectSingle"]
-    project: str
-    topic: Topic
-
-
-class WorldSingle(RuleFields):
-    """Domain knowledge currently scoped to one project."""
-
-    shape: Literal["WorldSingle"]
-    project: str
-    topic: Topic
-
-
-class WorldCrossGlobal(RuleFields):
-    """Globally relevant world knowledge."""
-
-    shape: Literal["WorldCrossGlobal"]
-    global_relevance: bool
-
-
-Card1Answer: TypeAlias = Annotated[
-    Reference | UserCross | UserSingle | Agent | ProjectSingle | WorldSingle | WorldCrossGlobal,
-    Field(discriminator="shape"),
-]
-CARD1_ADAPTER = TypeAdapter(Card1Answer)
-
-
-class ClaimVerdict(StrictModel):
-    """One candidate claim's relation to an existing sentence."""
-
-    verdict: Literal["agrees", "refines", "refutes", "independent"]
-    existing_sentence: str | None = None
-
-
-class HitJudgment(StrictModel):
-    """Card 3 judgment for one retrieval hit."""
-
-    anchor: str
-    score: float = 0.0
-    overlap: Literal["same", "contained", "contains", "related", "unrelated"]
-    same_topic: bool
-    claim_verdicts: list[ClaimVerdict]
-    scope_relation: Literal["equal", "narrower", "wider", "disjoint"]
-    candidate_evidence: EvidenceStrength
-    existing_evidence: EvidenceStrength
-    candidate_observed_at: str | None = None
-    existing_observed_at: str | None = None
-
-
-class ExistingClaim(StrictModel):
-    """One claim extracted from a baseline unit by card 3b."""
-
-    text: str
-    sentence: str
-    disposition: Literal["preserve", "refute", "refine"]
-    candidate_claim: str | None = None
-    output_sentence: str | None = None
-
-
-class Card3bAnswer(StrictModel):
-    """Effective replacement unit generated for a baseline hit."""
-
-    claims: list[ExistingClaim]
-    effective_unit: str
-    card1: Card1Answer
-
-
 class Destination(StrictModel):
-    """A single deterministic route selected by card 2."""
+    """A single deterministic route for a unit."""
 
     store: Literal["KNOWLEDGE", "STEERING", "USER", "TOOLS", "EVOLUTION", "DDD", "MEMORY"]
     relative_path: str
@@ -179,38 +49,6 @@ class Card0Answer(StrictModel):
     reason: str = "pass"
 
 
-class RuleAnswer(StrictModel):
-    """One destination-rule result."""
-
-    rule: str
-    version: str
-    passed: bool
-    reason: str = "pass"
-    reroute_to: str | None = None
-
-
-class RetrievalHit(StrictModel):
-    """A typed corpus hit returned to card 3."""
-
-    anchor: str
-    text: str
-    score: float
-    identity: str
-    byte_hash: str
-    evidence: EvidenceStrength = "inferred"
-    observed_at: str | None = None
-    baseline: bool = True
-
-
-class RetrievalResult(StrictModel):
-    """Typed card 3 retrieval state."""
-
-    status: Literal["OK_EMPTY", "OK_HITS", "UNAVAILABLE", "STALE"]
-    hits: list[RetrievalHit] = Field(default_factory=list)
-    corpus_digest: str = ""
-    reason: str | None = None
-
-
 class UnitDecision(StrictModel):
     """Complete audit result for one Phase A claim-group."""
 
@@ -220,12 +58,6 @@ class UnitDecision(StrictModel):
     action: str
     reason: str
     card0: Card0Answer | None = None
-    card1: Card1Answer | None = None
-    card2: Destination | None = None
-    rules: list[RuleAnswer] = Field(default_factory=list)
-    card3: RetrievalResult | None = None
-    hit_judgments: list[HitJudgment] = Field(default_factory=list)
-    card3b: Card3bAnswer | None = None
     reroutes: int = 0
     version_vector: dict = Field(default_factory=dict)
 

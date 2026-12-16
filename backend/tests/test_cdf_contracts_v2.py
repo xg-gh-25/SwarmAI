@@ -16,10 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from core.ingestion import contracts_v2 as c
-from core.ingestion.contracts import CARD1_ADAPTER
 
-Q = {"atomic": True, "valuable": True, "self_contained": True, "durable": True,
-     "evidenced": True, "internally_consistent": True, "concise": True}
 
 
 def test_layer_is_a_function_of_type_only():
@@ -59,15 +56,6 @@ def test_event_needs_impact_or_outcome_and_link_needs_https():
         with pytest.raises(ValidationError):
             c.SOURCE_UNIT.validate_python({**link, "source_url": bad})
     c.SOURCE_UNIT.validate_python({**link, "source_url": "https://example.com/x"})
-
-
-def _cognition_answers():
-    common = {"content_form": "rule", "type": "guideline", "applicability": "a", "claims": ["c"], "quality": Q}
-    yield CARD1_ADAPTER.validate_python({**common, "shape": "UserCross", "user_kind": "preference"})
-    yield CARD1_ADAPTER.validate_python({**common, "shape": "Agent", "agent_kind": "correction"})
-    yield CARD1_ADAPTER.validate_python({**common, "shape": "WorldCrossGlobal", "global_relevance": True})
-    for shape in ("ProjectSingle", "UserSingle", "WorldSingle"):
-        yield CARD1_ADAPTER.validate_python({**common, "shape": shape, "project": "SwarmAI", "topic": "lesson"})
 
 
 def test_reference_folders_learned_library_notes_only():
