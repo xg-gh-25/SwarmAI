@@ -244,3 +244,8 @@ f7522951dc12f7f4  # the same tuple, the second internal skill name
 17d3bbc461d9e2de  # backend/tests/attention_text_cases.py (commit 0677f8ab9): a made-up landing tip (abcdef123456789) in a test case, replaced in a later commit
 8bd209876cf21209  # backend/tests/attention_text_cases.py (commit 0677f8ab9): a made-up delivery tip (abcdef1234567) in a test case, replaced in a later commit
 f030adb947cb7e93  # 3338f1623 .swarmai/features/specs/overlays-fit-window-wmag.spec.ts:21: a made-up base64 of English words as unbreakable test text, no secret (replaced with plain letters in the next commit)
+e1ebc21211ec2d0b  # c9ca99a3b backend/core/credential_patterns.py: a comment's example quoted value showing what the redactor masks, no secret
+87b29748e191854d  # c9ca99a3b backend/tests/test_memory_guard.py: a made-up password the redaction test feeds in, no secret (later built at run time in 3bbb993f4)
+7c67a3d669a8665e  # c9ca99a3b backend/tests/test_memory_guard.py: the second made-up password of the same redaction test, no secret
+d26e904529edc332  # 79053b9a1 backend/core/credential_patterns.py: a comment's example of a key and value that are the same word, no secret
+61a012f80d038641  # 79053b9a1 commit message: the same same-word key and value example in the fix's description, no secret
