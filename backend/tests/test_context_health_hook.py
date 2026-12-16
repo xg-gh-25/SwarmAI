@@ -379,16 +379,6 @@ class TestDailyGate:
             assert mock_deep.call_count == 2
 
 
-# --------------------------------------------------------------------------
-# DDD staleness
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
-# Auto-cultivation
-# --------------------------------------------------------------------------
-
-
 class TestRecallDegradationReader:
     """run_e9861490: the recall/DDD-inject degradation counters were WRITE-ONLY.
     This wires + verifies the READ side (getters + _deep_check finding)."""

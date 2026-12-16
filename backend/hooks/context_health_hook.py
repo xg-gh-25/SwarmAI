@@ -698,20 +698,6 @@ class ContextHealthHook:
         # 2. Git health
         findings += self._check_git_health(root, ws_path)
 
-        # 3. DDD Cultivation — event-driven: a SESSION_CLOSE event reaches the
-        #    channels subscribed to it through the cultivation dispatcher (started
-        #    by the lifecycle manager).
-        try:
-            from core.cultivation_dispatcher import EventType, emit_cultivation_event_threadsafe
-            emit_cultivation_event_threadsafe(
-                EventType.SESSION_CLOSE,
-                source="context_health_hook",
-                payload={"trigger": "deep_check"},
-                priority=2,
-            )
-        except Exception as exc:
-            logger.warning("context_health: DDD cultivation event not sent (non-blocking): %s", exc)
-
         # 3h. Adversarial meta-monitoring — record degradation in the findings
         try:
             from core.adversarial_meta import check_adversarial_health

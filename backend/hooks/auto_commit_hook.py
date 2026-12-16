@@ -339,22 +339,8 @@ class WorkspaceAutoCommitHook:
                     commit_result.returncode, err.decode("utf-8", "replace").strip(),
                 )
 
-            # 5b. Emit GIT_COMMIT event for DDD cultivation v2
             if commit_result.returncode == 0:
-                try:
-                    from core.cultivation_dispatcher import (
-                        EventType, emit_cultivation_event_threadsafe,
-                    )
-                    emit_cultivation_event_threadsafe(
-                        EventType.GIT_COMMIT,
-                        source="auto_commit_hook",
-                        payload={"files": changed_files, "message": message},
-                        priority=2,
-                    )
-                except Exception:
-                    pass  # Non-blocking: cultivation emit failure never breaks commit
-
-                # 5c. Emit git_commit event for job scheduler (code_intel reindex)
+                # 5b. Emit git_commit event for job scheduler (code_intel reindex)
                 # Uses emit_event_atomic to avoid race condition: hook loading
                 # stale state would overwrite scheduler's successful job updates.
                 try:

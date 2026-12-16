@@ -553,7 +553,6 @@ See `Projects/SwarmAI/2-understanding/TECH.md` → "Output Format Protocol" for 
 <!-- CAPABILITIES_START -->
 | Engine | Path | What It Does |
 |--------|------|-------------|
-| DDD Cultivation Engine (event-driven v2) | `backend/core/cultivation_dispatcher.py` | Event-driven DDD maintenance — queued events (git commit, 30-minute timer) run the orchestrator's DDD staleness channel; DDD knowledge itself is written by CDF (core/ingestion/) |
 | Autonomous Pipeline (staged runs) | `backend/skills/s_autonomous-pipeline/INSTRUCTIONS.md` | Profile-driven runs (full: EVALUATE→THINK→PLAN→BUILD→REVIEW→TEST→DELIVER→REFLECT) with expert review gates |
 | Pollinate Content Engine | `backend/skills/s_pollinate/INSTRUCTIONS.md` | Content creator for work that gets revised: HTML decks (PDF/PPTX export), posters, long images, reports, platform copy |
 | Code Intelligence (AST graph) | `backend/core/code_intel/__init__.py` | Deterministic graph traversal for code context retrieval |

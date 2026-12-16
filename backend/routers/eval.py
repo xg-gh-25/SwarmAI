@@ -321,8 +321,8 @@ async def get_context_health_lite():
     tab + load rail), a governance-pending count (Approve) and the north star readings
     (``core.north_star.measures_for_ui``: read from its snapshot file, no database).
     It deliberately does NOT run the
-    heavy read ops the full endpoint does (_ch_ddd_staleness,
-    _build_learning_dashboard) — those stay on GET /context-health, which has no
+    heavy read op the full endpoint does (_build_learning_dashboard) — it stays on
+    GET /context-health, which has no
     UI reader since the Eval overlay dropped its Context Health tab. (The old read_refresh_log op was removed with
     the auto_refresh module, run_781ffbd9.)
 
@@ -369,8 +369,10 @@ async def get_context_health_lite():
 async def get_context_health():
     """Read-only context freshness report for the Eval dashboard.
 
-    Returns recent auto-refresh activity (Layer 1 applied fixes) +
-    DDD staleness signals.
+    Returns the learning dashboard and the token block. ``refresh_log``,
+    ``staleness`` and ``weeks_available`` stay in the payload, always empty, for any
+    client that still reads them (the auto-refresh module and the DDD-by-age staleness
+    channel are gone: nothing leaves a Brain on a timer).
     """
     from pathlib import Path
     from config import get_swarmws
@@ -388,18 +390,6 @@ async def get_context_health():
     # deleted (zero output in production, superseded by R30#4). The refresh_log /
     # weeks_available keys stay in the payload (default [] / 0 above) for any
     # client that still reads them.
-
-    # 2. DDD staleness signals
-    try:
-        from core.ddd_orchestrator import DddCultivationOrchestrator
-        orch = DddCultivationOrchestrator()
-        staleness_findings = orch._ch_ddd_staleness(root, ws_path)
-        result["staleness"] = [
-            _parse_staleness_finding(f) for f in staleness_findings
-            if f.startswith("DDD-STALE:")
-        ]
-    except Exception as exc:
-        logger.debug("context-health: staleness check failed: %s", exc)
 
     # 4. Learning Dashboard — knowledge growth metrics (source:auto|manual)
     try:
@@ -689,23 +679,6 @@ async def get_report(filename: str):
     from routers.workspace_api import _SANDBOX_CSP
     return HTMLResponse(content=content, headers={
         "Content-Security-Policy": _SANDBOX_CSP, "X-Content-Type-Options": "nosniff"})
-
-
-def _parse_staleness_finding(finding: str) -> dict:
-    """Parse 'DDD-STALE: Project/Doc (Xd old, Y recent commits)' into dict."""
-    import re
-    m = re.match(
-        r"DDD-STALE:\s*([\w-]+)/([\w-]+\.md)\s*\((\d+)d old,\s*(\d+) recent commits?\)",
-        finding,
-    )
-    if m:
-        return {
-            "project": m.group(1),
-            "doc": m.group(2),
-            "days_stale": int(m.group(3)),
-            "recent_commits": int(m.group(4)),
-        }
-    return {"raw": finding}
 
 
 # --- v3 Phase 3: Governance proposal review ---

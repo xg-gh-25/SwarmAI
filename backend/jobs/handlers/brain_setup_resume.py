@@ -35,23 +35,11 @@ def next_resume(projects_dir: Path, now: Optional[float] = None) -> Optional[dic
 
 
 def _daemon_loop() -> Optional[asyncio.AbstractEventLoop]:
-    """The daemon's running event loop, or None outside the daemon. The lifecycle manager
-    binds it on the cultivation dispatcher when the daemon starts (the loop the
-    thread-safe emitters reach, ``core.cultivation_dispatcher``). None as well when this
-    thread IS that loop's thread: waiting on it from there would deadlock."""
-    try:
-        from core.cultivation_dispatcher import get_dispatcher
-        loop = get_dispatcher().loop
-    except Exception:  # noqa: BLE001 — no dispatcher: not inside the daemon
-        return None
-    if loop is None or loop.is_closed() or not loop.is_running():
-        return None
-    try:
-        if asyncio.get_running_loop() is loop:
-            return None
-    except RuntimeError:
-        pass  # a worker thread: no loop of its own, as expected
-    return loop
+    """The daemon's running event loop, or None outside the daemon (the lifecycle manager
+    records it when the daemon starts, ``core.ingestion.main_loop``). None as well when
+    this thread IS that loop's thread: waiting on it from there would deadlock."""
+    from core.ingestion.main_loop import usable_loop
+    return usable_loop()
 
 
 # The turns started here, kept referenced until they end (a bare task can be collected).

@@ -117,8 +117,3 @@ def test_unreadable_bindings_owns_nothing(projects, tmp_path):
     assert _detect("backend/skills/s_acme-x/SKILL.md", [name]) == (None, "no_signal")
 
 
-def test_orchestrator_has_no_name_rule():
-    """The name-to-prefix rule is gone from its old home."""
-    import core.ddd_orchestrator as orch
-    assert not hasattr(orch, "_BUSINESS_PROJECT_SUFFIXES")
-    assert not hasattr(orch, "_derive_skill_prefix")

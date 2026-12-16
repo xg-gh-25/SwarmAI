@@ -38,8 +38,8 @@ def daemon_loop(monkeypatch):
     loop = asyncio.new_event_loop()
     t = threading.Thread(target=loop.run_forever, daemon=True)
     t.start()
-    from core.cultivation_dispatcher import get_dispatcher
-    monkeypatch.setattr(get_dispatcher(), "loop", loop)
+    import core.ingestion.main_loop as main_loop
+    monkeypatch.setattr(main_loop, "_loop", loop)
     yield loop
     loop.call_soon_threadsafe(loop.stop)
     t.join(5)
@@ -92,9 +92,9 @@ def test_a_turn_that_fails_before_it_is_named_is_a_failure(daemon_loop, monkeypa
 
 
 def test_outside_the_daemon_nothing_starts_and_nothing_is_counted(tmp_path, monkeypatch, no_http):
-    from core.cultivation_dispatcher import get_dispatcher
+    import core.ingestion.main_loop as main_loop
     from core.ddd_setup_state import write_setup_state
-    monkeypatch.setattr(get_dispatcher(), "loop", None)
+    monkeypatch.setattr(main_loop, "_loop", None)
     router = _Router([{"sessionId": "s-x"}])
     _patch_router(monkeypatch, router)
     assert job.start_session("p") is None

@@ -6,10 +6,6 @@
 # the engine is included in the CAPABILITIES section.
 
 engines:
-  - name: "DDD Cultivation Engine (event-driven v2)"
-    path: "backend/core/cultivation_dispatcher.py"
-    description: "Event-driven DDD maintenance — queued events (git commit, 30-minute timer) run the orchestrator's DDD staleness channel; DDD knowledge itself is written by CDF (core/ingestion/)"
-
   - name: "Autonomous Pipeline (staged runs)"
     path: "backend/skills/s_autonomous-pipeline/INSTRUCTIONS.md"
     description: "Profile-driven runs (full: EVALUATE→THINK→PLAN→BUILD→REVIEW→TEST→DELIVER→REFLECT) with expert review gates"
