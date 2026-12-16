@@ -927,7 +927,8 @@ class CompactionGuard:
         Returns a human-readable summary of all tool calls recorded,
         grouped by tool name (sorted by count descending), with up to
         5 representative input_detail strings per group (truncated to
-        200 chars). Includes "CRITICAL: Do NOT re-run" instructions.
+        200 chars): what ran, not an instruction (re-running work after a
+        compaction is expected, and the turn continues on its own).
 
         Returns empty string if no tool records exist.
         """
@@ -969,13 +970,7 @@ class CompactionGuard:
 
                 lines.append("")
 
-            lines.extend([
-                "CRITICAL: Do NOT re-run the tools listed above.",
-                "If all work is complete, summarize results and STOP.",
-                "If work remains, describe what's left and ask the user for instruction.",
-                "DO NOT start new tool calls without user confirmation.",
-            ])
-            return "\n".join(lines)
+            return "\n".join(lines).rstrip("\n")
 
         except Exception:
             logger.exception("compaction_guard.work_summary failed")

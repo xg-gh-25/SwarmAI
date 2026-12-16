@@ -437,12 +437,13 @@ class TestWorkSummary:
         assert "Read: ×1" in summary
         assert "3 total calls" in summary
 
-    def test_contains_critical_instructions(self):
+    def test_states_what_ran_and_gives_no_stop_instruction(self):
         guard = CompactionGuard()
         guard.record_tool_call("Bash", {"command": "pytest"})
         summary = guard.work_summary()
-        assert "CRITICAL" in summary
-        assert "Do NOT re-run" in summary
+        assert "Bash: ×1" in summary
+        for word in ("CRITICAL", "Do NOT", "ask the user", "STOP"):
+            assert word not in summary
 
     def test_sorted_by_count_descending(self):
         guard = CompactionGuard()
