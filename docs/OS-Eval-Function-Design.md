@@ -220,8 +220,8 @@ never leaked).
 
 ### Tier lifecycle
 `draft` (auto-seeded / harvested, unratified) → `active` (human-ratified, runs
-every cycle, P1-alerts on fail) → `stable` (10+ consecutive passes → monthly
-cadence, `promote_stable_cases`) → `archived` (underlying rule/code removed).
+every cycle, P1-alerts on fail) → `stable` (set by the person, never by a pass
+count → monthly cadence) → `archived` (underlying rule/code removed).
 
 ---
 
@@ -397,7 +397,7 @@ diverge, reconcile both against code.
 allowlist-projected) · `/eval/runs/{id}` · `/eval/session-quality[/drafts]` ·
 `/eval/context-health` · `/eval/governance/pending` · `/eval/reports[/{file}]`.
 Mutations: case CRUD, `/eval/run`, `/eval/run-cases`, `/eval/canary`,
-`/eval/promote-stable`, `/eval/governance/decision`.
+`/eval/governance/decision`.
 
 ---
 

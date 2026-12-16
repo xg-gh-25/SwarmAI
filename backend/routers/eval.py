@@ -294,14 +294,6 @@ async def run_specific_cases(req: TriggerRunRequest):
         raise HTTPException(status_code=409, detail=str(e))
 
 
-@router.post("/promote-stable")
-async def promote_stable_cases():
-    """Promote cases with 10+ consecutive passes to stable tier."""
-    svc = get_eval_service()
-    promoted = svc.promote_stable_cases()
-    return {"status": "ok", "promoted": promoted, "count": len(promoted)}
-
-
 @router.post("/reload")
 async def reload_eval_data():
     """Reload golden set + history from disk."""
