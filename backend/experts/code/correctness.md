@@ -95,6 +95,7 @@ Modifiers: +3 concrete failure demo, +2 reachable from user action, -4 test file
 - Operational: a background task, job or hook started here is stopped, bounded by a timeout, and logs its failure.
 - Performance: no IO, subprocess or query inside a loop over an unbounded collection; nothing O(n²) on a list that grows per session.
 - Spec: every acceptance criterion of the requirement is actually implemented, not only tested.
+- Person steps: every step the change or design puts before the person (a setting or switch to fill, an approval or confirm button, a Needs You item, a manual click, "you run X") names which of four reasons makes it theirs: an intent only they know; an irreversible or off-machine act; their data or privacy reaching others; their sign-in, account or money. A step with none of these is a finding: the agent or the product should do it. HIGH when the requirement asks for the flow to run by itself.
 - Validation report: the commands it lists can see this change. A behaviour the change adds or alters has a test that runs it and would fail without the change; a report that ran only unrelated tests, or reports a test as passing that was never run, is a finding.
 
 ### Severity
