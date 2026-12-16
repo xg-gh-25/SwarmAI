@@ -87,30 +87,27 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
       // Verify FIRST with the attempted (not-yet-persisted) config, and persist
       // ONLY after a successful verify. A failed verify must leave config
       // untouched (otherwise a wrong region/method silently persists).
-      const configUpdate: Record<string, unknown> = {
+      const verifyConfig: Record<string, unknown> = {
         aws_region: region,
         // Always send the selected method so the backend's method-aware
         // verify-error remediation resolves the REAL method (not None →
         // generic fallback that loses the `aws sso login` hint). F1b.
         auth_method: method,
       };
-      if (method === 'ada') {
-        configUpdate.ada_account = adaAccount;
-        configUpdate.ada_role = adaRole;
-      }
       // For Bedrock API Key, also pass the bearer token so the backend
       // temp-injects AWS_BEARER_TOKEN_BEDROCK to verify a not-yet-persisted token.
       if (method === 'bedrock_api_key' && bearerToken.trim()) {
-        configUpdate.aws_bearer_token_bedrock = bearerToken.trim();
+        verifyConfig.aws_bearer_token_bedrock = bearerToken.trim();
       }
 
-      const result = await systemService.verifyAuth(configUpdate);
+      const result = await systemService.verifyAuth(verifyConfig);
       setVerifyResult(result);
       setVerifyState(result.success ? 'success' : 'error');
 
       if (result.success) {
         // Persist the token via the dedicated secret endpoint (NOT settings —
-        // secrets are stripped there). Then persist non-secret config + method.
+        // secrets are stripped there). Then persist the region, and the method through
+        // its own checked route (it re-derives the SwarmAI account).
         if (method === 'bedrock_api_key' && bearerToken.trim()) {
           await systemService.persistBearerToken(bearerToken.trim());
           setBearerToken('');  // don't keep the secret in component memory after persist

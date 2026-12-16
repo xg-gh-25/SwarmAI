@@ -245,5 +245,8 @@ describe('AuthConfigPanel — AC5 verify then persist', () => {
     await act(async () => { fireEvent.click(screen.getByText('Verify Connection').closest('button')!); });
     await waitFor(() => expect(mockUpdateAPIConfiguration).toHaveBeenCalled());
     expect(mockVerifyAuth).toHaveBeenCalledWith(expect.objectContaining({ auth_method: 'sso' }));
+    // only the region goes through the settings route; the method goes through its own
+    const persisted = mockUpdateAPIConfiguration.mock.calls[0][0] as Record<string, unknown>;
+    expect(Object.keys(persisted)).toEqual(['aws_region']);
   });
 });

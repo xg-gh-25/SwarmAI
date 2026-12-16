@@ -403,7 +403,9 @@ describe('ConnectAccount: chat only', () => {
     await waitFor(() => expect(onChatOnly).toHaveBeenCalled());
     expect(sys.verifyAuth).toHaveBeenCalledWith(expect.objectContaining({ aws_bearer_token_bedrock: 'br-key', auth_method: 'bedrock_api_key' }));
     expect(sys.persistBearerToken).toHaveBeenCalledWith('br-key');
-    expect(JSON.stringify(mockUpdateConfig.mock.calls)).not.toContain('br-key');
+    // the key form writes nothing through the settings route: the method goes through
+    // its checked route, the region stays the region editor's
+    expect(mockUpdateConfig).not.toHaveBeenCalled();
     expect(sys.setAuthMethod).toHaveBeenCalledWith('bedrock_api_key', 'internal');
   });
 });

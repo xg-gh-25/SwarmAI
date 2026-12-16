@@ -26,7 +26,6 @@ import {
   type DetectResult, type DetectRow, type SsoAccount, type SsoStarted, type VerifyRowResult,
 } from '../../services/awsAccount';
 import { systemService } from '../../services/system';
-import { settingsService } from '../../services/settings';
 import { openExternal } from '../../utils/openExternal';
 import { copyToClipboard } from '../../utils/clipboard';
 import { isDesktop } from '../../services/tauri';
@@ -944,7 +943,6 @@ export function BedrockKeyForm({ region, context, onDone, compact = false }: {
       }
       await systemService.persistBearerToken(key.trim());
       setKey('');
-      await settingsService.updateAPIConfiguration(update);
       await systemService.setAuthMethod('bedrock_api_key', context);
       onDone();
     } catch (e) {

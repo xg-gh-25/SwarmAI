@@ -420,7 +420,8 @@ async def set_auth_method(req: SetAuthMethodRequest):
     """Persist the chosen auth method (+ optional deployment_context).
 
     Non-secret. Lets error remediation (CredentialBanner / spawn pre-flight) be
-    method-aware — use_bedrock alone can't distinguish ada from sso.
+    method-aware (ada and sso are both Bedrock). The only writer of ``auth_method``
+    and ``deployment_context``: PUT /api/settings does not take them.
     """
     if req.method not in _VALID_AUTH_METHODS:
         from fastapi import HTTPException
