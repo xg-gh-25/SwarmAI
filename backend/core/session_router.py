@@ -1994,7 +1994,7 @@ def _inject_ddd_for_active_project(
             if not text and base is not None and sec == "(whole file)":
                 try:
                     from core import ddd_corpus     # the knowledge leg just read it
-                    text = ddd_corpus.read_text(base, base / doc)[:65536]
+                    text = ddd_corpus.read_text(base, base / doc)
                 except OSError:
                     text = ""
             if _coverage(f"{sec}\n{text}", terms) >= need:
