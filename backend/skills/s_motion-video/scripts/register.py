@@ -23,7 +23,7 @@ Where work.py is looked for, in order (the first that exists is run; nothing fro
   2. the built-in skills of the SwarmAI backend running this script: the packaged program's own, the backend on
      this interpreter's import path (what `"$SWARM_BACKEND_BIN" py` puts there), or the backend of
      $SWARM_BACKEND_BIN
-  3. $SWARM_WORKSPACE/.claude/skills/s_pollinate (SwarmAI's copy of the skills in the workspace)
+  3. <workspace>/.claude/skills/s_pollinate (SwarmAI's copy of the skills in the workspace)
 None found: exit 2 with one line naming the places.
 
 Running it again on a registered project (one with a work.json) says so and changes nothing (exit 0).
