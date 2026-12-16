@@ -219,7 +219,7 @@ def _card(bot_id: str, checking: frozenset = frozenset(),
     draft = drafts.is_draft(ws, bot_id)
     try:
         proposals: Optional[list] = [p.get("id") for p in _waiting_from(
-            bot_id, got["asked"], {e.get("escalation") for e in summary["open_escalations"]})]
+            bot_id, got["asked"], summary["open_escalations"])]
     except Exception as exc:  # noqa: BLE001 — unreadable: the count is unknown, not smaller
         logger.info("bots: the proposals of %s cannot be read (%s)", bot_id, type(exc).__name__)
         proposals = None
@@ -422,7 +422,7 @@ def _waiting_proposals(bot_id: str, records: Optional[list[dict]] = None,
     from core.bots import ledger
     records = ledger.read_ledger(bot_id) if records is None else records
     summary = ledger.summary(bot_id, records) if summary is None else summary
-    return _waiting_from(bot_id, _asked(records), {e.get("escalation") for e in summary["open_escalations"]})
+    return _waiting_from(bot_id, _asked(records), summary["open_escalations"])
 
 
 def _asked(records: list[dict]) -> dict[str, frozenset]:
@@ -434,16 +434,28 @@ def _asked(records: list[dict]) -> dict[str, frozenset]:
     return {k: frozenset(v) for k, v in asked.items()}
 
 
-def _waiting_from(bot_id: str, asked: dict, still_open: set) -> list[dict]:
-    """``_waiting_proposals`` from *asked* (``_asked``) and the open escalation ids."""
-    from core.bots import store
-    out = []
-    for p in store.list_proposals(bot_id):
+def _waiting_from(bot_id: str, asked: dict, open_escalations: list[dict]) -> list[dict]:
+    """``_waiting_proposals`` from *asked* (``_asked``) and the open escalations: of the
+    proposals about one thread (``ledger.escalation_subject`` ``sop:<thread>``, an older
+    version's rewordings) only the newest waits, as Accept or Decline of it closes them all
+    (``executor.close_escalations_for_proposal``)."""
+    from core.bots import ledger, store
+    still_open = {e.get("escalation") for e in open_escalations}
+    thread_of = {}
+    for e in open_escalations:
+        subject = ledger.escalation_subject(e)
+        if e.get("proposal") and subject.startswith("sop:") and not subject.startswith("sop::"):
+            thread_of[e["proposal"]] = subject
+    out: list[dict] = []
+    for p in store.list_proposals(bot_id):      # oldest first
         if p.get("declined_at"):
             continue
         escalations = asked.get(p.get("id"))
         if escalations and not escalations & still_open:
             continue
+        subject = thread_of.get(p.get("id"))
+        if subject:
+            out = [q for q in out if thread_of.get(q.get("id")) != subject]
         out.append(p)
     return out
 
@@ -541,9 +553,11 @@ def _detail(bot_id: str, checking: frozenset = frozenset(), ready: frozenset = f
         "current": _current(ws, bot_id, defn.measures),
         "watch": store.get_watch(bot_id),
         "report": weekly_report(bot_id, definition_measures=tuple(defn.measures)),
-        "summary": {k: summary[k] for k in ("last_wakes", "measures", "last_measures",
-                                            "failure_streak", "open_items",
-                                            "open_escalations")},
+        "summary": {**{k: summary[k] for k in ("last_wakes", "measures", "last_measures",
+                                               "failure_streak", "open_items")},
+                    # one row per thing asked (ledger.escalation_subject), as the card
+                    # counts: Done on it closes every open one of its subject
+                    "open_escalations": ledger.one_per_subject(summary["open_escalations"])},
         # what the person promised and what they wait for (core.bots.loops), oldest first
         "open_loops": loops.open_loops(bot_id),
         # shown whole: the person reads what the Bot proposes before accepting it; only

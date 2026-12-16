@@ -55,8 +55,10 @@ Every record: ``{"v": 1, "at": ISO time, "bot": id, "kind": ...}`` and, by kind:
   proposal recorded since escalations are keyed on what they are about) /
   ``escalation_closed`` ``{escalation, why}`` — something only the person can decide.
   ``escalation_subject`` says what one is about: the same subject is one ask, whatever
-  its id (an older ledger's id hashed the model's wording too). An older version's reply-class proposal (an escalation with
-  ``auto_class``) is never open: nothing can approve it any more (``_open_escalations``);
+  its id (an older ledger's id hashed the model's wording too). Two kinds an older version
+  recorded are never open, since nothing can act on them any more (``_open_escalations``):
+  a reply-class proposal (an escalation with ``auto_class``) and a Bot policy change (a
+  ``policy-change-request`` with no ``proposal``: the Bot policy it asked to change is gone);
 - ``review`` — one revision of one change a review Bot took up (core/bots/review):
   ``{thread, key, revision, stage}`` with ``stage`` ``drafted`` (the refs of the drafts just
   written, before anything else), ``publishing`` (an older version's, written right before
@@ -404,23 +406,50 @@ def _open_items(records: list[dict]) -> list[dict]:
 
 def escalation_subject(record: dict) -> str:
     """What an escalation record is about, for "already asked" and for counting: an ask the
-    person alone can decide about a thread is ``decide:<thread>``; an SOP proposal is
-    ``sop:<thread>:<text sha>``; anything else (an ask about no thread, an older SOP proposal
-    without ``text_sha``) is its own id, so two different asks are never one. Pure."""
+    person alone can decide about a thread is ``decide:<thread>``; an SOP proposal about a
+    thread is ``sop:<thread>`` whatever its text (the model rewords it every wake: one thread,
+    one proposal), one about no thread ``sop::<text sha>``; anything else (an ask about no
+    thread, an older SOP proposal about no thread and without ``text_sha``) is its own id, so
+    two different asks are never one. Pure."""
     asks = str(record.get("asks") or "")
     thread = record.get("thread")
-    if asks == "only-person-can-decide" and isinstance(thread, str) and thread:
+    has_thread = isinstance(thread, str) and bool(thread)
+    if asks == "only-person-can-decide" and has_thread:
         return f"decide:{thread}"
-    if asks in ("sop-change-request", "policy-change-request") and record.get("text_sha"):
-        return f"sop:{thread or ''}:{record['text_sha']}"
+    if asks in ("sop-change-request", "policy-change-request"):
+        if has_thread:
+            return f"sop:{thread}"
+        if record.get("text_sha"):
+            return f"sop::{record['text_sha']}"
     return f"id:{record.get('escalation')}"
+
+
+def one_per_subject(escalations: list[dict]) -> list[dict]:
+    """*escalations* with one record per ``escalation_subject``, the newest (the last in
+    ledger order), in the order of each subject's first record: what the Bot page lists, as
+    the card counts. Pure."""
+    newest: dict[str, dict] = {}
+    for e in escalations:
+        subject = escalation_subject(e)
+        if subject in newest:
+            del newest[subject]
+        newest[subject] = e
+    order = list(dict.fromkeys(escalation_subject(e) for e in escalations))
+    return [newest[s] for s in order]
+
+
+def _never_open(record: dict) -> bool:
+    """An escalation an older version recorded that nothing can act on any more (module
+    docstring): a reply-class proposal, or a Bot policy change (no SOP text to accept)."""
+    return "auto_class" in record or (
+        record.get("asks") == "policy-change-request" and not record.get("proposal"))
 
 
 def _open_escalations(records: list[dict]) -> list[dict]:
     opened: dict[str, dict] = {}
     for r in records:
         if r["kind"] == "escalation" and isinstance(r.get("escalation"), str) \
-                and "auto_class" not in r:      # an older version's reply-class proposal
+                and not _never_open(r):
             opened[r["escalation"]] = r
         elif r["kind"] == "escalation_closed":
             opened.pop(str(r.get("escalation")), None)

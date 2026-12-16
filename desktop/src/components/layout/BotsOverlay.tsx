@@ -5,8 +5,9 @@
  * One level of navigation (design 2026-12-01-bots-entry §5A): the left list. The chosen
  * Bot unfolds its pages there, the others stay one row: 工作 (4, 6, 3: what waits for me
  * first; the default) · 周报 (2) · 设置 (1, 5 and the rarely changed setup). The Inbox
- * Bot's pages are its Inbox lanes (等你回复 · 需要知道 · 没闭环 · 已发 · 趋势, InboxContent's
- * `lane`), after 等你决定 while something waits, then 周报 · 设置; each with its count. The
+ * Bot's pages are its Inbox lanes (等你回复 first, the page it opens on · 需要知道 · 没闭环 ·
+ * 已发 · 趋势, InboxContent's `lane`), then 等你决定 while something waits, then 周报 · 设置;
+ * each with its count. The
  * page has no tabs; the overlay header shows where you are (`Bots › Bot › page`,
  * overlayCrumbs). Which page a Need You row's tab means: `resolvePage`.
  * 1. Is it working, or does it need me? — a status line only when it is not simply
@@ -237,23 +238,25 @@ const PANEL_BODY = 'flex flex-col gap-7 max-w-3xl';
 const WIDE_BODY = 'flex flex-col gap-7 max-w-[1400px]';
 
 /** A Bot's pages, chosen in the left list (design 2026-12-01-bots-entry §5A): the Inbox
- *  Bot's are its lanes (and 等你决定 while something waits), every other Bot's is 工作;
- *  both have 周报 and 设置. */
+ *  Bot's are its lanes (and 等你决定 after them while something waits: what the Bot asks
+ *  about itself, never the Inbox's first page), every other Bot's is 工作; both have 周报
+ *  and 设置. */
 export type BotPageKey = 'decide' | InboxLane | 'work' | 'report' | 'settings';
 /** The Inbox's lanes in the order the left list shows them (趋势 last: not messages to
  *  handle). */
 const INBOX_LANES: InboxLane[] = ['reply', 'aware', 'loops', 'sent', 'trend'];
 const isLane = (p: BotPageKey): p is InboxLane => (INBOX_LANES as string[]).includes(p);
 
-/** The page *page* means for this Bot: 'work' (a Need You row, or a Bot's default) is
- *  等你决定 on the Inbox Bot while something waits, else 等你回复; a lane on another Bot
- *  is its 工作; 等你决定 with nothing waiting is 等你回复. A changed Bot with no page
- *  chosen opens on 设置; a page the person chose is kept. */
+/** The page *page* means for this Bot: 'work' (an opener's page, or a Bot's default) is
+ *  等你回复 on the Inbox Bot, whatever waits (等你决定 is opened from the left list, its
+ *  count beside it); a lane on another Bot is its 工作; 等你决定 with nothing waiting is
+ *  等你回复. A changed Bot with no page chosen opens on 设置; a page the person chose is
+ *  kept. */
 export function resolvePage(page: BotPageKey | undefined, isInbox: boolean, waiting: number,
                             status?: BotCard['status']): BotPageKey {
   const p = page ?? (status === 'changed' ? 'settings' : 'work');
   if (!isInbox) return isLane(p) || p === 'decide' ? 'work' : p;
-  if (p === 'work' || p === 'decide') return waiting > 0 ? 'decide' : 'reply';
+  if (p === 'work' || (p === 'decide' && waiting === 0)) return 'reply';
   return p;
 }
 
@@ -667,8 +670,9 @@ export function BotsContent({ close, onDispatch, target }: BotsContentProps) {
     if (draftCard || !card) return null;
     const waiting = detail ? waitingOf(detail) : 0;
     if (isInbox) {
-      return [...(waiting > 0 ? [{ key: 'decide' as const, count: waiting, alert: true }] : []),
-        ...INBOX_LANES.map((l) => ({ key: l, ...laneCount(l) })), { key: 'report' }, { key: 'settings' }];
+      return [...INBOX_LANES.map((l) => ({ key: l, ...laneCount(l) })),
+        ...(waiting > 0 ? [{ key: 'decide' as const, count: waiting, alert: true }] : []),
+        { key: 'report' }, { key: 'settings' }];
     }
     return [{ key: 'work', count: waiting, alert: true }, { key: 'report' }, { key: 'settings' }];
   };

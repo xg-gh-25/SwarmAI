@@ -93,18 +93,22 @@ const pagesOf = (bot: string) => within(screen.getByTestId(`bots-pages-${bot}`))
 const current = (key: string) => screen.getByTestId(`bots-page-${key}`).getAttribute('aria-current');
 
 describe('the Inbox Bot’s pages are its lanes, in the left list (§5A)', () => {
-  it('opens on the Inbox Bot, listed first: 等你决定 while something waits, its lanes, 周报 and 设置', async () => {
+  it('opens on the Inbox Bot, listed first, on 等你回复: its lanes, 等你决定 after them while something waits, 周报 and 设置', async () => {
     bots.list.mockResolvedValue([card(OTHER), card(INBOX_BOT)]);
     bots.detail.mockImplementation(async (id) => (id === 'inbox' ? INBOX_BOT : OTHER));
     renderBots();
     const page = await screen.findByTestId('bot-page-inbox');
     expect(listed()).toEqual(['bots-item-inbox', 'bots-item-mail-bot', 'bots-item-add', 'bots-item-inputs']);
-    expect(pagesOf('inbox')).toEqual(['bots-page-decide', 'bots-page-reply', 'bots-page-aware', 'bots-page-loops',
-      'bots-page-sent', 'bots-page-trend', 'bots-page-report', 'bots-page-settings']);
+    expect(pagesOf('inbox')).toEqual(['bots-page-reply', 'bots-page-aware', 'bots-page-loops',
+      'bots-page-sent', 'bots-page-trend', 'bots-page-decide', 'bots-page-report', 'bots-page-settings']);
     // the other Bot is folded: its pages are not listed
     expect(screen.queryByTestId('bots-pages-mail-bot')).toBeNull();
-    expect(current('decide')).toBe('page');
-    expect(within(page).getByTestId('bot-panel-decide').textContent).toContain('Acme asks for a discount');
+    // something waits, and still the Inbox opens on 等你回复: 等你决定 is one click away
+    expect(current('reply')).toBe('page');
+    expect(within(page).queryByTestId('bot-panel-decide')).toBeNull();
+    fireEvent.click(screen.getByTestId('bots-page-decide'));
+    expect(await within(await screen.findByTestId('bot-page-inbox')).findByTestId('bot-panel-decide'))
+      .toHaveProperty('textContent', expect.stringContaining('Acme asks for a discount'));
     // the counts beside the lanes: the Inbox's counts and the Bot's open loops
     expect(await screen.findByTestId('bots-page-reply-count')).toHaveProperty('textContent', '1');
     expect(screen.getByTestId('bots-page-loops-count').textContent).toBe('2');
@@ -202,11 +206,11 @@ describe('the Inbox Bot’s pages are its lanes, in the left list (§5A)', () =>
     </OverlayCrumbsContext.Provider></QueryClientProvider>);
     await screen.findByTestId('bot-page-inbox');
     const labels = () => crumbs?.map((c) => c.label);
-    await waitFor(() => expect(labels()).toEqual(['Inbox Bot', 'For you to decide']));
+    await waitFor(() => expect(labels()).toEqual(['Inbox Bot', 'Waiting on you']));
     fireEvent.click(screen.getByTestId('bots-page-report'));
     await waitFor(() => expect(labels()).toEqual(['Inbox Bot', 'Weekly report']));
     act(() => crumbs![0].onClick!());                       // the Bot level: its default page
-    await waitFor(() => expect(labels()).toEqual(['Inbox Bot', 'For you to decide']));
+    await waitFor(() => expect(labels()).toEqual(['Inbox Bot', 'Waiting on you']));
     fireEvent.click(screen.getByTestId('bots-item-inputs'));
     await waitFor(() => expect(labels()).toEqual(['Sources']));
     fireEvent.click(screen.getByTestId('bots-item-add'));
@@ -236,12 +240,12 @@ describe('opened for one Bot (a Need You row)', () => {
     expect(current('settings')).toBe('page');
     expect(within(page).getByTestId('bot-panel-settings')).toBeTruthy();
     cleanup();
-    // the Inbox Bot's 工作 is what waits for you: 等你决定
+    // the Inbox Bot's 工作 is its first lane, 等你回复, even while something waits for a decision
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <BotsContent close={vi.fn()} target={{ bot: 'inbox', tab: 'work' }} />
     </QueryClientProvider>);
     await screen.findByTestId('bot-page-inbox');
-    expect(current('decide')).toBe('page');
+    expect(current('reply')).toBe('page');
     cleanup();
     bots.list.mockClear();
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

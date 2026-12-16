@@ -423,13 +423,17 @@ def test_old_stored_policy_loads_harmlessly(tmp_path, monkeypatch):
     ledger.append_record(BOT, "escalation", escalation="esc-class", asks="policy-change-request",
                          summary="send Priya's replies yourself",
                          auto_class={"id": "rc-1", "source": "s1", "counterpart": "u-priya"})
+    ledger.append_record(BOT, "escalation", escalation="esc-policy", asks="policy-change-request",
+                         summary="change the Bot's policy", proposal=None)
+    pid = store.add_proposal(BOT, "# SOP v2\n")
     ledger.append_record(BOT, "escalation", escalation="esc-sop", asks="policy-change-request",
-                         summary="a new SOP", proposal=None)
+                         summary="a new SOP", proposal=pid)
     ledger.append_record(BOT, "class_change", **{"class": "rc-1", "change": "approved", "by": "person"})
 
     assert record_hashes.changed(BOT) == []
     status = runner.bot_status(ws, BOT)
     assert status.state not in (runner.NOT_STARTED, runner.CHANGED, runner.PAUSED), status
+    # neither the reply class nor the policy change can be acted on any more: only the SOP
     assert [e["escalation"] for e in ledger.summary(BOT)["open_escalations"]] == ["esc-sop"]
     assert _wake(ws) == "done"
     assert _last_wake()["actions"][0]["verdict"] == actions.ALLOW and adapter.drafts

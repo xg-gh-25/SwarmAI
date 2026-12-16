@@ -33,8 +33,9 @@ The actions:
   hash of what it is about (the action and the thread; for an SOP proposal also the SOP
   text; for an ask about no thread its summary), never of the wake nor of the model's
   wording: asking again about a thread with an open escalation of the same subject
-  (``ledger.escalation_subject``, which an older ledger's open ones match too) is
-  "already waiting for the person".
+  (``ledger.escalation_subject``, which an older ledger's open ones match too; an SOP
+  proposal about a thread is one subject whatever its text) is "already waiting for the
+  person".
 
 Open loops (``core.bots.loops``) are written here too: ``run_loop_activity`` reads the
 person's own messages with the tool-less reader (``reader.read_own_messages``) and opens
@@ -594,11 +595,17 @@ def close_escalation(bot_id: str, escalation: str, why: str) -> bool:
 
 def close_escalations_for_proposal(bot_id: str, proposal: str, why: str = "accepted") -> int:
     """The person accepted (or declined, *why*) SOP proposal *proposal*: close the
-    escalations that asked for it, and only those (another pending proposal of the same text
-    keeps its own). Returns how many were closed."""
+    escalations that asked for it, and every other open one about the same thread
+    (``ledger.escalation_subject`` ``sop:<thread>``: an older version recorded a proposal per
+    rewording, and they are one decision). A proposal about no thread closes only its own
+    (another pending proposal of the same text keeps its own). Returns how many were
+    closed."""
+    open_ = ledger.summary(bot_id)["open_escalations"]
+    threads = {s for s in (ledger.escalation_subject(e) for e in open_ if e.get("proposal") == proposal)
+               if s.startswith("sop:") and not s.startswith("sop::")}
     n = 0
-    for e in ledger.summary(bot_id)["open_escalations"]:
-        if e.get("proposal") == proposal:
+    for e in open_:
+        if e.get("proposal") == proposal or ledger.escalation_subject(e) in threads:
             record(bot_id, "escalation_closed", escalation=e["escalation"], why=why)
             n += 1
     return n
