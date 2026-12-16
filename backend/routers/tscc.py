@@ -142,7 +142,7 @@ async def get_security_scan(session_id: str):
     # separately inside redact_credentials(). For a SCAN we must include it too,
     # or a prompt containing `password: hunter2` scores a false "A" (adversarial
     # finding, run_a5a101b9). Scan both; _SECRET_ASSIGN carries the secret value in
-    # group(1), so mask that group, never the whole `key=value` match.
+    # group 1 (quoted) or group 2, so take that group, never the whole `key=value` match.
     cred_matches: list[str] = []
     for pat in _CREDENTIAL_PATTERNS:
         cred_matches.extend(pat.findall(full_text))

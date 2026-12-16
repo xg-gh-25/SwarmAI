@@ -356,9 +356,11 @@ def redact_credentials(text: str) -> str:
 
     # Secret assignments: keep the key name, redact only the value (group 1).
     def _mask_assign(m: re.Match) -> str:
-        whole = m.group(0)
-        val = m.group(1) or m.group(2)
-        return whole.replace(val, _REDACTED, 1)
+        # by the value's own position: the same text may also occur in the key
+        # (``password = "password"``)
+        g = 1 if m.group(1) else 2
+        whole, s, e = m.group(0), m.start(g) - m.start(), m.end(g) - m.start()
+        return whole[:s] + _REDACTED + whole[e:]
 
     text = _SECRET_ASSIGN.sub(_mask_assign, text)
     # Basic auth on a curl / wget line: keep ``-u user:``, mask the password.

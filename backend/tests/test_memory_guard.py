@@ -98,6 +98,11 @@ class TestMemoryGuard:
             assert secret not in result.sanitized_content, content
             assert "[REDACTED]" in result.sanitized_content
 
+    def test_a_password_equal_to_its_key_is_redacted(self):
+        guard = self._make_guard()
+        out = guard.scan('password = "password"').sanitized_content
+        assert out == 'password = "[REDACTED]"'
+
     def test_a_base64_bearer_token_is_redacted_whole(self):
         guard = self._make_guard()
         out = guard.scan("Authorization: Bearer abcdefghijkl+mnop/qrstuvwxyz==").sanitized_content
