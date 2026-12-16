@@ -4422,20 +4422,17 @@ class SessionRouter:
     async def _confirm_steer(self, session_id: str, row_id: str, echo_at: str, outcome: str) -> None:
         from . import session_pending
         # The row must not stay in flight once read (H5): startup would queue it again
-        # and it would be sent twice. Retried with backoff (the DB layer already
-        # retries "database is locked"); a daemon dying inside this window is the
-        # accepted residual risk (design D2).
-        for attempt, delay in enumerate((0.0, 0.2, 0.5, 1.0, 2.0), 1):
-            if delay:
-                await asyncio.sleep(delay)
-            try:
-                if not await session_pending.confirm_steer(session_id, row_id, echo_at, outcome):
-                    logger.error("session_router.steer_confirm_no_row session_id=%s row=%s",
-                                 session_id, row_id)
-                return
-            except Exception as exc:  # noqa: BLE001
-                logger.error("session_router.steer_confirm_failed session_id=%s row=%s attempt=%d: %s",
-                             session_id, row_id, attempt, exc)
+        # and it would be sent twice. session_pending retries the transient lock/busy
+        # errors itself (_with_retry, busy_timeout); any other error is not cured by
+        # retrying here. A daemon dying inside this window is the accepted residual
+        # risk (design D2).
+        try:
+            if not await session_pending.confirm_steer(session_id, row_id, echo_at, outcome):
+                logger.error("session_router.steer_confirm_no_row session_id=%s row=%s",
+                             session_id, row_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("session_router.steer_confirm_failed session_id=%s row=%s: %s",
+                         session_id, row_id, exc)
 
     _STEER_TASKS: "set[asyncio.Task]" = set()
 
