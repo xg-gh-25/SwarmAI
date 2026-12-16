@@ -68,6 +68,6 @@ estimated with its language's default voice and a wider error, which the check s
 - [ ] `scripts/check.py` exits 0 for every scene
 - [ ] `scripts/defects.py` reports no flash; every freeze is fixed or explained
 - [ ] `review/loudness.json`: about -14 LUFS, true peak ≤ -1 dBTP, no narration gap > 1.5 s
-- [ ] contact sheets read against `references/craft-rubric.md`; defects fixed; rubric mean ≥ 0.75 with no zero
+- [ ] contact sheets read against `references/craft-rubric.md`; defects fixed
 - [ ] `out/<slug>.mp4` plays, and its length matches the storyboard within one frame
 - [ ] the project is registered as a Pollinate work under its title (`scripts/register.py`, done at the brief)

@@ -3,7 +3,6 @@
 
   register.py --new <slug> [--in-project <P>]   a new film's folder, made and printed (INSTRUCTIONS section 0)
   register.py --project P                       at the brief (INSTRUCTIONS section 2), or at delivery if it was not
-  register.py --project P --derived-from OLD    a new cut made from an earlier film (derive.py)
 
 A film is a Pollinate work, so a new one goes where Pollinate puts a new work: under the person's project
 (Projects/<P>/assets/<slug>/) when the film belongs to one, else Knowledge/Pollinate/<yyyy-mm-dd>-<slug>/, in the
@@ -179,7 +178,6 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Register a video project as a Pollinate work under its film's title "
                                              "(runs Pollinate's work.py adopt --kind video).")
     ap.add_argument("--project", help="the video project folder")
-    ap.add_argument("--derived-from", dest="derived_from", help="the earlier film's project this cut was made from")
     ap.add_argument("--new", metavar="SLUG", help="make a new film's folder where Pollinate puts a new work; print it")
     ap.add_argument("--in-project", dest="in_project", metavar="P",
                     help="with --new: the film belongs to the person's project P (Projects/<P>/assets/<slug>/)")
@@ -218,8 +216,6 @@ def main(argv=None):
         return 2
     # "--opt=value": a title that starts with '-' ("-40%") is still the option's value
     cmd = python_argv() + [work_py, "adopt", f"--dir={project}", "--kind=video", f"--title={title}"]
-    if a.derived_from:
-        cmd += [f"--derived-from={a.derived_from}"]
     print(f"registering {project} as a Pollinate video work titled '{title}' (from {source})", flush=True)
     try:
         r = subprocess.run(cmd, timeout=ADOPT_TIMEOUT_S)

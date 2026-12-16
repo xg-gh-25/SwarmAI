@@ -40,13 +40,6 @@ visual_elements:
   - "NO decorative elements — content IS the decoration"
   - "Coral accent only for CTAs and key emphasis"
 
-# ─── Divider Alternation ──────────────────────────────────
-dividers:
-  - type: hairline
-    spec: "0.5px full-width, rgba(0,0,0,0.06)"
-  - type: space
-    spec: "120px vertical spacing (no visible divider)"
-
 # ─── Card Variety ──────────────────────────────────────────
 card_styles:
   1: "White card — diffused shadow, 16px radius"

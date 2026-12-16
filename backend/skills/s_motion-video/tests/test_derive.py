@@ -86,7 +86,7 @@ def test_derive_copies_reused_scenes_and_marks_revoice(tmp_path, capsys):
         ("S01", "S02", "reused"), ("S02", "S01", "revoice"), ("S03", None, "new"), ("S04", "S03", "reused")]
     assert [d["id"] for d in rec["dropped"]] == ["S04"]
     assert "re-voice (narration changed): S02" in out and "write (new scenes): S03" in out
-    assert "dropped from the old film" in out and "S04 Delta" in out and "--derived-from" in out
+    assert "dropped from the old film" in out and "S04 Delta" in out
     # the old project is untouched
     assert load_sb(old) == osb
 

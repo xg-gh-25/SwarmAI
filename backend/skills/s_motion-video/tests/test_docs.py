@@ -51,9 +51,9 @@ def test_docs_describe_layer_rules_brief_and_revision():
     assert "scene-writer-brief.md" in section(ins, "6. All other scenes")
     rev = section(ins, "Revise or extend a film")
     for need in ("Never shorten the person's material silently", "ask before", "plan.json", "derive.py\" --from",
-                 "--derived-from", "tts.py", "film.py", "derive.py --carry", "check.py", "render.py"):
+                 'register.py" --project', "tts.py", "film.py", "derive.py --carry", "check.py", "render.py"):
         assert need in rev, need
-    order = [rev.index(x) for x in ("plan.json", "derive.py\" --from", "--derived-from", "tts.py", "derive.py --carry",
+    order = [rev.index(x) for x in ("plan.json", "derive.py\" --from", 'register.py" --project', "tts.py", "derive.py --carry",
                                     "Write the new scenes")]
     assert order == sorted(order), "the order of work"
 

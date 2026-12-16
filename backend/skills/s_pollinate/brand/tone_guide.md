@@ -1,6 +1,6 @@
 # Default Brand Voice Guide
 
-> The default voice for Pollinate scripts and posts. A user with their own voice guide sets
+> The default voice for Pollinate copy and posts. A user with their own voice guide sets
 > `voice.guide: <path>` in their brand file (`~/.swarm-ai/pollinate-brand.yaml`; path
 > relative to that file); read that guide instead of this one. The examples below are
 > illustrations of each trait, not topics to reuse.
@@ -17,35 +17,11 @@
 
 ## Platform-Specific Voice Adjustments
 
-### B站
-- **Tone:** Professional tech talk to a colleague. Occasional humor OK.
-- **Hook:** First 15s must grab attention. Question, contradiction, or surprising stat.
-- **Structure:** Section titles visible. Dense information. Respect viewer's time.
-- **Avoid:** "大家好我是XXX" openers. Pure filler. Clickbait without substance.
-- **CTA:** "一键三连" integrated naturally, not forced.
-
-### YouTube
-- **Tone:** Slightly more formal, international perspective.
-- **Focus:** Explaining Chinese AI ecosystem to global audience.
-- **Language:** English primary, Chinese terms with explanation.
-- **Structure:** SEO-aware titles. Chapters. Keyword-rich descriptions.
-
 ### 小红书
 - **Tone:** Punchy, visual-first. Each post is ONE insight.
 - **Title:** Max 20 chars. Emoji OK. Must be scroll-stopping.
 - **Structure:** Knowledge cards style. High contrast. Easy to screenshot.
 - **Avoid:** Long paragraphs. Academic tone. No emoji = no engagement.
-
-### 抖音
-- **Tone:** Most casual. Fast pace. One video, one point.
-- **Hook:** 3 seconds to hook or lose. Start with the punchline.
-- **Structure:** 60-90 seconds. No filler. Every second earns the next.
-- **Avoid:** "Background first" structure. Slow intros. "Let me explain..."
-
-### 视频号
-- **Tone:** Professional, shareable. Content worth forwarding to your boss.
-- **Structure:** Knowledge-sharing style. Clear takeaways.
-- **Test:** "Would someone forward this to their team?" If no, rewrite.
 
 ### 掘金/知乎
 - **Tone:** Most technical. Code + architecture + data.

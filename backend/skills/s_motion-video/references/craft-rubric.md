@@ -5,7 +5,6 @@ Before delivery you review the rendered cut yourself, from evidence, in two laye
 1. **Defect review** - big problems a viewer notices at once. Must be fixed if you caused
    them.
 2. **Craft score** - 12 items (K1-K9 picture craft, C1-C3 content), each 0 / 0.5 / 1.
-   **Pass = mean of the scored items >= 0.75 and no item at 0.**
 
 Write every scene against this table; review against the same table.
 
@@ -39,8 +38,8 @@ Rules:
 
 ## 2. Defect review
 
-Report only big problems: the kind a user sees and says "this film is broken". At most
-**6 issues** per cut, ordered by severity. Severity is `high` (cannot ship) or `mid`
+Report only big problems: the kind a user sees and says "this film is broken", ordered by
+severity. Severity is `high` (cannot ship) or `mid`
 (clearly visible but tolerable); do not report `low`. No taste notes: no palette,
 composition, brush stroke or "could be more refined" comments.
 
@@ -141,17 +140,17 @@ element, what to change). If you cannot write a concrete edit, write none.
    the next fix. Then re-render, re-mix, regenerate the evidence, and review again. In that
    review, every issue from the last round that is gone is `fixed`; one still there is
    listed again with the same scene and class and counts as `left`.
-4. **Craft round** (only when no `agent` + `high` defect is left, and the craft score fails
-   or the user asked for a polish): up to **3 edits**, taken from the lowest-scoring items,
-   touching **at most 3 scenes**, each inside that scene's own file. Do not edit
+4. **Craft round** (only when no `agent` + `high` defect is left, and a craft item scored
+   below 1 or the user asked for a polish): up to **3 edits**, taken from the lowest-scoring
+   items, touching **at most 3 scenes**, each inside that scene's own file. Do not edit
    `scenes/shared.css` (it re-renders the whole film) unless the item scored 0. Do not argue
    with the score: the cut is the truth, not your memory of the code. Re-check, re-render,
    re-mix, review once more.
 5. **Regression rule**: if the craft round produced more `agent` + `high` defects, or a lower
    craft mean, deliver the previous cut.
 6. Limits: one defect round and one craft round per turn (plus the verifying review).
-   Reaching the limit is not acceptance: if defects remain or the score fails, say so in the
-   summary in plain words.
+   Reaching the limit is not acceptance: if defects remain or a craft item still scores
+   below 1, say so in the summary in plain words.
 7. **Declined issues**: an issue that legitimately cannot change (the user asked for it; the
    storyboard cannot do it) is recorded in `review/review.md` with a one-sentence reason and
    not raised again unless it got clearly worse. Give the reason in the summary. Never
@@ -204,7 +203,7 @@ point.
 
 Step 6. Opening and close: S01 cells before 1.5 s; the last scene's closing hold.
 
-Step 7. Write the defects: only the six classes, at most 6, high or mid, each with scene,
+Step 7. Write the defects: only the six classes, high or mid, each with scene,
 seconds, class, rule, cause (agent / prompt / style), problem, direct fix. User-requested
 elements are constraints, not defects. An approximate number shown as an exact one, or any
 number or name the user never gave, is content-request / high.
@@ -212,8 +211,8 @@ number or name the user never gave, is content-request / high.
 Step 8. Score K1-K9 and C1-C3 as 0, 0.5 or 1. Below 1 needs a cell label or a measured
 value, else it is 1. Below 1 gets one single-scene edit from the fix templates.
 
-Step 9. Compute the mean of scored items and list zeros. Pass = mean >= 0.75 and no zero.
-Decide: fix (agent/high defects exist) / craft (no such defect, score fails or polish
+Step 9. Compute the mean of scored items and list zeros.
+Decide: fix (agent/high defects exist) / craft (no such defect, an item below 1 or polish
 asked) / done.
 ```
 
@@ -226,13 +225,13 @@ Summary: <one line: the main problem of this cut, or "no visible problems">
 ## Measured
 flashes: ... | jumps: ... | still > 2 s: ... | motion CV: ... | LUFS: ... | TP: ... | gaps > 1.5 s: ...
 
-## Defects (max 6)
+## Defects
 | # | scene | time | class | rule | cause | severity | problem | fix |
 
 ## Craft
 | id | score | evidence | scene | edit |
 (all 12 rows; N/A rows say why)
-Mean: x.xx over n items | zeros: ... | pass: yes/no
+Mean: x.xx over n items | zeros: ...
 
 ## Previous round
 fixed: ... | left: ...

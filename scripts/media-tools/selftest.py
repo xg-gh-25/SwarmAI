@@ -2,7 +2,7 @@
 
 A missing filter, codec, demuxer or muxer must fail the build, never a person's first video. So this
 self-test does not keep its own copy of the product's commands: it imports the product's own code
-(the motion-video scripts, Pollinate's check_specs, voice transcription, core.media_tools) and calls
+(the motion-video scripts, voice transcription, core.media_tools) and calls
 the functions that run ffmpeg, with SWARM_MEDIA_TOOLS pointing at the build under test, so the
 product's resolver hands them exactly these binaries. The only commands written here are the
 whisper-transcribe skill's (its INSTRUCTIONS.md is followed by an agent, not run as code; a backend
@@ -43,7 +43,6 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BACKEND = REPO / "backend"
 MV = BACKEND / "skills" / "s_motion-video" / "scripts"
-POLLINATE = BACKEND / "skills" / "s_pollinate" / "scripts"
 WHISPER_DOC = BACKEND / "skills" / "s_whisper-transcribe" / "INSTRUCTIONS.md"
 MP3_FIXTURE = HERE / "fixtures" / "tone-then-silence-24k-mono.mp3"
 RUN_TIMEOUT_S = 300
@@ -133,7 +132,6 @@ PRODUCT_FILES: dict[str, tuple[str, ...]] = {
     "backend/skills/s_motion-video/scripts/tts.py": ("tts-trim",),
     "backend/skills/s_motion-video/scripts/review_evidence.py": ("review-evidence",),
     "backend/skills/s_motion-video/scripts/defects.py": ("defects",),
-    "backend/skills/s_pollinate/scripts/check_specs.py": ("check-specs",),
     "backend/skills/s_whisper-transcribe/INSTRUCTIONS.md": ("whisper-duration", "whisper-split", "whisper-extract"),
 }
 
@@ -218,7 +216,6 @@ class Product:
         self.bgm = _load("mv_bgm", MV / "bgm.py")
         self.defects = _load("mv_defects", MV / "defects.py")
         self.review = _load("mv_review_evidence", MV / "review_evidence.py")
-        self.check_specs = _load("pollinate_check_specs", POLLINATE / "check_specs.py")
         from core import media_tools, voice_transcribe   # noqa: E402 — the backend is on the path now
         self.media_tools = media_tools
         self.voice = voice_transcribe
@@ -395,16 +392,6 @@ def case_final_mux(c: Ctx) -> str:
     return Path(out).name
 
 
-def case_check_specs(c: Ctx) -> str:
-    """Pollinate's check_specs.py probe_video() + extract_info() on the final film"""
-    info = c.p.check_specs.extract_info(c.p.check_specs.probe_video(str(c.final)))
-    v, a = info.get("video") or {}, info.get("audio") or {}
-    if info.get("error") or v.get("codec") != "h264" or (v.get("width"), v.get("height")) != (W, H) \
-            or a.get("codec") != "aac" or not a.get("bitrate_kbps") or not info.get("duration"):
-        raise SelfTestFailed(f"check_specs read {info}")
-    return f"{v['width']}x{v['height']} h264 + aac {a['bitrate_kbps']} kbit/s, {info['duration']:.2f}s"
-
-
 def case_review_evidence(c: Ctx) -> str:
     """review_evidence.py evidence(): frames picked with select, written as images, read by Pillow"""
     starts, acc = [], 0
@@ -531,7 +518,6 @@ CASES = [
     ("mix", case_mix),
     ("mix-silent", case_mix_silent),
     ("final-mux", case_final_mux),
-    ("check-specs", case_check_specs),
     ("review-evidence", case_review_evidence),
     ("defects", case_defects),
     ("bgm-loudness", case_bgm_loudness),

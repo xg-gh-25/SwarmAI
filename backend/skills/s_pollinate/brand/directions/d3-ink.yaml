@@ -34,18 +34,10 @@ typography:
 
 # ─── Visual Elements ───────────────────────────────────────
 visual_elements:
-  - "Ink brush stroke dividers (SVG, subtle, 40% opacity)"
   - "印章 seal stamp for brand mark (accent on bg-deep, 48px)"
   - "Vertical text option for short Chinese phrases (≤8 chars)"
   - "Inner border frame (请柬式 invitation frame, 1px, border color)"
   - "NO gradient backgrounds — flat colors or paper texture ONLY"
-
-# ─── Divider Alternation ──────────────────────────────────
-dividers:
-  - type: brush_stroke
-    spec: "SVG ink stroke, 80px wide, accent at 20% opacity"
-  - type: space
-    spec: "96px vertical spacing with subtle paper texture"
 
 # ─── Card Variety ──────────────────────────────────────────
 card_styles:

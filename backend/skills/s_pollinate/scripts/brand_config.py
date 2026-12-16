@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The effective Pollinate brand: the shipped defaults with the user's own brand on top.
 
-Pollinate ships ``brand/identity.yaml`` as a neutral default (palette, typography, voice,
-domain themes; no name, no link, no watermark). A user who wants their own brand on every
+Pollinate ships ``brand/identity.yaml`` as a neutral default (palette, typography; no name,
+no link, no watermark). A user who wants their own brand on every
 output writes ``~/.swarm-ai/pollinate-brand.yaml`` with any subset of the same keys; it is
 deep-merged over the defaults (mappings merge, every other value replaces). The env var
 ``POLLINATE_BRAND_FILE`` points at a different user file.

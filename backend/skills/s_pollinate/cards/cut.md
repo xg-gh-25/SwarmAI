@@ -68,8 +68,8 @@ changed, undo the shared change in your draft.
 in `src/` for this revision; the person's edits stay. Open again to start over.
 
 **It fails again and again.** After three cuts that fail on the same check, stop. Deliver
-the best passing version (or none), name the check and why it still fails, and ask the
-person one clear question.
+the best passing version (or none), and name the check and why it still fails in the
+delivery paragraph.
 
 ## Look at it yourself
 

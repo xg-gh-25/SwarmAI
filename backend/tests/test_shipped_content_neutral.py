@@ -79,7 +79,7 @@ def test_project_manager_keeps_the_internal_capability_and_points_to_host_skills
 # ── 3. s_pollinate ───────────────────────────────────────────────────────────
 
 _POLLINATE_FILES = [
-    "brand/identity.yaml", "references/platform-specs.md", "INSTRUCTIONS.md",
+    "brand/identity.yaml", "INSTRUCTIONS.md",
     "kinds/deck.md", "kinds/copy.md", "kinds/poster.md",
 ]
 

@@ -25,7 +25,7 @@ The person's language picks the default: English → X and LinkedIn; Chinese →
 | X | one post or a short thread | ≤ 280 characters per post; the first post stands alone |
 | LinkedIn | one post | what it means for the reader's work, not technical depth |
 
-Tone per platform: `brand/tone_guide.md`. Title and tag rules: `references/platform-specs.md`.
+Tone per platform: `brand/tone_guide.md`.
 
 ## Write well
 
@@ -48,8 +48,7 @@ The full list: `brand/content_principles.md`.
 ```
 
 - `p2_scan.py`: exit 1 lists hero-framing lines; rewrite them.
-- `geo_score.py`: use its warnings ("generic opener", unsupported claims) for English text.
-  Its score is for long articles; for a short post, ignore the score and fix the warnings.
+- `geo_score.py`: fix its warnings ("generic opener", unsupported claims) for English text.
 - Count the limits in the table yourself (title length, tags, characters per post).
 
 Then `work.py cut --dir D` to make the version, and paste each section into the delivery

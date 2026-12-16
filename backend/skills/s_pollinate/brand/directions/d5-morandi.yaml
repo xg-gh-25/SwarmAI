@@ -51,13 +51,6 @@ visual_elements:
   - "Pill-shaped CTAs (border-radius: 999px)"
   - "Gradient direction: always 160deg (consistent across all cards)"
 
-# ─── Divider Alternation ──────────────────────────────────
-dividers:
-  - type: gradient_fade
-    spec: "48px height, linear-gradient(to bottom, bg-deep, transparent)"
-  - type: space
-    spec: "96px vertical spacing (generous breathing room)"
-
 # ─── Card Variety ──────────────────────────────────────────
 card_styles:
   1: "Gradient card — Morandi palette, 32px radius, soft shadow"

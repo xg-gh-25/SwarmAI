@@ -35,17 +35,8 @@ typography:
 # ─── Visual Elements ───────────────────────────────────────
 visual_elements:
   - "Radial gold glow behind hero text (accent-glow, 200px radius)"
-  - "1px vertical dividers with gold gradient (fade to transparent at ends)"
   - "Geometric ring/orb decorations (accent at 8% opacity)"
   - "Gold left-border (3px) for pullquotes"
-  - "Dot dividers: 6px circle, accent at 30% opacity"
-
-# ─── Divider Alternation ──────────────────────────────────
-dividers:
-  - type: line
-    spec: "1px × 60px, linear-gradient(to bottom, transparent, accent, transparent)"
-  - type: dot
-    spec: "6px circle, accent at 30% opacity"
 
 # ─── Card Variety (6 styles, never consecutive repeat) ─────
 card_styles:

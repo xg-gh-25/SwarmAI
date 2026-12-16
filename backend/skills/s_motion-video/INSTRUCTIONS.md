@@ -122,8 +122,7 @@ skill keeps making and revising it.
   numbers, what is possible: name it earlier (the latest start that holds), shorten its `show` text, reveal it
   before its words, or add narration after it (and what that adds to the film). It also warns on half-width
   punctuation inside Chinese text (`?` for `？`). Fix the narration now, while it costs nothing to change.
-- Confirm the storyboard with the person only if they asked for it or the film is longer
-  than 2 minutes; otherwise show a 3-line summary (thesis, scene count, length) and continue.
+- Confirm the storyboard with the person only if they asked for it; otherwise show a 3-line summary (thesis, scene count, length) and continue.
 
 ## 4. Voice first — durations come from the voice
 
@@ -192,8 +191,8 @@ then `film.py` (`scene-contract.md` § The film layer, a deck's type).
 1. `"$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/defects.py" --project "$P"` (flashes, jumps, freezes ≥ 2.5 s: nothing
    moving as fast as a viewer sees, project-contract.md;
    move length and settle time are checked exactly by `check.py` from the timeline) and `review_evidence.py` (contact sheets, full frames, seams, strip).
-2. Read the evidence images and score with `craft-rubric.md` (a short film: `read.py --stage review --method <id>`): first the big defects (at most 6,
-   only ones you caused), then K1–K9 and C1–C3. A score below 1 must cite a sheet cell or a
+2. Read the evidence images and score with `craft-rubric.md` (a short film: `read.py --stage review --method <id>`): first the big defects (only ones
+   you caused), then K1–K9 and C1–C3. A score below 1 must cite a sheet cell or a
    measured number. Measured numbers beat what you think you see.
 3. **Budget: at most 2 rounds after the first cut** — a defect round (fix every defect you
    caused), then an optional craft round (at most 3 edits in at most 3 scenes). If the craft
@@ -243,9 +242,9 @@ stays as it was; the new one is its own Pollinate work.
    Reused pages are copied byte for byte with the files they load; a reused scene with identical narration
    keeps its voice; changed narration is marked for re-voicing; the output lists new scenes to write and the
    old scenes the cut drops (check that list against what the person agreed to). `derive.json` records it.
-4. **Register** the new project, naming its origin (its title is the new storyboard's):
+4. **Register** the new project (its title is the new storyboard's):
    ```
-   "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/register.py" --project "$P" --derived-from "$OLD"
+   "$SWARM_BACKEND_BIN" py "$SKILL_DIR/scripts/register.py" --project "$P"
    ```
 5. **Voice, film data, carry:** `tts.py` (it re-voices changed and new lines and reuses the copied voices),
    `film.py` (it refuses a camera push above the contract's cap: lower an older `film.json`'s push to it), then `derive.py --carry --to "$P"`: a reused scene keeps its finished render when its picture

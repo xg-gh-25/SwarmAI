@@ -99,30 +99,6 @@ The LLM generates content structure once. Platform rules control the visual outp
 | Edge padding | 60px | Standard |
 | Content density | Medium | Concise but complete |
 
-**WeChat-specific rules:**
-- CSS must be INLINED (WeChat strips `<style>` blocks)
-- No external font loading (WeChat blocks)
-- Use system font stack only: PingFang SC, Hiragino Sans GB
-- Image optimized for 9-grid display (thumbnail at 360px)
-
-### Twitter/X (16:9 Landscape)
-
-| Property | Value | Reasoning |
-|----------|-------|-----------|
-| Dimensions | 1280 × 720 | Standard landscape for feed |
-| Max sections | 2 | Landscape = less vertical space |
-| Text hero | 56px | Readable in timeline |
-| Text body | 24px | Standard |
-| Section spacing | 48px (2× base) | Tight — landscape is space-constrained |
-| Edge padding | 80px | Platform crops aggressively |
-| Content density | Low-medium | Bold statement + one supporting point |
-
-**Twitter-specific rules:**
-- English text preferred (global audience)
-- High contrast (dark mode users are majority)
-- Single powerful observation + opinion format
-- Must be retweetable (self-contained meaning)
-
 ---
 
 ## Content Density Control
@@ -150,14 +126,3 @@ Priority (keep first, cut last):
 ## Direction × Platform Matrix
 
 All 5 directions work on all platforms. Platform rules control LAYOUT. Direction controls COLOR/TYPOGRAPHY/MOOD.
-
-| | XHS Card | XHS Long | OG | Story | 朋友圈 | Twitter |
-|---|---|---|---|---|---|---|
-| D1 Obsidian | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| D2 Paper | ✅ ★ | ✅ | ✅ | ✅ | ✅ ★ | ✅ |
-| D3 Ink | ✅ | ✅ | ⚠️ | ✅ | ✅ | ⚠️ |
-| D4 Neon | ✅ | ✅ | ✅ ★ | ✅ ★ | ✅ | ✅ |
-| D5 Morandi | ✅ ★ | ✅ | ✅ | ✅ | ✅ ★ | ✅ |
-
-★ = Particularly good combination
-⚠️ = Works but serif Chinese may render poorly at very small sizes (OG/Twitter thumbnails)

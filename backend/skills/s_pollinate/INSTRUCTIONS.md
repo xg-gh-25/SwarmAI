@@ -363,4 +363,4 @@ Never publish, post or send. Publishing is always the person's click.
 | `templates/html-deck/` | 34 deck design systems (`systems/<id>/design.md`) and the shared deck stage (`shared/`) |
 | `templates/html-report/` | report, scorecard and comparison page templates |
 | `brand/` | identity, poster design system, directions D1–D5, content principles, tone guide |
-| `references/platform-adaptive.md`, `platform-specs.md` | sizes and limits per platform |
+| `references/platform-adaptive.md` | sizes and limits per platform |

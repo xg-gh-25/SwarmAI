@@ -42,13 +42,6 @@ visual_elements:
   - "Grid dot background (8px spacing, 3% opacity)"
   - "80/15/5 color ratio rule enforced across all elements"
 
-# ─── Divider Alternation ──────────────────────────────────
-dividers:
-  - type: glowing_line
-    spec: "1px full-width, accent with box-shadow glow (0 0 8px)"
-  - type: hud_code
-    spec: "Monospace string like '// SECTION_03' in text-muted, centered"
-
 # ─── Card Variety ──────────────────────────────────────────
 card_styles:
   1: "Glowing border card — accent border with neon glow"

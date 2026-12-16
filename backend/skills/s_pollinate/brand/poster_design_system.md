@@ -1,9 +1,5 @@
 # Poster Design System — Long-Form Social Cards
 
-> Source: Research from heti (6.7K★), open-props (5.4K★), XHS-BLOG, palxiao/poster-design (4.7K★), typo.css (4.5K★), tailwindcss-typography (6.4K★), html-anything (2.2K★), huashu-design (~2.7K★), catppuccin (19.2K★), Radix Colors (1.6K★)
-> Last updated: 2026-05-16
-> Version: 2.0 — Multi-direction + Anti-Slop + Semantic Tokens
-
 ## Design Directions (Choose ONE Per Poster)
 
 Every poster MUST map to exactly ONE named direction. Never mix directions.
@@ -21,34 +17,13 @@ Every poster MUST map to exactly ONE named direction. Never mix directions.
 **How to select:**
 1. User override wins ("用 Neon 风格" → D4)
 2. Content-type heuristic (see each file's `content_triggers`)
-3. Thesis fallback: T1→D1, T2→D4, T3→D3, T4→D4, T5→D5, T6→D2
-4. Default: D1 (Obsidian) if unclear
+3. Default: D1 (Obsidian) if unclear
 
 **Output rule: ALWAYS produce 2 direction variants.** Pick the 2 most fitting directions for the content. User selects which to publish. This gives creative choice without overwhelming options. Example: a philosophy piece → D3 (Ink) + D5 (Morandi) as choices.
 
 **How to apply:** Load the direction's `css_snippet` into the poster's `:root` block. ALL colors/fonts reference semantic tokens (`var(--accent)`, `var(--text-primary)`, etc.). Never hardcode hex values in poster HTML.
 
-**Quick LLM injection (paste into poster prompt):**
-```
-DIRECTION: D{N} {name}
-TOKENS: [paste css_snippet from the direction file]
-MOOD: {mood}
-VISUAL RULES: [paste visual_elements from the direction file]
-```
-
 ---
-
-## Platform Dimensions
-
-| Platform | Dimensions | Aspect | Notes |
-|----------|-----------|--------|-------|
-| 小红书 (standard) | 1080×1440 | 3:4 | Official recommendation |
-| 小红书 (tall) | 1080×1920 | 9:16 | Maximum without cropping |
-| 朋友圈 (square) | 1080×1080 | 1:1 | Thumbnail in feed |
-| 朋友圈 (long) | 1080×variable | — | Long-press to view full |
-| OG / Twitter | 1200×630 | ~2:1 | Preview cards |
-
-For long-form story posters: **1080px wide, variable height**. Render at 2x (2160px) for Retina if needed.
 
 ## Typography Scale (Chinese + English Mixed)
 
@@ -177,8 +152,6 @@ All posters use **semantic token names** (not hardcoded colors). The active dire
 
 **Rule:** NEVER use raw hex values in poster HTML. Always reference `var(--token-name)`. This ensures direction switching is zero-cost (change the `:root` block, everything follows).
 
-**Legacy compatibility:** The D1 (Obsidian) token set produces identical output to the previous `--gold` / `--bg-deep` system. Existing templates continue to work unchanged.
-
 ## Visual Rhythm (Card Variety)
 
 For a 6-section poster, alternate card treatments to prevent monotony. Each direction defines its own card styles (see direction YAML files), but the PATTERN of alternation is universal:
@@ -194,28 +167,11 @@ For a 6-section poster, alternate card treatments to prevent monotony. Each dire
 
 **Never use the same card style twice consecutively.** Alternation creates page-turn energy.
 
-## Dividers Between Sections
-
-Alternate between two styles (use active direction's accent color):
-- **Vertical line:** 1px × 60px, accent gradient (fade to transparent at both ends)
-- **Dot:** 6px circle, accent at 30% opacity
-
-Total divider height including surrounding space: **120px** (5× base).
-
-## Rendering Pipeline
-
-1. Author: HTML + CSS (inline styles or `<style>` block)
-2. Render: Playwright headless Chrome → full_page screenshot
-3. Output: PNG, verify < 2MB for platform upload
-4. Branding: apply the user's signature — watermark / link / QR (see Default Branding below)
-
-**Retina rule:** If final poster > 4000px tall, render at 1x (1080px wide). If < 4000px, can render at 2x for sharpness.
-
 ---
 
-## Default Branding (Every Pollinate Output)
+## Default Branding (Posters)
 
-> Every output carries the **user's own signature** — whatever their brand file sets.
+> Every poster carries the **user's own signature** — whatever their brand file sets.
 > Read it first: `"$SWARM_BACKEND_BIN" py scripts/brand_config.py --signature`
 > (shipped neutral defaults in `brand/identity.yaml`, the user's
 > `~/.swarm-ai/pollinate-brand.yaml` on top). Every element is optional: draw the ones
@@ -356,10 +312,3 @@ Every poster with ≥ 4 sections includes a footer section. Omit each line whose
 - ❌ Headline > 56px (overwhelming on phone)
 - ❌ More than 3 opacity levels for text (100% / 70% / 40% only)
 - ❌ Direction mixing — using tokens from two different directions in one poster
-
-### Quality Gate Execution
-
-```
-PRE-RENDER: Parse HTML/CSS → check against both ban lists → regenerate if violation found (max 2 retries)
-POST-RENDER: Verify dimensions match platform, file < 2MB, text readable (contrast ≥ 4.5:1), no text cutoff (min 48px edge padding)
-```

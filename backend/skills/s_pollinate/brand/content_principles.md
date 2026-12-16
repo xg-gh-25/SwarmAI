@@ -6,7 +6,7 @@
 
 ## When These Apply
 
-These principles govern ALL content produced by Pollinate that is **externally facing** — social media posts, posters, video scripts, README "why" sections, demo pitches, brand materials.
+These principles govern ALL content produced by Pollinate that is **externally facing** — social media posts, posters, README "why" sections, demo pitches, brand materials.
 
 **Does NOT apply to:** internal docs, agent self-use artifacts, technical reports meant only for the user.
 
@@ -84,25 +84,12 @@ positioning:
 
 ---
 
-## Stage Integration
-
-| Pollinate Stage | How to use this file |
-|-----------------|---------------------|
-| EVALUATE | Check: is the topic anchored to a thesis (one of `positioning.theses`, or the topic's own core claim)? If not → reframe or reject |
-| MESSAGE | Apply P1-P5 to distill the core message |
-| PRODUCE | Apply P6 (each piece self-sufficient) + P4 (效果 > 机制) |
-| QUALITY | Gate check: scan for anti-patterns below |
-
 ## Branding
 
-**Every visual output (poster, card, thumbnail) carries the user's configured signature**
+**Every poster carries the user's configured signature**
 (`scripts/brand_config.py --signature`): its link as visible text, its QR image
 (120×120px, the variant matching the direction's background), its watermark at the
 bottom. Unset elements are left out. See `poster_design_system.md` § Default Branding.
-
-L7 in the 8-Layer Gate checks every configured element. A configured element missing =
-gate FAIL = poster never reaches the user. No "poster is too short", no "QR doesn't fit
-the design."
 
 ## Anti-Pattern Checklist (Quality Gate)
 
@@ -115,6 +102,6 @@ Before delivering any external content, verify NONE of these appear:
 - [ ] Feature pitch without thesis backing (P3)
 - [ ] Piece requires reading other pieces to make sense (P6)
 - [ ] Briefing/intro lists internal module names instead of user value (P7)
-- [ ] **A configured signature element (watermark / QR / link) missing from a visual output (BLOCKING)**
+- [ ] **A configured signature element (watermark / QR / link) missing from a poster (BLOCKING)**
 
 Any checkbox triggered → fix before delivery.

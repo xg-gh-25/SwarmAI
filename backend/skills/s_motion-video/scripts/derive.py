@@ -540,7 +540,7 @@ def report(rec, new, film_note, first):
         print(film_note)
     if first:
         q = '"' + new + '"'
-        print("next: register it (work.py adopt --kind video --dir " + q + " --derived-from \"" + rec["from"] + "\"), "
+        print("next: register it (work.py adopt --kind video --dir " + q + "), "
               "run tts.py, film.py, then derive.py --carry --to " + q + ", write the new scenes, check, render")
 
 
