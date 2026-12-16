@@ -177,12 +177,6 @@ def _sweep_feature_copies(runs_dir: Path, own_run: str, now: "float | None" = No
     return removed
 
 
-_HASH_COMMENT = re.compile(r"#(?!!)")             # a shebang (#!) is executable
-_SLASH_COMMENT = re.compile(r"(//|/\*|\*/|\*(\s|$))")   # not `*gen()` / `*[Symbol…]`
-_LINE_COMMENT = {".sh": _HASH_COMMENT, ".ts": _SLASH_COMMENT,
-                 ".tsx": _SLASH_COMMENT, ".js": _SLASH_COMMENT, ".jsx": _SLASH_COMMENT}
-
-
 def _blob(root: str, tree: str, file: str) -> tuple[str, bytes | None] | None:
     """*file* at *tree* as ``(mode, bytes)``: ``("absent", None)`` when the tree has no
     such path, ``(mode, None)`` when it is not a regular blob, and None when it cannot be
@@ -253,57 +247,6 @@ def _file_assertion_problem(r1: Any, r2: Any, now: Any) -> str | None:
     if r1 == now:
         return "the file is not changed since R1 reviewed it: nothing was fixed in it"
     return None
-
-
-def _python_ast(source: bytes) -> str | None:
-    """What a Python file executes, as a canonical AST dump: comments and layout are
-    gone. Every string stays, docstrings included: a docstring is data another file
-    can read (``__doc__``, ``inspect``, FastAPI descriptions), which no diff shows
-    (XG 2026-10-23, tightening conformance L4). None when it does not decode or parse."""
-    import ast
-    import io
-    import tokenize
-    try:
-        encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
-        tree = ast.parse(source.decode(encoding))
-    except (SyntaxError, UnicodeDecodeError, LookupError, ValueError):
-        return None
-    return ast.dump(tree, include_attributes=False)
-
-
-def _comment_only_diff(file: str, diff: str, *,
-                       old: "tuple[str, bytes | None] | None | bool" = False,
-                       new: "tuple[str, bytes | None] | None | bool" = False) -> bool:
-    """True when nothing executable changed (F-8). A document; a ``.py`` file present
-    on both sides with the same regular-file mode whose AST is the same: only comments
-    and layout may change (``_python_ast``; L4); any other source file whose every
-    added / removed line is blank or a whole-line comment (a trailing comment on a code
-    line is code). For ``.py``, *old* / *new* are ``_blob`` results: a file added or
-    deleted, a mode or type change, an unreadable side, or one that does not parse is
-    executable (fails closed). Without them only the hunk's two sides are compared."""
-    suffix = Path(file).suffix.lower()
-    if is_doc_path(file):
-        return True
-    if suffix == ".py":
-        if old is False or new is False:      # only the hunk: compare its two sides
-            import textwrap
-            rows = [line for line in diff.splitlines() if not line.startswith(("+++", "---"))]
-            old = ("100644", (textwrap.dedent("\n".join(r[1:] for r in rows if r[:1] == "-"))
-                              + "\n").encode())
-            new = ("100644", (textwrap.dedent("\n".join(r[1:] for r in rows if r[:1] == "+"))
-                              + "\n").encode())
-        if not old or not new or old[1] is None or new[1] is None or old[0] != new[0] \
-                or old[0] not in ("100644", "100755"):
-            return False
-        before, after = _python_ast(old[1]), _python_ast(new[1])
-        return before is not None and before == after
-    markers = _LINE_COMMENT.get(suffix)
-    if markers is None:
-        return False
-    changed = [line[1:] for line in diff.splitlines()
-               if line[:1] in "+-" and not line.startswith(("+++", "---"))]
-    return bool(changed) and all(not text.strip() or markers.match(text.lstrip())
-                                 for text in changed)
 
 
 def _budgets(runs_root: Path, profile: str) -> dict[str, Any]:
@@ -384,9 +327,6 @@ def _store(root: Path, run_id: str, authority: EventAuthority,
 
 _FINDING_KINDS = frozenset({"answer", "finding_occ", "finding_status",
                             "reclassify", "address", "proof"})
-
-
-REQUIREMENT_MAX = 4000
 
 
 def _log_tail(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -557,12 +497,8 @@ class RunEngine:
         repos = repos or {}
         if profile not in lifecycle.PROFILE_STAGES:
             raise EngineError(lifecycle.REMOVED_PROFILES.get(profile, "unknown profile"))
-        if requirement is not None and (not isinstance(requirement, str)
-                                        or len(requirement) > REQUIREMENT_MAX):
-            raise EngineError(
-                f"requirement must be text of at most {REQUIREMENT_MAX} characters: write the "
-                "full list into a document (a design file in the project) and give a short "
-                "requirement that names its path")
+        if requirement is not None and not isinstance(requirement, str):
+            raise EngineError("requirement must be text")
         requirement = requirement.strip() if requirement else ""
         if lifecycle.caps(profile).requirements == "words" and not requirement:
             # direct has no REQUIREMENTS document: the user's own words ARE the requirement
@@ -1414,13 +1350,19 @@ class RunEngine:
         return events[last + 1:]
 
     def _gate0_ended_at_cap(self) -> bool:
-        """Two Gate-0 rounds answered and the latest one unparsed or negative."""
+        """Both Gate-0 rounds handed out and the latest not cleared: unanswered,
+        unparsed or negative."""
         events = self._since_last_answer()
+        handouts = [event for event in events
+                    if event.get("kind") == "handout" and event.get("stage") == "evaluate"
+                    and event.get("payload", {}).get("expert_id") == "gate0-skeptic"]
         rounds = [event for event in events
                   if event.get("kind") == "answer"
                   and event.get("payload", {}).get("expert_id") == "gate0-skeptic"]
-        if len(rounds) < 2:
+        if len(handouts) < 2:
             return False
+        if len(rounds) < len(handouts):
+            return True
         latest = rounds[-1].get("payload", {})
         return latest.get("state") != "parsed" or \
             latest.get("verdict") in {"WRONG-FRAME", "UNSUPPORTED"}
@@ -1429,8 +1371,10 @@ class RunEngine:
         """Where Gate-0 stands for this EVALUATE, the one rule the commands and ``next``
         both read (design 2026-10-26-pipeline-two-ends §5). *requirements*: the artifact
         about to be completed (default: the stored one). ``{"required": bool,
-        "disposition": "needs_handout" | "awaiting_answer" | "needs_round_2" |
-        "framing_rejected" | "already_satisfied" | "continue" | None}``."""
+        "disposition": "needs_handout" | "needs_round_2" | "continue" | None}``. The
+        skeptic finds, it does not decide (cleanup 2026-12-16 D4-10): its verdict is a
+        recorded answer, never the run's outcome, and an answer not back yet holds
+        nothing."""
         state = self.projection()
         if state["status"] != "active" or state["stage"] != "evaluate" \
                 or lifecycle.caps(state["profile"]).gate0 == "never":
@@ -1457,14 +1401,10 @@ class RunEngine:
         if not handouts:
             return "needs_handout"     # nothing dispatched yet: gate0-start (two-ends §5)
         if len(answers) < len(handouts):
-            return "awaiting_answer"
+            return "continue"          # a lost skeptic holds nothing (D4-10)
         verdicts = [event.get("payload", {}).get("verdict") for event in answers
                     if event.get("payload", {}).get("state") == "parsed"]
-        if "ALREADY-SATISFIED" in verdicts:
-            return "already_satisfied"
         negatives = [value for value in verdicts if value in {"WRONG-FRAME", "UNSUPPORTED"}]
-        if len(negatives) >= 2:
-            return "framing_rejected"
         latest_parsed = answers[-1].get("payload", {}).get("state") == "parsed"
         if (negatives or not latest_parsed) and len(handouts) < 2:
             return "needs_round_2"
@@ -1627,8 +1567,9 @@ class RunEngine:
             problem = _file_assertion_problem(old, judged, new)
             if problem:
                 raise EngineError(f"{finding_id} ({file}): {problem}")
-            diff = _git(root, "diff", "--unified=0", "--no-renames", r1_tree, now[name], "--", file)
-            executable = executable or not _comment_only_diff(file, diff, old=old, new=new)
+            # every changed file but a document can change what runs (D4-14: no
+            # language is read for its comments)
+            executable = executable or not is_doc_path(file)
             names.append(name)
             checked.append({"path": file, "blob": _blob_id(root, now[name], file)})
         if len(set(names)) != 1:
@@ -1951,14 +1892,11 @@ class RunEngine:
                         or (new_count and new_start <= line < new_start + new_count):
                     touches = True
                     break
-            non_executable = _comment_only_diff(
-                file, diff, old=_blob(root, self._fork_base(_name, root), file),
-                new=_blob(root, code_tree, file))
             derived.append({"finding_id": finding_id,
                             "evidence_type": "diff_assertion", "repo": _name,
                             "code_tree": code_tree, "result": "asserted",
                             "touches_finding": touches,
-                            "touches_executable": not non_executable})
+                            "touches_executable": not is_doc_path(file)})
         events = orchestrator.record_cli_proofs(
             {"pass": artifact["pass"], "proofs": derived}, at=_now(),
             attempt=1 + sum(event.get("kind") == "proof"
@@ -2669,32 +2607,20 @@ class RunEngine:
                 disposition = gate["disposition"]
                 if disposition == "continue" and self._gate0_ended_at_cap():
                     # both rounds ran and the second still did not clear the frame:
-                    # the gate stops at its cap rather than passing (K3 review r3)
+                    # recorded as the cap's metric; the skeptic's answers stay findings and
+                    # EVALUATE goes on (D4-10: the skeptic finds, it does not decide)
                     self.record_cap_exceeded("gate0_round", stage="evaluate")
-                if disposition in {"needs_handout", "awaiting_answer", "needs_round_2"}:
+                if disposition in {"needs_handout", "needs_round_2"}:
                     self.write_projection()
-                    out = {"ok": False, "gate0": disposition, "state": self.projection()}
-                    if disposition == "awaiting_answer":
-                        # what each Gate-0 handout is waiting for, and its spawn
-                        # prompt to dispatch again (handout-by-file design §3.5)
-                        from core.run_protocol.next_step import waiting_handouts
-                        # only the rounds since the person's last answer count
-                        out["handouts"] = waiting_handouts(self._since_last_answer(),
-                                                           "evaluate")
-                    return out
-                if disposition in {"framing_rejected", "already_satisfied"}:
-                    self.store.append_new(
-                        writer=self.authority.writer("cli"), kind="gate0_exhausted", at=_now(),
-                        ordinal=NEXT,
-                        payload={"reason": disposition})
-                    self._settle(); self.write_projection()
                     return {"ok": False, "gate0": disposition, "state": self.projection()}
         context = self.check_context()
         forced = None
         if stage == "test" and "review" in lifecycle.PROFILE_STAGES[profile] \
                 and not self._patch_reviewed(context):
             # TEST changed the code (S6-2, §3.3.3): back to REVIEW for an incremental
-            # review of what changed; past the cap the attempt fails instead
+            # review of what changed; past the cap TEST goes on and the landing names
+            # what no review saw (LG-1, UNREVIEWED_MARK; SOUL P5: the counter ends the
+            # rounds, not the work)
             # only doc-class files changed since the last reviewed tree: the incremental
             # review would hand out nothing, so the engine completes REVIEW itself and
             # TEST goes on with the report it was given (design 2026-10-26-pipeline-
@@ -2720,8 +2646,6 @@ class RunEngine:
             else:
                 self.record_cap_exceeded("review_reopen", stage="test",
                                          attempt=self._next_attempt(stage))
-                forced = {"TS-1": "the code changed after REVIEW and the run already went "
-                                  f"back to REVIEW {lifecycle.REVIEW_REOPEN_CAP} times"}
         result = complete_stage(self.store, profile=profile, stage=stage,
                                 variant=variant, context=context, at=_now(),
                                 attempt=self._next_attempt(stage), forced=forced)

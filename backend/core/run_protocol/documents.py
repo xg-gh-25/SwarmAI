@@ -235,8 +235,7 @@ def _task_graph(tasks: list[Mapping[str, Any]]) -> list[str]:
 
 def _flow_lines(flow: Any) -> list[str]:
     """``design.flow`` (``step -> step; condition -> outcome``, one path per line) as
-    numbered steps; a step whose condition names a failure (the DS-6 rule) gets ⚠.
-    Several paths are labelled, so each list numbers from 1."""
+    numbered steps. Several paths are labelled, so each list numbers from 1."""
     paths = [[step.strip() for step in line.split(";") if step.strip()]
              for line in str(flow or "").splitlines()]
     paths = [steps for steps in paths if steps]
@@ -245,10 +244,7 @@ def _flow_lines(flow: Any) -> list[str]:
         if len(paths) > 1:
             lines += [f"**Path {number}**", ""]
         for i, step in enumerate(steps, 1):
-            condition = step.split("->", 1)[0]
-            failure = "->" in step and schemas._FAILURE_WORD.search(condition)
-            lines.append(f"{i}. {'⚠ ' if failure else ''}"
-                         f"{one_line(step).replace('->', '→')}")
+            lines.append(f"{i}. {one_line(step).replace('->', '→')}")
         lines.append("")
     return lines
 

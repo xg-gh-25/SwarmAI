@@ -459,25 +459,18 @@ def _issues(requirements, design, profile="full"):
 
 
 def test_plan_card_states_the_shapes_the_checks_refuse():
-    from core.run_protocol import schemas
     card = PLAN_CARD.read_text(encoding="utf-8")
-    for words in ("design.flow", "design.states", '"name"', '"created_by"', '"removed_by"',
+    for words in ("design.states", '"name"', '"created_by"', '"removed_by"',
                   '"negative": true', '"universal": true', '"kind": "test"',
                   "creates_test_files", "bugfix.unchanged", "fail-to-pass",
                   "DS-1", "DS-4a", "DS-6", "DS-9a"):
         assert words in card, words
     # the card's examples pass the validators that enforce them
-    flow = re.search(r"e\.g\. `([^`]+->[^`]+)`", card).group(1)
-    assert schemas._has_explicit_failure_edge(flow), flow
     state = json.loads(re.search(r"e\.g\. `(\{\"name\"[^`]+\})`", card).group(1))
     docs = documents("full")
-    design = {**docs["plan"], "design": {**docs["plan"]["design"], "flow": flow,
-                                         "states": [state]}}
+    design = {**docs["plan"], "design": {**docs["plan"]["design"], "states": [state]}}
     assert _issues(docs["evaluate"], design) == set()
     # breaking each shape the card names is refused by the check it names
-    broken = copy.deepcopy(design)
-    broken["design"]["flow"] = "call -> validate; valid -> sum"
-    assert "DS-6" in _issues(docs["evaluate"], broken)
     broken = copy.deepcopy(design)
     broken["design"]["states"] = []
     assert "DS-6" in _issues(docs["evaluate"], broken)

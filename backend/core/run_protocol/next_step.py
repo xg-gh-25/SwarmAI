@@ -347,11 +347,6 @@ def _next_step(engine, *, previous_stage: str | None = None,
                                 else "Gate-0's first answer did not clear the frame: start "
                                 "its second and last round the same way"))
                 return out
-            if disposition == "awaiting_answer":
-                out.update(action="wait", why="wait for the Gate-0 answer; dispatch its "
-                           "`spawn_prompt` again if it was never spawned")
-                out["handouts"] = waiting_handouts(engine._since_last_answer(), "evaluate")
-                return out
         kind = "requirements" if stage == "evaluate" else (
             "design_spec-lite" if lifecycle.caps(state["profile"]).design == "lite"
             else "design_spec")

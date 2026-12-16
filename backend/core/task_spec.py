@@ -488,12 +488,8 @@ def admit(spec: dict[str, Any]) -> list[str]:
                        "or run it another way")
         elif not caps(prof).lands_code and spec["returns"] == "commits":
             out.append(f"pipeline {prof} changes no code, so it cannot come back as commits")
-    from core.run_protocol.engine import REQUIREMENT_MAX        # a run's requirement, at most
     if prof is not None and spec["brain"] == GENERAL_BRAIN:
         out.append("a pipeline run belongs to a Brain's project: a task with no Brain runs native")
-    if prof is not None and lifecycle_caps_words(prof) and len(spec["task"]) > REQUIREMENT_MAX:
-        out.append(f"pipeline {prof} takes the task's own words as its requirement, at most "
-                   f"{REQUIREMENT_MAX} characters: shorten the task or choose trivial")
     if spec["returns"] == "commits" and not spec["repos"]:
         out.append(f"{spec['brain']} binds no repository, so nothing can come back as commits")
     if not spec["acceptance"]:
@@ -504,12 +500,6 @@ def admit(spec: dict[str, Any]) -> list[str]:
 
 
 # ── ⑥ the project section the Hive reads before the task ─────────────────────
-
-def lifecycle_caps_words(profile: str) -> bool:
-    """The profile's requirement is the person's own words (direct)."""
-    from core.run_protocol.lifecycle import caps
-    return caps(profile).requirements == "words"
-
 
 def segment(spec: dict[str, Any], run_id: Optional[str] = None,
             work_id: Optional[str] = None, detach: bool = False) -> str:

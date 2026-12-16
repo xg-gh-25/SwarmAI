@@ -18,16 +18,34 @@ pytestmark = pytest.mark.timeout(300)
 
 # ── Gate-0, decisions, the person in the loop ───────────────────────────────
 
-def test_gate0_two_negative_rounds_end_framing_rejected(rig):
+def test_gate0_two_negative_rounds_are_findings_not_the_outcome(rig):
+    """The skeptic finds, it does not decide (cleanup 2026-12-16 D4-10): after two
+    WRONG-FRAME answers EVALUATE completes and the run goes on."""
     r = rig("bugfix")
     r.create()
     docs = documents("bugfix")
     r.gate0("WRONG-FRAME", n=1)
     r.gate0("WRONG-FRAME", n=2)
-    r.v1("stage-complete", "--artifact", r.artifact("requirements", docs["evaluate"]))
-    state = r.drive()
-    assert state["status"] == "completed", state
-    assert state["landing"] == "not_landed" and _reason(state) == "framing_rejected", state
+    out = r.v1("stage-complete", "--artifact", r.artifact("requirements", docs["evaluate"]))
+    assert out.get("ok") is True and r.state()["stage"] == "think", out
+    assert "gate0_exhausted" not in r.kinds()
+
+
+def test_an_unanswered_gate0_handout_holds_nothing(rig):
+    """A lost skeptic used to hold EVALUATE with no way out (D4-10): a dispatched
+    handout with no answer lets EVALUATE complete."""
+    r = rig("bugfix")
+    r.create()
+    docs = documents("bugfix")
+    started = r.v1("gate0-start", "--artifact", r.artifact("requirements", docs["evaluate"]))
+    assert started.get("ok") is True and started.get("required"), started
+    out = r.v1("stage-complete", "--artifact", r.artifact("requirements", docs["evaluate"]))
+    assert out.get("ok") is True and r.state()["stage"] == "think", out
+    # the answer that comes back after EVALUATE is recorded or set aside, and the log
+    # still folds (status reads it)
+    r.spawn_reviewer(started["handout"]["prompt"], "VERDICT: WRONG-FRAME\nEvidence: x",
+                     "gate0-late")
+    assert r.state()["stage"] == "think"
 
 
 def test_gate0_rejection_then_answered_decision_continues(rig):

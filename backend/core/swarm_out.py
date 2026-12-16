@@ -1009,11 +1009,10 @@ def _rerun_pin(row: dict[str, Any], k: int, text: str) -> dict:
     """What a correction of a pipeline task sends with it (routers/chat.py on the Hive):
     its run, number *k* (``_next_rerun``), with the task's own profile."""
     agent = row["project_agent"]
-    from core.run_protocol.engine import REQUIREMENT_MAX
     return {"brain": agent.get("brain"), "mode": agent.get("mode"), "revision": agent.get("revision"),
             "execution": {"how": "pipeline", "profile": agent.get("profile"),
                           "run_id": pipeline_run_id(row["dispatch_id"], k),
-                          "requirement": text if len(text) <= REQUIREMENT_MAX else None}}
+                          "requirement": text or None}}
 
 
 def _rerun_how(pin: dict, brain: str) -> str:
@@ -1030,7 +1029,7 @@ def _pin_request(agent: Optional[dict], task: str = "") -> Optional[dict]:
     recomputes the revision from its own copy and refuses the task when it differs.
     ``execution``: how the task runs, decided here (run-spec §4.2); for a pipeline, the
     run the Hive creates with the session and its requirement (*task*, the task's own
-    words, when the run takes that many; a longer one: the run writes its own)."""
+    words; none: the run writes its own)."""
     if not agent:
         return None
     req = {"brain": agent["brain"], "mode": agent["mode"], "revision": agent["revision"]}
@@ -1044,9 +1043,8 @@ def _pin_request(agent: Optional[dict], task: str = "") -> Optional[dict]:
     if agent.get("execution") == "native":
         req["execution"] = {"how": "native"}
     elif agent.get("execution") == "pipeline":
-        from core.run_protocol.engine import REQUIREMENT_MAX
         req["execution"] = {"how": "pipeline", "profile": agent.get("profile"), "run_id": agent.get("run_id"),
-                            "requirement": task if task and len(task) <= REQUIREMENT_MAX else None}
+                            "requirement": task or None}
     return req
 
 

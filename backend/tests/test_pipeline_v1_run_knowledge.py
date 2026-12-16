@@ -240,3 +240,18 @@ def test_a_failing_design_recall_is_unavailable_and_the_run_goes_on(tmp_path, mo
     events = [e for e in r.events() if e["kind"] == "knowledge_recalled"]
     assert [e["payload"]["status"] for e in events] == ["unavailable"]
     assert r.state()["stage"] != "evaluate"
+
+
+def test_a_long_requirement_is_taken_whole(tmp_path, monkeypatch):
+    """The person's requirement has no size limit (cleanup 2026-12-16 D4-25b): a direct
+    run created with a 6000-character request keeps it whole in its contract, and the
+    design recall at create still runs on it."""
+    r = Rig(tmp_path, monkeypatch, profile="direct")
+    _ddd(r)
+    long_request = REQUEST + " " + "and keep every listed detail. " * 200
+    assert len(long_request) > 6000
+    out = r.create(requirement=long_request)
+    text = open(out["knowledge"]["file"], encoding="utf-8").read()
+    assert "never feed after midnight" in text
+    from core.run_protocol.contract import read_contract
+    assert read_contract(r.data, r.run_id)["requirement"] == long_request.strip()

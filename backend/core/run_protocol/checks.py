@@ -445,7 +445,8 @@ def _report_check(check_id: str, context: CheckContext) -> Result:
                 and int(context.run.get("deliver_reopens") or 0) >= DELIVER_REOPEN_CAP:
             # the run already went back to REVIEW once from DELIVER: what differs since
             # lands, said in the REPORT (design 2026-11-01-pipeline-delivery-friction N1;
-            # SOUL P5: a review that did not run is noted, never what stops the landing)
+            # SOUL P5: a review that did not run is noted, never what stops the landing).
+            # A change TEST made past its own cap reaches this DELIVER reopen first.
             changed = context.run.get("changed_since_review") or {}
             files = [f"{repo}:{path}" for repo, paths in sorted(changed.items())
                      for path in paths or ()] if isinstance(changed, Mapping) else []

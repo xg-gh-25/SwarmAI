@@ -144,24 +144,13 @@ def test_a_broken_pattern_table_still_reviews():
     assert "could not read" in review.patterns_block(got)
 
 
-# ── F-8: a comment-only change to source is not executable ──────────────────
-
-@pytest.mark.parametrize("file,diff,expected", [
-    ("a.py", "@@ -3 +3 @@\n-# old note\n+# new note\n", True),
-    ("a.py", "@@ -3 +3 @@\n-x = 1\n+x = 2\n", False),
-    # L4: a .py change is judged on its AST: only comments and layout are not code
-    ("a.py", "@@ -3 +3 @@\n-x = 1  # n\n+x = 1  # m\n", True),        # trailing comment
-    ("a.py", '@@ -3 +3 @@\n-    """old"""\n+    """new"""\n', False),  # a docstring is data
-    ("a.py", '@@ -3 +3 @@\n-x = "old"\n+x = "new"\n', False),         # a value
-    ("a.ts", "@@ -3,2 +3,2 @@\n- * old\n-// a\n+ * new\n+// b\n", True),
-    ("a.go", "@@ -3 +3 @@\n-// a\n+// b\n", False),                 # unknown syntax
-    ("run.sh", "@@ -1 +1 @@\n-#!/bin/bash\n+#!/bin/sh\n", False),      # shebang is code
-    ("a.js", "@@ -3 +3 @@\n-  *gen() {}\n+  *gen2() {}\n", False),    # generator, not comment
-    ("README.md", "@@ -1 +1 @@\n-a\n+b\n", True),
-])
-def test_comment_only_diffs_are_docs(file, diff, expected):
-    from core.run_protocol.engine import _comment_only_diff
-    assert _comment_only_diff(file, diff) is expected
+def test_design_flow_steps_are_numbered_without_a_word_list():
+    """DESIGN_SPEC's flow renders every step alike: no failure-word list marks a step
+    (cleanup 2026-12-16 D4-18; a language-bound list, SOUL P7)."""
+    from core.run_protocol.documents import _flow_lines
+    lines = _flow_lines("request -> validate; invalid input -> error returned; ok -> done")
+    assert lines == ["1. request → validate", "2. invalid input → error returned",
+                     "3. ok → done", ""]
 
 
 def test_a_fix_pass_addresses_a_whole_cluster_or_nothing(tmp_path):

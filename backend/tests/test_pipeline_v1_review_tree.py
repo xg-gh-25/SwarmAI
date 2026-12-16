@@ -111,7 +111,10 @@ def test_a_change_no_review_completed_cannot_land(rig):
     assert not [e for e in r.events() if e["kind"] == "land"]
 
 
-def test_past_the_reopen_cap_test_fails_instead(rig):
+def test_past_the_reopen_cap_test_goes_on(rig):
+    """Past REVIEW_REOPEN_CAP the rounds end, not the work (cleanup 2026-12-16 D4-25c):
+    TEST completes on its report and records the cap; DELIVER then reviews the change
+    once more before it lands."""
     r = rig()
     r.create()
     r.drive(until="test")
@@ -123,8 +126,8 @@ def test_past_the_reopen_cap_test_fails_instead(rig):
         assert r.v1("stage-complete").get("ok") is True
     r.edit({"backend/core/mod.py": "def add(a, b):\n    return b + a  # 3\n"})
     out = r.report_and_complete()
-    assert out.get("ok") is False and "reopened" not in out, out
-    assert r.state()["stage"] == "test"
+    assert out.get("ok") is True and "reopened" not in out, out
+    assert r.state()["stage"] == "deliver"
     assert any(e["kind"] == "metric" and e["payload"]["name"] == "cap_exceeded.review_reopen"
                for e in r.events())
 
