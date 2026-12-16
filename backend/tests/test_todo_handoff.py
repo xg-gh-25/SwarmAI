@@ -170,21 +170,6 @@ def test_only_the_person_hands_off(client, router):
     assert client.get(f"/api/todos/{todo['id']}").json()["dispatched_tab_label"] is None
 
 
-def test_the_auto_complete_sweep_leaves_a_conductor_dispatch_alone(client, router):
-    """The conductor answers at once ("sent to a Hive"); that reply is not the result."""
-    from database import db
-    from core.lifecycle_manager import LifecycleManager
-    todo, sid = _todo(client), _session()
-    assert client.post(f"/api/todos/{todo['id']}/hand-off",
-                       json={"session_id": sid, "packet": "x"}).status_code == 200
-    asyncio.run(db.messages.put({"id": str(uuid.uuid4()), "session_id": sid, "role": "assistant",
-                                 "content": json.dumps([{"type": "text", "text": "sent to a Hive"}]),
-                                 "created_at": "2099-01-01T00:00:00+00:00"}))
-    swept = asyncio.run(LifecycleManager._sweep_auto_complete_todos(object.__new__(LifecycleManager)))
-    assert swept == 0
-    assert client.get(f"/api/todos/{todo['id']}").json()["review_state"] is None
-
-
 def _todo_db():
     import importlib.util
     from pathlib import Path

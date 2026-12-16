@@ -78,8 +78,8 @@ class TestPurgeReviewWindowProtection:
 # ── AC2/AC3: sweep auto-complete + auto-confirm (real db singleton) ──
 
 class TestSweepFlowClosure:
-    """Drives the real _sweep_auto_complete_todos / _sweep_auto_confirm_todos against
-    the conftest test-db singleton (db.todos / db.messages). No mocks of our own code."""
+    """Drives the real _sweep_todos against the conftest test-db singleton
+    (db.todos / db.messages)."""
 
     async def _put_todo(self, **kw):
         from database import db
@@ -113,85 +113,25 @@ class TestSweepFlowClosure:
             msg["updated_at"] = reply_created_at
         await db.messages.put(msg)
 
-    async def test_auto_complete_marks_completed_status_stays_pending(self):
-        """AC2 + locked invariant: dispatched todo whose session replied after
-        dispatch → review_state=completed, completed_at set, status STILL pending.
-        Reply uses REAL naive-local created_at (put() default) — the Gate-2 case."""
+    async def test_the_sweep_neither_reviews_nor_closes_a_todo(self, monkeypatch):
+        """Only the work's own session suggests a ToDo done and only a person confirms it:
+        a dispatched ToDo whose session replied stays In Progress, and a review older
+        than 7 days stays waiting for the person."""
         from database import db
+        from core import north_star
         from core.lifecycle_manager import LifecycleManager
+        monkeypatch.setattr(north_star, "refresh", lambda: None)
+        sid = f"sess-{uuid.uuid4().hex[:8]}"
+        dispatched = await self._put_todo(dispatched_session_id=sid,
+                                          dispatched_at="2020-01-01T00:00:00+00:00")
+        await self._put_session_and_reply(sid, None)
+        waiting = await self._put_todo(review_state="completed",
+                                       completed_at="2020-01-01T00:00:00+00:00")
+        await LifecycleManager(router=None)._sweep_todos()
+        assert (await db.todos.get(dispatched))["review_state"] is None
+        row = await db.todos.get(waiting)
+        assert row["review_state"] == "completed" and row.get("review_kind") is None
 
-        # dispatched 1h ago (aware UTC — matches how a real dispatch would write it
-        # if aware); the reply is written NOW as naive-local by put(). The tz-aware
-        # comparison in assistant_replied_since must still see reply > dispatch.
-        dispatched_at = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(
-            "%Y-%m-%dT%H:%M:%S+00:00")
-        sid = str(uuid.uuid4())
-        await self._put_session_and_reply(sid, None)  # naive-local reply, now
-        tid = await self._put_todo(dispatched_session_id=sid, dispatched_at=dispatched_at,
-                                   status="pending", review_state=None)
-
-        n = await LifecycleManager(router=None)._sweep_auto_complete_todos()
-        assert n == 1
-        row = await db.todos.get(tid)
-        assert row["review_state"] == "completed"
-        assert row["completed_at"] is not None
-        assert row["status"] == "pending"  # LOCKED invariant — not handled until Confirm
-
-    async def test_auto_complete_ignores_reply_before_dispatch(self):
-        """A reply that genuinely predates dispatch must NOT complete the todo.
-        Reply written NOW (naive-local); dispatch is 1h in the FUTURE → reply < dispatch
-        by true wall-clock. This is the Gate-2 regression: a naive-local reply must not
-        false-positive against an aware future dispatch."""
-        from database import db
-        from core.lifecycle_manager import LifecycleManager
-
-        future_dispatch = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime(
-            "%Y-%m-%dT%H:%M:%S+00:00")
-        sid = str(uuid.uuid4())
-        await self._put_session_and_reply(sid, None)  # naive-local reply, now (< future dispatch)
-        tid = await self._put_todo(dispatched_session_id=sid, dispatched_at=future_dispatch,
-                                   review_state=None)
-
-        n = await LifecycleManager(router=None)._sweep_auto_complete_todos()
-        assert n == 0
-        row = await db.todos.get(tid)
-        assert row["review_state"] is None
-        row = await db.todos.get(tid)
-        assert row["review_state"] is None
-
-    async def test_auto_confirm_after_7_days(self):
-        """AC3: completed todo with completed_at older than 7d → confirmed/auto."""
-        from database import db
-        from core.lifecycle_manager import LifecycleManager
-
-        old_completed = (datetime.now(timezone.utc) - timedelta(days=8)).strftime(
-            "%Y-%m-%dT%H:%M:%S+00:00")
-        tid = await self._put_todo(status="pending", review_state="completed",
-                                   completed_at=old_completed)
-
-        n = await LifecycleManager(router=None)._sweep_auto_confirm_todos()
-        assert n == 1
-        row = await db.todos.get(tid)
-        assert row["review_state"] == "confirmed"
-        assert row["review_kind"] == "auto"
-        assert row["reviewed_at"] is not None
-
-    async def test_auto_confirm_skips_recent(self):
-        """A recently-completed todo (< 7d) is NOT auto-confirmed."""
-        from database import db
-        from core.lifecycle_manager import LifecycleManager
-
-        recent = (datetime.now(timezone.utc) - timedelta(days=2)).strftime(
-            "%Y-%m-%dT%H:%M:%S+00:00")
-        tid = await self._put_todo(review_state="completed", completed_at=recent)
-
-        n = await LifecycleManager(router=None)._sweep_auto_confirm_todos()
-        assert n == 0
-        row = await db.todos.get(tid)
-        assert row["review_state"] == "completed"
-
-
-# ── AC7: one-way invariant guard (static source assertion) ──────────
 
 class TestOneWayInvariant:
     def test_no_todo_db_op_in_streaming_path(self):

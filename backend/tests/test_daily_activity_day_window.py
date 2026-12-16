@@ -384,24 +384,6 @@ def test_actions_are_applied_before_the_row_so_a_failed_write_loses_none(tmp_pat
     assert [t["title"] for t in _todos(todo_db)] == ["Ship the parser fix"]
 
 
-def test_a_reported_done_is_never_auto_confirmed(tmp_path, todo_db, monkeypatch):
-    """A model's done is a suggestion: the 7-day auto-confirm skips it; a person closes it."""
-    _put_todo(todo_db, "t-done", "Write the migration")
-    now = datetime.combine(date.today(), datetime.min.time()) + timedelta(hours=9)
-    _run(tmp_path, [_msg("user", "finish it", now), _msg("assistant", "Done.", now)],
-         answer=dict(ANSWER, todos=[{"action": "done", "todo_id": "t-done"}]))
-    asyncio.run(todo_db.todos.update("t-done", {"completed_at": "2020-01-01T00:00:00+00:00"}))
-    _put_todo(todo_db, "t-bound", "Bound work", review="completed")
-    asyncio.run(todo_db.todos.update("t-bound", {"completed_at": "2020-01-01T00:00:00+00:00"}))
-    import database
-    monkeypatch.setattr(database, "db", todo_db)
-    from core.lifecycle_manager import LifecycleManager
-    swept = asyncio.run(LifecycleManager._sweep_auto_confirm_todos(MagicMock()))
-    assert swept == 1                                       # only the recorded-outcome one
-    assert asyncio.run(todo_db.todos.get("t-done"))["review_state"] == "completed"
-    assert asyncio.run(todo_db.todos.get("t-bound"))["review_state"] == "confirmed"
-
-
 def test_the_one_gate_for_a_model_written_todo(tmp_path, todo_db, monkeypatch):
     """todo_manager.create, for every ai_detected producer: a payload in the middle of
     the description is refused, a credential is redacted, and with no scanner nothing

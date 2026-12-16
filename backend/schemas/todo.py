@@ -142,7 +142,7 @@ class ToDoResponse(BaseModel):
     task_id: Optional[str] = Field(None, description="ID of the Task if this ToDo was converted")
     # ToDo flow-closure fields (run_d28de5fd) — review dimension is ORTHOGONAL to status.
     review_state: Optional[str] = Field(None, description="Review dimension: completed (awaiting review) / confirmed / rejected. NULL = not yet in review.")
-    review_kind: Optional[str] = Field(None, description="How the review resolved: manual (human) or auto (7-day auto-confirm).")
+    review_kind: Optional[str] = Field(None, description="How the review resolved: manual (human), or auto on a row an older version's 7-day auto-confirm closed.")
     dispatched_session_id: Optional[str] = Field(None, description="Dead snapshot of the chat session this todo was dispatched to (one-way link, never a live ref).")
     dispatched_tab_label: Optional[str] = Field(None, description="Display-only tab label at dispatch time (e.g. 'Tab 3').")
     dispatched_at: Optional[datetime] = Field(None, description="When the todo was dispatched to a tab.")

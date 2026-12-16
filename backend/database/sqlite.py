@@ -971,47 +971,6 @@ class SQLiteMessagesTable(SQLiteTable[T], Generic[T]):
         await self._report(row_id)
         return True
 
-    async def assistant_replied_since(self, session_id: str, since_iso: str) -> bool:
-        """Return True if the session has ≥1 assistant message created at/after
-        `since_iso`. Used by the todo auto-complete sweep (run_d28de5fd).
-
-        TIMEZONE SAFETY (Gate-2 CRITICAL): message `created_at` is written by put()
-        as `datetime.now().isoformat()` — NAIVE LOCAL time, no tz suffix — while
-        callers may pass an aware `since_iso` (…+00:00). A raw SQL string `>` compare
-        of mixed-offset timestamps is WRONG (a naive local string sorts differently
-        from an aware UTC one). So we do NOT compare in SQL. We fetch this session's
-        latest assistant message time and compare as tz-AWARE datetimes in Python
-        (naive is assumed local and converted), which is correct regardless of how
-        either side stored its tz. Still index-friendly: one indexed lookup of the
-        session's most-recent assistant row.
-        """
-        from datetime import datetime, timezone
-        async with self._get_connection() as conn:
-            async with conn.execute(
-                f"SELECT created_at FROM {self.table_name} "
-                f"WHERE session_id = ? AND role = 'assistant' "
-                f"AND {self._PENDING_EXCLUDE_SQL} "
-                f"ORDER BY created_at DESC LIMIT 1",
-                (session_id,),
-            ) as cursor:
-                row = await cursor.fetchone()
-        if row is None or not row[0]:
-            return False
-
-        def _aware(s: str) -> Optional[datetime]:
-            try:
-                dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
-            except (ValueError, TypeError):
-                return None
-            # naive → assume LOCAL (matches messages.put datetime.now()), make aware
-            return dt.astimezone(timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-        last_reply = _aware(row[0])
-        threshold = _aware(since_iso)
-        if last_reply is None or threshold is None:
-            return False
-        return last_reply >= threshold
-
     async def list_by_session_paginated(
         self,
         session_id: str,

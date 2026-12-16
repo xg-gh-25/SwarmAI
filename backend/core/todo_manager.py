@@ -5,11 +5,7 @@ which represent incoming work signals in the Daily Work Operating Loop.
 In the UI, these are displayed as "Signals" but the technical entity
 name is "ToDo".
 
-Increments the context snapshot cache ``todo_version`` counter whenever
-todos are created, updated, or deleted so that the context assembly
-cache is properly invalidated (Requirement 34.2).
-
-Requirements: 4.1-4.9, 6.1-6.8, 34.2
+Requirements: 4.1-4.9, 6.1-6.8
 """
 import json
 import logging
@@ -151,8 +147,6 @@ class ToDoManager:
         result = await db.todos.put(todo_dict)
         logger.info(f"Created ToDo {todo_id} in workspace {workspace_id}")
 
-        # Increment todo_version for context cache invalidation (Req 34.2)
-
         return self._dict_to_response(result)
 
     async def get(self, todo_id: str) -> Optional[ToDoResponse]:
@@ -272,8 +266,7 @@ class ToDoManager:
         read), so a Confirm, Reject or edit made meanwhile wins. True when it moved.
 
         ``suggested``: a model said the work is done (not a recorded outcome); the
-        mark ``review_suggested_by`` keeps the 7-day auto-confirm off it, so only a
-        person closes it (lifecycle_manager._sweep_auto_confirm_todos)."""
+        mark ``review_suggested_by`` records who said so. Only a person confirms it."""
         from core.credential_patterns import redact_credentials
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
         for _ in range(_CAS_TRIES):
@@ -334,8 +327,6 @@ class ToDoManager:
             "status": new_status,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         })
-
-        # Increment todo_version for context cache invalidation (Req 34.2)
 
         logger.info("ToDo %s: %s -> %s (source=%s)", todo_id[:8], current, new_status, source)
         return True
@@ -409,8 +400,6 @@ class ToDoManager:
         if not result:
             return None
 
-        # Increment todo_version for context cache invalidation (Req 34.2)
-
         logger.info(f"Updated ToDo {todo_id}")
         return self._dict_to_response(result)
 
@@ -431,8 +420,6 @@ class ToDoManager:
 
         await db.todos.update(todo_id, {"status": ToDoStatus.DELETED.value})
         logger.info(f"Soft-deleted ToDo {todo_id}")
-
-        # Increment todo_version for context cache invalidation (Req 34.2)
 
         return True
 
