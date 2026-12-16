@@ -205,6 +205,11 @@ def test_an_agents_write_to_each_unlisted_setting_is_still_refused(ws, cfg, tmp_
 async def test_a_group_whose_feature_is_not_in_use_is_absent(ws, tmp_path):
     import shutil
     from core import human_settings as hs
+    from database import db
+    # no Inbox channel: the test database lives for the whole process, and an earlier
+    # test may have left a source row in it (the feed row is written by sync_feed_source)
+    for row in await db.inbox_list_sources():
+        await db.inbox_delete_source(row["id"])
     shutil.move(str(ws / "Bots"), str(tmp_path / "bots-aside"))     # no Bot
     reply = await hs.collect()
     groups = {r["group"] for r in reply["settings"]}
