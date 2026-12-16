@@ -26,6 +26,16 @@ class TestModels:
         assert job.category == "system"
         assert not hasattr(job.safety, "max_budget_usd")      # no per-job spend cap
 
+    def test_job_time_limit_defaults_to_the_hang_guard(self):
+        """A job's time limit only catches a hang: by default it is the unattended hang
+        guard, not a few minutes that cut a slow real run. A value a jobs file sets stays."""
+        from core.attention_auto import HANG_GUARD_S
+        from jobs.models import Job, JobSafety
+        assert JobSafety().timeout_seconds == HANG_GUARD_S
+        job = Job.model_validate({"id": "t", "name": "T", "type": "agent_task",
+                                  "schedule": "0 * * * *", "safety": {"timeout_seconds": 900}})
+        assert job.safety.timeout_seconds == 900
+
     def test_scheduler_state_empty(self):
         from jobs.models import SchedulerState
         state = SchedulerState()

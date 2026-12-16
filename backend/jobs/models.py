@@ -126,6 +126,11 @@ class Feed(BaseModel):
 
 # ── Job Models ────────────────────────────────────────────────────────
 
+def _hang_guard_s() -> int:
+    from core.attention_auto import HANG_GUARD_S
+    return HANG_GUARD_S
+
+
 class JobSafety(BaseModel):
     """Per-job permission scope for safe execution. There is no spend cap: what a job
     spends is recorded in the usage ledger; ``timeout_seconds`` bounds a hang. (A
@@ -137,8 +142,12 @@ class JobSafety(BaseModel):
     through its result or through its sandboxed Bash. ``allow_network``: whether
     the job's sandboxed Bash may open connections. Every job's Bash runs in the CLI
     sandbox (``jobs.executor._job_settings``). ``allow_write`` / ``allow_send`` were never
-    read and are gone; a jobs file that still has them loads with a warning."""
-    timeout_seconds: int = 300
+    read and are gone; a jobs file that still has them loads with a warning.
+
+    The default time limit is the unattended hang guard (``attention_auto.HANG_GUARD_S``,
+    two hours): a real run is slow, not hung, and an agent job taking eight minutes was cut
+    at the old 300 s three times in a row. A value a jobs file sets is kept."""
+    timeout_seconds: int = Field(default_factory=lambda: _hang_guard_s())
     allowed_tools: list[str] = []
     allow_network: bool = True
     # retryable: opt-in bounded in-tick retry for a transient agent_task failure

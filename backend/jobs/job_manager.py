@@ -184,10 +184,9 @@ def cmd_create(job_json: str) -> None:
     # Add safety config for agent_task jobs
     if job_type == "agent_task":
         safety = spec.get("safety", {})
-        job_def["safety"] = {
-            "timeout_seconds": safety.get("timeout_seconds", 180),
-            "allowed_tools": safety.get("allowed_tools", []),
-        }
+        job_def["safety"] = {"allowed_tools": safety.get("allowed_tools", [])}
+        if "timeout_seconds" in safety:   # unset: JobSafety's default (a hang guard)
+            job_def["safety"]["timeout_seconds"] = safety["timeout_seconds"]
 
     # Add prompt to config for agent_task
     if job_type == "agent_task" and "prompt" in spec:

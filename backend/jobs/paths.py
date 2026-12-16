@@ -33,8 +33,6 @@ JOB_RESULTS_JSONL = JOB_RESULTS_DIR / ".job-results.jsonl"
 # MCP config
 MCPS_DIR = SWARMWS / ".claude" / "mcps"
 
-# Estimation learner (EMA-based job duration prediction)
-ESTIMATION_LEARNER_FILE = APP_DATA_DIR / "estimation_learner.json"
 
 # Port discovery file
 PORT_FILE = APP_DATA_DIR / "backend.port"

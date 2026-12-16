@@ -72,9 +72,8 @@ SYSTEM_JOBS: list[Job] = [
     # once per 2 weeks (run_6980cb35). This is now the SINGLE biweekly driver and
     # runs the FULL golden set INCLUDING behavior-tier cases (include_behavior=True).
     # Behavior spawns real agents (~17-95s typical, per-case cap 240s → worst-case ~96min): this is an
-    # IN-PROCESS handler so JobSafety.timeout_seconds does NOT bound it (only the
-    # per-behavior-case spawn timeouts inside eval_trajectory_capture do) — the
-    # 3600 below documents intent for the learner, not an enforced wall-clock.
+    # IN-PROCESS handler, so no job time limit bounds it (only the per-behavior-case
+    # spawn timeouts inside eval_trajectory_capture do).
     # The old weekly os-eval-biweekly CLI job + the separate monthly behavior job
     # were retired in favour of this one (behavior folded into the biweekly sweep).
     Job(
@@ -87,7 +86,6 @@ SYSTEM_JOBS: list[Job] = [
                                         # behind it). 14-day gate in handler → real run only biweekly.
         enabled=True,
         category="system",
-        safety=JobSafety(timeout_seconds=3600),
         config={},
     ),
 
@@ -103,7 +101,6 @@ SYSTEM_JOBS: list[Job] = [
         schedule="*/30 * * * *",       # interval probe (the scheduler loop runs hourly)
         enabled=True,
         category="system",
-        safety=JobSafety(timeout_seconds=300),
         config={},
     ),
 
@@ -117,7 +114,6 @@ SYSTEM_JOBS: list[Job] = [
         schedule="30 5 * * 1-5",        # weekdays UTC 05:30 = ICT 13:30 (job window policy)
         enabled=True,
         category="system",
-        safety=JobSafety(timeout_seconds=300),
         config={},
     ),
 
@@ -131,7 +127,6 @@ SYSTEM_JOBS: list[Job] = [
         schedule="0 6 * * 1-5",         # weekdays UTC 06:00 = ICT 13:00 (job window policy)
         enabled=True,
         category="system",
-        safety=JobSafety(timeout_seconds=300),
         config={},
     ),
 
@@ -147,7 +142,6 @@ SYSTEM_JOBS: list[Job] = [
         schedule="*/30 * * * *",        # interval (the scheduler loop runs hourly)
         enabled=True,
         category="system",
-        safety=JobSafety(timeout_seconds=120),
         config={},
     ),
 
@@ -163,7 +157,6 @@ SYSTEM_JOBS: list[Job] = [
         schedule="0 7 * * 1",           # Monday UTC 07:00 = ICT 15:00 (weekly, weekday)
         enabled=True,
         category="system",
-        safety=JobSafety(timeout_seconds=120),
         config={},
     ),
 
@@ -179,7 +172,6 @@ SYSTEM_JOBS: list[Job] = [
         schedule="0 8 * * 5",          # Friday UTC 08:00 = ICT 16:00 (end-of-week, weekday-only policy)
         enabled=True,
         category="system",
-        safety=JobSafety(timeout_seconds=1800),
         config={},
     ),
 
@@ -193,7 +185,6 @@ SYSTEM_JOBS: list[Job] = [
         schedule="0 9 * * 1-5",        # weekday UTC 09:00 = ICT 17:00, after the day's sessions
         enabled=True,
         category="system",
-        safety=JobSafety(timeout_seconds=1800),
         config={},
     ),
 

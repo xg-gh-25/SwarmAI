@@ -98,7 +98,6 @@ CAPABILITY_MANIFEST = [
     ("voice_transcribe",    "core.voice_transcribe",         "critical"),
     ("voice_synthesize",    "core.voice_synthesize",         "critical"),
     ("jobs_bedrock",        "jobs.bedrock",                  "important"),
-    ("estimation_learner",  "jobs.estimation_learner",       "important"),
 
     # ── Data files (must be bundled or deployed) ──
     ("skills_dir",          "__data__:skills",               "critical"),

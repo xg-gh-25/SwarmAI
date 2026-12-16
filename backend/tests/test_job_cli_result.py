@@ -8,7 +8,7 @@ Covers:
     ``executor._send_slack_dm`` (CLI tier)
 
 Method: drive the REAL handlers with only the leaf boundaries replaced (the CLI
-subprocess, credential/auth probes, the estimation learner's file write).
+subprocess, credential/auth probes).
 """
 from __future__ import annotations
 
@@ -84,7 +84,6 @@ def _run_agent_task(cli_stdout: dict, *, rc: int = 0, version=(2, 1, 302)):
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, rc, stdout=json.dumps(cli_stdout), stderr="")
 
-    learner = MagicMock()
     with patch("jobs.executor._resolve_claude_cli", return_value="/usr/bin/claude"), \
          patch("jobs.executor._check_claude_auth", return_value=None), \
          patch("jobs.executor._get_aws_credentials", return_value={}), \
@@ -92,7 +91,6 @@ def _run_agent_task(cli_stdout: dict, *, rc: int = 0, version=(2, 1, 302)):
          patch("jobs.executor._load_mcp_config", return_value={}), \
          patch("jobs.executor._cli_version", return_value=version), \
          patch("jobs.executor._resolve_job_model", return_value="us.anthropic.claude-opus-5-5[1m]"), \
-         patch("jobs.executor._get_learner", return_value=learner), \
          patch("jobs.executor._write_job_result", return_value=None), \
          patch("jobs.executor.subprocess.run", side_effect=fake_run):
         result = executor._handle_agent_task(_job(), SchedulerState())

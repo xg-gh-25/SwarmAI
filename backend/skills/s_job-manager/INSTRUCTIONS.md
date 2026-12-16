@@ -45,7 +45,6 @@ Returns array of all jobs (system + user) with status, last run, failure count.
   "prompt": "<what the job does each run>",
   "config": {},
   "safety": {
-    "timeout_seconds": 180,
     "allowed_tools": ["mcp__<server>__<tool>"]
   }
 }'
@@ -87,7 +86,7 @@ Returns array of all jobs (system + user) with status, last run, failure count.
 
 | Type | What It Does | Key Config |
 |------|-------------|------------|
-| `agent_task` | Headless Claude CLI with MCP tools | `prompt`, `safety.allowed_tools`, `safety.timeout_seconds` |
+| `agent_task` | Headless Claude CLI with MCP tools | `prompt`, `safety.allowed_tools` |
 | `script` | Run a shell command or Python script | `config.command` or `config.script` |
 | `maintenance` | Prune caches, clean state | System only (read-only) |
 
@@ -154,7 +153,8 @@ Examples for a user at UTC+8:
 - System jobs (`weekly-maintenance`, `ddd-refresh`, `loops-health`, ...) are **read-only** from this skill
 - Watched feeds (RSS, Hacker News, GitHub releases/trending, ...) are not jobs: the Inbox pulls them
   (its feed settings, or `feeds:` in `Services/swarm-jobs/config.yaml`)
-- Default timeout: `180s` (configurable)
+- The time limit (`safety.timeout_seconds`) only catches a hang: it defaults to two hours.
+  Leave it unset unless the job really must end sooner
 
 ## Error Handling
 

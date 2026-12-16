@@ -3,7 +3,7 @@ sandbox, the CLI must accept the settings first, and unread safety fields are go
 
 Method: drive the REAL ``executor._handle_agent_task`` / ``_send_slack_dm`` with only the
 leaf boundaries replaced (the CLI subprocess, auth and credential probes, the platform
-and PATH lookups, the learner and result writes), then read the CLI command it built.
+and PATH lookups, the result writes), then read the CLI command it built.
 What the CLI then enforces was measured on the real CLI 2.1.302 (macOS): denied reads,
 denied writes, hidden variables, the settings check; see the run's TEST report.
 """
@@ -49,7 +49,6 @@ def _run(job, *, system="Darwin", which=lambda name: f"/usr/bin/{name}",
          patch("jobs.executor._load_mcp_config", return_value=mcp or {}), \
          patch("jobs.executor._cli_version", return_value=version), \
          patch("jobs.executor._resolve_job_model", return_value="us.anthropic.claude-opus-5-5[1m]"), \
-         patch("jobs.executor._get_learner", return_value=MagicMock()), \
          patch("jobs.executor._write_job_result", return_value=None), \
          patch("jobs.executor.platform.system", return_value=system), \
          patch("jobs.executor.shutil.which", side_effect=which), \

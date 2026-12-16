@@ -36,7 +36,7 @@ from .models import (
 
 logger = logging.getLogger("swarm.jobs.executor")
 
-from .paths import SWARMWS, JOB_RESULTS_DIR, JOB_RESULTS_JSONL, DB_PATH, ESTIMATION_LEARNER_FILE
+from .paths import SWARMWS, JOB_RESULTS_DIR, JOB_RESULTS_JSONL, DB_PATH
 
 
 # ── Job model resolution ─────────────────────────────────────────────
@@ -158,21 +158,6 @@ def _detect_auth_failure(result_text: str) -> bool:
         return False
     hits = sum(1 for p in _AUTH_FAIL_PATTERNS if p.search(result_text))
     return hits >= 2
-
-
-# ── Estimation Learner (lazy singleton) ──────────────────────────────
-_estimation_learner = None
-
-
-def _get_learner():
-    """Return the module-level EstimationLearner, lazily initialized."""
-    global _estimation_learner
-    if _estimation_learner is None:
-        import atexit
-        from .estimation_learner import EstimationLearner
-        _estimation_learner = EstimationLearner(ESTIMATION_LEARNER_FILE)
-        atexit.register(lambda: _estimation_learner.flush() if _estimation_learner else None)
-    return _estimation_learner
 
 
 def _monitor_result_status(
@@ -956,14 +941,6 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
                 status=status,
             )
 
-        # Record actual duration for EMA learner (improves future predictions)
-        try:
-            _get_learner().record(
-                job.name, predicted=float(safety.timeout_seconds), actual=duration,
-            )
-        except Exception:
-            pass  # Learner is best-effort, never blocks job execution
-
         return JobResult(
             job_id=job.id, timestamp=start,
             status=status,
@@ -975,14 +952,6 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
 
     except subprocess.TimeoutExpired:
         duration = (datetime.now(timezone.utc) - start).total_seconds()
-
-        # Record timeout as actual = timeout_seconds (learner learns timeouts too)
-        try:
-            _get_learner().record(
-                job.name, predicted=float(safety.timeout_seconds), actual=duration,
-            )
-        except Exception:
-            pass
 
         return JobResult(
             job_id=job.id, timestamp=start,
