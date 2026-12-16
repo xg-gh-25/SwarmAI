@@ -293,23 +293,24 @@ def test_replay_backend_person_key_only_there(tmp_path, monkeypatch):
 
 
 def test_daemon_jobs_call_in_process(monkeypatch):
-    """The daemon's own jobs reach the code path, not the daemon's HTTP routes, and its
-    automatic cleanup is journaled as the system's."""
+    """The daemon's own jobs reach the code path, not the daemon's HTTP routes: the weekly
+    cleanup calls apply_action in-process (it only moves old logs into Archives/, so
+    nothing is journaled for an actor)."""
     for rel in ("jobs/handlers/brain_setup_resume.py", "jobs/handlers/eval_scheduled.py"):
         text = (BACKEND / rel).read_text(encoding="utf-8")
         assert "/api/chat/stream" not in text and "/api/eval/reload" not in text, rel
     from core import library_health
     seen = {}
 
-    def fake(kdir, kind, paths, confirm=False, now=None, *, actor):
-        seen["actor"] = actor
+    def fake(kdir, kind, paths, now=None):
+        seen["call"] = (kind, list(paths))
         return {"applied": 0, "bytes": 0, "errors": []}
 
     monkeypatch.setattr(library_health, "apply_action", fake)
     monkeypatch.setattr(library_health, "scan_library_health",
                         lambda *_a, **_k: {"findings": [{"kind": "archive_old_logs", "paths": ["a"]}]})
     library_health.auto_archive(Path("/nonexistent"), now=0)
-    assert seen["actor"] == "system"
+    assert seen["call"] == ("archive_old_logs", ["a"])
 
 
 def test_bedrock_gateway_still_checks_sigv4(app_client):
