@@ -568,6 +568,15 @@ def test_no_commit_named_is_refused(world):
     _nothing_recorded()
 
 
+def test_a_run_of_many_commits_can_name_more_than_sixty(world):
+    """A run that landed over many commits (a cleanup of 80) names one completing commit
+    per file: the request takes them all to the check, not a validation error."""
+    many = [format(i, "040x") for i in range(1, 62)]
+    r = _post(world, many)
+    assert r.status_code == 400, r.text
+    _nothing_recorded()
+
+
 # ── person-only files ───────────────────────────────────────────────────────
 
 CI = ".github/workflows/ci.yml"

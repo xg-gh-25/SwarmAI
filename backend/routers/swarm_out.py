@@ -515,7 +515,8 @@ class LandedByHandBody(ActorBody):
     # the commits on the prepared branch that landed the run's change (hex ids, checked
     # by core/hive_return.verify_hand_landing), and returned files left out on purpose
     # (``<path>``, or ``<url>::<path>`` when several repositories returned it)
-    commits: list[str] = Field(default_factory=list, max_length=60)
+    # bounded as ``dropped``: a run of many commits is named one completing commit per file
+    commits: list[str] = Field(default_factory=list, max_length=1000)
     dropped: list[str] = Field(default_factory=list, max_length=1000)
     # a run whose current result brought no commits back: the round whose kept bundle the
     # commits landed (None: the newest kept bundle across its rounds)
