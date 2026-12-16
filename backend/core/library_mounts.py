@@ -1243,8 +1243,12 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
                     continue
                 got = _document_text(p)
                 if got is None:
-                    # not read (timed out, reader not started): not recorded, so the
-                    # next sweep reads it again; its earlier chunks, if any, stand
+                    # not read (timed out, reader not started): its earlier record is
+                    # kept as it was (its old mtime, so the next sweep reads it again)
+                    # and its earlier chunks, if any, stand, however many sweeps it
+                    # keeps timing out
+                    if before:
+                        documents[rel] = before
                     if before.get("text"):
                         yield rel, None
                     continue

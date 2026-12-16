@@ -353,6 +353,26 @@ def test_a_document_that_was_not_read_is_read_again_next_sweep(tmp_path, monkeyp
     assert vec.execute("SELECT count(*) FROM knowledge_chunks").fetchone()[0] > 0
 
 
+def test_a_changed_document_that_keeps_timing_out_keeps_its_chunks(tmp_path, monkeypatch):
+    """Read once, then changed, then its reader times out sweep after sweep: it is read
+    again each sweep and its earlier chunks stand (they were dropped on the second)."""
+    import os
+    d = tmp_path / "decks"; d.mkdir()
+    deck = _deck(d / "deck.pptx")
+    store, mid, vec = _index(tmp_path, monkeypatch, d)
+    read, answers = [], iter([_read_document(deck), None, None, None])
+    monkeypatch.setattr(lm, "_document_text", lambda p: read.append(p.name) or next(answers))
+    lm.index_docs_mount(store, mid)
+    chunks = vec.execute("SELECT count(*) FROM knowledge_chunks").fetchone()[0]
+    assert chunks > 0
+    st = deck.stat()
+    os.utime(deck, (st.st_atime, st.st_mtime + 10))
+    for _ in range(3):
+        lm.index_docs_mount(store, mid)
+        assert vec.execute("SELECT count(*) FROM knowledge_chunks").fetchone()[0] == chunks
+    assert read == ["deck.pptx"] * 4
+
+
 def test_a_kept_file_without_chunks_is_not_counted_seen():
     from core.knowledge_store import KnowledgeStore, index_text_items
     conn = sqlite3.connect(":memory:")
