@@ -24,7 +24,8 @@ Everything here is deterministic and reads no file:
 - ``render_text(view)``: the layered text DAG ``plan show`` prints for the agent, and a
   channel reply carries (core/swarm_out_plan_card).
 - ``reserve(...)`` / ``release(...)``: the dispatch counters every plan shares (at most
-  MAX_WP_DISPATCHES per work package, a cap per plan, in-flight dispatches included),
+  MAX_WP_DISPATCHES per work package, in-flight dispatches included; a lead run's
+  children also count against the run's total, ``swarm_run.MAX_RUN_DISPATCHES``),
   moved here from ``core/swarm_run.check_child_dispatch``, which calls them for a lead
   run's children as ``core/swarm_out_plans`` does for a session's packages.
 - ``spec_all(...)`` / ``send_specced(...)`` / ``send_batch(...)``: the one way the CLIs
@@ -52,7 +53,6 @@ SESSION_KEYS = PLAN_KEYS + ("brain", "hive", "needs_private")
 #: run); its ``hive`` is not: ``--again`` may send it to another one
 SENT_KEYS = ("task", "acceptance", "execution", "returns", "mode", "base", "repos")
 SESSION_SENT_KEYS = SENT_KEYS + ("brain", "needs_private")
-MAX_PACKAGES = 20
 MAX_TASK_CHARS = 20000
 MAX_TITLE_CHARS = 120
 WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
@@ -69,9 +69,6 @@ MAX_BASE_REFS = 8
 MAX_PACKAGE_REPOS = 32
 #: dispatches of one work package, corrections and replacements included
 MAX_WP_DISPATCHES = 3
-#: dispatches of one plan in all: its packages and their corrections (a package renamed in
-#: the plan does not reset its count)
-MAX_PLAN_DISPATCHES = 40
 #: the Swarm Out stages a package's latest dispatch can be in (core/swarm_out_settle.STAGES)
 DONE = "accepted"
 CLOSED = "closed"
@@ -101,8 +98,6 @@ def validate(raw: Any, *, session: bool = False) -> list[dict[str, Any]]:
     if not isinstance(items, list) or not items:
         raise PlanError('the plan is {"%s": [{"wp", "title", "task", "acceptance", "execution", '
                         '"returns", ...}, ...]}' % ("packages" if session else "children"))
-    if len(items) > MAX_PACKAGES:
-        raise PlanError(f"at most {MAX_PACKAGES} work packages in one plan")
     keys = SESSION_KEYS if session else PLAN_KEYS
     out, seen = [], set()
     for i, c in enumerate(items):
@@ -476,7 +471,7 @@ _WORDS = {
 
 def reserve(key: str, wp: str, rows: "Iterable[dict] | Callable[[], Iterable[dict]]", *,
             belongs: Callable[[dict], bool], again: bool, is_open: Callable[[dict], bool],
-            max_wp: int = MAX_WP_DISPATCHES, max_plan: int = MAX_PLAN_DISPATCHES,
+            max_wp: int = MAX_WP_DISPATCHES, max_plan: Optional[int] = None,
             kind: str = "plan") -> None:
     """Count one dispatch of work package *wp* of the plan *key* (a session plan's id or a
     lead run's id) and hold its place, or raise CountRefused naming the rule. *rows*: the
@@ -484,8 +479,8 @@ def reserve(key: str, wp: str, rows: "Iterable[dict] | Callable[[], Iterable[dic
     count's lock); *belongs*: whether a row is one of this plan's. Without *again* a
     package that went out, or is going out now, is refused (a new attempt says it is
     one); with it, one that never went out, is going out now or still has an open dispatch
-    (*is_open*). At most *max_wp* dispatches of one package and *max_plan* of the plan, in
-    flight included. Each one let through is ``release``d when its dispatch ends."""
+    (*is_open*). At most *max_wp* dispatches of one package and, when given, *max_plan*
+    of the plan (a lead run's total), in flight included. Each one let through is ``release``d when its dispatch ends."""
     w = _WORDS[kind]
     with _DISPATCH_LOCK:
         # in flight first, then the log: a dispatch that ends between the two reads is
@@ -508,7 +503,7 @@ def reserve(key: str, wp: str, rows: "Iterable[dict] | Callable[[], Iterable[dic
         if sent >= max_wp:
             raise CountRefused(f"{wp} was dispatched {sent} times already (at most {max_wp}): {w['self']}")
         total = len(log) + sum(n for (k, _), n in inflight.items() if k == key)
-        if total >= max_plan:
+        if max_plan is not None and total >= max_plan:
             raise CountRefused(f"{key} has dispatched {total} {w['total']} (at most {max_plan}): {w['rest']}")
         with _FLIGHT_LOCK:
             _INFLIGHT[(key, wp)] = _INFLIGHT.get((key, wp), 0) + 1
@@ -619,7 +614,8 @@ def send_specced(http: Callable[..., dict], items: list[dict[str, Any]], specced
                          **({"again": True} if again_of else {})}))
     if not send:
         return [r for r in results if r is not None]
-    # a plan has at most MAX_PACKAGES: one batch always holds them (the route takes 100)
+    # a plan is written whole and the plan route takes at most 100 packages, so any send
+    # of a plan's packages fits one batch (the batch route takes 100 too)
     out = http("POST", "/dispatch/batch", {"session": session, "items": [b for _i, b in send]}, timeout=timeout)
     by = {r.get("index"): r for r in out.get("results") or [] if isinstance(r, dict)} \
         if out.get("ok") is not False else {}

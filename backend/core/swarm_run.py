@@ -50,8 +50,8 @@ logger = logging.getLogger(__name__)
 #: dispatches of one work package, corrections and replacements included (design §6.4;
 #: counted by core/dispatch_plan.reserve, the counters every plan shares)
 MAX_WP_DISPATCHES = 3
-#: dispatches of one Swarm Run in all: its plan's packages (dispatch_plan.MAX_PACKAGES) and
-#: their corrections; a work package renamed in the plan does not reset its count here
+#: dispatches of one Swarm Run in all: its plan's packages and their corrections; a work
+#: package renamed in the plan does not reset its count here
 MAX_RUN_DISPATCHES = 40
 RUN_ID_RE = re.compile(r"run_[0-9a-f]{8,32}")
 WP_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")

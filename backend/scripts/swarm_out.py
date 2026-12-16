@@ -337,16 +337,6 @@ def _adding(view: "dict | None") -> dict:
     return {"plan": view["plan"], "expect_rev": int(view.get("rev") or 0)}
 
 
-def _full(view: dict, adding: int) -> "str | None":
-    """Why *adding* more packages do not fit in the plan *view* (None when they do)."""
-    from core import dispatch_plan
-    have = len(view.get("packages") or [])
-    if have + adding <= dispatch_plan.MAX_PACKAGES:
-        return None
-    return (f"{view.get('plan')} has {have} packages and a plan holds at most {dispatch_plan.MAX_PACKAGES}: "
-            "start a new plan for the rest with --new; nothing was sent")
-
-
 def _dispatch_many(args) -> int:
     """Several tasks of one piece of work in one go (design
     docs/design/2026-11-30-runs-grouped-by-plan.md §4.1): the file's items become the
@@ -393,9 +383,6 @@ def _dispatch_many(args) -> int:
     kept = _kept(view) if view is not None else []
     if view is not None:
         title = " ".join(str(view.get("title") or "").split()) or title     # the piece of work's own name
-        full = _full(view, len(raw))
-        if full:
-            return _refused(full, results=[])
     packages, bad = _many_packages(raw, brain, existing=[c["wp"] for c in kept])
     if bad is not None:
         return _refused(f"{bad['detail']}; the whole plan was refused and nothing was sent",
@@ -453,10 +440,6 @@ def _dispatch_in_plan(args, session: str, body: dict, view: "dict | None") -> in
     (``plan dispatch``'s shape, which the plan card reads) then the plan's text DAG."""
     from core import dispatch_plan
     kept = _kept(view) if view is not None else []
-    if view is not None:
-        full = _full(view, 1)
-        if full:
-            return _refused(full)
     pkg = {"wp": f"W{_last_w([c['wp'] for c in kept]) + 1}", "title": args.title, "brain": body["brain"],
            "task": body["task"], "acceptance": body["acceptance"], "execution": body["execution"],
            "returns": body["returns"],

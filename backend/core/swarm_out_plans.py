@@ -171,9 +171,6 @@ def write(session: Optional[str], raw: Any, plan_id: Optional[str] = None, *,
     if isinstance(raw.get("brain"), str) and isinstance(items, list):
         items = [{**({"brain": raw["brain"]} if isinstance(p, dict) and not p.get("brain") else {}),
                   **(p if isinstance(p, dict) else {})} if isinstance(p, dict) else p for p in items]
-    if isinstance(items, list) and len(items) > dispatch_plan.MAX_PACKAGES:
-        raise PlanRefused(f"at most {dispatch_plan.MAX_PACKAGES} work packages in one plan: start a new plan "
-                          "for the rest with --new")
     try:
         packages = dispatch_plan.validate({"packages": items}, session=True)
     except dispatch_plan.PlanError as exc:

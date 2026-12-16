@@ -84,10 +84,10 @@ def test_p3_wp_alone_is_refused_and_only_the_owner_dispatches(host, monkeypatch)
     rows = [{"plan": pid, "wp": "W1", "dispatch_id": f"so_00000000000{i}"} for i in (1, 2, 3)]
     with pytest.raises(sp.PlanRefused, match="dispatched 3 times"):
         sp.check_dispatch(pid, "W1", SID, _fields(doc, "W1"), again=True, log=lambda: rows)
-    # and forty in the plan
+    # no total per plan: forty others in the plan do not refuse W2
     many = [{"plan": pid, "wp": f"X{i}", "dispatch_id": "so_000000000000"} for i in range(40)]
-    with pytest.raises(sp.PlanRefused, match="has dispatched 40 packages"):
-        sp.check_dispatch(pid, "W2", SID, _fields(doc, "W2"), log=lambda: many)
+    sp.check_dispatch(pid, "W2", SID, _fields(doc, "W2"), log=lambda: many)
+    sp.dispatch_ended(pid, "W2", sent_nothing=True, log=lambda: many)
     # the owner passes (W2's upstream is not done: a hint, never a refusal)
     sp.check_dispatch(pid, "W2", SID, _fields(doc, "W2"), log=lambda: log)
     assert dispatch_plan._INFLIGHT == {(pid, "W2"): 1}

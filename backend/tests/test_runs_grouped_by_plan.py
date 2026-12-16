@@ -185,12 +185,12 @@ def test_i2_both_commands_go_through_one_counter(daemon, capsys, tmp_path):
     assert rc == 1 and got["dispatched"][0]["ok"] is False
     assert "dispatched 3 times already (at most 3)" in got["dispatched"][0]["detail"]
     assert len([s for s in d["sent"] if s["wp"] == "W1"]) == 3
-    # a plan's 41st dispatch: 40 counted already (rows of the plan), so W2's next is refused
+    # a session plan has no total of its own: with 40 of its dispatches logged, W2's next goes out
     d["log"].extend({"dispatch_id": f"so_{900 + i:012x}", "plan": pid, "wp": f"X{i}"} for i in range(40 - 4))
     assert len([r for r in d["log"] if r.get("plan") == pid]) == 40
     rc = d["cli"].main(["plan", "dispatch", "--plan", pid, "--again", "W2", "--note-file", str(note)])
     got = json.loads(capsys.readouterr().out.split("\n\n", 1)[0])
-    assert rc == 1 and "has dispatched 40 packages (at most 40)" in got["dispatched"][0]["detail"]
+    assert rc == 0 and got["dispatched"][0]["ok"] is True, got
 
 
 # ── I3 ──────────────────────────────────────────────────────────────────────

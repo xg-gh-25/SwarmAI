@@ -85,12 +85,17 @@ def test_p3_three_per_package_and_the_plans_total_in_flight_included(flights):
         _reserve(rows, "W1", again=True)
     with pytest.raises(dp.CountRefused, match="still has an open dispatch"):
         _reserve([{"plan": "pl_0000aaaa", "wp": "W2"}], "W2", again=True, is_open=lambda r: True)
-    # the plan's total: 39 in the log (another plan's rows do not count) and one in flight
-    log = [{"plan": "pl_0000aaaa", "wp": f"X{i}"} for i in range(39)] + [{"plan": "pl_ffff0000", "wp": "Y"}]
+    # a session plan has no total of its own: 60 in the log, two more go out
+    log = [{"plan": "pl_0000aaaa", "wp": f"X{i}"} for i in range(60)]
     _reserve(log, "Z1")
+    _reserve(log, "Z2")
+    # a lead run's total is given (max_plan): 39 in the log and one in flight (another
+    # plan's rows do not count)
+    log = [{"plan": "pl_0000bbbb", "wp": f"X{i}"} for i in range(39)] + [{"plan": "pl_ffff0000", "wp": "Y"}]
+    _reserve(log, "Z1", key="pl_0000bbbb", max_plan=40)
     with pytest.raises(dp.CountRefused, match="has dispatched 40 packages"):
-        _reserve(log, "Z2")
-    assert dp.MAX_WP_DISPATCHES == 3 and dp.MAX_PLAN_DISPATCHES == 40
+        _reserve(log, "Z2", key="pl_0000bbbb", max_plan=40)
+    assert dp.MAX_WP_DISPATCHES == 3
 
 
 # ── P5: what the plan looks like is computed ────────────────────────────────

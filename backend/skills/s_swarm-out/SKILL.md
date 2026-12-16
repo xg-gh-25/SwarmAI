@@ -316,9 +316,7 @@ numbered text options ("reply with a number"). Only this question.
      20000 characters, no `acceptance`, `execution` or `returns`, a `base` that is not
      right, a `spec` that refuses it) refuses the whole plan, sends nothing, and the
      result names that item by its `index` in the file. Fix it and run the command again.
-   - At most 20 packages in one plan, and at most 40 dispatches of one plan in all
-     (corrections included); a package goes out at most three times. More than 20 tasks:
-     the rest go into a new plan (`--new`).
+   - A package goes out at most three times (corrections included).
    - The result lists every item in the file's order (`index`, `wp`, its `dispatch_id`
      or why it did not go out), the plan's id and its graph. The packages that went out
      show on the plan card, not as a dispatch card each; each comes back to you as in
@@ -340,8 +338,7 @@ numbered text options ("reply with a number"). Only this question.
    `--plan` or `--new` are refused before anything is sent, and the refusal lists those
    plans (id, title, open or done): pick the one this wave belongs to, or `--new`. You can
    add only to a plan this session answers for; work carried on from another session
-   starts a new plan. A plan holds 20 packages and 40 dispatches: past that, `--new` for
-   the rest.
+   starts a new plan.
 
    **A package that has to be done again stays in its plan: `plan dispatch --again W
    --note-file <f>`** (what the next attempt must do differently). Never discard it and
