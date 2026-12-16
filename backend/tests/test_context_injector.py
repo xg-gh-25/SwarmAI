@@ -130,11 +130,9 @@ class TestCompactToolArgs:
         result = _compact_tool_args({"file_path": "agent_manager.py"})
         assert result == "file_path=agent_manager.py"
 
-    def test_truncates_long_values(self):
+    def test_keeps_long_values_whole(self):
         long_val = "x" * 200
-        result = _compact_tool_args({"command": long_val})
-        assert len(result) < 100
-        assert result.endswith("...")
+        assert _compact_tool_args({"command": long_val}) == f"command={long_val}"
 
     def test_max_two_keys(self):
         result = _compact_tool_args({

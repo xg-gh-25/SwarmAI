@@ -130,10 +130,7 @@ def _compact_tool_args(inp: dict) -> str:
     for key in ("file_path", "path", "command", "pattern", "query", "content"):
         val = inp.get(key)
         if val is not None:
-            s = str(val)
-            if len(s) > 80:
-                s = s[:77] + "..."
-            parts.append(f"{key}={s}")
+            parts.append(f"{key}={val}")
         if len(parts) >= 2:
             break
     return ", ".join(parts) if parts else ""
@@ -296,20 +293,20 @@ def _extract_tool_summary(messages: list[dict]) -> dict[str, set[str]]:
                     if name in ("Read", "Write", "Edit", "Glob"):
                         arg = inp.get("file_path") or inp.get("path") or inp.get("pattern") or ""
                     elif name == "Bash":
-                        arg = (inp.get("command") or "")[:60]
+                        arg = inp.get("command") or ""
                     elif name == "Grep":
-                        arg = (inp.get("pattern") or "")[:60]
+                        arg = inp.get("pattern") or ""
                     elif name == "Agent":
-                        arg = (inp.get("description") or "")[:80]
+                        arg = inp.get("description") or ""
                     elif name == "Skill":
                         arg = inp.get("skill") or ""
                     else:
-                        arg = _compact_tool_args(inp)[:60]
+                        arg = _compact_tool_args(inp)
                 else:
                     # DB path: only summary string available
                     s = block.get("summary", "")
                     if s:
-                        arg = s[:80]
+                        arg = s
 
                 if name not in summary:
                     summary[name] = set()
@@ -414,7 +411,7 @@ def _extract_git_activity(messages: list[dict]) -> list[str]:
                         msg_text = m.group(1).strip()
                         # Skip HEREDOC markers like "$(cat <<'EOF'"
                         if msg_text and not msg_text.startswith("$("):
-                            commits.append(msg_text[:80])
+                            commits.append(msg_text)
         return commits[-5:]
     except Exception as exc:  # noqa: BLE001
         # Degrade-OBSERVABLE, see _extract_files_touched.
@@ -449,7 +446,7 @@ def _extract_agent_spawns(messages: list[dict]) -> list[str]:
                     # Strip "Agent: " prefix from summary
                     if desc.startswith("Agent: "):
                         desc = desc[7:]
-                    spawns.append(desc[:100])
+                    spawns.append(desc)
         return spawns[-5:]
     except Exception as exc:  # noqa: BLE001
         # Degrade-OBSERVABLE, see _extract_files_touched.
@@ -479,7 +476,7 @@ def _extract_skill_invocations(messages: list[dict]) -> list[str]:
                 if isinstance(inp, dict):
                     skill_name = inp.get("skill", "")
                 if not skill_name:
-                    skill_name = block.get("summary", "")[:60]
+                    skill_name = block.get("summary", "")
                 if skill_name and skill_name not in seen:
                     seen.add(skill_name)
                     skills.append(skill_name)
@@ -615,9 +612,8 @@ def _extract_user_directives(
                         stripped, re.IGNORECASE):
                 continue
             if _DIRECTIVE_WORDS.search(text):
-                entry = text[:300]
-                directives.append(entry)
-                accumulated += len(entry)
+                directives.append(text)
+                accumulated += len(text)
             if len(directives) >= max_directives:
                 break
             if char_budget > 0 and accumulated >= char_budget:
@@ -632,7 +628,8 @@ def _extract_user_directives(
 def _run_git_command(args: list[str], cwd: str, timeout: float = 3.0) -> str:
     """Run a git command synchronously with timeout.  Thread-safe.
 
-    Returns stdout as string, or empty string on any failure.
+    Returns stdout as string (whole), or empty string on any failure; a timeout is
+    logged, so a repo whose ``git status`` is slow is seen, not silently dropped.
     Called via ``executors.run_in('spawn', ...)`` (the latency-sensitive reader pool) to avoid blocking the event loop.
     """
     try:
@@ -642,10 +639,12 @@ def _run_git_command(args: list[str], cwd: str, timeout: float = 3.0) -> str:
         )
         if result.returncode != 0:
             return ""
-        # Cap output to prevent memory issues on huge dirty repos
-        out = result.stdout.strip()
-        return out[:4000] if len(out) > 4000 else out
-    except (_subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return result.stdout.strip()
+    except _subprocess.TimeoutExpired:
+        logger.warning("resume context: %s did not finish in %.0fs in %s; the "
+                       "uncommitted-changes layer is left out", " ".join(args[:3]), timeout, cwd)
+        return ""
+    except (FileNotFoundError, OSError):
         return ""
     except Exception:
         return ""
