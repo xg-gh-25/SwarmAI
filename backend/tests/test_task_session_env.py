@@ -26,6 +26,7 @@ import shlex
 import stat
 import subprocess
 import uuid
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -353,3 +354,19 @@ def test_a_setup_that_succeeded_before_the_state_file_is_not_rerun(world, order,
     assert task_checks.main(["setup", W1]) == 0
     assert count.read_text().splitlines() == ["ran"]
     assert (cdir / task_checks.ENV_FILE).read_bytes() == env_bytes
+
+
+def test_the_task_sessions_temporary_files_live_in_the_order_and_go_with_it(world, order):
+    """A Hive's container lives across tasks, so a task's temporary files under /tmp
+    (pytest's base temp, an agent's scratch) were never removed and filled the disk: the
+    order's session gets TMPDIR in the order's own directory, which release removes."""
+    order([])
+    env = hw.task_session_env(world["ws"], SID, W1)
+    tmp = env.get("TMPDIR")
+    assert tmp and Path(tmp).is_dir(), env
+    order_dir = hw.order_dir(world["ws"], W1)
+    assert Path(tmp).resolve().is_relative_to(Path(order_dir).resolve())
+    (Path(tmp) / "pytest-of-x").mkdir()
+    assert hw.task_session_env(world["ws"], "another-session", W1) == {}
+    assert hw.release(world["ws"], W1, lambda sid: False) is True
+    assert not Path(tmp).exists()

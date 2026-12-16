@@ -76,6 +76,11 @@ related:
 - **`list`**：返回此刻借着包的 owner。产品的 reconcile（`build_workspace.py:744-770`）照样按"owner 不在了就 remove"来做，语义不变，只把文档里的"删除"改成"归还"。
 - **有上限**：一个 workspace 没人借、并且 14 天没被借过，就在下一次 `prepare` 时被删掉（审查 L8）。旧布局中按 owner 命名的 workspace，`remove` 照旧直接删除。
 
+### 2.5 Hive 任务的临时文件放进工作单（2026-12-16 追加，真机发现）
+
+- SSH 机器上的 Hive 容器跨任务一直存在，任务的临时文件写在容器的 `/tmp` 里，没有任何东西负责删除：pytest 的 base temp（被超时杀掉的进程留下的，pytest 自己也不会再收）、agent 的草稿目录。实测 `/tmp` 涨到了 6.6 GB，其中 pytest 占 5.5 GB。
+- 工作单 session 的环境（`hive_workspace.task_session_env`）加上 `TMPDIR=<工作单目录>/tmp`，session 启动的每个进程都会继承它。这个目录在工作单目录里，`release` 删除工作单时会一起删掉。上限就是工作单本身的生命周期。
+
 ## 3. 不做
 
 - 不建存储登记表，不做统一的清理器，也不做事后对账。上限放在写入处。

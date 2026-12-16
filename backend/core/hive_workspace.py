@@ -767,6 +767,11 @@ SESSION_ENV_FILE = "session-env.sh"
 #: environment, a missing file is no script; the bash provider puts the script before
 #: ``eval <command>``. Documented in Claude Code's settings, environment variables).
 CLAUDE_ENV_FILE = "CLAUDE_ENV_FILE"
+#: in the order's directory: the session's TMPDIR (``task_session_env``). A Hive's container
+#: lives across tasks, so a task's temporary files in the container's /tmp (pytest's base
+#: temp, an agent's scratch, one a killed process leaves) were removed by nothing; here they
+#: go with the order (``release``)
+TMP_DIR = "tmp"
 
 
 def _shell_quote(text: str) -> str:
@@ -776,7 +781,9 @@ def _shell_quote(text: str) -> str:
 def task_session_env(workspace: Path, session_id: Optional[str],
                      work_id: Optional[str] = None) -> dict[str, str]:
     """The environment the CLI of a work order's session is started with:
-    ``{CLAUDE_ENV_FILE: <checks>/session-env.sh}``, or ``{}`` for any other session.
+    ``{CLAUDE_ENV_FILE: <checks>/session-env.sh, TMPDIR: <order>/tmp}``, or ``{}`` for any
+    other session. Every process the session starts inherits TMPDIR, so its temporary
+    files are removed with the order (``release``).
 
     *work_id*: the order the request that starts the session claimed (routers/chat);
     without it, the order ``bind`` recorded for *session_id* (a later start of the same
@@ -798,10 +805,12 @@ def task_session_env(workspace: Path, session_id: Optional[str],
     if order is None or order.get("session_id") not in (None, session_id):
         return {}
     d = work_path(ws, "/".join((*WORK_ROOT, work_id, CHECKS_DIR)))
-    if d is None:
+    t = work_path(ws, "/".join((*WORK_ROOT, work_id, TMP_DIR)))
+    if d is None or t is None:
         return {}
     try:
         d.mkdir(parents=True, exist_ok=True)
+        t.mkdir(parents=True, exist_ok=True)
         agent = _shell_quote(str(d / AGENT_ENV_FILE))
         stub = d / SESSION_ENV_FILE
         tmp = d / f".{SESSION_ENV_FILE}.{os.getpid()}.{time.monotonic_ns()}.tmp"
@@ -811,7 +820,7 @@ def task_session_env(workspace: Path, session_id: Optional[str],
         logger.warning("hive_workspace: %s's session environment could not be written (%s)",
                        work_id, type(exc).__name__)
         return {}
-    return {CLAUDE_ENV_FILE: str(stub)}
+    return {CLAUDE_ENV_FILE: str(stub), "TMPDIR": str(t)}
 
 
 #: why a base clone could not be made (``base_clone``), as scripts/task_checks records it
