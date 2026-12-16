@@ -147,24 +147,6 @@ class TestBuildOptionsTurnCeiling:
 # Change 2 — enriched post_compact_injection
 # ---------------------------------------------------------------------------
 
-class _FakeObs:
-    def __init__(self, tool_name, intent="", result_status="success"):
-        self.tool_name = tool_name
-        self.intent = intent
-        self.result_status = result_status
-
-
-class _FakeRing:
-    def __init__(self, obs):
-        self._obs = obs
-
-    def snapshot(self, last_n=10):
-        return self._obs[-last_n:]
-
-    def all_completed(self):
-        return self._obs
-
-
 def _ctx(**overrides):
     base = {"_compacted": True, "sdk_session_id": "sess-1"}
     base.update(overrides)
@@ -203,35 +185,20 @@ class TestPostCompactEnrichment:
         assert "foo.py" in text
 
     @pytest.mark.asyncio
-    async def test_enriched_with_recent_activity(self):
-        """Dominant-tool / recent activity from the _observations ring appears."""
-        ring = _FakeRing([_FakeObs("Bash", "pytest tests/"), _FakeObs("Bash", "grep"), _FakeObs("Read", "read foo")])
-        ctx = _ctx(_observations=ring)
-        text = (await _invoke(ctx))["hookSpecificOutput"]["additionalContext"]
-        assert "Bash" in text  # dominant tool surfaced
-
-    @pytest.mark.asyncio
-    async def test_enriched_with_test_status(self):
-        """_ran_tests signal surfaces a test-status line."""
-        ctx = _ctx(_ran_tests=True)
-        text = (await _invoke(ctx))["hookSpecificOutput"]["additionalContext"]
-        assert "test" in text.lower()
-
-    @pytest.mark.asyncio
     async def test_enriched_with_active_run(self):
-        """_active_pipeline_run_id surfaces so a compacted pipeline keeps its thread."""
-        ctx = _ctx(_active_pipeline_run_id="run_abc123")
-        text = (await _invoke(ctx))["hookSpecificOutput"]["additionalContext"]
+        """A run this session owned at compaction surfaces so a compacted pipeline keeps
+        its thread (the PreCompact hook reads them into _compact_runs)."""
+        text = (await _invoke(_ctx(_compact_runs=["run_abc123"])))["hookSpecificOutput"]["additionalContext"]
         assert "run_abc123" in text
 
     @pytest.mark.asyncio
     async def test_bare_session_only_base_line(self):
         """No signal → only the base compaction line, no fabricated enrichment."""
-        ctx = _ctx()  # no files, no ring, no tests, no run
+        ctx = _ctx()  # no files, no run
         result = await _invoke(ctx)
         text = result["hookSpecificOutput"]["additionalContext"]
         assert "compact" in text.lower()
-        # no invented activity/test/run lines
+        # no invented run line
         assert "run_" not in text
 
 

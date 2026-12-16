@@ -501,11 +501,9 @@ When a session resumes after a backend restart, `context_injector.build_resume_c
 ### 5.7.4 Tool Failure Evolution Trigger
 
 `ToolFailureTracker` (`hooks/evolution_trigger_hook.py`) was never wired into production
-and was deleted on 2026-10-17. The live repeated-failure hint is
-`create_error_pattern_detector` + `create_failure_tracker_reset` in
-`core/runtime_hooks.py`: a per-session `session_context["_failure_tracker"]` that injects
-a "consider a different approach" hint after consecutive failures. It is not an
-evolution trigger.
+and was deleted on 2026-10-17. The per-session "consider a different approach" hint
+after two consecutive failures of one tool was removed on 2026-12-16: no rule asks for
+it, and two empty greps in a row tripped it. Nothing counts tool failures now.
 
 ### 5.8 Knowledge Directory
 

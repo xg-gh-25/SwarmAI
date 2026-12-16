@@ -45,7 +45,7 @@ GATE_CLASS = {
     "run_owner_gate": RUN, "run_owner_gate_approved": RUN, "run_amend_gate": RUN,
     "active_run_commit_gate": RUN, "session_link_gate": RUN, "audit_marker_write_gate": RUN,
     "expert_type_gate": RUN, "expert_budget_gate": RUN, "worktree_write_gate": RUN,
-    "main_dirty_reporter": RUN, "v1_reflect_trigger": RUN, "pipeline_run_mapping": RUN,
+    "main_dirty_reporter": RUN, "v1_reflect_trigger": RUN,
     "v1_review_handout_tracker": RUN,
     # a Project Agent session only: the gates of the definition the person confirmed
     "brain_gate": RUN,
@@ -62,11 +62,9 @@ GATE_CLASS = {
     "doc_rewrite_snapshot": OBSERVE,
     "parallel_nudge": ADVISORY, "rerun_nudge": ADVISORY, "rerun_nudge_failure": ADVISORY,
     "pre_tool_logger": OBSERVE, "post_compact_summary": OBSERVE, "pre_compact_flag": OBSERVE,
-    "post_compact_injection": OBSERVE, "notification_capture": OBSERVE, "stop_capture": OBSERVE,
-    "error_pattern_detector": OBSERVE,
-    "failure_tracker_reset": OBSERVE, "file_tracker": OBSERVE, "session_checkpoint": OBSERVE,
+    "post_compact_injection": OBSERVE, "notification_capture": OBSERVE,
+    "file_tracker": OBSERVE, "session_checkpoint": OBSERVE,
     "agent_tool_audit": OBSERVE,
-    "observation_recorder": OBSERVE, "observation_completer": OBSERVE,
     "cdf_usage_observer": OBSERVE,
     # what an agent call wrote into a Pollinate work folder (work.py tells it from the
     # person's edits); records only

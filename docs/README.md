@@ -26,7 +26,6 @@ Kept as a record of how SwarmAI was designed at the time. Each one starts with a
 | [Autonomous Pipeline Design](Autonomous-Pipeline-Design.md) (superseded) | The pipeline retired on 2026-10-23: nine stages, adversarial review, the Quality Convergence Loop and a push-ready gate. |
 | [Goal Loop Design](Goal-Loop-Design.md) (superseded) | Iterative cycles toward a Definition of Done. The goal profile was removed from the pipeline on 2026-10-26. |
 | [Memory Management](Memory-Management-Design.md) (superseded) | Memory as designed in April--July 2026: four memory levels, section caps and graduation, the transcript indexer. Recall by keyword search still holds; the write side is now CDF. |
-| [Session Observation Layer](Session-Observation-Layer-Design.md) (superseded) | The per-session ring of tool calls. The ring still runs; most of the consumers described here were removed. |
 
 ## PDFs
 

@@ -320,8 +320,8 @@ implementations in `security_hooks.py`). By category:
    prewarmed subprocess that has no `SWARM_APP_SESSION_ID` gets this session's id from
    `run_owner_gate`, which puts it before the one `pipeline_v1` call it binds.
    `audit_marker_write_gate` (Write|Edit|MultiEdit|NotebookEdit, always on): denies a file-tool
-   write in `state/pipeline_agent_audit`, which holds the review markers and every run's event
-   log. Since S6-3 that log is append-only with a checksum per record, not signed (design
+   write in `state/pipeline_agent_audit`, which holds every run's event log and the Bot
+   stores. Since S6-3 that log is append-only with a checksum per record, not signed (design
    `docs/design/2026-10-24-swarmai-usable-by-anyone.md` §3.3.5): a torn last line is dropped, a
    damaged record stops the run for a person. The gate guards against mistakes and can be forced.
    Bash is not parsed: the checksum is keyless, so command parsing protected nothing real, and

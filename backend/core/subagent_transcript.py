@@ -103,7 +103,7 @@ def read_final_text(transcript_path: str) -> str:
         return ""
 
 
-_EVIDENCE_SCAN_BYTES = 16 * 1024 * 1024   # same bound as runtime_hooks._prompt_reads
+_EVIDENCE_SCAN_BYTES = 16 * 1024 * 1024   # real expert transcripts are well under 1 MB
 # a user record after the first that only marks an interruption is not an instruction
 _INTERRUPTED = "[Request interrupted"
 

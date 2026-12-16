@@ -213,7 +213,6 @@ Combined into a single confidence score via weighted average (same VFM formula a
 | Frontend rendering | `useChatStreamingLifecycle` + `EvolutionMessage` | No — code-enforced | — |
 | Config defaults | `AppConfigManager` `evolution` key | No — code-enforced | — |
 | Entry deprecation + pruning | `EvolutionMaintenanceHook` at session close | No — code-enforced | 4th lifecycle hook |
-| Repeated-failure hint | `runtime_hooks.create_error_pattern_detector` (per session) | No — code-enforced | Generic "try a different approach" hint, not an evolution trigger |
 | Trigger detection | `s_self-evolution/SKILL.md` instructions | Yes — prompt-dependent | Always-active skill (the old ToolFailureTracker nudge was never wired and was deleted 2026-10-17) |
 | Evolution loop execution | `s_self-evolution/SKILL.md` instructions | Yes — prompt-dependent | Hard 3-attempt limit, per-session counter |
 | EVOLUTION.md writes | Agent uses Read+Edit / locked_write.py | Yes — prompt-dependent | Skill Rule #8 with explicit instructions |

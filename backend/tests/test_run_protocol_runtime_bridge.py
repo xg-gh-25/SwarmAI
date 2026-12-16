@@ -33,7 +33,7 @@ async def test_runtime_hooks_persist_v1_answer_and_finding(tmp_path, monkeypatch
     )
     monkeypatch.setattr(hb, "store_for", lambda text: (store, "session_1")
                         if hb.parse_binding(text) == ("run_one", NONCE) else None)
-    context = {"sdk_session_id": "session_1", "_active_pipeline_run_id": "run_one"}
+    context = {"sdk_session_id": "session_1"}
     tracked = await hooks.create_v1_review_handout_tracker(context)(
         {"tool_name": "Agent", "tool_input": {"prompt": prompt}}, "tool-1", None)
     assert tracked == {}                    # the prompt is not rewritten
@@ -45,7 +45,6 @@ async def test_runtime_hooks_persist_v1_answer_and_finding(tmp_path, monkeypatch
     ]) + "\n")
     finding = ('{"severity":"HIGH","kind":"behavior","file":"a.py","line":2,'
                '"claim":"crash","fix":"guard"}')
-    monkeypatch.setattr(hooks, "_PIPELINE_AUDIT_DIR", tmp_path / "legacy-audit")
     callback = hooks.create_agent_tool_audit_hook(context)
     await callback({"agent_transcript_path": str(transcript), "agent_type": "general-purpose",
                     "last_assistant_message": finding, "cwd": str(tmp_path)}, None, None)

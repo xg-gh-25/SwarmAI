@@ -370,33 +370,6 @@ class TestHookBuilderFailureHooks:
         assert "Rate limit" in session_ctx["_last_notification"]["message"]
 
     @pytest.mark.asyncio
-    async def test_stop_hook_writes_context(self):
-        """Stop hook writes _stop_info to session_context."""
-        from core.hook_builder import build_hooks
-        from unittest.mock import MagicMock
-
-        pm = MagicMock()
-
-        session_ctx: dict = {"sdk_session_id": "test-456"}
-        hooks, _, _ = await build_hooks(
-            agent_config={"enable_tool_logging": False, "global_user_mode": True},
-            enable_skills=False,
-            enable_mcp=False,
-            resume_session_id=None,
-            session_context=session_ctx,
-            permission_manager=pm,
-        )
-
-        assert "Stop" in hooks
-        hook_fn = hooks["Stop"][0].hooks[0]
-        result = await hook_fn(
-            {"stop_hook_active": True},
-            None, None,
-        )
-        assert result == {"decision": "approve"}
-        assert session_ctx["_stop_info"]["stop_hook_active"] is True
-
-    @pytest.mark.asyncio
     async def test_no_hooks_without_session_context(self):
         """No failure hooks when session_context is None."""
         from core.hook_builder import build_hooks

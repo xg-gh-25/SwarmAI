@@ -4665,8 +4665,7 @@ async def background_command_guard(
 # The adversarial_commit_gate that denied a `git commit` without a review sub-agent
 # was removed (design 2026-10-24-swarmai-usable-by-anyone §3.4, P6: in native mode the
 # agent decides which experts to call), together with the adversarial markers it read
-# and the auto-commit withhold that mirrored it. SubagentStop still writes one session
-# marker per sub-agent to _AGENT_AUDIT_DIR; the commit-path helpers below serve
+# and the auto-commit withhold that mirrored it. The commit-path helpers below serve
 # active_run_commit_gate.
 
 _AGENT_AUDIT_DIR = get_app_data_dir() / "state" / "pipeline_agent_audit"
@@ -7240,10 +7239,8 @@ def create_session_link_gate(session_context: dict[str, Any]):
 # ---------------------------------------------------------------------------
 # audit_marker_write_gate (PreToolUse: Write|Edit|MultiEdit|NotebookEdit)
 # ---------------------------------------------------------------------------
-# The backend's SubagentStop hook (runtime_hooks.create_agent_tool_audit_hook) is the
-# only legitimate writer of _AGENT_AUDIT_DIR. Its markers are the evidence behind the
-# D7 expert check, the Red Team marker check, the Gate-0/1 spawn binding and
-# pipeline_validator Check 9b, and it holds every pipeline run's event log. This gate
+# _AGENT_AUDIT_DIR holds every pipeline run's event log (run_protocol's store) and the
+# Bot stores; only the backend's own modules and pipeline commands write it. This gate
 # DENIES a Write/Edit/MultiEdit/NotebookEdit whose path (~ expanded, relative to the
 # hook's cwd, realpath) is the directory or anything under it, so an agent's file tool
 # does not hand-edit a marker or a run log by mistake. Names are compared lower-cased
@@ -7334,8 +7331,7 @@ def create_audit_marker_write_gate(session_context: dict[str, Any]):
                     "commands write "
                     "there. It holds every pipeline run's event log (runs/<run_id>/); "
                     "a hand-edited or deleted file damages that run, which then stops "
-                    "for a person. To produce a review marker, spawn the reviewer with "
-                    "the Agent tool. Reading is fine: cat, ls, grep or jq by an "
+                    "for a person. Reading is fine: cat, ls, grep or jq by an "
                     "absolute path. If this is wrong, tell the user."
                 ),
             }

@@ -637,7 +637,6 @@ class RetryManager:
             # Clear hook failure context after reading
             if self._parent._hook_session_context:
                 self._parent._hook_session_context.pop("_last_notification", None)
-                self._parent._hook_session_context.pop("_stop_info", None)
 
             await asyncio.sleep(backoff)
 

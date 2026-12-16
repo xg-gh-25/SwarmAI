@@ -248,7 +248,6 @@ def test_read_only_command_untouched(env):
 
 def test_takeover_when_owner_not_live(env, monkeypatch):
     monkeypatch.setattr(og, "_owner_live", lambda sid: False)
-    monkeypatch.setattr("core.runtime_hooks.write_session_run_map", lambda *a, **k: None)
     c = _cmd("stage-complete")
     assert _passes(og._decide("s2", c, {"command": c}))
     d = json.loads(env["runs"][RID].read_text())

@@ -215,9 +215,6 @@ class Rig:
         # this process plays the daemon (hooks, a person's answers); pipeline commands
         # run in their own CLI process (S6-3)
         monkeypatch.setenv("SWARM_TEST_CACHE_DIR", env["SWARM_TEST_CACHE_DIR"])
-        from core import runtime_hooks
-        monkeypatch.setattr(runtime_hooks, "_PIPELINE_AUDIT_DIR",
-                            tmp_path / "data" / "state" / "pipeline_agent_audit")
         from core import pipeline_human
         monkeypatch.setattr(pipeline_human, "_workspace", lambda: self.ws)
         from core.ingestion.sources import common as ingestion_source_common

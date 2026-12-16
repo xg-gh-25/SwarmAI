@@ -430,8 +430,8 @@ async def build_hooks(
 
     # ── PreToolUse: audit-marker write gate (file tools) ──
     # ALWAYS: DENY a Write/Edit/MultiEdit/NotebookEdit whose resolved path is in
-    # state/pipeline_agent_audit. It holds the review markers and every pipeline run's
-    # event log: a hand edit damages a run (S6-3: the log is checksummed, not signed, so
+    # state/pipeline_agent_audit. It holds every pipeline run's event log and the Bot
+    # stores: a hand edit damages a run (S6-3: the log is checksummed, not signed, so
     # this is a guard against mistakes). Bash is not parsed (command text cannot show
     # what a command writes; a Bash write there is an accepted known limit).
     # Fail-open; SWARM_GATE_FORCE=audit_marker_write_gate lets it through.
@@ -898,8 +898,8 @@ async def build_hooks(
                 f"PreCompact hook fired — trigger={trigger}, "
                 f"session={session_context.get('sdk_session_id')}"
             )
-            # `_compacted` → consumed by post_compact_injection (agent-facing
-            # continuation context). `_compact_notice_pending` + `_compact_trigger`
+            # `_compacted` (+ `_compact_runs`) → consumed by post_compact_injection
+            # (agent-facing continuation context). `_compact_notice_pending` + `_compact_trigger`
             # → consumed by SessionUnit._emit_post_stream_metadata to surface a
             # user-visible `context_compacted` SSE notice. TWO INDEPENDENT flags
             # on purpose: each consumer has its own fire-once reset, so sharing one
@@ -907,6 +907,17 @@ async def build_hooks(
             session_context["_compacted"] = True
             session_context["_compact_notice_pending"] = True
             session_context["_compact_trigger"] = trigger
+            # the runs this session drives (their logged owner, projected into run.json):
+            # the post-compact note names them. Read here, off the event loop, by a hook
+            # that is the sole occupant of its event, so the chained UserPromptSubmit
+            # hook that prints them awaits nothing.
+            try:
+                from core import pipeline_human
+                session_context["_compact_runs"] = await asyncio.to_thread(
+                    pipeline_human.owned_runs, session_context.get("sdk_session_id") or "")
+            except Exception:
+                logger.debug("pre_compact_flag: owned runs unreadable", exc_info=True)
+                session_context["_compact_runs"] = []
             return {"decision": "approve"}
 
         registry.register("PreCompact", _pre_compact_hook, "pre_compact_flag")
@@ -929,23 +940,7 @@ async def build_hooks(
 
         registry.register("Notification", _notification_hook, "notification_capture")
 
-    # ── Stop: capture session stop reason ────────────────────
-    if session_context is not None:
-        async def _stop_hook(hook_input, tool_name, hook_context):
-            stop_active = hook_input.get("stop_hook_active", False) if isinstance(hook_input, dict) else getattr(hook_input, "stop_hook_active", False)
-            logger.info(
-                "stop_hook: stop_hook_active=%s session=%s",
-                stop_active,
-                session_context.get("sdk_session_id"),
-            )
-            session_context["_stop_info"] = {
-                "stop_hook_active": stop_active,
-            }
-            return {"decision": "approve"}
-
-        registry.register("Stop", _stop_hook, "stop_capture")
-
-    # ── Runtime hooks (correction capture, error detection) ──
+    # ── Runtime hooks (file tracking, crash checkpoint, compaction, language) ──
     if session_context is not None:
         try:
             from core.runtime_hooks import register_runtime_hooks

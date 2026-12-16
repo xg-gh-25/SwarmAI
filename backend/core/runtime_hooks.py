@@ -1,4 +1,4 @@
-"""Runtime hooks for tool-failure capture and error pattern detection.
+"""Runtime hooks: file tracking, crash checkpoint, compaction and language notes.
 
 Nothing here judges what the user meant: whether the user corrected the agent is the
 after-session review's call (design 2026-10-30-cdf-agent-decides D12), not a pattern
@@ -13,7 +13,6 @@ stop through.
 Key public symbols:
 
 - ``register_runtime_hooks``         — Wire all runtime hooks into a HookRegistry
-- ``create_error_pattern_detector``  — PostToolUseFailure → hint after 2+ failures
 - ``create_reply_language_check``    — Stop → one rewrite when a CJK turn ends in another language
 - ``create_doc_rewrite_snapshot`` / ``create_doc_rewrite_check`` — Write of an existing
   markdown file → a note naming the headings, ids and identifiers the new version dropped
@@ -22,16 +21,11 @@ Key public symbols:
 
 import asyncio
 import datetime
-import hashlib
 import json
 import logging
 import os
 import re
-import shlex
-import stat
-import subprocess
 import time
-from collections import defaultdict
 from pathlib import Path
 from typing import Any, Optional, TYPE_CHECKING
 
@@ -41,9 +35,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 from jobs.paths import STATE_DIR as _STATE_DIR  # noqa: E402
-
-# Consecutive failure threshold before injecting a hint
-_FAILURE_HINT_THRESHOLD = 2
 
 # ── Enforcement injector (run_e57b7554) — per-turn UserPromptSubmit reminders ──
 # CJK share of SEMANTIC UNITS (cjk_chars / (cjk_chars + latin_words)) at/above which
@@ -62,232 +53,6 @@ def _extract_field(data: Any, field: str, default: Any = "") -> Any:
     if isinstance(data, dict):
         return data.get(field, default)
     return getattr(data, field, default)
-
-
-# ---------------------------------------------------------------------------
-# PostToolUseFailure: consecutive-failure hint
-# ---------------------------------------------------------------------------
-
-def create_error_pattern_detector(
-    session_context: Optional[dict] = None,
-):
-    """Factory: creates a PostToolUseFailure hook that detects consecutive failures.
-
-    After 2+ consecutive failures on the same tool, injects an additionalContext
-    hint to nudge the agent toward a different approach.
-
-    State is stored in session_context["_failure_tracker"] (per-session, no globals).
-    A paired success hook (from ``create_failure_tracker_reset``) clears the
-    counter when a tool succeeds — so "consecutive" means truly consecutive.
-    """
-    # Per-tool consecutive failure counter — stored in session_context
-    tracker_key = "_failure_tracker"
-    ctx = session_context or {}
-    if tracker_key not in ctx:
-        ctx[tracker_key] = defaultdict(int)
-
-    async def _hook(input_data: Any, tool_use_id: Any, context: Any) -> dict:
-        tool = _extract_field(input_data, "tool_name", "unknown")
-        error = _extract_field(input_data, "error", "")
-        tracker = ctx[tracker_key]
-        tracker[tool] += 1
-        count = tracker[tool]
-
-        if count >= _FAILURE_HINT_THRESHOLD:
-            hint = (
-                f"[System: {tool} has failed {count} consecutive times. "
-                f"Last error: {str(error)[:200]}. Consider a different approach.]"
-            )
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PostToolUseFailure",
-                    "additionalContext": hint,
-                }
-            }
-
-        return {}
-
-    return _hook
-
-
-# ---------------------------------------------------------------------------
-# PostToolUse: reset failure tracker on success
-# ---------------------------------------------------------------------------
-
-def create_failure_tracker_reset(
-    session_context: Optional[dict] = None,
-):
-    """Factory: creates a PostToolUse hook that resets the consecutive failure counter.
-
-    When a tool succeeds, its entry in ``_failure_tracker`` is cleared so that
-    the error pattern detector only counts truly consecutive failures.
-    """
-    tracker_key = "_failure_tracker"
-    ctx = session_context or {}
-
-    async def _hook(input_data: Any, tool_use_id: Any, context: Any) -> dict:
-        tool = _extract_field(input_data, "tool_name", "unknown")
-        tracker = ctx.get(tracker_key)
-        if tracker and tool in tracker:
-            tracker[tool] = 0
-        return {}
-
-    return _hook
-
-
-# ---------------------------------------------------------------------------
-# is_test_command — did this Bash command run a test suite?
-# ---------------------------------------------------------------------------
-
-_SEGMENT_SEPARATORS = {";", "&", "&&", "||", "|", "|&", "(", ")", ";;"}
-# Runners that are the test command on their own.
-_SINGLE_RUNNERS = {"pytest", "py.test", "jest", "vitest", "mocha", "rspec", "phpunit", "ctest"}
-# `<tool> test`: the first argument is the subcommand.
-_SUBCOMMAND_RUNNERS = {"go", "cargo", "dotnet"}
-# `<tool> [goals...] test`: test may be one goal among several.
-_GOAL_RUNNERS = {"mvn", "mvnw", "gradle", "gradlew", "make"}
-_PACKAGE_MANAGERS = {"npm", "yarn", "pnpm", "bun"}
-_PACKAGE_MANAGER_VALUE_OPTIONS = {"--prefix", "-C", "--dir", "--cwd", "--filter", "-F", "--workspace", "-w"}
-# Words that run the command after them (options skipped).
-_PLAIN_WRAPPERS = {"sudo", "time", "env", "nice", "nohup", "exec", "command", "npx", "bunx", "pnpx", "xvfb-run"}
-# `<tool> run|exec <command>`.
-_RUN_WRAPPERS = {"uv": "run", "poetry": "run", "pipenv": "run", "pdm": "run",
-                 "hatch": "run", "rye": "run", "bundle": "exec"}
-#: Wrapper options whose value is the next token (`sudo -u bob`, `timeout -s KILL`).
-_WRAPPER_VALUE_OPTIONS = {"sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"),
-                          "timeout": ("-s", "-k", "--signal", "--kill-after"),
-                          "env": ("-u", "-C", "-S", "--unset", "--chdir"),
-                          "nice": ("-n",)}
-#: `uv run` / `poetry run` ... options whose value is the next token.
-_RUN_VALUE_OPTIONS = ("--with", "--from", "--python", "-p", "--project", "--directory",
-                      "--package", "--extra", "--env-file", "--group")
-_SHELLS = {"bash", "sh", "zsh"}
-_ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-_PYTHON_RE = re.compile(r"^(python[0-9.]*|py)$")
-
-
-def _command_word(token: str) -> str:
-    word = re.split(r"[\\/]", token)[-1].lower()
-    for suffix in (".exe", ".cmd", ".bat"):
-        if word.endswith(suffix):
-            return word[: -len(suffix)]
-    return word
-
-
-def _command_segments(command: str):
-    """Token lists of each simple command in ``command`` (split on ; && || | ...)."""
-    for line in command.splitlines():
-        try:
-            lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-            lexer.whitespace_split = True
-            lexer.commenters = ""
-            tokens = list(lexer)
-        except ValueError:  # unbalanced quotes: fall back to plain words
-            tokens = line.split()
-        segment: list[str] = []
-        for tok in tokens:
-            if tok in _SEGMENT_SEPARATORS:
-                yield segment
-                segment = []
-            else:
-                segment.append(tok)
-        yield segment
-
-
-def _runner_runs_tests(word: str, rest: list[str]) -> bool:
-    if word in _SINGLE_RUNNERS:
-        return True
-    if word in _SUBCOMMAND_RUNNERS:
-        positionals = [t for t in rest if not t.startswith(("-", "+"))]
-        return bool(positionals) and positionals[0] == "test"
-    if word in _GOAL_RUNNERS:
-        return any(t == "test" or t.endswith(":test") for t in rest if not t.startswith("-"))
-    if word in _PACKAGE_MANAGERS:
-        args: list[str] = []
-        j = 0
-        while j < len(rest):
-            tok = rest[j]
-            if tok in _PACKAGE_MANAGER_VALUE_OPTIONS:
-                j += 2
-                continue
-            if not tok.startswith("-"):
-                args.append(tok)
-            j += 1
-        if args and args[0] in ("run", "run-script", "exec"):
-            args = args[1:]
-        if not args:
-            return False
-        first = args[0]
-        return first in ("test", "t") or first.startswith("test:") or _command_word(first) in _SINGLE_RUNNERS
-    return False
-
-
-def _segment_runs_tests(tokens: list[str], depth: int) -> bool:
-    i, n = 0, len(tokens)
-    while i < n:
-        tok = tokens[i]
-        if _ENV_ASSIGNMENT_RE.match(tok):
-            i += 1
-            continue
-        word = _command_word(tok)
-        rest = tokens[i + 1:]
-        if word == "command" and rest[:1] and rest[0] in ("-v", "-V"):
-            return False  # `command -v x` looks a command up, it runs nothing
-        if word in _PLAIN_WRAPPERS or word == "timeout":
-            i += 1
-            while i < n and tokens[i].startswith("-"):
-                # an option that takes its value as the next token: `sudo -u bob`
-                i += 2 if tokens[i] in _WRAPPER_VALUE_OPTIONS.get(word, ()) else 1
-            if word == "timeout":
-                i += 1  # the duration
-            continue
-        if word in _RUN_WRAPPERS and rest[:1] == [_RUN_WRAPPERS[word]]:
-            i += 2
-            while i < n and tokens[i].startswith("-"):  # `uv run --with x pytest`
-                i += 2 if tokens[i] in _RUN_VALUE_OPTIONS and "=" not in tokens[i] else 1
-            continue
-        if word == "perl":  # perl -e '... exec @ARGV' <command ...>
-            i += 1
-            while i < n and tokens[i].startswith("-"):
-                i += 2 if tokens[i] in ("-e", "-E") else 1
-            continue
-        if word in _SHELLS:
-            if "-c" in rest and depth < 3:
-                idx = rest.index("-c")
-                return idx + 1 < len(rest) and is_test_command(rest[idx + 1], _depth=depth + 1)
-            return False
-        if _PYTHON_RE.match(word):
-            j = 0
-            while j < len(rest):
-                arg = rest[j]
-                if arg == "-m":
-                    return j + 1 < len(rest) and rest[j + 1] in ("pytest", "py.test")
-                if not arg.startswith("-"):
-                    return False  # a script, not a module
-                j += 2 if arg in ("-X", "-W") else 1  # options that take a value
-            return False
-        return _runner_runs_tests(word, rest)
-    return False
-
-
-def is_test_command(command: str, _depth: int = 0) -> bool:
-    """True when a shell command runs a test suite.
-
-    Recognises common runners as a command word (after ``cd x &&``, env
-    assignments and wrappers such as ``npx`` / ``uv run`` / ``bundle exec`` /
-    ``timeout``): pytest and ``python -m pytest``, jest, vitest, mocha, rspec,
-    phpunit, ctest, ``go test``, ``cargo test``, ``dotnet test``, ``npm/yarn/pnpm
-    test`` (and ``run test``), ``mvn test``, ``gradle test`` / ``./gradlew test``
-    and ``make test``. A runner named only as an argument (``pip install pytest``,
-    ``grep pytest``) does not count. Never raises.
-    """
-    if not isinstance(command, str) or not command.strip():
-        return False
-    try:
-        return any(seg and _segment_runs_tests(seg, _depth) for seg in _command_segments(command))
-    except Exception:
-        logger.debug("is_test_command: parse failed", exc_info=True)
-        return False
 
 
 # ---------------------------------------------------------------------------
@@ -341,9 +106,6 @@ def create_file_tracker(
         if tool == "Bash":
             tool_input = _extract_field(input_data, "tool_input", {})
             command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
-            # Detect test/scan execution (Self-Monitoring evidence)
-            if is_test_command(command):
-                ctx["_ran_tests"] = True
             # DoD2: record Bash write targets (`>`/`>>`/tee/cp/mv DEST) so a
             # Bash-written file lands in _files_touched (reuses the SSOT parser —
             # never a second write-target parser). Fail-safe: parser returns []
@@ -390,15 +152,13 @@ def create_session_checkpoint(
     session_context: Optional[dict] = None,
     checkpoint_path: Optional[str] = None,
     interval: int = _DEFAULT_CHECKPOINT_INTERVAL,
-    workspace_dir: Optional[str] = None,
 ):
     """Factory: creates a PostToolUse hook that writes a session checkpoint.
 
     Every ``interval`` tool calls it overwrites the checkpoint JSON with the current
     session state; the resume context reads it (context_injector). Nothing is written
     to DailyActivity: the session's messages are persisted and the post-session hook
-    summarizes them (design 2026-10-31-daily-activity-useful D11). ``workspace_dir``
-    is accepted for callers' compatibility and unused.
+    summarizes them (design 2026-10-31-daily-activity-useful D11).
 
     The JSON holds what its one reader (``context_injector``'s crash-resume note)
     uses: ``tool_count`` and ``files_touched``, with ``session_id`` and ``ts`` naming
@@ -409,12 +169,9 @@ def create_session_checkpoint(
     path = checkpoint_path or _DEFAULT_CHECKPOINT_PATH
     ctx = session_context or {}
     counter_key = "_tool_count"
-    start_ts_key = "_session_start_ts"
 
     if counter_key not in ctx:
         ctx[counter_key] = 0
-    if start_ts_key not in ctx:
-        ctx[start_ts_key] = time.time()
 
     async def _hook(input_data: Any, tool_use_id: Any, context: Any) -> dict:
         ctx[counter_key] = ctx.get(counter_key, 0) + 1
@@ -425,15 +182,6 @@ def create_session_checkpoint(
 
         session_id = ctx.get("sdk_session_id", "unknown")
         files = sorted(ctx.get("_files_touched", set()))
-
-        # The checkpoint's cadence is also when the observation ring drops pre-tool
-        # entries whose post never came (a tool that crashed or was cancelled).
-        ring = ctx.get("_observations")
-        if ring is not None:
-            try:
-                ring.pending_cleanup()
-            except Exception:
-                logger.debug("_hook: suppressed exception on a fail-safe path", exc_info=True)
 
         # Write checkpoint JSON (crash recovery)
         checkpoint = {
@@ -465,183 +213,6 @@ def create_session_checkpoint(
     return _hook
 
 
-
-
-# ---------------------------------------------------------------------------
-# SubagentStop: Pipeline Agent Tool Audit — write marker file for Gate 2
-# ---------------------------------------------------------------------------
-
-_PIPELINE_AUDIT_DIR = _STATE_DIR / "pipeline_agent_audit"
-
-# ---------------------------------------------------------------------------
-# Session<->run rendezvous (R1.5a — the D7 "key system")
-# ---------------------------------------------------------------------------
-# The future D7 commit-gate must resolve "which pipeline run does the committing
-# SESSION belong to". The two ids never meet anywhere else: a pipeline run_id is
-# minted by the `pipeline_v1.py create` CLI SUBPROCESS (printed to stdout as
-# {"ok": true, "pipeline_id": "run_xxx", ...}), while the session_id the gate keys on is the
-# APP-LEVEL id in `session_context['sdk_session_id']` — set in the DAEMON at
-# session_router.py:3421, NOT the SDK subprocess's own CLAUDE_CODE_SESSION_ID env
-# (a DIFFERENT namespace — a CLI reading that env would write the mapping under the
-# wrong key and D7 would never find it; verified by trace, R1.5a Gate-1).
-#
-# Two writers produce the map. (a) A PostToolUse-Bash hook: it runs in the daemon (so
-# ctx carries the correct app-level session_id) AND the SDK hands it the Bash
-# tool_response (so it sees create's stdout). (b) run_owner_gate, when it hands a run
-# to this session at a takeover, so the link holds even when create's stdout is
-# redirected and (a) sees nothing. The hook (1) revives the EXISTING-but-
-# -set-nowhere `_active_pipeline_run_id` consumer (read at the marker writer below +
-# the compaction briefing) and (2) persists a session_<sid>_run.map file into the
-# SAME _PIPELINE_AUDIT_DIR the gate already scans by session_id.
-
-# Matches a `pipeline_v1.py create` call. The CLI prints a compact JSON object; we read
-# the pipeline_id field rather than regex-sniffing a bare run_xxx so a run id quoted
-# elsewhere in the output (an error echoing a prior id) can't be mistaken for THIS
-# call's result.
-# (the recogniser is core.pipeline_command.is_create: both CLI forms)
-
-
-def _session_run_map_path(session_id: str) -> Path:
-    """Disk rendezvous file: session_id -> owning pipeline run_id.
-
-    Lives in _PIPELINE_AUDIT_DIR (the same dir the session markers live in), so a
-    future cross-process reader resolves it the identical way it
-    already finds markers. One file per session; last create in a session wins
-    (a session runs one pipeline at a time — sibling sessions get distinct ids).
-    """
-    return _PIPELINE_AUDIT_DIR / f"session_{session_id}_run.map"
-
-
-def write_session_run_map(session_id: str, run_id: str, ts: float | None = None) -> None:
-    """Atomically write the session->run rendezvous (tmp sibling + os.replace).
-
-    The ONE writer of the .map shape ``{session_id, run_id, ts}``: the PostToolUse hook
-    below (parses ``pipeline_v1.py create`` stdout) and run_owner_gate at a takeover
-    (so a session working on an older run credits reviews to it) both call it. Raises on I/O
-    error; callers decide whether that is fatal."""
-    _PIPELINE_AUDIT_DIR.mkdir(parents=True, exist_ok=True)
-    dest = _session_run_map_path(session_id)
-    payload = json.dumps({"session_id": session_id, "run_id": run_id,
-                          "ts": time.time() if ts is None else ts})
-    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
-    tmp.write_text(payload)
-    os.replace(tmp, dest)
-
-
-def read_session_run_map(session_id: str) -> "tuple[str, float] | None":
-    """``(run_id, ts)`` from the session's .map, or None (missing / corrupt / empty
-    run_id). Sync file I/O: async callers dispatch it off-loop. Never raises."""
-    try:
-        if not session_id:
-            return None
-        p = _session_run_map_path(session_id)
-        if not p.is_file():
-            return None
-        data = json.loads(p.read_text(encoding="utf-8"))
-        run_id = data.get("run_id")
-        if not (isinstance(run_id, str) and run_id.strip()):
-            return None
-        try:
-            ts = float(data.get("ts"))
-        except (TypeError, ValueError):
-            ts = 0.0
-        return run_id.strip(), ts
-    except Exception:  # noqa: BLE001 — attribution read must never break a hook
-        logger.debug("read_session_run_map: suppressed exception on a fail-safe path",
-                     exc_info=True)
-        return None
-
-
-def _extract_pipeline_id(tool_response: Any) -> Optional[str]:
-    """Pull `pipeline_id` out of a `pipeline_v1.py create` tool_response (stdout), or None.
-
-    tool_response may be a dict, a str (raw stdout), or a list of content blocks
-    depending on how the SDK surfaces it — handle all three, never raise."""
-    def _from_text(text: str) -> Optional[str]:
-        # The CLI prints exactly one compact JSON object with pipeline_id. Find the
-        # LAST such object (the final line is the result; earlier lines may be logs).
-        for m in reversed(list(re.finditer(r'\{[^{}]*"pipeline_id"\s*:\s*"([^"]+)"[^{}]*\}', text))):
-            return m.group(1)
-        return None
-
-    if tool_response is None:
-        return None
-    if isinstance(tool_response, dict):
-        pid = tool_response.get("pipeline_id")
-        if isinstance(pid, str) and pid:
-            return pid
-        # SDK sometimes wraps stdout under common keys
-        for k in ("stdout", "output", "content", "text"):
-            v = tool_response.get(k)
-            if isinstance(v, str) and v:
-                got = _from_text(v)
-                if got:
-                    return got
-        return None
-    if isinstance(tool_response, str):
-        return _from_text(tool_response)
-    if isinstance(tool_response, list):
-        for block in tool_response:
-            if isinstance(block, dict):
-                t = block.get("text") or block.get("content")
-                if isinstance(t, str):
-                    got = _from_text(t)
-                    if got:
-                        return got
-    return None
-
-
-def create_pipeline_run_mapping_hook(session_context: Optional[dict] = None):
-    """PostToolUse-Bash hook: join the just-created run_id with THIS session.
-
-    On a `pipeline_v1.py create` Bash call, parses the printed pipeline_id from
-    tool_response, sets ``session_context['_active_pipeline_run_id']`` (reviving the
-    existing-but-dead consumer the marker writer reads), and persists a
-    session_<sid>_run.map rendezvous file. The disk write runs OFF-LOOP
-    (asyncio.to_thread) + atomic (write temp, os.replace) — the same discipline the
-    sibling SubagentStop audit hook uses, so a busy disk never blocks the event loop
-    and a crash mid-write never leaves a torn map. Pure plumbing: writes NO gate
-    verdict, changes NO existing marker shape."""
-    ctx = session_context if session_context is not None else {}
-
-    async def _hook(input_data: Any, tool_use_id: Any, context: Any) -> dict:
-        if _extract_field(input_data, "tool_name", "") != "Bash":
-            return {}
-        tool_input = _extract_field(input_data, "tool_input", {})
-        command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
-        from core import pipeline_command
-        if not command or not pipeline_command.is_create(command):
-            return {}
-
-        tool_response = _extract_field(input_data, "tool_response", None)
-        run_id = _extract_pipeline_id(tool_response)
-        if not run_id:
-            return {}  # create failed / unparseable → nothing to map
-
-        session_id = ctx.get("sdk_session_id", "") or ""
-        # Revive the in-process consumer immediately (marker writer + compaction
-        # briefing read ctx['_active_pipeline_run_id']). This half needs no disk.
-        # Stamp the SAME ts into ctx and onto the disk .map so the two writers
-        # (this live hook + session_router's resume re-hydration) order consistently
-        # under last-write-wins (keystone R1.5a-fix / Gate-1 H1: freshness, not presence).
-        _now = time.time()
-        ctx["_active_pipeline_run_id"] = run_id
-        ctx["_active_pipeline_run_id_ts"] = _now
-
-        if not session_id:
-            return {}  # no session to key the disk rendezvous on — ctx half still done
-
-        def _persist() -> None:
-            try:
-                # Atomic (a torn map read by the gate would be worse than a missing one).
-                write_session_run_map(session_id, run_id, ts=_now)
-            except Exception as e:  # never break the hook path
-                logger.debug("pipeline_run_mapping: persist failed: %s", e)
-
-        await asyncio.to_thread(_persist)
-        return {}
-
-    return _hook
 
 
 # R1.5b-i (方案 Z, zero Claude coupling): the expert identity is OUR OWN
@@ -721,132 +292,36 @@ def create_v1_review_handout_tracker(session_context: Optional[dict] = None):
 def create_agent_tool_audit_hook(
     session_context: Optional[dict] = None,
 ):
-    """Factory: creates a SubagentStop hook that writes an audit marker file.
+    """Factory: a SubagentStop hook that binds a Pipeline v1 expert's answer.
 
-    When the Agent tool completes (SubagentStop event), writes a marker file
-    at ``STATE_DIR/pipeline_agent_audit/<run_id>.marker``. The pipeline
-    validator reads this file to confirm the Agent tool was actually invoked
-    during review — structural proof, not honor-system.
-
-    Two markers:
-    1. If ``_active_pipeline_run_id`` is set in session_context: writes
-       ``<run_id>.marker`` (precise match — pipeline orchestrator sets this).
-    2. Always: writes ``session_<session_id>_<ts>.marker`` as session-level
-       evidence. It carries the ``expert_id`` of the prompt's EXPERT-ID line.
-       A Gate-0 verdict is never written here: it exists only in the run's
-       signed v1 answer event.
+    When a sub-agent stops, its spawn-prompt head and final answer go to
+    ``hook_bridge.on_subagent_stop`` (the function every host's hook calls), which
+    records an ``answer`` event in the run its ``PIPELINE-HANDOUT`` line names, for a
+    spawn the PreToolUse tracker bound. Any other sub-agent records nothing.
     """
-    ctx = session_context if session_context is not None else {}
-
     async def _hook(input_data: Any, tool_use_id: Any, context: Any) -> dict:
-        session_id = ctx.get("sdk_session_id", "")
-        run_id = ctx.get("_active_pipeline_run_id")
-        ctx_ts = ctx.get("_active_pipeline_run_id_ts")
-
-        if not session_id and not run_id:
-            return {}
-
-        # The transcript READ + marker writes run in ONE
-        # off-loop thread hop below — the sub-agent transcript is on the same disk
-        # the daemon is actively writing, so reading it inline would block the event
-        # loop on a busy disk (RP53).
+        # The sub-agent transcript is on the same disk the daemon is writing, so it is
+        # read off the event loop (RP53).
         transcript_path = _extract_field(input_data, "agent_transcript_path", "")
         last_message = _extract_field(input_data, "last_assistant_message", "")
+        stopped_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+        def _bind() -> None:
+            prompt_head = (
+                _read_subagent_prompt_head(transcript_path) if transcript_path else ""
+            )
+            final = (last_message if isinstance(last_message, str) and last_message.strip()
+                     else (_read_subagent_final_text(transcript_path)
+                           if transcript_path else ""))
+            from core.run_protocol import hook_bridge
+            hook_bridge.on_subagent_stop(
+                prompt_head, final, transcript_path=transcript_path or None,
+                completed_at=stopped_at)
 
         try:
-            _PIPELINE_AUDIT_DIR.mkdir(parents=True, exist_ok=True)
-            ts = time.time()
-
-            # OFF-LOOP (run_a1f4c2d8 + run_df2668b4): transcript read, classification,
-            # and BOTH/all markers in ONE thread hop — the reads+writes are one audit
-            # record; splitting them would double hops and let a cancellation land
-            # mid-record.
-            def _classify_and_write() -> None:
-                # The run this marker belongs to: the NEWER of the session ctx and the
-                # session's .map. run_owner_gate writes the .map at a takeover, so a
-                # run whose create stdout was redirected (the PostToolUse hook saw nothing and ctx still
-                # names the previous run) still gets its own reviewers in the same turn.
-                owner = run_id
-                linked = read_session_run_map(session_id) if session_id else None
-                if linked is not None:
-                    known = float(ctx_ts) if isinstance(ctx_ts, (int, float)) else float("-inf")
-                    if not owner or linked[1] > known:
-                        owner = linked[0]
-                # Read the sub-agent's spawn-prompt head once: it feeds expert_id
-                # extraction and the v1 answer bridge below.
-                prompt_head = (
-                    _read_subagent_prompt_head(transcript_path) if transcript_path else ""
-                )
-                # Legacy session-marker attribution: a prompt FILE under
-                # runs/<run_id>/evidence/prompts/ that the sub-agent read in full names
-                # the run and expert. A v1 expert now reads its handout's audit blob
-                # (PROMPT-FILE), not that file, so for v1 this falls back to the
-                # spawn's own EXPERT-ID line; the v1 answer itself is bound below by
-                # hook_bridge.on_subagent_stop, not by this marker.
-                reads = _prompt_reads(transcript_path) if transcript_path else None
-                owner, expert_id, attributed_by = _resolve_attribution(
-                    _extract_expert_id(prompt_head) if prompt_head else None,
-                    _handout_attribution(reads, session_id, prompt_head), owner)
-                # Write run-specific marker if run_id available (primary path)
-                if owner:
-                    marker_file = _PIPELINE_AUDIT_DIR / f"{owner}.marker"
-                    marker_file.write_text(json.dumps({
-                        "ts": ts,
-                        "event": "SubagentStop",
-                        "run_id": owner,
-                        "session_id": session_id,
-                    }))
-
-                # Always write session-level marker as fallback evidence. UNCHANGED
-                # shape — pipeline_validator Check 9b + _session_has_subagent_evidence
-                # both read this; do not rename/restructure it.
-                # Microseconds: parallel sub-agents of one session finishing in the same
-                # second used to overwrite each other's marker (an undercount of rounds).
-                session_marker = _PIPELINE_AUDIT_DIR / f"session_{session_id}_{int(ts * 1_000_000)}.marker"
-                # ``expert_id`` is ADDITIVE (existing readers ignore unknown keys): it lets
-                # stage-complete count review rounds per expert from the one marker every
-                # completed sub-agent writes.
-                base = {
-                    "ts": ts,
-                    "event": "SubagentStop",
-                    "session_id": session_id,
-                    "run_id": owner or "unknown",
-                    "expert_id": expert_id,
-                    # "prompt_file" = run / expert taken from a handed-out prompt file it
-                    # read; "session" = the session's newest run + the prompt's own line
-                    "attributed_by": attributed_by,
-                    # Key present = this daemon captures prompt reads for EVERY sub-agent
-                    # ({} = none read, None = transcript unreadable → readers warn). Gate-0
-                    # and prompt-backed reviews bind to the prompt file handed out.
-                    "prompt_reads": reads,
-                    # when it was spawned (its transcript's first record): REVIEW / DELIVER
-                    # stage-complete require one round's experts to start together
-                    "started_at": _subagent_started_at(transcript_path) if transcript_path else None,
-                }
-                final = (last_message if isinstance(last_message, str) and last_message.strip()
-                         else (_read_subagent_final_text(transcript_path)
-                               if transcript_path else ""))
-                # Gate-0 verdicts are parsed from the signed answer event (run_protocol
-                # answers / hook_bridge), never from this legacy marker (E)
-                if expert_id and expert_id != "gate0-skeptic":
-                    # Key present = this daemon records the expert's own findings and
-                    # re-check answers (DELIVER stage-complete compares the record).
-                    base.update(_expert_answer(final))
-                session_marker.write_text(json.dumps(base))
-
-                # Pipeline v1 path: the run named by the prompt's PIPELINE-HANDOUT line,
-                # bound to a spawn a PreToolUse saw (hook_bridge, the same function every
-                # host's hook calls). Legacy session ownership and expert/FIFO guesses are
-                # not inputs here.
-                from core.run_protocol import hook_bridge
-                hook_bridge.on_subagent_stop(
-                    prompt_head, final, transcript_path=transcript_path or None,
-                    completed_at=datetime.datetime.fromtimestamp(
-                        ts, datetime.timezone.utc).isoformat())
-
-            await asyncio.to_thread(_classify_and_write)
+            await asyncio.to_thread(_bind)
         except Exception:
-            logger.warning("Failed to write agent audit marker (session=%s)", session_id, exc_info=True)
+            logger.warning("Failed to bind a sub-agent answer", exc_info=True)
 
         return {}
 
@@ -855,314 +330,11 @@ def create_agent_tool_audit_hook(
 
 # the expert transcript readers live in core/subagent_transcript.py, where the
 # `SwarmAI-Agent hook` command reads them too (no runtime_hooks import there); tests
-# patch them on this module, so the hook below calls them through these names
+# patch them on this module, so the hook above calls them through these names
 from core.subagent_transcript import (  # noqa: E402
     read_final_text as _read_subagent_final_text,
     read_prompt_head as _read_subagent_prompt_head,
 )
-
-
-def _subagent_started_at(transcript_path: str) -> Optional[float]:
-    """Epoch seconds of the sub-agent's first transcript record (its spawn), or None.
-    stage-complete compares these to tell one parallel wave from serial spawns."""
-    try:
-        import datetime as _dt
-        with open(Path(transcript_path), "r", encoding="utf-8", errors="replace") as f:
-            for _ in range(12):
-                line = f.readline()
-                if not line:
-                    break
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                t = rec.get("timestamp") if isinstance(rec, dict) else None
-                if isinstance(t, str) and t:
-                    return _dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
-    except (OSError, ValueError):
-        return None
-    return None
-
-
-# A Bash READ of a prompt file: `cat <path>` (optionally with flags). Merely naming the
-# path (`ls`, `test -f`, a comment) is no read (red-team 2026-10-18).
-_PROMPT_CAT_RE = re.compile(r"(?:^|[;&|(]\s*|\s)cat\s+(?:-\w+\s+)*['\"]?([^\s'\"`;|&]*/evidence/prompts/[\w.-]+\.md)")
-_TRANSCRIPT_SCAN_BYTES = 16 * 1024 * 1024  # real gate1 transcripts: p50 ~290 KB, max ~540 KB
-_PROMPT_FILE_MAX_BYTES = 2 * 1024 * 1024  # handed-out prompts are a few KB; change.diff ≤ 60 KB
-
-
-def _prompt_reads(transcript_path: str) -> Optional[dict]:
-    """{path: sha256 of the file now} for every pipeline prompt file
-    (``…/evidence/prompts/*.md``) the sub-agent loaded IN FULL — a Read without
-    offset / limit, or a Bash ``cat <path>`` — plus ``<inline:N>`` hashes of its own
-    prompt (each text block and the whole message, with / without a trailing newline), so
-    an exact paste of the handed-out file binds too. Lets the run protocol check that
-    an expert read the exact prompt its handout named. The file is hashed at SubagentStop: a copy edited and
-    restored while the skeptic ran is not caught (deliberate cheating, not a cut corner).
-    None when the transcript cannot be read (the checker then warns instead of blocking)."""
-    import hashlib
-    out: dict = {}
-    try:
-        p = Path(transcript_path)
-        if p.stat().st_size > _TRANSCRIPT_SCAN_BYTES:
-            return None
-        paths: list[str] = []
-        first_user = True
-        with open(p, "r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if first_user and '"user"' in line:
-                    try:
-                        rec = json.loads(line)
-                    except (json.JSONDecodeError, ValueError):
-                        rec = None
-                    if isinstance(rec, dict) and rec.get("type") == "user":
-                        first_user = False
-                        msg = rec.get("message", rec)
-                        content = msg.get("content", "") if isinstance(msg, dict) else ""
-                        blocks = ([b.get("text", "") for b in content
-                                   if isinstance(b, dict) and b.get("type") == "text"]
-                                  if isinstance(content, list) else [content])
-                        texts = [t for t in blocks + ["\n".join(blocks)] if isinstance(t, str) and t]
-                        shas = {hashlib.sha256(v.encode("utf-8")).hexdigest()
-                                for t in texts for v in (t, t.rstrip("\n"), t.rstrip("\n") + "\n")}
-                        for n, h in enumerate(sorted(shas)):
-                            out[f"<inline:{n}>"] = h
-                        # the WHOLE first message only (an exact spawn-text check must not
-                        # match one block of a message that carries a steering block too)
-                        whole = "\n".join(blocks) if isinstance(content, list) else content
-                        if isinstance(whole, str) and whole:
-                            firsts = {hashlib.sha256(v.encode("utf-8")).hexdigest()
-                                      for v in (whole, whole.rstrip("\n"), whole.rstrip("\n") + "\n")}
-                            for n, h in enumerate(sorted(firsts)):
-                                out[f"<first:{n}>"] = h
-                        continue
-                if '"tool_use"' not in line or "evidence/prompts/" not in line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except (json.JSONDecodeError, ValueError):
-                    continue
-                msg = rec.get("message", rec) if isinstance(rec, dict) else {}
-                content = msg.get("content") if isinstance(msg, dict) else None
-                for b in content if isinstance(content, list) else []:
-                    if not (isinstance(b, dict) and b.get("type") == "tool_use"):
-                        continue
-                    inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                    if (b.get("name") == "Read" and isinstance(inp.get("file_path"), str)
-                            and inp.get("offset") in (None, 0, 1) and inp.get("limit") is None):
-                        paths.append(inp["file_path"])  # a partial Read is no read of the gate
-                    elif b.get("name") == "Bash" and isinstance(inp.get("command"), str):
-                        paths += _PROMPT_CAT_RE.findall(inp["command"])
-        for path in dict.fromkeys(paths):
-            fp = Path(os.path.expanduser(path))
-            # The REAL file must be a regular prompt-sized file under evidence/prompts/:
-            # `<run>/evidence/prompts/../../../big.img` or a FIFO is never read (this
-            # runs for every sub-agent, in the hook thread).
-            real = Path(os.path.realpath(fp))
-            if "/evidence/prompts/" not in fp.as_posix() or "/evidence/prompts/" not in real.as_posix():
-                continue
-            try:
-                st = real.stat()
-            except OSError:
-                continue
-            if stat.S_ISREG(st.st_mode) and st.st_size <= _PROMPT_FILE_MAX_BYTES:
-                out[fp.as_posix()] = hashlib.sha256(real.read_bytes()).hexdigest()
-        return out
-    except Exception:
-        logger.debug("_prompt_reads: suppressed exception on a fail-safe path", exc_info=True)
-        return None
-
-
-# A prompt file the pipeline tools hand out: <...>/.artifacts/runs/<run_id>/evidence/prompts/<name>.md
-_HANDOUT_PATH_RE = re.compile(r"/\.artifacts/runs/(run_[A-Za-z0-9_-]{1,64})/evidence/prompts/[\w.-]+\.md$")
-
-
-_RUN_JSON_MAX_BYTES = 4 * 1024 * 1024
-
-
-def _projects_root() -> Optional[str]:
-    """realpath of the workspace's Projects dir (where every run lives), or None."""
-    try:
-        from config import get_swarmws  # local import: avoids a load-time cycle
-        return os.path.realpath(get_swarmws() / "Projects")
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _handout_attribution(reads: Optional[dict], session_id: str, spawn_prompt: str = "") -> list:
-    """Distinct (run_id, expert_id) pairs named by the handed-out prompt files a
-    sub-agent read in full (``_prompt_reads`` keys): the run from the file's path, the
-    expert from the file's own ``EXPERT-ID: <id>`` first line (the tools write it first).
-
-    A file counts only when ALL hold — anything unprovable names nothing (fail closed):
-    its spawn prompt names the file (a sub-agent spawned to do something else that
-    happens to read an expert's prompt is not that expert); the real path lies under the
-    workspace's Projects dir as Projects/<P>/.artifacts/runs/<run_id>/evidence/prompts/;
-    that run's run.json is a regular file whose ``session_id`` is this session (a foreign
-    or unstamped run is never credited). A file with no EXPERT-ID line names nothing.
-    Never raises."""
-    pairs: list = []
-    root = _projects_root()
-    if not (root and session_id and spawn_prompt):
-        return pairs
-    home = os.path.expanduser("~")
-    for path in (reads or {}):
-        try:
-            if path.startswith("<"):  # <inline:N> / <first:N> hashes, not files
-                continue
-            named = path in spawn_prompt or (path.startswith(home + "/")
-                                             and "~" + path[len(home):] in spawn_prompt)
-            if not named:
-                continue
-            real = os.path.realpath(path)
-            m = _HANDOUT_PATH_RE.search(real)
-            rel = os.path.relpath(real, root) if m else ""
-            if not m or rel.startswith("..") or rel.count("/") != 6:
-                continue  # <P>/.artifacts/runs/<run>/evidence/prompts/<name>.md
-            with open(real, "r", encoding="utf-8", errors="replace") as f:
-                first = next((ln for ln in (f.readline() for _ in range(5)) if ln.strip()), "")
-            eid = _extract_expert_id(first.rstrip("\n"))
-            if not eid:
-                continue
-            run_json = Path(real).parent.parent.parent / "run.json"
-            st = os.stat(run_json)
-            if not stat.S_ISREG(st.st_mode) or st.st_size > _RUN_JSON_MAX_BYTES:
-                continue
-            data = json.loads(run_json.read_text(encoding="utf-8"))
-            if not (isinstance(data, dict) and data.get("session_id") == session_id):
-                continue
-            pair = (m.group(1), eid)
-            if pair not in pairs:
-                pairs.append(pair)
-        except Exception:  # noqa: BLE001 — attribution must never break the hook
-            logger.debug("_handout_attribution: suppressed exception", exc_info=True)
-    return pairs
-
-
-def _resolve_attribution(head_eid: Optional[str], pairs: list,
-                         owner: Optional[str]) -> "tuple[Optional[str], Optional[str], str]":
-    """(run_id, expert_id, attributed_by) for one completed sub-agent.
-
-    1. The prompt's own ``EXPERT-ID:`` line names the expert; a handed-out file of THAT
-       expert it read in full names the run (exactly one run, else ambiguous → session).
-    2. No such line: the handed-out file names both, if it read exactly one.
-    3. Otherwise the session's newest run (``owner``) and the line's id (maybe None)."""
-    if head_eid:
-        runs = {r for r, e in pairs if e == head_eid}
-        if len(runs) == 1:
-            return next(iter(runs)), head_eid, "prompt_file"
-        return owner, head_eid, "session"
-    if len(pairs) == 1:
-        return pairs[0][0], pairs[0][1], "prompt_file"
-    return owner, None, "session"
-
-
-# A Gate-2 expert's OWN answer, kept on its marker so DELIVER stage-complete can check the
-# findings the orchestrator recorded against what the expert reported (artifact_cli
-# ``_gate2_findings_errors``) and a re-check's RESOLVED / NOT RESOLVED per item.
-_REPORTED_MAX = 60
-_SEV_TOKEN = re.compile(r"^(CRITICAL|BLOCKER|BLOCK|HIGH|MEDIUM|MED|LOW)$", re.I)
-# A re-check answer line: "R1: RESOLVED — …", "- R2 (a.py:12): NOT RESOLVED", "Item R3 is
-# unresolved". The verdict words are searched on the rest of the line.
-_RECHECK_LINE_RE = re.compile(r"^\W*(?:item\s+)?R(\d{1,3})\b([^\n]{0,200})", re.I | re.M)
-_CODE_BLOCK_RE = re.compile(r"```[\w-]*\n([\s\S]*?)```")
-
-
-# A finding's own text fields kept on the marker row besides the six the gates count on
-# (the Gate-2 ledger keeps only its own MODEL_FIELDS). Bounded; a list / dict value is
-# kept as its JSON text. They are payload, not identity: _expert_answer de-duplicates
-# on the six.
-_FINDING_TEXT_FIELDS = ("fix", "exploit", "evidence")
-_FINDING_TEXT_MAX = 600
-
-
-def _finding_row(d: dict) -> Optional[dict]:
-    sev = str(d.get("severity") or "").strip()
-    if not _SEV_TOKEN.match(sev):
-        return None
-    line = d.get("line")
-    row = {"severity": sev.upper(), "confidence": d.get("confidence"),
-           "path": str(d.get("path") or "")[:300],
-           "line": line if isinstance(line, int) and not isinstance(line, bool) else None,
-           "category": str(d.get("category") or "")[:80],
-           "summary": str(d.get("summary") or d.get("description") or "")[:240]}
-    for k in _FINDING_TEXT_FIELDS:
-        v = d.get(k)
-        if isinstance(v, (list, dict)) and v:
-            try:
-                v = json.dumps(v, ensure_ascii=False)
-            except (TypeError, ValueError):
-                v = None
-        if isinstance(v, str) and v.strip():
-            row[k] = v.strip()[:_FINDING_TEXT_MAX]
-    return row
-
-
-_FINDING_IDENTITY = ("severity", "confidence", "path", "line", "category", "summary")
-
-
-def _rows_of(obj) -> list:
-    """Finding rows in one parsed JSON value: a finding object, a list of them, or
-    an aggregate review object whose ``risks`` list holds them."""
-    if isinstance(obj, list):
-        return [r for x in obj for r in _rows_of(x)]
-    if not isinstance(obj, dict):
-        return []
-    if isinstance(obj.get("risks"), list):
-        return [r for x in obj["risks"] if isinstance(x, dict)
-                for r in [_finding_row({**x, "summary": x.get("summary") or x.get("description")})] if r]
-    r = _finding_row(obj)
-    return [r] if r else []
-
-
-def _expert_answer(final_text: str) -> dict:
-    """Findings and re-check answers from a Gate-2 expert's final answer.
-
-    ``reported`` = its findings: whole JSON values first (each fenced code block and the
-    whole answer: a findings array, an aggregate ``{"risks": [...]}``), then one JSON
-    object per line (trailing commas allowed), de-duplicated. ``reported_state`` =
-    "findings" | "no_findings" (no finding and the answer ENDS in ``NO FINDINGS``, or a
-    aggregate-review ``"verdict": "CLEAR"``) | "unparsed" (neither: DELIVER refuses to compare
-    blind). ``recheck_answers`` = {"<n>": "RESOLVED" | "NOT RESOLVED"} from ``R<n> …``
-    lines; NOT RESOLVED wins when an item is answered both ways."""
-    text = final_text or ""
-    rows: list = []
-    for chunk in [m.group(1) for m in _CODE_BLOCK_RE.finditer(text)] + [text]:
-        try:
-            rows += _rows_of(json.loads(chunk.strip()))
-        except (ValueError, TypeError):
-            pass
-    for raw in text.splitlines():
-        s = raw.strip().lstrip("-*• ").strip().rstrip(",").strip()
-        if not (s.startswith("{") and s.endswith("}")) or "severity" not in s:
-            continue
-        try:
-            rows += _rows_of(json.loads(s))
-        except (ValueError, TypeError):
-            continue
-    uniq: list = []
-    seen: set = set()
-    for r in rows:   # the same finding twice (fenced and inline) with other fix text is one
-        key = tuple(repr(r.get(k)) for k in _FINDING_IDENTITY)
-        if key not in seen:
-            seen.add(key)
-            uniq.append(r)
-    answers: dict = {}
-    for n, rest in _RECHECK_LINE_RE.findall(text):
-        n = str(int(n))
-        if re.search(r"NOT\s+RESOLVED|UNRESOLVED", rest, re.I):
-            answers[n] = "NOT RESOLVED"
-        elif re.search(r"\bRESOLVED\b", rest, re.I) and answers.get(n) != "NOT RESOLVED":
-            answers[n] = "RESOLVED"
-    tail = next((ln for ln in reversed(text.strip().splitlines()) if ln.strip()), "")
-    if uniq:
-        state = "findings"
-    elif re.search(r"\bNO FINDINGS\b", tail) or re.search(r"\"verdict\"\s*:\s*\"CLEAR\"", text):
-        state = "no_findings"
-    else:
-        state = "unparsed"
-    return {"reported": uniq[:_REPORTED_MAX], "reported_state": state,
-            "recheck_answers": answers}
 
 
 # ---------------------------------------------------------------------------
@@ -1178,6 +350,8 @@ def create_post_compact_injection(
     the next UserPromptSubmit injects ``additionalContext`` with:
     - Files touched during this session (for re-reading)
     - Basic session continuity instructions
+    - The pipeline runs this session owned when it compacted (``_compact_runs``, read
+      by the PreCompact hook from the runs' logged owner)
     - The session context the subprocess got with its first query (kept by
       session_router._compose_turn_prefix), and the Project Agent block
 
@@ -1206,36 +380,9 @@ def create_post_compact_injection(
             file_list = ", ".join(files[:20])  # cap at 20 files
             parts.append(f"Files touched this session (re-read if needed): {file_list}")
 
-        # Recent activity — dominant tool + a few recent intents from the
-        # _observations ring (the SAME read pattern create_pre_compact_checkpoint
-        # uses; best-effort so a malformed ring never breaks the hook chain).
-        ring = ctx.get("_observations")
-        if ring is not None:
-            try:
-                completed = ring.all_completed()
-                if completed:
-                    from collections import Counter
-                    tool_counts = Counter(o.tool_name for o in completed)
-                    dominant, dom_n = tool_counts.most_common(1)[0]
-                    parts.append(
-                        f"Recent activity: {len(completed)} tool calls, "
-                        f"dominant={dominant} ({dom_n})."
-                    )
-                recent = ring.snapshot(last_n=3)
-                intents = [o.intent for o in recent if getattr(o, "intent", "")]
-                if intents:
-                    parts.append("Most recent steps: " + " | ".join(intents[-3:]) + ".")
-            except Exception:
-                logger.debug("_hook: suppressed exception on a fail-safe path", exc_info=True)
-                pass  # enrichment is best-effort; never break the hook chain
-
-        # Test status — did this session run tests? (continuity: pick the thread back up)
-        if ctx.get("_ran_tests"):
-            parts.append("This session has run tests (re-check status if mid-TDD).")
-
-        # Active pipeline run — a compacted pipeline MUST keep its run thread.
-        run_id = ctx.get("_active_pipeline_run_id")
-        if run_id:
+        # Active pipeline runs — a compacted pipeline MUST keep its run thread. The
+        # PreCompact hook read them (hook_builder); this chained hook awaits nothing.
+        for run_id in ctx.get("_compact_runs") or ():
             parts.append(
                 f"Active pipeline run: {run_id} — re-read its run.json/checkpoint to resume the correct stage."
             )
@@ -1270,8 +417,7 @@ def create_post_compact_injection(
 
 
 # ---------------------------------------------------------------------------
-# UserPromptSubmit: per-turn enforcement injector (A: symmetric language,
-# B: direct-mode adversarial reminder) — run_e57b7554
+# UserPromptSubmit: per-turn enforcement injector (symmetric language) — run_e57b7554
 # ---------------------------------------------------------------------------
 
 # SYSTEM-injected blocks get glued onto the user's message before it reaches this
@@ -1647,34 +793,11 @@ def register_runtime_hooks(
 
     Called from hook_builder.build_hooks() to wire runtime observation.
     """
-    # PostToolUseFailure hooks
-    registry.register(
-        "PostToolUseFailure",
-        create_error_pattern_detector(session_context),
-        "error_pattern_detector",
-    )
-
-    # PostToolUse: reset failure tracker on success
-    registry.register(
-        "PostToolUse",
-        create_failure_tracker_reset(session_context),
-        "failure_tracker_reset",
-    )
-
-    # Phase 2: PostToolUse file tracker
+    # PostToolUse file tracker
     registry.register(
         "PostToolUse",
         create_file_tracker(session_context),
         "file_tracker",
-    )
-
-    # R1.5a: PostToolUse session<->run rendezvous. Detects `pipeline_v1.py
-    # create`, revives _active_pipeline_run_id in ctx, and persists a
-    # session_<sid>_run.map file for the future D7 commit-gate. Pure plumbing.
-    registry.register(
-        "PostToolUse",
-        create_pipeline_run_mapping_hook(session_context),
-        "pipeline_run_mapping",
     )
 
     # Pipeline v1: bind each exact handed-out review prompt to the Agent tool_use_id.
@@ -1687,9 +810,9 @@ def register_runtime_hooks(
         matcher="Agent|Task",
     )
 
-    # Phase 2: PostToolUse session checkpoint (it upserts DailyActivity and leaves a
-    # crash checkpoint the next session's resume context reads: neither on a worker
-    # Hive, where the next session is another dispatched task, core/app_role)
+    # PostToolUse session checkpoint: a crash checkpoint the next session's resume
+    # context reads (not on a worker Hive, where the next session is another
+    # dispatched task, core/app_role)
     from core.app_role import is_worker
     if not is_worker():
         registry.register(
@@ -1702,7 +825,7 @@ def register_runtime_hooks(
     # was removed: it graded SwarmAI's own golden set, not a product behaviour.
     # Design 2026-10-24-swarmai-usable-by-anyone P7. Eval runs on demand / on schedule.)
 
-    # Gate 2 Agent Tool Audit: write marker file on SubagentStop
+    # SubagentStop: bind a Pipeline v1 expert's answer to its handout
     registry.register(
         "SubagentStop",
         create_agent_tool_audit_hook(session_context),
@@ -1717,9 +840,8 @@ def register_runtime_hooks(
         "post_compact_injection",
     )
 
-    # UserPromptSubmit: per-turn enforcement injector (run_e57b7554) — symmetric
-    # language reminder (R19) + direct-mode adversarial guard (R1). Moves per-turn,
-    # machine-decidable rules off decaying static prose into the reading path (O003/P7).
+    # UserPromptSubmit: per-turn enforcement injector (run_e57b7554) — the symmetric
+    # language reminder (R19), moved off decaying static prose into the reading path.
     registry.register(
         "UserPromptSubmit",
         create_enforcement_injector(session_context),
@@ -1735,18 +857,8 @@ def register_runtime_hooks(
     registry.register("PostToolUse", create_doc_rewrite_check(session_context),
                       "doc_rewrite_check", matcher="Write")
 
-    # Observation hooks (LAST in chain — after all other hooks)
-    try:
-        from core.observation_hooks import register_observation_hooks
-        register_observation_hooks(registry, session_context)
-    except ImportError:
-        logger.debug("observation_hooks not available — skipping")
-    except Exception:
-        logger.debug("observation_hooks registration failed", exc_info=True)
-
     logger.info(
-        "Runtime hooks registered: error_pattern_detector, "
-        "failure_tracker_reset, file_tracker, session_checkpoint, "
-        "post_compact_injection, "
-        "observation_recorder, observation_completer"
+        "Runtime hooks registered: file_tracker, v1_review_handout_tracker, "
+        "session_checkpoint, agent_tool_audit, post_compact_injection, "
+        "enforcement_injector, reply_language_check, doc_rewrite_snapshot/check"
     )

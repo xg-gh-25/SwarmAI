@@ -108,7 +108,6 @@ def test_dead_owner_is_taken_over_before_mutation(tmp_path, monkeypatch):
     run_file = _run(tmp_path)
     monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))
     monkeypatch.setattr(gate, "_owner_live", lambda _owner: False)
-    monkeypatch.setattr("core.runtime_hooks.write_session_run_map", lambda *_a, **_k: None)
     assert _passes(gate._decide("session-b", _cmd("stage-complete"), {}))
     assert json.loads(run_file.read_text())["session_id"] == "session-b"
 
@@ -242,7 +241,6 @@ def test_a_denied_takeover_command_transfers_nothing(tmp_path, monkeypatch):
     run_file = _run(tmp_path)
     monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))
     monkeypatch.setattr(gate, "_owner_live", lambda _owner: False)
-    monkeypatch.setattr("core.runtime_hooks.write_session_run_map", lambda *_a, **_k: None)
     command = "SWARM_WORKSPACE=/elsewhere " + _cmd("stage-complete")
     assert _denied(gate._decide("session-b", command, {"command": command}))
     assert json.loads(run_file.read_text())["session_id"] == "session-a"
@@ -254,7 +252,6 @@ def test_a_late_action_takes_over_only_once_approved(tmp_path, monkeypatch):
     run_file = _run(tmp_path)
     monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))
     monkeypatch.setattr(gate, "_owner_live", lambda _owner: False)
-    monkeypatch.setattr("core.runtime_hooks.write_session_run_map", lambda *_a, **_k: None)
     command = _cmd("run-land") + " --request land_abc --message land"
     gate._decide("session-b", command, {"command": command}, phase="check")
     assert json.loads(run_file.read_text())["session_id"] == "session-a"

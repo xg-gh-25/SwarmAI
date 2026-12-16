@@ -436,7 +436,6 @@ The memory system forms a closed loop: conversations produce DailyActivity → D
 | Workspace auto-commit | `SessionLifecycleHookManager` → `WorkspaceAutoCommitHook` | No — code-enforced |
 | Distillation (primary) | `SessionLifecycleHookManager` → `DistillationTriggerHook` | No — code-enforced |
 | Evolution maintenance | `SessionLifecycleHookManager` → `EvolutionMaintenanceHook` | No — code-enforced |
-| Repeated-failure hint | `runtime_hooks.create_error_pattern_detector` (per session) | No — code-enforced |
 | Distillation (fallback) | `.needs_distillation` flag → system prompt injection | Yes — prompt-dependent |
 | MEMORY.md loading | `CONTEXT_FILES` P7 → `ContextDirectoryLoader` | No — code-enforced |
 | EVOLUTION.md loading | `CONTEXT_FILES` P8 → `ContextDirectoryLoader` | No — code-enforced |

@@ -63,9 +63,8 @@ budget and re-fired every session (run_6ac3fc0b).
 - The `<!-- EVOLUTION_EVENT -->` SSE marker chain was REMOVED on 2026-10-17 (no producer
   since 39756bd5). Don't reintroduce markers in agent text as a UI channel.
 - `ToolFailureTracker` (`hooks/evolution_trigger_hook.py`) was never instantiated and was
-  deleted on 2026-10-17. The live repeated-failure hint is `create_error_pattern_detector`
-  + `create_failure_tracker_reset` in `core/runtime_hooks.py` (per-session
-  `session_context["_failure_tracker"]`) — a generic hint, not an evolution trigger.
+  deleted on 2026-10-17. The per-session repeated-failure hint that followed it was
+  removed on 2026-12-16; nothing counts tool failures.
 - `hooks/evolution_maintenance_hook.py` and `hooks/data_point_folding.py` were deleted
   on 2026-11-30; `test_cdf_cutover_retired_writers.py` asserts they stay gone. Don't add a
   session-close step that reads or changes EVOLUTION.md.

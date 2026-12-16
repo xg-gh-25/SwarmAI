@@ -1,10 +1,5 @@
-"""Tests for runtime_hooks.py — real-time correction capture and error detection.
-
-Verifies:
-- Consecutive failure detection injects additionalContext after 2+ failures
-- UserPromptSubmit detects CN + EN correction patterns
-- Hook timeout behavior
-"""
+"""Tests for runtime_hooks.py — file tracking, crash checkpoint, compaction note,
+language reminder and the SubagentStop answer binding."""
 import json
 import pytest
 import time
@@ -18,170 +13,10 @@ def session_context():
     return {"sdk_session_id": "test-session-123"}
 
 
-# ---------------------------------------------------------------------------
-# PostToolUseFailure: correction capture
-# ---------------------------------------------------------------------------
-
-class TestErrorPatternDetection:
-
-    @pytest.mark.asyncio
-    async def test_first_failure_no_hint(self, session_context):
-        """First failure doesn't inject additionalContext."""
-        from core.runtime_hooks import create_error_pattern_detector
-
-        hook = create_error_pattern_detector(session_context)
-        result = await hook(
-            {"tool_name": "Bash", "tool_input": {}, "error": "fail-1", "tool_use_id": "tu_1"},
-            "tu_1", MagicMock(),
-        )
-        assert result.get("additionalContext", "") == ""
-
-    @pytest.mark.asyncio
-    async def test_second_consecutive_failure_injects_hint(self, session_context):
-        """Second consecutive failure on same tool injects hint."""
-        from core.runtime_hooks import create_error_pattern_detector
-
-        hook = create_error_pattern_detector(session_context)
-
-        # First failure — no hint
-        await hook({"tool_name": "Bash", "tool_input": {}, "error": "err-1", "tool_use_id": "tu_1"}, "tu_1", MagicMock())
-
-        # Second failure — hint injected
-        result = await hook(
-            {"tool_name": "Bash", "tool_input": {}, "error": "err-2", "tool_use_id": "tu_2"},
-            "tu_2", MagicMock(),
-        )
-        hso = result.get("hookSpecificOutput", {})
-        ctx = hso.get("additionalContext", "")
-        assert "failed" in ctx.lower() or "2" in ctx
-
-    @pytest.mark.asyncio
-    async def test_different_tools_tracked_separately(self, session_context):
-        """Failures on different tools don't cross-contaminate."""
-        from core.runtime_hooks import create_error_pattern_detector
-
-        hook = create_error_pattern_detector(session_context)
-
-        await hook({"tool_name": "Bash", "tool_input": {}, "error": "err", "tool_use_id": "tu_1"}, "tu_1", MagicMock())
-        result = await hook(
-            {"tool_name": "Edit", "tool_input": {}, "error": "err", "tool_use_id": "tu_2"},
-            "tu_2", MagicMock(),
-        )
-        # First failure for Edit — no hint
-        assert result.get("additionalContext", "") == ""
-
-
-# ---------------------------------------------------------------------------
-# UserPromptSubmit: correction pattern detection
-# ---------------------------------------------------------------------------
-
-class TestFailureTrackerReset:
-
-    @pytest.mark.asyncio
-    async def test_success_resets_consecutive_count(self, session_context):
-        """After 1 failure + 1 success, next failure should NOT trigger hint."""
-        from core.runtime_hooks import create_error_pattern_detector, create_failure_tracker_reset
-
-        fail_hook = create_error_pattern_detector(session_context)
-        reset_hook = create_failure_tracker_reset(session_context)
-
-        # Fail once
-        await fail_hook(
-            {"tool_name": "Bash", "tool_input": {}, "error": "err-1"},
-            "tu_1", MagicMock(),
-        )
-
-        # Succeed — resets counter
-        await reset_hook(
-            {"tool_name": "Bash", "tool_input": {}},
-            "tu_2", MagicMock(),
-        )
-
-        # Fail again — should be count=1, no hint
-        result = await fail_hook(
-            {"tool_name": "Bash", "tool_input": {}, "error": "err-2"},
-            "tu_3", MagicMock(),
-        )
-        assert result.get("additionalContext", "") == ""
-
-    @pytest.mark.asyncio
-    async def test_reset_only_affects_succeeded_tool(self, session_context):
-        """Resetting Bash doesn't reset Edit's failure counter."""
-        from core.runtime_hooks import create_error_pattern_detector, create_failure_tracker_reset
-
-        fail_hook = create_error_pattern_detector(session_context)
-        reset_hook = create_failure_tracker_reset(session_context)
-
-        # Fail Edit once
-        await fail_hook(
-            {"tool_name": "Edit", "tool_input": {}, "error": "err"},
-            "tu_1", MagicMock(),
-        )
-
-        # Succeed Bash — should NOT affect Edit
-        await reset_hook(
-            {"tool_name": "Bash", "tool_input": {}},
-            "tu_2", MagicMock(),
-        )
-
-        # Fail Edit again — should be count=2, hint injected
-        result = await fail_hook(
-            {"tool_name": "Edit", "tool_input": {}, "error": "err"},
-            "tu_3", MagicMock(),
-        )
-        assert "hookSpecificOutput" in result
-        assert "additionalContext" in result["hookSpecificOutput"]
-
-    @pytest.mark.asyncio
-    async def test_reset_no_crash_on_missing_tracker(self):
-        """Reset hook doesn't crash when _failure_tracker doesn't exist yet."""
-        from core.runtime_hooks import create_failure_tracker_reset
-
-        ctx = {"sdk_session_id": "test"}
-        hook = create_failure_tracker_reset(ctx)
-
-        # No _failure_tracker in ctx — should not raise
-        result = await hook(
-            {"tool_name": "Bash", "tool_input": {}},
-            "tu_1", MagicMock(),
-        )
-        assert result == {}
-
-    @pytest.mark.asyncio
-    async def test_two_failures_then_success_then_two_failures_triggers(self, session_context):
-        """fail-fail-success-fail-fail → hint only on the second pair."""
-        from core.runtime_hooks import create_error_pattern_detector, create_failure_tracker_reset
-
-        fail_hook = create_error_pattern_detector(session_context)
-        reset_hook = create_failure_tracker_reset(session_context)
-
-        # fail-fail → hint
-        await fail_hook({"tool_name": "Bash", "tool_input": {}, "error": "e1"}, "t1", MagicMock())
-        r = await fail_hook({"tool_name": "Bash", "tool_input": {}, "error": "e2"}, "t2", MagicMock())
-        assert "hookSpecificOutput" in r
-        assert "additionalContext" in r["hookSpecificOutput"]
-
-        # success → reset
-        await reset_hook({"tool_name": "Bash"}, "t3", MagicMock())
-
-        # fail → no hint (count=1)
-        r = await fail_hook({"tool_name": "Bash", "tool_input": {}, "error": "e3"}, "t4", MagicMock())
-        assert r.get("hookSpecificOutput", {}).get("additionalContext", "") == ""
-
-        # fail → hint (count=2 again)
-        r = await fail_hook({"tool_name": "Bash", "tool_input": {}, "error": "e4"}, "t5", MagicMock())
-        assert "hookSpecificOutput" in r
-        assert "additionalContext" in r["hookSpecificOutput"]
-
-
-# ---------------------------------------------------------------------------
-# register_runtime_hooks: wiring test
-# ---------------------------------------------------------------------------
-
 class TestRegisterRuntimeHooks:
 
-    def test_registers_all_nine_hooks(self, session_context):
-        """register_runtime_hooks wires 9 hooks into the registry."""
+    def test_registers_the_runtime_hooks(self, session_context):
+        """register_runtime_hooks wires its hooks into the registry."""
         from core.runtime_hooks import register_runtime_hooks
         from core.hook_builder import HookRegistry
 
@@ -190,16 +25,15 @@ class TestRegisterRuntimeHooks:
 
         sdk_hooks = registry.build_sdk_hooks()
 
-        # PostToolUseFailure: error_pattern_detector
-        assert "PostToolUseFailure" in sdk_hooks
-        # PostToolUse: failure_tracker_reset + file_tracker + session_checkpoint (chained)
+        # PostToolUse: file_tracker + session_checkpoint + doc_rewrite_check
         assert "PostToolUse" in sdk_hooks
         # UserPromptSubmit: post_compact_injection + enforcement injector (chained)
         assert "UserPromptSubmit" in sdk_hooks
-        # SubagentStop: the review audit marker
+        # SubagentStop: the v1 answer binding
         assert "SubagentStop" in sdk_hooks
         names = {name for event in registry._hooks.values() for name, *_ in event}
-        assert "error_pattern_detector" in names
+        assert {"file_tracker", "agent_tool_audit", "post_compact_injection",
+                "enforcement_injector"} <= names
         # their only output was state/corrections.jsonl, which nothing read
         assert not names & {"correction_capture", "subagent_capture"}
 
@@ -265,7 +99,7 @@ class TestMidSessionContentCheckpoint:
         session_context["sdk_session_id"] = "content-test-1234"
         hook = create_session_checkpoint(
             session_context, checkpoint_path=checkpoint_path,
-            interval=10, workspace_dir=str(ws),
+            interval=10,
         )
         for _ in range(10):
             await hook({}, None, MagicMock())
@@ -282,7 +116,7 @@ class TestMidSessionContentCheckpoint:
 
         hook = create_session_checkpoint(
             session_context, checkpoint_path=checkpoint_path,
-            interval=10, workspace_dir=str(tmp_path),
+            interval=10,
         )
 
         for _ in range(10):
@@ -304,7 +138,7 @@ class TestMidSessionContentCheckpoint:
 
         hook = create_session_checkpoint(
             session_context, checkpoint_path=checkpoint_path,
-            interval=10, workspace_dir=str(ws),
+            interval=10,
         )
 
         for _ in range(10):
@@ -861,39 +695,17 @@ class TestEnforcementInjector:
         assert isinstance(enf_out["hookSpecificOutput"]["additionalContext"], str)
 
 
-class TestCompletionMarker:
-    """The SubagentStop audit hook writes one session marker per completed
-    sub-agent and no separate adversarial marker (the commit gate that read it
-    was removed, design 2026-10-24-swarmai-usable-by-anyone §3.4)."""
-
-    @pytest.mark.asyncio
-    async def test_completion_writes_no_adv_marker(self, tmp_path, monkeypatch):
-        import core.runtime_hooks as rh
-        monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path)
-        transcript = tmp_path / "sub.jsonl"
-        transcript.write_text(
-            '{"isSidechain": true, "type": "user", "message": {"content": '
-            '"Find where the system prompt is built. Locate the file and report."}}\n'
-        )
-        ctx = {"sdk_session_id": "sess-exp"}
-        hook = rh.create_agent_tool_audit_hook(ctx)
-        await hook(
-            {"agent_id": "a-2", "agent_transcript_path": str(transcript), "agent_type": "Explore"},
-            None, MagicMock(),
-        )
-        adv = list(tmp_path.glob("session_sess-exp_adv_*.marker"))
-        base = [p for p in tmp_path.glob("session_sess-exp_*.marker") if "_adv_" not in p.name]
-        assert len(adv) == 0, "no completion writes an _adv_ marker"
-        assert len(base) == 1, "base marker still written"
+class TestAgentToolAudit:
+    """The SubagentStop hook hands the spawn prompt and the final answer to
+    hook_bridge.on_subagent_stop, off the event loop; it writes no file of its own."""
 
     @pytest.mark.asyncio
     async def test_transcript_read_is_offloaded_not_on_event_loop(self, tmp_path, monkeypatch):
         """Gate-2 HIGH-A (RP53): the transcript read must run in a worker thread,
-        not inline on the async event loop. Assert _read_subagent_prompt_head is
-        invoked on a DIFFERENT thread than the running loop's thread."""
-        import threading, asyncio
+        not inline on the async event loop."""
+        import threading
         import core.runtime_hooks as rh
-        monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path)
+        from core.run_protocol import hook_bridge
         loop_thread = threading.get_ident()
         seen = {}
         real = rh._read_subagent_prompt_head
@@ -901,300 +713,25 @@ class TestCompletionMarker:
             seen["thread"] = threading.get_ident()
             return real(path)
         monkeypatch.setattr(rh, "_read_subagent_prompt_head", _spy)
+        calls = []
+        monkeypatch.setattr(hook_bridge, "on_subagent_stop",
+                            lambda head, final, **kw: calls.append((head, final, kw)))
         transcript = tmp_path / "sub.jsonl"
         transcript.write_text(
             '{"isSidechain": true, "type": "user", "message": {"content": "Locate the file."}}\n'
         )
         hook = rh.create_agent_tool_audit_hook({"sdk_session_id": "sess-off"})
         await hook(
-            {"agent_id": "a", "agent_transcript_path": str(transcript), "agent_type": "Explore"},
+            {"agent_id": "a", "agent_transcript_path": str(transcript), "agent_type": "Explore",
+             "last_assistant_message": "done"},
             None, MagicMock(),
         )
         assert "thread" in seen, "transcript read never happened"
         assert seen["thread"] != loop_thread, "transcript read ran ON the event loop (RP53)"
-
-@pytest.mark.asyncio
-async def test_base_marker_records_expert_id_for_every_completed_subagent(tmp_path, monkeypatch):
-    """The per-sub-agent marker carries the EXPERT-ID:
-    a gate that is not classified adversarial (e.g. a Gate-0 skeptic) must still be
-    counted per id by stage-complete (pipeline-run-budget H1)."""
-    import core.runtime_hooks as rh
-    monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path)
-    transcript = tmp_path / "sub.jsonl"
-    transcript.write_text(
-        '{"isSidechain": true, "type": "user", "message": {"content": '
-        '"EXPERT-ID: gate0-skeptic\\n\\nSummarize where the prompt is built."}}\n'
-    )
-    hook = rh.create_agent_tool_audit_hook({"sdk_session_id": "sess-g0"})
-    await hook({"agent_id": "a-9", "agent_transcript_path": str(transcript), "agent_type": "Explore"},
-               None, MagicMock())
-    base = [p for p in tmp_path.glob("session_sess-g0_*.marker") if "_adv_" not in p.name]
-    assert len(base) == 1
-    assert json.loads(base[0].read_text())["expert_id"] == "gate0-skeptic"
-    assert not list(tmp_path.glob("session_sess-g0_adv_*.marker"))
-
-
-def _gate_transcript(path, expert_line: str, answer: str) -> None:
-    path.write_text(
-        json.dumps({"isSidechain": True, "type": "user",
-                    "message": {"content": f"{expert_line}\n\nAdversarially review this plan."}}) + "\n"
-        + json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "text", "text": "Reading the plan."}]}}) + "\n"
-        + json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "text", "text": answer}]}}) + "\n")
-
-
-@pytest.mark.asyncio
-async def test_a_gate0_marker_carries_no_verdict_from_the_legacy_parser(tmp_path, monkeypatch):
-    """E: the Gate-0 verdict comes only from the signed answer event (run_protocol), so
-    the session marker no longer parses one out of the skeptic's prose."""
-    import core.runtime_hooks as rh
-    monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path)
-    transcript = tmp_path / "sub.jsonl"
-    _gate_transcript(transcript, "EXPERT-ID: gate0-skeptic", "4. Verdict: WRONG-FRAME")
-    hook = rh.create_agent_tool_audit_hook({"sdk_session_id": "sess-v"})
-    await hook({"agent_id": "a-1", "agent_transcript_path": str(transcript), "agent_type": "x"},
-               None, MagicMock())
-    base = [p for p in tmp_path.glob("session_sess-v_*.marker") if "_adv_" not in p.name]
-    data = json.loads(base[0].read_text())
-    assert data["expert_id"] == "gate0-skeptic" and "verdict" not in data
-    assert not hasattr(rh, "_gate_verdict")
-
-
-@pytest.mark.asyncio
-async def test_a_non_gate_marker_carries_no_verdict_key(tmp_path, monkeypatch):
-    import core.runtime_hooks as rh
-    monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path)
-    transcript = tmp_path / "sub.jsonl"
-    _gate_transcript(transcript, "EXPERT-ID: correctness", "Verdict: PASS")
-    hook = rh.create_agent_tool_audit_hook({"sdk_session_id": "sess-n"})
-    await hook({"agent_id": "a-2", "agent_transcript_path": str(transcript), "agent_type": "x"},
-               None, MagicMock())
-    base = [p for p in tmp_path.glob("session_sess-n_*.marker") if "_adv_" not in p.name]
-    assert "verdict" not in json.loads(base[0].read_text())
-
-
-@pytest.mark.asyncio
-async def test_gate_marker_records_the_prompt_files_the_skeptic_read(tmp_path, monkeypatch):
-    """prompt_reads = {path: sha256} of every evidence/prompts/*.md the skeptic loaded (Read
-    or a Bash cat), plus <inline> = its own prompt, so stage-complete can check it read
-    the prompt stage-start handed out."""
-    import hashlib
-    import core.runtime_hooks as rh
-    monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path)
-    prompts = tmp_path / "run" / "evidence" / "prompts"
-    prompts.mkdir(parents=True)
-    (prompts / "summary-review.md").write_text("m\n")
-    (prompts / "fix.md").write_text("f\n")
-    g1 = prompts / "plan-skeptic.md"
-    g1.write_text("EXPERT-ID: plan-skeptic\n\nthe gate\n")
-    kn = prompts / "review-knowledge.md"
-    kn.write_text("knowledge\n")
-    first = "EXPERT-ID: plan-skeptic\nAdversarially review this plan: read it first."
-    transcript = tmp_path / "sub.jsonl"
-    transcript.write_text("\n".join(json.dumps(r) for r in [
-        {"isSidechain": True, "type": "user", "message": {"content": first}},
-        {"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Read", "input": {"file_path": str(g1)}}]}},
-        {"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Bash", "input": {"command": f"cat '{kn}' | head"}}]}},
-        {"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Read", "input": {"file_path": str(tmp_path / "other.md")}}]}},
-        # naming a prompt path, or reading one line of it, is no read of the gate
-        {"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Bash", "input": {"command": f"ls -la {prompts / 'summary-review.md'}"}}]}},
-        {"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Read", "input": {"file_path": str(prompts / "fix.md"), "limit": 1}}]}},
-        {"type": "assistant", "message": {"content": [{"type": "text", "text": "GATE 1 VERDICT: PASS"}]}},
-    ]) + "\n")
-    hook = rh.create_agent_tool_audit_hook({"sdk_session_id": "sess-p"})
-    await hook({"agent_id": "a-4", "agent_transcript_path": str(transcript), "agent_type": "x"},
-               None, MagicMock())
-    base = [p for p in tmp_path.glob("session_sess-p_*.marker") if "_adv_" not in p.name]
-    reads = json.loads(base[0].read_text())["prompt_reads"]
-    assert reads[g1.as_posix()] == hashlib.sha256(g1.read_bytes()).hexdigest()
-    assert reads[kn.as_posix()] == hashlib.sha256(kn.read_bytes()).hexdigest()
-    inline = {v for k, v in reads.items() if k.startswith("<inline:")}
-    assert hashlib.sha256(first.encode()).hexdigest() in inline
-    assert hashlib.sha256((first + "\n").encode()).hexdigest() in inline  # an exact paste of a file
-    files = {k for k in reads if not k.startswith("<")}
-    assert files == {g1.as_posix(), kn.as_posix()}  # not other.md, not ls'd, not partial
-    # the whole first message is hashed on its own too (exact spawn-text checks)
-    assert hashlib.sha256(first.encode()).hexdigest() in {v for k, v in reads.items()
-                                                          if k.startswith("<first:")}
-
-
-# ── run / expert attribution from the handed-out prompt file (2026-10-18) ──────
-@pytest.fixture(autouse=False)
-def appdata(tmp_path, monkeypatch):
-    import config
-    monkeypatch.setattr(config, "get_app_data_dir", lambda: tmp_path)
-    return tmp_path
-
-
-def _handout(tmp_path, run_id, name, first_line, session_id="sess-a", root=None):
-    """A tool-written prompt file under SwarmWS/Projects/P/.artifacts/runs/<run_id>/
-    evidence/prompts/, with its run.json (session_id=None → an unstamped run)."""
-    rd = (root or tmp_path / "SwarmWS" / "Projects") / "P" / ".artifacts" / "runs" / run_id
-    (rd / "evidence" / "prompts").mkdir(parents=True, exist_ok=True)
-    state = {"id": run_id}
-    if session_id is not None:
-        state["session_id"] = session_id
-    (rd / "run.json").write_text(json.dumps(state))
-    p = rd / "evidence" / "prompts" / name
-    p.write_text(f"{first_line}\n\nthe task\n")
-    return p
-
-
-def _pointer_transcript(path, first_prompt, reads):
-    rows = [{"isSidechain": True, "type": "user", "message": {"content": first_prompt}}]
-    rows += [{"type": "assistant", "message": {"content": [
-        {"type": "tool_use", "name": "Read", "input": {"file_path": str(r)}}]}} for r in reads]
-    rows.append({"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}})
-    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
-
-
-async def _finish(rh, tmp_path, ctx, first_prompt, reads):
-    t = tmp_path / f"sub-{len(list(tmp_path.glob('sub-*')))}.jsonl"
-    _pointer_transcript(t, first_prompt, reads)
-    hook = rh.create_agent_tool_audit_hook(ctx)
-    await hook({"agent_id": "a", "agent_transcript_path": str(t), "agent_type": "general-purpose"},
-               None, MagicMock())
-    base = sorted(rh._PIPELINE_AUDIT_DIR.glob(f"session_{ctx['sdk_session_id']}_*.marker"),
-                  key=lambda p: p.stat().st_mtime_ns)
-    return json.loads(base[-1].read_text())
-
-
-@pytest.mark.asyncio
-async def test_a_pointer_prompt_is_attributed_from_the_file_it_read(tmp_path, monkeypatch, appdata):
-    """16 real spawns (2026-10-18) said only "Read …/evidence/prompts/security.md and
-    follow it": no EXPERT-ID line, so they were never counted. The file names both."""
-    import core.runtime_hooks as rh
-    audit = tmp_path / "audit"
-    monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", audit)
-    p = _handout(tmp_path, "run_aaa1", "security.md", "EXPERT-ID: security")
-    ctx = {"sdk_session_id": "sess-a", "_active_pipeline_run_id": "run_newer",
-           "_active_pipeline_run_id_ts": time.time()}
-    base = await _finish(rh, tmp_path, ctx,
-                              f"Adversarially review the change: read {p} and follow it exactly.", [p])
-    assert (base["run_id"], base["expert_id"], base["attributed_by"]) == ("run_aaa1", "security", "prompt_file")
-    assert (audit / "run_aaa1.marker").is_file() and not (audit / "run_newer.marker").exists()
-
-
-@pytest.mark.asyncio
-async def test_a_session_with_two_runs_credits_the_run_whose_prompt_was_read(tmp_path, monkeypatch, appdata):
-    """run_376299fa / run_a87bfe3f shared a session: the older run's gate skeptics were
-    credited to the newer run."""
-    import core.runtime_hooks as rh
-    monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path / "audit")
-    g1 = _handout(tmp_path, "run_old", "plan-skeptic.md", "EXPERT-ID: plan-skeptic")
-    other = _handout(tmp_path, "run_old", "correctness.md", "EXPERT-ID: correctness")
-    ctx = {"sdk_session_id": "sess-a", "_active_pipeline_run_id": "run_new",
-           "_active_pipeline_run_id_ts": time.time()}
-    base = await _finish(rh, tmp_path, ctx, f"EXPERT-ID: plan-skeptic\nread {g1} first", [g1])
-    assert (base["run_id"], base["expert_id"]) == ("run_old", "plan-skeptic")
-    assert g1.as_posix() in base["prompt_reads"]
-    # its own line names plan-skeptic but it read only another expert's file: no run from
-    # that file (a meta-review reading the experts' prompts must not move them)
-    base = await _finish(rh, tmp_path, ctx, f"EXPERT-ID: plan-skeptic\njudge {other}", [other])
-    assert (base["run_id"], base["expert_id"], base["attributed_by"]) == ("run_new", "plan-skeptic", "session")
-
-
-@pytest.mark.asyncio
-async def test_file_attribution_never_takes_a_foreign_or_ambiguous_run(tmp_path, monkeypatch, appdata):
-    import core.runtime_hooks as rh
-    monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path / "audit")
-    foreign = _handout(tmp_path, "run_theirs", "security.md", "EXPERT-ID: security", session_id="sess-b")
-    a = _handout(tmp_path, "run_x1", "correctness.md", "EXPERT-ID: correctness")
-    b = _handout(tmp_path, "run_x2", "correctness.md", "EXPERT-ID: correctness")
-    know = _handout(tmp_path, "run_x1", "review-knowledge.md", "## Project knowledge")
-    ctx = {"sdk_session_id": "sess-a", "_active_pipeline_run_id": "run_mine",
-           "_active_pipeline_run_id_ts": time.time()}
-    base = await _finish(rh, tmp_path, ctx, f"Read {foreign}", [foreign])  # another session's run
-    assert (base["run_id"], base["expert_id"]) == ("run_mine", None)
-    base = await _finish(rh, tmp_path, ctx, f"EXPERT-ID: correctness\nread {a} and {b}", [a, b])  # two runs
-    assert (base["run_id"], base["expert_id"], base["attributed_by"]) == ("run_mine", "correctness", "session")
-    base = await _finish(rh, tmp_path, ctx, f"Read {know}", [know])  # a file with no EXPERT-ID line
-    assert (base["run_id"], base["expert_id"]) == ("run_mine", None)
-    base = await _finish(rh, tmp_path, ctx, f"EXPERT-ID: correctness\nread {know} then {a}", [know, a])
-    assert (base["run_id"], base["attributed_by"]) == ("run_x1", "prompt_file")
-    # security review 2026-10-18: a sub-agent spawned for something else that READS an
-    # expert's prompt is not that expert; a copy outside Projects/ or an unstamped run
-    # names nothing (fail closed)
-    base = await _finish(rh, tmp_path, ctx, "Explore: what do the reviewer prompts say?", [a])
-    assert (base["run_id"], base["expert_id"]) == ("run_mine", None)
-    fake = _handout(tmp_path, "run_x1", "security.md", "EXPERT-ID: security", root=tmp_path / "tmp")
-    base = await _finish(rh, tmp_path, ctx, f"Read {fake}", [fake])
-    assert (base["run_id"], base["expert_id"]) == ("run_mine", None)
-    legacy = _handout(tmp_path, "run_legacy", "plan-skeptic.md", "EXPERT-ID: plan-skeptic", session_id=None)
-    base = await _finish(rh, tmp_path, ctx, f"EXPERT-ID: plan-skeptic\nread {legacy}", [legacy])
-    assert (base["run_id"], base["expert_id"]) == ("run_mine", "plan-skeptic")
-
-
-# ── a Gate-2 expert's own findings and re-check answers on its marker ─────────
-def test_expert_answer_parses_finding_lines_risks_and_recheck_answers():
-    import core.runtime_hooks as rh
-    ans = rh._expert_answer(
-        "Checked a.py and b.py.\n```\n"
-        '{"severity":"HIGH","confidence":8,"path":"backend/core/a.py","line":12,"category":"c","summary":"x","specialist":"correctness"}\n'
-        '- {"severity":"med","confidence":7,"path":"b.py","category":"c","summary":"y"}\n'
-        '{"severity":"NOPE","path":"z"}\n```\n'
-        "R1: RESOLVED — a.py:14 now checks gen\nR2: NOT RESOLVED — still racy\n"
-        "> quoted: R2: RESOLVED\n")
-    assert ans["reported_state"] == "findings" and len(ans["reported"]) == 2
-    assert ans["reported"][0]["severity"] == "HIGH" and ans["reported"][0]["line"] == 12
-    assert ans["reported"][1]["severity"] == "MED"
-    assert ans["recheck_answers"] == {"1": "RESOLVED", "2": "NOT RESOLVED"}   # stricter wins
-    meta = rh._expert_answer('```json\n{"risks": [{"category": "deployment", "description": '
-                             '"restart drops turns", "severity": "HIGH"}], "verdict": '
-                             '"RISKS_IDENTIFIED"}\n```')
-    assert meta["reported"][0]["summary"] == "restart drops turns"
-    assert rh._expert_answer("I read a.py and b.py.\nNO FINDINGS")["reported_state"] == "no_findings"
-    assert rh._expert_answer("looks fine")["reported_state"] == "unparsed"
-
-
-@pytest.mark.asyncio
-async def test_a_gate2_expert_marker_carries_its_answer(tmp_path, monkeypatch):
-    import core.runtime_hooks as rh
-    monkeypatch.setattr(rh, "_PIPELINE_AUDIT_DIR", tmp_path)
-    transcript = tmp_path / "sub.jsonl"
-    _gate_transcript(transcript, "EXPERT-ID: correctness",
-                     '{"severity":"HIGH","confidence":9,"path":"a.py","category":"c","summary":"s"}')
-    hook = rh.create_agent_tool_audit_hook({"sdk_session_id": "sess-x"})
-    await hook({"agent_id": "a-5", "agent_transcript_path": str(transcript), "agent_type": "x"},
-               None, MagicMock())
-    data = json.loads(next(p for p in tmp_path.glob("session_sess-x_*.marker")
-                           if "_adv_" not in p.name).read_text())
-    assert data["reported_state"] == "findings" and data["reported"][0]["path"] == "a.py"
-    assert data["recheck_answers"] == {} and "verdict" not in data
-
-
-# ── finding text fields + the Gate-1 answer reach the marker ────────────────────
-def test_finding_row_keeps_fix_exploit_and_evidence_bounded():
-    import core.runtime_hooks as rh
-    row = rh._finding_row({"severity": "HIGH", "confidence": 8, "path": "a.py", "summary": "s",
-                           "fix": "migrate reader b", "exploit": "x" * 5000, "evidence": "a.py:3"})
-    assert row["fix"] == "migrate reader b" and row["evidence"] == "a.py:3"
-    assert len(row["exploit"]) <= rh._FINDING_TEXT_MAX
-    plain = rh._finding_row({"severity": "LOW", "path": "a.py", "summary": "s"})
-    assert set(plain) == {"severity", "confidence", "path", "line", "category", "summary"}
-    odd = rh._finding_row({"severity": "MED", "summary": "s", "fix": {"not": "text"}, "exploit": 5})
-    assert odd["fix"] == '{"not": "text"}' and "exploit" not in odd   # a number is no text
-
-
-def test_expert_answer_counts_a_finding_once_whatever_its_fix_text():
-    """fix / evidence are payload, not identity."""
-    import core.runtime_hooks as rh
-    a = '{"severity":"HIGH","confidence":8,"path":"a.py","line":3,"category":"c","summary":"x","fix":"one"}'
-    b = '{"severity":"HIGH","confidence":8,"path":"a.py","line":3,"category":"c","summary":"x","fix":"two"}'
-    ans = rh._expert_answer(f"```\n{a}\n```\n{b}\n")
-    assert len(ans["reported"]) == 1 and ans["reported"][0]["fix"] == "one"
-
-
-def test_finding_row_keeps_structured_evidence_as_json():
-    import core.runtime_hooks as rh
-    row = rh._finding_row({"severity": "MED", "summary": "s", "evidence": ["a.py:3", "b.py:9"]})
-    assert row["evidence"] == '["a.py:3", "b.py:9"]'
+        assert len(calls) == 1
+        head, final, kw = calls[0]
+        assert "Locate the file." in head and final == "done"
+        assert kw["transcript_path"] == str(transcript) and kw["completed_at"]
 
 
 # ---------------------------------------------------------------------------
@@ -1216,7 +753,7 @@ class TestCheckpointJson:
                         "chore: chore (3), framework (1)"], cwd=ws, check=True)
         session_context["_files_touched"] = {"/src/x.py"}
         hook = create_session_checkpoint(session_context, checkpoint_path=str(tmp_path / "c.json"),
-                                         interval=1, workspace_dir=str(ws))
+                                         interval=1)
         await hook({}, None, MagicMock())
         data = json.loads((tmp_path / "c.json").read_text())
         assert "git_commits" not in data and "chore" not in json.dumps(data)
@@ -1257,7 +794,6 @@ class TestV1StableCompletion:
             json.dumps({"type": "user", "message": {"content": prompt}}),
             json.dumps({"type": "assistant", "message": {"content": "NO FINDINGS"}}),
         ]) + "\n")
-        monkeypatch.setattr(hooks, "_PIPELINE_AUDIT_DIR", tmp_path / "markers")
         monkeypatch.setattr("core.transcript_usage.usage_for_subagent",
                             lambda _path: {"input_tokens": 1, "output_tokens": 1,
                                            "cache_read_tokens": 0,
@@ -1272,15 +808,14 @@ class TestV1StableCompletion:
                         "cwd": str(tmp_path)}, None, None)
 
         assert any(row["kind"] == "answer" for row in store.read_events())
-        assert list((tmp_path / "markers").glob("session_session_1_*.marker"))
 
     @pytest.mark.asyncio
-    async def test_tracker_ignores_mutable_active_run_hint(self, tmp_path, monkeypatch):
+    async def test_tracker_binds_the_run_its_handout_line_names(self, tmp_path, monkeypatch):
         import core.runtime_hooks as hooks
         stores: dict = {}
         wrong, _ = self._store(tmp_path, "run_wrong", "e" * 32, monkeypatch, stores)
         right, prompt = self._store(tmp_path, "run_right", "f" * 32, monkeypatch, stores)
-        context = {"sdk_session_id": "session_1", "_active_pipeline_run_id": "run_wrong"}
+        context = {"sdk_session_id": "session_1"}
         result = await hooks.create_v1_review_handout_tracker(context)(
             {"tool_name": "Agent", "tool_input": {"prompt": prompt}}, "tool-right", None)
         assert result == {}
@@ -1288,121 +823,13 @@ class TestV1StableCompletion:
         assert [e["kind"] for e in wrong.read_events()] == ["handout"]
 
 
-# ---------------------------------------------------------------------------
-# is_test_command — one recogniser for "this Bash call ran tests"
-# ---------------------------------------------------------------------------
-
-_TEST_COMMANDS = [
-    "pytest",
-    "pytest tests/test_x.py -q",
-    "python -m pytest tests -q",
-    "python3 -m pytest",
-    ".venv/bin/python -m pytest tests/test_x.py",
-    "cd backend && pytest -q",
-    "perl -e 'alarm 100; exec @ARGV' .venv/bin/python -m pytest t.py -q > /tmp/x.log 2>&1; echo exit=$?",
-    "npx jest",
-    "jest --watchAll=false",
-    "npx vitest run src/a.test.ts",
-    "vitest",
-    "mocha test/",
-    "go test ./...",
-    "cargo test",
-    "cargo test --release",
-    "npm test",
-    "npm run test",
-    "npm run test:unit",
-    "npm --prefix desktop test",
-    "yarn test",
-    "pnpm test",
-    "pnpm run test",
-    "mvn test",
-    "mvn -q clean test",
-    "gradle test",
-    "./gradlew test",
-    "dotnet test",
-    "rspec",
-    "bundle exec rspec spec/x_spec.rb",
-    "phpunit",
-    "vendor/bin/phpunit",
-    "ctest --output-on-failure",
-    "make test",
-    "FOO=1 pytest",
-    "uv run pytest",
-    "timeout 60 go test ./...",
-    "bash -c 'cargo test'",
-    "sudo -u bob pytest",
-    "timeout -s KILL 60 pytest",
-    "timeout --signal=KILL 60 go test ./...",
-    "python -X dev -m pytest",
-    "python -W error -m pytest -q",
-    "uv run --with pytest-xdist pytest",
-]
-
-_NOT_TEST_COMMANDS = [
-    "",
-    "command -v pytest",
-    "command -V go",
-    "ls -la",
-    "pip install pytest",
-    "grep -rn pytest .",
-    "cat pytest.ini",
-    "echo jest",
-    "npm install",
-    "npm install jest",
-    "npm run build",
-    "go build ./...",
-    "cargo build",
-    "git commit -m 'make test pass'",
-    "mvn package",
-    "make",
-    "python script.py",
-    "python -m http.server",
-    "Run the backend tests",
-]
-
-
-class TestIsTestCommand:
-    @pytest.mark.parametrize("command", _TEST_COMMANDS)
-    def test_recognises_common_runners(self, command):
-        from core.runtime_hooks import is_test_command
-        assert is_test_command(command) is True
-
-    @pytest.mark.parametrize("command", _NOT_TEST_COMMANDS)
-    def test_ignores_other_commands(self, command):
-        from core.runtime_hooks import is_test_command
-        assert is_test_command(command) is False
-
-    def test_unbalanced_quotes_do_not_raise(self):
-        from core.runtime_hooks import is_test_command
-        assert is_test_command("echo 'oops && go test ./...") in (True, False)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("command, expected", [
-        ("npx vitest run", True),
-        ("go test ./...", True),
-        ("grep pytest file.txt", False),
-    ])
-    async def test_file_tracker_sets_ran_tests(self, session_context, command, expected):
-        from core.runtime_hooks import create_file_tracker
-        hook = create_file_tracker(session_context)
-        await hook({"tool_name": "Bash", "tool_input": {"command": command}}, "tu_1", MagicMock())
-        assert bool(session_context.get("_ran_tests")) is expected
-
-
-
 @pytest.mark.asyncio
 async def test_session_checkpoint_holds_only_what_its_reader_uses(tmp_path, session_context):
     """The crash-resume note (context_injector) reads tool_count and files_touched; the
-    checkpoint carries no unread observation summary, observation list or commit list."""
-    from core.observation_ring import ObservationRing
+    checkpoint carries nothing else."""
     from core.runtime_hooks import create_session_checkpoint
     from core.context_injector import _merge_crash_checkpoint
 
-    ring = ObservationRing()
-    for i, (cmd, err) in enumerate([("cargo test", None), ("npm test", "failed"), ("ls", None)]):
-        ring.record_pre(f"t{i}", "Bash", {"command": cmd})
-        ring.record_post(f"t{i}", err)
-    session_context["_observations"] = ring
     session_context["_files_touched"] = {"a.py", "b.py"}
     cp_path = tmp_path / "cp.json"
     hook = create_session_checkpoint(session_context, checkpoint_path=str(cp_path), interval=1)
@@ -1414,18 +841,45 @@ async def test_session_checkpoint_holds_only_what_its_reader_uses(tmp_path, sess
     assert note and "1 tool calls" in note and "a.py" in note
 
 
-@pytest.mark.asyncio
-async def test_session_checkpoint_still_drops_stale_pending_observations(tmp_path, session_context):
-    """The checkpoint cadence is where the ring's stale pre-tool entries are dropped."""
-    import time as _time
-    from core.observation_ring import ObservationRing
-    from core.runtime_hooks import create_session_checkpoint
+# ---------------------------------------------------------------------------
+# post-compact injection: the session's live runs come from the run log
+# ---------------------------------------------------------------------------
 
-    ring = ObservationRing()
-    ring.record_pre("never_posted", "Bash", {"command": "sleep 999"})
-    ring._pending["never_posted"].ts = _time.monotonic() - 301
-    session_context["_observations"] = ring
-    hook = create_session_checkpoint(session_context, checkpoint_path=str(tmp_path / "cp.json"),
-                                     interval=1)
-    await hook({"tool_name": "Bash", "tool_input": {}}, "tu_y", MagicMock())
-    assert "never_posted" not in ring._pending
+@pytest.mark.asyncio
+async def test_pre_compact_reads_the_runs_the_session_owns(session_context, monkeypatch):
+    """PreCompact records what pipeline_human.owned_runs reads for this session (the
+    run's logged owner, projected into run.json); the post-compact note names those
+    runs, never a stale session-context hint."""
+    from core import hook_builder, pipeline_human
+    from core.permission_manager import permission_manager
+    from core.runtime_hooks import create_post_compact_injection
+    asked = []
+    monkeypatch.setattr(pipeline_human, "owned_runs",
+                        lambda sid, status=None: asked.append(sid) or ["run_live1"])
+    hooks, _, _ = await hook_builder.build_hooks(
+        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
+        resume_session_id=None, session_context=session_context,
+        permission_manager=permission_manager)
+    await hooks["PreCompact"][0].hooks[0]({"trigger": "auto"}, None, None)
+    assert asked == ["test-session-123"]
+    session_context["_active_pipeline_run_id"] = "run_stale"
+    out = await create_post_compact_injection(session_context)({"prompt": "go"}, None, MagicMock())
+    text = out["hookSpecificOutput"]["additionalContext"]
+    assert "Active pipeline run: run_live1" in text and "run_stale" not in text
+
+
+@pytest.mark.asyncio
+async def test_pre_compact_still_flags_when_the_run_index_fails(session_context, monkeypatch):
+    from core import hook_builder, pipeline_human
+    from core.permission_manager import permission_manager
+
+    def boom(*_a, **_k):
+        raise OSError("unreadable")
+    monkeypatch.setattr(pipeline_human, "owned_runs", boom)
+    hooks, _, _ = await hook_builder.build_hooks(
+        agent_config={"id": "default"}, enable_skills=False, enable_mcp=False,
+        resume_session_id=None, session_context=session_context,
+        permission_manager=permission_manager)
+    assert await hooks["PreCompact"][0].hooks[0]({"trigger": "manual"}, None, None) == {
+        "decision": "approve"}
+    assert session_context["_compacted"] is True and session_context["_compact_runs"] == []

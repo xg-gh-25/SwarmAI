@@ -232,7 +232,7 @@ def _take_over(run_file: Path, run_id: str, sid: str, owner: str) -> "str | None
     """Make *sid* the owner of *run_id*, whose logged owner is *owner*; a deny reason
     otherwise. Only an owner known not to be at work is replaced: live → deny, unknown
     → deny (R1 review r2: an unprovable takeover is never logged). The logged
-    ``owner_transfer`` is the authority; run.json and the session map follow it."""
+    ``owner_transfer`` is the authority; run.json follows it."""
     live = _owner_live(owner)
     if live:
         return (f"run {run_id} is being worked on by session {owner} right now; wait for "
@@ -251,10 +251,8 @@ def _take_over(run_file: Path, run_id: str, sid: str, owner: str) -> "str | None
         return True
     try:
         update_run(run_file, m, timeout=3.0)
-        from core.runtime_hooks import write_session_run_map
-        write_session_run_map(sid, run_id)
     except Exception:  # noqa: BLE001 — displays and hints; the logged event is the truth
-        logger.warning("run_owner_gate: run.json / session map not rewritten for %s", run_id)
+        logger.warning("run_owner_gate: run.json not rewritten for %s", run_id)
     _path, after = _v1_run({"run_id": run_id})
     if not after or after.get("session_id") != sid:
         return "Pipeline v1 takeover could not prove this session owns the run"
