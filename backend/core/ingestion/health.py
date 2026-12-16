@@ -796,18 +796,25 @@ def _dangling(ing: sqlite3.Connection, workspace: Path) -> dict:
     """C7: active relation endpoints in a main cognition file that point at no entry."""
     from .main_files import main_cognition_files
     from .units import parse_units
+    from .writer import folded_identities
     files = main_cognition_files(workspace)
     prefixes = [str(f.relative_to(workspace)) + "#" for f in files]
     live: set[str] = set()
+    # a unit folded into an EVOLUTION class entry is its fold line, named by its identity
+    # under any section, as the writer records it (writer.folded_identities)
+    folded: set[tuple[str, str]] = set()
     for f in files:
         try:
             live |= {u.anchor for u in parse_units(f, root=workspace)}
+            rel = str(f.relative_to(workspace))
+            folded |= {(rel, identity) for identity in folded_identities(f)}
         except (OSError, ValueError):
             continue
     ends = [a for s, o in ing.execute("SELECT subject_anchor, object_anchor FROM ingestion_relations "
                                       "WHERE inactive = 0") for a in (s, o)]
     inside = [a for a in ends if any(a.startswith(p) for p in prefixes)]
-    dangling = sum(1 for a in inside if a not in live)
+    dangling = sum(1 for a in inside
+                   if a not in live and (a.split("#", 1)[0], a.rsplit("#", 1)[-1]) not in folded)
     return _check("C7", "no_data" if not inside else _ok(dangling == 0),
                   {"dangling": dangling, "endpoints": len(inside)}, "0")
 

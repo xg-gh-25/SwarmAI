@@ -462,3 +462,25 @@ def test_a_pass_refreshes_the_north_star_headline(env, monkeypatch):
     monkeypatch.setattr(north_star, "refresh", lambda *a, **k: calls.append(1) or {})
     assert run(env, Judge())["status"] == "success"
     assert calls == [1]
+
+
+def test_c7_counts_a_folded_correction_as_an_entry(env):
+    """C7 and the writer agree on what an entry is: a correction folded into an EVOLUTION
+    class entry is its fold line (no block of its own), so a relation naming it is intact;
+    a relation naming an entry no file holds is still dangling."""
+    (env["ws"] / ".context" / "EVOLUTION.md").write_text(
+        "# Evolution\n\n## Corrections Captured\n\n"
+        "### C094 | 2026-11-01 · Reuse what exists\n"
+        "- **Correction**: **Reuse first** Find the existing mechanism before building one.\n"
+        "- C228 (2026-11-27): Do not reopen a trimmed form <!-- cand:cand-f1.unit -->\n"
+        "<!-- cand:cand-c1.unit -->\n", encoding="utf-8")
+    ing = env["ing"]
+    rows = [(".context/EVOLUTION.md#Corrections Captured#cand:cand-f1.unit", "derived_from",
+             ".context/EVOLUTION.md#Corrections Captured#cand:cand-c1.unit"),
+            (".context/EVOLUTION.md#Corrections Captured#cand:cand-gone.unit", "derived_from",
+             ".context/EVOLUTION.md#Corrections Captured#cand:cand-c1.unit")]
+    ing.executemany("INSERT INTO ingestion_relations(subject_anchor,predicate,object_anchor,created,inactive) "
+                    "VALUES (?,?,?,'2026-11-30',0)", rows)
+    ing.commit()
+    check = health._dangling(health._ingestion_ro(), env["ws"])
+    assert check["value"] == {"dangling": 1, "endpoints": 4}

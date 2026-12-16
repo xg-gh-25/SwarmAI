@@ -1061,18 +1061,25 @@ def _would_create_cycle(conn: sqlite3.Connection, subject: str, object_anchor: s
     return True
 
 
+def folded_identities(path: Path) -> set[str]:
+    """The identities (``cand:<id>``) of the units folded into a class entry of the
+    EVOLUTION file at *path*: each is its fold line, with no block of its own, so
+    ``parse_units`` gives it no anchor, yet it is an entry a relation may name. Empty for
+    any other file. The writer (``_anchor_exists``) and health check C7 both ask this."""
+    if path.name != "EVOLUTION.md":
+        return set()
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return {f"cand:{m.group(3)}" for m in _FOLD_LINE.finditer(text)}
+
+
 def _anchor_exists(anchor: str) -> bool:
     try:
         path_value, _section, _identity = anchor.rsplit("#", 2)
         path = _absolute(path_value)
         if path.is_file() and any(unit.anchor == anchor for unit in parse_units(path, root=_workspace())):
             return True
-        if path.name == "EVOLUTION.md" and _identity.startswith("cand:") and path.is_file():
-            # a unit folded into a class entry is its fold line (it has no block of its own)
-            wanted = _identity[len("cand:"):]
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if any(m.group(3) == wanted for m in _FOLD_LINE.finditer(text)):
-                return True
+        if path.is_file() and _identity in folded_identities(path):
+            return True
         archive = path.parent / ".archive"
         if archive.is_dir():
             return any(unit.identity == _identity
