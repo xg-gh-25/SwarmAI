@@ -1,8 +1,6 @@
 """MCP file-based configuration loader.
 
-Replaces the DB-backed ``build_mcp_config()`` and
-``merge_user_local_mcp_servers()`` in ``mcp_config_builder.py`` with a
-deterministic two-layer JSON file system.  Two files in
+A deterministic two-layer JSON file system (it replaced a DB-backed builder).  Two files in
 ``.claude/mcps/`` become the single source of truth:
 
 - ``mcp-catalog.json`` — Product-seeded catalog entries (git-tracked,

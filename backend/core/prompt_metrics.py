@@ -69,13 +69,12 @@ class _Writer:
         self._lock = threading.Lock()          # held while a batch is taken and written
         self._start = threading.Lock()
         self._thread: Optional[threading.Thread] = None
-        self.dropped = 0
 
     def put(self, rec: dict) -> None:
         try:
             self._q.put_nowait((_path(rec["at"]), rec))
         except queue.Full:
-            self.dropped += 1
+            logger.warning("prompt metrics: the write queue is full, a record was dropped")
             return
         with self._start:
             if self._thread is None or not self._thread.is_alive():
