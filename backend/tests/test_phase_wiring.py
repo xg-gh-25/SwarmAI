@@ -11,13 +11,6 @@ class TestSessionRecallImportable:
         assert SessionRecall is not None
 
 
-class TestSkillGuardImportable:
-    def test_skill_guard_importable(self):
-        from core.skill_guard import SkillGuard, TrustLevel
-        assert SkillGuard is not None
-        assert TrustLevel is not None
-
-
 class TestSkillMetricsImportable:
     def test_skill_metrics_importable(self):
         from core.skill_metrics import SkillMetricsStore

@@ -58,7 +58,6 @@ class AgentConfig(BaseModel):
     enable_bash_tool: bool = True
     enable_file_tools: bool = True
     enable_web_tools: bool = False
-    enable_tool_logging: bool = True
     enable_safety_checks: bool = True
     enable_file_access_control: bool = Field(default=True, description="Restrict file access to working_directory and allowed_directories")
     allowed_directories: list[str] = Field(default_factory=list, description="Additional directories the agent can access (beyond working_directory)")
@@ -134,7 +133,6 @@ class AgentResponse(BaseModel):
     enable_bash_tool: bool = True
     enable_file_tools: bool = True
     enable_web_tools: bool = False
-    enable_tool_logging: bool = True
     enable_safety_checks: bool = True
     enable_file_access_control: bool = True
     allowed_directories: list[str] = Field(default_factory=list)

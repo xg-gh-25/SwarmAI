@@ -108,69 +108,30 @@ def test_write_failure_never_raises(tmp_path, monkeypatch):
 def test_force_bypass_record(tmp_path, monkeypatch):
     log = tmp_path / "g.jsonl"
     monkeypatch.setenv("SWARM_GATE_LOG", str(log))
-    gdl.record_force_bypass("pipeline_test_gate",
+    gdl.record_force_bypass("disk_scan_guard",
                             {"tool_name": "Bash", "tool_input": {"command": "pytest"}}, "op")
     (rec,) = _lines(log)
     assert rec["decision"] == "force_bypass" and rec["input"] == "pytest"
 
 
-# ── compose_gates + SWARM_GATE_FORCE ───────────────────────────────────────
+# ── SWARM_GATE_FORCE ───────────────────────────────────────────────────────
 from core import gate_force  # noqa: E402
-from core.hook_builder import compose_gates  # noqa: E402
 
 
-def test_group_first_deny_wins_and_is_logged_under_member(tmp_path, monkeypatch):
-    log = tmp_path / "g.jsonl"
-    monkeypatch.setenv("SWARM_GATE_LOG", str(log))
-    seen = []
-
-    async def ok(_i, _t, _c):
-        seen.append("ok")
-        return {"decision": "approve"}
-
-    async def deny(_i, _t, _c):
-        seen.append("deny")
-        return _deny("member said no")
-
-    async def never(_i, _t, _c):
-        seen.append("never")
-        return {}
-
-    reg = HookRegistry()
-    reg.register("PreToolUse", compose_gates([("a", ok), ("b", deny), ("c", never)]),
-                 "grp", matcher="Bash", no_timeout=True)
-    out = _run(reg, data={"tool_name": "Bash", "tool_input": {"command": "git commit"}})
-    assert out == _deny("member said no") and seen == ["ok", "deny"]
-    assert [r["gate"] for r in _lines(log)] == ["b"]
-
-
-def test_group_member_error_fails_open(tmp_path, monkeypatch):
-    monkeypatch.setenv("SWARM_GATE_LOG", str(tmp_path / "g.jsonl"))
-
-    async def boom(_i, _t, _c):
-        raise RuntimeError("x")
-
-    reg = HookRegistry()
-    reg.register("PreToolUse", compose_gates([("boom", boom)]), "grp", matcher="Bash",
-                 no_timeout=True)
-    assert _run(reg) == {}
-
-
-def test_force_names_groups_and_unforceable(tmp_path, monkeypatch):
+def test_force_names_gates_and_groups(tmp_path, monkeypatch):
     log = tmp_path / "g.jsonl"
     monkeypatch.setenv("SWARM_GATE_LOG", str(log))
     monkeypatch.delenv("SWARM_GATE_FORCE", raising=False)
-    assert not gate_force.force_enabled("run_amend_gate")
-    monkeypatch.setenv("SWARM_GATE_FORCE", "commit_gate, review_round_gate")
-    assert gate_force.force_enabled("run_amend_gate")
-    assert gate_force.force_enabled("review_round_gate")
-    assert not gate_force.force_enabled("pipeline_test_gate")
-    monkeypatch.setenv("SWARM_GATE_FORCE", "session_link_gate,audit_marker_write_gate")
-    assert not gate_force.force_enabled("session_link_gate")
-    # S6-3: the audit-dir write gate can be forced; only the session link cannot
+    assert not gate_force.force_enabled("active_run_commit_gate")
+    monkeypatch.setenv("SWARM_GATE_FORCE", "commit_gate, disk_scan_guard")
+    assert gate_force.force_enabled("active_run_commit_gate")
+    assert gate_force.force_enabled("disk_scan_guard")
+    assert not gate_force.force_enabled("worktree_write_gate")
+    monkeypatch.setenv("SWARM_GATE_FORCE", "audit_marker_write_gate")
+    # S6-3: the audit-dir write gate can be forced
     assert gate_force.force_enabled("audit_marker_write_gate")
     assert [r["gate"] for r in _lines(log) if r["decision"] == "force_bypass"] == \
-        ["run_amend_gate", "review_round_gate", "audit_marker_write_gate"]
+        ["active_run_commit_gate", "disk_scan_guard", "audit_marker_write_gate"]
 
 
 def test_no_legacy_force_variables_left():

@@ -131,7 +131,7 @@ The Swarm Core Engine is the meta-architecture that ties six flywheels together.
 
 | Flywheel | What It Does | Key Components |
 |----------|-------------|----------------|
-| Self-Evolution | Records corrections, turns a repeated one into a proposed rule for the person, measures skill use | EVOLUTION.md, governance proposals (`core/evolution/governance_miner.py`), skill metrics, skill proposer, SkillGuard |
+| Self-Evolution | Records corrections, turns a repeated one into a proposed rule for the person, measures skill use | EVOLUTION.md, governance proposals (`core/evolution/governance_miner.py`), skill metrics, skill proposer |
 | Self-Memory | Captures knowledge from five sources into the one place each unit declares; keyword recall over all of it | CDF (`core/ingestion/`), DailyActivity, MEMORY.md, TIMELINE.md, SessionRecall, MemoryGuard |
 | Self-Context | 11-file priority chain + model-scaled budget + caching | Context loader, prompt builder, budget tiers, freshness |
 | Self-Harness | Keeps search indexes fresh, validates context files, detects DDD staleness | ContextHealthHook (light every session + deep once a day), auto-commit, integrity |
@@ -228,7 +228,7 @@ Self-evolution changes rules a person can `git diff`, not model weights. Its loo
 3. **Decide** — the person accepts or rejects it. SOUL, AGENT and STEERING are never written automatically.
 4. **Measure** — for an accepted rule, the repeats of its corrections are compared before and after acceptance (`accepted_outcomes`).
 
-**Skills** — skill use is recorded after every session (skill metrics hook). A weekly skill proposer drafts a new skill when maintenance finds a recurring capability gap; drafts wait for the person and are never deployed automatically. SkillGuard scans skills when they are discovered.
+**Skills** — skill use is recorded after every session (skill metrics hook). A weekly skill proposer drafts a new skill when maintenance finds a recurring capability gap; drafts wait for the person and are never deployed automatically.
 
 **Skill tiering** — dozens of skills split into always-loaded and lazy-loaded. Lazy skills list a short stub and read INSTRUCTIONS.md on invocation. A skill's `manifest.yaml`, when present, declares only the npm packages it needs.
 

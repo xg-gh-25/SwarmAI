@@ -92,8 +92,7 @@ _POOL_SPECS: dict[str, int] = {
     "io": 6,          # fs/git-status/sqlite — frequent, medium; the widest pool
     "subprocess": 3,  # git/ada/aws CLI — slow, bursty (the slow-WRITER pool)
     "gate": 4,        # PreToolUse/PostToolUse judgments run on EVERY tool call
-                      # (worktree write gate, commit / run-owner / review-round /
-                      # pipeline-test gates, session-link stamper). Each waits with a
+                      # (worktree write gate, commit / run-owner gates). Each waits with a
                       # short fail-open timeout that counts queueing, so they must
                       # never sit behind a slow writer: on 'subprocess' (3 threads,
                       # shared with auto-commit's 4×10s git and context_health) the

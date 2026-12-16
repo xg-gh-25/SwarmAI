@@ -736,7 +736,6 @@ setting_sources=["project"] → SDK scans {cwd}/.claude/skills/
 ```python
 hooks = {
     "PreToolUse": [
-        HookMatcher(hooks=[pre_tool_logger]),           # Layer 1: all tools (observability)
         HookMatcher(matcher="Bash", hooks=[blocker]),   # Layer 2: dangerous command regex
         HookMatcher(matcher="Bash", hooks=[approval]),  # Layer 3: human approval gate
         HookMatcher(matcher="Skill", hooks=[checker]),  # Layer 4: skill access control
@@ -746,7 +745,6 @@ hooks = {
 
 | Layer | Matcher | Action |
 |-------|---------|--------|
-| 1. `pre_tool_logger` | All tools | Logs tool name + input keys (never blocks) |
 | 2. `dangerous_command_blocker` | Bash only | Regex blocks 13 dangerous patterns (rm -rf /, fork bombs, etc.) |
 | 3. `human_approval_hook` | Bash only | CmdPermissionManager glob-based check → SSE permission dialog |
 | 4. `skill_access_checker` | Skill only | Validates skill in agent's allowed_skills set |

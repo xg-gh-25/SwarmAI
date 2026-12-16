@@ -83,7 +83,7 @@ STALENESS_CHECKS = [
         "prose_file": "AGENTS.md",
         "prose_pattern": r"PreToolUse hooks registered per session",
         "code_file": "backend/core/hook_builder.py",
-        "code_pattern": r'"pre_tool_logger"',
+        "code_pattern": r'"dangerous_command_gate"',
     },
     {
         "name": "Session states",

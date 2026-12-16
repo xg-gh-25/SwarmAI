@@ -133,7 +133,6 @@ class SeedDatabaseGenerator:
             "enable_bash_tool": 1 if agent_config.get("enable_bash_tool", True) else 0,
             "enable_file_tools": 1 if agent_config.get("enable_file_tools", True) else 0,
             "enable_web_tools": 1 if agent_config.get("enable_web_tools", False) else 0,
-            "enable_tool_logging": 1 if agent_config.get("enable_tool_logging", True) else 0,
             "enable_safety_checks": 1 if agent_config.get("enable_safety_checks", True) else 0,
             "enable_file_access_control": 1 if agent_config.get("enable_file_access_control", True) else 0,
             "allowed_directories": json.dumps(agent_config.get("allowed_directories", [])),

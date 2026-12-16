@@ -4,18 +4,15 @@ Replaces ten per-gate ``SWARM_*_FORCE=1`` variables. Set it in the backend / dae
 environment (a session's own shell cannot reach the hooks, which run in the daemon) to
 a comma-separated list of gate names or group names::
 
-    SWARM_GATE_FORCE=run_amend_gate,expert_gate
+    SWARM_GATE_FORCE=active_run_commit_gate,disk_scan_guard
 
-Every use is recorded as ``force_bypass`` in ``gate_decisions.jsonl``.
-
-The gate in ``UNFORCEABLE`` cannot be forced: it protects the run<->session link
-every other run gate keys on. Naming one is ignored and logged.
+Every use is recorded as ``force_bypass`` in ``gate_decisions.jsonl``. A gate honours
+the switch only where it calls ``force_enabled``.
 
 Key public symbols:
 
 - ``force_enabled(gate, input_data=None)`` -- True when ``gate`` (or its group) is listed
 - ``GROUPS``      -- group name -> member gate names
-- ``UNFORCEABLE`` -- gates that ignore the switch
 - ``FORCE_ENV``   -- the variable name
 """
 
@@ -32,11 +29,9 @@ logger = logging.getLogger(__name__)
 FORCE_ENV = "SWARM_GATE_FORCE"
 
 GROUPS: dict[str, frozenset[str]] = {
-    "commit_gate": frozenset({"run_amend_gate", "active_run_commit_gate"}),
+    "commit_gate": frozenset({"active_run_commit_gate"}),
     "expert_gate": frozenset({"expert_type_gate", "expert_budget_gate"}),
 }
-
-UNFORCEABLE: frozenset[str] = frozenset({"session_link_gate"})
 
 
 def _listed() -> set[str]:
@@ -55,9 +50,6 @@ def force_enabled(gate: str, input_data: Any = None) -> bool:
         return False
     hit = gate in listed or any(gate in GROUPS.get(g, ()) for g in listed)
     if not hit:
-        return False
-    if gate in UNFORCEABLE:
-        logger.warning("%s names %s, which cannot be forced; ignored", FORCE_ENV, gate)
         return False
     logger.warning("[FORCE] %s bypassed by %s", gate, FORCE_ENV)
     record_force_bypass(gate, input_data, f"{FORCE_ENV}={os.environ.get(FORCE_ENV, '')}")

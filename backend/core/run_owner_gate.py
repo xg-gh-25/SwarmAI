@@ -577,9 +577,10 @@ def _with_session(command: str, sid: str) -> "str | None":
     (R1 review r2): a prewarmed subprocess adopted by a session has no
     ``SWARM_APP_SESSION_ID`` in its fixed environment, so the hook, which knows the
     session, hands the id to the one CLI call it binds to (``_token_binding``: the
-    first simple command). The value never comes from the model: session_link_gate
-    refuses any assignment of it in the command. None when the call is not the first
-    simple command (the CLI then sees only its own environment)."""
+    first simple command). A command may set the variable itself (a later assignment
+    wins in a shell); no decision here takes ownership from it: the checks above judge
+    the run's logged owner against this hook's session. None when the call is not the
+    first simple command (the CLI then sees only its own environment)."""
     from core.session_router import PREWARM_SESSION_PREFIX
     if sid.startswith(PREWARM_SESSION_PREFIX):
         return None              # not a session yet: nothing to hand over

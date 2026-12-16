@@ -699,30 +699,6 @@ async def test_pretooluse_allow_contexts_accumulate_and_other_fields_later_win()
 
 
 @pytest.mark.asyncio
-async def test_compose_gates_keeps_a_members_allow_note():
-    """A compose_gates member that allows with a note (active_run_commit_gate) must not
-    lose it; the first deny still wins."""
-    from core.hook_builder import compose_gates
-
-    async def note(i, t, c):
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                       "permissionDecision": "allow", "additionalContext": "N"}}
-
-    async def deny(i, t, c):
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                       "permissionDecision": "deny",
-                                       "permissionDecisionReason": "no"}}
-
-    async def ok(i, t, c):
-        return {"decision": "approve"}
-
-    out = await compose_gates([("n", note), ("o", ok)])({}, None, None)
-    assert out["hookSpecificOutput"]["additionalContext"] == "N"
-    out = await compose_gates([("n", note), ("d", deny)])({}, None, None)
-    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-@pytest.mark.asyncio
 async def test_the_sdk_hands_both_contexts_to_the_cli_unchanged():
     """The SDK's own conversion of a hook result to the CLI payload keeps the joined
     additionalContext (claude_agent_sdk._internal.query._convert_hook_output_for_cli)."""

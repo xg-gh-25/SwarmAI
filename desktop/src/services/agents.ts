@@ -19,7 +19,6 @@ const toCamelCase = (data: Record<string, unknown>): Agent => {
     enableBashTool: (data.enable_bash_tool as boolean) ?? true,
     enableFileTools: (data.enable_file_tools as boolean) ?? true,
     enableWebTools: (data.enable_web_tools as boolean) ?? false,
-    enableToolLogging: (data.enable_tool_logging as boolean) ?? true,
     enableSafetyChecks: (data.enable_safety_checks as boolean) ?? true,
     globalUserMode: (data.global_user_mode as boolean) ?? false,
     enableHumanApproval: (data.enable_human_approval as boolean) ?? true,

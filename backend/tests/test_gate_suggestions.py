@@ -22,6 +22,8 @@ gate's deny text suggests a command.
 """
 import asyncio
 import json
+import os
+from pathlib import Path
 import re
 import pytest
 
@@ -29,7 +31,7 @@ from core import security_hooks as sh
 from core.hook_builder import build_hooks
 from core.permission_manager import PermissionManager
 
-REPO = sh._SOURCE_REPO_ROOT
+REPO = os.path.realpath(str(Path(__file__).resolve().parents[2]))
 SID = "app-session-suggest"
 
 

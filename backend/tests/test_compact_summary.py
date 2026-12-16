@@ -96,7 +96,7 @@ async def test_post_compact_hook_stashes_clean_summary_for_the_boundary():
     pm = MagicMock()
     ctx: dict = {"sdk_session_id": "s"}
     hooks, _, _ = await build_hooks(
-        agent_config={"enable_tool_logging": False, "global_user_mode": True},
+        agent_config={"global_user_mode": True},
         enable_skills=False, enable_mcp=False, resume_session_id=None,
         session_context=ctx, permission_manager=pm,
     )

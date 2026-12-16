@@ -5,8 +5,7 @@
 # Targeted runs pass: a test file (test_*.py), --lf, -k, or a `make test-*` target.
 # It never rewrites a command. Its earlier version also stripped `| tail` / `| head`
 # and replaced `.venv/bin/python` with `python`, which made conftest exit with
-# WRONG PYTHON; that part was removed (2026-10-21). The wall-clock cap is checked by
-# the backend's pytest_command_guard, not here.
+# WRONG PYTHON; that part was removed (2026-10-21). No hook checks a wall-clock cap.
 
 # `read` is a builtin: no `cat` process. It returns 1 at EOF, which is expected.
 IFS= read -r -d '' INPUT || true

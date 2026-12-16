@@ -42,7 +42,6 @@ interface Agent {
   enableBashTool: boolean;
   enableFileTools: boolean;
   enableWebTools: boolean;
-  enableToolLogging: boolean;
   enableSafetyChecks: boolean;
   globalUserMode: boolean;
   enableHumanApproval: boolean;
@@ -93,7 +92,6 @@ const toCamelCase = (data: Record<string, unknown>): Agent => {
     enableBashTool: (data.enable_bash_tool as boolean) ?? true,
     enableFileTools: (data.enable_file_tools as boolean) ?? true,
     enableWebTools: (data.enable_web_tools as boolean) ?? false,
-    enableToolLogging: (data.enable_tool_logging as boolean) ?? true,
     enableSafetyChecks: (data.enable_safety_checks as boolean) ?? true,
     globalUserMode: (data.global_user_mode as boolean) ?? false,
     enableHumanApproval: (data.enable_human_approval as boolean) ?? true,
@@ -160,7 +158,6 @@ describe('Agent Service - Property-Based Tests', () => {
       enable_bash_tool: fc.boolean(),
       enable_file_tools: fc.boolean(),
       enable_web_tools: fc.boolean(),
-      enable_tool_logging: fc.boolean(),
       enable_safety_checks: fc.boolean(),
       global_user_mode: fc.boolean(),
       enable_human_approval: fc.boolean(),
@@ -246,7 +243,6 @@ describe('Agent Service - Property-Based Tests', () => {
           expect(frontendAgent.enableBashTool).toBe(backendResponse.enable_bash_tool);
           expect(frontendAgent.enableFileTools).toBe(backendResponse.enable_file_tools);
           expect(frontendAgent.enableWebTools).toBe(backendResponse.enable_web_tools);
-          expect(frontendAgent.enableToolLogging).toBe(backendResponse.enable_tool_logging);
           expect(frontendAgent.enableSafetyChecks).toBe(backendResponse.enable_safety_checks);
           expect(frontendAgent.globalUserMode).toBe(backendResponse.global_user_mode);
           expect(frontendAgent.enableHumanApproval).toBe(backendResponse.enable_human_approval);

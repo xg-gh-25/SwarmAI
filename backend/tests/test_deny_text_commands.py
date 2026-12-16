@@ -27,9 +27,6 @@ def _texts(monkeypatch=None) -> dict[str, str]:
             ["backend/core/x.py"], ["run_abc"]),
         "stash": worktree_write_gate.STASH_DENY,
     }
-    source = (BACKEND / "core" / "security_hooks.py").read_text(encoding="utf-8")
-    start = source.index("def create_session_link_gate")
-    texts["session_link"] = source[start:start + 6000]
     return texts
 
 
@@ -46,7 +43,7 @@ def _commands(text: str) -> list[list[str]]:
     return out
 
 
-@pytest.mark.parametrize("name", ["active_run_commit", "stash", "session_link"])
+@pytest.mark.parametrize("name", ["active_run_commit", "stash"])
 def test_no_deny_text_names_a_retired_command(name, monkeypatch):
     text = _texts(monkeypatch)[name]
     assert text

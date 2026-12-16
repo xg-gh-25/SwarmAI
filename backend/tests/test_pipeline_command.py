@@ -76,12 +76,6 @@ def test_the_agent_is_told_the_program_form():
     assert f"`{PROG} status --project P --run-id run_a`" in continue_prompt("run_a", "P")
 
 
-def test_the_session_link_reader_includes_the_program():
-    from core.security_hooks import _is_link_reader_program
-    assert _is_link_reader_program(["/r/2.4.0/python-backend", "pipeline-v1", "status"])
-    assert _is_link_reader_program(["$SWARM_BACKEND_BIN", "pipeline-v1", "status"])
-
-
 _PRODUCT = Path(__file__).resolve().parents[1]
 _MATCH_CONTEXT = re.compile(r"re\.compile|\bin\s+(?:command|cmd|text)\b|startswith|endswith"
                             r"|\.search\(|\.match\(|\.fullmatch\(|\.findall\(")

@@ -22,12 +22,10 @@ if TYPE_CHECKING:
 from claude_agent_sdk import HookMatcher
 
 from .security_hooks import (
-    create_pre_tool_logger,
     create_dangerous_command_gate,
     create_external_approval_gate,
     background_command_guard,
     create_active_run_commit_gate,
-    create_session_link_gate,
     create_ship_gate,
     create_audit_marker_write_gate,
     create_run_amend_gate,
@@ -104,7 +102,6 @@ class HookRegistry:
         if event == "PreToolUse" and not getattr(hook, "_decision_logged", False):
             # Every PreToolUse deny/ask lands in gate_decisions.jsonl with the full
             # tool input, so gates never need their own [BLOCKED] logging to be audited.
-            # A compose_gates group logs per member instead (its own flag).
             hook = with_decision_log(name, hook)
         if not no_timeout:  # a HITL hook's duration is a person's answer time
             hook = hook_timing.timed(name, hook)
@@ -266,47 +263,6 @@ def _merge_specific(combined: dict, result: dict) -> None:
         target["additionalContext"] = prior
 
 
-def compose_gates(members: list[tuple[str, HookCallback]]) -> HookCallback:
-    """One PreToolUse hook that runs ``members`` in order; the first deny/ask wins.
-
-    Each member keeps its own HOOK_TIMEOUT_SECONDS bound and fail-open handling (a
-    member that times out or raises is skipped, as in ``_build_chain``) and is logged
-    under its own name in gate_decisions.jsonl. Register the group with
-    ``no_timeout=True``: the members are bounded here, so the group's total can exceed
-    one 5s slot without a member being unbounded. Members are allow/deny gates (no
-    updatedInput): of a non-terminal result only ``hookSpecificOutput.additionalContext``
-    is kept (a note such as active_run_commit_gate's), accumulated in member order.
-    """
-    logged = [(n, with_decision_log(n, fn)) for n, fn in members]
-
-    async def composite(input_data: Any, tool_use_id: Any, context: Any) -> dict:
-        notes: list[str] = []
-        for name, fn in logged:
-            try:
-                result = await asyncio.wait_for(
-                    fn(input_data, tool_use_id, context), timeout=HOOK_TIMEOUT_SECONDS)
-            except asyncio.TimeoutError:
-                logger.warning("Hook '%s' timed out after %.1fs — skipping",
-                               name, HOOK_TIMEOUT_SECONDS)
-                continue
-            except Exception:
-                logger.exception("Hook '%s' raised an error — skipping", name)
-                continue
-            if result and from_sdk(result).disposition >= Disposition.HITL:
-                return result
-            note = ((result or {}).get("hookSpecificOutput") or {}).get("additionalContext")
-            if note:
-                notes.append(note)
-        if not notes:
-            return {}
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                       "additionalContext": "\n".join(notes)}}
-
-    composite._decision_logged = True  # type: ignore[attr-defined]
-    composite.members = tuple(n for n, _ in members)  # type: ignore[attr-defined]
-    return composite
-
-
 async def build_hooks(
     agent_config: dict,
     enable_skills: bool,
@@ -329,7 +285,7 @@ async def build_hooks(
 
       1. UNIVERSAL — it encodes a general coding/safety principle that helps ANY
          user on ANY project (e.g. "don't background a hang", "don't destroy data
-         without approval", "adversarial-review before commit"). If it enforces
+         without approval"). If it enforces
          SwarmAI's OWN dev discipline (this repo's identity trailer, its release CI
          marker, its own script names, its internal architecture), it is the WRONG
          layer — put it in the relevant flow/skill (a one-time check), not a hook.
@@ -372,14 +328,6 @@ async def build_hooks(
         session_context if session_context is not None
         else {"sdk_session_id": resume_session_id or agent_id, "_unbound": True}
     )
-
-    # ── PreToolUse: tool logger (+ durable SEL audit, closure-attributed) ──
-    if agent_config.get("enable_tool_logging", True):
-        registry.register(
-            "PreToolUse",
-            create_pre_tool_logger(session_key, hook_session_context),
-            "pre_tool_logger",
-        )
 
     # ── PreToolUse: tool scope of a read-only unattended session (every tool) ──
     # A session core.unattended starts with a tool list (a Bot's research step:
@@ -453,42 +401,26 @@ async def build_hooks(
         "ship_gate", matcher="Bash",
     )
 
-    # ── PreToolUse: session-link gate (Bash-scoped) ──
-    # ALWAYS (not only during a run): DENY a command that removes or overrides
-    # SWARM_APP_SESSION_ID (unset, env -u/-i in front of python, VAR=… prefixes,
-    # export/declare, also inside bash -c / eval / pnpm dlx -c). That variable links a
-    # pipeline run to this session; without it the run gates silently stop
-    # applying. Reads pass. Fail-open; operator bypass none
-    # (gate_force.UNFORCEABLE). Registered before commit_gate so it sees the command
-    # before any HITL prompt. (A v1 run's
-    # owner is in its protected contract from create; nothing stamps it afterwards.)
-    registry.register(
-        "PreToolUse", create_session_link_gate(hook_session_context),
-        "session_link_gate", matcher="Bash",
-    )
-
-
-    # ── PreToolUse: commit gate (Bash-scoped), two checks on `git commit` ──
+    # ── PreToolUse: the two checks on `git commit` (Bash-scoped) ──
     # 1. run_amend_gate: in THIS session's active run, `git commit --amend` is denied and
-    #    pointed at the run's landing, `pipeline_v1.py land --message` (run_c5eb0858:
-    #    an approval prompt parked an unattended run 2 h).
+    #    pointed at the run's landing, `pipeline-v1 land --message`.
     # 2. active_run_commit_gate: a file a live v1 run changed (its signed code facts)
     #    lands only through the run's landing; denies when such a run is unreadable.
-    # (direct_commit_gate and adversarial_commit_gate were removed: design
-    # 2026-10-24-swarmai-usable-by-anyone §3.4 — native commits are never blocked.) Operator bypass SWARM_GATE_FORCE=commit_gate (or one member name).
-    # Registered BEFORE dangerous_command_gate: never ask a user to approve a commit
-    # this gate would then deny.
+    # Native commits are never blocked. Operator bypass of 2: SWARM_GATE_FORCE=
+    # active_run_commit_gate (or its group commit_gate). Registered BEFORE
+    # dangerous_command_gate: never ask a user to approve a commit these gates would then
+    # deny.
     registry.register(
-        "PreToolUse", compose_gates([
-            ("run_amend_gate", create_run_amend_gate(hook_session_context)),
-            ("active_run_commit_gate", create_active_run_commit_gate(hook_session_context)),
-        ]),
-        "commit_gate", matcher="Bash", no_timeout=True,
+        "PreToolUse", create_run_amend_gate(hook_session_context),
+        "run_amend_gate", matcher="Bash",
+    )
+    registry.register(
+        "PreToolUse", create_active_run_commit_gate(hook_session_context),
+        "active_run_commit_gate", matcher="Bash",
     )
 
     # ── PreToolUse: run-owner gate (Bash-scoped) — pipeline-run-worktree §4.2 ──
-    # For pipeline_v1 commands on a run (only while worktree mode is
-    # on, or the run is isolated): take a crashed owner's run over (deny while the
+    # For pipeline-v1 commands on a run: take a crashed owner's run over (deny while the
     # owner is live), and put this session's SWARM_APP_SESSION_ID before the pipeline
     # call via updatedInput (an adopted prewarm subprocess has none). Fail-open. No
     # other Bash hook may set updatedInput (the chain merge is last-wins); its
@@ -547,10 +479,6 @@ async def build_hooks(
         "PreToolUse", symlink_target_guard,
         "symlink_target_guard", matcher="Bash",
     )
-
-    # (inclusive_term_guard and design_lint_guard were SwarmAI-repo rules, not product
-    # rules: they moved to scripts/lint_terms.py, run by that repo's CI. Design
-    # 2026-10-24-swarmai-usable-by-anyone P7.)
 
     # ── PreToolUse: image-read dedup guard (Read-scoped) ─────
     # Deny a redundant re-read of an UNCHANGED image (same path+mtime) within a
@@ -649,10 +577,9 @@ async def build_hooks(
 
     # ── PreToolUse: governance file gate (the file tools) ──
     # Denies an agent file-tool write to a context file injected into every prompt and
-    # stages the change for the person (core.context_staging); approves with a reminder
-    # for the statutory files. Bash is not parsed (command text cannot show what a
-    # command writes; a Bash write is an accepted known limit, git and review diffs are
-    # the fallback). Its own matcher (not None) keeps it OUT of the no-matcher group,
+    # stages the change for the person (core.context_staging). Bash is not parsed
+    # (command text cannot show what a command writes; a Bash write is an accepted known
+    # limit, git and review diffs are the fallback). Its own matcher (not None) keeps it OUT of the no-matcher group,
     # where external_approval_gate's no_timeout would give it a 4h wait (Gate-1 B1).
     # Groups are keyed by the exact matcher string, so the tools are spelled in an order
     # no other registration uses: "Write|Edit|MultiEdit|NotebookEdit" is already the

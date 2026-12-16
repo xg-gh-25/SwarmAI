@@ -450,41 +450,8 @@ class TestIrreversibleExternalOpPredicate:
 
 
 class TestGovernanceFileGate:
-    """The statutory tier of the governance gate (approve with a reminder). Writes to the
-    injected context files are denied and staged: tests/test_context_staging.py."""
-
-    def test_injected_context_files_are_not_a_reminder_tier(self):
-        """The .context copies are protected by staging now, not by a reminder tier (the
-        old Tier 1 and the .context STEERING entry are gone); the backend/context templates
-        are source and get the statutory reminder."""
-        from core.security_hooks import _match_governance_tier
-        assert _match_governance_tier("backend/context/SOUL.md") == 2
-        assert _match_governance_tier("backend/context/AGENT.md") == 2
-        assert _match_governance_tier("/Users/x/.swarm-ai/SwarmWS/.context/SOUL.md") == 0
-        assert _match_governance_tier("/some/path/.context/AGENT.md") == 0
-        assert _match_governance_tier("/Users/x/.swarm-ai/SwarmWS/.context/STEERING.md") == 0
-
-    def test_tier2_matches_steering_template(self):
-        """The STEERING template a new install is seeded from is statutory."""
-        from core.security_hooks import _match_governance_tier
-        assert _match_governance_tier("backend/context/STEERING.md") == 2
-
-    def test_tier2_matches_pipeline_stage_docs(self):
-        """Pipeline stage docs are Tier 2."""
-        from core.security_hooks import _match_governance_tier
-        assert _match_governance_tier("backend/skills/s_autonomous-pipeline/stages/build.md") == 2
-
-    def test_tier0_for_normal_files(self):
-        """Non-governance files return tier 0."""
-        from core.security_hooks import _match_governance_tier
-        assert _match_governance_tier("backend/core/session_router.py") == 0
-        assert _match_governance_tier(".context/MEMORY.md") == 0
-        assert _match_governance_tier("backend/skills/s_evaluate/SKILL.md") == 0
-
-    def test_tier0_for_empty_path(self):
-        """Empty path returns tier 0."""
-        from core.security_hooks import _match_governance_tier
-        assert _match_governance_tier("") == 0
+    """The governance gate outside the injected context files: writes to those are
+    denied and staged (tests/test_context_staging.py); everything else is approved."""
 
     @pytest.mark.asyncio
     async def test_gate_approves_non_edit_tools(self):
@@ -499,36 +466,15 @@ class TestGovernanceFileGate:
         assert "additionalContext" not in result
 
     @pytest.mark.asyncio
-    async def test_gate_reminder_cites_intake_gate_not_frozen_caps(self):
-        """The advisory points at AGENT.md's Intake Gate and carries no frozen
-        principle range or rule-count cap: AGENT.md has no count cap, and a cap
-        copied into the reminder drifts (it said P1-P7 / ≤12 after SOUL reached
-        P10 and the caps were removed)."""
-        import re
+    @pytest.mark.parametrize("path", ["backend/context/STEERING.md",
+                                      "/r/backend/skills/s_autonomous-pipeline/stages/plan.md"])
+    async def test_a_source_template_or_stage_card_gets_no_reminder(self, path):
+        """A checkout's backend/context template or pipeline card is source, reviewed as
+        code: approved plainly (the SwarmAI-repo reminder tier is gone, P7)."""
         from core.security_hooks import create_governance_file_gate
-        gate = create_governance_file_gate()
-        result = await gate(
-            {"tool_name": "Edit", "tool_input": {"file_path": "backend/context/STEERING.md"}},
-            None, None
-        )
-        ctx = result.get("additionalContext", "")
-        assert "Intake Gate" in ctx, ctx
-        assert "Overlap" in ctx and "replace" in ctx, ctx
-        assert not re.search(r"P1-P\d", ctx), f"frozen principle range: {ctx!r}"
-        assert not re.search(r"≤\s*\d+", ctx), f"frozen count cap: {ctx!r}"
-
-    @pytest.mark.asyncio
-    async def test_gate_advises_on_tier2_write(self):
-        """Tier 2 Write triggers soft advisory."""
-        from core.security_hooks import create_governance_file_gate
-        gate = create_governance_file_gate()
-        result = await gate(
-            {"tool_name": "Write",
-             "tool_input": {"file_path": "/r/backend/skills/s_autonomous-pipeline/stages/plan.md"}},
-            None, None
-        )
-        assert result["decision"] == "approve"
-        assert "STATUTORY" in result.get("additionalContext", "")
+        result = await create_governance_file_gate()(
+            {"tool_name": "Write", "tool_input": {"file_path": path}}, None, None)
+        assert result == {"decision": "approve"}
 
     @pytest.mark.asyncio
     async def test_gate_no_advice_for_normal_files(self):

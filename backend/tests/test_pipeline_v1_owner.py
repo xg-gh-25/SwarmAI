@@ -104,6 +104,20 @@ def test_live_other_owner_denies_mutation(tmp_path, monkeypatch):
     assert "being worked on" in result["hookSpecificOutput"]["permissionDecisionReason"]
 
 
+@pytest.mark.parametrize("prefix", ["SWARM_APP_SESSION_ID=session-a ",
+                                    "export SWARM_APP_SESSION_ID=session-a; "])
+def test_a_forged_session_variable_does_not_make_the_caller_the_owner(tmp_path, monkeypatch,
+                                                                       prefix):
+    """The session id a command sets for itself is not who the gate judges: the hook's own
+    session against the run's logged owner (no gate refuses the variable any more)."""
+    _run(tmp_path)
+    monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))
+    monkeypatch.setattr(gate, "_owner_live", lambda _owner: True)
+    result = gate._decide("session-b", prefix + _cmd("stage-complete"), {})
+    assert _denied(result)
+    assert "being worked on" in result["hookSpecificOutput"]["permissionDecisionReason"]
+
+
 def test_dead_owner_is_taken_over_before_mutation(tmp_path, monkeypatch):
     run_file = _run(tmp_path)
     monkeypatch.setattr(security_hooks, "_pipeline_runs_root", lambda: str(tmp_path))

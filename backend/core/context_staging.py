@@ -17,8 +17,8 @@ system-file templates in the folder this running process copies them from
 (``context_directory_loader.live_templates_dir``: the install's own copy, or the
 checkout a daemon runs from), which reach the next session's prompt with no commit or
 build. A ``backend/context`` template in any other checkout is source: it reaches a prompt
-only through a commit and a build and is reviewed as code there, so it is not protected
-(the governance gate gives it the statutory reminder). Matched on the real
+only through a commit and a build and is reviewed as code there, so it is not protected.
+Matched on the real
 path and on the path as written (a symlinked final component writes its target),
 case-insensitively (macOS volumes are), so a new context file is protected without
 touching this module.
@@ -59,8 +59,8 @@ gate decides only from the file tool's path, never from command text an agent ca
 write (which cannot show ``cp DIR``, rsync, dd, ``$VAR`` or a script), so a shell
 command, and any code the agent runs, can write a protected file or import this module
 and call ``_adopt`` itself. That is an accepted known limit (an agent that knows the
-internals is not defended on this machine): for the repo's protected files (templates,
-stage cards, gate prompts) git and review diffs are the fallback; a workspace
+internals is not defended on this machine): for the repo's protected template files git
+and review diffs are the fallback; a workspace
 ``.context`` file is not git-tracked, so a Bash write there has none. Over HTTP an agent's
 adopt is refused: the route checks the caller credential.
 

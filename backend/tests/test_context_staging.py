@@ -7,11 +7,10 @@ What is tested
   Write leave one pending staged record (``core.context_staging``); the deny reason
   names the record and the CDF route. Bash is not parsed
   (tests/test_gate_bash_parsers_removed.py).
-- Everything else is approved: reads of the protected files, writes of other files, and
-  the statutory reminder for backend/context/STEERING.md and the pipeline cards stays.
+- Everything else is approved plainly: reads of the protected files and writes of other
+  files, backend/context/STEERING.md and the pipeline cards included (no reminder).
 - An error inside the gate denies only when the tool input names a protected file.
-- A backend/context template in a code checkout is not protected: it is source, and
-  gets the statutory reminder.
+- A backend/context template in a code checkout is not protected: it is source.
 - Adopt applies through ``governed_edit.apply_user_edit`` (governed files) or a
   revision-checked replace (SELF.md); a conflict
   or a MemoryGuard refusal writes nothing and leaves the record pending; a bash record
@@ -218,13 +217,12 @@ async def test_other_writes_and_reads_are_approved(ws, tmp_path):
     assert _pending() == []
 
 
-async def test_statutory_reminder_is_kept(ws):
+async def test_a_checkout_template_or_stage_card_is_approved_plainly(ws):
     repo = ws.parent / "repo"
     for path in (repo / "backend" / "context" / "STEERING.md",
                  repo / "backend" / "skills" / "s_autonomous-pipeline" / "stages" / "build.md"):
         result = await _gate("Edit", {"file_path": str(path), "old_string": "a", "new_string": "b"})
-        assert result.get("decision") == "approve" and not _denied(result)
-        assert "STATUTORY" in result.get("additionalContext", "")
+        assert result == {"decision": "approve"}
 
 
 async def test_backend_writers_are_not_gated(cdf_env):
@@ -330,20 +328,19 @@ async def test_bash_and_projection_records_are_not_adoptable(ws):
 
 async def test_a_backend_context_template_is_source_not_staged(ws):
     """Editing a system file's template in a code checkout is coding: written as asked,
-    nothing staged, with the statutory reminder."""
+    nothing staged, no reminder."""
     path = ws.parent / "repo" / "backend" / "context" / "AGENT.md"
     for name in TEMPLATES:
         p = path.with_name(name)
         result = await _gate("Edit", {"file_path": str(p), "old_string": "line one", "new_string": "x"})
-        assert not _denied(result), name
-        assert "GOVERNANCE GATE" in str(result.get("additionalContext", "")), name
+        assert result == {"decision": "approve"}, name
     assert _pending() == []
 
 
 async def test_the_running_installs_templates_are_denied_and_not_adoptable(ws, tmp_path, monkeypatch):
     """The folder this process copies its system files from reaches the next session's
     prompt with no commit or build: an agent's write there is denied, staged for the
-    person to see, and cannot be adopted; another checkout's template is only reminded."""
+    person to see, and cannot be adopted; another checkout's template is approved."""
     from core import context_directory_loader, context_staging
     live = tmp_path / "install" / "_internal" / "context"
     live.mkdir(parents=True)

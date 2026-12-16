@@ -217,7 +217,7 @@ The "OS disposes" layer: a family of PreToolUse hooks registered per session in
 `backend/core/hook_builder.py` (`build_hooks`, the source of truth for the list and order;
 implementations in `security_hooks.py`). By category:
 
-1. **Observability** — `pre_tool_logger`: logs every tool invocation; never blocks. `cdf_usage_observer` asynchronously records exact governed units reached by Read/Grep; it injects and denies nothing.
+1. **Observability** — `cdf_usage_observer` asynchronously records exact governed units reached by Read/Grep; it injects and denies nothing. Every deny / ask is logged (below).
 2. **Hang prevention (Bash)** — `background_command_guard` (default-deny backgrounding),
    `bash_syntax_guard` (`bash -n` parse check), `disk_scan_guard` (`core/disk_scan_guard.py`:
    denies a recursive `find` / `grep -r` / `rg` / `ag` / `ls -R` / `du` / `tree` started at
@@ -225,10 +225,7 @@ implementations in `security_hooks.py`). By category:
    `/System/Volumes/Data`, or every entry of one (`~/*`, `~/.*`); such a walk takes minutes
    and on macOS makes the system ask the person for Photos, Music and other apps' data in the
    backend's name; deeper paths and `find -maxdepth 1` pass, it fails open,
-   `SWARM_GATE_FORCE=disk_scan_guard`). No gate touches test commands:
-   `pytest_command_guard` and the `test_command_gate` group (`pipeline_test_gate`) were
-   removed with the pipeline's own test runner (design
-   `docs/design/2026-10-24-swarmai-usable-by-anyone.md` §3.3.3, §3.4). A pipeline run's
+   `SWARM_GATE_FORCE=disk_scan_guard`). No gate touches test commands: a pipeline run's
    tests are the agent's own, run natively and reported in a validation report.
 3. **Command safety + human-in-the-loop** — the person is asked only about a fixed list
    (design `docs/design/2026-12-16-approval-model-redesign.md` §3.1), every time, nothing
@@ -300,22 +297,19 @@ implementations in `security_hooks.py`). By category:
    an overwrite of an existing file under the workspace's `Projects/`, `Knowledge/Library/`
    or `.context/` that the governance gate does not stage is copied first by
    `core/preserve.py` and then goes ahead without a chat line (`py -m core.preserve list`
-   shows the saved copies); a failed save never blocks, it is said and logged), the `commit_gate` group (Bash, registered before
-   `dangerous_command_gate`, members in order): `run_amend_gate` (in this session's active run,
-   denies `git commit --amend` and points at the run's own landing (`pipeline-v1 land --message`) instead of letting
-   `dangerous_command_gate` park the run on an approval prompt), `active_run_commit_gate` (the run's own logged
+   shows the saved copies); a failed save never blocks, it is said and logged), two
+   commit checks (Bash, registered before `dangerous_command_gate`, in order):
+   `run_amend_gate` (in this session's active run, denies `git commit --amend` and points
+   at the run's own landing, `pipeline-v1 land --message`), `active_run_commit_gate` (the run's own logged
    owner session (`RunEngine.owner_session`) may not hand-commit files that run changed
    (`RunEngine.owned_paths`) or anything under its reserved `.aidlc/deliverables/<run_id>/`:
    the code lands only through the run's landing, and the REPORT stays in the run's records,
    never in a repository; any
    other session, an unreadable run, or a `git -C` / `--git-dir` retarget gets an allow with
-   a note naming the run); the others fail open. Native commits are never blocked:
-   `direct_commit_gate` and `adversarial_commit_gate` were removed (same design, §3.4); in
-   native mode the agent decides which review experts a change needs (AGENT.md R2). Pipeline v1 review round limits and parallel waves are
-   enforced by logged `handout` / `answer` events in `core/run_protocol/`, not a
-   marker-counting PreToolUse gate. `session_link_gate` (Bash, always on, registered
-   right before `commit_gate`: denies removing or overriding `SWARM_APP_SESSION_ID`,
-   the run↔session link both run gates key on; cannot be forced). A v1 run's owner is the
+   a note naming the run); the others fail open. Native commits are never blocked: in
+   native mode the agent decides which review experts a change needs (AGENT.md R2).
+   Pipeline v1 review round limits and parallel waves are enforced by logged `handout` /
+   `answer` events in `core/run_protocol/`. A v1 run's owner is the
    logged one (its contract's session, then each `owner_transfer`), never run.json; a
    prewarmed subprocess that has no `SWARM_APP_SESSION_ID` gets this session's id from
    `run_owner_gate`, which puts it before the one `pipeline_v1` call it binds.
@@ -329,7 +323,7 @@ implementations in `security_hooks.py`). By category:
    Per-run worktrees (`docs/design/pipeline-run-worktree.md`; every run gets them and nothing
    turns them off: S6-5 removed the shared mode, where a run edited the main checkout, and
    `$SWARM_WORKTREE_MODE`): `run_owner_gate`
-   (Bash, right after `commit_gate`; for a mutating `pipeline-v1` call it reads the owner
+   (Bash, right after the commit checks; for a mutating `pipeline-v1` call it reads the owner
    from the run's logged events, never run.json, takes a crashed owner's run over only when
    the old owner is confirmed not live (writing an `owner_transfer` event first, so human
    authorizations follow the new owner) and denies while the owner is live or its liveness
@@ -397,8 +391,8 @@ merged or removed on that evidence.
 
 One operator switch replaces the ten per-gate `SWARM_*_FORCE=1` variables (2026-10-20,
 `core/gate_force.py`): `SWARM_GATE_FORCE=<gate or group>,...` in the backend/daemon env
-(groups `commit_gate`, `expert_gate`). Each use is logged as `force_bypass`. `session_link_gate`
-cannot be forced: every run gate keys on the link it protects.
+(groups `commit_gate`, `expert_gate`). Each use is logged as `force_bypass`; a gate honours
+it only where it calls `force_enabled`.
 
 Before any route, four HTTP middlewares in `backend/main.py` (outermost first):
 `LoopbackHostMiddleware` (421 for a DNS-rebinding Host, off on a Hive),

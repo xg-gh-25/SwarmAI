@@ -6,8 +6,9 @@ from its environment and stdin and runs the command inside ``active``; tests and
 in-daemon callers do the same with the values they mean.
 
 - ``Request`` — the caller's app session id (``SWARM_APP_SESSION_ID``: the session
-  injects it, run_owner_gate hands it to an adopted prewarm subprocess, and
-  session_link_gate refuses any other assignment), the CLI's SDK transcript ids, and
+  injects it, run_owner_gate hands it to an adopted prewarm subprocess; a command can
+  still set it, so no gate takes ownership from it: run_owner_gate judges a run by its
+  logged owner), the CLI's SDK transcript ids, and
   its stdin for ``--artifact -``, and where the session id came from
   (``session_source``, standalone T6).
 - ``active(req)`` — context manager that makes *req* current in this thread.

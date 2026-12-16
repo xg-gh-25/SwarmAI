@@ -34,7 +34,6 @@ export interface Agent {
   enableBashTool: boolean;
   enableFileTools: boolean;
   enableWebTools: boolean;
-  enableToolLogging: boolean;
   enableSafetyChecks: boolean;
   globalUserMode: boolean;
   enableHumanApproval: boolean;

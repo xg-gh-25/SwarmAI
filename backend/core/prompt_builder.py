@@ -1675,7 +1675,6 @@ class PromptBuilder:
             # The Claude Agent SDK injects a comprehensive skill list via
             # system-reminder (with triggers, descriptions, DO NOT USE).
             # The compact registry was a duplicate index (~200 tokens).
-            # SkillGuard security scanning is independent (PreToolUse hook).
 
             # ── Layer 6: Recalled Knowledge — moved to session_router.py ──
             # Pre-session recall with proactive keywords replaced by

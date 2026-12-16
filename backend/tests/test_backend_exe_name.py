@@ -155,10 +155,7 @@ def test_run_owner_gate_withdraw_cli_seen_under_both_names(program):
 @pytest.mark.parametrize("program", ["/a/SwarmAI-Agent", "/a/python-backend", "/a/swarmai-agent.exe"])
 def test_security_hooks_see_the_backend_program_under_both_names(program):
     from core import security_hooks as sh
-    assert sh._is_link_reader_program([program, "pipeline-v1", "status"])
-    assert sh._is_link_reader_program([program, "py", "-c", "x"])
     assert sh.knowledge_command_denial(f"{program} cognition find --query q")
-    assert not sh._is_link_reader_program(["/a/SwarmAI", "status"])
 
 
 # ── the Python reader of a deployed backend ─────────────────────────────────────────
