@@ -72,10 +72,8 @@ MEMBER_KEY: dict["FeedType", str | None] = {
     FeedType.GITHUB_PEOPLE: "logins",
     FeedType.WEIBO_TRENDING: "keywords",      # weibo topic keywords
     FeedType.EASTMONEY_MARKET: "concept_keywords",  # market concept keywords
-    # web-search's fetch adapter is UNIMPLEMENTED (web_search.py returns [] on every
-    # path; `queries` is a commented-out TODO). Exposing member editing would be an
-    # affordance with no real backing (violates the overlay's honesty rule) → None until
-    # the Tavily adapter is actually implemented.
+    # web-search has no fetcher (the stub that returned nothing was removed); the type
+    # stays so a config.yaml that still lists such a feed parses, and the feed is skipped.
     FeedType.WEB_SEARCH: None,
     # trending.platforms is a list of STRUCTURED objects ({id, name}), NOT flat strings
     # (the adapter does platform.get("id")). NOT user-editable via the string-member path

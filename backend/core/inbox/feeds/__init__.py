@@ -25,7 +25,6 @@ from .github_trending import fetch_github_trending
 from .hacker_news import fetch_hacker_news
 from .rss import fetch_rss
 from .trending import fetch_trending
-from .web_search import fetch_web_search
 from .weibo_trending import fetch_weibo_trending
 
 Fetcher = Callable[..., "list[RawSignal]"]
@@ -34,7 +33,6 @@ ADAPTER_MAP: dict[FeedType, Fetcher] = {
     FeedType.RSS: fetch_rss,
     FeedType.GITHUB_RELEASES: fetch_github_releases,
     FeedType.HACKER_NEWS: fetch_hacker_news,
-    FeedType.WEB_SEARCH: fetch_web_search,
     FeedType.TRENDING: fetch_trending,
     FeedType.GITHUB_TRENDING: fetch_github_trending,
     FeedType.WEIBO_TRENDING: fetch_weibo_trending,

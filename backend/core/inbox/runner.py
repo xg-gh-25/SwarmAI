@@ -89,7 +89,6 @@ from core.inbox.sources.common import RateLimited
 logger = logging.getLogger(__name__)
 
 RUN_MODES = ("daemon", "subprocess")
-TRIAGE_BATCH = 40
 MAX_SLEEP_S = 900.0   # also how soon a config.yaml feed edit made elsewhere is seen
 MIN_SLEEP_S = 5.0
 TREND_SUMMARY_HOUR = 7
@@ -555,8 +554,9 @@ async def _triage(source_id: str, candidates: list[Candidate],
     context = await _context(source_id)
     candidates, raised = await _history_floor(source_id, candidates)
     done = 0
-    for i in range(0, len(candidates), TRIAGE_BATCH):
-        batch = candidates[i:i + TRIAGE_BATCH]
+    # one batch per model call, applied as it comes back: a backlog is never all-or-nothing
+    for i in range(0, len(candidates), triage.MAX_BATCH):
+        batch = candidates[i:i + triage.MAX_BATCH]
         try:
             results = await triage.triage(batch, context)
         except Exception as exc:  # noqa: BLE001 — TriageRejected or a model error: next pull
