@@ -234,7 +234,7 @@ def _resume_fill(negative: bool = False) -> int:
     grew = big > small + 1000
     lean = trivial < 20_000
     # Budget: 128K model → 20K token budget → 80K char ceiling.
-    clamp_budget, _, _ = ci._compute_resume_budget(128_000)
+    clamp_budget, _ = ci._compute_resume_budget(128_000)
     clamped_ok = small <= clamp_budget * 4
 
     if negative:

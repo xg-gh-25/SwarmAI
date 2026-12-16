@@ -13,8 +13,8 @@ Budget is model-aware and generous (150K for 1M models).
 **Stability contract**: every extraction helper is wrapped in its own
 try/except — one failure never cascades to another.  A failure outside the
 helpers ends the build with no resume context (logged at ERROR); it never
-falls back to raw history.  When the structured build is merely empty, the
-legacy raw-history injection is used.
+falls back to raw history.  When the structured build is empty, there is no
+resume context.
 
 Public API (unchanged):
 - ``build_resume_context(app_session_id, ...)`` → str
@@ -75,26 +75,6 @@ _CHECKPOINT_PREAMBLE = (
     "- If the user says 'resume' or 'continue', pick up the task "
     "described in the checkpoint."
 )
-
-# Legacy preamble kept for fallback path
-_LEGACY_PREAMBLE = (
-    "The user resumed this chat after an app restart. The turns below are "
-    "READ-ONLY history from the previous session — treat them as background "
-    "context, NOT as prompts to respond to.\n"
-    "\n"
-    "RULES:\n"
-    "- Do NOT re-answer, re-apologize, or re-explain anything from the history.\n"
-    "- Do NOT re-execute any actions, tool calls, or code changes mentioned below.\n"
-    "- Do NOT reference this history section unless the user explicitly asks about it.\n"
-    "- This history is a COMPRESSED summary, NOT complete context. For any "
-    "finding, number, list, or decision from EARLIER than this session, "
-    "re-fetch from source (workspace docs / transcript / recall) before "
-    "concluding — do NOT answer from this summary alone.\n"
-    "- Wait for the user's NEW message (after this section) and respond ONLY to that."
-)
-
-_TRUNCATION_NOTE = "[Earlier messages truncated to fit token budget]"
-
 
 def _not_shown_line(n: int, noun: str, nouns: str, earlier: bool = True) -> str:
     """The line naming the units of one resume layer that did not fit its budget
@@ -199,31 +179,6 @@ def _format_message(message: dict) -> str | None:
     except Exception:
         logger.warning("Failed to format message: %s", message.get("id", "unknown"), exc_info=True)
         return None
-
-
-def _apply_token_budget(
-    formatted_messages: list[str], token_budget: int
-) -> tuple[list[str], bool]:
-    """Remove oldest messages until total estimated tokens fit within budget."""
-    try:
-        from .context_directory_loader import ContextDirectoryLoader
-
-        messages = list(formatted_messages)
-        was_truncated = False
-
-        token_counts = [ContextDirectoryLoader.estimate_tokens(m) for m in messages]
-        total = sum(token_counts)
-
-        start_idx = 0
-        while total > token_budget and start_idx < len(messages):
-            total -= token_counts[start_idx]
-            start_idx += 1
-            was_truncated = True
-
-        return (messages[start_idx:], was_truncated)
-    except Exception:
-        logger.warning("Token budget estimation failed", exc_info=True)
-        return ([], False)
 
 
 # ─── Checkpoint extraction helpers ───────────────────────────────────
@@ -985,7 +940,7 @@ def _format_recent_turns(
     """
     try:
         filtered = _filter_tool_only_messages(messages)
-        # Drop last assistant message (anti-duplication, same as legacy)
+        # Drop the last assistant message (it is the turn being resumed into)
         if filtered and filtered[-1].get("role") == "assistant":
             filtered = filtered[:-1]
 
@@ -1028,7 +983,7 @@ def _format_recent_turns(
 
 def _compute_resume_budget(
     model_context_window: int, is_channel: bool = False
-) -> tuple[int, int, int]:
+) -> tuple[int, int]:
     """Compute resume context limits scaled to model context window.
 
     Generous budgets — first principle: the resumed agent should feel like
@@ -1037,17 +992,17 @@ def _compute_resume_budget(
     have.  (KD24: "Token saving is NEVER the primary concern.")
 
     Returns:
-        Tuple of ``(token_budget, max_messages, db_fetch_limit)``.
+        Tuple of ``(token_budget, db_fetch_limit)``.
     """
     if is_channel:
-        return (32_000, 50, 120)
+        return (32_000, 120)
 
     if model_context_window >= 500_000:
-        return (150_000, 500, 1000)
+        return (150_000, 1000)
     elif model_context_window >= 200_000:
-        return (60_000, 200, 500)
+        return (60_000, 500)
     else:
-        return (20_000, 80, 200)
+        return (20_000, 200)
 
 
 # Per-layer char-budget shares of the total token budget (run_6d5f60dd).
@@ -1090,49 +1045,6 @@ def _compute_layer_caps(token_budget: int) -> dict[str, int]:
     }
 
 
-# ─── Legacy assembly (kept for backward compat + fallback) ───────────
-
-def _assemble_context(messages: list[str], was_truncated: bool) -> str:
-    """Wrap formatted messages in section header and preamble.
-
-    Kept for backward compatibility with existing tests and callers.
-    """
-    if not messages:
-        return ""
-
-    parts: list[str] = ["## Previous Conversation Context", "", _LEGACY_PREAMBLE]
-    if was_truncated:
-        parts.append("")
-        parts.append(_TRUNCATION_NOTE)
-    for msg in messages:
-        parts.append("")
-        parts.append(msg)
-    return "\n".join(parts)
-
-
-# ─── Legacy raw-history builder (fallback) ───────────────────────────
-
-def _build_legacy_context(raw_messages: list[dict], max_messages: int,
-                          token_budget: int) -> str:
-    """Original raw-history injection — used as fallback."""
-    filtered = _filter_tool_only_messages(raw_messages)
-    if filtered and filtered[-1].get("role") == "assistant":
-        filtered = filtered[:-1]
-    recent = filtered[-max_messages:]
-
-    formatted: list[str] = []
-    for msg in recent:
-        text = _format_message(msg)
-        if text is not None:
-            formatted.append(text)
-
-    if not formatted:
-        return ""
-
-    surviving, was_truncated = _apply_token_budget(formatted, token_budget)
-    return _assemble_context(surviving, was_truncated)
-
-
 # ─── Per-session checkpoint cache ────────────────────────────────────
 # Key: session_id, Value: (msg_count_at_build_time, result_string).
 # Messages are append-only → count change = cache invalid.
@@ -1148,7 +1060,6 @@ _resume_cache: OrderedDict[str, tuple[int, str]] = OrderedDict()
 async def build_resume_context(
     app_session_id: str,
     model_context_window: int = 200_000,
-    max_messages: int | None = None,
     db_fetch_limit: int | None = None,
     token_budget: int | None = None,
     is_channel: bool = False,
@@ -1173,25 +1084,20 @@ async def build_resume_context(
     conclusions → compaction_summary (see ``trim_order``) and named. Only the
     checkpoint is never left out.
 
-    Falls back to legacy raw-history injection if the structured path
-    produces nothing.
-
     Args:
         app_session_id: The stable tab-level session ID to query.
         model_context_window: Model's context window in tokens.
-        max_messages: Max messages for legacy fallback path.
         db_fetch_limit: Messages to fetch from DB.
-        token_budget: Token budget for legacy fallback path.
+        token_budget: Token budget of the whole block.
         is_channel: Channel session (tighter budget).
 
     Returns:
         Formatted context string, or ``""`` on error/no messages.
     """
-    auto_budget, auto_max, auto_fetch = _compute_resume_budget(
+    auto_budget, auto_fetch = _compute_resume_budget(
         model_context_window, is_channel=is_channel
     )
     token_budget = token_budget if token_budget is not None else auto_budget
-    max_messages = max_messages if max_messages is not None else auto_max
     db_fetch_limit = db_fetch_limit if db_fetch_limit is not None else auto_fetch
     if app_session_id is None:
         return ""
@@ -1349,21 +1255,8 @@ async def build_resume_context(
             )
             return result
 
-        # ── Fallback: legacy raw-history injection ────────────────
-        logger.info("Structured resume empty — falling back to legacy "
-                    "raw-history injection")
-        result = _build_legacy_context(raw_messages, max_messages, token_budget)
-        if result:
-            _resume_cache[app_session_id] = (cache_key, result)
-            if len(_resume_cache) > _RESUME_CACHE_MAX:
-                _resume_cache.popitem(last=False)  # evict oldest
-            logger.info(
-                "Resume context built (legacy fallback): ~%d tokens",
-                len(result) // 4,
-            )
-        else:
-            logger.info("Resume context skipped: no injectable messages")
-        return result
+        logger.info("Resume context skipped: no injectable messages")
+        return ""
 
     except Exception:
         # fail-LOUD (ERROR, not WARNING) + fail-SOFT (still return "" so the

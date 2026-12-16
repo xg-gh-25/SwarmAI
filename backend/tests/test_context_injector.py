@@ -5,8 +5,6 @@ Covers:
 - _summarize_tool_blocks: tool_use extraction
 - _format_message: text-only, tool-only, mixed, empty
 - _filter_tool_only_messages: filtering logic
-- _apply_token_budget: oldest whole messages dropped, edge cases
-- _assemble_context: header, preamble, truncation note
 """
 
 from tests._tool_markup import tc
@@ -23,8 +21,6 @@ from core.context_injector import (
     _format_message,
     _extract_text_from_content,
     _filter_tool_only_messages,
-    _apply_token_budget,
-    _assemble_context,
     _find_last_user_text,
     _extract_assistant_conclusions,
     _extract_user_directives,
@@ -41,44 +37,39 @@ from core.context_injector import (
 
 class TestComputeResumeBudget:
     def test_1m_model_gets_generous_budget(self):
-        budget, max_msgs, fetch = _compute_resume_budget(1_000_000)
+        budget, fetch = _compute_resume_budget(1_000_000)
         assert budget == 150_000
-        assert max_msgs == 500
         assert fetch == 1000
 
     def test_500k_model_gets_generous_budget(self):
-        budget, max_msgs, fetch = _compute_resume_budget(500_000)
+        budget, fetch = _compute_resume_budget(500_000)
         assert budget == 150_000
 
     def test_200k_model_gets_medium_budget(self):
-        budget, max_msgs, fetch = _compute_resume_budget(200_000)
+        budget, fetch = _compute_resume_budget(200_000)
         assert budget == 60_000
-        assert max_msgs == 200
         assert fetch == 500
 
     def test_128k_model_gets_small_budget(self):
-        budget, max_msgs, fetch = _compute_resume_budget(128_000)
+        budget, fetch = _compute_resume_budget(128_000)
         assert budget == 20_000
-        assert max_msgs == 80
         assert fetch == 200
 
     def test_small_model_conservative(self):
-        budget, max_msgs, fetch = _compute_resume_budget(32_000)
+        budget, fetch = _compute_resume_budget(32_000)
         assert budget == 20_000
 
     def test_channel_gets_fixed_budget_regardless_of_model(self):
-        """Channel sessions use a fixed 32K/50 budget even on 1M models."""
-        budget, max_msgs, fetch = _compute_resume_budget(1_000_000, is_channel=True)
+        """Channel sessions use a fixed 32K budget even on 1M models."""
+        budget, fetch = _compute_resume_budget(1_000_000, is_channel=True)
         assert budget == 32_000
-        assert max_msgs == 50
         assert fetch == 120
 
     def test_channel_overrides_all_tiers(self):
         """Channel budget is the same for all model sizes."""
         for window in (32_000, 200_000, 500_000, 1_000_000):
-            budget, max_msgs, fetch = _compute_resume_budget(window, is_channel=True)
+            budget, fetch = _compute_resume_budget(window, is_channel=True)
             assert budget == 32_000
-            assert max_msgs == 50
 
 
 # ── _compute_layer_caps (elastic budget-driven caps) ──────────────────
@@ -346,67 +337,6 @@ class TestFilterToolOnlyMessages:
     def test_removes_non_list_content(self):
         messages = [{"content": "string"}]
         assert len(_filter_tool_only_messages(messages)) == 0
-
-
-# ── _apply_token_budget ────────────────────────────────────────────
-
-
-class TestApplyTokenBudget:
-    def test_within_budget_no_truncation(self):
-        messages = ["short msg"]
-        result, truncated = _apply_token_budget(messages, 10000)
-        assert result == ["short msg"]
-        assert truncated is False
-
-    def test_over_budget_truncates_oldest(self):
-        # Each message ~10 tokens. Budget allows ~2.
-        messages = ["a " * 20, "b " * 20, "c " * 20]
-        result, truncated = _apply_token_budget(messages, 30)
-        assert truncated is True
-        # Newest messages survive
-        assert len(result) < len(messages)
-        if result:
-            assert result[-1] == messages[-1]
-
-    def test_empty_input(self):
-        result, truncated = _apply_token_budget([], 1000)
-        assert result == []
-        assert truncated is False
-
-    def test_zero_budget_truncates_all(self):
-        messages = ["hello world"]
-        result, truncated = _apply_token_budget(messages, 0)
-        assert result == []
-        assert truncated is True
-
-    def test_does_not_mutate_input(self):
-        original = ["msg1", "msg2", "msg3"]
-        copy = list(original)
-        _apply_token_budget(original, 1)
-        # Original list passed in should not be mutated
-        assert original == copy
-
-
-# ── _assemble_context ──────────────────────────────────────────────
-
-
-class TestAssembleContext:
-    def test_empty_messages_returns_empty(self):
-        assert _assemble_context([], False) == ""
-
-    def test_includes_header_and_preamble(self):
-        result = _assemble_context(["User: hello"], False)
-        assert "## Previous Conversation Context" in result
-        assert "READ-ONLY history" in result
-        assert "User: hello" in result
-
-    def test_truncation_note_when_truncated(self):
-        result = _assemble_context(["User: hello"], True)
-        assert "truncated" in result.lower()
-
-    def test_no_truncation_note_when_not_truncated(self):
-        result = _assemble_context(["User: hello"], False)
-        assert "truncated to fit" not in result
 
 
 # ── _find_last_user_text ──────────────────────────────
@@ -840,7 +770,7 @@ class TestBuildResumeContextElastic:
         a small budget — by whole units left out and named, never a cut."""
         huge = _mk_session(80, answer_chars=4000)
         out = _run_resume(huge, model_context_window=128_000)
-        budget, _, _ = _compute_resume_budget(128_000)
+        budget, _ = _compute_resume_budget(128_000)
         assert len(out) <= budget * 4, (
             f"output {len(out)} exceeds budget {budget * 4}"
         )
@@ -944,7 +874,8 @@ class TestEnrichmentFailureGivesNoContext:
                               model_context_window=1_000_000)
         assert out == ""
 
-    def test_an_empty_structured_build_still_uses_raw_history(self):
+    def test_an_empty_structured_build_gives_no_context(self):
+        """No raw-history stand-in: the legacy builder is gone."""
         import core.context_injector as ci
         with patch.object(ci, "_build_checkpoint", return_value=""), \
              patch.object(ci, "_format_recent_turns", return_value=""), \
@@ -952,11 +883,11 @@ class TestEnrichmentFailureGivesNoContext:
              patch.object(ci, "_extract_key_tool_results", return_value=""):
             out = _run_resume(_mk_session(4, answer_chars=50),
                               model_context_window=1_000_000)
-        assert "## Previous Conversation Context" in out
+        assert out == ""
 
 
 class TestCheckpointPreambleCompletenessCaveat:
-    """Regression: both resume preambles in context_injector must declare the
+    """Regression: the resume preamble in context_injector must declare the
     summary is COMPRESSED (not complete) and instruct re-fetching earlier-than-
     session facts from source. C050/C051 family (3rd recurrence)."""
 
@@ -964,12 +895,6 @@ class TestCheckpointPreambleCompletenessCaveat:
         from core.context_injector import _CHECKPOINT_PREAMBLE
         low = _CHECKPOINT_PREAMBLE.lower()
         assert "compressed summary" in low, "checkpoint preamble must declare compressed"
-        assert "re-fetch" in low, "must instruct re-fetching from source"
-
-    def test_legacy_preamble_has_completeness_caveat(self):
-        from core.context_injector import _LEGACY_PREAMBLE
-        low = _LEGACY_PREAMBLE.lower()
-        assert "compressed summary" in low, "legacy preamble must declare compressed"
         assert "re-fetch" in low, "must instruct re-fetching from source"
 
     def test_checkpoint_preamble_keeps_anti_reexecution_rule(self):
