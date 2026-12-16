@@ -307,7 +307,6 @@ class TestLifecycleManagerCircuitBreaker:
         # consults the verdict before force_unstick. This test asserts the kill
         # DOES fire (a genuine stall to recover) → verdict 'wedged'.
         unit.pid = 99999
-        unit.TOOL_FREE_HARD_CEILING_S = 1800.0
         unit._tool_free_hang_verdict = AsyncMock(return_value="wedged")
 
         router = MagicMock()

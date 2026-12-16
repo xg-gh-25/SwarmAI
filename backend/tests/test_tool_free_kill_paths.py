@@ -3,8 +3,7 @@
 _pid_watchdog output-liveness backstop must gate a kill on _tool_free_hang_verdict.
 
 - AC5: _pid_watchdog backstop does NOT force-kill a CPU-busy ('working') tool-free
-       turn; DOES force-kill a 'wedged' one; DOES force-kill past the hard ceiling
-       regardless of CPU.
+       turn however long it is silent (no ceiling); DOES force-kill a 'wedged' one.
 - AC9: SDK-internal guard — a fresh __anext__ after a prior wait_for-cancelled
        __anext__ on an anyio memory stream fed by a DETACHED task yields the next
        message intact (no buffer corruption). Locks the architecture fact the
@@ -42,7 +41,6 @@ def _make_unit(session_id: str = "tf-kill", pid: int | None = 777) -> SessionUni
     unit._tool_hang_interrupted = False
     unit._tool_hang_interrupt_at = None
     unit._tool_hang_episodes = 0
-    unit._tool_free_extensions = 0
     unit._consecutive_unstick_timeouts = 0
     unit._pid_watchdog_task = None
     unit._PID_WATCHDOG_INTERVAL = 0.02
@@ -127,25 +125,24 @@ async def test_watchdog_kills_when_wedged():
 
 
 @pytest.mark.asyncio
-async def test_watchdog_kills_past_hard_ceiling_regardless_of_cpu():
-    """AC4/AC5: silence past TOOL_FREE_HARD_CEILING_S → kill even if CPU-busy
-    (a busy-loop that pegs CPU forever is never 'wedged' — ceiling is the bound)."""
+async def test_watchdog_spares_a_cpu_busy_silence_however_long():
+    """No ceiling (decisions 2026-12-16 §4, D4-16): a silence far past the old 30
+    minutes is still probed, and a CPU-busy process is not killed."""
     unit = _make_unit(pid=779)
-    # silence beyond the hard ceiling
-    unit._last_event_time = time.time() - (unit.TOOL_FREE_HARD_CEILING_S + 100)
+    unit._last_event_time = time.time() - 20_000
     verdict_spy = AsyncMock(return_value="working")
     with patch("os.kill", return_value=None), \
          patch.object(unit, "_tool_free_hang_verdict", verdict_spy):
         task = asyncio.create_task(unit._pid_watchdog_loop(779))
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.15)
+        task.cancel()
         try:
-            await asyncio.wait_for(task, timeout=1.0)
-        except (asyncio.CancelledError, asyncio.TimeoutError):
-            task.cancel()
-    # past the ceiling, the verdict is not even consulted — kill outright
-    verdict_spy.assert_not_called()
-    unit._force_kill.assert_called()
-    assert unit.state == SessionState.DEAD
+            await task
+        except asyncio.CancelledError:
+            pass
+    verdict_spy.assert_awaited()
+    unit._force_kill.assert_not_called()
+    assert unit.state == SessionState.STREAMING
 
 
 # ── AC9: SDK detached-reader guard ──────────────────────────────────────

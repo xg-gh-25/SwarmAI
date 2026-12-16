@@ -228,7 +228,6 @@ async def test_t24_a_steer_never_read_recycles_and_finishes_the_held_result():
     env = _Env()
     p = env.orch._parent
     p._compute_init_timeout = lambda: 0.3
-    p.TOOL_FREE_HARD_CEILING_S, p.TOOL_FREE_MAX_EXTENSIONS, p._tool_free_extensions = 600, 3, 0
     p.pid = None                                            # no process to CPU-probe
     recycled = []
 
@@ -334,7 +333,6 @@ async def test_an_abandoned_round_whose_steer_is_never_read_ends_as_abandoned_no
     env = _Env()
     p = env.orch._parent
     p._compute_init_timeout = lambda: 0.3
-    p.TOOL_FREE_HARD_CEILING_S, p.TOOL_FREE_MAX_EXTENSIONS, p._tool_free_extensions = 600, 3, 0
     p.pid = None
     recycled = []
 

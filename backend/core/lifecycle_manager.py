@@ -714,12 +714,8 @@ class LifecycleManager:
                         unit, "RESUME_WEDGED_STRIKE_THRESHOLD", 2,
                     )
                     pid = getattr(unit, "pid", None)
-                    ceiling = getattr(unit, "TOOL_FREE_HARD_CEILING_S", None)
                     verdict_fn = getattr(unit, "_tool_free_hang_verdict", None)
-                    if (
-                        min_stall < stall <= effective_timeout
-                        and pid and verdict_fn and ceiling and stall <= ceiling
-                    ):
+                    if min_stall < stall <= effective_timeout and pid and verdict_fn:
                         verdict = await verdict_fn(pid)
                         # Post-await state re-check (mirrors the post-timeout gate
                         # at ~:802): the ~SAMPLES×INTERVAL await can race a
@@ -782,8 +778,9 @@ class LifecycleManager:
                 # the split-brain the fix closed: a CPU-BUSY slow turn that the
                 # orchestrator + watchdog now SPARE would still be force-unstuck
                 # here on pure wall-clock stall. Spare ONLY a provably-working
-                # process; 'wedged'/'unknown'/past-ceiling fall through to the
-                # kill (this loop, like the watchdog backstop, is a last resort —
+                # process (however long it is silent: no ceiling, D4-16);
+                # 'wedged'/'unknown' fall through to the kill (this loop, like the
+                # watchdog backstop, is a last resort —
                 # an unmeasurable process must not be spared). The open-tool case
                 # already `continue`d above, so this only judges pure-API hangs.
                 # Cost note (adversarial MEDIUM, run_dcd668a6): the verdict awaits
@@ -797,9 +794,8 @@ class LifecycleManager:
                 # self-heals next cycle. So a collect-then-asyncio.gather rewrite is
                 # deliberately NOT done (P9: not worth the complexity for a rare edge).
                 pid = getattr(unit, "pid", None)
-                ceiling = getattr(unit, "TOOL_FREE_HARD_CEILING_S", None)
                 verdict_fn = getattr(unit, "_tool_free_hang_verdict", None)
-                if pid and verdict_fn and ceiling and stall <= ceiling:
+                if pid and verdict_fn:
                     verdict = await verdict_fn(pid)
                     # Post-await state re-check (mirrors the watchdog Gate-2 fix):
                     # the ~SAMPLES×INTERVAL verdict await can race a transition to

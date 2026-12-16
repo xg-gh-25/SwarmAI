@@ -8,7 +8,7 @@ be force-unstuck here on pure wall-clock stall.
 - A genuinely wedged ('wedged') stall → force-unstuck as before.
 - 'unknown' (unmeasurable) → force-unstuck (last-resort, don't spare).
 - state left STREAMING during the verdict await → NOT force-unstuck.
-- stall past the hard ceiling → force-unstuck regardless of CPU.
+- a CPU-busy stall is spared however long it lasts (no ceiling).
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from core.lifecycle_manager import LifecycleManager
 from core.session_unit import SessionState
 
 
-def _streaming_unit(verdict: str, stall: float = 400.0, ceiling: float = 1800.0):
+def _streaming_unit(verdict: str, stall: float = 400.0):
     unit = MagicMock()
     unit.session_id = "lc-tf"
     unit.state = SessionState.STREAMING
@@ -33,7 +33,6 @@ def _streaming_unit(verdict: str, stall: float = 400.0, ceiling: float = 1800.0)
     unit._consecutive_unstick_timeouts = 0
     unit._UNSTICK_CIRCUIT_BREAKER_THRESHOLD = 2
     unit.pid = 555
-    unit.TOOL_FREE_HARD_CEILING_S = ceiling
     unit._compute_message_timeout = lambda: 300.0
     unit._tool_free_hang_verdict = AsyncMock(return_value=verdict)
     unit.force_unstick_streaming = AsyncMock()
@@ -86,10 +85,10 @@ async def test_lifecycle_skips_if_state_left_streaming_during_verdict():
 
 
 @pytest.mark.asyncio
-async def test_lifecycle_kills_past_hard_ceiling_regardless_of_cpu():
-    """Stall past TOOL_FREE_HARD_CEILING_S → force-unstick even if CPU-busy
-    (busy-loop bound); the verdict is not even consulted."""
-    unit = _streaming_unit(verdict="working", stall=2000.0, ceiling=1800.0)
+async def test_lifecycle_spares_a_cpu_busy_stall_however_long():
+    """No ceiling: a stall far past the old 30 minutes is still probed and spared
+    while the process is CPU-busy (decisions 2026-12-16 §4, D4-16)."""
+    unit = _streaming_unit(verdict="working", stall=20_000.0)
     await _mgr(unit)._check_streaming_timeout()
-    unit._tool_free_hang_verdict.assert_not_awaited()
-    unit.force_unstick_streaming.assert_awaited_once()
+    unit._tool_free_hang_verdict.assert_awaited()
+    unit.force_unstick_streaming.assert_not_called()

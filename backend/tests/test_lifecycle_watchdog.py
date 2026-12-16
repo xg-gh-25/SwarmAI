@@ -526,7 +526,6 @@ def _make_streaming_unit(
     # force-unstick must still fire. Tests exercising the CPU-busy spare path
     # override this to 'working'.
     from unittest.mock import AsyncMock as _AM
-    unit.TOOL_FREE_HARD_CEILING_S = 1800.0
     unit._tool_free_hang_verdict = _AM(return_value="wedged")
     # ② zero-token hang guard (run_22393305): the resume-branch EARLY wedged
     # consult requires TWO consecutive wedged verdicts (across ~60s loop ticks)

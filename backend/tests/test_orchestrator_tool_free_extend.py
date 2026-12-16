@@ -6,8 +6,8 @@ wait_for timer, NOT the watchdog). The test makes the SDK read time out once,
 then — depending on the CPU verdict — the loop must either EXTEND (loop again,
 consume the next message) or RAISE (kill as today).
 
-- AC1: verdict 'working' at the timeout mark → NO RuntimeError, extension
-       counter bumped, the next real message is consumed.
+- AC1: verdict 'working' at the timeout mark → NO RuntimeError, the next real
+       message is consumed; no count of extensions and no ceiling bound it.
 - AC2: verdict 'wedged' → RuntimeError raised (kill path preserved).
 - AC6: is_first_message (INIT) path is covered too — extension applies at init.
 - AC7: verdict 'unknown' → RuntimeError raised (fail-safe).
@@ -64,7 +64,6 @@ def _make_orchestrator(verdict: str, timeout_s: float = 0.05):
     parent._streaming_start_time = time.time()
     parent._last_event_time = time.time()
     parent._last_known_context_tokens = 0
-    parent._tool_free_extensions = 0
     parent._open_tool_uses = {}
     parent._active_agent_tools = set()
     parent._auto_surfaced_run_ids_set = set()
@@ -91,9 +90,6 @@ def _make_orchestrator(verdict: str, timeout_s: float = 0.05):
     wrapper = MagicMock()
     wrapper.pid = 999
     parent._wrapper = wrapper
-    # constants (class-level, but set explicitly for clarity)
-    parent.TOOL_FREE_MAX_EXTENSIONS = 4
-    parent.TOOL_FREE_HARD_CEILING_S = 1800.0
     parent._tool_free_hang_verdict = AsyncMock(return_value=verdict)
 
     result_msg = ResultMessage(
@@ -119,14 +115,12 @@ async def _drain(orch):
 
 @pytest.mark.asyncio
 async def test_ac1_working_verdict_extends_not_raises():
-    """AC1: CPU-busy at the timeout mark → extend (no raise), counter bumped,
-    next message consumed."""
+    """AC1: CPU-busy at the timeout mark → extend (no raise), next message consumed."""
     orch, parent = _make_orchestrator(verdict="working")
     # Must NOT raise RuntimeError (the kill path). Reaching the 2nd read (the
     # _ExtendedMarker) proves the loop extended instead of killing.
     with pytest.raises(_ExtendedMarker):
         await _drain(orch)
-    assert parent._tool_free_extensions == 1, "extension counter must bump once"
     parent._tool_free_hang_verdict.assert_awaited()
 
 
@@ -136,7 +130,6 @@ async def test_ac2_wedged_verdict_raises():
     orch, parent = _make_orchestrator(verdict="wedged")
     with pytest.raises(RuntimeError, match="Streaming timeout"):
         await _drain(orch)
-    assert parent._tool_free_extensions == 0
 
 
 @pytest.mark.asyncio
@@ -145,7 +138,6 @@ async def test_ac7_unknown_verdict_raises_failsafe():
     orch, parent = _make_orchestrator(verdict="unknown")
     with pytest.raises(RuntimeError, match="Streaming timeout"):
         await _drain(orch)
-    assert parent._tool_free_extensions == 0
 
 
 @pytest.mark.asyncio
@@ -157,12 +149,12 @@ async def test_ac6_init_path_extends_too():
     # FIRST read times out on the init path → must extend, not raise.
     with pytest.raises(_ExtendedMarker):
         await _drain(orch)
-    assert parent._tool_free_extensions == 1
+    parent._tool_free_hang_verdict.assert_awaited()
 
 
 # ── 2026-10-18 offline-dive follow-ups ────────────────────────────────────
 # - an OPEN tool defers the timeout to the tool-aware hang tier (no kill);
-# - the tool-free hard ceiling is measured from the last SDK event, not turn start;
+# - a CPU-busy silence is extended however often and however long (no count, no ceiling);
 # - a prompt on the board surfaces at once (no queue, no rescue);
 # - the stream task's OWN cancellation propagates and ends its read.
 
@@ -214,11 +206,11 @@ async def test_open_tool_does_not_defer_when_hang_tier_cannot_act(case):
 
 
 @pytest.mark.asyncio
-async def test_extension_does_not_reset_silence_ceiling():
-    """M1: the ceiling counts the SDK silence; an extension (which resets
-    _last_event_time for the watchdog) must not restart that clock."""
-    orch, parent = _make_orchestrator(verdict="working", timeout_s=0.2)
-    parent.TOOL_FREE_HARD_CEILING_S = 0.3  # 1st timeout (~0.2s) extends, 2nd (~0.4s) must not
+async def test_a_cpu_busy_silence_is_extended_however_often():
+    """No count of extensions: six 'working' verdicts in a row (the old limit was
+    four) all extend; the first 'wedged' one ends the turn."""
+    orch, parent = _make_orchestrator(verdict="working", timeout_s=0.02)
+    parent._tool_free_hang_verdict = AsyncMock(side_effect=["working"] * 6 + ["wedged"])
 
     class _AlwaysSilent:
         def __aiter__(self):
@@ -230,20 +222,17 @@ async def test_extension_does_not_reset_silence_ceiling():
     parent._client.receive_response = lambda: _AlwaysSilent()
     with pytest.raises(RuntimeError, match="Streaming timeout"):
         await _drain(orch)
-    # Old behaviour (ceiling from _last_event_time, reset by each extension)
-    # extended all TOOL_FREE_MAX_EXTENSIONS times.
-    assert parent._tool_free_extensions == 1
+    assert parent._tool_free_hang_verdict.await_count == 7
 
 
 @pytest.mark.asyncio
-async def test_ceiling_counts_silence_not_turn_age():
+async def test_an_old_turn_is_still_probed():
     orch, parent = _make_orchestrator(verdict="working")
-    parent._streaming_start_time = time.time() - 5000  # turn far past 1800s ceiling
+    parent._streaming_start_time = time.time() - 5000  # a turn far past the old 1800s ceiling
     parent._last_event_time = time.time()              # but it was progressing
     with pytest.raises(_ExtendedMarker):
         await _drain(orch)
     parent._tool_free_hang_verdict.assert_awaited()
-    assert parent._tool_free_extensions == 1
 
 
 def _publish_live(pm, session_id, rid, command="x"):

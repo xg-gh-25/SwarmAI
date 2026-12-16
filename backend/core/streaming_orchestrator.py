@@ -1663,12 +1663,6 @@ class StreamingOrchestrator:
         # writes (sub-agent/skill/CLI/hook — SDK-sidechain-filtered) are not surfaced
         # live; a v1 run's landed change shows in its summary card (pipeline_stage_events).
 
-        # Start of the current SDK silence: the last REAL SDK message (seeded
-        # from the unit's clock). Unlike _last_event_time, a CPU-gated
-        # extension does not move it, so TOOL_FREE_HARD_CEILING_S stays a
-        # true cap on one silence.
-        _silence_since: Optional[float] = getattr(self._parent, "_last_event_time", None)
-
         while True:
             current_timeout = INIT_TIMEOUT if is_first_message else MESSAGE_TIMEOUT
             # Own deadline for this message instead of wait_for: a timeout must
@@ -1901,32 +1895,17 @@ class StreamingOrchestrator:
                     )
                     continue  # same pending read, new deadline
                 _pid = _parent.pid
-                # Ceiling measured from the last SDK event (the SILENCE), not from
-                # turn start: a long turn that was progressing until now must get
-                # the same CPU probe as a short one (the 600s timeout at 19:05 on
-                # 2026-10-17 skipped the probe because the TURN was 31 min old).
-                # _silence_since moves only on a REAL SDK message — an extension
-                # resets _last_event_time (for the watchdog) but must not reset
-                # this clock, or the ceiling could never be reached.
-                _since = _silence_since or _parent._streaming_start_time
-                _elapsed = (awake_time() - _since) if _since else 0.0
-                _ceiling = _parent.TOOL_FREE_HARD_CEILING_S
-                if (
-                    _pid
-                    and _parent._tool_free_extensions < _parent.TOOL_FREE_MAX_EXTENSIONS
-                    and _elapsed < _ceiling
-                ):
+                # A CPU-busy process is working, however long it is silent: only a
+                # provable no-progress hang ends the turn (decisions 2026-12-16 §4,
+                # D4-16; slow is normal, P4). No count of extensions, no ceiling.
+                if _pid:
                     verdict = await _parent._tool_free_hang_verdict(_pid)
                     if verdict == "working":
-                        _parent._tool_free_extensions += 1
                         logger.warning(
                             "session_unit.%s_timeout_extended session_id=%s — "
                             "no SDK message for %.0fs but subprocess CPU-busy "
-                            "(extension %d/%d, elapsed=%.0fs/%.0fs) — extending, "
-                            "NOT killing",
+                            "— extending, NOT killing",
                             phase, _parent.session_id, current_timeout,
-                            _parent._tool_free_extensions,
-                            _parent.TOOL_FREE_MAX_EXTENSIONS, _elapsed, _ceiling,
                         )
                         # Reset the liveness clocks so the watchdog backstop
                         # doesn't immediately kill on the same stale silence.
@@ -1975,7 +1954,6 @@ class StreamingOrchestrator:
             # or a single long tool call could trip the 90s hang detector and
             # trigger a spurious self-heal mid-response.
             self._parent._last_event_time = awake_time()
-            _silence_since = self._parent._last_event_time
             self._parent._health_sensor.record_activity()
             _progress.on_event(self._parent._last_event_time)
 

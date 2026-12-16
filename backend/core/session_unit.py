@@ -1022,10 +1022,6 @@ class SessionUnit:
         # by the send() success path) so repeated wedged-tool episodes actually
         # accumulate toward a hard-error escalation (AC4).
         self._tool_hang_episodes: int = 0
-        # Tool-FREE deadline extensions used THIS attempt (run_dcd668a6). Reset
-        # per STREAMING entry — bounds total extension per attempt; across
-        # retries the upstream retry cap bounds it. See TOOL_FREE_* constants.
-        self._tool_free_extensions: int = 0
 
         # ── Proactive RSS restart cooldown ────────────────────────
         # Monotonic timestamp of last proactive compact→kill cycle.
@@ -1814,8 +1810,6 @@ class SessionUnit:
             # Fresh tool-hang episode for this turn (run_fb6e94a9).
             self._tool_hang_interrupted = False
             self._tool_hang_interrupt_at = None
-            # Fresh tool-free extension budget for this attempt (run_dcd668a6).
-            self._tool_free_extensions = 0
             # Start PID watchdog for out-of-band death detection
             self._start_pid_watchdog()
 
@@ -2057,43 +2051,40 @@ class SessionUnit:
                             # consult the SAME liveness authority, or gating only
                             # one leaves a split-brain door open (a CPU-busy turn
                             # the orchestrator spared would still be killed here).
-                            # Spare ONLY a PROVABLY-working process; kill on
-                            # WEDGED and UNKNOWN alike, or if past the absolute
-                            # per-attempt hard ceiling (a busy-loop that pegs CPU
-                            # forever is never 'wedged' — the ceiling is its
-                            # last-resort bound). UNKNOWN kills here because this
+                            # Spare ONLY a PROVABLY-working process (however long
+                            # it is silent: no ceiling, D4-16); kill on WEDGED and
+                            # UNKNOWN alike. UNKNOWN kills here because this
                             # backstop is the last resort (the native read the
                             # orchestrator wait_for cannot cancel) — an
                             # unmeasurable process must not be spared.
-                            if silence <= self.TOOL_FREE_HARD_CEILING_S:
-                                verdict = await self._tool_free_hang_verdict(pid)
-                                # Post-await state re-check (Gate-2 CRITICAL):
-                                # the verdict await lasts ~SAMPLES×INTERVAL. During
-                                # it the orchestrator (a SEPARATE task) can move the
-                                # session STREAMING → WAITING_INPUT (a permission /
-                                # ask_user_question arrived) or → IDLE/DEAD (turn
-                                # ended). The pre-verdict STREAMING guard is stale
-                                # by now; killing here would destroy a session
-                                # legitimately waiting for user input. If we are no
-                                # longer STREAMING, this backstop has nothing to do.
-                                if self.state != SessionState.STREAMING:
-                                    continue
-                                # Spare ONLY a PROVABLY-working process. 'wedged'
-                                # AND 'unknown' both fall through to the kill —
-                                # this backstop is the last resort (the native
-                                # read the orchestrator wait_for can't cancel), so
-                                # an unmeasurable process must not be spared here.
-                                # This also keeps the two tool-free paths
-                                # symmetric: the orchestrator likewise only
-                                # EXTENDS on 'working' and raises otherwise.
-                                if verdict == "working":
-                                    logger.warning(
-                                        "session_unit.output_liveness_working "
-                                        "session_id=%s pid=%d silence=%.0fs "
-                                        "— subprocess CPU-busy, NOT killing",
-                                        self.session_id, pid, silence,
-                                    )
-                                    continue
+                            verdict = await self._tool_free_hang_verdict(pid)
+                            # Post-await state re-check (Gate-2 CRITICAL):
+                            # the verdict await lasts ~SAMPLES×INTERVAL. During
+                            # it the orchestrator (a SEPARATE task) can move the
+                            # session STREAMING → WAITING_INPUT (a permission /
+                            # ask_user_question arrived) or → IDLE/DEAD (turn
+                            # ended). The pre-verdict STREAMING guard is stale
+                            # by now; killing here would destroy a session
+                            # legitimately waiting for user input. If we are no
+                            # longer STREAMING, this backstop has nothing to do.
+                            if self.state != SessionState.STREAMING:
+                                continue
+                            # Spare ONLY a PROVABLY-working process. 'wedged'
+                            # AND 'unknown' both fall through to the kill —
+                            # this backstop is the last resort (the native
+                            # read the orchestrator wait_for can't cancel), so
+                            # an unmeasurable process must not be spared here.
+                            # This also keeps the two tool-free paths
+                            # symmetric: the orchestrator likewise only
+                            # EXTENDS on 'working' and raises otherwise.
+                            if verdict == "working":
+                                logger.warning(
+                                    "session_unit.output_liveness_working "
+                                    "session_id=%s pid=%d silence=%.0fs "
+                                    "— subprocess CPU-busy, NOT killing",
+                                    self.session_id, pid, silence,
+                                )
+                                continue
                             logger.error(
                                 "session_unit.output_liveness_timeout "
                                 "session_id=%s pid=%d silence=%.0fs "
@@ -2165,14 +2156,8 @@ class SessionUnit:
     # (not single) so a transient CPU dip during slow streaming is not mistaken
     # for a wedge. Reuses CPU_PROBE_INTERVAL_S + CPU_LIVE_EPSILON above.
     TOOL_FREE_VERDICT_SAMPLES: int = 3    # consecutive ~0-CPU windows => wedged
-    TOOL_FREE_MAX_EXTENSIONS: int = 4     # bounded deadline extensions per attempt
-    # Absolute per-ATTEMPT ceiling: a tool-free turn silent this long is
-    # force-killed REGARDLESS of CPU (a busy-loop that pegs CPU forever would
-    # never be flagged 'wedged'). Per-STREAMING-entry (reset each attempt);
-    # total across retries is separately bounded by retry_manager
-    # MAX_RETRY_ATTEMPTS. Generous (> longest
-    # legit tool-free inference) so genuine long thinking is not killed.
-    TOOL_FREE_HARD_CEILING_S: float = 1800.0  # 30 min
+    # No count of extensions and no ceiling: a CPU-busy process is working however
+    # long it is silent (decisions 2026-12-16 §4, D4-16); the person stops it.
 
     # ── Tool-hang helpers (run_fb6e94a9) ─────────────────────────
 

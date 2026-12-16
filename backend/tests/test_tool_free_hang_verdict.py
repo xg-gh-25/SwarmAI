@@ -42,7 +42,6 @@ def _make_unit(session_id: str = "tf-session", pid: int | None = 4242) -> Sessio
     unit._streaming_start_time = time.time()
     unit._last_event_time = time.time()
     unit._last_known_context_tokens = 0
-    unit._tool_free_extensions = 0
     unit.last_used = time.time()
     # class-level constants are inherited via __new__; keep sampling fast in tests
     unit.TOOL_FREE_VERDICT_SAMPLES = 3
