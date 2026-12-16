@@ -590,8 +590,6 @@
       "disabled": "已禁用",
       "lastBackup": "上次备份",
       "never": "从未",
-      "schedule": "计划",
-      "dailyLabel": "每天 3:00",
       "repository": "仓库",
       "notConfigured": "未配置",
       "backupNow": "立即备份",

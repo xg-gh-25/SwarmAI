@@ -982,7 +982,6 @@ class BackupConfigBody(BaseModel):
     """Request body for backup configuration."""
     repo_url: Optional[str] = None
     token: Optional[str] = None
-    schedule: Optional[str] = None
 
 
 def _get_backup_manager():
@@ -1018,20 +1017,16 @@ async def run_backup() -> dict:
 
 @router.get("/backup/status")
 async def backup_status() -> dict:
-    """Return current backup status: last_backup, repo_url, schedule, enabled."""
+    """Return current backup status: last_backup, repo_url, enabled."""
     mgr = _get_backup_manager()
     return mgr.get_status()
 
 
 @router.put("/backup/config", dependencies=[Depends(person_only("changing the backup settings"))])
 async def backup_config(body: BackupConfigBody) -> dict:
-    """Update backup configuration: repo_url, token, schedule."""
+    """Update backup configuration: repo_url, token."""
     mgr = _get_backup_manager()
-    return mgr.configure(
-        repo_url=body.repo_url,
-        token=body.token,
-        schedule=body.schedule,
-    )
+    return mgr.configure(repo_url=body.repo_url, token=body.token)
 
 
 class RestoreBody(BaseModel):

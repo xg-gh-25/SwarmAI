@@ -267,7 +267,7 @@ export const systemService = {
 
   // ── Workspace Backup & Sync ──
 
-  /** Get backup status: last_backup, repo_url, schedule, enabled. */
+  /** Get backup status: last_backup, repo_url, enabled. */
   async getBackupStatus(): Promise<BackupStatus> {
     const response = await api.get<Record<string, unknown>>('/system/backup/status');
     return deepSnakeToCamel(response.data) as BackupStatus;
@@ -279,12 +279,11 @@ export const systemService = {
     return deepSnakeToCamel(response.data) as BackupResult;
   },
 
-  /** Update backup config: repo_url, token, schedule. */
-  async updateBackupConfig(config: { repoUrl?: string; token?: string; schedule?: string }): Promise<void> {
+  /** Update backup config: repo_url, token. */
+  async updateBackupConfig(config: { repoUrl?: string; token?: string }): Promise<void> {
     await api.put('/system/backup/config', {
       repo_url: config.repoUrl,
       token: config.token,
-      schedule: config.schedule,
     });
   },
 
@@ -410,7 +409,6 @@ export const systemService = {
 export interface BackupStatus {
   lastBackup: string | null;
   repoUrl: string | null;
-  schedule: string;
   enabled: boolean;
 }
 

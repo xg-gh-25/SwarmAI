@@ -114,8 +114,8 @@ describe('backupToast key-completeness (en + zh aligned)', () => {
   // UI/interaction keys BackupTab consumes (static labels + catch-block errors).
   const uiKeys = [
     'settings.backup.title', 'settings.backup.active', 'settings.backup.disabled',
-    'settings.backup.lastBackup', 'settings.backup.never', 'settings.backup.schedule',
-    'settings.backup.dailyLabel', 'settings.backup.repository', 'settings.backup.notConfigured',
+    'settings.backup.lastBackup', 'settings.backup.never',
+    'settings.backup.repository', 'settings.backup.notConfigured',
     'settings.backup.backupNow', 'settings.backup.backingUp', 'settings.backup.configure',
     'settings.backup.loading', 'settings.backup.configTitle', 'settings.backup.repoUrlLabel',
     'settings.backup.tokenLabel', 'settings.backup.tokenHint', 'settings.backup.saveConfig',

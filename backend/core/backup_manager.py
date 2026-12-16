@@ -7,7 +7,8 @@ Key design:
 - backup() and restore() share the same GitSyncEngine
 - DB export uses sqlite3 .backup (WAL-safe) → per-table streaming gzip
 - Token stored in macOS Keychain via `security` CLI, never plaintext
-- backup_state.json tracks last_backup, repo_url, schedule
+- backup_state.json tracks last_backup, repo_url (a `schedule` an older version wrote is
+  ignored: the backup runs every 24 h, core/lifecycle_manager)
 - asyncio.Lock prevents concurrent backup/restore (A4 fix)
 """
 import asyncio
@@ -317,7 +318,7 @@ class BackupManager:
                 return json.loads(self.state_path.read_text())
             except Exception as e:
                 logger.warning("Failed to load backup state: %s", e)
-        return {"last_backup": None, "repo_url": None, "schedule": "daily_3am", "enabled": True}
+        return {"last_backup": None, "repo_url": None, "enabled": True}
 
     def _save_state(self, state: dict) -> None:
         """Persist backup state atomically (A6 fix: write-then-rename)."""
@@ -622,12 +623,10 @@ class BackupManager:
         return {
             "last_backup": state.get("last_backup"),
             "repo_url": state.get("repo_url") or _sanitize_repo_url(self.engine.get_remote_url()),
-            "schedule": state.get("schedule", "daily_3am"),
             "enabled": state.get("enabled", True),
         }
 
-    def configure(self, repo_url: str | None = None, token: str | None = None,
-                  schedule: str | None = None) -> dict:
+    def configure(self, repo_url: str | None = None, token: str | None = None) -> dict:
         """Update backup configuration."""
         state = self._load_state()
         if repo_url is not None:
@@ -636,8 +635,6 @@ class BackupManager:
             # backup destination → record it as configured_repo_url (the push-guard's
             # trustworthy "expected"). Never written by the post-backup self-populate.
             state["configured_repo_url"] = _sanitize_repo_url(repo_url)
-        if schedule is not None:
-            state["schedule"] = schedule
         if token is not None:
             set_backup_token(token)
         self._save_state(state)

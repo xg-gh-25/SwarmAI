@@ -1,7 +1,7 @@
 /**
  * Backup & Sync settings tab.
  *
- * Shows backup status (last backup, repo URL, schedule) and provides
+ * Shows backup status (last backup, repo URL) and provides
  * manual trigger + configuration. Uses the same patterns as SystemTab.
  * All user-facing strings are i18n keys (settings.backup.*); runtime error
  * messages from the backend (e.error / RestoreEvent.error) are passed through
@@ -97,10 +97,6 @@ export default function BackupTab() {
           <div>
             <span className="text-[var(--color-text-muted)]">{t('settings.backup.lastBackup')}</span>
             <p className="text-[var(--color-text)] font-medium">{formatTime(status?.lastBackup ?? null)}</p>
-          </div>
-          <div>
-            <span className="text-[var(--color-text-muted)]">{t('settings.backup.schedule')}</span>
-            <p className="text-[var(--color-text)] font-medium">{status?.schedule === 'daily_3am' ? t('settings.backup.dailyLabel') : status?.schedule ?? '—'}</p>
           </div>
           <div className="col-span-2">
             <span className="text-[var(--color-text-muted)]">{t('settings.backup.repository')}</span>

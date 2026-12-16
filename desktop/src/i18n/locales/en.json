@@ -590,8 +590,6 @@
       "disabled": "Disabled",
       "lastBackup": "Last backup",
       "never": "Never",
-      "schedule": "Schedule",
-      "dailyLabel": "Daily 3:00 AM",
       "repository": "Repository",
       "notConfigured": "Not configured",
       "backupNow": "Backup Now",
