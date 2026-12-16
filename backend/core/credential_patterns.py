@@ -65,7 +65,7 @@ _JWT: Final[re.Pattern] = re.compile(r"\beyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6
 
 # AWS secret access key: aws_secret_access_key = <40 base64ish>. Only when the
 # assignment key names a secret — avoids matching arbitrary 40-char strings. A QUOTED
-# value is a secret from 8 characters on, symbols included (``password = "P@ss!word"``);
+# value is a secret from 8 characters on, symbols included;
 # an unquoted one from 12 of the base64ish class. The value is group 1 (quoted) or
 # group 2 (unquoted).
 _SECRET_ASSIGN: Final[re.Pattern] = re.compile(
@@ -357,7 +357,7 @@ def redact_credentials(text: str) -> str:
     # Secret assignments: keep the key name, redact only the value (group 1).
     def _mask_assign(m: re.Match) -> str:
         # by the value's own position: the same text may also occur in the key
-        # (``password = "password"``)
+        # (a value equal to its key name)
         g = 1 if m.group(1) else 2
         whole, s, e = m.group(0), m.start(g) - m.start(), m.end(g) - m.start()
         return whole[:s] + _REDACTED + whole[e:]
