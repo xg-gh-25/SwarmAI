@@ -2078,7 +2078,8 @@ class SQLiteDatabase(BaseDatabase):
     CREATE INDEX IF NOT EXISTS idx_session_inputs_session_created
         ON session_inputs(session_id, created_at);
 
-    -- Users table (for local single-user, may only have one record)
+    -- Users table: nothing reads or writes it; kept so an existing database needs
+    -- no migration (its rows stay).
     CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
         username TEXT UNIQUE,
@@ -2434,7 +2435,6 @@ class SQLiteDatabase(BaseDatabase):
         self._mcp_servers = SQLiteMCPServersTable[dict]("mcp_servers", self.db_path)
         self._sessions = SQLiteTable[dict]("sessions", self.db_path)
         self._messages = SQLiteMessagesTable[dict]("messages", self.db_path)
-        self._users = SQLiteTable[dict]("users", self.db_path)
         self._app_settings = SQLiteTable[dict]("app_settings", self.db_path)
         self._tasks = SQLiteTable[dict]("tasks", self.db_path)
         self._channels = SQLiteTable[dict]("channels", self.db_path)
@@ -4260,11 +4260,6 @@ class SQLiteDatabase(BaseDatabase):
     def messages(self) -> SQLiteMessagesTable:
         """Get the messages table."""
         return self._messages
-
-    @property
-    def users(self) -> SQLiteTable:
-        """Get the users table."""
-        return self._users
 
     @property
     def app_settings(self) -> SQLiteTable:

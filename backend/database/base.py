@@ -68,12 +68,6 @@ class BaseDatabase(ABC):
 
     @property
     @abstractmethod
-    def users(self) -> BaseTable:
-        """Get the users table."""
-        pass
-
-    @property
-    @abstractmethod
     def app_settings(self) -> BaseTable:
         """Get the app settings table."""
         pass
