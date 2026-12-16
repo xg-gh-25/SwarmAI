@@ -605,8 +605,11 @@ def _note_test_checks(engine, out: dict[str, Any]) -> None:
             out["brain_checks"] = brain_checks
         out["why"] += (f". This run is work order {work_id}'s: run each of its checks through "
                        f'`"$SWARM_BACKEND_BIN" py -m scripts.task_checks run {work_id} <id> --run '
-                       f"{engine.run_id}` (one id per call, under a wall-clock cap) on this run's "
-                       "worktree, not the suites by hand, and give each report row its "
+                       f"{engine.run_id} --detach --wait <seconds>` (one id per call; --wait a little "
+                       "under your Bash call's time limit) on this run's worktree, not the suites by "
+                       "hand: the check runs in a process of its own, outside your Bash call, and while "
+                       "it still runs the call says so (exit 3) and prints the `task_checks wait` that "
+                       "waits for it again, until it ends. Give each report row its "
                        '"validation": "<its id>". Call every check: task_checks decides which ones '
                        "the change can affect and records one it cannot as not affected without "
                        "running it (it ran nothing: give it no report row); never pick checks "

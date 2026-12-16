@@ -361,6 +361,10 @@ def test_the_host_dispatches_a_changed_brain_to_a_busy_hive(hive_app, monkeypatc
     monkeypatch.setattr(so, "_require_work_orders", nothing)
     monkeypatch.setattr(so, "_has_cap", no_cap)
 
+    async def no_caps(inst, *caps):
+        return {c: False for c in caps}
+    monkeypatch.setattr(so, "_has_caps", no_caps)
+
     async def go():
         await host.sync({"id": "i1", "name": "hive3"}, "Lib", w)      # the first task's Brain
         await brain_use.hold("Lib", "turn-of-task-1", "sess-1")      # the first task runs

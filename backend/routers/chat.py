@@ -1009,6 +1009,10 @@ async def get_admission_state_endpoint():
         # them by id (scripts/task_checks), recording each exit code; a Host sends them as
         # data, and reads their statuses from that record, only when this is set
         "task_checks": True,
+        # ... and runs one detached, outside the agent's Bash time limit (task_checks
+        # ``run --detach``, ``wait``, ``stop``): a Host tells the agent to use that form
+        # only when this is set (an older task_checks refuses the argument)
+        "task_checks_detach": True,
         # the build this daemon runs (core/build_identity: commit, source digest, id; None
         # for an install without one): a Host updates a Hive whose build is not its own,
         # also under the same version string (core/hive_idle)

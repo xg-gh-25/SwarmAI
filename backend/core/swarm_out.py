@@ -1638,9 +1638,14 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     # a Hive that runs a task's checks by id (scripts/task_checks) gets them as data and
     # keeps a record of each run; an older one gets them as text and its statuses are
     # inferred from the session's command text (core/swarm_out_results._checks)
-    checks_by_id = bool(spec["setup"] or spec["validations"]) and (await _within(
-        deadline, f"checking Hive {inst['name']}", 2 * PROBE_TIMEOUT_S,
-        lambda: _has_cap(inst, "task_checks"))) is True
+    # ... and whether it can run one outside the agent's Bash time limit (task_checks
+    # --detach): the task text names that form only to such a Hive. One read of its
+    # admission state answers both
+    caps = (await _within(deadline, f"checking Hive {inst['name']}", 2 * PROBE_TIMEOUT_S,
+                          lambda: _has_caps(inst, "task_checks", "task_checks_detach"))) \
+        if spec["setup"] or spec["validations"] else None
+    checks_by_id = isinstance(caps, dict) and caps["task_checks"] is True
+    detach = checks_by_id and caps["task_checks_detach"] is True
 
     cache = _BATCH.get()
 
@@ -1691,7 +1696,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
     # a round that is a machine of its own: a correction after it ended opens a new one
     # (core/carriers/agentcore.next_round, design D7), which gets the task again with its
     # setup and checks, so the row keeps them (the task's own words, no credential)
-    again = {"round_task": task_spec.segment(spec, None, work_id=work_id) + spec["task"],
+    again = {"round_task": task_spec.segment(spec, None, work_id=work_id, detach=detach) + spec["task"],
              **({"work_checks": work_checks(spec)} if checks_by_id else {})} \
         if getattr(car, "run_scoped", False) else {}
     # the person the dispatching session is (core/swarm_out_actor: only that person's
@@ -1703,7 +1708,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
                            "name": r["name"], "access": r["access"],
                            **({"contract": r["contract"]} if isinstance(r.get("contract"), dict) else {})}
                           for r in spec["repos"]],
-                         segment=task_spec.segment(spec, run_id, work_id=work_id),
+                         segment=task_spec.segment(spec, run_id, work_id=work_id, detach=detach),
                          agent=agent, dispatch_id=dispatch_id, deadline=deadline,
                          checks=work_checks(spec) if checks_by_id else None,
                          **({"model": frozen["model"]} if frozen and frozen.get("model") else {}),
@@ -3483,6 +3488,13 @@ async def _has_cap(target: Any, cap: str) -> Optional[bool]:
     """Whether the Hive's admission state says *cap*; None when it did not answer (not
     the same as an older Hive). *target*: what ``registry.client_for`` takes (a round's
     handle, or the record its carrier's ``connect`` gave)."""
+    got = await _has_caps(target, cap)
+    return None if got is None else got[cap]
+
+
+async def _has_caps(target: Any, *caps: str) -> Optional[dict[str, bool]]:
+    """``_has_cap`` of each of *caps*, from one read of the admission state: ``{cap:
+    whether it says so}``, or None when the Hive did not answer."""
     from core.carriers import registry
     try:
         async with registry.client_for(target, PROBE_TIMEOUT_S) as client:
@@ -3492,7 +3504,7 @@ async def _has_cap(target: Any, cap: str) -> Optional[bool]:
         return None
     if not isinstance(body, dict):
         return None
-    return body.get(cap) is True
+    return {cap: body.get(cap) is True for cap in caps}
 
 
 async def discard_run(dispatch_id: str, note: str = "") -> dict[str, Any]:

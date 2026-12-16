@@ -512,12 +512,15 @@ def lifecycle_caps_words(profile: str) -> bool:
 
 
 def segment(spec: dict[str, Any], run_id: Optional[str] = None,
-            work_id: Optional[str] = None) -> str:
+            work_id: Optional[str] = None, detach: bool = False) -> str:
     """The project section; ``run_id``: the pipeline run the Hive creates with the
     session (run-spec §4.2), named so the agent starts in it. ``work_id``: set when the
     Hive runs the task's setup and checks by id (scripts/task_checks, core/swarm_out
     ``work_checks``): the agent is told to run them through it, so each run is recorded
-    with its exit code; without it the commands are listed for the agent to run."""
+    with its exit code; without it the commands are listed for the agent to run.
+    ``detach``: the Hive's task_checks runs a call detached (its admission state says
+    ``task_checks_detach``): the agent is told to use that form, so a check or a setup
+    longer than one Bash call still ends and is recorded."""
     b, general = spec["brain"], spec["brain"] == GENERAL_BRAIN
     lines = [f"## Project Agent: {'Runner Agent (no Brain)' if general else b} — mode {spec['mode']}"]
     if spec.get("identity") and not general:
@@ -567,8 +570,11 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
                         if spec.get("validations_not_carried") else "") + ".")
     if work_id and (spec["setup"] or spec["validations"]):
         run = '"$SWARM_BACKEND_BIN" py -m scripts.task_checks'
+        # the detached form (scripts/task_checks "Detached calls"): the call runs outside
+        # the agent's Bash time limit and the agent waits for it across calls
+        opts = " --detach --wait <seconds>" if detach else ""
         if spec["setup"]:
-            lines.append(f"Setup (from the repository's own CI): run `{run} setup {work_id}` once "
+            lines.append(f"Setup (from the repository's own CI): run `{run} setup {work_id}{opts}` once "
                          "before building or testing; it runs these lines in their directories "
                          "(a second call keeps its result; `setup --again` runs them again):")
             lines += [f"- `{s['command']}`" + (f" (in {s['repo']}/{s['cwd']})" if s.get("repo") else "")
@@ -578,10 +584,19 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
             # same trees is reused): the pipeline's TEST runs the checks on the run's
             # worktree, the closing call on the clone reuses each pass the landing kept
             pipeline = spec["execution"]["how"] == "pipeline"
-            lines.append(f"Checks: run each through `{run} run {work_id} <id>` (one id per call, under a "
-                         "wall-clock cap): it runs the command below and records its exit code and the "
-                         "code it ran on, which is what the card shows. Running the command yourself is "
-                         "not recorded. "
+            how = (f"Checks: run each through `{run} run {work_id} <id>{opts}` (one id per call; give "
+                   "--wait a little less than your Bash call's time limit): it runs the command below "
+                   "in a process of its own, outside your Bash call and its time limit, waits for it "
+                   "that long and records its exit code and the code it ran on, which is what the "
+                   "card shows. While a check still runs, the call says so (exit 3) and prints "
+                   f"the `{run} wait {work_id} <call> --wait <seconds>` that waits for it again: "
+                   "call it until the check ends, however long that takes; a check that hangs is "
+                   f"ended with `{run} stop {work_id} <call>`. "
+                   if detach else
+                   f"Checks: run each through `{run} run {work_id} <id>` (one id per call, under a "
+                   "wall-clock cap): it runs the command below and records its exit code and the "
+                   "code it ran on, which is what the card shows. ")
+            lines.append(how + "Running the command yourself is not recorded. "
                          + ("The pipeline's TEST stage runs them on the run's worktree with `--run <the "
                             "run's id>` (the TEST card says how), instead of the suites by hand. Before you "
                             "finish, run each once more without `--run`, on the work order's clone (after "
@@ -594,8 +609,11 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
                          "its checks read) as not affected, without running it "
                          "(never pick checks yourself). A check that fails is run once "
                          "more on the commit the task started from (setup first), so its card can say it "
-                         "already failed there: give that call a cap of about twice the check's time plus "
-                         "the setup's. Each check runs with SWARM_TASK_BASE set to the commit the task "
+                         + ("already failed there (the same call runs it there, so wait for it as for "
+                            "any other). " if detach else
+                            "already failed there: give that call a cap of about twice the check's time plus "
+                            "the setup's. ")
+                         + "Each check runs with SWARM_TASK_BASE set to the commit the task "
                          "started from, so a check that diffs against a base needs no base of yours.")
             lines += [f"- {v['id']}: `{v['command']}`" + (f" (in {v['repo']}/{v['cwd']})" if v.get("repo") else "")
                       for v in spec["validations"]]

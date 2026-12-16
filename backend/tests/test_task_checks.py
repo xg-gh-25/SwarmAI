@@ -137,6 +137,17 @@ def test_task_text_names_task_checks(ws):  # noqa: F811 — test_task_spec's wor
     assert "reports that pass and runs nothing" in piped
     plain = task_spec.segment(spec, None)
     assert "task_checks" not in plain and "Before you finish, run:" in plain
+    # a Hive whose task_checks runs a call detached: the agent is told that form, so a
+    # check longer than one Bash call still ends and is recorded (an older one: unchanged)
+    assert "--detach" not in by_id and "task_checks wait" not in by_id
+    detached = task_spec.segment(spec, None, work_id=W1, detach=True)
+    assert f"scripts.task_checks setup {W1} --detach --wait <seconds>" in detached
+    assert f"scripts.task_checks run {W1} <id> --detach --wait <seconds>" in detached
+    assert f"scripts.task_checks wait {W1} <call> --wait <seconds>" in detached
+    assert f"scripts.task_checks stop {W1} <call>" in detached
+    assert "outside your Bash call and its time limit" in detached
+    assert "twice the check's time" not in detached and "twice the check's time" in by_id
+    assert "reports that pass and runs nothing" in detached
 
 
 def test_a_task_that_changes_no_repository_gets_no_checks(ws):  # noqa: F811
@@ -178,6 +189,12 @@ def test_dispatch_sends_checks_by_id_only_to_a_capable_hive(ws, monkeypatch):  #
     assert {v["id"] for v in new["checks"]["validations"]} == {v["id"] for v in new["agent"]["validations"]}
     assert all(set(v) == {"id", "command", "repo", "cwd"} for v in new["checks"]["validations"])
     assert f"scripts.task_checks run {new['dispatch_id']} <id>" in new["segment"]
+    assert "--detach" not in new["segment"]          # the Hive did not say it runs one detached
+    calls["caps"]["task_checks_detach"] = True
+    asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "fix it", "tests pass", execution="native",
+                                 returns="commits", seen_revision=rev, dispatched_by="person"))
+    det = calls["dispatch"][-1]
+    assert f"scripts.task_checks run {det['dispatch_id']} <id> --detach --wait <seconds>" in det["segment"]
 
 
 def test_prepare_work_sends_checks_only_when_given():

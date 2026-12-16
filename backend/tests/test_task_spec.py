@@ -333,6 +333,10 @@ def _fake_hive(monkeypatch, remote_digest, supported=True, current=None, sync_er
         return calls["caps"].get(cap, False)
     calls["caps"] = {}
     monkeypatch.setattr(so, "_has_cap", has_cap)
+
+    async def has_caps(inst, *caps):     # one read of the admission state
+        return {c: calls["caps"].get(c, False) for c in caps}
+    monkeypatch.setattr(so, "_has_caps", has_caps)
     return calls
 
 

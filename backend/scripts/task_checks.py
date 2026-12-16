@@ -8,8 +8,10 @@ that record (``GET /api/hive/work/<id>/checks``) and shows the statuses from it
 (core/swarm_out_results ``_checks``). How the agent writes its shell commands, and what
 its reply says, no longer decide what the card shows.
 
-    "$SWARM_BACKEND_BIN" py -m scripts.task_checks setup <work_id> [--again]
-    "$SWARM_BACKEND_BIN" py -m scripts.task_checks run <work_id> [<id> ...] [--run <run_id>]
+    "$SWARM_BACKEND_BIN" py -m scripts.task_checks setup <work_id> [--again] [--detach [--wait <s>]]
+    "$SWARM_BACKEND_BIN" py -m scripts.task_checks run <work_id> [<id> ...] [--run <run_id>] [--detach [--wait <s>]]
+    "$SWARM_BACKEND_BIN" py -m scripts.task_checks wait <work_id> [<call>] [--wait <s>]
+    "$SWARM_BACKEND_BIN" py -m scripts.task_checks stop <work_id> [<call>]
     "$SWARM_BACKEND_BIN" py -m scripts.task_checks list <work_id>
 
 ``setup`` runs every setup line in order, each with ``bash -e -c`` in the directory the
@@ -167,7 +169,11 @@ cannot read, a reply that says a failed check passed), not a deliberate forgery.
 Only the commands of the order run, as the Host declared them (on the base too: its
 setup lines and the check's command): nothing here builds a command from anything else. The record and the logs live in
 ``Hive/work/<work_id>/checks/``, which the release removes with the task. There is no
-time limit here: the agent caps each call. The check runs in a process group of its
+time limit here: a foreground call is capped by the agent (its Bash call's limit, or its
+own wall-clock cap under it), and a check longer than that cap runs detached (below). One run of a check at a time
+per order: a call holds the lock of each check it runs (``CHECK_LOCK``) for its whole
+length, and a call naming a check another call holds runs nothing and exits
+``EXIT_BUSY``. The check runs in a process group of its
 own (never this process's: that group is the caller's, which on a Hive can hold the agent
 and the daemon). The check is ended, with every process it started, whenever this
 process stops it or stops itself: on SIGTERM, SIGALRM, SIGHUP or SIGQUIT (to this
@@ -192,6 +198,26 @@ table can in principle be reused by an unrelated process before it is signalled 
 grandchild reaped by its own parent); with Linux's pid space this is not guarded
 against. SIGKILL cannot be handled: a SIGKILL of this process, or of the caller's group,
 leaves the check running unrecorded until it ends.
+
+**Detached calls.** A foreground call ends with the agent's Bash call, so a check longer
+than one call's time limit (a full test suite on a loaded Hive) could never be recorded,
+and the agent may not background a command (core/security_hooks
+``background_command_guard``). ``run --detach`` and ``setup --detach`` run the very same
+call in a worker of their own: this process takes the call's lock, starts a short-lived
+process that starts the worker in a session of its own with the locked descriptor and
+exits, so the worker is no descendant of the agent's call (a kill of its group or tree,
+or the agent's alarm, cannot reach it) and is never re-adopted by this process (which
+does not make itself a subreaper; the worker does, as any process that runs checks).
+The worker writes the record and the logs exactly as a foreground call does, then its
+exit; this process waits for it up to ``--wait`` seconds and prints its output and
+returns its exit, or, while it still runs, says so and returns ``EXIT_RUNNING``. ``wait``
+waits for a call again (the order's latest by default), ``stop`` ends one (or every
+running one): its check is ended with everything it started and keeps its start line
+and no end line, as a cut-off foreground check does. Nothing is timed out: a check that
+hangs is ended by ``stop`` or with its order (core/hive_workspace ``_remove`` ends every
+running call before it removes the directories), and ``wait`` says how long ago a running
+check's log was last written. The files of a call: core/task_check_calls. A ``--detach``
+caller, ``wait`` and ``stop`` run no check and end no process on a signal.
 """
 from __future__ import annotations
 
@@ -236,6 +262,15 @@ PACKAGE_BIN = Path(__file__).resolve().parents[2] / "hive" / "bin"
 TAIL_LINES = 40
 #: the variable a check finds the commit the task started from in (module doc)
 TASK_BASE_ENV = "SWARM_TASK_BASE"
+#: in the checks directory: held by the call that runs the check (``_check_locks``)
+CHECK_LOCK = "check-{}.lock"
+#: the exit of ``run --detach``, ``setup --detach`` and ``wait`` while the call still runs
+EXIT_RUNNING = 3
+#: how long ``--detach`` and ``wait`` wait for the call by default: under the CLI's
+#: default 120 s Bash time limit (a wait only reads: one cut off loses nothing)
+DEFAULT_WAIT_S = 100
+#: this program's directory (``backend``), where a worker starts (``-m scripts.task_checks``)
+BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 _child: Optional[subprocess.Popen] = None
 
@@ -683,8 +718,11 @@ def _load_state(cdir: Path) -> dict[str, Any]:
 
 
 @contextlib.contextmanager
-def _setup_lock(cdir: Path):
-    """True while this call holds the order's setup lock, False when another one does."""
+def _setup_lock(cdir: Path, shared: bool = False):
+    """True while this call holds the order's setup lock, False when another one does.
+    Setup holds it alone; each ``run`` holds it *shared* (several runs at once, never a
+    run while setup runs, which would read half of what setup collects, nor a setup,
+    which may remove what a running check uses, while a check runs)."""
     try:
         import fcntl
     except ImportError:                     # no flock (not a Hive): no lock
@@ -693,7 +731,7 @@ def _setup_lock(cdir: Path):
     fd = os.open(str(cdir / LOCK_FILE), os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except OSError:
             yield False
             return
@@ -876,7 +914,8 @@ def setup(work_id: str, again: bool = False) -> int:
     cdir = _checks_dir(ws, work_id)
     with _setup_lock(cdir) as mine:
         if not mine:
-            print(f"task_checks: another setup of work order {work_id} is running; nothing was run")
+            print(f"task_checks: another setup, or a check, of work order {work_id} is running "
+                  "(a detached one: `task_checks wait`); nothing was run")
             return EXIT_BUSY
         return _setup(ws, order, cdir, work_id, again)
 
@@ -1377,10 +1416,11 @@ def _last_line(ws: Path, work_id: str, cid: str) -> Optional[dict[str, Any]]:
     return mine[-1] if mine else None
 
 
-def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
-    from core import hive_workspace
-    ws = _workspace()
-    order = _order(ws, work_id)
+def _run_args(ws: Path, order: dict[str, Any], work_id: str, ids: list[str],
+              run_id: Optional[str]) -> "tuple[dict[str, dict[str, Any]], dict[str, Path]] | int":
+    """The order's checks by id and the run worktrees ``--run`` names, or 2 (said on
+    stderr) for an id the order does not have or a run that is not the order's: checked
+    before anything runs, by ``run`` and by ``run --detach`` before it starts a worker."""
     checks = order["checks"].get("validations") or []
     by_id = {c["id"]: c for c in checks}
     unknown = [i for i in ids if i not in by_id]
@@ -1395,7 +1435,64 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
         except _BadRun as exc:
             print(str(exc), file=sys.stderr)
             return 2
+    return by_id, roots
+
+
+@contextlib.contextmanager
+def _check_locks(cdir: Path, ids: list[str]):
+    """Hold the lock of each check in *ids* (``CHECK_LOCK``) for the block; yields the
+    ids another call holds (then none is kept). One run of a check at a time per order:
+    two runs of one check (a detached one and a foreground one) would interleave its log
+    and its record lines. No flock (not a Hive): no locks."""
+    try:
+        import fcntl
+    except ImportError:
+        yield []
+        return
+    fds: list[int] = []
+    busy: list[str] = []
+    try:
+        for cid in dict.fromkeys(ids):
+            fd = os.open(str(cdir / CHECK_LOCK.format(cid)),
+                         os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            fds.append(fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                busy.append(cid)
+        if busy:
+            for fd in fds:
+                os.close(fd)
+            fds = []
+        yield busy
+    finally:
+        for fd in fds:
+            os.close(fd)                    # closing the file ends the lock
+
+
+def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
+    ws = _workspace()
+    order = _order(ws, work_id)
+    got = _run_args(ws, order, work_id, ids, run_id)
+    if isinstance(got, int):
+        return got
+    by_id, roots = got
     cdir = _checks_dir(ws, work_id)
+    with _setup_lock(cdir, shared=True) as free, _check_locks(cdir, ids or list(by_id)) as busy:
+        if not free:
+            print(f"task_checks: the setup of work order {work_id} is running (a detached one: "
+                  "`task_checks wait`); nothing was run")
+            return EXIT_BUSY
+        if busy:
+            print(f"task_checks: {', '.join(busy)} of work order {work_id} is being run by another "
+                  "call now (a detached one: `task_checks wait`); nothing was run")
+            return EXIT_BUSY
+        return _run(ws, order, work_id, by_id, ids, run_id, roots, cdir)
+
+
+def _run(ws: Path, order: dict[str, Any], work_id: str, by_id: dict[str, dict[str, Any]],
+         ids: list[str], run_id: Optional[str], roots: dict[str, Path], cdir: Path) -> int:
+    from core import hive_workspace
     state = _load_env(cdir)
     # where each check runs: the build dir of its repository's clone (or, with --run, of
     # the run's worktree) when a provider builds it; one it builds that has none records
@@ -1493,6 +1590,214 @@ def run(work_id: str, ids: list[str], run_id: Optional[str] = None) -> int:
     return worst
 
 
+# ── detached calls (module doc "Detached calls") ──────────────────────────────
+
+#: the short-lived process between the caller and the worker: it starts the worker in a
+#: session of its own, with the call's locked descriptor and its output file, and exits,
+#: so the worker is nobody's descendant in the caller's process tree
+_SPAWN = ("import subprocess, sys\n"
+          "out, fd = sys.argv[1], int(sys.argv[2])\n"
+          "with open(out, 'ab') as f:\n"
+          "    subprocess.Popen(sys.argv[3:], stdin=subprocess.DEVNULL, stdout=f, "
+          "stderr=subprocess.STDOUT, start_new_session=True, pass_fds=(fd,), close_fds=True)\n")
+
+
+def _python() -> list[str]:
+    """How this program runs Python: the packaged binary's ``py`` command, else this
+    interpreter (desktop_main ``run_py``)."""
+    return [sys.executable, "py"] if getattr(sys, "frozen", False) else [sys.executable]
+
+
+def _detach(work_id: str, args: list[str], ids: Optional[list[str]], wait_s: float) -> int:
+    """Start *args* (``run ...`` or ``setup ...``) as a detached call of the order and
+    wait for it up to *wait_s* (``_await``). The caller takes the call's lock before the
+    worker exists and hands it over, so the call reads as running from the start."""
+    from core import task_check_calls as tcc
+    try:
+        import fcntl
+    except ImportError:
+        print("task_checks: --detach needs flock (a POSIX system); run without it", file=sys.stderr)
+        return 2
+    ws = _workspace()
+    cdir = _checks_dir(ws, work_id)
+    tcc.calls_dir(cdir).mkdir(exist_ok=True)
+    call = tcc.new_call_id()
+    lock = tcc.path(cdir, call, ".lock")
+    # the lock first: a call is listed by its .json, and from then on reads as running
+    fd = os.open(str(lock), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        tcc.write_whole(tcc.path(cdir, call, ".json"),
+                        {"call": call, "work_id": work_id, "args": args, "ids": ids, "made_at": _now()})
+        worker = [*_python(), "-m", "scripts.task_checks", *args, "--as-call", call, "--lock-fd", str(fd)]
+        spawn = [*_python(), "-c", _SPAWN, str(tcc.path(cdir, call, ".out")), str(fd), *worker]
+        try:
+            code = subprocess.run(spawn, cwd=str(BACKEND_DIR), stdin=subprocess.DEVNULL,
+                                  pass_fds=(fd,), close_fds=True).returncode
+        except OSError as exc:
+            code = f"{type(exc).__name__}: {exc}"
+    finally:
+        os.close(fd)                        # the worker holds its own copy of the lock
+    if code != 0:
+        print(f"task_checks: the detached call could not be started ({code}); nothing runs",
+              file=sys.stderr)
+        if not tcc.held(lock):              # no worker took it: the call never was
+            for suffix in (".json", ".out", ".lock"):
+                with contextlib.suppress(OSError):
+                    tcc.path(cdir, call, suffix).unlink()
+        return 1
+    print(f"task_checks: call {call} runs `{' '.join(args)}` in a process of its own, outside "
+          "this command's time limit; its record is written as in the foreground")
+    return _await(ws, work_id, cdir, call, wait_s)
+
+
+def _await(ws: Path, work_id: str, cdir: Path, call: str, wait_s: float) -> int:
+    """Wait up to *wait_s* for *call*: when it ended, print its output and return its
+    exit (1 when it ended without recording one); while it runs, say so and return
+    ``EXIT_RUNNING``. Reads only: stopping this wait never touches the call."""
+    from core import task_check_calls as tcc
+    lock = tcc.path(cdir, call, ".lock")
+    deadline = time.monotonic() + max(0.0, wait_s)
+    while tcc.held(lock):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return _still_running(ws, work_id, cdir, call)
+        time.sleep(min(0.5, left))
+    print(_output(cdir, call), end="")
+    ended = tcc.read(tcc.path(cdir, call, ".exit"))
+    code = ended.get("exit") if ended else None
+    if isinstance(code, int) and not isinstance(code, bool):
+        print(f"task_checks: call {call} ended at {ended.get('ended_at')}, exit {code}")
+        if code == EXIT_RUNNING:
+            # a setup line's own exit 3: never read as "still running" (the exit space
+            # of --detach and wait is its own)
+            print(f"task_checks: exit {EXIT_RUNNING} is what a call still running returns; this one "
+                  "ended, so this command exits 1")
+            return 1
+        return code
+    print(f"task_checks: call {call} ended without recording its exit (it was killed, or it "
+          "could not start); a check it had started reads as started and not ended")
+    return 1
+
+
+def _output(cdir: Path, call: str) -> str:
+    from core import task_check_calls as tcc
+    try:
+        return tcc.path(cdir, call, ".out").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _still_running(ws: Path, work_id: str, cdir: Path, call: str) -> int:
+    """What a wait that ends before its call says: the output so far, and for each check
+    of the call that has started and not ended, its log and how long ago it was last
+    written (a log that stopped growing is how a hang shows)."""
+    from core import task_check_calls as tcc
+    made = tcc.read(tcc.path(cdir, call, ".json")) or {}
+    so_far = _output(cdir, call)
+    if so_far:
+        print(so_far, end="" if so_far.endswith("\n") else "\n")
+    ids = made.get("ids")
+    if isinstance(ids, list):
+        order = _order(ws, work_id)
+        for cid in ids or [c["id"] for c in order["checks"].get("validations") or []]:
+            last = _last_line(ws, work_id, str(cid))
+            if last is None or "exit" in last or "ended_at" in last:
+                continue
+            log = cdir / f"{cid}.log"
+            try:
+                quiet = f"{time.time() - log.stat().st_mtime:.0f} s ago"
+            except OSError:
+                quiet = "not yet"
+            print(f"{cid}: running since {last.get('started_at')}; its log {log.relative_to(ws)} "
+                  f"was last written {quiet}")
+    run = '"$SWARM_BACKEND_BIN" py -m scripts.task_checks'
+    print(f"task_checks: call {call} is still running (made {made.get('made_at')}). Wait for it "
+          f"again with `{run} wait {work_id} {call} --wait <seconds>`; end it, if it hangs, with "
+          f"`{run} stop {work_id} {call}`")
+    return EXIT_RUNNING
+
+
+def _the_call(cdir: Path, work_id: str, call: Optional[str]) -> Optional[str]:
+    from core import task_check_calls as tcc
+    known = tcc.calls(cdir)
+    if call is None:
+        if not known:
+            print(f"task_checks: work order {work_id} has no detached call", file=sys.stderr)
+            return None
+        return known[-1]
+    if call not in known:
+        print(f"task_checks: {call!r} is not a detached call of work order {work_id}; its calls: "
+              f"{', '.join(known) or 'none'}", file=sys.stderr)
+        return None
+    return call
+
+
+def wait(work_id: str, call: Optional[str], wait_s: float) -> int:
+    """``wait``: the order's latest detached call, or *call*."""
+    ws = _workspace()
+    _order(ws, work_id)
+    cdir = _checks_dir(ws, work_id)
+    call = _the_call(cdir, work_id, call)
+    if call is None:
+        return 2
+    return _await(ws, work_id, cdir, call, wait_s)
+
+
+def stop(work_id: str, call: Optional[str]) -> int:
+    """``stop``: end *call*, or every running detached call of the order. The worker
+    ends its check with everything the check started (``_stop_child``); the check's
+    record keeps its start line and no end line (no exit is made up for it)."""
+    from core import task_check_calls as tcc
+    ws = _workspace()
+    _order(ws, work_id)
+    cdir = _checks_dir(ws, work_id)
+    if call is not None:
+        if _the_call(cdir, work_id, call) is None:
+            return 2
+        done = {call: tcc.stop(cdir, call, work_id=work_id)}
+    else:
+        done = tcc.end_all(cdir, work_id)
+    if not done:
+        print(f"task_checks: no detached call of work order {work_id} is running")
+    for c, what in done.items():
+        print(f"task_checks: call {c}: {what.replace('_', ' ')}")
+    return 1 if "unknown_pid" in done.values() else 0
+
+
+def _as_worker(work_id: str, call: str, fd: int, body) -> int:
+    """The worker of a detached call: check that *fd* is the call's lock (handed over
+    locked by ``_detach``), keep it to the end and out of every child, write the pid,
+    run *body*, and write the exit before exiting (the lock ends with this process)."""
+    from core import task_check_calls as tcc
+    ws = _workspace()
+    cdir = _checks_dir(ws, work_id)
+    try:
+        mine = os.fstat(fd)
+        there = os.stat(tcc.path(cdir, call, ".lock"), follow_symlinks=False)
+        os.set_inheritable(fd, False)
+    except (OSError, ValueError):
+        mine = there = None
+    if mine is None or (mine.st_dev, mine.st_ino) != (there.st_dev, there.st_ino):
+        print(f"task_checks: descriptor {fd} is not the lock of call {call}; nothing was run",
+              file=sys.stderr)
+        return 2
+    with contextlib.suppress(AttributeError, ValueError):
+        sys.stdout.reconfigure(line_buffering=True)
+    tcc.write_whole(tcc.path(cdir, call, ".pid"), {"pid": os.getpid(), "started_at": _now()})
+    code: Any = 1
+    try:
+        code = body()
+    except SystemExit as exc:                # a stop (``_stop_child``) or a refusal
+        if isinstance(exc.code, str):
+            print(exc.code, file=sys.stderr)
+        code = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+    finally:
+        sys.stdout.flush()
+        tcc.write_whole(tcc.path(cdir, call, ".exit"), {"exit": code, "ended_at": _now()})
+    return code
+
+
 def list_checks(work_id: str) -> int:
     order = _order(_workspace(), work_id)
     for c in order["checks"].get("validations") or []:
@@ -1500,7 +1805,12 @@ def list_checks(work_id: str) -> int:
     return 0
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: Optional[list[str]] = None, command: bool = False) -> int:
+    """*command*: this process is the ``task_checks`` command (``__main__``), not a
+    caller running ``main`` in-process: then the process that runs checks makes itself
+    a child subreaper (``_adopt_orphans``). A ``--detach`` caller, ``wait`` and ``stop``
+    run no check, so they neither adopt orphans nor end any process on a signal: a
+    signal ends them alone, never a detached call."""
     p = argparse.ArgumentParser(prog="task_checks", allow_abbrev=False,
                                 description="Run a dispatched task's setup and checks by id.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1513,9 +1823,48 @@ def main(argv: Optional[list[str]] = None) -> int:
     r.add_argument("ids", nargs="*")
     r.add_argument("--run", dest="run_id", default=None,
                    help="run them on this pipeline run's worktree (one of the order's own runs)")
+    for q in (s, r):
+        q.add_argument("--detach", action="store_true",
+                       help="run in a process of its own, outside this command's time limit, and "
+                            "wait for it up to --wait seconds (then follow it with `wait`)")
+        q.add_argument("--wait", dest="wait_s", type=float, default=DEFAULT_WAIT_S,
+                       help=f"with --detach: seconds to wait for the call (default {DEFAULT_WAIT_S})")
+        q.add_argument("--as-call", dest="as_call", default=None, help=argparse.SUPPRESS)
+        q.add_argument("--lock-fd", dest="lock_fd", type=int, default=None, help=argparse.SUPPRESS)
+    w = sub.add_parser("wait", help="wait for a detached call (default: the order's latest)")
+    w.add_argument("work_id")
+    w.add_argument("call", nargs="?", default=None)
+    w.add_argument("--wait", dest="wait_s", type=float, default=DEFAULT_WAIT_S,
+                   help=f"seconds to wait (default {DEFAULT_WAIT_S})")
+    st = sub.add_parser("stop", help="end a detached call (default: every running one of the order)")
+    st.add_argument("work_id")
+    st.add_argument("call", nargs="?", default=None)
     li = sub.add_parser("list", help="list the order's checks")
     li.add_argument("work_id")
     args = p.parse_args(argv)
+    if args.cmd == "wait":
+        return wait(args.work_id, args.call, args.wait_s)
+    if args.cmd == "stop":
+        return stop(args.work_id, args.call)
+    if args.cmd == "list":
+        return list_checks(args.work_id)
+    worker = args.as_call is not None
+    if worker != (args.lock_fd is not None) or (worker and args.detach):
+        p.error("--as-call and --lock-fd go together, and only without --detach")
+    if args.detach:
+        if args.cmd == "run":
+            ws = _workspace()
+            got = _run_args(ws, _order(ws, args.work_id), args.work_id, args.ids, args.run_id)
+            if isinstance(got, int):
+                return got                  # refused before any worker exists
+            rest = [*args.ids, *(["--run", args.run_id] if args.run_id else [])]
+            return _detach(args.work_id, ["run", args.work_id, *rest], list(args.ids), args.wait_s)
+        _order(_workspace(), args.work_id)
+        return _detach(args.work_id, ["setup", args.work_id, *(["--again"] if args.again else [])],
+                       None, args.wait_s)
+    # from here this process runs the lines and checks itself
+    if command:
+        _adopt_orphans()
     with _held():
         try:
             spare = {pid for pid, _ in _tree()}
@@ -1526,13 +1875,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     # SIGINT needs no handler: it raises KeyboardInterrupt in the wait, which ends the group
     for sig in (signal.SIGTERM, signal.SIGALRM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(sig, _stop_child)
-    if args.cmd == "setup":
-        return setup(args.work_id, again=args.again)
-    if args.cmd == "run":
+
+    def body() -> int:
+        if args.cmd == "setup":
+            return setup(args.work_id, again=args.again)
         return run(args.work_id, args.ids, args.run_id)
-    return list_checks(args.work_id)
+    if worker:
+        return _as_worker(args.work_id, args.as_call, args.lock_fd, body)
+    return body()
 
 
 if __name__ == "__main__":
-    _adopt_orphans()          # the command only: a caller running main() keeps its own role
-    sys.exit(main())
+    sys.exit(main(command=True))

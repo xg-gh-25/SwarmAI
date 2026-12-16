@@ -120,8 +120,9 @@ ERR_WORKTREE = "the task's copy of the repository could not be made"
 ERR_BUSY = "the session that runs this work order is still running"
 ERR_WRITE = "the workspace could not be written"
 ERR_RUNS = "the task's pipeline runs could not be ended"
+ERR_CHECKS = "a detached check of the task could not be ended"
 ERRORS = (ERR_BAD_ORDER, ERR_EXISTS, ERR_PATH, ERR_MIRROR, ERR_CLONE, ERR_FETCH, ERR_BUNDLE,
-          ERR_NO_COMMIT, ERR_NO_REF, ERR_WORKTREE, ERR_BUSY, ERR_WRITE, ERR_RUNS)
+          ERR_NO_COMMIT, ERR_NO_REF, ERR_WORKTREE, ERR_BUSY, ERR_WRITE, ERR_RUNS, ERR_CHECKS)
 
 _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 #: the only variables a git command here sees (module doc)
@@ -561,7 +562,22 @@ def _remove(ws: Path, work_id: str) -> None:
     what the order's link names is never followed. Then ``Hive/work/<work_id>``: the link, removed and never followed, or the
     order's directory in the workspace. A stop between the two leaves a link to nothing,
     which the next release removes. While the recorded home is still there (it could
-    not be removed), the order's files stay, so a later release or sweep tries again."""
+    not be removed), the order's files stay, so a later release or sweep tries again.
+
+    Before anything is removed, every detached check call of the order that still runs
+    is ended (core/task_check_calls ``end_all``: scripts/task_checks ``run --detach``),
+    so a check that hangs ends with its task and never runs on in removed directories. A
+    call that could not be ended removes nothing: WorkError(ERR_CHECKS), and the release
+    or sweep is tried again later."""
+    if WORK_ID_RE.fullmatch(work_id or "") and order_dir(ws, work_id) is not None:
+        from core import task_check_calls
+        ended = task_check_calls.end_all(checks_dir(ws, work_id), work_id)
+        if ended:
+            logger.info("hive_workspace: ended the detached check calls of %s: %s", work_id, ended)
+        if any(v in task_check_calls.NOT_ENDED for v in ended.values()):
+            logger.warning("hive_workspace: %s kept: a detached check call could not be ended (%s)",
+                           work_id, ended)
+            raise WorkError(ERR_CHECKS)
     rel = "/".join((*WORK_ROOT, work_id))
     lex = ws / rel
     order = load(ws, work_id)
