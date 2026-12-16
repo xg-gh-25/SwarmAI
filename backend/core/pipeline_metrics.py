@@ -75,17 +75,47 @@ def could_have_changed(profile: Optional[str], stages: Any) -> bool:
     return not (isinstance(stages, Mapping) and stages.get("build") == "pending")
 
 
+def held_no_change(retention: Any) -> bool:
+    """Whether an abandoned run's worktrees held nothing: its projection's ``retention``
+    lists every worktree it released, and each one's ledger snapshot
+    (``run_worktree.snapshot_to_ledger``: the diff from the run's base to every unignored
+    file of the worktree, commits included) is there and empty. A worktree with no
+    snapshot, a ledger outside the ledger root, or a diff that cannot be read counts as
+    may have held a change. Ledgers never expire (``run_worktree._purge_ledgers``)."""
+    if not isinstance(retention, list) or not retention:
+        return False
+    import os
+    from core.run_worktree import ledger_root
+    root = os.path.realpath(str(ledger_root()))
+    for entry in retention:
+        ledger = entry.get("ledger") if isinstance(entry, Mapping) else None
+        if not isinstance(ledger, str) or not ledger:
+            return False
+        real = os.path.realpath(ledger)
+        if not real.startswith(root.rstrip(os.sep) + os.sep):
+            return False
+        try:
+            if os.path.getsize(os.path.join(real, "changes.diff")) != 0 \
+                    or not os.path.isfile(os.path.join(real, "meta.json")):
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def needs_you(status: str, kind: Optional[str], reason: Optional[str] = None,
               landed_as: Optional[Mapping[str, Any]] = None, *,
-              profile: Optional[str] = None, stages: Any = None) -> bool:
+              profile: Optional[str] = None, stages: Any = None,
+              retention: Any = None) -> bool:
     """A pause a person must act on, or a run that was abandoned without them (a run
     the user cancelled is their own decision, R5 review; a run whose change is on main
     all the same, ``landed_as``, leaves nothing to act on: design 2026-10-31 §3; a run
     that never reached BUILD has no change that could have been dropped,
-    ``could_have_changed``)."""
+    ``could_have_changed``; nor has one whose released worktrees held nothing,
+    ``held_no_change`` of its ``retention``)."""
     if status == "abandoned":
         return (reason != USER_CANCEL_REASON and not landed_as
-                and could_have_changed(profile, stages))
+                and could_have_changed(profile, stages) and not held_no_change(retention))
     return kind in NEEDS_YOU_PAUSE_KINDS
 
 

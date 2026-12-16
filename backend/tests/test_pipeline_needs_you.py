@@ -66,3 +66,74 @@ def test_count_and_rows_share_one_definition(client):
     shown = sum(1 for r in g["runs"] if r["needs_you"])
     assert g["aborted_count"] == shown == 2
     assert d["overall"]["aborted_count"] == 2
+
+
+# ── an abandoned run whose worktrees held nothing (pipeline_metrics.held_no_change) ──
+
+def _ledger(root, run_id, repo, diff: str):
+    d = root / run_id / repo
+    d.mkdir(parents=True)
+    (d / "changes.diff").write_text(diff)
+    (d / "meta.json").write_text("{}")
+    return str(d)
+
+
+@pytest.fixture
+def ledgers(tmp_path, monkeypatch):
+    from core import run_worktree
+    root = tmp_path / "worktree-ledger"
+    root.mkdir()
+    monkeypatch.setattr(run_worktree, "ledger_root", lambda: root)
+    return root
+
+
+def _abandoned(retention):
+    from core import pipeline_metrics as pm
+    return pm.needs_you("abandoned", None, "verification run: nothing to land", None,
+                        profile="direct", stages={"build": "open"}, retention=retention)
+
+
+def test_an_abandoned_run_whose_snapshots_are_empty_needs_nobody(ledgers):
+    assert _abandoned([{"repo_name": "A", "ledger": _ledger(ledgers, "run_x", "A", "")},
+                       {"repo_name": "B", "ledger": _ledger(ledgers, "run_x", "B", "")}]) is False
+
+
+def test_an_abandoned_run_with_any_change_in_a_snapshot_still_needs_work(ledgers):
+    assert _abandoned([{"repo_name": "A", "ledger": _ledger(ledgers, "run_x", "A", "")},
+                       {"repo_name": "B", "ledger": _ledger(ledgers, "run_x", "B", "diff --git a/f b/f\n")}]) is True
+
+
+@pytest.mark.parametrize("retention", [None, [], [{"repo_name": "A", "ledger": None}],
+                                       [{"repo_name": "A"}], "not a list"])
+def test_without_a_snapshot_for_every_worktree_the_run_may_hold_a_change(ledgers, retention):
+    assert _abandoned(retention) is True
+
+
+def test_a_ledger_outside_the_ledger_root_does_not_count(ledgers, tmp_path):
+    other = tmp_path / "elsewhere"
+    assert _abandoned([{"repo_name": "A", "ledger": _ledger(other, "run_x", "A", "")}]) is True
+
+
+def test_a_snapshot_without_its_meta_does_not_count(ledgers):
+    path = _ledger(ledgers, "run_x", "A", "")
+    import os
+    os.unlink(os.path.join(path, "meta.json"))
+    assert _abandoned([{"repo_name": "A", "ledger": path}]) is True
+
+
+def test_the_dashboard_and_needs_you_skip_a_run_that_held_nothing(client, ledgers):
+    from core import attention_authority
+    c, ws = client
+    empty = _ledger(ledgers, "run_v1_empty", "A", "")
+    _run(ws, "P", "run_v1_empty", 1, status="abandoned", decision_cap=3, session_id="s",
+         reason="verification run: nothing to land", stages={"build": "open"},
+         retention=[{"repo_name": "A", "ledger": empty}])
+    _run(ws, "P", "run_v1_dropped", 1, status="abandoned", decision_cap=3, session_id="s",
+         reason="dropped", stages={"build": "open"},
+         retention=[{"repo_name": "A", "ledger": _ledger(ledgers, "run_v1_dropped", "A", "x\n")}])
+    d = c.get("/api/pipelines/analytics").json()
+    g = next(x for x in d["by_project"] if x["project"] == "P")
+    flagged = {r["id"] for r in g["runs"] if r["needs_you"]}
+    assert "run_v1_dropped" in flagged and "run_v1_empty" not in flagged
+    items = {i.id for i in attention_authority._collect_run_work()}
+    assert "run_work:run_v1_dropped" in items and "run_work:run_v1_empty" not in items

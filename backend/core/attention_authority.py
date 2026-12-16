@@ -838,7 +838,8 @@ def _collect_run_work() -> list[AttentionItem]:
                 reason = raw.get("reason") if isinstance(raw.get("reason"), str) else None
                 landed = raw.get("landed_as") if isinstance(raw.get("landed_as"), dict) else None
                 if not pm.needs_you(resp.status.value, resp.pause_kind, reason, landed,
-                                    profile=raw.get("profile"), stages=raw.get("stages")):
+                                    profile=raw.get("profile"), stages=raw.get("stages"),
+                                    retention=raw.get("retention")):
                     continue
                 state = resp.pause_kind or resp.status.value
                 if state == "decision" or (state == "stopped" and reason == "user_stop"):
