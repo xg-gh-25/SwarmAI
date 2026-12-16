@@ -37,6 +37,7 @@ from .session_unit import (
     rss_executor as _rss_executor,
 )
 from core.project_registry import DEFAULT_PROJECT_NAME
+from core.resource_monitor import ResourceMonitor
 from core.process_compat import find_pids_by_cmdline, is_windows, kill_pid, probe_pid
 
 if TYPE_CHECKING:
@@ -86,7 +87,7 @@ class LifecycleManager:
     # once no IDLE unit is left to evict, the heaviest STREAMING session is killed
     # (_check_memory_pressure).
     # MEMORY_CIRCUIT_BREAKER_PCT: % used → log memory as critical
-    MEMORY_EVICT_PCT: float = 90.0
+    MEMORY_EVICT_PCT: float = ResourceMonitor._MEMORY_THRESHOLD_PCT
     MEMORY_CIRCUIT_BREAKER_PCT: float = 95.0
 
     def __init__(

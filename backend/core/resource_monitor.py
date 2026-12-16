@@ -157,12 +157,12 @@ class SystemMemory:
     def pressure_level(self) -> str:
         """Classify memory pressure: ok / warning / critical.
 
-        Aligned with the 90% tab-creation threshold:
-        - >= 90% → critical (no new tabs allowed)
+        Aligned with the tab-creation threshold (``ResourceMonitor._MEMORY_THRESHOLD_PCT``):
+        - at or above it → critical (no new tabs allowed)
         - >= 80% → warning  (approaching limit)
         - <  80% → ok
         """
-        if self.percent_used >= 90.0:
+        if self.percent_used >= ResourceMonitor._MEMORY_THRESHOLD_PCT:
             return "critical"
         elif self.percent_used >= 80.0:
             return "warning"
