@@ -51,6 +51,7 @@ FETCH_TURNS = 20
 RECENT_S = 24 * 3600
 #: checks running at once, across all Hives
 MAX_CONCURRENT_CHECKS = 2
+#: a bound repo's changed files the summary lists (``files_total`` says how many in all)
 MAX_DELIVERABLES = 50
 MAX_TOOL_NAMES = 20
 #: rounds ``public`` carries (the latest); ``turns`` counts them all
@@ -58,7 +59,7 @@ MAX_SPANS = 50
 #: bumped whenever ``summarize`` changes what it derives: a kept result of another
 #: version is fetched again in full (no ETag), so it is re-summarised instead of
 #: staying as the older rules made it
-SUMMARY_VERSION = 18
+SUMMARY_VERSION = 19
 
 DISPATCH_ID_RE = re.compile(r"so_[0-9a-f]{12}")
 _SHA_RE = re.compile(r"[0-9a-f]{7,64}")
@@ -525,9 +526,8 @@ def summarize(messages: Any, has_more: bool = False, agent: Optional[dict] = Non
             if not isinstance(f, dict) or not isinstance(f.get("path"), str) or f["path"] in seen:
                 continue
             seen.add(f["path"])
-            if len(deliverables) >= MAX_DELIVERABLES:
-                deliverables_omitted += 1
-                continue
+            # every listed file: the release check (core/swarm_out_settle._files_missing)
+            # reads this list, so a file left out of it would be removed unreturned
             kind = f.get("kind") if f.get("kind") in ("content", "knowledge", "external-diff",
                                                        "external-nodiff") else "other"
             ap = f.get("absolutePath")

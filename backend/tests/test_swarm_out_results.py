@@ -141,6 +141,16 @@ def test_a_turn_over_the_safety_limit_says_how_many_were_omitted():
     assert r["work"]["files_omitted"] == len(files) - shown and r["work"]["files_omitted"] >= 5
 
 
+def test_every_listed_file_is_in_the_summary_so_the_release_check_sees_it():
+    """The release check reads work.files: a 51st listed file left out of the summary
+    was never checked, so the release could remove it before it came back."""
+    from core.session_router import _deliverables_block
+    files = [{"path": f"Outputs/so_x/f{i:03d}.md", "kind": "content"} for i in range(120)]
+    r = summarize([U(), A(_deliverables_block(files), out())])
+    assert [f["path"] for f in r["work"]["files"]] == [f["path"] for f in files]
+    assert r["work"]["files_omitted"] == 0
+
+
 def test_files_by_kind_deduplicated_with_omitted_counts():
     d1 = {"type": "turn_deliverables", "files": [{"path": "docs/a.md", "kind": "content"},
                                                   {"path": "/tmp/x.py", "kind": "external-diff"}], "omitted": 3}
