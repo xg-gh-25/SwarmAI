@@ -4,9 +4,8 @@ npm / pnpm / lerna workspaces, a Cargo workspace, nested ``go.mod`` and nested P
 packages (``pyproject.toml`` / ``setup.py`` below the root). Pure manifest reads: no
 code runs, nothing is fetched; a malformed manifest just contributes nothing.
 
-The product's copy (the survey, and the code-intel analysis's ``packages`` field).
-``s_repo-to-ddd``'s helper still carries the older ``detect_package_roots`` until that
-skill reads survey.json instead (design 2026-10-27 step 4). This copy never touches the
+The one detector (the survey, the code-intel analysis's ``packages`` field, and
+``s_repo-to-ddd``'s ``run_multi_package``). It never touches the
 filesystem for a manifest's globs (they are matched against the repo's tracked paths)
 and never starts git from a directory a manifest names, so a crafted manifest can
 neither walk the disk nor make git run anything.

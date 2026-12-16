@@ -340,7 +340,7 @@ class ContextFileSpec:
 #         item and the file is updated only on the person's confirmation (never when
 #         it was edited).
 #       - User-owned:  USER.md, STEERING.md, TOOLS.md — user edits freely
-#       - Agent-owned: MEMORY.md, EVOLUTION.md — agent writes via hooks/locked_write
+#       - Agent-owned: MEMORY.md, EVOLUTION.md — written by CDF's writer
 #
 CONTEXT_FILES: list[ContextFileSpec] = [
     # ── System-owned (codebase template → always overwrite) ──────────

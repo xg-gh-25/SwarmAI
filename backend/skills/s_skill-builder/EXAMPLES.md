@@ -6,7 +6,7 @@ Real before/after examples showing how skills are improved.
 
 ## Example 1: Missing Frontmatter Fields
 
-### Before (Score: 52/100)
+### Before
 
 ```markdown
 ---
@@ -63,7 +63,7 @@ Read the full document content...
 
 ## Example 2: Bloated SKILL.md Without Progressive Disclosure
 
-### Before (Score: 68/100)
+### Before
 
 ```markdown
 ---
@@ -144,7 +144,7 @@ Request/response examples...
 
 ## Example 3: Scripts Without Error Handling
 
-### Before (Score: 71/100)
+### Before
 
 ```python
 #!/usr/bin/env python3
@@ -263,15 +263,11 @@ if __name__ == "__main__":
 description: Helps with code review
 ```
 
-**Score impact:** 5/15 points (vague, no triggers)
-
 ### After
 
 ```yaml
 description: Review code changes for best practices, security issues, and performance concerns. Use when reviewing pull requests, checking code quality, analyzing diffs, or when the user mentions code review, PR review, or code analysis.
 ```
-
-**Score impact:** 15/15 points
 
 **Improvement pattern:**
 ```
@@ -282,7 +278,7 @@ description: Review code changes for best practices, security issues, and perfor
 
 ## Example 5: Missing Testing Documentation
 
-### Before (Score: 85/100)
+### Before
 
 No TESTING.md file. Skill works but no evidence of validation.
 
@@ -366,14 +362,3 @@ git diff HEAD~1 | claude "review this"
 | No quick start | Add 1-line summary at top | "1. Read → 2. Process → 3. Save" |
 | No troubleshooting | Add problem/cause/solution table | Common issues with fixes |
 | Inconsistent terms | Pick one term, use throughout | "raw transcript" not "companion" |
-
----
-
-## Score Improvement Summary
-
-| Starting Score | Key Fixes | Resulting Score |
-|----------------|-----------|-----------------|
-| 0-49 | Add frontmatter, basic workflow | 50-69 |
-| 50-69 | Fix description, add examples | 70-84 |
-| 70-84 | Add progressive disclosure, testing | 85-94 |
-| 85-94 | Polish consistency, troubleshooting | 95-100 |

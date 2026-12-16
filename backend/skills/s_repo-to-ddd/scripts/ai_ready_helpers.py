@@ -810,330 +810,6 @@ def build_ai_ready_meta(score: float, project_name: str) -> dict[str, Any]:
     }
 
 
-# ─── Staleness Detection (P3: Self-Maintaining) ───
-
-def check_staleness(output_path: Path, repo_path: Path) -> dict[str, Any]:
-    """Compare current repo state against stored ai-ready.json snapshot.
-
-    Returns:
-        {
-            "overall": "fresh" | "stale",
-            "commits_since": int,
-            "stale_files": ["TECH.md", ...],  # which DDD files are outdated
-            "changes": ["new module added", "config changed", ...]
-        }
-    """
-    output_path = Path(output_path)
-    repo_path = _validate_repo_path(Path(repo_path))
-
-    # Read stored snapshot
-    meta_path = output_path / ".ai-context" / "ai-ready.json"
-    if not meta_path.exists():
-        return {"overall": "stale", "commits_since": -1, "stale_files": ["all"], "changes": ["no ai-ready.json found"]}
-
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {"overall": "stale", "commits_since": -1, "stale_files": ["all"], "changes": ["corrupt ai-ready.json"]}
-
-    # Get current repo state
-    current_info = gather_repo_info(repo_path)
-    stored_generated = meta.get("generated_at", "")
-
-    # Count commits since generation
-    commits_since = 0
-    if stored_generated:
-        # Extract date from ISO timestamp
-        date_part = stored_generated.split("T")[0]
-        try:
-            result = subprocess.run(
-                ["git", "log", f"--since={date_part}", "--oneline"],
-                cwd=repo_path,
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            if result.returncode == 0:
-                commits_since = len([l for l in result.stdout.strip().split("\n") if l])
-        except subprocess.TimeoutExpired:
-            pass
-
-    # Detect specific changes
-    changes: list[str] = []
-    stale_files: list[str] = []
-
-    # Check file count delta (new modules?)
-    stored_file_count = meta.get("score", {}).get("_file_count", 0)
-    current_file_count = len(current_info["file_tree"])
-    if stored_file_count and abs(current_file_count - stored_file_count) > 10:
-        changes.append(f"file count changed: {stored_file_count} → {current_file_count}")
-        stale_files.append("TECH.md")  # Architecture changed
-
-    # Check config files changed
-    stored_frameworks = set(meta.get("score", {}).get("_frameworks", []))
-    current_frameworks = set(current_info["tech_stack"].get("frameworks", []))
-    if stored_frameworks != current_frameworks:
-        changes.append(f"frameworks changed: {stored_frameworks} → {current_frameworks}")
-        stale_files.append("TECH.md")
-
-    # Commits since threshold
-    if commits_since > 50:
-        changes.append(f"{commits_since} commits since last generation")
-        stale_files.extend(["TECH.md", "IMPROVEMENT.md", "PROJECT.md"])
-    elif commits_since > 20:
-        changes.append(f"{commits_since} commits since last generation")
-        stale_files.append("PROJECT.md")
-
-    # Deduplicate
-    stale_files = sorted(set(stale_files))
-
-    overall = "stale" if stale_files else "fresh"
-    return {
-        "overall": overall,
-        "commits_since": commits_since,
-        "stale_files": stale_files,
-        "changes": changes,
-    }
-
-
-def generate_hook_config(ide: str = "claude-code") -> dict[str, Any]:
-    """Generate IDE hook configuration for auto-staleness detection.
-
-    Returns a config dict that can be merged into the IDE's settings.
-    Claude Code: .claude/settings.json hooks.
-    Kiro: .kiro/hooks/ configuration.
-    """
-    if ide == "claude-code":
-        return {
-            "hooks": {
-                "FileChanged": [{
-                    "pattern": [
-                        "src/**/index.*", "package.json", "pyproject.toml",
-                        "Makefile", "Cargo.toml", "go.mod", "**/routes/**",
-                        "**/api/**", "requirements.txt", "setup.py",
-                    ],
-                    "command": "echo '🔄 Code structure changed — run refresh ai-ready to update context.'",
-                    "onFailure": "notify",
-                    "_source": "ai-ready-engine",
-                }]
-            }
-        }
-    elif ide == "kiro":
-        return {
-            "hooks": {
-                "onFileChange": {
-                    "patterns": ["src/**", "package.json", "pyproject.toml"],
-                    "action": "notify",
-                    "message": "🔄 Code structure changed — run 'refresh ai-ready' to update context.",
-                    "_source": "ai-ready-engine",
-                }
-            }
-        }
-    return {}
-
-
-# ─── Incremental Update (Competitive Feature #2) ───
-
-def incremental_update(output_path: Path, repo_path: Path) -> dict[str, Any]:
-    """Detect changed files since last generation and return what needs re-analysis.
-
-    Uses git diff against the commit hash stored in ai-ready.json.
-    Returns only the files that need re-processing — not the full repo.
-
-    Returns:
-        {
-            "needs_update": bool,
-            "changed_files": [str],  # relative paths of changed source files
-            "new_files": [str],      # files added since last gen
-            "deleted_files": [str],  # files removed since last gen
-            "commits_since": int,
-            "last_commit": str,      # current HEAD hash
-        }
-    """
-    repo_path = _validate_repo_path(Path(repo_path))
-    output_path = Path(output_path)
-
-    # Read stored generation commit
-    meta_path = output_path / ".ai-context" / "ai-ready.json"
-    if not meta_path.exists():
-        return {"needs_update": True, "changed_files": [], "new_files": [], "deleted_files": [],
-                "commits_since": -1, "last_commit": "", "reason": "no ai-ready.json — full regeneration needed"}
-
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {"needs_update": True, "changed_files": [], "new_files": [], "deleted_files": [],
-                "commits_since": -1, "last_commit": "", "reason": "corrupt ai-ready.json"}
-
-    stored_commit = meta.get("_last_commit", "")
-    if not stored_commit:
-        return {"needs_update": True, "changed_files": [], "new_files": [], "deleted_files": [],
-                "commits_since": -1, "last_commit": "", "reason": "no stored commit hash — full regeneration needed"}
-
-    # Get current HEAD
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo_path, capture_output=True, text=True, timeout=10,
-        )
-        current_head = result.stdout.strip() if result.returncode == 0 else ""
-    except subprocess.TimeoutExpired:
-        current_head = ""
-
-    if not current_head:
-        return {"needs_update": True, "changed_files": [], "new_files": [], "deleted_files": [],
-                "commits_since": 0, "last_commit": "", "reason": "cannot determine HEAD"}
-
-    if current_head == stored_commit:
-        return {"needs_update": False, "changed_files": [], "new_files": [], "deleted_files": [],
-                "commits_since": 0, "last_commit": current_head}
-
-    # Verify stored commit exists locally (handles force-push + shallow clone)
-    try:
-        verify = subprocess.run(
-            ["git", "cat-file", "-e", stored_commit],
-            cwd=repo_path, capture_output=True, timeout=5,
-        )
-        if verify.returncode != 0:
-            return {"needs_update": True, "changed_files": [], "new_files": [], "deleted_files": [],
-                    "commits_since": -1, "last_commit": current_head,
-                    "reason": "stored commit not in local history (force-push or shallow clone) — full regen needed"}
-    except subprocess.TimeoutExpired:
-        pass  # Continue anyway — best effort
-
-    # Get diff between stored commit and HEAD
-    source_exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".rb", ".java", ".kt", ".swift"}
-
-    try:
-        # Changed/modified files
-        result = subprocess.run(
-            ["git", "diff", "--name-only", "--diff-filter=M", f"{stored_commit}..HEAD"],
-            cwd=repo_path, capture_output=True, text=True, timeout=30,
-        )
-        changed = [f for f in result.stdout.strip().split("\n") if f and Path(f).suffix in source_exts]
-
-        # New files
-        result = subprocess.run(
-            ["git", "diff", "--name-only", "--diff-filter=A", f"{stored_commit}..HEAD"],
-            cwd=repo_path, capture_output=True, text=True, timeout=30,
-        )
-        new = [f for f in result.stdout.strip().split("\n") if f and Path(f).suffix in source_exts]
-
-        # Deleted files
-        result = subprocess.run(
-            ["git", "diff", "--name-only", "--diff-filter=D", f"{stored_commit}..HEAD"],
-            cwd=repo_path, capture_output=True, text=True, timeout=30,
-        )
-        deleted = [f for f in result.stdout.strip().split("\n") if f and Path(f).suffix in source_exts]
-
-        # Commit count
-        result = subprocess.run(
-            ["git", "rev-list", "--count", f"{stored_commit}..HEAD"],
-            cwd=repo_path, capture_output=True, text=True, timeout=10,
-        )
-        commits_since = int(result.stdout.strip()) if result.returncode == 0 else 0
-
-    except (subprocess.TimeoutExpired, ValueError):
-        return {"needs_update": True, "changed_files": [], "new_files": [], "deleted_files": [],
-                "commits_since": 0, "last_commit": current_head, "reason": "git diff failed"}
-
-    needs_update = bool(changed or new or deleted)
-    return {
-        "needs_update": needs_update,
-        "changed_files": changed,
-        "new_files": new,
-        "deleted_files": deleted,
-        "commits_since": commits_since,
-        "last_commit": current_head,
-    }
-
-
-# ─── Guided Learning Tour (Competitive Feature #4) ───
-
-def generate_learning_tour(import_graph: dict[str, Any]) -> list[dict[str, str]]:
-    """Generate a topologically-sorted learning order for modules.
-
-    "Learn the codebase in the right order" — start with modules that have
-    no dependencies (foundations), then modules that only depend on those,
-    and so on. This gives a new developer the optimal reading path.
-
-    Returns list of {name, path, reason, depends_on} in learning order.
-    """
-    modules = import_graph.get("modules", [])
-    if not modules:
-        return []
-
-    # Build adjacency: module_name → set of INTERNAL dependencies only
-    all_module_names = {m["name"] for m in modules}
-    deps: dict[str, set] = {}
-    name_to_module: dict[str, dict] = {}
-    for mod in modules:
-        name = mod["name"]
-        name_to_module[name] = mod
-        # Filter to only internal deps (external packages like numpy/fastapi don't count)
-        deps[name] = set(mod.get("imports_from", [])) & all_module_names
-
-    # Topological sort (Kahn's algorithm)
-    in_degree: dict[str, int] = {name: 0 for name in deps}
-    for name, mod_deps in deps.items():
-        for dep in mod_deps:
-            if dep in in_degree:
-                in_degree[name] = in_degree.get(name, 0)  # dep adds to name's in-degree
-                # Actually: name depends on dep, so dep has an edge TO name
-                pass
-    # Recompute: in_degree[X] = number of modules X depends on (that are in our set)
-    for name, mod_deps in deps.items():
-        in_degree[name] = len(mod_deps & set(deps.keys()))
-
-    tour: list[dict[str, str]] = []
-    queue = sorted([n for n, d in in_degree.items() if d == 0])
-    visited: set[str] = set()
-
-    while queue:
-        current = queue.pop(0)
-        if current in visited:
-            continue
-        visited.add(current)
-
-        mod = name_to_module.get(current, {})
-        dep_list = sorted(deps.get(current, set()) & set(deps.keys()))
-
-        if not dep_list:
-            reason = "Foundation — no internal dependencies. Start here."
-        else:
-            reason = f"Depends on: {', '.join(dep_list)} (learn those first)"
-
-        tour.append({
-            "name": current,
-            "path": mod.get("path", f"{current}/"),
-            "reason": reason,
-            "depends_on": dep_list,
-        })
-
-        # Find modules whose in-degree drops to 0 after removing current
-        for name, mod_deps in deps.items():
-            if name in visited:
-                continue
-            if current in mod_deps:
-                in_degree[name] -= 1
-                if in_degree[name] <= 0 and name not in visited:
-                    queue.append(name)
-        queue.sort()
-
-    # Add any remaining (cycles) at the end
-    for name in deps:
-        if name not in visited:
-            mod = name_to_module.get(name, {})
-            tour.append({
-                "name": name,
-                "path": mod.get("path", f"{name}/"),
-                "reason": "Circular dependency — read after understanding the rest",
-                "depends_on": sorted(deps.get(name, set()) & set(deps.keys())),
-            })
-
-    return tour
-
-
 # ─── Multi-Package Support (P4) ───
 
 def run_multi_package(
@@ -1144,11 +820,13 @@ def run_multi_package(
     """Run engine analysis on a (mono)repo — AUTO-DETECTS package boundaries, then
     produces per-package material + cross-package synthesis. No hand-fed package list.
 
-    Composes detect_package_roots() (workspace-manifest boundary detection) so the
-    caller passes ONE repo root, not a pre-computed member list — the detector and this runner were shipped separately and never wired; now they are.
-    A single-package repo degrades to exactly one package rooted at ".".
+    The boundaries come from the product's detector
+    (``core.brain_bootstrap.packages.detect_packages``, workspace manifests), so the
+    caller passes ONE repo root, not a pre-computed member list. A single-package repo
+    degrades to exactly one package rooted at ".". Run it with ``"$SWARM_BACKEND_BIN" py``,
+    which carries ``core``.
 
-    Skill-native + core-free by design: uses the skill's own gather_repo_info /
+    The per-package analysis uses the skill's own gather_repo_info /
     extract_import_graph / parse_git_gotchas — never core.code_intel. The LLM GENERATE
     fan-out (per-package doc assembly) consumes THIS material; it is
     the INSTRUCTIONS.md orchestration layer, not this deterministic function.
@@ -1161,7 +839,7 @@ def run_multi_package(
     Returns:
         {
             "packages": [{name, root, path, output_path, language_mix, detected_by, stats}],
-            "partition": [build_packages_partition dicts],  # the raw navigation partition
+            "partition": [detect_packages dicts],  # the raw navigation partition
             "cross_package": {shared_deps, dep_order},
             "output_path": str,
             "project_name": str,
@@ -1174,28 +852,22 @@ def run_multi_package(
     if not project_name:
         project_name = repo_root.name or "multi-package"
 
-    # AUTO-DETECT package boundaries (was: hand-fed repo_paths list).
-    detected = detect_package_roots(repo_root)
-    partition = build_packages_partition(repo_root)
-
-    # Use the partition's DISAMBIGUATED names (path-suffixed on collision) as the
-    # single source of package names — meta-review F-1: the F1 root-coverage guard
-    # can prepend a root package whose name collides with a member (repo dir 'x' +
-    # a member also named 'x'); raw pkg.name would then produce two identical names
-    # → same pkg_output dir → the second clobbers the first. `root` is unique, so key
-    # the disambiguated name by root.
-    name_by_root = {p["root"]: p["name"] for p in partition}
+    # AUTO-DETECT package boundaries (was: hand-fed repo_paths list). The names are
+    # already disambiguated (parent-qualified on collision), so two packages never
+    # share an output dir.
+    from core.brain_bootstrap.packages import detect_packages
+    partition = detect_packages(repo_root)
 
     packages = []
     all_imports: dict[str, set] = {}  # package_name → set of external imports
 
-    for pkg in detected:
-        # pkg.root is POSIX-relative to repo_root ("." for a single-package repo).
-        repo_path = repo_root if pkg.root == "." else (repo_root / pkg.root)
+    for pkg in partition:
+        # pkg["root"] is POSIX-relative to repo_root ("." for a single-package repo).
+        repo_path = repo_root if pkg["root"] == "." else (repo_root / pkg["root"])
         if not repo_path.exists():
             continue
 
-        pkg_name = name_by_root.get(pkg.root, pkg.name)
+        pkg_name = pkg["name"]
         # Filesystem-safe output dir: a disambiguated name can contain '/' (e.g.
         # 'sub/core') or ':' (':.') — flatten so pkg_output is a single dir segment.
         _safe_seg = pkg_name.replace("/", "__").replace(":", "__")
@@ -1207,7 +879,7 @@ def run_multi_package(
             graph = extract_import_graph(repo_path)
             gotchas = parse_git_gotchas(repo_path)
         except (ValueError, OSError):
-            packages.append({"name": pkg_name, "root": pkg.root,
+            packages.append({"name": pkg_name, "root": pkg["root"],
                              "path": str(repo_path), "error": "analysis failed"})
             continue
 
@@ -1221,11 +893,11 @@ def run_multi_package(
 
         packages.append({
             "name": pkg_name,
-            "root": pkg.root,
+            "root": pkg["root"],
             "path": str(repo_path),
             "output_path": str(pkg_output),
-            "language_mix": pkg.language_mix,
-            "detected_by": pkg.detected_by,
+            "language_mix": pkg["language_mix"],
+            "detected_by": pkg["detected_by"],
             "stats": {
                 "files": len(info["file_tree"]),
                 "edges": graph["stats"]["edges_found"],
@@ -1709,338 +1381,6 @@ def evaluate_verification_response(
     }
 
 
-# ─── M5 Multi-package: deterministic package-boundary detection ───
-#
-# Navigational, NOT a correctness fix. Symbol ids are already path-qualified
-# (parser.py:_qualify uses rel_path=relative_to(repo_root)) and route.id hashes
-# file_path, so a monorepo does NOT collide — verified by Gate-0.
-# Wired end-to-end: run_multi_package(repo_root) AUTO-DETECTS via
-# detect_package_roots (no hand-fed list); the code-intel analysis
-# (core/code_intel/analysis.py, structure layer) reports packages[] from it; the
-# INSTRUCTIONS.md §4.9 monorepo fan-out orchestrates per-package GENERATE.
-#
-# Still skill-layer + core-free: detection uses only stdlib + yaml/tomllib.
-# Deferred: per-package full v3 (domains/flows/steps) generation is the LLM fan-out
-# layer (§4.9 orchestration), not a deterministic helper.
-
-from dataclasses import dataclass, field
-
-
-@dataclass(frozen=True)
-class PackageRoot:
-    """A detected package boundary within a (mono)repo. `root` is POSIX-relative
-    to repo_root ('.' for the repo itself). `language_mix` is {lang: file_count}
-    from _LANG_EXTENSIONS, excluding _IGNORE_DIRS. `detected_by` names the
-    manifest signal(s) that surfaced it (sorted, comma-joined)."""
-    name: str
-    root: str
-    language_mix: dict = field(default_factory=dict)
-    detected_by: str = ""
-
-
-def _validate_dir_path(p: Path) -> Path:
-    """Lighter sibling of _validate_repo_path for boundary detection: resolves
-    symlinks (traversal safety) + requires exists/is-dir, but does NOT require
-    .git. Boundary detection operates on manifests/filesystem, so it must work on
-    a package sub-root or a non-git tarball — requiring git would break the real
-    fan-out use case."""
-    p = Path(p).resolve()
-    if not p.exists():
-        raise ValueError(f"Path does not exist: {p}")
-    if not p.is_dir():
-        raise ValueError(f"Path is not a directory: {p}")
-    return p
-
-
-def _rel_posix(path: Path, repo_root: Path) -> str:
-    """Relative POSIX path of `path` under `repo_root`; '.' for repo_root itself."""
-    rel = path.resolve().relative_to(repo_root.resolve())
-    s = rel.as_posix()
-    return s if s else "."
-
-
-def _expand_globs(repo_root: Path, patterns) -> list[Path]:
-    """Expand a list of workspace glob patterns ('packages/*', 'libs/core') to
-    REAL directories on disk under repo_root. Non-dir / non-existent matches are
-    dropped (a glob must never leak a literal pattern or a file — Gate-1 B3).
-    Fail-soft: a bad pattern yields nothing, never raises."""
-    dirs: list[Path] = []
-    for pat in patterns or []:
-        if not isinstance(pat, str) or not pat.strip():
-            continue
-        pat = pat.strip().rstrip("/")
-        try:
-            # Path.glob handles '*' / '**' relative to repo_root. A literal
-            # (non-glob) pattern falls through to a direct existence check.
-            if any(ch in pat for ch in "*?[]"):
-                matches = list(repo_root.glob(pat))
-            else:
-                matches = [repo_root / pat]
-        except (ValueError, OSError):
-            continue
-        for m in matches:
-            try:
-                if m.is_dir():
-                    dirs.append(m)
-            except OSError:
-                continue
-    return dirs
-
-
-def _read_json_soft(path: Path):
-    """Parse JSON, returning None on missing/malformed (never raises) — Gate-1 B2."""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
-        return None
-
-
-# ── per-ecosystem manifest readers ──
-# Contract (all): take repo_root, return list[Path] of REAL package dirs, or []
-# if the manifest is absent/malformed/empty. NEVER raise.
-
-def _npm_workspaces(repo_root: Path) -> list[Path]:
-    data = _read_json_soft(repo_root / "package.json")
-    if not isinstance(data, dict):
-        return []
-    ws = data.get("workspaces")
-    patterns: list = []
-    if isinstance(ws, list):
-        patterns = ws
-    elif isinstance(ws, dict) and isinstance(ws.get("packages"), list):
-        patterns = ws["packages"]
-    return _expand_globs(repo_root, patterns)
-
-
-def _pnpm_workspaces(repo_root: Path) -> list[Path]:
-    f = repo_root / "pnpm-workspace.yaml"
-    if not f.is_file():
-        return []
-    try:
-        import yaml
-        data = yaml.safe_load(f.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-    if not isinstance(data, dict):
-        return []
-    pkgs = data.get("packages")
-    return _expand_globs(repo_root, pkgs) if isinstance(pkgs, list) else []
-
-
-def _lerna(repo_root: Path) -> list[Path]:
-    data = _read_json_soft(repo_root / "lerna.json")
-    if not isinstance(data, dict):
-        return []
-    pkgs = data.get("packages")
-    return _expand_globs(repo_root, pkgs) if isinstance(pkgs, list) else []
-
-
-def _cargo_workspace(repo_root: Path) -> list[Path]:
-    f = repo_root / "Cargo.toml"
-    if not f.is_file():
-        return []
-    try:
-        import tomllib
-        data = tomllib.loads(f.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-    ws = data.get("workspace") if isinstance(data, dict) else None
-    members = ws.get("members") if isinstance(ws, dict) else None
-    return _expand_globs(repo_root, members) if isinstance(members, list) else []
-
-
-def _go_modules(repo_root: Path) -> list[Path]:
-    """Every go.mod BELOW the root (a nested go.mod = an independent module).
-    The root go.mod itself is handled by the [root] fallback, not here."""
-    dirs: list[Path] = []
-    try:
-        for gomod in repo_root.rglob("go.mod"):
-            parent = gomod.parent
-            if parent.resolve() == repo_root.resolve():
-                continue  # root module → fallback covers it
-            if any(_is_ignored_dir(p) for p in parent.relative_to(repo_root).parts):
-                continue
-            dirs.append(parent)
-    except OSError:
-        return []
-    return dirs
-
-
-def _python_packages(repo_root: Path) -> list[Path]:
-    """Multiple pyproject.toml / setup.py in SUBDIRS = a python multi-package
-    layout. Root-level manifest → [root] fallback, not here."""
-    dirs: list[Path] = []
-    seen: set = set()
-    try:
-        for marker in ("pyproject.toml", "setup.py"):
-            for mf in repo_root.rglob(marker):
-                parent = mf.parent
-                if parent.resolve() == repo_root.resolve():
-                    continue
-                if any(_is_ignored_dir(p) for p in parent.relative_to(repo_root).parts):
-                    continue
-                rp = parent.resolve()
-                if rp not in seen:
-                    seen.add(rp)
-                    dirs.append(parent)
-    except OSError:
-        return []
-    return dirs
-
-
-# nx.json / turbo.json are monorepo *signals* but carry no portable member list
-# (nx infers projects from project.json files; turbo from the package manager's
-# workspaces). We surface them as a signal that boosts confidence the repo IS a
-# monorepo, but rely on the npm/pnpm reader for the actual member dirs. Presence
-# alone never fabricates a member — it just tags detected_by.
-def _monorepo_signal(repo_root: Path) -> list[str]:
-    sigs = []
-    for name in ("nx.json", "turbo.json"):
-        if (repo_root / name).is_file():
-            sigs.append(name.split(".")[0])
-    return sigs
-
-
-_PACKAGE_READERS = {
-    "npm": _npm_workspaces,
-    "pnpm": _pnpm_workspaces,
-    "lerna": _lerna,
-    "cargo": _cargo_workspace,
-    "go": _go_modules,
-    "python": _python_packages,
-}
-
-
-def _language_mix(abs_root: Path) -> dict:
-    """{lang: file_count} under abs_root via the shared counter, excluding
-    _IGNORE_DIRS. Uses git ls-files scoped to abs_root when possible (respects
-    .gitignore), else rglob. Paths are relative to abs_root throughout."""
-    files: list[str] = []
-    try:
-        result = subprocess.run(
-            ["git", "ls-files"], cwd=abs_root,
-            capture_output=True, text=True, timeout=15,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            files = [f for f in result.stdout.strip().split("\n") if f]
-    except (subprocess.TimeoutExpired, OSError):
-        files = []
-    if not files:
-        try:
-            for p in abs_root.rglob("*"):
-                if not p.is_file():
-                    continue
-                rel = p.relative_to(abs_root)
-                if any(_is_ignored_dir(part) for part in rel.parts):
-                    continue
-                files.append(str(rel))
-        except OSError:
-            pass
-    else:
-        # git ls-files does not descend into ignored dirs, but be defensive
-        files = [f for f in files
-                 if not any(_is_ignored_dir(part) for part in Path(f).parts)]
-    return dict(_count_langs_by_ext(files))
-
-
-def detect_package_roots(repo_root) -> list[PackageRoot]:
-    """Deterministically detect package boundaries in a (mono)repo from workspace
-    manifests. Returns >=1 PackageRoot, ALWAYS (falls back to [root] when no
-    multi-package signal is found). Dedups by resolved path so a dir surfaced by
-    two manifests (e.g. npm + lerna both globbing packages/*) appears once, with
-    its detected_by merged. Fail-soft throughout — a malformed manifest degrades
-    to fewer signals, never an exception."""
-    repo_root = _validate_dir_path(Path(repo_root))
-
-    # resolved-path -> {"path": Path, "by": set[str]}
-    found: dict = {}
-    for label, reader in _PACKAGE_READERS.items():
-        try:
-            dirs = reader(repo_root)
-        except Exception:
-            dirs = []
-        for d in dirs:
-            try:
-                key = d.resolve()
-            except OSError:
-                continue
-            if key == repo_root.resolve():
-                continue  # a member that IS the root → fallback territory
-            entry = found.setdefault(key, {"path": d, "by": set()})
-            entry["by"].add(label)
-
-    signals = _monorepo_signal(repo_root)
-
-    if not found:
-        # Single-package repo: exactly [root]. detected_by records any monorepo
-        # signal seen (nx/turbo present but no members) or "root".
-        by = ",".join(sorted(signals)) if signals else "root"
-        return [PackageRoot(
-            name=repo_root.name,
-            root=".",
-            language_mix=_language_mix(repo_root),
-            detected_by=by,
-        )]
-
-    roots: list[PackageRoot] = []
-    for key in sorted(found, key=lambda k: str(k)):
-        entry = found[key]
-        d = entry["path"]
-        by = sorted(entry["by"]) + signals
-        roots.append(PackageRoot(
-            name=d.name,
-            root=_rel_posix(d, repo_root),
-            language_mix=_language_mix(d),
-            detected_by=",".join(sorted(set(by))),
-        ))
-
-    # Root-coverage guard (Gate-2 F1): a lone nested manifest (e.g. root app.py +
-    # tools/gen/pyproject.toml) surfaces the nested dir as the ONLY member, silently
-    # dropping the root application from the partition — the repo gets mislabeled a
-    # monorepo whose main code vanishes. If the root carries substantive source that
-    # NO detected member contains, include the root itself as a package so nothing is
-    # lost. Language-mix comparison uses the root's OWN files vs the union of members'.
-    root_mix = _language_mix(repo_root)
-    member_total = sum(sum(r.language_mix.values()) for r in roots)
-    root_total = sum(root_mix.values())
-    if root_total > member_total:
-        # The root has source files beyond what the members account for → represent it.
-        roots.insert(0, PackageRoot(
-            name=repo_root.name,
-            root=".",
-            language_mix=root_mix,
-            detected_by=(",".join(sorted(signals)) if signals else "root"),
-        ))
-    return roots
-
-
-def build_packages_partition(repo_root) -> list[dict]:
-    """Wrap detect_package_roots() into navigation-metadata dicts for a
-    `packages[]` partition, reported by the code-intel analysis's structure layer
-    (core/code_intel/analysis.py) and used by the monorepo fan-out. Names are made unique
-    (path-suffixed on collision) so two packages both named 'core' stay distinguishable."""
-    roots = detect_package_roots(repo_root)
-    # Two-pass (Gate-2 F2): disambiguate ALL colliding names symmetrically, not
-    # just the 2nd+ occurrence — otherwise the first 'core' keeps the bare name
-    # and is indistinguishable from a truly root-level 'core'. Pass 1 counts
-    # names; pass 2 path-qualifies every name that collides.
-    from collections import Counter as _Counter
-    name_counts = _Counter(r.name for r in roots)
-    out: list[dict] = []
-    for r in roots:
-        name = r.name
-        if name_counts[name] > 1:
-            parent = Path(r.root).parent.name
-            name = f"{parent}/{r.name}" if parent and parent != "." else f"{r.name}:{r.root}"
-        out.append({
-            "name": name,
-            "root": r.root,
-            "language_mix": r.language_mix,
-            "detected_by": r.detected_by,
-        })
-    return out
-
-
 # ── Gap 2: Business-Rules Extraction scoring dimension ──────────
 #
 # The 10th scoring dimension. It certifies the newest engine capability
@@ -2061,8 +1401,7 @@ def build_packages_partition(repo_root) -> list[dict]:
 # Matrix heading that opens the §9 traceability appendix — everything AT/AFTER it
 # is EXCLUDED from behavioral-coverage (a rule that appears ONLY in the matrix that
 # tracks it is NOT covered). Faithful to core.code_intel.domain_rules._MATRIX_HEADING;
-# re-inlined here because ai_ready_helpers.py is the PORTABLE toolkit script and must
-# stay import-free of core.* (runs on foreign hosts). Keep the two in sync.
+# re-inlined here so this scorer imports nothing from core.*. Keep the two in sync.
 _BR_MATRIX_HEADING = re.compile(
     r"^\s{0,3}#{1,6}\s*(?:9\b|traceability\s+matrix)",
     re.IGNORECASE | re.MULTILINE,

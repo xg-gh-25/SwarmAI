@@ -1,16 +1,12 @@
 ---
 name: evaluate
-description: "Evaluate a request against the project's DDD: GO/DEFER/REJECT/ESCALATE with scores, scope and acceptance criteria. TRIGGER: \"evaluate this request\", \"should we build this\", \"triage this\", \"值不值得做\". NOT FOR: open research (deep-research)."
-consumes_artifacts:
-- research
-produces_artifact: evaluation
+description: "Evaluate a request against the project's DDD: GO/DEFER/REJECT/ESCALATE with scope and acceptance criteria. TRIGGER: \"evaluate this request\", \"should we build this\", \"triage this\", \"值不值得做\". NOT FOR: open research (deep-research)."
 tier: always
 ---
 # Requirement Evaluation
 
-The "should we?" gate for the lifecycle pipeline. Evaluates any incoming
-requirement, feature request, or task against the 4 DDD questions before
-committing pipeline resources.
+Evaluates any incoming requirement, feature request, or task against the 4 DDD
+questions before work on it starts.
 
 Works at L0 (structures any request with effort/impact). Gets autonomous
 judgment at L2 (DDD docs provide strategic alignment, feasibility, and history).
@@ -39,101 +35,21 @@ From the user's message, extract:
 If the request is too vague to parse (e.g., "improve things"), ESCALATE immediately:
 > "I need more specifics to evaluate this. What specifically should improve, and what would success look like?"
 
-### Step 2: Score (L2 with DDD docs)
+### Step 2: Answer the four questions (L2 with DDD docs)
 
-**Read the DDD docs and score each dimension 1-5:**
+Read the DDD docs and answer each question with the evidence it rests on (the doc and
+section it came from):
 
-**Strategic Alignment** (PRODUCT.md):
-- 5: Directly serves #1 priority
-- 4: Serves top-3 priorities
-- 3: Aligned but not priority
-- 2: Tangentially related
-- 1: Not aligned / conflicts with non-goals
+- **Strategic alignment** (PRODUCT.md): which priority it serves, or which non-goal it conflicts with
+- **Feasibility** (TECH.md): an existing pattern or a new one, the unknowns, the rough size
+- **Historical lessons** (IMPROVEMENT.md): "What Failed" for similar past attempts, "What Worked" for applicable patterns
+- **Current priority** (PROJECT.md): whether it unblocks the current focus, supports it, or distracts from it
 
-**Feasibility** (TECH.md):
-- 5: Trivial — existing pattern, < 1 session
-- 4: Straightforward — known approach, 1-2 sessions
-- 3: Moderate — some unknowns, 2-4 sessions
-- 2: Hard — significant unknowns or new patterns, 4+ sessions
-- 1: Very hard — architectural change, cross-cutting, weeks
-
-**Historical Lessons** (IMPROVEMENT.md):
-- Check "What Failed" for similar past attempts
-- Check "What Worked" for applicable patterns
-- Check "Known Issues" for related problems
-- Score 1-5:
-  - 5: Strong proven pattern — same approach succeeded before
-  - 4: Related pattern exists — similar approach worked
-  - 3: No history — neutral (default)
-  - 2: Weak negative signal — partial failure or abandoned attempt
-  - 1: Strong negative — same approach tried and failed
-
-**Current Priority** (PROJECT.md):
-- 5: Directly unblocks current focus
-- 4: Supports current sprint
-- 3: Important but not current
-- 2: Nice to have
-- 1: Conflicts with / distracts from current work
-
-The scores structure the judgment; they do not make it. Each one carries the evidence it
-rests on (the doc and section it came from), and the recommendation in Step 4 is argued from
-those four answers, not computed from them.
-
-### Step 2.5: Thesis Alignment
-
-Read `Knowledge/Learned/THESIS.md` and scan the **Thesis Health Summary** table for all Active theses.
-
-**For each thesis, ask one question:** Does this requirement align with, contradict, or have no connection to this thesis?
-
-- **ALIGNS** — the requirement directly serves or deepens what this thesis claims is important. Note how.
-- **CONTRADICTS** — the requirement works against what this thesis claims. **FLAG visibly** — don't auto-reject, but make the conflict impossible to miss.
-- **N/A** — no meaningful connection. Skip silently.
-
-Most requirements hit 1-2 theses, rarely all. Only report ALIGNS and CONTRADICTS — don't list every N/A.
-
-**If a thesis tension applies** (see "Known Tensions Between Theses" section in THESIS.md), surface it: "This sits at the T3 vs T6 tension — building understanding tools that are also infrastructure. Resolution principle: [quote from Tensions table]."
-
-**Output (add to evaluation):**
-```
-### Thesis Alignment
-- T1 (memory moat): ALIGNS — adds persistent skill-level memory
-- T3 (understanding > execution): ALIGNS — helps user see patterns, not just run tasks
-```
-
-**Skip when:** No DDD docs (L0 evaluation) — thesis alignment requires enough context to judge.
-
-### Step 3.5: Pre-mortem (Mandatory for GO candidates)
-
-**If the four answers point to GO, run a pre-mortem before confirming:**
-
-> "It's 2 weeks later. This feature shipped but is considered a failure.
-> What are the 3 most likely reasons it failed?"
-
-**Rules:**
-- Each reason must be **specific** — not "it was too complex" (vague), but "the HTML structure changed and the regex parser returned 0 results for 3 days before anyone noticed" (specific)
-- Check IMPROVEMENT.md "What Failed" for relevant prior failures. If one exists, at least 1 reason must reference it. If none exists, note "no prior art in IMPROVEMENT.md" and move on.
-- At least 1 reason must challenge a **specific scoring assumption** — name which dimension relied on an unverified assumption, and what the assumption was
-
-**Output:**
-
-| # | Failure Reason | Likelihood | Mitigation |
-|---|---------------|-----------|------------|
-| 1 | <specific scenario> | high/med/low | <how to prevent or detect> |
-| 2 | <specific scenario> | high/med/low | <how to prevent or detect> |
-| 3 | <specific scenario> | high/med/low | <how to prevent or detect> |
-
-**Decision impact:**
-- If any reason has **likelihood=HIGH and no mitigation exists** → downgrade to **ESCALATE**, surface the risk to user
-- If pre-mortem reveals a scoring assumption was unverified → **lower the dimension whose score relied on it** and say so (e.g., Feasibility=4 assumed "existing pattern works" but the pre-mortem shows it might not → Feasibility becomes 3), then re-argue the recommendation
-- If all reasons are med/low with clear mitigations → GO confirmed
-
-**Why this exists:** EVALUATE has happy-path bias, seen three times. Pre-mortem (Gary Klein) generates 30% more specific failure reasons than "argue against" because "imagine it failed" is concrete, "argue why not" is abstract. Same agent, same pass, one extra section — zero architecture change.
-
-**Skip when:** the answers already point to DEFER/REJECT (no need to argue against a NO).
+The recommendation in Step 4 is argued from those four answers.
 
 ### Step 3: At L0 (No DDD Docs)
 
-Skip scoring. Instead, structure the request:
+Instead of the four answers, structure the request:
 
 ```markdown
 ## Evaluation: <requirement title>
@@ -162,10 +78,10 @@ Based on the four answers (L2) or the structured analysis (L0):
 
 | Recommendation | When | Action |
 |---------------|------|--------|
-| **GO** | Aligned, feasible, not contradicted by history, and worth doing now; no blockers | Define scope + acceptance criteria. Advance pipeline to THINK. |
+| **GO** | Aligned, feasible, not contradicted by history, and worth doing now; no blockers | Define scope + acceptance criteria. |
 | **DEFER** | Worth doing but not now, or blocked by current priorities | Add to PROJECT.md backlog with reasoning. |
 | **REJECT** | Conflicts with non-goals, or the same approach already failed with nothing changed | Explain why. Suggest alternative if one exists. |
-| **ESCALATE** | Ambiguous scope, conflicting signals, or confidence < 0.6 | Surface specific questions to user. Don't guess. |
+| **ESCALATE** | Ambiguous scope, conflicting signals, or information missing to answer the questions | Surface specific questions to user. Don't guess. |
 
 ### Step 5: Output
 
@@ -174,28 +90,15 @@ Based on the four answers (L2) or the structured analysis (L0):
 ```markdown
 ## Evaluation: <requirement title>
 
-### Scores (L2 only)
-| Dimension | Score | Rationale |
-|-----------|-------|-----------|
-| Strategic Alignment | 4/5 | Serves priority #2 (self-evolution) |
-| Feasibility | 3/5 | Moderate — needs new pattern, ~3 sessions |
-| Historical | +1 | Similar approach worked for context loading |
-| Current Priority | 3/5 | Important but not blocking current focus |
-
-### Thesis Alignment
-- T1 (memory moat): YES — <why>
-- T3 (understanding > execution): N/A
+### Answers (L2 only)
+| Question | Answer | Evidence |
+|----------|--------|----------|
+| Strategic alignment | Serves priority #2 | PRODUCT.md § Strategic Priorities |
+| Feasibility | Needs a new pattern, ~3 sessions | TECH.md § Architecture |
+| Historical lessons | A similar approach worked for context loading | IMPROVEMENT.md § What Worked |
+| Current priority | Important but not blocking the current focus | PROJECT.md § Current Focus |
 
 ### Recommendation: GO
-
-### Pre-mortem (GO candidates only)
-| # | Failure Reason | Likelihood | Mitigation |
-|---|---------------|-----------|------------|
-| 1 | <specific scenario> | med | <mitigation> |
-| 2 | <specific scenario> | low | <mitigation> |
-| 3 | <specific scenario> | low | <mitigation> |
-
-Score adjustment: none (no HIGH without mitigation)
 
 ### Scope
 <what's included and what's excluded>
@@ -204,135 +107,30 @@ Score adjustment: none (no HIGH without mitigation)
 1. <criterion 1>
 2. <criterion 2>
 3. <criterion 3>
-
-### Suggested Pipeline
-Think: research <topic>
-Plan: design with 3 alternatives
-Build: implement chosen approach
-Test: QA against acceptance criteria
 ```
 
 **Structured form (L1+, shown with the evaluation):**
 ```json
 {
   "requirement": "...",
-  "scores": {
-    "strategic": 4,
-    "feasibility": 3,
-    "historical": 1,
-    "priority": 3
+  "answers": {
+    "strategic": "...",
+    "feasibility": "...",
+    "historical": "...",
+    "priority": "..."
   },
   "recommendation": "GO",
-  "thesis_alignment": {"T1": "YES — adds persistent memory", "T3": "N/A"},
-  "pre_mortem": [
-    {"reason": "...", "likelihood": "med", "mitigation": "..."},
-    {"reason": "...", "likelihood": "low", "mitigation": "..."},
-    {"reason": "...", "likelihood": "low", "mitigation": "..."}
-  ],
   "scope": "...",
   "acceptance_criteria": ["...", "..."],
-  "escalation_questions": [],
-  "suggested_pipeline": ["think", "plan", "build", "test"]
+  "escalation_questions": []
 }
 ```
-
-## Escalation Protocol Integration
-
-Use the escalation protocol (`backend/core/escalation.py`) for transparent
-decision-making at every evaluation. Three levels, three outcomes:
-
-### L0 INFORM — "Clear call, FYI"
-
-**When:** a clear call AND no blockers.
-
-Emit an INFORM annotation and continue the pipeline:
-
-```python
-from core.escalation import inform, build_sse_event, save_escalation
-esc = inform(
-    title="GO: Build payment retry",
-    situation="Directly serves priority #1, proven pattern from IMPROVEMENT.md, no blockers.",
-    trigger="CLEAR_EVALUATION",
-    pipeline_stage="evaluate",
-    project="<PROJECT>",
-    evidence=["PRODUCT.md: checkout reliability is #1", "IMPROVEMENT.md: saga pattern worked"],
-)
-save_escalation(WORKSPACE_ROOT, esc)
-```
-
-**Triggers:** `CLEAR_EVALUATION`
-
-### L1 CONSULT — "I think X, override within 24h"
-
-**When:** a borderline call OR confidence medium OR non-obvious tradeoff.
-
-Swarm proceeds with its recommendation. Human has 24h to override via Radar todo.
-
-```python
-from core.escalation import consult, Option, build_sse_event, save_escalation
-esc = consult(
-    title="DEFER recommended: UI performance investigation",
-    situation="Aligned with priorities but effort is high (architectural). Historical: no prior attempt. Proceeding with DEFER unless overridden.",
-    options=[
-        Option(label="DEFER (recommended)", description="Add to backlog, revisit next sprint", risk="low", is_recommendation=True),
-        Option(label="GO", description="Start research phase now", risk="medium"),
-        Option(label="Discuss", description="I need more context from you"),
-    ],
-    trigger="LOW_CONFIDENCE_ROI",
-    recommendation="DEFER — effort-to-impact ratio doesn't justify immediate action",
-    pipeline_stage="evaluate",
-    project="<PROJECT>",
-    evidence=["PRODUCT.md: priority #3", "TECH.md: requires new pattern"],
-    timeout_hours=24,
-)
-save_escalation(WORKSPACE_ROOT, esc)
-# NOTE: do NOT create_radar_todo. A consult goes ahead with your pick when nobody
-# answers: it stays in this run's chat and is no Needs You item (AGENT.md § Escalation).
-```
-
-**Triggers:** `LOW_CONFIDENCE_ROI`, `CONFLICTING_PRIORITIES`
-
-### L2 BLOCK — "I'm stuck, need your input"
-
-**When:** ANY of these are true:
-- **Ambiguous scope**: Can't determine what "done" looks like
-- **Conflicting requirements**: PRODUCT.md says X, TECH.md says not-X
-- **Missing information**: Can't answer 2+ of the 4 questions
-- **Resource contention**: PROJECT.md shows too many open items
-
-Pipeline PAUSES. Surfaces as a high-priority BLOCKING item in the unified Need You channel.
-
-```python
-from core.escalation import block, Option, build_sse_event, save_escalation
-esc = block(
-    title="Cannot evaluate: ambiguous scope",
-    situation="'Improve performance' — of what? API latency, UI render, or build speed? Each leads to a different recommendation.",
-    options=[
-        Option(label="Focus on API latency", description="Proven pattern, 2 sessions", risk="low", is_recommendation=True),
-        Option(label="Focus on UI render", description="Needs research first, 4+ sessions", risk="medium"),
-        Option(label="Research both first", description="1-session investigation, then decide"),
-        Option(label="Discuss", description="Let me explain more context"),
-    ],
-    trigger="AMBIGUOUS_SCOPE",
-    recommendation="API latency — if forced to choose",
-    pipeline_stage="evaluate",
-    project="<PROJECT>",
-    evidence=["PRODUCT.md: 'performance' listed but not specified"],
-)
-save_escalation(WORKSPACE_ROOT, esc)
-# NOTE (2026-08-08 unified Need You): do NOT create_radar_todo — a saved L2 escalation
-# surfaces as a BLOCKING item in Need You (GET /api/attention) automatically. Escalation
-# goes to Need You ONLY, no longer to ToDo (design §2 / R27 migration).
-```
-
-**Triggers:** `AMBIGUOUS_SCOPE`, `CONFLICTING_PRIORITIES`, `MISSING_INFORMATION`
 
 ## Rules
 
 - **Never REJECT without explaining why** — the user deserves reasoning
 - **DEFER is not REJECT** — deferred items get logged in PROJECT.md for future triage
 - **L0 evaluation is still valuable** — structuring a vague request IS the evaluation
-- **Don't over-score** — 3/5 is the default. 5/5 requires strong evidence.
 
 ## Inside a pipeline run
 
@@ -340,29 +138,12 @@ Stage progress is recorded by `"$SWARM_BACKEND_BIN" pipeline-v1`
 (`stage-complete --project <PROJECT> --run-id <RUN_ID>`), never by this skill. Standalone,
 the evaluation shown to the user is the whole hand-off.
 
-> **⏭️ Continuation contract — advance is not the end of your turn.** `advance` only records the state transition; it is NOT a
-> handoff point. Immediately Read the next stage's doc (the `advance` output prints its
-> absolute path as `next_stage_doc`) and execute that stage **in this same turn**. The ONLY
-> legal reasons to hand control back are: a stage-boundary **L2 Judgment** routed through the
-> Escalation Routing Protocol, a **true checkpoint trigger** (`should_checkpoint=true`,
-> retries exhausted, or a mid-stage L2), a pending question awaiting the user, or an abandon
-> verdict. Absent one of those, ending your turn here is the stall this contract exists to
-> prevent.
->
-> **`next_action` is AUTHORITATIVE — this sentence defers to it.** The payload is measured at
-> the moment you advance; this prose was written long before. When `advance` reports a due
-> checkpoint (or that it could not measure the budget), it withholds the continue instruction
-> ON PURPOSE — follow the payload, not this paragraph. Prose cannot see the run's state; the
-> payload can.
-
 ## Verification
 
 Before marking this task complete, show evidence for each:
 
-- [ ] **Dimensions scored** — per-dimension scores with the evidence behind each (or T-shirt sizing at L0)
-- [ ] **Thesis alignment checked** — relevant theses from THESIS.md evaluated; conflicts flagged visibly (L2 only)
-- [ ] **Pre-mortem completed** — 3 specific failure reasons with likelihood and mitigation (for GO candidates; skip for DEFER/REJECT)
-- [ ] **Recommendation stated** — explicit GO / DEFER / REJECT / ESCALATE with reasoning tied to the four answers (and pre-mortem if applicable)
+- [ ] **Four questions answered** — each with the evidence behind it (or T-shirt sizing at L0)
+- [ ] **Recommendation stated** — explicit GO / DEFER / REJECT / ESCALATE with reasoning tied to the four answers
 - [ ] **Acceptance criteria defined** — numbered, testable criteria for what "done" looks like (GO) or clear rationale for deferral/rejection
 - [ ] **Scope boundaries set** — what is included and what is explicitly excluded from the scope
 - [ ] **Evaluation recorded** — the structured form shown in chat (L1+), or the structured output (L0)

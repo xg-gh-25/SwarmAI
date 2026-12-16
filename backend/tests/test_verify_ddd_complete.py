@@ -28,8 +28,8 @@ from pathlib import Path
 import pytest
 from unittest.mock import patch
 
-# Import the gate under test (same dir).
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Import the gate under test (the s_project-manager skill script).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "s_project-manager" / "scripts"))
 import verify_ddd_complete as gate  # noqa: E402
 
 

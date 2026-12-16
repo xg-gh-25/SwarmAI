@@ -23,7 +23,6 @@ description: >
   [What it does in one sentence].
   TRIGGER: "[phrase 1]", "[phrase 2]", "[phrase 3]".
   DO NOT USE: [when a different skill or approach is better] (use [alternative] instead).
-  VERIFY_WITH: [validator-skill-name] (optional — which skill validates output).
 tier: lazy
 ---
 
@@ -49,8 +48,8 @@ tier: lazy
 [Instructions for step 3]
 
 ## Guardrails
-<!-- GATE (SCORING 7b): required for production-ready — the three lines below are the
-     three anatomy categories, keep all three. Rationalizations = false-assumption;
+<!-- The three lines below are the three anatomy categories, keep all three.
+     Rationalizations = false-assumption;
      Red Flags = skip-validation; Verification = missing-evidence. (Each line is
      tagged with its category; the line order here is incidental, the coverage is what matters.) -->
 
@@ -98,7 +97,6 @@ description: >
   [What it does in one sentence].
   TRIGGER: "[phrase 1]", "[phrase 2]", "[phrase 3]".
   DO NOT USE: [when condition] (use [alternative] instead).
-  VERIFY_WITH: [validator-skill-name] (optional — which skill validates output).
 tier: lazy
 ---
 
@@ -292,47 +290,19 @@ Real-world examples demonstrating proper usage.
 
 ---
 
-## Template 3: Complex Skill with Scripts + Manifest
+## Template 3: Complex Skill with Scripts
 
-Use for skills that include helper scripts. Requires `manifest.yaml` to declare scripts, dependencies, and entry points.
+Use for skills that include helper scripts.
 
 **Structure:**
 ```
 skill-name/
 ├── SKILL.md              ← Instructions (what to do)
-├── manifest.yaml          ← Package descriptor (what's available, how to run)
 ├── REFERENCE.md           ← Domain knowledge (optional)
 ├── TESTING.md             ← Eval scenarios (optional)
 └── scripts/
-    ├── main_script.py     ← Entry point (declared in manifest)
+    ├── main_script.py     ← Entry point
     └── helper.py          ← Supporting scripts
-```
-
-**manifest.yaml:**
-
-```yaml
-name: skill-folder-name
-version: "1.0.0"
-tier: lazy
-
-scripts:
-  - path: scripts/main_script.py
-    description: "[What the main script does]"
-    entry: true
-    args: "--input {input_path} --output {output_path}"
-  - path: scripts/helper.py
-    description: "[What the helper does]"
-
-resources:
-  - path: templates/
-    description: "[What the templates are for]"
-
-dependencies:
-  python: ["package1", "package2"]
-  env:
-    - SOME_VAR=value
-
-timeout: 120
 ```
 
 **scripts/main_script.py:**
@@ -506,7 +476,6 @@ description: >
   Generate [artifact type] by [method].
   TRIGGER: "[phrase 1]", "[phrase 2]", "[phrase 3]".
   DO NOT USE: [when condition] (use [alternative] instead).
-  VERIFY_WITH: [validator-skill-name] (recommended for all generator skills).
 tier: lazy
 ---
 
@@ -685,7 +654,6 @@ For creating artifacts (commits, PRs, reports).
 - Validation rules
 - Format specifications
 - **Guardrails section** with "DO NOT generate without" evidence rules
-- **VERIFY_WITH** in frontmatter pointing to an independent validator skill
 
 ---
 

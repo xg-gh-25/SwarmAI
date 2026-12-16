@@ -89,6 +89,7 @@ test_inbox_source_feeds.py  # Inbox feed sources: one kind per feed fetcher (cor
 test_wide_scope.py  # the dev-box refusal of a test run wider than one change's tests (conftest)
 test_run_bvt_python.py  # run_bvt.sh runs the checkout's own venv python when it has one, else the python on PATH (CI)
 test_frontend_design_web_guidance.py  # s_frontend-design: pinned Modern Web Guidance verifies, searches, never runs npx
+test_slide_bold_previews.py  # s_frontend-design preview cards: one real card per s_pollinate html-deck design system
 test_inbox_contract.py  # Inbox shared contract: target fingerprint, identity aliases, source registry, lanes
 test_inbox_triage.py  # Inbox triage: rule lanes, one answer tool only, whole-batch rejection on a missing/extra/repeated id, floors, external text only in a nonce fence in the user turn
 test_inbox_drafts.py  # Inbox drafts: no tools; context is this thread plus the person's own messages, never another person's text
@@ -120,3 +121,5 @@ test_job_sandbox.py  # a scheduled agent job has only its declared tools, runs B
 test_protected_paths.py  # credential stores, SwarmAI's control files and what a later run executes are denied to whoever must not write them
 test_bots_no_permission_layer.py  # a Bot has no permission layer: send, publish and resolve wait for the person, every other action runs with no policy, old stored policies load harmlessly
 test_unattended_core.py  # a Bot's research session reads only its Brains (no credentials, nothing outside), sees no USER/MEMORY, and runs only in the backend process
+test_ai_ready_helpers.py  # s_repo-to-ddd helper: git gotchas, repo info, AGENTS.md render, import graph, multi-package run, verification scoring (throwaway git repos in tmp_path)
+test_verify_ddd_complete.py  # s_project-manager completeness gate: asset-aware checks on synthetic DDDs in tmp_path

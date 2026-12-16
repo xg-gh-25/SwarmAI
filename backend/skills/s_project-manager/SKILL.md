@@ -22,8 +22,8 @@ Every project gets these files (templates with instructions for the user):
 | File | Domain | Purpose |
 |------|--------|---------|
 | **PRODUCT.md** | Strategic alignment | Vision, priorities, success criteria, non-goals |
-| **TECH.md** | Technical context | Architecture, stack, codebase location, dev commands, conventions |
-| **IMPROVEMENT.md** | Historical patterns | What worked, what failed, known issues, security history |
+| **TECH.md** | Technical context | Architecture, conventions |
+| **IMPROVEMENT.md** | Historical patterns | What worked, what failed |
 | **PROJECT.md** | Current context | Current focus, open items, recent decisions, blockers |
 | **.artifacts/** | Pipeline outputs | Research, design docs, changesets, reviews, test reports |
 
@@ -465,17 +465,7 @@ recall (FTS5/BM25) and Glob scan the folder directly. The in-prompt PROJECTS.md
 index was removed 2026-08-14, so there is nothing to regenerate; the new project
 is live for the current session and sibling tabs immediately.
 
-#### Step 8: Optional — create .ai-context/ in target repo
-
-If the user said `--with-ai-context` or the conversation indicates they want the repo itself to be AI-ready (e.g., the project IS about making repos AI-ready), offer:
-
-> "Want me to also create `.ai-context/` in the target repo? This makes the repo itself AI-ready for Claude Code / Kiro. (The DDD in SwarmWS tracks our internal development; `.ai-context/` in the repo is what other tools read.)"
-
-If yes: copy the same populated content into `{codebase_path}/.ai-context/` with the same 4 files (minus .artifacts/ — that's SwarmWS-only).
-
-If the user didn't mention it: skip this step silently (don't ask every time).
-
-#### Step 9: Confirm
+#### Step 8: Confirm
 
 > "Created **{ProjectName}**: {N} entries from {sources, e.g. "README, 4 design documents,
 > the CI config and 12 fix commits"}; your answers became {A} of them. {M} sections have
@@ -752,11 +742,20 @@ Present as a table:
 
 User says: "Update MyApp priorities", "Add a lesson to ClientApp"
 
-1. Read the relevant DDD document
-2. Apply the user's changes using the Edit tool
-3. Confirm what was changed
+The four DDD docs are governed: change them only through these paths, then confirm what
+was changed.
 
-DDD documents are plain markdown — any edit is valid.
+- **New knowledge the person states** ("add a lesson", "our priority is now X"): `s_persist`
+  (it submits to Cognitive Distillation Flow, which writes the entry).
+- **A change to text already in a doc** (reword, fix, remove): the workspace editor API, with
+  the revision of the latest read (409 = the file changed since: read it again):
+
+```bash
+F=Projects/<P>/2-understanding/PRODUCT.md
+"$SWARM_BACKEND_BIN" api GET /api/workspace/file --query path=$F    # its "revision"
+printf %s '{"content": "<the whole new file>", "expected_revision": "<revision>"}' | \
+  "$SWARM_BACKEND_BIN" api PUT /api/workspace/file --query path=$F --json-file -
+```
 
 ---
 
@@ -766,31 +765,28 @@ User says: "Rename project BizProject to SalesIntel", "Rename project X to Y"
 
 #### Rules:
 - **SwarmAI project CANNOT be renamed.** It's the default project.
-- **Always confirm before renaming:**
-  > "This will rename **OldName** to **NewName** across the workspace. Proceed?"
 
-#### Step 1: Validate new name
+#### Step 1: Rename through the projects API
+
+The daemon's projects API validates the name, moves the folder (journaled) and reverts on
+failure:
+
 ```bash
-# Check no collision
-test -e "Projects/NewName" && echo "COLLISION" || echo "AVAILABLE"
+ID=$("$SWARM_BACKEND_BIN" py -c "import json,sys; print(json.load(open(sys.argv[1]))['id'])" "Projects/OldName/.project.json")
+# Exit 1 prints "HTTP <status>: <reason>" on stderr (409 = a project with that name exists,
+# 400 = the name is refused, 404 = no project with that id). Exit 2 = the daemon is not running.
+"$SWARM_BACKEND_BIN" api PUT "/api/projects/$ID" --json '{"name": "NewName"}'
 ```
 
-#### Step 2: Rename directory
-```bash
-mv "Projects/OldName" "Projects/NewName"
-```
+#### Step 2: Update DDD doc titles
+Change the `# OldName` heading of each of PRODUCT.md, TECH.md, IMPROVEMENT.md and PROJECT.md
+to the new name, through the workspace editor API (§ Edit a Project).
 
-#### Step 3: Update DDD doc titles
-Edit the `# OldName` heading in each of PRODUCT.md, TECH.md, IMPROVEMENT.md, PROJECT.md to use the new name.
-
-#### Step 4: Update shared path constant (if applicable)
-If the project is referenced in `backend/skills/_shared/project_paths.py` (e.g., `ClientOrg_PROJECT`), update that constant. Also update `backend/core/project_registry.py` if it has a named constant for this project.
-
-#### Step 5: (No index refresh needed)
+#### Step 3: (No index refresh needed)
 The renamed `Projects/<NewName>/` directory is discoverable immediately via recall +
 Glob. The in-prompt PROJECTS.md index was removed 2026-08-14 — nothing to regenerate.
 
-#### Step 6: Confirm
+#### Step 4: Confirm
 > "Renamed **OldName** → **NewName**. DDD docs updated. The project is discoverable immediately (no index to refresh)."
 
 **Note:** Historical references in DailyActivity, Signals, Reports, and .artifacts/runs/ are NOT updated (they record what the name was at that time).
@@ -840,7 +836,6 @@ ID=$("$SWARM_BACKEND_BIN" py -c "import json,sys; print(json.load(open(sys.argv[
 - **Read, don't ls** — when codebase path is provided, READ key files (README, package.json, docs/). Don't just check if they exist.
 - **No secrets in DDD** — never copy credentials, API keys, passwords, or tokens from codebase files into DDD docs. If a file appears to contain secrets (AWS_SECRET, API_KEY, PASSWORD, TOKEN patterns), skip that content.
 - **No index refresh** — the in-prompt PROJECTS.md index was removed 2026-08-14; a project is discoverable the moment its `Projects/<name>/` dir exists (recall + Glob). Nothing to refresh; never tell the user to "wait for next session."
-- **Don't overwrite existing .ai-context/** — if `--with-ai-context` and `.ai-context/` already exists in the target repo, warn and skip (don't overwrite).
 
 ## Verification
 

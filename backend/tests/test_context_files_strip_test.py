@@ -124,19 +124,6 @@ def test_example_and_glossary_files_are_not_shipped_context(tmp_path):
     assert not (context_dir / "CONTEXT.md").exists()
 
 
-def test_skill_builder_reads_its_own_glossary():
-    skill = SKILLS / "s_skill-builder"
-    glossary = skill / "GLOSSARY.md"
-    assert glossary.is_file()
-    text = _read(glossary)
-    assert "no other mode in production" not in text
-    assert not re.search(r"jobs use launchd", text)
-    for name in ("INSTRUCTIONS.md", "CHECKLIST.md"):
-        doc = _read(skill / name)
-        assert "{SKILL_DIR}/GLOSSARY.md" in doc, name
-        assert "CONTEXT.md" not in doc, name
-
-
 def test_skills_and_experts_carry_no_instance_examples():
     concurrency = _read(BACKEND / "experts" / "code" / "concurrency.md")
     checklist = re.search(r"^### 1\. Shared Resource Enumeration.*?(?=^### )", concurrency,

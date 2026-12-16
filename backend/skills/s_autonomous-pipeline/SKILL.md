@@ -1,24 +1,6 @@
 ---
 name: autonomous-pipeline
-pipeline_version: "1.0"  # v13 event-sourced protocol; one pipeline, no legacy fallback.
 description: "Run one intent through Pipeline v1: documented, expert-reviewed, isolated, landed. For a risky change (AGENT R1) or on request. TRIGGER: \"run pipeline\", \"full pipeline\", \"用 pipeline 做\", \"无人值守做完\". NOT FOR: ordinary code changes (do them natively)."
-consumes_artifacts:
-- evaluation
-- research
-- alternatives
-- design_doc
-- changeset
-- review
-- test_report
-produces_artifact:
-- evaluation
-- research
-- design_doc
-- changeset
-- review
-- test_report
-- delivery
-- checkpoint
 tier: lazy
 ---
 # Autonomous Pipeline
@@ -35,9 +17,6 @@ tier: lazy
 > Where the grant is `off`, pushing stays the person's.
 
 > This skill loads full instructions on activation. Read INSTRUCTIONS.md before proceeding.
-
-TRIGGER: "run pipeline", "autonomous pipeline", "pipeline for", "full pipeline".
-DO NOT USE: for a single stage (use the specific skill directly).
 
 ## Flow (stages per profile, from `core/run_protocol/lifecycle.py`)
 

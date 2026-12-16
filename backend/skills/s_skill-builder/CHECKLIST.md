@@ -60,9 +60,8 @@ head -20 SKILL.md | grep -E "^(---|name:|description:)"
 - [ ] **3.2** Description has `TRIGGER:` line with quoted user phrases
 - [ ] **3.3** Description has `DO NOT USE:` line with boundary and alternative skill
 - [ ] **3.4** Description is specific (not vague like "helps with stuff")
-- [ ] **3.5** Description is under 1024 characters
+- [ ] **3.5** Description is under 250 characters
 - [ ] **3.6** Description doesn't contain XML tags
-- [ ] **3.7** `VERIFY_WITH:` considered (required for generator/code/document skills, optional for others)
 
 ### Pattern
 
@@ -143,7 +142,7 @@ ls -la
 
 ## Section 7: Scripts (8 items)
 
-*Skip this section if skill has no scripts. Redistribute points to other sections.*
+*Skip this section if skill has no scripts.*
 
 ### Code Quality
 
@@ -194,7 +193,7 @@ DATA_DIR = "/Users/specific/path/data"
 
 ---
 
-## Section 9: Consistency (6 items)
+## Section 9: Consistency (5 items)
 
 ### Terminology & Style
 
@@ -203,17 +202,6 @@ DATA_DIR = "/Users/specific/path/data"
 - [ ] **9.3** Consistent code block language tags
 - [ ] **9.4** Consistent callout formatting
 - [ ] **9.5** No conflicting instructions
-- [ ] **9.6** Terms match `{SKILL_DIR}/GLOSSARY.md` ubiquitous language (no banned synonyms)
-
-### Ubiquitous Language Check
-
-Read `{SKILL_DIR}/GLOSSARY.md` and verify:
-- "task" means job-system execution, not todo or ticket
-- "session" means chat conversation, not SDK subprocess
-- "daemon" (not "server") for the always-on macOS backend mode
-- "skill" not "tool" or "plugin" for markdown capabilities
-- "todo" not "task" or "ticket" for Radar items
-- "memory" not "context" or "history" for MEMORY.md content
 
 ### Common Inconsistencies to Check
 
@@ -248,14 +236,11 @@ Read `{SKILL_DIR}/GLOSSARY.md` and verify:
 
 ---
 
-## Section 12: Guardrails (5 items) — MANDATORY (SCORING 7b gate: < 3/5 caps Structure at 84)
+## Section 12: Guardrails (5 items)
 
 ### Anti-Skip Rules
 
-> **This section is a production GATE, not optional polish.** A skill that fails the
-> pass line here (Guardrails < 3/5 in SCORING.md Category 7b) is capped at 84 and
-> cannot be "production-ready" — see SCORING.md § Score-to-Action Guardrails CAP. The
-> three coverage categories in 12.4 map 1:1 to the industry skill anatomy:
+> The three coverage categories in 12.4 map 1:1 to the industry skill anatomy:
 > false assumptions = **Rationalizations**, skipping validation = **Red Flags**,
 > missing evidence = **Verification**.
 
@@ -363,16 +348,15 @@ echo "Basic validation complete"
 |---------|-------|-------|
 | Frontmatter | 5 | YAML validity |
 | Name Field | 5 | Format compliance |
-| Description | 7 | Discoverability + VERIFY_WITH |
+| Description | 6 | Discoverability |
 | Structure | 6 | Organization |
 | Workflow | 8 | Clarity |
 | Examples | 5 | Teaching |
 | Scripts | 8 | Code quality |
 | Paths | 4 | Compatibility |
-| Consistency | 6 | Polish + ubiquitous language |
+| Consistency | 5 | Polish |
 | Testing | 5 | Validation |
 | Quality Rules | 3 | Guidance |
 | **Guardrails** | **5** | **Anti-skip enforcement** |
 | Maintainability | 4 | Future-proofing |
 | Safety & Security | 4 | Risk mitigation |
-| **Total** | **65** | |

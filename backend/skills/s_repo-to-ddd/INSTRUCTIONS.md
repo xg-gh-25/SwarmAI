@@ -93,7 +93,7 @@ Making {repo_name} genuinely understood by AI agents.
 
 ## Prerequisites
 
-Helper script: `backend/skills/s_repo-to-ddd/scripts/ai_ready_helpers.py`
+Helper script: `{SKILL_DIR}/scripts/ai_ready_helpers.py` (run every snippet below with `"$SWARM_BACKEND_BIN" py`)
 - `gather_repo_info(path)` — git stats, file tree, tech stack detection
 - `extract_import_graph(path)` — REAL dependency graph from import statements (not guessed)
 - `parse_git_gotchas(path)` — evidence-grounded gotchas from git history
@@ -124,11 +124,11 @@ Before ingesting, detect whether this repo is a **monorepo** with multiple packa
 boundaries. This is a deterministic manifest read — no LLM, no code parsing:
 
 ```python
-from ai_ready_helpers import detect_package_roots
-packages = detect_package_roots(repo_root)   # always >=1 PackageRoot
+from core.brain_bootstrap.packages import detect_packages
+packages = detect_packages(repo_root)   # always >=1: [{name, root, language_mix, detected_by}]
 ```
 
-- **Single package** (`len(packages) == 1`, `root == "."`): proceed with the normal
+- **Single package** (`len(packages) == 1`, `packages[0]["root"] == "."`): proceed with the normal
   single-repo flow below. Nothing changes.
 - **Monorepo** (`len(packages) >= 2`): switch to the **MONOREPO FAN-OUT** path
   (Phase 4 §4.9). Tell the user: *"Detected N packages ({names}) — I'll generate
@@ -214,7 +214,7 @@ If user says "code only" or provides nothing extra:
 ✓ Repo: /path/to/repo (391 files, Python)
   Signals: none (code-only mode)
   → Expected output quality: Level 1-2 (navigation + safety, limited business context)
-  → PRODUCT.md and PROJECT.md will be skeletal — enrich later with "ai-ready learn"
+  → PRODUCT.md and PROJECT.md will be skeletal
 
 Proceeding to analysis...
 ```
@@ -225,7 +225,7 @@ Run the helper script to gather deterministic repo info:
 
 ```python
 import sys
-sys.path.insert(0, "backend/skills/s_repo-to-ddd/scripts")
+sys.path.insert(0, "{SKILL_DIR}/scripts")
 from ai_ready_helpers import gather_repo_info, parse_git_gotchas
 
 info = gather_repo_info(Path(repo_path))
@@ -236,7 +236,7 @@ Or via Bash:
 ```bash
 "$SWARM_BACKEND_BIN" py -c "
 import sys, json
-sys.path.insert(0, 'backend/skills/s_repo-to-ddd/scripts')
+sys.path.insert(0, '{SKILL_DIR}/scripts')
 from pathlib import Path
 from ai_ready_helpers import gather_repo_info, parse_git_gotchas
 info = gather_repo_info(Path('REPO_PATH'))
@@ -373,16 +373,8 @@ For each module/directory:
 
 #### Step 3.6: Validate against running (if possible)
 
-If the project has a test suite or build command, try running it:
-```bash
-# Try to build/install
-cd {repo_path} && {detected_build_command} 2>&1 | tail -10
-
-# Try to run tests (just first few to verify they work)
-{detected_test_command} --co -q 2>&1 | tail -5  # collect only, don't run
-```
-
-This validates that your detected build/test commands actually work.
+If the project has a test suite or build command, try the build and a collect-only test
+run. This validates that your detected build/test commands actually work.
 If they fail, note the failure in REVIEW-REPORT.md.
 
 ---
@@ -611,7 +603,7 @@ cross-package synthesis:
 ```python
 from ai_ready_helpers import run_multi_package
 # Deterministic per-package material + cross-package synthesis (auto-detects
-# boundaries; do NOT hand it a package list — it calls detect_package_roots).
+# boundaries; do NOT hand it a package list — it calls detect_packages).
 mp = run_multi_package(repo_root, output_base=Path(output_path) / ".ai-context" / "packages")
 # mp["packages"]     → [{name, root, path, language_mix, detected_by, stats}]
 # mp["partition"]    → the packages[] navigation partition

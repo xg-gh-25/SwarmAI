@@ -8,25 +8,12 @@ away with the adversarial commit gate, design 2026-10-24-swarmai-usable-by-anyon
 import re
 from pathlib import Path
 
-_SKILL = Path(__file__).resolve().parents[1] / "skills" / "s_autonomous-pipeline"
-
-
-def _spawn_budget():
-    """Load ``scripts/spawn_budget.py``, the sole owner of the cap pattern.
-
-    Imported by path because the package directory (``s_autonomous-pipeline``)
-    contains a hyphen and cannot appear in a dotted import. This module used to
-    carry its own copy of the regex; two regexes for one contract drift apart
-    silently, so the emitter and this test now read the same definition.
-    """
-    import importlib.util
-
-    path = _SKILL / "scripts" / "spawn_budget.py"
-    spec = importlib.util.spec_from_file_location("spawn_budget", path)
-    assert spec and spec.loader, f"cannot load {path}"
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+# A numeric ceiling on files or tool calls, in any of its usual wordings.
+CAPS_RE = re.compile(
+    r"(?:at\s+most|no\s+more\s+than|up\s+to|max(?:imum)?(?:\s+of)?|limit(?:ed)?\s+to|"
+    r"≤|<=)\s*([1-9]\d*)\s*(?:\w+\s+){0,2}(?:files?|tools?)\b",
+    re.I | re.S,
+)
 
 # ---------------------------------------------------------------------------
 # Scope-budget contract — ONE authority, not one copy per template
@@ -87,7 +74,7 @@ def test_in_fence_templates_state_concrete_caps():
     while the cap silently vanished. One contract, many wordings is exactly the
     drift class this module exists to stop.
     """
-    caps_re = _spawn_budget().CAPS_RE
+    caps_re = CAPS_RE
     for path in _IN_FENCE_TEMPLATES:
         text = path.read_text()
         idx = text.find(_BUDGET_MARKER)

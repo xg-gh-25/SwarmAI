@@ -54,11 +54,11 @@ Populate the docs from real sources, in priority order:
 
 **3b. The codebase (if a path was given)** — read the first ~50-80 lines of each, skip if absent:
 ```bash
-cat {path}/package.json {path}/pyproject.toml {path}/Cargo.toml {path}/go.mod 2>/dev/null   # → Stack
+cat {path}/package.json {path}/pyproject.toml {path}/Cargo.toml {path}/go.mod 2>/dev/null   # → Architecture
 cat {path}/README.md 2>/dev/null                                                            # → Vision, description
 ls {path}/docs/*.md 2>/dev/null; cat {path}/docs/{design,architecture}.md 2>/dev/null       # → Architecture
 cat {path}/CLAUDE.md {path}/AGENTS.md {path}/.cursorrules 2>/dev/null                        # → Conventions (merge)
-cat {path}/Makefile {path}/justfile 2>/dev/null; ls {path}/.github/workflows/*.yml 2>/dev/null  # → Dev Commands
+cat {path}/Makefile {path}/justfile 2>/dev/null; ls {path}/.github/workflows/*.yml 2>/dev/null  # → Conventions
 cat {path}/LICENSE 2>/dev/null | head -3                                                     # → license note
 test -d {path}/.git && git -C {path} log --oneline -10                                       # → Current Focus
 ```
@@ -68,10 +68,10 @@ test -d {path}/.git && git -C {path} log --oneline -10                          
 | Source | Extract → | Target |
 |--------|-----------|--------|
 | README first paragraph / features | description, capabilities | PRODUCT § Vision / Strategic Priorities |
-| package.json deps+scripts / pyproject | frameworks, dev/test/build cmds | TECH § Stack / Dev Commands |
+| package.json deps+scripts / pyproject | frameworks, dev/test/build cmds | TECH § Architecture / Conventions |
 | docs/design.md, docs/architecture.md | system overview | TECH § Architecture |
 | CLAUDE.md / AGENTS.md / .cursorrules | conventions (merge, don't overwrite) | TECH § Conventions |
-| .github/workflows, Makefile | CI + build commands | TECH § Dev Commands |
+| .github/workflows, Makefile | CI + build commands | TECH § Conventions |
 | LICENSE | license type | PRODUCT (note) |
 | git log -10 | recent activity | PROJECT § Current Focus |
 | session conversation | decisions, goals, blockers | all 4 docs |
@@ -81,8 +81,8 @@ test -d {path}/.git && git -C {path} log --oneline -10                          
 The 4 ② doc skeletons (fill extracted fields, keep the `_italic placeholder_` for unknowns):
 
 - **PRODUCT.md** — `## Vision` · `## Strategic Priorities` · `## Success Criteria` · `## Non-Goals`
-- **TECH.md** — `## Architecture` · `## Stack` · `## Codebase Location` · `## Dev Commands` · `## Conventions` · `## Runtime Traps` · `## Key Files`
-- **IMPROVEMENT.md** — `## What Worked` · `## What Failed` · `## What to Watch For` · `## Known Issues`
+- **TECH.md** — `## Architecture` · `## Key Subsystems` · `## Conventions` · `## Runtime Traps`
+- **IMPROVEMENT.md** — `## What Worked` · `## What Failed` · `## What to Watch For`
 - **PROJECT.md** — `## Current Focus` · `## Open Items` · `## Recent Decisions` · `## Blocked By`
 
 Then the skeleton: ① `.project.json` (stamp `ddd_spec_version`) + `aim.json` (declares the
@@ -98,7 +98,7 @@ contract** declared in `Projects/<name>/bindings.yaml`. A DDD may bind many repo
 
 | Shape | bindings.yaml | DEVELOP path | SYNC-BACK |
 |---|---|---|---|
-| **External** (GitHub) | `kind: external` | branch + PR + `s_expert-review` | opt-in |
+| **External** (GitHub) | `kind: external` | branch + PR | opt-in |
 | **Internal** (enterprise host) | `kind: internal` | the host's `s_internal-*` toolchain (provided by that host, not this package) | opt-in |
 | **No-repo** (pure DDD) | none | docs ARE the deliverable — edit directly | n/a |
 
@@ -113,32 +113,19 @@ bindings:
       remote_kind: github-pr       # github-pr | self-hosted-main | a value the host's profile gives
       build_system: none           # none | local-script | a value the host's profile gives  (orthogonal to remote_kind)
       branch: main
-      review_path: s_expert-review   # s_expert-review (github) | the host's internal review skill
-      auto_send: manual-push       # required label (manual-push | on-clean-review); on SwarmAI no push reads it, see below
+      review_path: local           # a label: local | the host's internal review skill
+      auto_send: manual-push       # required label (manual-push | on-clean-review)
       refresh_policy: on-develop   # when the ⑥ refresher regenerates code-intel
 ```
 - **Delivery policy lives in the binding, not a global rule file** — each repo carries its own.
-- **Push on SwarmAI is the person's ship grant, not `auto_send`.** Landing stays on this
-  machine. A repo whose ship grant is `auto` (set once by the person) is pushed by SHIP (the
-  daemon): a session does not `git push` that branch, it runs `SwarmAI-Agent ship now` when it
-  must, and done means CI green on the pushed commit (a red is the landing owner's:
-  `swarm_out ship status|fixed|rerun|reverted`). Where the grant is `off`, pushing stays the
-  person's.
-- **The project's class follows its bindings (SSOT), and bind installs what it needs.** A
-  DDD's class is DERIVED from its bindings (no bindings = `none`; any `kind:internal` =
-  `internal`; else `external`) — never a stored flag. On SwarmAI, `artifact_cli bind`
-  (`--url` / `--local`) writes each new binding's `kind` and `delivery_contract` from the code
-  host profile its clone host matches, then installs the class's toolchain itself (an internal
-  repo gets the skills and ③ gates its internal toolkit's manifest lists: missing ones are
-  copied, a copy left unmodified is refreshed when the toolkit's changes (the old copy kept
-  under `.artifacts/`), and one edited in the DDD is kept and reported): nothing to call. Without SwarmAI, an internal DDD carries its skills from a prior SwarmAI provision or
-  the export.
-- **PULL + index:** clone the repo into a worktree OUTSIDE the DDD tree and build its code
-  graph. On SwarmAI one command does both (`artifact_cli bind <project>`); without SwarmAI,
-  clone only (the code graph and its on-demand analysis are SwarmAI capabilities).
-  Idempotent. The graph is NOT a binding member — it's a DERIVED projection (§3.6), rebuilt
-  locally, never committed.
-- **DEVELOP:** read the project's class (`classify_project`) + the binding's `remote_kind` +
+- **The project's class follows its bindings (SSOT).** A DDD's class is DERIVED from its
+  bindings (no bindings = `none`; any `kind:internal` = `internal`; else `external`) — never
+  a stored flag. An internal DDD carries its skills from a prior SwarmAI provision or the
+  export.
+- **PULL:** clone the repo into a worktree OUTSIDE the DDD tree (the code graph and its
+  on-demand analysis are SwarmAI capabilities). Idempotent. The graph is NOT a binding
+  member — it's a DERIVED projection (§3.6), rebuilt locally, never committed.
+- **DEVELOP:** read the project's class (from its bindings, above) + the binding's `remote_kind` +
   `build_system` and route — never assume a specific enterprise toolchain. The agent never
   `git push`es an internal CR remote (the host's auto-merge owns it).
 
