@@ -37,6 +37,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True     # do not leave __pycache__ in the skill
 
@@ -52,21 +53,22 @@ class NewFolderError(Exception):
     """--new cannot make the folder"""
 
 
-def workspace():
-    """the SwarmWS root, resolved as Pollinate's work.py resolves it"""
+def _swarmws() -> Path:
+    """The SwarmWS root, resolved exactly as backend config.get_swarmws (a skill script
+    cannot import backend config): SWARM_WORKSPACE, then SWARMWS, then
+    $SWARM_DATA_DIR/SwarmWS, then ~/.swarm-ai/SwarmWS."""
     for var in ("SWARM_WORKSPACE", "SWARMWS"):
         value = os.environ.get(var, "").strip()
         if value:
-            return os.path.expanduser(value)
-    return os.path.join(os.environ.get("SWARM_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".swarm-ai"),
-                        "SwarmWS")
+            return Path(os.path.expanduser(value))
+    return Path(os.environ.get("SWARM_DATA_DIR") or Path.home() / ".swarm-ai") / "SwarmWS"
 
 
 def new_folder(slug, project=None, date=None):
     """make a new film's folder where Pollinate puts a new work, and return its path"""
     if not NAME.match(slug or "") or ".." in slug:
         raise NewFolderError(f"--new {slug!r}: a slug is one folder name (letters, digits, - and _), e.g. ai-coding-30s")
-    ws = workspace()
+    ws = str(_swarmws())
     if project is not None:
         if not NAME.match(project) or ".." in project:
             raise NewFolderError(f"--in-project {project!r} is not a project name")
@@ -112,9 +114,7 @@ def candidates():
     """every place work.py is looked for, in order"""
     places = [os.path.join(os.path.dirname(SKILL_DIR), *WORK_PY)]
     places += [os.path.join(d, *WORK_PY) for d in _backend_skill_dirs()]
-    ws = os.environ.get("SWARM_WORKSPACE", "").strip()
-    if ws:
-        places.append(os.path.join(os.path.expanduser(ws), ".claude", "skills", *WORK_PY))
+    places.append(os.path.join(str(_swarmws()), ".claude", "skills", *WORK_PY))
     seen, out = set(), []
     for p in places:
         key = os.path.normcase(os.path.realpath(p))
