@@ -247,14 +247,9 @@ export interface BrainKnowledge {
 
 // ── Distribute tab (Run 3) ────────────────────────────────────────────────────
 
-/** A DDD's live distribution state — declared reach + output state. No stored metric. */
+/** A DDD's live distribution state — its last output and its freshness. No stored
+ *  metric; the destination is named in chat each time, never declared in the Brain. */
 export interface DistributionState {
-  /** declared targets (aim-capabilities / open-plugin); [] = not declared */
-  declared_targets: string[];
-  visibility: string;                    // internal | external
-  distributable: boolean;                // true iff declared_targets non-empty
-  declared: boolean;                     // aim.json had a distribution block
-  warnings: string[];                    // policy warnings (malformed/unknown token)
   has_output: boolean;                   // a distribute output exists under .artifacts/
   output_path: string | null;            // the .artifacts/<name> stem
   last_distribute_time: string | null;   // ISO, from output dir mtime (display-only)
@@ -454,7 +449,7 @@ export async function getBrainEval(name: string): Promise<BrainEvalReport> {
   return resp.data;
 }
 
-/** GET …/distribution — live declared reach + output state (read-only). */
+/** GET …/distribution — the last output and its freshness (read-only). */
 export async function getDistribution(name: string): Promise<DistributionState> {
   const resp = await api.get<DistributionState>(
     `/ddd/brains/${encodeURIComponent(name)}/distribution`,
@@ -543,7 +538,7 @@ export function useBrainEval(name: string | null) {
   });
 }
 
-/** Cached GET /ddd/brains/{name}/distribution — declared reach + output state. */
+/** Cached GET /ddd/brains/{name}/distribution — the last output and its freshness. */
 export function useDistribution(name: string | null) {
   return useQuery<DistributionState>({
     queryKey: ['brain-distribution', name],

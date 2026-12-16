@@ -53,7 +53,7 @@ depends_on:
 | 读它的只有 Brain Hub 和 DDD 完整性检查。pipeline、聊天、派发都不读 | `routers/ddd_brain.py`、`skills/s_project-manager/scripts/verify_ddd_complete.py:408` |
 | 11 个 Brain 里只有 `itsdangerous` 有这个定义，它是 `placements: [chat-tab]`、`status: draft` | `Projects/itsdangerous/project-agent.yaml` |
 | 仓库和交付约定写在 `bindings.yaml`：clone 地址、分支、交付方式。其中 `worktree:` 是本机的绝对路径 | 各 Brain 根目录 |
-| 一个 DDD 能不能离开本机、给谁，由 `aim.json` 的 `distribution` 决定，没写就不允许。`ddd_packager` 会把本机路径改写成可移植的路径，`split_skills` 会把 skill 分成几类 | `core/ddd_distribution_policy.py:81`、`core/ddd_packager.py:103,209,678` |
+| 一个 DDD 发到哪里，由人每次说出目的地（`package_ddd` 的 `targets` 和 `external`），Brain 里不预先声明。`ddd_packager` 会把本机路径改写成可移植的路径，`split_skills` 会把 skill 分成几类 | `core/ddd_packager.py` 的 `package_ddd`、`split_skills` |
 | 发布包的 seed 只带五个公开 context。`release.sh --with-live-ddd` 会额外把本机的 SwarmAI DDD 打进 seed，打包前检查内容不少于下限、文档不在写入中。它用的是排除列表（rsync `--exclude`） | `hive/release.sh:14-23,166-231` |
 | 实测：explorer 上的 pipeline run 写在 `Projects/SwarmAI/.artifacts/` 下，说明它有一份用 `--with-live-ddd` 打进去的 SwarmAI DDD，和本机不同步（HLD §5.1 说的"第二个大脑"） | 本轮 E2E，`run_3af72d97` |
 | 本机会话拿 DDD 的几条路，都按 `Projects/<name>` 找项目：<br>- 按活动项目注入（`session_router.py:1771`），检测 fail-closed，候选项目来自本机的 `Projects/`（`recall_multi.py:1353,1401`）<br>- 进仓库时注入 AGENTS.md 和 DDD 路径（`repo_guidance.py:248`）<br>- pipeline 按用途召回、写 `knowledge.md`（`run_protocol/run_knowledge.py`），run 目录在 `Projects/<p>/.artifacts/runs/`（`run_protocol/engine.py:240,425,478`），安全钩子只扫这棵树（`security_hooks.py:3133,3407`） | 见左 |

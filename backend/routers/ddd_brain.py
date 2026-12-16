@@ -13,7 +13,7 @@ Four read handlers:
                                              per-entry type/section of ② docs.
   GET  /api/ddd/brains/{name}/knowledge    → What the Brain learned: CDF-written
                                              entries by layer and type (core/brain_knowledge).
-  GET  /api/ddd/brains/{name}/distribution → Distribute: declared reach + output state.
+  GET  /api/ddd/brains/{name}/distribution → Distribute: the last output + its freshness.
 
 The only change a person makes to what a Brain learned is the withdrawal route of the
 ingestion router (it deletes the entry); the git-diff review queue, its watermark and
@@ -1074,16 +1074,13 @@ async def get_brain_knowledge(name: str, since: Literal["week", "month", "all"] 
 
 # ─── Distribute tab (Run 3) ──────────────────────────────────────────────────
 #
-# A READ-ONLY projection of each DDD's distribution state. The data model is the
-# DDD's DECLARED REACH — NOT a "target host": aim.json carries a `distribution`
-# block {targets ⊆ [aim-capabilities, open-plugin], visibility} read via the
-# policy validator (ddd_distribution_policy.validate_distribution_file — the SSOT;
-# we NEVER hand-parse it). A DDD with no block is fail-closed "not distributable"
-# (the honest phase-1 state for every current DDD — never fabricate targets).
+# A READ-ONLY projection of each DDD's last distribute output and its freshness.
+# Nothing about reach is declared in the Brain: publishing is on demand, to the
+# destination the person names in chat (s_ddd-distribute asks for it).
 #
-# The [Distribute a brain] button does NOT run distribution server-side:
-# s_ddd-distribute is human-in-the-loop by design (confirms targets + fail-closed
-# content-safety scan + emit≠publish). The frontend surfaces the exact chat
+# The [Distribute this brain] button does NOT run distribution server-side:
+# s_ddd-distribute is human-in-the-loop by design (asks for the destination +
+# fail-closed content-safety scan + emit≠publish). The frontend sends the chat
 # command instead — the HITL skill stays the only emit path (Gate-1/THINK).
 # No stored metric — all live-computed (R30#4).
 
@@ -1150,10 +1147,7 @@ def _content_changed_since_output(project_dir: Path, out_dir: Path) -> Optional[
 
 
 def _distribution_state(project_dir: Path) -> dict:
-    """Live distribution projection for one DDD (declared reach + output state)."""
-    from core.ddd_distribution_policy import validate_distribution_file
-
-    pol = validate_distribution_file(project_dir / "aim.json")
+    """Live distribution projection for one DDD (its last output and its freshness)."""
     out_dir = _distribute_output_dir(project_dir)
     output_path: Optional[str] = None
     last_distribute_time: Optional[str] = None
@@ -1177,11 +1171,6 @@ def _distribution_state(project_dir: Path) -> dict:
         except (OSError, ValueError):
             source_changed_since = None
     return {
-        "declared_targets": list(pol.targets),
-        "visibility": pol.visibility,
-        "distributable": pol.is_distributable,
-        "declared": pol.declared,
-        "warnings": list(pol.warnings),
         "has_output": out_dir is not None,
         "output_path": output_path,
         "last_distribute_time": last_distribute_time,
@@ -1191,7 +1180,7 @@ def _distribution_state(project_dir: Path) -> dict:
 
 @router.get("/brains/{name}/distribution")
 async def get_distribution(name: str) -> dict:
-    """Distribution state: declared reach (targets+visibility) + output state."""
+    """Distribution state: the last output and its freshness."""
 
     def _work() -> Optional[dict]:
         project_dir = _resolve_brain_dir(name)   # containment-checked (Run 2 guard)

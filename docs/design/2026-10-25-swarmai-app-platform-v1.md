@@ -129,8 +129,7 @@ SwarmAI already has the component mechanisms:
 - MCP catalog/dev layers: `backend/core/mcp_config_loader.py`.
 - Scheduled execution: `backend/jobs/`.
 - Managed subprocess lifecycle: `backend/core/service_manager.py`.
-- DDD identity, capabilities and distribution: `aim.json`, `backend/core/ddd_packager.py`
-  and `backend/core/ddd_distribution_policy.py`.
+- DDD identity, capabilities and distribution: `aim.json` and `backend/core/ddd_packager.py`.
 - Product surfaces: `desktop/src/components/layout/overlayIds.ts`, `navTable.ts`,
   `overlayChunks.ts`, `overlaySurfaces.tsx` and `overlayQueries.ts`.
 
@@ -1404,7 +1403,6 @@ SwarmAI:
 
 - `docs/2026-07-20-ddd-dual-target-distribution-design.md`
 - `docs/design/2026-10-24-swarmai-usable-by-anyone.md`
-- `backend/core/ddd_distribution_policy.py`
 - `backend/core/ddd_packager.py`
 - `backend/core/plugin_manager.py`
 - `backend/core/skill_manager.py`

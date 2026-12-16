@@ -16,7 +16,12 @@ tags: [ddd, distribution, open-plugins-standard, capabilities-package, auto-inst
 > install and use.
 >
 > **Design SSOT.** This is the public design; the source of truth referenced by
-> `backend/core/ddd_packager.py` and `backend/core/ddd_distribution_policy.py`.
+> `backend/core/ddd_packager.py`.
+>
+> **Superseded in part (2026-12-16).** The declared reach this design describes (an
+> `aim.json` `distribution` block as the ceiling, `ddd_distribution_policy`) is gone:
+> the person names the destination each time (`package_ddd(..., targets=, external=)`),
+> and a block an older version kept in `aim.json` is not read.
 
 ---
 

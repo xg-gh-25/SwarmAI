@@ -1056,24 +1056,15 @@ function SpecDocView({ name, repo, path, onClose }: { name: string; repo: string
 
 // ── Distribute view (Run 3) ──────────────────────────────────────────────────
 
-// run_8d2ec26c: the target→repo mapping is a READ-ONLY derivation, NOT a stored
-// field. aim.json's distribution block carries ONLY {targets, visibility} — the
-// "target host" concept was deliberately never added to the backend (IMPROVEMENT
-// run_3a657ca6). So the panel DERIVES the where-it-lands label in-UI from the two
-// KNOWN_TARGETS (ddd_distribution_policy.py) + visibility; it never fabricates a repo URL.
-// SINGLE SOURCE OF TRUTH for the target→repo mapping. BOTH the per-target row label
-// AND the guideline legend render from this — never restate the mapping in prose (a
-// second copy would drift from this one; Gate-2 meta-review caught exactly that).
-// labelKey is an i18n key; install is a command, shown as it is.
+// Publishing from a Brain is on demand: the person names the destination in chat each
+// time (s_ddd-distribute asks for it); nothing about reach is declared in the Brain. So
+// the panel shows the last output and its freshness, and sends the chat command.
+// TARGET_REPO_MAP is the "where it lands" legend of the guideline below (labelKey is an
+// i18n key; install is a command, shown as it is).
 const TARGET_REPO_MAP: Record<string, { labelKey: string; install: string }> = {
   'aim-capabilities': { labelKey: 'ui.BrainHub.targetInternal', install: 'CR → aim plugins install' },
   'open-plugin': { labelKey: 'ui.BrainHub.targetExternal', install: 'git push → install.sh' },
 };
-function repoForTarget(target: string): { label: string; install: string } {
-  // Unknown target (vocab drift) → passthrough: show the raw name, no fabricated repo.
-  const known = TARGET_REPO_MAP[target];
-  return known ? { label: i18n.t(known.labelKey), install: known.install } : { label: target, install: '' };
-}
 
 function DistributeView(
   { name, onRequestClose, onDispatch }:
@@ -1085,26 +1076,12 @@ function DistributeView(
   const { data = null, error: qErr } = useDistribution(name);
   const error = qErr ? String((qErr as { message?: string })?.message ?? qErr) : null;
 
-  // Open aim.json in the Canvas so the owner can edit the distribution block (Run 3,
-  // Step 1). aim.json is PROJECT-relative (lives at Projects/<name>/aim.json) → needs
-  // the Projects/<name>/ prefix (BrainView.openFile shape). Close-before-dispatch
-  // z-index precedent.
-  const openAimJson = useCallback(() => {
-    onRequestClose?.();
-    document.dispatchEvent(new CustomEvent('swarm:open-file', {
-      detail: { path: `Projects/${name}/aim.json` },
-    }));
-  }, [name, onRequestClose]);
-
-  // [Distribute a brain] — item 3 (run_3d371424): the run is STILL human-in-the-loop
-  // (s_ddd-distribute confirms targets + content-safety scan + emit≠publish). The
-  // change is HOW it's triggered: instead of "copy → paste into a chat tab" (a clunky
-  // clipboard round-trip), the panel-native path INJECTS + AUTO-SENDS the command via
-  // the overlay `dispatchPrompt` bridge (onDispatch) — the same in-app trigger New
-  // Brain / Jobs / Pipeline overlays already use (C042-correct reuse, no new channel).
-  // The HITL gate is UNCHANGED: dispatchPrompt only lands the message in chat, where
-  // s_ddd-distribute's confirm/scan/emit≠publish gates run. Falls back to clipboard
-  // when onDispatch is absent (older webview / non-overlay mount).
+  // [Distribute this brain] — item 3 (run_3d371424): the run is human-in-the-loop
+  // (s_ddd-distribute asks for the destination + content-safety scan + emit≠publish).
+  // The panel-native path INJECTS + AUTO-SENDS the command via the overlay
+  // `dispatchPrompt` bridge (onDispatch) — the same in-app trigger New Brain / Jobs /
+  // Pipeline overlays already use. Falls back to clipboard when onDispatch is absent
+  // (older webview / non-overlay mount).
   const distributeCmd = `distribute this ddd: ${name}`;
   const [copied, setCopied] = useState<'ok' | 'failed' | null>(null);
   // the "copied" note's reset: cleared when the panel unmounts, and never started
@@ -1146,147 +1123,49 @@ function DistributeView(
 
   return (
     <div className="p-4" data-testid="brainhub-distribute">
-      {/* declared reach — guided Step 2 (confirm targets & freshness) */}
-      {data.distributable ? (
-        <>
-          <div className="flex items-center gap-2 mb-1.5 text-meta uppercase tracking-wider font-semibold text-[var(--color-status-success)]" data-testid="distribute-step" data-step="2">
-            {t('ui.BrainHub.step2')}
-          </div>
-          <div className="flex items-center gap-2 mb-3 text-small">
-            <span className="material-symbols-outlined icon-sm text-[var(--color-status-success)]">outbound</span>
-            <span className="font-semibold text-[var(--color-text)]">{t('ui.BrainHub.distributable')}</span>
-            <span className={`text-meta px-1.5 py-0.5 rounded tabular-nums ${data.visibility === 'external' ? 'bg-[color-mix(in_srgb,var(--color-status-warning)_18%,transparent)] text-[var(--color-status-warning)]' : 'bg-[var(--color-hover)] text-[var(--color-text-muted)]'}`}>
-              {data.visibility}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1.5 mb-4" data-testid="distribute-targets">
-            {data.declared_targets.map((target) => (
-              <div key={target} className="flex items-center gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-code-bg)] px-2.5 py-1.5" data-testid="distribute-target-row">
-                <span className="material-symbols-outlined icon-xs text-[var(--color-primary)]">deployed_code</span>
-                <span className="font-mono text-meta text-[var(--color-text)]">{target}</span>
-                {/* AC1 (run_8d2ec26c): where it lands — derived read-only from target+visibility. */}
-                <span className="text-meta text-[var(--color-text-muted)]" title={repoForTarget(target).install}>
-                  → {repoForTarget(target).label}
-                </span>
-                {/* F2 TRISTATE — three EXPLICIT branches. `null` (freshness unknown,
-                    uncommitted output) must NOT fall into "up to date" (the old
-                    `!source_changed_since` did exactly that, re-burying staleness). */}
-                {!data.has_output ? (
-                  <span className="ml-auto text-meta text-[var(--color-text-faint)]">{t('ui.BrainHub.neverDistributed')}</span>
-                ) : data.source_changed_since === true ? (
-                  <span className="ml-auto text-meta text-[var(--color-status-warning)]" title={t('ui.BrainHub.knowledgeChanged')}>● {t('ui.BrainHub.sourceChanged')}</span>
-                ) : data.source_changed_since === false ? (
-                  <span className="ml-auto text-meta text-[var(--color-text-faint)]">{t('ui.BrainHub.upToDate')}</span>
-                ) : (
-                  <span className="ml-auto text-meta text-[var(--color-text-muted)]" title={t('ui.BrainHub.freshnessUnknownTitle')}>{t('ui.BrainHub.freshnessUnknown')}</span>
-                )}
-              </div>
-            ))}
-          </div>
-          {data.has_output && (
-            <div className="text-meta text-[var(--color-text-faint)] mb-3 font-mono">
-              last output: {data.output_path} {data.last_distribute_time ? `· ${data.last_distribute_time.slice(0, 10)}` : ''}
-            </div>
-          )}
-          {/* AC2 (run_8d2ec26c): [Edit aim.json] on the DISTRIBUTABLE branch too — reach
-              is declared in aim.json (the SSOT); editing it is a deliberate owner action,
-              so the panel offers a one-click deep-link to it (never an in-panel form).
-              Distinct testid from the not-distributable [Open aim.json] (declare vs edit). */}
-          <button
-            onClick={openAimJson}
-            data-testid="distribute-edit-aim"
-            className="btn-sm btn-soft mb-4"
-            title={t('ui.BrainHub.editAimTitle')}
-          >
-            <span className="material-symbols-outlined icon-xs">edit</span>
-            {t('ui.BrainHub.editAimJson')}
-          </button>
-        </>
-      ) : (
-        <div className="rounded-md border border-dashed border-[color-mix(in_srgb,var(--color-status-warning)_28%,transparent)] bg-[color-mix(in_srgb,var(--color-status-warning)_6%,transparent)] p-3 mb-4" data-testid="distribute-not-distributable">
-          {/* Guided header — Gate-1: an ORPHANED brain (has_output && !distributable)
-              already completed the flow once; labeling it "Step 1 · declare reach"
-              would contradict the orphaned warning below. So split on has_output:
-              orphaned → re-declare (a regression state); else → honest Step 1. */}
-          {data.has_output ? (
-            <div className="flex items-center gap-2 mb-1.5 text-meta uppercase tracking-wider font-semibold text-[var(--color-status-warning)]" data-testid="distribute-redeclare">
-              {t('ui.BrainHub.reachRemoved')}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 mb-1.5 text-meta uppercase tracking-wider font-semibold text-[var(--color-status-warning)]" data-testid="distribute-step" data-step="1">
-              {t('ui.BrainHub.step1')}
-            </div>
-          )}
-          <div className="flex items-center gap-2 text-small text-[var(--color-status-warning)] mb-1">
-            <span className="material-symbols-outlined icon-sm">block</span>
-            {t('ui.BrainHub.notDistributable')}
-          </div>
-          <div className="text-meta text-[var(--color-text-muted)] leading-relaxed">
-            <Trans i18nKey="ui.BrainHub.noDistributionBlock" components={{ mono: <span className="font-mono" /> }} />
-            <code className="block mt-1 px-2 py-1 rounded bg-[var(--color-bg)] text-[var(--color-text-muted)] whitespace-pre">{'"distribution": { "targets": ["open-plugin"], "visibility": "internal" }'}</code>
-            {data.warnings.length > 0 && <span className="block mt-1 text-[var(--color-status-error)]">{data.warnings.join('; ')}</span>}
-            {/* Gate-2 MED: a stale output with the block since removed — surface it, don't hide it. */}
-            {data.has_output && (
-              <span className="block mt-1 text-[var(--color-status-warning)]" data-testid="distribute-stale-output">
-                <Trans i18nKey="ui.BrainHub.orphanedOutput" values={{ path: data.output_path }}
-                  components={{ mono: <span className="font-mono" /> }} />
-              </span>
-            )}
-          </div>
-          {/* [Open aim.json] — Gate-1: ONLY on the not-distributable branch, where
-              editing aim.json IS the next action. Opens it in the Canvas so the owner
-              can add/fix the distribution block. (On the distributable branch the block
-              is already valid → no edit affordance, avoids noise.) */}
-          <button
-            onClick={openAimJson}
-            data-testid="distribute-open-aim"
-            className="btn-sm btn-soft mt-2.5"
-            title={t('ui.BrainHub.openAimTitle')}
-          >
-            <span className="material-symbols-outlined icon-xs">open_in_new</span>
-            {t('ui.BrainHub.openAimJson')}
-          </button>
+      {/* the one fact the person decides on: is the last package still the Brain's
+          current knowledge. F2 TRISTATE — three EXPLICIT branches: `null` (freshness
+          unknown, uncommitted output) must NOT fall into "up to date". */}
+      <div className="flex items-center gap-2 mb-1.5 text-small" data-testid="distribute-freshness">
+        <span className="material-symbols-outlined icon-sm text-[var(--color-primary)]">outbound</span>
+        {!data.has_output ? (
+          <span className="text-[var(--color-text-muted)]">{t('ui.BrainHub.neverDistributed')}</span>
+        ) : data.source_changed_since === true ? (
+          <span className="text-[var(--color-status-warning)]" title={t('ui.BrainHub.knowledgeChanged')}>● {t('ui.BrainHub.sourceChanged')}</span>
+        ) : data.source_changed_since === false ? (
+          <span className="text-[var(--color-text-muted)]">{t('ui.BrainHub.upToDate')}</span>
+        ) : (
+          <span className="text-[var(--color-text-muted)]" title={t('ui.BrainHub.freshnessUnknownTitle')}>{t('ui.BrainHub.freshnessUnknown')}</span>
+        )}
+      </div>
+      {data.has_output && (
+        <div className="text-meta text-[var(--color-text-faint)] mb-3 font-mono">
+          last output: {data.output_path} {data.last_distribute_time ? `· ${data.last_distribute_time.slice(0, 10)}` : ''}
         </div>
       )}
 
-      {/* Step 3 · run — [Distribute this brain]: item 3 (run_3d371424) sends the
-          command straight into chat (HITL gate runs there); clipboard is the fallback.
-          Still NOT auto-run — s_ddd-distribute confirms targets + content-safety scan
-          + emit≠publish once the message lands. */}
-      <div className="flex flex-col gap-1.5">
-        {data.distributable && (
-          <div className="text-meta uppercase tracking-wider font-semibold text-[var(--color-status-success)]" data-testid="distribute-step" data-step="3">
-            {t('ui.BrainHub.step3')}
-          </div>
-        )}
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onDistribute}
-            disabled={!data.distributable}
-            data-testid="distribute-button"
-            className="btn-sm btn-success disabled:opacity-40 disabled:cursor-not-allowed"
-            title={
-              !data.distributable ? t('ui.BrainHub.declareFirst')
-                : onDispatch ? t('ui.BrainHub.sendDistributeTitle')
-                : t('ui.BrainHub.copyDistributeTitle')
-            }
-          >
-            <span className="material-symbols-outlined icon-xs">{onDispatch ? 'send' : 'content_copy'}</span>
-            {copied === 'ok' ? t('ui.BrainHub.copiedPaste')
-              : copied === 'failed' ? t('ui.BrainHub.copyFailed')
-              : onDispatch ? t('ui.BrainHub.distributeThis')
-              : t('ui.BrainHub.distributeA')}
-          </button>
-          {data.distributable && (
-            <span className="text-meta text-[var(--color-text-faint)] font-mono">→ {distributeCmd}</span>
-          )}
-        </div>
+      {/* [Distribute this brain]: sends the command straight into chat (the HITL flow
+          runs there); clipboard is the fallback. Never auto-run. */}
+      <div className="flex items-center gap-2 mt-3">
+        <button
+          onClick={onDistribute}
+          data-testid="distribute-button"
+          className="btn-sm btn-success"
+          title={onDispatch ? t('ui.BrainHub.sendDistributeTitle') : t('ui.BrainHub.copyDistributeTitle')}
+        >
+          <span className="material-symbols-outlined icon-xs">{onDispatch ? 'send' : 'content_copy'}</span>
+          {copied === 'ok' ? t('ui.BrainHub.copiedPaste')
+            : copied === 'failed' ? t('ui.BrainHub.copyFailed')
+            : onDispatch ? t('ui.BrainHub.distributeThis')
+            : t('ui.BrainHub.distributeA')}
+        </button>
+        <span className="text-meta text-[var(--color-text-faint)] font-mono">→ {distributeCmd}</span>
       </div>
 
       {/* AC3 (run_8d2ec26c): "How distribution works" — collapsed disclosure (reuses the
-          BrainBrowse graphOpen pattern). Explains the 3-step HITL flow, git code-package
-          management, emit≠publish, and the target→repo mapping legend. Collapsed by default
-          so it never competes with the Step 2/3 primary flow (progressive disclosure). */}
+          BrainBrowse graphOpen pattern). Explains the HITL flow, git code-package
+          management, emit≠publish, and the target→repo legend. Collapsed by default so it
+          never competes with the primary action (progressive disclosure). */}
       <div className="mt-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] overflow-hidden">
         <button
           data-testid="distribute-guideline-toggle"
@@ -1308,8 +1187,7 @@ function DistributeView(
             </div>
             <div>
               <span className="font-semibold text-[var(--color-text)]">{t('ui.BrainHub.targetLegendTitle')}</span>
-              {/* Rendered FROM TARGET_REPO_MAP — the SAME source the per-row label uses,
-                  so the legend can never drift from the rows (Gate-2 cross-fix fix). */}
+              {/* Rendered FROM TARGET_REPO_MAP, the one copy of the mapping. */}
               <div className="mt-0.5 flex flex-col gap-0.5">
                 {Object.entries(TARGET_REPO_MAP).map(([target, { labelKey, install }]) => (
                   <div key={target}><span className="font-mono">{target}</span> → <b>{t(labelKey)}</b> (<span className="font-mono">{install}</span>).</div>

@@ -1,20 +1,14 @@
 """Tests for the DDD Brain Hub Distribute tab endpoint (Run 3).
 
 Methodology: integration tests against a REAL temporary workspace tree (real
-aim.json policy parsing + real git for source_changed_since) — the Distribute
-tab projects real distribution state, so tests assert against real data, never
-fabricated targets.
+git for source_changed_since) — the Distribute tab projects the last output and
+its freshness, live-computed (R30#4).
 
 Key invariants:
-  - AC1: GET /brains/{name}/distribution returns declared reach + output state,
-    all live-computed (R30#4).
-  - AC2: a DDD with NO distribution block in aim.json → distributable=false,
-    declared=false, declared_targets=[] — the honest phase-1 state, never
-    fabricated.
+  - AC1: GET /brains/{name}/distribution returns the output state only; nothing
+    about reach (the person names the destination when distributing).
   - AC3: source_changed_since=true iff the subtree has a git commit AFTER the
     distribute output was produced.
-  - AC5: the endpoint REUSES ddd_distribution_policy.validate_distribution_file
-    (no hand-rolled aim.json distribution parsing).
 """
 
 import json
@@ -34,8 +28,8 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.fixture
 def dist_repo(tmp_path, monkeypatch):
-    """A tmp SwarmWS with two DDDs: 'Declared' (has a distribution block) and
-    'Bare' (no distribution block → not distributable)."""
+    """A tmp SwarmWS with two DDDs: 'Declared' (an old distribution block, which
+    is not read) and 'Bare' (none)."""
     ws = tmp_path / "SwarmWS"
     for name, aim in [
         ("Declared", {"name": "Declared", "distribution": {"targets": ["open-plugin"], "visibility": "internal"}}),
@@ -67,26 +61,16 @@ def client():
 
 
 class TestDistribution:
-    def test_declared_brain_surfaces_targets(self, client, dist_repo):
-        resp = client.get("/api/ddd/brains/Declared/distribution")
+    @pytest.mark.parametrize("name", ["Declared", "Bare"])
+    def test_output_state_only_whatever_aim_json_holds(self, client, dist_repo, name):
+        resp = client.get(f"/api/ddd/brains/{name}/distribution")
         assert resp.status_code == 200
         d = resp.json()
-        assert d["declared"] is True
-        assert d["distributable"] is True
-        assert "open-plugin" in d["declared_targets"]
-        assert d["visibility"] == "internal"
+        assert set(d) == {"has_output", "output_path", "last_distribute_time",
+                          "source_changed_since"}
         assert d["has_output"] is False          # no output produced yet
         assert d["output_path"] is None
         assert d["last_distribute_time"] is None
-
-    def test_bare_brain_is_not_distributable_not_fabricated(self, client, dist_repo):
-        """AC2: no distribution block → honest not-distributable, empty targets."""
-        resp = client.get("/api/ddd/brains/Bare/distribution")
-        assert resp.status_code == 200
-        d = resp.json()
-        assert d["distributable"] is False
-        assert d["declared"] is False
-        assert d["declared_targets"] == []       # NEVER fabricated
 
     def test_404_unknown_brain(self, client, dist_repo):
         assert client.get("/api/ddd/brains/Nope/distribution").status_code == 404
@@ -132,9 +116,3 @@ class TestDistribution:
         d = client.get("/api/ddd/brains/Declared/distribution").json()
         assert d["has_output"] is True
         assert d["source_changed_since"] is False
-
-    def test_endpoint_reuses_policy_validator(self):
-        """AC5: endpoint must reuse validate_distribution_file, not hand-parse aim.json."""
-        src = Path(__file__).resolve().parents[1] / "routers" / "ddd_brain.py"
-        text = src.read_text()
-        assert "validate_distribution_file" in text

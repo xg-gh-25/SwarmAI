@@ -229,8 +229,6 @@ beforeEach(() => {
   mockGetKnowledge.mockResolvedValue(KNOWLEDGE);
   mockBrainRecall.mockResolvedValue([]);  // default: no hits (search idle)
   mockGetDistribution.mockResolvedValue({
-    declared_targets: ['open-plugin'], visibility: 'internal',
-    distributable: true, declared: true, warnings: [],
     has_output: false, output_path: null, last_distribute_time: null,
     source_changed_since: false,
   });
@@ -833,55 +831,37 @@ describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
     return view;
   }
 
-  it('renders declared targets for a distributable brain', async () => {
+  it('a never-distributed brain says so, and the button is always there: nothing is declared first', async () => {
     await openDistribute();
-    const rows = screen.getAllByTestId('distribute-target-row');
-    expect(rows.length).toBe(1);
-    expect(rows[0].textContent).toContain('open-plugin');
-  });
-
-  // ── run_8d2ec26c AC1: per-target repo-TYPE mapping (read-only, derived in-UI) ──
-  it('AC1: each target row shows its repo-TYPE label derived from (target, visibility)', async () => {
-    mockGetDistribution.mockResolvedValue({
-      declared_targets: ['aim-capabilities', 'open-plugin'], visibility: 'internal',
-      distributable: true, declared: true, warnings: [],
-      has_output: false, output_path: null, last_distribute_time: null,
-      source_changed_since: false,
-    });
-    await openDistribute();
-    const rows = screen.getAllByTestId('distribute-target-row');
-    expect(rows.length).toBe(2);
-    const all = rows.map((r) => r.textContent ?? '').join(' | ');
-    // aim-capabilities → internal git package; open-plugin → external GitHub repo
-    expect(all).toContain('internal git package');
-    expect(all).toContain('external GitHub repo');
+    expect(screen.getByTestId('distribute-freshness').textContent).toContain('never distributed');
+    const button = screen.getByTestId('distribute-button') as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    // no declared-reach UI is left: no target rows, no aim.json declaration step
+    expect(screen.queryByTestId('distribute-target-row')).toBeNull();
+    expect(screen.queryByTestId('distribute-not-distributable')).toBeNull();
+    expect(screen.queryByTestId('distribute-open-aim')).toBeNull();
   });
 
   it('F2: null source_changed_since renders "freshness unknown", NOT "up to date"', async () => {
     // The tristate null (uncommitted output) must never fall into the "up to date"
     // branch — that was the exact re-buried-bug Gate-1 flagged. Spec-review gap-fix.
     mockGetDistribution.mockResolvedValue({
-      declared_targets: ['open-plugin'], visibility: 'internal',
-      distributable: true, declared: true, warnings: [],
       has_output: true, output_path: 'distribute', last_distribute_time: '2026-07-30T00:00:00+00:00',
       source_changed_since: null,
     });
     await openDistribute();
-    const row = screen.getByTestId('distribute-target-row');
+    const row = screen.getByTestId('distribute-freshness');
     expect(row.textContent).toContain('freshness unknown');
     expect(row.textContent).not.toContain('up to date');
   });
 
-  it('shows honest not-distributable state (no fabricated targets)', async () => {
+  it('a package older than the knowledge says the source changed', async () => {
     mockGetDistribution.mockResolvedValue({
-      declared_targets: [], visibility: 'internal',
-      distributable: false, declared: false, warnings: [],
-      has_output: false, output_path: null, last_distribute_time: null,
-      source_changed_since: false,
+      has_output: true, output_path: 'distribute', last_distribute_time: '2026-07-30T00:00:00+00:00',
+      source_changed_since: true,
     });
     await openDistribute();
-    expect(screen.getByTestId('distribute-not-distributable')).toBeTruthy();
-    expect(screen.queryByTestId('distribute-target-row')).toBeNull();
+    expect(screen.getByTestId('distribute-freshness').textContent).toContain('source changed since last distribute');
   });
 
   it('[Distribute a brain] copies the chat command, does NOT auto-run (HITL)', async () => {
@@ -930,104 +910,6 @@ describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
     }
   });
 
-  // ── Run 3 enrichment (run_037ecbfb) — guided steps + Open-aim.json ────────────
-  it('AC2: a distributable brain shows Step 2 (confirm) + Step 3 (run) guided headers', async () => {
-    await openDistribute();  // default fixture: distributable, open-plugin
-    // distribute-step is a shared get-ALL marker (3 headers reuse it) → getAllByTestId;
-    // data-step disambiguates a specific header (avoids the singular-getByTestId trap).
-    const steps = screen.getAllByTestId('distribute-step');
-    expect(steps.map((s) => s.getAttribute('data-step'))).toEqual(['2', '3']);
-    expect(steps.some((s) => (s.textContent ?? '').includes('Step 2'))).toBe(true);
-    expect(steps.some((s) => (s.textContent ?? '').includes('Step 3'))).toBe(true);
-  });
-
-  it('AC1: a NEVER-declared brain shows Step 1 (declare reach), not a re-declare label', async () => {
-    mockGetDistribution.mockResolvedValue({
-      declared_targets: [], visibility: 'internal', distributable: false, declared: false,
-      warnings: [], has_output: false, output_path: null, last_distribute_time: null, source_changed_since: false,
-    });
-    await openDistribute();
-    const step = screen.getByTestId('distribute-step');
-    expect(step.textContent).toContain('Step 1');
-    expect(screen.queryByTestId('distribute-redeclare')).toBeNull();  // not the orphaned label
-  });
-
-  it('AC5/Gate-1: an ORPHANED brain (has_output && !distributable) is labeled re-declare, NOT "Step 1"', async () => {
-    // reach was declared + distributed once, then the block removed → the step header
-    // must NOT lie "Step 1 · declare reach" above the orphaned-output warning.
-    mockGetDistribution.mockResolvedValue({
-      declared_targets: [], visibility: 'internal', distributable: false, declared: false,
-      warnings: [], has_output: true, output_path: 'distribute', last_distribute_time: '2026-07-30T00:00:00+00:00',
-      source_changed_since: null,
-    });
-    await openDistribute();
-    expect(screen.getByTestId('distribute-redeclare')).toBeTruthy();
-    // the honest orphaned warning is still shown, and NO plain "Step 1" header
-    expect(screen.getByTestId('distribute-stale-output')).toBeTruthy();
-    const step = screen.queryByTestId('distribute-step');
-    expect(step?.textContent ?? '').not.toContain('Step 1');
-  });
-
-  it('AC3/AC4: [Open aim.json] on the not-declared branch closes overlay THEN opens Projects/<name>/aim.json in Canvas', async () => {
-    mockGetDistribution.mockResolvedValue({
-      declared_targets: [], visibility: 'internal', distributable: false, declared: false,
-      warnings: [], has_output: false, output_path: null, last_distribute_time: null, source_changed_since: false,
-    });
-    const seq: string[] = [];
-    const onRequestClose = vi.fn(() => seq.push('close'));
-    const openEvents: CustomEvent[] = [];
-    const onOpen = (e: Event) => { seq.push('open'); openEvents.push(e as CustomEvent); };
-    document.addEventListener('swarm:open-file', onOpen);
-    try {
-      render(<BrainHub defaultView="brain" onRequestClose={onRequestClose} />);
-      await waitFor(() => expect(screen.getByTestId('dddcard-SwarmAI')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('dddcard-SwarmAI'));
-      await waitFor(() => expect(screen.getByTestId('brainhub-tab-distribute')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('brainhub-tab-distribute'));
-      await waitFor(() => expect(screen.getByTestId('brainhub-distribute')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('distribute-open-aim'));
-      await waitFor(() => expect(openEvents.length).toBe(1));
-      // aim.json is PROJECT-relative → needs the Projects/<name>/ prefix (BrainView shape)
-      expect(openEvents[0].detail.path).toBe('Projects/SwarmAI/aim.json');
-      expect(seq).toEqual(['close', 'open']);
-    } finally {
-      document.removeEventListener('swarm:open-file', onOpen);
-    }
-  });
-
-  // ── run_8d2ec26c AC2: [Edit aim.json] on the DISTRIBUTABLE branch ──────────────
-  // R27 migration: the old test below asserted the distributable branch had NO edit
-  // affordance. Plan A adds one (distinct testid distribute-edit-aim) so an owner can
-  // tweak declared reach without leaving the panel. distribute-open-aim STAYS exclusive
-  // to the not-distributable branch (its label/purpose differs: "declare" vs "edit").
-  it('AC2: the DISTRIBUTABLE branch has [Edit aim.json] (distribute-edit-aim), NOT distribute-open-aim', async () => {
-    await openDistribute();  // distributable fixture
-    expect(screen.getByTestId('distribute-edit-aim')).toBeTruthy();
-    expect(screen.queryByTestId('distribute-open-aim')).toBeNull();  // that id stays not-distributable-only
-  });
-
-  it('AC2: [Edit aim.json] on distributable closes overlay THEN opens Projects/<name>/aim.json', async () => {
-    const seq: string[] = [];
-    const onRequestClose = vi.fn(() => seq.push('close'));
-    const openEvents: CustomEvent[] = [];
-    const onOpen = (e: Event) => { seq.push('open'); openEvents.push(e as CustomEvent); };
-    document.addEventListener('swarm:open-file', onOpen);
-    try {
-      render(<BrainHub defaultView="brain" onRequestClose={onRequestClose} />);  // default fixture = distributable
-      await waitFor(() => expect(screen.getByTestId('dddcard-SwarmAI')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('dddcard-SwarmAI'));
-      await waitFor(() => expect(screen.getByTestId('brainhub-tab-distribute')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('brainhub-tab-distribute'));
-      await waitFor(() => expect(screen.getByTestId('distribute-edit-aim')).toBeTruthy());
-      fireEvent.click(screen.getByTestId('distribute-edit-aim'));
-      await waitFor(() => expect(openEvents.length).toBe(1));
-      expect(openEvents[0].detail.path).toBe('Projects/SwarmAI/aim.json');
-      expect(seq).toEqual(['close', 'open']);
-    } finally {
-      document.removeEventListener('swarm:open-file', onOpen);
-    }
-  });
-
   // ── run_8d2ec26c AC3: collapsed "How distribution works" guideline ────────────
   it('AC3: guideline is collapsed by default and expands on click (flow + emit≠publish + mapping)', async () => {
     await openDistribute();
@@ -1039,31 +921,10 @@ describe('BrainHub — Distribute tab (Run 3, AC4)', () => {
     const body = screen.getByTestId('distribute-guideline-body').textContent ?? '';
     expect(body).toContain('emit');       // emit ≠ publish rule
     expect(body).toContain('internal git package');  // target→repo mapping legend
+    expect(body).toContain('aim-capabilities');
+    expect(body).toContain('open-plugin');
+    expect(body).toContain('destination');            // the person names it in chat
     expect(screen.getByTestId('distribute-cloud-unsupported').textContent).toContain('not supported yet');
-    expect(body.toLowerCase()).toContain('step');     // the 3-step flow
-  });
-
-  // Gate-2 meta-review MED: the guideline legend must be RENDERED FROM the same
-  // TARGET_REPO_MAP the per-row label uses — no drift between the two. Assert the
-  // legend row for a known target carries the SAME label the row does (single source).
-  it('AC3: guideline mapping legend is derived from the same source as the row label (no drift)', async () => {
-    mockGetDistribution.mockResolvedValue({
-      declared_targets: ['aim-capabilities'], visibility: 'internal',
-      distributable: true, declared: true, warnings: [],
-      has_output: false, output_path: null, last_distribute_time: null,
-      source_changed_since: false,
-    });
-    await openDistribute();
-    const rowLabel = screen.getByTestId('distribute-target-row').textContent ?? '';
-    fireEvent.click(screen.getByTestId('distribute-guideline-toggle'));
-    await waitFor(() => expect(screen.getByTestId('distribute-guideline-body')).toBeTruthy());
-    const legend = screen.getByTestId('distribute-guideline-body').textContent ?? '';
-    // both the row and the legend say "internal git package" for aim-capabilities —
-    // if TARGET_REPO_MAP changes, BOTH move together (they read the same map).
-    expect(rowLabel).toContain('internal git package');
-    expect(legend).toContain('internal git package');
-    expect(legend).toContain('aim-capabilities');
-    expect(legend).toContain('open-plugin');  // legend lists ALL known targets, not just declared
   });
 });
 

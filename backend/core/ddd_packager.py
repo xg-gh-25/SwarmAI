@@ -11,8 +11,10 @@ Two targets (design SSOT ``docs/2026-07-20-ddd-dual-target-distribution-design.m
 
 Design invariants enforced here:
 - **DDD-agnostic** — knows nothing about any specific DDD; input is a directory path.
-- **Declaration is the ceiling** — emits ONLY the targets the DDD declared, subset-only
-  (via ``ddd_distribution_policy``). Never widens reach by inference (C041).
+- **The person names the destination** — the targets and whether the destination is
+  external come from the request (publishing is on demand, to one named destination,
+  under its own rules: SWARMAI.md § My Brain). Nothing is pre-declared in the Brain; a
+  ``distribution`` block an older version kept in ``aim.json`` is not read.
 - **Class-A/B split DELEGATES to ``ddd_skill_registry``** (``_is_enablement`` /
   ``_read_domain_skills``) — never forks the enablement definition (Gate-1 C3).
 - **Content-safety scan runs over the ENTIRE emitted tree** before any external
@@ -36,47 +38,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core import ddd_distribution_policy as policy
 from core import ddd_native_skills as native  # the enablement skills' product templates
-from core.ddd_distribution_policy import (
-    TARGET_AIM,
-    TARGET_OPEN_PLUGIN,
-)
+from core.ddd_skill_registry import _is_enablement
 from core.project_registry import DDD_CANONICAL_DOCS
 from core.ddd_paths import ddd_path, KNOWLEDGE_CORPUS_DIR  # six-section layout resolver (SSOT)
 from core.exposure_rules import ACCOUNT_NUMBER, INTERNAL_CODE_HOSTS
 
 logger = logging.getLogger(__name__)
 
-# Delegate the class-A/B split to the single source of truth (Gate-1 C3).
-# NOTE: split_skills now discovers via ddd_skill_registry.scan_domain_skill_dirs
-# (folder-as-source) — it no longer needs _read_domain_skills. _is_enablement is
-# still used (enablement_excluded). The fallback keeps the module importable off-host.
-try:  # pragma: no cover - import wiring
-    from core.ddd_skill_registry import _is_enablement
-except Exception:  # pragma: no cover - fallback keeps the module importable off-host
-    _ENABLEMENT_PREFIXES = ("s_ddd-",)
-    _ENABLEMENT_EXACT = {"s_repo-to-ddd"}
-
-    def _is_enablement(skill_name: str) -> bool:
-        return skill_name in _ENABLEMENT_EXACT or any(
-            skill_name.startswith(p) for p in _ENABLEMENT_PREFIXES
-        )
-
-    def _read_domain_skills(aim_path: Path) -> list[str]:
-        try:
-            data = json.loads(Path(aim_path).read_text(encoding="utf-8"))
-        except Exception as exc:  # noqa: BLE001
-            # Degrade-OBSERVABLE. [] reads as "this domain declares no skills", so a
-            # malformed manifest silently ships a package with its skills stripped.
-            logger.warning("cannot read domain skills from %s, packaging none: %s",
-                           aim_path, exc)
-            return []
-        plugins = data.get("plugins") if isinstance(data, dict) else None
-        domain = plugins.get("domain_skills") if isinstance(plugins, dict) else None
-        if not isinstance(domain, list):
-            return []
-        return [s for s in domain if isinstance(s, str) and s and not _is_enablement(s)]
+# The two package targets: an internal package manager's package (e.g. AIM) and an
+# Open-Plugins plugin.
+TARGET_AIM = "aim-capabilities"
+TARGET_OPEN_PLUGIN = "open-plugin"
+KNOWN_TARGETS: frozenset[str] = frozenset({TARGET_AIM, TARGET_OPEN_PLUGIN})
 
 
 # --- Content-safety patterns (Gate-1 H2/H3; reuse the spirit of security_hooks) ---
@@ -444,7 +418,7 @@ _HARDCODED_LAYOUT_PATH = re.compile(r"(?<![\w./-])(?:2-understanding|3-gates|4-c
 # the payload.
 #
 # Deliberately NOT part of ``_INTERNAL_STRING_PATTERNS``: those only run when ``external=True``
-# (``_scan_text``), i.e. never for a ``visibility: internal`` package — which is exactly the
+# (``_scan_text``), i.e. never for a package to an internal destination — which is exactly the
 # case that leaked. An internal AIM package still crosses a TEAM boundary, so this class holds
 # on EVERY target.
 #
@@ -1593,8 +1567,8 @@ def _emit_gate_sops(ddd_dir: Path, sops_dir: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = False,
                     external: bool = False) -> PackageResult:
-    """The internal AIM package. *external* (the DDD's visibility is ``external``) leaves
-    the internal toolchain skills out, as the open plugin always does."""
+    """The internal AIM package. *external* (the destination is outside the organization)
+    leaves the internal toolchain skills out, as the open plugin always does."""
     ddd_name = ddd_dir.name
     aim = _read_aim(ddd_dir)
     domain, enablement_excl, unclassified = split_skills(ddd_dir)
@@ -1616,7 +1590,7 @@ def emit_target_aim(ddd_dir: Path, out_dir: Path, *, with_enablement: bool = Fal
                         warnings=list(engine_warnings),
                         enablement_templates=from_templates)
     for s in internal_excl:
-        res.warnings.append(f"skill '{s}' is an internal toolchain skill → excluded (visibility: external)")
+        res.warnings.append(f"skill '{s}' is an internal toolchain skill → excluded (external destination)")
     for s in unclassified:
         res.warnings.append(f"skill '{s}' on disk but in NEITHER native_skills nor domain_skills → excluded (unclassified)")
     if with_enablement and engine_skills:
@@ -1954,49 +1928,43 @@ def emit_install_script(out_dir: Path, plugin_name: str, *, is_aim_target: bool)
 
 
 # ---------------------------------------------------------------------------
-# Top-level orchestration — declaration is the ceiling (Gate-1 AC5)
+# Top-level orchestration — the destination the person named
 # ---------------------------------------------------------------------------
 def package_ddd(
     ddd_dir: str | Path,
     out_root: str | Path,
     *,
-    requested_targets: list[str] | None = None,
+    targets: list[str],
+    external: bool = False,
     publish: bool = False,
     with_enablement: bool = False,
 ) -> list[PackageResult]:
-    """Emit the DDD into ``out_root/<target>/`` for each PERMITTED target.
+    """Emit the DDD into ``out_root/<target>/`` for each of *targets*, the destination
+    kinds the person named (``TARGET_AIM`` / ``TARGET_OPEN_PLUGIN``; an unknown one is
+    refused, naming the known ones).
 
-    - Reach = the DDD's declared ceiling (``ddd_distribution_policy``); a caller may
-      request a SUBSET (never widen). An undeclared request is refused (raises).
-    - ``publish=True`` runs the external-publish content gate: on any secret /
-      host-path (any target) or internal-string (external visibility) → PackagingError
-      (fail-closed abort). ``publish=False`` (emit-only) still scans + warns, and still
-      aborts on secrets/host-paths, but does NOT block on internal-strings (a private
-      internal package legitimately contains internal strings).
-    - Emit ≠ publish: an ``open-plugin`` target under ``visibility:internal`` will
-      EMIT but ``publish=True`` is refused for it (design §0.2 invariant 1).
+    - *external*: the destination is outside the organization (a public repository,
+      say). The internal-string filter then applies, and the AIM package leaves the
+      internal toolchain skills out.
+    - ``publish=True`` is a publish, always outside (it implies *external*): every
+      content-scan finding blocks it. ``publish=False`` (emit-only) still scans + warns,
+      and still aborts on secrets/host-paths, but does NOT block on internal-strings (a
+      private internal package legitimately contains internal strings).
     """
     ddd_dir = Path(ddd_dir)
     out_root = Path(out_root)
-    pol = policy.validate_distribution_file(ddd_dir / "aim.json")
-
-    permitted, refused = policy.resolve_requested_targets(pol, requested_targets)
-    if refused:
+    unknown = sorted({t for t in targets if t not in KNOWN_TARGETS})
+    if unknown or not targets:
         raise PackagingError(
-            f"declaration is the ceiling: targets {refused} not declared "
-            f"(declared: {list(pol.targets)}). A caller may only subset, never widen."
-        )
-    if publish and not pol.permits_external_publish():
-        raise PackagingError(
-            f"publish refused: visibility='{pol.visibility}' forbids external publish "
-            f"(emit ≠ publish). Change the declaration (human-gated) to publish externally."
-        )
+            f"name the destination: targets must be some of {sorted(KNOWN_TARGETS)}"
+            + (f" (unknown: {unknown})" if unknown else ""))
+    external = external or publish
 
     # Provenance gate — SOURCE-side, BEFORE any target is emitted. Placed here (not in the
     # per-target loop) so it fails before the first rmtree: a mid-loop raise would leave an
     # earlier target fully written to disk. Unconditional by design — NOT behind `publish`
-    # or `external`, because the leak this catches shipped in a `visibility: internal`
-    # package (see `_PROVENANCE_PATTERNS`).
+    # or `external`, because the leak this catches shipped in a package to an internal
+    # destination (see `_PROVENANCE_PATTERNS`).
     prov_hits = gate_provenance_leaks(ddd_dir)
     if prov_hits:
         detail = "; ".join(f"{f}:{ln} ({txt})" for f, ln, txt in prov_hits[:8])
@@ -2012,24 +1980,23 @@ def package_ddd(
     source_hash = compute_source_hash(ddd_dir)
 
     results: list[PackageResult] = []
-    for target in sorted(permitted):
+    for target in sorted(set(targets)):
         out_dir = out_root / target
         if out_dir.exists():
             shutil.rmtree(out_dir)  # idempotent, deterministic re-emit
         if target == TARGET_AIM:
             res = emit_target_aim(ddd_dir, out_dir, with_enablement=with_enablement,
-                                  external=pol.visibility == policy.VISIBILITY_EXTERNAL)
+                                  external=external)
         elif target == TARGET_OPEN_PLUGIN:
             res = emit_target_open_plugin(ddd_dir, out_dir, with_enablement=with_enablement)
             emit_install_script(out_dir, normalize_name(ddd_dir.name), is_aim_target=False)
-        else:  # pragma: no cover - permitted is filtered to known targets
+        else:  # pragma: no cover - targets is checked against KNOWN_TARGETS above
             continue
 
         # Content-safety scan over the EMITTED tree. scan_context="package": the output
         # is a SHIPPED package (consumer has no backend/ tree), so the dev-command path
         # pattern IS a leak here and must fire (run_aaa50c56 preserved). Explicit, not the
         # default, so the destination contract is on record (run_03c40277).
-        external = pol.visibility == policy.VISIBILITY_EXTERNAL
         findings = content_safety_scan(out_dir, external=external, scan_context="package")
         # Zone policy (XG decision A): the deliverables/ zone holds human-facing artifacts
         # (decks, diagrams), NOT agent-consumed context. A host-path in a deliverable does

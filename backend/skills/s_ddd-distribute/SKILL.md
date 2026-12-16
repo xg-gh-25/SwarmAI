@@ -1,6 +1,6 @@
 ---
 name: ddd-distribute
-description: "Package a DDD as an Open-Plugins plugin and/or an internal package (e.g. AIM) within its declared reach. TRIGGER: \"distribute this ddd\", \"package ddd\", \"make a plugin from this ddd\". NOT FOR: creating a DDD (s_project-manager)."
+description: "Package a DDD as an Open-Plugins plugin and/or an internal package (e.g. AIM) for the destination the person names. TRIGGER: \"distribute this ddd\", \"package ddd\", \"make a plugin from this ddd\". NOT FOR: creating a DDD (s_project-manager)."
 tier: lazy
 ---
 # DDD Distribute (s_ddd-distribute) — the distribution step of the DDD lifecycle
@@ -10,42 +10,39 @@ host (Claude Code, Kiro, a public consumer, ...) can install and use it: an **Op
 plugin** (target `open-plugin`) and/or a package for an internal package manager (e.g. AIM)
 (target `aim-capabilities`).
 
-This skill is a **thin wrapper** — all packaging logic lives in
-`core/ddd_packager.py` and the reach policy in `core/ddd_distribution_policy.py`.
-The skill's job is: read the declaration → call the packager → surface warnings and
-the built path.
+This skill is a **thin human-in-the-loop wrapper** — all packaging logic lives in
+`core/ddd_packager.py`. The skill's job is: ask the person for the destination → call the
+packager → surface warnings and the built path.
 
 ## The reach model (READ BEFORE RUNNING)
 
-A DDD declares its own reach in its `aim.json`:
+Publishing from a Brain is on demand, to one destination the person names, under that
+destination's own rules (SWARMAI.md § My Brain). Nothing about reach is declared in the
+Brain ahead of time, and a `distribution` block an older version kept in `aim.json` is
+not read.
 
-```json
-"distribution": {
-  "targets": ["open-plugin", "aim-capabilities"],   // the CEILING (0..2)
-  "visibility": "internal"                            // internal | external
-}
-```
-
-- **The declaration is the ceiling.** You may emit a SUBSET of the declared targets;
-  you may NEVER add an undeclared target or raise visibility. To widen reach, the
-  DDD *owner* edits the declaration first (a separate, deliberate change).
-- **Fail-closed.** An absent / malformed declaration → `targets:[]` = not
-  distributable. Nothing leaves by inference.
-- **Emit ≠ publish.** A `visibility:internal` DDD may EMIT an open-plugin tree for a
-  private install, but the public-publish step is refused until visibility is
-  explicitly `external` (a human-gated change).
+- **The person names the destination.** Ask which package it is (`open-plugin`, an
+  Open-Plugins plugin; `aim-capabilities`, a package for the internal package manager)
+  and where it goes. Never pick a destination for them.
+- **Inside or outside.** A destination outside the organization (a public repository,
+  for example) is `--external`: the internal-string filter then applies, and the AIM
+  package leaves the internal toolchain skills out.
+- **Emit ≠ publish.** `--publish` is a publish, always outside (it implies `--external`):
+  every content-scan finding blocks it. An emit-only pass still blocks on secrets and
+  home-machine paths.
+- **Two filters, always.** Private knowledge and SwarmAI-specific content stay in; the
+  packager's content-safety scan runs over the emitted tree, and the person reviews the
+  package before it is delivered.
 
 ## Workflow
 
 1. **Locate the DDD** — resolve `<workspace>/Projects/<name>/` (the DDD dir).
-2. **Read the declaration** — call the packager's policy; show the human the
-   declared `targets` + `visibility` + any warnings (e.g. an unknown target token).
-3. **Render** — run `scripts/distribute.py` with the target(s) the person named, or the
-   full declared set when they named none, and say which you emitted (`--publish` only
-   when they asked for an external publish). The packager:
-   emits each target tree, runs the content-safety scan over the EMITTED tree, and
-   aborts (fail-closed) on any secret / host-path (any target) or internal-string
-   (external publish).
+2. **Ask for the destination** — which target(s), where they go, and whether this is an
+   emit-only pass or a publish.
+3. **Render** — run `scripts/distribute.py` with those targets. The packager: emits each
+   target tree, runs the content-safety scan over the EMITTED tree, and aborts
+   (fail-closed) on any secret / host-path (any target) or internal-string (an external
+   destination's publish).
 4. **Return the path(s)** — report the built package dir(s) + any scan warnings +
    which skills were included (class-B domain) vs excluded (class-A enablement /
    unclassified). With `--with-enablement` the declared native skills (`s_ddd-manager`,
@@ -65,11 +62,12 @@ A DDD declares its own reach in its `aim.json`:
 
 # Emit:
 "$SWARM_BACKEND_BIN" py scripts/distribute.py --ddd <path/to/Projects/NAME> --out <out_dir> \
-  [--targets open-plugin,aim-capabilities] [--publish]
+  --targets open-plugin[,aim-capabilities] [--external] [--publish]
 ```
 
-- `--targets` omitted → emit the full DECLARED set (subset-only still enforced).
-- `--publish` → run the external-publish gate (refused unless visibility=external).
+- `--targets` → the destination kind(s) the person named; required to emit.
+- `--external` → the destination is outside the organization (internal-string filter on).
+- `--publish` → a publish: every scan finding blocks it (implies `--external`).
 - `--check-stale` → **do NOT emit; answer "did the source move since we last packaged?"**
   Exit codes: **0** = at least one target checked and all fresh · **1** = at least one target
   is stale (re-emit) · **2** = nothing was checked (no emitted target under `--out`, or a
@@ -82,5 +80,4 @@ A DDD declares its own reach in its `aim.json`:
 
 - It does not run the package manager, `git`, or `gh` — building/committing/pushing the emitted
   package is the human's step (crosses auth + build-duration walls).
-- It does not backfill a DDD's `distribution` block — that is the owner's declaration.
-- It does not widen reach, ever.
+- It does not choose a destination, ever: the person names it each time.

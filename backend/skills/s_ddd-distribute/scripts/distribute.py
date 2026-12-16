@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """s_ddd-distribute orchestrator — THIN wrapper over core.ddd_packager.
 
-All packaging logic lives in core/ddd_packager.py + core/ddd_distribution_policy.py.
-This script only: parses args, reads the declaration, applies the subset-only rule,
-calls the packager, and prints a human-readable summary. Zero packaging logic here.
+All packaging logic lives in core/ddd_packager.py. This script only: parses args (the
+destination the person named), calls the packager, and prints a human-readable summary.
+Zero packaging logic here.
 """
 
 from __future__ import annotations
@@ -46,7 +46,6 @@ def _add_backend_to_path() -> None:
 
 _add_backend_to_path()
 
-from core import ddd_distribution_policy as policy  # noqa: E402
 from core import ddd_packager as pk  # noqa: E402
 
 
@@ -55,9 +54,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ddd", required=True, help="Path to the DDD dir (Projects/<name>/).")
     ap.add_argument("--out", required=True, help="Output root; each target lands in <out>/<target>/.")
     ap.add_argument("--targets", default=None,
-                    help="Comma-separated subset of declared targets. Omit = full declared set.")
+                    help="Comma-separated destination kinds the person named: "
+                         "open-plugin, aim-capabilities. Required to emit.")
+    ap.add_argument("--external", action="store_true",
+                    help="The destination is outside the organization (e.g. a public repository): "
+                         "the internal-string filter applies.")
     ap.add_argument("--publish", action="store_true",
-                    help="Run the external-publish content gate (refused unless visibility=external).")
+                    help="A publish (always outside, implies --external): every content-scan "
+                         "finding blocks it.")
     ap.add_argument("--with-enablement", action="store_true", dest="with_enablement",
                     help="Ship class-A enablement skills as a portable copy (the declared "
                          "native skills, s_ddd-manager / s_ddd-persist, from SwarmAI's current "
@@ -109,26 +113,20 @@ def main(argv: list[str] | None = None) -> int:
               + (" Re-emit to pick up the current source." if stale else ""))
         return 1 if stale else 0
 
-    pol = policy.validate_distribution_file(ddd_dir / "aim.json")
-    print(f"Declared reach: targets={list(pol.targets)} visibility={pol.visibility} "
-          f"declared={pol.declared}")
-    for w in pol.warnings:
-        print(f"  ⚠ {w}")
-    if not pol.is_distributable:
-        print("Not distributable (fail-closed): no declared targets. "
-              "The DDD owner must declare a distribution block to distribute.")
-        return 0
-
-    requested = args.targets.split(",") if args.targets else None
+    targets = [t.strip() for t in (args.targets or "").split(",") if t.strip()]
+    if not targets:
+        print(f"ERROR: name the destination with --targets (some of {sorted(pk.KNOWN_TARGETS)}).",
+              file=sys.stderr)
+        return 2
     try:
-        results = pk.package_ddd(ddd_dir, args.out, requested_targets=requested,
+        results = pk.package_ddd(ddd_dir, args.out, targets=targets, external=args.external,
                                  publish=args.publish, with_enablement=args.with_enablement)
     except pk.PackagingError as e:
         print(f"REFUSED / ABORTED: {e}", file=sys.stderr)
         return 1
 
     if not results:
-        print("Nothing emitted (targets:[] or no subset selected).")
+        print("Nothing emitted.")
         return 0
 
     for r in results:

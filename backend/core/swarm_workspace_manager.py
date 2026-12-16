@@ -424,10 +424,6 @@ SECTION_SCAFFOLD: dict[str, str] = {
       "s_ddd-manager",
       "s_ddd-persist"
     ]
-  },
-  "distribution": {
-    "targets": [],
-    "visibility": "internal"
   }
 }
 """,

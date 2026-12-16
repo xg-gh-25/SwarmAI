@@ -472,10 +472,11 @@ def test_internal_toolchain_skills_never_ship_in_an_external_package(tmp_path, t
                                                                      visibility, shipped):
     from core import ddd_packager as pk
     from tests.test_ddd_packager import _make_skill, build_fixture_ddd
-    ddd = build_fixture_ddd(tmp_path / "src", targets=[target], visibility=visibility)
+    ddd = build_fixture_ddd(tmp_path / "src")
     internal = TOOLKIT_SKILLS[1]
     _make_skill(ddd / "skills", internal)
-    (res,) = pk.package_ddd(ddd, tmp_path / "out", requested_targets=[target])
+    (res,) = pk.package_ddd(ddd, tmp_path / "out", targets=[target],
+                            external=visibility == "external")
     names = {p.name for p in (tmp_path / "out" / target / "skills").iterdir()}
     assert "s_fx-report" in res.skills_included
     assert (internal in res.skills_included) is shipped

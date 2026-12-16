@@ -295,10 +295,10 @@ def test_a_retired_template_copy_is_cleaned_and_its_declaration_warned(tmp_path,
     brain = ws / "Projects" / "Old"
     (brain / "aim.json").write_text(json.dumps({
         "name": "Old", "ddd_spec_version": "1.0", "description": "An old Brain.",
-        "plugins": {"native_skills": ["s_ddd-manager", "s_ddd-persist", "s_ddd-pipeline"]},
-        "distribution": {"targets": ["open-plugin"], "visibility": "internal"}}), encoding="utf-8")
+        "plugins": {"native_skills": ["s_ddd-manager", "s_ddd-persist", "s_ddd-pipeline"]}}),
+        encoding="utf-8")
     (brain / "SYSTEM_PROMPT.md").write_text("# Old\nYou help with old things.\n", encoding="utf-8")
-    [res] = pk.package_ddd(brain, tmp_path / "out", with_enablement=True)
+    [res] = pk.package_ddd(brain, tmp_path / "out", targets=["open-plugin"], with_enablement=True)
     assert "s_ddd-pipeline" not in res.skills_included
     assert any("s_ddd-pipeline" in w and "not shipped" in w for w in res.warnings), res.warnings
 

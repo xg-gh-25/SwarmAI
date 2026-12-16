@@ -1,5 +1,4 @@
-"""Tests for the DDD dual-target distribution packager (ddd_packager) +
-its fail-closed reach policy (ddd_distribution_policy).
+"""Tests for the DDD dual-target distribution packager (ddd_packager).
 
 Strategy (design DoD + Gate-1 M1):
 - A SYNTHETIC minimal compliant fixture DDD built in tmp_path (DDD-agnostic — the
@@ -28,7 +27,6 @@ from pathlib import Path
 
 import pytest
 
-from core import ddd_distribution_policy as pol
 from core import ddd_packager as pk
 
 
@@ -60,9 +58,6 @@ def build_fixture_ddd(
     root: Path,
     *,
     name: str = "Fixture_Brain",
-    targets: list[str] | None = None,
-    visibility: str = "internal",
-    include_distribution: bool = True,
     plant_secret: bool = False,
     plant_host_path_in_body: bool = False,
     add_unclassified_skill: bool = False,
@@ -150,8 +145,6 @@ def build_fixture_ddd(
             "mcp": [{"name": "FxMCP", "endpoint_env": "MCP_ENDPOINT"}],
         },
     }
-    if include_distribution:
-        aim["distribution"] = {"targets": targets if targets is not None else [], "visibility": visibility}
     (ddd / "aim.json").write_text(json.dumps(aim, indent=2), encoding="utf-8")
 
     (ddd / "bindings.yaml").write_text("ddd_spec_version: '1.0'\ngoverned_assets: []\n", encoding="utf-8")
@@ -182,69 +175,32 @@ def build_fixture_ddd(
 
 
 # ---------------------------------------------------------------------------
-# AC1 — validator fail-closed
+# The person names the destination: targets come from the request, never the Brain
 # ---------------------------------------------------------------------------
-class TestAC1FailClosed:
-    def test_absent_block_fails_closed(self):
-        p = pol.validate_distribution({"name": "x", "plugins": {}})
-        assert p.targets == ()
-        assert p.visibility == "internal"
-        assert p.declared is False
-        assert p.is_distributable is False
+class TestNamedDestination:
+    def test_no_target_named_is_refused(self, tmp_path):
+        ddd = build_fixture_ddd(tmp_path)
+        with pytest.raises(pk.PackagingError, match="name the destination"):
+            pk.package_ddd(ddd, tmp_path / "out", targets=[])
 
-    def test_not_a_dict_fails_closed(self):
-        assert pol.validate_distribution("nope").targets == ()
-        assert pol.validate_distribution(None).targets == ()
+    def test_unknown_target_is_refused_naming_it(self, tmp_path):
+        ddd = build_fixture_ddd(tmp_path)
+        with pytest.raises(pk.PackagingError, match="unknown: \\['aim'\\]"):
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim"])
 
-    def test_malformed_block_fails_closed(self):
-        p = pol.validate_distribution({"distribution": ["aim-capabilities"]})  # list not dict
-        assert p.targets == ()
-        assert p.warnings  # loud
-
-    def test_typo_visibility_fails_closed_to_internal(self):
-        p = pol.validate_distribution({"distribution": {"targets": ["open-plugin"], "visibility": "externl"}})
-        assert p.visibility == "internal"  # fail-closed, not the typo
-        assert any("visibility" in w for w in p.warnings)
-
-    def test_unknown_target_token_is_loud_not_silent(self):
-        # Gate-1 C1: "aim" (design uses "aim-capabilities") must warn, not silently drop.
-        p = pol.validate_distribution({"distribution": {"targets": ["aim"], "visibility": "internal"}})
-        assert p.targets == ()  # dropped
-        assert any("unknown token" in w and "aim" in w for w in p.warnings)  # but LOUD
-
-    def test_valid_declaration_resolves(self):
-        p = pol.validate_distribution(
-            {"distribution": {"targets": ["open-plugin", "aim-capabilities"], "visibility": "external"}})
-        assert p.targets == ("aim-capabilities", "open-plugin")  # sorted (determinism)
-        assert p.visibility == "external"
-        assert p.declared is True
-
-
-# ---------------------------------------------------------------------------
-# AC5 — declaration is the ceiling, subset-only
-# ---------------------------------------------------------------------------
-class TestAC5Ceiling:
-    def test_subset_permitted(self):
-        p = pol.DistributionPolicy(targets=("aim-capabilities", "open-plugin"), visibility="internal", declared=True)
-        permitted, refused = pol.resolve_requested_targets(p, ["aim-capabilities"])
-        assert permitted == ["aim-capabilities"]
-        assert refused == []
-
-    def test_widen_refused(self):
-        p = pol.DistributionPolicy(targets=("aim-capabilities",), visibility="internal", declared=True)
-        permitted, refused = pol.resolve_requested_targets(p, ["open-plugin"])
-        assert permitted == []
-        assert refused == ["open-plugin"]
-
-    def test_package_ddd_refuses_undeclared_target(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        with pytest.raises(pk.PackagingError, match="ceiling"):
-            pk.package_ddd(ddd, tmp_path / "out", requested_targets=["open-plugin"])
-
-    def test_none_request_emits_full_declared_set(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        results = pk.package_ddd(ddd, tmp_path / "out", requested_targets=None)
+    def test_emits_exactly_the_named_targets(self, tmp_path):
+        ddd = build_fixture_ddd(tmp_path)
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert [r.target for r in results] == ["aim-capabilities"]
+
+    def test_an_old_distribution_block_is_not_read(self, tmp_path):
+        """A block an older version kept in aim.json neither widens nor narrows reach."""
+        ddd = build_fixture_ddd(tmp_path)
+        aim = json.loads((ddd / "aim.json").read_text(encoding="utf-8"))
+        aim["distribution"] = {"targets": [], "visibility": "internal"}
+        (ddd / "aim.json").write_text(json.dumps(aim, indent=2), encoding="utf-8")
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], publish=True)
+        assert [r.target for r in results] == ["open-plugin"]
 
 
 # ---------------------------------------------------------------------------
@@ -252,8 +208,8 @@ class TestAC5Ceiling:
 # ---------------------------------------------------------------------------
 class TestAC2TargetAim:
     def test_emits_config_agentspec_skills_context(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         out = res.out_dir
         cfg = (out / "Config").read_text()
         assert "AIMBuild = 1.0" in cfg
@@ -268,9 +224,9 @@ class TestAC2TargetAim:
         assert (out / "skills" / "fx-report" / "SKILL.md").is_file()  # emitted under compliant name
 
     def test_preserves_existing_build_system(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal",
+        ddd = build_fixture_ddd(tmp_path,
                                 build_system="npm-pretty-much")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         cfg = (res.out_dir / "Config").read_text()
         assert "build-system = npm-pretty-much" in cfg  # preserved, not clobbered
         assert "AIMBuild = 1.0" in cfg                    # added alongside
@@ -281,8 +237,8 @@ class TestAC2TargetAim:
 # ---------------------------------------------------------------------------
 class TestAC3TargetOpenPlugin:
     def test_emits_plugin_json_and_dirs(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True)
         out = res.out_dir
         pj = json.loads((out / ".plugin" / "plugin.json").read_text())
         assert pj["name"] == "swarmai-fixture-brain"  # normalized + prefixed
@@ -307,11 +263,11 @@ def _skill_frontmatter_name(skill_md: Path) -> str:
     raise AssertionError(f"no name line in {skill_md}")
 
 
-def _ddd_with_prefixed_skill(root: Path, *, targets: list[str], visibility: str) -> Path:
+def _ddd_with_prefixed_skill(root: Path) -> Path:
     """A fixture DDD whose domain skill uses the REAL SwarmAI convention: dir
     `s_fx-report` (an `s_` prefix whose underscore is AIM-NON-COMPLIANT). The
     emit must normalize dir + name to the compliant `fx-report`."""
-    ddd = build_fixture_ddd(root, targets=targets, visibility=visibility)
+    ddd = build_fixture_ddd(root)
     _make_skill(ddd / "skills", "s_fx-report")
     return ddd
 
@@ -322,24 +278,24 @@ class TestSkillNameAimCompliant:
     normalizes dir + name to a compliant form (`s_fx-report` → `fx-report`)."""
 
     def test_aim_emit_normalizes_dir_and_name(self, tmp_path):
-        ddd = _ddd_with_prefixed_skill(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = _ddd_with_prefixed_skill(tmp_path)
         # precondition: the SOURCE really uses the non-compliant s_ prefix (non-vacuous)
         assert (ddd / "skills" / "s_fx-report").is_dir()
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         # emitted under the COMPLIANT name; the raw s_ dir must NOT appear
         assert (res.out_dir / "skills" / "fx-report" / "SKILL.md").is_file()
         assert not (res.out_dir / "skills" / "s_fx-report").exists()
         assert _skill_frontmatter_name(res.out_dir / "skills" / "fx-report" / "SKILL.md") == "fx-report"
 
     def test_open_plugin_emit_normalizes_dir_and_name(self, tmp_path):
-        ddd = _ddd_with_prefixed_skill(tmp_path, targets=["open-plugin"], visibility="external")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = _ddd_with_prefixed_skill(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True)
         assert (res.out_dir / "skills" / "fx-report" / "SKILL.md").is_file()
         assert not (res.out_dir / "skills" / "s_fx-report").exists()
 
     def test_every_emitted_skill_is_compliant_and_name_equals_dir(self, tmp_path):
-        ddd = _ddd_with_prefixed_skill(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = _ddd_with_prefixed_skill(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         skill_dirs = [d for d in (res.out_dir / "skills").iterdir() if (d / "SKILL.md").is_file()]
         assert skill_dirs, "expected at least one emitted skill"
         for d in skill_dirs:
@@ -348,8 +304,8 @@ class TestSkillNameAimCompliant:
 
     def test_agent_spec_skillnames_are_compliant(self, tmp_path):
         # skillNames must reference the emitted compliant dirs, not the raw s_ names
-        ddd = _ddd_with_prefixed_skill(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = _ddd_with_prefixed_skill(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         spec = json.loads(next((res.out_dir / "agents").glob("*.agent-spec.json")).read_text())
         names = spec["dependencies"]["skills"]["skillNames"]
         emitted_dirs = {d.name for d in (res.out_dir / "skills").iterdir() if d.is_dir()}
@@ -384,8 +340,8 @@ class TestSkillNameAimCompliant:
 
     def test_source_skill_dir_is_untouched(self, tmp_path):
         # emit-layer only: the source keeps its s_ dir name
-        ddd = _ddd_with_prefixed_skill(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        pk.package_ddd(ddd, tmp_path / "out")
+        ddd = _ddd_with_prefixed_skill(tmp_path)
+        pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert (ddd / "skills" / "s_fx-report").is_dir()
 
     def test_rewrite_name_literal_not_regex_backref(self, tmp_path):
@@ -431,8 +387,8 @@ class TestSkillNameAimCompliant:
 # ---------------------------------------------------------------------------
 class TestAC4SkillSplit:
     def test_class_a_excluded_class_b_included(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True)
         assert set(res.skills_included) == {"s_fx-report", "s_fx-analyze"}
         assert "s_ddd-manager" in res.skills_excluded  # class-A enablement excluded
         assert not (res.out_dir / "skills" / "s_ddd-manager").exists()
@@ -451,8 +407,8 @@ class TestAC4SkillSplit:
 class TestWithEnablement:
     def test_default_still_excludes_enablement(self, tmp_path):
         # REGRESSION: without the flag, class-A enablement is excluded (unchanged).
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True)
         assert "s_ddd-manager" in res.skills_excluded
         assert "s_ddd-manager" not in res.skills_included
         assert not (res.out_dir / "skills" / "s_ddd-manager").exists()
@@ -460,9 +416,8 @@ class TestWithEnablement:
     def test_with_enablement_ships_engine_both_targets(self, tmp_path):
         # OPT-IN: the class-A enablement skill dir is copied into the package on BOTH
         # targets, and moves from excluded -> included.
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities", "open-plugin"],
-                                visibility="external")
-        results = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        ddd = build_fixture_ddd(tmp_path)
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities", "open-plugin"], external=True, with_enablement=True)
         assert len(results) == 2
         for res in results:
             assert "s_ddd-manager" in res.skills_included, res.target
@@ -482,11 +437,10 @@ class TestWithEnablement:
         # the product templates, whole, under their compliant names, with no warning
         # that a declared skill is absent from the Brain.
         from core import ddd_native_skills as native
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities", "open-plugin"],
-                                visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         shutil.rmtree(ddd / "skills" / "s_ddd-manager")
         self._declare_default_native(ddd)
-        results = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities", "open-plugin"], external=True, with_enablement=True)
         assert len(results) == 2
         for res in results:
             for raw, compliant in (("s_ddd-manager", "ddd-manager"), ("s_ddd-persist", "ddd-persist")):
@@ -506,10 +460,10 @@ class TestWithEnablement:
 
     def test_a_template_change_makes_the_package_stale(self, tmp_path, monkeypatch):
         from core import ddd_native_skills as native
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         shutil.rmtree(ddd / "skills" / "s_ddd-manager")
         self._declare_default_native(ddd)
-        [res] = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, with_enablement=True)
         assert pk.detect_stale_package(ddd, res.out_dir) is False
         fake = tmp_path / "templates"
         shutil.copytree(native.TEMPLATES_DIR, fake)
@@ -521,8 +475,8 @@ class TestWithEnablement:
     def test_kept_brain_copy_is_not_shipped_over_the_template(self, tmp_path):
         # The fixture's s_ddd-manager dir stands for a person's kept (edited) copy.
         from core import ddd_native_skills as native
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
-        [res] = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, with_enablement=True)
         emitted = (res.out_dir / "skills" / "ddd-manager" / "SKILL.md").read_text(encoding="utf-8")
         template = (native.template_dir("s_ddd-manager") / "SKILL.md").read_text(encoding="utf-8")
         assert emitted.split("---", 2)[2] == template.split("---", 2)[2]
@@ -531,8 +485,8 @@ class TestWithEnablement:
     def test_declared_native_without_template_or_copy_warns(self, tmp_path):
         # The fixture declares s_repo-to-ddd, which has no ddd-skills template and no
         # copy in the Brain: the package is still emitted and the result says so.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
-        [res] = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, with_enablement=True)
         assert "s_repo-to-ddd" not in res.skills_included
         assert any("s_repo-to-ddd" in w and "not shipped" in w for w in res.warnings), res.warnings
 
@@ -542,9 +496,9 @@ class TestWithEnablement:
         # is no "unclassified" category to exclude anymore). s_fx-orphan, planted on disk
         # in neither list, now ships as domain. The smuggle guard (declared-native) is
         # the only exclusion, tested in TestGate2SkillDualList.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external",
+        ddd = build_fixture_ddd(tmp_path,
                                 add_unclassified_skill=True)
-        [res] = pk.package_ddd(ddd, tmp_path / "out", with_enablement=True)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, with_enablement=True)
         assert "s_fx-orphan" in res.skills_included
         assert (res.out_dir / "skills" / "fx-orphan").exists()  # emitted under compliant name
 
@@ -554,27 +508,27 @@ class TestWithEnablement:
 # ---------------------------------------------------------------------------
 class TestAC6ContentScan:
     def test_secret_in_hook_script_aborts(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external", plant_secret=True)
+        ddd = build_fixture_ddd(tmp_path, plant_secret=True)
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_host_path_in_skill_body_aborts(self, tmp_path):
         # Gate-1 H2: host-path in a .md BODY (not a script) must be caught.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external",
+        ddd = build_fixture_ddd(tmp_path,
                                 plant_host_path_in_body=True)
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_host_path_aborts_even_emit_only(self, tmp_path):
         # host-path breaks even a private install → aborts on ANY emit.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="internal",
+        ddd = build_fixture_ddd(tmp_path,
                                 plant_host_path_in_body=True)
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=False)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], publish=False)
 
     def test_clean_ddd_passes(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
-        results = pk.package_ddd(ddd, tmp_path / "out", publish=True)
+        ddd = build_fixture_ddd(tmp_path)
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
         assert results
 
 
@@ -585,48 +539,48 @@ class TestGate2ContentSafety:
     def test_secret_in_env_file_aborts(self, tmp_path):
         # C1: a secret in a NON-allow-listed extension (.env) must still abort —
         # the scan is fail-CLOSED (scan-all-but-binary), not an allow-list.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "creds.env").write_text(
             "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE1\n", encoding="utf-8")  # pragma: allowlist secret  (intentional fake fixture — tests the content-safety gate)
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_private_key_in_pem_file_aborts(self, tmp_path):
         # C1: .pem is not a "content" suffix but must be scanned.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "key.pem").write_text(
             "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n", encoding="utf-8")  # pragma: allowlist secret  (intentional fake fixture — tests the content-safety gate)
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_unquoted_secret_assignment_aborts(self, tmp_path):
         # H1: an UNQUOTED secret= assignment (the dominant shell/.env form) must match.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "setup.sh").write_text(
             "#!/usr/bin/env bash\nexport API_KEY=supersecretvalue123\n", encoding="utf-8")  # pragma: allowlist secret  (intentional fake fixture — tests the content-safety gate)
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_non_utf8_file_does_not_hide_secret(self, tmp_path):
         # C3: a non-UTF-8 byte must not silently skip the file — the readable text
         # (still containing the secret) is scanned via errors="replace".
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         p = ddd / "skills" / "s_fx-report" / "notes.txt"
         p.write_bytes(b"\xff\xfe garbage byte then AKIAIOSFODNN7EXAMPLE1 secret\n")  # pragma: allowlist secret  (intentional fake fixture — tests the content-safety gate)
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
 
 class TestGate2SkillDualList:
     def test_dual_listed_enablement_skill_is_excluded(self, tmp_path):
         # C2: a skill in BOTH native_skills AND domain_skills must be EXCLUDED,
         # never copied into an external package. Excluded set is authoritative.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         aim = json.loads((ddd / "aim.json").read_text())
         # s_fx-report is a real class-B skill on disk; also list it as native (smuggle).
         aim["plugins"]["native_skills"].append("s_fx-report")
         (ddd / "aim.json").write_text(json.dumps(aim, indent=2), encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True)
         assert "s_fx-report" not in res.skills_included
         assert "s_fx-report" in res.skills_excluded
         assert not (res.out_dir / "skills" / "fx-report").exists()  # excluded → no emitted (compliant) dir
@@ -637,8 +591,8 @@ class TestGate2SkillDualList:
 # ---------------------------------------------------------------------------
 class TestAC7InstallScript:
     def test_install_sh_is_defensive_and_valid(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True)
         sh = res.out_dir / "install.sh"
         assert sh.is_file()
         text = sh.read_text()
@@ -653,9 +607,9 @@ class TestAC7InstallScript:
 # ---------------------------------------------------------------------------
 class TestAC9Determinism:
     def test_emit_twice_byte_identical(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities", "open-plugin"], visibility="external")
-        pk.package_ddd(ddd, tmp_path / "out1")
-        pk.package_ddd(ddd, tmp_path / "out2")
+        ddd = build_fixture_ddd(tmp_path)
+        pk.package_ddd(ddd, tmp_path / "out1", targets=["aim-capabilities", "open-plugin"], external=True)
+        pk.package_ddd(ddd, tmp_path / "out2", targets=["aim-capabilities", "open-plugin"], external=True)
 
         def tree_bytes(root: Path) -> dict[str, bytes]:
             return {
@@ -676,9 +630,9 @@ class TestAC10Unclassified:
         # undeclared-but-on-disk "unclassified" class to exclude. s_fx-orphan ships.
         # (The inverse — DECLARED-but-absent-from-folder — is now surfaced loudly by
         # ddd_skill_registry's cross-check, tested in test_ddd_skill_registry.py.)
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external",
+        ddd = build_fixture_ddd(tmp_path,
                                 add_unclassified_skill=True)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True)
         assert "s_fx-orphan" in res.skills_included
         assert (res.out_dir / "skills" / "fx-orphan").exists()  # emitted under compliant name
 
@@ -687,27 +641,27 @@ class TestAC10Unclassified:
 # AC11 — emit != publish
 # ---------------------------------------------------------------------------
 class TestAC11EmitNotPublish:
-    def test_open_plugin_internal_emits_but_publish_refused(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="internal")
-        # emit works
-        results = pk.package_ddd(ddd, tmp_path / "out", publish=False)
+    """Emit ≠ publish: an internal string is fine in an emit for an internal
+    destination, and a publish is always outside (it implies ``external``)."""
+
+    def _ddd_with_internal_string(self, tmp_path):
+        ddd = build_fixture_ddd(tmp_path)
+        _make_skill(ddd / "skills", "s_fx-report", body="Sign in with midway first.")
+        return ddd
+
+    def test_internal_destination_emit_keeps_internal_strings(self, tmp_path):
+        ddd = self._ddd_with_internal_string(tmp_path)
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"])
         assert results and (results[0].out_dir / ".plugin" / "plugin.json").is_file()
-        # publish refused
-        with pytest.raises(pk.PackagingError, match="publish refused"):
-            pk.package_ddd(ddd, tmp_path / "out2", publish=True)
 
-    def test_external_visibility_permits_publish(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
-        assert pk.package_ddd(ddd, tmp_path / "out", publish=True)
+    def test_publish_blocks_internal_strings_without_external_flag(self, tmp_path):
+        ddd = self._ddd_with_internal_string(tmp_path)
+        with pytest.raises(pk.PackagingError, match="internal-string"):
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], publish=True)
 
-
-# ---------------------------------------------------------------------------
-# targets:[] valid — emits nothing (not a degraded DDD)
-# ---------------------------------------------------------------------------
-def test_empty_targets_emits_nothing(tmp_path):
-    ddd = build_fixture_ddd(tmp_path, targets=[], visibility="internal")
-    results = pk.package_ddd(ddd, tmp_path / "out")
-    assert results == []
+    def test_external_emit_blocks_nothing_a_clean_brain_holds(self, tmp_path):
+        ddd = build_fixture_ddd(tmp_path)
+        assert pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
 
 # ---------------------------------------------------------------------------
@@ -726,9 +680,9 @@ def _add_shared(ddd: Path, files: dict[str, str]) -> None:
 class TestSharedMaterialization:
     def test_shared_module_lands_in_each_emitted_skill(self, tmp_path):
         """AC1/AC2: _shared/*.py copied into every emitted skill scripts/ (both targets)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities", "open-plugin"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         _add_shared(ddd, {"client.py": "def hello():\n    return 'shared'\n"})
-        results = pk.package_ddd(ddd, tmp_path / "out")
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities", "open-plugin"])
         assert results
         for res in results:  # both targets
             for skill in res.skills_included:
@@ -739,15 +693,15 @@ class TestSharedMaterialization:
 
     def test_init_py_not_materialized(self, tmp_path):
         """__init__.py is a package marker, not shared code — must NOT be copied."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         _add_shared(ddd, {"client.py": "x = 1\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         skill = pk._compliant_skill_name(res.skills_included[0])
         assert not (res.out_dir / "skills" / skill / "scripts" / "__init__.py").exists()
 
     def test_distributed_skill_imports_shared_via_injection(self, tmp_path):
         """AC3: a skill using parents[2]/_shared injection imports cleanly from the emitted package."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         _add_shared(ddd, {"client.py": "def hello():\n    return 'shared-ok'\n"})
         # give s_fx-report a real entry that uses the parents[2]/_shared injection pattern
         from core.ddd_paths import ddd_path as _dp
@@ -762,7 +716,7 @@ class TestSharedMaterialization:
             "print(hello())\n",
             encoding="utf-8",
         )
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         emitted_entry = res.out_dir / "skills" / "fx-report" / "scripts" / "gen.py"
         assert emitted_entry.is_file()
         # run the DISTRIBUTED skill entry — parents[2]/_shared points outside the pkg,
@@ -775,14 +729,14 @@ class TestSharedMaterialization:
 
     def test_skill_owned_file_not_overwritten_warns(self, tmp_path):
         """AC4: a skill's own scripts/<name> is NOT clobbered by _shared; a WARN is emitted."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         _add_shared(ddd, {"client.py": "def hello():\n    return 'from_shared'\n"})
         # s_fx-report owns its OWN client.py (must win)
         from core.ddd_paths import ddd_path as _dp
         owned = _dp(ddd, "capabilities") / "s_fx-report" / "scripts"
         owned.mkdir(parents=True, exist_ok=True)
         (owned / "client.py").write_text("def hello():\n    return 'SKILL_OWNED'\n", encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         dst = res.out_dir / "skills" / "fx-report" / "scripts" / "client.py"
         assert "SKILL_OWNED" in dst.read_text(encoding="utf-8"), "skill-owned file was clobbered"
         assert any("skill-owned" in w and "client.py" in w for w in res.warnings), \
@@ -791,14 +745,14 @@ class TestSharedMaterialization:
     def test_shared_subpackage_warns_and_is_not_materialized(self, tmp_path):
         """Gate-2 MED: a sub-package in _shared can't be flat-materialized — WARN loud, skip it,
         never silently ship a package that fails on sub-import at the foreign host."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         _add_shared(ddd, {"client.py": "from sub.mod import g\n"})
         from core.ddd_paths import ddd_path as _dp
         sub = _dp(ddd, "capabilities") / "_shared" / "sub"
         sub.mkdir(parents=True, exist_ok=True)
         (sub / "__init__.py").write_text("", encoding="utf-8")
         (sub / "mod.py").write_text("def g():\n    return 1\n", encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         # the sub-package is NOT materialized into any skill
         for skill in res.skills_included:
             assert not (res.out_dir / "skills" / skill / "scripts" / "sub").exists()
@@ -809,8 +763,8 @@ class TestSharedMaterialization:
     def test_no_shared_dir_is_noop_byte_identical(self, tmp_path):
         """AC5: a DDD with no _shared/ emits a tree byte-identical to pre-feature (no-op)."""
         # emit WITHOUT _shared
-        ddd = build_fixture_ddd(tmp_path, name="NoShared_A", targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out_a")
+        ddd = build_fixture_ddd(tmp_path, name="NoShared_A")
+        [res] = pk.package_ddd(ddd, tmp_path / "out_a", targets=["aim-capabilities"])
         files_no_shared = sorted(res.files)
         # no client.py should appear anywhere in the emitted skills
         for skill in res.skills_included:
@@ -834,7 +788,7 @@ def _add_domain_tools_sdk(ddd: Path, rel_dir: str, files: dict[str, str]) -> Non
 class TestDomainToolsMaterialization:
     def test_collect_sources_unions_shared_and_domain_tools(self, tmp_path):
         """AC1: _collect_shared_sources returns _shared + domain_tools parent-dirs, ordered+deduped."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         _add_shared(ddd, {"a.py": "x=1\n"})
         _add_domain_tools_sdk(ddd, "assets/data-source/scripts", {"catalog.py": "C=1\n"})
         srcs = pk._collect_shared_sources(ddd)
@@ -845,10 +799,10 @@ class TestDomainToolsMaterialization:
 
     def test_domain_tools_sdk_materialized_into_skills(self, tmp_path):
         """AC2: the data-source-asset SDK (declared via domain_tools) lands in emitted skills."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         _add_domain_tools_sdk(ddd, "assets/data-source/scripts",
                               {"catalog.py": "def rule():\n    return 'moat'\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         for skill in res.skills_included:
             dst = res.out_dir / "skills" / pk._compliant_skill_name(skill) / "scripts" / "catalog.py"
             assert dst.is_file(), f"domain_tools SDK not materialized into {skill}"
@@ -856,10 +810,10 @@ class TestDomainToolsMaterialization:
 
     def test_same_name_in_both_sources_not_double_copied(self, tmp_path):
         """AC3: a filename in BOTH _shared and a domain_tools dir → one copy, _shared wins."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         _add_shared(ddd, {"client.py": "V='from_shared'\n"})
         _add_domain_tools_sdk(ddd, "assets/data-source/scripts", {"client.py": "V='from_asset'\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         skill = pk._compliant_skill_name(res.skills_included[0])
         dst = res.out_dir / "skills" / skill / "scripts" / "client.py"
         assert "from_shared" in dst.read_text(encoding="utf-8"), "_shared should win precedence"
@@ -868,9 +822,9 @@ class TestDomainToolsMaterialization:
 
     def test_no_shared_no_domain_tools_is_noop(self, tmp_path):
         """AC4: neither source present → no-op, no materialized files, no warnings."""
-        ddd = build_fixture_ddd(tmp_path, name="Bare_Brain", targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path, name="Bare_Brain")
         assert pk._collect_shared_sources(ddd) == []
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         for skill in res.skills_included:
             assert not (res.out_dir / "skills" / pk._compliant_skill_name(skill) / "scripts" / "catalog.py").exists()
 
@@ -886,7 +840,7 @@ class TestDomainToolsMaterialization:
         host_secret = tmp_path / "hostsecrets"
         host_secret.mkdir()
         (host_secret / "leak.py").write_text("PROPRIETARY = 'do-not-ship'\n", encoding="utf-8")
-        ddd = build_fixture_ddd(tmp_path, name="Sbx_Brain", targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path, name="Sbx_Brain")
         for bad in (["../hostsecrets/x.py"], [str(host_secret / "x.py")], ["catalog.py"]):
             self._set_domain_tools(ddd, bad)
             srcs = pk._collect_shared_sources(ddd)
@@ -897,14 +851,14 @@ class TestDomainToolsMaterialization:
                 assert rd != ddd.resolve(), f"{bad}: DDD root became a source (too broad)"
         # end-to-end: the external proprietary file never lands in any emitted skill
         self._set_domain_tools(ddd, ["../hostsecrets/leak.py"])
-        [res] = pk.package_ddd(ddd, tmp_path / "out_sbx")
+        [res] = pk.package_ddd(ddd, tmp_path / "out_sbx", targets=["aim-capabilities"])
         for skill in res.skills_included:
             assert not (res.out_dir / "skills" / skill / "scripts" / "leak.py").exists()
 
     def test_domain_tools_into_skill_dir_is_skipped(self, tmp_path):
         """Gate-2 MED: a domain_tools entry under a skill's own dir is skill-owned, NOT a shared
         source — must not cross-materialize that skill's private files into sibling skills."""
-        ddd = build_fixture_ddd(tmp_path, name="SkillTool_Brain", targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path, name="SkillTool_Brain")
         from core.ddd_paths import ddd_path as _dp
         priv = _dp(ddd, "capabilities") / "s_fx-report" / "scripts"
         priv.mkdir(parents=True, exist_ok=True)
@@ -913,7 +867,7 @@ class TestDomainToolsMaterialization:
         rel = (priv / "priv_tool.py").resolve().relative_to(ddd.resolve())
         self._set_domain_tools(ddd, [str(rel)])
         assert pk._collect_shared_sources(ddd) == [], "skill-owned dir must not be a shared source"
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         # priv_tool.py must NOT appear in a DIFFERENT skill
         for skill in res.skills_included:
             if skill == "s_fx-report":
@@ -931,10 +885,10 @@ _FAKE_PNG = b"\x89PNG\r\n\x1a\n\x00\x00fake-binary-bytes\x00\x01"
 class TestCorpusShipping:
     def test_aim_ships_corpus_into_context_knowledge(self, tmp_path):
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"pattern-lib.md": "# Patterns\nRP1..RP80\n",
                          "case-library.md": "# Cases\nreal content\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         ck = res.out_dir / "context" / "knowledge"
         assert (ck / "pattern-lib.md").is_file()
         assert (ck / "case-library.md").is_file()
@@ -944,16 +898,16 @@ class TestCorpusShipping:
 
     def test_open_plugin_ships_corpus_into_knowledge(self, tmp_path):
         ddd = build_fixture_ddd(
-            tmp_path, targets=["open-plugin"], visibility="internal",
+            tmp_path,
             corpus_docs={"pattern-lib.md": "# Patterns\nRP1..RP80\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"])
         assert (res.out_dir / "knowledge" / "pattern-lib.md").is_file()
 
     def test_both_targets_consistent_on_corpus(self, tmp_path):
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities", "open-plugin"], visibility="internal",
+            tmp_path,
             corpus_docs={"a.md": "x\n", "b.md": "y\n"})
-        results = pk.package_ddd(ddd, tmp_path / "out")
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities", "open-plugin"])
         by_target = {r.target: r for r in results}
         aim_corpus = {p.name for p in (by_target["aim-capabilities"].out_dir / "context" / "knowledge").glob("*.md")}
         op_corpus = {p.name for p in (by_target["open-plugin"].out_dir / "knowledge").glob("*.md")}
@@ -961,19 +915,19 @@ class TestCorpusShipping:
 
     def test_no_corpus_dir_is_noop(self, tmp_path):
         # A 0-corpus DDD must still emit cleanly (no context/knowledge dir required).
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert res  # emits fine; corpus dir simply absent
 
 
 class TestDeliverablesShipping:
     def test_aim_ships_deliverables_including_binary(self, tmp_path):
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             deliverables={"deck.md": "# Deck\nhuman-facing\n",
                           "assets/diagram.png": _FAKE_PNG,
                           "threat-models/tm.md": "# TM\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         dv = res.out_dir / "deliverables"
         assert (dv / "deck.md").is_file()
         assert (dv / "threat-models" / "tm.md").is_file()  # nested subdir preserved
@@ -982,14 +936,14 @@ class TestDeliverablesShipping:
 
     def test_open_plugin_ships_deliverables(self, tmp_path):
         ddd = build_fixture_ddd(
-            tmp_path, targets=["open-plugin"], visibility="internal",
+            tmp_path,
             deliverables={"deck.md": "# Deck\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"])
         assert (res.out_dir / "deliverables" / "deck.md").is_file()
 
     def test_no_deliverables_dir_is_noop(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert not (res.out_dir / "deliverables").exists()
 
 
@@ -998,42 +952,42 @@ class TestScanPartition:
         # A host-path in a DELIVERABLE (human-facing artifact) must NOT block emit —
         # it is downgraded to a warning (XG decision A). Internal package, emit-only.
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             deliverables={"deck.md": f"# Deck\n{_HOST_PATH}\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert any("host-path" in w and "deliverables/" in w for w in res.warnings)
 
     def test_context_knowledge_host_path_still_blocks(self, tmp_path):
         # A host-path in the CORPUS (agent-consumed context) must STILL block emit.
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"leaky.md": f"# Leaky\n{_HOST_PATH}\n"})
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=False)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"], publish=False)
 
     def test_secret_in_deliverables_still_blocks(self, tmp_path):
         # secret blocks in EVERY zone incl. deliverables — never downgraded.
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             deliverables={"notes.md": "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE1\n"})  # pragma: allowlist secret  (intentional fake fixture)
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=False)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"], publish=False)
 
     def test_deliverables_host_path_blocks_on_publish(self, tmp_path):
         # On an EXTERNAL publish, everything blocks (deliverables downgrade is emit-only).
         ddd = build_fixture_ddd(
-            tmp_path, targets=["open-plugin"], visibility="external",
+            tmp_path,
             deliverables={"deck.md": f"# Deck\n{_HOST_PATH}\n"})
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_unscannable_binary_deliverable_warns_loud(self, tmp_path):
         # G1: a binary deliverable (.png) can't be content-scanned — the packager must
         # surface a LOUD warning so nobody assumes it was secret-scanned.
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             deliverables={"assets/diagram.png": _FAKE_PNG})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert any("unscanned" in w.lower() and "diagram.png" in w for w in res.warnings)
 
 
@@ -1041,9 +995,9 @@ class TestPayloadBoundary:
     def test_live_tree_noise_not_shipped(self, tmp_path):
         # run_eb45c28d lesson: extending the payload must NOT sweep in live-tree noise.
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"a.md": "x\n"}, add_noise=True)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         all_files = [str(p) for p in res.out_dir.rglob("*") if p.is_file()]
         assert not any("code-intel.json" in f for f in all_files)
         assert not any("decay-archive" in f for f in all_files)
@@ -1061,51 +1015,51 @@ class TestSecretProseFalsePositive:
     def test_prose_token_equals_word_is_not_secret(self, tmp_path):
         # The real SecDLC false-positive: "...a user-identity token = operating a bespoke..."
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"lesson.md": "self-issuing a token = operating a bespoke idP is the anti-pattern\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert not any("secret" in w for w in res.warnings), res.warnings
 
     def test_prose_password_word_and_secret_word_not_flagged(self, tmp_path):
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"prose.md": "the password: rotated regularly; the secret = shared across callers\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert not any("secret" in w for w in res.warnings), res.warnings
 
     def test_real_unquoted_secret_with_digits_still_blocks(self, tmp_path):
         # MUTATION guard: a genuine unquoted secret (has digits) MUST still block.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "setup.sh").write_text(
             "export API_KEY=supersecretvalue123\n", encoding="utf-8")  # pragma: allowlist secret
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_real_unquoted_secret_base64ish_still_blocks(self, tmp_path):
         # A base64/symbol-bearing secret with NO digit must still block (non-letter = /+).
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "conf.env").write_text(
             "token=abc/def+ghXYZ\n", encoding="utf-8")  # pragma: allowlist secret
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_all_letter_secret_in_config_file_still_blocks(self, tmp_path):
         # REVIEW finding (HIGH): the prose FP fix must NOT weaken the detector in a real
         # config/script file. An ALL-LETTER unquoted secret in a .env/.sh MUST still block —
         # the suppression is scoped to prose (.md/.rst/.txt) ONLY.
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="external")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "creds.env").write_text(
             "password=abcdefgh\n", encoding="utf-8")  # pragma: allowlist secret
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_all_letter_secret_in_prose_is_suppressed(self, tmp_path):
         # The mirror: an all-letter unquoted `token = word` in a .md knowledge doc is prose,
         # not a secret — suppressed (this is the whole point of the scoped fix).
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"lesson.md": "a shared token = operating a bespoke idP is the anti-pattern\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert not any("secret" in w for w in res.warnings), res.warnings
 
 
@@ -1119,25 +1073,25 @@ class TestGate2ProseSuppressionNarrowed:
     def test_isolated_all_letter_secret_in_md_still_blocks(self, tmp_path):
         # `password=hunterhunter` alone on a line in a .md is a real credential, not prose.
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"leak.md": "password=hunterhunter\n"})  # pragma: allowlist secret
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_all_letter_secret_last_token_in_md_still_blocks(self, tmp_path):
         # value is the last token on the line (no trailing prose) → real secret, blocks.
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"leak.md": "the config sets TOKEN=mytokenname\n"})  # pragma: allowlist secret
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_genuine_prose_sentence_still_suppressed(self, tmp_path):
         # A real sentence — value followed by more words — stays suppressed (the FP we fix).
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"lesson.md": "a shared token = operating a bespoke idP is the anti-pattern\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert not any("secret" in w for w in res.warnings), res.warnings
 
 
@@ -1149,12 +1103,12 @@ class TestGate2SymlinkExfil:
         secret_outside = tmp_path / "outside_secret.txt"
         secret_outside.write_text("aws_secret_access_key=AKIAIOSFODNN7EXAMPLE1\n", encoding="utf-8")  # pragma: allowlist secret
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             deliverables={"readme.md": "# ok\n"})
         # plant an escaping symlink inside deliverables/
         link = ddd / "deliverables" / "creds"
         link.symlink_to(secret_outside)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise, must NOT ship the target
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise, must NOT ship the target
         shipped = res.out_dir / "deliverables" / "creds"
         # the escaping link is dropped entirely; if anything shipped it must NOT be the secret bytes
         if shipped.exists():
@@ -1165,11 +1119,11 @@ class TestGate2SymlinkExfil:
         secret_outside = tmp_path / "outside.md"
         secret_outside.write_text("aws_secret_access_key=AKIAIOSFODNN7EXAMPLE1\n", encoding="utf-8")  # pragma: allowlist secret
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"real.md": "# real corpus\n"})
         link = ddd / "2-understanding" / "knowledge" / "sneaky.md"
         link.symlink_to(secret_outside)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise, must NOT ship the target
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise, must NOT ship the target
         assert not (res.out_dir / "context" / "knowledge" / "sneaky.md").exists()
         assert (res.out_dir / "context" / "knowledge" / "real.md").is_file()
 
@@ -1185,9 +1139,9 @@ class TestGatesShipped:
         agent-sops/<stem>.sop.md (single source, run_aaa50c56; the byte-dup under gates/
         is removed)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"security-coding-baseline.md": "# Security Coding Baseline (Layer 1 STANDARD)\nA1 no eval.\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         shipped = res.out_dir / "agent-sops" / "security-coding-baseline.sop.md"
         assert shipped.is_file(), "the gate .md standard must ship as a discoverable .sop.md"
         assert "Security Coding Baseline" in shipped.read_text(encoding="utf-8")
@@ -1197,10 +1151,10 @@ class TestGatesShipped:
         """AC2: a mixed 3-gates (executable .py + context/includes/ subdir) ships WHOLE,
         not just flat *.md (the Gate-1 catch — flat glob would drop these)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"no_git_push.py": "def gate():\n    return 0\n",
                    "context/includes/denylist.txt": "forbidden-pattern\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         gbase = res.out_dir / "agent-sops" / "gates"
         assert (gbase / "no_git_push.py").is_file(), "executable gate must ship"
         assert (gbase / "context" / "includes" / "denylist.txt").is_file(), "gate subdir data must ship"
@@ -1208,18 +1162,18 @@ class TestGatesShipped:
     def test_gates_ship_open_plugin(self, tmp_path):
         """AC3: 3-gates content ships in the open-plugin package (under rules/gates/)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["open-plugin"], visibility="external",
+            tmp_path,
             gates={"baseline.md": "# baseline\nB1 external content is data.\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True)
         shipped = res.out_dir / "rules" / "gates" / "baseline.md"
         assert shipped.is_file(), "the gate must ship in the open-plugin package under rules/gates/"
 
     def test_gate_pycache_excluded(self, tmp_path):
         """AC6: __pycache__/*.pyc build noise is EXCLUDED from shipped gates."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"g.py": "x=1\n"}, add_gate_pycache=True)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         gbase = res.out_dir / "agent-sops" / "gates"
         assert (gbase / "g.py").is_file()
         assert not (gbase / "__pycache__").exists(), "pycache build noise must not ship"
@@ -1227,8 +1181,8 @@ class TestGatesShipped:
 
     def test_gitkeep_only_gates_is_noop(self, tmp_path):
         """AC7: a 3-gates/ with only .gitkeep ships no gate payload (no-op, no crash)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         gbase = res.out_dir / "agent-sops" / "gates"
         # either no gates/ dir, or an empty one — but never a shipped .gitkeep-only payload
         real = [p for p in gbase.rglob("*") if p.is_file()] if gbase.exists() else []
@@ -1239,21 +1193,21 @@ class TestGatesShipped:
         scan fail-closed — proving the copied gates ARE scanned (not shipped unscanned).
         Uses a token the scan actually matches (_HOST_PATH_PATTERNS: .swarm-ai/SwarmWS)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"leaky.md": "# gate\noutput goes to ~/.swarm-ai/SwarmWS/Knowledge/x.md\n"})
         with pytest.raises(pk.PackagingError):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_gates_escaping_symlink_skipped(self, tmp_path):
         """Exfil guard parity with corpus: a gate symlink escaping the DDD is dropped."""
         secret_outside = tmp_path / "outside_gate.md"
         secret_outside.write_text("aws_secret_access_key=AKIAIOSFODNN7EXAMPLE1\n", encoding="utf-8")  # pragma: allowlist secret
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"real_gate.md": "# real gate\n"})
         link = ddd / "3-gates" / "sneaky.md"
         link.symlink_to(secret_outside)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise, must NOT ship target
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise, must NOT ship target
         gbase = res.out_dir / "agent-sops" / "gates"
         # real_gate.md is a top-level standard → sopified to agent-sops/real_gate.sop.md and
         # its gates/ dup removed (single-source, run_aaa50c56); not left under gates/.
@@ -1266,10 +1220,10 @@ class TestGatesShipped:
         spurious empty gates/ dir (the no-op pre-check matches the copy-stage drop)."""
         secret_outside = tmp_path / "outside_only.md"
         secret_outside.write_text("aws_secret_access_key=AKIAIOSFODNN7EXAMPLE1\n", encoding="utf-8")  # pragma: allowlist secret
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         link = ddd / "3-gates" / "only.md"
         link.symlink_to(secret_outside)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise, must NOT ship target
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise, must NOT ship target
         gbase = res.out_dir / "agent-sops" / "gates"
         real = [p for p in gbase.rglob("*") if p.is_file()] if gbase.exists() else []
         assert real == [], "escaping-symlink-only 3-gates must ship no files (and no leaked target)"
@@ -1283,10 +1237,10 @@ class TestGatesShipped:
 class TestReadme:
     def test_authored_readme_copied_verbatim(self, tmp_path):
         """AC1: a DDD root README.md is copied byte-identical into the package top level."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         authored = "# My Hand-Written Package\n\nCustom wording the author controls.\n"
         (ddd / "README.md").write_text(authored, encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         pkg_readme = res.out_dir / "README.md"
         assert pkg_readme.is_file(), "authored README must ship at package top level"
         assert pkg_readme.read_text(encoding="utf-8") == authored, "authored README must be byte-identical"
@@ -1294,9 +1248,9 @@ class TestReadme:
     def test_generated_readme_when_absent(self, tmp_path):
         """AC2: no root README → a fallback is GENERATED containing the aim.description
         and every INCLUDED domain skill's compliant name (the guarantee: always present)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         assert not (ddd / "README.md").exists()
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         pkg_readme = res.out_dir / "README.md"
         assert pkg_readme.is_file(), "a package with no authored README must still ship a generated one"
         text = pkg_readme.read_text(encoding="utf-8")
@@ -1309,10 +1263,10 @@ class TestReadme:
     def test_readme_in_both_targets(self, tmp_path):
         """AC3: BOTH targets (aim + open-plugin) ship a top-level README with the same content."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities", "open-plugin"], visibility="internal")
+            tmp_path)
         authored = "# Dual Target README\n\nSame doc in both shapes.\n"
         (ddd / "README.md").write_text(authored, encoding="utf-8")
-        results = pk.package_ddd(ddd, tmp_path / "out")
+        results = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities", "open-plugin"])
         assert len(results) == 2
         for res in results:
             r = res.out_dir / "README.md"
@@ -1322,24 +1276,24 @@ class TestReadme:
     def test_readme_in_manifest_and_scanned(self, tmp_path):
         """AC4: README is written BEFORE res.files rebuild → it lands in the manifest
         (res.files) and is therefore covered by the content-safety scan."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert "README.md" in res.files, "README must be in the emitted manifest (res.files)"
 
     def test_authored_readme_with_host_path_blocks(self, tmp_path):
         """AC4 (teeth): README is agent-consumed context, NOT a deliverable — a host-path
         in it BLOCKS emit (proves it's really scanned, not silently written past the gate)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "README.md").write_text(
             "# Pkg\n\nRun from ~/.swarm-ai/SwarmWS/Projects/X to build.\n", encoding="utf-8")
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_generated_readme_deterministic(self, tmp_path):
         """AC5: two emits of the same DDD → byte-identical generated README (no timestamp/run-id)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [r1] = pk.package_ddd(ddd, tmp_path / "out1")
-        [r2] = pk.package_ddd(ddd, tmp_path / "out2")
+        ddd = build_fixture_ddd(tmp_path)
+        [r1] = pk.package_ddd(ddd, tmp_path / "out1", targets=["aim-capabilities"])
+        [r2] = pk.package_ddd(ddd, tmp_path / "out2", targets=["aim-capabilities"])
         a = (r1.out_dir / "README.md").read_text(encoding="utf-8")
         b = (r2.out_dir / "README.md").read_text(encoding="utf-8")
         assert a == b, "generated README must be deterministic across emits"
@@ -1347,13 +1301,13 @@ class TestReadme:
     def test_generated_readme_excludes_distribution_block(self, tmp_path):
         """NEVER boundary: the aim.json distribution block (internal code host / build target)
         must NOT leak into the generated README (would self-block an external publish + leak)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         # plant a distribution block with a host-ish internal URL
         import json as _json
         aim = _json.loads((ddd / "aim.json").read_text(encoding="utf-8"))
-        aim["distribution"]["brazil_package"] = "https://code.example.test/packages/Secret/trees/mainline"
+        aim["distribution"] = {"brazil_package": "https://code.example.test/packages/Secret/trees/mainline"}
         (ddd / "aim.json").write_text(_json.dumps(aim, indent=2), encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         text = (res.out_dir / "README.md").read_text(encoding="utf-8")
         assert "code.example.test" not in text, "distribution block must not leak into generated README"
 
@@ -1362,9 +1316,9 @@ class TestReadme:
         NOT copied verbatim — it falls through to the generated fallback (no exfil)."""
         secret_outside = tmp_path / "outside_readme.md"
         secret_outside.write_text("# proprietary\nnothing-patterned-here\n", encoding="utf-8")
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "README.md").symlink_to(secret_outside)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         text = (res.out_dir / "README.md").read_text(encoding="utf-8")
         assert "proprietary" not in text, "escaping-symlink README must NOT be copied verbatim"
         # fell back to generated → carries aim.description
@@ -1373,7 +1327,7 @@ class TestReadme:
     def test_skill_description_first_sentence(self, tmp_path):
         """Direct unit: _skill_description returns the first sentence via the SSOT parser,
         truncated at 200 chars; missing SKILL.md/description → ''."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         # fixture skill s_fx-report has description "s_fx-report skill" (no ". ") → whole kept
         d = pk._skill_description(ddd, "s_fx-report")
         assert d == "s_fx-report skill"
@@ -1383,13 +1337,13 @@ class TestReadme:
     def test_generated_readme_escapes_pipe_in_description(self, tmp_path):
         """Gate-2 MEDIUM: a `|` in a skill description must be ESCAPED in the generated
         table cell (else it injects extra columns / corrupts the 2-col table)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         # overwrite one included domain skill's description with pipe + newline chars
         sk = ddd / "skills" / "s_fx-report" / "SKILL.md"
         sk.write_text(
             "---\nname: s_fx-report\ndescription: Reports | extra col | injection\n---\n\n# x\n",
             encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         text = (res.out_dir / "README.md").read_text(encoding="utf-8")
         # the fx-report row must have exactly 3 UNESCAPED pipes (2-col table structure);
         # description pipes must be backslash-escaped so they don't inject columns.
@@ -1401,13 +1355,13 @@ class TestReadme:
     def test_generated_readme_skill_desc_host_path_blocks(self, tmp_path):
         """Gate-2 gap: a host-path in a SKILL description flows into the generated README
         (agent-consumed context) → must BLOCK emit (not silently ship)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         sk = ddd / "skills" / "s_fx-report" / "SKILL.md"
         sk.write_text(
             "---\nname: s_fx-report\ndescription: Run from ~/.swarm-ai/SwarmWS/Projects/X here\n---\n\n# x\n",
             encoding="utf-8")
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
 
 # ---------------------------------------------------------------------------
@@ -1417,8 +1371,8 @@ class TestReadme:
 # ---------------------------------------------------------------------------
 class TestAIMCompliance:
     def _aim(self, root, **kw):
-        ddd = build_fixture_ddd(root, targets=["aim-capabilities"], visibility="internal", **kw)
-        [res] = pk.package_ddd(ddd, root / "out")
+        ddd = build_fixture_ddd(root, **kw)
+        [res] = pk.package_ddd(ddd, root / "out", targets=["aim-capabilities"])
         return res
 
     # AC1 — a .md gate STANDARD ALSO emits as agent-sops/<stem>.sop.md (discoverable SOP)
@@ -1434,10 +1388,10 @@ class TestAIMCompliance:
 
     # AC1 collision — a gate named refresher.md would collide with the REFRESHER sop → fail-loud
     def test_gate_sop_stem_collision_fails_loud(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal",
+        ddd = build_fixture_ddd(tmp_path,
                                 gates={"refresher.md": "# collides with REFRESHER.md sop\n"})
         with pytest.raises(pk.PackagingError, match="(?i)sop.*collision|collision.*sop|refresher"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     # AC1 — .py/.sh gates do NOT become .sop.md (they are CI scripts, not SOPs)
     def test_executable_gate_not_sopified(self, tmp_path):
@@ -1509,24 +1463,24 @@ class TestAIMCompliance:
         body = ("SIBLINGS: s_fx-analyze = the analyzer\n"
                 "\n"
                 "Some prose mentioning s_ddd-manager inline should NOT be rewritten.\n")
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         # overwrite s_fx-report body with our metadata+prose mix
         (ddd / "skills" / "s_fx-report" / "SKILL.md").write_text(
             "---\nname: s_fx-report\ndescription: r\n---\n\n# r\n" + body, encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         shipped = (res.out_dir / "skills" / "fx-report" / "SKILL.md").read_text(encoding="utf-8")
         assert "SIBLINGS: fx-analyze = the analyzer" in shipped, "metadata-line sibling ref must be normalized"
         assert "prose mentioning s_ddd-manager inline should NOT" in shipped, "prose s_ ref must be UNTOUCHED"
 
     # AC4 regression — SIBLINGS with a parenthetical (real SecDLC shape: "SIBLINGS (SecDLC ...):")
     def test_sibling_ref_rewritten_with_parenthetical(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "SKILL.md").write_text(
             "---\nname: s_fx-report\ndescription: >\n"
             "  A report skill.\n"
             "  SIBLINGS (some qualifier): s_fx-analyze = the analyzer.\n"
             "tags: [x]\n---\n\n# r\nProse with s_ddd-manager stays.\n", encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         shipped = (res.out_dir / "skills" / "fx-report" / "SKILL.md").read_text(encoding="utf-8")
         assert "SIBLINGS (some qualifier): fx-analyze" in shipped, "SIBLINGS with a parenthetical must still be normalized"
         assert "Prose with s_ddd-manager stays" in shipped, "prose s_ ref untouched"
@@ -1542,9 +1496,9 @@ class TestAIMCompliance:
 class TestSystemPrompt:
     def test_aim_systemprompt_points_at_system_prompt_md(self, tmp_path):
         """AC: aim agent-spec systemPrompt includes context/SYSTEM_PROMPT.md, not AGENTS.md."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal",
+        ddd = build_fixture_ddd(tmp_path,
                                 system_prompt="# Persona\nYou are the fixture security agent.\n")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         spec = json.loads(next((res.out_dir / "agents").glob("*.agent-spec.json")).read_text())
         assert spec["config"]["systemPrompt"] == "{{aim:include:context/SYSTEM_PROMPT.md}}"
         # the persona file ships in context/, byte-verbatim from source
@@ -1557,8 +1511,8 @@ class TestSystemPrompt:
         which does NOT exist in the flat AIM package → it is noise to a package user, so
         it is NOT shipped. The consumer entry doc job (overview + map + usage, §7) is
         carried by README.md; the runtime persona by SYSTEM_PROMPT.md."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert not (res.out_dir / "context" / "AGENTS.md").exists(), \
             "source AGENTS.md (dev door-plate) must NOT ship into the AIM package"
         # the two package-relative docs that DO carry the consumer + persona roles:
@@ -1570,16 +1524,16 @@ class TestSystemPrompt:
     def test_missing_system_prompt_fails_loud(self, tmp_path):
         """No SYSTEM_PROMPT.md → fail-loud PackagingError (never ship a persona-less package,
         never silently fall back to AGENTS.md, never generate a hollow one)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal",
+        ddd = build_fixture_ddd(tmp_path,
                                 system_prompt=None)
         with pytest.raises(pk.PackagingError, match="SYSTEM_PROMPT"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_open_plugin_agent_md_uses_system_prompt(self, tmp_path):
         """open-plugin agents/<plugin>.md body = SYSTEM_PROMPT.md content, not AGENTS.md."""
-        ddd = build_fixture_ddd(tmp_path, targets=["open-plugin"], visibility="internal",
+        ddd = build_fixture_ddd(tmp_path,
                                 system_prompt="# Persona\nRuntime persona body.\n")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"])
         md = next((res.out_dir / "agents").glob("*.md")).read_text()
         assert "Runtime persona body." in md
         assert "Agent Guide" not in md  # the AGENTS.md dev door-plate must NOT be the body
@@ -1587,9 +1541,9 @@ class TestSystemPrompt:
     def test_system_prompt_verbatim_no_generation(self, tmp_path):
         """The persona is the author's file VERBATIM — no metadata-generated filler injected."""
         authored = "# SecFix\nYou review authz. Use cr-review for diffs.\n"
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal",
+        ddd = build_fixture_ddd(tmp_path,
                                 system_prompt=authored)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert (res.out_dir / "context" / "SYSTEM_PROMPT.md").read_text() == authored
 
 
@@ -1600,9 +1554,9 @@ class TestSystemPrompt:
 # ---------------------------------------------------------------------------
 class TestContractDrivenTools:
     def _spec(self, root, plugins, **kw):
-        ddd = build_fixture_ddd(root, targets=["aim-capabilities"], visibility="internal",
+        ddd = build_fixture_ddd(root,
                                 plugins_override=plugins, **kw)
-        [res] = pk.package_ddd(ddd, root / "out")
+        [res] = pk.package_ddd(ddd, root / "out", targets=["aim-capabilities"])
         return json.loads(next((res.out_dir / "agents").glob("*.agent-spec.json")).read_text(encoding="utf-8"))
 
     def _cc(self, spec):
@@ -1675,10 +1629,10 @@ class TestFreshCloneIntegrity:
         leave an empty dir in the package — it is PRUNED (§10.4), not kept alive."""
         # gates: a real .md standard + a context/includes/ that is gitkeep-only in source
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"security-coding-baseline.md": "# baseline\nrule.\n",
                    "context/includes/.gitkeep": ""})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         empties = self._empty_dirs(res.out_dir)
         assert empties == [], f"emitted package must have NO empty dir (fresh-clone §9); found: {empties}"
 
@@ -1687,10 +1641,10 @@ class TestFreshCloneIntegrity:
         plugin.json-DECLARED hooks/ stub survives even though empty (§10.4: a declared
         empty dir is the one legitimate empty dir; everything else is noise)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["open-plugin"], visibility="internal",
+            tmp_path,
             gates={"security-coding-baseline.md": "# baseline\nrule.\n",
                    "context/includes/.gitkeep": ""})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"])
         empties = self._empty_dirs(res.out_dir)
         # only the declared hooks/ stub may remain empty — no placeholder scaffold dirs
         assert empties == ["hooks"], f"only the declared hooks/ stub may be empty; found: {empties}"
@@ -1704,10 +1658,10 @@ class TestFreshCloneIntegrity:
         an empty dir has no file to be referenced, so pruning it breaks nothing.
         Production AIM packages ship 0 empty/placeholder dirs."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"security-coding-baseline.md": "# baseline\nrule.\n",
                    "context/includes/.gitkeep": ""})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         placeholder = res.out_dir / "agent-sops" / "gates" / "context" / "includes"
         assert not placeholder.exists(), (
             "a source-empty .gitkeep-only placeholder dir must be PRUNED (§10.4), "
@@ -1723,14 +1677,14 @@ class TestFreshCloneIntegrity:
         _fill_empty_dirs used write_text (followed the link, no crash); the swap to rmtree
         must not reintroduce a crash on this input class."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"real_gate.md": "# real gate\n"})
         # a non-escaping empty dir + a symlink to it, both inside the DDD's gate section
         realempty = ddd / "3-gates" / "_realempty"
         realempty.mkdir(parents=True, exist_ok=True)
         (ddd / "3-gates" / "link_to_empty").symlink_to(realempty)
         # must NOT raise OSError (the pre-fix crash)
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert (res.out_dir / "agent-sops" / "real_gate.sop.md").is_file()
 
 
@@ -1744,9 +1698,9 @@ class TestUnderstandingOrphansShip:
         """A non-canonical .md in 2-understanding/ root (RP library) MUST ship into
         context/knowledge/ (retrievable), not be dropped."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             understanding_orphans={"security-review-patterns.md": "# RP library\nRP44 ...\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         shipped = res.out_dir / "context" / "knowledge" / "security-review-patterns.md"
         assert shipped.is_file(), "the RP-library orphan must ship to context/knowledge/"
         assert "RP44" in shipped.read_text()
@@ -1755,12 +1709,12 @@ class TestUnderstandingOrphansShip:
         """Filter-out preserved: an -archive.md and a .lock at the understanding root
         must NOT ship."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             understanding_orphans={
                 "security-review-patterns.md": "# RP\nRP1 ...\n",
                 "IMPROVEMENT-archive.md": "# decay archive\nnoise\n",
                 "PRODUCT.md.lock": "lockstate\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         k = res.out_dir / "context" / "knowledge"
         assert (k / "security-review-patterns.md").is_file()
         assert not (k / "IMPROVEMENT-archive.md").exists(), "decay archive must NOT ship"
@@ -1775,24 +1729,24 @@ class TestUnderstandingOrphansShip:
 class TestHardcodedPathGate:
     def test_skill_with_hardcoded_layout_path_fails_loud(self, tmp_path):
         """A skill body hardcoding a six-section source path -> PackagingError."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         sk = ddd / "skills" / "s_fx-report" / "SKILL.md"
         sk.write_text(
             "---\nname: s_fx-report\ndescription: fx\n---\n\n"
             "Read `2-understanding/knowledge/anti-pattern-case-library.md` before review.\n",
             encoding="utf-8")
         with pytest.raises(pk.PackagingError, match="hardcoded|layout|2-understanding"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_clean_skill_passes_gate(self, tmp_path):
         """A skill referencing assets layout-neutrally emits cleanly."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         sk = ddd / "skills" / "s_fx-report" / "SKILL.md"
         sk.write_text(
             "---\nname: s_fx-report\ndescription: fx\n---\n\n"
             "Consult the anti-pattern case library (retrievable knowledge) before review.\n",
             encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert (res.out_dir / "skills" / "fx-report" / "SKILL.md").is_file()
 
 
@@ -1801,19 +1755,19 @@ class TestSecretCodeSpanSuppression:
         """A security doc that DESCRIBES a secret pattern in a markdown code-span
         (password=`...`) is NOT a real secret — suppressed in prose (run_f291ad72)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             understanding_orphans={"security-review-patterns.md":
                 "# RP\ngrep for the credential pattern `password=`/`secret=` in config.\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert (res.out_dir / "context" / "knowledge" / "security-review-patterns.md").is_file()
 
     def test_real_unquoted_secret_in_config_still_flagged(self, tmp_path):
         """Detector NOT weakened: a real unquoted secret in a .env script still blocks."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "config.env").write_text(
             "password=hunter2token\n", encoding="utf-8")
         with pytest.raises(pk.PackagingError, match="content-safety|secret"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
 
 class TestGate2Fixes:
@@ -1821,51 +1775,51 @@ class TestGate2Fixes:
         """Gate-2 4a: a backtick-wrapped REAL secret in prose must NOT be suppressed —
         only a backtick-span that itself contains a key=-PATTERN is a description."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             understanding_orphans={"security-review-patterns.md":
                 "# RP\nExample leak: password=`hunter2realtokenvalue` committed to config.\n"})  # pragma: allowlist secret  (intentional fake fixture — tests the content-safety gate)
         with pytest.raises(pk.PackagingError, match="content-safety|secret"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_pattern_codespan_still_suppressed(self, tmp_path):
         """The describe-the-pattern code-span (`password=`/`secret=`) is still suppressed."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             understanding_orphans={"security-review-patterns.md":
                 "# RP\ngrep for the credential pattern `password=`/`secret=` in config.\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert (res.out_dir / "context" / "knowledge" / "security-review-patterns.md").is_file()
 
     def test_hardcoded_path_in_corpus_is_gated(self, tmp_path):
         """Gate-2 2c/5: a hardcoded six-section path INSIDE a shipped corpus file
         (context/knowledge/) is now gated — it dangles like one in a skill."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             understanding_orphans={"security-review-patterns.md":
                 "# RP library\nAlso read `2-understanding/knowledge/other.md` for context.\n"})
         with pytest.raises(pk.PackagingError, match="hardcoded|layout|2-understanding"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_context_root_doc_not_gated_for_layout_path(self, tmp_path):
         """A canonical context/ ROOT doc (TECH etc.) describing the six-section structure
         is NOT gated (path there is descriptive semantics, not a runtime deref)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         # TECH.md at ddd root (→ context/TECH.md) describes the layout
         (ddd / "TECH.md").write_text(
             "# TECH\nThe DDD keeps standards in `3-gates/` and corpus in `2-understanding/knowledge/`.\n",
             encoding="utf-8")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert (res.out_dir / "context" / "TECH.md").is_file()
 
     def test_orphan_corpus_name_collision_fails_loud(self, tmp_path):
         """Gate-2 1b: a root orphan colliding with a knowledge/ corpus file fails loud
         (never silently clobbers)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"shared.md": "# corpus version\n"},
             understanding_orphans={"shared.md": "# orphan version\n"})
         with pytest.raises(pk.PackagingError, match="collides|collision"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
 
 class TestReviewRound2Rootfix:
@@ -1875,9 +1829,9 @@ class TestReviewRound2Rootfix:
         SYSTEM_PROMPT.md is EXCLUDED — it is delivered via config.systemPrompt, so listing it
         resident double-loads the persona (run_a562d674, target a8e61a4)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"big-corpus.md": "# corpus\n" + "x " * 200})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         spec = json.loads(next((res.out_dir / "agents").glob("*.agent-spec.json")).read_text())
         names = spec["dependencies"]["context"]["contextNames"]
         assert names != ["*"], "contextNames must be narrowed, not wildcard"
@@ -1895,9 +1849,9 @@ class TestReviewRound2Rootfix:
         NON-blocking WARNING (not a raise), so a Claude-Code agent can be told to read it.
         The default fixture persona does NOT mention context/knowledge, so it must warn."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"big-corpus.md": "# corpus\n" + "x " * 50})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert any("corpus shipped" in w and "no context doc names it" in w
                    for w in res.warnings), f"expected a corpus-orientation WARN, got {res.warnings}"
 
@@ -1906,10 +1860,10 @@ class TestReviewRound2Rootfix:
         the advisory is silent — the author has oriented the agent. Predicate is LOOSE (a plain
         mention), not the literal {{aim:filepath}} template."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"big-corpus.md": "# corpus\n" + "x " * 50},
             system_prompt="# {name}\nRead members of context/knowledge/ directly when needed.\n")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert not any("corpus shipped" in w for w in res.warnings), \
             f"corpus is named — no advisory expected, got {res.warnings}"
 
@@ -1917,8 +1871,8 @@ class TestReviewRound2Rootfix:
         """③ no-false-positive: a 0-corpus DDD must NOT emit the corpus-orientation advisory
         (nothing to orient toward)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+            tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert not any("corpus shipped" in w for w in res.warnings), \
             f"no corpus → no advisory, got {res.warnings}"
 
@@ -1928,12 +1882,12 @@ class TestReviewRound2Rootfix:
         pre-fix `or ['*']` fallback would re-sweep the persona + corpus resident, the exact
         double-load ④ exists to kill."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"big-corpus.md": "# corpus\n" + "x " * 200})
         # a valid pure-persona/pure-knowledge DDD ships no canonical six-section docs
         for doc in ("PRODUCT.md", "TECH.md", "IMPROVEMENT.md", "PROJECT.md"):
             (ddd / doc).unlink()
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         spec = json.loads(next((res.out_dir / "agents").glob("*.agent-spec.json")).read_text())
         names = spec["dependencies"]["context"]["contextNames"]
         assert names == [], f"doc-less DDD must yield empty contextNames, not {names!r}"
@@ -1943,9 +1897,9 @@ class TestReviewRound2Rootfix:
         """A2: a gate .md standard ships ONCE as agent-sops/<stem>.sop.md — the byte-dup
         original under agent-sops/gates/<stem>.md is removed (single source)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"security-coding-baseline.md": "# baseline\nrule.\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         sop = res.out_dir / "agent-sops" / "security-coding-baseline.sop.md"
         dup = res.out_dir / "agent-sops" / "gates" / "security-coding-baseline.md"
         assert sop.is_file(), "gate standard must ship as discoverable .sop.md"
@@ -1955,20 +1909,20 @@ class TestReviewRound2Rootfix:
         """A3: a backend/skills or backend/scripts dev-command in a shipped doc is a
         source-repo host path → blocks (de-personalize scan widening)."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             understanding_orphans={"security-review-patterns.md":
                 "# RP\nRun `python backend/skills/s_project-manager/scripts/verify.py` to check.\n"})
         with pytest.raises(pk.PackagingError, match="content-safety|host-path"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_consumer_generic_backend_not_flagged(self, tmp_path):
         """A3 no-false-positive: a consumer's own generic backend/ path (not skills/scripts)
         is NOT flagged."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             understanding_orphans={"security-review-patterns.md":
                 "# RP\nReview the app's backend/api/handlers.py for authz.\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")  # must NOT raise
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])  # must NOT raise
         assert (res.out_dir / "context" / "knowledge" / "security-review-patterns.md").is_file()
 
 
@@ -1979,9 +1933,9 @@ class TestGatesEmptyDirCleanup:
         """Gate-2 LOW (run_aaa50c56): when every gate is a top-level .md (all sopified +
         unlinked), gates/ is removed — no pointless empty gates/.gitkeep ships."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"security-coding-baseline.md": "# baseline\nrule.\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         gdir = res.out_dir / "agent-sops" / "gates"
         assert not gdir.exists(), "an all-sopified gates/ must be removed, not shipped empty"
         assert (res.out_dir / "agent-sops" / "security-coding-baseline.sop.md").is_file()
@@ -1989,10 +1943,10 @@ class TestGatesEmptyDirCleanup:
     def test_gates_with_script_kept_after_sopify(self, tmp_path):
         """A gates/ that still has a non-sopified file (a .py script) is KEPT."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             gates={"security-coding-baseline.md": "# baseline\nrule.\n",
                    "security_scan.py": "def gate():\n    return 0\n"})
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         gdir = res.out_dir / "agent-sops" / "gates"
         assert (gdir / "security_scan.py").is_file(), "non-sopified gate script must stay"
         assert not (gdir / "security-coding-baseline.md").exists(), "sopified .md dup removed"
@@ -2010,26 +1964,26 @@ class TestDanglingSkillRefGate:
     def test_sibling_s_ref_in_body_blocks(self, tmp_path):
         """A skill body that references a SIBLING by its s_ name (s_fx-analyze, emitted
         as fx-analyze) must FAIL CLOSED — the ref dangles in the package."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         # s_fx-report body points at sibling s_fx-analyze (both emit de-prefixed)
         (ddd / "skills" / "s_fx-report" / "SKILL.md").write_text(
             "---\nname: s_fx-report\ndescription: fx-report skill\n---\n\n"
             "# fx-report\nIf handed data, route to `s_fx-analyze` for the deep pass.\n",
             encoding="utf-8")
         with pytest.raises(pk.PackagingError, match="dangling s_-prefixed sibling"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_self_s_ref_does_not_block(self, tmp_path):
         """A skill naming its OWN s_ prefix in the body is its own identity, not a
         dangling sibling pointer — must NOT block (only frontmatter name: is renamed;
         a cosmetic self-mention in a heading is harmless)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "SKILL.md").write_text(
             "---\nname: s_fx-report\ndescription: fx-report skill\n---\n\n"
             "# fx-report (s_fx-report)\nThis skill does the report pass.\n",
             encoding="utf-8")
         # no sibling ref → clean emit (self-mention excluded)
-        res = pk.package_ddd(ddd, tmp_path / "out")
+        res = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert res  # did not raise
 
     def test_prose_name_colon_s_ref_still_blocks(self, tmp_path):
@@ -2037,34 +1991,34 @@ class TestDanglingSkillRefGate:
         or a YAML code-fence example) must STILL block — there is no unanchored `name:` skip.
         The real frontmatter name: is de-prefixed before the gate runs, so removing the skip
         does not false-positive on it; but a prose `name: s_fx-analyze` dangles and must fail."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         (ddd / "skills" / "s_fx-report" / "SKILL.md").write_text(
             "---\nname: s_fx-report\ndescription: fx-report skill\n---\n\n"
             "# fx-report\nExample skill config:\n```yaml\nname: s_fx-analyze\n```\n",
             encoding="utf-8")
         with pytest.raises(pk.PackagingError, match="dangling s_-prefixed sibling"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_context_root_s_ref_not_gated(self, tmp_path):
         """A context/ ROOT doc (PROJECT/PRODUCT) may name an s_ skill in a dev-log /
         provenance note — that describes the SwarmAI SOURCE skill and is correct as-is.
         The gate scope excludes context/ root, so it must NOT block."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         # PROJECT.md dev-log references s_fx-analyze (a source-side note, legit)
         (ddd / "PROJECT.md").write_text(
             "# dev log\n- [decision] s_fx-analyze authored as consume-by-reference.\n",
             encoding="utf-8")
-        res = pk.package_ddd(ddd, tmp_path / "out")
+        res = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert res  # did not raise (context/ root out of gate scope)
 
 
 class TestProvenanceLeakGate:
     """AC4: a provenance-APPROPRIATION leak (a de-personalization that was never
     finished — "stolen"/"lifted" wording, a colleague's alias next to it) must BLOCK
-    the emit, and must do so for a ``visibility: internal`` DDD.
+    the emit, and must do so for a package to an internal destination.
 
     Why internal matters: ``_INTERNAL_STRING_PATTERNS`` are gated by ``if external:``
-    (``_scan_text``), and ``external`` is ``visibility == external`` — so the existing
+    (``_scan_text``), and ``external`` is set only for an outside destination — so the existing
     internal-string class NEVER runs for an internal package. This gate is deliberately
     NOT behind that flag.
 
@@ -2080,18 +2034,18 @@ class TestProvenanceLeakGate:
     def test_provenance_wording_blocks_internal_emit(self, tmp_path):
         """The real leak shape that shipped: title wording + a Provenance line."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"engine.md": (
                 "# The COE scan engine (a stolen, de-personalized asset)\n"
                 "> **Provenance (stolen 2026-08-17, source-read):** someone's wiki prompt.\n")})
         with pytest.raises(pk.PackagingError, match="provenance"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_security_vocabulary_does_not_false_block(self, tmp_path):
         """Gate-1 FP regression lock. These 3 sentences are legitimate security-DDD
         prose; a gate that blocks them would be removed by its consumers."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"threats.md": (
                 "# Threat model\n"
                 # Gate-1 rejected an unanchored `stolen <asset-noun>` rule on these three:
@@ -2104,7 +2058,7 @@ class TestProvenanceLeakGate:
                 "- RP-114: de-personalized audit logs prevent linking a lifted record to a user.\n"
                 "- Provenance: the attacker exfiltrated a stolen credential from the vault.\n"
                 "- The incident (stolen 2024-03-11) postmortem is attached.\n")})
-        res = pk.package_ddd(ddd, tmp_path / "out")
+        res = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert res, "legitimate security vocabulary must not block the emit"
 
     def test_legitimate_wiki_citation_does_not_false_block(self, tmp_path):
@@ -2118,12 +2072,12 @@ class TestProvenanceLeakGate:
         contained neither an identity payload nor the wording, so NO pattern could ever have
         flagged it — it was vacuous. Caught in REVIEW.)"""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"refs.md": (
                 "# References\n"
                 "- **URL:** https://wiki/~someone/EndOfBuilderToil\n"
                 "- Engine adapted + de-personalized from an internal prompt.\n")})
-        res = pk.package_ddd(ddd, tmp_path / "out")
+        res = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert res, "a legitimate wiki citation must not block the emit"
 
     def test_reworded_leak_with_alias_payload_blocks(self, tmp_path):
@@ -2134,13 +2088,13 @@ class TestProvenanceLeakGate:
         This is the pair to the test above: same URL class, but here it sits in a
         provenance-attribution context, which is what makes it a leak."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"engine.md": (
                 "# Scan engine\n"
                 "Provenance: adapted from an internal asset by ~jdoe — "
                 "https://wiki.example.test/~jdoe/SomePrompt\n")})
         with pytest.raises(pk.PackagingError, match="provenance"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
 
 class TestPackageStalenessDetection:
@@ -2154,13 +2108,13 @@ class TestPackageStalenessDetection:
     """
 
     def test_fresh_emit_is_not_stale(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert pk.detect_stale_package(ddd, res.out_dir) is False
 
     def test_source_edit_makes_package_stale(self, tmp_path):
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         # Edit a packaged SOURCE doc — exactly the 2026-08-26 fix shape. (Path READ from the
         # fixture, not assumed: build_fixture_ddd writes canonical docs at the DDD root.)
         target = ddd / "PRODUCT.md"
@@ -2173,17 +2127,17 @@ class TestPackageStalenessDetection:
         """The module promises byte-identical output across runs (no mtimes in
         structural output). The hash must come from CONTENT, so re-emitting an
         unchanged source yields the same hash."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [r1] = pk.package_ddd(ddd, tmp_path / "out1")
-        [r2] = pk.package_ddd(ddd, tmp_path / "out2")
+        ddd = build_fixture_ddd(tmp_path)
+        [r1] = pk.package_ddd(ddd, tmp_path / "out1", targets=["aim-capabilities"])
+        [r2] = pk.package_ddd(ddd, tmp_path / "out2", targets=["aim-capabilities"])
         assert pk.read_source_stamp(r1.out_dir)["source_hash"] == \
                pk.read_source_stamp(r2.out_dir)["source_hash"]
 
     def test_missing_stamp_reads_as_stale(self, tmp_path):
         """A package emitted by an OLDER packager carries no stamp. Fail-safe: treat
         an unstamped package as stale (it may well be) rather than silently 'fresh'."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         (res.out_dir / ".ddd-source-stamp.json").unlink()
         assert pk.detect_stale_package(ddd, res.out_dir) is True
 
@@ -2194,7 +2148,7 @@ class TestPackageStalenessDetection:
         which is the self-inflicted deadlock that blocks the very fix that cleans it.
         `compute_source_hash` already excludes `.artifacts/` for the same reason; the gate
         must agree (one asset, one exclusion rule)."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         stale_pkg = ddd / ".artifacts" / "dist" / "aim-capabilities" / "context"
         stale_pkg.mkdir(parents=True)
         (stale_pkg / "old.md").write_text(
@@ -2202,7 +2156,7 @@ class TestPackageStalenessDetection:
             "> **Provenance (stolen 2026-08-17):** someone's prompt.\n", encoding="utf-8")
         assert pk.gate_provenance_leaks(ddd) == [], (
             "the DDD's own .artifacts/ output must not be scanned as source")
-        res = pk.package_ddd(ddd, tmp_path / "out")
+        res = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert res, "a stale prior emit under .artifacts/ must not block a fresh emit"
 
     def test_build_noise_does_not_trigger_staleness(self, tmp_path):
@@ -2210,8 +2164,8 @@ class TestPackageStalenessDetection:
         A regenerated `.pyc` or a Finder `.DS_Store` changes nothing shippable — reporting
         it as 'source moved' turns the staleness signal into noise the reader learns to
         ignore, which is how a real drift then goes unnoticed."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        ddd = build_fixture_ddd(tmp_path)
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert pk.detect_stale_package(ddd, res.out_dir) is False
         cache = ddd / "4-capabilities" / "s_fx-analyze" / "scripts" / "__pycache__"
         cache.mkdir(parents=True, exist_ok=True)
@@ -2227,12 +2181,12 @@ class TestPackageStalenessDetection:
 
         Reachable today: a real DDD declares both aim-capabilities and open-plugin."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities", "open-plugin"], visibility="internal",
+            tmp_path,
             # A host-path OUTSIDE the deliverables zone blocks on emit (not downgraded), and
             # it lands in the corpus of BOTH targets — so the 2nd target raises.
             corpus_docs={"leaky.md": "# doc\npath: ~/.swarm-ai/SwarmWS/Knowledge/x.md\n"})
         with pytest.raises(pk.PackagingError):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities", "open-plugin"])
         for target_dir in (tmp_path / "out").glob("*"):
             assert not (target_dir / ".ddd-source-stamp.json").exists(), (
                 f"{target_dir.name} kept a freshness stamp despite a failed emit")
@@ -2247,12 +2201,12 @@ class TestGate2ProvenanceHardening:
         `@alias` alternative matched a contact address inside a provenance sentence and
         hard-blocked a legitimate emit — the too-strict-to-adopt class."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"refs.md": (
                 "# Refs\n"
                 "Provenance: adapted from an internal wiki page; questions to appsec@example.com\n"
                 "- Engine de-personalized from an internal prompt (owner: sec-team@example.com).\n")})
-        res = pk.package_ddd(ddd, tmp_path / "out")
+        res = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         assert res, "a contact email in a provenance sentence must not block the emit"
 
     def test_soft_wrapped_leak_still_blocks(self, tmp_path):
@@ -2260,23 +2214,23 @@ class TestGate2ProvenanceHardening:
         in its gap, so single-line scanning missed the gate's own headline shape whenever an
         editor/prettier wrapped it — routine in markdown, so a real bypass."""
         ddd = build_fixture_ddd(
-            tmp_path, targets=["aim-capabilities"], visibility="internal",
+            tmp_path,
             corpus_docs={"engine.md": (
                 "# Scan engine\n"
                 "Provenance: adapted from an internal asset by\n"
                 "~jdoe — https://wiki.example.test/~jdoe/SomePrompt\n")})
         with pytest.raises(pk.PackagingError, match="provenance"):
-            pk.package_ddd(ddd, tmp_path / "out")
+            pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
 
     def test_build_noise_is_not_shipped(self, tmp_path):
         """Noise excluded from the hash must also be excluded from the PACKAGE. A file that
         ships but is not hashed lets a package whose bytes differ from source report itself
         fresh — defeating the stamp. One exclusion set, both sides."""
-        ddd = build_fixture_ddd(tmp_path, targets=["aim-capabilities"], visibility="internal")
+        ddd = build_fixture_ddd(tmp_path)
         cache = ddd / "4-capabilities" / "s_fx-analyze" / "scripts" / "__pycache__"
         cache.mkdir(parents=True, exist_ok=True)
         (cache / "run.cpython-312.pyc").write_bytes(b"\x00compiled\x01")
-        [res] = pk.package_ddd(ddd, tmp_path / "out")
+        [res] = pk.package_ddd(ddd, tmp_path / "out", targets=["aim-capabilities"])
         shipped = [f for f in res.files if "__pycache__" in f or f.endswith(".pyc")]
         assert shipped == [], f"build noise shipped into the package: {shipped}"
 
@@ -2346,11 +2300,11 @@ class TestScanContext:
         # Plant the dev-command path in a shipped corpus doc (fixture's own param — no rglob).
         import pytest
         ddd = build_fixture_ddd(
-            tmp_path, name="LeakFixture", targets=["open-plugin"], visibility="external",
+            tmp_path, name="LeakFixture",
             corpus_docs={"notes.md": "Run `backend/scripts/foo.py` to rebuild.\n"},
         )
         with pytest.raises(pk.PackagingError, match="content-safety"):
-            pk.package_ddd(ddd, tmp_path / "out", publish=True)
+            pk.package_ddd(ddd, tmp_path / "out", targets=["open-plugin"], external=True, publish=True)
 
     def test_unknown_scan_context_fails_closed(self):
         # Gate-2 run_03c40277: the gate is fail-CLOSED — ONLY the known-safe value
