@@ -5,12 +5,28 @@ A repository is shipped only while the person's grant for it is ``auto``
 (core/ship_policy; ``off`` by default and on every Hive). Each pass of the ship ledger
 (``ship_ledger.refresh_all``, on the ``ship_ledger`` pool) runs ``ship_pass`` for such a
 repository, and ``ship now`` runs one at once. A pass holds the ledger's per-repo lock
-(``ship_ledger.repo_lock``) from its fetch to its push, so no hold, release or other
-ledger write falls between what it decided and what it pushed. The floors, in the order
-a pass applies them (no model decides any of them):
+(``ship_ledger.repo_lock``) from its first ledger refresh to its push, so no hold,
+release or other ledger write falls between what it decided and what it pushed. The
+floors, in the order a pass applies them (no model decides any of them):
 
 - **Floor 2, ancestry.** ``git fetch --no-tags origin refs/heads/<b>:refs/remotes/origin/<b>``
-  (no ``+``: a rewritten origin is refused by the fetch itself). When ``origin/<b>`` is
+  (no ``+``: a rewritten origin is refused by the fetch itself), only when a newer origin
+  could change what the pass decides or sends (``_seen_quiet``, after the ledger is
+  refreshed): a landing of the branch is above the ``origin/<b>`` already on disk (floor
+  4's rule, ``_above``; for a delivery by command, one not delivered yet), CI waits for a
+  newer origin tip (``ship_ci.waits_for_origin``: an open red, or a pushed landing no
+  waiting sha decides), the last pass found origin rewritten or without the branch,
+  ``origin/<b>`` is missing, or git cannot answer. Otherwise nothing is fetched (no
+  network) and every check below runs on ``origin/<b>`` as last fetched, its ``why``
+  saying so: the pass ends as a fetch that found origin unmoved would (``up_to_date``,
+  ``diverged``, ``settings_invalid``, ``nothing``). Origin gaining commits only takes
+  landings off that list, so the skip never misses a push or a delivery. Accepted on
+  purpose: a quiet repository does not see origin move again elsewhere, or be rewound,
+  until the first pass with a landing above it fetches; a divergence found then names
+  that landing's owners, while one found earlier named none and asked to integrate
+  nothing. After a fetch, an origin tip the CI watch has not taken yet
+  (``ship_ci.takes``) is read by ``ship_ci.watch`` before floor 5 decides.
+  When ``origin/<b>`` is
   not an ancestor of the local branch, someone pushed elsewhere: the divergence and the
   owners of the unshipped landings go into the ledger (``ship[<b>].diverged``, which part
   C's wake reads) and nothing is written to the checkout: no rebase, reset, merge or
@@ -308,8 +324,9 @@ def push_argv(sha: str, branch: str) -> "list[str]":
 
 
 def fetch_argv(branch: str) -> "list[str]":
-    """The fetch before each pass: origin's branch into its tracking ref, no ``+`` (a
-    rewritten origin makes the fetch fail, which the pass records as diverged)."""
+    """Floor 2's fetch, when ``_seen_quiet`` finds a newer origin could matter: origin's
+    branch into its tracking ref, no ``+`` (a rewritten origin makes the fetch fail, which
+    the pass records as diverged)."""
     ship_ledger._check_branch(branch)
     return ["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
             "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"]
@@ -962,6 +979,41 @@ def _above(repo: Path, led: dict, branch: str, origin: str, local: str) -> "list
     return out
 
 
+def _seen_quiet(repo: Path, branch: str, local: str, led: dict,
+                by_command: bool = False) -> Optional[str]:
+    """``refs/remotes/origin/<branch>`` as last fetched, when a fetch could change nothing a
+    pass decides or sends: no landing of *branch* is above it there (``_above`` on that
+    ref; origin gaining commits only takes landings off that list, so there is nothing to
+    push or deliver), or, delivering by command (*by_command*), every landing above it is
+    delivered (a review puts no commit on origin, and a delivered landing is never
+    delivered again); CI does not wait for a newer origin tip
+    (``ship_ci.waits_for_origin``: an open red, or a pushed landing whose run no waiting sha
+    decides); and the last pass did not find origin rewritten or without the branch (a
+    failed fetch is the only way to see it still is). None otherwise, when there is no
+    such ref, or when git cannot answer: the pass then fetches. A stale ref only makes more
+    landings look above it, so this never skips a fetch a push or delivery needs. What a
+    quiet repository does not see is origin moving again elsewhere (or rewound): the first
+    pass with an undelivered landing above it fetches and finds that. Local refs and files
+    only."""
+    seen = ship_ledger._remote_tip(repo, branch)
+    if seen is None:
+        return None
+    last = (led.get("ship") or {}).get(branch) or {}
+    if last.get("outcome") == "no_remote_branch" or (
+            last.get("outcome") == "diverged" and not (last.get("diverged") or {}).get("origin")):
+        return None
+    try:
+        above = _above(repo, led, branch, seen, local)
+    except ship_ledger.LedgerError:
+        return None
+    if above and not (by_command and all(lg.get("delivered") for lg in above)):
+        return None
+    from core import ship_ci
+    if ship_ci.waits_for_origin(repo, branch, led):
+        return None
+    return seen
+
+
 def _base(repo: Path, branch: str, now: float) -> dict:
     return {"at": int(now), "repo": str(repo), "branch": branch, "origin": None, "local": None,
             "outcome": None, "pushed": None, "attempted": None, "why": None, "stopped_at": None,
@@ -1007,7 +1059,8 @@ def ship_pass(repo: "str | Path", branch: str, *, caller_session: Optional[str] 
     """One SHIP pass over *repo*'s *branch* (the module doc's floors, in order). Returns
     ``{outcome, pushed, why, origin, local, stopped_at, diverged, ...}``; outcome is
     ``off`` (no grant: no fetch, nothing else), ``no_branch``, ``fetch_failed``,
-    ``no_remote_branch``, ``diverged``, ``up_to_date``, ``settings_invalid``, ``nothing``,
+    ``no_remote_branch``, ``diverged``, ``up_to_date``, ``settings_invalid``, ``nothing``
+    (the last four also with no fetch, on ``origin/<branch>`` as last fetched: floor 2),
     ``held``, ``settling``, ``red``, ``scan_failed``, ``push_failed`` or ``pushed``; for a
     repository the person set to deliver by command (core/ship_policy ``delivery``) also
     ``delivered`` or ``delivery_failed`` (``delivery``: the review, or the step that
@@ -1115,50 +1168,75 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         facts.update(outcome="no_branch", why=f"there is no local branch {branch}")
         return _done(real, branch, facts)
     facts["local"] = local
-    # floor 2: what origin holds now (bounded); the checkout itself is never written
-    rc, err = _run(real, fetch_argv(branch), FETCH_TIMEOUT_S)
-    ship_ledger.refresh(real, branch)
-    if rc != 0:
-        if "couldn't find remote ref" in err:
-            facts.update(outcome="no_remote_branch",
-                         why=f"origin has no branch {branch}; SHIP never creates one")
-        elif "rejected" in err or "non-fast-forward" in err:
-            facts.update(outcome="diverged", why=f"origin/{branch} was rewritten: the fetch "
-                         "was refused as not a fast-forward",
-                         diverged=_diverged(real, branch, None, local))
-        else:
-            facts.update(outcome="fetch_failed", why=f"git fetch origin {branch} "
-                         + ("timed out" if rc is None else f"exited {rc}"))
-        return _done(real, branch, facts)
-    origin = ship_ledger._remote_tip(real, branch)
-    if origin is None:
-        facts.update(outcome="no_remote_branch", why=f"origin has no branch {branch}")
-        return _done(real, branch, facts)
+    # floor 2 starts with a network fetch, which takes seconds to minutes on some code
+    # hosts. It runs only when the refs on disk show something a newer origin could
+    # change (_seen_quiet); the ledger is refreshed first, so a new landing is in it.
+    # Without it every check below runs on origin/<branch> as last fetched
+    seen = _seen_quiet(real, branch, local, ship_ledger.refresh(real, branch), by_command)
+    if seen is None:
+        # what origin holds now (bounded); the checkout itself is never written
+        rc, err = _run(real, fetch_argv(branch), FETCH_TIMEOUT_S)
+        ship_ledger.refresh(real, branch)
+        if rc != 0:
+            if "couldn't find remote ref" in err:
+                facts.update(outcome="no_remote_branch",
+                             why=f"origin has no branch {branch}; SHIP never creates one")
+            elif "rejected" in err or "non-fast-forward" in err:
+                facts.update(outcome="diverged", why=f"origin/{branch} was rewritten: the "
+                             "fetch was refused as not a fast-forward",
+                             diverged=_diverged(real, branch, None, local))
+            else:
+                facts.update(outcome="fetch_failed", why=f"git fetch origin {branch} "
+                             + ("timed out" if rc is None else f"exited {rc}"))
+            return _done(real, branch, facts)
+        origin = ship_ledger._remote_tip(real, branch)
+        if origin is None:
+            facts.update(outcome="no_remote_branch", why=f"origin has no branch {branch}")
+            return _done(real, branch, facts)
+        unfetched = None
+    else:
+        origin = seen
+        unfetched = (f"origin was not fetched: nothing above origin/{branch} as last "
+                     f"fetched ({origin[:12]}) waits to be sent")
+
+    def told(why: Optional[str]) -> Optional[str]:
+        return "; ".join(x for x in (why, unfetched) if x) or None
+
     facts["origin"] = origin
     stopped = (ship_ledger.load(real).get("pending_delivery") or {}).get(branch)
     if isinstance(stopped, dict) and isinstance(stopped.get("tip"), str) and stopped["tip"] \
             and _ancestor(real, stopped["tip"], origin):
         # the stopped delivery's tip reached origin another way: nothing is left to deliver
         ship_ledger.clear_delivery_failure(real, branch, stopped["tip"])
+    from core import ship_ci
+    if unfetched is None and ship_ci.takes(real, origin):
+        # CI of the origin just fetched is read now (core/ship_ci), before floor 5 decides:
+        # a repository with nothing above origin is not fetched, so the refresh loop's own
+        # watch may never have seen this tip (pushed elsewhere while nothing here waited,
+        # or brought in by the person's own git right before a `ship now`). It runs under
+        # the ledger lock, as the fetch and the scans do (its CI reads and failed-log
+        # downloads are bounded; a hold or release waits for them as for a scan)
+        ship_ci.watch(real, branch)
     if origin == local:
-        facts.update(outcome="up_to_date")
+        facts.update(outcome="up_to_date", why=told(None))
         return _done(real, branch, facts)
     if not by_command and not _ancestor(real, origin, local):
         # (a command delivery rebases the landed work onto origin instead: _deliver)
-        facts.update(outcome="diverged", why=f"origin/{branch} ({origin[:12]}) is not an "
+        facts.update(outcome="diverged", why=told(
+                     f"origin/{branch} ({origin[:12]}) is not an "
                      f"ancestor of {branch} ({local[:12]}): its owners integrate it with a merge "
-                     "landing; nothing was pushed or changed here",
+                     "landing; nothing was pushed or changed here"),
                      diverged=_diverged(real, branch, origin, local))
         return _done(real, branch, facts)
     from core.repo_pipeline_config import ship_settings
     settings, problems = ship_settings(real, origin)
     if problems:
-        facts.update(outcome="settings_invalid", why=problems[0][:500])
+        facts.update(outcome="settings_invalid", why=told(problems[0][:500]))
         return _done(real, branch, facts)
     led = ship_ledger.load(real)
     cands = _above(real, led, branch, origin, local)
     if not cands:
-        facts.update(outcome="nothing", why=f"no landing above origin/{branch}")
+        facts.update(outcome="nothing", why=told(f"no landing above origin/{branch}"))
         return _done(real, branch, facts)
     # floor 4: the prefix, up to an owner's hold (or a landing still settling)
     prefix: "list[dict]" = []
@@ -1191,6 +1269,7 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
                      stopped_at=stop.get("landing"))
         if stop.get("why"):
             facts["why"] = "; ".join(x for x in (facts.get("why"), stop["why"]) if x)
+        facts["why"] = told(facts.get("why"))
         return _done(real, branch, facts, new_scans)
 
     if not prefix:

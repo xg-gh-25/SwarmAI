@@ -5,8 +5,13 @@ It builds on ``core/ship_ledger`` (the landings and their owners) and ``core/ci_
 (what CI concluded for one sha), used as they are.
 
 **The watch.** ``ship_ledger.refresh_all`` (the Swarm Out refresh loop's pass, on the
-``ship_ledger`` pool) calls ``watch(repo, branch)`` after each repo's refresh. A **pushed
-sha** is any new ``refs/remotes/origin/<branch>`` tip the pass sees, whoever pushed it (the
+``ship_ledger`` pool) calls ``watch(repo, branch)`` after each repo's refresh, and a SHIP
+pass calls it again right after its fetch, before floor 5 decides, when origin's tip is
+one it has not taken yet (``takes``; core/ship_engine floor 2). A pass fetches only when
+a newer origin could matter (``ship_engine._seen_quiet``: among others, a landing above
+origin, or CI waiting for a newer origin tip, ``waits_for_origin``), so a quiet
+repository's tracking ref moves only by the person's own git, a SHIP push or such a
+fetch. A **pushed sha** is any new ``refs/remotes/origin/<branch>`` tip the pass sees, whoever pushed it (the
 person in a terminal, a session, later SHIP): it is recorded with
 ``ship_ledger.record_push`` and is *pending* until its required workflows have a terminal
 result. Each pass reads ``[ship]`` once with ``ship_settings(repo, "origin/<branch>")`` and
@@ -94,6 +99,7 @@ with the red line's rules.
 
 Public: ``watch``, ``load_record``, ``record_path``, ``open_reds``, ``open_facts``,
 ``fingerprint``, ``live_sessions``, ``recipients``, ``status``, ``rerun``, ``fixed``,
+``waits_for_origin``, ``takes``,
 ``reverted``, ``ShipError``, ``ShipRefused``, ``MAX_RERUNS_PER_RED``, ``MAX_FIX_ROUNDS``,
 ``FACT_KINDS``.
 """
@@ -258,14 +264,66 @@ def watch(repo: "str | Path", branch: str) -> dict:
     return {**out, "ms": ms}
 
 
+def _taken(rec: dict, led: dict, sha: str) -> bool:
+    """Whether the watch already took *sha* (pending, a red, decided, or concluded in the
+    ledger): ``_watch`` records a tip only when not."""
+    return (sha in rec["pending"] or sha in rec["reds"] or sha in rec["decided"]
+            or sha in (led.get("ci") or {}))
+
+
+def takes(repo: "str | Path", sha: str) -> bool:
+    """Whether ``watch`` would take *sha* as a new pushed sha were it origin's tip now:
+    core/ship_engine runs the watch after its fetch only for such a tip (its CI is read
+    before floor 5 decides). Blocking (file reads); never raises: True when unreadable."""
+    real = Path(os.path.realpath(str(repo)))
+    try:
+        return not _taken(load_record(real), ship_ledger.load(real), sha)
+    except (ship_ledger.LedgerError, OSError, ValueError, KeyError, TypeError):
+        return True
+
+
+def waits_for_origin(repo: "str | Path", branch: str, led: Optional[dict] = None) -> bool:
+    """Whether CI of *branch* waits for an origin tip the watch may not have seen, which
+    only a fetch brings (core/ship_engine fetches for it though no landing is above
+    origin): an open red (it closes when CI on a newer tip that contains it concludes,
+    module doc), or a landing on origin still ``pushed`` that no waiting sha contains (its
+    own run was superseded or cancelled, so only a newer tip's result ships it). A waiting
+    sha (pending, or ``wait`` in the ledger's CI records, which a pending sha the record
+    pruned or lost keeps) needs no fetch: its own CI is what decides. *led*: the ledger,
+    when the caller has it. Blocking (file reads, one rev-list per waiting sha); never
+    raises: when the record or git cannot be read it answers True (the caller fetches, as
+    it always did)."""
+    real = Path(os.path.realpath(str(repo)))
+    try:
+        rec = load_record(real)
+        if any(isinstance(x, dict) and x.get("branch") == branch and not x.get("closed")
+               for x in rec["reds"].values()):
+            return True
+        led = ship_ledger.load(real) if led is None else led
+        left = {lg["new"] for lg in led.get("landings") or ()
+                if lg.get("branch") == branch and lg.get("on_remote") and lg.get("state") == "pushed"}
+        waiting = [s for s, p in rec["pending"].items()
+                   if isinstance(p, dict) and p.get("branch") == branch]
+        waiting += [s for s, c in (led.get("ci") or {}).items()
+                    if isinstance(c, dict) and c.get("state") == "wait" and s not in rec["pending"]]
+        for sha in waiting:
+            if not left:
+                break
+            left -= ship_ledger._contained(real, left, sha)
+        return bool(left)
+    except (ship_ledger.LedgerError, OSError, ValueError, KeyError, TypeError) as e:
+        logger.info("ship_ci: whether CI of %s waits for origin is unknown (%s)", real.name,
+                    type(e).__name__)
+        return True
+
+
 def _watch(repo: Path, branch: str) -> dict:
     ship_ledger._check_branch(branch)
     led = ship_ledger.load(repo)
     rec = load_record(repo)
     tip = ship_ledger._remote_tip(repo, branch)
     now = _now()
-    if tip and tip not in rec["pending"] and tip not in rec["reds"] \
-            and tip not in rec["decided"] and tip not in led.get("ci", {}):
+    if tip and not _taken(rec, led, tip):
         ship_ledger.record_push(repo, tip, now, branch=branch)
         with _update(repo) as r:
             r["pending"].setdefault(tip, {"branch": branch, "since": now, "problems": [], "reads": 0})

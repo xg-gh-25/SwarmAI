@@ -26,7 +26,9 @@ Questions answered:
 - the commands' output is capped and its stderr dropped; a readback's free text never
   reaches the ledger or a Needs You item; a rebase that cannot run is told from a conflict;
   the delivery setting changed during a pass sends nothing;
-- git push delivery is unchanged for a repository without a delivery setting.
+- git push delivery is unchanged for a repository without a delivery setting;
+- a pass whose every landing above origin is delivered fetches nothing; a new landing
+  fetches and is delivered as before.
 """
 from __future__ import annotations
 
@@ -512,6 +514,30 @@ def test_push_delivery_is_unchanged(repo, fake):
     f = _pass(repo)
     assert f["outcome"] == "pushed" and _origin(repo) == tip2
     assert fake.state()["delivers"] == [] and _items() == []
+
+
+def test_a_pass_with_only_delivered_landings_above_origin_fetches_nothing(repo, fake, monkeypatch):
+    """A review puts no commit on origin, so a delivered landing stays above it: the passes
+    after a delivery have nothing to send and touch no network until a new landing."""
+    _command(repo, fake)
+    fetches = []
+    real_run = ship_engine._run
+
+    def spy(repo_, args, *a, **k):
+        if args and args[0] == "fetch":
+            fetches.append(list(args))
+        return real_run(repo_, args, *a, **k)
+    monkeypatch.setattr(ship_engine, "_run", spy)
+    _land(repo, "one")
+    assert _pass(repo)["outcome"] == "delivered" and fetches
+    fetches.clear()
+    f = _pass(repo)
+    assert f["outcome"] == "nothing" and fetches == [] and len(fake.state()["delivers"]) == 1
+    assert "was delivered" in f["why"] and "not fetched" in f["why"]
+    tip2 = _land(repo, "two")
+    f = _pass(repo)
+    assert f["outcome"] == "delivered" and fetches and len(fake.state()["delivers"]) == 2
+    assert _landing(repo, tip2)["delivered"]
 
 
 # ── a stopped delivery stays stopped; what reaches the commands is SHIP's own ──

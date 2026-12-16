@@ -24,6 +24,10 @@ Questions answered:
   ``[ship] rules`` files are origin's in the scan tree (a rule origin lacks is absent), so a
   landing that rewrites the script or adds its finding to a baseline is held, while a false
   positive in the range-scan allowlist (the range's own) ships;
+- floor 2's fetch only when a landing could ship: with no landing above the tracking ref
+  on disk no fetch runs (the automatic pass and ``ship now``), with one, or with no
+  tracking ref, the fetch runs and the pass ships as before; a fetch that moves origin
+  reads CI of the new tip before floor 5 decides;
 - invariant 9: a Hive never pushes;
 - the settle window, the owner's hold through the engine, the re-entrant ledger lock.
 """
@@ -355,6 +359,279 @@ def test_no_remote_branch_is_never_created(tmp_path, monkeypatch):
     assert _g(origin, "for-each-ref") == ""
 
 
+# ── floor 2: a repository with nothing above origin is not fetched ───────────
+
+def _fetches(monkeypatch) -> list:
+    """Every fetch the engine runs from here on (it still runs)."""
+    calls: list = []
+    real = ship_engine._run
+
+    def spy(repo_, args, *a, **k):
+        if args and args[0] == "fetch":
+            calls.append(list(args))
+        return real(repo_, args, *a, **k)
+    monkeypatch.setattr(ship_engine, "_run", spy)
+    return calls
+
+
+def _ci(monkeypatch, answers: dict) -> list:
+    """CI as the reader answers it: *answers* maps a sha to ``success`` / ``red`` /
+    ``superseded`` (filled in later as the test goes); any other sha waits. Returns the
+    shas read."""
+    from core import ci_reader
+    from core.ci_reader import CiResult, CiRun
+    reads: list = []
+    conclusion = {"success": "success", "red": "failure", "superseded": "cancelled"}
+
+    def read(repo_, sha, settings):
+        reads.append(sha)
+        state = answers.get(sha)
+        if state is None:
+            return CiResult("wait", [], ["CI"], [])
+        return CiResult(state, [CiRun(7, "CI", conclusion[state], "completed", "")], ["CI"], [])
+
+    def failed_log(repo_, run_id, dest_dir):
+        p = Path(dest_dir) / f"ci-run-{run_id}-failed.log"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("failed\n")
+        return p
+    monkeypatch.setattr(ci_reader, "read", read)
+    monkeypatch.setattr(ci_reader, "failed_log", failed_log)
+    return reads
+
+
+def _push_elsewhere(tmp_path, name, *, onto=None, force=False) -> str:
+    """A commit someone pushed to origin from another clone (on *onto* when given, with
+    ``--force`` when *force*); returns origin's new tip."""
+    other = tmp_path / f"other-{name}"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True,
+                   capture_output=True)
+    if onto:
+        _g(other, "reset", "-q", "--hard", onto)
+    (other / f"{name}.txt").write_text(name)
+    _g(other, "add", "-A")
+    _g(other, "-c", "core.hooksPath=/dev/null", "commit", "-qm", name)
+    _g(other, "-c", "core.hooksPath=/dev/null", "push", "-q", *(["--force"] if force else []),
+       "origin", "main")
+    return _g(other, "rev-parse", "HEAD").strip()
+
+
+def _tracking(repo) -> str:
+    return _g(repo, "rev-parse", "refs/remotes/origin/main").strip()
+
+
+def test_a_repository_with_nothing_above_origin_is_not_fetched(repo, tmp_path, monkeypatch):
+    from core import ship_ci
+    _grant(repo)
+    _ci(monkeypatch, {})
+    tip = _land(repo, "one")
+    fetches = _fetches(monkeypatch)
+    assert _pass(repo)["outcome"] == "pushed" and len(fetches) == 1
+    fetches.clear()
+    theirs = _push_elsewhere(tmp_path, "theirs")             # origin moves; nothing here waits
+    rows = ship_ledger.refresh_all()      # the loop: its watch takes the pushed tip, the pass
+    assert rows[0]["ship"] == "up_to_date" and fetches == []
+    assert not ship_ci.waits_for_origin(repo, "main")        # the push's CI is pending
+    out = _pass(repo)
+    assert fetches == [] and _tracking(repo) == tip          # no fetch: the ref is as it was
+    assert out["outcome"] == "up_to_date" and out["origin"] == tip and out["pushed"] is None
+    assert "not fetched" in out["why"]
+    assert ship_ledger.load(repo)["ship"]["main"]["outcome"] == "up_to_date"
+    out = ship_engine.ship_now(PERSON, repo)                  # an explicit pass skips it too
+    assert out["outcome"] == "up_to_date" and fetches == []
+    _g(repo, "fetch", "-q", "origin")                         # the person's own fetch
+    out = _pass(repo)          # behind origin: diverged, as a fetch finding it unmoved says
+    assert fetches == [] and out["outcome"] == "diverged" and out["origin"] == theirs
+    assert out["diverged"]["landings"] == [] and "not fetched" in out["why"]
+    assert _origin(repo) == theirs and _head(repo) == tip
+
+
+def test_a_landing_above_the_tracking_ref_fetches_and_ships_as_before(repo, tmp_path, monkeypatch):
+    _grant(repo)
+    _ci(monkeypatch, {})
+    fetches = _fetches(monkeypatch)
+    assert _pass(repo)["outcome"] == "up_to_date" and fetches == []
+    tip = _land(repo, "two")
+    out = _pass(repo)
+    assert fetches == [ship_engine.fetch_argv("main")]
+    assert out["outcome"] == "pushed" and out["pushed"] == tip and _origin(repo) == tip
+    assert _landing(repo, tip)["on_remote"]
+    # origin moved elsewhere while nothing waited: the next landing's pass fetches and
+    # finds the divergence, as every pass did before
+    ship_ledger.refresh_all()
+    fetches.clear()
+    theirs = _push_elsewhere(tmp_path, "theirs")
+    assert _pass(repo)["outcome"] == "up_to_date" and fetches == []
+    mine = _land(repo, "mine")
+    out = _pass(repo)
+    assert len(fetches) == 1 and out["outcome"] == "diverged" and _tracking(repo) == theirs
+    assert out["diverged"]["landings"][0]["id"] == _landing(repo, mine)["id"]
+    assert out["why"] and "not fetched" not in out["why"]
+    assert _origin(repo) == theirs
+
+
+def test_a_missing_tracking_ref_fetches(repo, monkeypatch):
+    _grant(repo)
+    _g(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    fetches = _fetches(monkeypatch)
+    out = _pass(repo)
+    assert fetches == [ship_engine.fetch_argv("main")]
+    assert out["outcome"] == "up_to_date" and _tracking(repo) == _head(repo)
+    assert out["why"] is None                                 # it read origin itself
+
+
+def test_an_open_red_fetches_until_a_newer_origin_closes_it(repo, tmp_path, monkeypatch):
+    """The red on SHIP's push is fixed elsewhere (a revert merged on the code host): the
+    red closes only once a newer origin tip is seen, so the pass fetches while it is open,
+    though nothing here waits to ship."""
+    from core import ship_ci
+    _grant(repo)
+    answers: dict = {}
+    _ci(monkeypatch, answers)
+    tip = _land(repo, "broken")
+    answers[tip] = "red"
+    fetches = _fetches(monkeypatch)
+    assert _pass(repo)["pushed"] == tip
+    ship_ledger.refresh_all()                                 # the watch opens the red
+    assert not ship_ci.load_record(repo)["reds"][tip].get("closed")
+    fixed = _push_elsewhere(tmp_path, "fixed")
+    answers[fixed] = "success"
+    fetches.clear()
+    assert ship_ci.waits_for_origin(repo, "main")
+    assert _pass(repo)["outcome"] == "diverged" and fetches == [ship_engine.fetch_argv("main")]
+    ship_ledger.refresh_all()                                 # the watch sees the fetched tip
+    assert ship_ci.load_record(repo)["reds"][tip]["closed"]["sha"] == fixed
+    assert not ship_ci.waits_for_origin(repo, "main")
+    fetches.clear()
+    assert _pass(repo)["outcome"] == "diverged" and fetches == []   # closed: quiet again
+
+
+def test_a_pushed_landing_whose_run_was_superseded_fetches(repo, monkeypatch):
+    """Its own run was cancelled or replaced, so only a newer origin tip's result ships it:
+    the pass fetches until one is seen."""
+    from core import ship_ci
+    _grant(repo)
+    answers: dict = {}
+    _ci(monkeypatch, answers)
+    tip = _land(repo, "one")
+    answers[tip] = "superseded"
+    assert _pass(repo)["pushed"] == tip
+    ship_ledger.refresh_all()                                 # the watch decides it superseded
+    assert _landing(repo, tip)["state"] == "pushed"
+    assert tip not in ship_ci.load_record(repo)["pending"]
+    assert ship_ci.waits_for_origin(repo, "main")
+    fetches = _fetches(monkeypatch)
+    assert _pass(repo)["outcome"] == "up_to_date" and len(fetches) == 1
+
+
+def test_a_rewritten_origin_is_fetched_again_while_nothing_waits(repo, tmp_path, monkeypatch):
+    """A refused fetch is the only way to see that origin is still rewritten, so a pass
+    after one fetches again, though the landing that was above went away."""
+    _grant(repo)
+    _ci(monkeypatch, {})
+    base = _head(repo)
+    pushed = _land(repo, "one")
+    assert _pass(repo)["pushed"] == pushed
+    ship_ledger.refresh_all()
+    _push_elsewhere(tmp_path, "rewrite", onto=base, force=True)
+    _land(repo, "two")
+    out = _pass(repo)
+    assert out["outcome"] == "diverged" and out["diverged"]["origin"] is None
+    _g(repo, "update-ref", "refs/heads/main", pushed)        # the landing above went away
+    fetches = _fetches(monkeypatch)
+    out = _pass(repo)
+    assert len(fetches) == 1 and out["outcome"] == "diverged" and out["diverged"]["origin"] is None
+
+
+def test_an_origin_without_the_branch_is_fetched_again_while_nothing_waits(repo, tmp_path,
+                                                                           monkeypatch):
+    """The branch was deleted on origin (the tracking ref here stays): a pass after the
+    failed fetch fetches again, so it keeps saying so instead of up to date."""
+    _grant(repo)
+    _ci(monkeypatch, {})
+    pushed = _land(repo, "one")
+    assert _pass(repo)["pushed"] == pushed
+    ship_ledger.refresh_all()
+    _g(tmp_path / "origin.git", "update-ref", "-d", "refs/heads/main")
+    _land(repo, "two")
+    assert _pass(repo)["outcome"] == "no_remote_branch"
+    _g(repo, "update-ref", "refs/heads/main", pushed)        # the landing above went away
+    fetches = _fetches(monkeypatch)
+    assert _pass(repo)["outcome"] == "no_remote_branch" and len(fetches) == 1
+
+
+def test_a_pushed_landing_whose_waiting_tip_left_the_pending_list_needs_no_fetch(repo,
+                                                                               monkeypatch):
+    """The record keeps the newest pending shas only (another branch's can push one out),
+    or was set aside as unreadable; the ledger still shows that tip waiting: its CI, not a
+    newer origin, decides the landing."""
+    from core import ship_ci
+    _grant(repo)
+    _ci(monkeypatch, {})
+    tip = _land(repo, "one")
+    assert _pass(repo)["pushed"] == tip
+    ship_ledger.refresh_all()
+    assert tip in ship_ci.load_record(repo)["pending"]
+    assert ship_ledger.load(repo)["ci"][tip]["state"] == "wait"
+    with ship_ci._update(repo) as r:
+        r["pending"].clear()
+    assert not ship_ci.waits_for_origin(repo, "main")
+    fetches = _fetches(monkeypatch)
+    assert _pass(repo)["outcome"] == "up_to_date" and fetches == []
+
+
+def test_a_fetch_that_moves_origin_reads_its_ci_before_the_line_decides(repo, tmp_path,
+                                                                        monkeypatch):
+    """A colleague's push turned origin red while nothing here waited, so no pass fetched
+    it and the refresh loop's watch never saw it; then work based on it lands (a Hive run
+    rebased onto the latest origin). The pass that fetches reads that tip's CI before
+    floor 5 decides, so the line holds as it did when every pass fetched."""
+    _grant(repo)
+    theirs = _push_elsewhere(tmp_path, "broken")
+    reads = _ci(monkeypatch, {theirs: "red"})
+    fetches = _fetches(monkeypatch)
+    assert _pass(repo)["outcome"] == "up_to_date" and fetches == []
+    # the work arrives on top of origin's red tip; the tracking ref here is still the old one
+    _g(repo, "fetch", "-q", str(tmp_path / "origin.git"), "main")
+    onto = _head(repo)
+    branch = f"session/{KEY}-on-theirs"
+    _g(repo, "checkout", "-q", "-b", branch, "FETCH_HEAD")
+    (repo / "mine.txt").write_text("mine\n")
+    _g(repo, "add", "-A")
+    _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "mine")
+    _g(repo, "checkout", "-q", "main")
+    _g(repo, "merge", "-q", "--ff-only", branch, env={
+        "GIT_REFLOG_ACTION": f"swarm-land {branch} session={KEY} turn=none onto={onto}"})
+    assert _tracking(repo) == onto
+    out = _pass(repo)
+    assert len(fetches) == 1 and _tracking(repo) == theirs
+    assert theirs in reads
+    assert out["outcome"] == "red" and out["pushed"] is None and _origin(repo) == theirs
+
+
+def test_ship_now_reads_ci_of_an_origin_the_persons_own_fetch_brought(repo, tmp_path,
+                                                                      monkeypatch):
+    """The person fetched a red origin tip and work based on it landed; ``ship now`` runs no
+    refresh-loop watch first, and its own fetch does not move origin: its pass still reads
+    that tip's CI before floor 5 decides."""
+    _grant(repo)
+    theirs = _push_elsewhere(tmp_path, "broken")
+    reads = _ci(monkeypatch, {theirs: "red"})
+    _g(repo, "fetch", "-q", "origin")
+    onto = _head(repo)
+    branch = f"session/{KEY}-on-theirs"
+    _g(repo, "checkout", "-q", "-b", branch, "origin/main")
+    (repo / "mine.txt").write_text("mine\n")
+    _g(repo, "add", "-A")
+    _g(repo, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "mine")
+    _g(repo, "checkout", "-q", "main")
+    _g(repo, "merge", "-q", "--ff-only", branch, env={
+        "GIT_REFLOG_ACTION": f"swarm-land {branch} session={KEY} turn=none onto={onto}"})
+    out = ship_engine.ship_now(PERSON, repo)
+    assert theirs in reads
+    assert out["outcome"] == "red" and out["pushed"] is None and _origin(repo) == theirs
+
+
 def test_pre_push_hook_runs_and_can_refuse(repo, tmp_path):
     _grant(repo)
     hooks = tmp_path / "hooks"
@@ -372,7 +649,9 @@ def test_pre_push_hook_runs_and_can_refuse(repo, tmp_path):
     finally:
         del os.environ["SHIP_TEST_HOOK_EXIT"]
     assert out["outcome"] == "push_failed" and marker.read_text().count("ran") == 1
-    assert _origin(repo) == before and ship_ledger.load(repo)["pushes"] == []
+    # (the CI watch notes the origin tip the pass found; SHIP pushed nothing)
+    assert _origin(repo) == before
+    assert {p["sha"] for p in ship_ledger.load(repo)["pushes"]} <= {before}
     out = _pass(repo)                     # the automatic pass does not repeat the same push
     assert out["outcome"] == "push_failed" and marker.read_text().count("ran") == 1
     out = ship_engine.ship_now(AGENT, repo)            # an explicit ship now tries again
@@ -1317,7 +1596,8 @@ def test_grant_turned_off_during_the_scans_stops_the_push(repo, monkeypatch):
     monkeypatch.setattr(ship_engine, "_run_scans", scans_then_off)
     out = _pass(repo)
     assert out["outcome"] == "off" and out["pushed"] is None
-    assert _origin(repo) == before and ship_ledger.load(repo)["pushes"] == []
+    assert _origin(repo) == before
+    assert {p["sha"] for p in ship_ledger.load(repo)["pushes"]} <= {before}
 
 
 def test_a_forged_passing_cache_entry_does_not_skip_the_scans(repo):
