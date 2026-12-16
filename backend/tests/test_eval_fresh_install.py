@@ -118,17 +118,6 @@ def test_service_keeps_product_cases_read_only(fresh_ws):
     assert product_file.read_bytes() == before
 
 
-def test_promotion_never_changes_a_product_case(fresh_ws, monkeypatch):
-    from core.eval_service import EvalService
-
-    svc = EvalService(workspace_root=fresh_ws)
-    product = next(c for c in svc._cases if c["_origin"] == PRODUCT_ORIGIN)
-    product["tier"] = "active"  # a promotable tier, so only the product guard can stop it
-    monkeypatch.setattr(svc, "_count_consecutive_passes", lambda cid: 99)
-    assert product["id"] not in svc.promote_stable_cases()
-    assert product["tier"] == "active"
-
-
 def test_service_without_a_workspace_writes_nothing(tmp_path, monkeypatch):
     from core.eval_service import EvalService
 

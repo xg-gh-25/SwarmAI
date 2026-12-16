@@ -12,9 +12,9 @@ Design: `docs/design/2026-10-26-eval-as-product.md` (§3.1–3.3, §3.8). Mechan
 | Yours | `<workspace>/Eval/golden_set.private.yaml` | you, through the Eval overlay (Golden Cases) or this skill | your own workspace |
 
 Both load together. A case of yours with the same id as a product case is skipped
-and listed in Suggested follow-up. The product set holds at most `PRODUCT_CAP`
-cases, both together at most `TOTAL_CAP` (`core/golden_set_store.py`); adding past
-the limit is refused, so retire a case first.
+and listed in Suggested follow-up. Above `PRODUCT_CAP` product cases, or `TOTAL_CAP`
+cases together (`core/golden_set_store.py`), Suggested follow-up says the set has
+grown large; a case of yours is still added.
 
 Each case belongs to one line, decided by `eval_method`:
 - `programmatic` → **quick check** (BVT): fixed input, deterministic, no model;

@@ -58,16 +58,14 @@ def test_add_case_requires_purpose(ws, monkeypatch):
     assert svc.add_case(_case("WITHPURPOSE"))["id"] == "WITHPURPOSE"
 
 
-def test_add_case_stops_at_the_total_cap(ws, monkeypatch):
+def test_a_case_past_the_total_cap_is_still_added(ws, monkeypatch):
+    """The cap is an alarm (Suggested follow-up), never a refusal of the person's case."""
     full = [_case(f"C{i:03d}") for i in range(TOTAL_CAP - 1)]
-    archived = [_case("OLD", tier="archived")]
-    install_golden_fixture(monkeypatch, ws, {"version": 2, "cases": full + archived},
+    install_golden_fixture(monkeypatch, ws, {"version": 2, "cases": full},
                            product_cases=[_case("PRODUCT1")])
     svc = EvalService(workspace_root=ws)  # product 1 + private 79 live = 80
-    with pytest.raises(ValueError, match="Delete a case"):
-        svc.add_case(_case("ONE_TOO_MANY"))
-    svc.delete_case("C000")  # deleting one frees a slot
-    assert svc.add_case(_case("FITS"))["id"] == "FITS"
+    assert svc.add_case(_case("ONE_MORE"))["id"] == "ONE_MORE"
+    assert svc.get_case_detail("ONE_MORE") is not None
 
 
 def test_api_create_passes_purpose_through(ws, monkeypatch):

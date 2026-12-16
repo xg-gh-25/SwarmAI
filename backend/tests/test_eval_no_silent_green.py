@@ -311,57 +311,6 @@ def test_run_record_says_whether_negatives_ran(monkeypatch, tmp_path):
     assert on["negatives_ran"] is True and off["negatives_ran"] is False
 
 
-# ── C5: promotion re-stamps a current case and leaves an edited one alone ─────
-
-class _Svc:
-    """Just the parts of EvalService that promote_stable_cases touches."""
-
-    def __init__(self, cases, passes):
-        import threading
-        self._cases, self._passes = cases, passes
-        self._data_lock = threading.RLock()
-        self.persisted = 0
-
-    def _count_consecutive_passes(self, case_id):
-        return self._passes
-
-    def _persist_golden_set(self):
-        self.persisted += 1
-
-
-def _user_case(cid):
-    return _stamped({"id": cid, "tier": "active", "gating": "gate", "dimension": "cognition",
-                     "eval_method": "programmatic", "evaluators": ["canary_pass"],
-                     "_origin": "private"})
-
-
-def test_promotion_keeps_a_current_case_in_the_bvt():
-    from core.eval_service import EvalService
-    case = _user_case("U1")
-    svc = _Svc([case], passes=10)
-    assert EvalService.promote_stable_cases(svc) == ["U1"]
-    assert case["tier"] == "stable" and er.bvt_member(case)
-
-
-def test_promotion_does_not_reapprove_an_edited_case():
-    from core.eval_service import EvalService
-    case = _user_case("U2")
-    case["verification"] = {"command": "edited outside the validator"}
-    svc = _Svc([case], passes=10)
-    assert EvalService.promote_stable_cases(svc) == []
-    assert case["tier"] == "active"
-    assert case["validated_by_4gate"] != compute_case_stamp(case)
-
-
-def test_promotion_of_an_unstamped_case_does_not_stamp_it():
-    from core.eval_service import EvalService
-    case = {"id": "U3", "tier": "active", "eval_method": "programmatic",
-            "evaluators": ["canary_pass"], "_origin": "private"}
-    svc = _Svc([case], passes=10)
-    assert EvalService.promote_stable_cases(svc) == ["U3"]
-    assert case["tier"] == "stable" and "validated_by_4gate" not in case
-
-
 # ── C6: the session canary counts a timeout ───────────────────────────────────
 
 def test_session_canary_reports_a_timeout(tmp_path):

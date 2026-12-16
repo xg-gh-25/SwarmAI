@@ -221,21 +221,6 @@ def test_an_edit_does_not_overwrite_a_change_made_while_it_was_checked(svc, monk
     assert svc.get_case_detail("OFF_RACE")["title"] == "the other save"
 
 
-def test_the_cap_is_rechecked_after_the_admission(svc, monkeypatch):
-    import core.golden_set_store as store
-    monkeypatch.setattr(store, "TOTAL_CAP", 2)  # product 1 + this one
-    real = svc._admission
-
-    def racing(case):
-        out = real(case)
-        svc._cases.append({**_offline("OFF_OTHER"), "_origin": "private"})  # a concurrent add
-        return out
-    monkeypatch.setattr(svc, "_admission", racing)
-    with pytest.raises(ValueError, match="limit 2"):
-        svc.add_case(_offline("OFF_CAP"))
-    assert svc.get_case_detail("OFF_CAP") is None
-
-
 def test_assertions_read_back_so_an_edit_does_not_wipe_them(svc):
     svc.add_case({**_offline("OFF_ASSERT"), "assertions": ["reply_cjk"]})
     assert svc.get_case_detail("OFF_ASSERT")["assertions"] == ["reply_cjk"]

@@ -913,7 +913,7 @@ class EvalService:
         missing = self._REQUIRED_CASE_FIELDS - set(case_data.keys())
         if missing:
             raise ValueError(f"Missing required fields: {missing}")
-        from core.golden_set_store import PRIVATE_ORIGIN, TOTAL_CAP
+        from core.golden_set_store import PRIVATE_ORIGIN
 
         # A new case is always the user's own: whatever origin tag the caller sent
         # is replaced, in memory too (readers such as get_case_detail key on it; the
@@ -922,12 +922,6 @@ class EvalService:
         with self._data_lock:
             if any(c.get("id") == case["id"] for c in self._cases):
                 raise ValueError(f"Case '{case['id']}' already exists")
-            live = sum(1 for c in self._cases if c.get("tier") != "archived")
-            if live >= TOTAL_CAP:
-                raise ValueError(
-                    f"The golden set already has {live} cases (limit {TOTAL_CAP}). "
-                    f"Delete a case before adding one."
-                )
         result = self._admission(case)
         if not result["ok"]:
             raise self._rejection("Case rejected", result)
@@ -936,12 +930,6 @@ class EvalService:
             # re-checked: the admission ran without the lock
             if any(c.get("id") == case["id"] for c in self._cases):
                 raise ValueError(f"Case '{case['id']}' already exists")
-            live = sum(1 for c in self._cases if c.get("tier") != "archived")
-            if live >= TOTAL_CAP:
-                raise ValueError(
-                    f"The golden set already has {live} cases (limit {TOTAL_CAP}). "
-                    f"Delete a case before adding one."
-                )
             self._cases.append(case)
             self._persist_golden_set()
         return case
@@ -1119,77 +1107,6 @@ class EvalService:
             return json.loads(marker_path.read_text())
         except (OSError, json.JSONDecodeError):
             return None
-
-    # ─── P4: Auto-Growth Methods ─────────────────────────────────────────
-
-    def promote_stable_cases(self, min_consecutive_passes: int = 10) -> list[str]:
-        """Promote cases with N+ consecutive passes to stable tier.
-
-        Returns list of promoted case IDs.
-        """
-        promoted = []
-
-        # SSOT: the non-promotable tier set lives in eval_runner (imported here so
-        # the live-tier invariant — a passing 'live' case must never auto-promote
-        # into gate-eligible 'stable' — is defined in exactly one place).
-        from scripts.eval_runner import _NON_PROMOTABLE_TIERS
-
-        from core.golden_set_store import is_product_case
-        from scripts.golden_case_validator import compute_case_stamp
-
-        with self._data_lock:
-            for case in self._cases:
-                # A product case's tier is part of its stamp and ships with the
-                # backend; promoting it would drop it out of the BVT (stale stamp).
-                if case.get("tier") in _NON_PROMOTABLE_TIERS or is_product_case(case):
-                    continue
-
-                case_id = case["id"]
-                consecutive = self._count_consecutive_passes(case_id)
-
-                if consecutive >= min_consecutive_passes:
-                    # tier is part of the stamp, so promotion must not silently drop
-                    # a stamped case out of the BVT. The pass count does not look at
-                    # the stamp: re-stamping a case edited outside the validator would
-                    # re-approve the edit, so a stale stamp is not promoted. A case
-                    # never stamped is promoted and stays unstamped (out of the BVT,
-                    # as before); stamping it here would admit an unvalidated case.
-                    stamp = case.get("validated_by_4gate")
-                    if stamp and stamp != compute_case_stamp(case):
-                        logger.info("eval_service: not promoting %s: its stamp is stale", case_id)
-                        continue
-                    case["tier"] = "stable"
-                    if stamp:
-                        case["validated_by_4gate"] = compute_case_stamp(case)
-                    promoted.append(case_id)
-
-            if promoted:
-                self._persist_golden_set()
-                logger.info("eval_service: promoted %d cases to stable: %s", len(promoted), promoted)
-
-        return promoted
-
-    def _count_consecutive_passes(self, case_id: str) -> int:
-        """Count consecutive passes in runs that INCLUDE this case.
-
-        Only counts runs where the case was actually evaluated (not scoped out).
-        A 'failed' or 'skipped' status breaks the streak.
-        """
-        count = 0
-        for run in self._runs:  # newest first
-            case_result = next(
-                (cr for cr in run.get("cases", []) if cr.get("id") == case_id), None
-            )
-            if case_result is None:
-                # Case wasn't in this scoped run — don't count as pass OR fail.
-                # But to prevent inflation from scoped runs, limit lookback to
-                # runs in the last 60 days only.
-                continue
-            if case_result.get("status") == "passed":
-                count += 1
-            else:
-                break  # First non-pass breaks the streak
-        return count
 
     # ─── Private: Persistence ────────────────────────────────────────────
 
@@ -1448,12 +1365,6 @@ class EvalService:
                 generate_html_report(result, self._golden_set, self._workspace_root)
             except Exception as html_err:
                 logger.warning("eval_service: HTML report generation failed: %s", html_err)
-
-            # Post-run: promote stable cases (best-effort)
-            try:
-                self.promote_stable_cases()
-            except Exception:
-                pass
         except Exception as e:
             logger.error("eval_service: background run failed: %s", e)
             # Write failure result so user can see what happened
