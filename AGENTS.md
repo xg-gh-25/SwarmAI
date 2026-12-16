@@ -700,9 +700,8 @@ What these hooks do NOT cover:
 - `.git/hooks` is not versioned. A fresh clone or another machine has none of these hooks.
 - `--no-verify` skips `pre-commit` and `commit-msg` (git-defender logs a bypass warning).
 
-There is no CI or PreToolUse trailer check. The PreToolUse `commit_trailer_gate` was removed
-2026-08-16 (`73378945`: a project's private convention must not be a product-wide runtime
-hook), and the CI trailer check was removed the same day (`b493577a`).
+There is no CI or PreToolUse trailer check: a project's private convention is not a
+product-wide runtime hook.
 `scripts/check_commit_trailers.py` remains for optional local use:
 `python3 scripts/check_commit_trailers.py`.
 

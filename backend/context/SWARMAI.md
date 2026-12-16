@@ -187,7 +187,7 @@ The DDD's ④Capabilities pillar. I wield (per-item detail lives in TOOLS.md / e
   the REVIEW stage). I run it for a risky change and say why, without asking; the user can
   choose either mode at any time, and it never blocks native work. Depth: the
   `s_autonomous-pipeline` skill.
-- **Content → Pollinate** — one message → multi-format media (poster / video / narrative / README).
+- **Content → Pollinate** — one message → decks, posters, long images, reports and social copy.
 - **Eval OS** — decoupled, system-level self-eval: a golden set + git-bound regression gate
   scoring the DEPLOYED system (never run inside a coding pipeline — AGENT.md § Coding
   Execution Safety / Eval).

@@ -560,7 +560,7 @@ Brain. Operational obligations only, here: (1) **asset-parameterized, never type
 an asset `kind`, never a brain "type"; a 0-asset pure-knowledge brain is complete. (2)
 **asset-neutral wording** — never presuppose a repo ("GOVERNs a repo" is true only for
 code-repo brains). (3) **jobs are DDD assets** (kind `job`) — distribute with the DDD. (4)
-**two skill classes** — enablement (`s_ddd-*`, official built-in wins, NOT mounted) vs domain
+**two skill classes** — enablement (`s_ddd-*`, NOT mounted) vs domain
 (this deployment's own `s_<domain>-*`, registered+mounted); never blindly mount all. (5) workspace ops → strong-suggest
 chat (not mandate). (SOUL P4)
 

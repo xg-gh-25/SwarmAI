@@ -116,7 +116,7 @@ type ViewMode = 'apps' | 'skills' | 'experts' | 'connections';
  *  Keys are the exact folder_name (hyphenated, s_ prefix) — matched by `in SIGNATURE`. */
 const SIGNATURE: Record<string, { icon: string; blurb: string }> = {
   's_autonomous-pipeline': { icon: 'rocket_launch', blurb: 'One sentence in → PR-ready code out. The delivery engine.' },
-  's_pollinate': { icon: 'local_florist', blurb: 'Your message → poster, video, narrative — the right media, auto.' },
+  's_pollinate': { icon: 'local_florist', blurb: 'Your message → deck, poster, long image, report or social copy.' },
 };
 
 /** Category display order — the rest fall in alphabetically after these; Internal LAST. */
