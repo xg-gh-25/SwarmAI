@@ -30,10 +30,12 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
+from core import hive_records
+
 logger = logging.getLogger(__name__)
 
 BUNDLES_ROOT = ("Hive", "bundles")
-MAX_BUNDLE_BYTES = 100 * 1024 * 1024
+MAX_BUNDLE_BYTES = hive_records.MAX_BYTES["bundle"]   # the one bundle limit
 GIT_TIMEOUT_S = 40
 SESSION_RE = re.compile(r"[A-Za-z0-9_-]{8,80}")
 KEY_RE = re.compile(r"[0-9a-f]{16}")

@@ -39,7 +39,9 @@ import time
 from pathlib import Path
 from typing import Optional
 
-MAX_BUNDLE_BYTES = 100 * 1024 * 1024
+from core import hive_records
+
+MAX_BUNDLE_BYTES = hive_records.MAX_BYTES["bundle"]   # the one bundle limit
 GIT_TIMEOUT_S = 300
 _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 _GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
