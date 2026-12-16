@@ -741,14 +741,6 @@ export const SIZE_THRESHOLD = 50 * 1024; // 50KB
 /** Maximum number of attachments per message. */
 export const MAX_ATTACHMENTS = 10;
 
-/** Compaction guard event from the backend compaction amnesia loop detector. */
-export interface CompactionGuardEvent {
-  subtype: 'soft_warn' | 'hard_warn' | 'kill';
-  contextPct: number;
-  message: string;
-  patternDescription?: string;
-}
-
 // NOTE: the `context_compacted` SSE event (CLI-native autocompact) is now rendered
 // as a PERSISTENT in-stream system message (role=system, id prefix 'compact-'),
 // appended to the per-tab MessageStore by useChatStreamingLifecycle and rendered as
@@ -849,8 +841,6 @@ export interface StreamEvent {
   missing_servers?: string[];
   // Compaction guard fields (compaction_guard event)
   subtype?: string;
-  contextPct?: number;
-  patternDescription?: string;
   // Context compaction fields (context_compacting / context_compacted events).
   // context_compacting is emitted LIVE when the CLI starts (phase 'started') or
   // fails (phase 'failed'); context_compacted when it finishes, with sizes.

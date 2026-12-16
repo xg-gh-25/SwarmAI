@@ -1,13 +1,8 @@
-"""CompactionGuard — Two-phase anti-loop protection for autonomous sessions.
+"""CompactionGuard — loop protection for autonomous sessions.
 
-Prevents the compaction amnesia loop where:
-  compaction → agent forgets work → re-runs same tools → more tokens → compaction → repeat
-
-Two-phase design:
-  PASSIVE (before compaction) — records tool calls and context usage for work summary
-    generation without triggering any warnings or interruptions.
-  ACTIVE (after compaction detected) — monitors for loop patterns using set-overlap
-    detection and single-tool repetition, with graduated escalation.
+Stops an agent that keeps repeating itself (after a compaction it may forget work
+it did and re-run the same tools), and records every tool call for the
+post-compaction work summary.
 
 Graduated escalation:
   MONITORING  — no action needed
@@ -15,22 +10,19 @@ Graduated escalation:
   HARD_WARN   — second detection: instruct agent to summarize and stop
   KILL        — third detection: caller interrupts the streaming session
 
-Loop detection uses four complementary strategies:
-  0. Consecutive identical calls (all phases, no minimum): same (tool, hash) pair
+Loop detection uses two complementary strategies, in every turn:
+  0. Consecutive identical calls (no minimum): same (tool, hash) pair
      repeated 3/5/7 consecutive times → SOFT_WARN/HARD_WARN/KILL. Catches small
-     loops (6-8 calls) at low context where other detectors are blind.
-  1. Diversity stall (all phases): sliding window of last 20/40 calls,
+     loops (6-8 calls) the other detector is blind to.
+  1. Diversity stall: sliding window of last 20/40 calls,
      fires when unique (tool, input_hash) ratio drops below 30%.
      Catches real loops (same files/patterns repeating) but NOT normal
      code research (reading different files, grepping different patterns).
-  2. Set-overlap (ACTIVE only): >60% of post-compaction calls match pre-compaction baseline
-  3. Single-tool repetition (ACTIVE only): one call identity (tool, input and result)
-     appears ≥5 times
 
 What a call is: a call's identity is (tool, input hash) until its result arrives
 (``record_tool_result``, by tool_use_id), then (tool, input hash + ":" + a fingerprint of
-the result with durations, clock times, sizes and ids removed). Every detector and the
-rolling baseline compare that identity, so one resumable command whose output keeps
+the result with durations, clock times, sizes and ids removed). Both detectors compare
+that identity, so one resumable command whose output keeps
 changing is progress, while the same command returning the same output is still a loop.
 A call whose result has not arrived (the one being checked) or never arrives is compared
 on tool and input, as before. A result for a call the guard did not record (a
@@ -41,12 +33,11 @@ Bash command normalization:
   ``2>&1`` redirections, ``cd path &&`` prefixes, and ``rm -f lock;``
   cleanup preambles are stripped. This ensures that cosmetically different
   but semantically identical commands (e.g. the pytest dead-loop pattern)
-  are recognized as the same operation by all three detectors.
+  are recognized as the same operation by both detectors.
 
 Public symbols:
 
 - ``CompactionGuard``   — Per-session guard, created once per SessionUnit.
-- ``GuardPhase``        — Enum: PASSIVE, ACTIVE.
 - ``EscalationLevel``   — Enum: MONITORING, SOFT_WARN, HARD_WARN, KILL.
 - ``ToolRecord``        — Dataclass: tool_name, input_hash, input_detail, timestamp.
 """
@@ -57,23 +48,15 @@ import json
 import logging
 import re
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
-
-from model_registry import DEFAULT_CONTEXT_WINDOW
 
 logger = logging.getLogger(__name__)
 
 
 # ── Enums ─────────────────────────────────────────────────────────
-
-class GuardPhase(Enum):
-    """Operational mode of the guard."""
-    PASSIVE = "passive"
-    ACTIVE = "active"
-
 
 class EscalationLevel(Enum):
     """Both the internal state and the return value from check().
@@ -98,21 +81,6 @@ class ToolRecord:
 
 
 # ── Constants ─────────────────────────────────────────────────────
-
-_CONTEXT_ACTIVATION_PCT = 85
-"""Context usage % threshold that gates loop detection in ACTIVE phase."""
-
-_OVERLAP_THRESHOLD = 0.60
-"""Fraction of post-compaction calls matching baseline to trigger loop detection."""
-
-_MIN_POST_COMPACTION_CALLS = 5
-"""Minimum post-compaction calls before set-overlap detection activates."""
-
-_SINGLE_TOOL_REPEAT_LIMIT = 5
-"""A single call identity (tool, input hash and, once it arrived, result) repeated this many times → loop."""
-
-_COMPACTION_DROP_THRESHOLD = 30
-"""Context % drop between consecutive updates that triggers heuristic compaction detection."""
 
 _STALL_WINDOW: int = 20
 """Sliding window size for diversity-based stall detection."""
@@ -215,7 +183,6 @@ _ESCALATION_ORDER = [
 class CompactionGuard:
     """Per-session compaction amnesia loop guard.
 
-    Two-phase design: PASSIVE (no interference) → ACTIVE (after compaction).
     Graduated escalation: MONITORING → SOFT_WARN → HARD_WARN → KILL.
 
     Thread-safety: NOT thread-safe. SessionUnit methods are already
@@ -225,34 +192,13 @@ class CompactionGuard:
     # ── Init & Properties ────────────────────────────────────────
 
     def __init__(self) -> None:
-        # Loop detections already logged this turn (_log_detection_once)
-        self._logged_detections: set = set()
-        # Phase
-        self._phase: GuardPhase = GuardPhase.PASSIVE
-
         # Escalation
         self._escalation: EscalationLevel = EscalationLevel.MONITORING
-
-        # Context tracking
-        self._context_pct: float = 0.0
-        self._context_tokens: int = 0
-        self._prev_context_pct: float = 0.0  # For heuristic compaction detection
-        self._context_window: int = DEFAULT_CONTEXT_WINDOW
-
-        # Tool tracking — sets and sequences
-        self._pre_compaction_set: set[tuple[str, str]] = set()
-        # (tool, input hash) of every pre-compaction call, and of those whose result had
-        # not arrived at compaction; rebuilt only when _pre_compaction_set is replaced
-        self._pre_index_of: set | None = None
-        self._pre_bases: set[tuple[str, str]] = set()
-        self._pre_bare: set[tuple[str, str]] = set()
-        self._rolling_baseline_set: set[tuple[str, str]] = set()
-        self._post_compaction_sequence: list[tuple[str, str]] = []
 
         # Full records for work summary (all phases)
         self._tool_records: list[ToolRecord] = []
 
-        # Cached pattern description from last _detect_loop() call
+        # Description of the last detection (Layer 0 / 1)
         self._last_pattern_desc: str = ""
 
         # Diversity-based stall detection — sliding window of recent calls
@@ -263,35 +209,19 @@ class CompactionGuard:
         self._consec_count: int = 0
 
         # Calls awaiting their result, by tool_use_id: (tool, input hash), and the ids
-        # of the entries of _recent_calls / _post_compaction_sequence (same order)
+        # of the entries of _recent_calls (same order)
         self._pending: dict[str, tuple[str, str]] = {}
         self._recent_ids: list[Optional[str]] = []
-        self._post_ids: list[Optional[str]] = []
 
         # Grace period — pause between escalation levels
         self._grace_calls_remaining: int = 0
-
-    @property
-    def phase(self) -> GuardPhase:
-        """Current guard phase (PASSIVE or ACTIVE)."""
-        return self._phase
 
     @property
     def escalation(self) -> EscalationLevel:
         """Current escalation level."""
         return self._escalation
 
-    @property
-    def context_pct(self) -> float:
-        """Current context usage percentage."""
-        return self._context_pct
-
     # ── Static helpers ──────────────────────────────────────────
-
-    @staticmethod
-    def _classify_tool(tool_name: str) -> str:
-        """Return 'read_only' if tool is in _READ_ONLY_TOOLS, else 'write_execute'."""
-        return "read_only" if tool_name in _READ_ONLY_TOOLS else "write_execute"
 
     @staticmethod
     def _get_consec_thresholds(tool_name: str) -> tuple[int, int, int]:
@@ -391,18 +321,6 @@ class CompactionGuard:
                 raw = str(tool_input)
         return hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()[:12]
 
-    def _compute_activation_pct(self, window: int) -> float:
-        """Compute context activation threshold scaled to window size.
-
-        Linear interpolation: 200K → 85%, 1M → 40%.
-        For windows ≤ 200K, returns 85.0 (original behavior).
-        For windows > 1M, clamps at 40.0.
-        """
-        if window <= 200_000:
-            return 85.0
-        ratio = min((window - 200_000) / 800_000, 1.0)
-        return 85.0 - (ratio * 45.0)
-
     # ── record_tool_call() ───────────────────────────────────────
 
     def record_tool_call(
@@ -437,13 +355,6 @@ class CompactionGuard:
             )
 
             pair = (tool_name, input_hash)
-
-            # Append to post-compaction sequence (used for loop detection)
-            self._post_compaction_sequence.append(pair)
-            self._post_ids.append(tool_use_id)
-
-            # Add to rolling baseline set (used for heuristic compaction detection)
-            self._rolling_baseline_set.add(pair)
 
             # Append full record for work summary
             self._tool_records.append(record)
@@ -512,189 +423,12 @@ class CompactionGuard:
             if pair is None:
                 return
             keyed = (pair[0], f"{pair[1]}:{self._fingerprint(content, bool(is_error))}")
-            for ids, calls in ((self._recent_ids, self._recent_calls),
-                               (self._post_ids, self._post_compaction_sequence)):
-                for i in range(len(ids) - 1, -1, -1):
-                    if ids[i] == tool_use_id:
-                        calls[i] = keyed
-                        break
-            if not any(p == pair for p in self._pending.values()):
-                self._rolling_baseline_set.discard(pair)
-            self._rolling_baseline_set.add(keyed)
+            for i in range(len(self._recent_ids) - 1, -1, -1):
+                if self._recent_ids[i] == tool_use_id:
+                    self._recent_calls[i] = keyed
+                    break
         except Exception:
             logger.exception("compaction_guard.record_tool_result failed")
-
-    # ── update_context_usage() ───────────────────────────────────
-
-    def update_context_usage(
-        self,
-        input_tokens: int,
-        model: Optional[str] = None,
-    ) -> None:
-        """Update context usage from SDK usage data.
-
-        Computes context_pct, detects heuristic compaction (≥30pt drop),
-        and auto-calls activate() if a drop is detected.
-
-        Called after each ResultMessage with usage metrics.
-        """
-        try:
-            if input_tokens <= 0:
-                return
-
-            try:
-                from .prompt_builder import PromptBuilder
-                window = PromptBuilder.get_model_context_window(model)
-            except Exception:
-                window = DEFAULT_CONTEXT_WINDOW  # Safe fallback
-
-            self._context_window = window
-            new_pct = (input_tokens / window) * 100 if window > 0 else 0.0
-            self._context_tokens = input_tokens
-            self._context_pct = new_pct
-
-            # Snapshot rolling baseline BEFORE checking for drop
-            pre_drop_snapshot = set(self._rolling_baseline_set)
-
-            # Heuristic compaction detection: ≥30pt drop
-            if (
-                self._prev_context_pct - new_pct
-                >= _COMPACTION_DROP_THRESHOLD
-            ):
-                logger.info(
-                    "compaction_guard.heuristic_compaction_detected "
-                    "prev_pct=%.1f new_pct=%.1f drop=%.1f",
-                    self._prev_context_pct,
-                    new_pct,
-                    self._prev_context_pct - new_pct,
-                )
-                # Use the pre-drop snapshot as the baseline
-                self._rolling_baseline_set = pre_drop_snapshot
-                self.activate()
-
-            # Update prev after detection check
-            self._prev_context_pct = new_pct
-
-        except Exception:
-            logger.exception("compaction_guard.update_context_usage failed")
-
-    # ── activate() ───────────────────────────────────────────────
-
-    def activate(self) -> None:
-        """Transition PASSIVE → ACTIVE. Snapshot pre-compaction baseline.
-
-        No-op if already ACTIVE (idempotent). Copies _rolling_baseline_set
-        to _pre_compaction_set and clears _post_compaction_sequence.
-        """
-        try:
-            if self._phase == GuardPhase.ACTIVE:
-                logger.debug("compaction_guard.activate called but already ACTIVE")
-                return
-
-            self._phase = GuardPhase.ACTIVE
-            self._pre_compaction_set = set(self._rolling_baseline_set)
-            self._post_compaction_sequence = []
-            self._post_ids = []
-
-            logger.info(
-                "compaction_guard.activated baseline_size=%d context_pct=%.1f",
-                len(self._pre_compaction_set),
-                self._context_pct,
-            )
-        except Exception:
-            logger.exception("compaction_guard.activate failed")
-
-    # ── _detect_loop() ───────────────────────────────────────────
-
-    def _log_detection_once(self, key, msg: str, *args) -> None:
-        """Log a loop detection the first time *key* is seen: _detect_loop runs on
-        every later call and re-detects the same pattern (388 identical lines by
-        2026-10-21)."""
-        seen = self._logged_detections
-        if key in seen:
-            return
-        seen.add(key)
-        logger.warning(msg, *args)
-
-    @staticmethod
-    def _resolved(seq: list[tuple[str, str]]) -> list[tuple[str, str]]:
-        """*seq* with each call still awaiting its result read as the latest earlier
-        call of the same tool and input whose result arrived (as ``_streak`` does), so
-        the call in flight is not a different call from the ones it repeats."""
-        latest: dict[tuple[str, str], tuple[str, str]] = {}
-        out: list[tuple[str, str]] = []
-        for tool, h in seq:
-            base, sep, _fp = h.partition(":")
-            if sep:
-                latest[(tool, base)] = (tool, h)
-                out.append((tool, h))
-            else:
-                out.append(latest.get((tool, base), (tool, h)))
-        return out
-
-    def _pre_index(self) -> tuple[set, set]:
-        """The bases of the pre-compaction set, and its entries without a result."""
-        if self._pre_index_of is not self._pre_compaction_set:
-            self._pre_index_of = self._pre_compaction_set
-            self._pre_bases = {(t, h.partition(":")[0]) for t, h in self._pre_compaction_set}
-            self._pre_bare = {(t, h) for t, h in self._pre_compaction_set if ":" not in h}
-        return self._pre_bases, self._pre_bare
-
-    def _detect_loop(self) -> bool:
-        """Detect loop via set-overlap and single-tool repetition.
-
-        Returns True if a loop pattern is detected. Caches the detection
-        reason in ``_last_pattern_desc`` for ``_build_pattern_description()``.
-        """
-        seq = self._resolved(self._post_compaction_sequence)
-        total = len(seq)
-        self._last_pattern_desc = ""
-
-        # Set-overlap detection. When either side of a match has no result (a call still
-        # waiting after compaction, or one still waiting when compaction came), the two
-        # overlap by tool and input alone.
-        if total >= _MIN_POST_COMPACTION_CALLS:
-            pre_bases, pre_bare = self._pre_index()
-            overlap_count = sum(
-                1 for pair in seq
-                if pair in self._pre_compaction_set
-                or (":" not in pair[1] and pair in pre_bases)
-                or (pair[0], pair[1].partition(":")[0]) in pre_bare
-            )
-            if overlap_count / total > _OVERLAP_THRESHOLD:
-                self._log_detection_once("set_overlap",
-                    "compaction_guard.loop_detected set_overlap "
-                    "overlap=%d total=%d pct=%.1f%%",
-                    overlap_count,
-                    total,
-                    (overlap_count / total) * 100,
-                )
-                self._last_pattern_desc = (
-                    f"{overlap_count * 100 // total}% of post-compaction "
-                    f"tool calls match pre-compaction baseline "
-                    f"({overlap_count}/{total} calls)"
-                )
-                return True
-
-        # Single-tool repetition detection
-        if seq:
-            counter = Counter(seq)
-            most_common_pair, most_common_count = counter.most_common(1)[0]
-            if most_common_count >= _SINGLE_TOOL_REPEAT_LIMIT:
-                self._log_detection_once((most_common_pair, "single"),
-                    "compaction_guard.loop_detected single_tool_repeat "
-                    "tool=%s hash=%s count=%d",
-                    most_common_pair[0],
-                    most_common_pair[1],
-                    most_common_count,
-                )
-                self._last_pattern_desc = (
-                    f"Tool {most_common_pair[0]} called {most_common_count} times "
-                    f"with identical input and result"
-                )
-                return True
-
-        return False
 
     # ── _is_stalled() ────────────────────────────────────────────
 
@@ -739,8 +473,7 @@ class CompactionGuard:
     def _is_consecutive_repeat(self) -> EscalationLevel:
         """Detect consecutive identical tool calls — the low-context loop killer.
 
-        Unlike diversity stall (needs 20+ calls) and set-overlap (needs
-        compaction + high context), this fires on just 3 consecutive
+        Unlike diversity stall (needs 20+ calls), this fires on just 3 consecutive
         identical calls for write/execute tools. Designed for the pytest
         dead-loop pattern where the agent re-runs the same command 6-8
         times at <10% context.
@@ -775,26 +508,17 @@ class CompactionGuard:
 
         Detection strategy (priority order):
 
-        0. Consecutive identical calls (all phases, no minimum window):
+        0. Consecutive identical calls (no minimum window):
            - 3 consecutive identical calls (tool, input and, once it arrived,
              result) → SOFT_WARN
            - 5 consecutive → HARD_WARN
            - 7 consecutive → KILL
            Catches small loops (6-8 calls) at low context, no compaction needed.
 
-        1. Diversity-based stall (all phases):
+        1. Diversity-based stall:
            - 20 calls with <30% diversity (< 6 unique) → SOFT_WARN
-           - 40 calls with <30% diversity (< 12 unique) → HARD_WARN
-           - PASSIVE phase caps at HARD_WARN (no KILL without compaction evidence)
-
-        2. Context threshold + loop detection (ACTIVE only):
-           - Set-overlap >60% matching baseline → SOFT_WARN
-           - Single-tool repetition ≥5 (same tool, input and result) → SOFT_WARN
-           - Capped at SOFT_WARN: post-compaction re-reads are expected, so
-             this layer never interrupts the self-continuing turn
-
-        The dynamic threshold scales with context window size:
-        200K → 85%, 1M → 40% (via _compute_activation_pct).
+           - 40 calls with <30% diversity (< 12 unique) → HARD_WARN (it never
+             reaches KILL)
 
         Wraps in try/except — on error, returns MONITORING. Guard must
         never block streaming.
@@ -809,7 +533,7 @@ class CompactionGuard:
                 self._grace_calls_remaining -= 1
                 return self._escalation  # Hold at current level
 
-            # ── Layer 0: Consecutive identical call detection (all phases) ──
+            # ── Layer 0: Consecutive identical call detection ──
             consec_level = self._is_consecutive_repeat()
             if consec_level != EscalationLevel.MONITORING:
                 consec_idx = _ESCALATION_ORDER.index(consec_level)
@@ -831,7 +555,7 @@ class CompactionGuard:
                     )
                     return consec_level
 
-            # ── Layer 1: Diversity-based stall detection (all phases) ──
+            # ── Layer 1: Diversity-based stall detection ──
             stalled, window_sz, unique_ct, total_calls = self._is_stalled()
             if stalled:
                 if self._is_hard_stalled():
@@ -875,42 +599,6 @@ class CompactionGuard:
                             f"agent may be repeating operations"
                         )
                         return new_level
-
-            # ── PASSIVE phase: diversity stall is the only detector ────
-            if self._phase == GuardPhase.PASSIVE:
-                return EscalationLevel.MONITORING
-
-            # ── ACTIVE phase: context threshold + loop detection ───────
-            activation_pct = self._compute_activation_pct(self._context_window)
-            if self._context_pct < activation_pct:
-                return EscalationLevel.MONITORING
-
-            # ACTIVE + ctx ≥ threshold: run loop detection
-            if self._detect_loop():
-                # WARN-ONLY after compaction (2026-10-17). Re-reading files and
-                # re-running checks after a compaction is EXPECTED — the summary
-                # dropped their detail — so baseline overlap is a weak loop signal.
-                # Escalating it to HARD_WARN/KILL made the orchestrator interrupt()
-                # the self-continuing turn, i.e. compaction stopped the work. This
-                # layer now caps at SOFT_WARN (a hint, never an interrupt). Real
-                # loops are still stopped by Layer 0 (identical consecutive calls)
-                # and Layer 1 (diversity stall), which run in every phase.
-                if self._escalation != EscalationLevel.MONITORING:
-                    # Already warned. Report only this layer's capped signal —
-                    # returning a stored Layer 0/1 HARD_WARN from here would let
-                    # overlap alone re-trigger an interrupt on every later call.
-                    return EscalationLevel.SOFT_WARN
-                new_level = EscalationLevel.SOFT_WARN
-
-                logger.warning(
-                    "compaction_guard.escalation old=%s new=%s context_pct=%.1f",
-                    self._escalation.value,
-                    new_level.value,
-                    self._context_pct,
-                )
-                self._escalation = new_level
-                self._grace_calls_remaining = _GRACE_WINDOW
-                return new_level
 
             # No loop detected
             return EscalationLevel.MONITORING
@@ -983,7 +671,7 @@ class CompactionGuard:
 
         Returns None for MONITORING (caller skips). For SOFT_WARN,
         HARD_WARN, KILL: returns dict with type="compaction_guard",
-        subtype, context_pct, message, and pattern_description.
+        subtype, message, and pattern_description.
         """
         try:
             if level == EscalationLevel.MONITORING:
@@ -994,23 +682,21 @@ class CompactionGuard:
 
             messages = {
                 EscalationLevel.SOFT_WARN: (
-                    f"⚠️ Loop pattern detected at {self._context_pct:.0f}% context. "
-                    f"Review completed work before continuing."
+                    "⚠️ Loop pattern detected. Review completed work before continuing."
                 ),
                 EscalationLevel.HARD_WARN: (
-                    f"🛑 Loop pattern persists at {self._context_pct:.0f}% context. "
-                    f"Summarize your work and stop — do not start new tool calls."
+                    "🛑 Loop pattern persists. "
+                    "Summarize your work and stop — do not start new tool calls."
                 ),
                 EscalationLevel.KILL: (
-                    f"❌ Amnesia loop confirmed at {self._context_pct:.0f}% context. "
-                    f"Session will be interrupted to prevent further resource waste."
+                    "❌ Loop confirmed. "
+                    "Session will be interrupted to prevent further resource waste."
                 ),
             }
 
             return {
                 "type": "compaction_guard",
                 "subtype": level.value,
-                "context_pct": round(self._context_pct, 1),
                 "message": messages.get(level, "Guard event"),
                 "pattern_description": pattern_desc,
             }
@@ -1020,7 +706,7 @@ class CompactionGuard:
             return None
 
     def _build_pattern_description(self) -> str:
-        """Return the cached pattern description from the last _detect_loop() call."""
+        """Return the description of the last detection."""
         return self._last_pattern_desc
 
     # ── reset() and reset_all() ──────────────────────────────────
@@ -1028,44 +714,30 @@ class CompactionGuard:
     def reset(self) -> None:
         """Reset per-turn tracking for a new user message.
 
-        Clears post-compaction sequence and grace counter but preserves
-        escalation level, phase, pre-compaction baseline, context_pct,
-        and tool_records.
+        Clears the pattern description and grace counter but preserves
+        escalation level and tool_records.
         """
         try:
-            self._post_compaction_sequence = []
-            self._post_ids = []
             self._last_pattern_desc = ""
             self._grace_calls_remaining = 0
-            self._logged_detections = set()
         except Exception:
             logger.exception("compaction_guard.reset failed")
 
     def reset_all(self) -> None:
-        """Full reset (subprocess respawn): back to PASSIVE, clear everything.
+        """Full reset (subprocess respawn): clear everything.
 
-        Resets phase to PASSIVE, escalation to MONITORING, context to zero,
-        and clears all tracking collections including grace state.
+        Resets escalation to MONITORING and clears all tracking collections
+        including grace state.
         """
         try:
-            self._phase = GuardPhase.PASSIVE
             self._escalation = EscalationLevel.MONITORING
-            self._context_pct = 0.0
-            self._context_tokens = 0
-            self._prev_context_pct = 0.0
-            self._pre_compaction_set = set()
-            self._rolling_baseline_set = set()
-            self._post_compaction_sequence = []
             self._tool_records = []
             self._recent_calls = []
-            self._context_window = DEFAULT_CONTEXT_WINDOW
             self._last_pair = None
             self._consec_count = 0
             self._pending = {}
             self._recent_ids = []
-            self._post_ids = []
             self._grace_calls_remaining = 0
-            self._logged_detections = set()
         except Exception:
             logger.exception("compaction_guard.reset_all failed")
 

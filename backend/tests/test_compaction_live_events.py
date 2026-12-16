@@ -9,8 +9,7 @@ What is tested:
       * status=compacting       → ``context_compacting`` phase=started (live)
       * compact_result != success → ``context_compacting`` phase=failed
       * compact_boundary        → ``context_compacted`` with pre/post sizes,
-        clears the PreCompact flag (no duplicate turn-end notice) and activates
-        the CompactionGuard on the real signal.
+        clears the PreCompact flag (no duplicate turn-end notice).
 
 Methodology:
     - Unit: ``StreamingOrchestrator._compaction_events`` on a real SessionUnit.
@@ -27,7 +26,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from claude_agent_sdk import SystemMessage
 
-from core.compaction_guard import GuardPhase
 from core.prompt_builder import PromptBuilder
 from core.session_unit import SessionState, SessionUnit
 from core.streaming_orchestrator import StreamingOrchestrator
@@ -79,7 +77,6 @@ class TestCompactionEvents:
         # turn-end fallback must not repeat it; post_compact_injection's flag untouched
         assert unit._hook_session_context["_compact_notice_pending"] is False
         assert unit._hook_session_context["_compacted"] is True
-        assert unit._compaction_guard.phase == GuardPhase.ACTIVE
 
     def test_turn_end_fallback_silent_after_live_notice(self):
         unit = _unit()

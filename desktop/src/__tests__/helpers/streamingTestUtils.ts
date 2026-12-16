@@ -81,7 +81,6 @@ export function initTestTab(tabId: string, initialMessages?: Message[]): void {
     reconnectionAttempt: 0,
     hasReceivedData: false,
     attachments: [],
-    compactionGuard: null,
     streamState: { ...INITIAL_STATE },
   });
   testActiveTabIdRef.current = tabId;

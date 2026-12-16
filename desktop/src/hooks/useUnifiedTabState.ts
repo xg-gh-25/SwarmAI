@@ -24,7 +24,7 @@
 
 import i18next from 'i18next';
 import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
-import type { Message, UnifiedAttachment, SystemPromptMetadata, CompactionGuardEvent, TurnPhase, SessionActivity } from '../types/index';
+import type { Message, UnifiedAttachment, SystemPromptMetadata, TurnPhase, SessionActivity } from '../types/index';
 import type { PendingQuestion, OpenTab } from '../pages/chat/types';
 import type { ContextWarning } from './useChatStreamingLifecycle';
 import { INITIAL_STATE, type StreamingState } from './streaming-machine';
@@ -181,8 +181,6 @@ export interface UnifiedTab {
   /** The session (`''` = none yet) whose current critical-context episode
    *  already raised this tab's in-tab notice; cleared when the tab leaves
    *  critical. A different session starts a new episode. */
-  /** Per-tab compaction guard event from backend (null = no active guard event). */
-  compactionGuard: CompactionGuardEvent | null;
   /** Per-tab system prompt metadata delivered via SSE (null = not yet received). */
   promptMetadata: SystemPromptMetadata | null;
   /** Per-tab expanded/compact mode for ChatInput (runtime-only, NOT serialized). */
@@ -450,7 +448,6 @@ function createDefaultTab(agentId: string): UnifiedTab {
     streamGen: 0,
     status: 'idle',
     contextWarning: null,
-    compactionGuard: null,
     promptMetadata: null,
     isReconnecting: false,
     isResuming: false,
@@ -501,7 +498,6 @@ function hydrateTab(s: PersistedTab): UnifiedTab {
     streamGen: 0,
     status: 'idle',
     contextWarning: null,
-    compactionGuard: null,
     promptMetadata: null,
     isReconnecting: false,
     isResuming: false,
@@ -850,7 +846,6 @@ export function useUnifiedTabState(
         streamGen: 0,
         status: 'idle',
         contextWarning: null,
-        compactionGuard: null,
         promptMetadata: null,
         attachments: [],
         streamState: { ...INITIAL_STATE },

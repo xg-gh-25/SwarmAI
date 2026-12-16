@@ -47,7 +47,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Optional
 
-from .compaction_guard import EscalationLevel
 from .process_compat import is_windows, kill_pid, probe_pid
 from .retry_manager import RetryManager
 from .turn_notice import turn_notice_event
@@ -3830,20 +3829,6 @@ class SessionUnit:
                     self.session_id, exc,
                 )
 
-            # Feed context usage to compaction guard
-            try:
-                self._compaction_guard.update_context_usage(
-                    input_tokens, self._model_name
-                )
-                level = self._compaction_guard.check()
-                if level != EscalationLevel.MONITORING:
-                    guard_evt = self._compaction_guard.build_guard_event(level)
-                    if guard_evt:
-                        events.append(guard_evt)
-            except Exception:
-                logger.debug("_emit_post_stream_metadata: suppressed exception on a fail-safe path", exc_info=True)
-                pass  # Never block on guard failure
-
         # Compaction visibility notice (CLI-native autocompact — approach A).
         # The PreCompact hook (hook_builder._pre_compact_hook) sets an INDEPENDENT
         # flag `_compact_notice_pending` on this same session_context dict when the
@@ -5277,8 +5262,6 @@ class SessionUnit:
                 if getattr(self, "_injected_turns", None):
                     self._emit_cli_event("injected")
             self.last_used = awake_time()
-            # Transition guard to ACTIVE — post-compaction loop detection enabled
-            self._compaction_guard.activate()
             return {"success": True, "message": "Session compacted"}
         except Exception as exc:
             # Denoise (dead→streaming race family): compact() drains the SAME

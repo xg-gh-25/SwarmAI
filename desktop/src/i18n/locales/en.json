@@ -5626,7 +5626,6 @@
       "waitingApproval": "Swarm is waiting for your approval: {{tool}}.",
       "recoveryStopped": "Automatic recovery for this session has stopped. Start a fresh session to continue.",
       "startFresh": "Start fresh session",
-      "guardEvent": "Guard event",
       "connectionDropped": "The connection to this reply dropped. If it finished, it appears here within about 15s; if not, send your message again."
     },
     "backendIssue": {

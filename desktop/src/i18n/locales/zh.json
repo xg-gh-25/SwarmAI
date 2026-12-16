@@ -5626,7 +5626,6 @@
       "waitingApproval": "Swarm 正在等待你批准：{{tool}}。",
       "recoveryStopped": "这个会话的自动恢复已停止。请开启一个新会话继续。",
       "startFresh": "开启新会话",
-      "guardEvent": "防护事件",
       "connectionDropped": "这条回复的连接已断开。如果它已完成，约 15 秒内会显示在这里；如果没有，请重新发送你的消息。"
     },
     "backendIssue": {

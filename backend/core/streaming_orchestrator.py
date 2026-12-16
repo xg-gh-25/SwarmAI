@@ -1056,10 +1056,6 @@ class StreamingOrchestrator:
             ctx = getattr(parent, "_hook_session_context", None)
             if isinstance(ctx, dict):
                 ctx["_compact_notice_pending"] = False
-            try:
-                parent._compaction_guard.activate()
-            except Exception:  # noqa: BLE001 — visibility must never break the stream
-                logger.debug("compaction_guard.activate failed", exc_info=True)
             evt = PromptBuilder.build_compact_boundary_notice(md)
             # The compaction record (id, sizes, the PostCompact summary): the
             # frontend's divider + summary card, persisted by the read loop.

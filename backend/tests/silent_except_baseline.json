@@ -6,7 +6,7 @@
   "core/code_intel/clustering.py": 1,
   "core/code_intel/freshness.py": 1,
   "core/code_intel/graph_store.py": 4,
-  "core/compaction_guard.py": 3,
+  "core/compaction_guard.py": 2,
   "core/context_injector.py": 4,
   "core/ddd_bindings.py": 2,
   "core/escalation.py": 1,

@@ -244,10 +244,7 @@ async def test_interrupt_does_not_acquire_client_io():
 
 
 class _StubGuard:
-    """Minimal CompactionGuard stand-in for compact()'s work_summary/activate."""
+    """Minimal CompactionGuard stand-in for compact()'s work_summary."""
 
     def work_summary(self):
         return ""
-
-    def activate(self):
-        pass

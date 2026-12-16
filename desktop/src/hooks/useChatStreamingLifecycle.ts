@@ -49,7 +49,6 @@ import type {
   StreamEvent,
   SubAgentProgress,
   SystemPromptMetadata,
-  CompactionGuardEvent,
   PendingPermission,
   StreamingStateEntry,
   SessionActivity,
@@ -807,12 +806,6 @@ export interface ChatStreamingLifecycle {
   /** Set the prompt metadata display mirror (used by tab switch restore). */
   setPromptMetadata: React.Dispatch<React.SetStateAction<SystemPromptMetadata | null>>;
 
-  // Compaction guard (delivered via SSE compaction_guard event)
-  /** Non-null when the backend emits a compaction_guard SSE event (soft_warn, hard_warn, kill). */
-  compactionGuard: CompactionGuardEvent | null;
-  /** Set the compaction guard display mirror (used by tab switch restore). */
-  setCompactionGuard: React.Dispatch<React.SetStateAction<CompactionGuardEvent | null>>;
-
   // (Compaction notice has no hook-level state — it is appended as a persistent
   //  system message to the per-tab MessageStore at the event site; no React slot.)
 
@@ -1414,9 +1407,6 @@ export function useChatStreamingLifecycle(
 
   // --- System prompt metadata (delivered via SSE, same pipeline as contextWarning) ---
   const [promptMetadata, setPromptMetadata] = useState<SystemPromptMetadata | null>(null);
-
-  // --- Compaction guard (delivered via SSE compaction_guard event) ---
-  const [compactionGuard, setCompactionGuard] = useState<CompactionGuardEvent | null>(null);
 
   // Compaction notice is appended as a system message at the event site (see the
   // context_compacted branch) — no React-state slot, so none is declared here.
@@ -3581,44 +3571,14 @@ export function useChatStreamingLifecycle(
         else if (event.type === 'context_warning' && event.level) {
           applyContextUsage(capturedTabId, snapshotFromEvent(event));
         }
-        // Compaction guard — backend emits when the guard escalates
-        // (soft_warn, hard_warn, kill). Same display mirror pattern as context_warning:
-        // write to tabMapRef, mirror to React state only for the active tab.
+        // Compaction guard — HARD_WARN and KILL make the backend interrupt() the
+        // turn, which ends the stream: clear its streaming state now so the tab
+        // doesn't show "Running" forever. setLocalSending(false) is the atomic
+        // primitive (flag + Set + re-render): a direct flag mutation on a
+        // background tab triggers no re-render. SOFT_WARN needs nothing here.
         else if (event.type === 'compaction_guard') {
-          const subtype = event.subtype as 'soft_warn' | 'hard_warn' | 'kill' | undefined;
-          // Ignore unknown subtypes gracefully (don't crash the stream handler)
-          if (subtype === 'soft_warn' || subtype === 'hard_warn' || subtype === 'kill') {
-            // SSE event uses snake_case (context_pct, pattern_description)
-            // but CompactionGuardEvent uses camelCase — convert inline.
-            const raw = event as unknown as Record<string, unknown>;
-            const guardEvent: CompactionGuardEvent = {
-              subtype,
-              contextPct: (raw.context_pct as number) ?? (event.contextPct as number) ?? 0,
-              message: event.message ?? i18next.t('ui.useChatStreamingLifecycle.guardEvent'),
-              patternDescription: (raw.pattern_description as string) ?? event.patternDescription,
-            };
-            const cgTab = capturedTabId
-              ? tabMapRef.current.get(capturedTabId)
-              : undefined;
-            if (cgTab) {
-              cgTab.compactionGuard = guardEvent;
-              // HARD_WARN and KILL trigger backend interrupt() which ends the
-              // stream.  Clear streaming state immediately so the tab doesn't
-              // show "Running" forever after the guard fires. Use the atomic
-              // setLocalSending(false) primitive (flag + Set + re-render) — a
-              // direct flag mutation on a background tab triggers no re-render
-              // so the spinner would stay frozen true (same root cause as the
-              // disconnect-timeout and SESSION_BUSY fixes).
-              if (subtype === 'hard_warn' || subtype === 'kill') {
-                setLocalSending(false, capturedTabId ?? undefined);
-              }
-            }
-            if (capturedTabId === null || capturedTabId === activeTabIdRef.current) {
-              setCompactionGuard(guardEvent);
-              if (subtype === 'hard_warn' || subtype === 'kill') {
-                setLocalSending(false, capturedTabId ?? undefined);
-              }
-            }
+          if (event.subtype === 'hard_warn' || event.subtype === 'kill') {
+            setLocalSending(false, capturedTabId ?? undefined);
           }
         }
         // System prompt metadata — backend emits after each turn alongside
@@ -4677,8 +4637,6 @@ export function useChatStreamingLifecycle(
     refreshContextUsage,
     promptMetadata,
     setPromptMetadata,
-    compactionGuard,
-    setCompactionGuard,
     isWaitingForBusy,
     cancelBusyWait,
   };

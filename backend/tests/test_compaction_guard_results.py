@@ -2,8 +2,8 @@
 
 Design: run_f8f6abd5 (DESIGN_SPEC A1). A recorded call's identity is (tool, input hash)
 until its result arrives, then (tool, input hash + normalized result fingerprint). Every
-layer that compares calls (consecutive repeat, diversity stall, set-overlap, single-tool
-repeat, the rolling baseline) compares that identity; thresholds are unchanged.
+layer that compares calls (consecutive repeat, diversity stall) compares that identity;
+thresholds are unchanged.
 
 Questions this answers:
   - seven identical resumable commands whose results show new progress: no escalation
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.compaction_guard import CompactionGuard, EscalationLevel, GuardPhase
+from core.compaction_guard import CompactionGuard, EscalationLevel
 
 CMD = {"command": "python -m scripts.expert_bench run --cases cases.jsonl --out results.jsonl"}
 
@@ -104,23 +104,6 @@ def test_stall_window_counts_new_results_as_distinct():
     assert stuck._is_stalled()[0] is True and stuck._is_hard_stalled() is True
 
 
-def test_set_overlap_and_single_repeat_use_results():
-    def guard(before: str, after) -> CompactionGuard:
-        g = CompactionGuard()
-        for i in range(6):
-            g.record_tool_call("Bash", CMD, tool_use_id=f"a{i}")
-            g.record_tool_result(f"a{i}", before)
-        g.activate()
-        for i in range(6):
-            g.record_tool_call("Bash", CMD, tool_use_id=f"b{i}")
-            g.record_tool_result(f"b{i}", after(i))
-        return g
-    moving = guard("before", lambda i: f"after {i}")
-    assert moving._phase == GuardPhase.ACTIVE and moving._detect_loop() is False
-    same = guard("before", lambda i: "before")
-    assert same._detect_loop() is True
-
-
 def test_sub_agent_results_are_ignored():
     g = CompactionGuard()
     for i in range(6):
@@ -140,20 +123,6 @@ def test_result_recording_errors_never_raise(monkeypatch):
     g.record_tool_result("t0", "x")          # logged, not raised
     assert g._recent_calls[-1] == ("Bash", CompactionGuard._hash_input(CMD))
     assert g.check() == EscalationLevel.MONITORING
-
-
-def test_heuristic_compaction_detection_is_unchanged():
-    from unittest.mock import patch
-    g = CompactionGuard()
-    g.record_tool_call("Bash", CMD, tool_use_id="t0")
-    g.record_tool_result("t0", "out")
-    with patch("core.prompt_builder.PromptBuilder.get_model_context_window", return_value=200_000):
-        g.update_context_usage(160_000, "model")
-        assert g._phase == GuardPhase.PASSIVE
-        g.update_context_usage(40_000, "model")      # a 60-point drop, as today
-    assert g._phase == GuardPhase.ACTIVE
-    assert ("Bash", CompactionGuard._hash_input(CMD) + ":" + CompactionGuard._fingerprint("out", False)) \
-        in g._pre_compaction_set
 
 
 def test_reset_all_forgets_pending_results():
@@ -209,17 +178,6 @@ def test_a_failing_pytest_rerun_still_reaches_kill_through_its_noise():
     assert levels[2] == EscalationLevel.SOFT_WARN
 
 
-def test_single_tool_repeat_fires_on_the_fifth_identical_call_as_before():
-    g = CompactionGuard()
-    g.activate()
-    for i in range(4):
-        g.record_tool_call("Read", {"file_path": "/x"}, tool_use_id=f"r{i}")
-        g.record_tool_result(f"r{i}", "same text")
-    assert g._detect_loop() is False
-    g.record_tool_call("Read", {"file_path": "/x"}, tool_use_id="r4")   # 5th, in flight
-    assert g._detect_loop() is True
-
-
 def test_a_large_progress_count_is_still_progress():
     # a 9+ digit count that is not a timestamp (rows, bytes, tokens) is progress
     g = CompactionGuard()
@@ -238,21 +196,6 @@ def test_ports_and_ipv6_addresses_are_noise():
     assert fp("FAILED at ts=1732087200123") == fp("FAILED at ts=1732087299000")
 
 
-def test_set_overlap_counts_a_call_in_flight_that_repeats_a_pre_compaction_call():
-    g = CompactionGuard()
-    for i in range(5):                      # before compaction: read f0..f4
-        g.record_tool_call("Read", {"file_path": f"/f{i}"}, tool_use_id=f"a{i}")
-        g.record_tool_result(f"a{i}", f"text {i}")
-    g.activate()
-    for i in range(3):                      # after: re-read f0..f2, same text
-        g.record_tool_call("Read", {"file_path": f"/f{i}"}, tool_use_id=f"b{i}")
-        g.record_tool_result(f"b{i}", f"text {i}")
-    g.record_tool_call("Read", {"file_path": "/new"}, tool_use_id="b3")
-    g.record_tool_result("b3", "new text")
-    g.record_tool_call("Read", {"file_path": "/f3"}, tool_use_id="b4")   # in flight
-    assert g._detect_loop() is True          # 4 of 5 overlap, as on the base
-
-
 def test_noise_rules_keep_counts_and_drop_seeds():
     fp = CompactionGuard._fingerprint
     # a random seed printed at the top of every run is noise
@@ -265,14 +208,3 @@ def test_noise_rules_keep_counts_and_drop_seeds():
     assert fp("arr[1]:5 done") != fp("arr[1]:6 done")
     # a labelled timestamp is still noise
     assert fp("FAILED time=1732087200.5") == fp("FAILED time=2032087299.7")
-
-
-def test_set_overlap_matches_a_pre_compaction_call_that_was_in_flight():
-    g = CompactionGuard()
-    for i in range(5):                      # in flight when compaction came
-        g.record_tool_call("Read", {"file_path": f"/f{i}"}, tool_use_id=f"a{i}")
-    g.activate()
-    for i in range(5):                      # the same reads after, with results
-        g.record_tool_call("Read", {"file_path": f"/f{i}"}, tool_use_id=f"b{i}")
-        g.record_tool_result(f"b{i}", f"text {i}")
-    assert g._detect_loop() is True          # 5 of 5 overlap, as on the base

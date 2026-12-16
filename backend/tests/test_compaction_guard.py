@@ -1,13 +1,11 @@
-"""Tests for CompactionGuard — Two-phase anti-loop protection.
+"""Tests for CompactionGuard — anti-loop protection.
 
-Tests the rewritten CompactionGuard with:
-- Two-phase architecture (PASSIVE → ACTIVE)
+Tests the CompactionGuard with:
 - Graduated escalation (MONITORING → SOFT_WARN → HARD_WARN → KILL)
-- Set-overlap and single-tool repetition loop detection
+- Consecutive-repeat and diversity-stall loop detection
 - Rich work summaries with input details
 - SSE event builders
 - Lifecycle (reset, reset_all)
-- Heuristic compaction detection (30pt context drop)
 
 Covers sub-tasks 1.1–1.10 of the compaction-guard-redesign spec.
 """
@@ -20,16 +18,10 @@ import pytest
 from core.compaction_guard import (
     CompactionGuard,
     EscalationLevel,
-    GuardPhase,
     ToolRecord,
-    _COMPACTION_DROP_THRESHOLD,
     _CONSEC_HARD,
     _CONSEC_KILL,
     _CONSEC_SOFT,
-    _CONTEXT_ACTIVATION_PCT,
-    _MIN_POST_COMPACTION_CALLS,
-    _OVERLAP_THRESHOLD,
-    _SINGLE_TOOL_REPEAT_LIMIT,
 )
 
 
@@ -38,10 +30,6 @@ from core.compaction_guard import (
 
 class TestEnumsAndConstants:
     """Sub-task 1.1: Verify enums, dataclass, and constants."""
-
-    def test_guard_phase_values(self):
-        assert GuardPhase.PASSIVE.value == "passive"
-        assert GuardPhase.ACTIVE.value == "active"
 
     def test_escalation_level_values(self):
         assert EscalationLevel.MONITORING.value == "monitoring"
@@ -60,13 +48,6 @@ class TestEnumsAndConstants:
         assert rec.input_detail == '{"command": "pytest"}'
         assert isinstance(rec.timestamp, float)
 
-    def test_constants_exist(self):
-        assert _CONTEXT_ACTIVATION_PCT == 85
-        assert _OVERLAP_THRESHOLD == 0.60
-        assert _MIN_POST_COMPACTION_CALLS == 5
-        assert _SINGLE_TOOL_REPEAT_LIMIT == 5
-        assert _COMPACTION_DROP_THRESHOLD == 30
-
 
 # ── 1.2: Init and Properties ────────────────────────────────────
 
@@ -74,23 +55,13 @@ class TestEnumsAndConstants:
 class TestInitAndProperties:
     """Sub-task 1.2: Verify __init__ state and properties."""
 
-    def test_initial_phase_is_passive(self):
-        guard = CompactionGuard()
-        assert guard.phase == GuardPhase.PASSIVE
-
     def test_initial_escalation_is_monitoring(self):
         guard = CompactionGuard()
         assert guard.escalation == EscalationLevel.MONITORING
 
-    def test_initial_context_pct_is_zero(self):
-        guard = CompactionGuard()
-        assert guard.context_pct == 0.0
-
     def test_initial_collections_empty(self):
         guard = CompactionGuard()
-        assert len(guard._pre_compaction_set) == 0
-        assert len(guard._rolling_baseline_set) == 0
-        assert len(guard._post_compaction_sequence) == 0
+        assert len(guard._recent_calls) == 0
         assert len(guard._tool_records) == 0
 
 
@@ -100,18 +71,13 @@ class TestInitAndProperties:
 class TestRecordToolCall:
     """Sub-task 1.3: Verify record_tool_call tracking."""
 
-    def test_appends_to_post_compaction_sequence(self):
+    def test_appends_to_recent_calls(self):
         guard = CompactionGuard()
         guard.record_tool_call("Bash", {"command": "pytest"})
-        assert len(guard._post_compaction_sequence) == 1
-        name, hash_ = guard._post_compaction_sequence[0]
+        assert len(guard._recent_calls) == 1
+        name, hash_ = guard._recent_calls[0]
         assert name == "Bash"
         assert isinstance(hash_, str)
-
-    def test_adds_to_rolling_baseline_set(self):
-        guard = CompactionGuard()
-        guard.record_tool_call("Read", {"file_path": "/a.py"})
-        assert len(guard._rolling_baseline_set) == 1
 
     def test_appends_tool_record(self):
         guard = CompactionGuard()
@@ -142,188 +108,9 @@ class TestRecordToolCall:
         guard = CompactionGuard()
         for _ in range(3):
             guard.record_tool_call("Bash", {"command": "pytest"})
-        # Sequence has 3 entries (duplicates allowed)
-        assert len(guard._post_compaction_sequence) == 3
-        # Set has 1 entry (deduped)
-        assert len(guard._rolling_baseline_set) == 1
-
-
-# ── 1.4: update_context_usage() ──────────────────────────────────
-
-
-class TestUpdateContextUsage:
-    """Sub-task 1.4: Context usage computation and heuristic detection."""
-
-    def test_computes_context_pct(self):
-        guard = CompactionGuard()
-        with patch(
-            "core.prompt_builder.PromptBuilder.get_model_context_window",
-            return_value=200_000,
-        ):
-            guard.update_context_usage(100_000, "claude-sonnet-4-20250514")
-        assert guard.context_pct == pytest.approx(50.0)
-
-    def test_unknown_model_fallback_200k(self):
-        guard = CompactionGuard()
-        # Force import failure to trigger 200K fallback
-        with patch(
-            "core.prompt_builder.PromptBuilder.get_model_context_window",
-            side_effect=Exception("unknown"),
-        ):
-            guard.update_context_usage(100_000, "unknown-model")
-        assert guard.context_pct == pytest.approx(50.0)
-
-    def test_zero_tokens_ignored(self):
-        guard = CompactionGuard()
-        guard.update_context_usage(0, "claude-sonnet-4-20250514")
-        assert guard.context_pct == 0.0
-
-    def test_negative_tokens_ignored(self):
-        guard = CompactionGuard()
-        guard.update_context_usage(-100, "claude-sonnet-4-20250514")
-        assert guard.context_pct == 0.0
-
-    def test_heuristic_compaction_detection_30pt_drop(self):
-        """≥30pt drop triggers PASSIVE → ACTIVE transition."""
-        guard = CompactionGuard()
-        with patch(
-            "core.prompt_builder.PromptBuilder.get_model_context_window",
-            return_value=200_000,
-        ):
-            # First call: 80%
-            guard.update_context_usage(160_000, "model")
-            assert guard.phase == GuardPhase.PASSIVE
-            # Second call: 40% (40pt drop ≥ 30)
-            guard.update_context_usage(80_000, "model")
-            assert guard.phase == GuardPhase.ACTIVE
-
-    def test_no_activation_on_small_drop(self):
-        """<30pt drop does NOT trigger activation."""
-        guard = CompactionGuard()
-        with patch(
-            "core.prompt_builder.PromptBuilder.get_model_context_window",
-            return_value=200_000,
-        ):
-            guard.update_context_usage(160_000, "model")  # 80%
-            guard.update_context_usage(120_000, "model")  # 60% (20pt drop)
-            assert guard.phase == GuardPhase.PASSIVE
-
-    def test_prev_context_pct_updated_after_check(self):
-        guard = CompactionGuard()
-        with patch(
-            "core.prompt_builder.PromptBuilder.get_model_context_window",
-            return_value=200_000,
-        ):
-            guard.update_context_usage(100_000, "model")
-        assert guard._prev_context_pct == pytest.approx(50.0)
-
-
-# ── 1.5: activate() ─────────────────────────────────────────────
-
-
-class TestActivate:
-    """Sub-task 1.5: PASSIVE → ACTIVE transition."""
-
-    def test_passive_to_active(self):
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.activate()
-        assert guard.phase == GuardPhase.ACTIVE
-
-    def test_snapshots_baseline(self):
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Read", {"file_path": "/a.py"})
-        guard.activate()
-        assert len(guard._pre_compaction_set) == 2
-
-    def test_clears_post_compaction_sequence(self):
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.activate()
-        assert len(guard._post_compaction_sequence) == 0
-
-    def test_idempotent_when_already_active(self):
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.activate()
-        baseline_size = len(guard._pre_compaction_set)
-        # Record more tools, then activate again
-        guard.record_tool_call("Read", {"file_path": "/b.py"})
-        guard.activate()  # Should be no-op
-        assert guard.phase == GuardPhase.ACTIVE
-        assert len(guard._pre_compaction_set) == baseline_size
-
-
-# ── 1.6: _detect_loop() ─────────────────────────────────────────
-
-
-class TestDetectLoop:
-    """Sub-task 1.6: Set-overlap and single-tool repetition detection."""
-
-    def test_set_overlap_triggers_above_60pct(self):
-        guard = CompactionGuard()
-        # Build baseline with 3 tools
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Read", {"file_path": "/a.py"})
-        guard.record_tool_call("Edit", {"file_path": "/a.py"})
-        guard.activate()
-        # Post-compaction: 4 of 5 match baseline (80% > 60%)
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Read", {"file_path": "/a.py"})
-        guard.record_tool_call("Edit", {"file_path": "/a.py"})
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Write", {"file_path": "/new.py"})
-        assert guard._detect_loop() is True
-
-    def test_set_overlap_no_trigger_below_60pct(self):
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.activate()
-        # Post-compaction: 2 of 5 match (40% < 60%)
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Read", {"file_path": "/new1.py"})
-        guard.record_tool_call("Read", {"file_path": "/new2.py"})
-        guard.record_tool_call("Read", {"file_path": "/new3.py"})
-        assert guard._detect_loop() is False
-
-    def test_set_overlap_requires_min_5_calls(self):
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.activate()
-        # Only 4 calls (< 5 minimum), all matching
-        for _ in range(4):
-            guard.record_tool_call("Bash", {"command": "pytest"})
-        assert guard._detect_loop() is False
-
-    def test_single_tool_repeat_triggers_at_5(self):
-        guard = CompactionGuard()
-        guard.activate()
-        for _ in range(5):
-            guard.record_tool_call("Bash", {"command": "pytest"})
-        assert guard._detect_loop() is True
-
-    def test_single_tool_repeat_below_5_no_trigger(self):
-        guard = CompactionGuard()
-        guard.activate()
-        for _ in range(4):
-            guard.record_tool_call("Bash", {"command": "pytest"})
-        assert guard._detect_loop() is False
-
-    def test_different_inputs_not_duplicates(self):
-        guard = CompactionGuard()
-        guard.activate()
-        for i in range(10):
-            guard.record_tool_call("Read", {"file_path": f"/file_{i}.py"})
-        # All different inputs — no single-tool repeat
-        # And no baseline overlap (baseline is empty after activate with no pre-tools)
-        assert guard._detect_loop() is False
-
-    def test_empty_sequence_no_loop(self):
-        guard = CompactionGuard()
-        guard.activate()
-        assert guard._detect_loop() is False
+        # The window has 3 entries (duplicates allowed), one identity
+        assert len(guard._recent_calls) == 3
+        assert len(set(guard._recent_calls)) == 1
 
 
 # ── 1.7: check() ────────────────────────────────────────────────
@@ -332,76 +119,26 @@ class TestDetectLoop:
 class TestCheck:
     """Sub-task 1.7: Graduated escalation logic."""
 
-    def test_passive_always_monitoring(self):
+    def test_one_call_is_monitoring(self):
         guard = CompactionGuard()
         guard.record_tool_call("Bash", {"command": "pytest"})
         assert guard.check() == EscalationLevel.MONITORING
 
-    def test_active_below_85_returns_monitoring(self):
-        """Context-gated detectors don't fire below threshold, even with overlap."""
+    def test_layer0_kills_a_real_loop(self):
+        """7 identical consecutive calls are a real loop and reach KILL."""
         guard = CompactionGuard()
-        # Build baseline with alternating calls (avoid consecutive trigger)
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Read", {"file_path": "/a.py"})
-        guard.activate()
-        guard._context_pct = 50.0
-        # Post-compaction: same baseline tools, interleaved (no consecutive)
-        for i in range(3):
-            guard.record_tool_call("Bash", {"command": "pytest"})
-            guard.record_tool_call("Read", {"file_path": "/a.py"})
-        assert guard.check() == EscalationLevel.MONITORING
-
-    def test_active_above_85_with_loop_escalates(self):
-        """Context-gated set-overlap fires above threshold."""
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Read", {"file_path": "/a.py"})
-        guard.activate()
-        guard._context_pct = 90.0
-        # Post-compaction: same baseline tools, interleaved, ≥5 calls
-        for i in range(3):
-            guard.record_tool_call("Bash", {"command": "pytest"})
-            guard.record_tool_call("Read", {"file_path": "/a.py"})
-        # 6 calls, all overlap baseline → set-overlap fires
-        assert guard.check() == EscalationLevel.SOFT_WARN
-
-    def test_post_compaction_overlap_caps_at_soft_warn(self):
-        """Set-overlap after compaction warns but never escalates to an
-        interrupt level (HARD_WARN/KILL make the orchestrator interrupt() the
-        self-continuing turn; post-compaction re-reads are expected)."""
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.record_tool_call("Read", {"file_path": "/a.py"})
-        guard.activate()
-        guard._context_pct = 90.0
-        for i in range(3):
-            guard.record_tool_call("Bash", {"command": "pytest"})
-            guard.record_tool_call("Read", {"file_path": "/a.py"})
-        # Repeated detections, well past several grace windows: stays SOFT_WARN.
-        for _ in range(20):
-            assert guard.check() == EscalationLevel.SOFT_WARN
-
-    def test_layer0_still_kills_a_real_loop_after_compaction(self):
-        """The cap is Layer-2 only: 7 identical consecutive calls are a real
-        loop in any phase and still reach KILL."""
-        guard = CompactionGuard()
-        guard.activate()
-        guard._context_pct = 90.0
         for _ in range(7):
             guard.record_tool_call("Bash", {"command": "pytest"})
         assert guard.check() == EscalationLevel.KILL
 
     def test_kill_stays_kill(self):
         guard = CompactionGuard()
-        guard._phase = GuardPhase.ACTIVE
         guard._escalation = EscalationLevel.KILL
         assert guard.check() == EscalationLevel.KILL
         assert guard.check() == EscalationLevel.KILL
 
     def test_no_loop_returns_monitoring(self):
         guard = CompactionGuard()
-        guard.activate()
-        guard._context_pct = 90.0
         # Only 2 calls — not enough for loop detection
         guard.record_tool_call("Bash", {"command": "pytest"})
         guard.record_tool_call("Read", {"file_path": "/a.py"})
@@ -410,10 +147,9 @@ class TestCheck:
     def test_check_exception_returns_monitoring(self):
         """check() must never raise — returns MONITORING on error."""
         guard = CompactionGuard()
-        guard._phase = GuardPhase.ACTIVE
-        guard._context_pct = 90.0
+        guard.record_tool_call("Bash", {"command": "pytest"})
         # Corrupt internal state to force exception
-        guard._post_compaction_sequence = None  # type: ignore
+        guard._recent_calls = None  # type: ignore
         assert guard.check() == EscalationLevel.MONITORING
 
 
@@ -497,18 +233,16 @@ class TestBuildGuardEvent:
 
     def test_soft_warn_event_structure(self):
         guard = CompactionGuard()
-        guard._context_pct = 87.5
         event = guard.build_guard_event(EscalationLevel.SOFT_WARN)
         assert event is not None
         assert event["type"] == "compaction_guard"
         assert event["subtype"] == "soft_warn"
-        assert event["context_pct"] == 87.5
+        assert "context_pct" not in event
         assert isinstance(event["message"], str)
         assert "pattern_description" in event
 
     def test_hard_warn_event_structure(self):
         guard = CompactionGuard()
-        guard._context_pct = 90.0
         event = guard.build_guard_event(EscalationLevel.HARD_WARN)
         assert event is not None
         assert event["type"] == "compaction_guard"
@@ -516,7 +250,6 @@ class TestBuildGuardEvent:
 
     def test_kill_event_structure(self):
         guard = CompactionGuard()
-        guard._context_pct = 95.0
         event = guard.build_guard_event(EscalationLevel.KILL)
         assert event is not None
         assert event["type"] == "compaction_guard"
@@ -525,26 +258,20 @@ class TestBuildGuardEvent:
 
     def test_event_messages_differ_by_level(self):
         guard = CompactionGuard()
-        guard._context_pct = 90.0
         soft = guard.build_guard_event(EscalationLevel.SOFT_WARN)
         hard = guard.build_guard_event(EscalationLevel.HARD_WARN)
         kill = guard.build_guard_event(EscalationLevel.KILL)
         assert soft["message"] != hard["message"]
         assert hard["message"] != kill["message"]
 
-    def test_pattern_description_with_overlap(self):
+    def test_pattern_description_of_a_detection(self):
         guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.activate()
-        for _ in range(5):
+        for _ in range(3):
             guard.record_tool_call("Bash", {"command": "pytest"})
-        guard._context_pct = 90.0
-        # Must call check() first to populate _last_pattern_desc via _detect_loop()
-        guard.check()
+        assert guard.check() == EscalationLevel.SOFT_WARN
         event = guard.build_guard_event(EscalationLevel.SOFT_WARN)
         assert event is not None
-        desc = event["pattern_description"]
-        assert "calls" in desc or "times" in desc
+        assert "times" in event["pattern_description"]
 
 
 # ── 1.10: reset() and reset_all() ───────────────────────────────
@@ -556,37 +283,15 @@ class TestResetLifecycle:
     def test_reset_preserves_escalation(self):
         """reset() preserves escalation level (bugfix: was incorrectly clearing it)."""
         guard = CompactionGuard()
-        guard._phase = GuardPhase.ACTIVE
         guard._escalation = EscalationLevel.HARD_WARN
         guard.reset()
         assert guard.escalation == EscalationLevel.HARD_WARN
 
-    def test_reset_clears_post_compaction_sequence(self):
+    def test_reset_clears_the_grace_counter(self):
         guard = CompactionGuard()
-        guard.activate()
-        guard.record_tool_call("Bash", {"command": "pytest"})
+        guard._grace_calls_remaining = 3
         guard.reset()
-        assert len(guard._post_compaction_sequence) == 0
-
-    def test_reset_preserves_phase(self):
-        guard = CompactionGuard()
-        guard.activate()
-        guard.reset()
-        assert guard.phase == GuardPhase.ACTIVE
-
-    def test_reset_preserves_baseline(self):
-        guard = CompactionGuard()
-        guard.record_tool_call("Bash", {"command": "pytest"})
-        guard.activate()
-        baseline_size = len(guard._pre_compaction_set)
-        guard.reset()
-        assert len(guard._pre_compaction_set) == baseline_size
-
-    def test_reset_preserves_context_pct(self):
-        guard = CompactionGuard()
-        guard._context_pct = 75.0
-        guard.reset()
-        assert guard.context_pct == 75.0
+        assert guard._grace_calls_remaining == 0
 
     def test_reset_preserves_tool_records(self):
         guard = CompactionGuard()
@@ -594,19 +299,13 @@ class TestResetLifecycle:
         guard.reset()
         assert len(guard._tool_records) == 1
 
-    def test_reset_all_restores_passive(self):
+    def test_reset_all_clears_everything(self):
         guard = CompactionGuard()
-        guard.activate()
-        guard._context_pct = 90.0
         guard._escalation = EscalationLevel.KILL
         guard.record_tool_call("Bash", {"command": "pytest"})
         guard.reset_all()
-        assert guard.phase == GuardPhase.PASSIVE
         assert guard.escalation == EscalationLevel.MONITORING
-        assert guard.context_pct == 0.0
-        assert len(guard._pre_compaction_set) == 0
-        assert len(guard._rolling_baseline_set) == 0
-        assert len(guard._post_compaction_sequence) == 0
+        assert len(guard._recent_calls) == 0
         assert len(guard._tool_records) == 0
 
 
@@ -720,11 +419,9 @@ class TestBashCommandNormalization:
         h2 = CompactionGuard._hash_input({"command": "python -m pytest tests/ -k session"})
         assert h1 != h2
 
-    def test_single_tool_repeat_catches_normalized_bash_loop(self):
+    def test_consecutive_repeat_catches_normalized_bash_loop(self):
         """Integration: 5 cosmetically different pytest runs trigger loop detection."""
         guard = CompactionGuard()
-        guard.activate()
-        guard._context_pct = 90.0
 
         # 5 different-looking but semantically identical pytest invocations
         variants = [
@@ -737,8 +434,9 @@ class TestBashCommandNormalization:
         for v in variants:
             guard.record_tool_call("Bash", v)
 
-        # All 5 normalize to the same hash → single-tool repeat ≥5 → loop
-        assert guard._detect_loop() is True
+        # All 5 normalize to the same hash → 5 consecutive identical calls
+        assert guard._consec_count == 5
+        assert guard.check() != EscalationLevel.MONITORING
 
     def test_pipe_in_middle_preserved(self):
         """Pipes that are part of the core command (not tail/head) are preserved."""
@@ -813,11 +511,9 @@ class TestConsecutiveRepeatDetection:
         guard.record_tool_call("Bash", {"command": "pytest"})
         assert guard.check() == EscalationLevel.MONITORING
 
-    def test_works_in_passive_phase_low_context(self):
-        """The whole point: fires at 8% context, PASSIVE phase."""
+    def test_works_without_a_compaction(self):
+        """The whole point: fires with no compaction at all."""
         guard = CompactionGuard()
-        assert guard.phase == GuardPhase.PASSIVE
-        guard._context_pct = 8.0  # 8% on a 1M window
         for _ in range(3):
             guard.record_tool_call("Bash", {"command": "pytest"})
         assert guard.check() == EscalationLevel.SOFT_WARN
@@ -872,7 +568,6 @@ class TestConsecutiveRepeatDetection:
         window first.
         """
         guard = CompactionGuard()
-        guard._context_pct = 8.0
         guard._context_window = 1_000_000
 
         # The exact sequence from the bug report (normalized to same hash)
@@ -903,26 +598,3 @@ class TestConsecutiveRepeatDetection:
         # But wait: call 6 is the last grace call (3→2→1→0 at calls 4,5,6)
         # So call 6 still returns SOFT_WARN (grace decrement)
         assert results[5] == EscalationLevel.SOFT_WARN
-        # Still PASSIVE phase the whole time
-        assert guard.phase == GuardPhase.PASSIVE
-
-
-def test_a_repeated_detection_is_logged_once_per_turn(caplog):
-    """2026-10-21: _detect_loop runs on every later call and re-logged the same
-    single_tool_repeat 388 times. Still detected every time; logged once."""
-    import logging
-    guard = CompactionGuard()
-    guard.activate()
-    with caplog.at_level(logging.WARNING, logger="core.compaction_guard"):
-        for _ in range(8):
-            guard.record_tool_call("Read", {"file_path": "/x/diff.patch"})
-            guard._detect_loop()
-        assert guard._detect_loop() is True
-        lines = [r for r in caplog.records if "loop_detected single_tool_repeat" in r.getMessage()]
-        assert len(lines) == 1
-        guard.reset()
-        for _ in range(5):
-            guard.record_tool_call("Read", {"file_path": "/x/diff.patch"})
-        guard._detect_loop()
-        lines = [r for r in caplog.records if "loop_detected single_tool_repeat" in r.getMessage()]
-        assert len(lines) == 2  # a new turn logs its own first detection
