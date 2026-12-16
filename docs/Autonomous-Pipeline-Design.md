@@ -65,8 +65,8 @@ Dual-mode pipeline (bounded tasks + open-ended goals) with shared decision front
 | Push-ready guarantee | 6-layer gate + convergence loop (max 3 iterations) |
 | Self-review blind spot elimination | Fresh-context adversarial sub-agents (zero builder bias) |
 | Failure mode safety | Always "escalate with gap report" — never "ship despite known issues" |
-| Cross-run learning | pipeline_intelligence.json + DDD cultivation + RP/OP pattern growth |
-| Structural error prevention | The runtime-pattern checklist (RP1-RP84, SSOT `REVIEW_PATTERNS.md`) + 8 operational invariants (OP1-OP8) |
+| Cross-run learning | pipeline_intelligence.json + DDD cultivation + RP pattern growth |
+| Structural error prevention | The runtime-pattern checklist (RP1-RP84, SSOT `REVIEW_PATTERNS.md`) |
 | Dual execution modes | Bounded tasks (linear) + open-ended goals (iterative) — same quality gates |
 | Background autonomy | Job System decouples pipeline from chat; runs overnight, notifies on completion |
 
@@ -239,7 +239,7 @@ Why gates and not just careful prompting: **carefulness doesn't scale, gates do.
 **Mechanics:**
 1. **Requirement Clarification (P0)** — Parse WHO/WHAT/WHY/WHEN; detect ambiguities
 2. **Self-Socratic Ambiguity Scan** — Re-scan the clarification output for residual hedge terms (standard/typical/看情况/…); each hit forced concrete by a self-answer (read code/DDD), escalate only genuine unknowable intent. Validator-enforced on strict profiles.
-3. **Subsystem Health Audit (P1)** — For non-greenfield: check 8 operational invariants (OP1-8)
+3. **Subsystem Health Audit (P1)** — For non-greenfield: check the subsystem the change touches
 4. **Codebase Complexity Assessment** — If `code_intel.db` exists: dead code + fragility metrics
 5. **Anti-Repetition Check** — Scan IMPROVEMENT.md "What Failed" for similar past failures
 6. **Cross-Boundary Classification** — Answer once per run: does the change cross a contract seam (event-bus, IPC/wire, schema migration, multi-subsystem path, frontend↔backend allowlist, ACT/SENSE)? Emits the `cross_boundary` flag consumed by TEST Layer 4 + REVIEW; a `false` requires a `ruled_out` attestation, not a blank.
@@ -521,18 +521,6 @@ as REFLECT adds patterns, so the authoritative list is the file itself; the stan
 
 Every applicable pattern must be explicitly verified or marked N/A. Silence = unchecked = fail.
 
-**OPERATIONAL_PATTERNS.md (OP1-OP8)** — 8 system-level invariants:
-
-| # | Pattern | Core Check |
-|---|---------|------------|
-| OP1 | Concurrency guard | Atomic status gate or lock prevents parallel execution |
-| OP2 | Rollback path | Backup BEFORE + restore on failure |
-| OP3 | Data backup | Automated schedule + tested restore |
-| OP4 | Access control on secrets | Auth guard on credential endpoints |
-| OP5 | Health unauthenticated | Monitoring endpoints accessible without auth |
-| OP6 | Fail-loud placeholders | Invalid format that causes runtime failure, not silent acceptance |
-| OP7 | Single canonical path | One way to do each operation; alternatives deleted |
-| OP8 | Config consistency | All copies in sync or explicitly excluded |
 
 ---
 
@@ -801,7 +789,6 @@ s_autonomous-pipeline/
 ├── SKILL.md                    # Skill frontmatter + description
 ├── INSTRUCTIONS.md             # Orchestrator (the mechanical run-loop)
 ├── REVIEW_PATTERNS.md          # RP bug pattern checklist (SSOT, RP1-RP84)
-├── OPERATIONAL_PATTERNS.md     # OP1-OP8 system invariants
 ├── stages/
 │   ├── evaluate.md             # Stage 1: intake + profile selection (Gate 0)
 │   ├── think.md                # Stage 2: research + alternatives
@@ -813,11 +800,6 @@ s_autonomous-pipeline/
 │   ├── reflect.md              # Stage 8: lessons + cultivation
 │   ├── complete.md             # Terminal: completion summary + exec summary output format
 │   └── goal_cycle.md           # Goal profile: iterative loop
-└── scripts/                    # Pipeline-local tooling
-    ├── confidence_score.py     # Delivery gate scorer
-    ├── goal_metrics.py         # Goal loop velocity tracking
-    ├── pipeline_pr.py          # Auto-PR creation
-    └── wtf_gate.py             # Changeset risk scoring
 
 backend/scripts/                # Shared pipeline engine (not skill-local)
 ├── artifact_cli.py             # State machine + artifact storage + code-enforced gates

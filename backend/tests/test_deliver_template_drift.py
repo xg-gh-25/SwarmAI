@@ -1,19 +1,12 @@
-"""Drift-detection tests for the review prompt templates.
-
-Pins the scope-budget contract (one authority, read by the orchestrator at spawn
-time) so template wording drift turns this RED instead of leaving a sub-agent with
-an unbounded task. (The adversarial-classifier contract this file first pinned went
-away with the adversarial commit gate, design 2026-10-24-swarmai-usable-by-anyone.)
+"""Drift-detection tests for the review prompt templates: the scope-budget contract
+has one authority (no path-referenced template restates it), and the skill text
+carries no volatile measured values. (The adversarial-classifier contract this file
+first pinned went away with the adversarial commit gate, design
+2026-10-24-swarmai-usable-by-anyone; the numeric-cap check of the gate prompts went
+with spawn_budget.py, cleanup 2026-12-16 D1-10.)
 """
 import re
 from pathlib import Path
-
-# A numeric ceiling on files or tool calls, in any of its usual wordings.
-CAPS_RE = re.compile(
-    r"(?:at\s+most|no\s+more\s+than|up\s+to|max(?:imum)?(?:\s+of)?|limit(?:ed)?\s+to|"
-    r"≤|<=)\s*([1-9]\d*)\s*(?:\w+\s+){0,2}(?:files?|tools?)\b",
-    re.I | re.S,
-)
 
 # ---------------------------------------------------------------------------
 # Scope-budget contract — ONE authority, not one copy per template
@@ -31,18 +24,6 @@ CAPS_RE = re.compile(
 # single authority went RED until this test was retargeted. Guard the authority
 # and the per-spawn parameters, never the number of copies.
 _SKILL_ROOT = Path(__file__).resolve().parents[1] / "skills" / "s_autonomous-pipeline"
-
-_BUDGET_MARKER = "SCOPE BUDGET"
-
-# The prompts that reach a sub-agent VERBATIM, so their concrete numbers are what
-# actually bound it. These are now whole files under data/gate-prompts/ rather than
-# fenced blocks inside the stage docs: the Gate-1 prompt contains a nested ``` block,
-# so any find-the-next-fence extraction truncated it — dropping the mandatory
-# output-format spec while the caps survived, which left the caps-based check green.
-# A whole file has no fence to mis-pair.
-_IN_FENCE_TEMPLATES = (
-    _SKILL_ROOT / "data" / "gate-prompts" / "gate0-skeptic.md",
-)
 
 # Files that are referenced by PATH only (never pasted). They must not carry a
 # second, differently-worded copy of the contract.
@@ -63,42 +44,10 @@ _PATH_REFERENCED_TEMPLATES = (
 
 
 
-def test_in_fence_templates_state_concrete_caps():
-    """Fenced templates are pasted verbatim, so they must carry real numbers.
-
-    Guard the INTENT (a numeric ceiling on files or tool calls), never one
-    phrasing. REVIEW caught this: the three templates already use four different
-    wordings ("At most 14 tool", "at most 4 files", "at most 8 tool", "read at
-    most 4 files"), so a literal `at most N` check passed only by luck — and a
-    rewording to "up to 4 files" or "maximum 4 files" would have sailed through
-    while the cap silently vanished. One contract, many wordings is exactly the
-    drift class this module exists to stop.
-    """
-    caps_re = CAPS_RE
-    for path in _IN_FENCE_TEMPLATES:
-        text = path.read_text()
-        idx = text.find(_BUDGET_MARKER)
-        assert idx != -1, (
-            f"{path.name} is pasted into a spawn prompt but states no "
-            f"{_BUDGET_MARKER!r} — the sub-agent gets no termination condition."
-        )
-        # Scope the cap search to the budget PARAGRAPH. A whole-file scan is
-        # vacuous: unrelated prose elsewhere in the same document (e.g. an
-        # "≤1 file" scope note) satisfies the regex, so removing the budget's own
-        # numbers stayed GREEN. Self-caught by mutation, not by reading.
-        para_end = text.find("\n\n", idx)
-        budget_para = text[idx: para_end if para_end != -1 else idx + 800]
-        assert caps_re.search(budget_para), (
-            f"{path.name} states {_BUDGET_MARKER!r} with no concrete cap in that "
-            "same paragraph. A fenced template reaches the sub-agent verbatim, so "
-            f"the numbers must be there. Paragraph was: {budget_para[:160]!r}"
-        )
-
-
 def test_contract_is_not_restated_in_path_referenced_templates():
     """No second, differently-worded copy of the contract (single authority)."""
     duplicated = [
-        str(p.relative_to(_SKILL_ROOT))
+        str(p.relative_to(_EXPERTS_ROOT))
         for p in _PATH_REFERENCED_TEMPLATES
         if "authorize skipping" in p.read_text()
         or "never the checklist" in p.read_text()

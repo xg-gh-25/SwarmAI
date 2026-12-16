@@ -20,7 +20,7 @@ correctness's check).
 files (`.tsx`, `.jsx`, `.css`, `.html`, `.svelte`, `.vue`). For backend-only
 changesets, skip entirely.
 
-**SCOPE BUDGET:** bounded per the caller-side rule in `INSTRUCTIONS.md` (§ *Every spawn prompt is BOUNDED*) — the spawn prompt states the concrete caps. Bounding BREADTH never shrinks this checklist: § Your Scope and § Anti-Rationalization stay fully mandatory.
+**SCOPE:** bounding BREADTH never shrinks this checklist: § Your Scope and § Anti-Rationalization stay fully mandatory.
 One E2E trace is one path walked end-to-end, not an open survey of the UI.
 
 ## Your Scope
