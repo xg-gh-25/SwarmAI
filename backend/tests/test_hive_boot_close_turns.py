@@ -101,9 +101,7 @@ def boot(tmp_path, monkeypatch):
     # this process started after every row written so far
     monkeypatch.setattr(hive_boot, "STARTED_AT", datetime(2026, 11, 1, 12, 0, 0))
 
-    router = SimpleNamespace(TASK_REPO_FACTS_TIMEOUT_S=SessionRouter.TASK_REPO_FACTS_TIMEOUT_S,
-                             TASK_REPO_BUNDLES_TIMEOUT_S=SessionRouter.TASK_REPO_BUNDLES_TIMEOUT_S,
-                             _persist_assistant_blocks=SessionRouter._persist_assistant_blocks)
+    router = SimpleNamespace(_persist_assistant_blocks=SessionRouter._persist_assistant_blocks)
     router._task_repo_facts = lambda sid: SessionRouter._task_repo_facts(router, sid)
     router._seal_turn_record = lambda sid, until: SessionRouter._seal_turn_record(router, sid, until)
 

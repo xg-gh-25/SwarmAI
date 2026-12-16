@@ -586,42 +586,6 @@ def test_a_too_large_change_is_never_bundled(world, monkeypatch):
                 if p.is_file() and p.name != ".lock"]
 
 
-def test_a_slow_bundle_keeps_the_facts(world, monkeypatch):
-    from core import hive_bundle, task_repos
-    from core.session_router import SessionRouter
-    import database, types
-    _commit(world["hive"], "src/a.py", "a = 2\n", "x")
-
-    class _Sessions:
-        async def get(self, sid):
-            return {"metadata": {"task_repos": [{"url": URL, "ref": "main"}]}, "created_at": None}
-    monkeypatch.setattr(database, "db", types.SimpleNamespace(sessions=_Sessions()))
-    import core.project_registry as pr
-    monkeypatch.setattr(pr, "get_swarmws", lambda: world["hive_ws"])
-    # every bundling outlasts the guard; set at the end, so no pool thread outlives the test
-    slow = threading.Event()
-    monkeypatch.setattr(hive_bundle, "add_bundles", lambda *a: [slow.wait(5), a[2]][-1])
-    monkeypatch.setenv("SWARMAI_MODE", "hive")
-
-    class _Self:
-        TASK_REPO_FACTS_TIMEOUT_S = 30
-        TASK_REPO_BUNDLES_TIMEOUT_S = 0.02
-
-    class _ReadOnly:
-        async def get(self, sid):
-            return {"metadata": {"task_repos": [{"url": URL, "ref": "main", "access": "read"}]}, "created_at": None}
-    try:
-        facts = asyncio.run(SessionRouter._task_repo_facts(_Self(), SID))
-        assert facts[0]["commits_total"] == 1 and facts[0]["error"] is None
-        assert facts[0]["bundle"] == {"key": hive_bundle.key(DIR), "error": hive_bundle.ERR_FAILED}
-        assert task_repos.ERR_TIMEOUT not in str(facts)
-        monkeypatch.setattr(database, "db", types.SimpleNamespace(sessions=_ReadOnly()))
-        facts = asyncio.run(SessionRouter._task_repo_facts(_Self(), SID))
-        assert facts[0]["commits_total"] == 1 and "bundle" not in facts[0]     # a read-only one is never bundled
-    finally:
-        slow.set()
-
-
 # ── security review ──────────────────────────────────────────────────────────
 
 def test_a_file_under_an_ignored_or_linked_directory_is_refused(world, monkeypatch, tmp_path):

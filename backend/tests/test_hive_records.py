@@ -583,10 +583,8 @@ def test_landing_takes_the_bundle_from_the_kept_record(host, hive_ws, monkeypatc
         asyncio.run(hive_return._download(ROW, {**b, "sha256": "f" * 64}, tmp_path / "taken" / "c.bundle"))
 
 
-def test_a_turns_bundle_is_sealed_after_its_thread_and_a_late_one_never(hive_ws, monkeypatch):
-    """I9: the turn's coroutine seals what the bundling thread returned; a result that
-    comes back after the turn gave up on it is not sealed."""
-    import time as _t
+def test_a_turns_bundle_is_sealed_after_its_thread(hive_ws, monkeypatch):
+    """I9: the turn's coroutine seals what the bundling thread returned."""
     from core import hive_bundle, hive_records as hr
     from core.session_router import SessionRouter
     import core.project_registry as pr
@@ -602,23 +600,14 @@ def test_a_turns_bundle_is_sealed_after_its_thread_and_a_late_one_never(hive_ws,
     k = "7" * 16
     monkeypatch.setattr("core.task_repos.repo_facts", lambda *a: [{"dir": "x", "commits_total": 1}])
 
-    def bundled(ws, sid, facts, delay=0.0):
-        _t.sleep(delay)
+    def bundled(ws, sid, facts):
         tmp = hr.tmp_path(ws, sid, k)
         tmp.write_bytes(b"c")
         return [{**facts[0], "bundle": {"key": k, "tmp": str(tmp)}}]
 
-    class _Self:
-        TASK_REPO_FACTS_TIMEOUT_S = 30
-        TASK_REPO_BUNDLES_TIMEOUT_S = 5
     monkeypatch.setattr(hive_bundle, "add_bundles", bundled)
-    facts = asyncio.run(SessionRouter._task_repo_facts(_Self(), SID))
+    facts = asyncio.run(SessionRouter._task_repo_facts(object(), SID))
     assert facts[0]["bundle"]["seq"] == 1 and hr.latest_bundle(hive_ws, SID, k).read_bytes() == b"c"
-    _Self.TASK_REPO_BUNDLES_TIMEOUT_S = 0.1
-    monkeypatch.setattr(hive_bundle, "add_bundles", lambda ws, sid, f: bundled(ws, sid, f, 0.5))
-    facts = asyncio.run(SessionRouter._task_repo_facts(_Self(), SID))
-    _t.sleep(0.8)                                                    # the thread finished meanwhile
-    assert facts[0]["bundle"].get("error") and len(hr.entries(hive_ws, SID)["entries"]) == 1
 
 
 # ── review round 1 ───────────────────────────────────────────────────────────

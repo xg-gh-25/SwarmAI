@@ -74,8 +74,6 @@ class SealRouter:
         from core.session_router import SessionRouter
         self._cls = SessionRouter
         self._units: dict = {}
-        self.TASK_REPO_FACTS_TIMEOUT_S = SessionRouter.TASK_REPO_FACTS_TIMEOUT_S
-        self.TASK_REPO_BUNDLES_TIMEOUT_S = SessionRouter.TASK_REPO_BUNDLES_TIMEOUT_S
         self._persist_assistant_blocks = SessionRouter._persist_assistant_blocks
 
     async def _task_repo_facts(self, session_id: Optional[str]) -> Optional[list]:
