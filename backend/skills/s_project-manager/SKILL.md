@@ -95,7 +95,7 @@ what Swarm handles), deleting nothing.
 > reports) a copy edited in the Brain. A gate the
 > toolkit does not carry comes from SwarmAI's neutral gate templates (`no_git_push`: this
 > repository is not pushed with git), which any Brain can add with
-> `python -m core.gate_templates add <Brain> <gate>` and enforce in `gates.enforce`.
+> `"$SWARM_BACKEND_BIN" py -m core.gate_templates add <Brain> <gate>` and enforce in `gates.enforce`.
 
 **NOT a DDD member (derived/physical zone):** the code graph `code_intel.db` (one per owned
 repo, outside SwarmWS under `~/.swarm-ai/bindings/`; rebuilt by ⑥,
