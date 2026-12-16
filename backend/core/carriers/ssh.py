@@ -21,7 +21,9 @@ sync. What differs, and lives here:
   it holds the person's private context only when they turned ``bot_private_context`` on
   for it (off by default).
 - **Its blocked reasons.** ``unreachable`` (no tunnel or no answer), ``cert_expired`` (the
-  machine's latest SSH certificate ended: on a Cloud Desktop, Midway; the person renews it),
+  machine's latest SSH certificate ended: on a Cloud Desktop, Midway; SwarmAI renews it from
+  this computer's sign-in when the internal toolkit says how, hive/ssh_provisioner.mint_due,
+  else the person renews it on the machine: ``cert_fix``),
   ``out_of_date``, ``saturated``, and ``not_general`` when the person narrowed it to tasks that
   need a private network (``general_tasks`` off; it is on by default, D8). Two come from the
   machine itself rather than its Hive's answer, and win over ``unreachable`` because they say
@@ -935,6 +937,9 @@ _WORDS_EN = {
               "machine's own: SwarmAI never removes them)"),
     "on_machine_hint": "on the machine, run {hint}",
     "on_machine": "renew it on the machine",
+    "mint_fix": ("SwarmAI renews it from this computer's sign-in by itself, and it is still not "
+                 "renewed: {host}, and the machine's follows within {m} minutes; if it still does "
+                 "not, {machine}"),
     "did_limit": ("SwarmAI started it again {n} times in the last hour and does not start it "
                   "again by itself."),
     "did_stopped_by_person": ("Its container was stopped on the machine (not by a crash), so "
@@ -987,6 +992,7 @@ _WORDS_ZH = {
     "usage": "已用的 {used} GB 里，Hive 占 {hive} GB（它的文件夹 ~/.swarmai-hive 和镜像），docker 的构建缓存 {cache} GB，其他文件 {other} GB（机器自己的，SwarmAI 从不删除）",
     "on_machine_hint": "在机器上运行 {hint}",
     "on_machine": "在机器上续期它",
+    "mint_fix": "SwarmAI 会用这台电脑的登录自动续期它，但它还没续上：{host}，机器的证书会在 {m} 分钟内自动跟上；如果还是不行，{machine}",
     "did_limit": "SwarmAI 在过去一小时里重启了它 {n} 次，不会再自己重启。",
     "did_stopped_by_person": "它的容器是在机器上被停掉的（不是崩溃），所以 SwarmAI 让它保持停止：在那里用 docker start swarmai-hive 启动它。",
     "did_low_disk": "机器剩余空间不到 {gb} GB 时，SwarmAI 不会重启它：请在那里腾出空间。",
@@ -1068,6 +1074,23 @@ def record_disk(location_id: str, home_free_gb: Any, docker_free_gb: Any) -> Non
     _HEALTH[lid] = (_now(), got)
 
 
+def cert_fix(cfg: dict[str, Any], lang: str = "en") -> str:
+    """What renews the machine's SSH certificate, in words (no final stop): this computer's
+    sign-in, which SwarmAI renews it from (hive/ssh_provisioner.mint_due), when the internal
+    toolkit says how for its host; else the person's command on the machine
+    (``cert_renew_hint``). Fixed words and the person's own settings only."""
+    from core import hive_idle
+    from hive import ssh_provisioner as sp
+    hint = str(cfg.get("cert_renew_hint") or "").strip()
+    machine = _w(lang, "on_machine_hint", hint=hint) if hint else _w(lang, "on_machine")
+    if sp.mint_declared(str(cfg.get("ssh_host") or "")) is None:
+        return machine
+    login = str(cfg.get("login_renew_hint") or "").strip()
+    host = _w(lang, "host_fix_hint", hint=login) if login else _w(lang, "host_fix")
+    m = int((sp.MINT_EVERY_S + hive_idle.CHECK_EVERY_S) // 60)
+    return _w(lang, "mint_fix", host=host, m=m, machine=machine)
+
+
 def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any],
                     host_cert_ended: bool = False, lang: str = "en") -> tuple[str, str]:
     """(title, what to do) of a machine blocked for BLOCKED_AFTER_S, for its Needs You item
@@ -1103,7 +1126,7 @@ def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any
     if reason == CRASH_LOOP:
         return _w(lang, "crash_title", name=name), _w(lang, "no_task", why=health_words(lid, lang))
     if reason == CERT_EXPIRED:
-        return _w(lang, "cert_title", name=name), _w(lang, "cert_detail", fix=on_machine)
+        return _w(lang, "cert_title", name=name), _w(lang, "cert_detail", fix=cert_fix(cfg, lang))
     if reason == CERT_UNREADABLE:
         return _w(lang, "unreadable_title", name=name), _w(lang, "unreadable_detail", fix=on_machine)
     if reason == OUT_OF_DATE:

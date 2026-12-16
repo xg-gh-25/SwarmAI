@@ -58,6 +58,9 @@ person's) moves to it in its update, and back with the old container when that f
 it runs, ``updated_at`` is refreshed every minute, so ``release_stale_updates`` never takes it
 for an EC2 update stopped in the middle. ``renew_due`` (hive_idle.check_once, every round)
 gives a machine whose certificate has less than ten days left a new key and certificate.
+``mint_due`` (every round, after the probes) renews the machine's own SSH certificate (on a
+Cloud Desktop, its Midway one) from this computer's sign-in, when the internal toolkit says how
+(``core.internal_toolkit.cert_mint``) and the machine's ends within ``CERT_WARN_S``.
 ``remove`` deletes the container, the images and the Hive's build cache, the machine's identity
 and Roles Anywhere profile, the role and the added profile, and the row; the Hive's data
 (``~/.swarmai-hive/data``) stays on the machine.
@@ -77,7 +80,10 @@ MIN_FREE_GB) and ``crash_loop`` (``restart_loop``: LOOP_RESTARTS deaths in LOOP_
 successful install or update, and a removal, drop the machine's last look.
 
 Security: every value that reaches the machine's shell is checked against a strict pattern and
-quoted (``shlex.quote``); the scripts themselves are fixed text. The Hive's password never
+quoted (``shlex.quote``); the scripts themselves are fixed text. This computer's ssh agent is
+forwarded only for the toolkit's certificate renewal, one connection at a time: every other
+step (and the tunnel, core/carriers/ssh_tunnel) passes ``ForwardAgent=no``, whatever the
+person's ssh config says. The Hive's password never
 leaves the Host: the machine gets its bcrypt hash, inside the environment file, on stdin.
 """
 from __future__ import annotations
@@ -337,15 +343,24 @@ async def _free_local_port() -> int:
 
 # -- running things on the machine ------------------------------------------------------------
 
-def _ssh_cmd(host: str, remote: str) -> list[str]:
+#: an agent socket ``_ssh_cmd`` may forward (core.internal_toolkit ``_SOCKET_PATH``)
+_AGENT_SOCKET_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,200}$")
+
+
+def _ssh_cmd(host: str, remote: str, forward_agent: str = "") -> list[str]:
+    """The ssh command line for *remote* on *host*. *forward_agent*: the local agent socket
+    forwarded for this connection only (``mint``); '' forwards none, whatever the ssh config says."""
     if not ssh_tunnel.valid_host(host):
         raise SshInstallError("not an SSH host")
+    if forward_agent and not _AGENT_SOCKET_RE.fullmatch(forward_agent):
+        raise SshInstallError("not an agent socket path")
+    agent = ["-o", f"ForwardAgent={forward_agent or 'no'}"]
     return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ControlMaster=no",
-            "-o", "ControlPath=none", "--", host, remote]
+            "-o", "ControlPath=none", *agent, "--", host, remote]
 
 
 async def _run(host: str, remote: str, data: Optional[bytes] = None, timeout: float = SSH_TIMEOUT_S,
-               step: str = "", tries: int = ssh_tunnel.CONNECT_TRIES) -> str:
+               step: str = "", tries: int = ssh_tunnel.CONNECT_TRIES, forward_agent: str = "") -> str:
     """Run *remote* (a fixed command line, every value in it quoted) on the machine with
     *data* on stdin; its stdout. A connection that failed while it was being set up is tried
     again, up to *tries* attempts: ssh's own connection-phase message
@@ -353,12 +368,13 @@ async def _run(host: str, remote: str, data: Optional[bytes] = None, timeout: fl
     before the command, so a command whose marker arrived is never run twice whatever ssh
     printed after (the marker can still be lost on a link that stalls just after the command
     began, so a step sent here must be safe to run twice: SWAP_SH's attempt label).
+    *forward_agent*: ``_ssh_cmd``'s.
     SshInstallError with what it said went wrong on failure (``ssh_tunnel.error_line``: the
     command failed, ssh refused the key or the host, or the last attempt could not connect),
     or when it ran longer than
     *timeout* (it is then killed, and not run again)."""
     for attempt in range(1, max(1, tries) + 1):
-        proc = await asyncio.create_subprocess_exec(*_ssh_cmd(host, f"printf '{BEGUN}\\n'; {remote}"),
+        proc = await asyncio.create_subprocess_exec(*_ssh_cmd(host, f"printf '{BEGUN}\\n'; {remote}", forward_agent),
                                                     stdin=asyncio.subprocess.PIPE,
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
@@ -1798,6 +1814,120 @@ async def renew(machine_id: str) -> float:
     await _merge_config(machine_id, not_after=not_after, anchor_arn=anchor, renew_error=None)
     logger.info("ssh_provisioner: %s has a new identity certificate", name)
     return not_after
+
+
+# -- the machine's SSH certificate, renewed from this computer's sign-in -------------------
+
+#: a machine's certificate renewal is tried at most once in this (a sign-in that ended here
+#: fails every try until the person renews it; each try is one ssh login)
+MINT_EVERY_S = 600.0
+#: a hang guard: the renewal asks this computer's agent over the forwarded connection
+MINT_TIMEOUT_S = 90
+#: machine id -> when its renewal was last started
+_MINT_STARTED: dict[str, float] = {}
+#: machine id -> (when, whether it worked) of its last renewal
+_MINTED: dict[str, tuple[float, bool]] = {}
+#: the toolkit errors already logged (each is said once, not every round)
+_MINT_ERRORS: set[str] = set()
+#: machines whose renewal is under way
+_MINTING: set[str] = set()
+
+
+def mint_declared(host: str) -> Optional[Any]:
+    """The toolkit's certificate renewal (``core.internal_toolkit.CertMint``) when it applies
+    to *host*, else None (no toolkit, no ``[ssh_machine]``, another host, or a manifest that
+    cannot be used, which is logged). Never raises."""
+    from core import internal_toolkit
+    try:
+        decl = internal_toolkit.cert_mint()
+    except internal_toolkit.ToolkitError as e:
+        if str(e) not in _MINT_ERRORS:
+            _MINT_ERRORS.add(str(e))
+            logger.warning("ssh_provisioner: the toolkit's certificate renewal cannot be used (%s)", e)
+        return None
+    return decl if decl is not None and decl.covers(host) else None
+
+
+def mint_wanted(machine_id: str, until: Any, now: float) -> bool:
+    """A certificate end the machine reported that has passed or comes within CERT_WARN_S,
+    unless the machine's last renewal worked and that certificate has not ended yet: a renewal
+    gives a certificate that ends with this computer's sign-in, so renewing again before then
+    gives the same one (and would let a machine that keeps reporting an end within the hour
+    have this computer's agent forwarded to it every MINT_EVERY_S)."""
+    from core.carriers import ssh
+    if not isinstance(until, (int, float)) or isinstance(until, bool) or until - now >= ssh.CERT_WARN_S:
+        return False
+    last = _MINTED.get(str(machine_id))
+    return not (last is not None and last[1] and until > now)
+
+
+async def mint_due(now: Optional[float] = None) -> list[str]:
+    """Start the certificate renewal (``mint``) of every running machine the toolkit's
+    renewal applies to (``mint_declared``) whose last answer (``ssh.last_admission``) reported a
+    certificate that ends within CERT_WARN_S (``mint_wanted``), at most once per MINT_EVERY_S
+    each. Nothing when
+    the agent socket to forward is not on this computer. Names of the machines started. Run by
+    hive_idle.check_once every round, after the probes."""
+    import os
+    from core.carriers import ssh
+    from core.carriers.ssh import config
+    now = time.time() if now is None else now
+    started: list[str] = []
+    for row in await ssh._rows():
+        mid = str(row["id"])
+        if row.get("status") != "running" or mid in _MINTING:
+            continue
+        try:
+            cfg = config(row)
+        except ValueError:
+            continue
+        last = ssh.last_admission(mid)
+        if last is None or not mint_wanted(mid, (last[1] or {}).get("cert_valid_until"), now):
+            continue
+        if now - _MINT_STARTED.get(mid, float("-inf")) < MINT_EVERY_S:
+            continue
+        decl = mint_declared(cfg["ssh_host"])
+        if decl is None:
+            continue
+        if decl.forward_agent and not os.path.exists(decl.forward_agent):
+            logger.info("ssh_provisioner: no agent at %s here: %s's certificate is not renewed",
+                        decl.forward_agent, row["name"])
+            continue
+        _MINTING.add(mid)
+        _MINT_STARTED[mid] = now
+        _keep(_mint_guarded(mid, str(row["name"]), cfg["ssh_host"], decl), f"ssh-mint-{mid[:8]}")
+        started.append(str(row["name"]))
+    return started
+
+
+async def _mint_guarded(machine_id: str, name: str, host: str, decl: Any) -> None:
+    try:
+        await mint(machine_id, name, host, decl)
+    except Exception as e:  # noqa: BLE001 — the machine stays blocked: the next try, or Needs You
+        # what the command printed stays out of the log at warning level: a renewal tool may
+        # print a link or a token when it fails
+        logger.warning("ssh_provisioner: renewing %s's SSH certificate failed (%s)", name, type(e).__name__)
+        logger.debug("ssh_provisioner: renewing %s's SSH certificate: %s", name, str(e)[:200])
+        _MINTED[machine_id] = (time.time(), False)
+    finally:
+        _MINTING.discard(machine_id)
+
+
+async def mint(machine_id: str, name: str, host: str, decl: Any) -> None:
+    """Run the toolkit's renewal on the machine with this computer's agent forwarded for that
+    connection, then probe the machine, so its new certificate is seen at once. Safe to run
+    twice (``_run`` may): a renewal makes a new certificate and replaces the old."""
+    from core.carriers import ssh
+    await _run(host, decl.command, timeout=MINT_TIMEOUT_S, step="certificate renewal",
+               forward_agent=decl.forward_agent)
+    _MINTED[machine_id] = (time.time(), True)
+    logger.info("ssh_provisioner: %s has a new SSH certificate from this computer's sign-in", name)
+    ssh.probe_soon(machine_id, name)
+
+
+def last_mint(machine_id: str) -> Optional[tuple[float, bool]]:
+    """(when, whether it worked) of the machine's last certificate renewal, or None."""
+    return _MINTED.get(str(machine_id))
 
 
 async def remove(machine_id: str) -> dict[str, Any]:

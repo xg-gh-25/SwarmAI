@@ -172,9 +172,9 @@ ZH = {
     "ssh_hive_silent": [_ssh("box0", "silent_title", "".join(x for x in (w("silent_lead"), did, w("silent_log")) if x))
                         for did in _DID.values()],
     "ssh_cert_soon": [(z("ssh_cert_soon_title", name="box0", m=10), z("ssh_summary", name="box0"),
-                       z("ssh_cert_soon_detail_one", m=10, n=1, fix=z("ssh_cert_fix"))),
+                       z("ssh_cert_soon_detail_one", m=10, n=1, fix=w("on_machine"))),
                       (z("ssh_cert_soon_title", name="box0", m=10), z("ssh_summary", name="box0"),
-                       z("ssh_cert_soon_detail_other", m=10, n=2, fix=z("ssh_cert_fix_hint", hint="mwinit -o")))],
+                       z("ssh_cert_soon_detail_other", m=10, n=2, fix=w("on_machine_hint", hint="mwinit -o")))],
     "inbox": [(z("inbox_auth", label="Slack"), "Slack · slack-1", "401"),
               (z("inbox_auth_fix", label="GitHub", fix="gh auth login"), "GitHub · gh-1", "401"),
               (z("inbox_stalled", label="Slack", when="2026-01-02 03:04"), "Slack · slack-2", "timeout"),

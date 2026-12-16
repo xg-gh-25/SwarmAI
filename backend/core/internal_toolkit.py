@@ -50,12 +50,22 @@ write it from Bash either. The owner's own unsandboxed session is watched by the
 Bash, like any of the owner's own commands, is not bounded by these rules, and nor is its
 edit of ``config.json``, the one place that names the directory.
 
-Public: ``CONFIG_KEY``, ``MANIFEST``, ``ToolkitError``, ``Manifest``, ``toolkit_dir()``,
-``installed()``, ``profiles_dir()``, ``skills_dir()``, ``gates_dir()``,
-``manifest()``, ``gate_source(name)``, ``is_internal_skill(name)``.
+The manifest can also say how an SSH machine's own SSH certificate is renewed from this
+computer's sign-in, so a machine whose certificate ended is renewed unattended
+(``hive/ssh_provisioner.mint_due``) instead of waiting for the person on the machine::
+
+    [ssh_machine]
+    cert_mint = "example-cli renew --quiet"   # run on the machine, unattended
+    forward_agent = "/tmp/example-agent.sock"  # this computer's agent, forwarded for that call
+    hosts = ["*.dev.example.test"]             # the machines it applies to
+
+Public: ``CONFIG_KEY``, ``MANIFEST``, ``ToolkitError``, ``Manifest``, ``CertMint``,
+``toolkit_dir()``, ``installed()``, ``profiles_dir()``, ``skills_dir()``, ``gates_dir()``,
+``manifest()``, ``cert_mint()``, ``gate_source(name)``, ``is_internal_skill(name)``.
 """
 from __future__ import annotations
 
+import fnmatch
 import logging
 import re
 import tomllib
@@ -81,6 +91,31 @@ _GATE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
 
 class ToolkitError(ValueError):
     """The toolkit's manifest cannot be used: nothing is provisioned from it."""
+
+
+#: ``[ssh_machine]`` values: a plain command (no shell syntax: it is sent as the command line),
+#: an absolute socket path, host patterns
+_MINT_COMMAND = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._/=:,-]{0,199}$")
+_SOCKET_PATH = re.compile(r"^/[A-Za-z0-9._/-]{1,200}$")
+_HOST_PATTERN = re.compile(r"^[A-Za-z0-9*?][A-Za-z0-9*?.-]{0,252}$")
+
+
+@dataclass(frozen=True)
+class CertMint:
+    """How an SSH machine's SSH certificate is renewed from this computer's sign-in
+    (``[ssh_machine]``): *command* runs on the machine, with this computer's agent at
+    *forward_agent* forwarded for that one connection ('' forwards none: a renewal that needs
+    no agent), on the machines whose SSH host matches one of *hosts*. The match is on the host
+    as the person entered it for the machine (an alias of their ssh config is matched as
+    written, not by the address it resolves to)."""
+
+    command: str
+    forward_agent: str
+    hosts: tuple[str, ...]
+
+    def covers(self, host: str) -> bool:
+        h = str(host or "").lower()
+        return any(fnmatch.fnmatchcase(h, p.lower()) for p in self.hosts)
 
 
 @dataclass(frozen=True)
@@ -152,21 +187,29 @@ def _names(table: dict, key: str, rule: re.Pattern[str], what: str) -> tuple[str
     return tuple(dict.fromkeys(value))
 
 
-def manifest() -> Optional[Manifest]:
-    """The manifest of the installed toolkit; None when no toolkit is installed. Raises
-    ``ToolkitError`` when the toolkit has no readable, valid manifest."""
+def _manifest_data() -> Optional[dict]:
+    """The installed toolkit's manifest as read; None when no toolkit is installed. Raises
+    ``ToolkitError`` when it has no readable, valid manifest."""
     root = toolkit_dir()
     if not root.is_dir():
         return None
     path = root / MANIFEST
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ToolkitError(f"the internal toolkit at {root} has no {MANIFEST}") from None
     except (OSError, UnicodeDecodeError) as exc:
         raise ToolkitError(f"{path} cannot be read ({type(exc).__name__})") from None
     except tomllib.TOMLDecodeError as exc:
         raise ToolkitError(f"{path} is not valid TOML: {exc}") from None
+
+
+def manifest() -> Optional[Manifest]:
+    """The manifest of the installed toolkit; None when no toolkit is installed. Raises
+    ``ToolkitError`` when the toolkit has no readable, valid manifest."""
+    data = _manifest_data()
+    if data is None:
+        return None
     table = data.get("internal_brain", {})
     if not isinstance(table, dict):
         raise ToolkitError(f"{MANIFEST}: [internal_brain] must be a table")
@@ -175,6 +218,30 @@ def manifest() -> Optional[Manifest]:
         raise ToolkitError(f"{MANIFEST}: [internal_brain] has unknown keys {unknown}")
     return Manifest(skills=_names(table, "skills", _SKILL_NAME, "skill"),
                     gates=_names(table, "gates", _GATE_NAME, "gate"))
+
+
+def cert_mint() -> Optional[CertMint]:
+    """The toolkit's ``[ssh_machine]`` certificate renewal; None with no toolkit or no such
+    table. Raises ``ToolkitError`` when the manifest or the table cannot be used."""
+    data = _manifest_data()
+    if data is None or "ssh_machine" not in data:
+        return None
+    table = data["ssh_machine"]
+    if not isinstance(table, dict):
+        raise ToolkitError(f"{MANIFEST}: [ssh_machine] must be a table")
+    unknown = sorted(set(table) - {"cert_mint", "forward_agent", "hosts"})
+    if unknown:
+        raise ToolkitError(f"{MANIFEST}: [ssh_machine] has unknown keys {unknown}")
+    command, sock, hosts = table.get("cert_mint"), table.get("forward_agent", ""), table.get("hosts")
+    if not isinstance(command, str) or not _MINT_COMMAND.fullmatch(command):
+        raise ToolkitError(f"{MANIFEST}: [ssh_machine] cert_mint must be a plain command "
+                           "(letters, digits, spaces and . _ / = : , -)")
+    if not isinstance(sock, str) or (sock and not _SOCKET_PATH.fullmatch(sock)):
+        raise ToolkitError(f"{MANIFEST}: [ssh_machine] forward_agent must be an absolute path")
+    if (not isinstance(hosts, list) or not hosts
+            or not all(isinstance(h, str) and _HOST_PATTERN.fullmatch(h) for h in hosts)):
+        raise ToolkitError(f"{MANIFEST}: [ssh_machine] hosts must be a list of host patterns")
+    return CertMint(command=command, forward_agent=sock, hosts=tuple(dict.fromkeys(hosts)))
 
 
 def gate_source(name: str) -> Optional[Path]:

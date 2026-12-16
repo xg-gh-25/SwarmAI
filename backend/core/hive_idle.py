@@ -450,6 +450,18 @@ async def _renew_ssh_identities() -> list[str]:
         return []
 
 
+async def _mint_ssh_certificates() -> list[str]:
+    """Every running SSH machine whose own SSH certificate ends within the hour, when the
+    internal toolkit says how, has it renewed from this computer's sign-in
+    (hive/ssh_provisioner.mint_due), after the probes that read its end. Never raises."""
+    try:
+        from hive import ssh_provisioner
+        return await ssh_provisioner.mint_due()
+    except Exception as e:  # noqa: BLE001 — tried again next round
+        logger.warning("hive_idle: the SSH certificate renewal check failed (%s)", type(e).__name__)
+        return []
+
+
 async def _look_at_ssh_machines() -> list[str]:
     """Every running SSH machine is probed (core/carriers/ssh.probe_all: what it is now, read by
     ``swarm_out.hives``, the dispatch hint, ``private_reach`` and Needs You), whether or not it
@@ -475,11 +487,13 @@ async def check_once(now: Optional[float] = None) -> list[str]:
     2026-11-20-swarm-out-multi-carrier §4.5). First, a carrier that updates its own
     locations (``follow_host``) gets its look (``_follow_other_carriers``), and each SSH machine
     whose identity certificate is due is renewed (``_renew_ssh_identities``); before them, every
-    running SSH machine is probed (``_look_at_ssh_machines``)."""
+    running SSH machine is probed (``_look_at_ssh_machines``) and one whose SSH certificate ends
+    soon is renewed from this computer's sign-in (``_mint_ssh_certificates``)."""
     from core import swarm_out
     from core.carriers import registry
     from core.carriers.base import EC2, IDLE_STOP
     await _look_at_ssh_machines()
+    await _mint_ssh_certificates()
     await _follow_other_carriers()
     await _renew_ssh_identities()
     default_s = idle_after_s()             # None: no stop by default, the Hives still follow the Host

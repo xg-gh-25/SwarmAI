@@ -72,7 +72,8 @@ def test_command_shape():
     cmd = t.command("dev-dsk.example.com", 28411, 18321)
     assert cmd[0] == "ssh" and cmd[-2:] == ["--", "dev-dsk.example.com"]
     joined = " ".join(cmd)
-    for opt in ("BatchMode=yes", "ExitOnForwardFailure=yes", "ControlMaster=no", "ControlPath=none"):
+    for opt in ("BatchMode=yes", "ExitOnForwardFailure=yes", "ControlMaster=no", "ControlPath=none",
+                "ForwardAgent=no"):
         assert opt in joined
     assert "-L 127.0.0.1:28411:127.0.0.1:18321" in joined
     assert "StrictHostKeyChecking" not in joined and "UserKnownHostsFile" not in joined

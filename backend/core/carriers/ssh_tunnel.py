@@ -136,6 +136,10 @@ def command(host: str, local_port: int, remote_port: int) -> list[str]:
             "-o", "ServerAliveCountMax=3",
             "-o", "ControlMaster=no",
             "-o", "ControlPath=none",
+            # the tunnel stays up for days: this computer's agent is never forwarded on it,
+            # whatever the person's ssh config says (hive/ssh_provisioner forwards it only for
+            # the toolkit's one-call certificate renewal)
+            "-o", "ForwardAgent=no",
             "-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
             "--", host]
 

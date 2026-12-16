@@ -346,11 +346,9 @@ _TEXT_EN = {
     "ssh_summary": "SSH machine {name}",
     "ssh_cert_soon_title": "Renew {name}'s SSH certificate within {m} minutes",
     "ssh_cert_soon_detail_one": ("Its SSH certificate on the machine ends in {m} minutes, and {n} "
-                                 "task there would lose git and sign-in access: {fix}"),
+                                 "task there would lose git and sign-in access: {fix}."),
     "ssh_cert_soon_detail_other": ("Its SSH certificate on the machine ends in {m} minutes, and {n} "
-                                   "tasks there would lose git and sign-in access: {fix}"),
-    "ssh_cert_fix_hint": "on the machine, run {hint}.",
-    "ssh_cert_fix": "renew it on the machine.",
+                                   "tasks there would lose git and sign-in access: {fix}."),
     # Inbox channels
     "inbox_auth": "Inbox: {label} needs signing in again",
     "inbox_auth_fix": "Inbox: {label} needs signing in again — {fix}",
@@ -499,10 +497,8 @@ _TEXT_ZH = {
     "hive_short_detail": "到 Swarm Out → 设置里创建，或者选「以后再说」。",
     "ssh_summary": "SSH 机器 {name}",
     "ssh_cert_soon_title": "{m} 分钟内续期 {name} 的 SSH 证书",
-    "ssh_cert_soon_detail_one": "机器上它的 SSH 证书 {m} 分钟后到期，那里的 {n} 个任务会失去 git 和登录权限：{fix}",
-    "ssh_cert_soon_detail_other": "机器上它的 SSH 证书 {m} 分钟后到期，那里的 {n} 个任务会失去 git 和登录权限：{fix}",
-    "ssh_cert_fix_hint": "在机器上运行 {hint}。",
-    "ssh_cert_fix": "在机器上续期它。",
+    "ssh_cert_soon_detail_one": "机器上它的 SSH 证书 {m} 分钟后到期，那里的 {n} 个任务会失去 git 和登录权限：{fix}。",
+    "ssh_cert_soon_detail_other": "机器上它的 SSH 证书 {m} 分钟后到期，那里的 {n} 个任务会失去 git 和登录权限：{fix}。",
     "inbox_auth": "Inbox：{label} 需要重新登录",
     "inbox_auth_fix": "Inbox：{label} 需要重新登录 — {fix}",
     "inbox_stalled": "Inbox：{label} 从 {when} 起就没读到了",
@@ -2085,14 +2081,14 @@ def _collect_ssh_machines() -> list[AttentionItem]:
             last = ssh.last_admission(r["id"])
             until = ((last[1] or {}) if last else {}).get("cert_valid_until")
             if waiting and isinstance(until, (int, float)) and now < until <= now + ssh.CERT_WARN_S:
-                hint = str(r["config"].get("cert_renew_hint") or "").strip()
                 left = max(1, int((until - now) // 60))
 
-                def cert_words(pick) -> "tuple[str, str]":
-                    fix = pick("ssh_cert_fix_hint", hint=hint) if hint else pick("ssh_cert_fix")
+                def cert_words(pick, lang: str) -> "tuple[str, str]":
+                    fix = ssh.cert_fix(r["config"], lang)
                     return (pick("ssh_cert_soon_title", name=r["name"], m=left),
                             pick(_n("ssh_cert_soon_detail", waiting), m=left, n=waiting, fix=fix))
-                items.append(item(r, ":cert_soon", TIER_BLOCKING, cert_words(_t), cert_words(_en), None))
+                items.append(item(r, ":cert_soon", TIER_BLOCKING, cert_words(_t, _lang()),
+                                  cert_words(_en, "en"), None))
     except Exception as exc:
         logger.warning("attention: ssh_machine source failed: %s", exc)
     return items
