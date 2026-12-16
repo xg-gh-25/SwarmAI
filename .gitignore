@@ -158,3 +158,11 @@ backend/templates/code-host-profiles/
 # runs `git add -A` roughly every minute, so anything left on disk eventually
 # lands in a commit whether it belongs there or not. Ignore rather than remember.
 semantic-review/
+
+# Core dumps: a crashed process writes `core` or `core.<pid>` into its working directory
+# where the kernel's core_pattern says so (backend/tests/_child_signals.py makes a test
+# whose child dumps core fail). A bare `core` also matches directories, so `!core/`
+# keeps every directory named core (backend/core/ is the backend package) visible.
+core
+!core/
+core.[0-9]*

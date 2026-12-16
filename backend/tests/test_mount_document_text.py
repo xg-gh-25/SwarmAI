@@ -305,7 +305,8 @@ def test_a_reader_that_crashes_is_no_text(tmp_path, monkeypatch):
     import utils.backend_bin as bb
     # half a text, then the reader dies: nothing of it is indexed as if it were whole.
     # Killed by SIGKILL, which leaves no core file (os.abort's SIGABRT wrote one into the
-    # working directory wherever core dumps are on)
+    # working directory wherever core dumps are on; a child dying of a core-dumping
+    # signal now fails the test, tests/_child_signals.py)
     code = ("import os, signal, sys; sys.stdout.write('## Page 1\\npartial'); sys.stdout.flush();"
             " os.kill(os.getpid(), signal.SIGKILL)")
     monkeypatch.setattr(bb, "py_command", lambda *a: [sys.executable, "-c", code])

@@ -238,6 +238,41 @@ os.killpg = _guarded_killpg
 
 
 # ---------------------------------------------------------------------------
+# Child signal guard — a child that dies of a core-dumping signal fails its test
+# ---------------------------------------------------------------------------
+# A test's child that died of SIGABRT/SIGSEGV/... passed unseen while every Linux BVT
+# run left a core file in backend/ (what is recorded and why: tests/_child_signals.py).
+from tests import _child_signals  # noqa: E402
+
+_child_signals.install()
+
+
+@pytest.fixture(autouse=True)
+def _no_child_died_of_a_core_signal():
+    """Fail the test (at its teardown) whose run reaped a child that died of a
+    core-dumping signal, naming the signal and the child's argv. A child reaped after
+    this teardown (by a fixture set up before this one, such as monkeypatch when
+    another autouse fixture uses it, or a module/session fixture) is reported by
+    pytest_sessionfinish below. Guarded by tests/test_core_dump_hygiene.py."""
+    start = _child_signals.mark()
+    yield
+    _child_signals.fail_on_deaths_since(start)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """A death no test claimed (reaped by a module or session fixture's teardown)
+    fails the session; an xdist worker hands its own to the controller instead."""
+    _child_signals.report_unclaimed(session)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """xdist controller: take a finished worker's unclaimed deaths, so this session's
+    pytest_sessionfinish fails the run for them."""
+    _child_signals.take_from_worker(node)
+
+
+# ---------------------------------------------------------------------------
 # Memory-adaptive worker count
 # ---------------------------------------------------------------------------
 _WORKER_MEMORY_BUDGET = int(1.0 * 1024**3)        # 1 GB per worker
