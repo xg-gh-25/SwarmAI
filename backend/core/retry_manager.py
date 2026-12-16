@@ -82,13 +82,6 @@ class RetryManager:
         Does NOT increment ``_retry_count`` — buffer overflow is strategy
         correction, not a transient failure.
         """
-        from .session_utils import (
-            _build_error_event,
-            _sanitize_sdk_error,
-            sdk_error_code,
-        )
-        from .session_unit import SessionState
-
         logger.warning(
             "session_unit.buffer_overflow session_id=%s — "
             "will inject progressive processing recovery",
@@ -99,26 +92,6 @@ class RetryManager:
         await self._parent._crash_to_cold_async()
         # No fixed sleep needed — _crash_to_cold_async() calls _force_kill()
         # which polls for process exit before returning.
-
-        retry_options = self._parent._build_retry_options(options, resume_sid)
-        try:
-            await self._parent._spawn(retry_options, config)
-        except Exception as spawn_exc:
-            # Capture traceback immediately — awaits in async generators
-            # can clear sys.exc_info() before format_exc() runs.
-            spawn_tb = traceback.format_exc()
-            await self._parent._crash_to_cold_async(clear_identity=True)
-            friendly, suggested = _sanitize_sdk_error(str(spawn_exc))
-            yield _build_error_event(
-                code=sdk_error_code(str(spawn_exc), "SPAWN_FAILED"),
-                message=friendly,
-                detail=spawn_tb,
-                suggested_action=suggested,
-            )
-            yield {"_abort": True}
-            return
-
-        self._parent._transition(SessionState.STREAMING)
 
         # Build recovered query with progressive-processing instruction
         recovery_prefix = (
@@ -147,22 +120,9 @@ class RetryManager:
         else:
             recovered_query = recovery_prefix + str(query_content)
 
-        try:
-            async for event in self._parent._streaming_orchestrator.stream_query(recovered_query):
-                yield event
-            yield {"_recovered": True}
-        except Exception as recovery_exc:
-            # Recovery failed — propagate the NEW exception details back
-            # to send() so the retry check uses the recovery error, not
-            # the original "maximum buffer size" string.
-            logger.warning(
-                "Buffer overflow recovery failed for session %s: %s",
-                self._parent.session_id, str(recovery_exc)[:200],
-            )
-            yield {
-                "_fallthrough_error": str(recovery_exc),
-                "_fallthrough_tb": traceback.format_exc(),
-            }
+        async for event in self._resume_and_continue(
+                options, config, resume_sid, recovered_query, "Buffer overflow recovery"):
+            yield event
 
     async def _handle_leak_poison_restart(
         self,
@@ -189,8 +149,6 @@ class RetryManager:
         the resumed stream raised.
         """
         from .leak_transcript import clean_transcript_leaks, find_transcript
-        from .session_utils import _build_error_event, _sanitize_sdk_error, sdk_error_code
-        from .session_unit import SessionState
         from .streaming_orchestrator import StreamingOrchestrator
 
         parent = self._parent
@@ -219,36 +177,9 @@ class RetryManager:
             else StreamingOrchestrator._LEAK_CONTINUATION_PROMPT
         )
 
-        retry_options = parent._build_retry_options(options, resume_sid)
-        try:
-            await parent._spawn(retry_options, config)
-        except Exception as spawn_exc:
-            spawn_tb = traceback.format_exc()
-            await parent._crash_to_cold_async(clear_identity=True)
-            friendly, suggested = _sanitize_sdk_error(str(spawn_exc))
-            yield _build_error_event(
-                code=sdk_error_code(str(spawn_exc), "SPAWN_FAILED"),
-                message=friendly,
-                detail=spawn_tb,
-                suggested_action=suggested,
-            )
-            yield {"_abort": True}
-            return
-
-        parent._transition(SessionState.STREAMING)
-        try:
-            async for event in parent._streaming_orchestrator.stream_query(prompt):
-                yield event
-            yield {"_recovered": True}
-        except Exception as recovery_exc:
-            logger.warning(
-                "Leak restart resume failed for session %s: %s",
-                parent.session_id, str(recovery_exc)[:200],
-            )
-            yield {
-                "_fallthrough_error": str(recovery_exc),
-                "_fallthrough_tb": traceback.format_exc(),
-            }
+        async for event in self._resume_and_continue(
+                options, config, resume_sid, prompt, "Leak restart resume"):
+            yield event
 
     async def _handle_media_shed_restart(
         self,
@@ -272,13 +203,10 @@ class RetryManager:
         ``_fallthrough_error`` if the resumed stream raised.
         """
         from .leak_transcript import find_transcript
-        from .session_unit import SessionState
         from .session_utils import (
             CONTEXT_TOO_LARGE_CODE,
             CONTEXT_TOO_LARGE_TEXT,
             _build_error_event,
-            _sanitize_sdk_error,
-            sdk_error_code,
         )
         from .streaming_orchestrator import StreamingOrchestrator
         from .transcript_media import shed_transcript_media
@@ -316,10 +244,37 @@ class RetryManager:
                           "model's request size limit; continuing",
                "attempt": 1, "delay": 0}
 
+        async for event in self._resume_and_continue(
+                options, config, resume_sid,
+                StreamingOrchestrator._MEDIA_SHED_CONTINUATION_PROMPT, "Media shed resume"):
+            yield event
+
+    async def _resume_and_continue(
+        self,
+        options: ClaudeAgentOptions,
+        config: Optional[Any],
+        resume_sid: Optional[str],
+        prompt: Any,
+        label: str,
+    ) -> AsyncIterator[dict]:
+        """The shared tail of the three restarts above: spawn with ``--resume`` and
+        send *prompt* in the same turn.
+
+        Sentinels: ``_recovered`` after the resumed stream ends, ``_abort`` after a
+        spawn failure (identity dropped, error event first), ``_fallthrough_error``
+        with its traceback if the resumed stream raised, so send()'s retry check
+        sees the NEW error rather than the original one.
+        """
+        from .session_utils import _build_error_event, _sanitize_sdk_error, sdk_error_code
+        from .session_unit import SessionState
+
+        parent = self._parent
         retry_options = parent._build_retry_options(options, resume_sid)
         try:
             await parent._spawn(retry_options, config)
         except Exception as spawn_exc:
+            # Capture traceback immediately — awaits in async generators
+            # can clear sys.exc_info() before format_exc() runs.
             spawn_tb = traceback.format_exc()
             await parent._crash_to_cold_async(clear_identity=True)
             friendly, suggested = _sanitize_sdk_error(str(spawn_exc))
@@ -334,16 +289,12 @@ class RetryManager:
 
         parent._transition(SessionState.STREAMING)
         try:
-            async for event in parent._streaming_orchestrator.stream_query(
-                StreamingOrchestrator._MEDIA_SHED_CONTINUATION_PROMPT,
-            ):
+            async for event in parent._streaming_orchestrator.stream_query(prompt):
                 yield event
             yield {"_recovered": True}
         except Exception as recovery_exc:
-            logger.warning(
-                "Media shed resume failed for session %s: %s",
-                parent.session_id, str(recovery_exc)[:200],
-            )
+            logger.warning("%s failed for session %s: %s",
+                           label, parent.session_id, str(recovery_exc)[:200])
             yield {
                 "_fallthrough_error": str(recovery_exc),
                 "_fallthrough_tb": traceback.format_exc(),
