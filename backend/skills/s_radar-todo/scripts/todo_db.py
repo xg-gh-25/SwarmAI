@@ -415,7 +415,8 @@ def cmd_suggest_done(args: argparse.Namespace) -> None:
         note = Path(args.note_file).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError) as e:
         sys.exit(f"cannot read the note file: {type(e).__name__}")
-    port = os.environ.get("SWARMAI_PORT", "18321")
+    # the daemon sets SWARM_BACKEND_PORT for every child it starts (main.py)
+    port = os.environ.get("SWARM_BACKEND_PORT", "18321")
     port = port if port.isdigit() else "18321"
     key = os.environ.get("SWARM_CALLER_KEY", "").strip()
     url = f"http://127.0.0.1:{port}/api/todos/{urllib.parse.quote(full_id, safe='')}/suggest-done"

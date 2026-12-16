@@ -42,7 +42,7 @@ SYSTEMS = Path(__file__).resolve().parent.parent / "templates" / "html-deck" / "
 THUMB_REL = "Knowledge/assets/deck-styles"   # workspace-relative (served by /api/workspace/file/raw)
 # Chat markdown needs an ABSOLUTE url (ContentBlockRenderer passes no basePath, so a
 # relative ![](Knowledge/...) won't resolve; resolveImageSrc passes http(s):// through).
-DAEMON_PORT = os.environ.get("SWARMAI_PORT", "18321")
+DAEMON_PORT = os.environ.get("SWARM_BACKEND_PORT", "18321")   # set by the daemon for its children
 THUMB_URL_PREFIX = f"http://localhost:{DAEMON_PORT}/api/workspace/file/raw?path="
 
 # ── Audience/outcome/context/tone → desired style traits ─────────────────────

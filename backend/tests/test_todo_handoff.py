@@ -201,7 +201,7 @@ def test_the_conductor_reports_through_suggest_done(client, monkeypatch, tmp_pat
         return io.BytesIO(resp.content)
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setenv("SWARM_CALLER_KEY", "agent-key-1")
-    monkeypatch.delenv("SWARMAI_PORT", raising=False)
+    monkeypatch.delenv("SWARM_BACKEND_PORT", raising=False)
     note = tmp_path / "note.txt"
     note.write_text("Fixed on Hive ec2-1; commit abc123 landed.", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["todo_db.py", "suggest-done", todo["id"][:8], "--note-file", str(note)])

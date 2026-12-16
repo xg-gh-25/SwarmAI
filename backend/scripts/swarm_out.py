@@ -104,10 +104,8 @@ WATCH_TIMEOUT_S = 570
 
 
 def _base(api: str = "swarm-out") -> str:
-    port = os.environ.get("SWARMAI_PORT", "18321")
-    if not port.isdigit():
-        port = "18321"
-    return f"http://127.0.0.1:{port}/api/{api}"
+    from core.daemon_api import resolve_port     # the daemon's port (dev 8000, installed 18321)
+    return f"http://127.0.0.1:{resolve_port()}/api/{api}"
 
 
 def _caller() -> dict[str, str]:
@@ -985,8 +983,8 @@ def _fleet_row(name: str) -> "dict | None":
 
 def _host_version() -> "str | None":
     """The version the running Host reports (``/health``), or None."""
-    port = os.environ.get("SWARMAI_PORT", "18321")
-    url = f"http://127.0.0.1:{port if port.isdigit() else '18321'}/health"
+    from core.daemon_api import resolve_port
+    url = f"http://127.0.0.1:{resolve_port()}/health"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, method="GET", headers=_caller()), timeout=30) as r:
             v = json.load(r).get("version")
