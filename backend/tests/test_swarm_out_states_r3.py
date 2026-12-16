@@ -159,12 +159,14 @@ def test_every_ending_gives_stage_closed_with_its_reason(env, monkeypatch, how):
     assert st.load(DID)["settled"]["outcome"] == {"discarded": "abandoned", "hive_gone": "gone"}.get(how, how)
 
 
-def test_a_closed_runs_waits_stay_out_of_needs_you(env, monkeypatch):
+def test_a_closed_runs_waits_stay_out_of_needs_you(env, monkeypatch, tmp_path):
+    """A discarded run is closed with nothing left to do on it (its Swarm Out card offers
+    no command); Needs You carries no Swarm Out run, closed or open (one home per object)."""
     from core import attention_authority as aa
     st._update(DID, lambda rec: rec.update(abandoned_at="2026-11-01T00:00:00Z"))
     closed = {**_row(state="waiting", state_reason="decision"), "hive": "h", "title": "discarded run"}
     d = st.derive(closed, {"records": {"closed": True}})
-    assert d["stage"] == "closed"
+    assert d["stage"] == "closed" and d["actions"] == []
     closed["stage"], closed["why"] = d["stage"], d["why"]
     open_run = {**_row(), "dispatch_id": "so_dddddddddddd", "hive": "h", "session_id": "s2",
                 "stage": "running", "title": "live run"}
@@ -174,11 +176,9 @@ def test_a_closed_runs_waits_stay_out_of_needs_you(env, monkeypatch):
                      {"hive": "h", "hive_id": "h1", "session_id": "s2", "request_id": "q-open",
                       "kind": "decision", "approval_class": "question"}]}
     monkeypatch.setattr(swarm_out, "snapshot", lambda: snap)
-    seen = []
-    monkeypatch.setattr(aa, "_host_wait_items", lambda runs, asks: (seen.extend(asks) or [], []))
-    aa._collect_swarm_out()
-    ids = {a["request_id"] for a in seen}
-    assert "q-closed" not in ids and "q-open" in ids
+    ids = [i.id for i in aa.collect(tmp_path).items if i.source == "swarm_out"
+           and ((i.dispatch or {}).get("context") or {}).get("view") != "settings"]
+    assert ids == []
 
 
 @pytest.mark.parametrize("state", [None, "paused", ""])

@@ -240,8 +240,11 @@ def test_unreadable_record_reported_after_bound(tmp_path, monkeypatch):
             record_hashes.changed(BOT)
         monkeypatch.setattr(record_hashes, "UNREADABLE_BOUND_S", 0.0)
         assert record_hashes.changed(BOT) == ["goal"]
-        items = [i for i in attention_authority._collect_bots(ws) if i.id == f"bot:{BOT}:changed"]
-        assert len(items) == 1 and items[0].tier == attention_authority.TIER_BLOCKING
+        # counted on the Bot's card (core/bots/cards ``records:<bot>``), never in Needs You
+        from routers import bots as bots_router
+        card = bots_router._card(BOT)
+        assert card["status_code"] == "changed" and card["attention_count"] == 1
+        assert [i.id for i in attention_authority._collect_bots(ws) if i.source == "bot"] == []
     finally:
         path.chmod(0o600)
     assert record_hashes.changed(BOT) == []

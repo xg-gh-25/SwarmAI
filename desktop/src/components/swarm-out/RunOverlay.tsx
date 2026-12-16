@@ -533,6 +533,9 @@ export function CommandPanel({ r, full, fullRead = false, fullFailed = false, on
       <span className={muted}> · {ago(waitingSince(r, asks), now ?? Date.now())}</span>
       <EndLine r={r} testId="swarm-out-review" className="mt-1" />
       {r.cleanup_soon && <div className="mt-1 text-[12px]" style={{ color: TONE_VAR.attention }} data-testid="swarm-out-review-cleanup">{t('swarmOut.review.cleanupSoonLong')}</div>}
+      {/* its agent was woken three times about this state and moved nothing (backend
+          core/swarm_out_wake.exhausted): the person tells its session or acts here */}
+      {r.stuck && <div className="mt-1 text-[12.5px]" style={{ color: TONE_VAR.attention }} data-testid="swarm-out-review-stuck">{t('swarmOut.board.stuck')}</div>}
     </div>
   );
   const sheet = (props: Omit<React.ComponentProps<typeof ConfirmSheet>, 'onCancel' | 'busy' | 'error'>) => (

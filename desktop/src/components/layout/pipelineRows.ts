@@ -124,7 +124,9 @@ export function fromHive(r: SwarmOutRun, asks: SwarmOutAsk[] = []): PipelineRow 
   const answered = typeof r.needs_person === 'boolean' && live;
   const asksYou = waitsOnPerson(r);
   const stage: RowStage = answered
-    ? (r.needs_person ? (s === 'running' ? 'needs_answer' : s as RowStage) : 'running')
+    // a stuck run (its agent was woken again and again: Swarm Out shows why) has no
+    // question: it is not "to answer"
+    ? (r.needs_person ? (s === 'running' && !r.stuck ? 'needs_answer' : s as RowStage) : 'running')
     : s === 'needs_answer' || s === 'awaiting' || s === 'stopped' || s === 'running' ? s : 'done';
   const task: RowTask | null = !asksYou ? null
     : stage === 'needs_answer' ? 'answer' : stage === 'awaiting' ? 'accept' : stage === 'stopped' ? 'stopped' : null;

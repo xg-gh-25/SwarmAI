@@ -304,11 +304,10 @@ def _relative_time(iso: Optional[str]) -> str:
 # ─── Pending Need-You items (read-only) ───────────────────────────────────────
 
 def _pending_by_source(project_name: str) -> dict[str, int]:
-    """THIS brain's Need You items, counted per source (escalation | paused_run |
-    job | …).
+    """THIS brain's Need You items, counted per source (escalation | job | …).
 
     Asks the unified AttentionAuthority (per-brain query), so a brain with an open
-    L2 escalation or a paused-decision run never shows "✓ Nothing needs you" (design
+    L2 escalation never shows "✓ Nothing needs you" (design
     2026-08-08 §1 root cause #1). The per-source split lets the Hub say WHAT waits
     (a Run, an escalation). Governance (brain=None) is OS-level and excluded.
     """
@@ -584,7 +583,7 @@ def build_brain_state(
         "projectAgentStatus": project_agent_status(project_dir),
         "health": health,
         "typeCounts": stats["typeCounts"],
-        # health.pending split by source: escalation | paused_run | job | ….
+        # health.pending split by source: escalation | job | ….
         # A sibling of health (the gallery's 4-key health contract holds).
         "pendingBySource": by_source,
         # CDF writes into this DDD in the last 30 days. A sibling of health (like

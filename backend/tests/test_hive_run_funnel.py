@@ -1,9 +1,11 @@
 """The Hive run decision funnel (design docs/design/2026-11-02-hive-run-decision-record.md).
 
 Each test answers one question of the design's §5:
-- F1/F7 Needs You takes a run whose dispatching session is alive only once its result is
-  on this host and the agent handed it over (ask-person); runs no live session answers
-  for keep the older items; no timer hands an agent's wait to the person;
+- F1/F7 a run whose dispatching session is alive waits on the person (its Swarm Out
+  tab's ``needs_person``) only once its result is on this host and the agent handed it
+  over (ask-person), or for a wait that is theirs; runs no live session answers for keep
+  the older rules (None); no timer hands an agent's wait to the person; Needs You
+  repeats no run (one home per object);
 - the dispatching session is woken, once per change, only while it is idle;
 - F3 an agent lands the repository's protected paths but never git-executing ones;
 - F4 an agent discards unlanded commits once they are on this host;
@@ -46,7 +48,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(swarm_out_results, "load", lambda d: {
         "records": {"closed": True},
         "result": {"ended": "completed", "provisional": False, "ended_at": ENDED}})
-    monkeypatch.setattr(aa, "_session_title", lambda sid: (sid != "gone", "Main"))
     monkeypatch.setattr(aa, "session_confirmed", lambda sid: sid != "gone")
     monkeypatch.setattr(wc, "escalation", lambda d, r: None)
     return rows, returns
@@ -89,9 +90,15 @@ def _annotated(r):
                        "verdict": d["verdict"]}}
 
 
-# ── Needs You ────────────────────────────────────────────────────────────────
+# ── who the run waits on (its Swarm Out tab), never Needs You ──────────────
 
-def test_needs_you_takes_only_landed_questions(env, monkeypatch):
+def _run_items(root):
+    """What Needs You carries of Swarm Out runs: nothing (only its settings view)."""
+    return [i.id for i in aa.collect(root).items if i.source == "swarm_out"
+            and ((i.dispatch or {}).get("context") or {}).get("view") != "settings"]
+
+
+def test_needs_you_takes_only_landed_questions(env, monkeypatch, tmp_path):
     runs = [
         {"dispatch_id": "so_aaaaaaaaaaa1", "dispatched_from": SID, "stage": "awaiting", "session_id": "a"},
         {"dispatch_id": "so_aaaaaaaaaaa2", "dispatched_from": SID, "stage": "stopped", "session_id": "b"},
@@ -101,7 +108,7 @@ def test_needs_you_takes_only_landed_questions(env, monkeypatch):
          "title": "Bundle size",
          "funnel": {"ask": {"state": "open", "decide": "Keep the 40 kB chunk?", "judgment": "keep",
                             "why": "a preference", "landed": {"commits": ["4be20a1"], "files": []}}}},
-        # its session is gone: nobody answers for it but the person
+        # its session is gone: nobody answers for it, the older rules apply (the person's)
         {"dispatch_id": "so_aaaaaaaaaaa5", "dispatched_from": "gone", "stage": "awaiting", "session_id": "e"},
     ]
     asks = [
@@ -111,25 +118,20 @@ def test_needs_you_takes_only_landed_questions(env, monkeypatch):
         # the person's class
         {"hive": "h", "session_id": "b", "request_id": "q2", "approval_class": "off_machine"},
     ]
+    who = {r["dispatch_id"][-1]: rc.needs_person(r, asks) for r in runs}
+    assert who == {"1": False, "2": True, "3": False, "4": True, "5": None}
     monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": runs, "asks": asks})
-    items = {i.id: i for i in aa._collect_swarm_out()}
-    assert set(items) == {"swarm_out:ask:so_aaaaaaaaaaa4", "swarm_out:wait:so_aaaaaaaaaaa2:q2",
-                          "swarm_out:decide"}
-    assert items["swarm_out:decide"].title.startswith("1 ")          # only the run nobody owns
-    ask = items["swarm_out:ask:so_aaaaaaaaaaa4"]
-    assert ask.tier == aa.TIER_BLOCKING
-    for text in ("Keep the 40 kB chunk?", "4be20a1", "a preference"):
-        assert text in ask.detail
-    assert "a preference" not in ask.dispatch["message"]              # the agent's words stay data
+    assert _run_items(tmp_path) == []
 
 
-def test_needs_you_unchanged_for_runs_without_a_dispatcher(env, monkeypatch):
+def test_needs_you_unchanged_for_runs_without_a_dispatcher(env, monkeypatch, tmp_path):
     runs = [{"dispatch_id": "so_aaaaaaaaaaa1", "stage": "awaiting", "session_id": "a"},
             {"dispatch_id": "so_aaaaaaaaaaa2", "stage": "running", "session_id": "b", "cleanup_soon": True}]
     asks = [{"hive": "h", "session_id": "a", "request_id": "q1"}]
+    # no dispatching session: the Swarm Out tab's older rules decide (None), not the funnel
+    assert [rc.needs_person(r, asks) for r in runs] == [None, None]
     monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": runs, "asks": asks})
-    # a running run is never cleared (it does not expire), so its clean-up note is no item
-    assert {i.id for i in aa._collect_swarm_out()} == {"swarm_out:questions", "swarm_out:decide"}
+    assert _run_items(tmp_path) == []
 
 
 # ── waking the dispatching session ──────────────────────────────────────────
@@ -542,7 +544,7 @@ def test_a_discarded_run_is_not_shown_as_being_judged(env):
     assert (gates[-1]["key"], gates[-1]["by"]) == ("judge", "agent")
 
 
-def test_a_stopped_hive_run_its_agent_owns_is_not_needs_you(env, monkeypatch):
+def test_a_stopped_hive_run_its_agent_owns_is_not_needs_you(env, monkeypatch, tmp_path):
     """A run whose session died with its Hive stopped and no result fetched reads
     stopped (not running); while its dispatching session lives it is that agent's to
     handle (start the Hive, re-run, discard), never a Needs You item."""
@@ -554,8 +556,9 @@ def test_a_stopped_hive_run_its_agent_owns_is_not_needs_you(env, monkeypatch):
     assert rc.actionable(a, []) is True
     assert rc.needs_person(a, []) is False
     monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": [a], "asks": []})
-    assert [i.id for i in aa._collect_swarm_out()] == []
-    # nobody answers for it any more: still not the person's (the Hive runs again first)
+    assert _run_items(tmp_path) == []
+    # nobody answers for it any more: the tab's older rules decide; Needs You still has none
     orphan = {**a, "dispatched_from": "gone"}
+    assert rc.needs_person(orphan, []) is None
     monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": [orphan], "asks": []})
-    assert [i.id for i in aa._collect_swarm_out()] == []
+    assert _run_items(tmp_path) == []

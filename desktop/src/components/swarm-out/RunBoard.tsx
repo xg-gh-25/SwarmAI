@@ -10,7 +10,8 @@
  *    neither is a piece of its own; what waits on the person first. There is no separate
  *    "needs you" list: a run that needs the person says so on its own card (an amber
  *    border and pill, the station it waits at, and the question itself to answer there,
- *    or "Open card" for what is decided on the run's big card). A question whose session
+ *    or "Open card" for what is decided on the run's big card; a run whose agent was woken
+ *    three times about it and moved nothing, ``stuck``, says so there). A question whose session
  *    is none of the listed runs sits at the top.
  *  - Recently done: the pieces of work that ended in the last 72 hours, as one list, the
  *    latest to end first (runGroups ``done``): a loose run is its done row; a done plan is
@@ -316,12 +317,15 @@ function RunningCard({ r, asks, fleet, now, fresh, needsYou, follows, onOpen, on
         // the question itself, answered here (the chat's own card)
         <div className="mt-3 flex flex-col gap-2 cursor-default" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
           role="presentation" data-testid="so-card-asks">
+          {r.stuck && <p className="text-body" data-testid="so-card-stuck">{t('swarmOut.board.stuck')}</p>}
           {own.map((a) => <SwarmOutWaitCard key={`${a.hive_id}/${a.request_id}`} wait={a} onAnswered={onReload} />)}
         </div>
       ) : you ? (
         <div className="mt-3 flex items-center gap-2 px-3 py-2.5 rounded-lg text-body"
           style={{ background: 'color-mix(in srgb, var(--color-status-warning) 8%, transparent)' }} data-testid="so-card-decide">
-          <span className="flex-1 min-w-0">{r.why ? stageLabel(stageOf(r), r.why) : (tag?.text ?? t('swarmOut.board.waitsYou'))}</span>
+          {/* a run its agent was woken about three times and moved nothing: said once, plainly */}
+          <span className="flex-1 min-w-0" data-testid={r.stuck ? 'so-card-stuck' : undefined}>{r.stuck ? t('swarmOut.board.stuck')
+            : r.why ? stageLabel(stageOf(r), r.why) : (tag?.text ?? t('swarmOut.board.waitsYou'))}</span>
           <button type="button" className="btn-sm font-semibold text-white" style={{ background: TONE_VAR.attention }}
             onClick={(e) => { e.stopPropagation(); onOpen(); }}>{t('swarmOut.board.openCard')}</button>
         </div>

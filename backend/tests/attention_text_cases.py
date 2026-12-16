@@ -53,45 +53,6 @@ def governance_untitled(mp, tmp):
     return _governance(mp, [{"id": "GC8", "occurrence_count": "many"}])
 
 
-def _run(monkeypatch, pause_kind, reason=None):
-    import routers.pipelines as rp
-    from core import pipeline_human, pipeline_metrics
-    monkeypatch.setattr(rp, "_to_response", lambda raw: SimpleNamespace(
-        id=raw["id"], status=SimpleNamespace(value="paused"), pause_kind=pause_kind,
-        requirement=raw["requirement"]))
-    monkeypatch.setattr(pipeline_metrics, "needs_you", lambda *a, **k: True)
-    monkeypatch.setattr(pipeline_human, "continue_prompt", lambda r, p: "go on")
-    monkeypatch.setattr(aa, "_run_decision", lambda r: {})
-    raw = {"id": "run_1", "_project": "Alpha", "session_id": "sess1", "requirement": "Add a flag"}
-    if reason:
-        raw["reason"] = reason
-    return aa._collect_paused_runs([raw])
-
-
-def run_decision(mp, tmp):
-    return _run(mp, "decision")
-
-
-def run_stopped(mp, tmp):
-    return _run(mp, "stopped", "budget")
-
-
-def run_user_stopped(mp, tmp):
-    return _run(mp, "stopped", "user_stop")
-
-
-def run_worktree(mp, tmp):
-    return _run(mp, "worktree", "git said no")
-
-
-def run_idle(mp, tmp):
-    return _run(mp, "idle")
-
-
-def run_abandoned(mp, tmp):
-    return _run(mp, "abandoned")
-
-
 def _jobs(monkeypatch, fails, auth):
     import jobs.scheduler as sch
     js = SimpleNamespace(consecutive_failures=fails, consecutive_auth_failures=auth,
@@ -183,94 +144,6 @@ def context_staging(mp, tmp):
 
 
 # ── Swarm Out ────────────────────────────────────────────────────────────────
-
-def _swarm_out(monkeypatch, snap, *, alive=True, esc=None, cannot=None, exhausted=()):
-    from core import (approval_class, swarm_out, swarm_out_silence, swarm_out_wait_card,
-                      swarm_out_wake, swarm_run)
-    monkeypatch.setattr(swarm_out, "snapshot", lambda: snap)
-    monkeypatch.setattr(swarm_run, "owner_of", lambda r: (r or {}).get("owner"))
-    monkeypatch.setattr(aa, "session_confirmed", lambda s: alive)
-    monkeypatch.setattr(aa, "_session_title", lambda s: (True, "Planning chat"))
-    monkeypatch.setattr(swarm_out_wait_card, "escalation", lambda d, r: esc)
-    monkeypatch.setattr(swarm_out_wait_card, "host_answerable", lambda a: cannot)
-    monkeypatch.setattr(approval_class, "HOST_CLASSES", frozenset({"question"}))
-    monkeypatch.setattr(swarm_out_wake, "exhausted", lambda s: list(exhausted))
-    monkeypatch.setattr(swarm_out_silence, "is_silent", lambda r: r.get("silent", False))
-    monkeypatch.setattr(swarm_out_silence, "minutes", lambda r: 12)
-    monkeypatch.setattr(swarm_out_silence, "is_quiet", lambda r: r.get("quiet", False))
-    monkeypatch.setattr(swarm_out_silence, "quiet_minutes", lambda r: 30)
-    return aa._collect_swarm_out()
-
-
-def _owned_run(**kw):
-    row = {"dispatch_id": "d1", "session_id": "hs1", "owner": "owner-session-1",
-           "title": "Fix the parser", "stage": "running"}
-    row.update(kw)
-    return row
-
-
-def _ask(cls="question", kind="question"):
-    return {"session_id": "hs1", "request_id": "q1", "kind": kind, "approval_class": cls,
-            "asked_at": RECENT}
-
-
-def swarm_out_wait_escalated(mp, tmp):
-    return _swarm_out(mp, {"runs": [_owned_run()], "asks": [_ask()]}, esc={"why": "Needs a human"})
-
-
-def swarm_out_wait_class(mp, tmp):
-    return _swarm_out(mp, {"runs": [_owned_run()], "asks": [_ask("push", "approval")]})
-
-
-def swarm_out_wait_unknown_class(mp, tmp):
-    return _swarm_out(mp, {"runs": [_owned_run()], "asks": [_ask("unknown")]})
-
-
-def swarm_out_wait_cannot(mp, tmp):
-    return _swarm_out(mp, {"runs": [_owned_run()], "asks": [_ask()]}, cannot="it names a local file")
-
-
-def swarm_out_wait_gone(mp, tmp):
-    return _swarm_out(mp, {"runs": [_owned_run()], "asks": [_ask()]}, alive=False)
-
-
-def swarm_out_summaries(mp, tmp):
-    runs = [{"dispatch_id": f"d{i}", "session_id": f"s{i}", "stage": stage,
-             "state_reason": reason, "cleanup_soon": soon, "sent_at": RECENT, "title": "t"}
-            for i, (stage, reason, soon) in enumerate([
-                ("needs_answer", "answer_refused", False), ("awaiting", "", True),
-                ("stopped", "", False)])]
-    asks = [{"session_id": "x1", "request_id": "r1", "asked_at": RECENT}]
-    return _swarm_out(mp, {"runs": runs, "asks": asks}, alive=False)
-
-
-def swarm_out_summaries_plural(mp, tmp):
-    runs = [{"dispatch_id": f"d{i}", "session_id": f"s{i}", "stage": "awaiting",
-             "cleanup_soon": True, "sent_at": RECENT, "title": "t"} for i in range(2)]
-    runs += [{"dispatch_id": f"r{i}", "session_id": f"rs{i}", "stage": "needs_answer",
-              "state_reason": "answer_refused"} for i in range(2)]
-    asks = [{"session_id": f"x{i}", "request_id": f"r{i}"} for i in range(2)]
-    return _swarm_out(mp, {"runs": runs, "asks": asks}, alive=False)
-
-
-def swarm_out_stuck(mp, tmp):
-    rows = [_owned_run(dispatch_id=f"d{i}", stage="running", **extra)
-            for i, extra in enumerate([{}, {"silent": True}, {"quiet": True}])]
-    return _swarm_out(mp, {"runs": [], "asks": []},
-                      exhausted=[(r, {"since": 1_700_000_000.0}) for r in rows])
-
-
-def swarm_out_ask(mp, tmp):
-    run = _owned_run(funnel={"ask": {"state": "open", "decide": "Keep the parser change?",
-                                     "landed": {"commits": ["1234123412341234"], "files": ["a.py"]},
-                                     "judgment": "Looks right", "why": "Touches the API",
-                                     "at": RECENT}})
-    run2 = _owned_run(dispatch_id="d2", session_id="hs2",
-                      funnel={"ask": {"state": "open"}})
-    return _swarm_out(mp, {"runs": [run, run2], "asks": []})
-
-
-# ── SHIP ─────────────────────────────────────────────────────────────────────
 
 def _ship(monkeypatch, rows):
     from core import swarm_out_wake
@@ -521,10 +394,6 @@ def bots(mp, tmp):
                  unhealthy=[{"kind": "slack", "source": "workspace-a", "fix": "sign in again",
                              "why": "token expired", "at": RECENT},
                             {"kind": "slack", "source": "", "fix": "", "why": "", "at": None}])
-
-
-def bots_more(mp, tmp):
-    return _bots(mp, tmp, esc=3, changed=["accepted", "state", "watch", "definition"])
 
 
 # ── CDF ──────────────────────────────────────────────────────────────────────

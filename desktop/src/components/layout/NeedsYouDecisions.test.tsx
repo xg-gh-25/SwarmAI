@@ -60,12 +60,11 @@ const freshQc = () => new QueryClient({ defaultOptions: { queries: { retry: fals
 const wrap = (qc: QueryClient) => ({ children }: { children: ReactNode }) =>
   <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
 
-function show(it: ReturnType<typeof item>, props: Partial<{ onDispatch: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>;
-  onContinue: ReturnType<typeof vi.fn> }> = {}) {
+function show(it: ReturnType<typeof item>, props: Partial<{ onDispatch: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = {}) {
   fetchAttention.mockResolvedValue({ items: [it], counts: { blocking: 0, review: 1, person: 1, agent: 0 } });
   const onDispatch = props.onDispatch ?? vi.fn(() => true);
   const close = props.close ?? vi.fn();
-  render(<NeedYouContent onDispatch={onDispatch} close={close} onContinue={props.onContinue} />, { wrapper: wrap(freshQc()) });
+  render(<NeedYouContent onDispatch={onDispatch} close={close} />, { wrapper: wrap(freshQc()) });
   return { onDispatch, close };
 }
 
@@ -156,50 +155,6 @@ describe('governance', () => {
     fireEvent.click(screen.getByTestId(testid));
     await waitFor(() => expect(http.post).toHaveBeenCalledWith('/eval/governance/decision', { proposal_id: 'GC1', decision }));
     await reread();
-  });
-});
-
-describe('paused run', () => {
-  const base = { kind: 'paused_run', project: 'P', run_id: 'run_1', owner_session_id: 'sess-1',
-    continue_prompt: 'Continue pipeline run run_1 (project P).' };
-
-  it("a decision's option answers it, then the run's own session opens with the continue prompt", async () => {
-    http.post.mockResolvedValue({ data: { owner_session_id: 'sess-1' } });
-    const onContinue = vi.fn(async () => true);
-    const { close } = show(item('paused_run:run_1', 'paused_run', { ...base, state: 'decision', request_id: 'q1',
-      question: 'Ship A or B?', options: [{ id: 'A', label: 'ship A' }, { id: 'B', label: 'ship B' }] }), { onContinue });
-    const card = await decidedHere();
-    expect(card).toHaveTextContent('Ship A or B?');
-    fireEvent.click(screen.getAllByTestId('needs-you-option')[1]);
-    await waitFor(() => expect(http.post).toHaveBeenCalledWith('/pipelines/run_1/decision', { request_id: 'q1', option_id: 'B' }));
-    await waitFor(() => expect(onContinue).toHaveBeenCalledWith('sess-1',
-      'I answered decision q1 on Needs You: B — ship B. Continue pipeline run run_1 (project P).'));
-    expect(close).toHaveBeenCalled();
-  });
-
-  it('a run the person stopped resumes, then continues in its session; Drop asks first, then cancels', async () => {
-    http.patch.mockImplementation(async (url: string) => ({ data: url.endsWith('/resume') ? { owner_session_id: 'sess-1' } : {} }));
-    const onContinue = vi.fn(async () => false);
-    show(item('paused_run:run_1', 'paused_run', { ...base, state: 'stopped', user_stopped: true }), { onContinue });
-    await decidedHere();
-    fireEvent.click(screen.getByTestId('needs-you-run-cancel'));
-    expect(http.patch).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId('needs-you-run-cancel-confirm-no'));
-    expect(screen.queryByTestId('needs-you-run-cancel-confirm')).toBeNull();
-    fireEvent.click(screen.getByTestId('needs-you-run-resume'));
-    await waitFor(() => expect(http.patch).toHaveBeenCalledWith('/pipelines/run_1/resume'));
-    await waitFor(() => expect(onContinue).toHaveBeenCalledWith('sess-1', 'Continue pipeline run run_1 (project P).'));
-    // its session could not open: the card says where to continue
-    expect(await screen.findByTestId('needs-you-run-note')).toHaveTextContent('run_1');
-    fireEvent.click(screen.getByTestId('needs-you-run-cancel'));
-    fireEvent.click(screen.getByTestId('needs-you-run-cancel-confirm-yes'));
-    await waitFor(() => expect(http.patch).toHaveBeenCalledWith('/pipelines/run_1/cancel'));
-  });
-
-  it('a run whose working copy could not be made keeps the chat buttons', async () => {
-    show(item('paused_run:run_1', 'paused_run', { ...base, state: 'worktree' }));
-    expect(await screen.findByTestId('needs-you-send')).toBeInTheDocument();
-    expect(screen.queryByTestId('needs-you-decision')).toBeNull();
   });
 });
 

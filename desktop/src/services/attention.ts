@@ -15,7 +15,8 @@
  * 2026-12-14-needs-you-direct-actions). `dispatch.message` is the prompt put into a
  * chat tab (a card's "Ask Swarm in chat", or the only action of a card without its own
  * buttons); there is no /act endpoint. Each item says who it waits on (`handler`):
- * only the person's items count as needing the person.
+ * only the person's items count as needing the person. A pipeline run, a Bot and a
+ * Swarm Out run are not items: each waits on its own surface, counted on its nav entry.
  */
 import api from './api';
 
@@ -25,7 +26,7 @@ import api from './api';
  *  `dispatch.message` = the prompt in their voice (fill or send). */
 export interface AttentionEntry {
   id: string;
-  source: 'escalation' | 'paused_run' | 'governance' | 'job' | 'job_digest' | 'db_recovery' | 'ingestion' | 'swarm_out' | 'todo' | 'aws_account' | 'template_drift' | 'inbox' | 'bot' | 'ship' | 'brain_skill' | 'context_staging' | 'repeat_class';
+  source: 'escalation' | 'governance' | 'job' | 'job_digest' | 'db_recovery' | 'ingestion' | 'swarm_out' | 'todo' | 'aws_account' | 'template_drift' | 'inbox' | 'bot' | 'ship' | 'brain_skill' | 'context_staging' | 'repeat_class';
   tier: 'blocking' | 'review';
   /** Owning brain/project, or null for OS-level (governance/job infra). */
   brain: string | null;

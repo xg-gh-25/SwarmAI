@@ -47,7 +47,9 @@ it and that it has not seen gets one system message:
   idle owner again (``REWAKE_TEXT``, naming the runs: the digest has nothing new to show),
   at most ``MAX_REWAKES`` times per unchanged state, counted in ``rewake.json``
   (``rewake_due`` / ``count_rewake``; a new fingerprint starts the count over). After that
-  the run is one Needs You item (``exhausted``, read by core/attention_authority).
+  it waits on the person on its own Swarm Out card (``exhausted``, stamped ``stuck`` and
+  ``needs_person`` by core/swarm_out.stamp_needs_person; the tab counts it), and the agent
+  that answers for it is told it is the person's (core/swarm_out_follow).
 
 The message is fixed text with a marker line (it is never mistaken for the person's),
 sent as ``system`` origin through ``run_conversation`` with a client id made from the
@@ -470,7 +472,7 @@ def count_rewake(dids: list[str], now: float) -> None:
 def exhausted(data: Optional[dict[str, Any]], now: Optional[float] = None) -> list[tuple[dict, dict]]:
     """(row, its re-wake entry) of each run woken MAX_REWAKES times about its current,
     unchanged state, the last of them REWAKE_AFTER_S ago, that still needs its live owner:
-    the person is told once (core/attention_authority). Blocking (file reads)."""
+    shown as `stuck` on its Swarm Out card (core/swarm_out). Blocking (file reads)."""
     from core import swarm_out_follow, swarm_out_record, swarm_run
     if not isinstance(data, dict):
         return []

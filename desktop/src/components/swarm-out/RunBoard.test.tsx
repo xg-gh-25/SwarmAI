@@ -146,6 +146,28 @@ describe('LiveDispatches', () => {
     await waitFor(() => expect(answer).toHaveBeenCalledWith(multi, { answers: { 'How?': 'Yes, Yes, with tests' } }));
   });
 
+  it('a stuck run says on its card that its agent was woken three times and moved nothing', async () => {
+    runs.mockResolvedValue({
+      runs: [{ dispatch_id: 'd5', hive_id: 'h1', hive: 'worker-1', session_id: 's5', title: 'Ship it',
+               origin: 'swarm-out', sent_at: '2026-10-27T02:00:00Z', state: 'stopped', state_reason: 'idle',
+               stage: 'awaiting', needs_person: true, stuck: true, actions: [],
+               project_agent: { brain: 'SwarmAI', mode: 'code-change', revision: 'r1', profile: '', acceptance: '', returns: 'commits', execution: 'native' } },
+             { dispatch_id: 'd6', hive_id: 'h1', hive: 'worker-1', session_id: 's6', title: 'Not stuck',
+               origin: 'swarm-out', sent_at: '2026-10-27T02:00:00Z', state: 'stopped', state_reason: 'idle',
+               stage: 'awaiting', needs_person: true, actions: [],
+               project_agent: { brain: 'SwarmAI', mode: 'code-change', revision: 'r1', profile: '', acceptance: '', returns: 'commits', execution: 'native' } }],
+      asks: [], errors: [],
+    } as never);
+    render(<LiveDispatches now={Date.parse('2026-10-27T03:00:00Z')} />);
+    const cards = await screen.findAllByTestId('so-run-card');
+    const stuck = cards.find((c) => c.getAttribute('data-id') === 'd5')!;
+    const other = cards.find((c) => c.getAttribute('data-id') === 'd6')!;
+    expect(stuck.querySelector('[data-testid="so-card-stuck"]')?.textContent).toBe(i18n.t('swarmOut.board.stuck'));
+    expect(stuck.querySelector('[data-testid="so-card-stuck"]')?.textContent).toContain('唤醒了三次');
+    expect(other.querySelector('[data-testid="so-card-stuck"]')).toBeNull();
+    expect(other.querySelector('[data-testid="so-card-decide"]')).toBeTruthy();
+  });
+
   it('names a possible owner and marks a dispatch whose session was never named (J1)', async () => {
     runs.mockResolvedValue({
       runs: [{ dispatch_id: 'd9', hive_id: 'h1', hive: 'worker-1', session_id: null, title: 'Timed out',

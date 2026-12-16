@@ -71,11 +71,8 @@ def w(key, **fmt):
     return ssh._WORDS_ZH[key].format(**fmt)
 
 
-RS = z("run_from_session", run="Fix the parser", session="Planning chat")
-Q = z("hive_kind_question")
 NOBODY = z("ship_who_nobody")
 WOKEN = z("ship_who_woken", n=3)
-SO = {n: z("so_summary", n=n) for n in (1, 2)}
 REPO = z("ship_repo_fallback")
 DAYS_P, DAYS_O = TODO_LIFECYCLE["stale_pending_days"], TODO_LIFECYCLE["stale_overdue_days"]
 _DRIFT = [(z(f"drift_title_{k}"), f"SELF.md · {z(f'drift_tail_{k}')}",
@@ -107,12 +104,6 @@ ZH = {
     "escalation_block": [(z("esc_title_block"), "Which DB to use?", "Two stores disagree.")],
     "governance_counted": [("Always X", z("gov_summary_seen", n=4), "AGENT R2")],
     "governance_untitled": [(z("gov_title_fallback", id="GC8"), z("gov_summary_repeated"), "")],
-    "run_decision": [(z("run_title_decision"), "Add a flag", "")],
-    "run_stopped": [(z("run_title_stopped"), "Add a flag", "budget")],
-    "run_user_stopped": [(z("run_title_user_stopped"), "Add a flag", "user_stop")],
-    "run_worktree": [(z("run_title_worktree"), "Add a flag", "git said no")],
-    "run_idle": [(z("run_title_idle"), "Add a flag", "")],
-    "run_abandoned": [(z("run_title_abandoned"), "Add a flag", "")],
     "job_failing": [(z("job_title_failing"), z("job_summary_failing", name="Nightly scan", n=5), "boom")],
     "job_auth": [(z("job_title_auth"), z("job_summary_auth", name="Nightly scan", n=4), "boom")],
     "db_in_place": [(z("db_title_in_place", store="config.json"),
@@ -132,28 +123,6 @@ ZH = {
                          z("staged_detail", name="TOOLS.md")),
                         (z("staged_title", name="USER.md"), z("staged_summary_other", name="USER.md", n=2),
                          z("staged_detail", name="USER.md"))],
-    "swarm_out_wait_escalated": [(z("wait_title_escalated", kind=Q), RS, "Needs a human")],
-    "swarm_out_wait_class": [(z("wait_title_person", kind=z("hive_kind_approval")), RS,
-                              z("wait_why_class", cls="push"))],
-    "swarm_out_wait_unknown_class": [(z("wait_title_person", kind=Q), RS, z("wait_why_unknown"))],
-    "swarm_out_wait_cannot": [(z("wait_title_person", kind=Q), RS,
-                               z("wait_why_cannot", why="it names a local file"))],
-    "swarm_out_wait_gone": [(z("wait_title_gone", kind=Q), RS, z("wait_why_gone"))],
-    "swarm_out_summaries": [(z("so_questions_one", n=1), SO[1], z("so_questions_detail")),
-                            (z("so_refused_one", n=1), SO[1], z("so_refused_detail")),
-                            (z("so_decide_other", n=2), SO[2],
-                             z("so_decide_detail") + " " + z("so_decide_going_one", n=1))],
-    "swarm_out_summaries_plural": [(z("so_questions_other", n=2), SO[2], z("so_questions_detail")),
-                                   (z("so_refused_other", n=2), SO[2], z("so_refused_detail")),
-                                   (z("so_decide_other", n=2), SO[2],
-                                    z("so_decide_detail") + " " + z("so_decide_going_other", n=2))],
-    "swarm_out_stuck": [(z("stuck_title"), RS, z("stuck_detail", n=3, stage="running", silent=s))
-                        for s in ("", z("stuck_silent", m=12), z("stuck_quiet", m=30))],
-    "swarm_out_ask": [(z("ask_title"), z("ask_summary", run="Fix the parser"),
-                       z("ask_detail", decide="Keep the parser change?", where="123412341234, a.py",
-                         judgment="Looks right", why="Touches the API")),
-                      (z("ask_title"), z("ask_summary", run="Fix the parser"),
-                       z("ask_detail", decide="", where=z("ask_where_host"), judgment="", why=""))],
     "ship_red_nobody": [(z("ship_red_title_nobody"),
                          z("ship_red_summary", name="app", word=z("ship_red_word_red"), sha="0123456789ab"),
                          z("ship_red_detail_nobody"))],
@@ -211,20 +180,12 @@ ZH = {
               (z("inbox_stalled", label="Slack", when="2026-01-02 03:04"), "Slack · slack-2", "timeout"),
               (z("inbox_stalled_fix", label="Slack", when="2026-01-02 03:04", fix="mwinit"), "Slack · slack-3",
                "timeout")],
-    "bots": [(z("bot_review_title", name="Digest Bot"), z("bot_summary", name="Digest Bot"), "Approve the SOP?"),
-             (z("bot_changed_title", name="Digest Bot", what=_bot_words("goal")),
-              z("bot_summary", name="Digest Bot"), z("bot_changed_detail")),
-             (z("bot_failing_title", name="Digest Bot", n=ledger.FAILURE_STREAK),
+    "bots": [(z("bot_failing_title", name="Digest Bot", n=ledger.FAILURE_STREAK),
               z("bot_failing_summary", name="Digest Bot"), "model refused"),
              (z("bot_input_title", what="workspace-a", fix="sign in again"), z("bot_input_summary", kind="slack"),
               "token expired · " + z("bot_input_fix", fix="sign in again")),
              (z("bot_input_title", what="slack", fix=z("bot_input_fix_default")), z("bot_input_summary", kind="slack"),
               z("bot_input_fix", fix=z("bot_input_fix_default")))],
-    "bots_more": [(z("bot_review_title", name="Digest Bot"), z("bot_summary_more", name="Digest Bot", more=2),
-                   "Approve the SOP?"),
-                  (z("bot_changed_title", name="Digest Bot",
-                     what=_bot_words("accepted", "state", "watch", "definition")),
-                   z("bot_summary", name="Digest Bot"), z("bot_changed_detail"))],
     "ingestion_events": [(z("cdf_title_stalled"), "S2 queue has not moved for 3h", "S2 queue has not moved for 3h")]
                         + [(z(f"cdf_title_{k}"), f"about {k}",
                             json.dumps({"summary": f"about {k}", "reason": "r", "prompt": "Add it."}))

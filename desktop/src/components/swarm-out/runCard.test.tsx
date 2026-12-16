@@ -188,4 +188,19 @@ describe('the command panel', () => {
     expect(stations.map((x) => x.dataset.state)).toEqual(['passed', 'passed', 'passed', 'here', 'ahead']);
     expect(screen.getByTestId('swarm-out-card-track').dataset.kind).toBe('you');
   });
+
+  it('a stuck run says once that its agent was woken three times and moved nothing', () => {
+    card(running({ state: 'stopped', state_reason: 'idle', stage: 'awaiting', needs_person: true, stuck: true, live_now: null,
+      actions: [A('accept', true, 'verdict'), A('rerun'), A('open_session'), A('discard')] }));
+    const line = screen.getByTestId('swarm-out-review-stuck');
+    expect(line.textContent).toBe(i18n.t('swarmOut.board.stuck'));
+    expect(line.textContent).toContain('woken three times');
+    expect(screen.getByTestId('swarm-out-rail-state').dataset.kind).toBe('you');
+  });
+
+  it('a run that is not stuck has no such line', () => {
+    card(running({ state: 'stopped', state_reason: 'idle', stage: 'awaiting', needs_person: true, live_now: null,
+      actions: [A('accept', true, 'verdict'), A('rerun'), A('open_session'), A('discard')] }));
+    expect(screen.queryByTestId('swarm-out-review-stuck')).toBeNull();
+  });
 });

@@ -1851,6 +1851,7 @@
       "agentAt": "agent on it",
       "waitsYou": "Waiting for you",
       "openCard": "Open card",
+      "stuck": "Its agent was woken three times about this and moved nothing. Tell its session what to do, or act on the run here.",
       "openSession": "Open session",
       "fleetTitle": "Where tasks run",
       "fleetSettings": "Open Swarm Out settings",
@@ -2177,7 +2178,6 @@
     "openSwarmOut": "Open Swarm Out",
     "source": {
       "escalation": "Question",
-      "paused_run": "Pipeline",
       "governance": "Rule proposal",
       "job": "Scheduled job",
       "job_digest": "Digest",
@@ -2198,7 +2198,6 @@
     "sendNow": "Send now",
     "sendNowLabel": "Send now: {{title}}",
     "openSettings": "Open the settings page",
-    "openBot": "Open this Bot in Bots",
     "mine": "For you",
     "swarm": "Swarm can handle these itself",
     "system": "System",
@@ -2224,7 +2223,6 @@
       "default": "Needs you",
       "escalation": "Answer",
       "governance": "Approve or reject",
-      "paused_run": "Decide on the run",
       "job_auth": "Sign in again",
       "db_recovery": "Recover or discard",
       "template_drift": "Merge the file",
@@ -2266,12 +2264,6 @@
         "reject": "Reject",
         "defer": "Later",
         "checked": "Checked against: {{checked}}"
-      },
-      "run": {
-        "resume": "Resume the run",
-        "cancel": "Drop this run",
-        "cancelConfirm": "A dropped run does not go on, and its change does not land.",
-        "continueThere": "Done. Its chat could not be opened: continue run {{id}} in its own chat."
       },
       "ship": {
         "release": "Let it be pushed",

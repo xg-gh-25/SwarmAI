@@ -11,11 +11,13 @@
  *     one, and btn-secondary): what it needs, its Brain and its source are plain text.
  *     Most items are decided on the card itself (design
  *     2026-12-14-needs-you-direct-actions): a staged context change (StagedChanges), and
- *     the kinds in NeedsYouDecisions (an escalation's options, a rule proposal, a paused
- *     run, a held push, a job's sign-in, stale ToDos, a newly read repository, a context
- *     file behind its template, a kept skill copy, a preserved database), each with its
- *     own verbs and a secondary "Ask Swarm in chat". The others are handled in chat or
- *     where they live. Nothing for the person → one calm line.
+ *     the kinds in NeedsYouDecisions (an escalation's options, a rule proposal, a held
+ *     push, a job's sign-in, stale ToDos, a newly read repository, a context file behind
+ *     its template, a kept skill copy, a preserved database), each with its own verbs and
+ *     a secondary "Ask Swarm in chat". The others are handled in chat or where they live.
+ *     Nothing for the person → one calm line. A pipeline run, a Bot and a Swarm Out run
+ *     are never here: each is shown and decided on its own surface, whose nav entry
+ *     counts what waits there (Pipelines, Bots, the Swarm Out tab).
  *   - Swarm handles it: what Swarm can carry to done itself (a failing job, a fresh
  *     result, a stuck CDF). The backend starts each one by itself (core/attention_auto):
  *     a row with a run shows its state (on it / done) and a link to its session; a row
@@ -27,10 +29,9 @@
  * Actions reuse the sources' own routes (no /act endpoint): a card decided here calls its
  * source's person-only route (services/needsYouActions.ts, services/contextStaging.ts)
  * and stays open; the queue is read again after it, and a refused call shows its reason.
- * A paused run's answer or resume then opens the run's own session with its continue
- * prompt (`onContinue`). Any other card or row sends the item's prompt to chat through
- * the overlay ctx's `dispatchPrompt` (or fills the input), or opens the place where it is
- * handled (the Swarm Out tab, a settings page: NeedsYouRow.itemOpener). The overlay
+ * Any other card or row sends the item's prompt to chat through the overlay ctx's
+ * `dispatchPrompt` (or fills the input), or opens the place where it is handled (the
+ * Swarm Out tab's settings, a settings page: NeedsYouRow.itemOpener). The overlay
  * closes once the prompt landed or the Swarm Out tab opened; Settings is itself an
  * overlay and takes this one's place (no close after it).
  *
@@ -63,14 +64,11 @@ interface NeedYouContentProps {
   onDispatch: DispatchPrompt;
   /** Close the overlay (after dispatching). */
   close: () => void;
-  /** Open a session in a chat tab with *prompt* in its input (continueInSession): where a
-   *  paused run's card hands the run back to its own session. */
-  onContinue?: (sessionId: string, prompt: string) => Promise<boolean>;
 }
 
 type NeedYouTab = 'attention' | 'flow' | 'health' | 'guide';
 
-export function NeedYouContent({ onDispatch: dispatchPrompt, close, onContinue }: NeedYouContentProps) {
+export function NeedYouContent({ onDispatch: dispatchPrompt, close }: NeedYouContentProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<NeedYouTab>('attention');
   // a prompt that could not reach a chat tab says so, instead of a button that did nothing
@@ -85,7 +83,7 @@ export function NeedYouContent({ onDispatch: dispatchPrompt, close, onContinue }
     const timer = setTimeout(() => setMissed(false), 6000);
     return () => clearTimeout(timer);
   }, [missed]);
-  const props = { onDispatch, close, onContinue };
+  const props = { onDispatch, close };
   const q = useQuery(overlayQuery.needsYou());
   const mine = q.data ? (q.data.counts.person ?? q.data.items.filter((i) => i.handler !== 'agent').length) : 0;
   return (
@@ -139,7 +137,7 @@ function askLabel(t: (k: string, o?: Record<string, unknown>) => string, it: Att
   return t(`needYou.ask.${kind}`, { defaultValue: t(`needYou.ask.${it.source}`, { defaultValue: t('needYou.ask.default') }) });
 }
 
-function AttentionQueueContent({ onDispatch, close, onContinue }: NeedYouContentProps) {
+function AttentionQueueContent({ onDispatch, close }: NeedYouContentProps) {
   const { t } = useTranslation();
   const q = useQuery(overlayQuery.needsYou());
   const items: AttentionEntry[] = q.data?.items ?? [];
@@ -195,7 +193,7 @@ function AttentionQueueContent({ onDispatch, close, onContinue }: NeedYouContent
               <ZoneLabel count={mine.length}>{t('needYou.mine')}</ZoneLabel>
               <div className="flex flex-col gap-2.5">
                 {mine.map((it) => <PersonCard key={it.id} it={it} onFill={onFill} onSend={onSend} onOpened={close}
-                  onOpenSession={onOpenSession} onContinue={onContinue} />)}
+                  onOpenSession={onOpenSession} />)}
               </div>
             </>
           )}
@@ -230,10 +228,9 @@ function Meta({ it }: { it: AttentionEntry }) {
   );
 }
 
-function PersonCard({ it, onFill, onSend, onOpened, onOpenSession, onContinue }: {
+function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
   it: AttentionEntry; onFill: (p: string) => void; onSend: (p: string) => void; onOpened: () => void;
   onOpenSession: (sessionId: string) => void;
-  onContinue?: (sessionId: string, prompt: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const staged = stagedIds(it);
@@ -265,13 +262,12 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession, onContinue }:
             <Buttons ask={<AskSwarm onAsk={() => onFill(prompt)} />}>{null}</Buttons>
           </div>
         )}
-        {decided && <Decision it={it} onSend={onSend} onFill={onFill} onContinue={onContinue} onClose={onOpened} />}
+        {decided && <Decision it={it} onSend={onSend} onFill={onFill} />}
         {!staged && !decided && <div className={`flex flex-wrap items-center gap-2 ${why ? 'mt-2.5' : ''}`}>
           {opener ? (
             <button type="button" className="btn-sm btn-primary" data-testid="needs-you-open"
               onClick={() => runOpener(opener, onOpened)}>
-              {opener.kind === 'settings' ? t('needYou.openSettings')
-                : opener.kind === 'bot' ? t('needYou.openBot') : t('needYou.openSwarmOut')}
+              {opener.kind === 'settings' ? t('needYou.openSettings') : t('needYou.openSwarmOut')}
             </button>
           ) : (
             <>

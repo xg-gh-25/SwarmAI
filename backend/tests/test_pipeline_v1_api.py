@@ -219,10 +219,12 @@ def test_a_run_dropped_before_build_needs_no_one(tmp_path, monkeypatch):
 
 
 def test_a_run_the_user_cancelled_does_not_need_them(tmp_path, monkeypatch):
-    """R5 review: Cancel is the user's own decision — no Need You item for it; an
-    abandon for any other reason still needs them, with a state-specific title."""
+    """R5 review: Cancel is the user's own decision — the run does not need them; an
+    abandon for any other reason still does. The Pipeline card shows and counts it
+    (``needs_you`` on its summary); Needs You does not repeat it (one home per object)."""
     from core import attention_authority as aa
     from core import pipeline_metrics as pm
+    from routers import pipelines
     assert pm.needs_you("abandoned", None, pm.USER_CANCEL_REASON) is False
     assert pm.needs_you("abandoned", None, "checks_exhausted") is True
     # dropped before BUILD (or a profile with none): no change can have been dropped
@@ -231,9 +233,10 @@ def test_a_run_the_user_cancelled_does_not_need_them(tmp_path, monkeypatch):
     assert pm.needs_you("abandoned", None, "x", profile="research", stages={}) is False
     assert pm.needs_you("abandoned", None, "x", profile="full", stages={**pending, "build": "open"}) is True
     assert pm.needs_you("abandoned", None, "x", profile="full", stages={}) is True       # unknown: asked
+    monkeypatch.setattr(pipelines, "_get_swarmws", lambda: tmp_path)
     base = {"profile": "direct", "stages": {}, "created_at": "", "updated_at": "",
             "_project": "P", "session_id": "s-own"}
-    items = aa._collect_paused_runs([
+    raws = [
         {**base, "id": "run_c1", "status": "abandoned", "reason": pm.USER_CANCEL_REASON,
          "requirement": "a"},
         {**base, "id": "run_c2", "status": "abandoned", "reason": "checks_exhausted",
@@ -241,13 +244,16 @@ def test_a_run_the_user_cancelled_does_not_need_them(tmp_path, monkeypatch):
         {**base, "id": "run_c3", "status": "awaiting_human", "requirement": "c"},
         {**base, "id": "run_c4", "status": "abandoned", "reason": "premise falsified", "requirement": "d",
          "profile": "full", "stages": {"evaluate": "open", "build": "pending"}},
-    ])
-    by_id = {i.id: i for i in items}
-    assert set(by_id) == {"paused_run:run_c2", "paused_run:run_c3"}
-    assert by_id["paused_run:run_c3"].title == "Answer a question a pipeline run is waiting on"
-    assert by_id["paused_run:run_c3"].summary == "c"
-    assert by_id["paused_run:run_c3"].dispatch["context"]["owner_session_id"] == "s-own"
-    assert "checks_exhausted" in by_id["paused_run:run_c2"].dispatch["message"]
+    ]
+    by_id = {s.id: s for s in (pipelines._summary(raw, "P") for raw in raws)}
+    assert {i for i, s in by_id.items() if s.needs_you} == {"run_c2", "run_c3"}
+    assert by_id["run_c3"].pause_kind == "decision" and by_id["run_c3"].requirement == "c"
+    assert by_id["run_c3"].owner_session_id == "s-own"
+    assert by_id["run_c2"].checkpoint_reason == "checks_exhausted"
+    # Needs You never carries a pipeline run
+    monkeypatch.setattr(pipelines, "_load_pipeline_runs", lambda: raws)
+    assert not [it for it in aa.collect(tmp_path).items
+                if it.source == "paused_run" or it.id.startswith("paused_run:")]
 
 
 def test_a_runs_card_facts_come_from_its_projection(tmp_path, monkeypatch):

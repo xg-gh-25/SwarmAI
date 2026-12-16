@@ -251,8 +251,8 @@ describe('NeedYouOverlay — cards that open a page', () => {
   beforeEach(() => { fetchAttention.mockReset(); setOverlayCtxBridge({}); });
   const ACCOUNT = { ...ITEM, id: 'aws_account:expired', source: 'aws_account', handler: 'person', since: null,
     title: 'Sign in to your AWS account again', dispatch: { message: 'sign in', context: { kind: 'aws_account', settings_tab: 'aws-account' } } };
-  const SWARM_OUT = { ...ITEM, id: 'swarm_out:decide', source: 'swarm_out', handler: 'person', since: null,
-    title: '2 Swarm Out runs to decide', dispatch: { message: 'open swarm out', context: { kind: 'swarm_out', focus: 'decide' } } };
+  const SWARM_OUT = { ...ITEM, id: 'ssh_machine:m1', source: 'swarm_out', handler: 'person', since: null,
+    title: 'SSH machine m1 cannot be reached', dispatch: { message: 'open swarm out', context: { kind: 'swarm_out', view: 'settings' } } };
 
   it('Open settings leaves Settings open: the overlay is not closed after it', async () => {
     fetchAttention.mockResolvedValue({ items: [ACCOUNT], counts: { blocking: 1, review: 0, person: 1, agent: 0 } });
@@ -263,34 +263,23 @@ describe('NeedYouOverlay — cards that open a page', () => {
     await waitFor(() => expect(screen.getByTestId('active-overlay')).toHaveTextContent('settings'));
   });
 
-  it('Open Swarm Out switches to the tab and closes the overlay over it', async () => {
+  it('Open Swarm Out switches to the tab on its settings view and closes the overlay over it', async () => {
     const show = vi.fn();
     setOverlayCtxBridge({ showSwarmOut: show });
     fetchAttention.mockResolvedValue({ items: [SWARM_OUT], counts: { blocking: 1, review: 0, person: 1, agent: 0 } });
-    const close = vi.fn();
-    render(<NeedYouContent onDispatch={() => true} close={close} />, { wrapper: wrap(freshQc()) });
-    fireEvent.click(await screen.findByTestId('needs-you-open'));
-    expect(show).toHaveBeenCalledTimes(1);
-    expect(close).toHaveBeenCalledTimes(1);
-  });
-
-  it('a Bot card says Open this Bot, asks the shell to open it, and does not close after', async () => {
-    const BOT = { ...ITEM, id: 'bot:inbox:review', source: 'bot', handler: 'person', since: null,
-      title: 'Inbox Bot waits for your decision', dispatch: { message: 'open it', context: { kind: 'bot_review', bot: 'inbox' } } };
-    fetchAttention.mockResolvedValue({ items: [BOT], counts: { blocking: 0, review: 1, person: 1, agent: 0 } });
-    const seen: unknown[] = [];
-    const on = (e: Event) => seen.push((e as CustomEvent).detail);
-    window.addEventListener('swarm:open-bot', on);
+    const seen: string[] = [];
+    const on = (e: Event) => seen.push(e.type);
+    window.addEventListener('swarm:open-swarm-out-settings', on);
     try {
       const close = vi.fn();
       render(<NeedYouContent onDispatch={() => true} close={close} />, { wrapper: wrap(freshQc()) });
       const open = await screen.findByTestId('needs-you-open');
-      expect(open).toHaveTextContent(en.needYou.openBot);
+      expect(open).toHaveTextContent(en.needYou.openSwarmOut);
       fireEvent.click(open);
-      expect(seen).toEqual([{ bot: 'inbox', tab: 'work' }]);
-      expect(close).not.toHaveBeenCalled();
+      expect(seen).toEqual(['swarm:open-swarm-out-settings']);
+      expect(close).toHaveBeenCalledTimes(1);
     } finally {
-      window.removeEventListener('swarm:open-bot', on);
+      window.removeEventListener('swarm:open-swarm-out-settings', on);
     }
   });
 });

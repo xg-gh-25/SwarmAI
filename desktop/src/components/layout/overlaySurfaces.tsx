@@ -211,17 +211,16 @@ registerOverlay({
 // AttentionAuthority). Most cards are decided on the card (each source's person-only
 // route, design 2026-12-14-needs-you-direct-actions); the rest dispatch the item's
 // message into chat via dispatchPrompt (existing inject mechanism — no /act, no new
-// channel). A paused run's card hands the run back to its own session (onContinue).
+// channel).
 // width 'xl' like the other overlays: it holds the Cognition flow view (where kept
 // knowledge landed on one scale, the six steps side by side, the flow diagram), which a
 // narrow column squeezes.
 registerOverlay({
   id: 'needs-you',
-  render: ({ close, dispatchPrompt, resumeSession }) => (
+  render: ({ close, dispatchPrompt }) => (
     <NeedYouContent
       onDispatch={(msg, opts) => (dispatchPrompt ? dispatchPrompt(msg, opts) : false)}
       close={close}
-      onContinue={(sessionId, prompt) => continueInSession(sessionId, prompt, resumeSession)}
     />
   ),
 });

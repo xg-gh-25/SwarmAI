@@ -541,22 +541,6 @@ def test_later_puts_a_proposal_off_until_it_is_seen_again(monkeypatch, tmp_path)
     assert [it.id for it in aa._collect_governance()] == ["governance:GC1"]
 
 
-def test_a_paused_decision_carries_its_options_and_the_continue_prompt(monkeypatch):
-    raw = {"id": "run_dec00001", "_project": "P", "status": "awaiting_human", "profile": "direct",
-           "requirement": "do X", "session_id": "sess-1", "pending_decision": "req1",
-           "updated_at": "2026-12-14T00:00:00+00:00"}
-    monkeypatch.setattr("core.pipeline_metrics.needs_you", lambda *a, **k: True)
-    monkeypatch.setattr("core.pipeline_metrics.pause_kind", lambda raw: "decision")
-    monkeypatch.setattr(aa, "_run_decision", lambda run_id: {
-        "request_id": "req1", "question": "Ship A or B?",
-        "options": [{"id": "A", "label": "ship A"}, {"id": "B", "label": "ship B"}]})
-    (it,) = aa._collect_paused_runs(pipeline_runs=[raw])
-    ctx = it.dispatch["context"]
-    assert ctx["state"] == "decision" and ctx["request_id"] == "req1"
-    assert [o["id"] for o in ctx["options"]] == ["A", "B"]
-    assert "run_dec00001" in ctx["continue_prompt"] and ctx["owner_session_id"] == "sess-1"
-
-
 def test_a_job_sign_in_item_names_where_the_sign_in_is_renewed(monkeypatch):
     import jobs.scheduler as sch
 

@@ -360,7 +360,7 @@ numbered text options ("reply with a number"). Only this question.
      restart does not reset them; after this machine slept or the daemon was down for more
      than five minutes, the run must read so for three more minutes first. One change wakes the session once. A run that still needs
      you and has not changed is woken again after three hours, at most three times; after
-     that it becomes one Needs You item. A session busy with the person is not woken until
+     that it waits on the person on its own Swarm Out card, counted on the tab (`stuck`). A session busy with the person is not woken until
      it is idle. A run that is `running` (or `background`) wakes you when its Hive has
      reported no new event for 75 minutes: the Hive records the time of its session's
      last event (a message, a tool call starting or ending) as it happens, and the Host

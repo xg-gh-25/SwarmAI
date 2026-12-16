@@ -51,6 +51,9 @@ vi.mock('../../pages/eval/EvalOverlay', () => ({
 // swarmWorkspacesService removed — singleton workspace model (task 12.9)
 
 // Mock services used by modal pages to avoid API calls
+// the Bots nav badge reads the Bots list (navBadges): answered at once, so no read of the
+// lazily loaded Bots service is left running when the file's environment closes
+vi.mock('../../services/bots', () => ({ botsService: { list: async () => [], attentionCounts: async () => [] } }));
 vi.mock('../../services/skills', () => ({
   skillsService: {
     list: vi.fn().mockResolvedValue([]),

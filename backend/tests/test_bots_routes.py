@@ -259,16 +259,20 @@ def test_a_proposal_is_shown_whole_and_accepting_it_answers_its_escalation(clien
     page = c.get(f"/api/bots/{BOT}").json()
     (prop,) = page["proposals"]
     assert prop["text"] == "# SOP v2\nAlso watch #launch.\n" and len(prop["sha"]) == 64
+    # the proposal and its escalation are one decision; the ask another (core/bots/cards)
+    assert page["attention_count"] == 2
     # the scripts the page showed go with it (test_bots_page_fixes has the refusals)
     scripts = {x["measure"]: x["sha"] for x in page["current"]["scripts"]}
     bad = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": "0" * 64, "scripts": scripts})
     assert bad.status_code == 409
     ok = c.post(f"/api/bots/{BOT}/accept", json={"proposal_id": pid, "proposal_sha": prop["sha"], "scripts": scripts})
     assert ok.status_code == 200
-    assert [i.id for i in authority._collect_bots(ws)] == [f"bot:{BOT}:review"], "one still open"
+    assert c.get(f"/api/bots/{BOT}").json()["attention_count"] == 1, "one still open"
+    assert authority._collect_bots(ws) == [], "counted on the Bots page, never in Needs You"
     c.caller["caller"] = AGENT
     assert c.post(f"/api/bots/{BOT}/escalations/e-ask/close", json={"why": "answered"}).status_code == 403
     c.caller["caller"] = PERSON
     assert c.post(f"/api/bots/{BOT}/escalations/e-ask/close", json={"why": "answered"}).status_code == 200
+    assert c.get(f"/api/bots/{BOT}").json()["attention_count"] == 0
     assert authority._collect_bots(ws) == []
     assert c.post(f"/api/bots/{BOT}/escalations/e-ask/close", json={}).status_code == 404

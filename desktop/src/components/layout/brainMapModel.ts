@@ -9,10 +9,10 @@
  *   SECTION_ORDER        the six DDD sections, map order
  *   sectionCounts        per-section count line from a BrainDetail
  *   needsYouItems        one queue: what waits on you in one Brain (needsCount: its total)
- *   brainPending         a Brain's own waiting items (Need You's count without its Runs)
+ *   brainPending         a Brain's own waiting items (Need You's count for it)
  *   hubSummary           Brain Hub home totals across all brains
  *   hubNeeds             Brain Hub home: everything waiting on you, all brains
- *   pendingSplit         health.pending split by source (Runs / escalations / jobs)
+ *   pendingSplit         health.pending split by source (escalations / jobs / other)
  *   brainSignal          the one signal a Hub card shows, and its sort rank
  */
 import type { BrainDetail, BrainSummary, GeneralBrain, SectionKey } from '../../services/ddd';
@@ -50,8 +50,8 @@ export interface NeedItem {
 }
 
 /** What waits for a person in this Brain itself, one row per kind the attention channel
- *  holds: escalations, failing jobs, anything else. A Run waiting
- *  on you is not the Brain's: it is in Need You and in Pipelines / Swarm Out. The rows'
+ *  holds: escalations, failing jobs, anything else. A Run waiting on you is not the
+ *  Brain's (nor a Need You item): it waits in Pipelines / Swarm Out. The rows'
  *  counts add up to the Brain header's count (``brainPending``), so the header, the map's
  *  You and this list agree. The Project Agent never waits on the person: the agent keeps
  *  it current and fixes its problems (design 2026-11-01-project-agent-simple). */
@@ -102,18 +102,18 @@ export interface HubNeed {
   builtin?: boolean;
 }
 
-/** health.pending split by source (the attention channel's own split). An old daemon
- *  without the split counts everything as one unnamed bucket. */
+/** health.pending split by source (the attention channel's own split; it holds no Run:
+ *  a Run waits in Pipelines / Swarm Out). An old daemon without the split counts
+ *  everything as one unnamed bucket. */
 export function pendingSplit(b: Pick<BrainSummary, 'health' | 'pendingBySource'>) {
   const by = b.pendingBySource;
-  if (!by) return { runs: 0, escalations: 0, jobs: 0, other: b.health?.pending ?? 0 };
-  const runs = by.paused_run ?? 0, escalations = by.escalation ?? 0, jobs = by.job ?? 0;
+  if (!by) return { escalations: 0, jobs: 0, other: b.health?.pending ?? 0 };
+  const escalations = by.escalation ?? 0, jobs = by.job ?? 0;
   const total = Object.values(by).reduce((x, y) => x + y, 0);
-  return { runs, escalations, jobs, other: total - runs - escalations - jobs };
+  return { escalations, jobs, other: total - escalations - jobs };
 }
 
-/** A Brain's own waiting items: the attention channel's count without the Runs waiting
- *  on you (those are Pipelines' and Swarm Out's). */
+/** A Brain's own waiting items: the attention channel's count for it. */
 export function brainPending(b: Pick<BrainSummary, 'health' | 'pendingBySource'>): number {
   const s = pendingSplit(b);
   return s.escalations + s.jobs + s.other;

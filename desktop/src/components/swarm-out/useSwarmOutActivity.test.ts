@@ -31,8 +31,33 @@ describe('an ask follows its run (design r2 T6)', () => {
     expect(activityOf(withRun(run(null), [{ request_id: 'q', hive_id: 'h1', session_id: 's1' }])).waiting).toBe(1);
     expect(activityOf(withRun(run(false), [{ request_id: 'q', hive_id: 'h1', session_id: 'other' }])).waiting).toBe(1);
   });
+  it('counts a run whose answer its Hive refused once, by the run (its ask no longer counts)', () => {
+    const refused = run(null, { state: 'waiting', state_reason: 'answer_refused' });
+    expect(activityOf(withRun(refused, [{ request_id: 'q', hive_id: 'h1', session_id: 's1', refused: true }])).waiting).toBe(1);
+  });
+  it('does not count an ask of a closed run (discarded, reverted, expired): no one answers it', () => {
+    expect(activityOf(withRun(run(null, { stage: 'closed', state: 'stopped' }),
+      [{ request_id: 'q', hive_id: 'h1', session_id: 's1' }])).waiting).toBe(0);
+  });
   it("does not count the agent's run that waits with no question mirrored", () => {
     expect(activityOf(withRun(run(false), [])).waiting).toBe(0);
     expect(activityOf(withRun(run(null), [])).waiting).toBe(1);
   });
 });
+
+describe('a stuck run (its agent was woken three times and moved nothing)', () => {
+  const stuck = (over: Record<string, unknown> = {}) => ({
+    dispatch_id: 'd1', hive_id: 'h1', session_id: 's1', stage: 'awaiting', state: 'stopped',
+    needs_person: true, stuck: true, actions: [], project_agent: { mode: 'code-change' }, ...over,
+  }) as unknown as SwarmOutRuns['runs'][number];
+  const of = (r: SwarmOutRuns['runs'][number], asks: Partial<SwarmOutRuns['asks'][number]>[] = []): SwarmOutRuns =>
+    ({ runs: [r], asks: asks as SwarmOutRuns['asks'], errors: [] });
+
+  it('counts on the tab once: awaiting, still running, or waiting on a question with or without its ask here', () => {
+    expect(activityOf(of(stuck())).waiting).toBe(1);
+    expect(activityOf(of(stuck({ stage: 'running', state: 'running' }))).waiting).toBe(1);
+    expect(activityOf(of(stuck({ stage: 'needs_answer', state: 'waiting' }))).waiting).toBe(1);
+    expect(activityOf(of(stuck({ stage: 'needs_answer', state: 'waiting' }), [{ request_id: 'q', hive_id: 'h1', session_id: 's1' }])).waiting).toBe(1);
+  });
+});
+

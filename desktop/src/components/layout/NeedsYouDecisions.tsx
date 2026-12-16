@@ -10,14 +10,14 @@
  *   - escalation: one button per option, SwarmAI's pick primary and marked;
  *   - governance: the rule, what it was checked against, up to three evidence lines;
  *     Approve / Reject / Later;
- *   - paused_run: a decision's options (then the run's own session continues it); a run
- *     the person stopped: Resume / Drop (confirmed). Every other run is Swarm's;
  *   - ship_hold: Let it be pushed / Revert these commits (confirmed; reverting is code
  *     work, so the choice goes to chat with the item's prompt);
  *   - job_auth: Sign in, on Settings → Swarm AWS Account (a job runs the model through
  *     that account);
  *   - template_drift, db_recovery: NeedsYouFileDecisions.tsx.
- * A staged context change is StagedChanges. Every other kind keeps the chat buttons.
+ * A staged context change is StagedChanges. Every other kind keeps the chat buttons. A
+ * pipeline run, a Bot and a Swarm Out run are decided on their own surfaces (Pipelines,
+ * Bots, Swarm Out), each nav entry counting what waits there: never here.
  *
  * Every card keeps a secondary "Ask Swarm in chat" (fills the input with the item's
  * prompt). After an action the queue is read again; a refused call shows its reason. The
@@ -42,13 +42,7 @@ export interface DecisionProps {
   onSend: (prompt: string) => void;
   /** Put a prompt in the chat input (the "Ask Swarm in chat" button). */
   onFill: (prompt: string) => void;
-  /** Open a session in a chat tab with *prompt* in its input; whether it opened. */
-  onContinue?: (sessionId: string, prompt: string) => Promise<boolean>;
-  /** Close the overlay (after a session was opened). */
-  onClose: () => void;
 }
-
-const RUN_STATES_DECIDED = new Set(['decision', 'stopped']);
 
 /** Whether the item is decided on its card (its kind, with the context its buttons need). */
 export function decides(it: AttentionEntry): boolean {
@@ -56,9 +50,6 @@ export function decides(it: AttentionEntry): boolean {
   switch (c.kind) {
     case 'escalation': return !!str(c.project) && !!str(c.escalation_id) && list(c.options).length > 0;
     case 'governance': return !!str(c.proposal_id);
-    case 'paused_run':
-      if (!str(c.run_id) || !RUN_STATES_DECIDED.has(str(c.state))) return false;
-      return str(c.state) !== 'decision' || (!!str(c.request_id) && list(c.options).length > 0);
     case 'ship_hold': return !!str(c.repo) && !!str(c.landing);
     case 'job_auth': return !!str(c.settings_tab);
     default: return fileDecides(it);
@@ -72,7 +63,6 @@ export function Decision(props: DecisionProps) {
   const body: Record<string, () => ReactNode> = {
     escalation: () => <EscalationDecision {...props} ask={ask} />,
     governance: () => <GovernanceDecision {...props} ask={ask} />,
-    paused_run: () => <RunDecision {...props} ask={ask} />,
     ship_hold: () => <ShipHoldDecision {...props} ask={ask} />,
     job_auth: () => <JobAuthDecision {...props} ask={ask} />,
     template_drift: () => <DriftDecision it={it} onSend={props.onSend} ask={ask} />,
@@ -136,65 +126,6 @@ function GovernanceDecision({ it, ask }: Part) {
         <button type="button" className={BTN_SECONDARY} disabled={busy !== null} data-testid="needs-you-governance-defer"
           onClick={() => decide('defer')}>{t('needYou.decide.governance.defer')}</button>
       </Buttons>
-      <ErrorLine error={error} />
-    </>
-  );
-}
-
-/** A run waiting on the person: its decision's options, or Resume / Drop. A run moves on
- *  only in its own session: after the answer or the resume, that session opens with the
- *  continue prompt in its input (as the Pipeline dashboard does); where it cannot open,
- *  the card says where to continue. */
-function RunDecision({ it, ask, onContinue, onClose }: Part) {
-  const { t } = useTranslation();
-  const c = ctxOf(it);
-  const { busy, error, run } = useAct();
-  const [confirming, setConfirming] = useState(false);
-  const [note, setNote] = useState('');
-  const runId = str(c.run_id);
-  const state = str(c.state);
-  const goOn = async (sessionId: string | null, prompt: string) => {
-    const sid = sessionId || str(c.owner_session_id);
-    if (sid && onContinue && await onContinue(sid, prompt)) { onClose(); return; }
-    setNote(t('needYou.decide.run.continueThere', { id: runId }));
-  };
-  const answer = (optionId: string, label: string) => {
-    void run(`answer:${optionId}`, async () => {
-      const { ownerSessionId } = await needsYouActions.answerRunDecision(runId, str(c.request_id), optionId);
-      await goOn(ownerSessionId,
-        `I answered decision ${str(c.request_id)} on Needs You: ${optionId} — ${label}. ${str(c.continue_prompt)}`);
-    });
-  };
-  const resume = () => {
-    void run('resume', async () => {
-      const { ownerSessionId } = await needsYouActions.resumeRun(runId);
-      await goOn(ownerSessionId, str(c.continue_prompt));
-    });
-  };
-  const drop = () => { void run('cancel', () => needsYouActions.cancelRun(runId)).then(() => setConfirming(false)); };
-  return (
-    <>
-      {state === 'decision' && str(c.question) && <p className="mt-2 text-body" data-testid="needs-you-run-question">{str(c.question)}</p>}
-      <Buttons ask={ask}>
-        {state === 'decision' ? list(c.options).map((o, i) => (
-          <button key={str(o.id)} type="button" className={i === 0 ? BTN_PRIMARY : BTN_SECONDARY} disabled={busy !== null}
-            data-testid="needs-you-option" data-id={str(o.id)} onClick={() => answer(str(o.id), str(o.label))}>
-            {str(o.label)}
-          </button>
-        )) : (
-          <>
-            <button type="button" className={BTN_PRIMARY} disabled={busy !== null || confirming} data-testid="needs-you-run-resume"
-              onClick={resume}>{t('needYou.decide.run.resume')}</button>
-            <button type="button" className={BTN_SECONDARY} disabled={busy !== null || confirming} data-testid="needs-you-run-cancel"
-              onClick={() => setConfirming(true)}>{t('needYou.decide.run.cancel')}</button>
-          </>
-        )}
-      </Buttons>
-      {confirming && (
-        <Confirm testid="needs-you-run-cancel" what={t('needYou.decide.run.cancel')} consequence={t('needYou.decide.run.cancelConfirm')}
-          busy={busy !== null} onConfirm={drop} onCancel={() => setConfirming(false)} />
-      )}
-      {note && <p className={`mt-1.5 text-small ${MUTED}`} role="status" data-testid="needs-you-run-note">{note}</p>}
       <ErrorLine error={error} />
     </>
   );

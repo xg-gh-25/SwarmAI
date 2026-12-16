@@ -94,6 +94,10 @@ export interface SwarmOutRun {
   /** The person has something to do on it now (an open ask, a wait that is theirs);
    *  null: no live session answers for the run, the older rules apply. */
   needs_person?: boolean | null;
+  /** Its live session was woken three times about this same state and moved nothing
+   *  (backend core/swarm_out_wake.exhausted): it waits on the person here, with
+   *  ``needs_person`` true. Needs You does not repeat it. */
+  stuck?: boolean;
   /** A Swarm Run's child (design docs/design/2026-10-31-swarm-run.md): the lead run it
    *  belongs to and the work package it carries. Its lead run takes or corrects it: the
    *  person's ``actions`` never hold accept or rerun. */

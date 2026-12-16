@@ -1,7 +1,9 @@
 /**
- * A Swarm Out item in Need You opens the Swarm Out tab, never a chat prompt (design
- * docs/design/2026-10-31-swarm-out-run-review.md §3.7); every other item still fills
- * or sends its prompt.
+ * A Swarm Out item in Need You (only about where tasks run: an SSH machine, the Hive
+ * count) opens the Swarm Out tab on its settings view, never a chat prompt; a run, a
+ * pipeline run and a Bot are never Need You items (each surface counts its own), so an
+ * older backend's run or Bot item is an ordinary prompt; every other item still fills or
+ * sends its prompt.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -10,32 +12,62 @@ import { setOverlayCtxBridge } from './overlayRegistry';
 import type { AttentionEntry } from '../../services/attention';
 
 const item = (over: Partial<AttentionEntry> = {}): AttentionEntry => ({
-  id: 'swarm_out:decide', source: 'swarm_out', tier: 'review', brain: null,
-  title: '2 Swarm Out runs to accept or decide', summary: '2 in Swarm Out', detail: '',
-  dispatch: { message: 'Open Swarm Out: 2 swarm out runs to accept or decide.', context: { kind: 'swarm_out', focus: 'decide' } },
+  id: 'ssh_machine:m1', source: 'swarm_out', tier: 'review', brain: null,
+  title: 'SSH machine m1 cannot be reached', summary: 'SSH machine m1', detail: '',
+  dispatch: { message: 'Open Swarm Out → Settings: ssh machine m1 cannot be reached.', context: { kind: 'swarm_out', view: 'settings' } },
   ...over,
 });
 
 afterEach(() => { cleanup(); setOverlayCtxBridge({}); });
 
 describe('NeedsYouRow', () => {
-  it('a Swarm Out item is one button that opens the Swarm Out tab and fills nothing', () => {
+  it('an SSH machine item is one button that opens the Swarm Out settings view and fills nothing', () => {
     const show = vi.fn();
     setOverlayCtxBridge({ showSwarmOut: show });
-    const onFill = vi.fn(); const onSend = vi.fn(); const onOpened = vi.fn();
-    render(<NeedsYouRow item={item()} onFill={onFill} onSend={onSend} onOpened={onOpened} />);
-    expect(screen.queryByTestId('needs-you-row-send')).toBeNull();
-    fireEvent.click(screen.getByTestId('needs-you-row-fill'));
-    expect(show).toHaveBeenCalledTimes(1);
-    expect(onOpened).toHaveBeenCalledTimes(1);
-    expect(onFill).not.toHaveBeenCalled();
+    const opened: string[] = [];
+    const on = (e: Event) => opened.push(e.type);
+    window.addEventListener('swarm:open-swarm-out-settings', on);
+    try {
+      const onFill = vi.fn(); const onSend = vi.fn(); const onOpened = vi.fn();
+      render(<NeedsYouRow item={item()} onFill={onFill} onSend={onSend} onOpened={onOpened} />);
+      expect(screen.queryByTestId('needs-you-row-send')).toBeNull();
+      fireEvent.click(screen.getByTestId('needs-you-row-fill'));
+      expect(opened).toEqual(['swarm:open-swarm-out-settings']);
+      expect(show).not.toHaveBeenCalled();
+      expect(onOpened).toHaveBeenCalledTimes(1);
+      expect(onFill).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('swarm:open-swarm-out-settings', on);
+    }
   });
 
   it('where the Swarm Out tab cannot be reached, it is an ordinary prompt', () => {
     const onFill = vi.fn();
     render(<NeedsYouRow item={item()} onFill={onFill} onSend={vi.fn()} />);
     fireEvent.click(screen.getByTestId('needs-you-row-fill'));
-    expect(onFill).toHaveBeenCalledWith('Open Swarm Out: 2 swarm out runs to accept or decide.');
+    expect(onFill).toHaveBeenCalledWith('Open Swarm Out → Settings: ssh machine m1 cannot be reached.');
+  });
+
+  it("an older backend's Swarm Out run item or Bot item is an ordinary prompt: runs and Bots wait on their own surfaces", () => {
+    const show = vi.fn();
+    setOverlayCtxBridge({ showSwarmOut: show });
+    const opened: string[] = [];
+    const on = (e: Event) => opened.push(e.type);
+    window.addEventListener('swarm:open-bot', on);
+    try {
+      for (const context of [{ kind: 'swarm_out', focus: 'decide' }, { kind: 'bot_review', bot: 'inbox' }]) {
+        const onFill = vi.fn();
+        render(<NeedsYouRow item={item({ id: `old:${context.kind}`, dispatch: { message: 'old prompt', context } })}
+          onFill={onFill} onSend={vi.fn()} />);
+        fireEvent.click(screen.getByTestId('needs-you-row-fill'));
+        expect(onFill).toHaveBeenCalledWith('old prompt');
+        cleanup();
+      }
+      expect(show).not.toHaveBeenCalled();
+      expect(opened).toEqual([]);
+    } finally {
+      window.removeEventListener('swarm:open-bot', on);
+    }
   });
 
   it('a Hive item opens the Swarm Out tab on its settings view (where Hives are set up), never the App\'s Settings', () => {
@@ -88,43 +120,6 @@ describe('NeedsYouRow', () => {
     }
   });
 
-  it('a Bot item opens that Bot in Bots on its Work tab and fills nothing (design 2026-12-01-bots-entry §5)', () => {
-    const opened: unknown[] = [];
-    const listen = (e: Event) => opened.push((e as CustomEvent).detail);
-    window.addEventListener('swarm:open-bot', listen);
-    try {
-      for (const kind of ['bot_review', 'bot_failing']) {
-        const onFill = vi.fn(); const onOpened = vi.fn();
-        render(<NeedsYouRow item={item({ id: `bot:inbox:${kind}`, source: 'bot',
-          dispatch: { message: 'Open its page in Bots', context: { kind, bot: 'inbox' } } })}
-          onFill={onFill} onSend={vi.fn()} onOpened={onOpened} />);
-        expect(screen.queryByTestId('needs-you-row-send')).toBeNull();
-        fireEvent.click(screen.getByTestId('needs-you-row-fill'));
-        // Bots is itself the overlay and takes this one's place, like Settings
-        expect(onOpened).not.toHaveBeenCalled();
-        expect(onFill).not.toHaveBeenCalled();
-        cleanup();
-      }
-      expect(opened).toEqual([{ bot: 'inbox', tab: 'work' }, { bot: 'inbox', tab: 'work' }]);
-      // records changed outside the Bots page: where they are looked at and confirmed
-      opened.length = 0;
-      render(<NeedsYouRow item={item({ id: 'bot:inbox:changed', source: 'bot',
-        dispatch: { message: 'Open it', context: { kind: 'bot_changed', bot: 'inbox' } } })}
-        onFill={vi.fn()} onSend={vi.fn()} />);
-      fireEvent.click(screen.getByTestId('needs-you-row-fill'));
-      expect(opened).toEqual([{ bot: 'inbox', tab: 'settings' }]);
-      cleanup();
-      // a Bot item without a Bot id is an ordinary prompt
-      const onFill = vi.fn();
-      render(<NeedsYouRow item={item({ id: 'bot:x', source: 'bot',
-        dispatch: { message: 'Look at it', context: { kind: 'bot_review' } } })} onFill={onFill} onSend={vi.fn()} />);
-      fireEvent.click(screen.getByTestId('needs-you-row-fill'));
-      expect(onFill).toHaveBeenCalledWith('Look at it');
-    } finally {
-      window.removeEventListener('swarm:open-bot', listen);
-    }
-  });
-
   it('any other item fills or sends its prompt', () => {
     const show = vi.fn();
     setOverlayCtxBridge({ showSwarmOut: show });
@@ -156,7 +151,7 @@ describe('NeedsYouRow labels follow the interface language', () => {
   it('every backend source has a label in both languages', async () => {
     const en = (await import('../../i18n/locales/en.json')).default as { needYou: { source: Record<string, string> } };
     const zh = (await import('../../i18n/locales/zh.json')).default as { needYou: { source: Record<string, string> } };
-    const sources: AttentionEntry['source'][] = ['escalation', 'paused_run', 'governance', 'job', 'job_digest',
+    const sources: AttentionEntry['source'][] = ['escalation', 'governance', 'job', 'job_digest',
       'db_recovery', 'ingestion', 'swarm_out', 'todo', 'aws_account', 'template_drift', 'inbox', 'bot',
       'ship', 'brain_skill'];
     for (const s of sources) {

@@ -5,8 +5,9 @@ What is tested:
 - ``run_index.recent()`` returns runs whose run.json changed within
   ``RUN_WINDOW_DAYS`` and never OPENS an older file (the window is applied on the
   stat, before parsing);
-- the Pipeline list, the Pipeline analytics and Need You's paused runs all read
-  that window: a 31-day-old paused run is not listed by any of them;
+- the Pipeline list, the Pipeline analytics and the Pipeline card's count of runs
+  that need the person all read that window: a 31-day-old paused run is not listed
+  or counted by any of them (Needs You carries no pipeline run: one home per object);
 - ``run_index.runs()`` (the safety reads: sweeper, gates) still sees every run;
 - analytics has one window (30 days): ``window=ytd`` answers as 30d.
 """
@@ -73,16 +74,23 @@ def test_safety_reads_still_see_every_run(ws):
     assert names == ["run_new", "run_new_paused", "run_old", "run_old_paused"]
 
 
-def test_pipeline_list_and_need_you_read_the_window(ws, monkeypatch):
+def test_pipeline_list_and_its_need_you_count_read_the_window(ws, monkeypatch):
     from core import attention_authority
     from routers import pipelines
 
     monkeypatch.setattr(pipelines, "_get_swarmws", lambda: ws)
     monkeypatch.setattr(pipelines.pm, "is_v1", lambda run_id: True)
-    ids = sorted(r["id"] for r in pipelines._load_pipeline_runs())
-    assert ids == ["run_new", "run_new_paused"]
-    paused = [it.id for it in attention_authority._collect_paused_runs()]
-    assert all("run_old" not in i for i in paused), paused
+    runs = pipelines._load_pipeline_runs()
+    assert sorted(r["id"] for r in runs) == ["run_new", "run_new_paused"]
+    # the Pipeline card counts what needs the person from the same windowed read
+    waiting = [r["id"] for r in runs if pipelines._summary(r, r["_project"]).needs_you]
+    assert waiting == ["run_new_paused"]
+    # and Needs You puts no pipeline run before the person, recent or old; what is Swarm's
+    # to carry (it is not the run's question) reads the same window, on Swarm's list
+    items = attention_authority.collect(ws).items
+    runs_there = [it for it in items if "run_new" in it.id or "run_old" in it.id]
+    assert all(it.handler == attention_authority.HANDLER_AGENT for it in runs_there), runs_there
+    assert not [it.id for it in runs_there if "run_old" in it.id]
 
 
 def test_analytics_has_one_thirty_day_window(ws, monkeypatch):

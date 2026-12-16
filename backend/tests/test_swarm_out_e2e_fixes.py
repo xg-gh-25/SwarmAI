@@ -122,7 +122,10 @@ def test_a_discarded_run_settles_though_a_wait_stays_open(env):
 
 # ── #4 / #6: Needs You ──────────────────────────────────────────────────────
 
-def test_needs_you_names_a_refused_answer_and_drops_a_discarded_runs_waits(monkeypatch):
+def test_a_refused_answer_is_named_on_its_run_and_needs_you_repeats_no_run(monkeypatch, tmp_path):
+    """A wait that refused the answer is the run's own state on the Swarm Out tab
+    (``answer_refused``: open its session to answer there); Needs You carries neither it
+    nor a discarded run's waits (one home per object)."""
     from core import attention_authority as aa
     runs = [
         {"dispatch_id": "so_r1", "hive": "h", "session_id": "s-ref", "stage": "needs_answer",
@@ -131,10 +134,12 @@ def test_needs_you_names_a_refused_answer_and_drops_a_discarded_runs_waits(monke
     ]
     asks = [{"hive": "h", "session_id": "s-gone", "request_id": "q1", "kind": "decision",
              "approval_class": "decision", "asked_at": OLD}]
+    assert swarm_out.run_state(runs[0], "running", {}, has_open_ask=False,
+                               has_refused=True) == ("waiting", "answer_refused")
     monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": runs, "asks": asks})
-    ids = {i.id for i in aa._collect_swarm_out()}
-    assert "swarm_out:refused" in ids
-    assert "swarm_out:questions" not in ids and not any(i.startswith("swarm_out:wait:") for i in ids)
+    ids = [i.id for i in aa.collect(tmp_path).items if i.source == "swarm_out"
+           and ((i.dispatch or {}).get("context") or {}).get("view") != "settings"]
+    assert ids == []
 
 
 # ── #7 ──────────────────────────────────────────────────────────────────────

@@ -2930,6 +2930,22 @@ async def list_runs(max_age_s: float = 0) -> dict[str, Any]:
     return data
 
 
+def stamp_needs_person(rows: list, asks: list) -> None:
+    """Each Project Agent row's ``needs_person`` (core/swarm_out_record.needs_person: the
+    one rule for the panel's "waiting for you" and the tab's count), and ``stuck`` on a run
+    whose live session was woken MAX_REWAKES times about this same state and moved nothing
+    (core/swarm_out_wake.exhausted): it waits on the person here, on its own surface, and
+    Needs You does not repeat it (AGENT.md § Escalation, Needs You admission). Blocking
+    (file reads)."""
+    from core import swarm_out_record, swarm_out_wake
+    for r in rows:
+        if isinstance(r, dict) and isinstance(r.get("project_agent"), dict):
+            r["needs_person"] = swarm_out_record.needs_person(r, asks)
+    for r, _e in swarm_out_wake.exhausted({"runs": rows, "asks": asks}):
+        if isinstance(r.get("project_agent"), dict):
+            r["needs_person"], r["stuck"] = True, True
+
+
 async def _compute_runs() -> dict[str, Any]:
     """Dispatch log rows (newest first) and the open questions of every running Hive
     and of every Hive in the log.
@@ -3053,14 +3069,8 @@ async def _compute_runs() -> dict[str, Any]:
         logger.warning("swarm_out: recording silent Hives failed (%s)", type(e).__name__)
     # whether the person has anything to do on each run (design
     # 2026-11-02-hive-run-decision-record §1): one rule for the panel's "waiting for you"
-    from core import swarm_out_record
-
-    def _needs_person() -> None:
-        for r in rows:
-            if isinstance(r, dict) and isinstance(r.get("project_agent"), dict):
-                r["needs_person"] = swarm_out_record.needs_person(r, asks)
     try:
-        await asyncio.to_thread(_needs_person)
+        await asyncio.to_thread(stamp_needs_person, rows, asks)
     except Exception as e:                          # never breaks the list
         logger.warning("swarm_out: who acts next failed (%s)", type(e).__name__)
     # intake refusals, for the history's line (dispatch-center §2.3)

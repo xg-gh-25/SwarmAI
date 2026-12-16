@@ -34,9 +34,9 @@ import { attentionService } from '../../services/attention';
 import { workspaceLocationsService } from '../../services/workspace';
 import { inboxService, type LaneName, type SendsFilter } from '../../services/inbox';
 
-/** The Bots service loads on demand, with the Bots page that uses it (its own chunk): the
- *  first bundle carries only this import (desktop/scripts/check-bundle-size.mjs). Loaded
- *  once and kept (a load that failed is tried again on the next read). */
+/** The Bots service loads on demand (its own chunk), with the Bots page that uses it and
+ *  the Bots nav badge's first read of the list (navBadges): the first bundle carries only
+ *  this import. Loaded once and kept (a load that failed is tried again on the next read). */
 type BotsService = typeof import('../../services/bots')['botsService'];
 let botsLoad: Promise<BotsService> | null = null;
 const bots = (): Promise<BotsService> => {
@@ -250,6 +250,13 @@ export const overlayQuery = {
   botsList: () => ({
     queryKey: ['overlay', 'bots', 'list'] as const,
     queryFn: async () => (await bots()).list(),
+    staleTime: OVERLAY_STALE_MS,
+  }),
+  /** The Bots nav card's count (navBadges): under the list's key prefix, so whatever
+   *  refreshes the Bots page refreshes it. */
+  botsAttention: () => ({
+    queryKey: ['overlay', 'bots', 'attention'] as const,
+    queryFn: async () => (await bots()).attentionCounts(),
     staleTime: OVERLAY_STALE_MS,
   }),
   botDetail: (id: string) => ({

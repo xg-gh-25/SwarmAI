@@ -87,7 +87,7 @@ import { BrainHubHome } from './BrainHubHome';
 beforeEach(() => {
   evalData = EVAL;
   analyticsData = ANALYTICS;
-  (DETAIL as Record<string, unknown>).pendingBySource = { paused_run: 1, escalation: 1 };
+  (DETAIL as Record<string, unknown>).pendingBySource = { escalation: 1 };
 });
 
 describe('BrainMapView', () => {
@@ -99,7 +99,7 @@ describe('BrainMapView', () => {
     expect(screen.queryByTestId('bm-conductor')).toBeNull();
     expect(screen.queryByTestId('bm-src-chat')).toBeNull();
     expect(screen.queryByTestId('bm-src-hive')).toBeNull();
-    // the escalation is the Brain's; the waiting Run is not
+    // the escalation is the Brain's
     expect(screen.getByTestId('bm-you').textContent).toContain('1');
     expect(screen.getByTestId('bm-you').getAttribute('aria-label')).toBe('You: 1 need you');
   });
@@ -154,8 +154,8 @@ describe('BrainMapView', () => {
     window.removeEventListener('swarm:show-needs-you', listen);
   });
 
-  it('one needs count: a failing job counts on the map and in the panel, a waiting Run does not', () => {
-    (DETAIL as Record<string, unknown>).pendingBySource = { paused_run: 1, escalation: 1, job: 1 };
+  it('one needs count: a failing job counts on the map and in the panel', () => {
+    (DETAIL as Record<string, unknown>).pendingBySource = { escalation: 1, job: 1 };
     render(<BrainMapView name="P" onGoTo={vi.fn()} />);
     expect(screen.getByTestId('bm-need-count').textContent).toBe('2');   // the escalation, the job
     expect(screen.getByTestId('bm-you').textContent).toContain('2');
@@ -354,14 +354,14 @@ describe('BrainHubHome', () => {
     sectionsPresent: { identity: true, knowledge: true, gates: false, capabilities: true, delivery: true, refresher: false },
     health: { pending: 0, liveRun: false, lastChangeRelative: '--', ...h }, ...o,
   });
-  // P: a Run waits on you (the attention channel's paused_run): not the Brain's.
+  // P: nothing waits in it (a Run waiting on you is Pipelines', never the Brain's).
   // Q: an escalation and two failing jobs. R: a Run going. S: being born. T: quiet.
   const brains = [
     brain('T', { description: 'Quiet one', learnedWeek: 0 }),
     brain('S', { setupState: 'setting-up', learnedWeek: 2 }),
     brain('R', { learnedWeek: 3 }, { liveRun: true }),
     brain('Q', { learnedWeek: 0, pendingBySource: { escalation: 1, job: 2 } }, { pending: 3 }),
-    brain('P', { description: 'The SELF brain', learnedWeek: 4, pendingBySource: { paused_run: 1 } }, { pending: 1 }),
+    brain('P', { description: 'The SELF brain', learnedWeek: 4, pendingBySource: {} }, { pending: 0 }),
   ];
   const order = () => screen.getAllByTestId(/^hub-card-[^a]/).map((e) => e.getAttribute('data-testid'));
 
@@ -369,8 +369,8 @@ describe('BrainHubHome', () => {
     render(<BrainHubHome brains={brains as never} selfName="P" onOpen={vi.fn()} />);
     expect(screen.getByTestId('hub-count').textContent).toBe('5 Brains');
     expect(screen.getByTestId('hub-ambient').textContent).toContain('+9 learned this week');
-    // each Brain item once: Q's escalation + Q's 2 failing jobs; P's waiting Run is
-    // Pipelines', not a Brain's; the worst one sets the band's tone
+    // each Brain item once: Q's escalation + Q's 2 failing jobs; the worst one sets the
+    // band's tone
     expect(screen.getByTestId('hub-open-count').textContent).toBe('3 open items');
     expect(screen.getByTestId('hub-attention').getAttribute('data-tone')).toBe('urgent');
     const chips = screen.getAllByTestId(/^hub-chip-/).map((c) => c.textContent);
@@ -378,7 +378,7 @@ describe('BrainHubHome', () => {
     expect(order()).toEqual(['hub-card-P', 'hub-card-Q', 'hub-card-R', 'hub-card-S', 'hub-card-T']);
     expect([...screen.getByTestId('brainhub-builtin-wall').children].map((c) => c.getAttribute('data-testid')))
       .toEqual(['hub-card-P']);
-    expect(screen.queryByTestId('hub-signal-P')).toBeNull();          // a waiting Run is not the Brain's status
+    expect(screen.queryByTestId('hub-signal-P')).toBeNull();          // nothing waits in P
     expect(screen.getByTestId('hub-card-P').querySelector('[data-testid="dddcard-self-tag"]')).toBeTruthy();
     expect(screen.getByTestId('hub-desc-Q').textContent).toContain('No description yet');
     expect(screen.getByTestId('hub-signal-Q').textContent).toBe('1 escalation to decide');

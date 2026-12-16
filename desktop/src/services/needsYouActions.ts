@@ -12,7 +12,6 @@
  * @exports needsYouActions, DriftView
  */
 import api from './api';
-import { pipelinesService } from './pipelines';
 
 const enc = encodeURIComponent;
 
@@ -32,13 +31,6 @@ export const needsYouActions = {
   },
   async decideGovernance(proposalId: string, decision: 'accept' | 'reject' | 'defer'): Promise<void> {
     await api.post('/eval/governance/decision', { proposal_id: proposalId, decision });
-  },
-  /** A run's pending decision: returns its owner session, to continue it there. */
-  answerRunDecision: (runId: string, requestId: string, optionId: string) =>
-    pipelinesService.answerDecision(runId, requestId, optionId),
-  resumeRun: (runId: string) => pipelinesService.resumeRun(runId),
-  async cancelRun(runId: string): Promise<void> {
-    await api.patch(`/pipelines/${enc(runId)}/cancel`);
   },
   async readDrift(file: string): Promise<DriftView> {
     const r = await api.get<DriftView>(`/context-template-drift/${enc(file)}`);

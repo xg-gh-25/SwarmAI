@@ -563,6 +563,23 @@ async def list_bots_route() -> list[dict]:
     return await _nav(_list, checking, replies)
 
 
+@router.get("/attention-count")
+async def bots_attention_count() -> dict:
+    """What the Bots nav card counts: each Bot's ``attention_count`` (core/bots/cards.py:
+    replies, escalations, SOP proposals, records changed, a draft to enable) and whether
+    it is a draft, ``{"bots": [{id, attention_count, draft}]}``. The list's own cards, without starting the home
+    checks a list read starts: the nav polls this while the app is open, and a machine must
+    not be probed for a number on a card. A Bot's decisions are counted here and decided on
+    the Bots page, never in Needs You (AGENT.md § Escalation, Needs You admission)."""
+    from core.bots.definition import list_bots
+    from core.bots.templates import INBOX_BOT
+    bots = await _nav(list_bots, _workspace())
+    replies = await _reply_threads() if INBOX_BOT in bots else []
+    rows = await _nav(_list, frozenset(), replies)
+    return {"bots": [{"id": r.get("id"), "attention_count": r.get("attention_count"),
+                      "draft": bool(r.get("draft"))} for r in rows]}
+
+
 def _inputs_in_use() -> dict[str, list[str]]:
     """Per Bot, the inputs a wake reads: those its definition names AND its acceptance lists
     (``runner.wake``); none for a Bot without an acceptance record."""

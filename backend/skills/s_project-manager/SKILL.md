@@ -75,7 +75,8 @@ canonical source at **`backend/templates/ddd-skills/s_ddd-*/`**. A Brain holds n
 inside SwarmAI this skill and `s_persist` do their work, and a package exported with the
 enablement skills (`s_ddd-distribute --with-enablement`) takes them from the templates at
 package time. Copies an earlier release left in a Brain are moved to the workspace trash
-at startup when unchanged; an edited one is kept and shown to the person in Needs You.
+at startup when unchanged; an edited one is kept, and Swarm looks at it (Needs You, under
+what Swarm handles), deleting nothing.
 
 | DDD-native skill | Learned from (SwarmAI-native) | Role in the DDD |
 |------------------|-------------------------------|-----------------|
@@ -648,8 +649,8 @@ When the repo already lives on this machine (the user's working checkout, e.g.
   checkout another Brain already reads (the error names it).
 - It is **owned at once**: its code graph is built by a child process (the command
   returns right away), and the hourly code-intel job keeps it current. Nobody confirms
-  anything. The person sees it on the Brain's **Local repositories** card in Brain Hub
-  and in Need You, and can Remove it there.
+  anything. The person sees it on the Brain's **Local repositories** card in Brain Hub,
+  and can Remove it there.
 - A path written in TECH.md (`**Local:** `...``) grants nothing.
 - Never edit `~/.swarm-ai/bindings/local_roots.json` by hand.
 

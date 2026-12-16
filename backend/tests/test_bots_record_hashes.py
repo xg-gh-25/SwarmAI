@@ -87,6 +87,7 @@ async def test_store_writes_record_their_hashes(tmp_path, monkeypatch):
 
 async def test_a_record_written_another_way_stops_the_bot(tmp_path, monkeypatch):
     from core.attention_authority import _collect_bots
+    from routers import bots as bots_router
     ws = await _bot(tmp_path, monkeypatch)
     path = record_hashes.record_path(ib.BOT, "accepted")
     orig = json.loads(path.read_text(encoding="utf-8"))
@@ -104,9 +105,12 @@ async def test_a_record_written_another_way_stops_the_bot(tmp_path, monkeypatch)
     before = len(ledger.read_ledger(ib.BOT))
     assert await _wake(ws) == runner.CHANGED
     assert len(ledger.read_ledger(ib.BOT)) == before, "a changed Bot writes nothing"
-    (item,) = [i for i in _collect_bots(ws) if i.id == f"bot:{ib.BOT}:changed"]
-    assert item.tier == "blocking" and item.dispatch["context"] == {"kind": "bot_changed", "bot": ib.BOT}
-    assert "what you accepted" in item.title
+    # the person's to confirm on the Bots page: its card counts it (core/bots/cards
+    # ``records:<bot>``) and says what changed; Needs You does not repeat it
+    card = bots_router._card(ib.BOT)
+    assert card["status_code"] == "changed" and "what you accepted" in card["status_reason"]
+    assert card["attention_count"] == 1
+    assert [i.id for i in _collect_bots(ws) if i.source == "bot"] == []
 
 
 async def test_an_older_record_put_back_is_a_change(tmp_path, monkeypatch):

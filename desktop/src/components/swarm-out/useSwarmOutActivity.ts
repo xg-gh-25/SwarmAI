@@ -50,6 +50,9 @@ const agentAnswers = (r: SwarmOutRun): boolean =>
 export function askWaitsOnPerson(a: SwarmOutAsk, runs: SwarmOutRun[]): boolean {
   if (a.refused) return false;
   const own = runs.filter((r) => r.hive_id === a.hive_id && r.session_id === a.session_id);
+  // a closed run's wait (discarded, reverted, expired) is no one's to answer: its Hive may
+  // keep a question open after the chat stopped
+  if (own.length > 0 && own.every((r) => stageOf(r) === 'closed')) return false;
   return own.length === 0 || !own.every(agentAnswers);
 }
 
@@ -63,6 +66,9 @@ export function waitingUnasked(d: SwarmOutRuns) {
 /** A run that waits on the person (runReview.waitsOnPerson, the panel's judgment) and
  *  is not waiting on a question: that one is counted by its ask, or by waitingUnasked. */
 export function toSettle(r: SwarmOutRun): boolean {
+  // a run whose answer its Hive refused: its question no longer counts (askWaitsOnPerson)
+  // and the person settles it on the Hive's own page, so the run itself counts
+  if (stageOf(r) === 'needs_answer' && r.state_reason === 'answer_refused') return waitsOnPerson(r);
   if (r.state === 'waiting' || stageOf(r) === 'needs_answer') return false;
   return waitsOnPerson(r);
 }

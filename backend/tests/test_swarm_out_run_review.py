@@ -11,7 +11,8 @@ Each test answers one question:
 - invariant 4: re-run sends the correction into the run's own session, and is refused
   for a closed run or one without a session;
 - invariant 6: ``human.said`` counts every user message after the task itself;
-- invariant 7: the Needs You source summarises the snapshot and never refreshes it.
+- invariant 7: Needs You carries no Swarm Out run (its tab shows and counts them) and
+  never refreshes the runs.
 """
 from __future__ import annotations
 
@@ -432,41 +433,23 @@ def test_said_survives_the_public_record():
     assert r.public(rec)["work"]["human"]["said"] == 3
 
 
-# ── invariant 7: Needs You reads the snapshot, never refreshes ───────────────
+# ── invariant 7: Needs You carries no run and never refreshes ─────────────────
 
-def test_needs_you_summarises_the_snapshot(monkeypatch):
+def test_needs_you_has_no_run_and_never_refreshes(monkeypatch, tmp_path):
     from core import attention_authority as aa
-
-    async def never():
-        raise AssertionError("Needs You must not refresh the runs")
-    monkeypatch.setattr(swarm_out, "refresh_runs", never)
-    monkeypatch.setattr(swarm_out, "_compute_runs", never)
-    monkeypatch.setattr(swarm_out, "snapshot", lambda: None)
-    assert aa._collect_swarm_out() == []
+    refreshed = []
+    monkeypatch.setattr(swarm_out, "refresh_runs", lambda *a, **k: refreshed.append("refresh_runs"))
+    monkeypatch.setattr(swarm_out, "_compute_runs", lambda *a, **k: refreshed.append("_compute_runs"))
     snap = {"runs": [{"stage": "awaiting"}, {"stage": "stopped"}, {"stage": "running"},
                      {"stage": "accepted", "cleanup_soon": False}, {"stage": "awaiting", "cleanup_soon": True}],
             "asks": [{"id": "q1"}, {"id": "q2", "refused": True}]}
-    monkeypatch.setattr(swarm_out, "snapshot", lambda: snap)
-    items = {i.id: i for i in aa._collect_swarm_out()}
-    # a run cleared within days is one of the runs to decide, named in that item, not a second one
-    assert set(items) == {"swarm_out:questions", "swarm_out:decide"}
-    assert "1 of them is cleared within 3 days" in items["swarm_out:decide"].detail
-    assert items["swarm_out:questions"].tier == aa.TIER_BLOCKING and items["swarm_out:questions"].title.startswith("1 ")
-    assert items["swarm_out:decide"].tier == aa.TIER_REVIEW and items["swarm_out:decide"].title.startswith("3 ")
-    for i in items.values():
-        assert i.dispatch["context"]["kind"] == "swarm_out"
-
-
-def test_needs_you_includes_the_swarm_out_source(monkeypatch, tmp_path):
-    import re
-    from core import attention_authority as aa
-    import inspect
-    for name in set(re.findall(r"(_collect_[a-z_]+)\(", inspect.getsource(aa.collect))) - {"_collect_swarm_out"}:
-        monkeypatch.setattr(aa, name, lambda *a, **k: [])
-    monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": [{"stage": "awaiting"}], "asks": []})
-    res = aa.collect(tmp_path)
-    assert [i.id for i in res.items] == ["swarm_out:decide"]
-    assert aa.collect(tmp_path, brain="SwarmAI").items == []        # OS-level, not a Brain's
+    for snapshot in (None, snap):
+        monkeypatch.setattr(swarm_out, "snapshot", lambda s=snapshot: s)
+        # the runs to decide and the Hive questions are the Swarm Out tab's, never Needs You's
+        runs = [i.id for i in aa.collect(tmp_path).items if i.source == "swarm_out"
+                and ((i.dispatch or {}).get("context") or {}).get("view") != "settings"]
+        assert runs == []
+    assert refreshed == []
 
 
 def test_accepting_settles_now_not_at_the_next_look(world, monkeypatch):

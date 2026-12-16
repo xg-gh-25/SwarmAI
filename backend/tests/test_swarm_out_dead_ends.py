@@ -14,10 +14,10 @@ Each test answers one question, and goes red when its fix is reverted:
   that refused while the owner lives, for another person, for a Swarm Run's child? Does
   the Swarm Out tab's New session hand that tab's open runs over?
 - a wait with more questions than a chat card holds: does the agent answer it through
-  the CLI, and does only a wait the Host cannot answer reach Needs You?
-- do Swarm Out's Needs You items say since when they wait?
-- a woken agent that did nothing: is it woken again, a bounded number of times, then one
-  Needs You item?
+  the CLI, and does only a wait the Host cannot answer wait on the person (its run's
+  ``needs_person``; Needs You repeats no run)?
+- a woken agent that did nothing: is it woken again, a bounded number of times, then
+  shown as ``stuck`` and waiting on the person on its own Swarm Out card?
 """
 from __future__ import annotations
 
@@ -70,7 +70,6 @@ def env(tmp_path, monkeypatch):
         return rows[dispatch_id]
     monkeypatch.setattr(swarm_out, "_log_row_of", log_row)
     monkeypatch.setattr(swarm_out_results, "load", lambda d: kept)
-    monkeypatch.setattr(aa, "_session_title", lambda sid: (sid != "gone", "Main"))
     monkeypatch.setattr(aa, "session_confirmed", lambda sid: sid != "gone")
     people = {"gone": (False, "")}
     monkeypatch.setattr(aa, "session_person", lambda sid: people.get(sid, (True, "")))
@@ -410,34 +409,28 @@ def test_a_host_answer_is_one_of_the_options_never_free_text(hive):
     assert hive[0] == []
 
 
-def test_needs_you_has_only_the_waits_the_host_cannot_answer(env, monkeypatch):
+def _run_items(root):
+    """What Needs You carries of Swarm Out runs: nothing (only its settings view)."""
+    return [i.id for i in aa.collect(root).items if i.source == "swarm_out"
+            and ((i.dispatch or {}).get("context") or {}).get("view") != "settings"]
+
+
+def test_needs_you_has_only_the_waits_the_host_cannot_answer(env, monkeypatch, tmp_path):
     rows, _kept, _p = env
     truncated = {"kind": "decision", "session_id": "hs1", "request_id": "dc-1", "phase": "waiting",
                  "approval_class": "decision", "truncated": True, "asked_at": "2026-11-21T10:00:00Z",
                  "options": [{"id": "a"}, {"id": "b"}]}
     runs = [{**_row(state="waiting"), "stage": "needs_answer"}]
-    monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": runs, "asks": [FIVE, truncated]})
-    items = {i.id: i for i in aa._collect_swarm_out()}
-    assert set(items) == {f"swarm_out:wait:{DID}:dc-1"}                       # the 5 questions are the agent's
-    assert "cannot be answered from this host" in items[f"swarm_out:wait:{DID}:dc-1"].detail
+    # the 5 questions are the agent's; the decision too long to show whole is the person's
+    assert wc.agent_answers(DID, FIVE) and not wc.agent_answers(DID, truncated)
+    assert wc.host_answerable(FIVE) is None
+    assert "too long to show whole" in wc.host_answerable(truncated)
     # the wake and the record agree: the agent has its wait to answer, the person theirs
     assert rc.actionable(runs[0], [FIVE]) and not rc.actionable(runs[0], [truncated])
     assert rc.needs_person(runs[0], [truncated]) is True and rc.needs_person(runs[0], [FIVE]) is False
-
-
-# ── 6. Needs You's Swarm Out items say since when ────────────────────────────
-
-def test_swarm_out_items_fill_since(env, monkeypatch):
-    runs = [{**_row(), "stage": "needs_answer"},
-            {**_row(dispatch_id="so_bbbbbbbbbbbb", session_id="hs2"), "stage": "awaiting",
-             "funnel": {"ask": {"state": "open", "at": "2026-11-22T08:00:00Z", "decide": "keep?",
-                                "judgment": "keep", "why": "taste", "landed": {}}}}]
-    off = {"kind": "approval", "session_id": "hs1", "request_id": "ap-1", "approval_class": "off_machine",
-           "asked_at": "2026-11-21T09:00:00Z"}
-    monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": runs, "asks": [off]})
-    items = {i.id: i for i in aa._collect_swarm_out()}
-    assert items[f"swarm_out:wait:{DID}:ap-1"].since.startswith("2026-11-21T09:00:00")
-    assert items["swarm_out:ask:so_bbbbbbbbbbbb"].since.startswith("2026-11-22T08:00:00")
+    # shown and counted on the Swarm Out tab, never in Needs You
+    monkeypatch.setattr(swarm_out, "snapshot", lambda: {"runs": runs, "asks": [FIVE, truncated]})
+    assert _run_items(tmp_path) == []
 
 
 # ── 7. a woken agent that did nothing ────────────────────────────────────────
@@ -457,7 +450,7 @@ class _Router:
         return gen()
 
 
-def test_rewake_is_bounded_then_one_needs_you_item(env, monkeypatch):
+def test_rewake_is_bounded_then_stuck_on_its_own_card(env, monkeypatch, tmp_path):
     run = {"dispatch_id": DID, "dispatched_from": SID, "stage": "awaiting", "state": "stopped",
            "session_id": "hs1", "title": "T", "settle": {"why_not": ["verdict"]}}
     data = {"runs": [run], "asks": [], "answered": []}
@@ -487,15 +480,24 @@ def test_rewake_is_bounded_then_one_needs_you_item(env, monkeypatch):
         text = router.sent[-1]["user_message"]
         assert text.startswith(wake.MARKER) and DID in text and wake.is_wake_text(text)
         assert asyncio.run(wake.wake_sessions(router)) == []      # once per interval
-    assert not [i for i in aa._collect_swarm_out() if i.id.startswith("swarm_out:stuck")]
+
+    def shown():
+        """The row as /runs stamps it (core/swarm_out.stamp_needs_person)."""
+        rows = [{**run, "project_agent": {"returns": "answer"}}]
+        swarm_out.stamp_needs_person(rows, [])
+        return rows[0]
+    assert not wake.exhausted(data, clock["t"])
+    assert shown()["needs_person"] is False and "stuck" not in shown()   # the agent's still
     clock["t"] += wake.REWAKE_AFTER_S
     n = len(router.sent)
     assert asyncio.run(wake.wake_sessions(router)) == [] and len(router.sent) == n   # bounded
-    stuck = [i for i in aa._collect_swarm_out() if i.id == f"swarm_out:stuck:{DID}"]
-    assert len(stuck) == 1 and stuck[0].since
-    # a new state of the run starts the count over: no item, woken again on its change
+    assert [r["dispatch_id"] for r, _e in wake.exhausted(data, clock["t"])] == [DID]
+    assert (shown()["needs_person"], shown().get("stuck")) == (True, True)   # the person's, on its card
+    assert _run_items(tmp_path) == []                                       # never Needs You's
+    # a new state of the run starts the count over: not stuck, woken again on its change
     run["stage"], run["settle"] = "stopped", {"why_not": ["verdict"]}
     assert not wake.exhausted(data, clock["t"])
+    assert "stuck" not in shown()
 
 
 # ── what the review found ────────────────────────────────────────────────────

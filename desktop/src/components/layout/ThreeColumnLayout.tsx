@@ -9,7 +9,8 @@ import { TerminalProvider, useTerminal, useTerminalHotkey } from '../../contexts
 import { OverlayProvider, useOverlay } from '../../contexts/OverlayContext';
 import './overlaySurfaces'; // side-effect: registers fullscreen surfaces with the registry
 import { NAV, ZONE_TINT } from './navTable';
-import { prefetchNav, overlayQuery } from './overlayQueries';
+import { prefetchNav } from './overlayQueries';
+import { useBotsWaitingCount, usePipelineWaitingCount } from './navBadges';
 import type { OverlayId } from './overlayIds';
 import TerminalPanel from '../terminal/TerminalPanel';
 import { ErrorBoundary } from '../common/ErrorBoundary';
@@ -153,15 +154,6 @@ function TopBar({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
   );
 }
 
-/** The Bots nav badge (the Inbox's): `reply` from the shared counts query (overlayQueries),
- *  so a send or action in the Inbox (which invalidates ['overlay', 'inbox']) updates it at
- *  once; between those, a refetch each minute. The card shows no badge for 0 / none. */
-const INBOX_BADGE_POLL_MS = 60_000;
-function useInboxReplyCount(): number | undefined {
-  const { data } = useQuery({ ...overlayQuery.inboxCounts(), refetchInterval: INBOX_BADGE_POLL_MS });
-  return data?.reply;
-}
-
 // Left Sidebar - narrow navigation column with icon-only navigation
 function LeftSidebar() {
   const { t } = useTranslation();
@@ -187,9 +179,11 @@ function LeftSidebar() {
   // so it reads the real panelOpen (for the active indicator) and shares the SAME
   // togglePanel as the BottomBar button + ⌘` hotkey (all three entries stay synced).
   const { panelOpen: terminalPanelOpen, togglePanel: toggleTerminal } = useTerminal();
-  // The Inbox badge: open REPLY items. Polled once a minute (a light count read, off the
-  // chat path); a failed read (a backend without the route) shows no badge.
-  const inboxReplyCount = useInboxReplyCount();
+  // What waits on the person in Bots and in Pipelines, each counted on its own card
+  // (navBadges: Needs You shows neither). Read once a minute and through the overlays'
+  // own queries, so an action there updates the badge at once; a failed read shows none.
+  const botsWaiting = useBotsWaitingCount();
+  const pipelineWaiting = usePipelineWaitingCount();
   // Nav edge fades (index.css .a10-nav[data-fade-*]): written straight on the element
   // from the scroll position, never through React state, so scrolling the Nav
   // re-renders nothing.
@@ -317,10 +311,12 @@ function LeftSidebar() {
             workspace (testid nav-swarmws + explorer brand title keep SwarmWS). */}
         <A10Group label={t('ui.ThreeColumnLayout.zoneWork')} tint={ZONE_TINT.work}>
           {/* Bots — the agents that act on what comes in; the Inbox Bot's Work tab is the
-              Inbox (design 2026-12-01-bots-entry §5). Its badge is the one number the
-              design allows: the Inbox items waiting on a reply (GET /inbox/counts .reply,
-              the same query the Inbox's tabs read). */}
-          <A10Card navId="bots" onPrefetch={() => prefetch('bots')} icon="bots" badge={inboxReplyCount} isActive={newActiveOverlay === 'bots'} onClick={() => activateNav('bots')} data-testid="nav-bots" />
+              Inbox (design 2026-12-01-bots-entry §5), which has no card of its own. Its
+              badge: everything that waits on the person across Bots, the sum of each Bot's
+              attention_count (GET /bots/attention-count; the Inbox Bot's holds the Inbox's reply threads),
+              the Inbox's replies from GET /inbox/counts only when no Inbox Bot count holds
+              them (navBadges.botsWaiting). */}
+          <A10Card navId="bots" onPrefetch={() => prefetch('bots')} icon="bots" badge={botsWaiting} isActive={newActiveOverlay === 'bots'} onClick={() => activateNav('bots')} data-testid="nav-bots" />
           <A10Card navId="todo" onPrefetch={() => prefetch('todo')} icon="todo" highlight isActive={newActiveOverlay === 'todo'} onClick={() => activateNav('todo')} data-testid="nav-todo" />
           {/* NOTE: no Canvas nav card by design (run_990b0a03). Canvas is
               OUTPUT-TRIGGERED — it auto-surfaces on a `written` event and opens via
@@ -328,7 +324,10 @@ function LeftSidebar() {
               manual nav entry that opened an often-empty Outputs panel contradicted
               that "products fly out to you" model. Mute-recovery lives in the Canvas
               header unmute toggle (FileViewerPanel), not a global nav button. */}
-          <A10Card navId="pipeline" onPrefetch={() => prefetch('pipeline')} icon="pipeline" isActive={newActiveOverlay === 'pipeline'} onClick={() => activateNav('pipeline')} data-testid="nav-pipeline" />
+          {/* Pipelines — its badge: this machine's runs that wait on the person, the
+              overlay's "N for you" rule (GET /pipelines/analytics; navBadges.pipelineWaiting).
+              Hive pipeline runs are counted by the Swarm Out tab's badge, not here. */}
+          <A10Card navId="pipeline" onPrefetch={() => prefetch('pipeline')} icon="pipeline" badge={pipelineWaiting} isActive={newActiveOverlay === 'pipeline'} onClick={() => activateNav('pipeline')} data-testid="nav-pipeline" />
           <A10Card navId="pollinate" onPrefetch={() => prefetch('pollinate')} icon="hive" isActive={newActiveOverlay === 'pollinate'} onClick={() => activateNav('pollinate')} data-testid="nav-pollinate" />
           <A10Card navId="swarmws" onPrefetch={() => prefetch('swarmws')} icon="folder" highlight isActive={newActiveOverlay === 'swarmws'} onClick={() => activateNav('swarmws')} data-testid="nav-swarmws" />
         </A10Group>

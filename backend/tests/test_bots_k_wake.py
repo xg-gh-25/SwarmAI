@@ -324,16 +324,20 @@ def test_a_failed_wake_record_keeps_what_its_message_told(bot, monkeypatch):
     assert len(sent) == 1, "the day's digest is not sent twice"
 
 
-def test_repeated_crash_reaches_failing_and_needs_you(bot, monkeypatch):
+def test_repeated_crash_reaches_failing_on_its_status(bot, monkeypatch):
+    """A failure streak is a fact on the Bot's status, shown on the Bots page; the Bot is
+    not stopped and keeps waking; Needs You does not repeat it (one home per object)."""
     from core import attention_authority
     ws, _adapter, _sent = bot
     _crash(monkeypatch)
     for _ in range(ledger.FAILURE_STREAK):
         asyncio.run(runner.wake(BOT, {"kind": "input", "value": "inbox"}, workspace=ws))
-    assert runner.bot_status(ws, BOT).params["failed"] == ledger.FAILURE_STREAK
-    items = [i for i in attention_authority._collect_bots(ws) if i.id == f"bot:{BOT}:failing"]
-    assert len(items) == 1 and items[0].tier == attention_authority.TIER_BLOCKING
-    assert "stopped" not in items[0].title and "tries again" in items[0].summary
+    status = runner.bot_status(ws, BOT)
+    assert status.params["failed"] == ledger.FAILURE_STREAK and status.params["last_reason"]
+    assert status.code not in ("paused", "changed", "draft")
+    # Swarm's to find (its list), never the person's
+    [item] = [i for i in attention_authority._collect_bots(ws) if i.source == "bot"]
+    assert attention_authority.handler_of(item) == attention_authority.HANDLER_AGENT
     # still woken: the next wake crashes again and is recorded as failed
     n = ledger.summary(BOT)["failure_streak"]
     asyncio.run(runner.wake(BOT, {"kind": "input", "value": "inbox"}, workspace=ws))

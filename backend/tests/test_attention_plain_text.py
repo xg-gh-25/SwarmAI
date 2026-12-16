@@ -33,24 +33,6 @@ def _projects(monkeypatch, names):
     monkeypatch.setattr(db, "_list_project_dirs", lambda: [Path(f"/x/{n}") for n in names])
 
 
-def test_user_stopped_run_says_you_stopped_it_and_keeps_ids(monkeypatch):
-    import routers.pipelines as rp
-    monkeypatch.setattr(rp, "_to_response", lambda raw: SimpleNamespace(
-        id=raw["id"], status=SimpleNamespace(value="paused"), pause_kind="stopped",
-        requirement=raw["requirement"]))
-    items = aa._collect_paused_runs([{"id": "run_811d", "_project": "SwarmAI",
-                                      "session_id": "086356df", "reason": "user_stop",
-                                      "requirement": "As an agent, I need a rule for destructive steps"}])
-    assert len(items) == 1
-    it = items[0]
-    body, refs = _plain(it)
-    assert it.title == "Resume or drop a pipeline run you stopped"
-    assert it.summary == "As an agent, I need a rule for destructive steps"
-    assert "What it was for: As an agent, I need a rule for destructive steps" in body
-    assert "Reason recorded: user_stop" in body
-    assert refs == "run run_811d · its chat session 086356df"
-
-
 def test_failing_job_says_it_keeps_running(monkeypatch):
     import jobs.scheduler as sch
     js = SimpleNamespace(consecutive_failures=7, consecutive_auth_failures=0,

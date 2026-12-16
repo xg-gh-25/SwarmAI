@@ -183,11 +183,11 @@ def test_a_seen_silent_run_is_woken_again_only_after_three_hours_then_needs_you(
     _refresh_until(env, clock, t1 + (wake.MAX_REWAKES + 3) * (wake.REWAKE_AFTER_S + 1))
     assert asyncio.run(wake.wake_sessions(router)) == []    # at most MAX_REWAKES
     assert len(router.sent) == n
-    [(r, _e)] = wake.exhausted(env)                         # then one Needs You item
+    [(r, _e)] = wake.exhausted(env)            # then it waits on the person on its own card
     assert r is run
-    monkeypatch.setattr(aa, "_session_title", lambda sid: (True, "the chat"))
-    [item] = aa._stuck_items(env)
-    assert item.id == f"swarm_out:stuck:{DID}" and "Its Hive has not answered for" in item.detail
+    from core import swarm_out as so
+    so.stamp_needs_person(env["runs"], env.get("asks") or [])
+    assert run["stuck"] is True and run["needs_person"] is True   # counted on the tab
 
 
 def test_the_first_unknown_time_survives_a_restart(env, clock):

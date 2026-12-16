@@ -17,7 +17,7 @@ The single output is `collect()` → `AttentionResult` (items + counts), consume
 
 Two tiers (design §2 — "does the user NOT-acting break something?"):
     - BLOCKING : work is STOPPED, nothing moves without the user
-                 (L2 escalation · paused pipeline `pause_kind=="decision"` · a job failing run after run)
+                 (L2 escalation · a job failing run after run · a sign-in)
     - REVIEW   : nothing is stopped; the item waits until it is decided (governance ·
                  a staged context change). An L1 consult is no item: it goes ahead on its own.
 
@@ -31,7 +31,9 @@ privacy reaching others, their sign-in, account or money, or Swarm's own attende
 attempts at it spent (SOUL P5: what is still open goes to the person once, with what was
 tried). Every kind declares which (``PERSON_KINDS``), or is Swarm's (``AGENT_KINDS``):
 a failure to fix, a run to resume or redo, a result to learn from. A notice that asks
-nothing of anyone is not an item at all (its own surface shows it). ``counts`` carries
+nothing of anyone is not an item at all (its own surface shows it), and neither is
+an object whose own surface shows and counts what waits on the person: a pipeline run
+(the Pipeline card), a Bot's decision (the Bots card), a Swarm Out run (its tab). ``counts`` carries
 both; the badge, the Welcome card and the north star show the person's count.
 
 Brain attribution (design §4 Gate-1 correction): every item carries the brain
@@ -119,19 +121,11 @@ AGENT_KINDS = frozenset({
     "repeat_class",     # a correction class keeps growing: change the place the mistake is made
     "brain_skill_copy",  # a Brain's kept s_ddd-* copy: look at it, delete nothing
     "todo_stale",       # ToDos untouched for long: close the done ones, ask about the rest
-    "bot_failing",      # a Bot's wakes keep failing (it keeps waking): find the cause, fix it
     "inbox_stalled",    # an Inbox channel's pulls keep failing: find why, fix it
+    "run_work",         # a pipeline run stopped, lost its working copy, idle or dropped: Swarm's
+    "bot_failing",      # a Bot's wakes keep failing (it keeps waking): find the cause, fix it
     "build_workspace",  # a provider refused to give back a build workspace: fix, ask it again
 })
-
-
-def _run_reason(ctx: dict) -> Optional[str]:
-    """A pipeline run waits on the person only for its own question, or when they stopped
-    it themselves (why is theirs to say); a run that stopped, lost its working copy, has
-    no session driving it or was dropped is Swarm's to resume, fix or redo."""
-    if ctx.get("state") == "decision" or ctx.get("user_stopped"):
-        return REASON_INTENT
-    return None
 
 
 def _ship_reason(ctx: dict) -> Optional[str]:
@@ -146,13 +140,13 @@ def _ship_reason(ctx: dict) -> Optional[str]:
 
 
 def _swarm_out_reason(ctx: dict) -> Optional[str]:
-    """Swarm Out waits on the person for their own dispatched runs (questions, approvals,
-    results to judge), an agent's escalation of a Hive wait, and a run whose session was
-    woken again and again; an SSH machine only when what blocks it is the person's
-    (a certificate or this computer's sign-in, a machine that cannot be reached, a Hive
-    they stopped). A full disk, a crash loop, an old version or a Hive that stopped
-    answering is Swarm's to fix on the machine (``swarm_fix``)."""
-    return None if ctx.get("swarm_fix") else REASON_INTENT
+    """Swarm Out's runs are shown and decided on the Swarm Out tab, which counts them
+    (``needs_person``), never here. What stays is its settings: an SSH machine whose block
+    is the person's (a certificate or this computer's sign-in, a machine that cannot be
+    reached, a Hive they stopped) and fewer Hives than they asked for (each costs money).
+    A full disk, a crash loop, an old version or a Hive that stopped answering is Swarm's
+    to fix on the machine (``swarm_fix``)."""
+    return None if ctx.get("swarm_fix") else REASON_ACCOUNT
 
 
 def _bot_input_reason(ctx: dict) -> Optional[str]:
@@ -168,7 +162,6 @@ PERSON_KINDS: dict[str, Any] = {
     "governance": REASON_INTENT,         # a rule for how the OS works (the human gate)
     "context_staged": REASON_INTENT,     # an agent's change to a file read every turn
     "template_drift": REASON_INTENT,     # a product change over the person's own text
-    "paused_run": _run_reason,
     "db_recovery": REASON_IRREVERSIBLE,  # their preserved data: recover or discard
     "ship_hold": REASON_IRREVERSIBLE,    # whether a landed change may be pushed
     "ship": _ship_reason,
@@ -176,9 +169,7 @@ PERSON_KINDS: dict[str, Any] = {
     "aws_account": REASON_ACCOUNT,       # the SwarmAI account's sign-in, Bedrock, Hives
     "inbox_auth": REASON_ACCOUNT,
     "bot_input_health": _bot_input_reason,
-    "bot_review": REASON_INTENT,         # a decision a Bot may not make (its SOP, policy)
-    "bot_changed": REASON_INTENT,        # a Bot's records changed outside its page
-    "swarm_out": _swarm_out_reason,
+    "swarm_out": _swarm_out_reason,     # Swarm Out's settings only (machines, Hive count)
 }
 
 
@@ -226,10 +217,8 @@ _TEXT_EN = {
     "gov_title_fallback": "Rule proposal {id}",
     "gov_summary_seen": "Seen {n} times · SwarmAI suggests a new rule",
     "gov_summary_repeated": "Seen repeatedly · SwarmAI suggests a new rule",
-    # pipeline runs
-    "run_title_decision": "Answer a question a pipeline run is waiting on",
+    # pipeline runs that are Swarm's to carry (a run's question is the Pipelines card's)
     "run_title_stopped": "A pipeline run stopped before it finished",
-    "run_title_user_stopped": "Resume or drop a pipeline run you stopped",
     "run_title_worktree": "A pipeline run could not start its working copy",
     "run_title_idle": "A pipeline run is active but nobody is driving it",
     "run_title_abandoned": "A pipeline run was dropped before it landed",
@@ -271,42 +260,6 @@ _TEXT_EN = {
     "staged_summary_other": "{name} · {n} staged changes",
     "staged_detail": ("An agent tool call tried to change {name}, a file read into every future "
                       "prompt. SwarmAI did not write it: nothing changes until you adopt it."),
-    # Swarm Out: a dispatched run's wait that is the person's
-    "hive_kind_question": "question",
-    "hive_kind_approval": "approval",
-    "wait_title_escalated": "A Hive {kind} the agent handed to you",
-    "wait_title_person": "A Hive {kind} only you can answer",
-    "wait_title_gone": "A Hive {kind} whose session is gone",
-    "wait_why_class": "It is about {cls}.",
-    "wait_why_unknown": "Its Hive does not say what it is about.",
-    "wait_why_cannot": "It cannot be answered from this host: {why}.",
-    "wait_why_gone": "The session that answers for the run no longer exists.",
-    "run_from_session": '"{run}" · from session "{session}"',
-    # Swarm Out: the summary items
-    "so_summary": "{n} in Swarm Out",
-    "so_questions_one": "{n} Hive question waiting for you",
-    "so_questions_other": "{n} Hive questions waiting for you",
-    "so_questions_detail": "An agent on a Hive is waiting for your answer.",
-    "so_refused_one": "{n} Hive wait did not take your answer",
-    "so_refused_other": "{n} Hive waits did not take your answer",
-    "so_refused_detail": "Answer it on the Hive's own page: open the run's session from Swarm Out.",
-    "so_decide_one": "{n} Swarm Out run to accept or decide",
-    "so_decide_other": "{n} Swarm Out runs to accept or decide",
-    "so_decide_detail": "Accept, re-run with a correction, or discard.",
-    "so_decide_going_one": "{n} of them is cleared within 3 days, and then its commits can no longer land.",
-    "so_decide_going_other": "{n} of them are cleared within 3 days, and then their commits can no longer land.",
-    # Swarm Out: a run its agent has not moved
-    "stuck_title": "A Swarm Out run its agent has not moved",
-    "stuck_detail": ("Its session was woken {n} times about it and nothing changed (stage "
-                     "{stage}).{silent} Tell that session what to do, or act on the run in Swarm Out."),
-    "stuck_silent": " Its Hive has not answered for {m} minutes.",
-    "stuck_quiet": " It reads as running but has had no new event for {m} minutes.",
-    # Swarm Out: a landed result handed to the person
-    "ask_title": "Keep or revert what an agent landed",
-    "ask_summary": '"{run}"',
-    "ask_detail": ("{decide}\nLanded: {where}\nAgent's judgment: {judgment}\n"
-                   "Why it could not decide: {why}"),
-    "ask_where_host": "on this host",
     # SHIP
     "ship_repo_fallback": "a repository",
     "ship_who_nobody": "No open session owns a landing in it or can steward it.",
@@ -382,11 +335,6 @@ _TEXT_EN = {
     "inbox_stalled": "Inbox: {label} has not been read since {when}",
     "inbox_stalled_fix": "Inbox: {label} has not been read since {when} — {fix}",
     # Bots
-    "bot_review_title": "{name} waits for your decision",
-    "bot_summary": "Bot · {name}",
-    "bot_summary_more": "Bot · {name} · {more} more",
-    "bot_changed_title": "{name} stopped: {what} changed outside the Bots page",
-    "bot_changed_detail": "It does not wake until you look at it on its Bots page and confirm.",
     "bot_failing_title": "{name} keeps failing: its last {n} wakes failed",
     "bot_failing_summary": "Bot · {name} · tries again at its next wake",
     "bot_input_title": "Your Bots cannot read {what}: {fix}",
@@ -424,9 +372,7 @@ _TEXT_ZH = {
     "gov_title_fallback": "规则提议 {id}",
     "gov_summary_seen": "已出现 {n} 次 · SwarmAI 建议加一条新规则",
     "gov_summary_repeated": "多次出现 · SwarmAI 建议加一条新规则",
-    "run_title_decision": "一个 Pipeline 运行在等你回答问题",
     "run_title_stopped": "一个 Pipeline 运行没跑完就停下了",
-    "run_title_user_stopped": "你停下的 Pipeline 运行：继续还是放弃",
     "run_title_worktree": "一个 Pipeline 运行没能建好工作副本",
     "run_title_idle": "一个 Pipeline 运行还开着，但没有会话在推进",
     "run_title_abandoned": "一个 Pipeline 运行没落地就被放弃了",
@@ -457,36 +403,6 @@ _TEXT_ZH = {
     "staged_summary_one": "{name} · {n} 条待采纳的改动",
     "staged_summary_other": "{name} · {n} 条待采纳的改动",
     "staged_detail": "一次 Agent 工具调用想修改 {name}，这个文件会读进以后的每次提示。SwarmAI 没有写入：你采纳之前什么都不会变。",
-    "hive_kind_question": "问题",
-    "hive_kind_approval": "审批",
-    "wait_title_escalated": "Agent 转给你的 Hive {kind}",
-    "wait_title_person": "只有你能回答的 Hive {kind}",
-    "wait_title_gone": "会话已不在的 Hive {kind}",
-    "wait_why_class": "它涉及 {cls}。",
-    "wait_why_unknown": "它的 Hive 没说它涉及什么。",
-    "wait_why_cannot": "这台主机回答不了它：{why}。",
-    "wait_why_gone": "负责这次运行的会话已经不在了。",
-    "run_from_session": "「{run}」· 来自会话「{session}」",
-    "so_summary": "Swarm Out 里有 {n} 个",
-    "so_questions_one": "{n} 个 Hive 问题在等你回答",
-    "so_questions_other": "{n} 个 Hive 问题在等你回答",
-    "so_questions_detail": "Hive 上的一个 Agent 在等你的回答。",
-    "so_refused_one": "{n} 个 Hive 等待没有收下你的回答",
-    "so_refused_other": "{n} 个 Hive 等待没有收下你的回答",
-    "so_refused_detail": "请到 Hive 自己的页面上回答：从 Swarm Out 打开这次运行的会话。",
-    "so_decide_one": "{n} 个 Swarm Out 运行等你接受或决定",
-    "so_decide_other": "{n} 个 Swarm Out 运行等你接受或决定",
-    "so_decide_detail": "接受、带上修正重新运行，或者丢弃。",
-    "so_decide_going_one": "其中 {n} 个 3 天内会被清除，之后它的提交就不能再落地了。",
-    "so_decide_going_other": "其中 {n} 个 3 天内会被清除，之后它们的提交就不能再落地了。",
-    "stuck_title": "一个 Swarm Out 运行，它的 Agent 一直没推进",
-    "stuck_detail": "为它唤醒了会话 {n} 次，什么都没变（阶段 {stage}）。{silent}告诉那个会话该做什么，或者在 Swarm Out 里处理这次运行。",
-    "stuck_silent": "它的 Hive 已经 {m} 分钟没有回应。",
-    "stuck_quiet": "它显示在运行，但已经 {m} 分钟没有新事件。",
-    "ask_title": "保留还是撤回 Agent 落地的改动",
-    "ask_summary": "「{run}」",
-    "ask_detail": "{decide}\n落地在：{where}\nAgent 的判断：{judgment}\n它为什么没法决定：{why}",
-    "ask_where_host": "这台主机上",
     "ship_repo_fallback": "一个代码仓库",
     "ship_who_nobody": "没有打开的会话在其中有落地，也没有会话能接管它。",
     "ship_who_woken": "负责它的会话又被唤醒了 {n} 次，什么都没变。",
@@ -539,11 +455,6 @@ _TEXT_ZH = {
     "inbox_auth_fix": "Inbox：{label} 需要重新登录 — {fix}",
     "inbox_stalled": "Inbox：{label} 从 {when} 起就没读到了",
     "inbox_stalled_fix": "Inbox：{label} 从 {when} 起就没读到了 — {fix}",
-    "bot_review_title": "{name} 在等你决定",
-    "bot_summary": "Bot · {name}",
-    "bot_summary_more": "Bot · {name} · 还有 {more} 个",
-    "bot_changed_title": "{name} 停下了：{what}在 Bots 页面之外被改了",
-    "bot_changed_detail": "你在它的 Bots 页面上看过并确认之前，它不会被唤醒。",
     "bot_failing_title": "{name} 一直失败：最近 {n} 次唤醒都失败了",
     "bot_failing_summary": "Bot · {name} · 下次唤醒时会再试",
     "bot_input_title": "你的 Bot 读不到 {what}：{fix}",
@@ -646,7 +557,7 @@ class AttentionItem:
     """
 
     id: str
-    source: str          # escalation | paused_run | governance | job | …
+    source: str          # escalation | governance | job | ingestion | …
     tier: str            # blocking | review
     brain: Optional[str]  # project name, or None for OS-level (governance)
     title: str           # plain: what is needed of the user
@@ -820,16 +731,8 @@ def _collect_governance() -> list[AttentionItem]:
     return items
 
 
-#: what each v1 state asks, in the user's voice (its title is ``run_title_<state>`` in
-#: _TEXT_EN / _TEXT_ZH). The run's own requirement, reason and ids are added as facts /
-#: references by _prompt.
-_RUN_ASKS = {
-    "decision": ("A pipeline run is waiting for my decision. Find the question it is waiting on, "
-                 "explain it and the options in plain words, and wait for my answer. The question "
-                 "card belongs to the run's own chat session."),
-    "user_stopped": ("I stopped this pipeline run before it finished. In plain words, tell me what "
-                     "it already did and what is left, then resume or drop it as I say."),
-    # the states below are Swarm's (``_run_reason``): it carries them, the person is told
+#: what Swarm does with a run in each state that is its own (``_collect_run_work``)
+_RUN_WORK = {
     "stopped": ("This pipeline run stopped before it finished, and not because I stopped it. "
                 "Find why, fix the cause and resume it; tell me in two plain lines what it was "
                 "and what you did."),
@@ -844,19 +747,18 @@ _RUN_ASKS = {
 }
 
 
-def _collect_paused_runs(pipeline_runs: Optional[list[dict]] = None) -> list[AttentionItem]:
-    """v1 runs that need someone (``pipeline_metrics.needs_you``: a pending decision,
-    a stopped run, a worktree that could not be made, an active run no session drives,
-    an abandoned run) → BLOCKING. Only a decision, or a run the person stopped, is theirs
-    (``_run_reason``); the rest Swarm resumes, fixes or redoes. Reuses the pipelines
-    router's loader + classifier."""
+def _collect_run_work() -> list[AttentionItem]:
+    """The v1 runs ``pipeline_metrics.needs_you`` flags that are Swarm's to carry (kind
+    ``run_work`` in ``AGENT_KINDS``): one that stopped not by the person, could not make its
+    working copy, has no session driving it, or was dropped without landing. A run's own
+    question, and a run the person stopped, are the person's and are shown, counted and
+    decided on the Pipelines card, never here (AGENT.md § Escalation, Needs You admission).
+    Reuses the pipelines router's loader and classifier. Read-only; fail-soft."""
     items: list[AttentionItem] = []
     try:
         from core import pipeline_metrics as pm
         from routers.pipelines import _load_pipeline_runs, _to_response
-
-        raws = pipeline_runs if pipeline_runs is not None else _load_pipeline_runs()
-        for raw in raws:
+        for raw in _load_pipeline_runs():
             try:
                 resp = _to_response(raw)
                 reason = raw.get("reason") if isinstance(raw.get("reason"), str) else None
@@ -864,69 +766,29 @@ def _collect_paused_runs(pipeline_runs: Optional[list[dict]] = None) -> list[Att
                 if not pm.needs_you(resp.status.value, resp.pause_kind, reason, landed,
                                     profile=raw.get("profile"), stages=raw.get("stages")):
                     continue
-                project = raw.get("_project", raw.get("project", "unknown"))
-                run_id = resp.id
-                requirement = resp.requirement or ""
-                owner = raw.get("session_id") if isinstance(raw.get("session_id"), str) else None
                 state = resp.pause_kind or resp.status.value
-                known = state if state in _RUN_ASKS else "abandoned"
-                user_stopped = state == "stopped" and reason == "user_stop"
-                ask = _RUN_ASKS["user_stopped" if user_stopped else known]
-                title = _t("run_title_user_stopped" if user_stopped else f"run_title_{known}")
-                context: dict[str, Any] = {"kind": "paused_run", "project": project,
-                                           "run_id": run_id, "owner_session_id": owner,
-                                           "state": state, "user_stopped": user_stopped}
-                if state in ("decision", "stopped", "idle"):
-                    # what the run's own session is told after the card's answer or resume
-                    from core.pipeline_human import continue_prompt
-                    context["continue_prompt"] = continue_prompt(run_id, project)
-                if state == "decision":
-                    context.update(_run_decision(run_id))
+                if state == "decision" or (state == "stopped" and reason == "user_stop"):
+                    continue                       # the person's: the Pipelines card
+                known = state if state in _RUN_WORK else "abandoned"
+                project = raw.get("_project", raw.get("project", "unknown"))
+                owner = raw.get("session_id") if isinstance(raw.get("session_id"), str) else None
                 items.append(AttentionItem(
-                    id=f"paused_run:{run_id}",
-                    source="paused_run",
-                    tier=TIER_BLOCKING,
-                    brain=project,
-                    title=title,
-                    summary=_one_line(requirement) or run_id,
-                    detail=reason or "",
+                    id=f"run_work:{resp.id}", source="run_work", tier=TIER_REVIEW, brain=project,
+                    title=_t(f"run_title_{known}"),
+                    summary=_one_line(resp.requirement or "") or resp.id, detail=reason or "",
                     since=_iso(raw.get("updated_at")),
-                    dispatch={
-                        "message": _prompt(
-                            ask,
-                            [("What it was for", _one_line(requirement, _FACT_MAX)),
-                             ("Brain", project),
-                             ("Reason recorded", reason or "")],
-                            [f"run {run_id}", f"its chat session {owner}" if owner else ""],
-                        ),
-                        "context": context,
-                    },
-                ))
+                    dispatch={"message": _prompt(
+                        _RUN_WORK[known],
+                        [("What it was for", _one_line(resp.requirement or "", _FACT_MAX)),
+                         ("Brain", project), ("Reason recorded", reason or "")],
+                        [f"run {resp.id}", f"its chat session {owner}" if owner else ""]),
+                        "context": {"kind": "run_work", "project": project, "run_id": resp.id,
+                                    "owner_session_id": owner, "state": state}}))
             except Exception as exc:
-                logger.warning("attention: paused-run coerce failed: %s", exc)
+                logger.warning("attention: run coerce failed: %s", exc)
     except Exception as exc:
-        logger.warning("attention: paused-run source failed: %s", exc)
+        logger.warning("attention: run source failed: %s", exc)
     return items
-
-
-def _run_decision(run_id: str) -> dict[str, Any]:
-    """The pending decision of a v1 run, for its card: ``request_id``, ``question`` and
-    ``options`` (``[{id, label}]``, the option's own words), read from the run's signed
-    events as the dashboard reads them. Empty when it cannot be read (the card then only
-    offers the chat)."""
-    try:
-        from routers.pipelines import _load_v1_engine, _v1_decision
-        engine = _load_v1_engine(run_id)
-        decision = _v1_decision(engine) if engine is not None else None
-    except Exception as exc:  # noqa: BLE001 — the item still shows, with the chat only
-        logger.warning("attention: decision of %s not read: %s", run_id, exc)
-        return {}
-    if decision is None or not decision.options:
-        return {}
-    return {"request_id": decision.request_id,
-            "question": _one_line(decision.question or "", _FACT_MAX),
-            "options": [{"id": o.id, "label": _one_line(o.choice or o.id, 200)}
-                        for o in decision.options]}
 
 
 def _collect_jobs() -> list[AttentionItem]:
@@ -1448,28 +1310,9 @@ def _collect_context_staging(workspace_root: Path) -> list[AttentionItem]:
     return items
 
 
-def _session_title(session_id: str) -> "tuple[bool, str]":
-    """(whether the app session still exists, its title). Read only; a missing or
-    unreadable database reads as existing. Whether a run is its dispatching agent's is
-    ``session_confirmed``'s rule, not this one's."""
-    import sqlite3
-    try:
-        db_path = Path(get_app_data_dir()) / "data.db"
-        if not db_path.exists():
-            return True, ""
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
-        try:
-            row = conn.execute("SELECT title FROM sessions WHERE id = ?", (session_id,)).fetchone()
-        finally:
-            conn.close()
-    except (OSError, sqlite3.Error):
-        return True, ""
-    return (row is not None), (str(row[0] or "") if row else "")
-
-
 def session_confirmed(session_id: str) -> bool:
-    """The session table says this session exists. Unlike ``_session_title``, a missing
-    or unreadable database is not a yes: a run is the dispatching agent's (out of Needs
+    """The session table says this session exists. A missing or unreadable database is
+    not a yes: a run is the dispatching agent's (out of Needs
     You) only while its session is known to exist (design
     2026-11-02-hive-run-decision-record §1)."""
     import sqlite3
@@ -1503,205 +1346,6 @@ def session_person(session_id: str) -> "tuple[bool, str]":
     except (OSError, sqlite3.Error):
         return False, ""
     return (row is not None), (str(row[0] or "") if row else "")
-
-
-def _host_wait_items(runs: list, asks: list) -> "tuple[list[AttentionItem], list]":
-    """Split the open waits of runs an agent dispatched (design 2026-10-31-hive-approvals
-    §2.3): one item each for those the person must answer, naming the session that
-    answers for the run (a class the agent may not answer, one it escalated, one the Host
-    cannot answer at all: core/swarm_out_wait_card ``host_answerable``, one whose session
-    is gone); the agent's own are left to it however long they wait, whatever their size
-    (it answers them through the CLI, not a chat card): the session that answers for the
-    run is woken to answer them (core/swarm_out_wake; design
-    2026-11-02-hive-run-decision-record: nothing is handed to the person by a timer).
-    Returns (items, the waits of runs no agent dispatched)."""
-    from core import approval_class, swarm_out_wait_card, swarm_run
-    # a run's Hive session id names its waits (as core/swarm_out_wait_card.card joins them)
-    by_session = {r.get("session_id"): r for r in runs if r.get("session_id")}
-    items, plain = [], []
-    titles: dict[str, tuple[bool, str]] = {}
-    for a in asks:
-        row = by_session.get(a.get("session_id"))
-        owner = swarm_run.owner_of(row)
-        if not row or not owner:
-            plain.append(a)
-            continue
-        dispatch_id, request_id = str(row.get("dispatch_id") or ""), str(a.get("request_id") or "")
-        cls = a.get("approval_class")
-        if owner not in titles:
-            # whether it exists: the one rule every "the agent's or the person's" split
-            # reads (``session_confirmed``); the title only names it
-            titles[owner] = (session_confirmed(owner), _session_title(owner)[1])
-        alive, owner_title = titles[owner]
-        esc = swarm_out_wait_card.escalation(dispatch_id, request_id)
-        kind = str(a.get("kind") or "question")
-        cannot = swarm_out_wait_card.host_answerable(a)
-        # (title key, why key, why's values); the message keeps the English of both
-        why_raw, why_fmt = "", {}
-        if esc:
-            title_key, why_key, why_raw = "wait_title_escalated", "", str(esc.get("why") or "")
-        elif cls not in approval_class.HOST_CLASSES:
-            title_key = "wait_title_person"
-            why_key, why_fmt = (("wait_why_class", {"cls": cls}) if cls and cls != "unknown"
-                                else ("wait_why_unknown", {}))
-        elif cannot:
-            title_key, why_key, why_fmt = "wait_title_person", "wait_why_cannot", {"why": cannot}
-        elif not alive:
-            title_key, why_key, why_fmt = "wait_title_gone", "wait_why_gone", {}
-        else:
-            continue                       # the agent that answers for the run answers it
-        # a kind the tables do not name is shown as its Hive wrote it
-        word = f"hive_kind_{kind}" if f"hive_kind_{kind}" in _TEXT_EN else ""
-        title = _t(title_key, kind=_t(word) if word else kind)
-        title_en = _en(title_key, kind=kind)
-        why = _t(why_key, **why_fmt) if why_key else why_raw
-        why_en = _en(why_key, **why_fmt) if why_key else why_raw
-        run_title = " ".join(str(row.get("title") or "").split())[:80]
-        session_name = owner_title or owner[:8]
-        items.append(AttentionItem(
-            id=f"swarm_out:wait:{dispatch_id}:{request_id}", source="swarm_out", tier=TIER_BLOCKING,
-            brain=None, title=title, summary=_t("run_from_session", run=run_title, session=session_name),
-            detail=why, since=_iso(a.get("asked_at")),
-            # the agent's escalation reason is shown (detail), never put in the message a
-            # click sends in the person's voice: it may echo what the Hive wrote
-            dispatch={"message": _prompt("Open Swarm Out: " + title_en.lower() + ".",
-                                         [("Run", run_title),
-                                          ("Why", "the agent's reason is shown in Swarm Out" if esc else why_en)],
-                                         [f"run {dispatch_id}", f"its chat session {owner}"]),
-                      "context": {"kind": "swarm_out", "focus": dispatch_id,
-                                  "owner_session_id": owner}}))
-    return items, plain
-
-
-def _collect_swarm_out() -> list[AttentionItem]:
-    """What Swarm Out waits on the person for (design 2026-10-31-swarm-out-run-review §3.7,
-    2026-10-31-hive-approvals §2.3): the open waits of runs an agent dispatched that are
-    the person's (one BLOCKING item each, naming the session that answers for the run),
-    the open questions of any other run (one BLOCKING summary item), each landed result
-    the dispatching agent handed to the person (``ask-person``, one BLOCKING item with the
-    agent's question, judgment and reason), and, for runs no live session answers for,
-    the runs to accept or decide (REVIEW) and the runs whose records go within days
-    (REVIEW). While the session that answers for a run is alive, the run is never here
-    before it landed: reviewing, landing, re-running, discarding it is that session's (design
-    2026-11-02-hive-run-decision-record §1), and it is woken for it. Read from the runs
-    snapshot the refresh loop keeps (core/swarm_out.snapshot); never refreshes it: this
-    authority holds no state. A click opens the Swarm Out tab (``context.kind``
-    swarm_out). Read-only; fail-soft."""
-    items: list[AttentionItem] = []
-    try:
-        from core import swarm_out
-        snap = swarm_out.snapshot()
-        if not snap:
-            return []
-        runs = [r for r in snap.get("runs") or [] if isinstance(r, dict)]
-        # a closed run's waits (discarded, reverted, expired, its Hive gone) are no one's
-        # to answer (its Hive may keep a pipeline decision open after the chat stopped)
-        closed = {r.get("session_id") for r in runs
-                  if r.get("stage") == "closed" and r.get("session_id")}
-        asks = [a for a in snap.get("asks") or [] if isinstance(a, dict) and not a.get("refused")
-                and a.get("session_id") not in closed]
-        # a run a live session answers for is that session's until it lands and the
-        # session hands it over (design 2026-11-02-hive-run-decision-record §1)
-        alive: dict[str, bool] = {}
-
-        def owned(r: dict) -> bool:
-            from core import swarm_run
-            owner = swarm_run.owner_of(r)
-            if not owner:
-                return False
-            if owner not in alive:
-                alive[owner] = session_confirmed(owner)
-            return alive[owner]
-        # an answer the Hive did not use: the Host cannot answer again; the person
-        # answers on the Hive's own page (the run's "open session")
-        refused = [r for r in runs if r.get("stage") == "needs_answer"
-                   and r.get("state_reason") == "answer_refused" and not owned(r)]
-        try:
-            host_items, asks = _host_wait_items(runs, asks)
-            items += host_items
-        except Exception as exc:   # the split failed: every wait stays the person's
-            logger.warning("attention: swarm_out wait split failed: %s", exc)
-        # a run whose Hive is stopped with its result not fetched waits for the Hive to
-        # run again (the Host starts it on the next dispatch or command): not the person's
-        decide = [r for r in runs if r.get("stage") in ("awaiting", "stopped") and not owned(r)
-                  and not _open_ask(r) and r.get("why") != "hive_stopped"]
-        for r in runs:
-            a = _open_ask(r)
-            if a:
-                items.append(_ask_item(r, a))
-
-        def item(key: str, tier: str, n: int, since: Optional[str] = None) -> AttentionItem:
-            title_key = _n(f"so_{key}", n)
-            return AttentionItem(
-                id=f"swarm_out:{key}", source="swarm_out", tier=tier, brain=None,
-                title=_t(title_key, n=n), summary=_t("so_summary", n=n),
-                detail=_t(f"so_{key}_detail"), since=since,
-                dispatch={"message": _prompt("Open Swarm Out: " + _en(title_key, n=n).lower() + "."),
-                          "context": {"kind": "swarm_out", "focus": key}})
-        if asks:
-            items.append(item("questions", TIER_BLOCKING, len(asks),
-                              _oldest(a.get("asked_at") for a in asks)))
-        if refused:
-            items.append(item("refused", TIER_BLOCKING, len(refused),
-                              _oldest(_ended_at(r) for r in refused)))
-        if decide:
-            it = item("decide", TIER_REVIEW, len(decide), _oldest(_ended_at(r) for r in decide))
-            # the same runs, not a second item: how many of them go within days
-            going = sum(1 for r in decide if r.get("cleanup_soon"))
-            if going:
-                it.detail = f"{it.detail} {_t(_n('so_decide_going', going), n=going)}"
-            items.append(it)
-        try:
-            items += _stuck_items(snap)
-        except Exception as exc:   # one failed read leaves the rest of the source
-            logger.warning("attention: swarm_out re-wake items failed: %s", exc)
-    except Exception as exc:
-        logger.warning("attention: swarm_out source failed: %s", exc)
-    return items
-
-
-def _oldest(values: Any) -> Optional[str]:
-    """The earliest of some ISO times (None when none reads)."""
-    got = [t for t in (_iso(v) for v in values) if t]
-    return min(got) if got else None
-
-
-def _ended_at(r: dict) -> Any:
-    res = r.get("result") if isinstance(r.get("result"), dict) else {}
-    return res.get("ended_at") or r.get("sent_at")
-
-
-def _stuck_items(snap: dict) -> list[AttentionItem]:
-    """One item per run whose live owner was woken again core/swarm_out_wake.MAX_REWAKES
-    times about it and moved nothing (``swarm_out_wake.exhausted``): the run needs the
-    person to tell that session what to do, or to act on it in Swarm Out."""
-    from datetime import datetime, timezone
-    from core import swarm_out_silence, swarm_out_wake, swarm_run
-    out = []
-    for r, e in swarm_out_wake.exhausted(snap):
-        dispatch_id = str(r.get("dispatch_id") or "")
-        owner = swarm_run.owner_of(r) or ""
-        run_title = " ".join(str(r.get("title") or "").split())[:80]
-        session_name = _session_title(owner)[1] or owner[:8]
-        since = e.get("since")
-        when = (datetime.fromtimestamp(float(since), timezone.utc).isoformat()
-                if isinstance(since, (int, float)) else None)
-        # a run that needs its owner only because its Hive is silent (core/swarm_out_silence)
-        silent = (_t("stuck_silent", m=swarm_out_silence.minutes(r))
-                  if swarm_out_silence.is_silent(r) else
-                  # or because it runs with no new event (core/swarm_out_silence ``is_quiet``)
-                  _t("stuck_quiet", m=swarm_out_silence.quiet_minutes(r))
-                  if swarm_out_silence.is_quiet(r) else "")
-        out.append(AttentionItem(
-            id=f"swarm_out:stuck:{dispatch_id}", source="swarm_out", tier=TIER_REVIEW, brain=None,
-            title=_t("stuck_title"), summary=_t("run_from_session", run=run_title, session=session_name),
-            detail=_t("stuck_detail", n=swarm_out_wake.MAX_REWAKES, stage=r.get("stage"), silent=silent),
-            since=when,
-            dispatch={"message": _prompt("Open Swarm Out: " + _en("stuck_title").lower() + ".",
-                                         [("Run", run_title)],
-                                         [f"run {dispatch_id}", f"its chat session {owner}"]),
-                      "context": {"kind": "swarm_out", "focus": dispatch_id, "owner_session_id": owner}}))
-    return out
 
 
 def _ship_fact_item(red: dict, why: str, when: Optional[str]) -> AttentionItem:
@@ -1847,30 +1491,6 @@ def _collect_ship() -> list[AttentionItem]:
     except Exception as exc:
         logger.warning("attention: ship source failed: %s", exc)
     return out
-
-
-def _open_ask(r: dict) -> Optional[dict]:
-    a = (r.get("funnel") or {}).get("ask") if isinstance(r.get("funnel"), dict) else None
-    return a if isinstance(a, dict) and a.get("state") == "open" else None
-
-
-def _ask_item(r: dict, a: dict) -> AttentionItem:
-    """A landed result the dispatching agent handed to the person: what they decide,
-    where it landed, the agent's judgment and why it could not decide (all Host-written:
-    the agent's own words, never the Hive's)."""
-    dispatch_id = str(r.get("dispatch_id") or "")
-    landed = a.get("landed") if isinstance(a.get("landed"), dict) else {}
-    where = ", ".join([str(c)[:12] for c in landed.get("commits") or []] + list(landed.get("files") or [])[:3])
-    run_title = " ".join(str(r.get("title") or "").split())[:80]
-    detail = _t("ask_detail", decide=a.get("decide") or "", where=where or _t("ask_where_host"),
-                judgment=a.get("judgment") or "", why=a.get("why") or "")
-    return AttentionItem(
-        id=f"swarm_out:ask:{dispatch_id}", source="swarm_out", tier=TIER_BLOCKING, brain=None,
-        title=_t("ask_title"), summary=_t("ask_summary", run=run_title), detail=detail[:1500],
-        since=_iso(a.get("at")),
-        dispatch={"message": _prompt("Open Swarm Out: keep or revert what an agent landed.",
-                                     [("Run", run_title)], [f"run {dispatch_id}"]),
-                  "context": {"kind": "swarm_out", "focus": dispatch_id}})
 
 
 def _needs_account(conn: Any) -> str:
@@ -2398,72 +2018,30 @@ def _collect_inbox_sources() -> list[AttentionItem]:
 
 
 def _collect_bots(workspace_root: Path) -> list[AttentionItem]:
-    """A Bot's two kinds of Needs You item (design 2026-11-27-bots §6.4), read from its
-    ledger (``core.bots.ledger.summary``); daily work makes none:
-
-    - REVIEW, at most one per Bot, while it has an open escalation (something only the
-      person can decide, an SOP or policy change it proposes): the oldest is named and
-      the rest counted;
-    - BLOCKING when its last ``ledger.FAILURE_STREAK`` finished wakes since the person last
-      resumed it failed (a wake a restart killed is none; it keeps waking on its
-      outstanding work and trying again; the item goes once a wake succeeds); Swarm's to
-      fix (``bot_failing`` in ``AGENT_KINDS``);
-    - BLOCKING when its policy, goal or acceptance holds what the Bots page did not write
-      (``core.bots.record_hashes.changed``; the Bot waits for the person's confirm).
-    - BLOCKING, one per input source, when a source a Bot reads could not be read at its
-      last read (``core.bots.inputs.unhealthy``: a login that expired, with its fix).
-
-    The escalation's words were written by the Bot's research step, which saw facts read
-    from other people's messages: they are shown in ``detail`` and never put into the
-    dispatch message a click injects into a chat. Read-only; fail-soft."""
+    """A source a Bot reads that could not be read at its last read
+    (``core.bots.inputs.unhealthy``), one BLOCKING item per source: the person's when the
+    source named a sign-in to renew, else Swarm's to find (``_bot_input_reason``). A Bot's
+    own decisions (an escalation, an SOP proposal, records changed outside its page) are
+    shown and counted on the Bots page and its nav card, never here (AGENT.md § Escalation,
+    Needs You admission: one home per object). A Bot whose wakes keep failing is Swarm's
+    work (``bot_failing``, in Swarm's list). Read-only; fail-soft."""
     items: list[AttentionItem] = []
     try:
-        from core.bots import ledger, record_hashes
         from core.bots.definition import list_bots, load_bot
         from core.bots.inputs import unhealthy
+        from core.bots import ledger
         used: set[str] = set()
         for bot_id in list_bots(workspace_root):
-            summary = ledger.summary_for(bot_id)
             defn = load_bot(workspace_root, bot_id)
             used.update(defn.inputs)
-            name = defn.name or bot_id
-            open_esc = summary["open_escalations"]
-            if open_esc:
-                oldest = open_esc[0]
-                more = len(open_esc) - 1
-                items.append(AttentionItem(
-                    id=f"bot:{bot_id}:review", source="bot", tier=TIER_REVIEW, brain=None,
-                    title=_t("bot_review_title", name=name),
-                    summary=(_t("bot_summary_more", name=name, more=more) if more
-                             else _t("bot_summary", name=name)),
-                    detail=_one_line(str(oldest.get("summary") or ""), 400),
-                    since=_iso(oldest.get("at")),
-                    dispatch={"message": _prompt(
-                        f"My Bot {name} waits for a decision only I can make. Open its "
-                        "page in Bots and show me what it asks.", [("bot", bot_id)]),
-                        "context": {"kind": "bot_review", "bot": bot_id}}))
-            try:
-                changed = record_hashes.changed(bot_id)
-            except record_hashes.RecordsUnchecked:
-                changed = []        # not known to be changed: nothing is said
-            if changed:
-                from core.ui_language import text
-                what = _t("list_sep").join(
-                    text(record_hashes.WORDS_EN, record_hashes.WORDS_ZH, k, _lang()) for k in changed)
-                items.append(AttentionItem(
-                    id=f"bot:{bot_id}:changed", source="bot", tier=TIER_BLOCKING, brain=None,
-                    title=_t("bot_changed_title", name=name, what=what),
-                    summary=_t("bot_summary", name=name),
-                    detail=_t("bot_changed_detail"),
-                    since=None,
-                    dispatch={"message": _prompt(
-                        f"My Bot {name} stopped because its records were changed outside the "
-                        "Bots page. Open its page in Bots so I can look and confirm.", [("bot", bot_id)]),
-                        "context": {"kind": "bot_changed", "bot": bot_id}}))
+            # a Bot whose wakes keep failing (it keeps waking): Swarm's to find and fix; the
+            # Bots page shows it on its status, and nothing else would take it up
+            summary = ledger.summary_for(bot_id)
             if summary["failure_streak"] >= ledger.FAILURE_STREAK:
+                name = defn.name or bot_id
                 last = (summary["last_wakes"] or [{}])[0]
                 items.append(AttentionItem(
-                    id=f"bot:{bot_id}:failing", source="bot", tier=TIER_BLOCKING, brain=None,
+                    id=f"bot:{bot_id}:failing", source="bot", tier=TIER_REVIEW, brain=None,
                     title=_t("bot_failing_title", name=name, n=summary["failure_streak"]),
                     summary=_t("bot_failing_summary", name=name),
                     detail=_one_line(str(last.get("reason") or ""), 400),
@@ -2768,7 +2346,6 @@ def collect(
     workspace_root: Path,
     *,
     brain: Optional[str] = None,
-    pipeline_runs: Optional[list[dict]] = None,
 ) -> AttentionResult:
     """Aggregate all sources → normalized, tiered, brain-attributed items.
 
@@ -2779,24 +2356,24 @@ def collect(
                brain's pending work (this is what fixes the brain-card badge:
                _pending_count passes brain=<name> and gets a truthful count that
                includes escalation but excludes OS-level governance).
-        pipeline_runs: optional pre-loaded run dicts (lets a caller that already
-               scanned runs avoid a second disk scan); None → load internally.
+
+    A pipeline run, a Bot's decision and a Swarm Out run are shown and counted on their
+    own surface and are no items here (AGENT.md § Escalation, Needs You admission).
 
     Read-only. Never writes disk. Fail-soft per source.
     """
     token = _COLLECT_LANG.set(_lang())   # one language for the whole read
     try:
-        return _collect(workspace_root, brain, pipeline_runs)
+        return _collect(workspace_root, brain)
     finally:
         _COLLECT_LANG.reset(token)
 
 
-def _collect(workspace_root: Path, brain: Optional[str],
-             pipeline_runs: Optional[list[dict]]) -> AttentionResult:
+def _collect(workspace_root: Path, brain: Optional[str]) -> AttentionResult:
     items: list[AttentionItem] = []
     items += _collect_escalations(workspace_root)
     items += _collect_governance()
-    items += _collect_paused_runs(pipeline_runs)
+    items += _collect_run_work()  # runs Swarm carries (a run's question is the Pipelines card's)
     items += _collect_jobs()
     items += _collect_job_digests(workspace_root)
     items += _collect_db_recovery()  # OS-level (brain=None), like governance
@@ -2805,7 +2382,6 @@ def _collect(workspace_root: Path, brain: Optional[str],
     items += _collect_template_drift(workspace_root)  # product-owned context file behind its template
     items += _collect_context_staging(workspace_root)  # an agent's context-file change, staged
     items += _collect_brain_skill_copies()  # a Brain's edited s_ddd-* copy, kept (Swarm's)
-    items += _collect_swarm_out()    # OS-level summary of what Swarm Out waits on
     items += _collect_ship()         # a red CI line no session takes (core/ship_ci)
     items += _collect_stale_todos()  # open ToDos nobody touched for long
     items += _collect_aws_account()  # the SwarmAI account's sign-in, and the Hive count

@@ -286,10 +286,8 @@ esc = consult(
     timeout_hours=24,
 )
 save_escalation(WORKSPACE_ROOT, esc)
-# NOTE (2026-08-08 unified Need You): do NOT create_radar_todo — a saved escalation
-# surfaces in the unified Need You channel (GET /api/attention, L1→tier=REVIEW)
-# automatically. A ToDo too would double-surface the same item; escalation goes to
-# Need You ONLY, no longer to ToDo (design §2 / R27 migration).
+# NOTE: do NOT create_radar_todo. A consult goes ahead with your pick when nobody
+# answers: it stays in this run's chat and is no Needs You item (AGENT.md § Escalation).
 ```
 
 **Triggers:** `LOW_CONFIDENCE_ROI`, `CONFLICTING_PRIORITIES`

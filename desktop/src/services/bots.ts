@@ -436,6 +436,13 @@ export const botsService = {
     const data = (await api.get('/bots')).data;
     return Array.isArray(data) ? (data as BotCard[]) : [];
   },
+  /** What the Bots nav card counts: each Bot's attention_count and whether it is a draft
+   *  (GET /bots/attention-count: the list's cards without the machine checks a list read
+   *  starts, so the nav's poll never probes a Bot's machine). */
+  async attentionCounts(): Promise<Pick<BotCard, 'id' | 'attention_count' | 'draft'>[]> {
+    const data = (await api.get('/bots/attention-count')).data;
+    return Array.isArray(data?.bots) ? data.bots : [];
+  },
   async detail(id: string): Promise<BotDetail> {
     return (await api.get<BotDetail>(`/bots/${enc(id)}`)).data;
   },

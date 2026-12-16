@@ -1851,6 +1851,7 @@
       "agentAt": "agent 在处理",
       "waitsYou": "等你",
       "openCard": "打开卡片",
+      "stuck": "它的 agent 为此被唤醒了三次，什么都没动。告诉它的会话该做什么，或者在这里处理这个任务。",
       "openSession": "打开会话",
       "fleetTitle": "在哪里跑",
       "fleetSettings": "打开 Swarm Out 设置",
@@ -2177,7 +2178,6 @@
     "openSwarmOut": "打开 Swarm Out",
     "source": {
       "escalation": "提问",
-      "paused_run": "Pipeline",
       "governance": "规则提议",
       "job": "定时任务",
       "job_digest": "任务结果",
@@ -2198,7 +2198,6 @@
     "sendNow": "直接发送",
     "sendNowLabel": "直接发送：{{title}}",
     "openSettings": "打开设置页",
-    "openBot": "在 Bots 里打开这个 Bot",
     "mine": "要你决定",
     "swarm": "Swarm 自己能处理",
     "system": "系统",
@@ -2224,7 +2223,6 @@
       "default": "需要你",
       "escalation": "回答问题",
       "governance": "批准或驳回",
-      "paused_run": "决定任务去留",
       "job_auth": "重新登录",
       "db_recovery": "恢复还是丢弃",
       "template_drift": "合并文件",
@@ -2266,12 +2264,6 @@
         "reject": "驳回",
         "defer": "以后再说",
         "checked": "对照过：{{checked}}"
-      },
-      "run": {
-        "resume": "继续运行",
-        "cancel": "放弃这次运行",
-        "cancelConfirm": "放弃后这次运行不再继续，它的改动不会落地。",
-        "continueThere": "已完成。打不开它的对话：到运行 {{id}} 自己的对话里继续它。"
       },
       "ship": {
         "release": "放行推送",

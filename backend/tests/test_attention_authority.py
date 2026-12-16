@@ -40,16 +40,15 @@ def patched_sources(monkeypatch):
         "esc": [_item("escalation", TIER_BLOCKING, "SwarmAI", "e1"),
                 _item("escalation", TIER_REVIEW, "ACME", "e2")],
         "gov": [_item("governance", TIER_REVIEW, None, "g1")],
-        "paused": [_item("paused_run", TIER_BLOCKING, "SwarmAI", "r1")],
+        "digest": [_item("job_digest", TIER_BLOCKING, "SwarmAI", "d1")],
         "jobs": [_item("job", TIER_BLOCKING, None, "j1")],
     }
     monkeypatch.setattr(aa, "_collect_escalations", mk("esc", state["esc"]))
     monkeypatch.setattr(aa, "_collect_governance", mk("gov", state["gov"]))
-    monkeypatch.setattr(aa, "_collect_paused_runs", mk("paused", state["paused"]))
     monkeypatch.setattr(aa, "_collect_jobs", mk("jobs", state["jobs"]))
-    # R3 6th source: default-empty in the aggregation fixture so the existing
-    # count assertions (6 items) stay valid; exercised in isolation below.
-    monkeypatch.setattr(aa, "_collect_job_digests", mk("digests", []))
+    # a Brain-attributed item of a source that stays here (its own behaviour is
+    # exercised in isolation below)
+    monkeypatch.setattr(aa, "_collect_job_digests", mk("digests", state["digest"]))
     # db_recovery: default-empty in the aggregation fixture so the existing count
     # assertions (6 items) stay valid; its own behavior is covered in isolation.
     monkeypatch.setattr(aa, "_collect_db_recovery", mk("db_recovery", []))
@@ -59,17 +58,13 @@ def patched_sources(monkeypatch):
 def test_aggregates_all_sources(patched_sources):
     res = collect(Path("/tmp"))
     sources = {it.source for it in res.items}
-    # job_digest is patched-empty in this fixture (its own behavior is covered
-    # by the _collect_job_digests isolation tests), so it contributes no source
-    # here — the other 4 all appear.
-    assert sources == {"escalation", "governance", "paused_run", "job"}
-    assert "job_digest" not in sources  # patched-empty in this fixture
-    assert len(res.items) == 5  # 2 esc + 1 gov + 1 paused + 1 job
+    assert sources == {"escalation", "governance", "job_digest", "job"}
+    assert len(res.items) == 5  # 2 esc + 1 gov + 1 digest + 1 job
 
 
 def test_counts_split_by_tier(patched_sources):
     res = collect(Path("/tmp"))
-    # BLOCKING: esc-e1, paused-r1, job-j1 = 3 ; REVIEW: esc-e2, gov-g1 = 2
+    # BLOCKING: esc-e1, digest-d1, job-j1 = 3 ; REVIEW: esc-e2, gov-g1 = 2
     assert res.counts[TIER_BLOCKING] == 3
     assert res.counts[TIER_REVIEW] == 2
 
@@ -94,17 +89,17 @@ def test_per_brain_query_excludes_governance(patched_sources):
     res = collect(Path("/tmp"), brain="SwarmAI")
     brains = {it.brain for it in res.items}
     assert brains == {"SwarmAI"}          # only SwarmAI, never None
-    # SwarmAI items: escalation e1, paused r1 = 2
+    # SwarmAI items: escalation e1, digest d1 = 2
     assert len(res.items) == 2
     assert not any(it.source == "governance" for it in res.items)
 
 
 def test_per_brain_query_includes_escalation_not_just_cultivation(patched_sources):
     """Badge lie root cause was _pending_count only counting cultivation.
-    A per-brain query MUST include escalation (+paused) too."""
+    A per-brain query MUST include escalation (and the Brain's other items) too."""
     res = collect(Path("/tmp"), brain="SwarmAI")
     assert any(it.source == "escalation" for it in res.items)
-    assert any(it.source == "paused_run" for it in res.items)
+    assert any(it.source == "job_digest" for it in res.items)
 
 
 def test_broken_source_is_isolated_inside_the_collector(monkeypatch):
@@ -120,50 +115,15 @@ def test_broken_source_is_isolated_inside_the_collector(monkeypatch):
     assert got == []  # swallowed, channel not blanked
 
 
-def test_paused_run_carries_real_run_id(monkeypatch):
-    """Adversarial HIGH#2 regression: a paused-decision run must carry the REAL
-    run id (from PipelineRunResponse.id / raw['id']), NOT an empty string. An
-    empty id collides all paused items as 'paused_run:' and blanks the resume
-    message. Drive the REAL _collect_paused_runs with a paused-decision raw run."""
-    from schemas.pipeline_run import PipelineRunStatus
-
-    class _Resp:
-        status = PipelineRunStatus.PAUSED
-        pause_kind = "decision"
-        id = "run_realid123"
-        requirement = "do the thing"
-
-    import routers.pipelines as pl
-    monkeypatch.setattr(pl, "_to_response", lambda raw: _Resp())
-    raw = {"_project": "SwarmAI", "id": "run_realid123",
-           "checkpoint": {"reason": "Gate-1 BLOCK: decide X?"}}
-    items = aa._collect_paused_runs(pipeline_runs=[raw])
-    assert len(items) == 1
-    it = items[0]
-    assert it.id == "paused_run:run_realid123"        # not "paused_run:"
-    assert it.brain == "SwarmAI"
-    assert it.tier == TIER_BLOCKING
-    assert it.dispatch["context"]["run_id"] == "run_realid123"
-    assert "run_realid123" in it.dispatch["message"]
-
-
-def test_an_abandoned_run_whose_change_landed_is_not_an_attention_item(monkeypatch):
-    """Design 2026-10-31 §3 change 4: an abandoned run with ``landed_as`` (its change
-    is on main all the same) asks nothing of the person; without it, it does."""
-    from schemas.pipeline_run import PipelineRunStatus
-
-    class _Resp:
-        status = PipelineRunStatus.ABANDONED
-        pause_kind = None
-        id = "run_handlanded"
-        requirement = "landed by hand"
-
-    import routers.pipelines as pl
-    monkeypatch.setattr(pl, "_to_response", lambda raw: _Resp())
-    raw = {"_project": "SwarmAI", "id": "run_handlanded", "reason": "landed natively"}
-    assert len(aa._collect_paused_runs(pipeline_runs=[raw])) == 1
-    landed = {**raw, "landed_as": {"repo": "a" * 40}}
-    assert aa._collect_paused_runs(pipeline_runs=[landed]) == []
+def test_objects_with_their_own_surface_are_no_needs_you_items():
+    """One home per object (AGENT.md § Escalation, Needs You admission): a pipeline run,
+    a Bot's decision and a Swarm Out run are shown and counted on their own surface."""
+    for gone in ("_collect_paused_runs", "_collect_swarm_out", "_run_decision"):
+        assert not hasattr(aa, gone), gone
+    for kind in ("paused_run", "bot_review", "bot_changed"):
+        assert kind not in aa.PERSON_KINDS and kind not in aa.AGENT_KINDS, kind
+    src = Path(aa.__file__).read_text(encoding="utf-8")
+    assert '"kind": "paused_run"' not in src and '"kind": "bot_review"' not in src
 
 
 def test_db_recovery_collector_surfaces_pending_marker(tmp_path, monkeypatch):
@@ -570,7 +530,7 @@ def test_every_kind_a_collector_emits_is_declared():
     emitted = set(re.findall(r'"kind":\s*"([a-z_]+)"', src)) | set(re.findall(r'\bkind = "([a-z_]+)"', src))
     prompts = src[src.index("    prompts = {"):src.index("    rows: list = []")]
     emitted |= set(re.findall(r'^\s+"([a-z_]+)": ', prompts, re.M))    # CDF event kinds
-    assert {"escalation", "paused_run", "ship", "inbox_auth", "poison", "user_race"} <= emitted
+    assert {"escalation", "ship", "inbox_auth", "poison", "user_race"} <= emitted
     undeclared = emitted - set(aa.PERSON_KINDS) - aa.AGENT_KINDS
     assert not undeclared, undeclared
 
@@ -582,12 +542,6 @@ def _ctx_item(**ctx):
 
 
 @pytest.mark.parametrize("ctx,who", [
-    ({"kind": "paused_run", "state": "decision"}, "person"),
-    ({"kind": "paused_run", "state": "stopped", "user_stopped": True}, "person"),
-    ({"kind": "paused_run", "state": "stopped", "user_stopped": False}, "agent"),
-    ({"kind": "paused_run", "state": "worktree"}, "agent"),
-    ({"kind": "paused_run", "state": "idle"}, "agent"),
-    ({"kind": "paused_run", "state": "abandoned"}, "agent"),
     ({"kind": "ship", "red": "abc", "unowned": True}, "agent"),
     ({"kind": "ship", "red": "abc", "unowned": False}, "person"),          # woken, moved nothing
     ({"kind": "ship", "fact": "diverged", "unowned": True}, "agent"),
@@ -595,7 +549,6 @@ def _ctx_item(**ctx):
     ({"kind": "ship", "fact": "delivery", "step": "settings"}, "person"),
     ({"kind": "ship", "fact": "delivery", "step": "behind"}, "agent"),
     ({"kind": "ship", "fact": "toolkit_profiles"}, "person"),
-    ({"kind": "swarm_out", "focus": "decide"}, "person"),
     ({"kind": "swarm_out", "view": "settings", "swarm_fix": False}, "person"),   # a certificate
     ({"kind": "swarm_out", "view": "settings", "swarm_fix": True}, "agent"),     # a full disk
     ({"kind": "bot_input_health", "input": "code_review", "signin": True}, "person"),
@@ -729,3 +682,25 @@ def test_the_escalation_triggers_are_only_questions_the_person_answers():
     from core.escalation import TRIGGER_TYPES
     assert TRIGGER_TYPES == {"AMBIGUOUS_SCOPE", "CONFLICTING_PRIORITIES", "MISSING_INFORMATION",
                              "LOW_CONFIDENCE_ROI", "CLEAR_EVALUATION"}
+
+
+def test_swarms_run_work_never_holds_the_persons_run_question(monkeypatch):
+    """A run's question and a run the person stopped are the Pipelines card's; a run that
+    stopped otherwise, lost its working copy, has no session or was dropped is Swarm's."""
+    from types import SimpleNamespace
+    import routers.pipelines as pl
+    from core import pipeline_metrics as pm
+    raws = [{"id": rid, "_project": "P", "reason": reason, "pk": pk, "st": st}
+            for rid, pk, st, reason in [("r_dec", "decision", "paused", None),
+                                         ("r_me", "stopped", "paused", "user_stop"),
+                                         ("r_stop", "stopped", "paused", "crashed"),
+                                         ("r_wt", "worktree", "paused", None),
+                                         ("r_idle", "idle", "paused", None),
+                                         ("r_drop", None, "abandoned", "gone")]]
+    monkeypatch.setattr(pl, "_load_pipeline_runs", lambda: raws)
+    monkeypatch.setattr(pl, "_to_response", lambda r: SimpleNamespace(
+        id=r["id"], pause_kind=r["pk"], requirement="x", status=SimpleNamespace(value=r["st"])))
+    monkeypatch.setattr(pm, "needs_you", lambda *a, **k: True)
+    items = aa._collect_run_work()
+    assert sorted(it.dispatch["context"]["run_id"] for it in items) == ["r_drop", "r_idle", "r_stop", "r_wt"]
+    assert all(aa.handler_of(it) == aa.HANDLER_AGENT for it in items)

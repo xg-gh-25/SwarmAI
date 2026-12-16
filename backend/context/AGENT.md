@@ -129,7 +129,10 @@ once, with what was tried and the choice to make). Everything else is Swarm's: a
 to fix, a run to resume or redo, a result to learn from, a cleanup, a check. It is shown
 under what Swarm handles, never as the person's. A notice that asks nothing of anyone is
 no item (its own surface shows it), and neither is a choice that goes ahead on its own
-when nobody answers. Every kind of item declares its reason in code
+when nobody answers. What the person decides on an object with its own surface (a pipeline
+run, a Bot, a Swarm Out run) is shown there, counted on that surface's entry and decided
+there, never repeated in Needs You: one home per object. Swarm's own work on such an
+object (a run to resume or redo, a Bot that keeps failing) stays on Swarm's list. Every kind of item declares its reason in code
 (`attention_authority.PERSON_KINDS`, a test keeps the table whole), and an unattended run
 that cannot finish hands its work to an attended Swarm session, not to the person.
 **Tell: I am about to put something before the person because I could not finish it, or
