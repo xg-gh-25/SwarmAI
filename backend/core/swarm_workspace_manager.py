@@ -1601,7 +1601,7 @@ class SwarmWorkspaceManager:
         }
 
     async def sync_internal_provisioning(
-        self, project_name: str, workspace_path: str = None,
+        self, project_name: str, workspace_path: str,
     ) -> dict:
         """Reconcile a DDD's ④ skills/③ gates to its CURRENT class — run at BIND time.
 
@@ -1629,8 +1629,7 @@ class SwarmWorkspaceManager:
         """
         from core.ddd_bindings import classify_project
 
-        ws = Path(workspace_path) if workspace_path else get_swarmws()
-        project_dir = ws / "Projects" / project_name
+        project_dir = Path(workspace_path) / "Projects" / project_name
         classification = classify_project(project_dir)
         provisioned: list[str] = []
         if classification == "internal":
@@ -1641,7 +1640,7 @@ class SwarmWorkspaceManager:
         return {"classification": classification, "provisioned": provisioned}
 
     def sync_internal_provisioning_blocking(
-        self, project_name: str, workspace_path: str = None,
+        self, project_name: str, workspace_path: str,
     ) -> dict:
         """`sync_internal_provisioning` for a synchronous caller (`core.local_binding`).
         Runs it on its own event loop; from a thread that already runs a loop it uses a
