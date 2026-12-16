@@ -40,7 +40,6 @@ core/ddd_packager.py:emit_target_aim  # exempt: writes the package output dir
 core/ddd_packager.py:emit_target_open_plugin  # exempt: writes the package output dir
 core/ddd_packager.py:package_ddd  # exempt: writes the package output dir
 core/ddd_skill_registry.py:_write_manifest_atomic  # exempt: DDD skill and job manifests
-core/escalation.py:save_escalation  # exempt: escalation JSON under the escalations dir
 core/eval_service.py:EvalService._clear_inflight_marker  # exempt: eval in-flight marker
 core/eval_service.py:EvalService._persist_golden_set  # exempt: private golden set YAML
 core/eval_service.py:EvalService._write_inflight_marker  # exempt: eval in-flight marker
