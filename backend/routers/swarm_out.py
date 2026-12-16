@@ -791,8 +791,8 @@ class PlanBody(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     # a Brain for the packages that name none
     brain: Optional[str] = Field(default=None, max_length=80)
-    # more than a plan holds (core/dispatch_plan.MAX_PACKAGES) is refused by the plan's own
-    # write, in words that say to start a new plan; this only bounds the body
+    # the one bound on a plan's package count (a plan has no limit of its own); it keeps
+    # one write within a single batch
     packages: list[dict[str, Any]] = Field(min_length=1, max_length=100)
 
 

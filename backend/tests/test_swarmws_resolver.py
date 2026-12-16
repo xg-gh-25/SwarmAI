@@ -1,8 +1,8 @@
 """One SwarmWS resolver (design docs/design/2026-10-26-run-knowledge.md §3.1, step 1).
 
 What is tested:
-- ``config.get_swarmws`` order: SWARM_WORKSPACE, then SWARMWS, then
-  ``get_app_data_dir()/SwarmWS``; with none set it is ``~/.swarm-ai/SwarmWS`` as before;
+- ``config.get_swarmws`` order: SWARM_WORKSPACE, then
+  ``get_app_data_dir()/SwarmWS`` (the old SWARMWS name is not read); with none set it is ``~/.swarm-ai/SwarmWS`` as before;
   read on every call.
 - ``project_registry.get_swarmws`` (recall, DDD, bindings) and the pipeline CLI's
   workspace agree with it, so a run in a temporary workspace recalls that workspace's

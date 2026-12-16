@@ -101,7 +101,7 @@ class TestDddRuntimeInjection:
     on the developer's disk — a hidden host coupling AND a leak class (a
     git-tracked test naming a real private customer). The autouse fixture below
     now builds SYNTHETIC projects in a tmp dir and points the recall root at it
-    via the SWARMWS env override (the single seam project_registry.get_swarmws()
+    via the SWARM_WORKSPACE env override (the single seam project_registry.get_swarmws()
     reads). The real ##-section scorer + fail-closed detector still run — only
     the on-disk corpus is synthetic, so the test exercises the real path on ANY
     host, in any checkout, with zero private names."""

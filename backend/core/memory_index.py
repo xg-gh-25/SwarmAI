@@ -577,8 +577,8 @@ def _section_body_scores(
     """Score MEMORY ## sections against a query by body-BM25 (index-free).
 
     Unified-retrieval — the replacement for the old index-based section scorer
-    (both it and the in-prompt index were deleted 2026-08-14). Mirrors DDD's
-    ``recall_multi._ddd_section_scores`` (the correct, index-free pattern):
+    (both it and the in-prompt index were deleted 2026-08-14). Mirrors DDD recall's
+    index-free pattern:
     ``_bm25_scores({section: body})`` → ``_normalize_bm25_scores``. Why body-BM25
     superseded the old index scorer (verified run_a2dffa0d): (1) the index's
     aliases were body-keyword-derived, so the body carries the same recall tokens

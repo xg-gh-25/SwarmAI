@@ -250,8 +250,8 @@ async def hand_off_todo(todo_id: str, body: HandOffRequest, request: Request):
     """Dispatch ①→② through the conductor: the packet goes into the Swarm Out session as
     one message (sent now, or queued while that session is busy), and the ToDo records
     ``dispatched_tab_label = "Swarm Out"``. It records no ``dispatched_session_id``: the
-    conductor's next reply is not the ToDo's result (``_sweep_auto_complete_todos`` would
-    read it as one); the conductor reports the result itself (``/suggest-done``).
+    conductor's next reply is not the ToDo's result; the conductor reports the result
+    itself (``/suggest-done``).
 
     Only the person may hand off (an agent's request could otherwise put words into
     another session). Refused, nothing written: a closed ToDo, one in review or one

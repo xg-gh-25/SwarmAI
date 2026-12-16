@@ -37,12 +37,13 @@ def _redirect_pending_db(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# AC1: Backend send() does NOT kill actively-streaming sessions (stall < 60s)
+# AC1: Backend send() never kills a streaming session, at any stall: the message queues
 # ---------------------------------------------------------------------------
 
 
 class TestAutoRecoverStallGuard:
-    """Verify that auto_recover_stuck respects stall threshold."""
+    """send() to a STREAMING session raises SessionBusyError (the message queues),
+    whether the stream is recent or long silent."""
 
     @pytest.fixture
     def streaming_unit(self):

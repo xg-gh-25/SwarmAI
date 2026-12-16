@@ -1495,7 +1495,7 @@ def list_project_names() -> list[str]:
     fs-scan (not git) so an UNTRACKED project (e.g. a privacy-held project kept
     out of git) is still discoverable. Skips dotfiles. (run_91bc0651 M2.)
 
-    Root resolves via project_registry.get_projects_dir() (SWARMWS env override),
+    Root resolves via project_registry.get_projects_dir() (SWARM_WORKSPACE env override),
     the single source shared with _recall_ddd — no hardcoded ~/.swarm-ai path.
     """
     from core.project_registry import get_projects_dir
