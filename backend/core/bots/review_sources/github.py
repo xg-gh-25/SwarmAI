@@ -97,6 +97,11 @@ one constant review-threads read (``comment_details``).
 ``public`` is True unless the repository is known to be private. An expired or missing
 login raises ``SourceAuthError(fix="gh auth login")`` (with ``--hostname`` on GHES).
 
+Each ``gh`` call waits up to ``GH_HANG_S``, a hang guard and never a speed limit: a slow
+``gh`` (a large file list, a slow network) is an answer, and a write cut short would
+leave its outcome unknown. The product has no general subprocess hang guard, so it is the
+MCP one (``mcp_stdio_client.MCP_HANG_S``), for the same reason.
+
 Key public symbols: ``GitHubReviewSource``, ``RevisionMoved``, ``install``.
 """
 from __future__ import annotations
@@ -119,11 +124,13 @@ from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_revie
 from core.inbox.sources.base import SendFailed, SourceAuthError
 from core.inbox.sources.common import RateLimited, SourceUnavailable, ToolGate, parse_time, rate_limit_from_text
 from core.inbox.sources.github import Runner, _run_gh
+from core.mcp_stdio_client import MCP_HANG_S
 
 logger = logging.getLogger(__name__)
 
 SOURCE = "github"
-_CALL_CAP_S = 30.0
+#: a ``gh`` call with no answer in this long is hung (module docstring)
+GH_HANG_S = MCP_HANG_S
 STABLE_AFTER_S = 600
 FIRST_RUN_S = 24 * 3600
 MAX_PAGES = 10
@@ -379,7 +386,7 @@ class GitHubReviewSource:
             # a review is created without an event, so it stays pending: never submitted here
             raise ValueError("refusing to send a review event: the pending review is the person's to submit")
         stdin = json.dumps(body).encode("utf-8") if body is not None else None
-        rc, out, err = await self._runner(self._argv(path, method, stdin is not None), stdin, _CALL_CAP_S)
+        rc, out, err = await self._runner(self._argv(path, method, stdin is not None), stdin, GH_HANG_S)
         if rc != 0:
             self._raise_for(rc, err.decode("utf-8", "replace"), out)
         if not out.strip():

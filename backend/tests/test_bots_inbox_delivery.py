@@ -326,3 +326,26 @@ async def test_a_reminder_whose_message_was_not_sent_is_tried_again(tmp_path, mo
     await _morning(ws, hour=11)
     assert len(fake.posts) == 2 and "you promised" not in fake.posts[1]
     assert len(_reminds()) == 2
+
+
+async def test_every_call_of_a_delivery_is_within_its_budget(monkeypatch):
+    """whoami and the post share DELIVERY_TIMEOUT_S, so a post with no time left is refused
+    unsent instead of being cut after it went out."""
+    from core.inbox.sources.common import call_timeout
+    await fx.clear()
+    fake = ib.install_slack(monkeypatch, ib.FakeSlack())
+    await ib.add_slack_source()
+    seen = []
+    real_whoami, real_post = fake.whoami, fake.post_to_self
+
+    async def whoami():
+        seen.append(call_timeout())
+        return await real_whoami()
+
+    async def post_to_self(text):
+        seen.append(call_timeout())
+        return await real_post(text)
+
+    fake.whoami, fake.post_to_self = whoami, post_to_self
+    assert await bot_input.deliver_to_owner(dm.OwnerDM(recipient=ib.OWNER, text="• Priya")) == "sent to you on Slack"
+    assert len(seen) == 2 and all(by_budget and t <= bot_input.DELIVERY_TIMEOUT_S for t, by_budget in seen)

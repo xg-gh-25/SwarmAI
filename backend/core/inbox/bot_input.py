@@ -101,6 +101,7 @@ from typing import Any, Optional
 
 from core.bots.inputs import BotMessage, BotThread, DigestItem, Participant, PersonalFact
 from core.inbox import drafting, store
+from core.inbox.sources.common import operation_budget
 
 logger = logging.getLogger(__name__)
 
@@ -490,7 +491,9 @@ async def confirm_owner(user_id: str, *, timeout: float = DELIVERY_TIMEOUT_S) ->
 
 async def deliver_to_owner(dm) -> str:
     """Send the Bot's message to the person's own Slack DM (module docstring). A short
-    result line; ``sent ...`` only when Slack took it."""
+    result line; ``sent ...`` only when Slack took it. Every call of the delivery shares
+    one ``common.operation_budget`` of ``DELIVERY_TIMEOUT_S``: a post with no time left is
+    refused unsent, never cut after it went out."""
     from channels.egress_redactor import redact_text
     row = await _own_slack_row(dm.recipient)
     if row is None:
@@ -500,23 +503,24 @@ async def deliver_to_owner(dm) -> str:
     except Exception as exc:  # noqa: BLE001 — not sent; the source's health is not touched
         return f"not sent: the Slack source cannot be opened ({type(exc).__name__})"
     try:
-        me = await source.whoami()
-        if dm.recipient not in me.ids:
-            return "not sent: the recipient is not you on this Slack source"
-        from core.inbox import slack_button
-        bot = slack_button.interactive_adapter()
-        if bot is not None:
-            # the bot's own ids first: what it posts into this DM is pulled back by this
-            # source, and is never an item (store.delivery_bot_ids)
-            await _remember_bot(row["id"], bot)
-            result = await slack_button.deliver(bot, dm)
-            if result is not None:
-                return result       # posted through the bot, or why not
-            # None: nothing was posted through the bot: link-only, below
-        post = getattr(source, "post_to_self", None)
-        if not callable(post):
-            return "not sent: this Slack source cannot post to you"
-        await asyncio.wait_for(post(redact_text(dm.text)), DELIVERY_TIMEOUT_S)
+        with operation_budget(DELIVERY_TIMEOUT_S):
+            me = await source.whoami()
+            if dm.recipient not in me.ids:
+                return "not sent: the recipient is not you on this Slack source"
+            from core.inbox import slack_button
+            bot = slack_button.interactive_adapter()
+            if bot is not None:
+                # the bot's own ids first: what it posts into this DM is pulled back by this
+                # source, and is never an item (store.delivery_bot_ids)
+                await _remember_bot(row["id"], bot)
+                result = await slack_button.deliver(bot, dm)
+                if result is not None:
+                    return result       # posted through the bot, or why not
+                # None: nothing was posted through the bot: link-only, below
+            post = getattr(source, "post_to_self", None)
+            if not callable(post):
+                return "not sent: this Slack source cannot post to you"
+            await asyncio.wait_for(post(redact_text(dm.text)), DELIVERY_TIMEOUT_S)
         return "sent to you on Slack"
     except asyncio.TimeoutError:
         return f"not sent: Slack did not answer in {int(DELIVERY_TIMEOUT_S)} s"

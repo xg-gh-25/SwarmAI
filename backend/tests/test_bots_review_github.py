@@ -746,3 +746,31 @@ async def test_comment_details_for_the_states_only_makes_the_threads_read_and_re
     n = len(gh.calls)
     await src.comment_details(_thread(), refs, text=False)
     assert [c["path"] for c in gh.calls[n:]] == ["graphql"]
+
+
+# -- time: every gh call waits up to the hang guard, never a tighter cap ---------------
+# (latency simulated; 45 s is past the 30 s cap these calls once had)
+
+
+def _slow(gh, latency=45):
+    from tests.inbox_source_fakes import answers_within
+
+    async def runner(argv, stdin, timeout):
+        if not answers_within(latency, timeout):
+            raise TimeoutError
+        return await gh(argv, stdin, timeout)
+
+    runner.calls = gh.calls
+    return runner
+
+
+async def test_slow_gh_reads_are_answers(tmp_path):
+    world = World()
+    threads, _ = await _source(_slow(world.fake()), tmp_path, Clock()).pending("bot-1", {})
+    assert [t.id for t in threads] == ["github:acme/widgets#10@1"]
+
+
+async def test_a_slow_gh_draft_write_is_written(tmp_path):
+    world = World()
+    refs = await _source(_slow(world.fake()), tmp_path).post_drafts(_thread(), COMMENTS)
+    assert refs == ["review:500", "review:500/comment:900", "review:500", "review:500/comment:901"]

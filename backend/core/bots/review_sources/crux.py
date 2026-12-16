@@ -143,7 +143,11 @@ or anywhere else is followed.
 **Failures.** An expired login raises ``SourceAuthError(fix=AUTH_FIX)``. A draft write
 that fails after a draft was written, or gets no clear answer, raises
 ``DraftsPartlyWritten`` carrying the refs written so far and whether a draft without a
-ref may exist (``unknown``).
+ref may exist (``unknown``). Every MCP call waits up to the product hang guard
+(``mcp_stdio_client.MCP_HANG_S``), never a tighter cap: a slow read is an answer, and a
+draft write cut by a cap would leave its outcome unknown. The Bot runtime's own bounds
+(a poll, a connect, a live read) are shorter: when one ends a call, the client stops the
+server (a cancelled request), so a hung server is never reused by the next call.
 
 Key public symbols: ``CruxReviewSource``, ``parse_queue``, ``QueueRow``,
 ``QueueFormatError``, ``RevisionMoved``, ``CallRefused``, ``DraftsPartlyWritten``,
@@ -171,6 +175,7 @@ from urllib.parse import parse_qsl, quote, unquote, urljoin, urlsplit
 from core.bots.inputs import REPLY_MAX, BotThread, ReviewComment, register_review_source, review_sources
 from core.inbox.sources.base import SourceAuthError
 from core.inbox.sources.common import ItemUnreadable, RateLimited, SourceUnavailable, looks_like_auth_failure
+from core.mcp_stdio_client import MCP_HANG_S
 
 logger = logging.getLogger(__name__)
 
@@ -190,7 +195,6 @@ STEERING = ".kiro/steering"
 STEERING_DEPTH = 3
 MAX_STEERING_FILES = 50
 MAX_STEERING_READS = 80
-_CALL_CAP_S = 60.0
 
 READ_ACTIONS = frozenset({"get-cr-info", "get-cr-comments", "get-approval-status"})
 #: get-cr-info statuses of a change given up on (not measured: OPEN and SHIPPED are)
@@ -781,7 +785,7 @@ class CruxReviewSource:
         self._check(tool, args)
         client = await self._get_client()
         try:
-            return await client.call_tool(tool, args, timeout=_CALL_CAP_S)
+            return await client.call_tool(tool, args, timeout=MCP_HANG_S)
         except McpToolError as exc:
             raise self._auth_error(str(exc)) or ServerError(f"{tool}: {exc}") from exc
         except McpError as exc:

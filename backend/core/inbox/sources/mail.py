@@ -53,6 +53,16 @@ IMAP options: ``host``, ``port`` (993), ``username``, ``folder`` (INBOX), ``sent
 ``smtp_security`` (``ssl`` | ``starttls``), ``max_messages`` (50). Both backends:
 ``extra_addresses``, ``first_pull_hours`` (24), ``pull_budget_s`` (120), ``history_days`` (60).
 
+Time: a pull's reads share its budget (``pull_budget_s``, ``common.Deadline``, and the
+runner's ``common.operation_budget`` around the whole pull) and each waits for what is left
+of it; a read cut short by the budget ends the pull with what it collected
+(``BudgetExhausted``, ``budget_cut``). A reply, and the reads before it, take what is left of
+the send's budget (``send.REPLY_TIMEOUT_S``), the write refused unsent (``SendFailed``) when
+nothing is left. A call in no budget (the IMAP thread and sent reads run in a thread too)
+waits up to the product hang guard ``mcp_stdio_client.MCP_HANG_S``. No call has a tighter
+cap: a slow answer is an answer, and a reply cut by a cap would be recorded as of unknown
+outcome and never sent again.
+
 Key public symbols: ``OutlookMcpSource``, ``ImapSmtpSource``, ``MailRecord``,
 ``split_conversations``, ``MCP_FAMILIES``, ``create``.
 """
@@ -104,12 +114,12 @@ from core.inbox.sources.common import (
     parse_time,
     source_text,
     strip_mail_quotes,
+    write_timeout,
 )
 
 logger = logging.getLogger(__name__)
 
 KIND = "mail"
-_CALL_CAP_S = 60.0
 #: how many of the latest sent conversations say who the person is (Outlook MCP whoami)
 SENT_SAMPLE = 5
 # An automated sender, by its address: a token like "noreply" or "notifications" anywhere in
@@ -361,6 +371,8 @@ class _MailSource:
         self._history_s = float(opts.get("history_days", 60)) * 86400
         self._budget_s = float(opts.get("pull_budget_s", DEFAULT_PULL_BUDGET_S))
         self._deadline: Optional[Deadline] = None
+        #: why the last pull ended at its time budget before every read (the runner notes it)
+        self.budget_cut: Optional[BudgetExhausted] = None
         self._me: Optional[Identity] = None
         self.read_only_reason = ""
 
@@ -382,8 +394,8 @@ class _MailSource:
             self._me = Identity(ids=ids, display=primary)
         return self._me
 
-    def _timeout(self, cap: float = _CALL_CAP_S) -> tuple[float, bool]:
-        return call_timeout(self._deadline, cap)
+    def _timeout(self) -> tuple[float, bool]:
+        return call_timeout(self._deadline)
 
     def _ref_for(self, rec: MailRecord) -> ThreadRef:
         raise NotImplementedError
@@ -565,7 +577,7 @@ class OutlookMcpSource(_MailSource):
             result = await client.call_tool(tool, args, timeout=timeout)
         except McpTimeout as exc:
             if by_budget:
-                raise BudgetExhausted(f"{tool} cut short by the pull budget") from exc
+                raise BudgetExhausted(f"{tool} cut short by the time budget") from exc
             raise
         except McpToolError as exc:
             raise self._auth_error(str(exc)) or SourceUnavailable(f"{tool}: {exc}") from exc
@@ -621,9 +633,18 @@ class OutlookMcpSource(_MailSource):
         return [top]
 
     async def can_send(self) -> bool:
+        from core.mcp_stdio_client import McpTimeout
+
         client = await self._get_client()
+        timeout, by_budget = call_timeout()
         try:
-            names = {t.get("name") for t in await client.list_tools()}
+            names = {t.get("name") for t in await client.list_tools(timeout=timeout)}
+        except McpTimeout as exc:
+            if by_budget:   # the operation's time ran out: not a sign the tools are unreadable
+                raise BudgetExhausted("tools/list cut short by the time budget") from exc
+            self.read_only_reason = source_text("mail_tools_unreadable", server=self.server_id,
+                                                error=type(exc).__name__)
+            return False
         except Exception as exc:  # noqa: BLE001 - an unreadable tool list means: do not offer sending
             self.read_only_reason = source_text("mail_tools_unreadable", server=self.server_id,
                                                     error=type(exc).__name__)
@@ -705,8 +726,9 @@ class OutlookMcpSource(_MailSource):
                 raise SourceUnavailable("email_read answered in a shape this mapping does not read")
             if not ids:
                 records.extend(split_conversations(listing))
-        except BudgetExhausted:
+        except BudgetExhausted as exc:
             complete = False
+            self.budget_cut = exc
         finally:
             self._deadline = None
         fresh = [r for r in self._dedup(records) if r.received_at and r.received_at > since]
@@ -740,7 +762,7 @@ class OutlookMcpSource(_MailSource):
 
     async def reply(self, ref: ThreadRef, text: str) -> SendReceipt:
         from core.mcp_stdio_client import (
-            McpError, McpTimeout, McpToolError, McpToolRefused, McpUnavailable, parse_tool_result,
+            McpError, McpNotSent, McpTimeout, McpToolError, McpToolRefused, McpUnavailable, parse_tool_result,
         )
 
         try:
@@ -748,20 +770,22 @@ class OutlookMcpSource(_MailSource):
             rec = self._reply_record(ref, self._dedup(await self._thread_records(ref)), me)
         except SourceAuthError as exc:
             raise SendFailed(f"could not read the thread before replying: {exc}", fix=exc.fix) from exc
-        except (SourceUnavailable, McpError) as exc:
+        except (SourceUnavailable, McpError, BudgetExhausted) as exc:
             raise SendFailed(f"could not read the thread before replying: {exc}") from exc
         if rec is None or not rec.item_id or not rec.change_key:
             raise SendFailed("the message to reply to is no longer in the mailbox")
         args = {"itemId": rec.item_id, "itemChangeKey": rec.change_key, "body": text, "replyAll": False}
         try:  # the thread was just read through this client; nothing is sent yet
             client = await self._get_client()
-            await client.start()
-        except (SourceUnavailable, McpError) as exc:
+            await client.start(timeout=call_timeout()[0])
+        except (SourceUnavailable, McpError, BudgetExhausted) as exc:
             raise SendFailed(f"MCP server {self.server_id} did not start: {exc}") from exc
         with self._gate.allow_writes("email_reply"):
             self._gate.check("email_reply", args, write=True)
             try:
-                result = await client.call_tool("email_reply", args, timeout=_CALL_CAP_S)
+                result = await client.call_tool("email_reply", args, timeout=write_timeout())
+            except McpNotSent as exc:
+                raise SendFailed(f"not sent: {exc}") from exc
             except McpTimeout:
                 raise
             except (McpToolError, McpToolRefused, McpUnavailable) as exc:
@@ -1031,7 +1055,7 @@ class ImapSmtpSource(_MailSource):
     async def pull(self, cursor: Optional[str]) -> PullResult:
         me = await self.whoami()
         records, new_cursor = await asyncio.wait_for(
-            asyncio.to_thread(self._pull_sync, cursor), timeout=self._budget_s
+            asyncio.to_thread(self._pull_sync, cursor), timeout=call_timeout(None, self._budget_s)[0]
         )
         return PullResult(tuple(self._to_message(r, me) for r in self._dedup(records)), new_cursor)
 
@@ -1093,7 +1117,7 @@ class ImapSmtpSource(_MailSource):
             imap.logout()
 
     async def _thread_records(self, ref: ThreadRef) -> list[MailRecord]:
-        return await asyncio.wait_for(asyncio.to_thread(self._thread_sync, ref), timeout=_CALL_CAP_S)
+        return await asyncio.wait_for(asyncio.to_thread(self._thread_sync, ref), timeout=call_timeout()[0])
 
     def _sent_sync(self, ref: ThreadRef, after: datetime) -> list[MailRecord]:
         mid = str(ref.data.get("message_id") or "")
@@ -1111,7 +1135,7 @@ class ImapSmtpSource(_MailSource):
             imap.logout()
 
     async def _sent_candidates(self, ref: ThreadRef, after: datetime, text: str) -> list[MailRecord]:
-        return await asyncio.wait_for(asyncio.to_thread(self._sent_sync, ref, after), timeout=_CALL_CAP_S)
+        return await asyncio.wait_for(asyncio.to_thread(self._sent_sync, ref, after), timeout=call_timeout()[0])
 
     def _sent_to_sync(self, address: str, since: datetime) -> list[MailRecord]:
         imap = self._session()
@@ -1126,7 +1150,7 @@ class ImapSmtpSource(_MailSource):
             imap.logout()
 
     async def _sent_to(self, address: str, since: datetime) -> list[MailRecord]:
-        return await asyncio.wait_for(asyncio.to_thread(self._sent_to_sync, address, since), timeout=_CALL_CAP_S)
+        return await asyncio.wait_for(asyncio.to_thread(self._sent_to_sync, address, since), timeout=call_timeout()[0])
 
     # -- reply ------------------------------------------------------------------------
 

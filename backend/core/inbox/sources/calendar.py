@@ -16,6 +16,9 @@ backend, like the Inbox sources; no session loads an MCP for it.
   ``YYYY-MM-DD``. A server without ``calendar_view`` is ``SourceUnavailable``. Errors are
   read as the mail mapping reads them (``mail.server_error``; an expired login is
   ``SourceAuthError``).
+- **Time**: ``tools/list`` and ``calendar_view`` each wait for what is left of the caller's
+  ``common.operation_budget``, else up to the product hang guard
+  (``mcp_stdio_client.MCP_HANG_S``); a slow server is an answer, not a failure.
 - **Facts only** (``CalendarEvent``): the event id, start, end, title, organiser, the
   attendees' addresses, the person's response (``organiser`` / ``accepted`` /
   ``tentative`` / ``declined`` / ``none`` = not answered / ``""`` = not said), the
@@ -47,6 +50,7 @@ from typing import Any, Iterable, Optional
 
 from core.inbox.sources.common import (
     SourceUnavailable,
+    call_timeout,
     ToolGate,
     mcp_auth_error,
     mcp_client,
@@ -58,7 +62,6 @@ from core.inbox.sources.base import SourceAuthError
 logger = logging.getLogger(__name__)
 
 VIEW_TOOL = "calendar_view"
-_CALL_CAP_S = 60.0
 _START_ARGS = ("startDate", "start_date", "start")
 _END_ARGS = ("endDate", "end_date", "end")
 _ALLOWED = frozenset({"view", *_START_ARGS, *_END_ARGS})
@@ -308,7 +311,7 @@ class OutlookCalendar:
         from core.mcp_stdio_client import McpError, McpToolError, parse_tool_result
         client = await self._get_client()
         try:
-            tools = await client.list_tools(timeout=_CALL_CAP_S)
+            tools = await client.list_tools(timeout=call_timeout()[0])
         except McpError as exc:
             raise self._auth_error(f"{exc}\n{getattr(client, 'stderr_tail', '')}") or \
                 SourceUnavailable(f"tools/list: {exc}") from exc
@@ -318,7 +321,7 @@ class OutlookCalendar:
         args = view_arguments(tool.get("inputSchema"), first, last)
         self._gate.check(VIEW_TOOL, args)
         try:
-            result = await client.call_tool(VIEW_TOOL, args, timeout=_CALL_CAP_S)
+            result = await client.call_tool(VIEW_TOOL, args, timeout=call_timeout()[0])
         except McpToolError as exc:
             raise self._auth_error(str(exc)) or SourceUnavailable(f"{VIEW_TOOL}: {exc}") from exc
         except McpError as exc:

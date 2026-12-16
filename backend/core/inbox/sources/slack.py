@@ -25,7 +25,11 @@ Histories and searches are read page by page (``max_pages``), so a busy channel 
 at the first 100 messages; what is still beyond the last page is logged. Search results
 lag behind posting, so the search legs look ``SEARCH_OVERLAP_S`` behind the cursor; repeats
 are harmless (one item per external id ``<channel>:<ts>``). The whole pull shares one time
-budget (``pull_budget_s``); when it runs out (a call cut short by it included) the pull
+budget (``pull_budget_s``, within the runner's ``common.operation_budget``), and each call
+waits for what is left of it (bounded only by the hang guard ``mcp_stdio_client.MCP_HANG_S``,
+never a tighter cap: a slow search on a slow network is an answer); a post takes what is left
+of the send's budget (``common.write_timeout``: refused unsent when nothing is). When the
+pull's budget runs out (a call cut short by it included, ``budget_cut``) the pull
 returns what it has, keeps its overall position and saves the DMs it finished. A rate limit
 (the Web API's HTTP 429 or ``ratelimited``, a slack-mcp tool error saying it was rate
 limited) ends the pull the same way, and the pull leaves it on ``self.rate_limited``
@@ -101,13 +105,13 @@ from core.inbox.sources.common import (
     parse_retry_after,
     rate_limit_from_text,
     source_text,
+    write_timeout,
 )
 
 logger = logging.getLogger(__name__)
 
 KIND = "slack"
 SEARCH_OVERLAP_S = 600.0
-_CALL_CAP_S = 30.0
 _PAGE = 100
 _CHANNEL_ID = re.compile(r"^[CDG][A-Z0-9]{6,}$")
 
@@ -249,6 +253,8 @@ class _SlackSource:
         self._team_id = ""
         #: the rate limit that ended the last pull early, None when it ran to the end
         self.rate_limited: Optional[RateLimited] = None
+        #: why the last pull ended at its time budget before every read (the runner notes it)
+        self.budget_cut: Optional[BudgetExhausted] = None
 
     # -- backend operations (subclasses) ------------------------------------
 
@@ -295,8 +301,8 @@ class _SlackSource:
         other = str(_first(raw, "user_team", "userTeam", "source_team", "sourceTeam") or "")
         return bool(own and other and own != other)
 
-    def _timeout(self, cap: float = _CALL_CAP_S) -> tuple[float, bool]:
-        return call_timeout(self._deadline, cap)
+    def _timeout(self) -> tuple[float, bool]:
+        return call_timeout(self._deadline)
 
     async def _history(self, channel: str, oldest: float, *, with_replies: bool = False) -> list[dict]:
         """Every message of ``channel`` after ``oldest``, page by page (newest first)."""
@@ -410,8 +416,9 @@ class _SlackSource:
                     continue
                 for raw in await self._history(channel, since, with_replies=True):
                     self._collect(collected, raw, channel, since, watched=True)
-        except BudgetExhausted:
+        except BudgetExhausted as exc:
             complete = False
+            self.budget_cut = exc
             logger.warning("slack source %s: pull budget of %.0fs spent; keeping the old position", self.config.id, self._budget_s)
         except RateLimited as exc:
             complete = False
@@ -668,7 +675,7 @@ class SlackMcpSource(_SlackSource):
             result = await client.call_tool(tool, args, timeout=timeout)
         except McpTimeout as exc:
             if by_budget:
-                raise BudgetExhausted(f"{tool} cut short by the pull budget") from exc
+                raise BudgetExhausted(f"{tool} cut short by the time budget") from exc
             raise
         except McpToolError as exc:
             raise (self._auth_error(str(exc)) or rate_limit_from_text(str(exc))
@@ -755,7 +762,7 @@ class SlackMcpSource(_SlackSource):
 
     async def _post(self, channel: str, text: str, thread_ts: Optional[str]) -> tuple[str, str]:
         from core.mcp_stdio_client import (
-            McpError, McpTimeout, McpToolError, McpToolRefused, McpUnavailable, parse_tool_result,
+            McpError, McpNotSent, McpTimeout, McpToolError, McpToolRefused, McpUnavailable, parse_tool_result,
         )
 
         args: dict[str, Any] = {"channel": channel, "text": text, "asUser": True}
@@ -764,13 +771,15 @@ class SlackMcpSource(_SlackSource):
             args["reply_broadcast"] = False
         try:  # start the server first: nothing is sent yet, so any failure is "not sent"
             client = await self._get_client()
-            await client.start()
-        except (SourceUnavailable, McpError) as exc:
+            await client.start(timeout=call_timeout()[0])
+        except (SourceUnavailable, McpError, BudgetExhausted) as exc:
             raise SendFailed(f"MCP server {self.server_id} did not start: {exc}") from exc
         with self._gate.allow_writes("post_message"):
             self._gate.check("post_message", args, write=True)
             try:
-                result = await client.call_tool("post_message", args, timeout=_CALL_CAP_S)
+                result = await client.call_tool("post_message", args, timeout=write_timeout())
+            except McpNotSent as exc:
+                raise SendFailed(f"not sent: {exc}") from exc
             except McpTimeout:
                 raise
             except (McpToolError, McpToolRefused, McpUnavailable) as exc:
@@ -869,7 +878,7 @@ class SlackWebSource(_SlackSource):
         if self._http is None:
             self._http = httpx.AsyncClient(base_url=self.API_BASE, transport=self._transport, timeout=httpx.Timeout(20.0))
         form = {k: (str(v).lower() if isinstance(v, bool) else str(v)) for k, v in params.items() if v is not None}
-        timeout, by_budget = self._timeout() if not write else (_CALL_CAP_S, False)
+        timeout, by_budget = self._timeout() if not write else (write_timeout(), False)
         try:
             # wait_for bounds the whole request; httpx's own timeout bounds each read only
             response = await asyncio.wait_for(
@@ -878,7 +887,7 @@ class SlackWebSource(_SlackSource):
             )
         except asyncio.TimeoutError as exc:
             if by_budget:
-                raise BudgetExhausted(f"{method} cut short by the pull budget") from exc
+                raise BudgetExhausted(f"{method} cut short by the time budget") from exc
             raise
         except httpx.TransportError as exc:
             raise SourceUnavailable(f"{method}: {type(exc).__name__}") from exc

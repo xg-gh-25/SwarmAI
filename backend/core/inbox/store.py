@@ -37,7 +37,9 @@ Rules this module keeps:
   the channel settings. A new row gets ``default_interval_s``: 150 s for a conversation
   source (a Slack pull takes about 20 s, and Slack is where people wait), 900 s for mail,
   21,600 s for the feed source. An existing row is never rewritten. ``open_source`` caps the
-  source's ``pull_budget_s`` at its interval, so one pull never runs into the next.
+  source's ``pull_budget_s`` at its interval (``pull_budget_s(row)``), and the runner makes
+  every call of one pull (who the person is, whether sending works, the pull, settling
+  unknown sends) within that budget, so one pull never runs into the next.
 - **Latency** (``latency_by_source``): per source, p50 / p90 seconds of arrival -> stored
   (``received_at`` -> ``created_at``) and arrival -> first draft (-> the item's first
   ``inbox_drafts`` row) over the pulled items stored in the last ``LATENCY_DAYS`` days that
@@ -64,7 +66,7 @@ Rules this module keeps:
   dismisses open items of theirs stored before (meta ``product_notice``). Decided by id,
   never by text.
 
-Key public symbols: ``ts`` / ``parse_ts`` / ``now``, ``run_blocking``, ``channel_label``,
+Key public symbols: ``ts`` / ``parse_ts`` / ``now``, ``run_blocking``, ``channel_label``, ``pull_budget_s``,
 ``ensure_sources_loaded``, ``sync_feed_source``, ``open_source``, ``identity_from_row``,
 ``message_to_item_row``, ``item_message``, ``item_out``, ``quiet_senders``, ``send_out``, ``source_out``,
 ``counts``, ``settle_items``, ``sweep_items``, ``woken_meta``, ``delivery_bot_ids``,
@@ -248,6 +250,20 @@ async def sync_feed_source() -> int:
     return len(feeds)
 
 
+def pull_budget_s(row: dict) -> float:
+    """The time budget of one pull of the source in *row*: its ``pull_budget_s`` option
+    (``DEFAULT_PULL_BUDGET_S``), at most its interval, so one pull never takes longer than
+    the interval and a slow pull cannot stack."""
+    from core.inbox.sources.common import DEFAULT_PULL_BUDGET_S
+    try:
+        options = json.loads(row.get("config") or "{}")
+        budget = float(options.get("pull_budget_s", DEFAULT_PULL_BUDGET_S))
+    except (TypeError, ValueError, AttributeError):
+        budget = DEFAULT_PULL_BUDGET_S
+    interval = row.get("interval_s")
+    return min(budget, float(interval)) if interval else budget
+
+
 async def open_source(row: dict) -> sources_base.Source:
     """The source object for an ``inbox_sources`` row. Raises ``SourceNotFound`` when no
     connector of that kind is registered."""
@@ -256,13 +272,7 @@ async def open_source(row: dict) -> sources_base.Source:
     if row["id"] == FEED_SOURCE_ID:
         options = {**options, "feeds": await run_blocking(_enabled_feeds)}
     if row.get("interval_s"):
-        # one pull never takes longer than the interval, so a slow pull cannot stack
-        from core.inbox.sources.common import DEFAULT_PULL_BUDGET_S
-        try:
-            budget = float(options.get("pull_budget_s", DEFAULT_PULL_BUDGET_S))
-        except (TypeError, ValueError):
-            budget = DEFAULT_PULL_BUDGET_S
-        options = {**options, "pull_budget_s": min(budget, float(row["interval_s"]))}
+        options = {**options, "pull_budget_s": pull_budget_s(row)}
     return sources_base.create_source(sources_base.SourceConfig(
         id=row["id"], kind=row["kind"], backend=row["backend"], options=options))
 

@@ -239,3 +239,23 @@ async def test_a_failed_send_answered_later_no_longer_needs_the_person(env):
     assert sent["status"] == "sent" and sent["id"] != failed["id"]
     assert (await http.get("/api/inbox/counts")).json()["sends_need_you"] == 0
     assert (await http.get("/api/inbox/sends")).json()["need_you"] == []
+
+
+async def test_the_reply_runs_within_the_sends_budget(env):
+    """Every call of the reply takes what is left of REPLY_TIMEOUT_S, so a write with no
+    time left is refused unsent instead of being cut after it went out."""
+    from core.inbox.sources.common import call_timeout
+    fake, item, http = env
+    seen = []
+    real = fake.reply
+
+    async def reply(r, text):
+        seen.append(call_timeout())
+        return await real(r, text)
+
+    fake.reply = reply
+    sha = await _sha(http, item["id"])
+    r = await http.post(f"/api/inbox/items/{item['id']}/send", json={"text": "ok", "target_sha": sha})
+    assert r.status_code == 200 and r.json()["status"] == "sent"
+    (timeout, by_budget), = seen
+    assert by_budget and timeout <= send.REPLY_TIMEOUT_S

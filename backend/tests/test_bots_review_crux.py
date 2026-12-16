@@ -1532,3 +1532,37 @@ async def test_set_alias_with_own_changes_reads_both_pages_before_saving(server,
     assert (await crux.set_alias(ALIAS, host=HOST, own_changes=False, state_dir=tmp_path,
                                  client=server))["own_changes"] is False
     assert all("/reviews/to-user/" in u for u in _queue_reads(server))
+
+
+# -- time: every MCP call waits up to the hang guard, never a tighter cap -----------
+# (latency simulated; 90 s is past the 60 s cap these calls once had)
+
+
+def _slow(server, latency=90):
+    from tests.inbox_source_fakes import answers_within
+    real = server.call_tool
+
+    async def call_tool(name, args, *, timeout=None):
+        if not answers_within(latency, timeout):
+            from core.mcp_stdio_client import McpTimeout
+            raise McpTimeout(f"no answer to tools/call within {timeout}s")
+        return await real(name, args, timeout=timeout)
+
+    server.call_tool = call_tool
+
+
+async def test_slow_reads_are_answers(source, server, clock):
+    _slow(server)
+    server.add_change("CR-100000001", 2, updated=NOW - 1200)
+    server.queue = page([row("CR-100000001", 2)])
+    assert await source.outstanding("bot1", None) == 0
+    clock.t += 300
+    threads, _ = await source.pending("bot1", None)
+    assert [t.id for t in threads] == ["crux:CR-100000001@2"]
+
+
+async def test_a_slow_draft_write_is_written(source, server):
+    _slow(server)
+    server.add_change("CR-100000001", 2)
+    refs = await source.post_drafts(thread_for(), [ReviewComment(body="overall view")])
+    assert refs == ["r2p11"]

@@ -16,7 +16,14 @@
   quoting, "On ... wrote:" history and the signature), then whitespace is collapsed and
   case folded; two texts match when their first 80 characters are equal.
 - ``Deadline``: one monotonic budget for a whole pull, so a serial chain of calls cannot
-  add up past it; each call gets ``min(its own cap, what is left)``. A source's budget is its
+  add up past it; each call gets what is left of it, bounded only by the product's hang
+  guard (``call_timeout``, ``mcp_stdio_client.MCP_HANG_S``): no source sets a tighter cap of
+  its own, so a slow answer inside the budget is an answer, not a failure.
+  ``operation_budget(seconds)`` sets the budget of a whole operation for every call made
+  inside it, also outside a source's own pull (the runner's ``whoami``/``can_send``/pull/
+  ``find_sent`` round, ``send``'s reply): ``call_timeout`` takes the nearer of the two ends.
+  ``write_timeout()`` is a write's time: what is left of the operation, ``SendFailed`` (not
+  sent) when nothing is. A source's budget is its
   ``pull_budget_s`` option (``DEFAULT_PULL_BUDGET_S``), which ``store.open_source`` caps at
   the source's interval, so one pull never runs past the next one's start.
 - ``RateLimited``: the backend asked the source to slow down (an HTTP 429, Slack's
@@ -34,7 +41,7 @@
   hangs), read from the server's own MCP configuration.
 
 Key public symbols: ``ReadToolRefused``, ``ToolGate``, ``Deadline``, ``BudgetExhausted``,
-``normalize_text``, ``matches_sent``, ``strip_mail_quotes``, ``parse_address``,
+``operation_budget``, ``call_timeout``, ``write_timeout``, ``normalize_text``, ``matches_sent``, ``strip_mail_quotes``, ``parse_address``,
 ``domain_of``, ``parse_time``, ``SourceUnavailable``, ``RateLimited``, ``rate_limit_from_text``,
 ``parse_retry_after``, ``DEFAULT_PULL_BUDGET_S``, ``auth_fix_for``, ``signin_like``,
 ``likely_signin_fix``, ``mcp_client``, ``mcp_auth_error``,
@@ -51,6 +58,8 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from email.utils import parseaddr, parsedate_to_datetime
 from typing import Any, Iterator, Mapping, Optional
+
+from core.mcp_stdio_client import MCP_HANG_S
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +82,7 @@ class ItemUnreadable(SourceUnavailable):
 
 
 class BudgetExhausted(TimeoutError):
-    """The pull's time budget ran out before every call was made."""
+    """The operation's time budget (a pull's, a send's) ran out before every call was made."""
 
 
 class RateLimited(SourceUnavailable):
@@ -177,18 +186,49 @@ class Deadline:
     def timeout(self, cap: float) -> float:
         left = self.remaining()
         if left <= 0:
-            raise BudgetExhausted("the pull's time budget is spent")
+            raise BudgetExhausted("the operation's time budget is spent")
         return min(cap, left)
 
 
-def call_timeout(deadline: Optional[Deadline], cap: float) -> tuple[float, bool]:
-    """The timeout for one call, and whether the budget (not the call's own cap) set it.
-    A call that times out on a budget-set timeout ends the pull as ``BudgetExhausted``
-    (keep what was collected), not as a failed pull."""
-    if deadline is None:
+#: the budget of the operation the current task runs in (``operation_budget``)
+_OPERATION: ContextVar[Optional[Deadline]] = ContextVar("inbox_operation_deadline", default=None)
+
+
+@contextmanager
+def operation_budget(seconds: float) -> Iterator[Deadline]:
+    """Every call made inside the block (and in the tasks and threads it starts) gets at
+    most what is left of *seconds*, through ``call_timeout``."""
+    deadline = Deadline(seconds)
+    token = _OPERATION.set(deadline)
+    try:
+        yield deadline
+    finally:
+        _OPERATION.reset(token)
+
+
+def call_timeout(deadline: Optional[Deadline] = None, cap: float = MCP_HANG_S) -> tuple[float, bool]:
+    """The timeout for one call, and whether a budget (not *cap*) set it: what is left of
+    the nearer of *deadline* (a source's pull) and the current ``operation_budget``. *cap*
+    is the hang guard (a call with no answer in this long is hung), never a speed limit.
+    ``BudgetExhausted`` when a budget is already spent. A call that times out on a
+    budget-set timeout ends the pull as ``BudgetExhausted`` (keep what was collected), not
+    as a failed pull."""
+    ends = [d for d in (deadline, _OPERATION.get()) if d is not None]
+    if not ends:
         return cap, False
-    timeout = deadline.timeout(cap)
+    timeout = min(d.timeout(cap) for d in ends)
     return timeout, timeout < cap
+
+
+def write_timeout() -> float:
+    """The time a write (a reply) may take: what is left of the current operation's
+    budget, the hang guard at most. ``SendFailed`` when nothing is left: the write is never
+    sent, so it is safe to send again."""
+    from core.inbox.sources.base import SendFailed
+    try:
+        return call_timeout()[0]
+    except BudgetExhausted as exc:
+        raise SendFailed("not sent: the send's time ran out before the message went out") from exc
 
 
 # ---------------------------------------------------------------------------

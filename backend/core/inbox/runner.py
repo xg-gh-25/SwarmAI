@@ -16,8 +16,10 @@ hour, one source at a time, and after a sleep pulls once from the cursor
 
 One pull of a source:
 
-1. ``whoami`` and ``can_send``, then ``pull(cursor)``.
-2. ``find_sent`` for each ``unknown`` send of the source (``send.reconcile_unknown``).
+1. ``whoami`` and ``can_send``, then ``find_sent`` for each ``unknown`` send of the source
+   (``send.reconcile_unknown``, before the pull, so a pull that takes its whole budget never
+   leaves an unknown send unsettled).
+2. ``pull(cursor)``.
 3. Each message: the person's own (``Identity.is_me``) is never stored; it closes the open
    REPLY / PROPOSED items of its thread received at or before it (``replied``), after a
    ``replied`` owner-feedback row is written for each open item it answers, any lane
@@ -52,6 +54,14 @@ One pull of a source:
    (``backoff_delay``). A pull without a rate limit ends it. The backoff lives in this
    process (``_backoff``): a restart forgets it and costs at most one more rate-limited call.
    The person's refresh (``pull_now``) pulls anyway.
+6. Time: every call of one pull (``whoami``, ``can_send``, ``send.reconcile_unknown``, the
+   pull) runs inside one ``common.operation_budget`` of the source's ``store.pull_budget_s``,
+   so a server that hangs fails the pull at the budget's end (an ``error``, with the sign-in
+   fix above) and the pull lock is never held past it. A pull that ended at its budget with
+   what it had (``budget_cut`` on the source) keeps what it read and records
+   ``BUDGET_CUT_NOTE`` as its ``last_error``; its health stands the first time, and the
+   second pull in a row cut that way is an ``error`` (with the fix and the failing streak
+   above): a call that hangs on every pull is a failure the person sees.
 
 Triage floors: a direct message or mention whose author the person replied to on the same
 source in the last ``triage.HISTORY_DAYS`` days (an item of theirs closed as replied, or a
@@ -91,7 +101,7 @@ from core.inbox import health as source_health
 from core.inbox import feedback, send, store, triage, trends
 from core.inbox.models import Candidate, Lane, Message, SourceCategory, SourceHealth, TriageResult
 from core.inbox.sources.base import SourceAuthError
-from core.inbox.sources.common import RateLimited
+from core.inbox.sources.common import RateLimited, operation_budget
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +110,8 @@ MAX_SLEEP_S = 900.0   # also how soon a config.yaml feed edit made elsewhere is 
 MIN_SLEEP_S = 5.0
 TREND_SUMMARY_HOUR = 7
 SUMMARY_TIMEOUT_S = 300.0
+#: the ``last_error`` of a pull that ended at its time budget before every read
+BUDGET_CUT_NOTE = "the pull's time budget ran out before every read; the rest is read at the next pull"
 REMOVE_WAIT_S = 15.0   # how long a removal waits for a running pull before answering "busy"
 BACKOFF_BASE_S = 300.0       # the first rate-limit backoff without Retry-After (2x the 150 s interval)
 BACKOFF_CAP_S = 1800.0       # the longest backoff without Retry-After
@@ -371,26 +383,44 @@ async def pull_source(row: dict, at: Optional[datetime] = None) -> str:
     category = SourceCategory(row["category"])
     source = None
     try:
-        source = await store.open_source(row)
-        me = await source.whoami()
-        can_send = category is SourceCategory.CONVERSATION and bool(await source.can_send())
-        result = await source.pull(row.get("cursor"))
-        await send.reconcile_unknown(row, source)
+        # every call of this pull shares its budget, those before and after the pull too:
+        # a server that hangs on the first call fails the pull at the budget's end, never
+        # after the hang guard (common.operation_budget)
+        with operation_budget(store.pull_budget_s(row)):
+            source = await store.open_source(row)
+            me = await source.whoami()
+            can_send = category is SourceCategory.CONVERSATION and bool(await source.can_send())
+            await send.reconcile_unknown(row, source)
+            result = await source.pull(row.get("cursor"))
         await ingest(row, me, category, list(result.messages))
         health = (SourceHealth.OK if category is SourceCategory.FEED or can_send
                   else SourceHealth.READ_ONLY).value
         detail = store.status_detail_of(source) if health == SourceHealth.READ_ONLY.value else ""
         limited = getattr(source, "rate_limited", None)
-        note = ""
+        cut = getattr(source, "budget_cut", None)
+        note, failing = "", 0.0
         if isinstance(limited, RateLimited):
             note = _rate_limit_note(sid, limited, attempt)
         else:
             _backoff.pop(sid, None)       # a pull without a rate limit ends the backoff
+            if cut:
+                # the rest is read at the next pull; once, the health stands (the backend
+                # answered), twice in a row something hangs on every pull: an error
+                note = BUDGET_CUT_NOTE
+                if row.get("last_error") == BUDGET_CUT_NOTE:
+                    health = SourceHealth.ERROR.value
+                    failing = source_health.streak_seconds(row, attempt)
+                    reason = cut if isinstance(cut, BaseException) else TimeoutError(note)
+                    try:
+                        detail = await _error_fix(row, reason, note)
+                    except Exception as fix_exc:  # noqa: BLE001 — the error stands without a fix line
+                        logger.info("inbox: fix of source %s not worked out (%s)", sid, type(fix_exc).__name__)
+                        detail = ""
         stamp = store.ts(store.now())
         await db.inbox_update_source(
             sid, stamp, cursor=result.cursor if result.cursor is not None else row.get("cursor"),
             me=store.identity_to_json(me), can_send=1 if can_send else 0, health=health,
-            fix=detail, last_error=note, last_pull_at=stamp, failing_s=0)
+            fix=detail, last_error=note, last_pull_at=stamp, failing_s=failing)
         return health
     except RateLimited as exc:
         # not the person's to fix: no Needs You, the next pull waits. The backend answered,

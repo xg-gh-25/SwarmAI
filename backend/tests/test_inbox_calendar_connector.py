@@ -142,3 +142,22 @@ async def test_no_outlook_source_no_connector():
     assert (conn.server_id, conn.source_id, conn.owner) == (
         "aws-outlook-mcp", "mail-1", frozenset({"owner@corp.example"}))
     await fx.clear()
+
+
+async def test_a_slow_calendar_server_is_an_answer():
+    """tools/list and calendar_view wait up to the hang guard, never a tighter cap: a server
+    taking 90 s (simulated; past the 60 s cap these calls once had) still gives the events."""
+    from tests.inbox_source_fakes import answers_within
+
+    class Slow(FakeMcp):
+        async def list_tools(self, *, timeout=None):
+            assert answers_within(90, timeout), "tools/list cut before a slow server answered"
+            return await super().list_tools(timeout=timeout)
+
+        async def call_tool(self, name, args, *, timeout=None):
+            assert answers_within(90, timeout), f"{name} cut before a slow server answered"
+            return await super().call_tool(name, args, timeout=timeout)
+
+    client = Slow({"properties": {"startDate": {"type": "string"}, "endDate": {"type": "string"}}}, GRAPH)
+    events = await cal.OutlookCalendar("aws-outlook-mcp", client=client).events(date(2026, 11, 29), date(2026, 11, 30))
+    assert [e.id for e in events] == ["ev-1", "ev-2", "ev-3"]

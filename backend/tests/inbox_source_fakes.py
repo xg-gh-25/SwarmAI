@@ -8,18 +8,49 @@ each call it receives, so a test can assert exactly what reached the backend.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Callable, Optional
 
-from core.mcp_stdio_client import McpTimeout, McpToolError
+from core.mcp_stdio_client import MCP_HANG_S, McpTimeout, McpToolError
+
+
+def answers_within(latency: float, timeout: Optional[float]) -> bool:
+    """Whether a call that takes *latency* seconds to answer (simulated: nothing sleeps)
+    answers inside *timeout*; ``None`` is the real client's default, the hang guard."""
+    return latency <= (MCP_HANG_S if timeout is None else timeout)
+
+
+class SlowAsyncio:
+    """Stands in for the ``asyncio`` module a source imported: ``wait_for`` acts as if the
+    awaited call took *latency* seconds (simulated), timing out when its timeout is shorter.
+    Every other name is the real module's."""
+
+    def __init__(self, latency: float) -> None:
+        self.latency = latency
+        self.timeouts: list[Optional[float]] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(asyncio, name)
+
+    async def wait_for(self, aw: Any, timeout: Optional[float]) -> Any:
+        self.timeouts.append(timeout)
+        if not answers_within(self.latency, timeout):
+            if asyncio.iscoroutine(aw):
+                aw.close()
+            raise asyncio.TimeoutError
+        return await aw
 
 
 class FakeMcp:
     """Stands in for ``McpStdioClient``: ``handlers[tool](args)`` gives the tool's data."""
 
     def __init__(self, handlers: dict[str, Any], *, tools: Optional[list[str]] = None, env: Optional[dict] = None,
-                 wrap: bool = True) -> None:
+                 wrap: bool = True, latency: Optional[dict[str, float]] = None) -> None:
         self.handlers = handlers
+        # seconds a tool takes to answer (simulated): a shorter timeout is McpTimeout, as
+        # the real client raises it
+        self.latency = dict(latency or {})
         self.calls: list[tuple[str, dict]] = []
         self.tools = tools if tools is not None else list(handlers)
         self.env = env or {}
@@ -28,11 +59,13 @@ class FakeMcp:
         self.closed = False
         self.started = 0
 
-    async def start(self) -> None:
+    async def start(self, *, timeout: Optional[float] = None) -> None:
         self.started += 1
 
     async def call_tool(self, tool: str, args: dict, *, timeout: Optional[float] = None) -> dict:
         self.calls.append((tool, dict(args)))
+        if not answers_within(self.latency.get(tool, 0.0), timeout):
+            raise McpTimeout(f"no answer to tools/call within {timeout}s")
         handler = self.handlers.get(tool)
         if handler is None:
             raise McpToolError(f"unknown tool {tool}")
@@ -45,6 +78,8 @@ class FakeMcp:
         return {"content": [{"type": "text", "text": text}]}
 
     async def list_tools(self, *, timeout: Optional[float] = None) -> list[dict]:
+        if not answers_within(self.latency.get("tools/list", 0.0), timeout):
+            raise McpTimeout(f"no answer to tools/list within {timeout}s")
         return [{"name": t} for t in self.tools]
 
     async def close(self) -> None:

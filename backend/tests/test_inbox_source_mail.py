@@ -701,3 +701,87 @@ async def test_a_deleted_thread_has_no_target_not_an_outage():
     gone = {"success": False, "error": {"message": "not found", "code": "ErrorItemNotFound"}}
     thread = await OutlookMcpSource(_cfg(), client=_outlook(email_read=lambda a: gone)).thread(_REF)
     assert thread.target is None and thread.messages == ()
+
+
+# -- time: a call waits for what is left of the pull's budget, never a tighter cap ----
+# (latencies are simulated; 90 s is past the 60 s cap these calls once had)
+
+
+async def test_a_slow_outlook_read_inside_the_budget_is_an_answer():
+    mcp = _outlook()
+    mcp.latency = {"email_folders": 90, "email_read": 90}
+    result = await OutlookMcpSource(_cfg(), client=mcp).pull("2026-11-20T00:00:00+00:00")
+    assert len(result.messages) == 3 and result.cursor == "2026-11-20T02:00:00+00:00"
+
+
+async def test_an_outlook_read_still_running_when_the_budget_ends_keeps_the_position():
+    mcp = _outlook()
+    mcp.latency = {"email_read": 200}
+    src = OutlookMcpSource(_cfg(), client=mcp)
+    result = await src.pull("2026-11-20T00:00:00+00:00")
+    assert result.cursor is None and result.messages == () and src.budget_cut
+
+
+async def test_a_slow_outlook_reply_is_sent():
+    mcp = _outlook()
+    mcp.latency = {"email_folders": 90, "email_read": 90, "email_reply": 90}
+    receipt = await OutlookMcpSource(_cfg(), client=mcp).reply(
+        ThreadRef("mail", {"conversation_id": "CONV-1", "message_id": "<m1@corp.example>"}), "Approved.")
+    assert receipt.external_msg_id == "NEW-1"
+
+
+async def test_a_slow_imap_thread_read_before_a_reply_still_sends(monkeypatch):
+    from core.inbox.sources import mail as mail_mod
+    from tests.inbox_source_fakes import SlowAsyncio
+
+    monkeypatch.setattr(mail_mod, "asyncio", SlowAsyncio(90))
+    smtp = FakeSmtp()
+    imap = FakeImap(_inbox(), flags={"Sent": "\\Sent"})
+    await _imap_source(imap, smtp).reply(ThreadRef("mail", {"root": "<a1@x.example>", "message_id": "<a1@x.example>"}), "Got it")
+    assert len(smtp.sent) == 1
+
+
+async def test_slow_imap_sent_reads_are_answers(monkeypatch):
+    from core.inbox.sources import mail as mail_mod
+    from tests.inbox_source_fakes import SlowAsyncio
+
+    monkeypatch.setattr(mail_mod, "asyncio", SlowAsyncio(90))
+    src = _imap_source(FakeImap(_inbox(), flags={"Sent": "\\Sent"}), history_days=36500)
+    ref = ThreadRef("mail", {"root": "<a1@x.example>", "message_id": "<a1@x.example>"})
+    found = await src.find_sent(ref, datetime(2026, 11, 20, 2, 0, tzinfo=timezone.utc), "Thanks, will read.")
+    assert found is not None and found.external_msg_id == "<r1@corp.example>"
+    to_lee = Thread(ref=ThreadRef("mail", {"root": "<a1@x.example>"}), messages=(),
+                    target=ReplyTarget(label="Lee", recipients=("lee@x.example",)))
+    assert [m.text for m in await src.own_messages_to(to_lee, 10)] == ["Thanks, will read."]
+
+
+async def test_an_outlook_reply_with_no_time_left_is_not_sent():
+    from core.inbox.sources.common import operation_budget
+    mcp = _outlook()
+    with operation_budget(0):
+        with pytest.raises(SendFailed):
+            await OutlookMcpSource(_cfg(), client=mcp).reply(
+                ThreadRef("mail", {"conversation_id": "CONV-1", "message_id": "<m1@corp.example>"}), "x")
+    assert "email_reply" not in mcp.tool_names()
+
+
+async def test_an_outlook_reply_the_client_never_sent_is_send_failed():
+    from core.mcp_stdio_client import McpNotSent
+    mcp = _outlook(email_reply=lambda a: McpNotSent("no time left for tools/call"))
+    with pytest.raises(SendFailed):
+        await OutlookMcpSource(_cfg(), client=mcp).reply(
+            ThreadRef("mail", {"conversation_id": "CONV-1", "message_id": "<m1@corp.example>"}), "x")
+
+
+async def test_can_send_cut_by_the_budget_is_not_a_read_only_source():
+    """A tools/list the operation's budget cut says nothing about the tools: the pull ends
+    at its budget (an error the runner records), never a read-only source."""
+    from core.inbox.sources.common import BudgetExhausted, operation_budget
+    mcp = _outlook()
+    mcp.latency = {"tools/list": 200}
+    with operation_budget(120):
+        with pytest.raises(BudgetExhausted):
+            await OutlookMcpSource(_cfg(), client=mcp).can_send()
+    slow = _outlook()
+    slow.latency = {"tools/list": 90}
+    assert await OutlookMcpSource(_cfg(), client=slow).can_send() is True

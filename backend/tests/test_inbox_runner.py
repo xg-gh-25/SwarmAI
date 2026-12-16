@@ -429,3 +429,95 @@ def test_the_profile_names_the_app_language_when_the_app_has_set_one(monkeypatch
     assert profile.startswith("App language: Chinese") and "Name: XG." in profile
     values["ui_language"] = ""
     assert runner._user_profile() == "Name: XG. Role: builder."
+
+
+# -- time: one budget for every call of a pull ---------------------------------------
+
+
+async def test_every_call_of_a_pull_runs_within_the_pulls_budget(env):
+    """whoami, can_send and the pull itself share the source's pull budget, so a server
+    that hangs before the pull cannot hold the pull lock past it."""
+    from core.inbox.sources.common import call_timeout
+    fake, _, _ = env
+    await fx.add_source(config={"pull_budget_s": 40})
+    seen: dict = {}
+    real_whoami, real_can_send, real_pull = fake.whoami, fake.can_send, fake.pull
+
+    async def whoami():
+        seen["whoami"] = call_timeout()
+        return await real_whoami()
+
+    async def can_send():
+        seen["can_send"] = call_timeout()
+        return await real_can_send()
+
+    async def pull(cursor):
+        seen["pull"] = call_timeout()
+        return await real_pull(cursor)
+
+    fake.whoami, fake.can_send, fake.pull = whoami, can_send, pull
+    assert await runner.pull_source(await _source()) == "ok"
+    assert set(seen) == {"whoami", "can_send", "pull"}
+    assert all(timeout <= 40 and by_budget for timeout, by_budget in seen.values())
+
+
+async def test_a_source_that_hangs_before_the_pull_fails_at_the_budget(env):
+    from core.inbox.sources.common import call_timeout
+    fake, _, _ = env
+    await fx.add_source(config={"pull_budget_s": 0.2})
+
+    async def hanging_whoami():
+        await asyncio.sleep(0.3)
+        call_timeout()           # what the next call of a real source asks: nothing is left
+        return fake.me
+
+    fake.whoami = hanging_whoami
+    assert await runner.pull_source(await _source()) == "error"
+    assert fake.calls["pull"] == 0
+
+
+async def test_a_pull_cut_by_its_budget_keeps_its_health_and_says_so(env):
+    fake, _, _ = env
+    fake.budget_cut = TimeoutError("cut")
+    assert await runner.pull_source(await _source()) == "ok"
+    row = await _source()
+    assert row["health"] == "ok" and row["last_error"] == runner.BUDGET_CUT_NOTE
+    fake.budget_cut = None
+    await runner.pull_source(await _source())
+    assert (await _source())["last_error"] == ""
+
+
+async def test_a_second_pull_in_a_row_cut_by_its_budget_is_an_error(env):
+    """A call that hangs on every pull ends each at its budget: the second time it is an
+    error the person sees, with the failing streak growing."""
+    fake, _, _ = env
+    fake.budget_cut = TimeoutError("cut")
+    assert await runner.pull_source(await _source()) == "ok"
+    assert await runner.pull_source(await _source()) == "error"
+    row = await _source()
+    assert row["last_error"] == runner.BUDGET_CUT_NOTE
+    assert await runner.pull_source(await _source(), at=store.now() + timedelta(minutes=15)) == "error"
+    assert (await _source())["failing_s"] > 0
+    fake.budget_cut = None
+    assert await runner.pull_source(await _source()) == "ok"
+    assert (await _source())["failing_s"] == 0
+
+
+async def test_unknown_sends_are_settled_before_the_pull(env, monkeypatch):
+    """A pull that takes its whole budget never leaves the unknown sends unsettled."""
+    fake, _, _ = env
+    order = []
+    real_pull = fake.pull
+
+    async def reconcile(row, source):
+        order.append("reconcile")
+        return 0
+
+    async def pull(cursor):
+        order.append("pull")
+        return await real_pull(cursor)
+
+    monkeypatch.setattr(send, "reconcile_unknown", reconcile)
+    fake.pull = pull
+    await runner.pull_source(await _source())
+    assert order == ["reconcile", "pull"]

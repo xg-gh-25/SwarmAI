@@ -14,8 +14,18 @@ What it does:
   stdout or a late answer can never be taken for the answer of another call;
 - drains stderr into a bounded tail (used to explain a failure, never logged), so a chatty
   server cannot block on a full pipe;
-- bounds every call by a timeout; a call that times out terminates the server, so a hung
-  server is never reused (the next call starts a fresh one);
+- bounds every request by a timeout; a request that times out terminates the server, and
+  so does one whose caller stops waiting for it (a cancellation, e.g. the caller's own
+  budget ended) when no other request waits on that server, so a possibly hung server is
+  never reused (the next call starts a fresh one).
+  The timeout a caller passes covers the whole call: the wait for another call's start of
+  the server, the start and handshake, and writing the request (an operation passes what
+  is left of its own budget). A call whose time is spent before its request is sent
+  raises ``McpNotSent`` (nothing reached the server). With none passed, a request waits up to
+  ``MCP_HANG_S``: the one product hang guard, how long an answer may take before the call
+  is taken for hung. It is not a speed limit: a slow server (a large search, a slow
+  network) answers inside it, and an operation with a budget of its own bounds its calls
+  by that budget, never by a tighter cap of its own;
 - ``close()`` terminates the server (and its process group on POSIX), killing it after a
   short grace period.
 
@@ -28,7 +38,7 @@ is external data; nothing here interprets it as instructions.
 
 Key public symbols: ``McpStdioClient``, ``McpServerSpec``, ``resolve_server``,
 ``parse_tool_result``, ``result_text``, ``unwrap_untrusted``, and the errors ``McpError``,
-``McpUnavailable``, ``McpTimeout``, ``McpProtocolError``, ``McpToolError``,
+``McpUnavailable``, ``McpTimeout``, ``McpNotSent``, ``McpProtocolError``, ``McpToolError``,
 ``McpToolRefused``.
 """
 from __future__ import annotations
@@ -49,8 +59,9 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2024-11-05"
-DEFAULT_CALL_TIMEOUT = 15.0
-DEFAULT_INIT_TIMEOUT = 10.0
+#: a call (or a server's start) with no answer in this long is a hang, never a slow answer;
+#: the default bound of every request, and the only fixed bound an MCP call has
+MCP_HANG_S = 300.0
 # asyncio's default StreamReader limit is 64 KiB per line; an enriched Slack channel or a
 # whole mail conversation is easily larger, and readline() would fail on it.
 LINE_LIMIT = 32 * 1024 * 1024
@@ -67,7 +78,13 @@ class McpUnavailable(McpError):
 
 
 class McpTimeout(McpError):
-    """A request got no answer within its timeout. The server was terminated."""
+    """A request got no answer within its timeout. The server was terminated (``McpNotSent``:
+    the request was never sent)."""
+
+
+class McpNotSent(McpTimeout):
+    """A call's time was spent before its request was sent (waiting for the server's start,
+    or nothing left of the caller's timeout): nothing of the call reached the server."""
 
 
 class McpProtocolError(McpError):
@@ -309,8 +326,8 @@ class McpStdioClient:
         *,
         name: str = "mcp",
         client_name: str = "swarmai",
-        call_timeout: float = DEFAULT_CALL_TIMEOUT,
-        init_timeout: float = DEFAULT_INIT_TIMEOUT,
+        call_timeout: float = MCP_HANG_S,
+        init_timeout: float = MCP_HANG_S,
         rejected_tools: frozenset[str] = frozenset(),
     ) -> None:
         self._command: str = command or ""
@@ -327,6 +344,7 @@ class McpStdioClient:
         self._lock = asyncio.Lock()  # serialises start-up and close()
         self._write_lock = asyncio.Lock()
         self._last_stderr = ""
+        self._stopping: set[asyncio.Task] = set()   # stops run in the background (_stop_later)
 
     @classmethod
     def from_server_id(cls, server_id: str, workspace: Optional[Path] = None, **kwargs: Any) -> "McpStdioClient":
@@ -393,9 +411,10 @@ class McpStdioClient:
         """Call a tool and return its ``result`` as sent, ``isError`` results included."""
         if tool_name in self._rejected_tools:
             raise McpToolRefused(f"tool {tool_name!r} is turned off for MCP server {self._name!r}")
-        conn = await self.start()
+        end = self._end_of(timeout)
+        conn = await self._start_for(end)
         request = self._build_request(tool_name, dict(arguments or {}))
-        response = await self._roundtrip(conn, request, timeout if timeout is not None else self._call_timeout)
+        response = await self._roundtrip(conn, request, self._time_for(end, "tools/call"))
         if "error" in response:
             raise McpToolError(_error_text(response["error"]), None)
         result = response.get("result")
@@ -411,15 +430,14 @@ class McpStdioClient:
         return result
 
     async def list_tools(self, *, timeout: Optional[float] = None) -> list[dict]:
-        """``tools/list``: every tool the server offers (all pages)."""
-        conn = await self.start()
+        """``tools/list``: every tool the server offers (all pages), all within *timeout*."""
+        end = self._end_of(timeout)
+        conn = await self._start_for(end)
         tools: list[dict] = []
         cursor: Optional[str] = None
         for _ in range(20):
             params = {"cursor": cursor} if cursor else {}
-            response = await self._roundtrip(
-                conn, self._next_request("tools/list", params), timeout if timeout is not None else self._call_timeout
-            )
+            response = await self._roundtrip(conn, self._next_request("tools/list", params), self._time_for(end, "tools/list"))
             if "error" in response:
                 raise McpToolError(_error_text(response["error"]))
             result = response.get("result") or {}
@@ -429,18 +447,59 @@ class McpStdioClient:
                 break
         return tools
 
+    def _end_of(self, timeout: Optional[float]) -> float:
+        """The loop time a call given *timeout* (none: the client's own) must end by."""
+        return asyncio.get_running_loop().time() + (timeout if timeout is not None else self._call_timeout)
+
+    @staticmethod
+    def _left(end: float) -> float:
+        return end - asyncio.get_running_loop().time()
+
+    def _time_for(self, end: float, method: str) -> float:
+        """What is left until *end* for the next request; ``McpNotSent`` before anything is
+        sent when nothing is (the server, which did nothing wrong, keeps running)."""
+        left = self._left(end)
+        if left <= 0:
+            raise McpNotSent(f"{self._name}: no time left for {method}")
+        return left
+
+    async def _start_for(self, end: float) -> "_Connection":
+        """``start`` within what is left until *end*; any timeout there means the call's own
+        request was never sent (``McpNotSent``)."""
+        try:
+            return await self.start(timeout=self._left(end))
+        except McpNotSent:
+            raise
+        except McpTimeout as exc:
+            raise McpNotSent(str(exc)) from exc
+
     # -- lifecycle ---------------------------------------------------------
 
-    async def start(self) -> "_Connection":
+    async def start(self, *, timeout: Optional[float] = None) -> "_Connection":
         """Start the server and perform the handshake, unless it is already running.
-        Returns the connection the caller's requests go to."""
-        async with self._lock:
+        Returns the connection the caller's requests go to. With *timeout* (the calling
+        request's own bound), the wait for the start lock (another caller's start) and the
+        handshake together take at most that long, and the handshake at most the client's
+        ``init_timeout``; ``McpNotSent`` when the lock is not free in time."""
+        end = None if timeout is None else asyncio.get_running_loop().time() + timeout
+        if end is None:
+            await self._lock.acquire()
+        else:
+            try:
+                await asyncio.wait_for(self._lock.acquire(), max(self._left(end), 0.001))
+            except asyncio.TimeoutError:
+                raise McpNotSent(f"{self._name}: another call's start of the server did not end "
+                                 f"within {timeout:.1f}s") from None
+        try:
             conn = self._conn
             if conn is not None and conn.alive and self._initialized:
                 return conn
             if conn is not None:
                 self._detach(conn)
                 await self._stop(conn)
+            init_timeout = self._init_timeout if end is None else min(self._init_timeout, self._left(end))
+            if init_timeout <= 0:
+                raise McpNotSent(f"{self._name}: no time left to start the server")
             conn = await self._spawn()
             try:
                 response = await self._roundtrip(
@@ -453,7 +512,7 @@ class McpStdioClient:
                             "clientInfo": {"name": self._client_name, "version": "1.0"},
                         },
                     ),
-                    self._init_timeout,
+                    init_timeout,
                 )
                 if "result" not in response:
                     raise McpProtocolError(
@@ -467,6 +526,8 @@ class McpStdioClient:
             self._initialized = True
             logger.info("MCP server %s initialized (pid=%s)", self._name, conn.proc.pid)
             return conn
+        finally:
+            self._lock.release()
 
     async def close(self) -> None:
         """Terminate the server. The client can be used again afterwards."""
@@ -475,6 +536,8 @@ class McpStdioClient:
             if conn is not None:
                 self._detach(conn)
                 await self._stop(conn)
+        if self._stopping:
+            await asyncio.gather(*list(self._stopping), return_exceptions=True)
 
     async def __aenter__(self) -> "McpStdioClient":
         return self
@@ -544,22 +607,42 @@ class McpStdioClient:
                 raise McpProtocolError(f"{self._name}: server closed its input: {exc}") from exc
 
     async def _roundtrip(self, conn: _Connection, request: dict, timeout: float) -> dict:
+        """Send *request* and wait for its answer, both within *timeout*. A server that does
+        not take the request or answer it in time may be hung: it is stopped and never
+        reused. So is one whose last outstanding request its caller stopped waiting for (a
+        cancellation: the caller's own, shorter budget ended); while other requests still
+        wait on it, their own timeouts decide."""
         request_id = request["id"]
-        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        end = loop.time() + max(timeout, 0.001)
+        future: asyncio.Future = loop.create_future()
         conn.pending[request_id] = future
+        sent = False
         try:
-            await self._send(conn, request)
             try:
-                return await asyncio.wait_for(asyncio.shield(future), timeout=max(timeout, 0.001))
+                # writing waits for the pipe: a server that stops reading its input is a hang too
+                await asyncio.wait_for(self._send(conn, request), timeout=max(end - loop.time(), 0.001))
+                sent = True
+                return await asyncio.wait_for(asyncio.shield(future), timeout=max(end - loop.time(), 0.001))
             except asyncio.TimeoutError:
                 logger.warning("MCP server %s: %s timed out after %.1fs", self._name, request.get("method"), timeout)
                 conn.pending.pop(request_id, None)
                 future.cancel()
                 # A hung server is never reused: stop this process (only this one); the
-                # next call starts a fresh server.
+                # next call starts a fresh server. The stop is shielded: a caller cancelled
+                # meanwhile (its outer budget ends at about the same time) never cuts it short.
                 self._detach(conn)
-                await self._stop(conn)
+                await asyncio.shield(self._stop_later(conn))
                 raise McpTimeout(f"{self._name}: no answer to {request.get('method')} within {timeout:.1f}s") from None
+            except asyncio.CancelledError:
+                # The caller gave up (its own, shorter budget ended). When nothing else waits
+                # on the server, it may be hung on this request: it is never handed to the
+                # next call, and is stopped in the background (a cancelled task cannot wait).
+                others = set(conn.pending) - {request_id}
+                if sent and not others and self._conn is conn:
+                    self._detach(conn)
+                    self._stop_later(conn)
+                raise
         finally:
             conn.pending.pop(request_id, None)
             if not future.done():
@@ -614,6 +697,13 @@ class McpStdioClient:
         except Exception as exc:  # noqa: BLE001 - stderr is diagnostics only
             logger.debug("MCP server %s: stopped reading stderr: %s", self._name, type(exc).__name__)
             return
+
+    def _stop_later(self, conn: _Connection) -> asyncio.Task:
+        """Stop *conn* in a task of its own, which ``close()`` waits for."""
+        task = asyncio.get_running_loop().create_task(self._stop(conn))
+        self._stopping.add(task)
+        task.add_done_callback(self._stopping.discard)
+        return task
 
     async def _stop(self, conn: _Connection) -> None:
         """Stop one connection's process and its readers; touches nothing else."""

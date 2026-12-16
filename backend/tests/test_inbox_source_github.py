@@ -259,3 +259,53 @@ async def test_status_detail_and_an_expired_login_on_reply():
     with pytest.raises(SendFailed) as info:
         await _source(expired).reply(ThreadRef("github", {"repo": "acme/widgets", "number": 7, "kind": "issue"}), "x")
     assert info.value.fix == "gh auth login"
+
+
+# -- time: a call waits for what is left of the pull's budget, never a tighter cap ----
+# (latencies are simulated; 45 s is past the 30 s cap these calls once had)
+
+
+def _slow(gh, latency, only=""):
+    from tests.inbox_source_fakes import answers_within
+
+    async def runner(argv, stdin, timeout):
+        if (not only or only in argv) and not answers_within(latency, timeout):
+            raise TimeoutError
+        return await gh(argv, stdin, timeout)
+
+    return runner
+
+
+async def test_a_slow_gh_read_inside_the_budget_is_an_answer():
+    gh = _routes()
+    src = GitHubSource(SourceConfig(id="gh-1", kind="github", backend="gh"), runner=_slow(gh, 45))
+    result = await src.pull("2026-11-20T00:00:00Z")
+    assert "review_comment:801" in {m.external_id for m in result.messages}
+    assert result.cursor == "2026-11-20T02:30:00+00:00"
+
+
+async def test_a_gh_read_still_running_when_the_budget_ends_keeps_what_was_collected():
+    gh = _routes()
+    runner = _slow(gh, 200, only="repos/acme/widgets/pulls/comments/801")
+    src = GitHubSource(SourceConfig(id="gh-1", kind="github", backend="gh"), runner=runner)
+    result = await src.pull("2026-11-20T00:00:00Z")
+    assert "issue_comment:701" in {m.external_id for m in result.messages}
+    assert result.cursor is None and src.budget_cut
+
+
+async def test_a_slow_gh_reply_is_sent():
+    gh = _routes()
+    src = GitHubSource(SourceConfig(id="gh-1", kind="github", backend="gh"), runner=_slow(gh, 45))
+    issue = ThreadRef("github", {"host": "", "repo": "acme/widgets", "subject": "Issue", "number": 7, "kind": "issue"})
+    receipt = await src.reply(issue, "on it")
+    assert receipt.external_msg_id == "issue_comment:703"
+
+
+async def test_a_gh_reply_with_no_time_left_is_not_sent():
+    from core.inbox.sources.common import operation_budget
+    gh = _routes()
+    issue = ThreadRef("github", {"host": "", "repo": "acme/widgets", "subject": "Issue", "number": 7, "kind": "issue"})
+    with operation_budget(0):
+        with pytest.raises(SendFailed):
+            await _source(gh).reply(issue, "on it")
+    assert not [c for c in gh.calls if c["method"] == "POST"]

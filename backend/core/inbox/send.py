@@ -19,6 +19,9 @@ does the rest, in order:
    be sent again); any other exception or a timeout -> ``unknown``. A ``SendFailed`` with a
    ``fix`` (the credentials expired) also marks the source ``auth_failed`` with that fix,
    so Needs You shows it and resend stays off until the source works again.
+   The reply has ``REPLY_TIMEOUT_S`` in all, as a ``common.operation_budget``: each of its
+   calls (a read before the write included) takes what is left of it, and a write with
+   nothing left is refused before it is sent (``SendFailed``), never cut after it went out.
 
 A source removed while a send was being checked (``DELETE /api/inbox/sources/{id}``) gets
 no reservation: the row reserved after the removal is dropped again and the send refused
@@ -65,6 +68,7 @@ from core.inbox.models import (
     target_sha,
 )
 from core.inbox.sources.base import SendFailed, Source
+from core.inbox.sources.common import operation_budget
 
 logger = logging.getLogger(__name__)
 
@@ -259,7 +263,11 @@ async def _deliver(source: Source, row: dict, item: dict, source_row: dict,
 async def _reply_and_record(source: Source, row: dict, item: dict, ref: ThreadRef) -> dict:
     status, fields = SendStatus.UNKNOWN.value, {}
     try:
-        receipt = await asyncio.wait_for(source.reply(ref, row["text"]), REPLY_TIMEOUT_S)
+        # every call of the reply (reads before it included) takes what is left of the
+        # send's budget, so a write with no time left is refused unsent (SendFailed), never
+        # cut after it went out (common.operation_budget)
+        with operation_budget(REPLY_TIMEOUT_S):
+            receipt = await asyncio.wait_for(source.reply(ref, row["text"]), REPLY_TIMEOUT_S)
         status = SendStatus.SENT.value
         fields = {"external_msg_id": receipt.external_msg_id or None, "url": receipt.url or "",
                   "sent_at": store.ts(receipt.sent_at or store.now())}

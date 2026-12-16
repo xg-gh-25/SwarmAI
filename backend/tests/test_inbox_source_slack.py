@@ -286,7 +286,7 @@ def test_recorded_shapes_round_trip():
 
 async def test_a_call_cut_short_by_the_budget_keeps_what_was_collected():
     timed_out = FakeMcp(_mcp_handlers(get_thread=lambda a: mcp_timeout()))
-    src = SlackMcpSource(_config(pull_budget_s=5), client=timed_out)  # 5s < the 30s call cap
+    src = SlackMcpSource(_config(pull_budget_s=5), client=timed_out)  # the 5 s budget, not the hang guard, sets the timeout
     result = await src.pull(CURSOR)
     texts = {m.text for m in result.messages}
     assert "ping" in texts and f"<@{ME}> can you look?" in texts
@@ -527,3 +527,89 @@ async def test_web_dm_of_only_my_messages_names_its_member():
         assert (await src.thread(ThreadRef("slack", {"channel": "D0SELF"}))).target.label == "DM · yourself"
     finally:
         await src.close()
+
+
+# ---------------------------------------------------------------------------
+# time: a call waits for what is left of the pull's budget, never a tighter cap
+# (latencies are simulated; 45 s is past the 30 s cap these calls once had)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_slow_mcp_read_inside_the_budget_is_an_answer():
+    slow = FakeMcp(_mcp_handlers(), latency={"search": 45, "get_thread": 45})
+    result = await SlackMcpSource(_config(), client=slow).pull(CURSOR)  # the default 120 s budget
+    texts = {m.text for m in result.messages}
+    assert "ping" in texts and f"<@{ME}> can you look?" in texts
+    assert json.loads(result.cursor)["ts"] != CURSOR  # a whole pull: the position moved on
+
+
+async def test_an_mcp_read_still_running_when_the_budget_ends_keeps_what_was_collected():
+    slow = FakeMcp(_mcp_handlers(), latency={"get_thread": 200})
+    src = SlackMcpSource(_config(), client=slow)
+    result = await src.pull(CURSOR)
+    assert src.budget_cut  # the runner notes it
+    assert "ping" in {m.text for m in result.messages}
+    assert json.loads(result.cursor)["ts"] == CURSOR  # cut by the budget: the position is kept
+
+
+async def test_a_slow_mcp_post_is_sent():
+    slow = FakeMcp(_mcp_handlers(), latency={"post_message": 45})
+    receipt = await SlackMcpSource(_config(), client=slow).reply(
+        ThreadRef("slack", {"channel": "C0TEAM", "thread_ts": "1.5"}), "ok")
+    assert receipt.external_msg_id == "C0TEAM:1800000000.000100"
+
+
+async def test_slow_web_reads_and_post_are_answers(monkeypatch):
+    from core.inbox.sources import slack as slack_mod
+    from tests.inbox_source_fakes import SlowAsyncio
+
+    monkeypatch.setattr(slack_mod, "asyncio", SlowAsyncio(45))
+    src = _web(SlackApi())
+    try:
+        result = await src.pull(CURSOR)
+        assert [m.text for m in result.messages] == ["ping"]
+        receipt = await src.reply(ThreadRef("slack", {"channel": "C0TEAM", "thread_ts": "1.5"}), "ok")
+        assert receipt.url == "https://x.slack.com/archives/C/p2"
+    finally:
+        await src.close()
+
+
+async def test_a_web_read_still_running_when_the_budget_ends_keeps_the_position(monkeypatch):
+    from core.inbox.sources import slack as slack_mod
+    from tests.inbox_source_fakes import SlowAsyncio
+
+    monkeypatch.setattr(slack_mod, "asyncio", SlowAsyncio(200))
+    src = _web(SlackApi())
+    try:
+        result = await src.pull(CURSOR)
+    finally:
+        await src.close()
+    assert result.messages == () and json.loads(result.cursor)["ts"] == CURSOR
+
+
+async def test_whoami_inside_an_operation_budget_ends_with_it():
+    """A call before the pull's own budget starts (the runner's whoami) still ends at the
+    operation's budget, never after the hang guard."""
+    from core.inbox.sources.common import BudgetExhausted, operation_budget
+    slow = FakeMcp(_mcp_handlers(), latency={"search": 200})
+    with operation_budget(120):
+        with pytest.raises(BudgetExhausted):
+            await SlackMcpSource(_config(), client=slow).whoami()
+
+
+async def test_a_post_with_no_time_left_is_not_sent():
+    from core.inbox.sources.common import operation_budget
+    mcp = FakeMcp(_mcp_handlers())
+    with operation_budget(0):
+        with pytest.raises(SendFailed):
+            await SlackMcpSource(_config(), client=mcp).reply(
+                ThreadRef("slack", {"channel": "C0TEAM", "thread_ts": "1.5"}), "ok")
+    assert "post_message" not in mcp.tool_names()
+
+
+async def test_a_post_the_client_never_sent_is_send_failed():
+    from core.mcp_stdio_client import McpNotSent
+    mcp = FakeMcp(_mcp_handlers(post_message=lambda a: McpNotSent("no time left for tools/call")))
+    with pytest.raises(SendFailed):
+        await SlackMcpSource(_config(), client=mcp).reply(
+            ThreadRef("slack", {"channel": "C0TEAM", "thread_ts": "1.5"}), "ok")

@@ -14,6 +14,13 @@ Design: ``docs/design/2026-11-20-inbox.md`` §4. Everything goes through the per
   comment of each thread for its text. ``reason`` ``mention``/``team_mention``/
   ``review_requested`` set ``mentions_me``; those and ``author``/``comment``/``assign`` set
   ``is_direct``; ``subscribed`` sets ``watched``. The cursor is the newest ``updated_at``.
+- Time: a pull's ``gh`` calls share its budget (``pull_budget_s``, ``common.Deadline`` and
+  the runner's ``common.operation_budget``) and each waits for what is left of it (a call
+  cut short by it ends the pull with what was collected, ``budget_cut``); a reply takes what
+  is left of the send's budget (``common.write_timeout``: refused unsent when nothing is);
+  a call in no budget waits up to the product hang guard ``mcp_stdio_client.MCP_HANG_S``.
+  No call has a tighter cap: a slow ``gh`` is an answer, and a ``gh`` killed after the
+  timeout never leaves a process behind.
 - ``reply`` by subject: an issue or PR conversation comment (REST), a reply in a PR review
   thread (``pulls/<n>/comments/<id>/replies``), a Discussion comment (GraphQL
   ``addDiscussionComment``). The target names the thread; comments on a public
@@ -66,12 +73,12 @@ from core.inbox.sources.common import (
     matches_sent,
     parse_time,
     source_text,
+    write_timeout,
 )
 
 logger = logging.getLogger(__name__)
 
 KIND = "github"
-_CALL_CAP_S = 30.0
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+(\?[A-Za-z0-9_.=&:%+-]*)?$")
 _HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*(:\d+)?$")
@@ -163,6 +170,8 @@ class GitHubSource:
         self._budget_s = float(opts.get("pull_budget_s", DEFAULT_PULL_BUDGET_S))
         self._max_pages = max(1, int(opts.get("max_pages", 10)))
         self._deadline: Optional[Deadline] = None
+        #: why the last pull ended at its time budget before every read (the runner notes it)
+        self.budget_cut: Optional[BudgetExhausted] = None
         self._me: Optional[Identity] = None
         self._login = ""
         self.feed_only = False
@@ -195,12 +204,12 @@ class GitHubSource:
             if write != query.startswith("mutation"):
                 raise ValueError("a GraphQL read must be a query, a write a mutation")
         stdin = json.dumps(body).encode("utf-8") if body is not None else None
-        timeout, by_budget = (_CALL_CAP_S, False) if write else call_timeout(self._deadline, _CALL_CAP_S)
+        timeout, by_budget = (write_timeout(), False) if write else call_timeout(self._deadline)
         try:
             rc, out, err = await self._runner(self._argv(path, method, stdin is not None), stdin, timeout)
         except asyncio.TimeoutError as exc:
             if by_budget:
-                raise BudgetExhausted(f"gh api {tool} cut short by the pull budget") from exc
+                raise BudgetExhausted(f"gh api {tool} cut short by the time budget") from exc
             raise
         text = err.decode("utf-8", "replace")
         if rc != 0:
@@ -306,8 +315,9 @@ class GitHubSource:
             else:
                 logger.warning("github source %s: there may be more than %d notifications since the cursor; older ones are not read",
                                self.config.id, self._max_pages * 50)
-        except BudgetExhausted:
+        except BudgetExhausted as exc:
             complete = False
+            self.budget_cut = exc
         finally:
             self._deadline = None
         messages = tuple(sorted(collected.values(), key=lambda m: m.received_at))
