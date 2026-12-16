@@ -1147,7 +1147,7 @@ def _no_early_spawn(request, monkeypatch):
         return
     from core.session_unit import SessionUnit
     monkeypatch.setattr(SessionUnit, "start_early_spawn",
-                        lambda self, options, config: False)
+                        lambda self, options, config, **kw: False)   # sender_key, ...
 
 
 @pytest.fixture(autouse=True)

@@ -306,7 +306,10 @@ async def test_open_tabs_put_notes_activity(tmp_path, monkeypatch):
     from routers import settings as settings_router
     monkeypatch.setattr(settings_router, "_get_open_tabs_path", lambda: tmp_path / "open_tabs.json")
     before = maw.WARMER._last_activity
-    await settings_router.save_open_tabs({"tabs": []})
+    from types import SimpleNamespace
+    from core import caller_identity
+    person = SimpleNamespace(state=SimpleNamespace(caller=caller_identity.PERSON))   # the app's write
+    await settings_router.save_open_tabs({"tabs": []}, person)
     assert maw.WARMER._last_activity > before
 
 

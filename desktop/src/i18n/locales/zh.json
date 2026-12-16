@@ -2199,18 +2199,26 @@
     "sendNowLabel": "直接发送：{{title}}",
     "openSettings": "打开设置页",
     "mine": "要你决定",
-    "swarm": "Swarm 自己能处理",
+    "swarm": "Swarm 自己处理",
     "system": "系统",
     "hand": "交给 Swarm",
-    "handAll": "全部交给 Swarm",
     "auto": {
+      "queued": "排队中",
       "running": "Swarm 正在处理",
-      "done": "已处理",
+      "resolved": "已处理",
+      "not_resolved": "没能处理",
+      "person": "Swarm 需要你",
+      "attempts_one": "试了 {{count}} 次",
+      "attempts_other": "试了 {{count}} 次",
       "session": "打开它的会话"
     },
+    "reason": {
+      "intent": "要你决定",
+      "irreversible": "要你批准一步",
+      "privacy": "涉及你的数据",
+      "account": "登录或账号"
+    },
     "handle": "在对话里处理",
-    "handAllPrompt_one": "你自己处理这件事，做完用两句话告诉我做了什么：\n\n{{items}}",
-    "handAllPrompt_other": "你自己依次处理这 {{count}} 件事，做完每件用一两句话告诉我做了什么：\n\n{{items}}",
     "ago": {
       "min_one": "{{count}} 分钟",
       "min_other": "{{count}} 分钟",

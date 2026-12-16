@@ -547,6 +547,8 @@ def owned_session_ids() -> set[str] | None:
     safe: reap/evict no orphan this cycle" so a transient read error can never
     be misread as "no tabs open → everything is an orphan". An empty set is a
     DIFFERENT, trustworthy fact ("a window is connected, reports zero tabs").
+    The Swarm Out session the backend started and no tab shows yet
+    (``core.swarm_hub.owned``) counts as owned too.
     """
     try:
         path = _get_open_tabs_path()
@@ -556,11 +558,18 @@ def owned_session_ids() -> set[str] | None:
         tabs = (data or {}).get("tabs", [])
         if not isinstance(tabs, list):
             return None  # malformed — fail safe
-        return {
+        owned = {
             t["sessionId"]
             for t in tabs
             if isinstance(t, dict) and t.get("sessionId")
         }
+        # the Swarm Out session the backend started while the Swarm Out tab had none:
+        # the tab's own once it adopts it, never an orphan before (core/swarm_hub)
+        from core import swarm_hub
+        hub = swarm_hub.owned()
+        if hub:
+            owned.add(hub)
+        return owned
     except Exception as exc:  # GC19: surface, never silently swallow
         logger.warning("owned_session_ids: open_tabs read failed (%s)", exc)
         return None
@@ -586,8 +595,13 @@ async def get_open_tabs():
 
 
 @router.put("/open-tabs")
-async def save_open_tabs(request: dict):
-    """Write open-tab state to the filesystem."""
+async def save_open_tabs(request: dict, http_request: Request):
+    """Write open-tab state to the filesystem. The person's only (the app's tab strip is
+    its one writer): the file says which sessions a window owns and which one is the
+    Swarm Out tab's, where the backend sends Swarm's own work (core/swarm_hub), so no
+    agent, job or channel session may rewrite it (403)."""
+    from core import caller_identity
+    caller_identity.require_person(caller_identity.of_request(http_request), "saving the open tabs")
     if "tabs" not in request or not isinstance(request.get("tabs"), list):
         raise HTTPException(status_code=422, detail="'tabs' array is required")
 

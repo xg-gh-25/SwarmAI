@@ -1,0 +1,257 @@
+"""swarm_hub — the Swarm Out session, as the backend names it.
+
+The Swarm Out tab's session is the one conversation where Swarm dispatches and manages
+work (desktop ``pages/chat/swarmOut.ts``). The backend puts work into it by itself: a ToDo
+the person dispatched (core/todo_handoff) and Swarm's own Needs You items
+(core/attention_auto). This module is how the backend finds that session without the
+frontend naming it, and how it starts one when the tab has none.
+
+Which session (``find``):
+
+- The Swarm Out tab's session, read from ``open_tabs.json`` (the frontend writes it on
+  every tab change; routers/settings, the person's only), when the session table knows it
+  (``_known``). That session was started in the Swarm Out tab or adopted by it: the tab is
+  never where History or a job lands a session (desktop pages/chat/swarmOut.ts), so the
+  person-only file is the guard, and ``_known`` adds what the table can tell (not another
+  person's session, not the session a channel conversation uses now). The record below
+  then follows it (``shown``), so a later "New session" in the tab reads as a reset: the
+  old session is never used again.
+- Else the session this module started (``HUB_FILE``) while the tab had none, as long as
+  no tab has shown it: the tab adopts it (``GET /api/swarm-out/hub`` names it, ``POST
+  /api/swarm-out/hub/adopt`` claims it; desktop ``pages/chat/swarmHub.ts``) and then
+  shows its turns live, approvals and questions included.
+- Else none: ``send`` starts a new session and records it, not yet shown.
+
+A started hub counts as owned (``owned``, read by ``routers/settings.owned_session_ids``),
+so the orphan reaper and eviction treat it like a tab's session while no tab has it yet.
+
+Sending (``send_message``): one ``system`` message (its words are the system's, not the
+person's: CDF provenance), sent with ``steer=False``: a session busy with a turn queues it
+(session_router pending messages, drained when the turn ends), it is never written into
+the running turn. The caller's ``client_id`` makes a retry the router's duplicate. It
+returns once the router owns the message: the ``accepted`` receipt says so, not an error
+code (a ``SESSION_BUSY`` after it is the queue's reply).
+
+State: ``HUB_FILE`` in the app data dir, ``{"session_id", "shown", "at"}``, written only
+here, under one lock.
+
+Public: ``SWARM_OUT_TAB_ID``, ``HUB_FILE``, ``ACCEPT_WAIT_S``, ``HubSendError``,
+``tab_session``, ``find``, ``pending``, ``adopt``, ``owned``, ``send_message``, ``send``.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import tempfile
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+#: the Swarm Out tab's id in open_tabs.json (desktop pages/chat/swarmOut.ts
+#: SWARM_OUT_TAB_ID; tests/test_swarm_hub pins the two equal)
+SWARM_OUT_TAB_ID = "swarm-out"
+HUB_FILE = "swarm_hub.json"
+#: how long a sender waits for the router to own the message (sent or queued); the turn
+#: itself is read to its end in a task of its own
+ACCEPT_WAIT_S = 20.0
+_MAX_ID = 80
+
+_lock = threading.Lock()
+_DRAINS: "set[asyncio.Task]" = set()
+
+
+class HubSendError(RuntimeError):
+    """The session did not take the message in time; nothing of the caller's was recorded."""
+
+
+def _app_dir() -> Path:
+    from config import get_app_data_dir
+    return Path(get_app_data_dir())
+
+
+def _session_id(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and 0 < len(value) <= _MAX_ID else None
+
+
+def _load() -> dict:
+    try:
+        data = json.loads((_app_dir() / HUB_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        logger.warning("swarm_hub: %s unreadable (%s); no started hub", HUB_FILE, type(exc).__name__)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save(record: dict) -> None:
+    path = _app_dir() / HUB_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".swarm_hub.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(record, fh)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _record(session_id: str, shown: bool) -> dict:
+    return {"session_id": session_id, "shown": shown, "at": datetime.now(timezone.utc).isoformat()}
+
+
+def _known(session_id: str) -> bool:
+    """The session table holds *session_id*, not as another person's (``user_id``) and not
+    as the session a channel conversation uses now (a ``channel_sessions`` row; a channel
+    session records no ``user_id``). A session a channel conversation used before it moved
+    to a new one has no such row and is not told apart: what keeps one out of the Swarm Out
+    tab is that only the person writes ``open_tabs.json`` and the tab never takes a session
+    from History (module docstring). A database that cannot be read is no: nothing is sent
+    to a session that cannot be checked."""
+    from core.attention_authority import session_person
+    exists, person = session_person(session_id)
+    return exists and person == "" and _channel_free(session_id)
+
+
+def _channel_free(session_id: str) -> bool:
+    """No channel conversation (Slack, mail, ...) uses *session_id* now."""
+    import sqlite3
+    db_path = _app_dir() / "data.db"
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+        try:
+            row = conn.execute("SELECT 1 FROM channel_sessions WHERE session_id = ? LIMIT 1",
+                               (session_id,)).fetchone()
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error):
+        return False
+    return row is None
+
+
+def tab_session() -> Optional[str]:
+    """The Swarm Out tab's session in ``open_tabs.json``, or None (no file, no tab, no
+    session yet, or a file that cannot be read)."""
+    try:
+        data = json.loads((_app_dir() / "open_tabs.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    tabs = data.get("tabs") if isinstance(data, dict) else None
+    for tab in tabs if isinstance(tabs, list) else ():
+        if isinstance(tab, dict) and tab.get("id") == SWARM_OUT_TAB_ID:
+            return _session_id(tab.get("sessionId"))
+    return None
+
+
+def find() -> Optional[str]:
+    """The Swarm Out session the backend sends to now, or None when there is none yet
+    (module docstring). Seeing the tab's session records it as shown."""
+    tab = tab_session()
+    with _lock:
+        if tab and _known(tab):
+            rec = _load()
+            if rec.get("session_id") != tab or rec.get("shown") is not True:
+                _save(_record(tab, True))
+            return tab
+        return pending()
+
+
+def pending() -> Optional[str]:
+    """The session this module started that no tab has shown yet, when the session table
+    knows it; else None. What the Swarm Out tab adopts when it has no session."""
+    rec = _load()
+    sid = _session_id(rec.get("session_id"))
+    if sid and rec.get("shown") is not True and _known(sid):
+        return sid
+    return None
+
+
+def adopt(session_id: str) -> bool:
+    """The Swarm Out tab takes the started session *session_id*: it is shown from now on.
+    False (nothing changed) when it is not the session waiting to be shown."""
+    with _lock:
+        if not session_id or pending() != session_id:
+            return False
+        _save(_record(session_id, True))
+        return True
+
+
+def owned() -> Optional[str]:
+    """The session this module started and no tab has shown yet, read without the session
+    table (``routers/settings.owned_session_ids`` reads it: such a session is no orphan)."""
+    rec = _load()
+    sid = _session_id(rec.get("session_id"))
+    return sid if sid and rec.get("shown") is not True else None
+
+
+async def send_message(router: Any, session_id: Optional[str], text: str, *,
+                       client_id: str, label: str,
+                       wait: Optional[float] = None) -> dict[str, Any]:
+    """Send *text* into *session_id* (None: a new session) as one system message, never
+    steered into a running turn. Returns the router's ``accepted`` receipt (``sessionId``,
+    ``queued``) once it owns the message; raises HubSendError when it does not within
+    *wait* seconds (default ACCEPT_WAIT_S; the send may still be taken later: a retry
+    with the same *client_id* is then the router's duplicate). The turn is read to its
+    end in a task of its own."""
+    accepted = asyncio.Event()
+    receipt: dict[str, Any] = {}
+
+    async def drain() -> None:
+        try:
+            # skills and MCPs on: the send may be what spawns the session's process, and
+            # the Swarm Out session needs s_swarm-out (the prewarm path spawns the same way)
+            gen = router.run_conversation(agent_id="default", user_message=text,
+                                          session_id=session_id, client_id=client_id,
+                                          enable_skills=True, enable_mcp=True,
+                                          input_origin="system", steer=False)
+            async with contextlib.aclosing(gen) as events:
+                async for ev in events:
+                    if isinstance(ev, dict) and ev.get("type") == "accepted" and not accepted.is_set():
+                        receipt.update(ev)
+                        accepted.set()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — reported to the caller as not taken
+            logger.warning("swarm_hub: sending %s to %s failed (%s)", label,
+                           (session_id or "a new session")[:8], type(exc).__name__)
+
+    task = asyncio.create_task(drain(), name=f"swarm-hub-{label}"[:60])
+    _DRAINS.add(task)
+    task.add_done_callback(_DRAINS.discard)
+    got = asyncio.ensure_future(accepted.wait())
+    try:
+        await asyncio.wait({got, task}, timeout=ACCEPT_WAIT_S if wait is None else wait,
+                           return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        got.cancel()
+    if not accepted.is_set():
+        raise HubSendError("the Swarm Out session did not take the message")
+    return receipt
+
+
+async def send(router: Any, text: str, *, client_id: str, label: str) -> dict[str, Any]:
+    """Send *text* to the Swarm Out session (``find``), starting one when there is none
+    and recording it as the hub not yet shown. Returns ``{"session_id", "queued",
+    "started"}``; raises HubSendError as ``send_message`` does. The file and session-table
+    reads run in a worker thread, never on the event loop."""
+    sid = await asyncio.to_thread(find)
+    receipt = await send_message(router, sid, text, client_id=client_id, label=label)
+    got = _session_id(receipt.get("sessionId")) or sid
+    if not got:
+        raise HubSendError("the router took the message but named no session")
+    started = sid is None
+    if started:
+        def keep() -> None:
+            with _lock:
+                _save(_record(got, False))
+        await asyncio.to_thread(keep)
+        logger.info("swarm_hub: started the Swarm Out session %s", got[:8])
+    return {"session_id": got, "queued": receipt.get("queued") is True, "started": started}

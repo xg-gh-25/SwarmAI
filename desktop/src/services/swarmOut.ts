@@ -754,6 +754,19 @@ export const swarmOutService = {
       { from_session: fromSession, to_session: toSession, reason });
     return data as { moved: string[] };
   },
+  /** The Swarm Out session the backend started while the Swarm Out tab had none (backend
+   *  core/swarm_hub: it sends Swarm's own Needs You items there), not yet shown in a tab;
+   *  null when there is none. */
+  async hub(): Promise<{ sessionId: string | null }> {
+    const { data } = await api.get('/swarm-out/hub');
+    const sid = (data as { session_id?: unknown })?.session_id;
+    return { sessionId: typeof sid === 'string' && sid ? sid : null };
+  },
+  /** The Swarm Out tab takes that session (the person's only): resolves once the backend
+   *  recorded it as shown; rejects (409) when it is no longer the one waiting. */
+  async adoptHub(sessionId: string): Promise<void> {
+    await api.post('/swarm-out/hub/adopt', { session_id: sessionId });
+  },
   /** The Hive runs *sessionId* answers for that have not settled (backend
    *  core/swarm_out_actor.open_runs_of): what a tab close or a session delete is judged
    *  by, and what the delete route refuses on. */

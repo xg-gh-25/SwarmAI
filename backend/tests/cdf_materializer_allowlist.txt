@@ -221,3 +221,4 @@ scripts/migrate_gaps_out_of_ddd.py:_append  # exempt: the migration's record JSO
 scripts/migrate_gaps_out_of_ddd.py:_tar_backup  # exempt: tar.gz backup of the files before the migration; they are only read
 scripts/migrate_gaps_out_of_ddd.py:_write_archive  # exempt: the retired-gaps archive under Knowledge/Archives (not a governed root; written before any withdrawal)
 scripts/migrate_gaps_out_of_ddd.py:_write_report  # exempt: the dry-run report into the --out directory
+routers/attention.py:report_attempt  # exempt: records the Swarm Out session's report on an attempt in attention_auto.json in the app data dir (core.attention_auto.report); the module names Knowledge/ only in its design reference

@@ -38,31 +38,46 @@ export interface AttentionEntry {
   handler: 'person' | 'agent';
   /** When it started waiting (ISO), when the source knows it. */
   since: string | null;
-  /** Swarm's own automatic run on the item (backend core/attention_auto), else null. A
-   *  run that did not work comes back as the person's item, with its note in `detail`. */
+  /** How Swarm carries the item (backend core/attention_auto.apply_records): every Swarm
+   *  item has one, and so does an item Swarm handed to the person after its attempts
+   *  (state `person`, with the reason; what was tried is in `detail`). Null otherwise. */
   auto: AttentionAuto | null;
 }
 
+/** The person reasons an item Swarm hands over names (backend PERSON_REASONS). */
+export type PersonReason = 'intent' | 'irreversible' | 'privacy' | 'account';
+
 export interface AttentionAuto {
-  state: 'running' | 'done' | 'failed' | 'interrupted';
+  /** queued: waits for its run or its next attempt · running: unattended or in the Swarm
+   *  Out session now · resolved · not_resolved: its attempts are spent, it stays Swarm's ·
+   *  person: handed to the person with a reason. */
+  state: 'queued' | 'running' | 'resolved' | 'not_resolved' | 'person';
   /** When the state last changed (ISO). */
   at: string | null;
+  /** What happened, in the app's language (a run's or a report's words quoted as such). */
   note: string;
-  /** The session the run used, when it had one (a digest has none). */
+  /** The session the work runs or ran in, when it had one (a digest has none). */
   sessionId: string | null;
+  /** Attempts made in the Swarm Out session. */
+  attempts: number;
+  reason: PersonReason | null;
 }
 
-const AUTO_STATES = new Set<AttentionAuto['state']>(['running', 'done', 'failed', 'interrupted']);
+const AUTO_STATES = new Set<AttentionAuto['state']>(['queued', 'running', 'resolved', 'not_resolved', 'person']);
+const REASONS = new Set<PersonReason>(['intent', 'irreversible', 'privacy', 'account']);
 
 function normalizeAuto(raw: unknown): AttentionAuto | null {
   if (!raw || typeof raw !== 'object') return null;
-  const a = raw as { state?: unknown; at?: unknown; note?: unknown; session_id?: unknown };
+  const a = raw as { state?: unknown; at?: unknown; note?: unknown; session_id?: unknown;
+    attempts?: unknown; reason?: unknown };
   if (typeof a.state !== 'string' || !AUTO_STATES.has(a.state as AttentionAuto['state'])) return null;
   return {
     state: a.state as AttentionAuto['state'],
     at: typeof a.at === 'string' && a.at ? a.at : null,
     note: typeof a.note === 'string' ? a.note : '',
     sessionId: typeof a.session_id === 'string' && a.session_id ? a.session_id : null,
+    attempts: typeof a.attempts === 'number' && a.attempts > 0 ? Math.floor(a.attempts) : 0,
+    reason: typeof a.reason === 'string' && REASONS.has(a.reason as PersonReason) ? a.reason as PersonReason : null,
   };
 }
 

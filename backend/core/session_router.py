@@ -4315,8 +4315,14 @@ class SessionRouter:
         input_origin: str = "system",
         row_metadata: Optional[dict] = None,
         work_id: Optional[str] = None,
+        steer: bool = True,
     ) -> AsyncIterator[dict]:
         """Entry point for chat requests: one turn, published to the session hub.
+
+        ``steer``: a send that finds a turn of the session running may go into that
+        turn (design chat-steer D1/D2). False: it is always queued behind the turn
+        instead, never written into it; the backend's own sends into the Swarm Out
+        session use it (core/swarm_hub), so a turn of the person's is never interrupted.
 
         ``work_id``: the Hive work order a NEW session was started for (routers/chat
         claimed it): its CLI runs every Bash command with what the order's setup
@@ -4358,7 +4364,7 @@ class SessionRouter:
             client_id=client_id, _drained_pending=_drained_pending,
             input_origin=input_origin, writer=writer,
             opener=opener, project_agent=project_agent,
-            row_metadata=row_metadata, work_id=work_id,
+            row_metadata=row_metadata, work_id=work_id, steer=steer,
         )
         async with aclosing(self._published_turn(
             agen, session_id=session_id,
@@ -4638,6 +4644,7 @@ class SessionRouter:
         project_agent: Optional[dict] = None,
         row_metadata: Optional[dict] = None,
         work_id: Optional[str] = None,
+        steer: bool = True,
     ) -> AsyncIterator[dict]:
         """One chat turn (called through ``run_conversation``).
 
@@ -4843,7 +4850,7 @@ class SessionRouter:
                     # owner's tools. It goes on to unit.send, which answers a busy unit
                     # with SESSION_BUSY, and the gateway tells the sender to retry.
                     if not channel_context:
-                        if await self._try_steer(
+                        if steer and await self._try_steer(
                                 unit, session_id, persisted_msg_id, client_id,
                                 content if content else user_message,
                                 editor_context, terminal_context):

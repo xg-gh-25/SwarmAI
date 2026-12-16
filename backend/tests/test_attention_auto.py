@@ -1,5 +1,6 @@
-"""Swarm carries out its own Needs You items without a click (core.attention_auto,
-design run_972cd975 P1-P5, F1-F4)."""
+"""Swarm carries out its own Needs You items without a click: the unattended path
+(core.attention_auto, design run_972cd975 P1-P5, F1-F4). The attended path (the Swarm Out
+session) is off here (no router) and is tested in test_attention_auto_attended."""
 from __future__ import annotations
 
 import asyncio
@@ -26,6 +27,7 @@ def env(tmp_path, monkeypatch):
     state = {"items": [], "worker": False, "sessions": [], "digests": []}
     monkeypatch.setattr(aa, "_records_path", lambda: tmp_path / "attention_auto.json")
     monkeypatch.setattr(aa, "_is_worker", lambda: state["worker"])
+    monkeypatch.setattr(aa, "_router", lambda: None)   # the attended path is off here
 
     def fake_collect(_root):
         items = [AttentionItem(**{**it.__dict__, "dispatch": dict(it.dispatch)})
@@ -83,7 +85,7 @@ def test_one_run_per_item_state_and_one_at_a_time(env, monkeypatch, tmp_path):
         await _settle()
         assert await aa.run_pass(tmp_path) is None
         # Swarm said job:a was fixed, and it failed again (a new state): no second
-        # unattended run; it stays Swarm's, for an attended session
+        # unattended run; it stays Swarm's, for the Swarm Out session (the attended path)
         env["items"][0] = _item("job:a", "job", job_id="a", consecutive_failures=4)
         assert await aa.run_pass(tmp_path) is None
         rec = _records(env)["job:a"]
@@ -104,8 +106,8 @@ def test_person_items_and_worker_hives_never_start(env, monkeypatch, tmp_path):
     env["items"] = [_item("escalation:e1", "escalation"), _item("paused_run:r", "paused_run")]
     assert asyncio.run(aa.run_pass(tmp_path)) is None
     assert _records(env) == {}
-    # agent kinds an unattended run cannot finish (a file write, an explanation) keep
-    # Hand to Swarm: never started
+    # agent kinds an unattended run cannot finish (a file write, an explanation) are never
+    # started unattended: they go to the Swarm Out session (test_attention_auto_attended)
     env["items"] = [_item("ingestion:m", "missing_section", event_id=1),
                     _item("ingestion:c", "id_collision", event_id=2),
                     _item("ingestion:o", "restored_orphan", event_id=3)]
@@ -178,8 +180,9 @@ def test_failures_stay_swarms_with_a_note(env, monkeypatch, tmp_path):
     assert rec["state"] == aa.FAILED and "without saying" in rec["note"]
     shown = _shown(env, item)
     assert shown.handler == authority.HANDLER_AGENT   # not the person's to decide
-    assert shown.auto["state"] == aa.FAILED and shown.auto["session_id"] == "s1"
-    assert shown.detail.startswith("Swarm tried this itself") and "the original detail" in shown.detail
+    assert shown.auto["state"] == "queued" and shown.auto["session_id"] == "s1"
+    assert shown.auto["note"].startswith("The automatic run did not finish it")
+    assert shown.detail == "the original detail"
 
     # 2. RESULT: not resolved carries the why
     env["path"].unlink()
@@ -191,7 +194,7 @@ def test_failures_stay_swarms_with_a_note(env, monkeypatch, tmp_path):
     # a run's own words never hand the item to the person, even when they say "sign in"
     shown = _shown(env, item)
     assert shown.handler == authority.HANDLER_AGENT
-    assert "Its run reported: the GitHub token expired" in shown.detail
+    assert "the GitHub token expired" in shown.auto["note"]
 
     # 3. an error event
     env["path"].unlink()
@@ -226,7 +229,7 @@ def test_failures_stay_swarms_with_a_note(env, monkeypatch, tmp_path):
     later = datetime.now(timezone.utc) + timedelta(seconds=aa.STALE_DONE_S + 1)
     stale = _shown(env, item, now=later)
     assert stale.handler == authority.HANDLER_AGENT
-    assert stale.auto["state"] == aa.FAILED and "still here" in stale.auto["note"]
+    assert stale.auto["state"] == "queued" and "still here" in stale.auto["note"]
 
     # 5b. a job item is judged by its next run: still Swarm's hours later (the breaker
     # retries within a day), shown as not working once a day has passed with no run
@@ -280,7 +283,7 @@ def test_a_digest_goes_to_cdf_external_extraction_not_a_session(env, monkeypatch
     # a learned digest stays queued until its window ends: that is not a failure
     later = datetime.now(timezone.utc) + timedelta(hours=5)
     shown = _shown(env, item, now=later)
-    assert shown.handler == authority.HANDLER_AGENT and shown.auto["state"] == aa.DONE
+    assert shown.handler == authority.HANDLER_AGENT and shown.auto["state"] == "resolved"
 
     # a path that is not a job result is refused, not read
     bad = _item("job_digest:x", "job_digest", job_id="scan", path=str(tmp_path / "secret.md"))
@@ -300,7 +303,8 @@ def test_records_show_on_attention_items(env, monkeypatch, tmp_path):
         "note": "", "session_id": "s9"}}))
     result = authority.collect(tmp_path)
     got = result.to_dict()["items"][0]
-    assert got["auto"] == {"state": aa.RUNNING, "at": now, "note": "", "session_id": "s9"}
+    assert got["auto"] == {"state": "running", "at": now, "note": "", "session_id": "s9",
+                           "attempts": 0, "reason": None}
     assert got["handler"] == authority.HANDLER_AGENT
     assert result.counts[authority.HANDLER_AGENT] == 1 and result.counts[authority.HANDLER_PERSON] == 0
 
@@ -310,12 +314,13 @@ def test_records_show_on_attention_items(env, monkeypatch, tmp_path):
         "note": "token expired"}}))
     result = authority.collect(tmp_path)
     assert result.counts[authority.HANDLER_PERSON] == 0 and result.counts[authority.HANDLER_AGENT] == 1
-    assert "token expired" in result.items[0].detail
+    assert "token expired" in result.items[0].auto["note"]
 
-    # a record for an older state of the item is not shown
+    # a record for an older state of the item is not shown: it is queued
     env["path"].write_text(json.dumps({"job:a": {
         "fingerprint": "old", "state": aa.FAILED, "at": now, "note": "x"}}))
-    assert authority.collect(tmp_path).items[0].auto is None
+    shown = authority.collect(tmp_path).items[0].auto
+    assert shown["state"] == "queued" and shown["note"] == ""
 
 
 def test_no_spend_check_and_a_job_may_be_resumed(env, monkeypatch, tmp_path):
@@ -350,7 +355,7 @@ def test_an_unreadable_records_file_is_no_record(env, monkeypatch, tmp_path, cap
     env["path"].write_text("{not json")
     item = _item("job:a", "job", job_id="a")
     shown = _shown(env, item)
-    assert shown.auto is None and shown.handler == authority.HANDLER_AGENT
+    assert shown.auto["state"] == "queued" and shown.handler == authority.HANDLER_AGENT
     assert "unreadable" in caplog.text
 
     async def done(item, on_session=None):

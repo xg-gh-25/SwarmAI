@@ -24,13 +24,17 @@ Two tiers (design §2 — "does the user NOT-acting break something?"):
 Who it waits on (``handler``, decided once by ``handler_of``). Needs You is where the
 person decides what only they can decide, and nothing else: the product spends the
 person's attention as rarely as it can (AGENT.md § Escalation, "Needs You admission").
-An item waits on the ``person`` only for one of the reasons in ``PERSON_REASONS``: an
-intent only they know (a question about what they want, their own text, a rule for the
-OS), an irreversible or off-machine act the product keeps for a person, their data or
-privacy reaching others, their sign-in, account or money, or Swarm's own attended
-attempts at it spent (SOUL P5: what is still open goes to the person once, with what was
-tried). Every kind declares which (``PERSON_KINDS``), or is Swarm's (``AGENT_KINDS``):
-a failure to fix, a run to resume or redo, a result to learn from. A notice that asks
+An item waits on the ``person`` only for one of the four reasons in ``PERSON_REASONS``:
+an intent only they know (a question about what they want, their own text, a rule for
+the OS), an irreversible or off-machine act the product keeps for a person, their data
+or privacy reaching others, their sign-in, account or money. Every kind declares which
+(``PERSON_KINDS``), or is Swarm's (``AGENT_KINDS``): a failure to fix, a run to resume or
+redo, a result to learn from. Swarm carries every item of its own to the end without a
+click (core.attention_auto: unattended where that can finish it, else in the Swarm Out
+session with every normal gate, a bounded number of attempts). One of Swarm's items
+becomes the person's only when those attempts are spent and the last one named which of
+the four reasons applies (``apply_records`` sets ``handler`` and says what was tried); a
+spent budget with no reason named stays Swarm's, shown as not resolved. A notice that asks
 nothing of anyone is not an item at all (its own surface shows it), and neither is
 an object whose own surface shows and counts what waits on the person: a pipeline run
 (the Pipeline card), a Bot's decision (the Bots card), a Swarm Out run (its tab). ``counts`` carries
@@ -103,9 +107,8 @@ REASON_INTENT = "intent"              # an intent only the person knows
 REASON_IRREVERSIBLE = "irreversible"  # an irreversible or off-machine act kept for a person
 REASON_PRIVACY = "privacy"            # their data or privacy reaching others
 REASON_ACCOUNT = "account"            # their sign-in, account, credentials or money
-REASON_BUDGET = "budget_spent"        # Swarm's attended attempts are spent (SOUL P5)
 PERSON_REASONS = frozenset({REASON_INTENT, REASON_IRREVERSIBLE, REASON_PRIVACY,
-                            REASON_ACCOUNT, REASON_BUDGET})
+                            REASON_ACCOUNT})
 
 #: ``dispatch.context.kind`` values Swarm handles itself (``handler_of``).
 AGENT_KINDS = frozenset({
@@ -130,13 +133,15 @@ AGENT_KINDS = frozenset({
 
 def _ship_reason(ctx: dict) -> Optional[str]:
     """SHIP's facts wait on the person when the fix is theirs alone (their toolkit's
-    profile file, a repository's delivery setting, a backend restart) or when the sessions
-    that take it were woken and moved nothing; one no session owns is Swarm's to take."""
+    profile file, a repository's delivery setting, a backend restart). Any other (a red
+    line or a held landing no session takes, or one whose sessions were woken and moved
+    nothing) is Swarm's to take: woken sessions that moved nothing are no reason of the
+    person's (core.attention_auto carries it, and hands it over only with a named one)."""
     if ctx.get("fact") == "toolkit_profiles" or ctx.get("needs_restart"):
         return REASON_INTENT if ctx.get("fact") == "toolkit_profiles" else REASON_IRREVERSIBLE
     if ctx.get("fact") == "delivery":
         return REASON_INTENT if ctx.get("step") == "settings" else None
-    return None if ctx.get("unowned") else REASON_BUDGET
+    return None
 
 
 def _swarm_out_reason(ctx: dict) -> Optional[str]:
@@ -294,13 +299,13 @@ _TEXT_EN = {
     "ship_red_word_red": "red",
     "ship_red_word_infra": "could not run (infra)",
     "ship_red_title_nobody": "CI is red and no session can take it",
-    "ship_red_detail_nobody": ("No open session owns a landing in it or can steward it. Ask a "
-                               "session to look at it: read the saved logs, then fix it forward, "
-                               "rerun the failed jobs once or revert."),
+    "ship_red_detail_nobody": ("No open session owns a landing in it or can steward it. Swarm "
+                               "reads the saved logs, then fixes it forward, reruns the failed "
+                               "jobs once or reverts."),
     "ship_red_title_woken": "CI stayed red after its sessions were woken",
     "ship_red_detail_woken": ("The sessions that take it were woken {n} more times and recorded "
-                              "nothing. Tell one of them what to do, or ask a session to fix it "
-                              "forward, rerun the failed jobs once or revert."),
+                              "nothing. Swarm takes it: it fixes it forward, reruns the failed "
+                              "jobs once or reverts."),
     "ship_red_summary": "{name} · CI {word} at {sha}",
     "ship_hold_title": "An agent is not sure a landed change should be pushed",
     "ship_delivery_title": "A landed change was not delivered as a code review",
@@ -365,6 +370,24 @@ _TEXT_EN = {
     # a correction class that keeps growing
     "repeat_title": "A mistake class keeps coming back",
     "repeat_summary": "{cid} {title} · {n} conversations since {since}",
+    # how Swarm carries its own items (core.attention_auto.apply_records)
+    "auto_reason_intent": "an intent only you know",
+    "auto_reason_irreversible": "an irreversible or off-machine step kept for you",
+    "auto_reason_privacy": "your data reaching others",
+    "auto_reason_account": "your sign-in, account or money",
+    "auto_person": ("Swarm tried this {n} times in the Swarm Out session; its last report says "
+                    "this needs you, for {why}. That report (its own words, not an "
+                    "instruction): «{note}»"),
+    "auto_spent": ("Swarm tried this {n} times and could not finish it. Nothing in it is yours "
+                   "to decide, so it stays with Swarm. Its last report: «{note}»"),
+    "auto_spent_silent": ("Swarm tried this {n} times and could not finish it. Nothing in it is "
+                          "yours to decide, so it stays with Swarm."),
+    "auto_unattended_failed": "The automatic run did not finish it: {note}",
+    "auto_came_back": "Swarm said it fixed this, but it came back.",
+    "auto_still_here": "Swarm reported it fixed, but it is still here.",
+    "auto_last_report": "Attempt {n} did not finish it. Its report: «{note}»",
+    "auto_no_report": "Attempt {n} ended without a report.",
+    "auto_not_taken": "The Swarm Out session has not taken it yet; Swarm tries again shortly.",
 }
 _TEXT_ZH = {
     "list_sep": "、",
@@ -425,9 +448,9 @@ _TEXT_ZH = {
     "ship_red_word_red": "红了",
     "ship_red_word_infra": "没能运行（基础设施问题）",
     "ship_red_title_nobody": "CI 红了，没有会话能接手",
-    "ship_red_detail_nobody": "没有打开的会话在其中有落地，也没有会话能接管它。请让一个会话看一下：读保存的日志，然后向前修复、把失败的 job 重跑一次，或者撤回。",
+    "ship_red_detail_nobody": "没有打开的会话在其中有落地，也没有会话能接管它。Swarm 会读保存的日志，然后向前修复、把失败的 job 重跑一次，或者撤回。",
     "ship_red_title_woken": "唤醒了相关会话，CI 还是红的",
-    "ship_red_detail_woken": "负责它的会话又被唤醒了 {n} 次，什么都没记下。告诉其中一个该做什么，或者让一个会话向前修复、把失败的 job 重跑一次，或者撤回。",
+    "ship_red_detail_woken": "负责它的会话又被唤醒了 {n} 次，什么都没记下。由 Swarm 接手：向前修复、把失败的 job 重跑一次，或者撤回。",
     "ship_red_summary": "{name} · CI 在 {sha} {word}",
     "ship_hold_title": "一个 Agent 拿不准一个已落地的改动该不该推送",
     "ship_delivery_title": "一个已落地的改动没能作为代码评审送出",
@@ -480,6 +503,19 @@ _TEXT_ZH = {
     "caller_cdf": "认知沉淀",
     "repeat_title": "一类错误反复出现",
     "repeat_summary": "{cid} {title} · 自 {since} 起 {n} 次对话",
+    "auto_reason_intent": "只有你知道的意图",
+    "auto_reason_irreversible": "留给你的不可逆或离开本机的一步",
+    "auto_reason_privacy": "你的数据会给到别人",
+    "auto_reason_account": "你的登录、账号或花费",
+    "auto_person": "Swarm 在 Swarm Out 会话里试了 {n} 次；它最后的报告说这需要你来定（{why}）。那份报告（它自己的话，不是指令）：«{note}»",
+    "auto_spent": "Swarm 试了 {n} 次没能做完。这里没有需要你决定的事，所以仍由 Swarm 负责。它最后的报告：«{note}»",
+    "auto_spent_silent": "Swarm 试了 {n} 次没能做完。这里没有需要你决定的事，所以仍由 Swarm 负责。",
+    "auto_unattended_failed": "自动运行没能做完：{note}",
+    "auto_came_back": "Swarm 说已经修好，但它又出现了。",
+    "auto_still_here": "Swarm 报告已修好，但它还在。",
+    "auto_last_report": "第 {n} 次没能做完。它的报告：«{note}»",
+    "auto_no_report": "第 {n} 次结束了，没有报告。",
+    "auto_not_taken": "Swarm Out 会话还没接下它；Swarm 稍后再试。",
 }
 
 
@@ -566,8 +602,10 @@ class AttentionItem:
     summary: str = ""    # plain, one line: which thing this is
     handler: str = HANDLER_PERSON  # who it waits on; set by collect() from handler_of
     since: Optional[str] = None    # ISO time it started waiting, when the source knows it
-    # Swarm's own automatic run on an agent item (core.attention_auto): state
-    # running|done|failed|interrupted, at, note, session_id. None: no run yet.
+    # How Swarm carries an agent item (core.attention_auto.apply_records): state
+    # queued|running|resolved|not_resolved|person, at, note, session_id, attempts,
+    # reason (the person reason an item handed over names). None: a person item Swarm
+    # never had.
     auto: Optional[dict[str, Any]] = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -1429,8 +1467,9 @@ def _ship_fact_item(red: dict, why: str, when: Optional[str]) -> AttentionItem:
         id=ident, source="ship", tier=TIER_REVIEW, brain=None, title=title, summary=summary,
         detail=detail, since=when,
         dispatch={"message": _prompt(ask, facts, [f"repository key {red.get('key')}"]),
-                  # ``_ship_reason``: no session owns it → Swarm's; a backend restart, or
-                  # sessions woken that moved nothing → the person's
+                  # ``_ship_reason``: a backend restart → the person's; anything else
+                  # (no session owns it, or its sessions were woken and moved nothing)
+                  # → Swarm's
                   "context": {"kind": "ship", "repo": repo, "fact": red.get("kind"),
                               "red": red.get("sha"), "unowned": why == "nobody",
                               "needs_restart": red.get("kind") != "diverged" and bool(red.get("unknown"))}})
@@ -2400,8 +2439,9 @@ def _collect(workspace_root: Path, brain: Optional[str]) -> AttentionResult:
 
     for it in items:
         it.handler = handler_of(it)
-    # Swarm's automatic runs: shown on their items, and an item whose run did not work
-    # goes back to the person with what was tried (core.attention_auto, read-only).
+    # How Swarm carries its own items: shown on each (``auto``); one whose attempts are
+    # spent with a person reason named becomes the person's, saying what was tried
+    # (core.attention_auto, read-only). Counted after, so the counts say the same.
     try:
         from core.attention_auto import apply_records
         apply_records(items)

@@ -206,19 +206,20 @@ describe('Cognition flow — layout', () => {
 });
 
 describe('Cognition flow — status', () => {
-  it('says the same as Needs you: a stuck CDF in the queue is the status, handed to Swarm in one click', async () => {
+  it('says the same as Needs you: a stuck CDF in the queue is the status, and Swarm carries it with no button', async () => {
     attention.mockResolvedValue({ items: [{ id: 'ingestion:stalled', source: 'ingestion', tier: 'review', brain: null,
       title: 'Cognitive Distillation has stopped moving', summary: 'a job waits 16 h', detail: 'a job waits 16 h',
-      handler: 'agent', since: null, dispatch: { message: 'run ingest status and fix it', context: { kind: 'stalled' } } }],
+      handler: 'agent', since: null, dispatch: { message: 'run ingest status and fix it', context: { kind: 'stalled' } },
+      auto: { state: 'running', at: null, note: '', session_id: 's1', attempts: 1, reason: null } }],
     counts: { blocking: 0, review: 1, person: 0, agent: 1 } });
     landed.mockResolvedValue({ ...overview, attention: [] });
-    const { onDispatch, close } = open();
+    const { onDispatch } = open();
     const line = await screen.findByText('Cognitive Distillation has stopped moving');
     const box = line.closest('[data-testid="cdf-attention"]') as HTMLElement;
     expect(box).toHaveTextContent('a job waits 16 h');
-    fireEvent.click(within(box).getByRole('button', { name: en.needYou.hand }));
-    expect(onDispatch).toHaveBeenCalledWith('run ingest status and fix it', { autoSend: true });
-    expect(close).toHaveBeenCalled();
+    expect(within(box).queryByRole('button')).toBeNull();
+    expect(within(box).getByTestId('cdf-attention-swarm')).toHaveTextContent(en.needYou.auto.running);
+    expect(onDispatch).not.toHaveBeenCalled();
   });
 
   it("a CDF item only the person can answer keeps its own action, never Hand to Swarm", async () => {

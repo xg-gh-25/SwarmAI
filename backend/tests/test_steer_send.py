@@ -127,6 +127,21 @@ async def test_a_busy_send_is_written_into_the_running_turn():
     b.close()
 
 
+@pytest.mark.asyncio
+async def test_a_send_with_steer_off_is_queued_never_written_into_the_turn():
+    """The backend's own sends into the Swarm Out session (core/swarm_hub, steer=False)
+    wait behind the person's running turn: the same busy turn a steer would go into."""
+    b = _Busy("s-steer-off")
+    await b.open_turn()
+    events = await b.send(steer=False)
+    receipt = events[0]
+    assert receipt["type"] == "accepted" and receipt["queued"] is True and not receipt.get("steer")
+    assert b.sdk.written == []
+    r = await b.row()
+    assert "steer" not in (r.get("metadata") or {})
+    b.close()
+
+
 @pytest.mark.parametrize("why,setup", [
     ("busy", lambda u: setattr(u, "_steer_accepting", False)),          # the turn reads no more steers
     ("busy", lambda u: setattr(u._turn_stream, "kind", "injected")),     # a CLI-started turn

@@ -543,7 +543,8 @@ def _ctx_item(**ctx):
 
 @pytest.mark.parametrize("ctx,who", [
     ({"kind": "ship", "red": "abc", "unowned": True}, "agent"),
-    ({"kind": "ship", "red": "abc", "unowned": False}, "person"),          # woken, moved nothing
+    # woken, moved nothing: no reason of the person's; Swarm carries it (attention_auto)
+    ({"kind": "ship", "red": "abc", "unowned": False}, "agent"),
     ({"kind": "ship", "fact": "diverged", "unowned": True}, "agent"),
     ({"kind": "ship", "fact": "scan", "unowned": True, "needs_restart": True}, "person"),
     ({"kind": "ship", "fact": "delivery", "step": "settings"}, "person"),
@@ -704,3 +705,14 @@ def test_swarms_run_work_never_holds_the_persons_run_question(monkeypatch):
     items = aa._collect_run_work()
     assert sorted(it.dispatch["context"]["run_id"] for it in items) == ["r_drop", "r_idle", "r_stop", "r_wt"]
     assert all(aa.handler_of(it) == aa.HANDLER_AGENT for it in items)
+
+
+def test_the_person_reasons_are_the_four_and_no_spent_budget():
+    """Only an intent, an irreversible step, their data reaching others or their account
+    waits on the person; Swarm's attempts being spent is none of them."""
+    assert aa.PERSON_REASONS == {"intent", "irreversible", "privacy", "account"}
+    assert not hasattr(aa, "REASON_BUDGET")
+    for rule in aa.PERSON_KINDS.values():
+        if not callable(rule):
+            assert rule in aa.PERSON_REASONS
+

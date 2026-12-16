@@ -713,6 +713,38 @@ class CardBody(BaseModel):
     request_id: str = Field(min_length=1, max_length=128)
 
 
+class HubAdoptBody(BaseModel):
+    session_id: str = Field(min_length=1, max_length=80)
+
+
+@router.get("/hub")
+async def hub_get(request: Request) -> dict[str, Any]:
+    """The Swarm Out session the backend started while the Swarm Out tab had none, not yet
+    shown in it (core/swarm_hub.pending), else ``session_id`` null. The tab, when it has no
+    session, adopts it with ``POST /hub/adopt``. The person's only, like the adoption (403
+    for an agent, a job or a channel session)."""
+    _require_desktop()
+    caller_identity.require_person(caller_identity.of_request(request), "reading the Swarm Out hub")
+    import asyncio
+    from core import swarm_hub
+    return {"session_id": await asyncio.to_thread(swarm_hub.pending)}
+
+
+@router.post("/hub/adopt")
+async def hub_adopt(body: HubAdoptBody, request: Request) -> dict[str, Any]:
+    """The Swarm Out tab takes the session the backend started (core/swarm_hub.adopt): it is
+    shown from now on, so a later New session makes the backend start a fresh one. The
+    person's only (403 for any other caller); 409 when it is not the session waiting to be
+    shown."""
+    _require_desktop()
+    caller_identity.require_person(caller_identity.of_request(request), "adopting the Swarm Out session")
+    import asyncio
+    from core import swarm_hub
+    if not await asyncio.to_thread(swarm_hub.adopt, body.session_id):
+        raise HTTPException(status_code=409, detail="that is not the session waiting for the Swarm Out tab")
+    return {"adopted": True, "session_id": body.session_id}
+
+
 @router.post("/runs/{dispatch_id}/card")
 async def wait_card(dispatch_id: str, body: CardBody) -> dict[str, Any]:
     """The AskUserQuestion input that asks the person one of the run's waits in the

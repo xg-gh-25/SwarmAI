@@ -39,6 +39,7 @@ def auto(tmp_path, monkeypatch):
     monkeypatch.setattr(aa, "_current", None)
     monkeypatch.setattr(aa, "_current_key", None)
     monkeypatch.setattr(aa, "_unsaved", {})
+    monkeypatch.setattr(aa, "_router", lambda: None)   # the attended path is off here
 
     db = tmp_path / "ingestion.db"
     conn = sqlite3.connect(db)
@@ -158,8 +159,8 @@ def test_five_events_of_one_cause_start_one_run(auto, tmp_path, outcome):
     shown = _shown(auto, "poison")
     assert shown.id == LANE
     assert shown.handler == authority.HANDLER_AGENT
-    assert shown.auto["state"] == aa.FAILED
-    assert shown.detail.startswith("Swarm tried this itself")
+    assert shown.auto["state"] == "queued"     # for the Swarm Out session next
+    assert shown.auto["note"].startswith("The automatic run did not finish it")
 
 
 def test_a_unit_that_got_through_releases_the_record(auto, tmp_path):

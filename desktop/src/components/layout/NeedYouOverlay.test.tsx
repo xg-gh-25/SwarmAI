@@ -11,7 +11,7 @@
  *   a card that opens the Swarm Out tab closes the overlay over it.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import en from '../../i18n/locales/en.json';
@@ -40,7 +40,6 @@ vi.mock('../../services/attention', async (orig) => ({
 
 import { NeedYouContent } from './NeedYouOverlay';
 import { setOverlayCtxBridge } from './overlayRegistry';
-import { chatService } from '../../services/chat';
 import { prefetchNav } from './overlayQueries';
 import { OverlayProvider, useOverlay } from '../../contexts/OverlayContext';
 import { OPEN_SETTINGS_EVENT } from '../common/settingsEvents';
@@ -141,20 +140,6 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
     expect(screen.getByTestId('needs-you-missed')).toHaveTextContent(en.needYou.notLanded);
   });
 
-  it('a row of Swarm’s hands its own prompt over; "all" hands every one in one message', async () => {
-    fetchAttention.mockResolvedValue(both);
-    const onDispatch = vi.fn((_p: string, _o: { autoSend: boolean }) => true);
-    render(<NeedYouContent onDispatch={onDispatch} close={() => {}} />, { wrapper: wrap(freshQc()) });
-    fireEvent.click((await screen.findAllByTestId('needs-you-hand'))[1]);
-    expect(onDispatch).toHaveBeenLastCalledWith('learn the digest', { autoSend: true });
-    fireEvent.click(screen.getByTestId('needs-you-hand-all'));
-    const [msg, opts] = onDispatch.mock.calls[onDispatch.mock.calls.length - 1];
-    expect(opts).toEqual({ autoSend: true });
-    expect(msg).toContain('fix the job');
-    expect(msg).toContain('learn the digest');
-    expect(msg).not.toContain('explain the rule');
-  });
-
   it('with nothing for the person: one calm line, no count, and Swarm’s rows still listed', async () => {
     fetchAttention.mockResolvedValue({ items: [AGENT], counts: { blocking: 1, review: 0, person: 0, agent: 1 } });
     render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(freshQc()) });
@@ -164,58 +149,51 @@ describe('NeedYouOverlay — for you, and what Swarm handles itself', () => {
     expect(screen.getByTestId('needs-you-swarm-row')).toHaveTextContent('Evening scan');
   });
 
-  it('a row Swarm started on shows its state and session instead of Hand to Swarm; "all" hands only the rest', async () => {
-    const getSession = vi.spyOn(chatService, 'getSession').mockResolvedValue({ id: 'sess-1' } as never);
-    const resumeSession = vi.fn(() => true);
-    setOverlayCtxBridge({ resumeSession });
-    const running = { ...AGENT, auto: { state: 'running', at: new Date(Date.now() - 5 * 60_000).toISOString(), note: '', sessionId: 'sess-1' } };
-    const done = { ...AGENT2, auto: { state: 'done', at: new Date().toISOString(), note: 'learned 2', sessionId: null } };
-    const fresh = { ...AGENT, id: 'g3', summary: 'Night scan', dispatch: { message: 'fix the night job', context: { kind: 'job' } }, auto: null };
-    fetchAttention.mockResolvedValue({ items: [running, done, fresh], counts: { blocking: 2, review: 1, person: 0, agent: 3 } });
-    const onDispatch = vi.fn((_p: string, _o: { autoSend: boolean }) => true);
-    const close = vi.fn();
-    render(<NeedYouContent onDispatch={onDispatch} close={close} />, { wrapper: wrap(freshQc()) });
-    const states = await screen.findAllByTestId('needs-you-auto');
-    expect(states.map((s) => s.getAttribute('data-state'))).toEqual(['running', 'done']);
-    expect(states[0]).toHaveTextContent(en.needYou.auto.running);
-    expect(states[0]).toHaveTextContent('5');
-    expect(states[1]).toHaveTextContent(en.needYou.auto.done);
-    expect(screen.getAllByTestId('needs-you-hand')).toHaveLength(1);  // only the row with no run
-    fireEvent.click(screen.getByTestId('needs-you-hand-all'));
-    const [msg] = onDispatch.mock.calls[onDispatch.mock.calls.length - 1];
-    expect(msg).toContain('fix the night job');
-    expect(msg).not.toMatch(/fix the job/);
-    expect(msg).not.toContain('learn the digest');
-    // its session opens in a chat tab, then the overlay closes
-    fireEvent.click(screen.getByTestId('needs-you-auto-session'));
-    await waitFor(() => expect(resumeSession).toHaveBeenCalledWith({ id: 'sess-1' }));
-    expect(getSession).toHaveBeenCalledWith('sess-1');
-    expect(close).toHaveBeenCalled();
-    setOverlayCtxBridge({});
-    getSession.mockRestore();
-  });
-
-  it('a run that did not work stays Swarm’s: its row keeps Hand to Swarm and "all" includes it', async () => {
-    const failed = { ...AGENT, id: 'g4', summary: 'Canary', detail: 'Swarm tried this itself and it did not work: needs a file write',
-      dispatch: { message: 'fix the canary job', context: { kind: 'job' } },
-      auto: { state: 'failed', at: new Date().toISOString(), note: 'needs a file write', sessionId: 'sess-3' } };
-    fetchAttention.mockResolvedValue({ items: [failed], counts: { blocking: 1, review: 0, person: 0, agent: 1 } });
-    const onDispatch = vi.fn((_p: string, _o: { autoSend: boolean }) => true);
+  it('Swarm’s rows are read-only: each says its state, none has a button, nothing hands them over', async () => {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    const auto = (state: string, extra: Record<string, unknown> = {}) =>
+      ({ state, at, note: '', sessionId: null, attempts: 0, reason: null, ...extra });
+    const running = { ...AGENT, auto: auto('running', { sessionId: 'sess-1', attempts: 1 }) };
+    const done = { ...AGENT2, auto: auto('resolved', { note: 'learned 2' }) };
+    const queued = { ...AGENT, id: 'g3', summary: 'Night scan', auto: auto('queued', {
+      note: 'Attempt 1 did not finish it. Its report: «the section name is ambiguous»', attempts: 1 }) };
+    const spent = { ...AGENT, id: 'g4', summary: 'Canary', auto: auto('not_resolved', {
+      note: 'Swarm tried this 3 times and could not finish it.', attempts: 3 }) };
+    const none = { ...AGENT, id: 'g5', summary: 'Older backend', auto: null };
+    fetchAttention.mockResolvedValue({ items: [running, done, queued, spent, none],
+      counts: { blocking: 4, review: 1, person: 0, agent: 5 } });
+    const onDispatch = vi.fn(() => true);
     render(<NeedYouContent onDispatch={onDispatch} close={() => {}} />, { wrapper: wrap(freshQc()) });
     expect(await screen.findByTestId('needs-you-calm')).toBeInTheDocument();   // nothing is the person's
-    expect(screen.getAllByTestId('needs-you-hand')).toHaveLength(1);
-    fireEvent.click(screen.getByTestId('needs-you-hand-all'));
-    const [msg] = onDispatch.mock.calls[onDispatch.mock.calls.length - 1];
-    expect(msg).toContain('fix the canary job');
+    const rows = screen.getAllByTestId('needs-you-swarm-row');
+    expect(rows).toHaveLength(5);
+    for (const row of rows) expect(within(row).queryByRole('button')).toBeNull();
+    expect(within(screen.getByTestId('needs-you-swarm')).queryByRole('button')).toBeNull();
+    expect(screen.queryByTestId('needs-you-hand-all')).toBeNull();
+    expect(screen.queryByText(en.needYou.hand)).toBeNull();
+    const states = screen.getAllByTestId('needs-you-auto');
+    expect(states.map((s) => s.getAttribute('data-state'))).toEqual(['running', 'resolved', 'queued', 'not_resolved', 'queued']);
+    expect(states[0]).toHaveTextContent(en.needYou.auto.running);
+    expect(states[0]).toHaveTextContent('5');
+    expect(states[1]).toHaveTextContent(en.needYou.auto.resolved);
+    expect(states[3]).toHaveTextContent(en.needYou.auto.not_resolved);
+    expect(states[3]).toHaveTextContent('3 attempts');
+    expect(rows[2]).toHaveTextContent('the section name is ambiguous');
+    expect(rows[3]).toHaveTextContent('could not finish it');
+    expect(onDispatch).not.toHaveBeenCalled();
   });
 
-  it('an item handed to the person shows what Swarm’s run tried and its session', async () => {
-    const failed = { ...AGENT, handler: 'person', detail: 'Swarm tried this itself and it did not work: the token expired',
-      auto: { state: 'failed', at: new Date().toISOString(), note: 'the token expired', sessionId: 'sess-2' } };
-    fetchAttention.mockResolvedValue({ items: [failed], counts: { blocking: 1, review: 0, person: 1, agent: 0 } });
+  it('an item Swarm handed over after its attempts is the person’s card: its reason, what was tried, its session', async () => {
+    const handed = { ...AGENT, handler: 'person',
+      detail: 'Swarm tried this 3 times in the Swarm Out session and needs you for your sign-in, account or money. '
+        + 'What it needs, in its own words: «the Slack token was revoked»',
+      auto: { state: 'person', at: new Date().toISOString(), note: 'the Slack token was revoked', sessionId: 'sess-2',
+        attempts: 3, reason: 'account' } };
+    fetchAttention.mockResolvedValue({ items: [handed], counts: { blocking: 1, review: 0, person: 1, agent: 0 } });
     render(<NeedYouContent onDispatch={() => true} close={() => {}} />, { wrapper: wrap(freshQc()) });
     const card = await screen.findByTestId('needs-you-card');
-    expect(card).toHaveTextContent('the token expired');
+    expect(card).toHaveTextContent('the Slack token was revoked');
+    expect(screen.getByTestId('needs-you-ask')).toHaveTextContent(en.needYou.reason.account);
     expect(screen.getByTestId('needs-you-auto-session')).toHaveTextContent(en.needYou.auto.session);
     expect(screen.queryByTestId('needs-you-swarm')).toBeNull();
   });

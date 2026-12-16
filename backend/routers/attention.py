@@ -4,6 +4,8 @@ Design: Knowledge/Designs/2026-08-08-unified-need-you-channel-design.md
 
     GET /api/attention            → aggregate all 5 sources, normalized+tiered
     GET /api/attention?brain=<P>  → only that brain's items (governance excluded)
+    POST /api/attention/auto/report → the Swarm Out session's report on an attempt at
+                                      one of Swarm's own items (core.attention_auto)
 
 Single source of truth behind BOTH the frontend needs-you overlay AND agent
 SENSE ("show me / handle Need You"). Read-only, fail-soft (a broken source logs
@@ -18,7 +20,8 @@ from core import executors
 import logging
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from jobs.paths import SWARMWS
 from core import attention_authority
@@ -43,3 +46,26 @@ async def get_attention(brain: Optional[str] = None):
         attention_authority.collect, SWARMWS, brain=brain
     )
     return result.to_dict()
+
+
+class AttemptReport(BaseModel):
+    """What the Swarm Out session says about one attempt at one of Swarm's items."""
+    attempt: str = Field(..., min_length=1, max_length=64)
+    outcome: str = Field(..., max_length=20)
+    reason: Optional[str] = Field(None, max_length=20)
+    note: str = Field("", max_length=4000)
+
+
+@router.post("/auto/report")
+async def report_attempt(body: AttemptReport, request: Request):
+    """Record the outcome of an open attempt (core.attention_auto.report): only the agent
+    session the attempt was sent to may report it (403 for anyone else, the person
+    included: the person decides an item in its card, never by answering for Swarm), and
+    only on that attempt (404 when it is not open). ``needs_person`` names one of the four
+    person reasons (422 otherwise)."""
+    from core import attention_auto, caller_identity
+    status, message = attention_auto.report(caller_identity.of_request(request), body.attempt,
+                                            body.outcome, body.reason, body.note)
+    if status != 200:
+        raise HTTPException(status_code=status, detail=message)
+    return {"status": "recorded"}

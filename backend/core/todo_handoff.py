@@ -11,7 +11,8 @@ reviewed by the person).
 The message is sent from the backend, so no chat tab has to be free or active, and the
 Swarm Out tab shows the turn live through its session subscription. A session that is
 busy queues it (session_router: the SESSION_BUSY path, ``receipt.queued``), and the
-queue sends it when the session is free. It is ``system`` origin: the packet's words
+queue sends it when the session is free; it is never written into the running turn
+(core/swarm_hub ``send_message``, ``steer=False``). It is ``system`` origin: the packet's words
 are the ToDo's, not words the person typed (CDF provenance, routers/chat
 ``_input_origin``).
 
@@ -19,8 +20,6 @@ Public: ``send``, ``conductor_text``, ``client_id``, ``ACCEPT_WAIT_S``, ``HandOf
 """
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import logging
 from typing import Any
 
@@ -29,8 +28,6 @@ logger = logging.getLogger(__name__)
 # how long the sender waits for the router to own the message (sent or queued); the turn
 # itself is read to its end in a task of its own
 ACCEPT_WAIT_S = 20.0
-
-_DRAINS: "set[asyncio.Task]" = set()
 
 
 class HandOffError(RuntimeError):
@@ -69,42 +66,18 @@ def client_id(todo_id: str, version: str) -> str:
 async def send(router: Any, session_id: str, todo_id: str, packet: str, *,
                source_type: str, version: str) -> dict[str, Any]:
     """Send the ToDo's packet into *session_id* as one system message; returns
-    ``{"queued": bool}`` once the router owns it (sent now, or queued behind a busy turn;
-    a retry of the same hand-off is the router's duplicate, see ``client_id``). Raises
-    HandOffError when it does not own it within ACCEPT_WAIT_S: the send may still be
-    taken later, and the person's retry is then that duplicate, not a second copy."""
-    accepted = asyncio.Event()
-    receipt: dict[str, Any] = {}
-    cid = client_id(todo_id, version)
-    text = conductor_text(todo_id, source_type, packet)
-
-    async def drain() -> None:
-        try:
-            # skills and MCPs on: a hand-off may be what spawns the conductor's process,
-            # and the conductor needs s_swarm-out (the prewarm path spawns the same way)
-            gen = router.run_conversation(agent_id="default", user_message=text,
-                                          session_id=session_id, client_id=cid,
-                                          enable_skills=True, enable_mcp=True,
-                                          input_origin="system")
-            async with contextlib.aclosing(gen) as events:
-                async for ev in events:
-                    if isinstance(ev, dict) and ev.get("type") == "accepted" and not accepted.is_set():
-                        receipt.update(ev)
-                        accepted.set()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — reported to the caller as not taken
-            logger.warning("todo_handoff: sending ToDo %s to %s failed (%s)", todo_id[:8],
-                           session_id[:8], type(exc).__name__)
-
-    task = asyncio.create_task(drain(), name=f"todo-handoff-{todo_id[:8]}")
-    _DRAINS.add(task)
-    task.add_done_callback(_DRAINS.discard)
-    got = asyncio.ensure_future(accepted.wait())
+    ``{"queued": bool}`` once the router owns it (sent now, or queued behind a busy turn,
+    never written into it; a retry of the same hand-off is the router's duplicate, see
+    ``client_id``). Raises HandOffError when it does not own it within ACCEPT_WAIT_S: the
+    send may still be taken later, and the person's retry is then that duplicate, not a
+    second copy. The send itself is core/swarm_hub's, shared with Swarm's own Needs You
+    items."""
+    from core import swarm_hub
     try:
-        await asyncio.wait({got, task}, timeout=ACCEPT_WAIT_S, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        got.cancel()
-    if not accepted.is_set():
-        raise HandOffError("the Swarm Out session did not take the ToDo")
+        receipt = await swarm_hub.send_message(router, session_id,
+                                               conductor_text(todo_id, source_type, packet),
+                                               client_id=client_id(todo_id, version),
+                                               label=f"todo-{todo_id[:8]}", wait=ACCEPT_WAIT_S)
+    except swarm_hub.HubSendError as exc:
+        raise HandOffError("the Swarm Out session did not take the ToDo") from exc
     return {"queued": receipt.get("queued") is True}

@@ -2199,18 +2199,26 @@
     "sendNowLabel": "Send now: {{title}}",
     "openSettings": "Open the settings page",
     "mine": "For you",
-    "swarm": "Swarm can handle these itself",
+    "swarm": "Swarm handles these itself",
     "system": "System",
     "hand": "Hand to Swarm",
-    "handAll": "Hand all to Swarm",
     "auto": {
+      "queued": "Next up",
       "running": "Swarm is on it",
-      "done": "Done",
+      "resolved": "Done",
+      "not_resolved": "Not resolved",
+      "person": "Swarm needs you",
+      "attempts_one": "{{count}} attempt",
+      "attempts_other": "{{count}} attempts",
       "session": "Open its session"
     },
+    "reason": {
+      "intent": "Your call",
+      "irreversible": "Approve a step",
+      "privacy": "Your data",
+      "account": "Sign in or account"
+    },
     "handle": "Handle in chat",
-    "handAllPrompt_one": "Handle this yourself, then tell me in two plain lines what you did:\n\n{{items}}",
-    "handAllPrompt_other": "Handle these {{count}} yourself, one after another, then tell me in a few plain lines what you did for each:\n\n{{items}}",
     "ago": {
       "min_one": "{{count}} min",
       "min_other": "{{count}} min",

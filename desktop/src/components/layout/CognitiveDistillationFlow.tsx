@@ -108,8 +108,10 @@ export function CognitiveDistillationFlow({ onDispatch, close, onOpenHealth }: {
 
 /** One status line: the attention queue's CDF items and the flow's anomalies, or a calm one
  *  once both have loaded. An item only the person can answer keeps its own action (open its
- *  page, or handle it in chat), never "Hand to Swarm": the same item says the same thing here
- *  as in the Needs you tab. */
+ *  page, or handle it in chat); one of Swarm's says what Swarm is doing with it and has no
+ *  button (the backend carries it, core/attention_auto): the same item says the same thing
+ *  here as in the Needs you tab. A flow anomaly is a reading, not a queue item: it keeps the
+ *  button that asks Swarm about it. */
 function Status({ overview, ready, onHand, onOpenHealth }: {
   overview?: LandedOverview; ready: boolean; onHand?: (text: string) => void; onOpenHealth?: () => void;
 }) {
@@ -117,13 +119,15 @@ function Status({ overview, ready, onHand, onOpenHealth }: {
   const q = useQuery(overlayQuery.needsYou());
   const queued = (q.data?.items ?? []).filter((it) => it.source === 'ingestion');
   const flow = (overview?.attention ?? []).map((item) => attentionText(t, item));
-  type Line = { key: string; main: string; extra?: string; prompt: string; mine: boolean; open?: { label: string; run: () => void } };
+  type Line = { key: string; main: string; extra?: string; prompt: string; mine: boolean;
+    open?: { label: string; run: () => void }; swarm?: string };
   const lines: Line[] = [
     ...queued.map((it): Line => {
       const opener = it.handler === 'agent' ? null : itemOpener(it);
       return { key: it.id, main: it.title, extra: it.summary && it.summary !== it.title ? it.summary : undefined,
         prompt: needsYouPrompt(it), mine: it.handler !== 'agent',
-        open: opener ? { label: opener.kind === 'settings' ? t('needYou.openSettings') : t('needYou.openSwarmOut'), run: opener.open } : undefined };
+        open: opener ? { label: opener.kind === 'settings' ? t('needYou.openSettings') : t('needYou.openSwarmOut'), run: opener.open } : undefined,
+        swarm: it.handler === 'agent' ? (it.auto?.state && it.auto.state !== 'person' ? it.auto.state : 'queued') : undefined };
     }),
     ...flow.map((line, i): Line => ({ key: `flow-${i}`, main: line.main, extra: line.extra, mine: false,
       prompt: t('cdf.att.prompt', { text: line.prompt }) })),
@@ -148,7 +152,10 @@ function Status({ overview, ready, onHand, onOpenHealth }: {
             <b className="font-semibold">{line.main}</b>
             {line.extra && <span className="text-[var(--color-text-secondary)]"> · {line.extra}</span>}
           </span>
-          {line.open ? (
+          {line.swarm ? (
+            <span className="whitespace-nowrap text-small font-semibold" style={{ color: 'var(--color-zone-cognitive)' }}
+              data-testid="cdf-attention-swarm" data-state={line.swarm}>{t(`needYou.auto.${line.swarm}`)}</span>
+          ) : line.open ? (
             <button type="button" className="btn-sm btn-primary" onClick={line.open.run}>{line.open.label}</button>
           ) : onHand && (line.mine ? (
             <button type="button" className="btn-sm btn-primary" onClick={() => onHand(line.prompt)}>{t('needYou.handle')}</button>

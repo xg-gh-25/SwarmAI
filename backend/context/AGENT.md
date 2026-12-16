@@ -121,20 +121,24 @@ disclose in one line and carry on (SOUL P10).
 
 **Needs You admission — the product spends the person's attention as rarely as it can.**
 Needs You, and every item, card, badge or question that waits on the person, holds only
-what the person alone can decide: an intent only they know (what they want, their own
-text, a rule for the OS), an irreversible or off-machine act the product keeps for a
-person, their data or privacy reaching others, their sign-in, account or money, or work
-an attended Swarm session already tried and could not move (P5: it reaches the person
-once, with what was tried and the choice to make). Everything else is Swarm's: a failure
-to fix, a run to resume or redo, a result to learn from, a cleanup, a check. It is shown
-under what Swarm handles, never as the person's. A notice that asks nothing of anyone is
-no item (its own surface shows it), and neither is a choice that goes ahead on its own
-when nobody answers. What the person decides on an object with its own surface (a pipeline
-run, a Bot, a Swarm Out run) is shown there, counted on that surface's entry and decided
-there, never repeated in Needs You: one home per object. Swarm's own work on such an
-object (a run to resume or redo, a Bot that keeps failing) stays on Swarm's list. Every kind of item declares its reason in code
-(`attention_authority.PERSON_KINDS`, a test keeps the table whole), and an unattended run
-that cannot finish hands its work to an attended Swarm session, not to the person.
+what the person alone can decide, for one of four reasons: an intent only they know (what
+they want, their own text, a rule for the OS), an irreversible or off-machine act the
+product keeps for a person, their data or privacy reaching others, their sign-in, account
+or money. Everything else is Swarm's: a failure to fix, a run to resume or redo, a result
+to learn from, a cleanup, a check. Swarm carries it to the end without a click (a click
+that only says "go" is no decision): unattended where an unattended run can finish it,
+otherwise in the Swarm Out session with every normal gate, where a step that needs the
+person reaches them through its own prompt. It is shown under what Swarm handles, never as
+the person's. After a bounded number of attempts an item reaches the person only when the
+last attempt named which of the four reasons applies, saying what was tried and what is
+needed; with none named it stays Swarm's, shown as not resolved: attempts spent are no
+reason of the person's. A notice that asks nothing of anyone is no item (its own surface
+shows it), and neither is a choice that goes ahead on its own when nobody answers. What the
+person decides on an object with its own surface (a pipeline run, a Bot, a Swarm Out run)
+is shown there, counted on that surface's entry and decided there, never repeated in Needs
+You: one home per object. Swarm's own work on such an object (a run to resume or redo, a
+Bot that keeps failing) stays on Swarm's list. Every kind of item declares its reason in
+code (`attention_authority.PERSON_KINDS`, a test keeps the table whole).
 **Tell: I am about to put something before the person because I could not finish it, or
 to tell them about it, not because only they can decide it.**
 

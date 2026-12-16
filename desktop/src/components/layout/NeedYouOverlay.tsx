@@ -18,11 +18,13 @@
  *     Nothing for the person → one calm line. A pipeline run, a Bot and a Swarm Out run
  *     are never here: each is shown and decided on its own surface, whose nav entry
  *     counts what waits there (Pipelines, Bots, the Swarm Out tab).
- *   - Swarm handles it: what Swarm can carry to done itself (a failing job, a fresh
- *     result, a stuck CDF). The backend starts each one by itself (core/attention_auto):
- *     a row with a run shows its state (on it / done) and a link to its session; a row
- *     with none yet keeps "Hand to Swarm", and one button hands all of those. A run that
- *     did not work comes back as a For-you card saying what was tried.
+ *   - Swarm handles it: what Swarm carries to done itself (a failing job, a fresh
+ *     result, a stuck CDF, a stale ToDo list, ...). The backend carries every one without a
+ *     click (core/attention_auto: unattended where that can finish it, else in the Swarm
+ *     Out session, a bounded number of attempts), so this column is read-only: each row
+ *     says its state (next up, on it, done, not resolved and why) and has no button. An
+ *     item comes to For you only when Swarm's attempts are spent and the last one named a
+ *     reason that is the person's; its card says what was tried and what is needed.
  *   - Under them, Swarm's cognition level (CognitionLevel).
  * The tab's count is the person's count, the same number as the left-nav badge.
  *
@@ -131,8 +133,10 @@ function thingOf(it: AttentionEntry): string {
   return it.summary && it.summary !== it.detail ? it.summary : it.title;
 }
 
-/** What the pill says the item needs of the person, by its kind (else its source). */
+/** What the pill says the item needs of the person: the reason Swarm named when it
+ *  handed the item over, else by its kind (else its source). */
 function askLabel(t: (k: string, o?: Record<string, unknown>) => string, it: AttentionEntry): string {
+  if (it.auto?.state === 'person' && it.auto.reason) return t(`needYou.reason.${it.auto.reason}`);
   const kind = typeof it.dispatch?.context?.kind === 'string' ? it.dispatch.context.kind : it.source;
   return t(`needYou.ask.${kind}`, { defaultValue: t(`needYou.ask.${it.source}`, { defaultValue: t('needYou.ask.default') }) });
 }
@@ -159,13 +163,6 @@ function AttentionQueueContent({ onDispatch, close }: NeedYouContentProps) {
   // anything not explicitly Swarm's waits on the person (the client's own default)
   const mine = items.filter((i) => i.handler !== 'agent');
   const swarm = items.filter((i) => i.handler === 'agent');
-  // what no automatic run is on or has finished: never started, or its unattended run
-  // did not work (it stays Swarm's, for an attended session) — those are handed over by hand
-  const waiting = swarm.filter((i) => !i.auto || (i.auto.state !== 'running' && i.auto.state !== 'done'));
-  const handAll = () => onSend(t('needYou.handAllPrompt', {
-    count: waiting.length,
-    items: waiting.map((it, i) => `${i + 1}. ${needsYouPrompt(it)}`).join('\n\n'),
-  }));
 
   return (
     <div className="space-y-8 py-2" data-testid="needs-you-attention">
@@ -202,12 +199,9 @@ function AttentionQueueContent({ onDispatch, close }: NeedYouContentProps) {
 
       {swarm.length > 0 && (
         <section data-testid="needs-you-swarm">
-          <ZoneLabel count={swarm.length} right={waiting.length > 0 ? (
-            <button type="button" className="btn-sm btn-secondary" style={{ color: 'var(--color-zone-cognitive)' }}
-              onClick={handAll} data-testid="needs-you-hand-all">{t('needYou.handAll')}</button>
-          ) : undefined}>{t('needYou.swarm')}</ZoneLabel>
+          <ZoneLabel count={swarm.length}>{t('needYou.swarm')}</ZoneLabel>
           <div className="flex flex-col divide-y divide-[var(--color-border)]">
-            {swarm.map((it) => <SwarmRow key={it.id} it={it} onSend={onSend} onOpenSession={onOpenSession} />)}
+            {swarm.map((it) => <SwarmRow key={it.id} it={it} />)}
           </div>
         </section>
       )}
@@ -287,15 +281,26 @@ function PersonCard({ it, onFill, onSend, onOpened, onOpenSession }: {
   );
 }
 
-function SwarmRow({ it, onSend, onOpenSession }: {
-  it: AttentionEntry; onSend: (p: string) => void; onOpenSession: (sessionId: string) => void;
-}) {
+/** The colour of a Swarm row's state: on it and next up in the Swarm zone colour, done in
+ *  success, not resolved in warning (plain text, never a chip). */
+const STATE_COLOR: Record<string, string> = {
+  queued: 'var(--color-text-secondary)',
+  running: 'var(--color-zone-cognitive)',
+  resolved: 'var(--color-status-success)',
+  not_resolved: 'var(--color-status-warning)',
+};
+
+/** One of Swarm's items, read-only: what it is, where it comes from, what happened (the
+ *  note, else the source's detail) and its state. No button: Swarm carries it itself. */
+function SwarmRow({ it }: { it: AttentionEntry }) {
   const { t } = useTranslation();
-  const auto = it.auto && (it.auto.state === 'running' || it.auto.state === 'done') ? it.auto : null;
+  const state = it.auto?.state && it.auto.state !== 'person' ? it.auto.state : 'queued';
   const thing = thingOf(it);
-  // the other of title and summary, then the detail when it says something new
+  // the other of title and summary, then what happened (else the detail when it says something new)
   const second = thing === it.title ? (it.summary !== it.title ? it.summary : '') : it.title;
-  const detail = it.detail && it.detail !== thing && it.detail !== second ? it.detail : '';
+  const note = it.auto?.note ?? '';
+  const detail = note || (it.detail && it.detail !== thing && it.detail !== second ? it.detail : '');
+  const when = agoText(t, it.auto?.at ?? null);
   return (
     <div className="grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5" data-testid="needs-you-swarm-row">
       <span aria-hidden className="grid h-[18px] w-[18px] place-items-center rounded-full text-meta"
@@ -306,29 +311,20 @@ function SwarmRow({ it, onSend, onOpenSession }: {
           {second && <span className={MUTED}> · {second}</span>}
         </div>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3"><Meta it={it} />
-          {detail && <span className={`min-w-0 truncate text-small ${MUTED}`}>{detail}</span>}</div>
+          {detail && <span className={`min-w-0 truncate text-small ${MUTED}`} title={detail}
+            data-testid="needs-you-auto-note">{detail}</span>}</div>
       </div>
-      {auto ? (
-        <span className="flex items-center gap-2.5" data-testid="needs-you-auto" data-state={auto.state}>
-          {/* plain coloured text, never a chip: only buttons have a button's shape */}
-          <span className="inline-flex items-center whitespace-nowrap text-small font-semibold"
-            style={{ color: auto.state === 'running' ? 'var(--color-zone-cognitive)' : 'var(--color-status-success)' }}>
-            {auto.state === 'running' && (
-              <span aria-hidden className="so-live mr-1.5 inline-block h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-zone-cognitive)' }} />
-            )}
-            {auto.state === 'running' ? t('needYou.auto.running') : `✓ ${t('needYou.auto.done')}`}
-            {agoText(t, auto.at) && <span className="font-normal"> · {agoText(t, auto.at)}</span>}
-          </span>
-          {auto.sessionId && (
-            <button type="button" className="btn-sm btn-secondary" data-testid="needs-you-auto-session"
-              onClick={() => onOpenSession(auto.sessionId!)}>{t('needYou.auto.session')}</button>
-          )}
-        </span>
-      ) : (
-        <button type="button" className="btn-sm btn-secondary" style={{ color: 'var(--color-zone-cognitive)' }}
-          aria-label={t('needYou.sendNowLabel', { title: thing })}
-          onClick={() => onSend(needsYouPrompt(it))} data-testid="needs-you-hand">{t('needYou.hand')}</button>
-      )}
+      <span className="inline-flex items-center whitespace-nowrap text-small font-semibold" data-testid="needs-you-auto"
+        data-state={state} style={{ color: STATE_COLOR[state] }}>
+        {state === 'running' && (
+          <span aria-hidden className="so-live mr-1.5 inline-block h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-zone-cognitive)' }} />
+        )}
+        {state === 'resolved' ? `✓ ${t('needYou.auto.resolved')}` : t(`needYou.auto.${state}`)}
+        {it.auto && it.auto.attempts > 0 && state !== 'resolved' && (
+          <span className="font-normal"> · {t('needYou.auto.attempts', { count: it.auto.attempts })}</span>
+        )}
+        {when && <span className="font-normal"> · {when}</span>}
+      </span>
     </div>
   );
 }

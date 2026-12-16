@@ -74,6 +74,8 @@ import { classifyWorkLanding, type LandingVerdict } from './chat/landPromptInTab
 import { SWARM_OUT_TAB_ID, hiveTabOf, isHiveTab, isSwarmOutTab, normalChatMax, normalTabs } from './chat/swarmOut';
 import { conductorDraft, handOffTodo } from './chat/todoHandOff';
 import { swarmOutService } from '../services/swarmOut';
+import { isDesktop } from '../services/tauri';
+import { adoptSwarmHub, HUB_POLL_MS } from './chat/swarmHub';
 import { backgroundAgentsStore } from '../stores/backgroundAgentsStore';
 import { reloadRuns } from '../components/swarm-out/runsPoll';
 import type { CloseState } from './chat/closeTabWork';
@@ -232,6 +234,8 @@ export default function ChatPage() {
   // The Swarm Out tab's session before its New session: its runs move to the new session
   // once that has an id (planSwarmOutHandover, in backfillDispatchForTab).
   const swarmOutHandoverRef = useRef<string | null>(null);
+  // the restore from open_tabs.json is over (the Swarm Out tab's hub adoption waits for it)
+  const tabsRestoredRef = useRef(false);
   /** Ref mirror of isExpanded for synchronous reads in handleTabSelect (avoids dep array churn). */
   const isExpandedRef = useRef(isExpanded);
   isExpandedRef.current = isExpanded;
@@ -2001,6 +2005,9 @@ export default function ChatPage() {
           setMessagesReady(true);
         }
       }
+      // the tabs are what they will be: the Swarm Out tab may now take a session the
+      // backend started for it (an adoption before this would make the restore skip)
+      tabsRestoredRef.current = true;
     };
 
     doRestore();
@@ -2266,6 +2273,51 @@ export default function ChatPage() {
     dispatchPendingRef.current = plan.remaining;
   }, []);
   backfillDispatchForTabRef.current = backfillDispatchForTab;
+
+  // ── The Swarm Out tab takes the session the backend started for it (pages/chat/swarmHub,
+  // backend core/swarm_hub): the backend sends Swarm's own Needs You items into the Swarm
+  // Out session, and starts one when the tab has none. While the tab has no session (and
+  // nothing streams or waits in it), it asks every HUB_POLL_MS, claims the waiting session
+  // and binds to it, the same way a resumed session loads (handleResumeSession). Desktop
+  // only: a Hive's web frontend has no Swarm Out routes.
+  const swarmHubLiveRef = useRef({ isStreaming, pendingQuestion });
+  swarmHubLiveRef.current = { isStreaming, pendingQuestion };
+  const bindSwarmHub = useCallback((sid: string) => {
+    updateTabSessionId(SWARM_OUT_TAB_ID, sid);
+    setTabIsNew(SWARM_OUT_TAB_ID, false);
+    if (activeTabIdRef.current === SWARM_OUT_TAB_ID) {
+      setSessionId(sid);
+      setMessages([]);
+      setPendingQuestion(null);
+      void loadSessionMessages(sid);
+    }
+    // the runs a session before it answered for, and a ToDo put into its input, follow it
+    backfillDispatchForTab(SWARM_OUT_TAB_ID, sid);
+  }, [updateTabSessionId, setTabIsNew, activeTabIdRef, setSessionId, setMessages, setPendingQuestion,
+    loadSessionMessages, backfillDispatchForTab]);
+  const bindSwarmHubRef = useRef(bindSwarmHub);
+  bindSwarmHubRef.current = bindSwarmHub;
+  useEffect(() => {
+    if (!isDesktop()) return undefined;
+    const look = () => {
+      if (!tabsRestoredRef.current) return;
+      void adoptSwarmHub({
+        getTab: () => {
+          const tab = tabMapRef.current.get(SWARM_OUT_TAB_ID);
+          if (!tab || activeTabIdRef.current !== SWARM_OUT_TAB_ID) return tab;
+          const live = swarmHubLiveRef.current;   // the active tab's own React state
+          return { ...tab, isStreaming: tab.isStreaming || live.isStreaming,
+            pendingQuestion: tab.pendingQuestion ?? live.pendingQuestion };
+        },
+        hub: () => swarmOutService.hub(),
+        adopt: (sid) => swarmOutService.adoptHub(sid),
+        bind: (sid) => bindSwarmHubRef.current(sid),
+      });
+    };
+    const first = setTimeout(look, 3_000);
+    const timer = setInterval(look, HUB_POLL_MS);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [tabMapRef, activeTabIdRef]);
 
   // Bind the global sessionId to the active tab when a session materializes FOR
   // that tab — and backfill any pending ToDo-dispatch record. UNIFIED GUARD
