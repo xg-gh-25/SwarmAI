@@ -205,6 +205,19 @@ class TestGenericPUTContract:
         assert "totally_unknown_key" not in data
         assert data["aws_region"] == "us-west-2"
 
+    def test_sign_in_keys_are_not_written_here(self, client: TestClient, _isolated_config):
+        """auth_method and deployment_context are written only by the checked
+        POST /api/system/auth-method; a PUT here leaves them as they were."""
+        resp = client.put("/api/settings", json={
+            "aws_region": "us-west-2",
+            "auth_method": "not-a-method",
+            "deployment_context": "anything",
+        })
+        assert resp.status_code == 200
+        assert _isolated_config.get("auth_method") is None
+        assert _isolated_config.get("deployment_context") is None
+        assert resp.json()["aws_region"] == "us-west-2"
+
     def test_secret_keys_silently_discarded(self, client: TestClient):
         """SECRET_KEYS in PUT body are silently discarded."""
         resp = client.put("/api/settings", json={

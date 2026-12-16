@@ -5,7 +5,6 @@
  * connect or change it, check its capabilities, and set how many Hives it runs.
  */
 import api from './api';
-import { settingsService } from './settings';
 import { systemService } from './system';
 
 export type AwsAccountState =
@@ -228,7 +227,6 @@ export const awsAccountService = {
   /** Chat goes through this account's Bedrock again (from a Bedrock API key). */
   async useForChat(account: NonNullable<AwsAccountView['account']>): Promise<AwsAccountView> {
     const method = account.source === 'ada' ? 'ada' : 'sso';
-    await settingsService.updateAPIConfiguration({ auth_method: method });
     await systemService.setAuthMethod(method, account.context ?? undefined);
     return this.get();
   },

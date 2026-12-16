@@ -52,11 +52,15 @@ _ELASTIC_HIVE_KEYS = frozenset({"hive_elastic_standby", "hive_agentcore_image", 
 #: writes, and choose the skills, gates and code host profiles SwarmAI reads.
 _PERSON_ONLY_KEYS = frozenset({"internal_toolkit_dir"})
 
+#: written only by ``POST /api/system/auth-method``, which checks the value and re-derives
+#: the SwarmAI account from it; through this route either would be stored unchecked.
+_SIGN_IN_KEYS = frozenset({"auth_method", "deployment_context"})
+
 
 def writable_keys(defaults: "dict") -> "frozenset[str]":
     """The keys ``PUT /api/settings`` accepts for a given DEFAULT_CONFIG."""
     return (frozenset(defaults.keys()) - SECRET_KEYS - _AWS_ACCOUNT_KEYS - _ELASTIC_HIVE_KEYS
-            - _PERSON_ONLY_KEYS)
+            - _PERSON_ONLY_KEYS - _SIGN_IN_KEYS)
 
 
 WRITABLE_KEYS: frozenset[str] = writable_keys(DEFAULT_CONFIG)

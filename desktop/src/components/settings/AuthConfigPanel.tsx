@@ -115,8 +115,9 @@ export default function AuthConfigPanel({ mode, onVerifySuccess, onVerifyFail }:
           await systemService.persistBearerToken(bearerToken.trim());
           setBearerToken('');  // don't keep the secret in component memory after persist
         }
-        await settingsService.updateAPIConfiguration(configUpdate);
-        // Persist the chosen method + context so error remediation is method-aware.
+        // Only the region goes through PUT /settings; the method and context have their
+        // own checked writer (POST /system/auth-method).
+        await settingsService.updateAPIConfiguration({ aws_region: region });
         await systemService.setAuthMethod(method, context);
         if (onVerifySuccess) onVerifySuccess();
       } else if (onVerifyFail) {
