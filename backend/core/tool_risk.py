@@ -80,11 +80,6 @@ _MCP_EXTERNAL_VERBS = frozenset(
 # create_account_summary, sift_insights_create must not prompt.)
 _MCP_LOCAL_WRITE_VERBS = frozenset({"draft", "create", "add", "set", "save"})
 
-# A user-local override resolver: tool name -> RiskClass (or None to defer). Reserved
-# for a future Phase-2 relax path (mirrors openworker's RiskOverrides); always None
-# today — kept in the signature so callers/tests are stable.
-RiskOverrides = Any
-
 
 def _mcp_tokens(tool_name: str) -> Optional[list[str]]:
     """For an `mcp__Server__tool_name` name, return the lowercased underscore-delimited
@@ -240,8 +235,3 @@ def is_unknown_mcp(tool_name: str) -> bool:
         return False
     t = set(tokens)
     return not (t & _MCP_READ_VERBS or t & _MCP_LOCAL_WRITE_VERBS or t & _MCP_EXTERNAL_VERBS)
-
-
-def is_external(tool_name: str, metadata: Any = None) -> bool:
-    """Convenience: True iff the tool has an off-machine side effect (approval-gated)."""
-    return classify(tool_name, metadata) is RiskClass.EXTERNAL
