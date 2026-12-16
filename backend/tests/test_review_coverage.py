@@ -67,8 +67,8 @@ def _answer(expert, rnd, lines, read, calls, cap=None):
 
 def _ctx(events):
     # RV-6 reads only the events; the chain itself is checked by make_context elsewhere
-    return checks.CheckContext("full", "full", None, {}, None, tuple(events), None, {}, {},
-                               {}, frozenset(), frozenset())
+    return checks.CheckContext("full", "full", None, {}, None, tuple(events), None, {},
+                               frozenset(), frozenset())
 
 
 def test_coverage_rows_and_rv6():
