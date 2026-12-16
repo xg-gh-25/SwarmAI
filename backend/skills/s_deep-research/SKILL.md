@@ -3,7 +3,6 @@ name: deep-research
 description: "Thorough multi-source research with citations, analysis, and synthesis.\n  TRIGGER: \"research\", \"deep dive\", \"investigate\", \"find out about\".\n  NOT FOR: github-research\
   \ use cases."
 version: 2.0.0
-produces_artifact: research
 tier: always
 ---
 # Deep Research
@@ -72,18 +71,6 @@ This plan is reviewable — the user can correct it before you spend time search
 
 Note what you found in the plan: `Prior: <file or "none">`. This prevents duplicate research and gives Phase 1 a head start.
 
-**Step 5: Bilingual search planning.** The user is bilingual (EN/CN). Decide search language:
-
-| Condition | Action |
-|-----------|--------|
-| Topic is a Chinese company, person, or product | Search CN first, EN second |
-| Topic is global tech | Search EN first, add CN search if relevant China angle |
-| User asked in Chinese | Include CN searches |
-| `person_org` intent + Chinese name | Search both `张三` and `San Zhang` |
-| `competitive` with CN competitors | Both languages, compare coverage gaps |
-
-Add `Languages: EN` or `Languages: EN+CN` to the plan output.
-
 **Fast-path rule:** If intent is `factual` or `how_to` AND the query is specific enough to search directly (not ambiguous, not multi-faceted), compress Phase 0 to a single inline line and proceed immediately:
 
 ```
@@ -97,11 +84,6 @@ Don't build a full plan block for "How does Raft consensus work?" — just class
 ### Phase 1: Broad Exploration
 
 **Goal:** Map the topic landscape and identify key dimensions before going deep. **Use the search parameters from Phase 0** — don't override them.
-
-**Tavily parameter mapping:** When using Tavily search, pass Phase 0 parameters directly:
-- `search_depth` → Tavily `search_depth` ("basic" or "advanced")
-- `time_range` → Tavily `days` (day=1, week=7, month=30, year=365)
-- `topic` → Tavily `topic` ("general" or "news")
 
 1. Identify 3-5 major dimensions/subtopics of the research question
 2. Run 3-5 broad searches to understand the landscape:
@@ -257,13 +239,3 @@ Use these as Phase 1 templates based on the Phase 0 intent:
 | Conflicting information | Note both sides, assess source credibility, present honestly |
 | Very recent topic (<1 week) | Include exact dates in searches, check social media (Tier 5), note limited sourcing |
 | User wants speed over depth | Do Phase 1 + abbreviated Phase 2, skip Phase 3, note reduced confidence |
-
-## Verification
-
-Before marking this task complete, show evidence for each:
-
-- [ ] **Sources cited with URLs** — every factual claim links to a specific source, with access date noted
-- [ ] **Multi-source validation** — key findings backed by 2+ independent sources; single-source claims flagged
-- [ ] **Findings synthesized** — research document follows the template (Summary, Key Findings, Open Questions, Sources)
-- [ ] **Output saved to Knowledge/** — research file exists at `Knowledge/Notes/YYYY-MM-DD-<topic>.md` (or `Knowledge/Library/` if finalized)
-- [ ] **Phase 4 checklist passed** — all six synthesis-check questions answered affirmatively before writing

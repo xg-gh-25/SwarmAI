@@ -20,13 +20,13 @@ Run ALL data collection in parallel (single bash call where possible) to minimiz
 
 #### CRITICAL: Sandbox Constraints
 
-The Claude SDK sandbox blocks `ps`, `pgrep`, `top`, and all process-listing OS commands ("operation not permitted"). **ALL process inspection must use psutil** via the SwarmAI backend venv. This is a hard constraint — no fallback to OS tools for process data.
+The Claude SDK sandbox blocks `ps`, `pgrep`, `top`, and all process-listing OS commands ("operation not permitted"). **ALL process inspection must use psutil** through SwarmAI's own Python (`"$SWARM_BACKEND_BIN" py`). This is a hard constraint — no fallback to OS tools for process data.
 
 Additionally: if you are executing this skill, the SwarmAI app IS running. You are inside it. Don't report "app not running" when you're the one generating the report.
 
 #### macOS/Linux — Unified Collection via psutil (Single Script)
 
-**IMPORTANT**: Always activate the SwarmAI venv first. System Python does NOT have psutil.
+**IMPORTANT**: Run it with `"$SWARM_BACKEND_BIN" py`. System Python does NOT have psutil.
 
 ```bash
 "$SWARM_BACKEND_BIN" py - << 'PYEOF'
@@ -70,9 +70,6 @@ else:
 def classify(name, cmd):
     cl = cmd.lower()
     nl = name.lower()
-    # Swarm Jobs: match the actual script paths, not "swarm" in system prompts
-    if "services/swarm-jobs" in cl or "/swarm-jobs/scheduler.py" in cl: return "Swarm Jobs (Scheduler)"
-    if "/swarm-jobs/job_manager" in cl: return "Swarm Jobs (Manager)"
     if "kiro" in cl or "kiro" in nl: return "Kiro IDE"
     if "SwarmAI" in cmd or "swarmai" in cl: return "SwarmAI (Tauri)"
     if "google chrome" in nl or ("chrome" in nl and "helper" in nl): return "Chrome"
@@ -115,8 +112,7 @@ for name, info in sorted(apps.items(), key=lambda x: -x[1]["cpu"])[:5]:
 # === SWARM BREAKDOWN ===
 print("=== SWARM_BREAKDOWN ===")
 swarm_labels = ["SwarmAI (Tauri)", "SwarmAI Backend", "Claude CLI",
-                *sorted(l for l in apps if l.startswith("MCP: ")),
-                "Swarm Jobs (Scheduler)", "Swarm Jobs (Manager)"]
+                *sorted(l for l in apps if l.startswith("MCP: "))]
 swarm_total = 0
 for label in swarm_labels:
     if label in apps and apps[label]["rss_mb"] > 1:
@@ -146,56 +142,28 @@ PYEOF
 
 > **NOTE**: psutil's `boot_time()` and `swap_memory()` may throw `PermissionError`/`OSError` in sandbox. Skip them — they're not essential. Focus on `virtual_memory()`, `cpu_percent()`, `getloadavg()`, `disk_usage()`, `sensors_battery()`, and `process_iter()`.
 
-#### SwarmAI Backend API — Dynamic Port Discovery
+#### SwarmAI Backend API
 
-The backend port is **random on every launch** (Tauri uses `portpicker::pick_unused_port()`). Dev mode uses port 8000. **Never hardcode production ports.** Always discover dynamically via psutil socket inspection.
-
-Add the following to the psutil collection script above, **after the ORPHAN_CHECK section**:
+The backend listens on the fixed port 18321 (`./dev.sh` uses 8000). Add the following to the psutil collection script above, **after the ORPHAN_CHECK section**:
 
 ```python
-# === BACKEND API (dynamic port discovery) ===
-def find_swarmai_backend_port():
-    """Find SwarmAI backend port via process name + listening socket.
-    1. 'SwarmAI-Agent*' process = production binary (daemon or subprocess); an older
-       build's binary is named 'python-backend*'
-    2. 'main.py --port' in backend dir = dev.sh mode
-    3. Return first TCP LISTEN port on the matched process
-    """
-    for p in psutil.process_iter(["pid", "name", "cmdline"]):
-        try:
-            info = p.info
-            name = info["name"] or ""
-            cmd = " ".join(info["cmdline"] or [])
-            is_production = name.lower().startswith(("swarmai-agent", "python-backend"))
-            is_dev = ("main.py" in cmd and "--port" in cmd and "backend" in cmd)
-            if is_production or is_dev:
-                for c in p.net_connections(kind="tcp"):
-                    if c.status == "LISTEN":
-                        return {"pid": info["pid"], "port": c.laddr.port,
-                                "mode": "production" if is_production else "dev"}
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
-    return None
-
-backend = find_swarmai_backend_port()
+# === BACKEND API ===
+import urllib.request
 print("=== BACKEND_API ===")
-if backend:
-    import urllib.request
+for port in (18321, 8000):
     try:
-        resp = urllib.request.urlopen(
-            f"http://127.0.0.1:{backend['port']}/health", timeout=2)
-        health = resp.read().decode()
-        print(f"PORT={backend['port']}|PID={backend['pid']}|MODE={backend['mode']}|HEALTH={health}")
-        try:
-            resp2 = urllib.request.urlopen(
-                f"http://127.0.0.1:{backend['port']}/api/system/resources", timeout=2)
-            print(f"RESOURCES={resp2.read().decode()}")
-        except:
-            print("RESOURCES=UNAVAILABLE")
-    except Exception as e:
-        print(f"PORT={backend['port']}|PID={backend['pid']}|MODE={backend['mode']}|HEALTH=UNREACHABLE|ERR={e}")
+        health = urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2).read().decode()
+    except Exception:
+        continue
+    print(f"PORT={port}|HEALTH={health}")
+    try:
+        resp = urllib.request.urlopen(f"http://127.0.0.1:{port}/api/system/resources", timeout=2)
+        print(f"RESOURCES={resp.read().decode()}")
+    except Exception:
+        print("RESOURCES=UNAVAILABLE")
+    break
 else:
-    print("BACKEND_NOT_FOUND")
+    print("BACKEND_UNREACHABLE")
 ```
 
 > **IMPORTANT**: If you are running this skill, the app IS running — you are executing inside it. Never report "SwarmAI not running" when you are the one generating the report. The backend health check is to verify the API layer specifically, not the app itself.
@@ -222,7 +190,7 @@ except Exception:
     print("NOT_INSTALLED")
 ```
 
-> **Validation**: If psutil unavailable (shouldn't happen with venv), fall back to `vm_stat` with `active + wired` formula (NOT free + inactive). See Lessons Learned below.
+> **Validation**: If psutil is unavailable, fall back to `vm_stat` with `active + wired` formula (NOT free + inactive). See Lessons Learned below.
 
 ### Step 1: Format the Full Report
 
@@ -285,7 +253,6 @@ Output a **single structured report** with 4 sections. Use this exact format:
 |-----|--------|------|----------|----------|
 | ddd-refresh | ✅ success | 4 | 0 | 2026-03-23 05:45 |
 | weekly-maintenance | ✅ success | 1 | 0 | 2026-03-22 06:17 |
-| morning-inbox | 🔴 disabled | 0 | 0 | never |
 
 **Scheduler:** in the backend (hourly)
 
@@ -346,7 +313,7 @@ Apply these thresholds to determine status and generate suggestions:
 
 **Data sources (in priority order):**
 1. SwarmAI `/api/system/resources` endpoint (most accurate — has session IDs, states, spawn budget)
-2. psutil `process_iter()` via SwarmAI venv (always works in sandbox — `ps`/`pgrep` do NOT work)
+2. psutil `process_iter()` via `"$SWARM_BACKEND_BIN" py` (always works in sandbox — `ps`/`pgrep` do NOT work)
 3. Never use `ps`, `pgrep`, `top` — they are blocked by Claude SDK sandbox
 
 **What to show:**
@@ -374,7 +341,7 @@ Apply these thresholds to determine status and generate suggestions:
 - If `SWARM_JOBS` output is `NOT_INSTALLED` or `ERROR` → **skip the entire "Swarm Job System" subsection silently**. Don't show an empty table, don't show "not installed". Most users won't have it — the report should look clean without it.
 - Any job with `consecutive_failures >= 3` → 🔴 "Job 'X' keeps failing (N runs in a row)"
 - Any job with `consecutive_failures >= 1` → ⚠️ "Job 'X' failed last run"
-- Agent task jobs (morning-inbox, etc.) spawn a Claude CLI + MCP servers per run (~500MB for ~90s). This is transient — no long-running processes. Flag only if a swarm-jobs process appears stuck (running > 10min).
+- Agent task jobs spawn a Claude CLI + MCP servers per run (~500MB). This is transient — no long-running processes.
 - All jobs healthy → "Job system: ✅ all jobs healthy"
 
 #### Suggestions Rules
@@ -554,19 +521,19 @@ These lessons come from actual production bugs in SwarmAI (March 2026). They are
 
 2. **psutil is the source of truth for memory** — It's cross-platform, battle-tested, and matches Activity Monitor. Don't parse OS-specific tools unless psutil is unavailable.
 
-3. **SwarmAI spawns ~500MB per Claude CLI session** — Each tab costs ~500MB (CLI + MCP children). On a 16GB machine, 2 tabs + backend + MCPs = ~2GB. On 36GB, 4 tabs = ~3GB. **Job system agent_task jobs also spawn a Claude CLI + MCPs (~500MB) but are transient (90-180s max). They won't show in steady-state unless stuck.**
+3. **SwarmAI spawns ~500MB per Claude CLI session** — Each tab costs ~500MB (CLI + MCP children). On a 16GB machine, 2 tabs + backend + MCPs = ~2GB. On 36GB, 4 tabs = ~3GB. **Job system agent_task jobs also spawn a Claude CLI + MCPs (~500MB) but are transient. They won't show in steady-state unless stuck.**
 
 4. **MCP orphans are the silent killer** — When Claude CLI crashes with shared PGID, MCP children (5+ per session) survive as orphans. They accumulate memory and CPU. Always check for PPID=1 processes matching our patterns.
 
-5. **The backend `/api/system/resources` endpoint is the best data source** — It has session IDs, states, spawn budget, and per-process metrics. Always try it first; fall back to `ps` only if backend is down.
+5. **The backend `/api/system/resources` endpoint is the best data source** — It has session IDs, states, spawn budget, and per-process metrics. Always try it first; fall back to psutil only if backend is down.
 
 6. **Memory pressure threshold is 85%, not 80%** — Changed 2026-03-22 after psutil installation. Warning at 75%, critical at 85%.
 
-7. **Claude SDK sandbox blocks `ps`, `pgrep`, `top`** — All process-listing OS commands return "operation not permitted". The ONLY way to inspect processes from inside SwarmAI is `psutil.process_iter()` via the backend venv. This is a hard constraint, not a preference.
+7. **Claude SDK sandbox blocks `ps`, `pgrep`, `top`** — All process-listing OS commands return "operation not permitted". The ONLY way to inspect processes from inside SwarmAI is `psutil.process_iter()` via `"$SWARM_BACKEND_BIN" py`. This is a hard constraint, not a preference.
 
 8. **If you're executing, the app is running** — The agent runs inside SwarmAI. Checking "is the app running?" is tautological. The backend health endpoint (`/health`) verifies the API layer; the Tauri shell is guaranteed alive if you can execute anything at all.
 
-9. **Backend port is random in production, 8000 in dev** — Tauri uses `portpicker::pick_unused_port()` on every launch. `./dev.sh` defaults to 8000. Never hardcode ports — discover dynamically via psutil `process_iter()` + `net_connections()`. The correct health endpoint is `/health` (not `/api/system/health`).
+9. **Backend port is 18321, 8000 in dev** — `./dev.sh` defaults to 8000. The correct health endpoint is `/health` (not `/api/system/health`).
 
 ---
 
@@ -576,9 +543,9 @@ These lessons come from actual production bugs in SwarmAI (March 2026). They are
 
 | Issue | Cause | Fix |
 |-------|-------|-----|
-| psutil not found | System Python doesn't have it | Activate SwarmAI venv first: `source .../backend/.venv/bin/activate` |
+| psutil not found | System Python doesn't have it | Run the script with `"$SWARM_BACKEND_BIN" py` |
 | `ps`/`pgrep` "operation not permitted" | Claude SDK sandbox blocks process listing | Use psutil `process_iter()` instead — always works |
-| Backend API returns connection refused | Backend crashed or not started | Use `find_swarmai_backend_port()` (psutil socket discovery). Port is fixed at 18321. You ARE the app — it's running |
+| Backend API returns connection refused | Backend crashed or not started | Port is fixed at 18321 (8000 under `./dev.sh`). You ARE the app — it's running |
 | psutil `boot_time()` PermissionError | Sandbox blocks `sysctl()` | Skip boot_time — not essential for health report |
 | psutil `swap_memory()` OSError | Sandbox blocks swap inspection | Skip swap — not essential |
 | MCP process names vary | Depends on config | Match `mcp` keyword in cmdline via psutil |
@@ -600,7 +567,7 @@ These lessons come from actual production bugs in SwarmAI (March 2026). They are
 Before presenting the report, verify:
 - [ ] All 4 sections present (Desktop Overview, Worst Offenders, SwarmAI Details + Job System, Suggestions)
 - [ ] RAM percentage matches psutil (or active+wired fallback) — NOT vm_stat inactive
-- [ ] SwarmAI section tried API first, fell back to ps only if unavailable
+- [ ] SwarmAI section tried API first, fell back to psutil only if unavailable
 - [ ] Orphan check included (PPID=1 matching claude/mcp/node/python)
 - [ ] Suggestions are specific and actionable (include PIDs, MB amounts, command to run)
 - [ ] System verdict is one line with emoji status
@@ -611,7 +578,7 @@ Before presenting the report, verify:
 
 | Don't | Do Instead |
 |-------|------------|
-| Show raw vm_stat or /proc/meminfo | Use psutil via SwarmAI venv |
+| Show raw vm_stat or /proc/meminfo | Use psutil via `"$SWARM_BACKEND_BIN" py` |
 | Use `inactive` pages as "available" | Use `active + wired` as "used" |
 | Use `ps`, `pgrep`, `top` for process data | Use psutil `process_iter()` — sandbox blocks OS tools |
 | Report "SwarmAI not running" | You ARE the app. Check backend API, not app existence |

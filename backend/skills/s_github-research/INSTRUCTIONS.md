@@ -58,7 +58,7 @@ Extract and record:
 
 ### Step 3: Round 2 -- Web Discovery
 
-Use WebFetch to search for external intelligence:
+Search the web for external intelligence:
 
 | Search Query Pattern | Purpose |
 |---------------------|---------|

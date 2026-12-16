@@ -1,8 +1,6 @@
 ---
 name: bot-builder
 description: "Build a new Bot in chat as a draft the person enables on the Bots page. TRIGGER: \"build a Bot\", \"建个 Bot\", \"make a Bot that\". NOT FOR: enabling a Bot or accepting its SOP."
-input_type: text
-output_type: text
 tier: lazy
 ---
 # Bot builder

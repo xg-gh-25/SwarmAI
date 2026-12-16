@@ -6,6 +6,3 @@ tier: lazy
 # Feature Map
 
 > This skill loads full instructions on activation. Read INSTRUCTIONS.md before proceeding.
-
-TRIGGER: "write a walk", "check this feature", "replay the features", "reproduce this UI bug",
-DO NOT USE: for unit or integration tests of code (the repo's own runner does that),

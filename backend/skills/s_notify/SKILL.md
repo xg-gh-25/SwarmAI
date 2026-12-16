@@ -8,10 +8,3 @@ python-deps: [httpx, yaml]
 # Multi-Channel Notification
 
 Send notifications to configured channels. Read INSTRUCTIONS.md for full docs.
-
-TRIGGER: "notify", "send notification", "push to feishu", "send to dingtalk",
-         "alert via telegram", "notify channels", "send to slack",
-         "push notification", "send alert"
-DO NOT USE: for Slack DM conversations, calendar events
-  (use outlook-assistant), or Apple Reminders (use apple-reminders).
-s_notify = one-way push to 9 channels

@@ -2,8 +2,8 @@
 
 Manage scheduled background jobs in the Swarm Job System. System jobs are
 defined in product code (`backend/jobs/system_jobs.py`). User jobs live in
-`SwarmWS/Services/swarm-jobs/user-jobs.yaml`. The scheduler runs hourly via
-a single launchd plist (`com.swarmai.scheduler`).
+`SwarmWS/Services/swarm-jobs/user-jobs.yaml`. The scheduler runs hourly inside
+the backend.
 
 ## Tool — REST API (preferred)
 
@@ -25,11 +25,8 @@ credential itself (a write without one is refused): exit 0 on success, 1 with
 ## Tool — CLI (when backend unavailable)
 
 ```bash
-# From the backend directory (auto-detected by the agent):
-cd backend && .venv/bin/python -m jobs.job_manager <command> [options]
+"$SWARM_BACKEND_BIN" py -m jobs.job_manager <command> [options]
 ```
-
-Where `~/.swarm-ai/SwarmWS` = `~/.swarm-ai/SwarmWS`
 
 ## Commands
 
@@ -42,24 +39,23 @@ Returns array of all jobs (system + user) with status, last run, failure count.
 ### Create a user job
 ```bash
 "$SWARM_BACKEND_BIN" py -m jobs.job_manager create --json '{
-  "name": "Morning Inbox Summary",
+  "name": "<short name>",
   "type": "agent_task",
   "schedule": "0 1 * * 1-5",
-  "prompt": "Check my inbox for unread emails from the last 12 hours. Summarize the top 5 by importance.",
+  "prompt": "<what the job does each run>",
   "config": {},
   "safety": {
-    "max_budget_usd": 0.20,
     "timeout_seconds": 180,
-    "allowed_tools": ["mcp__email__<list-tool>", "mcp__email__<read-tool>"]
+    "allowed_tools": ["mcp__<server>__<tool>"]
   }
 }'
 ```
 `allowed_tools` takes the real tool names of the MCP servers the user has connected
-(`mcp__<server>__<tool>`; the Capabilities page lists them). The names above are placeholders.
+(`mcp__<server>__<tool>`; the Capabilities page lists them).
 
 ### Edit a user job
 ```bash
-"$SWARM_BACKEND_BIN" py -m jobs.job_manager edit uj-morning-inbox --json '{
+"$SWARM_BACKEND_BIN" py -m jobs.job_manager edit JOB_ID --json '{
   "schedule": "0 0 * * 1-5",
   "prompt": "Updated prompt here"
 }'
@@ -67,9 +63,9 @@ Returns array of all jobs (system + user) with status, last run, failure count.
 
 ### Pause / Resume / Delete
 ```bash
-"$SWARM_BACKEND_BIN" py -m jobs.job_manager pause uj-morning-inbox
-"$SWARM_BACKEND_BIN" py -m jobs.job_manager resume uj-morning-inbox
-"$SWARM_BACKEND_BIN" py -m jobs.job_manager delete uj-morning-inbox
+"$SWARM_BACKEND_BIN" py -m jobs.job_manager pause JOB_ID
+"$SWARM_BACKEND_BIN" py -m jobs.job_manager resume JOB_ID
+"$SWARM_BACKEND_BIN" py -m jobs.job_manager delete JOB_ID
 ```
 
 ### Show full details
@@ -91,7 +87,7 @@ Returns array of all jobs (system + user) with status, last run, failure count.
 
 | Type | What It Does | Key Config |
 |------|-------------|------------|
-| `agent_task` | Headless Claude CLI with MCP tools | `prompt`, `safety.allowed_tools`, `safety.max_budget_usd` |
+| `agent_task` | Headless Claude CLI with MCP tools | `prompt`, `safety.allowed_tools`, `safety.timeout_seconds` |
 | `script` | Run a shell command or Python script | `config.command` or `config.script` |
 | `maintenance` | Prune caches, clean state | System only (read-only) |
 
@@ -99,7 +95,7 @@ Returns array of all jobs (system + user) with status, last run, failure count.
 
 When a user requests a scheduled job, extract these fields:
 
-1. **name** — Short descriptive name (e.g., "Morning Inbox Summary")
+1. **name** — Short descriptive name
 2. **schedule** — Convert natural language to cron in UTC (see Timezone Conversion). For a
    user at UTC+8:
    - "every morning at 9am" → `"0 1 * * *"` (9:00 UTC+8 = 1:00 UTC)
@@ -128,11 +124,10 @@ Examples for a user at UTC+8:
 
 | User says | allowed_tools |
 |-----------|--------------|
-| "check my email/inbox" | the connected email MCP's list, read and search tools (e.g. `mcp__email__<tool>`) |
 | "send me a Slack message" | `["mcp__slack-mcp__post_message", "mcp__slack-mcp__open_dm_channel"]` |
 | "check my calendar" | the connected calendar MCP's view and search tools |
 | "search the web" | `["WebFetch"]` |
-| "read/write files" | (no restriction needed — CLI has SwarmWS access by default) |
+| "write files" | (a file-writing tool is never given; the job writes through its result or its sandboxed Bash) |
 
 ## Workflow
 
@@ -140,12 +135,8 @@ Examples for a user at UTC+8:
 
 1. Parse user intent into name, schedule, type, prompt, tools
 2. **Validate the cron**: run `validate-cron` first
-3. **Confirm with user** before creating:
-   - Show: name, schedule (in user's local time + UTC), prompt summary, tools, budget
-   - Ask: "Create this job?" (don't auto-create — this is an external action)
-4. On confirmation: run `create --json '{...}'`
-5. Show result: job ID, next run time
-6. Suggest: "Run it now to test?" → `scheduler.py --run-now JOB_ID`
+3. Run `create --json '{...}'`
+4. Report in one line: name, schedule (user's local time), job ID, next run time
 
 ### Listing jobs
 
@@ -156,19 +147,14 @@ Examples for a user at UTC+8:
 ### Editing a job
 
 1. Show current job details first (`show JOB_ID`)
-2. Confirm changes with user
-3. Run `edit JOB_ID --json '{...}'` with only changed fields
+2. Run `edit JOB_ID --json '{...}'` with only changed fields
 
 ## Safety Rules
 
-- **Always confirm** before create/edit/delete — these are external actions
 - System jobs (`weekly-maintenance`, `ddd-refresh`, `loops-health`, ...) are **read-only** from this skill
 - Watched feeds (RSS, Hacker News, GitHub releases/trending, ...) are not jobs: the Inbox pulls them
   (its feed settings, or `feeds:` in `Services/swarm-jobs/config.yaml`)
-- Default budget for agent_task: `$5.00` per run (configurable)
 - Default timeout: `180s` (configurable)
-- Jobs are disabled by default if user says "set up" or "configure" (enable after testing)
-- Suggest `--run-now` after creation so user can validate before the next scheduled run
 
 ## Error Handling
 
@@ -179,6 +165,6 @@ All commands return JSON. Check for `"error"` key in response:
 
 Common errors:
 - Invalid cron expression → show the validation error, help user fix
-- System job modification → explain it's read-only, suggest editing jobs.yaml directly
+- System job modification → explain it's read-only (system jobs are product code)
 - Duplicate job ID → auto-resolved with timestamp suffix
 

@@ -74,21 +74,6 @@ result = send_notification(
    - `result["feishu"]["success"]` → True/False
    - `result["feishu"]["error"]` → error message if failed
 
-## Usage (Jobs / Other Skills)
-
-The module is importable by any Python code in the backend:
-
-```python
-from skills.s_notify.notify import send_notification
-
-# From a scheduled job handler:
-send_notification(
-    message=digest_markdown,
-    title="Daily Signal Digest",
-    channels=["feishu", "telegram"],
-)
-```
-
 ## Message Format Tips
 
 - Use **markdown** — most channels support `**bold**`, `[links](url)`, and lists

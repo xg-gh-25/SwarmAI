@@ -1,8 +1,6 @@
 ---
 name: library
 description: "Mount external folders (code or docs) into the Library so they can be recalled, and search it. TRIGGER: \"mount <path>\", \"add this folder to my library\", \"search my library\", \"挂载\". NOT FOR: single files (Inbox), URLs (s_learn-content), new DDDs."
-input_type: text
-output_type: text
 tier: lazy
 ---
 # Library Skill — mount, search
@@ -33,7 +31,7 @@ All commands operate on the real `library_mounts` registry + the same
 Judge the kind from the directory (code if it carries a repo marker such as `.git`
 or `package.json`, else docs), register it, and index:
 ```bash
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/library.py mount --path ~/Desktop/AI-Native/some-repo --scope SwarmAI
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/library.py mount --path <path> --scope <project>
 ```
 - **code dir** → builds a per-mount symbol graph (index in place), and chunks the
   repository's documentation (`*.md`, `*.mdx`, `*.markdown`, `*.rst`, `*.txt`,
@@ -45,14 +43,14 @@ or `package.json`, else docs), register it, and index:
 
 ### search — see what recall would retrieve
 ```bash
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/library.py search --query "widget scoring" --scope SwarmAI
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/library.py search --query "<words>" --scope <project>
 ```
 Runs the real recall path (library + codeintel domains) — the same thing the
 Browse-tab search box shows.
 
 ### list — show registered mounts + health
 ```bash
-"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/library.py list --scope SwarmAI
+"$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/library.py list --scope <project>
 ```
 
 ## Workflow — "mount <path>"

@@ -31,23 +31,12 @@ Present results as a formatted table:
 
 ### Step 3: Classify Relevance
 
-Tag each repo by relevance to SwarmAI interests:
-
-| Tag | Criteria |
-|-----|----------|
-| **agent** | AI agent, coding agent, agent framework |
-| **memory** | Memory for AI, context management, recall |
-| **voice** | Voice AI, TTS, STT, speech |
-| **devtools** | Developer tools, CLI, IDE extensions |
-| **model** | LLM, model release, training |
-| **infra** | Cloud, deployment, infrastructure |
+Mark the repos that match the person's interests (USER.md).
 
 ### Step 4: Trend Commentary
 
 Add 2-3 bullet observations about patterns:
 - Which ecosystems are surging?
-- Any repos relevant to current SwarmAI work?
-- Competitive signals?
 
 ## Inbox Trend Lane
 

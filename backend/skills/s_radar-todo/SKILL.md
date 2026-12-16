@@ -1,8 +1,6 @@
 ---
 name: radar-todo
 description: "Manage SwarmAI ToDos: add, list, edit, complete, delete; each todo is a self-contained work packet. Also creates todos from action items. TRIGGER: \"add todo\", \"create todo\", \"my todos\", \"加个待办\". NOT FOR: calendar events."
-input_type: text
-output_type: text
 tier: always
 ---
 # ToDo Skill
@@ -180,58 +178,7 @@ dispatched to you; `status <id> handled` is for the person's own word that it is
 "$SWARM_BACKEND_BIN" py {SKILL_DIR}/scripts/todo_db.py delete <todo_id> --hard    # hard delete (remove from DB)
 ```
 
-## CRITICAL: Context Requirements by Source
-
-Every todo's `linked_context` is validated against source-specific required fields.
-Validation warns on missing fields (logged, tagged `_missing_fields`) but **never blocks creation**.
-
-### Universal fields (ALL source types)
-
-| Field | Required | Purpose |
-|-------|----------|---------|
-| `next_step` | **YES** | Concrete first action. Not vague — an actual step the agent executes. |
-| `created_by` | Recommended | Who created: `agent:session_abc`, `user:manual` |
-
-### Email todos (source_type=`email`)
-
-Created by the agent when an email turns into work that will not be done this turn
-(the person's messages are triaged in the Inbox; a ToDo is the deferred work, with its
-email context).
-
-| Field | Required | Example |
-|-------|----------|---------|
-| `email_subject` | **YES** | `"Quarterly report due Friday"` |
-| `email_from` | **YES** | `"no-reply@example.com"` |
-| `email_date` | **YES** | `"2026-03-30T08:15:00Z"` |
-| `email_snippet` | **YES** | First 200 chars of email body |
-| `suggested_action` | **YES** | `reply` / `forward` / `delegate` / `read` |
-| `email_message_id` | Optional | For re-fetching via the email MCP |
-| `email_thread_id` | Optional | For thread context |
-
-### Slack todos (source_type=`slack`)
-
-| Field | Required | Example |
-|-------|----------|---------|
-| `channel_name` | **YES** | `"#general"` |
-| `sender` | **YES** | `"alice"` |
-| `message_snippet` | **YES** | First 500 chars of message |
-| `thread_url` | **YES** | Slack permalink |
-| `channel_id` | Optional | For API lookups |
-| `thread_ts` | Optional | For thread replies |
-
-### User chat todos (source_type=`chat`)
-
-When user says "add a todo for X" during conversation:
-
-| Field | Required | Purpose |
-|-------|----------|---------|
-| `session_id` | **YES** | Current session ID for back-reference |
-| `user_intent` | **YES** | WHY — capture the user's intent and discussion context |
-| `next_step` | **YES** | What the user would do first if they started now |
-| `files` | **Recommended** | Any files mentioned or being worked on |
-| `design_docs` | **Recommended** | Related design docs / specs / material the todo depends on |
-| `commits` | Optional | Related git commits |
-| `acceptance` | Optional | What "done" looks like |
+## Linked context
 
 > **Attach the material.** When a chat todo references a design doc, spec, report,
 > or any document the work depends on, put its workspace-relative path in
@@ -251,21 +198,6 @@ written later from the transcript was mostly work still in progress or already d
 A ToDo you create during a chat, with the user there, is a `chat` ToDo; give it
 `--description` (why, and what triggered it), `--next-step` and `--files`.
 
-### Meeting todos (source_type=`meeting`)
-
-| Field | Required | Example |
-|-------|----------|---------|
-| `meeting_title` | **YES** | `"Sprint Review"` |
-| `meeting_date` | **YES** | `"2026-03-31"` |
-| `attendees` | **YES** | `"Alice, Bob, Carol"` |
-| `action_item` | **YES** | The specific action assigned |
-| `meeting_id` | Optional | Calendar event ID |
-| `notes_url` | Optional | Link to meeting notes |
-
-### Manual todos (source_type=`manual`)
-
-Only `next_step` is required. Everything else is optional.
-
 ## Proactive ToDo Detection
 
 A ToDo has two ways in: the user asks for one in a session, or you, the agent in the
@@ -278,11 +210,8 @@ is the only moment it gets recorded: decide it here, with the rules below.
 Before creating any proactive todo, ask: **"Would the user regret NOT seeing this tomorrow?"**
 If you're not confident the answer is yes → don't create it.
 
-### Hard Limits
+### Announce in chat
 
-- **Max 2 proactive todos per session.** Scarcity forces prioritization. If you can
-  only create 2, you'll pick the ones that actually matter. Todo fatigue kills the
-  entire system — a noisy ToDo list gets ignored.
 - **Always announce in chat.** Never create silently. Show the user what you added:
   ```
   📌 Added to ToDo: "Test SSE disconnect with real network kill" (🔴 high)
@@ -307,8 +236,6 @@ If you're not confident the answer is yes → don't create it.
   `next_step` with a concrete action, it's not ready.
 - **Minor improvements** — "could refactor this function" is not worth a todo slot.
   Note it in the session, move on.
-- **More than 2 per session** — If you've already created 2, the 3rd one isn't
-  important enough. Save it for next session or don't create it.
 
 ### Context Requirements for Proactive Todos
 
@@ -325,30 +252,11 @@ Should have (when applicable):
 - `--acceptance` — measurable definition of done
 - `--blockers` — what's blocking, if anything
 
-## Lifecycle & DB Hygiene
+## Lifecycle
 
-Todos follow a 3-layer cleanup lifecycle (runs during daily maintenance):
-
-| Layer | What | When | Action |
-|-------|------|------|--------|
-| **Soft expire** | pending todos | >30 days old | status → cancelled |
-| **Overdue escalation** | overdue todos | >14 days with no change | status → cancelled |
-| **Archive purge** | handled/cancelled/deleted | >14 days since last update | archive to JSONL → hard DELETE |
-
-**Archive location**: `Knowledge/Archives/todo-archive.jsonl` — each purged todo
-is appended as a JSON line with `_purged_at` timestamp before deletion.
-
-**Config** (in `schemas/todo.py → TODO_LIFECYCLE`):
-```python
-TODO_LIFECYCLE = {
-    "soft_expire_days": 30,
-    "overdue_cancel_days": 14,
-    "purge_retention_days": 14,
-    "archive_before_purge": True,
-}
-```
-
-Active todos (pending, overdue, in_discussion) are **NEVER purged** regardless of age.
+Open ToDos (pending, overdue, in_discussion) are never closed on a timer; a pending or overdue one left
+untouched shows in Needs You. Handled, cancelled and deleted ToDos are appended to
+`Knowledge/Archives/todo-archive.jsonl` and removed from the DB 14 days after their last update.
 
 ## Integration Notes
 
@@ -361,13 +269,3 @@ Active todos (pending, overdue, in_discussion) are **NEVER purged** regardless o
   writes from agent. Single-writer serialization is automatic.
 - **Drag-to-chat**: When user drags a todo into chat, frontend sends the todo ID.
   Agent calls `get <id>` to load the full work packet, then executes.
-
-## Verification
-
-Before marking this task complete, show evidence for each:
-
-- [ ] **Todo ID shown** — the created/updated todo's short ID (8-char prefix) is displayed in the output
-- [ ] **Linked context included** — `next_step` is concrete and actionable; source-specific required fields (files, email_subject, channel_name, etc.) are populated
-- [ ] **Appears in list output** — `todo_db.py list` shows the todo with correct priority, status, and next-step hint
-- [ ] **Announcement in chat** — proactive todos are explicitly announced to the user (never created silently)
-- [ ] **Regret test passed** — for proactive todos, the "would the user regret NOT seeing this tomorrow?" bar is met

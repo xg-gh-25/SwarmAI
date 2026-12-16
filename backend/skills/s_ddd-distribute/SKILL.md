@@ -10,10 +10,10 @@ host (Claude Code, Kiro, a public consumer, ...) can install and use it: an **Op
 plugin** (target `open-plugin`) and/or a package for an internal package manager (e.g. AIM)
 (target `aim-capabilities`).
 
-This skill is a **thin human-in-the-loop wrapper** — all packaging logic lives in
+This skill is a **thin wrapper** — all packaging logic lives in
 `core/ddd_packager.py` and the reach policy in `core/ddd_distribution_policy.py`.
-The skill's job is: read the declaration → confirm the target subset with the human
-→ call the packager → surface warnings and the built path.
+The skill's job is: read the declaration → call the packager → surface warnings and
+the built path.
 
 ## The reach model (READ BEFORE RUNNING)
 
@@ -35,19 +35,18 @@ A DDD declares its own reach in its `aim.json`:
   private install, but the public-publish step is refused until visibility is
   explicitly `external` (a human-gated change).
 
-## Workflow (HITL)
+## Workflow
 
 1. **Locate the DDD** — resolve `<workspace>/Projects/<name>/` (the DDD dir).
 2. **Read the declaration** — call the packager's policy; show the human the
    declared `targets` + `visibility` + any warnings (e.g. an unknown target token).
-3. **Confirm the subset** — ask the human WHICH declared target(s) to emit now, and
-   whether this is an emit-only pass or an external publish. Never propose a target
-   the DDD didn't declare.
-4. **Render** — run `scripts/distribute.py` with the confirmed subset. The packager:
+3. **Render** — run `scripts/distribute.py` with the target(s) the person named, or the
+   full declared set when they named none, and say which you emitted (`--publish` only
+   when they asked for an external publish). The packager:
    emits each target tree, runs the content-safety scan over the EMITTED tree, and
    aborts (fail-closed) on any secret / host-path (any target) or internal-string
    (external publish).
-5. **Return the path(s)** — report the built package dir(s) + any scan warnings +
+4. **Return the path(s)** — report the built package dir(s) + any scan warnings +
    which skills were included (class-B domain) vs excluded (class-A enablement /
    unclassified). With `--with-enablement` the declared native skills (`s_ddd-manager`,
    `s_ddd-persist`) come from SwarmAI's current templates, not from the Brain: relay any
