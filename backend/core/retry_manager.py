@@ -531,10 +531,9 @@ class RetryManager:
                 # Set a global cooldown so OTHER sessions also wait.
                 # Protected by session_unit_mod._spawn_lock to prevent TOCTOU: two sessions
                 # both reading cooldown < now, both spawning, both dying.
-                cooldown_secs = min(
-                    session_unit_mod._OOM_COOLDOWN_BASE * (2 ** (self._parent._consecutive_oom_kills - 1)),
-                    session_unit_mod._OOM_COOLDOWN_CAP,
-                )
+                # The one OOM backoff formula, on the session's consecutive OOMs.
+                cooldown_secs = compute_backoff(
+                    FailureType.OOM, {}, self._parent._consecutive_oom_kills)
                 async with session_unit_mod._spawn_lock:
                     session_unit_mod._oom_cooldown_until = time.monotonic() + cooldown_secs
                 logger.info(
