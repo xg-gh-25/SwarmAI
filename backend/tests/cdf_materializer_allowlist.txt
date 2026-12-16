@@ -126,7 +126,7 @@ hooks/auto_commit_hook.py:WorkspaceAutoCommitHook._cleanup_stale_git_lock  # exe
 hooks/auto_commit_hook.py:WorkspaceAutoCommitHook._smart_commit  # exempt: via jobs.scheduler emit_event_atomic: scheduler state.json event queue
 hooks/context_health_hook.py:ContextHealthHook._check_cache_freshness  # exempt: L1 prompt cache
 hooks/context_health_hook.py:ContextHealthHook._check_git_health  # exempt: stale .git lock
-hooks/context_health_hook.py:ContextHealthHook._deep_check  # exempt: via check_adversarial_health: adversarial health state file; the deep check itself is read-only on governed files
+hooks/context_health_hook.py:ContextHealthHook._deep_check  # exempt: through its helpers (health_findings.json, git lock, retention); the deep check itself is read-only on governed files
 hooks/context_health_hook.py:ContextHealthHook._enforce_retention_policies  # exempt: DailyActivity archival and Archives cleanup (not governed)
 hooks/context_health_hook.py:ContextHealthHook._persist_findings  # exempt: health_findings.json
 hooks/context_health_hook.py:ContextHealthHook._run_session_canary  # exempt: .eval-canary.json

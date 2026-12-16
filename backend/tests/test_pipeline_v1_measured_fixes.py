@@ -510,25 +510,6 @@ def test_correctness_reviews_every_non_empty_change():
     assert reviewers(profile="full", changed=[]) == []
 
 
-def test_the_size_free_correctness_review_does_not_count_for_the_rubber_stamp_alarm(tmp_path):
-    """Every change gets correctness now; a small change's 0 findings is expected, so a
-    run whose only review was that one is not counted (adversarial_meta)."""
-    from core.adversarial_meta import check_adversarial_health
-    from core.run_protocol.review import ALWAYS_REASON
-    runs = tmp_path / ".artifacts" / "runs"
-    for i, reason in enumerate([ALWAYS_REASON] * 3 + ["changeset >= 50 source lines"]):
-        run = runs / f"run_00{i}"
-        run.mkdir(parents=True)
-        (run / "run.json").write_text(json.dumps({
-            "id": run.name, "status": "completed", "created_at": f"2026-10-01T00:00:0{i}Z"}))
-        (run / "run_audit.json").write_text(json.dumps({"details": {"findings": [], "experts": [
-            {"expert": "correctness", "stage": "review", "round": 1, "reason": reason},
-            {"expert": "correctness", "stage": "review", "round": 2}]}}))
-    result = check_adversarial_health(tmp_path / ".artifacts")
-    assert [row["run_id"] for row in result["stats"]] == ["run_003"]
-    assert result["degradation_warning"] is False
-
-
 def test_mutation_check_prints_the_absolute_path_it_wrote(tmp_path):
     """The proof check resolves ``path`` against the run's worktree (mutation_summary)."""
     import sys

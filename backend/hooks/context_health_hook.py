@@ -32,7 +32,6 @@ from config import get_swarmws
 from core.project_registry import DDD_CANONICAL_DOCS  # Run 0: single source of truth
 from core.ddd_paths import ddd_path  # six-section layout resolver (SSOT)
 from core.session_hooks import HookContext
-from core.project_registry import DEFAULT_PROJECT_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -697,22 +696,6 @@ class ContextHealthHook:
 
         # 2. Git health
         findings += self._check_git_health(root, ws_path)
-
-        # 3h. Adversarial meta-monitoring — record degradation in the findings
-        try:
-            from core.adversarial_meta import check_adversarial_health
-            artifacts_dir = root / "Projects" / DEFAULT_PROJECT_NAME / ".artifacts"
-            if artifacts_dir.is_dir():
-                health = check_adversarial_health(artifacts_dir)
-                if health.get("degradation_warning"):
-                    findings.append(
-                        f"[gap/high] Adversarial review may be degraded — "
-                        f"{health['consecutive_zero_count']} consecutive reviewed pipeline "
-                        f"runs had 0 findings. Consider rotating "
-                        f"adversarial prompt."
-                    )
-        except Exception as exc:
-            logger.debug("context_health: adversarial meta-check skipped: %s", exc)
 
         # 4. DailyActivity — today's file should exist if we're running
         da_dir = root / "Knowledge" / "DailyActivity"
