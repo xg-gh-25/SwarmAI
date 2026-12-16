@@ -77,7 +77,9 @@ table holds the session (``attention_authority.session_confirmed``'s rule).
 when gh reruns none of the failed runs, CI on the red sha is read once more and a green
 there closes the red instead of an error),
 ``fixed`` (a landing is the fix; at most ``MAX_FIX_ROUNDS`` per red landing, counted on the
-caller's own landings of the range, the steward's on all of them) and ``reverted``. Each
+caller's own landings of the range, the steward's on all of them; the two counters bound
+an agent's rounds, never the person's: what is still open goes to the person, P5) and
+``reverted``. Each
 refuses (``ShipRefused``) a caller that is neither an owner of a landing in the red's range,
 nor its steward, nor the person.
 
@@ -858,7 +860,8 @@ def _gh_rerun(repo: "str | Path", run_id: int) -> None:
 
 def rerun(red_sha: str, *, session: Optional[str], person: bool, why: Any = None,
           repo: Optional[str] = None) -> dict:
-    """Rerun the failed jobs of a red once (``MAX_RERUNS_PER_RED``); its sha is pending
+    """Rerun the failed jobs of a red once (``MAX_RERUNS_PER_RED``; the person may rerun
+    past it); its sha is pending
     again, so the next pass reads the new result. When gh reruns none of them (a run that
     was rerun outside SHIP and passed has nothing left to retry), CI on the red sha is read
     once more: green there closes the red (``closed`` in the answer) instead of an error."""
@@ -871,7 +874,7 @@ def rerun(red_sha: str, *, session: Optional[str], person: bool, why: Any = None
         if red.get("reader") != GITHUB_ACTIONS:
             raise ShipError("this repository's CI is read by its CI reader command, not GitHub "
                             "Actions: rerun it in that CI")
-        if _reruns_done(path, red) >= MAX_RERUNS_PER_RED:
+        if role != "person" and _reruns_done(path, red) >= MAX_RERUNS_PER_RED:
             raise ShipRefused(f"the failed jobs of {sha[:12]} were rerun once already (at most "
                               f"{MAX_RERUNS_PER_RED} per red run): fix it forward or revert your landing")
         ids = [r["id"] for r in red.get("runs") or () if r.get("failed") and r.get("id")]
@@ -928,7 +931,8 @@ def _green_now(repo: Path, branch: str, sha: str) -> Optional[dict]:
 def fixed(red_sha: str, landing_id: str, *, session: Optional[str], person: bool, why: Any,
           repo: Optional[str] = None) -> dict:
     """Record that *landing_id* (a landing above the red) is its fix: one fix round on each
-    landing it counts on (``_fix_targets``), at most ``MAX_FIX_ROUNDS`` each."""
+    landing it counts on (``_fix_targets``), at most ``MAX_FIX_ROUNDS`` each for an agent
+    (the person records a fix past it)."""
     text = _why(why, required=True)
     with _CMD_LOCK:
         path, _branch, sha, red = _find_red(red_sha, repo)
@@ -944,7 +948,7 @@ def fixed(red_sha: str, landing_id: str, *, session: Optional[str], person: bool
         if any(f.get("landing") == landing_id for f in red.get("fixes") or ()):
             raise ShipError(f"landing {landing_id} is already recorded as a fix of {sha[:12]}")
         targets = _fix_targets(red, role, session)
-        for t in targets:
+        for t in targets if role != "person" else ():
             if ship_ledger.count(path, t["id"], "fix", 0) >= MAX_FIX_ROUNDS:
                 raise ShipRefused(f"landing {t['id']} has had its {MAX_FIX_ROUNDS} fix rounds: revert it "
                                   f"(`swarm_out ship reverted --red {sha[:12]} --commit <sha> --why <w>`)")

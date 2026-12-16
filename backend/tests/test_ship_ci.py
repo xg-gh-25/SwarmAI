@@ -465,6 +465,9 @@ def test_rerun_runs_through_the_seam_once_per_red(w):
     with pytest.raises(ship_ci.ShipRefused, match="rerun once already"):
         ship_ci.rerun(red, session=A, person=False, why="third time lucky")
     assert len(w.reruns) == 1
+    # the counter bounds an agent's rounds, never the person's
+    assert ship_ci.rerun(red, session=None, person=True, why="the person asks")["ok"]
+    assert len(w.reruns) == 2
 
 
 def test_rerun_seam_is_bounded_gh(w, monkeypatch):
@@ -499,6 +502,8 @@ def test_fix_rounds_are_bounded_per_landing(w):
     lid = next(lg["id"] for lg in w.led()["landings"] if lg["new"] == fix)
     with pytest.raises(ship_ci.ShipRefused, match="revert"):
         ship_ci.fixed(red, lid, session=A, person=False, why="third")
+    # the person records a fix past the agent's rounds
+    assert ship_ci.fixed(red, lid, session=None, person=True, why="the person's fix")["ok"]
     # a landing inside the red range is not its fix
     with pytest.raises(ship_ci.ShipError):
         ship_ci.fixed(red, red_landing, session=A, person=False, why="itself")
