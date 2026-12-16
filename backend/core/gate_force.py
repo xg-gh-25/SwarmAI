@@ -30,7 +30,7 @@ FORCE_ENV = "SWARM_GATE_FORCE"
 
 GROUPS: dict[str, frozenset[str]] = {
     "commit_gate": frozenset({"active_run_commit_gate"}),
-    "expert_gate": frozenset({"expert_type_gate", "expert_budget_gate"}),
+    "expert_gate": frozenset({"expert_type_gate"}),
 }
 
 

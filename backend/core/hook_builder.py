@@ -444,16 +444,6 @@ async def build_hooks(
             "expert_type_gate", matcher="Agent|Task",
         )
 
-    # ── PreToolUse: a pipeline-expert sub-agent's tool-call cap ──
-    # Inside a `pipeline-expert` sub-agent (agent_type on the hook input), calls past
-    # EXPERT_TOOL_CAP are denied and the expert is told to write its report now. The
-    # prompts' SCOPE BUDGET was prose: the slow tail took 40-72 calls (10-12 min).
-    from core.pipeline_expert_agent import create_expert_budget_gate
-    registry.register(
-        "PreToolUse", create_expert_budget_gate(),
-        "expert_budget_gate", matcher="Read|Grep|Glob|Bash",
-    )
-
     # ── PreToolUse: bash-syntax guard (Bash-scoped) ──────────
     # Run `bash -n` (parse-only, no execution) before each command. A
     # syntactically incomplete command (unterminated quote/backtick, unclosed

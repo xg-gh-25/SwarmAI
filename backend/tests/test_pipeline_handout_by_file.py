@@ -382,4 +382,4 @@ def test_the_recorded_answer_carries_the_transcript_coverage(tmp_path):
     assert _stop(tmp_path, store, spawn, t)
     answer = next(r for r in store.read_events() if r["kind"] == "answer")
     assert answer["payload"]["coverage"] == {"prompt_lines": lines, "prompt_lines_read": 1,
-                                             "tool_calls": 2, "cap": 24}
+                                             "tool_calls": 2}

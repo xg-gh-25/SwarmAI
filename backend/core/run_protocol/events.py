@@ -143,8 +143,9 @@ EVENT_SPECS: dict[str, EventSpec] = {
                      # host: a host hook read it from the expert; relayed: the agent gave it
                      "source": str,
                      # what the expert's transcript shows it read (host answers only):
-                     # prompt_lines / prompt_lines_read / tool_calls / cap (design
-                     # 2026-11-01-pipeline-delivery-friction D2)
+                     # prompt_lines / prompt_lines_read / tool_calls (design
+                     # 2026-11-01-pipeline-delivery-friction D2; older records also
+                     # carry the retired expert call cap, ignored)
                      "coverage": dict}),
     "finding_occ": _spec(("hook", "cli"), ("payload.answer_event_id", "ordinal"),
                          "event_id:canonical", {"answer_event_id": str,

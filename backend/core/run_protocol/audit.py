@@ -1040,8 +1040,7 @@ def render(audit: Mapping[str, Any], *, fmt: str) -> str:
         lines += ["", "## Review coverage (from each expert's transcript)", ""]
         lines += [f"- {_text(row.get('expert'), 40)} · {_text(row.get('stage'), 12)} "
                   f"r{_text(row.get('round'), 4)}: read {int(row.get('read_pct') or 0)}% of its "
-                  f"prompt · {int(row.get('tool_calls') or 0)}/{int(row.get('cap') or 0)} tool calls"
-                  + (" · stopped at the cap" if row.get("budget_hit") else "")
+                  f"prompt · {int(row.get('tool_calls') or 0)} tool calls"
                   for row in coverage[:30]]
     lines += ["", "Full machine-readable audit is stored with this run."]
     if details.get("ddd_stale_since"):

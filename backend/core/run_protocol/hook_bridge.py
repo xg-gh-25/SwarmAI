@@ -474,10 +474,9 @@ def _evidence(store: AuditStore, handout: Mapping[str, Any],
 def coverage(store: AuditStore, handout: Mapping[str, Any],
              evidence: "Mapping[str, Any] | None") -> "dict[str, int] | None":
     """What the expert covered, from its transcript (design 2026-11-01-pipeline-delivery-
-    friction D2): the prompt file's lines, how many distinct ones its Reads returned, its
-    tool calls and the cap it had. Deterministic facts, never the expert's own words.
+    friction D2): the prompt file's lines, how many distinct ones its Reads returned and
+    its tool calls. Deterministic facts, never the expert's own words.
     None for a handout without a prompt file or an unreadable one."""
-    from core.pipeline_expert_agent import expert_cap
     prompt_file = _prompt_file(store, handout["payload"])
     if evidence is None or prompt_file is None:
         return None
@@ -488,8 +487,7 @@ def coverage(store: AuditStore, handout: Mapping[str, Any],
     lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
     return {"prompt_lines": lines,
             "prompt_lines_read": min(int(evidence.get("prompt_lines_read") or 0), lines),
-            "tool_calls": int(evidence.get("tool_calls") or 0),
-            "cap": expert_cap(prompt_file)}
+            "tool_calls": int(evidence.get("tool_calls") or 0)}
 
 
 def _refusal(store: AuditStore, handout: Mapping[str, Any],

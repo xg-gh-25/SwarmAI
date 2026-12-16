@@ -40,7 +40,7 @@ GATE_CLASS = {
     "disk_scan_guard": SESSION,
     "run_owner_gate": RUN, "run_owner_gate_approved": RUN, "run_amend_gate": RUN,
     "active_run_commit_gate": RUN, "audit_marker_write_gate": RUN,
-    "expert_type_gate": RUN, "expert_budget_gate": RUN, "worktree_write_gate": RUN,
+    "expert_type_gate": RUN, "worktree_write_gate": RUN,
     "main_dirty_reporter": RUN, "v1_reflect_trigger": RUN,
     "v1_review_handout_tracker": RUN,
     # a Project Agent session only: the gates of the definition the person confirmed

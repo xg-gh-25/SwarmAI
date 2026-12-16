@@ -511,9 +511,9 @@ def build_prompt(expert_id: str, instructions: str, review_input: str,
 def coverage_rows(events: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Per recorded expert answer that carries ``coverage`` (the transcript facts
     hook_bridge records, design 2026-11-01-pipeline-delivery-friction D2): who, which
-    round, the share of its prompt file its Reads returned, its tool calls and cap, and
-    whether it read the whole prompt within its cap. The one reader for RV-6 and the
-    REPORT; an answer without coverage (relayed, older) is not listed."""
+    round, the share of its prompt file its Reads returned, its tool calls, and whether
+    it read the whole prompt. The one reader for RV-6 and the REPORT; an answer without
+    coverage (relayed, older) is not listed. An older record's ``cap`` is ignored."""
     rows: list[dict[str, Any]] = []
     for event in events:
         payload = event.get("payload") or {}
@@ -522,13 +522,11 @@ def coverage_rows(events: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             continue
         total = int(cov.get("prompt_lines") or 0)
         read = int(cov.get("prompt_lines_read") or 0)
-        calls, cap = int(cov.get("tool_calls") or 0), int(cov.get("cap") or 0)
-        budget_hit = bool(cap) and calls > cap
         rows.append({"expert": str(payload.get("expert_id")), "stage": event.get("stage"),
                      "round": event.get("round"),
                      "read_pct": 100 if total <= 0 else min(100, (100 * read) // total),
-                     "tool_calls": calls, "cap": cap, "budget_hit": budget_hit,
-                     "complete": (total <= 0 or read >= total) and not budget_hit})
+                     "tool_calls": int(cov.get("tool_calls") or 0),
+                     "complete": total <= 0 or read >= total})
     return rows
 
 

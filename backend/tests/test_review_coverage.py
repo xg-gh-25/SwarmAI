@@ -57,11 +57,12 @@ def test_reads_of_other_files_do_not_count(tmp_path):
     assert ev["prompt_lines_read"] == 0 and ev["read_ok"] is False and ev["tool_calls"] == 1
 
 
-def _answer(expert, rnd, lines, read, calls, cap):
+def _answer(expert, rnd, lines, read, calls, cap=None):
+    cov = {"prompt_lines": lines, "prompt_lines_read": read, "tool_calls": calls}
+    if cap is not None:      # an older record still carries its expert's cap
+        cov["cap"] = cap
     return {"kind": "answer", "stage": "review", "round": rnd,
-            "payload": {"expert_id": expert, "coverage": {
-                "prompt_lines": lines, "prompt_lines_read": read,
-                "tool_calls": calls, "cap": cap}}}
+            "payload": {"expert_id": expert, "coverage": cov}}
 
 
 def _ctx(events):
@@ -71,18 +72,18 @@ def _ctx(events):
 
 
 def test_coverage_rows_and_rv6():
-    events = [_answer("correctness", 1, 1000, 460, 30, 25),
-              _answer("security", 1, 1000, 1000, 20, 25),
+    events = [_answer("correctness", 1, 1000, 460, 30),
+              _answer("security", 1, 1000, 1000, 20),
               {"kind": "answer", "stage": "review", "round": 1,
                "payload": {"expert_id": "relayed"}}]          # no coverage: not listed
     rows = review.coverage_rows(events)
-    assert [(r["expert"], r["read_pct"], r["budget_hit"], r["complete"]) for r in rows] == [
-        ("correctness", 46, True, False), ("security", 100, False, True)]
+    assert [(r["expert"], r["read_pct"], r["complete"]) for r in rows] == [
+        ("correctness", 46, False), ("security", 100, True)]
     passed, detail = checks.evaluate("RV-6", _ctx(events))
     assert not passed
-    assert "correctness r1 read 46% of its prompt, stopped at its 25-call cap" in detail
+    assert "correctness r1 read 46% of its prompt" in detail and "cap" not in detail
     assert "security" not in detail
-    ok, _ = checks.evaluate("RV-6", _ctx([_answer("security", 1, 10, 10, 3, 24)]))
+    ok, _ = checks.evaluate("RV-6", _ctx([_answer("security", 1, 10, 10, 3)]))
     assert ok
 
 
@@ -94,7 +95,7 @@ def test_rv6_is_audit_only():
 
 def test_report_lists_coverage_rows_and_quality_names_the_short_review():
     from core.run_protocol import audit
-    answer = {**_answer("correctness", 1, 1000, 460, 30, 25), "at": "2026-11-01T00:00:10+00:00"}
+    answer = {**_answer("correctness", 1, 1000, 460, 30), "at": "2026-11-01T00:00:10+00:00"}
     events = [{"kind": "run_create", "at": "2026-11-01T00:00:00+00:00", "payload": {}}, answer,
               {"kind": "land", "at": "2026-11-01T00:00:30+00:00", "payload": {}}]
     detail = checks.evaluate("RV-6", _ctx(events))[1]
@@ -107,14 +108,16 @@ def test_report_lists_coverage_rows_and_quality_names_the_short_review():
     quality = next(line for line in text.splitlines() if line.startswith("| Quality |"))
     assert quality.startswith("| Quality | WARN |") and "correctness r1 read 46%" in quality
     assert "## Review coverage" in text
-    assert "correctness · review r1: read 46% of its prompt · 30/25 tool calls · stopped at the cap" in text
+    assert "correctness · review r1: read 46% of its prompt · 30 tool calls" in text
+    assert "stopped at the cap" not in text
 
 
-def test_a_whole_read_that_hit_the_cap_is_still_short():
+def test_an_older_record_s_cap_is_ignored():
+    """An answer recorded while the expert call cap existed still carries ``cap``: a whole
+    read past it is complete (readers ignore the old key)."""
     rows = review.coverage_rows([_answer("security", 1, 100, 100, 30, 25)])
-    assert rows[0]["read_pct"] == 100 and rows[0]["budget_hit"] and not rows[0]["complete"]
-    passed, detail = checks.evaluate("RV-6", _ctx([_answer("security", 1, 100, 100, 30, 25)]))
-    assert not passed and "stopped at its 25-call cap" in detail
+    assert rows[0]["read_pct"] == 100 and rows[0]["complete"] and "cap" not in rows[0]
+    assert checks.evaluate("RV-6", _ctx([_answer("security", 1, 100, 100, 30, 25)]))[0]
 
 
 def test_the_report_reads_only_the_landing_s_own_lg1():

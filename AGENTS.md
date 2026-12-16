@@ -353,11 +353,9 @@ implementations in `security_hooks.py`). By category:
    v1 status. Only runs with a protected v1 contract exist: the old pipeline (artifact_cli
    run commands, `stage-start`, run.json-only runs) is retired.
 5. **Review-expert scope** (`core/pipeline_expert_agent.py`) — every session defines the
-   `pipeline-expert` sub-agent type (Read/Grep/Glob/Bash only, effort medium, maxTurns
-   backstop). `expert_type_gate` (Agent|Task, app sessions, main thread) denies an
-   `EXPERT-ID:` spawn of any other type; `expert_budget_gate` (Read|Grep|Glob|Bash,
-   inside a pipeline-expert) denies every call past 24 and tells the expert to report
-   now with what it did not reach marked UNCHECKED. Both fail open.
+   `pipeline-expert` sub-agent type (Read/Grep/Glob/Bash only, effort medium, `maxTurns`
+   the one counter of its loop). `expert_type_gate` (Agent|Task, app sessions, main
+   thread) denies an `EXPERT-ID:` spawn of any other type; it fails open.
 6. **Session protection** — `image_read_dedup_guard` (a re-read of an unchanged image).
    This repo's own wording and frontend-style rules are not product hooks: run
    `python scripts/lint_terms.py --staged` before committing here (CI runs it on each push's
