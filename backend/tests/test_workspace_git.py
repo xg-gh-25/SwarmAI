@@ -306,7 +306,7 @@ def test_the_block_is_rewritten_while_the_lock_is_held(repo, monkeypatch):
     real = workspace_git._update_block
     seen = []
 
-    def check(exclude, *args):
+    def check(exclude, *args, **kwargs):
         with open(os.path.join(os.path.dirname(exclude), workspace_git._LOCK_NAME), "w") as other:
             try:
                 flock_exclusive_nb(other)
@@ -315,9 +315,60 @@ def test_the_block_is_rewritten_while_the_lock_is_held(repo, monkeypatch):
             else:
                 seen.append("free")
                 flock_unlock(other)
-        return real(exclude, *args)
+        return real(exclude, *args, **kwargs)
 
     monkeypatch.setattr(workspace_git, "_update_block", check)
     _big(repo / "clip.mp4", 21)
     assert exclude_large_new(repo)
-    assert seen == ["held"]
+    assert seen == ["held", "held"]                 # the size block, then the pass block
+
+
+# ── many files each under the bound (NEW_PASS_MAX_MB) ───────────────────────
+
+def _clips(repo, n=8, mb=15):
+    """A video's scene clips: n new files of mb MB, each under NEW_FILE_MAX_MB, plus a small
+    document."""
+    for i in range(n):
+        _big(repo / "Works" / "film" / "build" / f"S{i:02d}.mp4", mb)
+    (repo / "Works" / "film" / "notes.md").write_text("notes\n")
+
+
+def test_new_files_over_the_pass_budget_together_keep_the_largest_out(repo, caplog):
+    from core.workspace_git import NEW_PASS_MAX_MB
+    _clips(repo)
+    _big(repo / "Works" / "film" / "build" / "S99.mp4", 5)      # the smallest clip
+    with caplog.at_level(logging.WARNING, logger="core.workspace_git"):
+        got = exclude_large_new(repo)
+    assert got and all(size == 15 * MB for _, size in got)       # the largest go first
+    status = _git(repo, "status", "--porcelain", "-uall").stdout
+    shown = [ln.split()[-1] for ln in status.splitlines()]
+    kept_mb = sum((repo / p).stat().st_size for p in shown) / MB
+    assert kept_mb <= NEW_PASS_MAX_MB and "Works/film/notes.md" in shown
+    assert "Works/film/build/S99.mp4" in shown
+    assert len([r for r in caplog.records if "together" in r.getMessage()]) == len(got)
+
+
+def test_files_kept_out_by_the_pass_budget_stay_out_on_the_next_call(repo):
+    _clips(repo)
+    first = exclude_large_new(repo)
+    lines = _exclude_lines(repo)
+    assert exclude_large_new(repo) == []                          # nothing re-added
+    assert _exclude_lines(repo) == lines and len(lines) == len(first)
+    _git(repo, "add", "-A")
+    assert not {p for p, _ in first} & _tracked(repo)
+
+
+def test_a_pass_budget_line_goes_once_its_file_is_gone(repo):
+    _clips(repo)
+    first = exclude_large_new(repo)
+    gone = repo / first[0][0]
+    gone.unlink()
+    exclude_large_new(repo)
+    assert "/" + first[0][0] not in _exclude_lines(repo)
+    assert len(_exclude_lines(repo)) == len(first) - 1
+
+
+def test_under_the_pass_budget_nothing_is_kept_out(repo):
+    _clips(repo, n=3, mb=15)                                      # 45 MB together
+    assert exclude_large_new(repo) == []
+    assert _exclude_lines(repo) == []

@@ -13,6 +13,13 @@ tracked files are never affected (a tracked file that grows is committed as befo
 file still being written and under the bound when a stage runs is committed then, as
 the design's first-add rule has it), and ``git add -f <path>`` commits an excluded file.
 
+Many files each under that bound can still add up (a video's scene clips and audio stems,
+dozens of 5 to 20 MB files): the new files one stage would add may total at most
+``NEW_PASS_MAX_MB``. Over that, the largest of them go into a second marked block until
+the rest fits, and stay there while the file is there (whatever its size), so the next
+stage does not add them either. Small files, the documents and images a session makes,
+are what stays in.
+
 The lines live in one marked block of ``info/exclude`` (``_BEGIN`` / ``_END``); the
 person's own lines outside it are never changed. Each call keeps a block line only while
 its file is still there and over the bound, so the block stays as long as the large files
@@ -24,7 +31,7 @@ again, and the person's own rule decides. ``git clean -x`` also deletes ignored 
 the dangerous-command gate counts a sibling session's ignored files for it
 (core/security_hooks ``_cleans_ignored``).
 
-Public: ``exclude_large_new``, ``NEW_FILE_MAX_MB``.
+Public: ``exclude_large_new``, ``NEW_FILE_MAX_MB``, ``NEW_PASS_MAX_MB``.
 """
 from __future__ import annotations
 
@@ -39,12 +46,17 @@ logger = logging.getLogger(__name__)
 
 #: A new file above this size never enters the workspace history by itself.
 NEW_FILE_MAX_MB = 20
+#: The new files one stage adds total at most this; the largest over it are excluded.
+NEW_PASS_MAX_MB = 50
 
 _LOCK_NAME = "swarm-exclude.lck"   # beside info/exclude; not git's own ``.lock`` name
 #: the lines of this module's block in info/exclude; nothing outside it is changed
 _BEGIN = (b"# >>> SwarmAI: new files over %d MB, kept out of the workspace history "
           b"(git add -f <path> commits one)" % NEW_FILE_MAX_MB)
 _END = b"# <<< SwarmAI"
+_BEGIN_PASS = (b"# >>> SwarmAI: new files over the %d MB one stage may add, kept out of the "
+               b"workspace history (git add -f <path> commits one)" % NEW_PASS_MAX_MB)
+_END_PASS = b"# <<< SwarmAI pass"
 
 
 def _escape(rel: bytes) -> bytes:
@@ -97,7 +109,7 @@ def exclude_large_new(ws: "str | os.PathLike", *, timeout: float = 10.0) -> list
         logger.warning("workspace_git: large new files not excluded: %s", exc)
         return []
 
-    found = []
+    found, small = [], []
     for rel in raw.split(b"\0"):
         if not rel or rel.endswith(b"/"):     # "dir/": an untracked nested repository
             continue
@@ -107,6 +119,14 @@ def exclude_large_new(ws: "str | os.PathLike", *, timeout: float = 10.0) -> list
             continue                          # gone since the listing
         if stat.S_ISREG(st.st_mode) and st.st_size > limit:
             found.append((rel, st.st_size))
+        elif stat.S_ISREG(st.st_mode):
+            small.append((rel, st.st_size))
+    over_pass, total = [], sum(size for _, size in small)
+    for rel, size in sorted(small, key=lambda x: -x[1]):
+        if total <= NEW_PASS_MAX_MB * 1024 * 1024:
+            break
+        over_pass.append((rel, size))
+        total -= size
 
     excluded = []
     try:
@@ -115,6 +135,8 @@ def exclude_large_new(ws: "str | os.PathLike", *, timeout: float = 10.0) -> list
             flock_exclusive(lock)
             try:
                 excluded = _update_block(exclude, top, found, limit)
+                passed = _update_block(exclude, top, over_pass, None,
+                                       begin=_BEGIN_PASS, end=_END_PASS)
             finally:
                 flock_unlock(lock)
     except OSError as exc:
@@ -124,16 +146,22 @@ def exclude_large_new(ws: "str | os.PathLike", *, timeout: float = 10.0) -> list
         logger.warning("workspace_git: %s (%.1f MB) is over %d MB and new: kept out of the "
                        "workspace history (`git add -f` commits it; the line is in %s)",
                        path, size / 1048576, NEW_FILE_MAX_MB, exclude)
-    return excluded
+    for path, size in passed:
+        logger.warning("workspace_git: %s (%.1f MB) is new and the new files of this stage "
+                       "are over %d MB together: kept out of the workspace history "
+                       "(`git add -f` commits it; the line is in %s)",
+                       path, size / 1048576, NEW_PASS_MAX_MB, exclude)
+    return excluded + passed
 
 
-def _over(top: str, rel: bytes, limit: int) -> "bool | None":
-    """Is *rel* a regular file over *limit* bytes? None when it cannot be read (gone)."""
+def _over(top: str, rel: bytes, limit: "int | None") -> "bool | None":
+    """Is *rel* a regular file over *limit* bytes (any regular file when *limit* is None)?
+    None when it cannot be read (gone)."""
     try:
         st = os.lstat(os.path.join(os.fsencode(top), rel))
     except OSError:
         return None
-    return stat.S_ISREG(st.st_mode) and st.st_size > limit
+    return stat.S_ISREG(st.st_mode) and (limit is None or st.st_size > limit)
 
 
 def _unescape(line: bytes) -> "bytes | None":
@@ -153,11 +181,13 @@ def _unescape(line: bytes) -> "bytes | None":
     return bytes(out)
 
 
-def _update_block(exclude: str, top: str, found: list, limit: int) -> list:
-    """Rewrite this module's block of *exclude* (under the caller's lock): keep each line
-    whose file is still there and over *limit* (or cannot be told back), add a line for
-    each ``(path, size)`` of *found* no line names yet; every other line of the file is kept as it
-    is. Returns ``[(path, size)]`` of the lines added."""
+def _update_block(exclude: str, top: str, found: list, limit: "int | None", *,
+                  begin: bytes = _BEGIN, end: bytes = _END) -> list:
+    """Rewrite one of this module's blocks of *exclude* (under the caller's lock): keep
+    each line whose file is still there and over *limit* (*limit* None: still there), or
+    cannot be told back; add a line for each ``(path, size)`` of *found* no line names
+    yet; every other line of the file is kept as it is. Returns ``[(path, size)]`` of the
+    lines added."""
     try:
         with open(exclude, "rb") as f:
             data = f.read()
@@ -167,9 +197,9 @@ def _update_block(exclude: str, top: str, found: list, limit: int) -> list:
     if lines and lines[-1] == b"":
         lines.pop()
     bare = [ln.rstrip(b"\r") for ln in lines]
-    if _BEGIN in bare:
-        b = bare.index(_BEGIN)
-        e = bare.index(_END, b + 1) if _END in bare[b + 1:] else len(lines)
+    if begin in bare:
+        b = bare.index(begin)
+        e = bare.index(end, b + 1) if end in bare[b + 1:] else len(lines)
         before, block, after = lines[:b], bare[b + 1:e], lines[e + 1:]
     else:
         before, block, after = lines, [], []
@@ -188,7 +218,7 @@ def _update_block(exclude: str, top: str, found: list, limit: int) -> list:
         added.append((os.fsdecode(rel), size))
     if kept == block:
         return added
-    out = before + ([_BEGIN, *kept, _END] if kept else []) + after
+    out = before + ([begin, *kept, end] if kept else []) + after
     tmp = exclude + ".swarm-tmp"
     with open(tmp, "wb") as f:
         f.write(b"\n".join(out) + (b"\n" if out else b""))
