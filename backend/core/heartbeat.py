@@ -276,61 +276,19 @@ def _format_starvation_stacks(frames: dict | None = None) -> str:
         return f"stack capture failed: {exc!r}"
 
 
-# Bound on the battery probe. A low-battery throttled machine makes even tiny
-# subprocesses slow (pgrep took >5s during the 2026-10-21 10:47 freeze), and the
-# probe runs on the writer thread, so it must never delay the heartbeat file long.
-_BATTERY_PROBE_TIMEOUT_S: float = 2.0
-
-
-def _parse_pmset_batt(out: str) -> str:
-    """Turn ``pmset -g batt`` output into e.g. ``Battery Power, 3%, discharging``."""
-    source = ""
-    first = out.splitlines()[0] if out else ""
-    if "'" in first:
-        source = first.split("'")[1]
-    detail = ""
-    for line in out.splitlines()[1:]:
-        if "%" in line and "\t" in line:
-            # "-InternalBattery-0 (id=..)\t98%; charging; 0:16 remaining present: true"
-            fields = [f.strip() for f in line.split("\t", 1)[1].split(";")]
-            detail = ", ".join(f.split(" present:")[0] for f in fields[:2] if f)
-            break
-    if not detail:
-        return f"{source or 'unknown power source'}, no battery"
-    return f"{source or 'unknown power source'}, {detail}"
-
-
-def _battery_status(run=None) -> str:
-    """Power source + battery level for the starvation log. Never raises.
-
-    A starvation that coincides with a nearly empty battery is macOS throttling
-    the process, not a SwarmAI bug (2026-10-21 10:47, 322s at 3%; 10-17 17:49,
-    762s at 7%). Logging this makes that cause visible without cross-reading
-    ``pmset -g log``. ``run`` is injectable for tests (defaults to subprocess.run).
-    """
-    try:
-        if sys.platform == "darwin":
-            import subprocess
-            run = run or subprocess.run
-            try:
-                proc = run(["pmset", "-g", "batt"], capture_output=True, text=True,
-                           timeout=_BATTERY_PROBE_TIMEOUT_S)
-            except subprocess.TimeoutExpired:
-                return f"battery: unknown (pmset took over {_BATTERY_PROBE_TIMEOUT_S:.0f}s)"
-            return f"power: {_parse_pmset_batt(proc.stdout or '')}"
-        if sys.platform.startswith("linux"):
-            for bat in sorted(Path("/sys/class/power_supply").glob("BAT*")):
-                cap = (bat / "capacity").read_text().strip()
-                status = (bat / "status").read_text().strip().lower()
-                return f"power: battery {cap}%, {status}"
-            return "power: no battery"
-        return "power: unknown"
-    except Exception as exc:  # observability must never break
-        return f"power: unknown ({type(exc).__name__})"
+def _power_line(stall: "dict | None") -> str:
+    """The power part of the starvation log, from the stall diagnosis's battery probe
+    (core/stall_diagnosis): a starvation at a nearly empty battery is the OS throttling
+    the process, not a SwarmAI bug (2026-10-21 10:47, 322s at 3%)."""
+    if not stall or stall.get("battery") is None:
+        return "power: no battery reading"
+    state = "discharging" if stall.get("discharging") else "not discharging"
+    return f"power: battery {stall['battery']}%, {state}"
 
 
 # The stall diagnosis is refreshed at most this often while a stall lasts (it runs
-# ps / sysctl / pmset, each capped at 2s, on this writer thread).
+# ps / sysctl / pmset, each capped at 2s, on this writer thread). Its battery reading
+# also goes into the starvation log line.
 _STALL_DIAG_INTERVAL_S: float = 5.0
 _stall_cache: "tuple[float, dict] | None" = None
 
@@ -381,6 +339,9 @@ def _write_heartbeat_once() -> None:
     # The file-write payload below still reports loop_age=999 for the sentinel —
     # the Tauri watchdog's pre-yield "wedged" semantics are deliberately unchanged.
     is_real_starvation = last > 0 and loop_age >= _LOOP_AGE_LOG_THRESHOLD_S
+    # WHY the loop is stalled (core/stall_diagnosis.py), for the UI's message and the
+    # log line: computed only while stalled, at most every _STALL_DIAG_INTERVAL_S.
+    stall = _stall_diagnosis(now, is_real_starvation)
     if is_real_starvation:
         rising_edge = not _loop_age_was_over
         _loop_age_was_over = True
@@ -391,7 +352,7 @@ def _write_heartbeat_once() -> None:
                 "the asyncio loop has not scheduled for this long; an on-loop SSE "
                 "heartbeat cannot be emitted while this persists (pid=%d; %s)\n%s",
                 loop_age, _LOOP_AGE_LOG_THRESHOLD_S, os.getpid(),
-                _battery_status(), _format_starvation_stacks(),
+                _power_line(stall), _format_starvation_stacks(),
             )
     else:
         _loop_age_was_over = False
@@ -403,9 +364,6 @@ def _write_heartbeat_once() -> None:
         "ts": time.time(),
         "loop_age": round(loop_age, 3),
     }
-    # WHY the loop is stalled (core/stall_diagnosis.py), for the UI's message:
-    # computed only while stalled, at most every _STALL_DIAG_INTERVAL_S.
-    stall = _stall_diagnosis(now, is_real_starvation)
     if stall is not None:
         payload["stall"] = stall
     tmp = HEARTBEAT_PATH.with_suffix(".tmp")

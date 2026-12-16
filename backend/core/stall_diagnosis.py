@@ -10,7 +10,8 @@ Probes (each bounded, each optional — a failed probe leaves its field out):
 - CPU: 1-minute load average per core, and the busiest processes (``ps``, 2s cap).
 - memory: percent used (psutil) and, on macOS, the kernel's own pressure level
   (``kern.memorystatus_vm_pressure_level``: 1 normal, 2 warn, 4 critical).
-- power: battery percent and whether it is discharging (``pmset -g batt``).
+- power: battery percent and whether it is discharging (``pmset -g batt`` on macOS,
+  ``/sys/class/power_supply/BAT*`` on Linux).
 - the loop thread: the innermost frame in our own code (``busyWith``), or none
   when the loop thread is waiting (then something else has the CPU).
 
@@ -28,12 +29,14 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
 STARVED_CAUSES = frozenset({"low_battery", "memory", "cpu"})
 _PROBE_TIMEOUT_S = 2.0
+_POWER_SUPPLY = Path("/sys/class/power_supply")
 _APP_DIRS = ("core", "routers", "hooks", "jobs", "channels", "database", "skills", "middleware", "utils")
 _APP_FRAME_RE = re.compile(r"(?:^|/)(?:backend/)?((?:%s)/[\w/]+\.py)$" % "|".join(_APP_DIRS))
 
@@ -94,6 +97,14 @@ def _top_processes(limit: int = 3) -> list[dict]:
 
 
 def _battery() -> tuple[Optional[int], Optional[bool]]:
+    if sys.platform.startswith("linux"):
+        try:
+            for bat in sorted(_POWER_SUPPLY.glob("BAT*")):
+                cap = int((bat / "capacity").read_text().strip())
+                return cap, (bat / "status").read_text().strip().lower() == "discharging"
+        except Exception as exc:  # noqa: BLE001 — optional probe
+            logger.debug("stall_diagnosis: probe failed: %s", exc)
+        return None, None
     if sys.platform != "darwin":
         return None, None
     try:

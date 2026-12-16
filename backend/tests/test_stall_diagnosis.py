@@ -59,7 +59,6 @@ def test_heartbeat_writes_the_stall_while_stalled(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(sd, "diagnose", lambda frame, idle: calls.append(1) or {"cause": "cpu", "starved": True, "loadPerCore": 12.9})
     monkeypatch.setattr(hb, "_format_starvation_stacks", lambda *a, **k: "")
-    monkeypatch.setattr(hb, "_battery_status", lambda *a, **k: "")
     monkeypatch.setattr(hb, "_stall_cache", None)
     monkeypatch.setattr(hb, "_loop_thread_id", threading.get_ident())
     t = [1000.0]
@@ -78,3 +77,19 @@ def test_heartbeat_writes_the_stall_while_stalled(tmp_path, monkeypatch):
     hb._write_heartbeat_once()
     assert "stall" not in json.loads((tmp_path / "heartbeat").read_text())
     assert hb._stall_cache is None
+
+
+def test_battery_reads_linux_power_supply(tmp_path, monkeypatch):
+    """The one battery probe also reads Linux (the starvation log line uses it too)."""
+    monkeypatch.setattr(sd.sys, "platform", "linux")
+    monkeypatch.setattr(sd, "_POWER_SUPPLY", tmp_path)
+    assert sd._battery() == (None, None)                      # no battery
+    bat = tmp_path / "BAT0"
+    bat.mkdir()
+    (bat / "capacity").write_text("7\n")
+    (bat / "status").write_text("Discharging\n")
+    assert sd._battery() == (7, True)
+    (bat / "status").write_text("Charging\n")
+    assert sd._battery() == (7, False)
+    (bat / "capacity").write_text("?\n")
+    assert sd._battery() == (None, None)                      # unreadable: left out
