@@ -23,7 +23,8 @@ Rules (design §3, each tested in tests/test_swarm_out_relay.py):
    (a session the Hive no longer lists is idle there).
 6. The hub's own activity writes skip the session (``mark_relayed``).
 7. Starting and stopping are serialized; one upstream task per session; a task that is
-   no longer current publishes nothing; clients are counted, at most MAX_SESSIONS.
+   no longer current publishes nothing; clients are counted. There is no limit on the
+   sessions relayed at once: each open Hive-session tab gets its relay.
 8. Upstream silence past READ_TIMEOUT_S (heartbeats come every 15 s) or an error status
    closes the connection; it reconnects with back-off. A hang guard, not a time limit.
 """
@@ -43,7 +44,6 @@ from core.swarm_out_remote import (
 
 logger = logging.getLogger(__name__)
 
-MAX_SESSIONS = 4
 READ_TIMEOUT_S = 60          # 4 x the Hive's 15 s events heartbeat
 STATE_POLL_S = 15
 BACKOFF_S = (1, 2, 5, 10, 30)
@@ -133,16 +133,12 @@ class RelayManager:
             if relay is not None:
                 relay.clients.add(client_id)
                 return self.state_entry(sid) or {}
-            if len(self._relays) >= MAX_SESSIONS:
-                raise RemoteError(429, "too many Hive sessions are open")
         entry = await read_state(inst, sid)
         async with self._get_lock():
             relay = self._relays.get(sid)
             if relay is not None:            # started by another call meanwhile: join it
                 relay.clients.add(client_id)
                 return self.state_entry(sid) or {}
-            if len(self._relays) >= MAX_SESSIONS:
-                raise RemoteError(429, "too many Hive sessions are open")
             relay = _Relay(sid, inst, entry if entry is not None else _idle(None))
             relay.clients.add(client_id)
             self._relays[sid] = relay

@@ -250,15 +250,15 @@ def test_concurrent_starts_and_two_clients_keep_one_upstream(env):
     asyncio.run(go())
 
 
-def test_too_many_sessions_are_refused(env):
+def test_a_fifth_session_is_relayed_too(env):
+    """No count of relayed sessions: a fifth open Hive-session tab got a 429 the
+    frontend only logged, so the tab stayed empty."""
     async def go():
         m = swarm_out_relay.manager()
-        for i in range(swarm_out_relay.MAX_SESSIONS):
+        for i in range(6):
             env.sessions[f"s{i}"] = dict(STATE)
             await m.acquire(f"s{i}", "w1", INST)
-        with pytest.raises(RemoteError) as e:
-            await m.acquire("s-extra", "w1", INST)
-        assert e.value.status == 429
+        assert len(m._relays) == 6
         await m.stop_all()
     asyncio.run(go())
 
