@@ -50,9 +50,13 @@ GIT_TIMEOUT_S = 60
 
 
 def _git(root: Path, *args: str, stdin: Optional[str] = None) -> Optional[str]:
+    # git prints names as UTF-8 bytes (-z leaves them unquoted); the locale's codec (cp1252 on
+    # Windows) cannot read them: on Windows the reader thread's error left stdout empty and the
+    # build fell back to the walk (CRLF bytes, no commit), so it stamped another identity
     try:
         out = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True,
-                             text=True, timeout=GIT_TIMEOUT_S, env={**os.environ, "LC_ALL": "C"})
+                             text=True, encoding="utf-8", errors="surrogateescape",
+                             timeout=GIT_TIMEOUT_S, env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout if out.returncode == 0 else None

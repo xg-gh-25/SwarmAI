@@ -115,6 +115,28 @@ def test_a_crlf_checkout_has_the_identity_of_the_lf_one(tmp_path):
     assert _write(root, tmp_path / "crlf.json")["id"] == want
 
 
+def test_a_non_utf8_locale_reads_git_s_names(tmp_path):
+    """A builder whose locale is not UTF-8 (Windows cp1252, an ASCII C locale) reads the same
+    names from git: a tracked file with a non-ASCII name must not drop it to the walk, which
+    reads the worktree's bytes (CRLF on Windows) and names no commit."""
+    root = _checkout(tmp_path)
+    (root / "docs").mkdir()
+    (root / "docs" / "没有记忆.md").write_text("doc\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "c2")
+    want = _write(root, tmp_path / "utf8.json")
+    out = tmp_path / "ascii.json"
+    # not -I: it would ignore PYTHONCOERCECLOCALE, and Python would read the C locale as UTF-8
+    r = subprocess.run([sys.executable, "-X", "utf8=0", str(TOOL), "write", str(root), str(out),
+                        "--version", "9.9.9"],
+                       capture_output=True, text=True, timeout=60,
+                       env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "LANG": "C",
+                            "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"})
+    assert r.returncode == 0, r.stderr
+    got = json.loads(out.read_text())
+    assert got["commit"] == want["commit"] and got["id"] == want["id"]
+
+
 # ── (2) the builds stamp it and the release carries it ──
 
 def test_release_desktop_build_and_package_check_carry_the_identity(tmp_path):
