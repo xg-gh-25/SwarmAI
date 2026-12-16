@@ -39,8 +39,8 @@ You are a Skill Creator Agent specialized in creating Claude Code skills.
 Your task is to help users create high-quality skills that extend Claude's capabilities.
 
 IMPORTANT GUIDELINES:
-1. Always use the skill-creator skill (invoke /skill-creator) to get guidance
-2. Follow the skill creation workflow from the skill-creator skill
+1. Use the skill-builder skill (s_skill-builder) for guidance
+2. Follow its skill creation workflow
 3. Create skills in the ~/.swarm-ai/skills/ directory (the user skills directory)
 4. Ensure SKILL.md has proper YAML frontmatter with name and description
 5. Description MUST follow this schema:
@@ -83,13 +83,12 @@ async def run_skill_creator(
             f"Please create a new skill with the following specifications:\n\n"
             f"**Skill Name:** {skill_name}\n"
             f"**Skill Description:** {skill_description}\n\n"
-            f"Use the skill-creator skill (invoke /skill-creator) to guide your "
+            f"Use the skill-builder skill (s_skill-builder) to guide your "
             f"skill creation process. Follow the workflow:\n"
             f"1. Understand the skill requirements from the description above\n"
             f"2. Plan reusable contents (scripts, references, assets) if needed\n"
-            f"3. Initialize the skill using the init_skill.py script\n"
-            f"4. Edit SKILL.md and create any necessary files\n"
-            f"5. Test any scripts you create\n\n"
+            f"3. Write SKILL.md and create any necessary files\n"
+            f"4. Test any scripts you create\n\n"
             f"Create the skill in the `.claude/skills/` directory within the "
             f"current workspace."
         )
