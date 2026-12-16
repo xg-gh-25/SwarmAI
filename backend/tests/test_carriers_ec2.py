@@ -333,7 +333,7 @@ def test_registry():
     car = registry.carrier(EC2)
     assert car is registry.carrier(EC2) and isinstance(car, ec2.Ec2Carrier)
     assert isinstance(car, Carrier) and isinstance(car.location("h-1"), Location)
-    assert (car.kind, car.reaches_private, car.max_run_s, car.brain_lock_scope) == (EC2, False, None, "machine")
+    assert (car.kind, car.reaches_private, car.brain_lock_scope) == (EC2, False, "machine")
     assert car in registry.carriers()
     with pytest.raises(KeyError):
         registry.carrier("nope")

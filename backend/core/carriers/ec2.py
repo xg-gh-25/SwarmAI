@@ -427,7 +427,6 @@ def _always_on(row: dict[str, Any]) -> bool:
 class Ec2Carrier:
     kind = EC2
     reaches_private = False
-    max_run_s: Optional[int] = None
     brain_lock_scope = "machine"
     duties = frozenset({FLEET, IDLE_STOP, USAGE_SYNC, BRAIN_SYNC, DIAGNOSTICS})
 

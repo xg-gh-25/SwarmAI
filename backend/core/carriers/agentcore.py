@@ -1486,7 +1486,6 @@ class AgentCoreCarrier:
 
     kind = AGENTCORE
     reaches_private = False          # no internal network or credentials reach the microVM
-    max_run_s: Optional[int] = MAX_RUN_S
     brain_lock_scope = "run"         # every round has its own microVM and Brain copy
     #: every round is a machine of its own (core/carriers/base.Carrier): its state and
     #: results are read here from S3, and a dispatch that fails after open_run releases it.

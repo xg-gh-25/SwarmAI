@@ -473,7 +473,7 @@ async def test_a_task_with_more_than_ten_repositories_goes_only_to_this_hosts_ow
 
 def test_carrier_capabilities():
     c = ac.AgentCoreCarrier()
-    assert (c.kind, c.reaches_private, c.max_run_s, c.brain_lock_scope) == ("agentcore", False, 28800, "run")
+    assert (c.kind, c.reaches_private, c.brain_lock_scope) == ("agentcore", False, "run")
 
 
 # ── outputs ──────────────────────────────────────────────────────────────────────

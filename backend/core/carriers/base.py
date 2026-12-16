@@ -5,9 +5,9 @@ Four concepts:
 
 - **Carrier**: one kind of executor (``ec2``: the person's Hive EC2 instances; ``agentcore``:
   one AgentCore Runtime microVM per run; ``ssh``: a machine of the person's own, reached over
-  an SSH tunnel). Its three capability fields each have a reader:
-  ``reaches_private`` (placement filter), ``max_run_s`` (the run state's "carrier expired"),
-  ``brain_lock_scope`` (placement filter for the Swarm Run Brain-version lock).
+  an SSH tunnel). Its two capability fields each have a reader:
+  ``reaches_private`` (placement filter) and ``brain_lock_scope`` (placement filter for
+  the Swarm Run Brain-version lock).
 - **Location**: a place a carrier can open a run: one Hive for ``ec2``, the account's runtime
   for ``agentcore``. Machine-level operations (probe, Brain sync, idle stop, usage sync,
   diagnostics, Swarm Out › settings) go through it.
@@ -225,7 +225,6 @@ class Carrier(Protocol):
       releases the round."""
     kind: str
     reaches_private: bool
-    max_run_s: Optional[int]
     brain_lock_scope: str
 
     async def offers(self, needs: Needs) -> list[Offer]: ...

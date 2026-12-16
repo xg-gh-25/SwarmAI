@@ -319,7 +319,6 @@ class _Reopening:
     """A carrier whose run ends with its round: a correction gets a new one."""
     kind = "fake"
     reaches_private = False
-    max_run_s = None
     brain_lock_scope = "run"
 
     def __init__(self, world):

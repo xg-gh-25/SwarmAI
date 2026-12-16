@@ -453,7 +453,6 @@ def _ssh_handle(handle: RunHandle) -> str:
 class SshCarrier:
     kind = SSH
     reaches_private = True                # per machine: each offer carries its own
-    max_run_s: Optional[int] = None
     brain_lock_scope = "machine"
     duties = frozenset({FLEET, BRAIN_SYNC, USAGE_SYNC, FOLLOW_HOST})
 
