@@ -575,59 +575,30 @@ class TestScenario3_StopThenNewMessage:
 # Scenario 4: Auto-recover stuck STREAMING
 # ---------------------------------------------------------------------------
 
-class TestScenario4_AutoRecoverStuck:
-    """If previous stream got stuck (STREAMING), next send() auto-recovers."""
+class TestScenario4_SilentStreamQueues:
+    """If the previous stream went silent (STREAMING), the next send() queues: it never
+    force-kills the turn (the CPU-gated tool-free paths decide that a turn is wedged)."""
 
     @pytest.mark.asyncio(loop_scope="session")
-    async def test_send_from_stuck_streaming_auto_recovers(
+    async def test_send_to_a_silent_streaming_session_queues(
         self, _reset_session_infrastructure
     ):
-        """send() when state is STREAMING and genuinely stuck (stall > threshold)
-        should force_unstick -> COLD -> spawn."""
+        from core.exceptions import SessionBusyError
         from core.session_unit import SessionUnit, SessionState, AUTO_RECOVER_STALL_THRESHOLD
 
         unit = SessionUnit(session_id="test-stuck", agent_id="default")
         unit._transition(SessionState.IDLE)
         unit._transition(SessionState.STREAMING)
-        # Simulate a genuinely stuck session — last event well beyond threshold
         unit._last_event_time = time.time() - (AUTO_RECOVER_STALL_THRESHOLD + 30)
         unit._streaming_start_time = time.time() - (AUTO_RECOVER_STALL_THRESHOLD + 60)
-
-        # Old client (stuck)
-        old_client = MagicMock()
-        old_client.interrupt = AsyncMock()
-        unit._client = old_client
+        unit._client = MagicMock()
         unit._wrapper = MagicMock()
-        unit._wrapper.__aexit__ = AsyncMock(return_value=False)
 
-        mock_options = MagicMock()
-        mock_options.model = "test-model"
-        mock_options.system_prompt = "test"
-
-        with patch(
-            "core.claude_environment._ClaudeClientWrapper",
-            side_effect=lambda options: FakeClientWrapper(options=options),
-        ), patch(
-            "core.claude_environment._configure_claude_environment",
-        ), patch(
-            "core.session_unit._spawn_lock", asyncio.Lock()
-        ), patch(
-            "core.claude_environment._env_lock", asyncio.Lock()
-        ), patch(
-            "core.resource_monitor.resource_monitor.spawn_budget",
-            return_value=MagicMock(can_spawn=True),
-        ):
-            events = []
-            async for event in unit.send(
-                query_content="Recover me",
-                options=mock_options,
-                config=MagicMock(),
-            ):
-                events.append(event)
-
-            types = [e.get("type") for e in events]
-            assert "result" in types
-            assert unit.state == SessionState.IDLE
+        with pytest.raises(SessionBusyError):
+            async for _ in unit.send(query_content="Queue me", options=MagicMock(),
+                                     config=MagicMock()):
+                pass
+        assert unit.state == SessionState.STREAMING
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Tests for SSE disconnect → auto_recover_stuck kill chain fix.
+"""Tests for SSE disconnect → send() on a streaming session (it queues, never kills).
 
 Covers:
 - AC1: Backend send() does NOT kill actively-streaming sessions (stall < 60s)
@@ -94,95 +94,31 @@ class TestAutoRecoverStallGuard:
 
         # Session should still be STREAMING (not killed)
         assert streaming_unit.state == SessionState.STREAMING
-        assert "actively streaming" in str(exc_info.value).lower() or \
+        assert "is streaming" in str(exc_info.value).lower() or \
                "session_busy" in str(exc_info.value.code).lower()
 
     @pytest.mark.asyncio
-    async def test_stuck_session_calls_force_unstick(self, stuck_unit):
-        """AC5: send() on genuinely stuck (stall>60s) calls force_unstick_streaming."""
-        mock_options = MagicMock()
-        mock_options.model = "test-model"
-        mock_options.system_prompt = "test"
-
-        # Mock force_unstick to transition to COLD via proper state machine
-        async def mock_force_unstick():
-            stuck_unit._transition(SessionState.DEAD)
-            stuck_unit._transition(SessionState.COLD)
-
-        with patch.object(
-            stuck_unit, "force_unstick_streaming", side_effect=mock_force_unstick,
-        ) as mock_unstick, patch(
-            "core.claude_environment._ClaudeClientWrapper",
-        ) as mock_wrapper_cls, patch(
-            "core.claude_environment._configure_claude_environment",
-        ), patch(
-            "core.session_unit._spawn_lock", asyncio.Lock()
-        ), patch(
-            "core.claude_environment._env_lock", asyncio.Lock()
-        ), patch(
-            "core.resource_monitor.resource_monitor.spawn_budget",
-            return_value=MagicMock(can_spawn=True),
-        ):
-            mock_client = MagicMock()
-            mock_wrapper_instance = MagicMock()
-            mock_wrapper_instance.__aenter__ = AsyncMock(return_value=mock_client)
-            mock_wrapper_instance.__aexit__ = AsyncMock(return_value=False)
-            mock_wrapper_cls.return_value = mock_wrapper_instance
-
-            async def fake_stream(query):
-                yield {"type": "result", "session_id": "test-stuck"}
-
-            with patch.object(stuck_unit._streaming_orchestrator, "_stream_response", side_effect=fake_stream):
-                events = []
-                async for event in stuck_unit.send(
-                    query_content="Recover me",
-                    options=mock_options,
-                    config=MagicMock(),
-                ):
-                    events.append(event)
-
-            # force_unstick should have been called (genuinely stuck)
-            mock_unstick.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_stall_threshold_boundary(self):
-        """Edge case: stall exactly at threshold should recover (not reject)."""
+    @pytest.mark.parametrize("extra", [0, 30])
+    async def test_a_long_silent_stream_queues_the_message_too(self, extra):
+        """However long the stream has been silent (at the old 180 s line or past
+        it), a new message queues: send() never force-kills a streaming turn."""
+        from core.exceptions import SessionBusyError
         from core.session_unit import AUTO_RECOVER_STALL_THRESHOLD
 
-        unit = SessionUnit(session_id="test-boundary", agent_id="default")
+        unit = SessionUnit(session_id="test-silent", agent_id="default")
         unit._transition(SessionState.IDLE)
         unit._transition(SessionState.STREAMING)
-        # Set stall to exactly the threshold
-        unit._last_event_time = time.time() - AUTO_RECOVER_STALL_THRESHOLD
-        unit._streaming_start_time = time.time() - (AUTO_RECOVER_STALL_THRESHOLD + 10)
+        unit._last_event_time = time.time() - (AUTO_RECOVER_STALL_THRESHOLD + extra)
+        unit._streaming_start_time = time.time() - (AUTO_RECOVER_STALL_THRESHOLD + 60)
         unit._client = MagicMock()
-        unit._client.interrupt = AsyncMock()
         unit._wrapper = MagicMock()
-        unit._wrapper.__aexit__ = AsyncMock(return_value=False)
-
         mock_options = MagicMock()
-        mock_options.model = "test-model"
-        mock_options.system_prompt = "test"
-
-        # Mock force_unstick — we just want to verify it's CALLED (not rejected)
-        async def mock_force_unstick():
-            unit._state = SessionState.COLD
-
-        with patch.object(
-            unit, "force_unstick_streaming", side_effect=mock_force_unstick,
-        ) as mock_unstick:
-            # Stall >= threshold → should call force_unstick, NOT raise SessionBusyError
-            try:
-                async for event in unit.send(
-                    query_content="Boundary",
-                    options=mock_options,
-                    config=MagicMock(),
-                ):
-                    break  # Just need to verify force_unstick was called
-            except Exception:
-                pass  # Spawn may fail — we only care about force_unstick being called
-
-            mock_unstick.assert_called_once()
+        with patch.object(unit, "force_unstick_streaming", new=AsyncMock()) as mock_unstick:
+            with pytest.raises(SessionBusyError):
+                async for _ in unit.send(query_content="Queue me", options=mock_options):
+                    pass
+        mock_unstick.assert_not_called()
+        assert unit.state == SessionState.STREAMING
 
 
 # ---------------------------------------------------------------------------

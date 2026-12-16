@@ -214,12 +214,10 @@ _oom_cooldown_until: float = 0.0
 _OOM_COOLDOWN_BASE: float = 30.0  # seconds, doubles per consecutive OOM
 _OOM_COOLDOWN_CAP: float = 120.0  # max backoff cap for OOM retries
 
-# Threshold for auto-recovery of stuck STREAMING sessions.
-# If a new send() arrives while STREAMING and the last SDK event was
-# less than this many seconds ago, the session is ACTIVELY PROCESSING
-# (not stuck) — raise SessionBusyError instead of force-killing.
-# Only force-kill when stall exceeds this value.
-# See: 2026-04-02 diagnosis — auto_recover_stuck killed session with stall=1s.
+# A STREAMING session silent longer than this counts as "stalled" in the
+# admission-state probe (routers/chat ``stalled_streaming``). It ends nothing: a
+# send() that meets a STREAMING session always queues (SessionBusyError), and only
+# the CPU-gated tool-free paths decide that a turn is wedged.
 AUTO_RECOVER_STALL_THRESHOLD: float = 180.0
 
 # ── Streaming admission (peak-OOM guard) ───────────────────────────────────
@@ -2604,7 +2602,8 @@ class SessionUnit:
         self._last_send_options = options
         self._last_send_config = config
 
-        # ── STREAMING state handling — three cases ─────────────────────
+        # ── STREAMING state handling — two cases (an interrupt in flight, or a
+        # genuinely streaming turn, which always queues the message) ──────────
         #
         # HISTORY (this section has been fixed 4+ times):
         #   2026-04-02: Added SessionBusyError to stop force_unstick killing
@@ -2616,7 +2615,7 @@ class SessionUnit:
         #   User clicks Stop → frontend fire-and-forget POST /chat/stop
         #   → backend interrupt() begins (async, takes 1-5s)
         #   → user sends new message BEFORE interrupt() completes
-        #   → send() sees state=STREAMING + stall<180s → SessionBusyError
+        #   → send() sees state=STREAMING → SessionBusyError
         #   → frontend shows "Connection interrupted"
         #   → second message arrives after interrupt() is done → works.
         #
@@ -2668,34 +2667,24 @@ class SessionUnit:
                     await self.force_unstick_streaming()
                 # Fall through — state is now IDLE or COLD
             else:
-                # ── Case 2 & 3: Genuinely streaming (no interrupt) ────
+                # ── Case 2: Genuinely streaming (no interrupt) — reject, the
+                # message queues. However long the stream has been silent: a new
+                # message is not evidence the turn is stuck, and the tool-free
+                # paths (CPU-gated, open tools skipped) own that judgment.
                 stall = self.streaming_stall_seconds
-                if stall is not None and stall < AUTO_RECOVER_STALL_THRESHOLD:
-                    # Case 2: Actively streaming — reject, frontend queues.
-                    from .exceptions import SessionBusyError
-                    logger.info(
-                        "session_unit.active_streaming_rejected "
-                        "session_id=%s stall=%.0fs (threshold=%.0fs) "
-                        "— rejecting send, frontend should queue",
-                        self.session_id, stall, AUTO_RECOVER_STALL_THRESHOLD,
-                    )
-                    raise SessionBusyError(
-                        detail=(
-                            f"Session {self.session_id} is actively streaming "
-                            f"(last event {stall:.0f}s ago, threshold "
-                            f"{AUTO_RECOVER_STALL_THRESHOLD:.0f}s). "
-                            f"Queue the message on the frontend."
-                        ),
-                    )
-                # Case 3: Stuck (no events for >180s) — force kill + respawn.
-                logger.warning(
-                    "session_unit.auto_recover_stuck session_id=%s state=%s "
-                    "stall=%.0fs (threshold=%.0fs) — forcing COLD before retry",
-                    self.session_id, self.state.value,
-                    stall or 0, AUTO_RECOVER_STALL_THRESHOLD,
+                from .exceptions import SessionBusyError
+                logger.info(
+                    "session_unit.active_streaming_rejected "
+                    "session_id=%s stall=%s — rejecting send, the message queues",
+                    self.session_id, f"{stall:.0f}s" if stall is not None else "n/a",
                 )
-                await self.force_unstick_streaming()
-                # After force_unstick, state is COLD — fall through to spawn
+                raise SessionBusyError(
+                    detail=(
+                        f"Session {self.session_id} is streaming"
+                        + (f" (last event {stall:.0f}s ago)" if stall is not None else "")
+                        + ". Queue the message on the frontend."
+                    ),
+                )
 
         if self.state == SessionState.WAITING_INPUT:
             # Root-1 SSOT Phase 2 (L4, F3): a new message arriving while a
