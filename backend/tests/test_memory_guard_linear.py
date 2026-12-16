@@ -43,8 +43,7 @@ def _credential_shapes():
     return shapes
 
 
-PATTERNS = ([(f"secret:{n}", p) for n, _r, p in mg._SECRET_PATTERNS]
-            + [(f"credential:{n}", p) for n, p in _credential_shapes().items()]
+PATTERNS = ([(f"credential:{n}", p) for n, p in _credential_shapes().items()]
             + [(f"injection:{n}", p) for n, p in mg._INJECTION_PATTERNS]
             + [(f"role:{n}", p) for n, p in mg._ROLE_HIJACK_PATTERNS]
             + [(f"exfil:{n}", p) for n, p in mg._EXFILTRATION_PATTERNS]
@@ -165,7 +164,7 @@ def test_curl_padding_and_line_breaks_do_not_hide_a_secret():
 def test_a_pem_key_is_redacted_whole_and_a_header_alone_is_left():
     block = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----"
     out = mg.MemoryGuard().scan(f"key:\n{block}\nafter").sanitized_content
-    assert out == "key:\n[REDACTED:pem_key]\nafter"
+    assert out == "key:\n[REDACTED]\nafter"
     lone = "-----BEGIN PRIVATE KEY-----\nno footer"
     assert mg.MemoryGuard().scan(lone).sanitized_content == lone
 

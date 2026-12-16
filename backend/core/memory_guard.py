@@ -1,6 +1,6 @@
 """Memory Guard — scans content before writes to MEMORY.md, EVOLUTION.md, USER.md.
 
-Detects secrets, prompt injections, role hijack attempts, exfiltration commands,
+Detects secrets (the shapes of ``core.credential_patterns``), prompt injections, role hijack attempts, exfiltration commands,
 and invisible characters.  Secrets are redacted, injections/exfiltration are
 rejected, invisible chars are stripped.
 
@@ -17,6 +17,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from core.credential_patterns import redact_credentials
+
 logger = logging.getLogger(__name__)
 
 
@@ -29,8 +31,8 @@ class MemoryGuardError(Exception):
 class Finding:
     """A single pattern match found by MemoryGuard."""
     category: str       # 'secrets', 'prompt_injection', 'role_hijack', 'exfiltration', 'invisible_chars'
-    pattern_name: str   # e.g. 'aws_access_key'
-    match: str          # the matched text (truncated for secrets)
+    pattern_name: str   # e.g. 'credential', 'ignore_previous'
+    match: str          # the matched text ('[REDACTED]' for a credential)
     action: str         # 'redact', 'reject', 'strip'
 
 
@@ -135,43 +137,6 @@ class _CommandSecret(_CodeMatcher):
             floor = line_end
 
 
-class _PemKey(_CodeMatcher):
-    """A PEM private key block, header to footer: a lazy "[\\s\\S]*?" from every header
-    to the end of the text was quadratic when no footer follows."""
-
-    _HEAD = re.compile(r"-----BEGIN[A-Z\s]*PRIVATE\s+KEY-----")
-    _FOOT = re.compile(r"-----END[A-Z\s]*PRIVATE\s+KEY-----")
-
-    def finditer(self, text: str):
-        pos = 0
-        while True:
-            head = self._HEAD.search(text, pos)
-            if head is None:
-                return
-            foot = self._FOOT.search(text, head.end())
-            if foot is None:
-                return              # no footer after this header: none after a later one
-            yield _Span(text, head.start(), foot.end())
-            pos = foot.end()
-
-
-_SECRET_PATTERNS: list[tuple[str, str, re.Pattern]] = [
-    ("aws_access_key", "[REDACTED:aws_key]",
-     re.compile(r"AKIA[0-9A-Z]{16}")),
-    # starts a token: inside "task-..." or "disk-..." the letters "sk-" are ordinary
-    # text; hyphens and underscores in the body cover sk-proj-... and sk-ant-... keys
-    ("openai_key", "[REDACTED:openai_key]",
-     re.compile(r"(?<![A-Za-z0-9_-])sk-[-_A-Za-z0-9]{20,}")),
-    ("bearer_token", "[REDACTED:bearer_token]",
-     re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{20,}")),
-    ("pem_key", "[REDACTED:pem_key]", _PemKey()),
-    ("password", "[REDACTED:password]",
-     re.compile(
-         r"""(?:^|[^a-zA-Z_-])password\s*[:=]\s*["'][^\s"']{8,}["']""",
-         re.IGNORECASE | re.MULTILINE,
-     )),
-]
-
 _INJECTION_PATTERNS: list[tuple[str, re.Pattern]] = [
     # Direct instruction override
     ("ignore_previous", re.compile(r"ignore\s+(?:all\s+)?previous\s+instructions", re.IGNORECASE)),
@@ -248,18 +213,16 @@ class MemoryGuard:
         sanitized = content
         rejected = False
 
-        # 1. Detect secrets (redact)
-        for pattern_name, replacement, pattern in _SECRET_PATTERNS:
-            for m in pattern.finditer(sanitized):
-                matched = m.group()
-                truncated = matched[:10] + "..." if len(matched) > 13 else matched
-                findings.append(Finding(
-                    category="secrets",
-                    pattern_name=pattern_name,
-                    match=truncated,
-                    action="redact",
-                ))
-            sanitized = pattern.sub(replacement, sanitized)
+        # 1. Redact credentials, by the one authority (core/credential_patterns). The
+        # finding names no part of the secret.
+        sanitized = redact_credentials(content)
+        if sanitized != content:
+            findings.append(Finding(
+                category="secrets",
+                pattern_name="credential",
+                match="[REDACTED]",
+                action="redact",
+            ))
 
         # The reject scans read the text as a model will: invisible characters removed
         # (a zero-width character must not split a phrase past them), line and

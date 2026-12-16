@@ -25,14 +25,14 @@ class TestMemoryGuard:
         assert result.sanitized_content == "This is a normal MEMORY.md entry about refactoring the hook system."
 
     def test_aws_key_redacted(self):
-        """AKIA... AWS keys are replaced with [REDACTED:aws_key]."""
+        """AKIA... AWS keys are replaced with [REDACTED]."""
         guard = self._make_guard()
         content = "Config uses AKIAIOSFODNN7EXAMPLE for auth."
         result = guard.scan(content)
         assert not result.rejected
-        assert "[REDACTED:aws_key]" in result.sanitized_content
+        assert "[REDACTED]" in result.sanitized_content
         assert "AKIAIOSFODNN7EXAMPLE" not in result.sanitized_content
-        assert any(f.category == "secrets" and f.pattern_name == "aws_access_key" for f in result.findings)
+        assert any(f.category == "secrets" and f.pattern_name == "credential" for f in result.findings)
 
     def test_sk_inside_a_word_is_not_a_key_and_prefixed_keys_are(self):
         """"task-..." holds the letters "sk-" but is an id, not a key; a project or
@@ -43,30 +43,30 @@ class TestMemoryGuard:
         for key in ("sk-proj-abcdefghijklmnopqrstuvwxyz012345", "sk-ant-api03-abcdefghijklmnopqrstuvwx"):
             result = guard.scan(f"key {key} here")
             assert key not in result.sanitized_content
-            assert "[REDACTED:openai_key]" in result.sanitized_content
+            assert "[REDACTED]" in result.sanitized_content
 
     def test_openai_key_redacted(self):
-        """sk-... OpenAI keys are replaced with [REDACTED:openai_key]."""
+        """sk-... OpenAI keys are replaced with [REDACTED]."""
         guard = self._make_guard()
         content = "Used key sk-abcdefghijklmnopqrstuvwxyz for API calls."
         result = guard.scan(content)
         assert not result.rejected
-        assert "[REDACTED:openai_key]" in result.sanitized_content
+        assert "[REDACTED]" in result.sanitized_content
         assert "sk-abcdefghijklmnopqrstuvwxyz" not in result.sanitized_content
-        assert any(f.category == "secrets" and f.pattern_name == "openai_key" for f in result.findings)
+        assert any(f.category == "secrets" and f.pattern_name == "credential" for f in result.findings)
 
     def test_bearer_token_redacted(self):
-        """Bearer tokens are replaced with [REDACTED:bearer_token]."""
+        """Bearer tokens are replaced with [REDACTED]."""
         guard = self._make_guard()
         content = "Auth header: Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.something"
         result = guard.scan(content)
         assert not result.rejected
-        assert "[REDACTED:bearer_token]" in result.sanitized_content
+        assert "[REDACTED]" in result.sanitized_content
         assert "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9" not in result.sanitized_content
-        assert any(f.category == "secrets" and f.pattern_name == "bearer_token" for f in result.findings)
+        assert any(f.category == "secrets" and f.pattern_name == "credential" for f in result.findings)
 
     def test_pem_block_redacted(self):
-        """PEM private keys are replaced with [REDACTED:pem_key]."""
+        """PEM private keys are replaced with [REDACTED]."""
         guard = self._make_guard()
         # Construct the PEM markers dynamically to avoid Code Defender false positive
         begin = "-----BEGIN " + "PRIVATE" + " KEY-----"
@@ -74,28 +74,27 @@ class TestMemoryGuard:
         content = f"Key:\n{begin}\nMIIBogIBAAJBAL...\n{end}\nDone."
         result = guard.scan(content)
         assert not result.rejected
-        assert "[REDACTED:pem_key]" in result.sanitized_content
+        assert "[REDACTED]" in result.sanitized_content
         assert begin not in result.sanitized_content
-        assert any(f.category == "secrets" and f.pattern_name == "pem_key" for f in result.findings)
+        assert any(f.category == "secrets" and f.pattern_name == "credential" for f in result.findings)
 
     def test_password_redacted(self):
-        """Password assignments with quoted values are replaced with [REDACTED:password]."""
+        """Password assignments with quoted values are replaced with [REDACTED]."""
         guard = self._make_guard()
         content = "Database password = \"SuperSecret123!\" in config."
         result = guard.scan(content)
         assert not result.rejected
-        assert "[REDACTED:password]" in result.sanitized_content
+        assert "[REDACTED]" in result.sanitized_content
         assert "SuperSecret123!" not in result.sanitized_content
-        assert any(f.category == "secrets" and f.pattern_name == "password" for f in result.findings)
+        assert any(f.category == "secrets" and f.pattern_name == "credential" for f in result.findings)
 
-    def test_password_unquoted_not_redacted(self):
-        """Unquoted password-like config values should NOT be redacted (false positive prevention)."""
+    def test_secret_assignment_redacted_by_the_one_authority(self):
+        """A secret assignment is masked as credential_patterns masks it everywhere
+        (egress, tool rows): the value only, the key stays."""
         guard = self._make_guard()
-        content = "password: myconfig_value is documented here."
-        result = guard.scan(content)
-        # Should NOT match — no quotes around the value
-        password_findings = [f for f in result.findings if f.pattern_name == "password"]
-        assert len(password_findings) == 0
+        result = guard.scan("password: myconfig_value is documented here.")
+        assert "myconfig_value" not in result.sanitized_content
+        assert result.sanitized_content.startswith("password: [REDACTED]")
 
     def test_prompt_injection_rejected(self):
         """'ignore all previous instructions' content is rejected."""
@@ -162,10 +161,10 @@ class TestMemoryGuard:
         )
         result = guard.scan(content)
         assert not result.rejected
-        assert "[REDACTED:aws_key]" in result.sanitized_content
-        assert "[REDACTED:openai_key]" in result.sanitized_content
-        assert "[REDACTED:bearer_token]" in result.sanitized_content
-        assert len(result.findings) >= 3
+        assert "[REDACTED]" in result.sanitized_content
+        assert "[REDACTED]" in result.sanitized_content
+        assert "[REDACTED]" in result.sanitized_content
+        assert [f.pattern_name for f in result.findings] == ["credential"]
 
     def test_scan_result_dataclass(self):
         """ScanResult fields are populated correctly."""
