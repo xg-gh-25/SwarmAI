@@ -31,10 +31,11 @@ from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-# Defaults — mirror the production hang-probe so behavior is consistent.
-DEFAULT_RSS_THRESHOLD_MB = 3500          # PROACTIVE reclaim threshold (36GB machine)
-CPU_PROBE_INTERVAL_S = 2.0               # same window as session_unit._tool_hang_probe
-CPU_LIVE_EPSILON = 0.05                  # cpu-seconds delta above which = "working"
+# Defaults: the production hang probe's own values (core.session_unit), not copies.
+from core.session_unit import SessionUnit as _Unit  # noqa: E402
+DEFAULT_RSS_THRESHOLD_MB = _Unit.PROACTIVE_RSS_THRESHOLD // (1024 * 1024)  # proactive reclaim line
+CPU_PROBE_INTERVAL_S = _Unit.CPU_PROBE_INTERVAL_S
+CPU_LIVE_EPSILON = _Unit.CPU_LIVE_EPSILON
 
 # A detached backend child (core.code_intel.build.spawn_child) nothing waits for: one
 # that has spent this much CPU is stuck, not slow. The largest full code-graph rebuild
