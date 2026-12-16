@@ -1,14 +1,14 @@
 """Skill manifest loader — reads manifest.yaml for skill package metadata.
 
-Parses skill package descriptors and validates and provisions their dependencies.
-Used by skill_manager.py for tier classification. Dependency provisioning runs on
-first use per skill.
+A skill's manifest.yaml is read for two things: ``dependencies.npm`` (provisioned on
+first use per skill, by projection_layer) and ``tier`` (skill_manager's tier label).
+Any other key an older manifest carries (version, scripts, resources, timeout, ...) is
+ignored.
 
 Key public symbols:
 
 - ``ManifestLoader``  — Classmethod-based loader with module-level cache.
-- ``SkillManifest``   — Pydantic model for the manifest.yaml schema.
-- ``ScriptEntry``     — Individual script declaration within a manifest.
+- ``SkillManifest``   — Pydantic model for the keys that have a reader.
 """
 from __future__ import annotations
 
@@ -36,33 +36,12 @@ def _get_yaml():
     return _yaml
 
 
-class ScriptEntry(BaseModel):
-    """A single script declared in a skill manifest."""
-
-    path: str
-    description: str
-    entry: bool = False
-    args: Optional[str] = None
-
-
-class ResourceEntry(BaseModel):
-    """A static resource declared in a skill manifest."""
-
-    path: str
-    description: str
-
-
 class SkillManifest(BaseModel):
-    """Pydantic model for manifest.yaml — the skill package descriptor."""
+    """The manifest.yaml keys something reads; unknown keys are ignored."""
 
     name: str
-    version: str = "1.0.0"
     tier: str = "lazy"
-    platform: str = "all"  # "all" | "macos" | "desktop"
-    scripts: list[ScriptEntry] = []
-    resources: list[ResourceEntry] = []
     dependencies: dict[str, list[str]] = {}
-    timeout: int = 120
 
 
 # Module-level cache: str(skill_dir.resolve()) → Optional[SkillManifest]
@@ -126,24 +105,6 @@ class ManifestLoader:
                 logger.warning("manifest.yaml for %s is not a dict", skill_dir.name)
                 _manifest_cache[key] = None
                 return None
-            # Normalize None → empty list for optional list fields
-            for field in ("scripts", "resources"):
-                if field in data and data[field] is None:
-                    data[field] = []
-            # Normalize resources: accept strings, dicts, or ResourceEntry
-            if "resources" in data and isinstance(data["resources"], list):
-                normalized = []
-                for r in data["resources"]:
-                    if isinstance(r, ResourceEntry):
-                        normalized.append(r)
-                    elif isinstance(r, dict):
-                        normalized.append(ResourceEntry(**r))
-                    elif isinstance(r, str):
-                        # Plain string → treat as path with auto description
-                        normalized.append(ResourceEntry(path=r, description=r))
-                    else:
-                        continue  # Skip invalid entries
-                data["resources"] = normalized
             manifest = SkillManifest(**data)
             _manifest_cache[key] = manifest
             return manifest

@@ -3,7 +3,7 @@ title: "SwarmAI — Agentic OS Architecture"
 subtitle: "High-Level Design Document"
 version: "3.0"
 created: 2026-04-15
-updated: 2026-12-15
+updated: 2026-12-16
 author: "Swarm (AI Co-Architect) with the SwarmAI builder"
 status: "current"
 classification: "Public"
@@ -230,7 +230,7 @@ Self-evolution changes rules a person can `git diff`, not model weights. Its loo
 
 **Skills** — skill use is recorded after every session (skill metrics hook). A weekly skill proposer drafts a new skill when maintenance finds a recurring capability gap; drafts wait for the person and are never deployed automatically. SkillGuard scans skills when they are discovered.
 
-**Skill tiering** — dozens of skills split into always-loaded and lazy-loaded. Lazy skills list a short stub and read INSTRUCTIONS.md on invocation. Complex skills declare scripts via `manifest.yaml`.
+**Skill tiering** — dozens of skills split into always-loaded and lazy-loaded. Lazy skills list a short stub and read INSTRUCTIONS.md on invocation. A skill's `manifest.yaml`, when present, declares only the npm packages it needs.
 
 **EVOLUTION.md registry** tracks system growth:
 

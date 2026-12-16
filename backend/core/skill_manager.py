@@ -66,13 +66,9 @@ class SkillInfo:
     on demand for detail requests.
 
     ``platform`` declares which environments the skill supports:
-    ``"all"`` (default), ``"macos"`` (macOS-only, e.g. AppleScript,
-    Accessibility APIs), or ``"desktop"`` (needs a display/GUI).
+    ``"all"`` (default) or ``"desktop"`` (needs a display/GUI). An older
+    ``"macos"`` value is still accepted and treated exactly like ``"desktop"``.
     Used by ``ProjectionLayer`` to filter skills in Hive (EC2 Linux).
-
-    ``consumes_artifacts`` and ``produces_artifact`` are optional metadata
-    from the SKILL.md YAML frontmatter, parsed and carried as declared
-    (descriptive only: nothing discovers or publishes artifacts from them).
     """
 
     folder_name: str
@@ -83,8 +79,6 @@ class SkillInfo:
     path: Path
     platform: str = "all"  # "all" | "macos" | "desktop"
     content: str | None = None
-    consumes_artifacts: tuple[str, ...] = ()
-    produces_artifact: str | None = None
     # Optional frontmatter overrides for the Capabilities domain (run_b5d98151).
     # When None, the category comes from the curated map and visibility is public.
     category: str | None = None
@@ -280,15 +274,6 @@ def parse_skill_md(
         )
         platform = "all"
 
-    # --- Artifact metadata (optional) ---
-    consumes_raw = meta.get("consumes_artifacts", []) if meta else []
-    if isinstance(consumes_raw, str):
-        consumes_raw = [consumes_raw]
-    consumes = tuple(str(t).strip() for t in consumes_raw if t)
-
-    produces_raw = meta.get("produces_artifact") if meta else None
-    produces = str(produces_raw).strip() if produces_raw else None
-
     # --- Capabilities-domain overrides (optional, run_b5d98151) ---
     # A skill MAY declare `category:` / `visibility:` in frontmatter to override
     # the name-derived defaults. Left None here → router derives from folder name.
@@ -326,8 +311,6 @@ def parse_skill_md(
         path=path.parent,
         platform=platform,
         content=body if load_content else None,
-        consumes_artifacts=consumes,
-        produces_artifact=produces,
         category=category,
         visibility=visibility,
         tier=tier,

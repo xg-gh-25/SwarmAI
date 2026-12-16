@@ -1,15 +1,13 @@
 """Tests for ManifestLoader — skill manifest parsing and caching.
 
-Acceptance criteria tested:
-- AC1: manifest_loader.py parses manifest.yaml with Pydantic models
-- AC4: complex skills have valid manifest.yaml matching directory contents
+A manifest is read for ``tier`` and ``dependencies``; every other key an older
+manifest carries is ignored.
 """
 from __future__ import annotations
 
 import pytest
 from pathlib import Path
 
-# These imports will FAIL until we create the module (RED phase)
 from core.manifest_loader import ManifestLoader, SkillManifest
 
 
@@ -77,20 +75,17 @@ def test_load_manifest_success(skill_with_manifest: Path):
     assert manifest is not None
     assert isinstance(manifest, SkillManifest)
     assert manifest.name == "weekly-report"
-    assert manifest.version == "4.0.0"
     assert manifest.tier == "always"
-    assert manifest.timeout == 300
 
 
-def test_load_manifest_scripts(skill_with_manifest: Path):
-    """Parses script entries with path, description, entry, args."""
+def test_old_manifest_keys_are_ignored(skill_with_manifest: Path):
+    """An older manifest's version/scripts/timeout keys still parse; nothing keeps them."""
     ManifestLoader.invalidate()
     manifest = ManifestLoader.load(skill_with_manifest)
-    assert len(manifest.scripts) == 2
-    entry = manifest.scripts[0]
-    assert entry.path == "scripts/generator.py"
-    assert entry.entry is True
-    assert entry.args == "--scope {scope}"
+    assert manifest is not None
+    dumped = manifest.model_dump()
+    for key in ("version", "scripts", "resources", "timeout"):
+        assert key not in dumped
 
 
 def test_load_manifest_dependencies(skill_with_manifest: Path):
@@ -145,7 +140,5 @@ def test_manifest_cache_invalidate(skill_with_manifest: Path):
 def test_manifest_defaults():
     """SkillManifest has sensible defaults."""
     m = SkillManifest(name="test")
-    assert m.version == "1.0.0"
     assert m.tier == "lazy"
-    assert m.scripts == []
-    assert m.timeout == 120
+    assert m.dependencies == {}

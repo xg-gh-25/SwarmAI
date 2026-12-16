@@ -1,7 +1,0 @@
-name: loops-health
-scripts:
-  - name: loops_health_check
-    path: scripts/loops_health_check.py
-    description: "Self-loops health engine — diagnostics across 5 dimensions plus the P0 probe check, report only"
-    entry_point: main
-    args: "--json"
