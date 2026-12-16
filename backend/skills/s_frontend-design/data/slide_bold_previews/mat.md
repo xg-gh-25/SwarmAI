@@ -1,12 +1,5 @@
 # Mat Preview Card
 
-Use this small file for title-slide previews only. For final deck generation, read the full design doc listed below.
-
-## Files
-
-- Full design doc: `bold-template-pack/templates/mat/design.md`
-- Preview card: `bold-template-pack/templates/mat/preview.md`
-
 ## Selection Metadata
 
 - Slug: `mat`

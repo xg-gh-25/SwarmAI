@@ -1,12 +1,5 @@
 # 8-Bit Orbit Preview Card
 
-Use this small file for title-slide previews only. For final deck generation, read the full design doc listed below.
-
-## Files
-
-- Full design doc: `bold-template-pack/templates/8-bit-orbit/design.md`
-- Preview card: `bold-template-pack/templates/8-bit-orbit/preview.md`
-
 ## Selection Metadata
 
 - Slug: `8-bit-orbit`

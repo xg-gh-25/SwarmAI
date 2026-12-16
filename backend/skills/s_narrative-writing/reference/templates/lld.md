@@ -8,7 +8,7 @@ Not for multi-service coordination (use `hld.md`) or a single isolated decision 
 
 ## Guided questions (self-answer first)
 
-Answer each from the code and design you have. Mark `[TBD]` only for genuine unknowns. Then list all answers for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow").
+Answer each from the code and design you have. Mark `[TBD]` only for genuine unknowns. If any `[TBD]` remains, list the open ones for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow").
 
 **Scope and contract**
 1. What component is this, and what is its single responsibility?

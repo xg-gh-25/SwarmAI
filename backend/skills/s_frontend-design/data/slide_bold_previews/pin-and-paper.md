@@ -1,12 +1,5 @@
 # Pin & Paper Preview Card
 
-Use this small file for title-slide previews only. For final deck generation, read the full design doc listed below.
-
-## Files
-
-- Full design doc: `bold-template-pack/templates/pin-and-paper/design.md`
-- Preview card: `bold-template-pack/templates/pin-and-paper/preview.md`
-
 ## Selection Metadata
 
 - Slug: `pin-and-paper`

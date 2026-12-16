@@ -8,7 +8,7 @@ Not for a whole system (use `hld.md`) or a component's internals (use `lld.md`).
 
 ## Guided questions (self-answer first)
 
-Answer each from the material and code you have. Mark `[TBD]` only for genuine unknowns. Then list all answers for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow").
+Answer each from the material and code you have. Mark `[TBD]` only for genuine unknowns. If any `[TBD]` remains, list the open ones for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow").
 
 **Context**
 1. What decision needs to be made, in one sentence?

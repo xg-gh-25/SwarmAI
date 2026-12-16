@@ -1,12 +1,5 @@
 # Biennale Yellow Preview Card
 
-Use this small file for title-slide previews only. For final deck generation, read the full design doc listed below.
-
-## Files
-
-- Full design doc: `bold-template-pack/templates/biennale-yellow/design.md`
-- Preview card: `bold-template-pack/templates/biennale-yellow/preview.md`
-
 ## Selection Metadata
 
 - Slug: `biennale-yellow`

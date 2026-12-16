@@ -19,7 +19,7 @@
 #
 # Options:
 #   --style <name>     Template: professional (default), minimal
-#   --preset <name>    Presets: pe-review, memo, default
+#   --preset <name>    Presets: memo, default
 #   --engine <name>    Engine: tectonic (default), weasyprint (for SVG-heavy docs)
 #   --toc              Include table of contents
 #   --page <size>      Page size: a4 (default), letter
@@ -31,7 +31,6 @@
 #   --no-sanitize      Skip Unicode sanitization (if your template handles it)
 #
 # Presets:
-#   pe-review   TOC + numbered sections + 1in margins + letter + colored links
 #   memo        No TOC, minimal, letter, compact margins
 #   default     Professional style, a4, no TOC
 #
@@ -49,8 +48,6 @@
 #   md2pdf.sh design.md output.pdf --style professional --toc --preview
 #   md2pdf.sh report.md --title "Q1 Report" --author "Jane Doe"
 #   md2pdf.sh doc.md --title ""   # suppress YAML frontmatter title
-#   md2pdf.sh --preset pe-review design.md             # PE-quality single file
-#   md2pdf.sh --preset pe-review --batch *.md           # PE-quality batch
 
 set -euo pipefail
 
@@ -104,21 +101,13 @@ done
 
 # ── Apply preset (override individual settings) ──
 case "$PRESET" in
-    pe-review)
-        TOC="--toc"
-        PAGE_SIZE="letter"
-        EXTRA_PANDOC_ARGS+=("--toc-depth=3" "-N")
-        EXTRA_PANDOC_ARGS+=("-V" "colorlinks=true" "-V" "linkcolor=blue")
-        EXTRA_PANDOC_ARGS+=("-V" "urlcolor=blue" "-V" "toccolor=blue")
-        EXTRA_PANDOC_ARGS+=("-V" "fontsize=11pt")
-        ;;
     memo)
         STYLE="minimal"
         PAGE_SIZE="letter"
         ;;
     default|"") ;; # use defaults
     *)
-        echo "Error: Unknown preset '$PRESET'. Available: pe-review, memo, default" >&2
+        echo "Error: Unknown preset '$PRESET'. Available: memo, default" >&2
         exit 1 ;;
 esac
 
@@ -164,11 +153,11 @@ if [[ -z "$INPUT" ]]; then
 md2pdf — Markdown to professional PDF
 
 Usage: md2pdf.sh <input.md> [output.pdf] [options]
-       md2pdf.sh --preset pe-review --batch *.md
+       md2pdf.sh --batch [options] *.md
 
 Options:
   --style <name>     professional (default), minimal
-  --preset <name>    pe-review | memo | default
+  --preset <name>    memo | default
   --toc              Include table of contents
   --page <size>      a4 (default), letter
   --title <title>    Document title (--title "" to suppress)
@@ -179,7 +168,6 @@ Options:
   --no-sanitize      Skip Unicode→LaTeX replacement
 
 Presets:
-  pe-review   TOC + numbered sections + letter + 1in margins + colored links
   memo        No TOC, minimal style, letter, compact
 
 Dependencies: pandoc, tectonic (brew install pandoc tectonic)

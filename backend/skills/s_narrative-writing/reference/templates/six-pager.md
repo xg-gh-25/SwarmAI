@@ -10,7 +10,7 @@ This template covers risk and reversibility (one-way doors) but intentionally om
 
 ## Guided questions (self-answer first)
 
-Answer each from your material, data, and context. Mark `[TBD]` only for genuine user intent you cannot derive. Then list all answers for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow"). This uses the SCQA spine (Situation, Complication, Question, Answer).
+Answer each from your material, data, and context. Mark `[TBD]` only for genuine user intent you cannot derive. If any `[TBD]` remains, list the open ones for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow"). This uses the SCQA spine (Situation, Complication, Question, Answer).
 
 **Situation and complication**
 1. What is the situation the reader already agrees is true? (shared starting ground)

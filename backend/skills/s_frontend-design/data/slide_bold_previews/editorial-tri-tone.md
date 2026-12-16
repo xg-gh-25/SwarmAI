@@ -1,12 +1,5 @@
 # Editorial Tri-Tone Preview Card
 
-Use this small file for title-slide previews only. For final deck generation, read the full design doc listed below.
-
-## Files
-
-- Full design doc: `bold-template-pack/templates/editorial-tri-tone/design.md`
-- Preview card: `bold-template-pack/templates/editorial-tri-tone/preview.md`
-
 ## Selection Metadata
 
 - Slug: `editorial-tri-tone`

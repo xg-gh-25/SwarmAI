@@ -11,7 +11,7 @@ Not for a single component's internals (use `lld.md`) or a single decision (use 
 
 ## Guided questions (self-answer first)
 
-Answer each from the material, code, and DDD you have. Mark `[TBD]` only where the answer is genuine user intent you cannot derive. Then list all answers for the user to confirm or revise before writing the document (see INSTRUCTIONS "Guided Authoring Workflow").
+Answer each from the material, code, and DDD you have. Mark `[TBD]` only where the answer is genuine user intent you cannot derive. If any `[TBD]` remains, list the open ones for the user to confirm or revise before writing the document (see INSTRUCTIONS "Guided Authoring Workflow").
 
 **Problem and context**
 1. What are you building and why?

@@ -273,15 +273,6 @@ Use the Document class from `scripts/document.py` for all tracked changes and co
 
 ### Initialization
 
-**Find the docx skill root** (directory containing `scripts/` and `ooxml/`):
-```bash
-# Search for document.py to locate the skill root
-# Note: /mnt/skills is used here as an example; check your context for the actual location
-find /mnt/skills -name "document.py" -path "*/docx/scripts/*" 2>/dev/null | head -1
-# Example output: /mnt/skills/ai-docx/scripts/document.py
-# Skill root is: /mnt/skills/ai-docx
-```
-
 **Save your script in the docx skill root** (`{SKILL_DIR}`) and run it with the backend's own
 Python, which puts the script's directory first on `sys.path` (it does not read `PYTHONPATH`):
 ```bash

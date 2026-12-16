@@ -23,11 +23,6 @@ not provide — on top of the same stable, token-efficient a11y perception.
 
 ---
 
-**Why?** Automate real browser interactions: navigate sites, read page content as compressed DOM,
-click buttons/links by element index, fill forms, extract data, and take screenshots.
-Uses Playwright with DOM compression (not screenshot/coordinate based) for reliable, token-efficient
-web automation.
-
 **Key advantage over WebFetch:** Full browser with JavaScript execution, cookies, sessions, tabs,
 and interactive element manipulation.
 
@@ -91,31 +86,9 @@ node .claude/skills/s_browser-agent/browser-agent.mjs launch https://example.com
 ### Step 2: Navigate + Read DOM
 
 ```bash
-# Navigate to a URL — returns compressed DOM with element indices
+# Navigate to a URL — returns the a11y read with element indices (see "DOM Compression")
 node .claude/skills/s_browser-agent/browser-agent.mjs navigate https://example.com
 ```
-
-Output shows compressed DOM like:
-```
-<header>
-  <nav>
-    [1]<a href="/home">Home</a>
-    [2]<a href="/about">About</a>
-    [3]<a href="/pricing">Pricing</a>
-  </nav>
-</header>
-<main>
-  <h1>Welcome to Example</h1>
-  <p>Some content here...</p>
-  [4]<button>Get Started</button>
-  <form action="/search">
-    [5]<input type="text" placeholder="Search...">
-    [6]<button type="submit">Search</button>
-  </form>
-</main>
-```
-
-Elements with `[N]` indices are interactive — use these indices for click/type/etc.
 
 ### Step 3: Interact
 
@@ -246,16 +219,6 @@ On a never-quiet stream it returns `done:false, timedOut:true` at the cap — ne
 interactive elements with `*` (e.g. `*[7]<button>`) and reports a `newElements` count,
 so you can see what an action changed without re-reading the whole DOM.
 
-### ChatGPT field notes (learned 2026-09-23)
-- **Login wall for uploads:** anonymous mode blocks file upload ("Add files. Log in
-  to use."). Use a persistent profile (`launchPersistentContext`) + manual login.
-- **File upload path:** `setInputFiles` on the hidden input does NOT work. Open the
-  `+` menu → "Add photos & files" → intercept the system file chooser
-  (`page.on('filechooser')` → `fc.setFiles(path)`). Chip renders on success.
-- **Composer** is a ProseMirror `div[contenteditable]`, not the visible `textarea`
-  (that's a hidden fallback). Click it, `Ctrl/Cmd+A` → `Backspace` → type.
-- **Free tier rate-limits** long multi-turn sessions ("Chat paused until HH:MM").
-
 ---
 
 ## DOM Compression
@@ -332,7 +295,6 @@ node BA click 8
 
 ```bash
 node BA navigate https://example.com
-# Find search input [5]<input placeholder="Search...">
 node BA type 5 "my search query"
 node BA press Enter
 # Read search results
@@ -393,19 +355,3 @@ node BA screenshot /tmp/page.png
 | Browser crashed | Run `close` then `launch` again |
 | Can't see browser | Add `--headed` to `launch` command |
 | Need login/cookies | Use `--headed` to manually log in, then automate from there |
-
----
-
-## Testing Scenarios
-
-| Scenario | Commands | Expected |
-|----------|----------|----------|
-| Basic navigation | `launch &` → `navigate https://example.com` | Returns compressed DOM with title |
-| Click a link | `navigate` → find [N] → `click N` | New page DOM returned |
-| Fill form | `navigate` → `type N text` → `click submit` | Form submitted |
-| Extract data | `navigate` → `extract "h2"` | Array of h2 texts |
-| Screenshot | `navigate` → `screenshot /tmp/test.png` | PNG file created |
-| Multi-tab | `newtab url` → `tabs` → `tab 0` | Tab switching works |
-| Scroll + read | `scroll down` → auto DOM refresh | New content visible |
-| Cleanup | `close` | Browser process killed |
-

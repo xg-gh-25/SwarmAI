@@ -5,7 +5,6 @@
 
 **Available scripts:**
 - `scripts/check_bounding_boxes.py`: Script to check that the `fields.json` file that Claude creates when analyzing PDFs (exists)
-- `scripts/check_bounding_boxes_test.py`: Currently this is not run automatically in CI; it's just for documentation and manual checking. (exists)
 - `scripts/check_fillable_fields.py`: Script for Claude to run to determine whether a PDF has fillable form fields. See forms.md. (exists)
 - `scripts/convert_pdf_to_images.py` [ENTRY]: Converts each page of a PDF to a PNG image. (exists)
 - `scripts/create_validation_image.py`: Creates validation images with rectangles for bounding box information (exists)
@@ -13,38 +12,6 @@
 - `scripts/fill_fillable_fields.py`: Fills fillable form fields in a PDF. See forms.md. (exists)
 - `scripts/fill_pdf_form_with_annotations.py` [ENTRY]: Fills a PDF by adding text annotations defined in `fields.json`. See forms.md. (exists)
 
-
-## USER NOTIFICATION (DISPLAY IMMEDIATELY)
-
-**When this skill is triggered, you MUST display this message to the user:**
-
----
-
-📄 **PDF Operator Activated**
-
-I can help you with PDF documents in four ways:
-
-1. **Create New PDFs** - Build styled documents from scratch using reportlab (Python) or pdf-lib (JavaScript)
-2. **Edit Existing PDFs** - Merge, split, rotate, crop, watermark, encrypt/decrypt
-3. **Extract Content** - Pull text, tables, images, and metadata from PDFs
-4. **Fill PDF Forms** - Complete fillable forms programmatically (see forms.md)
-
-**What I'll do:**
-- Choose the right tool for the job (reportlab for creation, pdfplumber for extraction, pypdf for manipulation)
-- Follow structured workflows with visual validation
-- Apply professional design with proper typography, colors, and layout
-- Handle errors gracefully with fallback strategies
-
-**Example requests:**
-- "Convert this markdown file to a styled PDF report"
-- "Extract all tables from quarterly-report.pdf into a spreadsheet"
-- "Merge these 5 PDFs into one document"
-- "Fill out this PDF form with the data I provide"
-- "Create a professional PDF from this data with charts and tables"
-
-Let me know what you'd like to do with your PDF!
-
----
 
 ## Overview
 
@@ -84,9 +51,6 @@ scripts/md2pdf.sh input.md
 
 # Architecture doc with SVG diagrams (use weasyprint)
 scripts/md2pdf.sh design.md output.pdf --engine weasyprint --toc
-
-# PE review preset (tectonic)
-scripts/md2pdf.sh input.md output.pdf --preset pe-review -V "title="
 
 # Suppress YAML frontmatter title
 scripts/md2pdf.sh input.md output.pdf -V "title="

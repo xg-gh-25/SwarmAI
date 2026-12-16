@@ -10,7 +10,7 @@ This template intentionally omits the one-way-door and failure-mode questions th
 
 ## Guided questions (self-answer first)
 
-The PR/FAQ question source is the **5 Customer Questions** in the INSTRUCTIONS "Working Backwards" section. Do not restate them here. Answer them from your material, then add the questions below. Mark `[TBD]` only for genuine user intent you cannot derive. Then list all answers for the user to confirm or revise before writing (see "Guided Authoring Workflow").
+The PR/FAQ question source is the **5 Customer Questions** in the INSTRUCTIONS "Working Backwards" section. Do not restate them here. Answer them from your material, then add the questions below. Mark `[TBD]` only for genuine user intent you cannot derive. If any `[TBD]` remains, list the open ones for the user to confirm or revise before writing (see "Guided Authoring Workflow").
 
 Beyond the 5 Customer Questions:
 1. If this launched today, what is the single headline a customer would care about?

@@ -1,12 +1,5 @@
 # Neo-Grid Bold Preview Card
 
-Use this small file for title-slide previews only. For final deck generation, read the full design doc listed below.
-
-## Files
-
-- Full design doc: `bold-template-pack/templates/neo-grid-bold/design.md`
-- Preview card: `bold-template-pack/templates/neo-grid-bold/preview.md`
-
 ## Selection Metadata
 
 - Slug: `neo-grid-bold`

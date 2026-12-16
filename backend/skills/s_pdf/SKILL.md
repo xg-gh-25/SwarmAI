@@ -11,6 +11,3 @@ python-optional-deps: [pypdf, pdf2image]
 # PDF Toolkit
 
 > This skill loads full instructions on activation. Read INSTRUCTIONS.md before proceeding.
-
-TRIGGER: any request involving PDF files, PDF forms, or PDF generation
-DO NOT USE: for reading plain text or markdown documents

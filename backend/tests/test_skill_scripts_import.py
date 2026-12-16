@@ -5,6 +5,9 @@
   distribution, or a declared ``python-optional-deps`` entry. Before this, two scripts imported
   a module that does not exist in their skill (web-design-review's search.py -> design_system,
   pollinate's migrate_prefs.py -> learn_design) and failed on every run.
+- a skill that runs another skill's modules by putting that skill's directory on ``sys.path``
+  (``_BORROWS``) may also import that skill's local names: s_docx's document.py imports the
+  one OOXML toolkit, s_pptx's ``ooxml``.
 """
 import ast
 import importlib.metadata as md
@@ -19,6 +22,8 @@ from scripts.skill_python_deps import declared  # noqa: E402
 _BACKEND_PKGS = {p.name for p in BACKEND.iterdir() if p.is_dir() and (p / "__init__.py").exists()}
 _BACKEND_PKGS |= {p.stem for p in BACKEND.glob("*.py")}
 _DISTS = md.packages_distributions()
+#: skill -> the sibling skills whose directory its scripts put on sys.path
+_BORROWS = {"s_docx": ("s_pptx",)}
 
 
 def _is_test(p: Path) -> bool:
@@ -42,6 +47,8 @@ def test_every_skill_script_import_resolves():
     bad = []
     for skill in sorted(d for d in SKILLS.iterdir() if (d / "SKILL.md").exists()):
         local = _skill_local_names(skill)
+        for sibling in _BORROWS.get(skill.name, ()):
+            local |= _skill_local_names(SKILLS / sibling)
         optional = set(decl.get(skill.name, ([], []))[1])
         for script in sorted(skill.rglob("*.py")):
             if "node_modules" in script.parts or _is_test(script):

@@ -1,12 +1,5 @@
 # People's Platform (Block & Bold) Preview Card
 
-Use this small file for title-slide previews only. For final deck generation, read the full design doc listed below.
-
-## Files
-
-- Full design doc: `bold-template-pack/templates/peoples-platform/design.md`
-- Preview card: `bold-template-pack/templates/peoples-platform/preview.md`
-
 ## Selection Metadata
 
 - Slug: `peoples-platform`

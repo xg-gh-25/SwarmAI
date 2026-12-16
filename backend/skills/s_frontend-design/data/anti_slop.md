@@ -36,12 +36,12 @@
 ## Positive Counter-Rules (do THIS instead)
 
 - ✅ **Distinctive typography** — commit to a real typeface pairing with character
-  (pull from `slide_presets.csv` / `slide_bold_templates.csv` / `typography.csv`).
+  (pull from `typography.csv`).
 - ✅ **Cohesive palette with dominant + sharp accent** — one dominant color that owns
   the composition, one or two sharp accents that punctuate. Not a rainbow, not a
   timid monochrome.
 - ✅ **Atmospheric, layered backgrounds** — gradient mesh, subtle noise, or a grid
-  pattern for depth (see `animation_feelings.csv` "Background Effect"). Depth > flat.
+  pattern for depth. Depth > flat.
 - ✅ **Context-specific choices that surprise and delight** — pick the aesthetic that
   fits *this* content and audience, not the safe default.
 - ✅ **Deliberate light/dark + aesthetic variance** — vary between light and dark and

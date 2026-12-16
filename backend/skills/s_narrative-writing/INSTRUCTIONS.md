@@ -6,15 +6,6 @@ Structured narrative writing drives decision-making, innovation, and customer fo
 
 **Core principle:** Write clear, data-driven documents that enable decisions and action.
 
-## Output Location
-
-**All generated documents should be saved to:**
-```
-~/.swarm-ai/SwarmWS/Knowledge/Notes/
-```
-
-This is the designated location for draft documents. Once finalized and approved, documents can be moved to `Knowledge/Library/`.
-
 ## Usage
 
 Use this skill when:
@@ -49,7 +40,7 @@ When encountering:
    - Who is the audience?
    - What needs to be communicated?
 
-2. **Route to a template if the type is structured.** If the document is a six-pager, PR/FAQ, HLD, LLD, ADR, SOP, or project plan, load the matching template and follow the Guided Authoring Workflow (self-answer → list → confirm → generate):
+2. **Route to a template if the type is structured.** If the document is a six-pager, PR/FAQ, HLD, LLD, ADR, SOP, or project plan, load the matching template and follow the Guided Authoring Workflow (self-answer → confirm any open `[TBD]`s → generate):
 
    | User asks for | Load |
    |---------------|------|
@@ -68,11 +59,7 @@ When encountering:
    - **Option B**: User describes what each section should cover in one sentence
    
 4. **Iterate section by section** (free-form documents only. Structured types use the Guided Authoring Workflow above):
-   - Ask clarifying questions to gather information for this section
-   - Write the section based on answers
-   - Review with user
-   - Iterate until user approves
-   - Move to next section
+   - Write the section from the material you have; mark `[TBD]` where the answer is user intent you cannot derive (as in the Guided Authoring Workflow)
    
 5. **Apply standards during iteration:**
    - Documents **MUST** include title with document type and date
@@ -86,8 +73,6 @@ When encountering:
    - You **MUST NOT** use emojis
    - Tables **MUST** include units and context
    - Charts **MUST** be labeled clearly with one message per chart
-   - Documents **MUST** use minimum 10pt body text
-   - Documents **MUST** maintain high contrast for accessibility
    
 6. **Reader Testing (spawn cold agent):**
    - After completing all sections, spawn a sub-agent with ZERO context about the writing process
@@ -127,12 +112,9 @@ When encountering:
    - This step catches the #2 document failure mode: **the argument is clear but not defensible — a senior reviewer sends it back in the meeting.**
 
 8. **Final review:**
-   - You **MUST** verify six-page limit (appendices excluded)
    - You **MUST** check for weasel words using `scripts/check-weasel-words.sh`
    - You **MUST** produce a consolidated **still-open list** before delivery: reconcile every `[TBD]` left in the draft, every unresolved item from Reader Testing (#3 unanswered questions) and Stakeholder Simulation (#4 blocking asks), plus each template Open Questions entry, into ONE list — each with a suggested source or owner to resolve it. This is a reconciliation pass, not a new section: it surfaces what the drafting mechanisms tracked so nothing unresolved ships silently. Deliver with the list attached, or resolve the items first.
    - You **SHOULD** have peer review before submission
-
-**Note:** Section-by-section iteration is more effective than creating a complete draft upfront.
 
 ### Improving Existing Documents
 
@@ -145,15 +127,9 @@ When encountering:
    - You **MUST** add context to metrics
    - You **SHOULD** convert prose to tables where appropriate
 5. **Fix visual formatting** (see reference/visual-formatting.md):
-   - Documents **MUST** ensure minimum 10pt text
    - You **SHOULD** add white space between sections
 
 ### Using Supporting Files
-
-**scripts/check-weasel-words.sh:**
-- You **MUST** run before finalizing any document
-- Detects ambiguous language requiring specific metrics
-- Exit code 1 if weasel words found, 0 if clean
 
 **reference/weasel-words.md:**
 - You **SHOULD** consult when replacing vague language
@@ -170,9 +146,6 @@ When encountering:
 ## Core Concepts
 
 ### Narrative Culture
-- Teams **MUST** use written documents over presentations for decisions
-- Meetings **MUST** start with silent reading (15-30 minutes) for shared context
-- Documents **MUST** respect six-page limit (excluding appendices) to force concise, actionable writing
 - Teams **SHOULD** use Working Backwards: Start with customer problem, not solution
 - Arguments **MUST** be data-driven: supported by metrics and evidence
 
@@ -234,7 +207,6 @@ flowchart TD
 ### Supporting Elements
 - **Appendices**: You **SHOULD** use appendices for supporting details that disrupt main flow
 - **Six-page limit**: The limit **MUST** apply to main narrative only (appendices excluded)
-- **Metadata**: Documents **SHOULD** include page numbers and confidentiality in footer
 
 ## What Makes a Document Good
 
@@ -254,10 +226,10 @@ For a structured document type (six-pager, PR/FAQ, HLD, LLD, ADR, SOP, project p
 
 1. **Load the template.** Read `reference/templates/<type>.md` for the type's guided questions and fixed structure (routing is in "Writing a New Document").
 2. **Self-answer the guided questions.** Answer each from the material the user gave you, the codebase, the DDD, and context. This is the same discipline as the Reader-Testing step and the pipeline's "interrogate the spec and your own framing, not the user" rule: derive the answer yourself first. Mark `[TBD]` **only** where the answer is genuine user intent that cannot be derived (a preference, a business constraint only the user knows), never as a shortcut to avoid reading.
-3. **List all answers once for confirmation.** Present the full set of self-answered questions (and any `[TBD]`s) to the user in a single pass, and ask them to confirm or revise. This is the one human checkpoint. It does not interrupt flow with a stream of questions, and it lets the user correct a wrong assumption before you spend effort drafting.
-4. **Generate the document** from the confirmed answers, using the template's fixed structure, and verify it against the five criteria in "What Makes a Document Good".
+3. **If `[TBD]`s remain, list them once for confirmation.** Present the open `[TBD]`s (with the self-answers they depend on) to the user in a single pass, and ask them to confirm or revise. It does not interrupt flow with a stream of questions. When nothing is `[TBD]`, go straight to step 4.
+4. **Generate the document** from the answers, using the template's fixed structure, and verify it against the five criteria in "What Makes a Document Good".
 
-This keeps authoring autonomous (self-answer first) while giving the user exactly one high-leverage review point, rather than the question-by-question interview that stalls drafting.
+This keeps authoring autonomous (self-answer first): the user is asked only about intent that cannot be derived, once, rather than in the question-by-question interview that stalls drafting.
 
 ## Quick Reference
 
@@ -418,67 +390,6 @@ Weasel words are one machine tell. There is a second, more structural class: wri
 
 These tells survive a weasel-word scan (the script cannot catch them) and survive a first draft that "reads fine" to the author. They are caught only by reading as the reviewer. Treat this checklist as a required pass, the same weight as the weasel-word check.
 
-## Data Presentation
-
-You **MUST** present data clearly to support decision-making:
-- **Tables**: Tables **MUST** use clear headers and consistent formatting, Tables **MUST** include units
-- **Charts**: Charts **MUST** use appropriate type, Charts **MUST** be labeled clearly, Charts **MUST** convey one message per chart
-- **Metrics**: You **MUST** use specific numbers with context and comparisons
-
-**For detailed data presentation guidelines**, see `reference/data-presentation.md`
-
-## Visual Formatting
-
-Documents **MUST** maintain professional, readable appearance:
-- **Typography**: Documents **MUST** use minimum 10pt body text, Documents **MUST** use consistent fonts
-- **White space**: You **SHOULD** separate ideas with clear section breaks
-- **Accessibility**: Documents **MUST** use high contrast, Documents **SHOULD** include alt text, Documents **MUST** maintain logical reading order
-
-**For complete visual formatting standards**, see `reference/visual-formatting.md`
-
-## Supporting Files
-
-### reference/weasel-words.md
-Comprehensive list of weasel words with specific replacements.
-
-**When to use:**
-- Replacing vague language with specific metrics
-- Understanding why certain words weaken arguments
-- Finding concrete alternatives to ambiguous terms
-
-**Contents:**
-- Complete weasel words list organized by category
-- Specific replacement patterns with examples
-- Context for when vague language is acceptable
-
-### reference/data-presentation.md
-Standards and examples for presenting data in tables and charts.
-
-**When to use:**
-- Adding tables or charts to documents
-- Formatting existing data visualizations
-- Choosing appropriate chart types
-
-**Contents:**
-- Table formatting standards (headers, units, alignment)
-- Chart selection guide (when to use each type)
-- Examples of effective vs ineffective data presentation
-- Accessibility requirements for data visualizations
-
-### reference/visual-formatting.md
-Document layout and typography standards for readability and accessibility.
-
-**When to use:**
-- Formatting new documents
-- Improving readability of existing documents
-- Ensuring accessibility compliance
-
-**Contents:**
-- Typography standards (fonts, sizes, spacing)
-- White space usage guidelines
-- Accessibility requirements (contrast, alt text, reading order)
-- Page layout best practices
-
 ## Deterministic Scripts
 
 ### scripts/check-weasel-words.sh
@@ -544,17 +455,3 @@ The Working Backwards process **MUST** start with the customer and work backward
 - **FAQ**: The FAQ **MUST** include anticipated questions from customers, press, internal stakeholders
 - **Customer-focused**: You **MUST** emphasize benefits, not features
 - **Concrete**: You **MUST** include specific examples and use cases
-
-## The Bottom Line
-
-Structured narrative writing transforms complex ideas into clear, actionable documents. Key principles:
-
-1. **Start with the customer** - Working Backwards approach
-2. **Be specific** - Avoid weasel words, use metrics
-3. **Structure clearly** - Executive summary, logical flow, recommendations
-4. **Present data effectively** - Tables, charts, context
-5. **Stay concise** - Six-page limit forces clarity
-6. **Enable decisions** - Clear recommendations with next steps
-
-Write documents that drive decisions, enable implementation, and align teams around customer needs.
-

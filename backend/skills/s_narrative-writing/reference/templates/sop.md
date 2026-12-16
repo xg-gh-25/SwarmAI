@@ -8,7 +8,7 @@ Not for arguing a decision (use `six-pager.md` or `adr.md`) or designing a syste
 
 ## Guided questions (self-answer first)
 
-Answer each from the material and code you have. Mark `[TBD]` only for genuine unknowns. Then list all answers for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow").
+Answer each from the material and code you have. Mark `[TBD]` only for genuine unknowns. If any `[TBD]` remains, list the open ones for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow").
 
 **Scope and trigger**
 1. What task does this SOP cover, in one sentence?

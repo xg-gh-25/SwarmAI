@@ -1,31 +1,5 @@
 # Humanize Text
 
-## USER NOTIFICATION (DISPLAY IMMEDIATELY)
-
-**When this skill is triggered, you MUST display this message to the user:**
-
----
-
-✍️ **Humanize Text Activated**
-
-I can make AI-generated content read like it was written by a human through targeted, subtle edits.
-
-**What I'll do:**
-- Scan for AI-writing patterns (formulaic transitions, passive voice, uniform sentence length)
-- Apply 10-20 targeted edits without rewriting the whole document
-- Verify word count stays within ±20 words of the original
-- Ensure no content is fabricated — only style is transformed
-
-**Example requests:**
-- "Humanize this blog post"
-- "Make this sound less robotic"
-- "This reads too AI — fix it"
-- "Make this email more natural"
-
-Paste or reference the text you'd like me to work on.
-
----
-
 ## Quick Reference
 
 | Step | What | Verification |
@@ -37,7 +11,7 @@ Paste or reference the text you'd like me to work on.
 | 5. Em-dashes | `grep -o '—' FILE \| wc -l` | Target: 0 |
 | 6. Burstiness | Check sentence length variety | Mix short (<6 words) and long (>25 words) |
 
-**Supporting Files:** [REFERENCE.md](./REFERENCE.md) (pattern tables) | [TESTING.md](./TESTING.md) (evaluation scenarios)
+**Supporting Files:** [REFERENCE.md](./REFERENCE.md) (pattern tables)
 
 ## Content Integrity Rules (CRITICAL)
 
@@ -202,20 +176,16 @@ Humans use more varied punctuation than AI. Increase variety by restructuring. S
 > **Removing AI patterns is not enough.** Detectors also flag text that lacks "rhetorical flourishes" and feels "impersonal." You must ADD human touches using only existing content.
 
 **Inject Personality (without fabricating):**
-- **Mild surprise:** "Interestingly," or "Curiously," before a finding (if the finding IS interesting)
-- **Conversational asides:** "—and this matters—" or "(worth noting)"
 - **Direct address:** "Here's the thing:" or "Notice that..."
 - **Occasional informality:** "pretty effective" instead of "effective", "a lot" instead of "significantly"
 - **Opinion hedging:** "seems to", "appears to" (humans hedge more than AI)
 
 **Disrupt S-V-O Order:**
 - Invert occasionally: "Effective, this approach was not." → only when natural
-- Lead with result: "A 10% gain—that's what the model achieved."
 - Fronted adverbials: "In practice, the system fails." instead of "The system fails in practice."
 
 **Break Impersonal Tone:**
 - Replace "The field is shifting" → "Researchers are shifting the field" (add human actors)
-- Replace "Research suggests" → "Three recent papers suggest" (specificity)
 - Replace "The implication is clear" → "What does this mean? It means..." (question form)
 
 **Vary Grammar (Break "Correct but Unvaried"):**
@@ -223,19 +193,16 @@ Humans use more varied punctuation than AI. Increase variety by restructuring. S
 - Break parallel semicolon lists: "A does X; B does Y; C does Z" → "A does X. Meanwhile, B does Y. And C? It does Z."
 - Use sentence fragments occasionally: "The result? Better accuracy."
 - Try rhetorical inversion: "Effective, this was not." (sparingly)
-- Interrupt with asides: "The model—surprisingly—failed at basic counting."
 - Break colon splits: "X decouples A from B: it maintains..." → "X separates A and B. This lets it..."
 
 **Fix "Too Simple = Robotic":**
 - Very short declaratives trigger detection too: "The focus is on X." feels robotic
 - Add texture: "The focus? X." or "What's the focus here? X."
 - Combine with adjacent sentence to add flow
-- Or add mild opinion: "The focus, rightly, is on X."
 
 **Fix Indirect Speech (Still Heavily Flagged):**
 - "A study identifies..." → "Smith et al. found...", "Recent work shows...", or just state the finding
 - "A protocol called X becomes necessary" → "You need X" or "X becomes essential"
-- "Research suggests..." → Name the researchers or say "Three papers this week show..."
 - Add human actors: "The field is shifting" → "Researchers are rethinking..."
 
 **Humanize Headings (if editing full documents):**
@@ -256,7 +223,7 @@ Humans use more varied punctuation than AI. Increase variety by restructuring. S
 ### Step 5: Final Verification Checklist
 
 > [!IMPORTANT]
-> Complete ALL checks before submitting. For detailed validation scenarios, see **[TESTING.md](./TESTING.md)**.
+> Complete ALL checks before submitting.
 
 **Content Integrity (DO FIRST):**
 - [ ] No anecdotes/experiences fabricated
@@ -342,7 +309,6 @@ grep -o '—' FILE | wc -l      # Em-dashes (target: 0)
 |---------|----------|
 | **Word count changed >20 words** | STOP. Revert. Restructure instead of cutting/padding. |
 | **Em-dash count increased** | STOP. Replace new em-dashes with periods, commas, colons, or parentheses. |
-| **Still detected as AI (98%+)** | Increase burstiness aggressively; add more punctuation variety; vary vocabulary more. |
 | **Fabricated content** | Revert. Review Content Integrity Rules. Only transform what exists. |
 | Text too casual | Scale back conversational asides; keep original phrasing. |
 | New repetitive pattern | Vary replacements; use different fixes for same issue. |
@@ -361,7 +327,6 @@ grep -o '—' FILE | wc -l      # Em-dashes (target: 0)
 - Example: "The LLM utilizes attention mechanisms" → keep "attention mechanisms" but change "utilizes" to "uses"
 
 **Edge Case 3: Already Human-Like Text**
-- If detector scores <70% AI, minimal changes needed
 - Focus only on obvious patterns (em-dashes, "By [gerund]")
 - Risk: over-editing good text makes it worse
 

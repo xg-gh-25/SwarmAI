@@ -8,7 +8,7 @@ Not for arguing whether to do the project (use `six-pager.md`, since the plan as
 
 ## Guided questions (self-answer first)
 
-Answer each from the material and code you have. Mark `[TBD]` only for genuine unknowns. Then list all answers for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow").
+Answer each from the material and code you have. Mark `[TBD]` only for genuine unknowns. If any `[TBD]` remains, list the open ones for the user to confirm or revise before writing (see INSTRUCTIONS "Guided Authoring Workflow").
 
 **Scope and goal**
 1. What is the goal of this project, in one sentence?

@@ -29,9 +29,15 @@ Usage:
 import html
 import random
 import shutil
+import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+# The OOXML toolkit (pack, unpack, validate) lives once, in the s_pptx skill next to this one.
+_OOXML_ROOT = str(Path(__file__).resolve().parents[2] / "s_pptx")
+if _OOXML_ROOT not in sys.path:
+    sys.path.append(_OOXML_ROOT)
 
 from defusedxml import minidom
 from ooxml.scripts.pack import pack_document
