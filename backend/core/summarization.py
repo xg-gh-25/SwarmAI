@@ -782,20 +782,9 @@ class SummarizationPipeline:
                            e.kind, e.detail, e.raw)
             return {}
         except Exception as e:
-            # Read/connection timeouts to Bedrock are transient and harmless
-            # here — enrichment is best-effort and the caller keeps the summary.
-            # Log those at INFO to stop the recurring WARNING noise (×7/day);
-            # keep genuine (non-transient) failures at WARNING.
-            _name = type(e).__name__
-            if _name in (
-                "ReadTimeoutError", "ConnectTimeoutError",
-                "ConnectionError", "EndpointConnectionError",
-            ) or "timeout" in str(e).lower():
-                logger.info(
-                    "Enrichment LLM call timed out (transient — skipping enrichment): %s", e
-                )
-            else:
-                logger.warning("Enrichment LLM call failed: %s", e)
+            # Every failure is logged at WARNING, a timeout included: a recurring one
+            # is a problem to see, not noise to hide (the caller keeps the summary).
+            logger.warning("Enrichment LLM call failed (%s): %s", type(e).__name__, e)
             return {}
 
     @staticmethod
