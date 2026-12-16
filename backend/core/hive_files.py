@@ -4,7 +4,23 @@ docs/design/2026-10-30-hive-run-files-back.md).
 **On the Hive** (``stage_files`` then ``seal_files``, from ``hive_records.seal_turn``):
 each file the turn's ``turn_deliverables`` block lists is sealed as a ``file`` entry of
 the run record whose manifest line carries ``path``, the file's path relative to the
-workspace. The file is read once, before the turn's entry, through directory descriptors
+workspace. That block names only what the session saw written (the Write and Edit tools,
+and the Bash commands whose target its parser reads), so a file a script, a ``cp`` into a
+directory or a path built at runtime wrote is not in it. The directory the release
+removes is the one whose files must come back, so ``outputs_changed`` adds the regular
+files of ``Outputs/<work_id>/`` of the order the session runs (core/hive_workspace
+``order_of_session``, ``outputs_files``: never through a link) that the turn does not list,
+that lie under no ``NOT_RETURNED_DIRS`` folder and that changed since a turn last sealed
+them or said why not (their mtime, ctime and size, taken before the copy, against
+``SEALED_OUTPUTS`` in the session's record, which ``note_outputs`` writes). Each one is
+staged and sealed like a listed file while the session's whole record stays within
+``OUTPUTS_SHARE`` of what the host keeps of a run; the rest are named ``over_budget``, so
+the outputs leave the other half to later turns. ``outputs_block`` lists them on the
+turn's last row in the turn entry (those not sealed first, at most ``MAX_OUTPUT_FILES``,
+``omitted`` counting the rest), so the host lists, places and waits for them like any
+other, and a file named not sealed holds the release with its reason until it changes.
+
+Each file is read once, before the turn's entry, through directory descriptors
 opened without following a link and only as a regular file, into a temporary file of the
 record; it is sealed from there after the turn's entry. Not sealed: a path outside the
 workspace, under ``Hive/`` (repositories come back as bundles, the record and inbox live
@@ -30,8 +46,13 @@ reads them: a ``gone`` one only for a file that never came back in any entry (on
 came, its placement decides), any other one unless the file came back after it.
 
 - ``safe_rel(rel)``                         — a plain relative path a file may come back as
+- ``outputs_changed(workspace, session, rows)`` — Hive: the order's changed outputs the rows
+  do not list (to seal, and over the share), and the marks of every outputs file
+- ``outputs_block(paths, not_sealed)``    — Hive: those as a ``turn_deliverables`` block
+- ``note_outputs(workspace, session, marks, sealed, not_sealed)`` — Hive: mark what a turn
+  settled
 - ``deliverable_paths(rows)``               — absolute paths the rows' blocks list
-- ``stage_files(workspace, session, rows)`` — Hive: read them, or say why not; never raises
+- ``stage_files(workspace, session, rows, extra)`` — Hive: read them, or say why not; never raises
 - ``seal_files(workspace, session, staged)`` — Hive: seal what was read; never raises
 - ``destination(workspace, row)``           — host: (Brain dir, the run's folder under it)
 - ``place_pending(row, record_dir)``        — host: place every kept entry not placed yet
@@ -65,9 +86,52 @@ _MAX_REL = 400
 #: (it lies under ``Hive/``, which never comes back, so no wait can bring it). Every other
 #: reason may leave bytes that only the Hive has and that a later turn could still return.
 NOT_SEALED = ("gone", "link", "not_regular", "unreadable", "too_large", "outside", "hive",
-              "secret", "not_returnable", "error")
+              "secret", "not_returnable", "error", "over_budget")
 #: reasons one turn entry gives (a turn_deliverables block lists at most 200 files)
 MAX_NOT_SEALED = 200
+#: the reasons that hold nothing back (core/swarm_out_settle): nothing of the file is left
+#: for the release to remove, or no wait can bring it
+HOLDS_NOTHING = frozenset({"gone", "hive"})
+
+#: files of the order's outputs directory one turn entry lists (``outputs_block``); every
+#: changed one is sealed, listed or not
+MAX_OUTPUT_FILES = MAX_NOT_SEALED
+#: the part of what the host keeps of a run (``hive_records.MAX_KEPT_ENTRIES`` entries,
+#: ``MAX_KEPT_BYTES`` bytes) a session's record may reach before the outputs directory adds
+#: no more to it (``over_budget``): the other half stays for later turn entries, the files
+#: later turns list and their bundles, so a large outputs tree or a file rewritten every
+#: turn does not use up the room those need (they may still use it up themselves)
+OUTPUTS_SHARE = 0.5
+#: reasons a file of the outputs directory is tried again by the next turn though unchanged
+RETRIED = ("unreadable", "error")
+#: in a session's record: ``{path relative to the workspace: [mtime_ns, ctime_ns, size]}``
+#: of each outputs file as it was when a turn last sealed it or said why not
+SEALED_OUTPUTS = "sealed-outputs.json"
+#: folders under ``Outputs/<work_id>/`` whose files never come back: version-control
+#: internals (a clone's ``.git/config`` can hold a token) and tool caches or installed
+#: packages, rebuilt from their sources (also any ``*.egg-info``)
+NOT_RETURNED_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv", ".tox",
+                               ".nox", ".eggs", ".mypy_cache", ".pytest_cache", ".ruff_cache",
+                               ".cache", ".gradle", "site-packages"})
+
+
+def keep_reasons(items: list[dict], scope: Optional[str] = None) -> list[dict]:
+    """The ``not_sealed`` items one turn entry carries, at most ``MAX_NOT_SEALED``, in this
+    order (each group in its own order): the reasons that hold the release for a file under
+    *scope* (``Outputs/<work_id>/``, the directory the release removes: only there does a
+    reason hold, core/swarm_out_settle), the other reasons that would hold, then those that
+    hold nothing. So a cut never drops a reason that keeps the only copy of a file from
+    being removed for one that cannot. Past ``MAX_NOT_SEALED`` such reasons the rest are
+    left out of this entry: the release is held by those kept, and an outputs file left out
+    is not marked (``note_outputs``), so a later turn, if there is one, names it again."""
+    def rank(x: dict) -> int:
+        if x.get("why") in HOLDS_NOTHING:
+            return 2
+        names = [n for n in (x.get("path"), x.get("listed")) if isinstance(n, str)]
+        inside = bool(scope) and any(("/" + n.lstrip("/")).find("/" + scope.strip("/") + "/") >= 0
+                                     for n in names)       # as core/swarm_out_settle matches it
+        return 0 if inside else 1
+    return sorted(items, key=rank)[:MAX_NOT_SEALED]
 
 
 def is_returned(parts: Any) -> bool:
@@ -206,14 +270,17 @@ def report_paths(workspace: Path, rows: list[dict]) -> list[str]:
     return out
 
 
-def stage_files(workspace: Path, session_id: str, rows: list[dict]) -> tuple[list[tuple[str, str, Path]], list[dict]]:
-    """Read each deliverable the rows list, and the report of each pipeline run that
-    ended in them (``report_paths``), into a temporary file of the session's record, once,
+def stage_files(workspace: Path, session_id: str, rows: list[dict],
+                extra: list[str] = ()) -> tuple[list[tuple[str, str, Path]], list[dict]]:
+    """Read each deliverable the rows list, the report of each pipeline run that ended in
+    them (``report_paths``) and each of *extra* (the order's changed outputs,
+    ``outputs_changed``), into a temporary file of the session's record, once,
     before the turn's entry is sealed: ``(staged, not_sealed)``. ``staged``:
     ``[(listed path, path relative to the workspace, temporary file)]`` for ``seal_files``;
-    ``not_sealed``: ``[{"listed", "why"[, "path"]}]`` for each listed file that is not
-    read, ``why`` one of NOT_SEALED, ``path`` relative to the workspace when it is one (a
-    report no turn lists is only logged), at most MAX_NOT_SEALED.
+    ``not_sealed``: ``[{"listed", "why"[, "path"]}]`` for each listed or *extra* file that
+    is not read, ``why`` one of NOT_SEALED, ``path`` relative to the workspace when it is
+    one (a report no turn lists is only logged), every one: the turn entry's cut is
+    ``keep_reasons``, which keeps the reasons that hold first.
     Never raises: what could not be staged is not sealed."""
     from core import hive_records
     staged: list[tuple[str, str, Path]] = []
@@ -224,7 +291,9 @@ def stage_files(workspace: Path, session_id: str, rows: list[dict]) -> tuple[lis
             reports = report_paths(workspace, rows)
         except OSError:
             reports = []
-        for ap in [*listed, *[r for r in reports if r not in listed]]:
+        named = set(listed) | set(extra)
+        for ap in [*listed, *[r for r in reports if r not in listed],
+                   *[x for x in extra if x not in listed]]:
             tmp: Optional[Path] = None
             why: Optional[str] = None
             rel: Optional[str] = None
@@ -245,11 +314,151 @@ def stage_files(workspace: Path, session_id: str, rows: list[dict]) -> tuple[lis
                                type(exc).__name__)
             if tmp is not None:
                 tmp.unlink(missing_ok=True)
-            if ap in listed and len(ap) <= hive_records.LISTED_MAX and len(not_sealed) < MAX_NOT_SEALED:
+            if ap in named and len(ap) <= hive_records.LISTED_MAX:
                 not_sealed.append({"listed": ap, "why": why, **({"path": rel} if rel else {})})
     except Exception as exc:  # noqa: BLE001 — the record never breaks the turn
         logger.warning("hive_files: files of %s not staged (%s)", session_id, type(exc).__name__)
     return staged, not_sealed
+
+
+def _ws_rel(workspace: Path, abs_path: str) -> Optional[str]:
+    """*abs_path* relative to the workspace, by its configured or its link-resolved name
+    (as ``_copy`` reads it), or None outside it."""
+    p = os.path.normpath(abs_path)
+    for w in (os.path.abspath(str(workspace)), os.path.realpath(str(workspace))):
+        if p.startswith(w + os.sep):
+            return p[len(w) + 1:].replace(os.sep, "/")
+    return None
+
+
+def _sealed_marks(workspace: Path, session_id: str) -> dict:
+    from core import hive_records
+    try:
+        v = json.loads((hive_records.session_dir(workspace, session_id) / SEALED_OUTPUTS)
+                       .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def _record_use(workspace: Path, session_id: str) -> tuple[int, int]:
+    """(entries, bytes) of the session's record as the host counts them against what it
+    keeps of a run (core/hive_records ``pull``), from the Hive's side: every entry, and the
+    bytes of every entry but a bundle, and of the newest bundle of each repository (the
+    host drops older ones). A file the host has placed no longer takes bytes there; the
+    Hive cannot see that, so this errs on the side of more."""
+    from core import hive_records
+    try:
+        es = hive_records._read_manifest(hive_records.session_dir(workspace, session_id))
+    except (OSError, ValueError):
+        return 0, 0
+    newest: dict = {}
+    for e in es:
+        if e.get("kind") == "bundle":
+            newest[e.get("key")] = e
+    sized = [e for e in es if e.get("kind") != "bundle"] + list(newest.values())
+    return len(es), sum(e["size"] for e in sized if isinstance(e.get("size"), int))
+
+
+def outputs_changed(workspace: Path, session_id: str, rows: list[dict],
+                    pending: tuple[int, int] = (0, 0)) -> tuple[list[str], list[dict], dict[str, list[int]]]:
+    """``(paths, over, marks)``: the regular files in ``Outputs/<work_id>/`` of the order
+    *session_id* runs that *rows* do not list, that lie under no ``NOT_RETURNED_DIRS``
+    folder and that changed since their last turn (none when the session runs no order),
+    in order: ``paths`` to seal while the session's record (``_record_use``, plus
+    *pending*: the entries and bytes this turn already stages, its own entry included)
+    stays within ``OUTPUTS_SHARE`` of what the host keeps of a run, ``over`` the rest as
+    ``not_sealed`` items (``over_budget``); and ``marks``, ``{rel: [mtime_ns, ctime_ns,
+    size]}`` of every file there now, taken before any of them is read. Never raises: a
+    failure adds nothing."""
+    from core import hive_records, hive_workspace
+    try:
+        wid = hive_workspace.order_of_session(workspace, session_id)
+        if wid is None:
+            return [], [], {}
+        listed = {r for r in (_ws_rel(workspace, ap) for ap in deliverable_paths(rows)) if r}
+        done = _sealed_marks(workspace, session_id)
+        n, used = _record_use(workspace, session_id)
+        n_left = int(hive_records.MAX_KEPT_ENTRIES * OUTPUTS_SHARE) - n - pending[0]
+        bytes_left = int(hive_records.MAX_KEPT_BYTES * OUTPUTS_SHARE) - used - pending[1]
+        top = len(hive_workspace.outputs_rel(wid).split("/"))
+        paths: list[str] = []
+        over: list[dict] = []
+        marks: dict[str, list[int]] = {}
+        for p in hive_workspace.outputs_files(workspace, wid):
+            rel = _ws_rel(workspace, str(p))
+            if rel is None or any(_not_returned(part) for part in rel.split("/")[top:-1]):
+                continue
+            try:
+                st = p.lstat()
+            except OSError:
+                continue
+            marks[rel] = [st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+            if rel in listed or done.get(rel) == marks[rel]:
+                continue
+            if n_left <= 0 or st.st_size > bytes_left:
+                over.append({"listed": str(p), "why": "over_budget", "path": rel})
+                continue
+            paths.append(str(p))
+            n_left -= 1
+            bytes_left -= st.st_size
+        if paths or over:
+            logger.info("hive_files: %d changed files of %s added to the turn of %s (%d over its share)",
+                        len(paths), hive_workspace.outputs_rel(wid), session_id, len(over))
+        return paths, over, marks
+    except Exception as exc:  # noqa: BLE001 — the record never breaks the turn
+        logger.warning("hive_files: outputs of %s not listed (%s)", session_id, type(exc).__name__)
+        return [], [], {}
+
+
+def _not_returned(part: str) -> bool:
+    return part in NOT_RETURNED_DIRS or part.endswith(".egg-info")
+
+
+def outputs_block(paths: list[str], not_sealed: list[dict]) -> Optional[dict]:
+    """The ``turn_deliverables`` block of *paths* (``outputs_changed``: those sealed and
+    those over the share) for the turn entry, None when there are none: the ones
+    *not_sealed* names first (their reason holds the release only for a listed path), then
+    the others, at most ``MAX_OUTPUT_FILES``; ``omitted`` counts every one not listed. A
+    sealed file left out of the list still comes back."""
+    if not paths:
+        return None
+    failed = {n.get("listed") for n in not_sealed or [] if isinstance(n, dict)}
+    order = [p for p in paths if p in failed] + [p for p in paths if p not in failed]
+    shown = order[:MAX_OUTPUT_FILES]
+    left = len(order) - len(shown)
+    return {"type": "turn_deliverables",
+            "files": [{"path": p, "absolutePath": p, "kind": "content", "operation": "written"}
+                      for p in shown],
+            **({"omitted": left} if left else {})}
+
+
+def note_outputs(workspace: Path, session_id: str, marks: dict[str, list[int]],
+                 sealed: list[dict], not_sealed: list[dict]) -> None:
+    """Keep the mark of each outputs file this turn settled: sealed (an entry of *sealed*
+    whose ``path`` is in *marks*) or named in *not_sealed* for a reason that holds while it
+    is unchanged (its reason stays the host's newest word for it, so it is not listed again
+    until it changes). Drop the marks of files no longer there. A file not read for a
+    ``RETRIED`` reason, or read but not sealed after the turn's entry, is not marked: the
+    next turn tries it again. Never raises."""
+    from core import hive_records
+    if not marks:
+        return
+    try:
+        kept = {k: v for k, v in _sealed_marks(workspace, session_id).items() if k in marks}
+        rels = [e.get("path") for e in sealed or [] if isinstance(e, dict)]
+        rels += [_ws_rel(workspace, n["listed"]) for n in not_sealed or []
+                 if isinstance(n, dict) and isinstance(n.get("listed"), str)
+                 and n.get("why") not in RETRIED]
+        for rel in rels:
+            if isinstance(rel, str) and rel in marks:
+                kept[rel] = marks[rel]
+        d = hive_records.session_dir(workspace, session_id)
+        tmp = d / f".tmp-outputs-{secrets.token_hex(4)}"
+        tmp.write_text(json.dumps(kept), encoding="utf-8")
+        os.replace(tmp, d / SEALED_OUTPUTS)
+    except Exception as exc:  # noqa: BLE001 — a mark not kept only seals the file again
+        logger.warning("hive_files: outputs marks of %s not kept (%s)", session_id, type(exc).__name__)
 
 
 def seal_files(workspace: Path, session_id: str, staged: list[tuple[str, str, Path]]) -> list[dict]:

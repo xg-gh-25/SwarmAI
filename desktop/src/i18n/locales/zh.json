@@ -1476,6 +1476,7 @@
         "secret": "没有带回：可能含有密钥的路径",
         "not_returnable": "没有带回：不是能带回的路径",
         "error": "没有带回：在 Hive 上封存失败",
+        "over_budget": "没有带回：这单的输出文件已占满它在运行记录里的份额",
         "other": "没有带回"
       },
       "positionRuns": "第 {{n}} / {{total}} 单",

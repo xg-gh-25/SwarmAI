@@ -29,7 +29,9 @@ and a session's directory may not be links.
 - ``lessons``: the session's lesson units not sealed before (core/hive_lessons.collect),
   sealed when its session job ends (done or failed, also failed by a restart), when a
   pipeline it created lands, and when the session is deleted.
-- ``file``: one file the turn wrote (its ``turn_deliverables``), sealed after the turn,
+- ``file``: one file the turn wrote (its ``turn_deliverables``, and the changed files of
+  the order's ``Outputs/<work_id>/`` it does not list, core/hive_files ``outputs_changed``,
+  which the turn entry lists on its last row), sealed after the turn,
   with ``path`` (relative to the workspace) in its manifest line (core/hive_files). The
   host checks it like any entry plus ``hive_files.safe_rel(path)``, then places it in the
   run's Brain and drops its own copy (``hive_files.place_pending``); one over the kept
@@ -490,6 +492,20 @@ def _sealed_through(d: Path) -> Optional[str]:
     return v if isinstance(v, str) else None
 
 
+def _with_block(rows: list[dict], block: Optional[dict]) -> list[dict]:
+    """*rows* with *block* added to a copy of the last row that has blocks (the rows
+    themselves are never changed, and every id stays), or as a row of its own when none
+    has."""
+    if block is None:
+        return rows
+    for i in range(len(rows) - 1, -1, -1):
+        r = rows[i]
+        if isinstance(r, dict) and isinstance(r.get("content"), list):
+            return [*rows[:i], {**r, "content": [*r["content"], block]}, *rows[i + 1:]]
+    return [*rows, {"id": None, "role": "assistant", "created_at": datetime.now().isoformat(),
+                    "content": [block]}]
+
+
 def seal_turn(workspace: Path, session_id: str, rows: Optional[list[dict]],
               error: Optional[str] = None, *, until: Optional[str] = None) -> Optional[dict]:
     """Seal the turn that just ended (``turn_slice``) and move ``SEALED_TURNS`` to its last
@@ -497,7 +513,7 @@ def seal_turn(workspace: Path, session_id: str, rows: Optional[list[dict]],
     entry says which were not and why (``not_sealed``), sealed after it. Rows that could
     not be read seal ``{"error": ...}`` and leave the marker, so the next turn's entry
     holds them. Never raises."""
-    from core import hive_files
+    from core import hive_files, hive_workspace
     staged: list = []
     try:
         d = session_dir(workspace, session_id)
@@ -510,10 +526,23 @@ def seal_turn(workspace: Path, session_id: str, rows: Optional[list[dict]],
             ids = [r.get("id") if isinstance(r, dict) else None for r in rows]
             earlier = rows[:ids.index(marker) + 1] if marker is not None and marker in ids else []
             # what the turn wrote, read now into the record's temporary files: the entry
-            # names the files that are not, and a kill before it seals nothing twice
+            # names the files that are not, and a kill before it seals nothing twice. The
+            # order's changed outputs the turn does not list are read too and ride on its
+            # last row (core/hive_files outputs_changed / outputs_block): the release
+            # removes that directory, so its files come back
             staged, not_sealed = hive_files.stage_files(workspace, session_id, sliced)
+            pending = sum(t.stat().st_size for _a, _r, t in staged)
+            extra, over, marks = hive_files.outputs_changed(workspace, session_id, sliced,
+                                                            pending=(len(staged) + 1, pending))
+            more, more_not = hive_files.stage_files(workspace, session_id, [], extra)
+            staged += more
+            wid = hive_workspace.order_of_session(workspace, session_id)
+            not_sealed = hive_files.keep_reasons([*not_sealed, *more_not, *over],
+                                                 hive_workspace.outputs_rel(wid) if wid else None)
+            listing = _with_block(sliced, hive_files.outputs_block(
+                [*extra, *(o["listed"] for o in over)], not_sealed))
             entry = append(workspace, session_id, "turn",
-                           data=turn_projection(sliced, first_turn=first, answers=later_answers(earlier),
+                           data=turn_projection(listing, first_turn=first, answers=later_answers(earlier),
                                                 not_sealed=not_sealed))
             last = next((r.get("id") for r in reversed(sliced)
                          if isinstance(r, dict) and isinstance(r.get("id"), str)), None)
@@ -523,7 +552,8 @@ def seal_turn(workspace: Path, session_id: str, rows: Optional[list[dict]],
                 os.replace(tmp, d / SEALED_TURNS)
             # sealed after the turn and its marker (a kill while sealing them never makes
             # the next turn seal these rows again)
-            hive_files.seal_files(workspace, session_id, staged)
+            sealed = hive_files.seal_files(workspace, session_id, staged)
+            hive_files.note_outputs(workspace, session_id, marks, sealed, not_sealed)
             return entry
     except Exception as exc:  # noqa: BLE001 — the record never breaks the turn
         logger.error("hive_records: turn of %s not sealed (%s)", session_id, type(exc).__name__)

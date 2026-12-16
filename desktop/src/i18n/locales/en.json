@@ -1476,6 +1476,7 @@
         "secret": "not brought back: a path that may hold secrets",
         "not_returnable": "not brought back: not a path that comes back",
         "error": "not brought back: sealing it failed on the Hive",
+        "over_budget": "not brought back: the run's outputs already filled their share of the run record",
         "other": "not brought back"
       },
       "positionRuns": "Run {{n}} / {{total}}",

@@ -77,8 +77,12 @@ directory its link names, ``Outputs/<work_id>/`` and the order's files).
                                          — where an order's files really are (above).
 - ``latest_worktree(workspace, url)``    — the newest order's clone of a repository.
 - ``release(workspace, work_id, busy, end_runs)`` — end the session's pipeline runs, then
-                                         remove the workspace; WorkError while ``busy`` or
-                                         when a run could not be ended.
+                                         remove the workspace (logged, with how many files
+                                         its outputs directory held); WorkError while
+                                         ``busy`` or when a run could not be ended.
+- ``order_of_session(workspace, session_id)`` — the order a session runs, or None.
+- ``outputs_files(workspace, work_id)``  — the regular files of ``Outputs/<work_id>/``,
+                                         never through a link (core/hive_files returns them).
 - ``sweep(workspace, busy, end_runs=)``  — release orders idle for RETENTION_DAYS.
 """
 from __future__ import annotations
@@ -88,6 +92,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -1063,8 +1068,47 @@ def release(workspace: Path, work_id: str, busy: Callable[[str], bool],
             logger.warning("hive_workspace: the runs of %s could not be ended (%s)", work_id,
                            type(exc).__name__)
             raise WorkError(ERR_RUNS) from None
+    held = len(outputs_files(ws, work_id))
     _remove(ws, work_id)
+    # the one trace of a release on the Hive: what its Outputs directory held when it went
+    logger.info("hive work: released %s (session %s, %d files in %s)", work_id,
+                sid if isinstance(sid, str) else None, held, outputs_rel(work_id))
     return True
+
+
+def order_of_session(workspace: Path, session_id: str) -> Optional[str]:
+    """The id of the order bound to *session_id* (``bind``), or None: the session runs no
+    order this Hive still holds."""
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    for wid in _orders():
+        order = load(workspace, wid)
+        if order is not None and order.get("session_id") == session_id:
+            return wid
+    return None
+
+
+def outputs_files(workspace: Path, work_id: str) -> list[Path]:
+    """The regular files under the order's ``Outputs/<work_id>/``, the directory the
+    release removes, sorted: none when a component of that directory is a link or it is
+    not a directory. Walked without following a link; a link or anything but a regular
+    file in it is not listed."""
+    ws = Path(workspace)
+    if not WORK_ID_RE.fullmatch(work_id or "") or not _plain(ws, outputs_rel(work_id)):
+        return []
+    top = ws / outputs_rel(work_id)
+    if not top.is_dir():
+        return []
+    out: list[Path] = []
+    for dirpath, _dirs, names in os.walk(top, followlinks=False):
+        for name in names:
+            p = Path(dirpath) / name
+            try:
+                if stat.S_ISREG(p.lstat().st_mode):
+                    out.append(p)
+            except OSError:
+                continue
+    return sorted(out)
 
 
 def _last_change(ws: Path, order: dict[str, Any]) -> float:

@@ -485,7 +485,7 @@ def _final(res: Optional[dict]) -> bool:
 
 #: reasons a listed file was not sealed after which waiting brings nothing back: ``gone``
 #: (nothing of it is left) and ``hive`` (under the Hive's own ``Hive/`` area, never returned)
-_NEVER_BACK = frozenset({"gone", "hive"})
+from core.hive_files import HOLDS_NOTHING as _NEVER_BACK  # noqa: E402 — one set, both sides
 
 
 def _skipped(rec: dict, ended_at: Optional[str]) -> frozenset:
@@ -517,7 +517,9 @@ def _files_missing(dispatch_id: str, kept_result: dict, skipped: frozenset = fro
     so holding would only keep the run open until its records expire; measured: a pipeline
     run wrote its scratch files into ``Hive/work/<id>/Outputs/<id>/`` and could be neither
     settled nor discarded). A file not placed and not reported holds. A file elsewhere on
-    the Hive is not touched by the release, so it holds nothing back. A path in *skipped*
+    the Hive is not touched by the release, so it holds nothing back. A file the Hive named
+not sealed under ``Outputs/<id>/`` holds by that reason alone, also when the result's list
+(capped) does not carry it. A path in *skipped*
     (the agent's recorded ``settle_without_files``) holds nothing: it counts as never
     coming. Read from the placement and record, never from the ``local`` the result
     summary carries: a summary written before that field existed never has it, though its
@@ -547,6 +549,18 @@ def _files_missing(dispatch_id: str, kept_result: dict, skipped: frozenset = fro
         if said or here & set(names):                  # gone or never returnable, or placed
             continue
         missing.append(names[0])
+    # a reason the Hive gave for a file under the release's scope that the result's list
+    # does not carry (the list keeps the run's first MAX_DELIVERABLES files): it holds too
+    if words is None:
+        words = hive_files.not_sealed(dispatch_id)
+    listed = {n for f in ((kept_result.get("work") or {}).get("files") or []) if isinstance(f, dict)
+              for n in (f.get("abs"), f.get("path")) if isinstance(n, str)}
+    for name, why in sorted(words.items()):
+        # a placed copy does not count: not_sealed gives a reason only when it is newer
+        if name in listed or name in skipped or why in _NEVER_BACK:
+            continue
+        if ("/" + name.lstrip("/")).find("/" + rel) >= 0:
+            missing.append(name)
     return missing
 
 
