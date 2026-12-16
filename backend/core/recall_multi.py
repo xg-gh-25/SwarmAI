@@ -744,7 +744,7 @@ def _render_domain_hits(domain: str, hits: list) -> str:
                 line += f" ({h['repo']})"
             line += stale
             if callers:
-                line += f" (callers: {', '.join(str(c) for c in callers[:5])})"
+                line += f" (callers: {', '.join(str(c) for c in callers)})"
             lines.append(line)
         elif domain == "session":
             txt = (h.get("text") or "").strip()
@@ -1760,12 +1760,12 @@ def _recall_library(query: str,
                 return [], "none"
             store = KnowledgeStore(conn)
             engine = RecallEngine(store)
-            results = engine.search(query, top_k=8)[:8]
+            results = engine.search(query, top_k=8)
             if project:
                 try:
                     if store.has_bind_chunks(project):
                         results += engine.search(query, top_k=_REPO_DOC_TOP_K,
-                                                 bind_project=project)[:_REPO_DOC_TOP_K]
+                                                 bind_project=project)
                 except ValueError:  # a project name no bind key can carry
                     pass
     except Exception as exc:  # noqa: BLE001
