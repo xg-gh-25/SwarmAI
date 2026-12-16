@@ -283,6 +283,15 @@ def _project_codeintel_recall(query: str, project: Optional[str] = None,
     except Exception as exc:  # noqa: BLE001 — best-effort domain
         logger.debug("codeintel recall: load_project_graphs failed: %s", exc)
         return []
+    if refresh:
+        # out of the daemon (``refresh``): a graph the project owns but has not built
+        # yet (a Hive task's new clone) is asked for, as a stale one is; never at the
+        # cost of the hits of the graphs that are here
+        try:
+            from core.code_intel.build import request_missing
+            request_missing(project)
+        except Exception as exc:  # noqa: BLE001 — the graphs here still answer
+            logger.debug("codeintel recall: asking for missing graphs failed: %s", exc)
     per_graph = [[(i, h) for h in _graph_codeintel_hits(query, ref, graph, limit,
                                                          project=project, refresh=refresh)]
                  for i, (ref, graph) in enumerate(graphs)]

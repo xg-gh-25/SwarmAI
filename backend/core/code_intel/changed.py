@@ -668,9 +668,20 @@ def _report(repo: Path, *, base: str, refresh: bool, tree: str | None,
     if found is None and checkout and project is not None:
         found = _project_graph_for(checkout)     # read by another Brain: its graph
     if found is None:
-        rep.note = ("this checkout has no code graph (it is not read by any Brain; "
-                    "`artifact_cli bind --local` adds it): grep the names of the changed "
-                    "functions instead")
+        from .build import request_missing
+        # owned but not built yet (a Hive task's new clone): ask for it, as ensure_fresh
+        # does for a stale graph
+        building = request_missing(project, root=checkout) if checkout and refresh else []
+        if not building and checkout and refresh and project is not None:
+            building = request_missing(None, root=checkout)    # read by another Brain
+        if building:
+            rep.note = ("this checkout's code graph is being built now (a first build takes "
+                        "a minute or more): ask again shortly, or grep the names of the "
+                        "changed functions instead")
+        else:
+            rep.note = ("this checkout has no code graph (it is not read by any Brain; "
+                        "`artifact_cli bind --local` adds it): grep the names of the changed "
+                        "functions instead")
         return rep
     rep.project, project_dir, ref, graph = found
     rep.graph_repo = ref.repo

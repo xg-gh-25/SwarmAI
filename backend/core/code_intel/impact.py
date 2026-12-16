@@ -16,8 +16,10 @@ rebuild child and the answer says the graph is behind. ``--no-refresh`` skips it
 
 A target is a repo-relative file path (every symbol in it; callers inside the same
 file are left out) or a symbol: ``name``, ``Class.method`` or ``path::Class.method``.
-Every graph of the project is searched unless ``--repo`` picks one. Pure read: it
-writes nothing.
+Every graph of the project is searched unless ``--repo`` picks one. It writes no graph
+itself: a graph the project owns but has not built yet (a Hive task's new clone) is
+asked for (``build.request_missing``, a detached child) and the answer says it is being
+built, unless ``--no-refresh``.
 
 Exit codes: 0 answered (also with zero callers), 1 no graph or no such target, 2 usage.
 """
@@ -270,7 +272,15 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     results = impact(args.project, args.target, repo=args.repo, depth=args.depth,
                      refresh=not args.no_refresh)
+    from .build import building_message, request_missing
+    # an owned graph not built yet (a Hive task's new clone) is asked for, also when
+    # another of the project's graphs answers
+    building = [] if args.no_refresh else request_missing(args.project, repo=args.repo)
+    if building:
+        print(building_message(args.project, building), file=sys.stderr)
     if results is None:
+        if building:
+            return 1
         what = f"repo {args.repo!r}" if args.repo else "code graph"
         print(f"{args.project}: no {what} (bind a repo, or index the project's own)",
               file=sys.stderr)

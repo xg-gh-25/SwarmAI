@@ -178,9 +178,11 @@ scripts/eval_runner.py:write_gate_manifest  # exempt: eval gate input-hash manif
 scripts/eval_runner.py:product_tree_hash  # exempt: a private temporary git index copy; no governed file
 core/project_agent_session.py:_run_one  # exempt: the gate subprocess I/O files in its own temp dir (in.json / err.txt)
 core/code_intel/local_roots.py:_locked  # exempt: local-roots registry JSON lock (bindings dir)
+core/code_intel/local_roots.py:prune_hive_graphs  # exempt: deletes the code_intel.db (and its -wal/-shm/rebuild marker) of a removed Hive task clone (bindings/hive)
 core/code_intel/local_roots.py:_write  # exempt: local-roots registry JSON (bindings dir)
 core/library_mounts.py:index_code_mount  # exempt: a Library mount's code_intel.db
 core/recall_multi.py:_graph_codeintel_hits  # exempt: via code_intel.build.ensure_fresh: the code graph DB
+core/recall_multi.py:_project_codeintel_recall  # exempt: via code_intel.build.request_missing: starts a missing code graph's build child (its rebuild marker and lock beside the DB)
 routers/library_api.py:register_mount._work  # exempt: via library_mounts: mount registry and its code_intel.db
 core/library_mounts.py:_keep_current  # exempt: via code_intel.build.spawn_child: starts a mount's re-index child (its code_intel.db or docs index); log under app data
 core/library_mounts.py:_index_running  # exempt: via code_intel.build.write_lock: probes a mount's index/queue lock file under app data

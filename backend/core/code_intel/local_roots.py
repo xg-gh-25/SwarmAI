@@ -471,6 +471,53 @@ def hive_db_path(root: str | Path) -> Path:
     return _bindings_root() / "hive" / f"{hashlib.sha1(real.encode(), usedforsecurity=False).hexdigest()[:16]}.code_intel.db"
 
 
+# what a graph keeps beside its file and goes with it: SQLite's, the rebuild marker. The
+# lock files (``.write.lock``, ``.rebuild-requested.lock``, zero bytes) stay: one unlinked
+# while another process waits on it would let a second writer lock a new file of that name.
+_GRAPH_SIDECARS = ("-wal", "-shm", ".rebuild-requested")
+
+
+def prune_hive_graphs() -> list[Path]:
+    """Remove every Hive graph whose clone is gone: the ``repo_root`` it records is no
+    longer a directory. Each work order is a new clone with a graph of its own
+    (``hive_db_path``; a large repository's is a few hundred MB), and its release removes
+    the clone (core/hive_workspace ``_remove``, which calls this), so without this a
+    long-lived Hive keeps one graph per task it ever ran. A graph being written (its write
+    lock held by another process) is kept; a later call takes it. One that records no
+    ``repo_root`` while nobody writes it is the file of a build that died: the build
+    creates the file and stamps ``repo_root`` under that one lock (``build.build_graph``),
+    so it is removed too (a reader of a clone still here asks for it again). A link (the
+    folder, or a file in it) is never followed. Off a Hive: nothing. The removed graphs."""
+    if not hive_mode():
+        return []
+    from . import forget_graph
+    from .build import _db_meta, write_lock
+    removed: list[Path] = []
+    folder = _bindings_root() / "hive"
+    if not folder.is_dir() or folder.is_symlink():
+        return removed
+    for db in sorted(folder.glob("*.code_intel.db")):
+        if db.is_symlink() or not db.is_file():
+            continue
+        if (root := _db_meta(db, "repo_root")) and os.path.isdir(root):
+            continue
+        with write_lock(db, wait=False) as held:
+            if not held:
+                continue
+            # read again under the lock: a build that held it a moment ago has stamped it
+            root = _db_meta(db, "repo_root")
+            if root and os.path.isdir(root):
+                continue
+            forget_graph(db)                      # an open store of it in this process
+            for p in (db, *(Path(str(db) + s) for s in _GRAPH_SIDECARS)):
+                with contextlib.suppress(FileNotFoundError):
+                    p.unlink()
+        removed.append(db)
+        logger.info("code intel: the graph of %s deleted (%s)", root or db.name,
+                    "its clone is gone" if root else "a build that died")
+    return removed
+
+
 def hive_task_clones(project_dir: str | Path) -> list[tuple[str, Path]]:
     """``(repo name, clone)`` for each binding of *project_dir* whose task clone exists
     on this Hive: at ``task_repos.repo_dir(clone URL)``, inside ``Hive/repos``, the top

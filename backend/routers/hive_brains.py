@@ -271,6 +271,18 @@ async def prepare_work(body: WorkBody) -> dict:
     except hive_workspace.WorkError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     logger.info("hive work: prepared %s (%d repositories)", body.work_id, len(order["repos"]))
+    try:
+        # each clone a Brain binds gets its code graph built now, in a child, while the
+        # task's setup runs: a new clone has none (core/code_intel/build.prepare_clone_graphs)
+        from core.code_intel.build import prepare_clone_graphs
+        roots = [p for p in (hive_workspace.work_path(_workspace(), r.get("dir"))
+                             for r in order["repos"] if isinstance(r, dict)) if p is not None]
+        asked = await asyncio.to_thread(prepare_clone_graphs, roots)
+        if asked:
+            logger.info("hive work: code graphs of %s requested: %s", body.work_id, asked)
+    except Exception as exc:  # noqa: BLE001 -- a graph is help for the task, never a gate
+        logger.warning("hive work: code graphs of %s not requested: %s", body.work_id,
+                       type(exc).__name__)
     return order
 
 

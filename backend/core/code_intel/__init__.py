@@ -9,6 +9,7 @@ Public API:
     code_intel_db_for(project_dir) → Path | None      (the first that exists)
     owned_repo_roots(project_dir) → list[str]         (repo-ownership oracle)
     resolve_router_prefixes(graph, repo_root) → int  (call after any route re-store)
+    forget_graph(db_path)                              (close a cached store before its file goes)
 """
 
 from __future__ import annotations
@@ -177,6 +178,19 @@ def project_graph(project_name: str, repo: str | None = None
     if repo is None:
         return graphs[0] if graphs else None
     return next(((ref, g) for ref, g in graphs if ref.repo == repo), None)
+
+
+def forget_graph(db_path: str | Path) -> None:
+    """Close and drop the cached store of the graph file *db_path*: its file is about to
+    be deleted (``local_roots.prune_hive_graphs``), and an open connection would keep the
+    deleted file's space in use for as long as this process runs."""
+    with _cache_lock:
+        entry = _db_graph_cache.pop(str(db_path), None)
+    if entry is not None:
+        try:
+            entry[0].close()
+        except Exception as exc:  # noqa: BLE001 — the entry is dropped anyway
+            logger.debug("code_intel: closing %s failed: %s", db_path, exc)
 
 
 def invalidate_cache(project_name: str | None = None):

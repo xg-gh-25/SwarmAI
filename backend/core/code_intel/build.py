@@ -568,6 +568,61 @@ def prepare_graph(project: str, repo_root: str | Path) -> str:
     return "none"
 
 
+def prepare_clone_graphs(roots) -> dict[str, list[str]]:
+    """``prepare_graph`` for every Brain and each checkout in *roots*: what a Hive asks for
+    right after it prepares a work order (routers/hive_brains), so each task clone's graph
+    is built while the task's setup runs. Each work order is a new clone, and its graph
+    (``local_roots.hive_db_path``) is keyed by the clone's path, so it never exists yet.
+    ``{project: [root, ...]}`` for the roots a build was asked for. Never parses."""
+    from jobs.paths import PROJECTS_DIR
+    out: dict[str, list[str]] = {}
+    if not PROJECTS_DIR.is_dir():
+        return out
+    for project_dir in sorted(PROJECTS_DIR.iterdir()):
+        if not project_dir.is_dir():
+            continue
+        for root in roots:
+            if prepare_graph(project_dir.name, root) == "requested":
+                out.setdefault(project_dir.name, []).append(str(root))
+    return out
+
+
+def request_missing(project: str | None = None, *, repo: str | None = None,
+                    root: str | Path | None = None) -> list[str]:
+    """Ask for the build of every graph *project* owns (every project's, when None) that
+    has no database yet while its repo is on disk: only the one named *repo*, or built
+    from the checkout *root*, when given. What a reader does when it finds no graph to
+    answer from, as ``ensure_fresh`` does for a stale one: it starts a child
+    (``request_rebuild``, at most one per graph per ``REBUILD_REQUEST_EVERY_S``) and
+    answers at once. The names of the graphs a build is on its way for. Never parses."""
+    from jobs.paths import PROJECTS_DIR
+    from . import owned_graphs
+    if project is not None:
+        names = [project]
+    elif PROJECTS_DIR.is_dir():
+        names = sorted(d.name for d in PROJECTS_DIR.iterdir() if d.is_dir())
+    else:
+        names = []
+    want = Path(root).resolve() if root is not None else None
+    out: list[str] = []
+    for name in names:
+        for ref in owned_graphs(PROJECTS_DIR / name):
+            if ref.db_path.exists() or ref.repo_root is None or not Path(ref.repo_root).is_dir():
+                continue
+            if (repo is not None and ref.repo != repo) or \
+                    (want is not None and Path(ref.repo_root).resolve() != want):
+                continue
+            if request_rebuild(name, ref):
+                out.append(ref.repo)
+    return out
+
+
+def building_message(project: str, repos: list[str]) -> str:
+    """What a reader says when it asked for the build of *repos* (``request_missing``)."""
+    return (f"{project}: the code graph of {', '.join(repos)} is being built now (a first "
+            "build takes a minute or more): ask again shortly, or grep instead")
+
+
 @dataclass
 class Freshness:
     """What a reader may say about a graph it is about to answer from."""

@@ -18,7 +18,8 @@ Entry points (one function behind each):
     python -m core.code_intel.analysis <project> [--layers a,b] [--repo R] [--out FILE]
 
 Pure read: nothing here writes to the graph or to disk (the CLI writes only the
-``--out`` file the caller names).
+``--out`` file the caller names). The CLI asks for the build of a graph the project owns
+but has not built yet (``build.request_missing``: a detached child and its marker).
 
 Contract: the result carries ``schema`` = ``SCHEMA`` and ``version`` = ``VERSION``.
 Adding a field keeps the version; renaming or removing one bumps it. Top-level keys:
@@ -329,7 +330,13 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     result = analyze_project(args.project, names, repo=args.repo, refresh=True)
+    from .build import building_message, request_missing
+    building = request_missing(args.project, repo=args.repo)   # owned, not built yet
+    if building:
+        print(building_message(args.project, building), file=sys.stderr)
     if result is None:
+        if building:
+            return 1
         what = f"repo {args.repo!r}" if args.repo else "code graph"
         print(f"{args.project}: no {what} (bind a repo, or index the project's own)",
               file=sys.stderr)

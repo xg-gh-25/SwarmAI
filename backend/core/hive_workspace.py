@@ -571,6 +571,8 @@ def _remove(ws: Path, work_id: str) -> None:
     order's directory in the workspace. A stop between the two leaves a link to nothing,
     which the next release removes. While the recorded home is still there (it could
     not be removed), the order's files stay, so a later release or sweep tries again.
+    Then the code graph of every clone that is gone is deleted
+    (``code_intel.local_roots.prune_hive_graphs``): each order's clone has its own.
 
     Before anything is removed, every detached check call of the order that still runs
     is ended (core/task_check_calls ``end_all``: scripts/task_checks ``run --detach``),
@@ -612,6 +614,13 @@ def _remove(ws: Path, work_id: str) -> None:
     shared = shared_dir()
     if shared is not None and WORK_ID_RE.fullmatch(work_id):
         _rm_tree(shared, f"work/{work_id}")
+    try:
+        # the code graph of a removed clone (bindings/hive/, keyed by the clone's path)
+        # describes nothing any more: removed with it (core/code_intel/local_roots)
+        from core.code_intel.local_roots import prune_hive_graphs
+        prune_hive_graphs()
+    except Exception as exc:  # noqa: BLE001 -- a graph left behind is pruned next time
+        logger.warning("hive_workspace: code graphs not pruned (%s)", type(exc).__name__)
     if recorded is not None and _sound_home(recorded, work_id):
         return                                     # still there: the order is kept to try again
     for suffix in (".json", ".claim"):
