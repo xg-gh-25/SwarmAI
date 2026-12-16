@@ -154,7 +154,17 @@ echo "Installing dependencies with uv (locked)..."
 #   lock and resolves correctly — so it can't silently ship a missing dep.)
 # --extra dev mirrors the old ".[dev]" (pulls pytest/httpx/hypothesis/bandit/etc.).
 # uv.lock is the single source of truth; regenerate with `cd backend && uv lock`.
-uv sync --extra dev
+#
+# Two steps, so building this project needs no network once uv's cache is warm. A plain
+# `uv sync` builds the project in an isolated environment and looks up its build backend
+# (`hatchling`, unpinned in [build-system]) on the index on every build: on a network that
+# drops, the whole build failed there though every other package came from the cache. The
+# `build` dependency group locks hatchling and editables in uv.lock (as hive/install-backend.sh
+# uses it): the first step installs them with the dependencies, the second builds the project
+# in this environment with them. Both steps name the same extras and groups, since `uv sync`
+# removes what the call does not name.
+uv sync --extra dev --group build --no-install-project
+uv sync --extra dev --group build --no-build-isolation
 
 # App Platform Phase A: generated bindings/index are build inputs, never a runtime
 # filesystem discovery fallback. The App index is not committed (it hashes every file an
