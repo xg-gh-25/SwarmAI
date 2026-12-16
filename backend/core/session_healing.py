@@ -172,7 +172,7 @@ class HealthSensor:
         # (replays full context, 2x multiplier), and every real cause of rising
         # latency has a correct owner elsewhere: context-bloat -> CLI autocompact
         # + manual refresh (proactive soft-compact was removed run_2b1957f8),
-        # memory -> RSS proactive restart (_check_rss_and_proactive_restart) + Signal 2 below,
+        # memory -> RSS proactive restart (LifecycleManager._proactive_rss_restart) + Signal 2 below,
         # legitimately-heavier work -> no action needed. A live+SSE-emitting
         # slow turn is not a hang; hang_detected (Signal 5) + the turn floors
         # are the real safety nets.

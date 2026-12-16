@@ -5146,114 +5146,13 @@ class SessionUnit:
     # such a unit (see _await_streaming_slot).
     _admission_waiting: bool = False
 
-    async def _check_rss_and_proactive_restart(self) -> None:
-        """Proactive restart: if tree RSS > threshold, compact → kill.
-
-        Called after each agent turn completes (STREAMING → IDLE) and
-        by LifecycleManager's 60s maintenance loop.
-
-        Sequence:
-        1. Check cooldown — skip if last restart was < 3 minutes ago
-        2. Measure process tree RSS via psutil
-        3. If above threshold: compact() → kill()
-        4. Unit ends in COLD state with _sdk_session_id preserved
-        5. Next send() lazy-restarts with --resume
-
-        Non-fatal — if compact() fails, kill() still proceeds.
-        If RSS measurement fails, silently skips.
-        """
-        # R3a: the cooldown DECISION now routes through the one recovery
-        # authority (CooldownThresholdPolicy). The Coordinator owns the
-        # cooldown verdict; this method still owns the RSS threshold
-        # measurement + the compact/kill mechanics + the timestamp write.
-        # user_stopped=False: RSS-proactive runs post-turn (no user turn in
-        # flight). The
-        # threshold check below is the RSS-specific gate the policy intentionally
-        # does not model.
-        from .session_healing import RecoveryVerdict
-        _rss_decision = self._recovery_coordinator.decide_rss(
-            now=time.monotonic(),
-            last_recovery=self._last_proactive_restart,
-            cooldown_s=self.PROACTIVE_COOLDOWN,
-            user_stopped=False,
-            state=self.state.value,
-        )
-        if _rss_decision.verdict is not RecoveryVerdict.PROCEED_KILL:
-            return  # DEFER (cooling down) or SKIP — no proactive restart this tick
-
-        pid = self.pid
-        if not pid:
-            return
-        if self.has_background_work:
-            return  # a live background task / queued CLI-initiated turn (I5)
-
-        try:
-            from .resource_monitor import resource_monitor
-            loop = asyncio.get_running_loop()
-            # Heavy psutil tree walk (~107ms) → dedicated _rss_executor, off the
-            # shared subprocess_executor that force_kill uses (run_409392d4).
-            tree_rss = await loop.run_in_executor(
-                _rss_executor,
-                resource_monitor.process_tree_rss, pid,
-            )
-        except Exception as exc:  # noqa: BLE001
-            # Was "skip silently". Skipping is still right — a failed RSS read must not
-            # kill a healthy session — but this is the CONSUMER side of the same
-            # load-bearing lie process_tree_rss carries: silence here means the
-            # proactive-restart guard simply never fires, and a session can grow past
-            # PROACTIVE_RSS_THRESHOLD with nothing anywhere recording that the check
-            # stopped running. (process_tree_rss now logs its own failures; this covers
-            # the executor-submission path, which it cannot see.)
-            logger.warning("session_unit.rss_check_skipped session_id=%s — proactive "
-                           "restart will not fire this cycle: %s", self.session_id, exc)
-            return
-
-        if tree_rss <= self.PROACTIVE_RSS_THRESHOLD:
-            return
-
-        logger.warning(
-            "session_unit.proactive_restart session_id=%s "
-            "tree_rss=%dMB > threshold=%dMB — compact → kill → lazy resume",
-            self.session_id,
-            tree_rss // (1024 * 1024),
-            self.PROACTIVE_RSS_THRESHOLD // (1024 * 1024),
-        )
-
-        # Step 1: compact to generate checkpoint (best-effort, 30s timeout)
-        # compact() internally writes /compact and drains its turn
-        # with no timeout — if CLI hangs during compact, this would block
-        # the entire proactive restart (and maintenance loop if called from
-        # lifecycle_manager).  30s is generous for a summarization call.
-        try:
-            await asyncio.wait_for(self.compact(), timeout=30.0)
-        except asyncio.TimeoutError:
-            logger.warning(
-                "session_unit.proactive_restart compact timed out "
-                "session_id=%s — proceeding to kill",
-                self.session_id,
-            )
-        except Exception as exc:
-            logger.warning(
-                "session_unit.proactive_restart compact failed "
-                "session_id=%s: %s — proceeding to kill",
-                self.session_id, exc,
-            )
-
-        # Step 2: kill → COLD (preserves _sdk_session_id for lazy resume)
-        # Arm the same rich recovery checkpoint the voluntary self-heal builds
-        # so the lazy --resume on next send() starts with structured context.
-        await self._arm_recovery_checkpoint("rss_proactive")
-        await self.kill()
-
-        self._last_proactive_restart = time.monotonic()
-
     # _check_context_soft_compact REMOVED (run_2b1957f8). Proactive soft-compact
     # held _client_io for up to 300s at 60% context, blocking the user's next
     # send() at the turn boundary ("streaming freezes at 60%"). Context is now
     # managed by the CLI's built-in autocompact (autoCompactWindow, 75% of the
     # window — prompt_builder) + manual refresh — neither holds our _client_io lock.
-    # The RSS proactive-restart path (_check_rss_and_proactive_restart, which owns
-    # its own compact() call above) is INDEPENDENT and unaffected.
+    # The RSS proactive restart (LifecycleManager._proactive_rss_restart, which owns
+    # its own compact() call) is INDEPENDENT and unaffected.
 
     def _maybe_build_elapsed_heartbeat(self) -> Optional[dict]:
         """The once-per-LONG_TURN_HEARTBEAT_S tick of a long-running turn.

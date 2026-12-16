@@ -416,20 +416,22 @@ class LifecycleManager:
         except Exception as exc:
             logger.debug("_sample_process_memory failed (non-fatal): %s", exc)
 
-    async def _proactive_rss_restart(self) -> None:
-        """Proactive compact→kill for IDLE sessions with high RSS (Trigger A).
-
-        Fallback to the post-turn check in SessionUnit (Trigger B).
-        Runs every 60s maintenance cycle.  For each IDLE session:
-        1. Check per-unit cooldown (3 minutes between restarts)
+    async def _proactive_rss_restart(self, units: Optional[list] = None) -> None:
+        """Proactive compact→kill for IDLE sessions with high RSS: the one RSS
+        restart. Runs every 60s maintenance cycle over every unit (Trigger A), and
+        after a turn for that turn's unit (*units*, Trigger B: the streaming
+        orchestrator). For each IDLE session:
+        1. Check the per-unit cooldown (``decide_rss``, PROACTIVE_COOLDOWN)
         2. Measure process tree RSS
-        3. If > 1.2GB: compact → kill → lazy resume on next send()
+        3. Above PROACTIVE_RSS_THRESHOLD: idle hooks → compact → recovery checkpoint
+           → kill; the next send() resumes lazily with --resume
 
         Only touches IDLE sessions — STREAMING/WAITING_INPUT are never
         interrupted.  Non-fatal — failures logged and skipped.
         """
         try:
             from .resource_monitor import resource_monitor
+            from .session_healing import RecoveryVerdict
             from .session_unit import SessionUnit
 
             loop = asyncio.get_running_loop()
@@ -445,15 +447,22 @@ class LifecycleManager:
             # survival path: a heavy prewarm subprocess crossing the RSS threshold
             # must be reclaimable. Exempting it would let an unadopted prewarm grow
             # into an unreclaimable memory black hole. Do NOT add a prewarm skip.
+            def _cooled(unit) -> bool:
+                # the cooldown decision belongs to the unit's recovery coordinator
+                return unit._recovery_coordinator.decide_rss(
+                    now=time.monotonic(), last_recovery=unit._last_proactive_restart,
+                    cooldown_s=SessionUnit.PROACTIVE_COOLDOWN, user_stopped=False,
+                    state=unit.state.value,
+                ).verdict is RecoveryVerdict.PROCEED_KILL
+
             eligible = [
-                unit for unit in self._router.list_units()
+                unit for unit in (self._router.list_units() if units is None else units)
                 if unit.state == SessionState.IDLE
                 and unit.pid
                 # A live background task / queued CLI-initiated turn (I5): the
                 # restart would lose it. Tier-1 memory pressure still reclaims it.
                 and not unit.has_background_work
-                and (time.monotonic() - unit._last_proactive_restart
-                     >= SessionUnit.PROACTIVE_COOLDOWN)
+                and _cooled(unit)
             ]
             if not eligible:
                 return
@@ -471,6 +480,11 @@ class LifecycleManager:
 
             for unit, tree_rss in zip(eligible, rss_results):
                 if isinstance(tree_rss, BaseException):
+                    # skipping is right (a failed read never kills a healthy
+                    # session), but the guard not firing is said
+                    logger.warning("lifecycle.proactive_rss_restart rss read failed "
+                                   "session=%s — no restart this cycle: %s",
+                                   unit.session_id[:8], tree_rss)
                     continue
                 if tree_rss <= SessionUnit.PROACTIVE_RSS_THRESHOLD:
                     continue
@@ -507,6 +521,8 @@ class LifecycleManager:
                         "session=%s: %s — proceeding to kill",
                         unit.session_id[:8], exc,
                     )
+                # the rich "where I left off" context for the lazy --resume
+                await unit._arm_recovery_checkpoint("rss_proactive")
                 await unit.kill()
                 unit._last_proactive_restart = time.monotonic()
         except Exception as exc:

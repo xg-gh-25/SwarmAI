@@ -3357,10 +3357,13 @@ class StreamingOrchestrator:
                 self._parent._last_turn_clean = True
 
                 # ── Proactive RSS check (Trigger B: post-turn) ────
-                # Now in IDLE — check if process tree RSS is too high.
-                # If so, compact → kill → lazy resume on next send().
+                # Now in IDLE: the lifecycle's one RSS restart, for this unit
+                # (compact → kill → lazy resume on next send()).
                 try:
-                    await self._parent._check_rss_and_proactive_restart()
+                    from . import session_registry
+                    if session_registry.lifecycle_manager is not None:
+                        await session_registry.lifecycle_manager._proactive_rss_restart(
+                            [self._parent])
                 except Exception as rss_exc:
                     logger.debug(
                         "session_unit.post_turn_rss_check failed "

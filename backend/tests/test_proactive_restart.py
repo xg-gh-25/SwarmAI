@@ -38,7 +38,13 @@ def _set_idle_with_pid(unit: SessionUnit, pid: int = 12345) -> None:
     unit._wrapper.process.pid = pid
 
 
-# ── AC1: IDLE + RSS > 1.2GB → compact → kill ───────────────────────────
+async def _restart(unit: SessionUnit) -> None:
+    """The post-turn trigger: the lifecycle's one RSS restart, for this unit."""
+    from core.lifecycle_manager import LifecycleManager
+    await LifecycleManager(router=MagicMock())._proactive_rss_restart([unit])
+
+
+# ── AC1: IDLE + RSS > threshold → compact → kill ───────────────────────
 
 
 class TestAC1_ProactiveRestart:
@@ -58,7 +64,7 @@ class TestAC1_ProactiveRestart:
             "core.resource_monitor.resource_monitor.process_tree_rss",
             return_value=4_500_000_000,  # 4.5GB > 3.5GB threshold
         ):
-            await unit._check_rss_and_proactive_restart()
+            await _restart(unit)
 
         unit.compact.assert_awaited_once()
         unit.kill.assert_awaited_once()
@@ -77,7 +83,7 @@ class TestAC1_ProactiveRestart:
             "core.resource_monitor.resource_monitor.process_tree_rss",
             return_value=1_000_000_000,  # 1.0GB < 1.8GB
         ):
-            await unit._check_rss_and_proactive_restart()
+            await _restart(unit)
 
         unit.compact.assert_not_awaited()
         unit.kill.assert_not_awaited()
@@ -96,7 +102,7 @@ class TestAC1_ProactiveRestart:
             "core.resource_monitor.resource_monitor.process_tree_rss",
             return_value=4_500_000_000,  # 4.5GB > 3.5GB threshold
         ):
-            await unit._check_rss_and_proactive_restart()
+            await _restart(unit)
 
         unit.compact.assert_awaited_once()
         unit.kill.assert_awaited_once()
@@ -111,7 +117,7 @@ class TestAC1_ProactiveRestart:
         unit.compact = AsyncMock()
         unit.kill = AsyncMock()
 
-        await unit._check_rss_and_proactive_restart()
+        await _restart(unit)
 
         unit.compact.assert_not_awaited()
         unit.kill.assert_not_awaited()
@@ -210,7 +216,7 @@ class TestAC3_Cooldown:
             return_value=4_500_000_000,  # 4.5GB > 3.5GB threshold
         ):
             # First call — should trigger
-            await unit._check_rss_and_proactive_restart()
+            await _restart(unit)
             assert unit.compact.await_count == 1
             assert unit.kill.await_count == 1
 
@@ -220,7 +226,7 @@ class TestAC3_Cooldown:
             _set_idle_with_pid(unit)
 
             # Second call immediately — should be blocked by cooldown
-            await unit._check_rss_and_proactive_restart()
+            await _restart(unit)
             unit.compact.assert_not_awaited()
             unit.kill.assert_not_awaited()
 
@@ -239,7 +245,7 @@ class TestAC3_Cooldown:
             return_value=4_500_000_000,  # 4.5GB > 3.5GB threshold
         ):
             # First call
-            await unit._check_rss_and_proactive_restart()
+            await _restart(unit)
             assert unit.kill.await_count == 1
 
             # Simulate cooldown expiry
@@ -250,7 +256,7 @@ class TestAC3_Cooldown:
             _set_idle_with_pid(unit)
 
             # Should trigger again
-            await unit._check_rss_and_proactive_restart()
+            await _restart(unit)
             unit.compact.assert_awaited_once()
             unit.kill.assert_awaited_once()
 
@@ -283,7 +289,7 @@ class TestAC4_LazyRestart:
             "core.resource_monitor.resource_monitor.process_tree_rss",
             return_value=4_500_000_000,  # 4.5GB > 3.5GB threshold
         ):
-            await unit._check_rss_and_proactive_restart()
+            await _restart(unit)
 
         assert unit.state == SessionState.COLD
         # sdk_session_id is preserved (for resume on next send)

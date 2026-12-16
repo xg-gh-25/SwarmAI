@@ -94,10 +94,6 @@ def _make_thinking_orchestrator():
         record_turn=lambda **k: None,
     )
 
-    async def _noop_async(*a, **k):
-        return None
-
-    parent._check_rss_and_proactive_restart = _noop_async
     # (_check_context_soft_compact stub removed — method deleted run_2b1957f8)
 
     async def _kill():

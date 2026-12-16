@@ -526,10 +526,6 @@ def _make_orchestrator():
     parent._active_agent_tools = {}
     parent._emit_post_stream_metadata = lambda *a, **k: iter(())
 
-    async def _noop_async(*a, **k):
-        return None
-
-    parent._check_rss_and_proactive_restart = _noop_async
     # (_check_context_soft_compact stub removed — method deleted run_2b1957f8)
 
     # Health sensor stub
@@ -787,6 +783,26 @@ def test_leak_followed_by_real_tool_use_does_not_continue():
     assert raised is None
     assert orch._parent._client.queries == []
     assert len(_results(events)) == 1
+
+
+def test_a_clean_turn_asks_the_lifecycle_for_its_rss_check(monkeypatch):
+    """Trigger B: after a clean turn the orchestrator runs the lifecycle's one RSS
+    restart for this unit alone."""
+    from core import session_registry
+    calls = []
+
+    class _Lifecycle:
+        async def _proactive_rss_restart(self, units=None):
+            calls.append(units)
+
+    monkeypatch.setattr(session_registry, "lifecycle_manager", _Lifecycle())
+    orch = _make_orchestrator()
+    orch._parent._streaming_start_time = 0.0
+    _events, raised = asyncio.run(_drive(orch, [
+        _make_assistant_message("All done."), _make_result_message(),
+    ]))
+    assert raised is None
+    assert calls == [[orch._parent]]
 
 
 def test_clean_turn_never_continues():
