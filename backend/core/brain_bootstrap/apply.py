@@ -88,7 +88,6 @@ APPLIED_FILE = BOOTSTRAP_DIR / "applied.json"
 REJECTED_FILE = BOOTSTRAP_DIR / "rejected.json"
 MAX_TITLE = 200
 MAX_FIELD = 4000
-MAX_ENTRIES = 500
 
 _COGNITION_KEYS = {"kind", "type", "section", "title", "what", "how", "why",
                    "applicability", "rejected_alternatives", "sources"}
@@ -358,7 +357,7 @@ def entry_contract(project_dir: str | Path | None = None, *,
         "file": ENTRIES_FILE.as_posix(),
         "file_format": "one JSON document: a list of entry objects separated by commas "
                        "(or {\"entries\": [...]}); bare objects one after another (JSON "
-                       f"Lines) are refused; at most {MAX_ENTRIES} entries",
+                       "Lines) are refused",
         "kinds": {
             "cognition": {"fields": sorted(_COGNITION_KEYS),
                           "required": list(_KIND_REQUIRED["cognition"]),
@@ -629,8 +628,7 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
     ``{status, written: {doc: n}, already_present, rejected: [{index, title, reason}],
     refused_docs: {doc: reason}, need_gap}`` (with *entries_dir*, each rejected row also
     names its ``file``); ``status`` is ``refused`` when the brain is not setting up or an
-    entries file cannot be read (nothing written). ``MAX_ENTRIES`` bounds the run, all
-    files together."""
+    entries file cannot be read (nothing written)."""
     from core.ddd_paths import ddd_path
     from core.ddd_setup_state import read_setup_state
     from core.ddd_skeleton import GAP_DOCS, unexplained_sections
@@ -691,8 +689,6 @@ def apply_entries(project_dir: str | Path, entries_path: str | Path | None = Non
         for sh in sorted(plan_shards.values(), key=lambda s: s["id"]):
             for slot in sorted(sh["owned"]):
                 owners.setdefault(slot, []).append(sh["id"])
-    if len(items) > MAX_ENTRIES:
-        return _refuse(f"more than {MAX_ENTRIES} entries in one run")
     log_path = project_dir / APPLIED_FILE
     try:
         old_log = json.loads(log_path.read_text(encoding="utf-8"))

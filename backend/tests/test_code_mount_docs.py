@@ -168,16 +168,15 @@ def test_a_mount_inside_a_repo_honors_that_repos_gitignore(tmp_path, store):
     assert _mount_keys(mid) == {f"mount:{mid}/README.md"}
 
 
-def test_the_cap_counts_files_left_after_gitignore(tmp_path, store, monkeypatch):
+def test_gitignored_docs_are_not_indexed(tmp_path, store):
     repo = _repo(tmp_path)
     (repo / ".gitignore").write_text("generated/\n0data/\n")
     (repo / "0data").mkdir()
     for i in range(3):
         (repo / "0data" / f"{i}.md").write_text(f"# {i}\n\nignored data\n")
-    monkeypatch.setattr(lm, "_DOCS_SCAN_CAP", 1)
     mid = store.add_mount(scope="GLOBAL", path=str(repo), kind="code")
     index_code_mount(store, mid)
-    assert _mount_keys(mid) == {f"mount:{mid}/README.md"}
+    assert _mount_keys(mid) == {f"mount:{mid}/README.md", f"mount:{mid}/docs/guide.md"}
 
 
 def test_a_vendored_dir_is_never_descended(tmp_path, store, monkeypatch):

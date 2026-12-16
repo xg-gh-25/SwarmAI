@@ -7,7 +7,7 @@ the brain, so the index cannot drift from the repo: each sync re-reads the repo 
 current HEAD, writes only changed chunks and drops the keys of files that are gone.
 
 What gets indexed is the survey's document rule (``docs.is_doc`` / ``docs.api_format``)
-over the repo's tracked files (at most ``docs._DOC_CAP``), read through
+over the repo's tracked files, read through
 ``repo_read.safe_read_text`` (inside the repo only, secret files never opened, nothing
 larger than 2 MB), each scanned on its own by MemoryGuard first: secrets are redacted,
 and a document that reads like a prompt injection is not indexed at all (it stays
@@ -39,16 +39,9 @@ def indexable(rel: str) -> bool:
 def _items(root: Path, files: list[str], stats: dict):
     from core.memory_guard import MemoryGuard
     guard = MemoryGuard()
-    seen = 0
     for rel in files:
         if not indexable(rel):
             continue
-        seen += 1
-        if seen > _docs._DOC_CAP:
-            stats["capped"] = True
-            logger.warning("doc_index: more than %d documents; the rest are not indexed",
-                           _docs._DOC_CAP)
-            return
         text = rr.safe_read_text(root, rel)
         if not text:
             continue
@@ -72,7 +65,7 @@ def index_repo_docs(project: str, repo: str, root: str | Path,
     root = Path(root).resolve()
     prefix = bind_key_prefix(project, repo)
     files = rr.list_files(root) if files is None else files
-    extra: dict = {"flagged": [], "capped": False}
+    extra: dict = {"flagged": []}
     with open_vec_db() as conn:
         if conn is None:
             return {"status": "unavailable", "written": 0, "files": 0, "removed": 0}

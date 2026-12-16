@@ -433,9 +433,7 @@ section's owner, and so is a gap whose title starts with a section's name as who
 that does not own that section alone (with subject `brain`). Move such an entry to the
 owner's reading, never into another shard's file by hand. The run is refused without
 `plan.json`, and when it is not the plan survey.json gives now (edited, or the survey
-re-run since): run `bootstrap-plan` again. At most 500 entries go
-in one run, all shards together: more means the plan's owners did not hold, so fix the
-plan or the reading, never split the run.
+re-run since): run `bootstrap-plan` again.
 
 It writes only while the brain is setting up, only into docs that hold nothing but the
 skeleton, earlier bootstrap entries and entries CDF wrote (e.g. from the after-session

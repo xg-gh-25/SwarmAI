@@ -144,14 +144,14 @@ def test_pdf_cjk_compatibility_forms_are_normalized(tmp_path, monkeypatch):
     assert "一本实战手册" in _read_document(tmp_path / "x.pdf")
 
 
-def test_pdf_protected_capped_and_broken_pages(tmp_path, monkeypatch):
+def test_pdf_protected_and_broken_pages(tmp_path, monkeypatch):
     (tmp_path / "x.pdf").write_bytes(b"%PDF-1.4")
     _fake_reader(monkeypatch, [_Page("secret")], encrypted=True)
     assert _read_document(tmp_path / "x.pdf") == ""
-    _fake_reader(monkeypatch, [_Page(ValueError("bad")), _Page("kept"), _Page("past cap")])
-    monkeypatch.setattr(lm, "_PDF_MAX_PAGES", 2)
+    _fake_reader(monkeypatch, [_Page(ValueError("bad")), _Page("kept")]
+                 + [_Page("filler")] * 600 + [_Page("the last page")])
     text = _read_document(tmp_path / "x.pdf")
-    assert "kept" in text and "past cap" not in text
+    assert "kept" in text and "the last page" in text  # every page, however long
 
 
 def test_untrusted_files_are_not_opened_past_the_limits(tmp_path, monkeypatch):

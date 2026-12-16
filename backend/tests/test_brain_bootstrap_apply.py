@@ -701,14 +701,6 @@ def test_a_broken_shard_file_refuses_the_whole_run_and_names_it(brain: Path) -> 
     assert json.loads((brain / ap.REJECTED_FILE).read_text()) == report["rejected"]
 
 
-def test_the_entry_cap_counts_every_shard_together(brain: Path) -> None:
-    half = ap.MAX_ENTRIES // 2 + 1
-    folder = _shards(brain, {"product.json": [GOOD[0]] * half, "repo-acme.json": [GOOD[1]] * half})
-    report = ap.apply_entries(brain, entries_dir=folder)
-    assert report["status"] == "refused" and str(ap.MAX_ENTRIES) in report["reason"]
-    assert ap.MAX_ENTRIES == 500
-
-
 def test_an_entries_dir_without_files_is_refused(brain: Path, tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()

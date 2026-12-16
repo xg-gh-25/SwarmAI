@@ -65,13 +65,12 @@ EXTERNAL_BUILD_SYSTEMS = ("none", "local-script")
 #: one reviewer as a code review takes it (a user or group name): no comma, space or
 #: control character, so a list of them joins into one comma-separated value
 REVIEWER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+:/-]{0,99}$")
-MAX_REVIEWERS = 50
 
 
 def _reviewer_list(value: object) -> Optional[list[str]]:
     """A reviewer list as ``bindings.yaml`` may give it: a list of names, or one string of
     comma-separated names; None (absent) stays None. ValueError for a name outside
-    ``REVIEWER`` or more than ``MAX_REVIEWERS``."""
+    ``REVIEWER``."""
     if value is None:
         return None
     if isinstance(value, str):
@@ -82,8 +81,6 @@ def _reviewer_list(value: object) -> Optional[list[str]]:
     bad = [v for v in names if not REVIEWER.match(v)]
     if bad:
         raise ValueError(f"{bad[0][:60]!r} is not a reviewer name (letters, digits and . _ @ + : / -)")
-    if len(names) > MAX_REVIEWERS:
-        raise ValueError(f"at most {MAX_REVIEWERS} reviewers")
     return names
 
 

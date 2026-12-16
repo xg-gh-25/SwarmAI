@@ -58,7 +58,6 @@ _API_PATTERNS = (("openapi*.yaml", "openapi"), ("openapi*.yml", "openapi"),
                  ("asyncapi*.json", "asyncapi"), ("*.proto", "proto"),
                  ("*.graphql", "graphql"), ("*.graphqls", "graphql"), ("*.gql", "graphql"))
 T1_BUDGET_CHARS = 160_000   # ≈40K tokens inlined; a reading-size guard, not a quality test
-_DOC_CAP = 5000             # documents considered per repo
 
 
 def _stem(rel: str) -> str:
@@ -224,7 +223,7 @@ def rank(root: Path, files: list[str], *, head: str | None = None,
     ``included`` means "inlined here"; every listed document can be read and recalled.
     """
     commit_dates = commit_dates or {}
-    doc_paths = [f for f in files if is_doc(f)][:_DOC_CAP]
+    doc_paths = [f for f in files if is_doc(f)]
     doc_set = set(doc_paths)
     # One document's text in memory at a time: keep only what ranking needs
     # (size, links, the dead-ADR flag); tier-1 texts are read again for inlining.

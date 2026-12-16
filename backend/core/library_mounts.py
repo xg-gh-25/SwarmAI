@@ -226,7 +226,6 @@ def _markup_text(markup: str, *, scripts: bool = True) -> str:
 # Documents whose text sits inside a binary container: read through their parsers.
 _DOCUMENT_SUFFIXES = (".pptx", ".docx", ".pdf")
 _DOCUMENT_MAX_BYTES = 200 * 1024 * 1024   # a bigger file is not opened
-_PDF_MAX_PAGES = 500                       # a longer PDF is read up to here
 _DOCX_XML_MAX_BYTES = 30 * 1024 * 1024     # a docx's text part bigger than this is not parsed
 _DOCUMENT_SECONDS = 60                     # a document not read within this is given up
 
@@ -260,8 +259,8 @@ def _read_document(path: Path) -> str:
     notes), a docx (through its HTML, so its headings split it) or a pdf (``## Page N``
     per page), in this process; "" when it holds none or cannot be read. Every file is
     untrusted: an Office file passes the zip-bomb guard before its parser opens it,
-    nothing executes macros, a file over ``_DOCUMENT_MAX_BYTES`` is not opened, a PDF
-    is read up to ``_PDF_MAX_PAGES``, and a parser error means "no text"."""
+    nothing executes macros, a file over ``_DOCUMENT_MAX_BYTES`` is not opened, and a
+    parser error means "no text"."""
     suffix = path.suffix.lower()
     try:
         if path.stat().st_size > _DOCUMENT_MAX_BYTES:
@@ -355,7 +354,7 @@ def _pdf_text(path: Path) -> str:
     if reader.is_encrypted and not reader.decrypt(""):
         return ""          # protected: no text without its password
     parts: list[str] = []
-    for i, page in enumerate(reader.pages[:_PDF_MAX_PAGES], start=1):
+    for i, page in enumerate(reader.pages, start=1):
         try:
             text = page.extract_text() or ""
         except Exception as exc:  # noqa: BLE001 — one bad page does not lose the others
@@ -1083,8 +1082,7 @@ def _code_doc_items(src: Path):
     """``(rel, text)`` for every documentation file of a code mount at *src*.
 
     The docs indexer's skip rules (vendored and build dirs, ``_DOCS_SKIP_DIRS``; dot
-    files, lock files and backup copies, ``_not_content``; ``_DOCS_SCAN_CAP`` files),
-    plus the code
+    files, lock files and backup copies, ``_not_content``), plus the code
     scanner's (``parser.is_skipped_location``: tool caches and build output; files
     the repository's .gitignore ignores), no file above ``_CODE_DOC_MAX_BYTES`` and no
     symlink: a link's checks would judge its own path, not the file it reads (a
@@ -1095,8 +1093,7 @@ def _code_doc_items(src: Path):
     question about a path inside one). The .gitignore check runs whenever the mount
     lies inside a git work tree (its own ``.git`` or a parent's) and fails closed:
     when git cannot answer, GitCheckUnavailable is raised before any file is yielded,
-    since an ignored file is often a private note. The cap counts the files left after
-    it."""
+    since an ignored file is often a private note."""
     import os
     from core.code_intel.parser import _gitignored_subset, is_skipped_location
     found: list[Path] = []
@@ -1121,7 +1118,7 @@ def _code_doc_items(src: Path):
     if found and any(os.path.lexists(d / ".git") for d in (src, *src.parents)):
         ignored = _gitignored_subset(src, found, fail_closed=True)
         found = [p for p in found if p not in ignored]
-    for p in found[:_DOCS_SCAN_CAP]:
+    for p in found:
         try:
             content = p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -1155,7 +1152,6 @@ def _index_code_mount_docs(src: Path, mount_id: str) -> Optional[dict]:
 # Dirs skipped by the docs-index walk — same vendored/build junk the kind judge
 # skips; indexing a node_modules tree as "docs" would be noise, not knowledge.
 _DOCS_SKIP_DIRS = _JUDGE_SKIP_DIRS
-_DOCS_SCAN_CAP = 5000  # max files walked before stopping (bounded, like the judge)
 
 
 def _skipped_in_mount(rel: Path) -> bool:
@@ -1222,7 +1218,6 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
     key_prefix = f"{MOUNT_KEY_PREFIX}{mount_id}/"
 
     def _items():
-        walked = 0
         for p in sorted(src.rglob("*")):
             rel_path = p.relative_to(src)
             if _skipped_in_mount(rel_path):
@@ -1231,9 +1226,6 @@ def index_docs_mount(store: "LibraryMounts", mount_id: str) -> dict:
             # point anywhere, a secret outside the mount included (the code mount's rule)
             if _through_link(src, rel_path) or not p.is_file():
                 continue
-            walked += 1
-            if walked > _DOCS_SCAN_CAP:
-                break
             if p.suffix.lower() in _DOCUMENT_SUFFIXES:
                 rel = p.relative_to(src).as_posix()
                 stamp = _mtime(p)
