@@ -116,7 +116,6 @@ def _unit(**kw):
     u.is_channel_session = False
     u._recall_injected = False
     u._ddd_injected = False
-    u._recall_keyword_misses = 0
     u._active_project = None
     u._recall_query_block = None
     u._sdk_session_id = "sdk-1"

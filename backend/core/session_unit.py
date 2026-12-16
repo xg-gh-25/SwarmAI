@@ -754,12 +754,6 @@ class SessionUnit:
         # from _recall_injected so signal-1 (deterministic editor path) fires
         # regardless of the keyword-recall gate.
         self._ddd_injected: bool = False
-        # recall#5 cap (run_a16d61ad): a zero-keyword opener no longer burns the
-        # guard (so a later substantive message can still recall), but we bound the
-        # number of keyword-less turns that re-run _extract_query_keywords, so a
-        # session that NEVER produces keywords doesn't pay the regex cost every turn
-        # forever. After this many keyword-less turns, latch the guard closed.
-        self._recall_keyword_misses: int = 0
         # Shared active-project detection cache (run_6ebf6479): resolved ONCE per
         # recall by _maybe_inject_recall and read by BOTH recall legs, so detection
         # (a blocking iterdir) runs once and both legs agree on the same project.
@@ -5824,7 +5818,6 @@ class SessionUnit:
         except Exception:  # noqa: BLE001 — teardown must never raise on cleanup
             logger.debug("_cleanup_internal: suppressed exception on a fail-safe path", exc_info=True)
             pass
-        self._recall_keyword_misses = 0
         # Reset shared active-project cache (run_6ebf6479) — a new subprocess must
         # re-detect (the editor/project context may have changed across the restart).
         self._active_project = None

@@ -90,12 +90,6 @@ def _deliverables_block(files: list) -> dict:
 # silent degradation is exactly why recall was dead for months unnoticed.
 _RECALL_DISASTER_TIMEOUT_S = 8.0       # hang-guard only; normal recall ~1-3s
 
-# recall#5 cap (run_a16d61ad): a zero-keyword opener no longer latches the
-# once-per-session guard (so a later substantive message can still recall), but
-# after this many keyword-less turns we latch it closed — a session that never
-# yields keywords must not re-run the regex extractor every turn forever.
-_RECALL_KEYWORD_MISS_CAP = 5
-
 # Single-source prefix for pre-warmed (unadopted) session ids. A prewarm unit is
 # an empty-shell subprocess spawned ahead of a channel's first message; it carries
 # no conversation. lifecycle_manager.enqueue_hooks guards on this prefix so prewarm
@@ -1524,13 +1518,8 @@ async def _maybe_inject_recall_inner(
     # the first message unconditionally.
     keywords = _extract_query_keywords(user_message)
     if not keywords:
-        # Bounded retry (recall#5 cap): leave the guard open so a later
-        # substantive message can recall — but after _RECALL_KEYWORD_MISS_CAP
-        # keyword-less turns, latch it closed so a session that NEVER yields
-        # keywords stops re-running the regex extractor every single turn.
-        unit._recall_keyword_misses = getattr(unit, "_recall_keyword_misses", 0) + 1
-        if unit._recall_keyword_misses >= _RECALL_KEYWORD_MISS_CAP:
-            unit._recall_injected = True
+        # The guard stays open: the next substantive message recalls (every message
+        # runs the extractor anyway, so a keyword-less one costs nothing extra).
         return None
 
     # Instrumentation (READ-line observability, design §2 P2/P3): measure the

@@ -306,7 +306,7 @@ def test_a_worker_recalls_only_its_brain(as_role, monkeypatch):
     monkeypatch.setattr(sr, "_maybe_inject_ddd", fake_ddd)
 
     def run(msg: str, unit=None):
-        unit = unit or MagicMock(_recall_injected=False, is_channel_session=False, _recall_keyword_misses=0,
+        unit = unit or MagicMock(_recall_injected=False, is_channel_session=False,
                                  _ddd_injected=False, _active_project=None)
         opts = MagicMock(system_prompt="## Base")
         with patch.object(sr, "_unified_recall_body", return_value=("OTHER DISPATCH RECALL", [])):

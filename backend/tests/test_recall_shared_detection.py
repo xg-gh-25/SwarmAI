@@ -32,7 +32,6 @@ def _make_unit():
     unit._recall_injected = False
     unit._ddd_injected = False
     unit.is_channel_session = False
-    unit._recall_keyword_misses = 0
     # The refactor introduces this cached attr; a fresh unit starts unset.
     unit._active_project = None
     return unit

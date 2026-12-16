@@ -109,7 +109,6 @@ class TestMaybeInjectRecall:
         unit._recall_injected = False
         unit.is_channel_session = False
         # Real int (not an auto-Mock) so the recall#5 cap arithmetic works.
-        unit._recall_keyword_misses = 0
         return unit
 
     @pytest.fixture
@@ -265,27 +264,15 @@ class TestMaybeInjectRecall:
         assert mock_unit._recall_injected is True, "guard set True after a real recall"
 
     @pytest.mark.asyncio
-    async def test_zero_keyword_retry_is_bounded_by_cap(self, mock_unit, mock_options):
-        """recall#5 CAP: a session that NEVER yields keywords must not re-run the
-        extractor forever. After _RECALL_KEYWORD_MISS_CAP keyword-less turns the
-        guard latches closed, so subsequent turns short-circuit on the guard.
+    async def test_keyword_less_turns_never_close_recall(self, mock_unit, mock_options):
+        """However many keyword-less turns come first, the next substantive message
+        still recalls: nothing latches the guard on a miss."""
+        from core.session_router import _maybe_inject_recall
 
-        Mutation guard: remove the cap (the `if ... >= _RECALL_KEYWORD_MISS_CAP`
-        block) and the guard never latches → this test goes RED on the final assert.
-        """
-        from core.session_router import _maybe_inject_recall, _RECALL_KEYWORD_MISS_CAP
-
-        # Feed CAP keyword-less openers. _extract_query_keywords("hi") → [] each time.
         with patch("core.session_router._unified_recall_body", return_value=("X", None)):
-            for i in range(_RECALL_KEYWORD_MISS_CAP):
-                assert mock_unit._recall_injected is False, f"guard latched too early at turn {i}"
+            for i in range(8):
                 await _maybe_inject_recall(user_message="hi", options=mock_options, unit=mock_unit)
-
-        # After CAP misses, the guard is latched closed — recall stops retrying.
-        assert mock_unit._recall_keyword_misses == _RECALL_KEYWORD_MISS_CAP
-        assert mock_unit._recall_injected is True, (
-            "guard must latch closed after CAP keyword-less turns (bounds the regex cost)"
-        )
+                assert mock_unit._recall_injected is False, f"guard latched at turn {i}"
 
     @pytest.mark.asyncio
     async def test_recall_disaster_timeout_bounds_a_hang(self, mock_unit, mock_options, monkeypatch):
@@ -435,7 +422,6 @@ class TestRealRecallPathBudget:
         unit._recall_injected = False
         unit.is_channel_session = False
         # Real int (not an auto-Mock) so the recall#5 cap arithmetic works.
-        unit._recall_keyword_misses = 0
         return unit
 
     @pytest.fixture
@@ -504,7 +490,6 @@ class TestRecallLoudOnDegradation:
         unit._recall_injected = False
         unit.is_channel_session = False
         # Real int (not an auto-Mock) so the recall#5 cap arithmetic works.
-        unit._recall_keyword_misses = 0
         return unit
 
     @pytest.fixture
@@ -583,7 +568,6 @@ class TestRecallWarmColdSplit:
         u = MagicMock()
         u._recall_injected = False
         u.is_channel_session = False
-        u._recall_keyword_misses = 0
         u._recall_query_block = None
         return u
 
@@ -688,7 +672,6 @@ class TestRecallDynamicSeamE2E:
         u = MagicMock()
         u._recall_injected = False
         u.is_channel_session = False
-        u._recall_keyword_misses = 0
         u._recall_query_block = None
         return u
 
