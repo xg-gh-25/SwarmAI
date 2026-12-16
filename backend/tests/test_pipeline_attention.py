@@ -270,8 +270,7 @@ async def test_products_become_one_persisted_block_before_result():
 
 
 @pytest.mark.asyncio
-async def test_no_products_no_block_and_the_cap_holds():
-    from core.session_router import MAX_TURN_DELIVERABLES
+async def test_no_products_no_block_and_every_file_listed():
     put, router = AsyncMock(), _Router()
     with patch("database.db.messages.put", put):
         assert await router._persist_stream_event("sid", {"type": "result"}, [], files={}) == []
@@ -282,11 +281,11 @@ async def test_no_products_no_block_and_the_cap_holds():
         # every file the turn wrote is listed (a Hive run returns what the block lists);
         # the end card shows 12 of them itself
         assert len(ev["content"][0]["files"]) == 20 and "omitted" not in ev["content"][0]
-        for i in range(MAX_TURN_DELIVERABLES + 1):
+        for i in range(201):
             await router._persist_stream_event("sid", _fc(f"big/{i}.md", "content"), [], files=files)
         (ev,) = await router._persist_stream_event("sid", {"type": "result"}, [], files=files)
-    # past the safety limit the block says how many it does not list
-    assert len(ev["content"][0]["files"]) == MAX_TURN_DELIVERABLES and ev["content"][0]["omitted"] == 1
+    # however many: the release removes only what came back, so nothing goes unlisted
+    assert len(ev["content"][0]["files"]) == 201 and "omitted" not in ev["content"][0]
     assert put.await_count == 2
 
 

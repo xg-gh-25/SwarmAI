@@ -133,12 +133,10 @@ def test_a_14_file_turn_lists_all_14():
     assert r["work"]["files_omitted"] == 0
 
 
-def test_a_turn_over_the_safety_limit_says_how_many_were_omitted():
-    from core.session_router import MAX_TURN_DELIVERABLES, _deliverables_block
-    files = [{"path": f"f{i}.md", "kind": "content"} for i in range(MAX_TURN_DELIVERABLES + 5)]
-    r = summarize([U(), A(_deliverables_block(files), out())])
-    shown = len(r["work"]["files"])
-    assert r["work"]["files_omitted"] == len(files) - shown and r["work"]["files_omitted"] >= 5
+def test_an_older_block_that_counted_omitted_files_is_summed():
+    old = {"type": "turn_deliverables", "files": [{"path": "f.md", "kind": "content"}], "omitted": 5}
+    r = summarize([U(), A(old, out())])
+    assert [f["path"] for f in r["work"]["files"]] == ["f.md"] and r["work"]["files_omitted"] == 5
 
 
 def test_every_listed_file_is_in_the_summary_so_the_release_check_sees_it():

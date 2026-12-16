@@ -48,23 +48,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# A safety limit on the files a turn's block lists. The block is the turn's whole file
-# list: a Hive run returns every file it lists (core/hive_files), so this is not the chat
-# end card's limit; the card shows the first 12 itself (desktop OutputCard). What bounds
-# the bytes that come back is the run record's own budget (hive_records MAX_KEPT_BYTES per
-# run): a file sealed past it comes back as a marked line without its bytes, so a turn of
-# many large files can return its last-written file as that line.
-MAX_TURN_DELIVERABLES = 200
-
-
 def _deliverables_block(files: list) -> dict:
-    """The turn's ``turn_deliverables`` block: every file, up to the MAX_TURN_DELIVERABLES
-    safety limit, and, when there were more, how many are not listed (``omitted``), so a
-    reader says "+N" instead of reading it as the whole list (turn_changes does the same)."""
-    block = {"type": "turn_deliverables", "files": files[:MAX_TURN_DELIVERABLES]}
-    if len(files) > MAX_TURN_DELIVERABLES:
-        block["omitted"] = len(files) - MAX_TURN_DELIVERABLES
-    return block
+    """The turn's ``turn_deliverables`` block: the turn's whole file list. A Hive run
+    returns every file it lists (core/hive_files) and its release removes only what came
+    back (core/swarm_out_settle), so a file left out of the list would be lost; the chat
+    end card shows the first 12 itself (desktop OutputCard). What bounds what comes back
+    is the run record's own budget (hive_records MAX_KEPT_BYTES / MAX_KEPT_ENTRIES per
+    run): a file sealed past it comes back as a marked line without its bytes. A block an
+    older version wrote may carry ``omitted`` (files it did not list); readers still sum it."""
+    return {"type": "turn_deliverables", "files": list(files)}
 
 # ── Pre-response recall (G3: post-first-message injection) ────────
 # Activates RecallEngine L2/L3 using the user's actual query.  Runs once per
