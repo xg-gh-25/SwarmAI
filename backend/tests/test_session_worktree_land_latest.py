@@ -19,6 +19,8 @@ clone pushes) and a second clone that pushes. One question per test:
 7. The upstream already holds the change (squashed elsewhere): already landed, the
    checkout fast-forwarded to it, and ``remove`` agrees?
 8. A branch with nothing of its own: nothing lands, nothing moves, ``remove`` agrees?
+9. A branch that started from the upstream's tip and has nothing of its own, while the
+   person's main is still behind: do ``remove`` and the sweep count it landed?
 """
 from __future__ import annotations
 
@@ -314,3 +316,15 @@ def test_a_branch_with_nothing_of_its_own_lands_nothing(world):
     assert got["landed"] is False and "already_landed" not in got
     assert _head(person) == world["a"] and _head(wt) == world["a"]       # nothing moved
     assert sw.remove(str(wt))["branch_deleted"].startswith("session/")
+
+
+# ── 9 ────────────────────────────────────────────────────────────────────────
+def test_a_branch_from_the_upstream_tip_with_nothing_of_its_own_counts_landed(world):
+    person = world["person"]
+    c = _push(world, "c.txt", "c\n")
+    wt = Path(sw.create(str(person), "idle")["path"])        # starts at C; main stays at A
+    assert _head(wt) == c and _head(person) == world["a"]
+    branch = _g(wt, "rev-parse", "--abbrev-ref", "HEAD")
+    assert sw.landed_on(person, c, "refs/heads/main") == "ancestor"
+    assert sw.remove(str(wt))["branch_deleted"] == branch
+    assert _head(person) == world["a"]                       # the person's checkout untouched

@@ -293,6 +293,19 @@ def test_a_failed_snapshot_keeps_the_worktree(tmp_path, monkeypatch):
     assert _refs(repo) == {}
 
 
+def test_a_worktree_whose_commits_are_on_the_upstream_counts_landed(tmp_path):
+    """The person's main is behind its upstream, and the worktree's commit is on the
+    upstream: landed (proof ancestor), removed after the 24 hours, not after 7 days."""
+    repo = _repo(tmp_path)
+    wt, branch = _wt(repo, "up1")
+    tip = _commit(wt, "a.py", "a = 2\n", "pushed from elsewhere")
+    _g(repo, "remote", "add", "origin", "https://example.invalid/proj.git")
+    _g(repo, "update-ref", "refs/remotes/origin/main", tip)   # on the remote; main still behind
+    rep = _sweep()
+    assert [(r["kind"], r["proof"]) for r in rep["removed"]] == [("landed", "ancestor")], rep
+    assert not wt.exists()
+
+
 @pytest.mark.parametrize("days,removed", [(8, True), (3, False)])
 def test_a_clean_unproven_worktree_goes_after_7_idle_days(tmp_path, days, removed):
     repo = _repo(tmp_path)

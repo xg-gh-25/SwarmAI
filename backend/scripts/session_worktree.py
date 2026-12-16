@@ -509,6 +509,26 @@ def landed(main: Path, tip: str, base: str) -> "str | None":
     return None
 
 
+def landed_on(main: Path, tip: str, branch: str) -> "str | None":
+    """``landed`` against the main checkout's *branch* (a ``refs/heads/`` name), then
+    against that branch's upstream: a session worktree that started from the upstream tip
+    of a checkout that was only behind (core/upstream_start) holds commits its local
+    branch does not have yet, which are on the remote all the same. None when neither
+    holds."""
+    from core.upstream_start import upstream
+    targets = [f"{branch}^{{commit}}"]
+    up = upstream(main, branch)
+    if up:
+        targets.append(f"{up['ref']}^{{commit}}")
+    for ref in targets:
+        p = _git(main, "rev-parse", "--verify", "-q", ref)
+        base = p.stdout.strip() if p.returncode == 0 else ""
+        proof = landed(main, tip, base) if base else None
+        if proof:
+            return proof
+    return None
+
+
 PRESERVED_PREFIX = "refs/swarm-preserved/session-worktrees/"
 _REF_PART = re.compile(r"[^A-Za-z0-9_-]")
 
@@ -664,10 +684,9 @@ def remove(path: str) -> dict:
     wt, main, branch = _own_worktree(path)
     base = _branch_of_main(main)
     # the commits judged below: the branch is deleted only at this tip (a commit made
-    # meanwhile keeps it), and landed is asked against one pinned base commit
+    # meanwhile keeps it), and landed is asked against the base and its upstream
     tip = _out(main, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
-    target = _out(main, "rev-parse", "--verify", f"refs/heads/{base}^{{commit}}")
-    if landed(main, tip, target) is None:
+    if landed_on(main, tip, f"refs/heads/{base}") is None:
         raise Refused(f"{branch} is not merged into {base}; land it first (nothing removed)")
     return retire(main, wt, branch, tip, "landed")
 

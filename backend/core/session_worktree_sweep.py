@@ -316,8 +316,9 @@ def _judge(wt: Path, root: Path, keys, now: float, report: dict, mains: "set[str
         out = sw.retire(main, wt, branch, tip, "unlanded", keep=snap, tree=tree, now=now)
         report["removed"].append({"worktree": rel, "kind": "snapshot", **out})
         return
-    base = _base_commit(main)
-    proof = sw.landed(main, tip, base) if base else None
+    head = rw._symbolic_head(main)
+    proof = (sw.landed_on(main, tip, head) if head and head.startswith("refs/heads/")
+             else None)
     if proof is None and idle < UNLANDED_IDLE_S:
         report["kept"].append(f"{rel}: landing not proven, idle under 7 days")
         return
@@ -358,15 +359,6 @@ def _changed(wt: Path, main: Path) -> "list[str]":
     links = tuple(rw.dep_links(main))
     return [q for q in paths
             if not any(q == d or q.rstrip("/") == d or q.startswith(d + "/") for d in links)]
-
-
-def _base_commit(main: Path) -> "str | None":
-    """The commit of the main checkout's current branch; None on a detached HEAD."""
-    ref = rw._symbolic_head(main)
-    if not ref or not ref.startswith("refs/heads/"):
-        return None
-    p = sw._git(main, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
-    return p.stdout.strip() if p.returncode == 0 else None
 
 
 # ── expiry ──────────────────────────────────────────────────────────────────
