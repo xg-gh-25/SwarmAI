@@ -434,9 +434,9 @@ class Ec2Carrier:
         """One offer per Hive of an account the Host manages (another account's Hives are
         left out entirely, R1.8), placement order left to ``placement.place``:
 
-        - running: tier 1 after a fresh probe; blocked ``unreachable``, ``out_of_date`` or
+        - running: TIER_WARM after a fresh probe; blocked ``unreachable``, ``out_of_date`` or
           ``saturated`` when it cannot take a run (``running_blocked``);
-        - stopped (or stopping): tier 3, ``start_s`` = START_TIMEOUT_S; blocked unless its
+        - stopped (or stopping): TIER_COLD, ``start_s`` = START_TIMEOUT_S; blocked unless its
           last probe while running, at its present version, found it capable
           (``stopped_blocked``);
         - any other status (updating, provisioning, failed): not offered, as today.

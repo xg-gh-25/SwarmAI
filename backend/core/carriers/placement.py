@@ -13,8 +13,6 @@ from typing import Awaitable, Callable, Optional
 from core.carriers.base import (TIER_COLD, TIER_ELASTIC, TIER_WARM, LocationUnavailable,
                                 Needs, Offer, Placement, RunHandle)
 
-_TIERS = (TIER_WARM, TIER_ELASTIC, TIER_COLD)
-
 #: why a stopped EC2 Hive was left out although nothing filtered it (D5)
 NOT_NEEDED = "not_needed"              # a running Hive with room can take the task
 RUNNING_NOT_FULL = "running_not_full"  # a running Hive is unusable for a reason other than full
@@ -63,7 +61,7 @@ def _filtered(needs: Needs, o: Offer) -> Optional[str]:
         return "held"
     if needs.named is not None and needs.named not in (o.name, o.location_id):
         return "not_named"
-    if o.tier not in _TIERS:
+    if o.tier not in _RANK:
         return "unknown_tier"
     if o.blocked:
         return str(o.blocked)

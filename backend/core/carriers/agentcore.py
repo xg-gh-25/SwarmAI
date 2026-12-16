@@ -1508,7 +1508,7 @@ class AgentCoreCarrier:
         self._located = LocationSessions()
 
     async def offers(self, needs: Needs) -> list[Offer]:
-        """One tier-2 offer per runtime in an account this Host can manage; blocked
+        """One TIER_ELASTIC offer per runtime in an account this Host can manage; blocked
         ``not_ready`` / ``image_version`` / ``at_quota`` / ``unreachable`` when it cannot
         take a run now (placement decides, and records why), and ``too_many_repos`` when
         the task carries more repositories than a Hive from before ``max_repos`` takes
