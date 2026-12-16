@@ -94,12 +94,12 @@ class TestPeriodicOrphanReaping:
 # ── Unit tests: pytest orphan reaper ───────────────────────────────────
 
 
-class TestPytestOrphanReaper:
-    """Verify the pytest section of _reap_orphans()."""
+class TestOrphanReaper:
+    """Verify the owned-orphan check of _reap_orphans() (the claude CLI pattern)."""
 
     @pytest.mark.asyncio
-    async def test_kills_orphaned_pytest(self):
-        """Pytest process confirmed as owned orphan gets killed.
+    async def test_kills_orphaned_claude(self):
+        """A claude CLI process confirmed as owned orphan gets killed.
 
         The reaper now uses _is_owned_orphan (SWARMAI_OWNER_PID env check)
         instead of simple ppid=1.  We mock the ownership check directly.
@@ -108,7 +108,7 @@ class TestPytestOrphanReaper:
 
         def subprocess_side_effect(cmd, **kwargs):
             cmd_str = " ".join(cmd)
-            if "pgrep" in cmd_str and "pytest" in cmd_str:
+            if "pgrep" in cmd_str and "claude_agent_sdk" in cmd_str:
                 return SimpleNamespace(returncode=0, stdout="3877\n", stderr="")
             return SimpleNamespace(returncode=1, stdout="", stderr="")
 
@@ -128,13 +128,13 @@ class TestPytestOrphanReaper:
         mock_kill.assert_any_call(3877, signal.SIGKILL)
 
     @pytest.mark.asyncio
-    async def test_skips_non_orphaned_pytest(self):
-        """Pytest process NOT confirmed as owned orphan is left alone."""
+    async def test_skips_non_orphaned_claude(self):
+        """A claude CLI process NOT confirmed as owned orphan is left alone."""
         mgr = _make_manager()
 
         def subprocess_side_effect(cmd, **kwargs):
             cmd_str = " ".join(cmd)
-            if "pgrep" in cmd_str and "pytest" in cmd_str:
+            if "pgrep" in cmd_str and "claude_agent_sdk" in cmd_str:
                 return SimpleNamespace(returncode=0, stdout="3877\n", stderr="")
             return SimpleNamespace(returncode=1, stdout="", stderr="")
 
@@ -155,17 +155,13 @@ class TestPytestOrphanReaper:
             assert c.args[0] != 3877
 
     @pytest.mark.asyncio
-    async def test_pytest_reaper_failure_is_nonfatal(self):
-        """Pytest reaper exceptions don't crash _reap_orphans()."""
+    async def test_reaper_failure_is_nonfatal(self):
+        """A reaper's exception doesn't crash _reap_orphans()."""
         mgr = _make_manager()
 
         def subprocess_side_effect(cmd, **kwargs):
             cmd_str = " ".join(cmd)
             if "pgrep" in cmd_str and "claude" in cmd_str:
-                return SimpleNamespace(returncode=1, stdout="", stderr="")
-            if "pgrep" in cmd_str and "python main.py" in cmd_str:
-                return SimpleNamespace(returncode=1, stdout="", stderr="")
-            if "pgrep" in cmd_str and "pytest" in cmd_str:
                 raise RuntimeError("pgrep exploded")
             return SimpleNamespace(returncode=1, stdout="", stderr="")
 

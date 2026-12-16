@@ -574,10 +574,8 @@ class TestP10ExistingReaperPatterns:
 
     @pytest.mark.asyncio
     async def test_reaper_patterns_and_flags(self):
-        """_reap_orphans calls patterns with require_orphaned=True.
-
-        dev_backend pattern was removed (caused self-kill via ancestor
-        chain walking — see COE: orphan reaper kills daemon backend).
+        """_reap_orphans calls patterns with require_orphaned=True, and none for a
+        program the person may run themselves (a dev server, pytest).
         """
         from core.lifecycle_manager import LifecycleManager
 
@@ -606,20 +604,10 @@ class TestP10ExistingReaperPatterns:
             "claude pattern should require orphaned to avoid killing active sessions"
         )
 
-        # dev_backend pattern restored — safe with ownership-based detection.
-        # Ownership model (SWARMAI_OWNER_PID) prevents false positives.
-        python_calls = [c for c in calls_log if "dev_backend" in c["label"]]
-        assert len(python_calls) >= 1, (
-            "dev_backend pattern should exist (safe with ownership model)"
-        )
-        assert python_calls[0]["require_orphaned"] is True
-
-        # Find the pytest pattern call
-        pytest_calls = [c for c in calls_log if c["label"] == "pytest"]
-        assert len(pytest_calls) >= 1, "Should have at least one 'pytest' pattern call"
-        assert pytest_calls[0]["require_orphaned"] is True, (
-            "pytest pattern should require orphaned"
-        )
+        # every agent Bash inherits SWARMAI_OWNER_PID: a user's own `python main.py`
+        # or pytest run is never a reaper target
+        assert not [c for c in calls_log if c["label"] in ("dev_backend", "pytest")
+                    or "pytest" in c["pattern"] or "main.py" in c["pattern"]]
 
 
 # ---------------------------------------------------------------------------

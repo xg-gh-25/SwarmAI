@@ -1861,12 +1861,14 @@ class LifecycleManager:
 
         Categories:
         1. Claude CLI + SDK workers
-        2. Dev backend (``python main.py``)
-        3. Zombie pytest (including xdist workers)
-        4. Detached backend children (``spawn_child``: code-graph builds, library
+        2. Detached backend children (``spawn_child``: code-graph builds, library
            code indexing) a previous backend left; this backend's own are never
            touched, however long they run (the health probe reports a runaway one)
-        5. MCP server processes (dynamic from config)
+        3. MCP server processes (dynamic from config)
+
+        No pattern names a program the person may run themselves: every agent Bash
+        inherits SWARMAI_OWNER_PID, so a ``python main.py`` server or a long pytest
+        run started for a user's own repository would read as an orphan (P7).
 
         Re-snapshots known_pids before each pattern to minimize the
         TOCTOU window between PID discovery and kill.
@@ -1877,14 +1879,6 @@ class LifecycleManager:
             await self._reap_by_pattern(
                 "claude_agent_sdk/(_bundled/claude|-c.*from claude_agent_sdk)",
                 "claude", known, require_orphaned=True,
-            )
-            await self._reap_by_pattern(
-                "python main.py", "dev_backend",
-                self._snapshot_known_pids(), require_orphaned=True,
-            )
-            await self._reap_by_pattern(
-                "pytest", "pytest",
-                self._snapshot_known_pids(), require_orphaned=True,
             )
             from core.code_intel.build import DETACHED_CHILD_PATTERN
             await self._reap_by_pattern(
