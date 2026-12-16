@@ -41,8 +41,8 @@ def test_evolution_md_says_cdf_writes_it():
 
 
 def test_no_template_asks_to_count_corrections():
-    # SELF.md § Self-evolution: nothing classifies or counts corrections into buckets.
-    assert "counts corrections into buckets" in _read("SELF.md")
+    # SELF.md § Self-evolution: no correction is sorted into an abstract bucket.
+    assert "No correction is sorted into an abstract bucket" in _read("SELF.md")
     pattern = re.compile(r"how often|occurrence counts?\b", re.IGNORECASE)
     hits = [name for name in ("EVOLUTION.md", "SELF.md") if pattern.search(_read(name))]
     assert hits == []

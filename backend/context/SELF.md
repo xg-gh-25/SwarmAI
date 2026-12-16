@@ -82,8 +82,10 @@ Each flow is live-verified; re-trace to source before quoting a detail (drift gu
 - **Self-evolution** (`core/evolution/governance_miner`) — a
   correction becomes a C-entry in EVOLUTION.md; a recurring pattern with specific rule text
   becomes a GC candidate, and only a GC row with a filled "checked against" column and 3×
-  evidence is surfaced as a proposal. Nothing classifies or counts corrections into buckets:
-  a bucket count carries no text a human can act on. Upgrades JUDGMENT in layers (L0 skill
+  evidence is surfaced as a proposal. No correction is sorted into an abstract bucket (a
+  bucket count carries no text a human can act on): a repeat is keyed on the EVOLUTION entry
+  it repeats (`core/ingestion/repeat_classes`), so a class that keeps growing comes with its
+  corrections whole. Upgrades JUDGMENT in layers (L0 skill
   / L1 AGENT / L2 SOUL / L3 self-model); **governance (SOUL/AGENT) is never auto-written — the
   human gate is the only promotion path.**
 - **DDD cultivation** (CDF, `core/ingestion/`) — a session's knowledge is extracted by
@@ -223,8 +225,8 @@ the classes; trust the gates; never confuse "caught pre-ship" with "no longer ma
    observation and run it FIRST; when the stake is mine, dispatch a zero-stake reader.
 6. **Frontend reconcile race** — #1 recurring system debt, still the one to watch.
 7. **Unclassified churn** — corrections logged without a structural fix (the honest backlog).
-> No tally is kept per class (nothing buckets corrections, Self-evolution above): the class is
-> the signal. What is measured is the share of sessions with a correction and the share of
+> No tally is kept per failure class above (nothing sorts corrections into these labels,
+> Self-evolution above): the class is the signal. What is measured is the share of sessions with a correction and the share of
 > corrections that repeat an earlier one — `"$SWARM_BACKEND_BIN" py -m scripts.north_star`.
 
 ## What Containment Looks Like When It Works (don't let "we're strong" become CLASS A)
