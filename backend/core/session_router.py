@@ -6071,8 +6071,7 @@ class SessionRouter:
         self, session_id: str, answer: str,
         tool_use_id: str | None = None, *, caller: "Caller",
     ) -> AsyncIterator[dict]:
-        """The person answers a question card (``routers/chat.py`` answer-question,
-        ``core/task_manager`` for a background task's pending question): *caller* must be
+        """The person answers a question card (``routers/chat.py`` answer-question): *caller* must be
         the person (``caller_identity.require_person``: an agent, a job, the system or none
         raises NotThePerson before anything is delivered). Recorded as the person's.
         Code that is not an HTTP request (the Swarm Out bridge, the channel gateway)

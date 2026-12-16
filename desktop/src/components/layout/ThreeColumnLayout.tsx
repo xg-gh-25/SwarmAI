@@ -27,7 +27,6 @@ import { EXPLORER_OPEN_TERMINAL } from '../../constants/explorerEvents';
 import SwarmWorkspaceWarningDialog from '../common/SwarmWorkspaceWarningDialog';
 import { OPEN_BOT_EVENT, OPEN_SETTINGS_EVENT, TERMINAL_RUN_EVENT, openBotTarget } from '../common/settingsEvents';
 import { openExternal } from '../../utils/openExternal';
-import WorkspaceSettingsModal from '../modals/WorkspaceSettingsModal';
 import type { FileTreeItem } from '../workspace-explorer/FileTreeNode';
 import api from '../../services/api';
 import { isDesktop } from '../../services/tauri';
@@ -157,20 +156,19 @@ function TopBar({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
 // Left Sidebar - narrow navigation column with icon-only navigation
 function LeftSidebar() {
   const { t } = useTranslation();
-  const { activeModal, closeModal, setSettingsTab } = useLayout();
+  const { setSettingsTab } = useLayout();
   // New OverlayHost subsystem (M2+). Migrated surfaces open via openOverlay + read
   // their highlight from newActiveOverlay. The hybrid bridge (OverlayContext) keeps
   // legacy + new mutually exclusive until M5 retires the legacy path.
   const { activeOverlay: newActiveOverlay, openOverlay, closeOverlay, agentId } = useOverlay();
-  // One rule for every nav item: an open small modal closes first; clicking the item
-  // whose overlay is open closes it (XG D1), otherwise it opens. `before` runs just
+  // One rule for every nav item: clicking the item whose overlay is open closes it
+  // (XG D1), otherwise it opens. `before` runs just
   // before an open (Settings clears its deep-link tab).
   // Hover / keyboard focus on a nav item loads its overlay's data (overlayQueries),
   // so the click opens onto content instead of a spinner.
   const qc = useQueryClient();
   const prefetch = (id: OverlayId) => prefetchNav(qc, id, { agentId });
   const activateNav = (id: OverlayId, before?: () => void) => {
-    if (activeModal) closeModal();
     if (newActiveOverlay === id) { closeOverlay(); return; }
     before?.();
     openOverlay(id);
@@ -805,7 +803,7 @@ function MainChatPanel({ children }: MainChatPanelProps) {
 // hooks/__tests__/useCanvasHost.test.ts.)
 
 function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
-  const { activeModal, closeModal, workspaceSettingsId, setSettingsTab, setBotsTarget } = useLayout();
+  const { setSettingsTab, setBotsTarget } = useLayout();
   const { openOverlay } = useOverlay();
 
   // Components that cannot reach the layout context (the credential banner, Need-You
@@ -997,17 +995,9 @@ function ThreeColumnLayoutInner({ children }: ThreeColumnLayoutProps) {
         onCancel={handleSwarmWarningCancel}
       />
 
-      {/* Management Page Modals */}
-      {/* Settings + OS Eval migrated to the OverlayHost registry (M3-tail,
-          overlaySurfaces.tsx) — they open via openOverlay('settings'|'eval') and
-          render through the single host (no more Modal-fullscreen / activeModal for
-          these two). WorkspaceSettings stays on activeModal (non-fullscreen, no
-          legacy geometry). Skills/MCP are Settings tabs (settingsTab deep-link). */}
-      <WorkspaceSettingsModal
-        isOpen={activeModal === 'workspace-settings'}
-        onClose={closeModal}
-        workspaceId={workspaceSettingsId}
-      />
+      {/* Settings + OS Eval render through the OverlayHost registry (overlaySurfaces.tsx):
+          they open via openOverlay('settings'|'eval'). Skills/MCP are Settings tabs
+          (settingsTab deep-link). */}
       {/* Brain Hub migrated to the OverlayHost registry (M2 pilot, overlaySurfaces.tsx).
           The legacy BrainHubDemoOverlay + its useExclusiveOverlay wiring are retired;
           the nav-brain-hub card now calls openOverlay('brain-hub'). */}

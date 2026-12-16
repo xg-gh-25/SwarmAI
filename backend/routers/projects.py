@@ -1,17 +1,13 @@
-"""Dedicated REST API router for project CRUD and history endpoints.
+"""REST API router for creating, renaming and deleting projects.
 
-Extracted from ``workspace_api.py`` to provide a focused, single-responsibility
-router for project lifecycle management.  All endpoints use the project UUID
-as the path parameter; human-readable name lookup is available via query param.
+All endpoints that act on one project take its UUID as the path parameter (the id
+in the project's ``.project.json``).
 
 Public endpoints:
 
 - ``POST /projects``                  — Create a new project (201)
-- ``GET  /projects``                  — List all projects; ``?name=`` for lookup
-- ``GET  /projects/{project_id}``     — Get project by UUID (404 if missing)
 - ``PUT  /projects/{project_id}``     — Update project metadata
 - ``DELETE /projects/{project_id}``   — Delete project (204)
-- ``GET  /projects/{project_id}/history`` — Project update history array
 
 Error mapping:
 
@@ -21,16 +17,14 @@ Error mapping:
 """
 
 import logging
-from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from core.swarm_workspace_manager import swarm_workspace_manager
 from database import db
 from schemas.project import (
     ProjectCreate,
-    ProjectHistoryResponse,
     ProjectResponse,
     ProjectUpdate,
 )
@@ -93,57 +87,6 @@ async def create_project(request: ProjectCreate, http: Request):
         raise HTTPException(status_code=500, detail="Failed to create project")
 
     logger.info("Created project '%s'", request.name)
-    return ProjectResponse(**metadata)
-
-
-@router.get("", response_model=list[ProjectResponse])
-async def list_projects(name: Optional[str] = Query(None, description="Filter by project name")):
-    """List all projects, or look up a single project by name.
-
-    When ``?name=`` is provided, returns a list with at most one matching
-    project (empty list if no match).  Without the query param, returns
-    all projects sorted by ``created_at`` descending.
-    """
-    expanded_path = await _get_workspace_path()
-
-    if name is not None:
-        try:
-            project = await swarm_workspace_manager.get_project_by_name(
-                name, expanded_path
-            )
-            return [ProjectResponse(**project)]
-        except ValueError:
-            return []
-        except OSError as exc:
-            logger.error("Filesystem error looking up project '%s': %s", name, exc)
-            raise HTTPException(status_code=500, detail="Failed to look up project")
-
-    try:
-        projects = await swarm_workspace_manager.list_projects(expanded_path)
-    except OSError as exc:
-        logger.error("Filesystem error listing projects: %s", exc)
-        raise HTTPException(status_code=500, detail="Failed to list projects")
-
-    return [ProjectResponse(**p) for p in projects]
-
-
-@router.get("/{project_id}", response_model=ProjectResponse)
-async def get_project(project_id: str):
-    """Get a project by its UUID.
-
-    Returns 404 if no project matches the given ID.
-    """
-    expanded_path = await _get_workspace_path()
-    try:
-        metadata = await swarm_workspace_manager.get_project(
-            project_id, expanded_path
-        )
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Project not found")
-    except OSError as exc:
-        logger.error("Filesystem error reading project '%s': %s", project_id, exc)
-        raise HTTPException(status_code=500, detail="Failed to read project")
-
     return ProjectResponse(**metadata)
 
 
@@ -214,22 +157,3 @@ async def delete_project(project_id: str, http: Request):
     return Response(status_code=204)
 
 
-@router.get("/{project_id}/history", response_model=ProjectHistoryResponse)
-async def get_project_history(project_id: str):
-    """Get the update history for a project.
-
-    Returns the ``update_history`` array from ``.project.json``.
-    Returns 404 if the project is not found.
-    """
-    expanded_path = await _get_workspace_path()
-    try:
-        history = await swarm_workspace_manager.get_project_history(
-            project_id, expanded_path
-        )
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Project not found")
-    except OSError as exc:
-        logger.error("Filesystem error reading history for '%s': %s", project_id, exc)
-        raise HTTPException(status_code=500, detail="Failed to read project history")
-
-    return ProjectHistoryResponse(project_id=project_id, history=history)

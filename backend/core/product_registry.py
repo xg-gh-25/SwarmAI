@@ -641,8 +641,7 @@ class ProductRegistry:
                 # as `"assets/\344\270\255..."` in --verbose output — that token never
                 # matches the raw rel_path key, so `rp in ignored_set` is False → the file
                 # is recorded gitignored=False (wrong) and a gitignored non-product-dir CJK
-                # path could slip GUARD-2. The sibling /artifacts/recent uses the same flag
-                # for exactly this reason (artifacts.py). (Gate-2 Correctness HIGH.)
+                # path could slip GUARD-2. (Gate-2 Correctness HIGH.)
                 # Index-AWARE by default (do NOT pass the ignore-the-index flag): a
                 # TRACKED file matching a broad ignore pattern (e.g. a committed
                 # Designs/*.html under an `*.html` rule) correctly reports NOT-ignored,

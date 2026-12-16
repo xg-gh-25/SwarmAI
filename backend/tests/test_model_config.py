@@ -9,17 +9,18 @@ Verifies that:
 
 import pytest
 
-from config import ANTHROPIC_TO_BEDROCK_MODEL_MAP, get_bedrock_model_id
+from config import get_bedrock_model_id
+from model_registry import MODEL_REGISTRY
 from core.app_config_manager import DEFAULT_CONFIG
 from core.prompt_builder import PromptBuilder
 
 
 class TestBedrockModelMapping:
-    """Tests for ANTHROPIC_TO_BEDROCK_MODEL_MAP and get_bedrock_model_id."""
+    """Tests for MODEL_REGISTRY and get_bedrock_model_id."""
 
     def test_opus_4_8_in_model_map(self):
         """claude-opus-4-8 has a Bedrock inference profile mapping."""
-        assert "claude-opus-4-8" in ANTHROPIC_TO_BEDROCK_MODEL_MAP
+        assert "claude-opus-4-8" in MODEL_REGISTRY
 
     def test_opus_4_8_resolves_to_correct_profile(self):
         """claude-opus-4-8 resolves to us.anthropic.claude-opus-4-8."""

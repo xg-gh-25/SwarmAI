@@ -38,10 +38,7 @@ from tests.helpers import PROPERTY_SETTINGS
 # Operations that can be performed against the workspace API
 operation_strategy = st.sampled_from([
     "get_workspace",
-    "update_workspace_icon",
-    "update_workspace_context",
     "create_project",
-    "list_projects",
     "delete_project",
     "ensure_default_workspace",
 ])
@@ -116,12 +113,6 @@ async def _execute_operation(
     if op == "get_workspace":
         await db.workspace_config.get_config()
 
-    elif op == "update_workspace_icon":
-        await db.workspace_config.update_config({"icon": "🔬"})
-
-    elif op == "update_workspace_context":
-        await db.workspace_config.update_config({"context": "Updated context"})
-
     elif op == "create_project":
         try:
             project = await manager.create_project(
@@ -132,12 +123,6 @@ async def _execute_operation(
                 created_project_ids.append(project["id"])
         except Exception:
             pass  # Duplicate names or other errors are fine
-
-    elif op == "list_projects":
-        try:
-            await manager.list_projects(workspace_path=workspace_path)
-        except Exception:
-            pass
 
     elif op == "delete_project":
         if created_project_ids:

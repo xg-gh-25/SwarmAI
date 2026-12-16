@@ -83,14 +83,9 @@ function setupMocks(overrides: {
   } | null;
 } = {}) {
   mockUseLayout.mockReturnValue({
-    activeModal: null,
-    openModal: vi.fn(),
-    closeModal: vi.fn(),
     selectedWorkspaceScope: 'all',
     setSelectedWorkspaceScope: vi.fn(),
     validateWorkspaceScope: vi.fn(),
-    workspaceSettingsId: '',
-    setWorkspaceSettingsId: vi.fn(),
   });
 
   const meta = overrides.sessionMeta === undefined

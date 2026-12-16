@@ -64,15 +64,3 @@ class ChannelStatusResponse(BaseModel):
     error_message: Optional[str] = None
 
 
-class ChannelSessionResponse(BaseModel):
-    """Response for a channel session."""
-    id: str
-    channel_id: str
-    external_chat_id: str
-    external_sender_id: Optional[str] = None
-    external_thread_id: Optional[str] = None
-    session_id: str
-    sender_display_name: Optional[str] = None
-    message_count: int
-    last_message_at: Optional[str] = None
-    created_at: str

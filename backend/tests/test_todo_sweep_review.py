@@ -1,4 +1,4 @@
-"""ToDo flow-closure — sweep auto-complete/confirm, purge protection, history/stats,
+"""ToDo flow-closure — sweep auto-complete/confirm, purge protection,
 one-way invariant guard (run_d28de5fd, 2026-08-01).
 
 Design: Knowledge/Designs/2026-08-01-todo-flow-closure-design.md
@@ -11,54 +11,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-
-
-# ── AC6: pure stats helper (no DB) ──────────────────────────────────
-
-class TestComputeHistoryStats:
-    def _row(self, **kw):
-        base = {
-            "id": str(uuid.uuid4()), "created_at": "2026-07-01T10:00:00+00:00",
-            "source_type": "manual", "status": "pending", "review_state": None,
-            "review_kind": None, "completed_at": None,
-        }
-        base.update(kw)
-        return base
-
-    def test_hand_counted_fixture_matches_all_five(self):
-        from core.todo_stats import compute_history_stats
-        rows = [
-            # week 27 (2026-06-29..): 2 created, 1 completed+confirmed(manual)
-            self._row(created_at="2026-06-30T09:00:00+00:00", status="handled",
-                      review_state="confirmed", review_kind="manual",
-                      completed_at="2026-06-30T12:00:00+00:00"),
-            self._row(created_at="2026-06-30T09:00:00+00:00", source_type="email"),
-            # week 28: 1 created, completed+auto-confirmed
-            self._row(created_at="2026-07-06T09:00:00+00:00", status="handled",
-                      review_state="confirmed", review_kind="auto",
-                      completed_at="2026-07-06T12:00:00+00:00"),
-            # week 28: 1 created, rejected (still counts as completed work)
-            self._row(created_at="2026-07-07T09:00:00+00:00", source_type="slack",
-                      review_state="rejected", completed_at="2026-07-07T12:00:00+00:00"),
-        ]
-        s = compute_history_stats(rows)
-        assert s["totals"] == {"created": 4, "completed": 3, "confirmed": 2,
-                               "rejected": 1, "reviewed": 3}
-        assert s["completion_rate"] == 3 / 4
-        assert s["source_distribution"] == {"manual": 2, "email": 1, "slack": 1}
-        assert s["confirm_vs_auto"] == {"manual": 1, "auto": 1}
-        assert s["reject_rate"] == 1 / 3
-        weeks = {w["week"]: w for w in s["throughput_weekly"]}
-        assert weeks["2026-W27"]["created"] == 2
-        assert weeks["2026-W28"]["created"] == 2
-        assert weeks["2026-W28"]["completed"] == 2
-
-    def test_empty_is_safe(self):
-        from core.todo_stats import compute_history_stats
-        s = compute_history_stats([])
-        assert s["completion_rate"] == 0.0
-        assert s["reject_rate"] == 0.0
-        assert s["throughput_weekly"] == []
 
 
 # ── AC4: purge review-window protection ─────────────────────────────

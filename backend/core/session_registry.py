@@ -13,7 +13,6 @@ Public symbols:
 - ``configure_hooks()``           — Wire lifecycle hooks after initialize()
 - ``kill_all_claude_processes()`` — Startup cleanup of leftover processes
 - ``disconnect_all()``            — Graceful shutdown of all sessions
-- ``run_skill_creator()``         — AI-powered skill generation via SessionRouter
 - ``session_router``              — The SessionRouter singleton
 - ``prompt_builder``              — The PromptBuilder singleton
 - ``lifecycle_manager``           — The LifecycleManager singleton
@@ -320,40 +319,3 @@ async def stop_lifecycle() -> None:
     if lifecycle_manager is not None:
         await lifecycle_manager.stop()
     logger.info("Lifecycle manager stopped via session_registry")
-
-
-# ── Skill Creator (delegates to skill_creator module) ─────────────
-
-async def run_skill_creator(
-    skill_name: str,
-    skill_description: str,
-    user_message: Optional[str] = None,
-    session_id: Optional[str] = None,
-    model: Optional[str] = None,
-):
-    """Run a skill creation conversation via SessionRouter.
-
-    Thin wrapper that delegates to ``skill_creator.run_skill_creator()``.
-    Yields SSE event dicts.
-    """
-    from .session_utils import _build_error_event
-
-    if session_router is None:
-        yield _build_error_event(
-            code="NOT_INITIALIZED",
-            message="Session infrastructure not initialized yet.",
-            suggested_action="Please wait for the backend to finish starting up.",
-        )
-        return
-
-    from .skill_creator import run_skill_creator as _run
-
-    async for event in _run(
-        router=session_router,
-        skill_name=skill_name,
-        skill_description=skill_description,
-        user_message=user_message,
-        session_id=session_id,
-        model=model,
-    ):
-        yield event

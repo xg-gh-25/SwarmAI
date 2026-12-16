@@ -8,7 +8,7 @@ Questions answered:
   anything else falls back to the default), and ``PUT /api/settings`` cannot set it;
 - with a toolkit, code host profiles and session skills come from it; a toolkit skill wins
   over the person's older copy and over an old copy left among the built-in skills, is
-  projected into a session, and cannot be changed or deleted through the skill routes;
+  projected into a session;
 - a manifest skill must carry the private prefix: the name alone decides what stays home;
 - the shipped gate templates: the neutral no_git_push gate is tracked, ``add`` copies it and
   its test into a Brain once, and a definition enforcing it without the copy is told how.
@@ -24,7 +24,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
 
 from core import internal_toolkit as tk
 
@@ -118,14 +117,6 @@ async def test_session_skills_come_from_the_toolkit(tmp_path):
     tool = skills["s_example-tool"]
     assert tool.source_tier == "user" and tool.path == kit and "from the toolkit" in tool.description
     assert ProjectionLayer(sm)._validate_skill_source(tool.path)
-    with pytest.raises(HTTPException) as e:
-        await sm.update_skill("s_example-tool", description="changed")
-    assert e.value.status_code == 403
-    with pytest.raises(HTTPException) as e:
-        await sm.delete_skill("s_example-tool")
-    assert e.value.status_code == 403
-    assert (kit / "SKILL.md").is_file() and "from the toolkit" in (kit / "SKILL.md").read_text()
-    await sm.update_skill("s_example-mine", description="still mine to edit")
 
 
 async def test_toolkit_skills_are_projected_into_a_session(tmp_path):

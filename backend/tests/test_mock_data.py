@@ -52,7 +52,7 @@ async def test_generate_mock_data_creates_tasks_with_various_statuses():
     result = await generate_mock_data()
     swarm_ws_id = result["swarm_ws_id"]
 
-    tasks = await db.tasks.list_all(workspace_id=swarm_ws_id)
+    tasks = [t for t in await db.tasks.list() if t["workspace_id"] == swarm_ws_id]
     statuses = {t["status"] for t in tasks}
 
     assert "draft" in statuses
@@ -82,7 +82,7 @@ async def test_generate_mock_data_creates_test_workspace():
     assert len(todos) > 0
 
     # Verify SwarmWS has tasks
-    tasks = await db.tasks.list_all(workspace_id=swarm_ws_id)
+    tasks = [t for t in await db.tasks.list() if t["workspace_id"] == swarm_ws_id]
     assert len(tasks) > 0
 
 

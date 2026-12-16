@@ -4,7 +4,7 @@
 
 ## Overview
 
-SwarmAI's plugin system enables third-party skill distribution via git-based marketplaces. The `PluginManager` handles marketplace sync, plugin installation/uninstallation, and skill extraction. Installed plugin skills are projected into the workspace via `ProjectionLayer` for Claude SDK discovery.
+SwarmAI's plugin system enables third-party skill distribution via git-based marketplaces. The `PluginManager` handles plugin installation/uninstallation and skill extraction from a marketplace cache. Installed plugin skills are projected into the workspace via `ProjectionLayer` for Claude SDK discovery.
 
 The plugin system supports three formats:
 1. **Marketplace repos** — git repos with `.claude-plugin/marketplace.json` listing multiple plugins
@@ -23,13 +23,9 @@ The plugin system supports three formats:
 │  (marketplace or single plugin)                               │
 │         │                                                     │
 │         ▼                                                     │
-│  ┌──────────────────────────────────────┐                    │
-│  │  PluginManager.sync_git_marketplace  │                    │
-│  │  • git clone --depth 1 (first sync)  │                    │
-│  │  • git fetch + reset (subsequent)    │                    │
-│  └──────────────┬───────────────────────┘                    │
-│                 │                                             │
-│                 ▼                                             │
+│  (cloned by an earlier version's marketplace sync)           │
+│         │                                                     │
+│         ▼                                                     │
 │  ~/.claude/plugins/cache/{marketplace}/                       │
 │  (local clone of marketplace repo)                           │
 │         │                                                     │
@@ -117,7 +113,7 @@ class InstallResult:
 
 ### AvailablePlugin
 
-Returned by marketplace sync:
+A plugin found in a marketplace cache:
 
 ```python
 @dataclass
@@ -131,37 +127,10 @@ class AvailablePlugin:
 
 ---
 
-## Marketplace Sync (`sync_git_marketplace`)
+## Marketplace cache
 
-```
-sync_git_marketplace(marketplace_name, git_url, branch="main")
-  │
-  ├── Compute cache dir: ~/.claude/plugins/cache/{marketplace_name}/
-  │
-  ├── If .git exists in cache:
-  │   ├── git fetch origin {branch}
-  │   └── git reset --hard origin/{branch}
-  │
-  ├── If no .git:
-  │   └── git clone -b {branch} --depth 1 {git_url} {cache_dir}
-  │
-  ├── Check for .claude-plugin/marketplace.json:
-  │   │
-  │   ├── EXISTS → Parse marketplace.json
-  │   │   ├── Extract marketplace name
-  │   │   ├── For each plugin entry:
-  │   │   │   ├── Get explicit skills list
-  │   │   │   └── Or auto-detect from source/skills/ directory
-  │   │   └── Return SyncResult(is_marketplace=True, plugins=[...])
-  │   │
-  │   └── MISSING → Detect as single plugin
-  │       ├── Check .claude-plugin/plugin.json → full plugin
-  │       ├── Check skills/ directory → plugin with skills
-  │       ├── Check for SKILL.md → standalone skill
-  │       └── Fallback: scan skills/, plugins/, packages/ subdirs
-  │
-  └── Return SyncResult(plugins, is_marketplace, marketplace_name)
-```
+Nothing in the product clones or refreshes a marketplace any more: `install_plugin`
+reads the clone an earlier version left in `~/.claude/plugins/cache/{marketplace}/`.
 
 ### marketplace.json Format
 
@@ -360,10 +329,10 @@ def _detect_standalone_skill(self, skill_dir):
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/api/plugins/sync` | Sync a git marketplace |
-| POST | `/api/plugins/install` | Install a plugin from cache |
-| POST | `/api/plugins/uninstall` | Uninstall a plugin |
-| GET | `/api/plugins/cached/{marketplace}` | List cached plugins |
+| GET | `/api/plugins/marketplaces` | List configured marketplaces |
+| GET | `/api/plugins/plugins` | List installed plugins |
+| POST | `/api/plugins/plugins/install` | Install a plugin from a marketplace cache |
+| DELETE | `/api/plugins/plugins/{id}` | Uninstall a plugin |
 
 ---
 

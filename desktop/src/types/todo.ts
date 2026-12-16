@@ -2,7 +2,7 @@
  * Canonical Todo entity types.
  *
  * Single source of truth for the ToDo domain entity across the app (Radar
- * sidebar, Welcome screen, convert-to-task). The shape mirrors the backend
+ * sidebar, Welcome screen). The shape mirrors the backend
  * `ToDoResponse` (backend/schemas/todo.py) exactly — status values are the
  * raw backend enum (snake_case, e.g. `in_discussion`), and response fields
  * that the backend may omit are `| null`.

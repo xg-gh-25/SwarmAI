@@ -1265,85 +1265,6 @@ class SQLitePluginsTable(SQLiteTable[T], Generic[T]):
                 return [self._row_to_dict(row) for row in rows]
 
 
-class SQLiteTasksTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for tasks with status filtering and counting."""
-
-    async def list_all(
-        self,
-        status: Optional[str] = None,
-        statuses: Optional[list[str]] = None,
-        agent_id: Optional[str] = None,
-        workspace_id: Optional[str] = None,
-        completed_after: Optional[str] = None,
-    ) -> list[T]:
-        """List all tasks, optionally filtered.
-
-        Args:
-            status: Single status filter (legacy, use ``statuses`` for multi).
-            statuses: List of statuses with OR semantics.
-            agent_id: Filter by agent ID.
-            workspace_id: Filter by workspace ID.
-            completed_after: ISO 8601 date string; return only tasks with
-                ``completed_at`` after this value.
-        """
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            query = "SELECT * FROM tasks WHERE 1=1"
-            params: list[str] = []
-            if statuses:
-                placeholders = ",".join("?" for _ in statuses)
-                query += f" AND status IN ({placeholders})"
-                params.extend(statuses)
-            elif status:
-                query += " AND status = ?"
-                params.append(status)
-            if agent_id:
-                query += " AND agent_id = ?"
-                params.append(agent_id)
-            if workspace_id:
-                query += " AND workspace_id = ?"
-                params.append(workspace_id)
-            if completed_after:
-                query += " AND completed_at > ?"
-                params.append(completed_after)
-            query += " ORDER BY created_at DESC"
-            async with conn.execute(query, params) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-    async def count_by_status(self, status: str) -> int:
-        """Count tasks by status."""
-        async with self._get_connection() as conn:
-            async with conn.execute(
-                "SELECT COUNT(*) FROM tasks WHERE status = ?", (status,)
-            ) as cursor:
-                row = await cursor.fetchone()
-                return row[0] if row else 0
-
-    async def delete_by_agent_id(self, agent_id: str) -> int:
-        """Delete all tasks for a given agent (cascade delete).
-
-        Returns the number of tasks deleted.
-        """
-        async with self._get_connection() as conn:
-            async with conn.execute(
-                "DELETE FROM tasks WHERE agent_id = ?", (agent_id,)
-            ) as cursor:
-                await conn.commit()
-                return cursor.rowcount
-
-    async def list_by_agent_id(self, agent_id: str) -> list[T]:
-        """List all tasks for a given agent."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                "SELECT * FROM tasks WHERE agent_id = ? ORDER BY created_at DESC",
-                (agent_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-
 class SQLiteChannelSessionsTable(SQLiteTable[T], Generic[T]):
     """Specialized SQLite table for channel sessions with lookup support."""
 
@@ -1368,17 +1289,6 @@ class SQLiteChannelSessionsTable(SQLiteTable[T], Generic[T]):
             async with conn.execute(query, params) as cursor:
                 row = await cursor.fetchone()
                 return self._row_to_dict(row) if row else None
-
-    async def list_by_channel(self, channel_id: str) -> list[T]:
-        """List all sessions for a channel."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE channel_id = ? ORDER BY last_message_at DESC",
-                (channel_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
 
     async def count_by_channel(self, channel_id: str) -> int:
         """Count sessions for a channel."""
@@ -1458,11 +1368,6 @@ class SQLiteWorkspaceConfigTable(SQLiteTable[T], Generic[T]):
             ) as cursor:
                 row = await cursor.fetchone()
                 return self._row_to_dict(row) if row else None
-
-    async def update_config(self, updates: dict) -> Optional[T]:
-        """Update the singleton workspace config."""
-        return await self.update('swarmws', updates)
-
 
 class WorkspaceScopedTable(SQLiteTable[T], Generic[T]):
     """Base class for tables with workspace_id filtering.
@@ -1605,114 +1510,6 @@ class SQLiteToDosTable(WorkspaceScopedTable[T], Generic[T]):
             async with conn.execute(sql, params) as cursor:
                 rows = await cursor.fetchall()
                 return [self._row_to_dict(row) for row in rows]
-
-
-class SQLiteWorkspaceMcpsTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for Workspace MCP server configuration."""
-
-    async def list_by_workspace(self, workspace_id: str) -> list[T]:
-        """List all MCP configurations for a workspace."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE workspace_id = ? ORDER BY created_at ASC",
-                (workspace_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-    async def get_by_workspace_and_mcp(self, workspace_id: str, mcp_server_id: str) -> Optional[T]:
-        """Get a specific MCP configuration for a workspace."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE workspace_id = ? AND mcp_server_id = ?",
-                (workspace_id, mcp_server_id)
-            ) as cursor:
-                row = await cursor.fetchone()
-                return self._row_to_dict(row) if row else None
-
-    async def delete_by_workspace(self, workspace_id: str) -> int:
-        """Delete all MCP configurations for a workspace."""
-        async with self._get_connection() as conn:
-            cursor = await conn.execute(
-                f"DELETE FROM {self.table_name} WHERE workspace_id = ?",
-                (workspace_id,)
-            )
-            await conn.commit()
-            return cursor.rowcount
-
-
-class SQLiteWorkspaceKnowledgebasesTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for Workspace Knowledgebases."""
-
-    async def list_by_workspace(self, workspace_id: str) -> list[T]:
-        """List all knowledgebase sources for a workspace."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE workspace_id = ? ORDER BY created_at ASC",
-                (workspace_id,)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-
-class SQLiteWorkspaceAuditLogTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for Workspace Audit Log.
-
-    Overrides put() because audit_log uses changed_at instead of
-    created_at/updated_at.
-    """
-
-    async def put(self, item: T) -> T:
-        """Insert an audit log entry (audit logs are append-only)."""
-        if "id" not in item:
-            item["id"] = str(uuid4())
-
-        async with self._get_connection() as conn:
-            columns = list(item.keys())
-            placeholders = ", ".join("?" for _ in columns)
-            values = [self._serialize_value(item[col]) for col in columns]
-
-            await conn.execute(
-                f"INSERT INTO {self.table_name} ({', '.join(columns)}) VALUES ({placeholders})",
-                values
-            )
-            await conn.commit()
-        return item
-
-    async def list_by_workspace(self, workspace_id: str, limit: int = 100) -> list[T]:
-        """List audit log entries for a workspace, ordered by most recent first."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE workspace_id = ? ORDER BY changed_at DESC LIMIT ?",
-                (workspace_id, limit)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-    async def list_by_workspace_paginated(self, workspace_id: str, limit: int = 50, offset: int = 0) -> list[T]:
-        """List audit log entries for a workspace with offset pagination."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            async with conn.execute(
-                f"SELECT * FROM {self.table_name} WHERE workspace_id = ? ORDER BY changed_at DESC LIMIT ? OFFSET ?",
-                (workspace_id, limit, offset)
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-    async def count_by_workspace(self, workspace_id: str) -> int:
-        """Count audit log entries for a workspace."""
-        async with self._get_connection() as conn:
-            async with conn.execute(
-                f"SELECT COUNT(*) FROM {self.table_name} WHERE workspace_id = ?",
-                (workspace_id,)
-            ) as cursor:
-                row = await cursor.fetchone()
-                return row[0] if row else 0
 
 
 class SQLiteChatThreadsTable(SQLiteTable[T], Generic[T]):
@@ -2738,7 +2535,7 @@ class SQLiteDatabase(BaseDatabase):
         self._app_settings = SQLiteTable[dict]("app_settings", self.db_path)
         self._marketplaces = SQLiteTable[dict]("marketplaces", self.db_path)
         self._plugins = SQLitePluginsTable[dict]("plugins", self.db_path)
-        self._tasks = SQLiteTasksTable[dict]("tasks", self.db_path)
+        self._tasks = SQLiteTable[dict]("tasks", self.db_path)
         self._channels = SQLiteTable[dict]("channels", self.db_path)
         self._channel_sessions = SQLiteChannelSessionsTable[dict]("channel_sessions", self.db_path)
         self._channel_messages = SQLiteChannelMessagesTable[dict]("channel_messages", self.db_path)
@@ -2748,9 +2545,6 @@ class SQLiteDatabase(BaseDatabase):
         self._todos = SQLiteToDosTable[dict]("todos", self.db_path)
         self._todo_attachments = SQLiteTable[dict]("todo_attachments", self.db_path)
         # Workspace configuration tables
-        self._workspace_mcps = SQLiteWorkspaceMcpsTable[dict]("workspace_mcps", self.db_path)
-        self._workspace_knowledgebases = SQLiteWorkspaceKnowledgebasesTable[dict]("workspace_knowledgebases", self.db_path)
-        self._workspace_audit_log = SQLiteWorkspaceAuditLogTable[dict]("workspace_audit_log", self.db_path)
         # Chat thread tables
         self._chat_threads = SQLiteChatThreadsTable[dict]("chat_threads", self.db_path)
         self._thread_summaries = SQLiteThreadSummariesTable[dict]("thread_summaries", self.db_path)
@@ -4587,7 +4381,7 @@ class SQLiteDatabase(BaseDatabase):
         return self._plugins
 
     @property
-    def tasks(self) -> SQLiteTasksTable:
+    def tasks(self) -> SQLiteTable:
         """Get the tasks table."""
         return self._tasks
 
@@ -4625,21 +4419,6 @@ class SQLiteDatabase(BaseDatabase):
     def todo_attachments(self) -> "SQLiteTable":
         """Get the todo_attachments table (run_162b8817)."""
         return self._todo_attachments
-
-    @property
-    def workspace_mcps(self) -> SQLiteWorkspaceMcpsTable:
-        """Get the workspace MCPs table."""
-        return self._workspace_mcps
-
-    @property
-    def workspace_knowledgebases(self) -> SQLiteWorkspaceKnowledgebasesTable:
-        """Get the workspace knowledgebases table."""
-        return self._workspace_knowledgebases
-
-    @property
-    def workspace_audit_log(self) -> SQLiteWorkspaceAuditLogTable:
-        """Get the workspace audit log table."""
-        return self._workspace_audit_log
 
     @property
     def chat_threads(self) -> SQLiteChatThreadsTable:

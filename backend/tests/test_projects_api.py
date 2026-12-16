@@ -4,12 +4,8 @@ Tests the full HTTP request/response cycle for project CRUD operations
 through ``backend/routers/projects.py``, exercising:
 
 - ``POST /api/projects``                  — Create with 201, duplicate 409, invalid 400
-- ``GET  /api/projects``                  — List sorted by created_at desc
-- ``GET  /api/projects?name={name}``      — Name-based lookup
-- ``GET  /api/projects/{id}``             — Get by UUID, 404 on missing
 - ``PUT  /api/projects/{id}``             — Update fields, history tracking, rename
-- ``DELETE /api/projects/{id}``           — Delete with 204, subsequent GET 404
-- ``GET  /api/projects/{id}/history``     — Update history array
+- ``DELETE /api/projects/{id}``           — Delete with 204, a second delete 404
 
 Each test uses a ``workspace_path`` fixture that creates a temporary
 directory with a ``Projects/`` subdirectory and seeds the DB
@@ -20,7 +16,6 @@ directory with a ``Projects/`` subdirectory and seeds the DB
 
 import asyncio
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
@@ -130,107 +125,6 @@ class TestCreateProject:
 
 
 # ---------------------------------------------------------------------------
-# GET /api/projects
-# ---------------------------------------------------------------------------
-
-class TestListProjects:
-    """Tests for GET /api/projects. Validates: Requirements 18.3, 18.8"""
-
-    def test_list_empty(self, client: TestClient, workspace_path: str):
-        """GET /api/projects returns empty list when no projects exist."""
-        resp = client.get("/api/projects")
-        assert resp.status_code == 200
-        assert resp.json() == []
-
-    def test_list_returns_created_projects(
-        self, client: TestClient, workspace_path: str
-    ):
-        """GET /api/projects returns all created projects."""
-        _create_project(client, "ProjectA")
-        _create_project(client, "ProjectB")
-
-        resp = client.get("/api/projects")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data) == 2
-        names = {p["name"] for p in data}
-        assert names == {"ProjectA", "ProjectB"}
-
-    def test_list_sorted_by_created_at_desc(
-        self, client: TestClient, workspace_path: str
-    ):
-        """GET /api/projects returns projects sorted by created_at descending."""
-        _create_project(client, "First")
-        time.sleep(0.05)  # small delay to ensure different timestamps
-        _create_project(client, "Second")
-
-        resp = client.get("/api/projects")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data) == 2
-        # Most recently created should be first
-        assert data[0]["name"] == "Second"
-        assert data[1]["name"] == "First"
-
-
-# ---------------------------------------------------------------------------
-# GET /api/projects?name={name}
-# ---------------------------------------------------------------------------
-
-class TestGetProjectByName:
-    """Tests for GET /api/projects?name={name}. Validates: Requirement 18.9"""
-
-    def test_name_lookup_returns_matching_project(
-        self, client: TestClient, workspace_path: str
-    ):
-        """GET /api/projects?name=X returns a list with the matching project."""
-        created = _create_project(client, "LookupTarget")
-
-        resp = client.get("/api/projects", params={"name": "LookupTarget"})
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data) == 1
-        assert data[0]["id"] == created["id"]
-        assert data[0]["name"] == "LookupTarget"
-
-    def test_name_lookup_no_match_returns_empty_list(
-        self, client: TestClient, workspace_path: str
-    ):
-        """GET /api/projects?name=X returns empty list when no match."""
-        resp = client.get("/api/projects", params={"name": "NonExistent"})
-        assert resp.status_code == 200
-        assert resp.json() == []
-
-
-# ---------------------------------------------------------------------------
-# GET /api/projects/{id}
-# ---------------------------------------------------------------------------
-
-class TestGetProject:
-    """Tests for GET /api/projects/{id}. Validates: Requirement 18.4"""
-
-    def test_get_by_id_returns_project(
-        self, client: TestClient, workspace_path: str
-    ):
-        """GET /api/projects/{id} returns the project metadata."""
-        created = _create_project(client, "GetMe")
-        project_id = created["id"]
-
-        resp = client.get(f"/api/projects/{project_id}")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["id"] == project_id
-        assert data["name"] == "GetMe"
-
-    def test_get_nonexistent_returns_404(
-        self, client: TestClient, workspace_path: str
-    ):
-        """GET /api/projects/{id} returns 404 for unknown UUID."""
-        resp = client.get("/api/projects/00000000-0000-0000-0000-000000000000")
-        assert resp.status_code == 404
-
-
-# ---------------------------------------------------------------------------
 # PUT /api/projects/{id}
 # ---------------------------------------------------------------------------
 
@@ -322,14 +216,14 @@ class TestDeleteProject:
     def test_delete_returns_204_and_removes_project(
         self, client: TestClient, workspace_path: str
     ):
-        """DELETE /api/projects/{id} returns 204, subsequent GET returns 404."""
+        """DELETE /api/projects/{id} returns 204; the project is gone (a second DELETE 404s)."""
         created = _create_project(client, "ToDelete")
         project_id = created["id"]
 
         resp = client.delete(f"/api/projects/{project_id}")
         assert resp.status_code == 204
 
-        resp = client.get(f"/api/projects/{project_id}")
+        resp = client.delete(f"/api/projects/{project_id}")
         assert resp.status_code == 404
 
     def test_delete_nonexistent_returns_404(
@@ -337,46 +231,6 @@ class TestDeleteProject:
     ):
         """DELETE /api/projects/{id} returns 404 for unknown UUID."""
         resp = client.delete("/api/projects/00000000-0000-0000-0000-000000000000")
-        assert resp.status_code == 404
-
-
-# ---------------------------------------------------------------------------
-# GET /api/projects/{id}/history
-# ---------------------------------------------------------------------------
-
-class TestGetProjectHistory:
-    """Tests for GET /api/projects/{id}/history. Validates: Requirement 31.6"""
-
-    def test_history_returns_update_history_array(
-        self, client: TestClient, workspace_path: str
-    ):
-        """GET /api/projects/{id}/history returns the update_history array."""
-        created = _create_project(client, "HistoryProject")
-        project_id = created["id"]
-
-        # Perform an update to add a history entry
-        client.put(
-            f"/api/projects/{project_id}",
-            json={"status": "completed"},
-        )
-
-        resp = client.get(f"/api/projects/{project_id}/history")
-        assert resp.status_code == 200
-        data = resp.json()
-
-        assert data["project_id"] == project_id
-        assert isinstance(data["history"], list)
-        assert len(data["history"]) == 2
-        assert data["history"][0]["action"] == "created"
-        assert data["history"][1]["action"] == "status_changed"
-
-    def test_history_nonexistent_returns_404(
-        self, client: TestClient, workspace_path: str
-    ):
-        """GET /api/projects/{id}/history returns 404 for unknown UUID."""
-        resp = client.get(
-            "/api/projects/00000000-0000-0000-0000-000000000000/history"
-        )
         assert resp.status_code == 404
 
 
@@ -390,7 +244,7 @@ class TestCallerProvenanceSource:
     still validate: 2026-12-07 a session's POST created the project, then answered 400
     "Invalid input data" because the schema allowed only the bare kinds."""
 
-    def test_agent_session_create_list_get_update_history(
+    def test_agent_session_create_and_update(
         self, client: TestClient, workspace_path: str
     ):
         from core import caller_identity
@@ -403,23 +257,9 @@ class TestCallerProvenanceSource:
         assert created["update_history"][0]["source"] == f"agent:{sid}"
         pid = created["id"]
 
-        # every reader of that metadata (the person reading what the agent made)
-        resp = client.get("/api/projects")
-        assert resp.status_code == 200, resp.text
-        assert [p["name"] for p in resp.json()] == ["AgentMade"]
-        resp = client.get("/api/projects", params={"name": "AgentMade"})
-        assert resp.status_code == 200, resp.text
-        assert len(resp.json()) == 1
-        resp = client.get(f"/api/projects/{pid}")
-        assert resp.status_code == 200, resp.text
-
         resp = client.put(f"/api/projects/{pid}", json={"description": "d"}, headers=agent)
         assert resp.status_code == 200, resp.text
-        assert resp.json()["update_history"][-1]["source"] == f"agent:{sid}"
-
-        resp = client.get(f"/api/projects/{pid}/history")
-        assert resp.status_code == 200, resp.text
-        assert [h["source"] for h in resp.json()["history"]] == [f"agent:{sid}"] * 2
+        assert [h["source"] for h in resp.json()["update_history"]] == [f"agent:{sid}"] * 2
 
     def test_job_create(self, client: TestClient, workspace_path: str):
         from core import caller_identity

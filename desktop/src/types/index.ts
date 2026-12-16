@@ -46,27 +46,6 @@ export interface Agent {
   updatedAt: string;
 }
 
-export interface AgentCreateRequest {
-  name: string;
-  description?: string;
-  model?: string;
-  permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
-  systemPrompt?: string;
-  pluginIds?: string[];
-  allowedSkills?: string[];
-  allowAllSkills?: boolean;
-  mcpIds?: string[];
-  allowedTools?: string[];
-  enableBashTool?: boolean;
-  enableFileTools?: boolean;
-  enableWebTools?: boolean;
-  globalUserMode?: boolean;
-  enableHumanApproval?: boolean;
-  // sandboxEnabled removed — sandbox is app-level (config.json), not per-agent
-}
-
-export interface AgentUpdateRequest extends Partial<AgentCreateRequest> {}
-
 // Skill Types — filesystem-based model (no DB UUIDs)
 export interface Skill {
   folderName: string;       // primary identifier (kebab-case directory name)
@@ -1103,33 +1082,6 @@ export interface ChannelStatusResponse {
   messagesProcessed: number;
   activeSessions: number;
   errorMessage?: string;
-}
-
-// ============== Task Types ==============
-
-export type TaskStatus = 'draft' | 'wip' | 'blocked' | 'completed' | 'cancelled';
-
-export interface Task {
-  id: string;
-  workspaceId: string | null;
-  agentId: string;
-  sessionId: string | null;
-  status: TaskStatus;
-  title: string;
-  description: string | null;
-  priority: string | null;
-  sourceTodoId: string | null;
-  blockedReason: string | null;
-  model: string | null;
-  createdAt: string;
-  startedAt: string | null;
-  completedAt: string | null;
-  error: string | null;
-  workDir: string | null;
-  /** Always false in initial release — risk-assessment deferred. */
-  reviewRequired: boolean;
-  /** Always null in initial release — risk-assessment deferred. */
-  reviewRiskLevel: string | null;
 }
 
 // ============== Workspace Explorer Types (Cadence 3) ==============

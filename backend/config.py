@@ -1,8 +1,8 @@
 """Application configuration: data/log paths, version, Bedrock model map, settings.
 
 Key symbols: ``get_app_data_dir``, ``get_log_file_path``, ``get_bedrock_model_id``,
-``ANTHROPIC_TO_BEDROCK_MODEL_MAP``, and — loaded lazily from ``config_settings`` on
-first access — ``Settings``, ``get_settings``, ``settings``.
+and — loaded lazily from ``config_settings`` on first access — ``Settings``,
+``get_settings``, ``settings``.
 """
 import os
 from pathlib import Path
@@ -111,22 +111,6 @@ def get_log_file_path() -> Path:
         return log_dir / "backend-daemon.log"
     return log_dir / "backend.log"
 
-# Default model ID mapping: Anthropic API model ID -> AWS Bedrock cross-region
-# inference profile. Used when CLAUDE_CODE_USE_BEDROCK=true and no override
-# exists in config.json.
-#
-# DERIVED from the single authority (``model_registry.MODEL_REGISTRY``) — do NOT
-# re-add a literal table here. Five independent copies of this table drifted
-# behind the live flagship model; the registry is now the one place a new model
-# is added. The name is kept because it is a live contract: ``routers/agents.py``
-# returns ``list(ANTHROPIC_TO_BEDROCK_MODEL_MAP.keys())`` from ``GET /models``,
-# so this must stay a dict.
-#
-# A COPY, not an alias — this name is reachable from a router, and a caller
-# mutating it would otherwise corrupt the authority process-wide. Every other
-# derivation copies too (``default_bedrock_model_map``).
-ANTHROPIC_TO_BEDROCK_MODEL_MAP: dict[str, str] = dict(MODEL_REGISTRY)
-
 
 def _main_region() -> str | None:
     """The main region (``aws_account.region()``), or None when it cannot be read."""
@@ -142,7 +126,8 @@ def get_bedrock_model_id(anthropic_model_id: str, config_map: dict[str, str] | N
     """Convert Anthropic model ID to AWS Bedrock model ID.
 
     Checks ``config_map`` (from config.json ``bedrock_model_map``) first,
-    then falls back to ``ANTHROPIC_TO_BEDROCK_MODEL_MAP`` (the registry).
+    then falls back to ``model_registry.MODEL_REGISTRY`` (the single authority: a new
+    model is added there, never in a table here).
     Unknown model IDs pass through unchanged (allows custom ARNs) — note this
     means an id absent from BOTH maps reaches Bedrock verbatim, which is only
     valid for a real ARN. Keeping the registry current is what prevents a
@@ -163,7 +148,7 @@ def get_bedrock_model_id(anthropic_model_id: str, config_map: dict[str, str] | N
     if config_map and anthropic_model_id in config_map:
         mapped = config_map[anthropic_model_id]
     else:
-        mapped = ANTHROPIC_TO_BEDROCK_MODEL_MAP.get(anthropic_model_id, anthropic_model_id)
+        mapped = MODEL_REGISTRY.get(anthropic_model_id, anthropic_model_id)
     return regional_id(mapped, region if region is not None else _main_region())
 
 

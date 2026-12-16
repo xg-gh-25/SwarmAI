@@ -67,7 +67,7 @@ describe('locale keys', () => {
     expect([...used].filter((k) => !has(k)).sort()).toEqual([]);
   });
 
-  it('every template-literal key family has keys, and the known enumerations are complete', () => {
+  it('every template-literal key family has keys', () => {
     const call = /\b(?:i18n\.t|t|tf\(\s*t\s*,)\s*\(?\s*`([a-zA-Z][\w.]*)\$\{[^}]+\}([\w.]*)`/g;
     const empty: string[] = [];
     for (const s of sources()) {
@@ -77,15 +77,6 @@ describe('locale keys', () => {
       }
     }
     expect(empty).toEqual([]);
-    // Values the code iterates over (WorkspaceSettingsModal TABS, KnowledgebasesTab
-    // SOURCE_TYPES, PrivilegedCapabilityModal capabilityType).
-    const enums: Record<string, string[]> = {
-      'settings.tabs.': ['skills', 'mcps', 'knowledgebases'],
-      'settings.knowledgebases.types.': ['local_file', 'url', 'indexed_document', 'context_file', 'vector_index'],
-      'settings.privileged.type.': ['skill', 'mcp'],
-    };
-    const missing = Object.entries(enums).flatMap(([pre, vals]) => vals.map((v) => pre + v).filter((k) => !(k in EN)));
-    expect(missing).toEqual([]);
   });
 
   it('no dead chat.turn / chat.file keys (dynamic families excepted)', () => {

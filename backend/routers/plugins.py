@@ -6,8 +6,6 @@ from typing import Optional
 from fastapi import Depends, APIRouter
 from core.caller_policy import refuse_job_writes
 from schemas.marketplace import (
-    MarketplaceCreate,
-    MarketplaceUpdate,
     MarketplaceResponse,
     PluginInstallRequest,
     PluginResponse,
@@ -36,145 +34,6 @@ async def list_marketplaces():
     return [_marketplace_to_response(m) for m in items]
 
 
-@router.get("/marketplaces/{marketplace_id}", response_model=MarketplaceResponse)
-async def get_marketplace(marketplace_id: str):
-    """Get a specific marketplace by ID."""
-    marketplace = await db.marketplaces.get(marketplace_id)
-    if not marketplace:
-        raise NotFoundException(
-            detail=f"Marketplace with ID '{marketplace_id}' not found"
-        )
-    return _marketplace_to_response(marketplace)
-
-
-@router.post("/marketplaces", response_model=MarketplaceResponse, status_code=201)
-async def create_marketplace(request: MarketplaceCreate):
-    """Add a new marketplace source."""
-    # Validate type
-    if request.type not in ("git", "http", "local"):
-        raise ValidationException(
-            message="Invalid marketplace type",
-            detail=f"Type must be one of: git, http, local"
-        )
-
-    marketplace_data = {
-        "name": request.name,
-        "description": request.description,
-        "type": request.type,
-        "url": request.url,
-        "branch": request.branch or "main",
-        "is_active": True,
-        "cached_plugins": [],
-    }
-    marketplace = await db.marketplaces.put(marketplace_data)
-    return _marketplace_to_response(marketplace)
-
-
-@router.put("/marketplaces/{marketplace_id}", response_model=MarketplaceResponse)
-async def update_marketplace(marketplace_id: str, request: MarketplaceUpdate):
-    """Update a marketplace."""
-    marketplace = await db.marketplaces.get(marketplace_id)
-    if not marketplace:
-        raise NotFoundException(
-            detail=f"Marketplace with ID '{marketplace_id}' not found"
-        )
-
-    updates = {}
-    if request.name is not None:
-        updates["name"] = request.name
-    if request.description is not None:
-        updates["description"] = request.description
-    if request.url is not None:
-        updates["url"] = request.url
-    if request.branch is not None:
-        updates["branch"] = request.branch
-
-    if updates:
-        marketplace = await db.marketplaces.update(marketplace_id, updates)
-
-    return _marketplace_to_response(marketplace)
-
-
-@router.post("/marketplaces/{marketplace_id}/sync")
-async def sync_marketplace(marketplace_id: str):
-    """Sync a marketplace to fetch available plugins."""
-    marketplace = await db.marketplaces.get(marketplace_id)
-    if not marketplace:
-        raise NotFoundException(
-            detail=f"Marketplace with ID '{marketplace_id}' not found"
-        )
-
-    is_marketplace = True
-    actual_name = marketplace["name"]
-
-    if marketplace["type"] == "git":
-        # Derive cache key from URL (stable path for cache directory)
-        url = marketplace["url"]
-        cache_key = "/".join(url.replace(".git", "").rstrip("/").split("/")[-2:])
-
-        sync_result = await plugin_manager.sync_git_marketplace(
-            marketplace_name=cache_key,
-            git_url=marketplace["url"],
-            branch=marketplace.get("branch", "main"),
-        )
-        plugins = sync_result.plugins
-        is_marketplace = sync_result.is_marketplace
-        # Use marketplace name from marketplace.json if available
-        if sync_result.marketplace_name:
-            actual_name = sync_result.marketplace_name
-    elif marketplace["type"] == "local":
-        # For local marketplace, just scan the directory
-        plugins = plugin_manager.list_cached_plugins(marketplace["name"])
-    else:
-        raise ValidationException(
-            message="Unsupported marketplace type",
-            detail=f"Type '{marketplace['type']}' is not yet supported for syncing"
-        )
-
-    # Convert AvailablePlugin dataclasses to dicts for storage
-    plugins_data = [
-        {
-            "name": p.name,
-            "version": p.version,
-            "description": p.description,
-            "author": p.author,
-            "keywords": p.keywords,
-        }
-        for p in plugins
-    ]
-
-    # Update marketplace with cached plugins and actual name
-    update_data = {
-        "cached_plugins": plugins_data,
-        "last_synced_at": datetime.now().isoformat(),
-    }
-    # Update name if we got it from marketplace.json
-    if actual_name != marketplace["name"]:
-        update_data["name"] = actual_name
-
-    await db.marketplaces.update(marketplace_id, update_data)
-
-    return {
-        "marketplace_id": marketplace_id,
-        "marketplace_name": actual_name,
-        "is_marketplace": is_marketplace,
-        "plugins_found": len(plugins),
-        "plugins": plugins_data,
-        "synced_at": datetime.now().isoformat(),
-    }
-
-
-@router.delete("/marketplaces/{marketplace_id}", status_code=204)
-async def delete_marketplace(marketplace_id: str):
-    """Remove a marketplace."""
-    marketplace = await db.marketplaces.get(marketplace_id)
-    if not marketplace:
-        raise NotFoundException(
-            detail=f"Marketplace with ID '{marketplace_id}' not found"
-        )
-    await db.marketplaces.delete(marketplace_id)
-
-
 # ============== Plugin Endpoints ==============
 
 @router.get("/plugins", response_model=list[PluginResponse])
@@ -184,22 +43,6 @@ async def list_plugins():
     # Enrich with marketplace names
     marketplaces = {m["id"]: m["name"] for m in await db.marketplaces.list()}
     return [_plugin_to_response(p, marketplaces.get(p["marketplace_id"])) for p in items]
-
-
-@router.get("/plugins/{plugin_id}", response_model=PluginResponse)
-async def get_plugin(plugin_id: str):
-    """Get a specific installed plugin."""
-    plugin = await db.plugins.get(plugin_id)
-    if not plugin:
-        raise NotFoundException(
-            detail=f"Plugin with ID '{plugin_id}' not found"
-        )
-
-    # Get marketplace name
-    marketplace = await db.marketplaces.get(plugin["marketplace_id"])
-    marketplace_name = marketplace["name"] if marketplace else None
-
-    return _plugin_to_response(plugin, marketplace_name)
 
 
 @router.post("/plugins/install", response_model=PluginResponse, status_code=201)
@@ -306,32 +149,6 @@ async def uninstall_plugin(plugin_id: str):
         "removed_agents": removed["agents"],
         "removed_hooks": removed["hooks"],
     }
-
-
-@router.post("/plugins/{plugin_id}/disable")
-async def disable_plugin(plugin_id: str):
-    """Disable a plugin without uninstalling."""
-    plugin = await db.plugins.get(plugin_id)
-    if not plugin:
-        raise NotFoundException(
-            detail=f"Plugin with ID '{plugin_id}' not found"
-        )
-
-    await db.plugins.update(plugin_id, {"status": "disabled"})
-    return {"status": "disabled", "plugin_id": plugin_id}
-
-
-@router.post("/plugins/{plugin_id}/enable")
-async def enable_plugin(plugin_id: str):
-    """Re-enable a disabled plugin."""
-    plugin = await db.plugins.get(plugin_id)
-    if not plugin:
-        raise NotFoundException(
-            detail=f"Plugin with ID '{plugin_id}' not found"
-        )
-
-    await db.plugins.update(plugin_id, {"status": "installed"})
-    return {"status": "installed", "plugin_id": plugin_id}
 
 
 # ============== Helper Functions ==============

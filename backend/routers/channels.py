@@ -7,14 +7,12 @@ from fastapi import APIRouter
 
 from database import db
 from channels.gateway import channel_gateway
-from channels.registry import list_supported_types, get_adapter_class
 from core.agent_defaults import build_agent_config, agent_exists
 from schemas.channel import (
     ChannelCreateRequest,
     ChannelUpdateRequest,
     ChannelResponse,
     ChannelStatusResponse,
-    ChannelSessionResponse,
 )
 from core.exceptions import NotFoundException, ValidationException
 
@@ -86,26 +84,6 @@ async def list_channels():
             agent_cache[agent_id] = agent["name"] if agent else None
         results.append(_channel_to_response(ch, agent_name=agent_cache[agent_id]))
     return results
-
-
-@router.get("/types")
-async def list_channel_types():
-    """List all supported channel types with metadata."""
-    return list_supported_types()
-
-
-@router.get("/{channel_id}", response_model=ChannelResponse)
-async def get_channel(channel_id: str):
-    """Get a single channel by ID."""
-    channel = await db.channels.get(channel_id)
-    if not channel:
-        raise NotFoundException(
-            detail=f"Channel with ID '{channel_id}' not found"
-        )
-    # Enrich with agent name
-    agent = await build_agent_config(channel["agent_id"])
-    agent_name = agent["name"] if agent else None
-    return _channel_to_response(channel, agent_name=agent_name)
 
 
 @router.post("/", response_model=ChannelResponse, status_code=201)
@@ -398,79 +376,5 @@ async def get_channel_status(channel_id: str):
     )
 
 
-@router.post("/{channel_id}/test")
-async def test_channel(channel_id: str):
-    """Test a channel's configuration without starting it.
-
-    Instantiates the adapter and calls validate_config() to check
-    that credentials and settings are valid.
-    """
-    channel = await db.channels.get(channel_id)
-    if not channel:
-        raise NotFoundException(
-            detail=f"Channel with ID '{channel_id}' not found"
-        )
-
-    channel_type = channel["channel_type"]
-    adapter_class = get_adapter_class(channel_type)
-    if not adapter_class:
-        raise ValidationException(
-            message="Unsupported channel type",
-            detail=f"No adapter available for channel type '{channel_type}'. "
-                   f"The required dependencies may not be installed."
-        )
-
-    # Parse config if it's a JSON string
-    config = channel.get("config", {})
-    if isinstance(config, str):
-        try:
-            config = json.loads(config)
-        except (json.JSONDecodeError, TypeError):
-            config = {}
-
-    # Instantiate adapter with a no-op callback (we're only validating)
-    async def _noop_callback(_msg):
-        pass
-
-    adapter = adapter_class(
-        channel_id=channel_id,
-        config=config,
-        on_message=_noop_callback,
-    )
-
-    is_valid, error_message = await adapter.validate_config()
-    return {
-        "channel_id": channel_id,
-        "channel_type": channel_type,
-        "valid": is_valid,
-        "error": error_message,
-    }
-
-
 # ============== Session Endpoints ==============
 
-@router.get("/{channel_id}/sessions", response_model=list[ChannelSessionResponse])
-async def list_channel_sessions(channel_id: str):
-    """List all sessions for a channel."""
-    channel = await db.channels.get(channel_id)
-    if not channel:
-        raise NotFoundException(
-            detail=f"Channel with ID '{channel_id}' not found"
-        )
-
-    sessions = await db.channel_sessions.list_by_channel(channel_id)
-    return [
-        ChannelSessionResponse(
-            id=s["id"],
-            channel_id=s["channel_id"],
-            external_chat_id=s["external_chat_id"],
-            external_sender_id=s.get("external_sender_id"),
-            external_thread_id=s.get("external_thread_id"),
-            session_id=s["session_id"],
-            sender_display_name=s.get("sender_display_name"),
-            message_count=int(s.get("message_count", 0)),
-            last_message_at=s.get("last_message_at"),
-            created_at=s["created_at"],
-        )
-        for s in sessions
-    ]

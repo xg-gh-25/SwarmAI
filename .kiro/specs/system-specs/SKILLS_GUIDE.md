@@ -104,7 +104,7 @@ cache = await skill_manager.scan_all()
 # SkillInfo: name, description, path, source_tier, is_builtin
 ```
 
-Cache is invalidated on CRUD operations and rebuilt with an asyncio lock to prevent races.
+Cache is invalidated when a Brain or plugin changes the skill set and rebuilt with an asyncio lock to prevent races.
 
 ### Skill Projection (ProjectionLayer)
 
@@ -128,53 +128,21 @@ Projection rules:
 
 ## Managing Skills
 
-### Upload a Skill (ZIP)
-
-1. Go to the Skills management page
-2. Click "Upload ZIP"
-3. Select a ZIP file containing a skill directory with `SKILL.md`
-4. The skill is extracted, registered in the database, and symlinked
-
-### Create with AI (Skill Creator Agent)
-
-1. Click "Create with Agent"
-2. Describe what you want the skill to do
-3. The AI generates a `SKILL.md` with appropriate instructions
-
-Under the hood, `POST /api/skills/generate` calls `run_skill_creator_conversation()`:
-
-- Creates a temporary agent config with `SKILL_CREATOR_SYSTEM_PROMPT_TEMPLATE`
-- Invokes the built-in `skill-creator` skill for best-practice guidance
-- Creates skills in `~/.swarm-ai/skills/` (user tier)
-- Supports multi-turn iteration via session_id (same resume-fallback pattern as regular chat)
-- Default model: `claude-sonnet-4-5-20250929`
+Skills are folders on disk (a `SKILL.md` each): add, edit or remove one in its tier
+directory; the skill cache is rebuilt at the next start (or when a Brain or plugin is
+installed).
 
 ### Install from Plugin Marketplace
 
-1. Go to the Plugins page
-2. Sync a marketplace repository (git-based)
-3. Browse available plugins and install
-4. Plugin skills are extracted to `~/.swarm-ai/plugin-skills/`
+1. In chat, `/plugin install {name}@{marketplace}` installs from a marketplace an
+   earlier version already cloned (nothing clones or refreshes a marketplace now)
+2. Plugin skills are extracted to `~/.swarm-ai/plugin-skills/`
 
-The `PluginManager` handles the full lifecycle:
+The `PluginManager` handles:
 
-- **Marketplace sync**: `sync_git_marketplace()` clones or pulls a git repo containing a `marketplace.json` manifest
 - **Plugin install**: Extracts skill directories from the marketplace repo to `~/.swarm-ai/plugin-skills/`, writes `PluginMetadata` JSON
 - **Plugin uninstall**: Removes skill directory and cleans up symlinks
-- **Standalone detection**: Can detect a single skill repo as a plugin (no manifest needed)
 - **Cache**: Marketplace data cached locally in `~/.swarm-ai/marketplace-cache/{marketplace_name}/`
-
-### Enable Skills for an Agent
-
-1. Go to Agent configuration
-2. Check the skills you want to enable (or toggle "Allow All Skills")
-3. Only enabled skills are available during chat — others are ignored
-
-### Delete a Skill
-
-1. Click the delete icon on the skill row
-2. The skill files are removed from disk and the database record is deleted
-3. Workspace symlinks are re-synced automatically
 
 ---
 
@@ -293,6 +261,6 @@ def create_skill_access_checker(allowed_skills, builtin_skills):
 | Skill not appearing in agent config | Check that `SKILL.md` exists and has valid YAML frontmatter |
 | Skill not being invoked | Improve the `description` — Claude matches on this text |
 | Skill invocation blocked | Verify the skill is enabled for the agent |
-| Symlinks missing after upload | Skills are re-synced on CRUD operations; restart app if needed |
+| Symlinks missing after adding a skill | Restart the app (the skill cache and projection are rebuilt at start) |
 | Plugin skill shadowed | Built-in > user > plugin precedence; rename to avoid conflicts |
-| Skill cache stale | CRUD operations auto-invalidate; restart app for manual refresh |
+| Skill cache stale | Restart the app |

@@ -111,7 +111,7 @@ async def test_directory_delete_rejects_governed_descendant(monkeypatch, tmp_pat
     monkeypatch.setattr(workspace_api, "_get_workspace_path", lambda: _async_value(str(tmp_path)))
     monkeypatch.setattr(api, "is_governed", lambda path: path == governed)
     with pytest.raises(HTTPException) as blocked:
-        await workspace_api.delete_folder(workspace_api.FolderDeleteRequest(path="custom"), http=PERSON_HTTP)
+        await workspace_api.trash_item(workspace_api.FolderDeleteRequest(path="custom"), http=PERSON_HTTP)
     assert blocked.value.status_code == 409 and governed.exists()
 
 

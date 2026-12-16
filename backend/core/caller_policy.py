@@ -84,8 +84,8 @@ def refuse_job_path(caller: Caller, path: Union[str, Path]) -> None:
 
 
 async def refuse_job_writes(request: Request) -> None:
-    """Router dependency of the routers that install or change skills, MCP servers and
-    plugins (``routers/skills.py``, ``mcp.py``, ``plugins.py``): every target they write is
+    """Router dependency of the routers that install or change MCP servers and plugins
+    (``routers/mcp.py``, ``plugins.py``): every target they write is
     on a job's deny list (``protected_paths.runs_later_rules``: the workspace ``.claude``,
     SwarmAI's settings), so a job caller's write there is refused; reads go on."""
     if request.method in _UNSAFE:

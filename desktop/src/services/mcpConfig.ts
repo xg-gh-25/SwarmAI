@@ -6,7 +6,7 @@
  *
  * Key exports:
  * - mcpConfigService — REST client for catalog + dev MCP operations
- * - ConfigEntry, DevCreateRequest, DevUpdateRequest — TypeScript interfaces
+ * - ConfigEntry, DevUpdateRequest — TypeScript interfaces
  */
 
 import api from './api';
@@ -34,16 +34,6 @@ export interface ConfigEntry {
   requiredEnv?: Array<{ key: string; label: string; placeholder?: string; secret?: boolean }>;
   optionalEnv?: Array<{ key: string; label: string; default?: string }>;
   presets?: Record<string, { label: string; env: Record<string, string>; setup_hint?: string }>;
-}
-
-export interface DevCreateRequest {
-  id: string;
-  name: string;
-  connectionType: 'stdio' | 'sse' | 'http';
-  config: Record<string, unknown>;
-  description?: string;
-  enabled?: boolean;
-  rejectedTools?: string[];
 }
 
 export interface DevUpdateRequest {
@@ -77,9 +67,8 @@ const toCamelCase = (data: Record<string, unknown>): ConfigEntry => ({
   presets: data.presets as ConfigEntry['presets'],
 });
 
-const devToSnakeCase = (data: DevCreateRequest | DevUpdateRequest) => {
+const devToSnakeCase = (data: DevUpdateRequest) => {
   const result: Record<string, unknown> = {};
-  if ('id' in data && data.id !== undefined) result.id = data.id;
   if (data.name !== undefined) result.name = data.name;
   if (data.connectionType !== undefined) result.connection_type = data.connectionType;
   if (data.config !== undefined) result.config = data.config;
@@ -99,11 +88,6 @@ export const mcpConfigService = {
     return response.data.map(toCamelCase);
   },
 
-  async listCatalog(): Promise<ConfigEntry[]> {
-    const response = await api.get<Record<string, unknown>[]>('/mcp/catalog');
-    return response.data.map(toCamelCase);
-  },
-
   async updateCatalogEntry(
     id: string,
     update: { enabled?: boolean; env?: Record<string, string> },
@@ -112,22 +96,8 @@ export const mcpConfigService = {
     return toCamelCase(response.data);
   },
 
-  async listDev(): Promise<ConfigEntry[]> {
-    const response = await api.get<Record<string, unknown>[]>('/mcp/dev');
-    return response.data.map(toCamelCase);
-  },
-
-  async createDevEntry(entry: DevCreateRequest): Promise<ConfigEntry> {
-    const response = await api.post<Record<string, unknown>>('/mcp/dev', devToSnakeCase(entry));
-    return toCamelCase(response.data);
-  },
-
   async updateDevEntry(id: string, update: DevUpdateRequest): Promise<ConfigEntry> {
     const response = await api.put<Record<string, unknown>>(`/mcp/dev/${id}`, devToSnakeCase(update));
     return toCamelCase(response.data);
-  },
-
-  async deleteDevEntry(id: string): Promise<void> {
-    await api.delete(`/mcp/dev/${id}`);
   },
 };

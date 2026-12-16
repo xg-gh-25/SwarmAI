@@ -12,7 +12,6 @@ Key public symbols:
 - ``ToDoCreate``       — Request model for creating a ToDo (includes linked_context)
 - ``ToDoUpdate``       — Request model for partial updates (includes linked_context)
 - ``ToDoResponse``     — Response model with all stored fields (includes linked_context)
-- ``ToDoConvertToTaskRequest`` — Request model for ToDo → Task conversion
 - ``CONTEXT_REQUIREMENTS`` — Required context fields per source_type
 - ``validate_linked_context`` — Enforce minimum context bar (warn, never block)
 - ``TODO_LIFECYCLE``   — Configurable lifecycle TTL/purge settings
@@ -151,20 +150,6 @@ class ToDoResponse(BaseModel):
     reviewed_at: Optional[datetime] = Field(None, description="When the review resolved (confirm/reject/auto).")
     created_at: datetime = Field(..., description="Timestamp when the ToDo was created")
     updated_at: datetime = Field(..., description="Timestamp when the ToDo was last updated")
-
-
-class ToDoConvertToTaskRequest(BaseModel):
-    """Request model for converting a ToDo to a Task.
-    
-    Requirements 4.7, 4.8: THE System SHALL allow converting a ToDo to a Task,
-    linking the original ToDo to the created Task. WHEN a ToDo is converted to
-    a Task, THE System SHALL update the ToDo status to handled and store the
-    task_id reference.
-    """
-    agent_id: str = Field(..., description="ID of the agent to assign the task to")
-    title: Optional[str] = Field(None, description="Override title for the task (defaults to ToDo title)")
-    description: Optional[str] = Field(None, description="Override description for the task")
-    priority: Optional[Priority] = Field(None, description="Override priority for the task")
 
 
 # ── Context Requirements per Source Type ─────────────────────────────

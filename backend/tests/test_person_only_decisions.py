@@ -41,7 +41,6 @@ def _person_only_calls(caller):
     from core.ingestion import governed_edit
     from core.run_protocol.engine import RunEngine
     from core.session_router import SessionRouter
-    from core.task_manager import TaskManager
     router = SessionRouter.__new__(SessionRouter)
     return {
         "question card answer": lambda: _drive(router.continue_with_answer("s", "{}", "t", caller=caller)),
@@ -55,7 +54,6 @@ def _person_only_calls(caller):
         "withdraw knowledge": lambda: governed_edit.redact("a#b#c", "why", caller=caller),
         "governance decision": lambda: EvalService.decide_governance(None, "p", "accept", caller=caller),
         "judge label": lambda: EvalService.record_calibration(None, "s", "agree", caller=caller),
-        "task question answer": lambda: asyncio.run(TaskManager.send_message(None, "t", "m", caller=caller)),
         "require_person": lambda: caller_identity.require_person(caller, "x"),
     }
 
@@ -77,11 +75,10 @@ def test_person_only_functions_take_no_default_caller():
     from core.ingestion import governed_edit
     from core.run_protocol.engine import RunEngine
     from core.session_router import SessionRouter
-    from core.task_manager import TaskManager
     for fn in (SessionRouter.continue_with_answer, SessionRouter.continue_with_cmd_permission,
                pipeline_human.answer_from_dashboard, RunEngine.confirm_landed_by_person,
                context_staging.adopt, context_staging.discard, governed_edit.redact,
-               EvalService.decide_governance, EvalService.record_calibration, TaskManager.send_message):
+               EvalService.decide_governance, EvalService.record_calibration):
         param = inspect.signature(fn).parameters["caller"]
         assert param.default is inspect.Parameter.empty, fn
         assert param.kind is inspect.Parameter.KEYWORD_ONLY, fn
@@ -113,13 +110,11 @@ PERSON_ROUTES = [
     ("PUT", "/api/settings", {"theme": "dark"}),
     ("POST", "/api/system/auth-method", {"method": "bedrock_api_key"}),
     ("POST", "/api/system/backup", None),
-    ("PUT", "/api/agents/default", {"name": "x"}),
     ("POST", "/api/swarm-out/sessions/hand-over", {"from_session": "a", "to_session": "b"}),
     ("POST", "/api/swarm-out/asks/h/s/r/answer", {"decision": "approve"}),
     ("POST", "/api/hive/instances", {}),
     ("POST", "/api/aws-account/connect", {}),
     ("POST", "/api/bots/b1/pause", None),
-    ("POST", "/api/tasks/t1/message", {"message": "yes"}),
     ("POST", "/shutdown", None),
     # the Needs You cards' own decisions (design 2026-12-14-needs-you-direct-actions)
     ("POST", "/api/escalations/P/esc_x/decide", {"option": "0"}),
@@ -162,7 +157,7 @@ def test_the_person_gets_past_the_check(full_app, monkeypatch):
     person = caller_identity.start_person()
     for method, path, body in PERSON_ROUTES:
         if path in ("/shutdown", "/api/system/backup", "/api/hive/instances", "/api/aws-account/connect",
-                    "/api/system/auth-method", "/api/settings", "/api/agents/default", "/api/bots/b1/pause",
+                    "/api/system/auth-method", "/api/settings", "/api/bots/b1/pause",
                     "/api/eval/governance/decision", "/api/eval/calibration",
                     "/api/ingestion/cognition-health/verdicts/unit1", "/api/swarm-out/asks/h/s/r/answer",
                     "/api/swarm-out/sessions/hand-over", "/api/ingestion/redact",

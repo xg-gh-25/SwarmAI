@@ -1,6 +1,6 @@
 """Unit tests for system-managed folder protection in workspace API.
 
-Tests that the ``DELETE /workspace/folders`` and ``PUT /workspace/rename``
+Tests that the ``POST /workspace/trash`` and ``PUT /workspace/rename``
 endpoints reject operations on paths listed in ``SYSTEM_MANAGED_FOLDERS``
 with HTTP 403 (Requirement 12.9).
 
@@ -26,20 +26,19 @@ def client():
 
 
 class TestSystemManagedFolderProtection:
-    """Verify delete and rename are rejected for system-managed folders."""
+    """Verify trash and rename are rejected for system-managed folders."""
 
-    def test_delete_system_managed_folder_returns_403(self, client: TestClient):
-        """Deleting a system-managed folder returns 403 Forbidden."""
+    def test_trash_system_managed_folder_returns_403(self, client: TestClient):
+        """Trashing a system-managed folder returns 403 Forbidden."""
         for folder in sorted(SYSTEM_MANAGED_FOLDERS):
-            response = client.request(
-                "DELETE",
-                "/api/workspace/folders",
+            response = client.post(
+                "/api/workspace/trash",
                 json={"path": folder},
             )
             assert response.status_code == 403, (
                 f"Expected 403 for deleting '{folder}', got {response.status_code}"
             )
-            assert "Cannot delete/rename system-managed directory" in response.json()["detail"]
+            assert "Cannot delete system-managed directory" in response.json()["detail"]
 
     def test_rename_system_managed_folder_returns_403(self, client: TestClient):
         """Renaming a system-managed folder returns 403 Forbidden."""
@@ -53,11 +52,10 @@ class TestSystemManagedFolderProtection:
             )
             assert "Cannot delete/rename system-managed directory" in response.json()["detail"]
 
-    def test_delete_error_message_includes_path(self, client: TestClient):
+    def test_trash_error_message_includes_path(self, client: TestClient):
         """Error detail includes the normalized path that was rejected."""
-        response = client.request(
-            "DELETE",
-            "/api/workspace/folders",
+        response = client.post(
+            "/api/workspace/trash",
             json={"path": "Knowledge/Notes"},
         )
         assert response.status_code == 403
@@ -72,11 +70,10 @@ class TestSystemManagedFolderProtection:
         assert response.status_code == 403
         assert "Knowledge/Notes" in response.json()["detail"]
 
-    def test_delete_backslash_path_normalized(self, client: TestClient):
+    def test_trash_backslash_path_normalized(self, client: TestClient):
         """Backslash paths are normalized before checking protection."""
-        response = client.request(
-            "DELETE",
-            "/api/workspace/folders",
+        response = client.post(
+            "/api/workspace/trash",
             json={"path": "Knowledge\\Notes"},
         )
         assert response.status_code == 403
@@ -89,23 +86,21 @@ class TestSystemManagedFolderProtection:
         )
         assert response.status_code == 403
 
-    def test_delete_trailing_slash_stripped(self, client: TestClient):
+    def test_trash_trailing_slash_stripped(self, client: TestClient):
         """Trailing slashes are stripped before checking protection."""
-        response = client.request(
-            "DELETE",
-            "/api/workspace/folders",
+        response = client.post(
+            "/api/workspace/trash",
             json={"path": "Knowledge/Notes/"},
         )
         assert response.status_code == 403
 
-    def test_delete_non_managed_folder_not_blocked(self, client: TestClient):
-        """Deleting a non-managed path is NOT blocked by the protection check.
+    def test_trash_non_managed_folder_not_blocked(self, client: TestClient):
+        """Trashing a non-managed path is NOT blocked by the protection check.
 
         It may still fail for other reasons (404 etc.), but not 403.
         """
-        response = client.request(
-            "DELETE",
-            "/api/workspace/folders",
+        response = client.post(
+            "/api/workspace/trash",
             json={"path": "SomeUserFolder/stuff"},
         )
         # Should NOT be 403 — the protection check should not fire

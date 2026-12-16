@@ -239,7 +239,7 @@ export const workspaceLocationsService = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Folder CRUD service (POST/DELETE /api/workspace/folders, PUT /api/workspace/rename)
+// Folder CRUD service (POST /api/workspace/folders, PUT /api/workspace/rename, POST /api/workspace/trash)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const folderService = {

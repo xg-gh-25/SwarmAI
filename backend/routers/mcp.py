@@ -6,12 +6,8 @@ All mutations go through server-side validation before writing to
 
 Endpoints:
 - ``GET  /mcp``                — Merged view from both layers
-- ``GET  /mcp/catalog``        — Raw catalog layer entries
 - ``PATCH /mcp/catalog/{id}``  — Toggle enabled / update env
-- ``GET  /mcp/dev``            — Raw dev layer entries
-- ``POST /mcp/dev``            — Create dev entry
 - ``PUT  /mcp/dev/{id}``       — Update dev entry
-- ``DELETE /mcp/dev/{id}``     — Delete non-plugin dev entry
 """
 
 import json
@@ -31,7 +27,6 @@ from core.mcp_config_loader import (
 from core.exceptions import ValidationException
 from schemas.mcp import (
     CatalogUpdateRequest,
-    DevCreateRequest,
     DevUpdateRequest,
     ConfigEntryResponse,
 )
@@ -124,24 +119,6 @@ async def list_merged_mcps() -> list[ConfigEntryResponse]:
     return result
 
 
-@router.get("/catalog")
-async def list_catalog() -> list[ConfigEntryResponse]:
-    """Return raw catalog layer entries."""
-    ws = _get_workspace_path()
-    cat_path, _ = get_mcp_file_paths(ws)
-    entries = read_layer(cat_path, default_enabled=False)
-    return [_entry_to_response(e, "catalog") for e in entries]
-
-
-@router.get("/dev")
-async def list_dev() -> list[ConfigEntryResponse]:
-    """Return raw dev layer entries."""
-    ws = _get_workspace_path()
-    _, dev_path = get_mcp_file_paths(ws)
-    entries = read_layer(dev_path, default_enabled=True)
-    return [_entry_to_response(e, "dev") for e in entries]
-
-
 # ---------------------------------------------------------------------------
 # PATCH catalog
 # ---------------------------------------------------------------------------
@@ -185,37 +162,6 @@ async def update_catalog_entry(
 # Dev CRUD
 # ---------------------------------------------------------------------------
 
-@router.post("/dev", status_code=201)
-async def create_dev_entry(request: DevCreateRequest) -> ConfigEntryResponse:
-    """Create a new dev entry."""
-    ws = _get_workspace_path()
-    _, dev_path = get_mcp_file_paths(ws)
-
-    entry = request.model_dump()
-    entry["source"] = "user"
-
-    errors = validate_config_entry(entry)
-    if errors:
-        raise ValidationException(
-            message="Invalid MCP entry",
-            detail="; ".join(errors),
-            fields=[{"field": "config", "error": e} for e in errors],
-        )
-
-    entries = read_layer(dev_path, default_enabled=True)
-
-    # Check for duplicate id
-    if any(e.get("id") == entry["id"] for e in entries):
-        raise ValidationException(
-            message="Duplicate ID",
-            detail=f"Dev entry with id '{entry['id']}' already exists",
-            fields=[{"field": "id", "error": "Already exists"}],
-        )
-
-    entries.append(entry)
-    _atomic_write_json(dev_path, entries)
-    return ConfigEntryResponse(**_entry_to_response(entry, "dev"))
-
 
 @router.put("/dev/{entry_id}")
 async def update_dev_entry(
@@ -256,32 +202,3 @@ async def update_dev_entry(
     return ConfigEntryResponse(**_entry_to_response(target, "dev"))
 
 
-@router.delete("/dev/{entry_id}", status_code=204)
-async def delete_dev_entry(entry_id: str):
-    """Delete a dev entry (non-plugin only)."""
-    ws = _get_workspace_path()
-    _, dev_path = get_mcp_file_paths(ws)
-    entries = read_layer(dev_path, default_enabled=True)
-
-    target = None
-    for entry in entries:
-        if entry.get("id") == entry_id:
-            target = entry
-            break
-
-    if target is None:
-        raise ValidationException(
-            message="Not found",
-            detail=f"Dev entry '{entry_id}' not found",
-            fields=[{"field": "entry_id", "error": "Not found"}],
-        )
-
-    if target.get("source") == "plugin":
-        raise ValidationException(
-            message="Cannot delete plugin MCP",
-            detail="Cannot delete plugin-installed MCP. Uninstall the plugin instead.",
-            fields=[{"field": "source", "error": "Plugin entries cannot be deleted directly"}],
-        )
-
-    entries.remove(target)
-    _atomic_write_json(dev_path, entries)

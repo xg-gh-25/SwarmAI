@@ -11,8 +11,7 @@ Key properties verified:
       scaffold with all template items and correct ``.project.json`` defaults.
 - ``test_project_crud_round_trip``
     — Property 5: For any set of created projects, create→get(id) returns
-      matching metadata, create→list includes it, get_by_name returns the
-      same, and delete→get raises ValueError.
+      matching metadata and delete→get raises ValueError.
 
 **Feature: swarmws-projects**
 """
@@ -187,9 +186,8 @@ class TestProjectCRUDRoundTrip:
     # Feature: swarmws-projects, Property 5: Project create-then-read round trip
 
     *For any* valid project name, the full CRUD lifecycle should be
-    consistent: create→get(id) returns matching metadata,
-    create→list includes the project, get_by_name returns the same
-    metadata, and delete→get(id) raises ValueError.
+    consistent: create→get(id) returns matching metadata and delete→get(id)
+    raises ValueError.
 
     **Validates: Requirements 4.6, 18.3, 18.4, 18.6, 18.9, 31.6**
     """
@@ -202,7 +200,7 @@ class TestProjectCRUDRoundTrip:
         tmp_path: Path,
         name: str,
     ):
-        """Create→get→list→get_by_name→delete→get round trip is consistent.
+        """Create→get→delete→get round trip is consistent.
 
         **Validates: Requirements 4.6, 18.3, 18.4, 18.6, 18.9, 31.6**
         """
@@ -235,27 +233,6 @@ class TestProjectCRUDRoundTrip:
         assert fetched["description"] == created["description"]
         assert fetched["priority"] == created["priority"]
         assert fetched["created_at"] == created["created_at"]
-
-        # ── LIST includes the project ────────────────────────────────
-        all_projects = await manager.list_projects(workspace_path=ws)
-        listed_ids = [p["id"] for p in all_projects]
-        assert project_id in listed_ids, (
-            f"Created project {project_id} not found in list_projects"
-        )
-
-        # Find the matching entry and verify metadata consistency
-        listed = next(p for p in all_projects if p["id"] == project_id)
-        assert listed["name"] == name
-        assert listed["version"] == created["version"]
-        assert listed["schema_version"] == created["schema_version"]
-
-        # ── GET by name ──────────────────────────────────────────────
-        by_name = await manager.get_project_by_name(name, workspace_path=ws)
-
-        assert by_name["id"] == project_id
-        assert by_name["name"] == name
-        assert by_name["version"] == created["version"]
-        assert by_name["created_at"] == created["created_at"]
 
         # ── DELETE ───────────────────────────────────────────────────
         deleted = await manager.delete_project(project_id, workspace_path=ws, actor="user")

@@ -1,24 +1,17 @@
 """FastAPI router for the SwarmWS single-workspace model.
 
 This module provides the REST API endpoints for managing the singleton
-SwarmWS workspace, its projects, and filesystem operations (folders,
+SwarmWS workspace and its filesystem operations (folders,
 files, renaming).  It is registered with a prefix in ``main.py``.
 
 Public endpoints:
 
 - ``GET  /workspace``              — Retrieve singleton workspace config
-- ``PUT  /workspace``              — Update workspace config (icon, context)
 - ``GET  /workspace/locations``    — SwarmWS + declared local repos (Workspace overlay)
 - ``GET  /workspace/summary``      — One location's uncommitted count / last commit
 - ``GET  /workspace/tree``         — Return a location's filesystem tree as nested JSON
 - ``GET  /workspace/file/committed`` — Return last committed version of a file (git show HEAD:<path>)
-- ``GET  /projects``               — List all projects
-- ``POST /projects``               — Create a new project
-- ``GET  /projects/{project_id}``  — Get project by ID
-- ``PUT  /projects/{project_id}``  — Update project metadata
-- ``DELETE /projects/{project_id}``— Delete a project
 - ``POST /workspace/folders``      — Create a folder inside the workspace
-- ``DELETE /workspace/folders``     — Delete a folder or file
 - ``PUT  /workspace/rename``       — Rename / move an item
 
 Helper functions:
@@ -44,7 +37,6 @@ import asyncio
 import mimetypes
 import os
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -62,10 +54,7 @@ from core.swarm_workspace_manager import SYSTEM_MANAGED_FOLDERS, swarm_workspace
 from database import db
 from utils.text_sniff import is_text_on_disk
 from utils.diff_parser import parse_unified_diff, format_human_summary
-from schemas.workspace_config import (
-    WorkspaceConfigResponse,
-    WorkspaceConfigUpdate,
-)
+from schemas.workspace_config import WorkspaceConfigResponse
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +193,6 @@ def _validate_relative_path(relative_path: str, workspace_root: str) -> Path:
     return resolved
 
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Workspace config endpoints
 # ─────────────────────────────────────────────────────────────────────────────
@@ -218,32 +206,6 @@ async def get_workspace():
 
     config["file_path"] = swarm_workspace_manager.expand_path(config["file_path"])
     return WorkspaceConfigResponse(**config)
-
-
-
-@router.put("/workspace", response_model=WorkspaceConfigResponse)
-async def update_workspace(request: WorkspaceConfigUpdate):
-    """Update the singleton workspace configuration (icon, context)."""
-    updates: dict = {}
-    if request.icon is not None:
-        updates["icon"] = request.icon
-    if request.context is not None:
-        updates["context"] = request.context
-
-    if not updates:
-        # Nothing to update — return current config
-        config = await db.workspace_config.get_config()
-        if config is None:
-            raise HTTPException(status_code=404, detail="Workspace not configured")
-        config["file_path"] = swarm_workspace_manager.expand_path(config["file_path"])
-        return WorkspaceConfigResponse(**config)
-
-    result = await db.workspace_config.update_config(updates)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Workspace not configured")
-
-    result["file_path"] = swarm_workspace_manager.expand_path(result["file_path"])
-    return WorkspaceConfigResponse(**result)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2050,73 +2012,6 @@ async def create_folder(request: FolderCreateRequest, http: Request):
     _invalidate_tree_cache()
     logger.info("Created folder: %s", request.path)
     return {"path": request.path}
-
-
-
-
-@router.delete("/workspace/folders", status_code=204)
-async def delete_folder(request: FolderDeleteRequest, http: Request):
-    """Delete a folder or file inside the workspace.
-
-    Returns HTTP 403 if the target is a system-managed directory
-    (Requirement 12.9).
-    """
-    expanded_path = await _get_workspace_path()
-    target = _validate_relative_path(request.path, expanded_path)
-
-    # Reject delete on system-managed folders (Req 12.9)
-    rel_path = request.path.replace("\\", "/").strip("/")
-    if rel_path in SYSTEM_MANAGED_FOLDERS:
-        raise HTTPException(
-            status_code=403,
-            detail=f"Cannot delete/rename system-managed directory: {rel_path}",
-        )
-
-    if not target.exists():
-        raise HTTPException(status_code=404, detail="Path not found")
-    actor = await asyncio.to_thread(write_actor, http, target)
-
-    from core.ingestion.api import StaleRevision, apply_user_edit
-    if target.is_dir():
-        governed = await asyncio.to_thread(
-            lambda: any(_cdf_is_governed(item) for item in target.rglob("*") if item.is_file())
-        )
-        if governed:
-            raise HTTPException(
-                status_code=409,
-                detail="Directory contains governed files; delete files individually.",
-            )
-    elif _cdf_is_governed(target):
-        # an explorer delete/trash acts on the file as it is now: still one journaled,
-        # archived governed edit (the single write path), without a stale check
-        expected = (request.expected_revision if request.expected_revision is not None
-                    else _cdf_revision(target))
-        try:
-            await asyncio.to_thread(
-                apply_user_edit, target, None,
-                expected_revision=expected, actor=actor,
-            )
-        except StaleRevision:
-            raise HTTPException(status_code=409, detail="The target revision is stale")
-        _invalidate_tree_cache()
-        return Response(status_code=204)
-
-    # rmtree / unlink are blocking FS I/O (rmtree recurses a whole tree) — off the
-    # event loop in one worker thread (run_6ea3cb12). is_dir() branch runs inside so
-    # the whole delete decision is one dispatch.
-    def _delete():
-        if target.is_dir():
-            shutil.rmtree(target)
-        else:
-            target.unlink()
-
-    await asyncio.to_thread(_delete)
-
-    _invalidate_tree_cache()
-    logger.info("Deleted: %s", request.path)
-    return Response(status_code=204)
-
-
 
 
 @router.post("/workspace/trash")

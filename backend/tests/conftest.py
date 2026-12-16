@@ -89,7 +89,6 @@ import pytest
 import pytest_asyncio
 
 
-
 @pytest.fixture(autouse=True)
 def _gate_cwd_is_the_repo_root(monkeypatch):
     """run_owner_gate resolves a pipeline script against the Bash call's cwd (the hook
@@ -112,7 +111,6 @@ from typing import Generator, AsyncGenerator
 
 import database as database_module
 from database.sqlite import SQLiteDatabase
-
 
 
 # Concurrency guard REMOVED (2026-04-02): Each pytest process creates its own
@@ -1261,22 +1259,6 @@ def _isolate_permission_queues(tmp_path_factory):
 # Sample test data fixtures
 # ---------------------------------------------------------------------------
 
-@pytest.fixture
-def sample_agent_data():
-    return {
-        "name": "Test Agent",
-        "description": "A test agent for unit tests",
-        "model": "claude-sonnet-4-20250514",
-        "permission_mode": "default",
-        "max_turns": 10,
-        "system_prompt": "You are a helpful test agent.",
-        "allowed_skills": [],
-        "mcp_ids": [],
-        "enable_bash_tool": False,
-        "enable_file_tools": True,
-        "enable_web_tools": False,
-    }
-
 
 @pytest.fixture
 def sample_skill_data():
@@ -1349,7 +1331,6 @@ def own_local_root():
             rows.append({"path": real, "state": "confirmed", "added_at": "t", "source": "test"})
         reg.write_text(json.dumps(data))
     return _own
-
 
 
 @pytest.fixture(autouse=True)

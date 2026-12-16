@@ -1,12 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useCallback, useMemo, ReactNode } from 'react';
 
-// Modal types that can be opened from the left sidebar.
-// Skills and MCP modals removed — now Settings tabs (2026-03-26).
-// 'settings' + 'eval' removed (2026-08-04, M3-tail) — both migrated to the OverlayHost
-// registry (useOverlay().activeOverlay), no longer activeModal values.
-export type ModalType = 'file-editor' | 'workspace-settings';
-
 // Workspace scope - 'all' for all workspaces or a specific workspace ID
 export type WorkspaceScope = 'all' | string;
 
@@ -54,15 +48,6 @@ export interface LayoutContextValue {
   // Call this with workspace IDs to validate stored scope on startup
   validateWorkspaceScope: (workspaceIds: string[]) => void;
 
-  // Modal management
-  activeModal: ModalType | null;
-  openModal: (modal: ModalType) => void;
-  closeModal: () => void;
-
-  // Workspace settings modal - workspace ID for WorkspaceSettingsModal
-  workspaceSettingsId: string;
-  setWorkspaceSettingsId: (id: string) => void;
-
   // Settings tab deep-link (e.g., sidebar Skills icon → settings with skills tab)
   settingsTab: string | undefined;
   setSettingsTab: (tab: string | undefined) => void;
@@ -103,12 +88,6 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
     getStoredString(STORAGE_KEYS.LAST_WORKSPACE_SCOPE, 'all') as WorkspaceScope
   );
 
-  // Active modal state (not persisted)
-  const [activeModal, setActiveModal] = useState<ModalType | null>(null);
-
-  // Workspace settings modal target ID
-  const [workspaceSettingsId, setWorkspaceSettingsId] = useState<string>('');
-
   // Settings tab deep-link (sidebar → specific settings tab)
   const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
   const [botsTarget, setBotsTarget] = useState<BotsTarget | undefined>(undefined);
@@ -126,15 +105,6 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
   const setSelectedWorkspaceScope = useCallback((scope: WorkspaceScope) => {
     setSelectedWorkspaceScopeState(scope);
     localStorage.setItem(STORAGE_KEYS.LAST_WORKSPACE_SCOPE, scope);
-  }, []);
-
-  // Modal management
-  const openModal = useCallback((modal: ModalType) => {
-    setActiveModal(modal);
-  }, []);
-
-  const closeModal = useCallback(() => {
-    setActiveModal(null);
   }, []);
 
   // Validate workspace scope on initialization - Requirement 10.2
@@ -155,11 +125,6 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
     selectedWorkspaceScope,
     setSelectedWorkspaceScope,
     validateWorkspaceScope,
-    activeModal,
-    openModal,
-    closeModal,
-    workspaceSettingsId,
-    setWorkspaceSettingsId,
     settingsTab,
     setSettingsTab,
     botsTarget,
@@ -168,11 +133,6 @@ export function LayoutProvider({ children }: LayoutProviderProps) {
     selectedWorkspaceScope,
     setSelectedWorkspaceScope,
     validateWorkspaceScope,
-    activeModal,
-    openModal,
-    closeModal,
-    workspaceSettingsId,
-    setWorkspaceSettingsId,
     settingsTab,
     setSettingsTab,
     botsTarget,

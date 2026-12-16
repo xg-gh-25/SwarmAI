@@ -171,18 +171,18 @@ def test_job_caller_refused_protected_writes(tmp_path, monkeypatch):
 
 def test_install_routers_refuse_a_job_and_workspace_writes_check_it():
     from core.caller_policy import refuse_job_writes
-    from routers import mcp, plugins, skills
-    for router in (skills.router, mcp.router, plugins.router):
+    from routers import mcp, plugins
+    for router in (mcp.router, plugins.router):
         assert any(d.dependency is refuse_job_writes for d in router.dependencies), router
     app = FastAPI()
-    app.include_router(skills.router, prefix="/api/skills")
+    app.include_router(plugins.router, prefix="/api/plugins")
     from tests.caller_helpers import with_caller
     holder = with_caller(app, Caller("job", "j2"))
     client = TestClient(app, raise_server_exceptions=False)
-    assert client.post("/api/skills/rescan").status_code == 403
-    assert client.delete("/api/skills/anything").status_code == 403
+    assert client.post("/api/plugins/plugins/install", json={}).status_code == 403
+    assert client.delete("/api/plugins/plugins/anything").status_code == 403
     holder["caller"] = caller_identity.PERSON
-    assert client.post("/api/skills/rescan").status_code != 403
+    assert client.post("/api/plugins/plugins/install", json={}).status_code != 403
 
 
 def test_workspace_write_actor_checks_the_caller(tmp_path, monkeypatch):

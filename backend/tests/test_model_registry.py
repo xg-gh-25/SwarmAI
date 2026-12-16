@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 import model_registry as reg
-from config import ANTHROPIC_TO_BEDROCK_MODEL_MAP, get_bedrock_model_id
+from config import get_bedrock_model_id
 from core.app_config_manager import DEFAULT_CONFIG
 from core.context_directory_loader import THRESHOLD_USE_L1
 from core.prompt_builder import PromptBuilder
@@ -199,9 +199,6 @@ class TestNoDuplicateTables:
     gains an entry the copy lacks — which is exactly how the original drift
     went unnoticed.
     """
-
-    def test_config_map_is_the_registry(self):
-        assert ANTHROPIC_TO_BEDROCK_MODEL_MAP == reg.MODEL_REGISTRY
 
     def test_default_config_map_matches_registry(self):
         assert DEFAULT_CONFIG["bedrock_model_map"] == reg.MODEL_REGISTRY
@@ -669,15 +666,6 @@ class TestSecondPassRegressions:
 
     The first pass's fixes introduced these; each is mutation-named.
     """
-
-    def test_public_map_is_a_copy_not_the_authority(self):
-        """Teeth: `= MODEL_REGISTRY` (an alias) turns this RED.
-
-        routers/agents.py reaches this dict, so an alias let a caller corrupt
-        the authority for the whole process.
-        """
-        assert ANTHROPIC_TO_BEDROCK_MODEL_MAP == reg.MODEL_REGISTRY
-        assert ANTHROPIC_TO_BEDROCK_MODEL_MAP is not reg.MODEL_REGISTRY
 
     def test_judge_passthrough_prefixes_match_the_validator(self):
         """The PUT validator and the runtime resolver must accept the SAME set.

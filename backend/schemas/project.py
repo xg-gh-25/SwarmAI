@@ -12,7 +12,6 @@ counter, and update_history tracking.
 - ``ProjectCreate``          — POST request body
 - ``ProjectUpdate``          — PUT request body
 - ``ProjectResponse``        — API response model
-- ``ProjectHistoryResponse`` — GET /projects/{id}/history response
 """
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal, Optional
@@ -110,8 +109,3 @@ class ProjectResponse(ProjectMetadata):
     path: str = Field(default="")
 
 
-class ProjectHistoryResponse(BaseModel):
-    """GET /api/projects/{id}/history response."""
-
-    project_id: str
-    history: list[ProjectHistoryEntry]

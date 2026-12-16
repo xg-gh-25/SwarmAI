@@ -117,39 +117,6 @@ class TestEndpointContract:
         assert resp.status_code == 200
         assert all(i["visibility"] == "public" for i in resp.json())
 
-    def _an_internal_folder(self, client, monkeypatch) -> str:
-        # Discover a real internal skill folder name via the owner listing.
-        monkeypatch.setenv("SWARMAI_MODE", "daemon")
-        internal = [i["folder_name"] for i in client.get("/api/skills").json()
-                    if i["visibility"] == "internal"]
-        assert internal, "expected at least one internal skill in the registry"
-        return internal[0]
-
-    def test_detail_endpoint_omits_internal_for_non_owner(self, client, monkeypatch):
-        # LEAK GUARD: GET /api/skills/{folder} must NOT serve internal content to a
-        # non-owner (the detail endpoint is a SEPARATE leak surface from the list).
-        folder = self._an_internal_folder(client, monkeypatch)
-        monkeypatch.setenv("SWARMAI_MODE", "hive")
-        resp = client.get(f"/api/skills/{folder}")
-        assert resp.status_code == 404, "internal skill detail must 404 for non-owner (not leak content)"
-
-    def test_detail_endpoint_serves_internal_for_owner(self, client, monkeypatch):
-        folder = self._an_internal_folder(client, monkeypatch)
-        monkeypatch.setenv("SWARMAI_MODE", "daemon")
-        resp = client.get(f"/api/skills/{folder}")
-        assert resp.status_code == 200
-        assert resp.json()["visibility"] == "internal"
-
-    def test_rescan_omits_internal_for_non_owner(self, client, monkeypatch):
-        # LEAK GUARD: the rescan list path must apply the SAME filter as list.
-        monkeypatch.setenv("SWARMAI_MODE", "hive")
-        resp = client.post("/api/skills/rescan")
-        assert resp.status_code == 200
-        assert all(i["visibility"] == "public" for i in resp.json()), (
-            "rescan leaked internal skills to a non-owner"
-        )
-
-
 class TestFullRegistryCoverage:
     """No skill vanishes — every real skill resolves to a non-empty category."""
 

@@ -1420,7 +1420,7 @@ class SwarmWorkspaceManager:
 
         Idempotent + non-destructive. For a project that predates this scaffold
         (e.g. AIDLC — created before the metadata system, so it has no
-        ``.project.json`` and is invisible to ``list_projects``):
+        ``.project.json`` and is invisible to Brain Hub's project listing):
 
           1. Write ``.project.json`` DIRECTLY (only-if-absent) with a DELIBERATE,
              stable id — NEVER via ``create_project`` (that mints a fresh uuid and
@@ -3103,116 +3103,6 @@ class SwarmWorkspaceManager:
                 return self._read_project_metadata(project_dir)
 
             return await anyio.to_thread.run_sync(_read)
-
-    async def list_projects(self, workspace_path: str = None) -> list[dict]:
-        """List all projects with metadata, applying schema migration on read.
-
-        Scans the Projects/ directory for subdirectories containing a
-        ``.project.json`` file, reads each via ``_read_project_metadata()``
-        (which applies ``migrate_if_needed()``), and returns their metadata
-        sorted by ``created_at`` descending.
-
-        Args:
-            workspace_path: Workspace root path. If None, uses default.
-
-        Returns:
-            List of project metadata dicts, sorted by created_at descending.
-        """
-        workspace_path = self._resolve_workspace_path(workspace_path)
-        projects_dir = Path(workspace_path) / "Projects"
-
-        def _scan_dirs():
-            """Return list of project directories that contain .project.json."""
-            dirs = []
-            if not projects_dir.exists():
-                return dirs
-            for candidate in projects_dir.iterdir():
-                if candidate.is_dir() and (candidate / ".project.json").exists():
-                    dirs.append(candidate)
-            return dirs
-
-        project_dirs = await anyio.to_thread.run_sync(_scan_dirs)
-
-        results = []
-        for project_dir in project_dirs:
-            try:
-                meta = await anyio.to_thread.run_sync(
-                    lambda d=project_dir: self._read_project_metadata(d)
-                )
-                results.append(meta)
-            except (json.JSONDecodeError, OSError):
-                logger.warning(
-                    "Skipping project with invalid .project.json: %s",
-                    project_dir.name,
-                )
-
-        results.sort(key=lambda m: m.get("created_at", ""), reverse=True)
-        return results
-
-    async def get_project_by_name(
-        self, name: str, workspace_path: str = None
-    ) -> dict:
-        """Find a project by display name (case-insensitive directory scan).
-
-        Scans the ``Projects/`` directory for a subdirectory whose name
-        matches *name* case-insensitively, then reads and returns its
-        metadata via ``_read_project_metadata()`` (which applies schema
-        migration on read).
-
-        Args:
-            name: The project display name to search for.
-            workspace_path: Workspace root path. If None, uses default.
-
-        Returns:
-            dict with project metadata for the matching project.
-
-        Raises:
-            ValueError: If no project with the given name is found.
-        """
-        workspace_path = self._resolve_workspace_path(workspace_path)
-        projects_dir = Path(workspace_path) / "Projects"
-
-        def _find_by_name():
-            if not projects_dir.exists():
-                raise ValueError(f"No project found with name: {name}")
-            target = name.lower()
-            for candidate in projects_dir.iterdir():
-                if candidate.is_dir() and candidate.name.lower() == target:
-                    meta_file = candidate / ".project.json"
-                    if meta_file.exists():
-                        return self._read_project_metadata(candidate)
-            raise ValueError(f"No project found with name: {name}")
-
-        return await anyio.to_thread.run_sync(_find_by_name)
-
-    async def get_project_history(
-        self, project_id: str, workspace_path: str = None
-    ) -> list[dict]:
-        """Return the ``update_history`` array for a project.
-
-        Locates the project by UUID via ``_find_project_dir()``, reads its
-        metadata via ``_read_project_metadata()`` (applying migration if
-        needed), and returns just the ``update_history`` list.
-
-        Args:
-            project_id: The UUID of the project.
-            workspace_path: Workspace root path. If None, uses default.
-
-        Returns:
-            List of update_history entry dicts, most recent last.
-
-        Raises:
-            ValueError: If no project with the given ID is found.
-        """
-        workspace_path = self._resolve_workspace_path(workspace_path)
-
-        def _read_history():
-            project_dir = self._find_project_dir(project_id, workspace_path)
-            metadata = self._read_project_metadata(project_dir)
-            return metadata.get("update_history", [])
-
-        return await anyio.to_thread.run_sync(_read_history)
-
 
 # Global instance
 swarm_workspace_manager = SwarmWorkspaceManager()

@@ -1,6 +1,6 @@
-"""A governed file the guard refuses to save answers 422 with the reason, on both save
-routes (``PUT /api/workspace/file`` and ``PUT /api/workspace/{agent}/write``); before,
-the refusal escaped as a 500 and the editor showed no reason.
+"""A governed file the guard refuses to save answers 422 with the reason on the save
+route (``PUT /api/workspace/file``); before, the refusal escaped as a 500 and the editor
+showed no reason.
 
 Methodology: FastAPI TestClient; the governed check and the edit are monkeypatched, so
 no workspace file or store is touched."""
@@ -41,7 +41,6 @@ def refusing(tmp_path, monkeypatch):
         raise MemoryGuardError(REASON)
     monkeypatch.setattr("core.ingestion.api.apply_user_edit", refuse)
     monkeypatch.setattr("routers.workspace_api._cdf_is_governed", lambda _p: True)
-    monkeypatch.setattr("routers.workspace._cdf_is_governed", lambda _p: True)
     return workspace
 
 
@@ -50,20 +49,6 @@ def test_the_file_route_answers_422_with_the_reason(client: TestClient, refusing
                       json={"content": "new\n", "expected_revision": "r"})
     assert resp.status_code == 422 and resp.json()["detail"] == REASON
     assert (refusing / "a.md").read_text(encoding="utf-8") == "old\n"
-
-
-def test_the_agent_write_route_answers_422_with_the_reason(client: TestClient, refusing):
-    resp = client.put("/api/workspace/agent1/write",
-                      json={"path": "a.md", "content": "new\n", "expected_revision": "r"})
-    assert resp.status_code == 422 and resp.json()["detail"] == REASON
-
-
-def test_the_upload_route_answers_422_with_the_reason(client: TestClient, refusing):
-    import base64
-    resp = client.post("/api/workspace/agent1/upload",
-                       json={"filename": "b.txt", "content": base64.b64encode(b"x\n").decode(),
-                             "path": ".", "expected_revision": ""})
-    assert resp.status_code == 422 and resp.json()["detail"] == REASON
 
 
 def test_the_api_wrapper_forwards_moved_from(monkeypatch):

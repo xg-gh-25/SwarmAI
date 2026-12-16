@@ -21,8 +21,7 @@ import { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } fro
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
-import type { Message, ContentBlock, Agent, AgentCreateRequest, ChatSession, UnifiedAttachment } from '../types';
+import type { Message, ContentBlock, Agent, ChatSession, UnifiedAttachment } from '../types';
 import { newClientId } from '../services/clientId';
 import { chatService } from '../services/chat';
 import { messageStoreRegistry } from '../stores/MessageStore';
@@ -30,8 +29,7 @@ import { agentsService } from '../services/agents';
 import { skillsService } from '../services/skills';
 import { pluginsService } from '../services/plugins';
 import { workspaceService } from '../services/workspace';
-import { tasksService } from '../services/tasks';
-import { Spinner, ConfirmDialog, AgentFormModal, ErrorBoundary, CredentialBanner } from '../components/common';
+import { Spinner, ConfirmDialog, ErrorBoundary, CredentialBanner } from '../components/common';
 import { useSystemToasts } from '../hooks/useSystemToasts';
 import { useHealth } from '../contexts/HealthContext';
 import { deriveBackendLiveness } from '../hooks/useHealthMonitor';
@@ -169,7 +167,6 @@ function handOverSwarmOutRuns(from: string, to: string): void {
 export default function ChatPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [searchParams, setSearchParams] = useSearchParams();
   // System-level toasts only (opening/landing in a tab failed); tab/session
   // events go to that tab's notices (stores/tabNoticeStore).
   const systemToasts = useSystemToasts();
@@ -260,7 +257,6 @@ export default function ChatPage() {
   const [closeAsk, setCloseAsk] = useState<CloseAsk | null>(null);
   const [closeBusy, setCloseBusy] = useState(false);
   const closingRef = useRef(false);
-  const [isEditAgentOpen, setIsEditAgentOpen] = useState(false);
 
   // File preview state
   const [previewFile, setPreviewFile] = useState<{ path: string; name: string } | null>(null);
@@ -295,13 +291,6 @@ export default function ChatPage() {
     queryKey: ['chatSessions', selectedAgentId],
     queryFn: () => chatService.listSessions(selectedAgentId || undefined),
     enabled: !!selectedAgentId && messagesReady,
-  });
-
-  const taskId = searchParams.get('taskId');
-  const { data: task } = useQuery({
-    queryKey: ['task', taskId],
-    queryFn: () => taskId ? tasksService.get(taskId) : null,
-    enabled: !!taskId,
   });
 
   const { data: agentWorkDir } = useQuery({
@@ -2051,25 +2040,6 @@ export default function ChatPage() {
     });
   }, [agents, selectedAgentId, t]);
 
-  // Clear agentId URL parameter
-  useEffect(() => {
-    if (searchParams.get('agentId')) {
-      setSearchParams({});
-    }
-  }, [searchParams, setSearchParams]);
-
-  // Load task session
-  useEffect(() => {
-    if (task) {
-      if (task.agentId && task.agentId !== selectedAgentId) {
-        setSelectedAgentId(task.agentId);
-      }
-      if (task.sessionId && task.sessionId !== sessionId) {
-        loadSessionMessages(task.sessionId);
-      }
-    }
-  }, [task, selectedAgentId, sessionId, loadSessionMessages]);
-
   // Refetch sessions when conversation completes
   useEffect(() => {
     if (sessionId && !isStreaming) {
@@ -2555,7 +2525,7 @@ export default function ChatPage() {
           if (parts[2] === 'list') {
             const marketplaces = await pluginsService.listMarketplaces();
             if (marketplaces.length === 0) {
-              responseText = '🏪 No marketplaces configured.\n\nAdd a marketplace from the Plugins page.';
+              responseText = '🏪 No marketplaces configured.';
             } else {
               responseText = '🏪 **Available Marketplaces:**\n\n| Name | URL | Plugins |\n|------|-----|--------|\n';
               for (const m of marketplaces) {
@@ -2954,14 +2924,6 @@ export default function ChatPage() {
   }, [sessionId, isStreaming, insertOptimisticMessages, activeTabIdRef, tabMapRef]);
 
 
-  // Handle agent save
-  const handleSaveAgent = async (agent: Agent | AgentCreateRequest) => {
-    if ('id' in agent) {
-      await agentsService.update(agent.id, agent);
-      queryClient.invalidateQueries({ queryKey: ['agents'] });
-    }
-  };
-
   // 🔔 Attention queue — polled ONCE here (single 30s poll). Feeds the Alerts
   // "Needs You" pill badge (count). 2026-08-08: unified backend authority
   // (GET /api/attention) via useAttentionQueue — replaces the old 3-source
@@ -3324,7 +3286,6 @@ export default function ChatPage() {
 
       {/* Modals */}
       <FilePreviewModal isOpen={!!previewFile} onClose={() => setPreviewFile(null)} agentId={selectedAgentId || ''} file={previewFile} basePath={effectiveBasePath} />
-      <AgentFormModal isOpen={isEditAgentOpen} onClose={() => setIsEditAgentOpen(false)} onSave={handleSaveAgent} agent={selectedAgent} />
       <RefreshContextModal
         isOpen={showRefreshModal}
         onClose={() => setShowRefreshModal(false)}

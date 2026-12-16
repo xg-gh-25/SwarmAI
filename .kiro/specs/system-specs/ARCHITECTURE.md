@@ -173,10 +173,8 @@ desktop/src/
 │   ├── settings.ts               # Config API
 │   ├── evolution.ts              # Evolution event TypeScript interfaces
 │   ├── system.ts                 # Health/status API
-│   ├── tasks.ts                  # Task management API
 │   ├── todos.ts                  # ToDo management API
 │   ├── workspace.ts              # Workspace file operations
-│   ├── workspaceConfig.ts        # Workspace configuration
 │   └── updater.ts                # Auto-update service
 ├── components/
 │   ├── chat/                     # PermissionRequestModal, ChatDropZone
@@ -267,7 +265,6 @@ backend/
 │   ├── prompt_builder.py          # PromptBuilder: system prompt, SDK options, MCP config
 │   ├── lifecycle_manager.py       # LifecycleManager: 12hr TTL, hooks, orphan reaper
 │   ├── session_utils.py           # Shared error helpers (_build_error_event, etc.)
-│   ├── skill_creator.py           # AI skill generation agent config
 │   ├── session_manager.py         # Session storage (DB + in-memory cache)
 │   ├── initialization_manager.py  # Startup orchestration, workspace caching
 │   ├── swarm_workspace_manager.py # SwarmWS filesystem (verify_integrity, projects)
@@ -287,35 +284,30 @@ backend/
 │   ├── credential_validator.py    # Pre-flight STS validation
 │   ├── cmd_permission_manager.py  # Bash command permission persistence
 │   ├── permission_manager.py      # Per-session asyncio permission signaling
-│   ├── search_manager.py          # Global search across workspace
 │   ├── mcp_config_loader.py       # MCP server config loading and validation
 │   ├── mcp_migration.py           # MCP config migration utilities
 │   ├── hook_builder.py            # Hook construction helpers
 │   ├── memory_extractor.py        # LLM-powered extraction for one-click 🧠 button
 │   ├── daily_activity_writer.py   # write_daily_activity(), frontmatter handling
-│   ├── task_manager.py            # Task CRUD
 │   ├── todo_manager.py            # ToDo CRUD
-│   ├── audit_manager.py           # Audit logging
 │   ├── frontmatter.py             # YAML frontmatter parse/write
 │   ├── agent_defaults.py          # Default agent configurations
 │   ├── project_schema_migrations.py # Semver-based .project.json schema migrations
 │   └── exceptions.py              # Custom exception hierarchy
 ├── routers/
-│   ├── agents.py                  # Agent CRUD
+│   ├── agents.py                  # Agent reads
 │   ├── chat.py                    # Chat SSE streaming, session management
-│   ├── skills.py                  # Skill CRUD, upload, generation
-│   ├── mcp.py                     # MCP server CRUD
+│   ├── skills.py                  # Skill list + health
+│   ├── mcp.py                     # MCP list + toggles
 │   ├── plugins.py                 # Plugin marketplace
 │   ├── settings.py                # Config, open_tabs persistence
 │   ├── system.py                  # Health, status, channels
 │   ├── workspace.py               # Workspace CRUD, file operations
 │   ├── workspace_api.py           # Workspace file API (read/write)
-│   ├── workspace_config.py        # Workspace configuration
 │   ├── memory.py                  # Memory compliance, one-click save-session
 │   ├── projects.py                # Project CRUD
 │   ├── artifacts.py               # Artifact management
 │   ├── channels.py                # Channel gateway Slack
-│   ├── tasks.py                   # Task management
 │   ├── todos.py                   # ToDo management
 │   ├── tscc.py                    # TSCC state API
 │   ├── search.py                  # Global search
@@ -659,9 +651,9 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/health` | Health check |
-| GET/POST/PUT/DELETE | `/api/agents/*` | Agent CRUD |
-| GET/POST/DELETE | `/api/skills/*` | Skill CRUD + upload |
-| GET/POST/PUT/DELETE | `/api/mcp/*` | MCP server CRUD |
+| GET | `/api/agents/*` | Agent reads |
+| GET | `/api/skills`, `/api/skills/health` | Skill list + health |
+| GET/PATCH/PUT | `/api/mcp`, `/api/mcp/catalog/{id}`, `/api/mcp/dev/{id}` | MCP list + enable/env toggles |
 | POST | `/api/chat/stream` | Start SSE streaming conversation |
 | POST | `/api/chat/answer` | Answer ask_user_question |
 | POST | `/api/chat/permission` | Respond to permission request |
@@ -675,13 +667,11 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | POST | `/api/chat_threads/{id}/bind` | Mid-session thread binding |
 | GET/PUT | `/api/settings/open-tabs` | Tab state persistence |
 | GET/PUT | `/api/settings/config` | App configuration |
-| GET/POST/PUT/DELETE | `/api/plugins/*` | Plugin marketplace |
-| GET/POST/PUT/DELETE | `/api/tasks/*` | Task management |
+| GET/POST/DELETE | `/api/plugins/*` | Installed plugins: list, install, uninstall |
 | GET/POST/PUT/DELETE | `/api/todos/*` | ToDo management |
 | GET | `/api/chat/{session_id}/system-prompt`, `/recall`, `/security-scan` | TSCC popover: prompt metadata, recall snapshot, security scan |
-| GET | `/api/search/*` | Global search |
+| GET | `/api/search/sessions` | Chat session search (History overlay) |
 | GET | `/api/autonomous-jobs` | Autonomous jobs (placeholder, mock data) |
-| POST | `/api/skills/generate` | AI skill creation via Skill Creator Agent |
 
 ### SSE Event Types
 
@@ -735,21 +725,9 @@ setting_sources=["project"] → SDK scans {cwd}/.claude/skills/
 
 `PluginManager` handles the git-based marketplace for skill distribution:
 
-- **Marketplace sync**: `sync_git_marketplace()` clones/pulls a git repo containing a `marketplace.json` manifest
 - **Plugin install**: Extracts skill directories from the marketplace repo to `~/.swarm-ai/plugin-skills/`
 - **Plugin uninstall**: Removes skill directory and cleans up symlinks
-- **Standalone detection**: Can detect a single skill repo as a plugin (no manifest needed)
 - **Cache**: Marketplace data cached locally in `~/.swarm-ai/marketplace-cache/`
-
-### Skill Creator Agent
-
-`run_skill_creator_conversation()` provides AI-assisted skill creation:
-
-- Uses a temporary agent config with `SKILL_CREATOR_SYSTEM_PROMPT_TEMPLATE`
-- Invokes the built-in `skill-creator` skill for best-practice guidance
-- Creates skills in `~/.swarm-ai/skills/` (user tier)
-- Supports multi-turn iteration (resume via session_id)
-- Called from `POST /api/skills/generate`
 
 ---
 

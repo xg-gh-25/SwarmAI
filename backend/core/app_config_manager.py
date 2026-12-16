@@ -75,8 +75,8 @@ SECRET_KEYS: frozenset[str] = frozenset({
 })
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    # Always true: chat runs on Bedrock, and no backend code reads it. It stays a key only
-    # because the desktop reads it from GET /api/settings (AgentFormModal's Bedrock note).
+    # Always true: chat runs on Bedrock. Only aws_account's derivation of an older install's
+    # sign-in reads it.
     "use_bedrock": True,
     "aws_region": "us-east-1",
     # All three DERIVE from model_registry (the single authority) — never

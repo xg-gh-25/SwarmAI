@@ -507,36 +507,7 @@
   },
   "agents": {
     "editAgent": "编辑 Agent",
-    "createAgent": "创建新 Agent",
-    "form": {
-      "name": "Agent 名称",
-      "namePlaceholder": "输入 Agent 名称",
-      "description": "描述",
-      "descriptionPlaceholder": "描述这个 Agent 的功能",
-      "model": "基础模型",
-      "modelPlaceholder": "选择模型...",
-      "systemPrompt": "系统提示词",
-      "systemPromptPlaceholder": "输入系统提示词指令（可选）",
-      "allowAllSkills": "允许所有 Skill",
-      "allowAllSkillsDescription": "授予对所有可用 Skill 的访问权限",
-      "allowAllSkillsRequiredDescription": "全局用户模式下必需（不支持 Skill 限制）",
-      "selectSkills": "选择 Skill...",
-      "skillsOptional": "Skill（可选）",
-      "enabledSkills": "已启用的 Skill",
-      "allSkillsEnabled": "已启用所有 Skill",
-      "allSkillsEnabledGlobal": "已启用所有 Skill（全局用户模式）",
-      "mcpServersOptional": "MCP 服务器（可选）",
-      "enabledMCPs": "已启用的 MCP",
-      "selectMCPServers": "选择 MCP 服务器...",
-      "enableHumanApproval": "启用人工审批",
-      "enableHumanApprovalDescription": "危险命令需要用户确认",
-      "globalUserMode": "全局用户模式",
-      "globalUserModeDescription": "使用主目录并拥有完整文件访问权限",
-      "pluginsOptional": "Plugin（可选）",
-      "enabledPlugins": "已启用的 Plugin",
-      "selectPlugins": "选择 Plugin...",
-      "systemAgentNameReadonly": "系统 Agent 名称无法更改"
-    }
+    "createAgent": "创建新 Agent"
   },
   "skills": {
     "source": {
@@ -548,18 +519,6 @@
     "subtitle": "管理 Model Context Protocol 服务器连接。",
     "addMcp": "添加 MCP",
     "noMcps": "未找到 MCP 服务器",
-    "form": {
-      "name": "名称",
-      "description": "描述",
-      "connectionType": "连接类型",
-      "command": "命令",
-      "args": "参数",
-      "url": "URL"
-    },
-    "catalog": {
-      "title": "添加集成",
-      "empty": "目录中暂无可用集成。"
-    },
     "dev": {
       "title": "开发 / 个人"
     }
@@ -668,44 +627,6 @@
           "noRemote": "备份被拒 —— 未配置备份 remote。请在设置中设置一个。",
           "fallback": "备份被拒：目的地未验证。请检查备份设置。"
         }
-      }
-    },
-    "tabs": {
-      "skills": "Skill",
-      "mcps": "MCP 服务器",
-      "knowledgebases": "知识库"
-    },
-    "knowledgebases": {
-      "description": "这个工作区的 Agent 可以参考的知识来源。",
-      "add": "添加知识来源",
-      "displayName": "显示名称",
-      "displayNamePlaceholder": "例如：产品文档",
-      "sourceType": "来源类型",
-      "sourcePath": "来源路径",
-      "sourcePathPlaceholder": "/文件路径 或 https://…",
-      "empty": "还没有知识来源。",
-      "types": {
-        "local_file": "本地文件",
-        "url": "网址",
-        "indexed_document": "已索引文档",
-        "context_file": "上下文文件",
-        "vector_index": "向量索引"
-      }
-    },
-    "skills": {
-      "description": "为这个工作区开启或关闭 Skill。",
-      "empty": "这个工作区还没有配置 Skill。",
-      "privileged": "内置或 Plugin 提供的 Skill，开启前需要确认",
-      "disableWarning": "已关闭，这个工作区的 Agent 不能再用这个 Skill。"
-    },
-    "privileged": {
-      "title": "开启特权能力？",
-      "warning": "{{name}} 是一个特权 {{type}}。",
-      "explanation": "它由 SwarmAI 或 Plugin 提供，不是这个工作区自己的。只在这个工作区需要时再开启。",
-      "confirm": "开启",
-      "type": {
-        "skill": "Skill",
-        "mcp": "MCP 服务器"
       }
     },
     "awsAccount": {
@@ -3308,10 +3229,6 @@
       "update": "更新",
       "keyHint": "{{mod}}+Enter 保存 · Esc 取消"
     },
-    "MCPSettingsPanel": {
-      "defaultValue": "（默认：{{value}}）",
-      "saveEnv": "保存环境变量"
-    },
     "CsvRenderer": {
       "noContent": "没有 CSV 内容",
       "parseFailed": "无法解析 {{format}}",
@@ -4353,27 +4270,6 @@
       "workingFiles": "改动中的文件",
       "noChanges": "没有未提交的改动"
     },
-    "ToolSelector": {
-      "builtInTools": "内置工具",
-      "bashCategoryDesc": "执行终端命令",
-      "fileCategoryDesc": "读取、写入和搜索文件",
-      "webCategoryDesc": "获取网页内容并搜索",
-      "advancedCategoryDesc": "任务管理与智能体控制",
-      "bashToolDesc": "在终端中执行 shell 命令",
-      "killShellToolDesc": "终止正在后台运行的 shell 进程",
-      "readToolDesc": "读取文件内容",
-      "writeToolDesc": "将内容写入文件",
-      "editToolDesc": "编辑已有文件",
-      "globToolDesc": "按模式查找文件",
-      "grepToolDesc": "搜索文件内容",
-      "webFetchToolDesc": "从 URL 获取内容",
-      "webSearchToolDesc": "搜索网络",
-      "todoWriteToolDesc": "管理任务列表并跟踪进度",
-      "taskToolDesc": "为复杂任务启动子智能体",
-      "taskOutputToolDesc": "获取后台任务的输出",
-      "enterPlanModeToolDesc": "进入规划模式以制定实现方案",
-      "skillToolDesc": "执行技能和斜杠命令"
-    },
     "OverlayState": {
       "loading": "加载中…"
     },
@@ -5066,12 +4962,6 @@
       "pickFilesTitle": "向这个大脑添加文件",
       "pickFolderTitle": "向这个大脑添加文件夹",
       "fileBrowserUnavailable": "此处无法使用文件浏览器——请在输入框中粘贴完整路径。"
-    },
-    "MultiSelect": {
-      "selectItems": "选择项目...",
-      "noItems": "没有找到项目",
-      "selectedCount": "已选 {{selected}} / {{total}}",
-      "clearAll": "全部清除"
     },
     "Dropdown": {
       "selectOption": "选择一项...",

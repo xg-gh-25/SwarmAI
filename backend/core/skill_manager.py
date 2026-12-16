@@ -8,10 +8,10 @@ Public symbols (Task 1 — parsing utilities):
 
 - ``SkillInfo``             — Immutable dataclass for skill metadata
 - ``parse_skill_md``        — Parse a SKILL.md file into ``SkillInfo``
-- ``format_skill_md``       — Format metadata + content into SKILL.md string
 - ``validate_folder_name``  — Validate a folder name against security rules
 
-The full ``SkillManager`` class (scan, cache, CRUD) will be added in Task 2.
+``SkillManager`` scans the skill tiers and caches the result; skills are changed on
+disk (or through plugins), never through this module.
 """
 
 from __future__ import annotations
@@ -19,14 +19,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
 import yaml
-from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
@@ -318,67 +316,12 @@ def parse_skill_md(
 
 
 # ---------------------------------------------------------------------------
-# SKILL.md formatting
-# ---------------------------------------------------------------------------
-
-
-def format_skill_md(
-    meta: dict | None,
-    content: str,
-) -> str:
-    """Format skill frontmatter + content into a valid SKILL.md string.
-
-    Takes the **full** frontmatter dict and re-emits it verbatim, so ALL
-    keys survive a round-trip — ``tier``, ``platform``,
-    ``disable-model-invocation``, ``project_scope``, ``trigger``,
-    ``do_not_use``, ``consumes_artifacts``, ``produces_artifact``, and any
-    future key. The only normalization applied is name-lowercasing (the SDK
-    matches slash commands case-sensitively, and users type lowercase).
-
-    Callers override ``name``/``description``/``version`` by setting them on
-    ``meta`` before calling; nothing else is touched. Key order is preserved
-    (``sort_keys=False`` + dict insertion order), so an update writes the file
-    back in the same shape it was read.
-
-    Args:
-        meta: The complete frontmatter mapping to emit. ``None``/empty is
-            treated as an empty mapping (a body-only SKILL.md).
-        content: Markdown body after the frontmatter.
-
-    Returns:
-        A complete SKILL.md string ready to be written to disk.
-
-    Note:
-        Previously this hardcoded ``meta={name, description, version}`` and
-        thus DROPPED every other frontmatter key on ``update_skill``
-        write-back (run_3467799d). The fix preserves the full dict.
-    """
-    meta = dict(meta) if meta else {}
-
-    # Enforce lowercase name — SDK matches slash commands case-sensitively.
-    # Preserve the key's original position (reassignment keeps order).
-    if meta.get("name") is not None:
-        meta["name"] = str(meta["name"]).lower()
-
-    frontmatter = yaml.dump(
-        meta,
-        default_flow_style=False,
-        allow_unicode=True,
-        sort_keys=False,
-    ).rstrip("\n")
-
-    return f"---\n{frontmatter}\n---\n\n{content}"
-
-
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# SkillManager (placeholder — scan/cache/CRUD added in Tasks 2 and 3)
+# SkillManager
 # ---------------------------------------------------------------------------
 
 
 class SkillManager:
-    """Filesystem-based skill discovery, cache management, and CRUD.
+    """Filesystem-based skill discovery and cache management.
 
     Replaces both the former ``SkillManager`` (DB-backed) and
     ``LocalSkillManager``.  Skills are identified by folder name
@@ -389,10 +332,6 @@ class SkillManager:
       person's internal toolkit (``core.internal_toolkit``), scanned just before them and
       read-only here (the toolkit is changed in its own repository)
     - **plugin** — installed via plugins (``~/.swarm-ai/plugin-skills/``)
-
-    This placeholder exposes only ``__init__``.  The ``scan_all``,
-    ``get_cache``, ``invalidate_cache``, and CRUD methods will be added
-    in Tasks 2.1 and 3.1.
     """
 
     def __init__(
@@ -452,7 +391,7 @@ class SkillManager:
         # wires the real SwarmWS root at startup (see the module singleton).
         self.workspace_root = workspace_root
 
-        # Cache state — populated by scan_all(), invalidated on CRUD ops.
+        # Cache state — populated by scan_all(), invalidated by invalidate_cache().
         # The lock serialises cache rebuilds so concurrent invalidations
         # don't race.  Readers see either the old or new dict (atomic
         # reference swap), never a partial state.
@@ -480,12 +419,6 @@ class SkillManager:
                              if p.is_dir() and is_internal_skill(p.name)) if root.is_dir() else frozenset()
         except OSError:
             return frozenset()
-
-    def _is_toolkit_skill(self, path: Path) -> bool:
-        try:
-            return path.resolve().is_relative_to(self.toolkit_skills_path.resolve())
-        except (OSError, ValueError):
-            return False
 
     # ------------------------------------------------------------------
     # Scan / cache (Task 2)
@@ -1008,298 +941,6 @@ class SkillManager:
         This is synchronous — it only flips the flag.
         """
         self._cache_valid = False
-
-    # ------------------------------------------------------------------
-    # CRUD (Task 3)
-    # ------------------------------------------------------------------
-
-    async def get_skill(self, folder_name: str) -> SkillInfo | None:
-        """Look up a single skill by folder name, loading content from disk.
-
-        Returns ``None`` if the skill is not found in any tier.  When
-        found, re-reads the SKILL.md with ``load_content=True`` so the
-        caller gets the full markdown body.
-
-        Args:
-            folder_name: Kebab-case skill directory name.
-
-        Returns:
-            ``SkillInfo`` with content populated, or ``None``.
-        """
-        cache = await self.get_cache()
-        cached = cache.get(folder_name)
-        if cached is None:
-            return None
-
-        # Re-read from disk with content loaded
-        skill_md = cached.path / "SKILL.md"
-        try:
-            return parse_skill_md(
-                path=skill_md,
-                folder_name=cached.folder_name,
-                source_tier=cached.source_tier,
-                load_content=True,
-            )
-        except (FileNotFoundError, SkillParseError, PermissionError) as exc:
-            logger.warning(
-                "Failed to load content for skill '%s': %s",
-                folder_name,
-                exc,
-            )
-            return None
-
-    async def create_skill(
-        self,
-        folder_name: str,
-        name: str,
-        description: str,
-        content: str,
-    ) -> SkillInfo:
-        """Create a new user skill in ``~/.swarm-ai/skills/``.
-
-        Validates the folder name, checks for name collisions across all
-        tiers, writes the SKILL.md file, and invalidates the cache.
-
-        Args:
-            folder_name: Kebab-case directory name for the new skill.
-            name: Human-readable skill name.
-            description: Short description.
-            content: Markdown body for the SKILL.md.
-
-        Returns:
-            The newly created ``SkillInfo`` with content populated.
-
-        Raises:
-            HTTPException(409): If the folder name collides with an
-                existing skill in any tier.
-            HTTPException(400): If the folder name is invalid or path
-                traversal is detected.
-        """
-        # Validate folder name format
-        try:
-            validate_folder_name(folder_name)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        # Path containment check
-        target_dir = (self.user_skills_path / folder_name).resolve()
-        user_resolved = self.user_skills_path.resolve()
-        if not str(target_dir).startswith(str(user_resolved) + "/") and target_dir != user_resolved:
-            logger.warning(
-                "Path traversal attempt detected: %s escapes %s",
-                target_dir,
-                user_resolved,
-            )
-            raise HTTPException(
-                status_code=400, detail="Invalid path: traversal detected"
-            )
-
-        # Check for name collisions across ALL tiers
-        cache = await self.get_cache()
-        if folder_name in cache:
-            existing = cache[folder_name]
-            if existing.source_tier == "built-in":
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Name '{folder_name}' is reserved by a built-in skill",
-                )
-            raise HTTPException(
-                status_code=409,
-                detail=f"Skill '{folder_name}' already exists",
-            )
-
-        # Create directory and write SKILL.md
-        skill_dir = self.user_skills_path / folder_name
-        skill_dir.mkdir(parents=True, exist_ok=False)
-
-        skill_md_path = skill_dir / "SKILL.md"
-        # Fresh skill: no prior frontmatter to preserve — a 3-key meta.
-        md_content = format_skill_md(
-            meta={
-                "name": name,
-                "description": description,
-                "version": "1.0.0",
-            },
-            content=content,
-        )
-        skill_md_path.write_text(md_content, encoding="utf-8")
-
-        self.invalidate_cache()
-
-        # Return the newly created skill with content loaded
-        return parse_skill_md(
-            path=skill_md_path,
-            folder_name=folder_name,
-            source_tier="user",
-            load_content=True,
-        )
-
-    async def update_skill(
-        self,
-        folder_name: str,
-        name: str | None = None,
-        description: str | None = None,
-        content: str | None = None,
-    ) -> SkillInfo:
-        """Update an existing user skill's SKILL.md.
-
-        Only user-tier skills can be updated.  Non-``None`` fields
-        override the current values; ``None`` fields are left unchanged.
-
-        Args:
-            folder_name: Kebab-case directory name of the skill.
-            name: New name, or ``None`` to keep current.
-            description: New description, or ``None`` to keep current.
-            content: New markdown body, or ``None`` to keep current.
-
-        Returns:
-            The updated ``SkillInfo`` with content populated.
-
-        Raises:
-            HTTPException(404): If the skill does not exist.
-            HTTPException(403): If the skill is built-in or plugin.
-            HTTPException(400): If path traversal is detected.
-        """
-        cache = await self.get_cache()
-        cached = cache.get(folder_name)
-
-        if cached is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Skill '{folder_name}' not found",
-            )
-
-        if cached.source_tier == "built-in":
-            raise HTTPException(
-                status_code=403,
-                detail="Built-in skills are read-only",
-            )
-
-        if cached.source_tier == "plugin":
-            raise HTTPException(
-                status_code=403,
-                detail="Plugin skills are managed by the plugin system",
-            )
-
-        if self._is_toolkit_skill(cached.path):
-            raise HTTPException(
-                status_code=403,
-                detail="Skills of the internal toolkit are changed in the toolkit itself",
-            )
-
-        # Path containment check
-        skill_md_path = (cached.path / "SKILL.md").resolve()
-        user_resolved = self.user_skills_path.resolve()
-        if not str(skill_md_path).startswith(str(user_resolved) + "/"):
-            logger.warning(
-                "Path traversal attempt detected: %s escapes %s",
-                skill_md_path,
-                user_resolved,
-            )
-            raise HTTPException(
-                status_code=400, detail="Invalid path: traversal detected"
-            )
-
-        # Read current SKILL.md — parse_frontmatter returns the FULL meta dict
-        # so every existing key survives the write-back (tier, platform,
-        # disable-model-invocation, project_scope, trigger, …). Reading via
-        # parse_skill_md alone would only recover the curated SkillInfo view
-        # and silently drop the rest (run_3467799d).
-        raw_meta, raw_body = parse_frontmatter(cached.path / "SKILL.md")
-        merged_meta = dict(raw_meta)
-
-        # Override ONLY the three user-editable fields, in place (preserving
-        # each key's original position; format_skill_md re-lowercases name).
-        if name is not None:
-            merged_meta["name"] = name
-        if description is not None:
-            merged_meta["description"] = description
-        # version is not user-editable here; keep whatever the file had.
-
-        # Self-heal required keys if the on-disk file omitted them, mirroring
-        # the fallbacks parse_skill_md used to materialize. Without this, the
-        # raw parse_frontmatter path would write a name/description/version-less
-        # file back — which fails scripts/lint_skills.py (name + description are
-        # CI-required). setdefault preserves any present value + key order.
-        merged_meta.setdefault("name", folder_name)
-        merged_meta.setdefault("description", f"Skill: {folder_name}")
-        merged_meta.setdefault("version", "1.0.0")
-
-        merged_content = content if content is not None else raw_body
-
-        md_text = format_skill_md(
-            meta=merged_meta,
-            content=merged_content,
-        )
-        (cached.path / "SKILL.md").write_text(md_text, encoding="utf-8")
-
-        self.invalidate_cache()
-
-        # Return updated skill with content loaded
-        return parse_skill_md(
-            path=cached.path / "SKILL.md",
-            folder_name=folder_name,
-            source_tier="user",
-            load_content=True,
-        )
-
-    async def delete_skill(self, folder_name: str) -> None:
-        """Delete a user skill directory.
-
-        Only user-tier skills can be deleted.  The resolved path is
-        verified to stay within ``user_skills_path`` before removal.
-
-        Args:
-            folder_name: Kebab-case directory name of the skill.
-
-        Raises:
-            HTTPException(404): If the skill does not exist.
-            HTTPException(403): If the skill is built-in or plugin.
-            HTTPException(400): If path traversal is detected.
-        """
-        cache = await self.get_cache()
-        cached = cache.get(folder_name)
-
-        if cached is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Skill '{folder_name}' not found",
-            )
-
-        if cached.source_tier == "built-in":
-            raise HTTPException(
-                status_code=403,
-                detail="Built-in skills are read-only",
-            )
-
-        if cached.source_tier == "plugin":
-            raise HTTPException(
-                status_code=403,
-                detail="Plugin skills must be uninstalled via the plugin system",
-            )
-
-        if self._is_toolkit_skill(cached.path):
-            raise HTTPException(
-                status_code=403,
-                detail="Skills of the internal toolkit are removed from the toolkit itself",
-            )
-
-        # Path containment check — resolve to canonical form
-        target_dir = cached.path.resolve()
-        user_resolved = self.user_skills_path.resolve()
-        if not str(target_dir).startswith(str(user_resolved) + "/"):
-            logger.warning(
-                "Path traversal attempt detected on delete: %s escapes %s",
-                target_dir,
-                user_resolved,
-            )
-            raise HTTPException(
-                status_code=400, detail="Invalid path: traversal detected"
-            )
-
-        shutil.rmtree(target_dir)
-        self.invalidate_cache()
-
 
 # Global singleton — importable as ``from core.skill_manager import skill_manager``
 skill_manager = SkillManager()

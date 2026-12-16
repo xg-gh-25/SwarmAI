@@ -2,7 +2,7 @@
 
 **Feature: workspace-refactor, Property 3: Default workspace assignment**
 
-Uses Hypothesis to verify that when a ToDo or Task is created without
+Uses Hypothesis to verify that when a ToDo is created without
 specifying a workspace_id, it gets assigned the SwarmWS default workspace ID.
 
 **Validates: Requirements 1.3, 1.4**
@@ -12,13 +12,9 @@ from hypothesis import given, strategies as st
 
 from database import db
 from core.todo_manager import todo_manager
-from core.task_manager import task_manager
 from schemas.todo import ToDoCreate, ToDoSourceType, Priority
 from tests.helpers import ensure_default_workspace
 from tests.helpers import PROPERTY_SETTINGS
-
-
-
 
 
 # Strategies for generating ToDo creation data
@@ -93,52 +89,3 @@ class TestToDoDefaultWorkspaceAssignment:
         assert stored["workspace_id"] == default_ws_id
 
 
-class TestTaskDefaultWorkspaceAssignment:
-    """Property 3: Default workspace assignment for Tasks.
-
-    *For any* Task created without a workspace_id, the system SHALL assign
-    it to SwarmWS by default.
-
-    **Validates: Requirements 1.4**
-    """
-
-    @given(
-        title=todo_title_strategy,
-        priority=st.sampled_from(["high", "medium", "low", "none"]),
-    )
-    @PROPERTY_SETTINGS
-    @pytest.mark.asyncio
-    async def test_task_without_workspace_gets_default(
-        self,
-        title: str,
-        priority: str,
-    ):
-        """A Task created without workspace_id gets SwarmWS.id assigned.
-
-        **Validates: Requirements 1.4**
-        """
-        default_ws_id = await ensure_default_workspace()
-
-        # Create task without workspace_id (triggers default assignment)
-        task = await task_manager.create_task(
-            agent_id="default",
-            message=title,
-            workspace_id=None,  # None triggers default
-            priority=priority,
-        )
-
-        # Property: workspace_id must equal the default workspace ID
-        assert task["workspace_id"] == default_ws_id, (
-            f"Expected workspace_id={default_ws_id}, got {task['workspace_id']}"
-        )
-
-        # Verify it's persisted correctly in the database
-        stored = await db.tasks.get(task["id"])
-        assert stored is not None
-        assert stored["workspace_id"] == default_ws_id
-
-        # Cleanup: cancel the task if it's running to avoid background task leaks
-        try:
-            await task_manager.cancel_task(task["id"])
-        except Exception:
-            pass

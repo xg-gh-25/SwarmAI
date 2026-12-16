@@ -4,12 +4,11 @@ Replaces the DB-backed CRUD schemas with models for the two-layer
 file-based MCP configuration system.
 
 - ``CatalogUpdateRequest``   — PATCH catalog entry (enabled/env toggle)
-- ``DevCreateRequest``       — POST new dev MCP entry
 - ``DevUpdateRequest``       — PUT existing dev entry (partial)
 - ``ConfigEntryResponse``    — Unified response for any Config_Entry
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from typing import Literal, Any
 
 
@@ -22,17 +21,6 @@ class CatalogUpdateRequest(BaseModel):
     """
     enabled: bool | None = None
     env: dict[str, str] | None = None
-
-
-class DevCreateRequest(BaseModel):
-    """POST /mcp/dev — create a new dev MCP entry."""
-    id: str = Field(..., min_length=1)
-    name: str = Field(..., min_length=1)
-    connection_type: Literal["stdio", "sse", "http"]
-    config: dict[str, Any]
-    description: str | None = None
-    enabled: bool = True
-    rejected_tools: list[str] | None = None
 
 
 class DevUpdateRequest(BaseModel):

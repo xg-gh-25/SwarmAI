@@ -18,14 +18,11 @@ from typing import Optional
 from uuid import uuid4
 
 from database import db
-from core.agent_defaults import resolve_default_model
 from schemas.todo import (
     ToDoCreate,
     ToDoUpdate,
     ToDoResponse,
     ToDoStatus,
-    ToDoConvertToTaskRequest,
-    Priority,
     validate_linked_context,
 )
 
@@ -438,71 +435,6 @@ class ToDoManager:
         # Increment todo_version for context cache invalidation (Req 34.2)
 
         return True
-
-    async def convert_to_task(
-        self,
-        todo_id: str,
-        task_data: ToDoConvertToTaskRequest,
-    ) -> Optional[dict]:
-        """Convert a ToDo to a Task.
-
-        This creates a new Task linked to the ToDo and updates the ToDo
-        status to 'handled' with the task_id reference.
-
-        Args:
-            todo_id: The ID of the ToDo to convert.
-            task_data: ToDoConvertToTaskRequest with task configuration.
-
-        Returns:
-            The created Task dict if successful, None if ToDo not found.
-
-        Validates: Requirements 4.7, 4.8, 5.6, 6.6
-        """
-        todo = await db.todos.get(todo_id)
-        if not todo:
-            return None
-
-        # Get agent config — file-based for default agent, DB for custom agents
-        from core.agent_defaults import build_agent_config
-        agent_config = await build_agent_config(task_data.agent_id)
-        if not agent_config:
-            raise ValueError(f"Agent {task_data.agent_id} not found")
-
-        # Create task with ToDo data
-        now = datetime.now(timezone.utc).isoformat()
-        task_id = f"task_{uuid4().hex[:12]}"
-
-        task = {
-            "id": task_id,
-            "agent_id": task_data.agent_id,
-            "workspace_id": todo["workspace_id"],
-            "session_id": None,
-            "status": "draft",  # New tasks start as draft
-            "title": task_data.title or todo["title"],
-            "description": task_data.description or todo.get("description"),
-            "priority": (task_data.priority.value if task_data.priority else todo.get("priority", Priority.NONE.value)),
-            "source_todo_id": todo_id,
-            "blocked_reason": None,
-            "model": agent_config.get("model") or resolve_default_model(),
-            "created_at": now,
-            "started_at": None,
-            "completed_at": None,
-            "error": None,
-            "work_dir": None,
-        }
-
-        # Store task
-        await db.tasks.put(task)
-
-        # Update ToDo: set status to handled and link to task
-        # Validates: Requirements 4.7, 4.8
-        await db.todos.update(todo_id, {
-            "status": ToDoStatus.HANDLED.value,
-            "task_id": task_id,
-        })
-
-        logger.info(f"Converted ToDo {todo_id} to Task {task_id}")
-        return task
 
     async def check_overdue(self) -> int:
         """Background job to check and update overdue ToDos.

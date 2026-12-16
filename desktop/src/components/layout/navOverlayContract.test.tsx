@@ -14,7 +14,6 @@
  *   spout       the spout points at the item that opened it
  *   selected    the item shows selected while its overlay is open
  *   toggle      a second click closes the overlay
- *   modalFirst  clicking an item closes an open small modal first
  *   refetch     a second open within the cache window sends no new request
  *   prefetch    hovering the item fetches the overlay's data before the click
  *
@@ -177,15 +176,6 @@ async function checkItem(it: Item, fail: (check: string) => void) {
     act(() => { probe!.overlay.closeOverlay(); });
     await settle(EXIT);
   }
-
-  // modalFirst: an open small modal closes when a nav item is clicked
-  act(() => { probe!.layout.openModal('workspace-settings'); });
-  await settle();
-  fireEvent.click(el());
-  await settle(20);
-  if (probe!.layout.activeModal != null) fail('modalFirst');
-  act(() => { probe!.layout.closeModal(); probe!.overlay.closeOverlay(); });
-  await settle(EXIT);
 }
 
 beforeAll(async () => {

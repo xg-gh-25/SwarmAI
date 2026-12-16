@@ -4,15 +4,15 @@
 What is tested:
 - ``looks_like_text``: UTF-8 text (incl. a multi-byte char cut at the sniff edge) is
   text; a NUL byte or invalid UTF-8 is not.
-- ``PUT /api/workspace/file`` and ``PUT /api/workspace/{agent}/write`` refuse (409)
-  to overwrite a file on disk that is not text — the file's bytes stay exactly as
-  they were; text files and new files still write.
+- ``PUT /api/workspace/file`` refuses (409) to overwrite a file on disk that is not
+  text — the file's bytes stay exactly as they were; text files and new files still
+  write.
 - ``GET /api/workspace/file?text_only=1`` on a binary returns 415 ``binary`` (no
   base64 body); without the flag the old base64 fallback stays, now marked readonly;
   a text file is unaffected by the flag.
 
-Methodology: FastAPI TestClient against a tmp workspace (the workspace path lookups
-of both routers monkeypatched); no user data is touched.
+Methodology: FastAPI TestClient against a tmp workspace (the router's workspace path
+lookup monkeypatched); no user data is touched.
 """
 from pathlib import Path
 
@@ -60,14 +60,6 @@ def test_put_refuses_to_overwrite_a_binary(client: TestClient, tmp_ws: Path):
     f.write_bytes(BINARY)
     resp = client.put("/api/workspace/file", params={"path": "model.safetensors"},
                       json={"content": "AAECAwQF"})
-    assert resp.status_code == 409
-    assert f.read_bytes() == BINARY
-
-
-def test_agent_write_refuses_to_overwrite_a_binary(client: TestClient, tmp_ws: Path):
-    f = tmp_ws / "data.parquet"
-    f.write_bytes(BINARY)
-    resp = client.put("/api/workspace/agent1/write", json={"path": "data.parquet", "content": "x"})
     assert resp.status_code == 409
     assert f.read_bytes() == BINARY
 

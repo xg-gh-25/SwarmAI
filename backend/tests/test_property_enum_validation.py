@@ -3,7 +3,7 @@
 **Feature: workspace-refactor, Property 6: Entity enum field validation**
 
 Uses Hypothesis to verify that all enum values are valid for status, source_type,
-priority, and other enum fields across preserved entity schemas (ToDo, Task,
+priority, and other enum fields across preserved entity schemas (ToDo,
 ChatThread). Operating Loop entity tests (PlanItem, Communication, Artifact,
 Reflection) were removed as part of the operating-loop-cleanup spec.
 
@@ -16,15 +16,9 @@ from pydantic import ValidationError
 # --- ToDo enums ---
 from schemas.todo import ToDoStatus, ToDoSourceType, Priority, ToDoCreate, ToDoUpdate
 
-# --- Task enums ---
-from schemas.task import TaskStatus
-
 # --- ChatThread enums ---
 from schemas.chat_thread import ChatMode, MessageRole, SummaryType, ChatThreadCreate, ChatMessageCreate
 from tests.helpers import PROPERTY_SETTINGS
-
-
-
 
 
 # Strategy for generating strings that are NOT valid enum values
@@ -153,35 +147,6 @@ class TestToDoEnumValidation:
         """
         actual = {p.value for p in Priority}
         assert actual == self.EXPECTED_PRIORITIES
-
-
-class TestTaskEnumValidation:
-    """Property 6: Task enum field validation.
-
-    *For any* Task, the `status` field SHALL be one of: draft, wip, blocked,
-    completed, cancelled.
-
-    **Validates: Requirements 5.2, 5.3**
-    """
-
-    EXPECTED_TASK_STATUSES = {"draft", "wip", "blocked", "completed", "cancelled"}
-
-    @given(status=st.sampled_from(list(TaskStatus)))
-    @PROPERTY_SETTINGS
-    def test_all_task_status_values_are_valid(self, status: TaskStatus):
-        """Every TaskStatus enum member has a value in the expected set.
-
-        **Validates: Requirements 5.2**
-        """
-        assert status.value in self.EXPECTED_TASK_STATUSES
-
-    def test_task_status_enum_completeness(self):
-        """TaskStatus enum has exactly the expected members.
-
-        **Validates: Requirements 5.2**
-        """
-        actual = {s.value for s in TaskStatus}
-        assert actual == self.EXPECTED_TASK_STATUSES
 
 
 class TestChatThreadEnumValidation:

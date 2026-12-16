@@ -1,26 +1,5 @@
 import api from './api';
-import type { Agent, AgentCreateRequest, AgentUpdateRequest } from '../types';
-
-// Convert camelCase to snake_case for API requests
-const toSnakeCase = (data: AgentCreateRequest | AgentUpdateRequest) => {
-  const result: Record<string, unknown> = {};
-  if (data.name !== undefined) result.name = data.name;
-  if (data.description !== undefined) result.description = data.description;
-  if (data.model !== undefined) result.model = data.model;
-  if (data.permissionMode !== undefined) result.permission_mode = data.permissionMode;
-  if (data.systemPrompt !== undefined) result.system_prompt = data.systemPrompt;
-  if (data.pluginIds !== undefined) result.plugin_ids = data.pluginIds;
-  if (data.allowedSkills !== undefined) result.allowed_skills = data.allowedSkills;
-  if (data.allowAllSkills !== undefined) result.allow_all_skills = data.allowAllSkills;
-  if (data.mcpIds !== undefined) result.mcp_ids = data.mcpIds;
-  if (data.allowedTools !== undefined) result.allowed_tools = data.allowedTools;
-  if (data.enableBashTool !== undefined) result.enable_bash_tool = data.enableBashTool;
-  if (data.enableFileTools !== undefined) result.enable_file_tools = data.enableFileTools;
-  if (data.enableWebTools !== undefined) result.enable_web_tools = data.enableWebTools;
-  if (data.globalUserMode !== undefined) result.global_user_mode = data.globalUserMode;
-  if (data.enableHumanApproval !== undefined) result.enable_human_approval = data.enableHumanApproval;
-  return result;
-};
+import type { Agent } from '../types';
 
 // Convert snake_case response to camelCase
 const toCamelCase = (data: Record<string, unknown>): Agent => {
@@ -57,12 +36,6 @@ export const agentsService = {
   async list(): Promise<Agent[]> {
     const response = await api.get<Record<string, unknown>[]>('/agents');
     return response.data.map(toCamelCase);
-  },
-
-  // Update agent
-  async update(id: string, data: AgentUpdateRequest): Promise<Agent> {
-    const response = await api.put<Record<string, unknown>>(`/agents/${id}`, toSnakeCase(data));
-    return toCamelCase(response.data);
   },
 
   // Get default agent

@@ -284,8 +284,6 @@ registerOverlay({
 // them here makes activeOverlay the SOLE fullscreen authority, unblocking M5's deletion of
 // the legacy trio. settingsTab stays LayoutContext state (the deep-link contract);
 // The Eval overlay shows its own header, so no dynamic title needed here.
-// (WorkspaceSettings + file-editor stay on activeModal — they are NOT fullscreen and carry
-// no legacy geometry.)
 
 registerOverlay({
   id: 'settings',

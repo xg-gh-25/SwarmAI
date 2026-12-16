@@ -180,10 +180,9 @@ async def build_agent_config(agent_id: str) -> dict | None:
     if _ctb is not None:
         config["context_token_budget"] = _ctb
 
-    # Overlay user-customizable fields from the DB marker row.
-    # Fields like description, system_prompt, allowed_skills, etc. can be
-    # updated via PUT /api/agents/default and are stored in the DB marker.
-    # The DB values take precedence over the static default-agent.json.
+    # Overlay user-customizable fields from the DB marker row: an older version's
+    # PUT /api/agents/default stored fields like description, allowed_skills there,
+    # and they still take precedence over the static default-agent.json.
     db_marker = await db.agents.get(DEFAULT_AGENT_ID)
     if db_marker:
         _DB_OVERLAY_FIELDS = (

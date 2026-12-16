@@ -27,7 +27,6 @@ from schemas.todo import (
     ToDoUpdate,
     ToDoResponse,
     ToDoStatus,
-    ToDoConvertToTaskRequest,
 )
 from core.todo_manager import todo_manager
 from database import db  # Still needed for session metadata update in bind-session
@@ -119,32 +118,6 @@ async def list_todo_history(
     return {"todos": merged[:limit], "count": len(merged)}
 
 
-@router.get("/history/stats")
-async def get_todo_history_stats(include_archive: bool = Query(True)):
-    """The 5 History aggregations over DB + archive (pure todo_stats helper)."""
-    import asyncio
-    from core.todo_stats import compute_history_stats
-    db_rows = await db.todos.list_history(limit=5000)
-    archive_rows = (
-        await executors.run_nav(_load_archive_rows) if include_archive else []
-    )
-    seen = {r["id"] for r in db_rows if r.get("id")}
-    merged = list(db_rows) + [r for r in archive_rows if r.get("id") not in seen]
-    return compute_history_stats(merged)
-
-
-@router.get("/{todo_id}", response_model=ToDoResponse)
-async def get_todo(todo_id: str):
-    """Get a specific ToDo by ID.
-
-    Requirement 6.3: GET /api/todos/{id} to retrieve a specific ToDo.
-    """
-    todo = await todo_manager.get(todo_id)
-    if not todo:
-        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
-    return todo
-
-
 @router.put("/{todo_id}", response_model=ToDoResponse)
 async def update_todo(todo_id: str, data: ToDoUpdate):
     """Update an existing ToDo.
@@ -189,24 +162,6 @@ async def delete_todo(todo_id: str):
     return {"status": "deleted", "todo_id": todo_id}
 
 
-@router.post("/{todo_id}/convert-to-task")
-async def convert_todo_to_task(todo_id: str, data: ToDoConvertToTaskRequest):
-    """Convert a ToDo to a Task.
-
-    Creates a new Task linked to the ToDo and updates the ToDo status
-    to 'handled' with the task_id reference.
-
-    Requirement 6.6: POST /api/todos/{id}/convert-to-task.
-    """
-    try:
-        task = await todo_manager.convert_to_task(todo_id, data)
-        if not task:
-            raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
-        return task
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
 # ---------------------------------------------------------------------------
 # Lifecycle quick-actions (frontend buttons)
 # ---------------------------------------------------------------------------
@@ -241,73 +196,6 @@ async def mark_todo_cancelled(todo_id: str, request: Request):
     if transitioned is None:
         raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
     return {"status": "cancelled", "todo_id": todo_id}
-
-
-class ReviewTodoRequest(BaseModel):
-    """Request body for reviewing a completed-awaiting-review todo."""
-    action: str  # "confirm" | "reject"
-
-
-@router.post("/{todo_id}/review")
-async def review_todo(todo_id: str, request: ReviewTodoRequest):
-    """Human review of a ③ Completed todo (run_d28de5fd).
-
-    - confirm → review_state='confirmed', review_kind='manual', reviewed_at=now,
-      status='handled' (the ONLY point status flips to handled — locked invariant).
-    - reject  → close the original (review_state='rejected', reviewed_at=now,
-      status='cancelled') AND create a NEW pending todo pre-filled from it, so the
-      History keeps the honest rejected record while the work re-enters ① To Do.
-    """
-    if request.action not in ("confirm", "reject"):
-        raise HTTPException(status_code=400, detail="action must be 'confirm' or 'reject'")
-
-    todo = await todo_manager.get(todo_id)
-    if not todo:
-        raise HTTPException(status_code=404, detail=f"ToDo {todo_id} not found")
-
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
-
-    if request.action == "confirm":
-        await db.todos.update(todo_id, {
-            "review_state": "confirmed",
-            "review_kind": "manual",
-            "reviewed_at": now,
-            "status": "handled",
-            "updated_at": now,
-        })
-        return {"action": "confirm", "todo_id": todo_id, "status": "handled"}
-
-    # reject: close original + spawn a fresh pending todo. A model-written
-    # (ai_detected) copy passes the create gate again: checked BEFORE the original is
-    # closed, so a refusal leaves it as it was, not cancelled with nothing in its place
-    # (the copy itself is made after, or the title dedup would return the original).
-    copy = ToDoCreate(
-        workspace_id=todo.workspace_id,
-        title=todo.title,
-        description=todo.description,
-        source=todo.source,
-        source_type=todo.source_type,
-        priority=todo.priority,
-    )
-    try:
-        if copy.source_type.value == "ai_detected":
-            todo_manager.gate_ai_detected(copy)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    await db.todos.update(todo_id, {
-        "review_state": "rejected",
-        "review_kind": "manual",
-        "reviewed_at": now,
-        "status": "cancelled",
-        "updated_at": now,
-    })
-    new_todo = await todo_manager.create(copy)
-    return {
-        "action": "reject",
-        "todo_id": todo_id,
-        "status": "cancelled",
-        "new_todo_id": new_todo.id,
-    }
 
 
 class DispatchTodoRequest(BaseModel):

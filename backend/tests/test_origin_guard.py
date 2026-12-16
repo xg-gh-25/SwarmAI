@@ -98,7 +98,7 @@ def test_route_table_is_not_empty():
     """The parametrized tests below would be vacuous over an empty table."""
     assert len(UNSAFE_ROUTES) > 100
     assert {m for m, _ in UNSAFE_ROUTES} >= {"POST", "PUT", "PATCH", "DELETE"}
-    assert ("POST", "/api/tasks") in UNSAFE_ROUTES
+    assert ("POST", "/api/todos") in UNSAFE_ROUTES
     assert ("POST", "/api/chat/stream") in UNSAFE_ROUTES
 
 
@@ -132,7 +132,7 @@ def test_no_origin_and_app_origins_pass_every_unsafe_route(monkeypatch, method, 
 def test_safe_methods_pass_and_preflight_gets_cors_headers(mode):
     c = _client()
     for method in ("GET", "HEAD"):
-        r = c.request(method, "/api/tasks", headers={"Origin": "https://evil.example"})
+        r = c.request(method, "/api/todos", headers={"Origin": "https://evil.example"})
         assert not _refused_by_guard(r)
         if mode == "local":
             assert r.status_code == 200
@@ -154,7 +154,7 @@ def test_daemon_and_content_origins_refused_locally(monkeypatch):
     c = _client()
     for origin in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}",
                    f"http://127.0.0.1:{PORT + 1}", f"http://localhost:{PORT + 1}"):
-        r = c.post("/api/tasks", headers={"Origin": origin}, json={"message": "x"})
+        r = c.post("/api/todos", headers={"Origin": origin}, json={"message": "x"})
         assert _refused_by_guard(r), (origin, r.status_code)
 
 
@@ -165,14 +165,14 @@ def test_hive_own_host_origin_passes_only_in_hive_mode(monkeypatch):
     monkeypatch.setenv("SWARMAI_MODE", "hive")
     c = _client()
     host = "d1234abcd.cloudfront.net"
-    r = c.post("/api/tasks", headers={"Host": host, "Origin": f"https://{host}"}, json={})
+    r = c.post("/api/todos", headers={"Host": host, "Origin": f"https://{host}"}, json={})
     assert not _refused_by_guard(r), r.status_code
     for origin in ("https://evil.example", f"https://{host}.evil.example", "null",
                    f"https://evil.{host}"):
-        r = c.post("/api/tasks", headers={"Host": host, "Origin": origin}, json={})
+        r = c.post("/api/todos", headers={"Host": host, "Origin": origin}, json={})
         assert _refused_by_guard(r), (origin, r.status_code)
     monkeypatch.delenv("SWARMAI_MODE")
-    r = c.post("/api/tasks", headers={"Origin": BASE}, json={})
+    r = c.post("/api/todos", headers={"Origin": BASE}, json={})
     assert _refused_by_guard(r), r.status_code
 
 

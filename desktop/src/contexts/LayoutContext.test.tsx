@@ -64,30 +64,11 @@ describe('LayoutContext — workspace scope', () => {
   });
 });
 
-describe('LayoutContext — modal management', () => {
-  it('opens and closes the active modal', () => {
-    const { result } = renderHook(() => useLayout(), { wrapper });
-    expect(result.current.activeModal).toBeNull();
-
-    act(() => result.current.openModal('settings'));
-    expect(result.current.activeModal).toBe('settings');
-
-    act(() => result.current.closeModal());
-    expect(result.current.activeModal).toBeNull();
-  });
-});
-
-describe('LayoutContext — settings deep-link + workspace-settings id', () => {
+describe('LayoutContext — settings deep-link', () => {
   it('stores the settings-tab deep-link target', () => {
     const { result } = renderHook(() => useLayout(), { wrapper });
     expect(result.current.settingsTab).toBeUndefined();
     act(() => result.current.setSettingsTab('skills'));
     expect(result.current.settingsTab).toBe('skills');
-  });
-
-  it('stores the workspace-settings id', () => {
-    const { result } = renderHook(() => useLayout(), { wrapper });
-    act(() => result.current.setWorkspaceSettingsId('ws-42'));
-    expect(result.current.workspaceSettingsId).toBe('ws-42');
   });
 });
