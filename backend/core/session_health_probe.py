@@ -54,7 +54,18 @@ RUNAWAY_CHILD_CPU_S = 1800.0
 # REASON field), never a standalone failure. Both were false-positive markers that
 # flagged the daemon self-healing itself as "unrecovered failures". The recovery
 # vocab below (force_unstick / recovery_checkpoint_armed) absolves them.
-_FAILURE_MARKERS = ("streaming_timeout", "SIGKILL", "dumb-spawn-kill", "output_liveness_timeout")
+#
+# Matched as whole EVENT NAMES, never as substrings: "streaming_timeout" also sits
+# inside routine lines (``streaming_timeout_spared``, ``_skip``, ``_circuit_break``,
+# a recovery's ``trigger=streaming_timeout``, ``_check_streaming_timeout`` in a
+# traceback) and "SIGKILL" inside the INFO ``graceful_close_fallback ... — SIGKILL``
+# of every ordinary close, so a bare substring reported healthy behaviour as failure.
+# A SIGKILL counts on an ERROR line, or where nothing of ours sent it
+# (``classify_failure``'s warning).
+_FAILURE_RE = re.compile(
+    r"(?<![=\w])(?:streaming_timeout|output_liveness_timeout)(?![\w])"
+    r"|\bERROR\b.*\bSIGKILL\b"
+    r"|classify_failure: SIGKILL with no kill of ours")
 # Recovery markers (M2): specific, low-false-positive SELF-HEAL EVENTS — never a
 # bare generic transition. Two self-heal paths are absolved:
 #   • streaming_timeout → Retry N/N ... --resume  (retry path)
@@ -167,7 +178,7 @@ def scan_unrecovered_events(log_text: str) -> list[str]:
     lines = log_text.splitlines()
     unrecovered: list[str] = []
     for i, line in enumerate(lines):
-        if not any(m in line for m in _FAILURE_MARKERS):
+        if not _FAILURE_RE.search(line):
             continue
         # Recovery must appear WITHIN a bounded window after the failure (M2) —
         # an unrelated later session's Retry must not absolve this failure.

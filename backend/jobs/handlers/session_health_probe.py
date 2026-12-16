@@ -21,7 +21,6 @@ from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-_DAEMON_BASE = "http://127.0.0.1:18321"
 
 
 def _resolve_log_path() -> Path:
@@ -40,7 +39,9 @@ _LOG_TAIL_BYTES = 200_000  # ~last 200KB window
 
 
 def _http_json(path: str, timeout: float = 4.0) -> dict:
-    with urllib.request.urlopen(f"{_DAEMON_BASE}{path}", timeout=timeout) as r:
+    # this daemon's own port, read when the probe runs (8000 on dev, 18321 installed)
+    from core.daemon_api import resolve_port
+    with urllib.request.urlopen(f"http://127.0.0.1:{resolve_port()}{path}", timeout=timeout) as r:
         import json
         return json.loads(r.read().decode("utf-8"))
 

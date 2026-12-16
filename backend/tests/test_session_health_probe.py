@@ -69,11 +69,27 @@ def test_recovered_failure_is_not_flagged():
 
 def test_unrecovered_failure_is_flagged():
     # A GENUINE terminal failure with no recovery after → flagged. Uses
-    # streaming_timeout (a real _FAILURE_MARKERS entry) — NOT force_unstick,
+    # streaming_timeout (a real failure event, _FAILURE_RE) — NOT force_unstick,
     # which is a RECOVERY action, not a failure (run_67a391a4).
     log = "session_unit.streaming_timeout on session xyz45678\n...nothing after..."
     out = shp.scan_unrecovered_events(log)
     assert len(out) == 1 and "streaming_timeout" in out[0]
+
+
+def test_routine_lines_that_merely_contain_a_marker_are_not_failures():
+    """The markers are whole event names: a spared or skipped timeout, a recovery's
+    trigger field, a traceback frame and every ordinary close's "— SIGKILL" were
+    reported as unrecovered failures while they were bare substrings."""
+    log = "\n".join([
+        "WARNING - lifecycle_manager.streaming_timeout_spared session_id=abcd1234 stall=900s",
+        "INFO - lifecycle_manager.streaming_timeout_skip session_id=abcd1234",
+        "INFO - session_unit.recovery_checkpoint_armed session_id=abcd1234 trigger=streaming_timeout",
+        '  File "core/lifecycle_manager.py", line 9, in _check_streaming_timeout',
+        "INFO - session_unit.graceful_close_fallback session_id=abcd1234 pid=7 after_ms=3 reason=X — SIGKILL",
+    ])
+    assert shp.scan_unrecovered_events(log) == []
+    assert len(shp.scan_unrecovered_events(
+        "WARNING - classify_failure: SIGKILL with no kill of ours on record pid=7")) == 1
 
 
 # ── run_67a391a4: the daemon's OWN self-heal must NOT be flagged as a failure ──
@@ -81,7 +97,7 @@ def test_unrecovered_failure_is_flagged():
 # Root cause of the "FAILED: no_unrecovered_events" false-positive: the
 # waiting_input self-heal path (force_unstick_waiting_input → recovery_checkpoint_armed
 # → transition to=cold → force_kill_tree) was mis-classified as unrecovered failures,
-# because (1) force_unstick / stuck were in _FAILURE_MARKERS (they are RECOVERY
+# because (1) force_unstick / stuck were failure markers (they are RECOVERY
 # actions / a recovery reason-field substring, not failures) and (2) _RECOVERY_PATTERN
 # did not recognize the to=cold self-heal vocabulary (it only knew Retry/--resume).
 # These use the EXACT line shapes copied from the real backend-daemon.log 16:54 sequence.
@@ -236,7 +252,7 @@ def test_ac1_deployed_commit_mismatch_degraded():
 
 def test_ac1_unrecovered_event_degraded():
     r = shp.session_health_probe(**_healthy_kwargs(
-        log_reader=lambda: "SIGKILL session foo\n(no recovery after)"))
+        log_reader=lambda: "ERROR - SIGKILL session foo\n(no recovery after)"))
     assert r.red
     assert any(c.name == "no_unrecovered_events" and not c.ok for c in r.checks)
 
