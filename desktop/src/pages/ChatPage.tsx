@@ -11,9 +11,8 @@
  *
  * - JSX rendering and layout
  * - User interaction handlers (send, stop, answer, permission)
- * - Query hooks (agents, sessions, skills, plugins)
+ * - Query hooks (agents, sessions, skills)
  * - Tab management
- * - Plugin command routing
  *
  * @module ChatPage
  */
@@ -27,7 +26,6 @@ import { chatService } from '../services/chat';
 import { messageStoreRegistry } from '../stores/MessageStore';
 import { agentsService } from '../services/agents';
 import { skillsService } from '../services/skills';
-import { pluginsService } from '../services/plugins';
 import { workspaceService } from '../services/workspace';
 import { Spinner, ConfirmDialog, ErrorBoundary, CredentialBanner } from '../components/common';
 import { useSystemToasts } from '../hooks/useSystemToasts';
@@ -151,7 +149,6 @@ const OLDER_TURNS = 20;
  *  looped (set error → refetch → fail → set error), ~17k commits in 4 s. */
 const NO_AGENTS: Agent[] = [];
 const NO_SKILLS: Awaited<ReturnType<typeof skillsService.list>> = [];
-const NO_PLUGINS: Awaited<ReturnType<typeof pluginsService.listPlugins>> = [];
 const NO_SESSIONS: ChatSession[] = [];
 
 /** Convert a backend ChatMessage to the frontend Message shape. */
@@ -278,12 +275,6 @@ export default function ChatPage() {
   const { data: skills = NO_SKILLS } = useQuery({
     queryKey: ['skills'],
     queryFn: skillsService.list,
-    enabled: messagesReady,
-  });
-
-  const { data: plugins = NO_PLUGINS } = useQuery({
-    queryKey: ['plugins'],
-    queryFn: pluginsService.listPlugins,
     enabled: messagesReady,
   });
 
@@ -572,11 +563,10 @@ export default function ChatPage() {
       ? skills.filter((s) => selectedAgent.allowedSkills.includes(s.folderName))
       : [];
 
-  const agentPlugins = selectedAgent?.pluginIds
-    ? plugins.filter((p) => selectedAgent.pluginIds.includes(p.id))
-    : [];
-
-  const enableSkills = selectedAgent?.allowAllSkills || agentSkills.length > 0 || agentPlugins.length > 0;
+  // An agent given plugin IDs uses the plugin-tier skills
+  // (core.agent_defaults.expand_allowed_skills_with_plugins).
+  const enableSkills = selectedAgent?.allowAllSkills || agentSkills.length > 0
+    || (selectedAgent?.pluginIds?.length ?? 0) > 0;
   // Always enable MCP — the backend discovers MCP servers from
   // .claude/mcps/mcp-catalog.json and mcp-dev.json at session start.
   // load_mcp_config() safely returns empty dict when no servers are configured.
@@ -2445,111 +2435,6 @@ export default function ChatPage() {
     [selectedAgentId]
   );
 
-  // Handle plugin commands (Req 7.2 — memoized with useCallback)
-  const handlePluginCommand = useCallback(async (command: string): Promise<boolean> => {
-    const parts = command.trim().split(/\s+/);
-    if (parts[0] !== '/plugin') return false;
-
-    const subCommand = parts[1];
-    const args = parts.slice(2).join(' ');
-
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      role: 'user',
-      content: [{ type: 'text', text: command }],
-      timestamp: new Date().toISOString(),
-    };
-    // SINGLE-WRITER: route through the store so the keep-mounted TabView (which
-    // reads its own store, not the shared `messages`) displays plugin output.
-    insertOptimisticMessages(activeTabIdRef.current, [userMessage]);
-
-    const assistantMessageId = (Date.now() + 1).toString();
-    let responseText = '';
-
-    try {
-      switch (subCommand) {
-        case 'list': {
-          const pluginList = await pluginsService.listPlugins();
-          if (pluginList.length === 0) {
-            responseText = '📦 No plugins installed.\n\nUse `/plugin install {name}@{marketplace}` to install a plugin.';
-          } else {
-            responseText = '📦 **Installed Plugins:**\n\n| Name | Version | Source | Status |\n|------|---------|--------|--------|\n';
-            for (const plugin of pluginList) {
-              const statusIcon = plugin.status === 'installed' ? '✅' : plugin.status === 'disabled' ? '⏸️' : '❌';
-              responseText += `| ${plugin.name} | ${plugin.version} | ${plugin.marketplaceName || 'Unknown'} | ${statusIcon} ${plugin.status} |\n`;
-            }
-          }
-          break;
-        }
-        case 'install': {
-          if (!args) {
-            responseText = '❌ **Usage:** `/plugin install {name}@{marketplace}`\n\nExample: `/plugin install my-skill@official-marketplace`';
-          } else {
-            const atIndex = args.lastIndexOf('@');
-            if (atIndex === -1) {
-              responseText = '❌ **Invalid format.** Use: `/plugin install {name}@{marketplace}`';
-            } else {
-              const pluginName = args.substring(0, atIndex);
-              const marketplaceName = args.substring(atIndex + 1);
-              const marketplaces = await pluginsService.listMarketplaces();
-              const marketplace = marketplaces.find((m) => m.name.toLowerCase() === marketplaceName.toLowerCase());
-              if (!marketplace) {
-                responseText = `❌ **Marketplace not found:** "${marketplaceName}"\n\nAvailable marketplaces:\n${marketplaces.map((m) => `- ${m.name}`).join('\n') || 'No marketplaces configured.'}`;
-              } else {
-                const plugin = await pluginsService.installPlugin({ pluginName, marketplaceId: marketplace.id });
-                responseText = `✅ **Plugin installed successfully!**\n\n**${plugin.name}** v${plugin.version}\n\n`;
-                if (plugin.installedSkills.length > 0) responseText += `- Skills: ${plugin.installedSkills.join(', ')}\n`;
-                if (plugin.installedCommands.length > 0) responseText += `- Commands: ${plugin.installedCommands.join(', ')}\n`;
-                if (plugin.installedAgents.length > 0) responseText += `- Agents: ${plugin.installedAgents.join(', ')}\n`;
-                if (plugin.installedHooks.length > 0) responseText += `- Hooks: ${plugin.installedHooks.join(', ')}\n`;
-                if (plugin.installedMcpServers.length > 0) responseText += `- MCP Servers: ${plugin.installedMcpServers.join(', ')}\n`;
-              }
-            }
-          }
-          break;
-        }
-        case 'uninstall': {
-          if (!args) {
-            responseText = '❌ **Usage:** `/plugin uninstall {plugin-id}`\n\nUse `/plugin list` to see installed plugins.';
-          } else {
-            const result = await pluginsService.uninstallPlugin(args);
-            responseText = `✅ **Plugin uninstalled successfully!**\n\n`;
-            if (result.removedSkills.length > 0) responseText += `- Removed skills: ${result.removedSkills.join(', ')}\n`;
-            if (result.removedCommands.length > 0) responseText += `- Removed commands: ${result.removedCommands.join(', ')}\n`;
-            if (result.removedAgents.length > 0) responseText += `- Removed agents: ${result.removedAgents.join(', ')}\n`;
-            if (result.removedHooks.length > 0) responseText += `- Removed hooks: ${result.removedHooks.join(', ')}\n`;
-          }
-          break;
-        }
-        case 'marketplace': {
-          if (parts[2] === 'list') {
-            const marketplaces = await pluginsService.listMarketplaces();
-            if (marketplaces.length === 0) {
-              responseText = '🏪 No marketplaces configured.';
-            } else {
-              responseText = '🏪 **Available Marketplaces:**\n\n| Name | URL | Plugins |\n|------|-----|--------|\n';
-              for (const m of marketplaces) {
-                responseText += `| ${m.name} | ${m.url} | ${m.cachedPlugins?.length || '-'} |\n`;
-              }
-            }
-          } else {
-            responseText = `❌ **Unknown marketplace command**\n\nAvailable: \`/plugin marketplace list\``;
-          }
-          break;
-        }
-        default:
-          responseText = `❌ **Unknown plugin command:** "${subCommand}"\n\nAvailable:\n- \`/plugin list\`\n- \`/plugin install {name}@{marketplace}\`\n- \`/plugin uninstall {id}\`\n- \`/plugin marketplace list\``;
-      }
-    } catch (error) {
-      responseText = `❌ **Error:** ${error instanceof Error ? error.message : 'An error occurred'}`;
-    }
-
-    insertOptimisticMessages(activeTabIdRef.current, [
-      { id: assistantMessageId, role: 'assistant', content: [{ type: 'text', text: responseText }], timestamp: new Date().toISOString() },
-    ]);
-    return true;
-  }, [insertOptimisticMessages, activeTabIdRef]);
-
   /** Give a draft back to the tab it was taken from (a send that did not happen):
    *  into that tab's composer, never another tab's, and never over what the user
    *  has typed or attached there since. */
@@ -2610,7 +2495,6 @@ export default function ChatPage() {
     updateTab: updateTabState,
     noteSend,
     editorContext: editorContextFor,
-    pluginCommand: handlePluginCommand,
     rebindQueue,
     syncQueuedBadges,
     setMessages,

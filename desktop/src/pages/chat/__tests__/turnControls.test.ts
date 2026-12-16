@@ -20,7 +20,7 @@ beforeEach(() => refreshCanvasChanges.mockClear());
 
 import {
   sendMessage, sendWhileBusy, answerQuestion, decidePermission, stopTurn, stopBackground,
-  type TurnControlDeps, type TurnStore,
+  remoteSendRefusal, type TurnControlDeps, type TurnStore,
 } from '../turnControls';
 import type { ChatRequest, ContentBlock, Message, UnifiedAttachment } from '../../../types';
 import type { UnifiedTab } from '../../../hooks/useUnifiedTabState';
@@ -109,7 +109,6 @@ function setup(opts: { tabs?: UnifiedTab[]; active?: string; text?: string; atta
     updateTab: vi.fn((id: string, patch: Partial<UnifiedTab>) => { Object.assign(tabs.get(id)!, patch); }),
     noteSend: vi.fn((_t: string, r: ChatRequest) => r),
     editorContext: vi.fn(() => ({}) as never),
-    pluginCommand: vi.fn(async () => true),
     // as the real one: the tab's local queue is rebuilt from the server's
     rebindQueue: vi.fn((id: string) => { calls.push('rebindQueue'); const t = tabs.get(id); if (t) t._queuedLocal = new Map(); }),
     syncQueuedBadges: vi.fn(),
@@ -218,15 +217,6 @@ describe('sendMessage (normal path)', () => {
     h.attachmentsRead(); await p;
     expect(h.tabs.get('A')!._preparingSend).toBe(42);
     expect(mine).not.toBe(42);
-  });
-
-  it('/plugin clears only the text and runs the command, no POST', async () => {
-    const h = setup({ text: '/plugin list', attachments: [termAtt('x')] });
-    await sendMessage(h.d);
-    expect(h.d.composer.clearText).toHaveBeenCalledTimes(1);
-    expect(h.d.composer.clear).not.toHaveBeenCalled();
-    expect(h.d.pluginCommand).toHaveBeenCalledWith('/plugin list');
-    expect(h.posts).toHaveLength(0);
   });
 });
 
@@ -486,7 +476,6 @@ describe('sendMessage to a Hive session', () => {
   const termHint = { ...termAtt('$ ls'), deliveryStrategy: 'terminal_context' } as unknown as UnifiedAttachment;
 
   it.each([
-    ['a /plugin command', '/plugin install x', [] as UnifiedAttachment[]],
     ['a file named by a path on this machine', 'look', [pathAtt]],
     ["this machine's terminal output", 'look', [termHint]],
   ])('refuses %s with a toast, the draft kept, nothing sent', async (_name, text, attachments) => {
@@ -501,7 +490,6 @@ describe('sendMessage to a Hive session', () => {
       expect(toasts).toHaveLength(1);
       expect(h.d.composer.clear).not.toHaveBeenCalled();
       expect(h.d.composer.clearText).not.toHaveBeenCalled();
-      expect(h.d.pluginCommand).not.toHaveBeenCalled();
       expect(h.d.setLocalSending).not.toHaveBeenCalled();
       expect(h.posts).toHaveLength(0);
     } finally {
@@ -522,8 +510,38 @@ describe('sendMessage to a Hive session', () => {
   it('a local session with the same attachments is not refused', async () => {
     const { setRemote } = await import('../../../services/remoteSession');
     setRemote('H');
-    const h = setup({ tabs: [tab('A', { sessionId: 'LOCAL' })], text: '/plugin list' });
-    await sendMessage(h.d);
-    expect(h.d.pluginCommand).toHaveBeenCalled();
+    const h = setup({ tabs: [tab('A', { sessionId: 'LOCAL' })], text: 'look', attachments: [pathAtt] });
+    const p = sendMessage(h.d);
+    h.attachmentsRead();
+    await p;
+    expect(h.posts).toHaveLength(1);
+  });
+
+  // There is no /plugin chat command: text that starts with it is an ordinary message,
+  // posted like any other (the CLI answers that the command is not available).
+  it.each([['a local session', 'LOCAL'], ['a Hive session', 'H']])(
+    'posts "/plugin list" to %s as ordinary text', async (_name, sid) => {
+      const { setRemote } = await import('../../../services/remoteSession');
+      setRemote('H');
+      const toasts: string[] = [];
+      const onToast = (e: Event) => toasts.push((e as CustomEvent).detail?.message);
+      document.addEventListener('swarm:toast', onToast);
+      try {
+        const h = setup({ tabs: [tab('A', { sessionId: sid })], text: '/plugin list' });
+        const p = sendMessage(h.d);
+        h.attachmentsRead();
+        await p;
+        expect(toasts).toHaveLength(0);
+        expect(h.d.composer.clear).toHaveBeenCalledTimes(1);
+        expect(h.posts).toHaveLength(1);
+      } finally {
+        document.removeEventListener('swarm:toast', onToast);
+      }
+    });
+
+  it('remoteSendRefusal reads only the attachments', () => {
+    expect(remoteSendRefusal([])).toBeNull();
+    expect(remoteSendRefusal([pathAtt])).toBe('swarmOut.hiveTab.noLocalFile');
+    expect(remoteSendRefusal([termHint])).toBe('swarmOut.hiveTab.noTerminal');
   });
 });

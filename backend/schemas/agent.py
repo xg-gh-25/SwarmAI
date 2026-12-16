@@ -50,7 +50,7 @@ class AgentConfig(BaseModel):
     max_turns: int | None = Field(default=None, ge=1, le=2000)
     system_prompt: str | None = None
     allowed_tools: list[str] = Field(default_factory=list)
-    plugin_ids: list[str] = Field(default_factory=list, description="List of installed plugin IDs to enable for this agent")
+    plugin_ids: list[str] = Field(default_factory=list, description="Plugin IDs an agent was given before plugin install was removed; non-empty lets it use the plugin-tier skills")
     allowed_skills: list[str] = Field(default_factory=list, description="List of skill folder names this agent can access")
     allow_all_skills: bool = Field(default=False, description="If True, agent can access all available skills regardless of allowed_skills")
     mcp_ids: list[str] = Field(default_factory=list)

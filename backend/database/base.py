@@ -80,18 +80,6 @@ class BaseDatabase(ABC):
 
     @property
     @abstractmethod
-    def marketplaces(self) -> BaseTable:
-        """Get the marketplaces table."""
-        pass
-
-    @property
-    @abstractmethod
-    def plugins(self) -> BaseTable:
-        """Get the plugins table."""
-        pass
-
-    @property
-    @abstractmethod
     def channels(self) -> BaseTable:
         """Get the channels table."""
         pass

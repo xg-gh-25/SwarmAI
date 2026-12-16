@@ -550,8 +550,8 @@ export function ChatInput({
     onInputChange(value);
 
     // Show suggestions when input starts with / — allow spaces for multi-word
-    // commands like "/plugin install". Hide when user is typing args after a
-    // complete command (e.g., "/plugin install my-plugin@market").
+    // command names. Hide when user is typing args after a complete command
+    // (e.g., "/compact keep the decisions").
     if (value.startsWith('/')) {
       const isTypingArgs = allCommands.some(
         (cmd) => value.toLowerCase().startsWith(cmd.name.toLowerCase() + ' ') && value.length > cmd.name.length + 1

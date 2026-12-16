@@ -140,7 +140,6 @@ desktop/src/
 │   ├── SettingsPage.tsx          # API and app configuration
 │   ├── AgentsPage.tsx            # Agent configuration
 │   ├── SkillsPage.tsx            # Skill management
-│   ├── PluginsPage.tsx           # Plugin marketplace
 │   ├── ChannelsPage.tsx          # Channel gateway Slack
 │   ├── SwarmCorePage.tsx         # Core system page
 │   └── chat/
@@ -164,7 +163,6 @@ desktop/src/
 │   ├── skills.ts                 # Skill CRUD
 │   ├── mcp.ts                    # MCP server CRUD
 │   ├── mcpConfig.ts              # MCP configuration management
-│   ├── plugins.ts                # Plugin marketplace
 │   ├── channels.ts               # Channel gateway API
 │   ├── tabPersistence.ts         # File-based tab save/load
 │   ├── tscc.ts                   # TSCC snapshot API
@@ -278,7 +276,6 @@ backend/
 │   ├── skill_manager.py           # Filesystem skill discovery (3-tier)
 │   ├── skill_migration.py        # skill_ids (UUIDs) → allowed_skills (folder names) migration
 │   ├── projection_layer.py        # Skill symlink projection into .claude/skills/
-│   ├── plugin_manager.py          # Plugin marketplace, install/uninstall
 │   ├── proactive_intelligence.py  # Session briefing, open thread parsing, learning state
 │   ├── tool_summarizer.py         # Tool call summarization for UI
 │   ├── credential_validator.py    # Pre-flight STS validation
@@ -299,7 +296,6 @@ backend/
 │   ├── chat.py                    # Chat SSE streaming, session management
 │   ├── skills.py                  # Skill list + health
 │   ├── mcp.py                     # MCP list + toggles
-│   ├── plugins.py                 # Plugin marketplace
 │   ├── settings.py                # Config, open_tabs persistence
 │   ├── system.py                  # Health, status, channels
 │   ├── workspace.py               # Workspace CRUD, file operations
@@ -665,7 +661,6 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 | POST | `/api/chat_threads/{id}/bind` | Mid-session thread binding |
 | GET/PUT | `/api/settings/open-tabs` | Tab state persistence |
 | GET/PUT | `/api/settings/config` | App configuration |
-| GET/POST/DELETE | `/api/plugins/*` | Installed plugins: list, install, uninstall |
 | GET/POST/PUT/DELETE | `/api/todos/*` | ToDo management |
 | GET | `/api/chat/{session_id}/system-prompt`, `/recall`, `/security-scan` | TSCC popover: prompt metadata, recall snapshot, security scan |
 | GET | `/api/search/sessions` | Chat session search (History overlay) |
@@ -697,7 +692,7 @@ Default config includes: `use_bedrock`, `aws_region`, `default_model`, `availabl
 SkillManager scans three directories in precedence order:
   1. Built-in:  backend/skills/          (ships with app, always projected)
   2. User:      ~/.swarm-ai/skills/      (user-created or uploaded)
-  3. Plugin:    ~/.swarm-ai/plugin-skills/ (installed via Plugin Manager)
+  3. Plugin:    ~/.swarm-ai/plugin-skills/ (skills already there; nothing writes it now)
 
 First-seen folder name wins (built-in > user > plugin).
 ```
@@ -718,14 +713,6 @@ setting_sources=["project"] → SDK scans {cwd}/.claude/skills/
 - User/plugin skills: projected based on agent's `allowed_skills` list or `allow_all` flag
 - Stale symlinks cleaned up on every projection pass
 - Symlink targets validated against known tier directories
-
-### Plugin Manager
-
-`PluginManager` handles the git-based marketplace for skill distribution:
-
-- **Plugin install**: Extracts skill directories from the marketplace repo to `~/.swarm-ai/plugin-skills/`
-- **Plugin uninstall**: Removes skill directory and cleans up symlinks
-- **Cache**: Marketplace data cached locally in `~/.swarm-ai/marketplace-cache/`
 
 ---
 
@@ -813,7 +800,7 @@ All user data in `~/.swarm-ai/`:
 | `SwarmWS/` | Single persistent workspace |
 | `SwarmWS/.context/` | Centralized context directory |
 | `skills/` | User-created skills |
-| `plugin-skills/` | Plugin-installed skills |
+| `plugin-skills/` | Plugin-tier skills already there (scanned, never written) |
 | `workspaces/` | Per-agent sandboxed directories |
 | `logs/` | Backend logs |
 | `cmd_permissions/` | Persistent bash command approvals |

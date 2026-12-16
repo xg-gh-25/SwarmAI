@@ -155,8 +155,8 @@ ROUTERS_DIR = _BACKEND / "routers"
 # WHY FREEZE INSTEAD OF FINISHING THE CLEANUP: batch 2 measured the returns. Of
 # swarm_workspace_manager's 6 reported findings, 3 were FALSE POSITIVES (already
 # dispatched via anyio) — a third of the batch was phantom, and hand-restructuring the
-# real ones churned correct code. The remaining files are cold paths (plugin install,
-# one-time legacy cleanup) where a hand refactor carries more regression risk than the
+# real ones churned correct code. The remaining files were cold paths (plugin install,
+# since deleted; one-time legacy cleanup) where a hand refactor carries more regression risk than the
 # loop-blocking it removes. A gate that makes new violations impossible is worth more
 # than 46 hand edits, and it is what this repo has repeatedly found to be the only
 # durable lever (SOUL P7: prose has been bypassed; build a gate outside the agent).
@@ -173,8 +173,8 @@ BASELINE_PATH = pathlib.Path(__file__).with_name("async_blocking_baseline.json")
 # real fix + one scanner-precision fix, not a baseline.
 #
 # ``core/`` stays OUT — named honestly, not silently dropped: the same scanner finds
-# **64** findings there (plugin_manager 7, projection_layer 6, runtime_hooks 6,
-# prompt_builder 5, swarm_workspace_manager 6, skill_manager 3, ui_actions 2, ...).
+# **64** findings there (plugin_manager 7, since deleted; projection_layer 6, runtime_hooks
+# 6, prompt_builder 5, swarm_workspace_manager 6, skill_manager 3, ui_actions 2, ...).
 # That is a multi-run cleanup, and adding core/ here now would turn the gate RED with
 # no fix in this changeset — the exact anti-pattern this file warns about. Same
 # out-of-scope-but-named discipline as the sqlite3.connect class above.
@@ -278,8 +278,8 @@ def _find_violations(source: str, filename: str = "<src>") -> list[tuple[str, in
         # `executors.run_in(pool, fn)` / `loop.run_in_executor(pool, fn)` are the
         # same off-loop dispatch onto a NAMED pool (run_d72047b0 routed high-risk
         # work there on purpose). Missing them made correctly-dispatched calls
-        # count as blocking: plugin_manager's three hang-guarded git calls moved
-        # INTO run_in and the ratchet went red for code that had just been fixed.
+        # count as blocking: plugin_manager's (since deleted) three hang-guarded git
+        # calls moved INTO run_in and the ratchet went red for code that had just been fixed.
         # The set itself is module-level (_DISPATCH_ATTRS) so the helper scan below
         # exempts exactly the same dispatchers.
         if _in_dispatch(parent, node):

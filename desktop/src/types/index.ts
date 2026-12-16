@@ -965,66 +965,6 @@ export interface WorkspaceFileContent {
   revision: string;
 }
 
-// ============== Marketplace Types ==============
-
-export interface AvailablePlugin {
-  name: string;
-  description?: string;
-  version: string;
-  author?: string;
-  keywords: string[];
-}
-
-export interface Marketplace {
-  id: string;
-  name: string;
-  description?: string;
-  type: 'git' | 'http' | 'local';
-  url: string;
-  branch: string;
-  isActive: boolean;
-  lastSyncedAt?: string;
-  cachedPlugins: AvailablePlugin[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-// ============== Plugin Types ==============
-
-export interface Plugin {
-  id: string;
-  name: string;
-  description?: string;
-  version: string;
-  marketplaceId: string;
-  marketplaceName?: string;
-  author?: string;
-  license?: string;
-  installedSkills: string[];
-  installedCommands: string[];
-  installedAgents: string[];
-  installedHooks: string[];
-  installedMcpServers: string[];
-  status: 'installed' | 'disabled' | 'error';
-  installPath?: string;
-  installedAt: string;
-  updatedAt: string;
-}
-
-export interface PluginInstallRequest {
-  pluginName: string;
-  marketplaceId: string;
-  version?: string;
-}
-
-export interface PluginUninstallResponse {
-  pluginId: string;
-  removedSkills: string[];
-  removedCommands: string[];
-  removedAgents: string[];
-  removedHooks: string[];
-}
-
 // ============== Channel Types ==============
 
 export type ChannelType = 'slack';

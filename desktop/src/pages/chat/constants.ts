@@ -25,10 +25,6 @@ export interface SlashCommand {
 export const SYSTEM_COMMANDS: SlashCommand[] = [
   { name: '/clear', descriptionKey: 'ui.constants.cmdClear', category: 'system' },
   { name: '/compact', descriptionKey: 'ui.constants.cmdCompact', category: 'system' },
-  { name: '/plugin list', descriptionKey: 'ui.constants.cmdPluginList', category: 'system' },
-  { name: '/plugin install', descriptionKey: 'ui.constants.cmdPluginInstall', category: 'system' },
-  { name: '/plugin uninstall', descriptionKey: 'ui.constants.cmdPluginUninstall', category: 'system' },
-  { name: '/plugin marketplace list', descriptionKey: 'ui.constants.cmdMarketplaceList', category: 'system' },
 ];
 
 // Time group types for session grouping

@@ -13,8 +13,8 @@ Two checks, both read from lists that already exist (no route list of their own)
   ``core/run_owner_gate`` did.
 - ``refuse_job`` / ``refuse_job_path``: a job may not write through the daemon what its own
   sandbox may not write (``core/protected_paths``, the same deny list
-  ``jobs.executor._job_settings`` gives it). Routes that write files, install a skill, an
-  MCP or a plugin, or create a job call them with ``request.state.caller``.
+  ``jobs.executor._job_settings`` gives it). Routes that write files, install a skill or an
+  MCP, or create a job call them with ``request.state.caller``.
 
 Raises ``caller_identity.CallerRefused`` (403 by the handler in ``main.py``).
 Public: ``ops_guard``, ``refuse_job``, ``refuse_job_path``.
@@ -64,7 +64,7 @@ async def ops_guard(request: Request) -> None:
 
 
 def refuse_job(caller: Caller, what: str) -> None:
-    """A job may not *what* (install a skill, an MCP or a plugin, create a job): their
+    """A job may not *what* (install a skill or an MCP, create a job): their
     targets are all on a job's deny list (``protected_paths.runs_later_rules``)."""
     if not isinstance(caller, Caller):
         raise TypeError("a Caller is required")
@@ -84,12 +84,12 @@ def refuse_job_path(caller: Caller, path: Union[str, Path]) -> None:
 
 
 async def refuse_job_writes(request: Request) -> None:
-    """Router dependency of the routers that install or change MCP servers and plugins
-    (``routers/mcp.py``, ``plugins.py``): every target they write is
+    """Router dependency of the router that installs or changes MCP servers
+    (``routers/mcp.py``): every target it writes is
     on a job's deny list (``protected_paths.runs_later_rules``: the workspace ``.claude``,
     SwarmAI's settings), so a job caller's write there is refused; reads go on."""
     if request.method in _UNSAFE:
-        refuse_job(caller_identity.of_request(request), "install or change skills, MCP servers or plugins")
+        refuse_job(caller_identity.of_request(request), "install or change MCP servers")
 
 
 def person_only(what: str):

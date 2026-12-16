@@ -77,7 +77,6 @@ export interface TurnControlDeps {
   updateTab(tabId: string, patch: Partial<Omit<UnifiedTab, 'id'>>): void;
   noteSend(tabId: string, request: ChatRequest): ChatRequest;
   editorContext(tabId: string | null): UiContextSnapshot;
-  pluginCommand(text: string): Promise<unknown>;
   rebindQueue(tabId: string): void;
   syncQueuedBadges(tabId: string): void;
   /** React message state of the ACTIVE tab (fallback writes, Stopped marker) */
@@ -209,12 +208,11 @@ export async function sendWhileBusy(d: TurnControlDeps, tabId: string, text: str
   );
 }
 
-/** What a message to a Hive session may not carry, as its i18n key, or null: a
- *  /plugin command (it runs on this machine), a file named by a path on this machine
- *  (the Hive cannot read it) or this machine's terminal output (design
- *  docs/design/2026-10-29-swarm-out-hive-session-tab.md §7). Exported for its tests. */
-export function remoteSendRefusal(text: string, attachments: UnifiedAttachment[]): string | null {
-  if (text.trim().startsWith('/plugin')) return 'swarmOut.hiveTab.noPlugin';
+/** What a message to a Hive session may not carry, as its i18n key, or null: a file
+ *  named by a path on this machine (the Hive cannot read it) or this machine's
+ *  terminal output (design docs/design/2026-10-29-swarm-out-hive-session-tab.md §7).
+ *  Exported for its tests. */
+export function remoteSendRefusal(attachments: UnifiedAttachment[]): string | null {
   if (attachments.some((a) => a.deliveryStrategy === 'path_hint' || !!a.workspacePath)) return 'swarmOut.hiveTab.noLocalFile';
   if (attachments.some((a) => a.deliveryStrategy === 'terminal_context' || a.type === 'terminal')) return 'swarmOut.hiveTab.noTerminal';
   return null;
@@ -234,7 +232,7 @@ export async function sendMessage(d: TurnControlDeps): Promise<void> {
   // A Hive session: what only works on this machine is refused before anything
   // happens, the draft stays in the composer.
   if (isRemote(guardTab?.sessionId)) {
-    const refusal = remoteSendRefusal(messageText, currentAttachments);
+    const refusal = remoteSendRefusal(currentAttachments);
     if (refusal) {
       document.dispatchEvent(new CustomEvent('swarm:toast', { detail: { message: i18n.t(refusal) } }));
       return;
@@ -282,13 +280,6 @@ export async function sendMessage(d: TurnControlDeps): Promise<void> {
     guardTab.isResuming = false;
     guardTab.turnPhase = undefined;
     guardTab._postDisconnectUncertain = false;
-  }
-
-  if (messageText.trim().startsWith('/plugin')) {
-    d.setLocalSending(false, sendTabId);
-    d.composer.clearText();
-    await d.pluginCommand(messageText.trim());
-    return;
   }
 
   // The draft leaves the composer now (this tab is the active one); a send that

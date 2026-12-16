@@ -271,8 +271,9 @@ async def expand_allowed_skills_with_plugins(
 ) -> list[str]:
     """Combine explicit allowed_skills with plugin skill folder names.
 
-    Plugin skills are discovered from ~/.swarm-ai/plugin-skills/ via
-    the SkillManager. No database lookups.
+    Plugin skills are the plugin tier the SkillManager scans
+    (~/.swarm-ai/plugin-skills/; nothing in SwarmAI writes there now).
+    No database lookups.
 
     Args:
         allowed_skills: Explicit list of skill folder names from agent config.

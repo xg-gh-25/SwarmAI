@@ -198,8 +198,8 @@ class CredentialValidator:
             # Dedicated 'spawn' pool (run_e76b3ea5): this STS call is BOTH the
             # cold-spawn preflight (blocks _ensure_spawned → TTFT) and the
             # readiness-sampler auth leg. It must NEVER queue behind slow git
-            # writers (a ~100s context_health index rebuild, a formerly-unbounded
-            # plugin clone) — which is exactly what the shared 'subprocess' pool
+            # writers (a ~100s context_health index rebuild; before it was deleted,
+            # a plugin clone) — which is exactly what the shared 'subprocess' pool
             # allowed. 'spawn' hosts latency-sensitive READERS only, so a bulk-work
             # saturation on 'subprocess' can no longer stall this preflight/sampler.
             from core import executors

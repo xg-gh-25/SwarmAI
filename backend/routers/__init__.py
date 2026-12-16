@@ -7,7 +7,6 @@ from .chat import router as chat_router
 from .chat import chat_threads_router as chat_threads_router
 from .workspace import router as workspace_router
 from .settings import router as settings_router
-from .plugins import router as plugins_router
 from .channels import router as channels_router
 from .system import router as system_router
 from .todos import router as todos_router
@@ -31,7 +30,6 @@ __all__ = [
     "chat_threads_router",
     "workspace_router",
     "settings_router",
-    "plugins_router",
     "channels_router",
     "system_router",
     "todos_router",

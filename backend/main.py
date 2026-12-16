@@ -19,7 +19,7 @@ from config import settings, get_app_data_dir, get_log_file_path, get_swarmws
 from core import session_registry
 from core import hive_boot  # imported first: its STARTED_AT is this process's start
 from utils.bundle_paths import get_resource_file
-from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, chat_threads_router, workspace_router, settings_router, plugins_router, channels_router, system_router, todos_router, search_router, workspace_api_router, projects_router, tscc_router, artifacts_router, escalations_router, attention_router, voice_router, hive_router, apps_router
+from routers import agents_router, skills_router, experts_router, mcp_router, chat_router, chat_threads_router, workspace_router, settings_router, channels_router, system_router, todos_router, search_router, workspace_api_router, projects_router, tscc_router, artifacts_router, escalations_router, attention_router, voice_router, hive_router, apps_router
 from routers.ingestion import router as ingestion_router
 from routers.aws_account import router as aws_account_router
 from routers.ingestion_redact import router as ingestion_redact_router
@@ -2071,7 +2071,6 @@ app.include_router(chat_router, prefix="/api/chat", tags=["chat"])
 app.include_router(chat_threads_router, prefix="/api", tags=["chat-threads"])
 app.include_router(workspace_router, prefix="/api/workspace", tags=["workspace"])
 app.include_router(settings_router, prefix="/api/settings", tags=["settings"])
-app.include_router(plugins_router, prefix="/api/plugins", tags=["plugins"])
 
 from routers.ingestion_wake import router as ingestion_wake_router
 app.include_router(ingestion_wake_router)

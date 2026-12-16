@@ -169,20 +169,20 @@ def test_job_caller_refused_protected_writes(tmp_path, monkeypatch):
         caller_policy.refuse_job_path("job", ws / "x")
 
 
-def test_install_routers_refuse_a_job_and_workspace_writes_check_it():
+def test_mcp_router_refuses_a_job_and_workspace_writes_check_it(tmp_path, monkeypatch):
     from core.caller_policy import refuse_job_writes
-    from routers import mcp, plugins
-    for router in (mcp.router, plugins.router):
-        assert any(d.dependency is refuse_job_writes for d in router.dependencies), router
+    from routers import mcp
+    monkeypatch.setattr(mcp, "_get_workspace_path", lambda: tmp_path)
+    assert any(d.dependency is refuse_job_writes for d in mcp.router.dependencies)
     app = FastAPI()
-    app.include_router(plugins.router, prefix="/api/plugins")
+    app.include_router(mcp.router, prefix="/api/mcp")
     from tests.caller_helpers import with_caller
     holder = with_caller(app, Caller("job", "j2"))
     client = TestClient(app, raise_server_exceptions=False)
-    assert client.post("/api/plugins/plugins/install", json={}).status_code == 403
-    assert client.delete("/api/plugins/plugins/anything").status_code == 403
+    assert client.put("/api/mcp/dev/anything", json={}).status_code == 403
+    assert client.patch("/api/mcp/catalog/anything", json={}).status_code == 403
     holder["caller"] = caller_identity.PERSON
-    assert client.post("/api/plugins/plugins/install", json={}).status_code != 403
+    assert client.put("/api/mcp/dev/anything", json={}).status_code != 403
 
 
 def test_workspace_write_actor_checks_the_caller(tmp_path, monkeypatch):

@@ -102,7 +102,6 @@ features:
       - backend/routers/apps.py
       - backend/routers/experts.py
       - backend/routers/mcp.py
-      - backend/routers/plugins.py
       - backend/routers/skills.py
       - backend/skills/
       - desktop/src/components/layout/CapabilitiesOverlay.tsx

@@ -1209,62 +1209,6 @@ class SQLiteMCPServersTable(SQLiteTable[T], Generic[T]):
                 return [self._row_to_dict(row) for row in rows]
 
 
-class SQLitePluginsTable(SQLiteTable[T], Generic[T]):
-    """Specialized SQLite table for plugins with installed_at ordering.
-
-    Plugins use installed_at instead of created_at.
-    """
-
-    async def put(self, item: T) -> T:
-        """Insert or update a plugin (uses installed_at, not created_at)."""
-        if "id" not in item:
-            item["id"] = str(uuid4())
-        if "installed_at" not in item:
-            item["installed_at"] = datetime.now().isoformat()
-        item["updated_at"] = datetime.now().isoformat()
-
-        # Get existing item to decide insert vs update
-        existing = await self.get(item["id"])
-
-        async with self._get_connection() as conn:
-            if existing:
-                # Update existing
-                set_clause = ", ".join(f"{k} = ?" for k in item.keys() if k != "id")
-                values = [v for k, v in item.items() if k != "id"]
-                values.append(item["id"])
-                await conn.execute(
-                    f"UPDATE {self.table_name} SET {set_clause} WHERE id = ?",
-                    values
-                )
-            else:
-                # Insert new
-                columns = ", ".join(item.keys())
-                placeholders = ", ".join("?" * len(item))
-                values = list(item.values())
-                await conn.execute(
-                    f"INSERT INTO {self.table_name} ({columns}) VALUES ({placeholders})",
-                    values
-                )
-            await conn.commit()
-
-        return item
-
-    async def list(self, user_id: Optional[str] = None) -> list[T]:
-        """List all plugins, optionally filtered by user_id, ordered by installed_at."""
-        async with self._get_connection() as conn:
-            conn.row_factory = aiosqlite.Row
-            if user_id:
-                query = f"SELECT * FROM {self.table_name} WHERE user_id = ? ORDER BY installed_at DESC"
-                params = (user_id,)
-            else:
-                query = f"SELECT * FROM {self.table_name} ORDER BY installed_at DESC"
-                params = ()
-
-            async with conn.execute(query, params) as cursor:
-                rows = await cursor.fetchall()
-                return [self._row_to_dict(row) for row in rows]
-
-
 class SQLiteChannelSessionsTable(SQLiteTable[T], Generic[T]):
     """Specialized SQLite table for channel sessions with lookup support."""
 
@@ -2199,7 +2143,8 @@ class SQLiteDatabase(BaseDatabase):
         updated_at TEXT NOT NULL
     );
 
-    -- Marketplaces table (plugin sources)
+    -- Marketplaces and plugins: rows an earlier version's plugin install stored.
+    -- Nothing reads or writes them now; the tables stay so that data is kept.
     CREATE TABLE IF NOT EXISTS marketplaces (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -2216,7 +2161,6 @@ class SQLiteDatabase(BaseDatabase):
     );
     CREATE INDEX IF NOT EXISTS idx_marketplaces_user_id ON marketplaces(user_id);
 
-    -- Plugins table (installed plugins)
     CREATE TABLE IF NOT EXISTS plugins (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -2533,8 +2477,6 @@ class SQLiteDatabase(BaseDatabase):
         self._messages = SQLiteMessagesTable[dict]("messages", self.db_path)
         self._users = SQLiteTable[dict]("users", self.db_path)
         self._app_settings = SQLiteTable[dict]("app_settings", self.db_path)
-        self._marketplaces = SQLiteTable[dict]("marketplaces", self.db_path)
-        self._plugins = SQLitePluginsTable[dict]("plugins", self.db_path)
         self._tasks = SQLiteTable[dict]("tasks", self.db_path)
         self._channels = SQLiteTable[dict]("channels", self.db_path)
         self._channel_sessions = SQLiteChannelSessionsTable[dict]("channel_sessions", self.db_path)
@@ -4369,16 +4311,6 @@ class SQLiteDatabase(BaseDatabase):
     def app_settings(self) -> SQLiteTable:
         """Get the app settings table."""
         return self._app_settings
-
-    @property
-    def marketplaces(self) -> SQLiteTable:
-        """Get the marketplaces table."""
-        return self._marketplaces
-
-    @property
-    def plugins(self) -> SQLiteTable:
-        """Get the plugins table."""
-        return self._plugins
 
     @property
     def tasks(self) -> SQLiteTable:

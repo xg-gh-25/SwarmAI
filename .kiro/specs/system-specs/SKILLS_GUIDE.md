@@ -92,7 +92,7 @@ Skills are discovered from three directories in precedence order (first-seen fol
 |------|----------|------------|-----------|
 | Built-in | `backend/skills/` | Highest | Ships with app, always projected |
 | User | `~/.swarm-ai/skills/` | Medium | Uploaded via ZIP or created with AI |
-| Plugin | `~/.swarm-ai/plugin-skills/` | Lowest | Installed via Plugin Manager |
+| Plugin | `~/.swarm-ai/plugin-skills/` | Lowest | Skills already there (nothing writes this tier now) |
 
 ### Skill Discovery via SkillManager
 
@@ -104,7 +104,7 @@ cache = await skill_manager.scan_all()
 # SkillInfo: name, description, path, source_tier, is_builtin
 ```
 
-Cache is invalidated when a Brain or plugin changes the skill set and rebuilt with an asyncio lock to prevent races.
+Cache is invalidated when a Brain changes the skill set and rebuilt with an asyncio lock to prevent races.
 
 ### Skill Projection (ProjectionLayer)
 
@@ -129,20 +129,7 @@ Projection rules:
 ## Managing Skills
 
 Skills are folders on disk (a `SKILL.md` each): add, edit or remove one in its tier
-directory; the skill cache is rebuilt at the next start (or when a Brain or plugin is
-installed).
-
-### Install from Plugin Marketplace
-
-1. In chat, `/plugin install {name}@{marketplace}` installs from a marketplace an
-   earlier version already cloned (nothing clones or refreshes a marketplace now)
-2. Plugin skills are extracted to `~/.swarm-ai/plugin-skills/`
-
-The `PluginManager` handles:
-
-- **Plugin install**: Extracts skill directories from the marketplace repo to `~/.swarm-ai/plugin-skills/`, writes `PluginMetadata` JSON
-- **Plugin uninstall**: Removes skill directory and cleans up symlinks
-- **Cache**: Marketplace data cached locally in `~/.swarm-ai/marketplace-cache/{marketplace_name}/`
+directory; the skill cache is rebuilt at the next start (or when a Brain is installed).
 
 ---
 

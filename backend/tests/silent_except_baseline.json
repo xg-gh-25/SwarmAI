@@ -17,7 +17,6 @@
   "core/heartbeat.py": 3,
   "core/library_mounts.py": 3,
   "core/needs_human_review.py": 4,
-  "core/plugin_manager.py": 1,
   "core/readiness_sampler.py": 2,
   "core/recall_multi.py": 1,
   "core/service_manager.py": 1,
@@ -27,6 +26,5 @@
   "core/voice_transcribe.py": 1,
   "routers/chat.py": 2,
   "routers/eval.py": 2,
-  "routers/plugins.py": 2,
   "routers/system.py": 4
 }

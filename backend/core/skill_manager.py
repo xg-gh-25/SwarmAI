@@ -11,7 +11,7 @@ Public symbols (Task 1 — parsing utilities):
 - ``validate_folder_name``  — Validate a folder name against security rules
 
 ``SkillManager`` scans the skill tiers and caches the result; skills are changed on
-disk (or through plugins), never through this module.
+disk, never through this module.
 """
 
 from __future__ import annotations
@@ -331,7 +331,8 @@ class SkillManager:
     - **user** — created by the user (``~/.swarm-ai/skills/``), and the ``skills/`` of the
       person's internal toolkit (``core.internal_toolkit``), scanned just before them and
       read-only here (the toolkit is changed in its own repository)
-    - **plugin** — installed via plugins (``~/.swarm-ai/plugin-skills/``)
+    - **plugin** — ``~/.swarm-ai/plugin-skills/``: skills already placed there; nothing in
+      SwarmAI writes there now, the tier is still scanned
     """
 
     def __init__(
@@ -349,7 +350,7 @@ class SkillManager:
                 ``backend/skills/`` relative to the application root.
             user_skills_path: Path to user-created skills.  Defaults to
                 ``~/.swarm-ai/skills/``.
-            plugin_skills_path: Path to plugin-installed skills.
+            plugin_skills_path: Path to the plugin-tier skills.
                 Defaults to ``~/.swarm-ai/plugin-skills/``.
             toolkit_skills_path: The internal toolkit's skills. Defaults to
                 ``core.internal_toolkit.skills_dir()``, read on every scan (the person

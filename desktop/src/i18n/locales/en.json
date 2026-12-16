@@ -1146,7 +1146,6 @@
       "collides": "This run's Hive session id is also a session on this machine, so it cannot be opened. It cannot happen again: this machine no longer accepts a message under a Hive session's id.",
       "draft": "The Hive tab has a draft. Send or clear it before opening another run.",
       "noLocalOpen": "This file is on the Hive, not on this machine.",
-      "noPlugin": "Plugin commands run on this machine and cannot be sent to a Hive session.",
       "noLocalFile": "A file on this machine cannot be sent to a Hive session. Attach it as an upload instead.",
       "noTerminal": "This machine's terminal output cannot be sent to a Hive session.",
       "denyOnly": "This command is too long or hides characters: it can only be denied here.",
@@ -5610,11 +5609,7 @@
     },
     "constants": {
       "cmdClear": "Clear conversation context",
-      "cmdCompact": "Compact conversation history",
-      "cmdPluginList": "List installed plugins",
-      "cmdPluginInstall": "Install a plugin: /plugin install {name}@{marketplace}",
-      "cmdPluginUninstall": "Uninstall a plugin: /plugin uninstall {id}",
-      "cmdMarketplaceList": "List available marketplaces"
+      "cmdCompact": "Compact conversation history"
     },
     "contextUsage": {
       "contextFull": "Context {{pct}}% full"

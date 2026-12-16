@@ -114,8 +114,8 @@ _POOL_SPECS: dict[str, int] = {
     "spawn": 2,       # LATENCY-SENSITIVE cold-spawn READERS ONLY (run_e76b3ea5):
                       # credential STS preflight (blocks _ensure_spawned → TTFT) +
                       # resume git status/diff. Isolated from 'subprocess' so a
-                      # ~100s uncancellable context_health index rebuild or an
-                      # (formerly unbounded) plugin git-clone can NEVER queue ahead
+                      # ~100s uncancellable context_health index rebuild (or, before
+                      # it was deleted, a plugin git-clone) can NEVER queue ahead
                       # of a cold-session TTFT read. cap=2: readers are low-concurrency.
                       # NEVER route a slow writer here — that defeats the isolation.
     "turn_snapshot": 2,  # core/turn_changes START snapshots: a full `git add -u` per

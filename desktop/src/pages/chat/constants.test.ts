@@ -42,7 +42,7 @@ describe('Chat Constants - Property-Based Tests', () => {
           const commandNames = SYSTEM_COMMANDS.map((c) => c.name);
           expect(commandNames).toContain('/clear');
           expect(commandNames).toContain('/compact');
-          expect(commandNames).toContain('/plugin list');
+          expect(commandNames.some((n) => n.startsWith('/plugin'))).toBe(false);
         }),
         { numRuns: 1 }
       );
