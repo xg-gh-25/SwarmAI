@@ -35,12 +35,13 @@ _SERVICE = {"cf": "cloudfront"}
 #: every module whose AWS calls Elastic Workers makes with the SwarmAI identity (turning
 #: it on, updating, turning off, starting and stopping a round, reading its bridge and logs)
 ELASTIC_MODULES = (BACKEND / "hive" / "agentcore_provisioner.py", BACKEND / "core" / "carriers" / "agentcore.py",
-                   # the Elastic image of a Host build nobody published (pushed to the account's ECR)
-                   BACKEND / "hive" / "host_artifacts.py")
+                   # the Elastic image of a Host build nobody published (built by CodeBuild in the
+                   # account and pushed to its ECR)
+                   BACKEND / "hive" / "host_artifacts.py", BACKEND / "hive" / "elastic_image_build.py")
 #: the name a boto3 client has in the Elastic modules -> its botocore service
 _ELASTIC_CLIENTS = {"iam": "iam", "sts": "sts", "ecr": "ecr", "s3": "s3", "logs": "logs",
                     "sq": "service-quotas", "ctl": "bedrock-agentcore-control",
-                    "client": "bedrock-agentcore"}
+                    "client": "bedrock-agentcore", "cb": "codebuild"}
 #: ``session.client(<constant>, ...).<call>(`` in the carrier
 _CLIENT_CONSTANTS = {"SERVICE": "bedrock-agentcore", "CONTROL_SERVICE": "bedrock-agentcore-control"}
 #: botocore service -> its IAM action prefix, where they differ
@@ -112,7 +113,9 @@ def test_every_elastic_call_is_in_the_action_list():
             ("bedrock-agentcore-control", "delete_agent_runtime"),
             ("bedrock-agentcore", "invoke_agent_runtime"), ("bedrock-agentcore", "stop_runtime_session"),
             ("iam", "update_assume_role_policy"), ("iam", "put_role_permissions_boundary"),
-            ("logs", "filter_log_events"), ("ecr", "describe_images")} <= calls, \
+            ("logs", "filter_log_events"), ("ecr", "describe_images"),
+            ("codebuild", "create_project"), ("codebuild", "start_build"), ("codebuild", "batch_get_builds"),
+            ("logs", "get_log_events"), ("iam", "put_role_policy")} <= calls, \
         "the pattern no longer finds the Elastic modules' AWS calls"
     missing = sorted({action_for_method(_IAM_PREFIX.get(svc, svc), m) for svc, m in calls}
                      - all_actions())
@@ -132,8 +135,67 @@ def test_every_listed_action_is_in_the_template():
 def test_the_elastic_names_are_the_provisioners():
     from hive import agentcore_provisioner as ep
     assert ap.ELASTIC_ROLE_PREFIX == ep.ROLE_PREFIX and ap.ELASTIC_RUNTIME_NAME == ep.RUNTIME_NAME
+    from hive import elastic_image_build as eib
     from hive import host_artifacts
-    assert ap.ELASTIC_IMAGE_REPO == host_artifacts.MANAGED_REPO
+    assert ap.ELASTIC_IMAGE_REPO == host_artifacts.MANAGED_REPO == eib.IMAGE_REPO
+    assert (ap.IMAGE_BUILD_PROJECT, ap.IMAGE_BUILD_ROLE_PREFIX, ap.IMAGE_BUILD_LOG_GROUP, ap.CODEBUILD_SERVICE) == \
+        (eib.PROJECT_NAME, eib.ROLE_PREFIX, eib.LOG_GROUP, eib.SERVICE)
+    # the build's role is one of Elastic Workers' by name, never the execution role of a region
+    assert eib.ROLE_PREFIX.startswith(ap.ELASTIC_ROLE_PREFIX) and not ep.role_name("us-east-1").startswith(eib.ROLE_PREFIX)
+
+
+def test_the_image_build_statements_are_scoped():
+    """The Elastic image build (CodeBuild in the account): every action it needs is granted only
+    on SwarmAI's repository, project, log group or role (none on "*"); its role is passed only to
+    CodeBuild; and what the role's own policy grants is inside the boundary, which pushes only to
+    SwarmAI's repository and writes only the project's log group."""
+    from hive import elastic_image_build as eib
+    acct = "123456789012"
+    ours = {f"arn:aws:ecr:*:{acct}:repository/swarmai-hive",
+            f"arn:aws:codebuild:*:{acct}:project/swarmai-elastic-image",
+            f"arn:aws:logs:*:{acct}:log-group:/aws/codebuild/swarmai-elastic-image:*", IMAGE_ROLE, ELASTIC_ROLE}
+    granted: dict = {}
+    for st in _statements():
+        for a in set(_actions(st)) & set(ap.ACTIONS["elastic_image"]):
+            if a.startswith("iam:") and set(_resources(st)) - {IMAGE_ROLE, ELASTIC_ROLE}:
+                continue                         # a Hive role's own grant, not the image build's
+            granted.setdefault(a, []).append(st)
+    assert set(granted) == set(ap.ACTIONS["elastic_image"])
+    for action, sts in granted.items():
+        for st in sts:
+            assert set(_resources(st)) <= ours, (st["Sid"], action)
+    for action in ("iam:CreateRole", "iam:PutRolePolicy"):
+        st, = granted[action]
+        assert st["Condition"] == {"StringEquals": {"iam:PermissionsBoundary": BOUNDARY}}
+    boundary = ap.boundary_policy(acct)
+    own = eib.role_policy(acct, "eu-west-1", f"swarmai-hive-{acct}-eu-west-1")
+    for st in own["Statement"]:
+        for action in _actions(st):
+            for res in _resources(st):
+                assert _allows(boundary, action, res), (st["Sid"], action, res)
+    push = [st for st in boundary["Statement"] if "ecr:PutImage" in _actions(st)]
+    assert [_resources(st) for st in push] == [[f"arn:aws:ecr:*:{acct}:repository/swarmai-hive"]]
+    assert not _allows(boundary, "ecr:PutImage", f"arn:aws:ecr:eu-west-1:{acct}:repository/other")
+    assert not _allows(boundary, "logs:PutLogEvents", f"arn:aws:logs:eu-west-1:{acct}:log-group:/aws/codebuild/other:x")
+
+
+def test_image_build_checks_name_what_is_missing():
+    """run_image_build_checks: all allowed is ok, a denied action is named, a simulation that cannot
+    run is "could not confirm", each action simulated on its own resource, nothing created."""
+    sess = FakeSess()
+    assert ap.run_image_build_checks(sess, "eu-west-1", "123456789012", ARN)["status"] == "ok"
+    by_action = {a: s.get("ResourceArns") for s in sess.simulated for a in s["ActionNames"]}
+    assert set(ap.ACTIONS["elastic_image"]) <= set(by_action)
+    assert by_action["codebuild:StartBuild"] == ["arn:aws:codebuild:eu-west-1:123456789012:project/swarmai-elastic-image"]
+    assert by_action["iam:PassRole"] == ["arn:aws:iam::123456789012:role/SwarmAI-ElasticHive-image-eu-west-1"]
+    passed = [s for s in sess.simulated if "iam:PassRole" in s["ActionNames"]][0]["ContextEntries"]
+    assert {"ContextKeyName": "iam:PassedToService", "ContextKeyValues": ["codebuild.amazonaws.com"],
+            "ContextKeyType": "string"} in passed
+    v = ap.run_image_build_checks(FakeSess(denied={"codebuild:StartBuild", "logs:GetLogEvents"}),
+                                  "eu-west-1", "123456789012", ARN)
+    assert v["status"] == "missing" and v["missing"] == ["codebuild:StartBuild", "logs:GetLogEvents"]
+    v = ap.run_image_build_checks(FakeSess(simulate_error="AccessDenied"), "eu-west-1", "123456789012", ARN)
+    assert v["status"] == "unknown"
 
 
 def _statements(account="123456789012"):
@@ -146,6 +208,7 @@ def _actions(st):
 
 HIVE_ROLE = "arn:aws:iam::123456789012:role/SwarmAI-Hive-*"
 ELASTIC_ROLE = "arn:aws:iam::123456789012:role/SwarmAI-ElasticHive-*"
+IMAGE_ROLE = "arn:aws:iam::123456789012:role/SwarmAI-ElasticHive-image-*"
 BOUNDARY = "arn:aws:iam::123456789012:policy/SwarmAI-Hive-Boundary"
 
 
@@ -188,7 +251,9 @@ def test_roles_only_with_the_boundary_and_only_the_ssm_core_policy():
               for st in _with("iam:PassRole")}
     assert passes == {(json.dumps([HIVE_ROLE]), "ec2.amazonaws.com"),
                       (json.dumps([HIVE_ROLE]), "rolesanywhere.amazonaws.com"),
-                      (json.dumps([ELASTIC_ROLE]), "bedrock-agentcore.amazonaws.com")}
+                      (json.dumps([ELASTIC_ROLE]), "bedrock-agentcore.amazonaws.com"),
+                      # the Elastic image build's role (one of Elastic Workers' by name)
+                      (json.dumps([IMAGE_ROLE]), "codebuild.amazonaws.com")}
 
 
 #: actions IAM cannot scope by resource (no resource type in the Service Authorization
@@ -711,3 +776,17 @@ def test_a_boundary_older_than_elastic_workers_is_named():
     from urllib.parse import quote
     for doc in (current, quote(json.dumps(ap.boundary_policy())), None):
         assert ap.run_elastic_checks(BoundarySess(doc), "us-east-1", ACCT, ARN)["status"] == "ok"
+
+
+def test_a_boundary_older_than_the_image_build_is_named_for_it_only():
+    """The image build's role is created under the account's boundary: one made before the image
+    build would take its push and logs away, so its check names it; turning Elastic Workers on
+    (the released image needs no build) is not held back by it."""
+    current = ap.boundary_policy(ACCT)
+    old = {"Version": "2012-10-17",
+           "Statement": [st for st in current["Statement"] if not st["Sid"].startswith("ImageBuild")]}
+    v = ap.run_image_build_checks(BoundarySess(old), "us-east-1", ACCT, ARN)
+    assert v["status"] == "missing" and any("SwarmAI-Hive-Boundary" in m for m in v["missing"])
+    assert ap.run_elastic_checks(BoundarySess(old), "us-east-1", ACCT, ARN)["status"] == "ok"
+    for doc in (current, None):
+        assert ap.run_image_build_checks(BoundarySess(doc), "us-east-1", ACCT, ARN)["status"] == "ok"

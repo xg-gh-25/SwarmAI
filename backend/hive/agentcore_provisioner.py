@@ -50,12 +50,15 @@ repository the release pushes to (``.github/workflows/release.yml`` ``agentcore-
 ``<repo>:<version>`` and ``<repo>:<version>-b<build id>``, its ``AGENTCORE_IMAGE_REPO``), unless the config key
 ``hive_agentcore_image`` names another repository (no tag) — a build of one's own. When the
 released repository has no image of this Host's build (a Host built from a source checkout),
-the standby round has the Host make one (``_own_image``, hive/host_artifacts.image): pushed to
-the private repository ``swarmai-hive`` of the account from Settings, which the setting is then
+the standby round has the Host make one (``_own_image``, hive/host_artifacts.image): built by
+CodeBuild in the account from Settings (the Host uploads the Hive package of its build and
+follows the build, it runs no container build itself) and pushed to the private repository
+``swarmai-hive`` of that account, which the setting is then
 pointed at (``MANAGED_IMAGE_SETTING`` records that SwarmAI set it, so a later released Host
 goes back to the released image once it holds that build). A setting that names a repository
 the person chose is used as it is: nothing is built into it. A Host that cannot make the image
-(no container tool, no checkout, an ECR refusal, a China region) takes the released image of
+(no package of its build, a permission the account lacks, an ECR or CodeBuild refusal, a failed
+build, a China region) takes the released image of
 its version when the release published one (a setting SwarmAI made goes back to it), else keeps
 the image the runtime has, and says why once, on the row. And
 CreateAgentRuntime's ``containerUri`` accepts ``public.ecr.aws/...`` as well as

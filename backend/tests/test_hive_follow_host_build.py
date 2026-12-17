@@ -1,7 +1,8 @@
 """Every Hive follows the Host's own build, by one rule, with nobody doing it by hand.
 
-No AWS, docker or network: every boundary is a fake (S3 bucket, ECR, GitHub release, the
-container tool, hive/release.sh and build_image.sh as small scripts that record what they got).
+No AWS, docker or network: every boundary is a fake (S3 bucket, ECR, GitHub release,
+hive/release.sh as a small script that records what it got, and the CodeBuild step of the
+Elastic image, whose own tests are test_elastic_image_codebuild.py).
 
 Questions:
 - is an SSH machine at the Host's version on another build updated by the carrier's follow,
@@ -18,9 +19,9 @@ Questions:
 - does a Hive at an older version still follow the version's published package, its card
   saying it runs another build than the Host's and why;
 - does Elastic Workers get the image of the Host's build pushed to the account's private ECR
-  repository (created, logged in with a token on stdin, pushed by the package's own
-  build_image.sh), the setting pointed at it, and the runtime moved to it; and keep its image,
-  saying why once, when it cannot (no container tool, a China region, ECR refused, no package);
+  repository (created, the image built by CodeBuild in the account, never by the Host), the
+  setting pointed at it, and the runtime moved to it; and keep its image, saying why once, when
+  it cannot (the build failed, a China region, ECR refused, no package, a missing permission);
 - is a repository the person chose never replaced, and a setting SwarmAI made given back to
   the released image once that holds the build;
 - does update-hive report success only when the Hive reports the Host's build, the Hive's
@@ -29,7 +30,6 @@ Questions:
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import io
 import json
@@ -50,6 +50,9 @@ from core import build_identity as bi
 from hive import agentcore_provisioner as _ep  # noqa: F401 — imported before a test patches httpx.AsyncClient
 from hive import host_artifacts as ha
 from hive import provisioner as prov
+
+#: the real CodeBuild step (a test that stubs it gives this one back where it needs the real one)
+_REAL_CODEBUILD = ha._codebuild
 
 #: the real one (conftest pins it to None for every test)
 _REAL_SOURCE_ROOT = bi.source_root
@@ -98,6 +101,18 @@ class _Bucket:
     def head_object(self, Bucket, Key, **kw):
         if Key not in self.objects:
             raise KeyError(Key)
+        return {}
+
+    def head_bucket(self, Bucket, **kw):
+        if Bucket != BUCKET:
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": "404", "Message": "none"}}, "HeadBucket")
+        return {}
+
+    def create_bucket(self, Bucket, **kw):
+        return {}
+
+    def put_public_access_block(self, **kw):
         return {}
 
 
@@ -659,56 +674,28 @@ class _Ecr:
         self.repo = {"repositoryUri": f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/{repositoryName}"}
         return {"repository": self.repo}
 
-    def get_authorization_token(self):
-        self._check("get_authorization_token")
-        return {"authorizationData": [{"authorizationToken": base64.b64encode(b"AWS:the-registry-password").decode(),
-                                       "proxyEndpoint": f"https://{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com"}]}
-
     def describe_images(self, repositoryName, imageIds):
         self._check("describe_images")
         return {"imageDetails": [{"imageDigest": "sha256:" + "ab" * 32}] if self.pushed() else []}
 
 
-def _tools(tmp_path: Path, monkeypatch, with_tool: bool = True) -> Path:
-    """A docker that records how it was run (argv, stdin, DOCKER_CONFIG, AWS variables)."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    log = tmp_path / "docker.log"
-    if with_tool:
-        docker = bin_dir / "docker"
-        docker.write_text(
-            "#!/bin/bash\n"
-            f"python3 -c 'import json, os, sys; open(sys.argv[1], \"a\").write(json.dumps({{\"argv\": sys.argv[2:], "
-            f"\"stdin\": sys.stdin.read(), \"config\": os.environ.get(\"DOCKER_CONFIG\"), "
-            f"\"aws\": sorted(k for k in os.environ if k.startswith(\"AWS_\"))}}) + \"\\n\")' {log} \"$@\"\n")
-        docker.chmod(0o755)
-    real = ha.shutil.which
-    monkeypatch.setattr(ha.shutil, "which", lambda name, *a, **k: (
-        str(bin_dir / name) if name in ("docker", "finch") and (bin_dir / name).exists()
-        else None if name in ("docker", "finch") else real(name)))
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-    return log
+def _codebuild_fake(calls: list, ecr: "_Ecr | None" = None, why=None):
+    """hive/host_artifacts._codebuild (the CodeBuild build in the account, tested in
+    test_elastic_image_codebuild.py): records what it was asked to build; *why* is its outcome
+    (None: built, and *ecr* then holds the tag)."""
+    async def fake(session, account, region, version, want, tag, uri):
+        calls.append((account, region, version, want, tag, uri))
+        if why is None and ecr is not None:
+            ecr.pushed = lambda: True
+        return why
+    return fake
 
 
-def _image_package(tmp_path: Path) -> tuple[bytes, dict, Path]:
-    """The package of HOST, carrying its own hive/agentcore build_image.sh, which records how it
-    was run and that the package is in DIST_DIR."""
-    log = tmp_path / "build_image.log"
-    script = ("#!/bin/bash\n"
-              f"python3 -c 'import json, os, sys; open(sys.argv[1], \"a\").write(json.dumps({{\"argv\": sys.argv[2:], "
-              f"\"dist\": sorted(os.listdir(os.environ[\"DIST_DIR\"])), "
-              f"\"aws\": sorted(k for k in os.environ if k.startswith(\"AWS_\"))}}) + \"\\n\")' {log} \"$@\"\n")
-    data = _package_tar({"hive/agentcore/build_image.sh": script, "hive/agentcore/Dockerfile": "FROM x\n",
-                         "hive/agentcore/supervisor.py": "print()\n"})
-    return data, {**HOST, "package_sha256": hashlib.sha256(data).hexdigest()}, log
-
-
-def test_elastic_builds_and_pushes_to_private_ecr(monkeypatch, tmp_path, host_build):
-    docker_log = _tools(tmp_path, monkeypatch)
-    data, side, build_log = _image_package(tmp_path)
-    monkeypatch.setattr(ha, "_local", lambda v, w: (data, side) if (v, w) == (VERSION, HOST["id"]) else None)
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "local-secret")
-    ecr = _Ecr(pushed=lambda: build_log.exists())
+def test_elastic_builds_and_pushes_to_private_ecr(monkeypatch, host_build):
+    built: list = []
+    ecr = _Ecr()
+    monkeypatch.setattr(ha, "_permission_gap", lambda *a: None)
+    monkeypatch.setattr(ha, "_codebuild", _codebuild_fake(built, ecr))
     session = _Session(ecr=ecr)
 
     async def ask_twice():
@@ -719,18 +706,11 @@ def test_elastic_builds_and_pushes_to_private_ecr(monkeypatch, tmp_path, host_bu
     uri = asyncio.run(ask_twice())
     assert uri == f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/{ha.MANAGED_REPO}"
     assert ecr.created == {"name": ha.MANAGED_REPO, "tags": [{"Key": "swarmai:managed", "Value": "true"}]}
-    registry = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com"
-    login, logout = [json.loads(ln) for ln in docker_log.read_text().splitlines()]
-    assert login["argv"] == ["login", "--username", "AWS", "--password-stdin", registry]
-    assert login["stdin"] == "the-registry-password"                     # on stdin, never in argv
-    assert login["aws"] == [] and login["config"] is None                # the tool's own context and plugins
-    assert logout["argv"] == ["logout", registry]                        # the login is not left behind
-    (build,) = [json.loads(ln) for ln in build_log.read_text().splitlines()]
-    assert build["argv"] == [VERSION, "--push", uri] and PKG_NAME in build["dist"] and build["aws"] == []
+    assert built == [(ACCOUNT, REGION, VERSION, HOST["id"], _tag(), uri)]
     assert set(session.clients) == {"ecr"}                               # only the session it was given
     # pushed once: a later ask gets it and builds nothing
     assert asyncio.run(ha.image(session, ACCOUNT, REGION, VERSION, HOST["id"])) == uri
-    assert len(build_log.read_text().splitlines()) == 1
+    assert len(built) == 1
 
     # the standby round: it is made, the setting points at it, the runtime moves to the build's tag
     ep, row, w = _elastic(monkeypatch, published={VERSION})
@@ -741,64 +721,52 @@ def test_elastic_builds_and_pushes_to_private_ecr(monkeypatch, tmp_path, host_bu
     assert w.sessions == [("acct1", REGION, "manage")]                   # the Settings account's session
 
 
-def test_an_expired_login_to_the_base_registry_is_retried_soon(monkeypatch, tmp_path, host_build):
-    """build_image.sh exit 3 is a stored login the base image's registry refuses: the person
-    fixes it with one command, so the image is tried again after EXPIRED_LOGIN_RETRY_S, not
-    RETRY_AFTER_S, and the reason carries the script's own words (the fix)."""
-    _tools(tmp_path, monkeypatch)
-    script = ("#!/bin/bash\necho \"[agentcore-image] ERROR: public.ecr.aws refused finch's stored login "
-              "(expired). Run 'finch logout public.ecr.aws'\" >&2\nexit 3\n")
-    data = _package_tar({"hive/agentcore/build_image.sh": script, "hive/agentcore/Dockerfile": "FROM x\n",
-                         "hive/agentcore/supervisor.py": "print()\n"})
-    side = {**HOST, "package_sha256": hashlib.sha256(data).hexdigest()}
-    monkeypatch.setattr(ha, "_local", lambda v, w: (data, side))
-    ecr = _Ecr()
-
-    async def ask():
-        with pytest.raises(ha.Building):
-            await ha.image(_Session(ecr=ecr), ACCOUNT, REGION, VERSION, HOST["id"])
-        await ha.settle()
-        with pytest.raises(ha.Unavailable) as e:
-            await ha.image(_Session(ecr=ecr), ACCOUNT, REGION, VERSION, HOST["id"])
-        return str(e.value)
-    why = asyncio.run(ask())
-    assert "finch logout public.ecr.aws" in why
-    key = next(k for k in ha._FAILED if k[0] == "image")
-    until = ha._FAILED[key][1]
-    assert until is not None and until - ha._now() <= ha.EXPIRED_LOGIN_RETRY_S < ha.RETRY_AFTER_S
-
-
-@pytest.mark.parametrize("case", ["no tool", "china", "ecr denied", "no package"])
+@pytest.mark.parametrize("case", ["build failed", "china", "ecr denied", "no package", "no permission"])
 def test_elastic_keeps_its_image_when_it_cannot_build(monkeypatch, tmp_path, host_build, case):
+    """Whatever keeps the image of the Host's build from being had (the CodeBuild build failed, a
+    China region, ECR refused, no package of the build, a permission the account lacks), the
+    Host never builds it itself: the reason is kept for the target, and Elastic Workers keeps its
+    image, saying why once."""
     region = "cn-north-1" if case == "china" else REGION
-    _tools(tmp_path, monkeypatch, with_tool=case != "no tool")
-    data, side, build_log = _image_package(tmp_path)
+    built: list = []
+    monkeypatch.setattr(ha, "_codebuild", _codebuild_fake(
+        built, why="CodeBuild build swarmai-elastic-image:1 ended FAILED: dnf gave up"))
+    monkeypatch.setattr(ha, "_permission_gap", lambda *a: ha._Soon(
+        "the AWS account from Settings cannot build the Elastic image: it is missing codebuild:StartBuild")
+        if case == "no permission" else None)
     if case == "no package":
+        _github(monkeypatch)
         monkeypatch.setattr(bi, "source_root", lambda: None)
         monkeypatch.setattr(ha, "_local", lambda v, w: None)
-    else:
-        monkeypatch.setattr(ha, "_local", lambda v, w: (data, side))
+        monkeypatch.setattr(ha, "_codebuild", _REAL_CODEBUILD)
+        monkeypatch.setattr(ha, "_db_path", lambda: tmp_path / "unused.db")
     ecr = _Ecr(deny=("describe_repositories",) if case == "ecr denied" else ())
-    expect = {"no tool": "neither docker nor finch", "china": "China region",
-              "ecr denied": "may not read its ECR repository", "no package": "no source checkout"}[case]
+    bucket = _Bucket({})
+    expect = {"build failed": "ended FAILED: dnf gave up", "china": "China region",
+              "ecr denied": "may not read its ECR repository", "no package": "no source checkout",
+              "no permission": "missing codebuild:StartBuild"}[case]
+
     async def ask_three_times():
         got = []
         for _ in range(3):
             try:
-                got.append(await ha.image(_Session(ecr=ecr), ACCOUNT, region, VERSION, HOST["id"]))
+                got.append(await ha.image(_Session(s3=bucket, ecr=ecr), ACCOUNT, region, VERSION, HOST["id"]))
             except (ha.Building, ha.Unavailable) as e:
                 got.append(e)
             await ha.settle()
         return got
     got = asyncio.run(ask_three_times())
-    if case in ("ecr denied", "no package"):                             # met in the background
+    if case != "china":                                                  # met in the background
         assert isinstance(got[0], ha.Building)
         got = got[1:]
     assert all(isinstance(e, ha.Unavailable) and expect in str(e) for e in got), got
-    assert ecr.calls == (["describe_repositories"] if case == "ecr denied" else
-                         ["describe_repositories", "create_repository", "describe_images"] if case == "no package"
-                         else [])                                        # once: nothing asked twice
-    assert not build_log.exists()
+    assert ecr.calls == ([] if case == "china" else
+                         ["describe_images"] if case == "no permission" else
+                         ["describe_images", "describe_repositories"] if case == "ecr denied" else
+                         ["describe_images", "describe_repositories", "create_repository"])  # once: nothing asked twice
+    assert built == ([(ACCOUNT, REGION, VERSION, HOST["id"], _tag(), f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/"
+                       f"{ha.MANAGED_REPO}")] if case == "build failed" else [])
+    assert bucket.puts == []
 
     # the standby round: the runtime keeps its image and the row says why, once
     ep, row, w = _elastic(monkeypatch, published={VERSION}, region=region)
@@ -1000,8 +968,8 @@ from tests.test_ssh_provisioner import world  # noqa: E402,F401 — the SSH mach
 
 def test_what_the_follow_trusts_is_checked():
     """The settings SwarmAI writes for the image are the Host's alone; a recorded image tag that
-    is not a docker tag never reaches a remote command; a package's hive/agentcore files are
-    taken by name only."""
+    is not a docker tag never reaches a remote command. (What the image build takes from a
+    package: test_elastic_image_codebuild.py.)"""
     from core.app_config_manager import DEFAULT_CONFIG
     from core.carriers import ssh
     from routers.settings import writable_keys
@@ -1013,19 +981,3 @@ def test_what_the_follow_trusts_is_checked():
                       ("-rm", False), ("a" * 129, False)):
         got = ssh.config({"carrier_config": json.dumps({**base, "image_tag": tag})})["image_tag"]
         assert (got == tag) is kept and (got is None) is (not kept), tag
-    buf = io.BytesIO()
-    top = f"swarmai-hive-v{VERSION}-linux-arm64"
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name in ("../hive/agentcore/build_image.sh", f"{top}/hive/agentcore/../../../escape.sh"):
-            info = tarfile.TarInfo(name)
-            info.size = 3
-            tar.addfile(info, io.BytesIO(b"bad"))
-        link = tarfile.TarInfo(f"{top}/hive/agentcore/Dockerfile")
-        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
-        tar.addfile(link)
-    import tempfile
-    with tempfile.TemporaryDirectory() as d:
-        dest = Path(d) / "agentcore"
-        why = ha._unpack_agentcore(buf.getvalue(), dest)
-        assert why and "build_image.sh" in why and "Dockerfile" in why
-        assert sorted(p.name for p in Path(d).rglob("*")) == ["agentcore"]   # nothing written

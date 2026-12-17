@@ -1,8 +1,12 @@
-# syntax=docker/dockerfile:1
 # The elastic Hive image: one AgentCore Runtime microVM per Swarm Out run (design
 # docs/design/2026-11-20-swarm-out-multi-carrier.md §6.3). The Hive release package installed
 # the way a Hive's first boot installs it (backend/hive/user_data.py steps 1-4), without
 # Caddy: AgentCore's session endpoint is the outer auth layer, hive_auth the inner one.
+#
+# No `# syntax=` line: BuildKit's built-in Dockerfile frontend (Docker 23+, finch) has the
+# RUN --mount used below, and that line would make every build pull the frontend image from
+# Docker Hub, which refuses anonymous pulls past its rate limit (CodeBuild's shared addresses,
+# backend/hive/elastic_image_build, reach it often).
 #
 # Built by hive/agentcore/build_image.sh, whose build context holds only:
 #   swarmai-hive.tar.gz  the release package (dist/swarmai-hive-v<version>-linux-arm64.tar.gz)

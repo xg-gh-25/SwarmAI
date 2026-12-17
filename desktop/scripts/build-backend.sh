@@ -103,7 +103,8 @@ cp "$BACKEND_DIR/../VERSION" "$BUILD_DIR/VERSION"
     --version "$(tr -d '[:space:]' < "$BACKEND_DIR/../VERSION")" >/dev/null \
     || { echo "Error: the build identity could not be written (backend/scripts/build_identity.py)"; exit 1; }
 # The checkout this build comes from (core/build_identity.source_root): a Host whose Hives must
-# follow a build nobody published builds their package and image from it (hive/host_artifacts).
+# follow a build nobody published builds their package from it, and has their image built from
+# that package by CodeBuild in its AWS account (hive/host_artifacts).
 # A CI build names none, so a released install never builds anything.
 if [ -n "${CI:-}" ]; then
     printf '{}\n' > "$BUILD_DIR/BUILD_SOURCE.json"

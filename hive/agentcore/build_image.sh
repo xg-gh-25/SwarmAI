@@ -105,7 +105,8 @@ fi
 # that cannot reach its engine without its own configuration) the build pulls as before.
 # docker reads DOCKER_CONFIG; finch (checked on 1.19) does not: its build resolves the base
 # image with its own stored login whatever the pull did. A refusal of that login is then named
-# below, with its one-command fix, and exits 3 (the Host tries again soon, core host_artifacts).
+# below, with its one-command fix, and exits 3 (for a person building with finch: the Host's own
+# builds run in CodeBuild, backend/hive/elastic_image_build, which holds no stored login).
 BASE="$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]\{1,\}\).*/\1/p' "${SCRIPT_DIR}/Dockerfile" | head -n 1)" || BASE=""
 if [ -n "${BASE}" ]; then
     ANON="$(mktemp -d)"

@@ -23,11 +23,15 @@ the standby round at their next look).
   or release.sh failed.
 - ``image(session, account, region, version, want)`` -> the private repository (no tag) that
   holds the Elastic image ``<version>-b<want>``: ``MANAGED_REPO`` in that account and region,
-  created when missing, its login token from *session* (the Settings account's), the image
-  built and pushed by the package's own ``hive/agentcore/build_image.sh`` with docker or
-  finch; ``Building`` while that runs. ``Unavailable`` when it cannot: a China region, Windows
-  or no bash, no container tool, no package of the build, no ECR permission, or the build or
-  push failed.
+  created when missing, the image built and pushed there by AWS CodeBuild in that same account
+  (hive/elastic_image_build: an arm64 build of the package's own
+  ``hive/agentcore/build_image.sh``, from the package of build *want* this Host put in the
+  account's Hive bucket, checked against the sha256 its build.json names); every call uses
+  *session* (the Settings account's). The Host runs no container build: it uploads the package
+  it has and follows the build. ``Building`` while that runs. ``Unavailable`` when it cannot: a
+  China region, no package of the build, a permission the account lacks (named, from
+  core/aws_permissions.run_image_build_checks), CodeBuild refused or unusable in the region, or
+  the build failed (its status and the failing line of its log).
 - ``reason(kind, *key)`` / ``package_reason(version, want)`` -> why that target could not be
   made, or None; ``package_expires(version, want)`` -> whether that reason runs out;
   ``building(kind, *key)`` -> whether a build of it is under way.
@@ -36,56 +40,52 @@ the standby round at their next look).
 **Once per target.** A target that could not be made keeps its reason (``_FAILED``): for the
 life of the process when it is a fact of this Host that no retry changes (Windows, no bash,
 no checkout, a checkout at another build, a China region), else for ``RETRY_AFTER_S`` (a
-failed build, an ECR refusal the person may fix, a tool installed later), or
-``EXPIRED_LOGIN_RETRY_S`` when build_image.sh named an expired login to the base image's
-registry (the person's one logout command fixes it). Meanwhile nothing
-is tried again: the follows read ``package_reason`` and leave a Hive at the Host's version
-alone, its row saying why (written by the update that met it). A new Host build is another
-target.
+failed build, a CodeBuild that cannot be used, a tool installed later), or ``RETRY_SOON_S``
+for a permission the account lacks or an account that could not be reached (the person adds
+the permission, and a later round goes on by itself; only the permission check runs meanwhile).
+Meanwhile nothing is tried again: the follows read ``package_reason`` and leave a Hive at the
+Host's version alone, its row saying why (written by the update that met it). A new Host build
+is another target.
 
 Every subprocess runs off the event loop (``asyncio.to_thread``), from an argument list
 (no shell), with a wall-clock timeout and without the environment's ``AWS_*`` variables:
-nothing here reaches AWS with a local profile or default credentials. The registry password
-goes to the container tool on stdin only, and the login is removed again (``logout``) once
-the push ended, whatever its outcome.
+nothing here reaches AWS with a local profile or default credentials. A CodeBuild build is
+followed by polling (``POLL_S``) until it ends; only one that never ends is given up on
+(``HANG_GUARD_S``, longer than CodeBuild's own queue and build timeouts).
 """
 from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
-import io
 import logging
 import os
 import re
 import shutil
 import subprocess
-import tarfile
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Optional
 
+from hive import elastic_image_build as _eib
+
 logger = logging.getLogger(__name__)
 
-#: the account's private ECR repository the Host pushes the Elastic image of its build to
-#: (core/aws_permissions.ELASTIC_IMAGE_REPO grants exactly this one)
+#: the account's private ECR repository the Elastic image of the Host's build is pushed to, by
+#: CodeBuild in that account (core/aws_permissions.ELASTIC_IMAGE_REPO, and the build's role,
+#: reach exactly this one)
 MANAGED_REPO = "swarmai-hive"
 #: hive/release.sh can build the frontend first (npm run build): minutes
 PACKAGE_TIMEOUT_S = 30 * 60
-#: build_image.sh builds a linux/arm64 image with Chromium in it, then pushes it
-IMAGE_TIMEOUT_S = 60 * 60
-LOGIN_TIMEOUT_S = 120
+#: how often a CodeBuild build of the image is asked whether it ended
+POLL_S = 20.0
+#: a build not ended this long after it started never ends: CodeBuild itself ends one that
+#: queues or runs longer than its project's timeouts (hive/elastic_image_build)
+HANG_GUARD_S = (_eib.QUEUED_TIMEOUT_MIN + _eib.BUILD_TIMEOUT_MIN + 15) * 60
 GIT_TIMEOUT_S = 60
 #: how long a reason that a retry may change is kept before the target is tried again
 RETRY_AFTER_S = 6 * 3600
-#: build_image.sh's exit code for a login to the public base image's registry that the
-#: registry refuses (an expired token): the person fixes it with one logout command, so the
-#: image is tried again after EXPIRED_LOGIN_RETRY_S instead of RETRY_AFTER_S
-EXPIRED_LOGIN_EXIT = 3
-EXPIRED_LOGIN_RETRY_S = 5 * 60
-#: the files of hive/agentcore build_image.sh needs, taken from the package itself
-AGENTCORE_FILES = ("build_image.sh", "Dockerfile", "supervisor.py")
+#: and one the person fixes in the account (a permission) or that passes by itself (an account
+#: that could not be reached)
+RETRY_SOON_S = 10 * 60
 #: the directories hive/release.sh packages from the checkout (and the build identity covers)
 PACKAGED = ("backend", "hive", "desktop")
 _DENIED = ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "UnrecognizedClientException")
@@ -147,11 +147,6 @@ def package_expires(version: str, want: Optional[str]) -> bool:
 def building(kind: str, *key: Any) -> bool:
     task = _TASKS.get(_key(kind, *key))
     return task is not None and not task.done()
-
-
-class _ExpiredLogin(str):
-    """A build failure build_image.sh named as an expired login to the base image's
-    registry (``EXPIRED_LOGIN_EXIT``): its text carries the fix."""
 
 
 def _fail(key: tuple, why: str, permanent: bool = False,
@@ -357,14 +352,6 @@ async def _package_now(version: str, want: str) -> tuple[bytes, dict]:
 
 # ── the Elastic Workers image ────────────────────────────────────────────────
 
-def _container_tool() -> Optional[str]:
-    """docker, else finch (build_image.sh picks the same way), or None."""
-    for tool in ("docker", "finch"):
-        if shutil.which(tool):
-            return tool
-    return None
-
-
 def _code(exc: BaseException) -> str:
     return str(getattr(exc, "response", {}).get("Error", {}).get("Code", "") or "")
 
@@ -402,20 +389,6 @@ def _ensure_repo(session: Any, account: str, region: str) -> str:
     return uri
 
 
-def _token(session: Any, region: str) -> tuple[str, str, str]:
-    """(user, password, registry host) of an ECR login, from *session*. Blocking."""
-    ecr = session.client("ecr", region_name=region)
-    try:
-        data = ecr.get_authorization_token()["authorizationData"][0]
-        user, _, password = base64.b64decode(data["authorizationToken"]).decode().partition(":")
-        registry = str(data["proxyEndpoint"]).removeprefix("https://").rstrip("/")
-    except Exception as e:  # noqa: BLE001 — classified
-        raise Unavailable(_ecr_reason(e, "log in to its ECR registry")) from None
-    if not user or not password or not registry:
-        raise Unavailable("ECR answered no usable login")
-    return user, password, registry
-
-
 def _has_tag(session: Any, region: str, tag: str) -> bool:
     ecr = session.client("ecr", region_name=region)
     try:
@@ -425,101 +398,203 @@ def _has_tag(session: Any, region: str, tag: str) -> bool:
     return bool(got.get("imageDetails"))
 
 
-def _unpack_agentcore(data: bytes, dest: Path) -> Optional[str]:
-    """The package's own hive/agentcore files (under its ``swarmai-hive-v...`` top directory),
-    written to *dest* by name only (nothing the archive names elsewhere is written, and only
-    regular files are read). None, or why not."""
-    dest.mkdir(parents=True, exist_ok=True)
-    found: set[str] = set()
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-            for m in tar.getmembers():
-                parts = m.name.split("/")
-                if (len(parts) == 4 and parts[0].startswith("swarmai-hive-v") and parts[1:3] == ["hive", "agentcore"]
-                        and parts[3] in AGENTCORE_FILES and m.isfile()):
-                    fh = tar.extractfile(m)
-                    if fh is not None:
-                        (dest / parts[3]).write_bytes(fh.read())
-                        found.add(parts[3])
-    except (tarfile.TarError, OSError) as e:
-        return f"the package could not be read ({type(e).__name__})"
-    missing = sorted(set(AGENTCORE_FILES) - found)
-    return f"the package carries no hive/agentcore/{', '.join(missing)}" if missing else None
+class _Soon(str):
+    """A reason a later round soon changes by itself (a permission the person adds, an account
+    that could not be reached): its target is tried again after RETRY_SOON_S."""
 
 
-def _build_and_push(session: Any, region: str, uri: str, version: str, data: bytes,
-                    side: dict, tool: str) -> Optional[str]:
-    """Build the image of the package *data* with its own build_image.sh and push it to
-    *uri*; None when it went through, else why (an ``_ExpiredLogin`` when the script named
-    an expired login to the base image's registry, ``EXPIRED_LOGIN_EXIT``). The tool keeps its own configuration (its
-    context and plugins: Docker Desktop's builder); the login it is given is logged out again
-    in any case. Blocking."""
-    name = f"swarmai-hive-v{version}-linux-arm64.tar.gz"
-    tmp = Path(tempfile.mkdtemp(prefix="swarmai-elastic-image-"))
-    registry = None
-    env = _clean_env()
+def _unreachable(exc: BaseException) -> bool:
+    """Credentials that cannot be had now, or an AWS endpoint that does not answer."""
+    from core import aws_account
+    return aws_account.credentials_unavailable(exc) or aws_account.endpoint_unreachable(exc)
+
+
+def _aws_reason(exc: BaseException, doing: str) -> str:
+    """Why *doing* failed, from its error: a refusal or an unreachable account is ``_Soon``."""
+    code = _code(exc)
+    if code in _DENIED:
+        return _Soon(f"the AWS account from Settings may not {doing} ({code}): add the permission from "
+                     "SwarmAI's current permission template (Settings › AWS account › Details › Copy "
+                     "template); the next round builds it by itself")
+    if _unreachable(exc):
+        return _Soon(f"AWS could not be reached to {doing} ({type(exc).__name__})")
+    if type(exc) is RuntimeError:                 # SwarmAI's own words (hive/provisioner)
+        return f"SwarmAI could not {doing}: {str(exc)[:300]}"
+    return f"AWS did not let SwarmAI {doing} ({code or type(exc).__name__})"
+
+
+def _permission_gap(session: Any, account: str, region: str) -> Optional[str]:
+    """Why the account from Settings cannot build the image here, naming each missing
+    permission (core/aws_permissions.run_image_build_checks: a simulation, nothing is made),
+    or None: everything is allowed, or the check could not tell (the steps' own errors then
+    say what failed). Blocking."""
+    from core import aws_permissions
     try:
-        dist = tmp / "dist"
-        dist.mkdir()
-        (dist / name).write_bytes(data)
-        sha = side.get("package_sha256") or hashlib.sha256(data).hexdigest()
-        (dist / "checksums.txt").write_text(f"{sha}  {name}\n")
-        script_dir = tmp / "src" / "hive" / "agentcore"
-        why = _unpack_agentcore(data, script_dir)
-        if why:
-            return why
-        user, password, host = _token(session, region)
-        try:
-            r = subprocess.run([tool, "login", "--username", user, "--password-stdin", host],
-                               input=password, env=env, capture_output=True, text=True, timeout=LOGIN_TIMEOUT_S)
-            if r.returncode != 0:
-                return f"{tool} could not log in to the account's ECR registry: {_tail(r.stderr or r.stdout)}"
-            registry = host
-            r = subprocess.run(["bash", str(script_dir / "build_image.sh"), version, "--push", uri],
-                               env={**env, "DIST_DIR": str(dist)}, capture_output=True, text=True,
-                               timeout=IMAGE_TIMEOUT_S, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            return f"building or pushing the Elastic image did not finish within {IMAGE_TIMEOUT_S // 60} minutes"
-        except OSError as e:
-            return f"{tool} could not be started ({type(e).__name__})"
-        if r.returncode != 0:
-            why = f"hive/agentcore/build_image.sh failed (exit {r.returncode}): {_tail(r.stderr or r.stdout)}"
-            return _ExpiredLogin(why) if r.returncode == EXPIRED_LOGIN_EXIT else why
+        arn = str(session.client("sts", region_name=region).get_caller_identity().get("Arn") or "")
+        verdict = aws_permissions.run_image_build_checks(session, region, account, arn)
+    except Exception as e:  # noqa: BLE001 — could not tell: not a reason to refuse
+        logger.info("host_artifacts: the image build's permissions were not checked (%s)", type(e).__name__)
         return None
-    except Unavailable as e:
-        return str(e)
-    finally:
-        if registry is not None:                 # the login is not left in the tool's store
+    if verdict.get("status") != "missing":
+        if verdict.get("status") == "unknown":
+            logger.info("host_artifacts: the image build's permissions are not confirmed: %s", verdict.get("detail"))
+        return None
+    return _Soon(f"the AWS account from Settings cannot build the Elastic image in {region}: it is missing "
+                 f"{', '.join(verdict['missing'])}. Give the account's administrator SwarmAI's current "
+                 "permission template (Settings › AWS account › Details › Copy template); the next round "
+                 "builds it by itself")
+
+
+def _db_path() -> Path:
+    from database import db
+    return Path(db.db_path)
+
+
+async def _stage(session: Any, account: str, region: str, version: str, want: str) -> tuple[str, str, str]:
+    """``(bucket, key, sha256)`` of the Hive package of build *want* in the account's Hive
+    bucket: put there by ``hive/provisioner._sync_release_to_s3`` (strict: only a package of
+    *want*; when this Host is still making it, it is waited for and staged again), its sha256
+    the one the bucket's ``v<version>/build.json`` names for build *want*. Raises Unavailable."""
+    from core import build_identity
+    from hive.provisioner import (BuildPackageMissing, HiveProvisioner, _parse_build_info,
+                                  bucket_owner)
+    build = await asyncio.to_thread(build_identity.current)
+    if build_identity.reported_id(build) != want:
+        raise Unavailable(f"this Host's build is no longer {want}")
+    prov = HiveProvisioner(_db_path())
+    try:
+        bucket = await prov._ensure_s3_bucket(session, region, account)
+    except Exception as e:  # noqa: BLE001 — classified
+        raise Unavailable(_aws_reason(e, "use its SwarmAI bucket")) from None
+
+    async def sync() -> None:
+        await prov._sync_release_to_s3(session, bucket, version, region, account, build=build, strict=True)
+    try:
+        try:
+            await sync()
+        except BuildPackageMissing as e:
+            if e.final:
+                raise Unavailable(package_reason(version, want) or str(e)) from None
+            await _package_now(version, want)           # this Host's own build of it, waited for
             try:
-                subprocess.run([tool, "logout", registry], env=env, capture_output=True, text=True,
-                               timeout=LOGIN_TIMEOUT_S, stdin=subprocess.DEVNULL)
-            except (OSError, subprocess.SubprocessError) as e:
-                logger.warning("host_artifacts: %s logout from %s failed (%s)", tool, registry, type(e).__name__)
-        shutil.rmtree(tmp, ignore_errors=True)
+                await sync()
+            except BuildPackageMissing as e2:
+                raise Unavailable(package_reason(version, want) or str(e2)) from None
+    except Unavailable as e:
+        raise Unavailable(f"no Hive package of this Host's build to build the image from: {e}") from None
+    except Exception as e:  # noqa: BLE001 — classified
+        raise Unavailable(_aws_reason(e, f"upload the Hive package of build {want} to {bucket}")) from None
+    key = f"v{version}/swarmai-hive-v{version}-linux-arm64.tar.gz"
+
+    def read_side() -> Optional[dict]:
+        s3 = session.client("s3", region_name=region)
+        body = s3.get_object(Bucket=bucket, Key=f"v{version}/build.json", **bucket_owner(bucket, account))["Body"]
+        return _parse_build_info(body.read(8192 + 1))
+    try:
+        side = await asyncio.to_thread(read_side)
+    except Exception as e:  # noqa: BLE001 — classified
+        raise Unavailable(_aws_reason(e, f"read s3://{bucket}/v{version}/build.json")) from None
+    sha = str((side or {}).get("package_sha256") or "")
+    if not side or side.get("id") != want or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise Unavailable(f"s3://{bucket}/v{version}/build.json does not name a package of build {want}")
+    return bucket, key, sha
+
+
+async def _follow(session: Any, region: str, build_id: str) -> Optional[dict]:
+    """The build once it ended, or None when it has not ended within ``HANG_GUARD_S`` (longer
+    than CodeBuild's own queue and build timeouts: only a build that never ends). A slow build
+    is waited for; a poll that cannot reach AWS is tried again at the next poll."""
+    deadline = _now() + HANG_GUARD_S
+    while True:
+        try:
+            build = await asyncio.to_thread(_eib.get_build, session, region, build_id)
+        except Exception as e:  # noqa: BLE001 — a refusal ends the follow, anything else is polled again
+            if _code(e) in _DENIED:
+                raise Unavailable(_aws_reason(e, f"read the CodeBuild build {build_id}")) from None
+            logger.info("host_artifacts: CodeBuild build %s not read now (%s)", build_id, _code(e) or type(e).__name__)
+            build = None
+        if build is not None and build.get("buildStatus") not in (None, "IN_PROGRESS"):
+            return build
+        if _now() >= deadline:
+            return None
+        await asyncio.sleep(POLL_S)
+
+
+async def _codebuild(session: Any, account: str, region: str, version: str, want: str, tag: str,
+                     uri: str) -> Optional[str]:
+    """The image of build *want* built and pushed to *uri* by CodeBuild in the account
+    (hive/elastic_image_build); None when the build succeeded, else why (``_Soon`` for a
+    permission or an unreachable account)."""
+    try:
+        bucket, key, sha = await _stage(session, account, region, version, want)
+    except Unavailable as e:
+        return e.args[0] if e.args and isinstance(e.args[0], _Soon) else str(e)
+    try:
+        role_arn, fresh = await asyncio.to_thread(_eib.ensure_role, session, account, region, bucket)
+    except _eib.BuildRefused as e:
+        return str(e)
+    except _eib.NeedsBoundary as e:
+        return _Soon(str(e))
+    except Exception as e:  # noqa: BLE001 — classified
+        return _aws_reason(e, f"create or read the IAM role {_eib.role_name(region)}")
+    try:
+        await asyncio.to_thread(_eib.ensure_project, session, region, role_arn, fresh)
+    except _eib.BuildRefused as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001 — classified
+        return _aws_reason(e, f"create or update the CodeBuild project {_eib.PROJECT_NAME} in {region}")
+    try:
+        build_id = await asyncio.to_thread(_eib.find_running, session, region, tag, sha)
+        if build_id:
+            logger.info("host_artifacts: following CodeBuild build %s of %s:%s, already running", build_id, uri, tag)
+        else:
+            build_id = await asyncio.to_thread(
+                _eib.start, session, region, _eib.build_inputs(account, bucket, key, sha, version, tag, uri))
+    except Exception as e:  # noqa: BLE001 — classified
+        return _aws_reason(e, f"start a build of the CodeBuild project {_eib.PROJECT_NAME}")
+    try:
+        build = await _follow(session, region, build_id)
+    except Unavailable as e:
+        return e.args[0] if e.args and isinstance(e.args[0], _Soon) else str(e)
+    if build is None:
+        return (f"the CodeBuild build {build_id} of the Elastic image did not end within "
+                f"{HANG_GUARD_S // 60} minutes")
+    status = build.get("buildStatus")
+    if status == "SUCCEEDED":
+        return None
+    log = await asyncio.to_thread(_eib.build_log, session, region, build)
+    detail = (_tail(log) if log.strip() else "") or _eib.phase_reason(build) or "its log names no reason"
+    why = f"CodeBuild build {build_id} ended {status}: {detail}"
+    if fresh and _eib.ROLE_REFUSED in detail:
+        # the role was made this round: IAM may not have applied its policy yet when the build
+        # used it (seconds), so it is tried again soon, with the role then in place
+        return _Soon(f"{why}; its role was new, so the build is tried again soon")
+    return why
 
 
 async def _build_image(key: tuple, session: Any, account: str, region: str, version: str,
-                       want: str, tool: str) -> None:
+                       want: str) -> None:
     from core import build_identity
     tag = build_identity.image_tag(version, want)
     async with _lock("image"):
+        pushed = await asyncio.to_thread(_has_tag, session, region, tag)
+        if not pushed:
+            # what the build needs is checked before anything is made (the repository included)
+            why = await asyncio.to_thread(_permission_gap, session, account, region)
+            if why:
+                raise _fail(key, str(why), retry_after=RETRY_SOON_S)
         try:
             uri = await asyncio.to_thread(_ensure_repo, session, account, region)
         except Unavailable as e:
             raise _fail(key, str(e)) from None
-        if not await asyncio.to_thread(_has_tag, session, region, tag):
-            try:
-                data, side = await _package_now(version, want)
-            except Unavailable as e:
-                raise _fail(key, f"no Hive package of this Host's build to build the image from: {e}") from None
-            logger.info("host_artifacts: building the Elastic image %s:%s with %s", uri, tag, tool)
-            why = await asyncio.to_thread(_build_and_push, session, region, uri, version, data, side, tool)
+        if not pushed:
+            logger.info("host_artifacts: building the Elastic image %s:%s with CodeBuild in the account", uri, tag)
+            why = await _codebuild(session, account, region, version, want, tag, uri)
             if why is None and not await asyncio.to_thread(_has_tag, session, region, tag):
-                why = f"the push ended, but {uri} holds no image {tag}"
+                why = f"the CodeBuild build ended, but {uri} holds no image {tag}"
             if why:
-                raise _fail(key, why, retry_after=(EXPIRED_LOGIN_RETRY_S if isinstance(why, _ExpiredLogin)
-                                                   else RETRY_AFTER_S))
-            logger.info("host_artifacts: pushed the Elastic image %s:%s", uri, tag)
+                raise _fail(key, str(why), retry_after=RETRY_SOON_S if isinstance(why, _Soon) else RETRY_AFTER_S)
+            logger.info("host_artifacts: CodeBuild pushed the Elastic image %s:%s", uri, tag)
         _DONE[key] = uri
 
 
@@ -540,11 +615,5 @@ async def image(session: Any, account: str, region: str, version: str, want: str
         if str(region).startswith("cn-"):
             raise _fail(key, f"{region} is a China region: SwarmAI builds no Elastic image there; "
                              "Elastic Workers keeps the released image", permanent=True)
-        why = _no_shell()
-        if why:
-            raise _fail(key, why, permanent=True)
-        tool = _container_tool()
-        if tool is None:
-            raise _fail(key, "neither docker nor finch is installed on this Host to build the Elastic image")
-        _start(key, _build_image(key, session, str(account), str(region), version, want, tool))
-    raise Building(f"this Host is building the Elastic image {tag}")
+        _start(key, _build_image(key, session, str(account), str(region), version, want))
+    raise Building(f"this Host is having the Elastic image {tag} built by CodeBuild in its AWS account")

@@ -34,6 +34,13 @@ The same list makes:
 - ``run_elastic_checks``: the same simulation for every action Elastic Workers needs,
   each on the resource it acts on; hive/agentcore_provisioner runs it before turning
   Elastic Workers on, so a missing permission is named before anything is made.
+- ``run_image_build_checks``: the same for the Elastic image of a Host build nobody published
+  (``elastic_image``, hive/host_artifacts and hive/elastic_image_build), built by CodeBuild in
+  the account: its role ``SwarmAI-ElasticHive-image-<region>`` is created and given its policy
+  only with the boundary (as Elastic Workers' other role) and passed only to CodeBuild, the project actions reach only the project
+  ``swarmai-elastic-image``, its log only that project's log group, ECR only the repository
+  ``swarmai-hive``. hive/host_artifacts runs it before each build, so a missing permission is
+  named once, before anything is made, and the next round after it is granted goes on.
 
 A test pins that every API the provisioner and the Elastic Workers modules call is in the
 list.
@@ -59,6 +66,17 @@ ELASTIC_RUNTIME_NAME = "swarmai_elastic_hive"
 #: the account's private ECR repository a Host pushes the Elastic image of its own build to
 #: (hive/host_artifacts.MANAGED_REPO; a test pins that they are the same)
 ELASTIC_IMAGE_REPO = "swarmai-hive"
+#: the CodeBuild project that builds that image, its role and its log group
+#: (hive/elastic_image_build's PROJECT_NAME, ROLE_PREFIX and LOG_GROUP; a test pins them). The
+#: role is one of Elastic Workers' (``ELASTIC_ROLE_PREFIX``): it is made, given its policy and
+#: read by the same boundary-bound statements; only passing it to CodeBuild is its own
+IMAGE_BUILD_PROJECT = "swarmai-elastic-image"
+IMAGE_BUILD_ROLE_PREFIX = f"{ELASTIC_ROLE_PREFIX}image-"
+IMAGE_BUILD_LOG_GROUP = f"/aws/codebuild/{IMAGE_BUILD_PROJECT}"
+CODEBUILD_SERVICE = "codebuild.amazonaws.com"
+#: what the image build's role pushes with (hive/elastic_image_build.role_policy)
+IMAGE_PUSH = ["ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+              "ecr:CompleteLayerUpload", "ecr:PutImage"]
 AGENTCORE_SERVICE = "bedrock-agentcore.amazonaws.com"
 ROLES_ANYWHERE_SERVICE = "rolesanywhere.amazonaws.com"
 #: where AgentCore writes a runtime's logs
@@ -118,14 +136,20 @@ ACTIONS: dict[str, list[str]] = {
                 "iam:UpdateAssumeRolePolicy", "iam:PutRolePermissionsBoundary",
                 "logs:FilterLogEvents", "logs:DescribeLogStreams", "logs:DescribeLogGroups",
                 "ecr:DescribeImages", "servicequotas:ListServiceQuotas"],
-    # the Elastic Workers image of a Host build nobody published (hive/host_artifacts.image): the
-    # Host's own private repository ELASTIC_IMAGE_REPO only, created when missing (tagged at
-    # create: TagResource), and the token its container tool logs in with to push. Not part of
-    # run_elastic_checks: without them Elastic Workers keeps the released image.
+    # the Elastic Workers image of a Host build nobody published (hive/host_artifacts.image):
+    # SwarmAI's own private repository ELASTIC_IMAGE_REPO only, created when missing (tagged at
+    # create: TagResource), and the CodeBuild build in the account that pushes it
+    # (hive/elastic_image_build): its project, its role (created with the boundary, passed to
+    # CodeBuild: CreateProject and UpdateProject need PassRole), the build's log. The package
+    # it builds from goes to the bucket with storage's actions. Checked by
+    # run_image_build_checks, not run_elastic_checks: without them Elastic Workers keeps the
+    # released image.
     "elastic_image": ["ecr:DescribeRepositories", "ecr:CreateRepository", "ecr:TagResource",
-                      "ecr:GetAuthorizationToken", "ecr:BatchCheckLayerAvailability",
-                      "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload",
-                      "ecr:PutImage"],
+                      "codebuild:BatchGetProjects", "codebuild:CreateProject", "codebuild:UpdateProject",
+                      "codebuild:StartBuild", "codebuild:BatchGetBuilds", "codebuild:ListBuildsForProject",
+                      "logs:GetLogEvents",
+                      "iam:GetRole", "iam:CreateRole", "iam:TagRole", "iam:PutRolePolicy",
+                      "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy", "iam:PassRole"],
     # an SSH machine's own identity (hive/ssh_identity, design 2026-11-24-ssh-machine-roles-anywhere
     # §9): the Host's trust anchors and each machine's profile, never changed once made;
     # CreateProfile also needs iam:PassRole (to rolesanywhere), the moving role its trust
@@ -168,6 +192,15 @@ def boundary_policy(account_id: Optional[str] = None) -> dict:
          "Resource": [f"arn:aws:ecr:*:{acct}:repository/*"]},
         {"Sid": "ElasticImageToken", "Effect": "Allow", "Action": ["ecr:GetAuthorizationToken"],
          "Resource": "*"},
+        # what the Elastic image build's role's own policy grants besides reading the bucket and
+        # pulling (hive/elastic_image_build.role_policy): pushing to SwarmAI's one repository,
+        # and its project's logs
+        {"Sid": "ImageBuildPush", "Effect": "Allow", "Action": IMAGE_PUSH,
+         "Resource": [f"arn:aws:ecr:*:{acct}:repository/{ELASTIC_IMAGE_REPO}"]},
+        {"Sid": "ImageBuildLogs", "Effect": "Allow",
+         "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+         "Resource": [f"arn:aws:logs:*:{acct}:log-group:{IMAGE_BUILD_LOG_GROUP}",
+                      f"arn:aws:logs:*:{acct}:log-group:{IMAGE_BUILD_LOG_GROUP}:*"]},
         # a Hive tags only its own resources (same HiveName as its role), and never with
         # swarmai:managed: that tag is what lets the SwarmAI identity stop, terminate and
         # run commands on an instance (ManageTaggedOnly, SsmOnTaggedInstances)
@@ -188,6 +221,7 @@ def template(account_id: Optional[str] = None) -> dict:
     elastic_role = f"arn:aws:iam::{acct}:role/{ELASTIC_ROLE_PREFIX}*"
     runtime_arn = f"arn:aws:bedrock-agentcore:*:{acct}:runtime/{ELASTIC_RUNTIME_NAME}-*"
     workload_dir = f"arn:aws:bedrock-agentcore:*:{acct}:workload-identity-directory/default"
+    image_role = f"arn:aws:iam::{acct}:role/{IMAGE_BUILD_ROLE_PREFIX}*"
     bounded = {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}
     tagged = {"StringEquals": {f"aws:RequestTag/{MANAGED_TAG}": "true"}}
     managed = {"StringEquals": {f"ec2:ResourceTag/{MANAGED_TAG}": "true"}}
@@ -244,9 +278,12 @@ def template(account_id: Optional[str] = None) -> dict:
         {"Sid": "SsmRead", "Effect": "Allow", "Action": ["ssm:GetCommandInvocation"], "Resource": "*"},
         {"Sid": "AmiLookup", "Effect": "Allow", "Action": ["ssm:GetParameter"],
          "Resource": ["arn:aws:ssm:*::parameter/aws/service/ami-amazon-linux-latest/*"]},
-        {"Sid": "CreateRoleOnlyWithBoundary", "Effect": "Allow", "Action": ["iam:CreateRole"],
-         "Resource": role_arn,
-         "Condition": {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}},
+        # a Hive role is made, given its policy, and its trust changed (an SSH machine's role
+        # moves to the machine's own certificate, hive/ssh_provisioner) only while it carries
+        # the boundary: a role made without it (before the template, or by someone else)
+        # cannot be widened, and what a changed trust gives is still only the boundary's
+        {"Sid": "HiveRolesOnlyWithBoundary", "Effect": "Allow", "Resource": role_arn, "Condition": bounded,
+         "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy"]},
         # granting a role permissions needs the role to carry the boundary: a Hive role
         # made without it (before the template, or by someone else) cannot be widened
         {"Sid": "AttachOnlySsmCoreToBoundedRoles", "Effect": "Allow",
@@ -255,11 +292,6 @@ def template(account_id: Optional[str] = None) -> dict:
                        "StringEquals": {"iam:PermissionsBoundary": boundary_arn}}},
         {"Sid": "DetachOnlySsmCore", "Effect": "Allow", "Action": ["iam:DetachRolePolicy"],
          "Resource": role_arn, "Condition": {"ArnEquals": {"iam:PolicyARN": SSM_CORE}}},
-        # and its trust (an SSH machine's role moves to the machine's own certificate,
-        # hive/ssh_provisioner): what a changed trust gives is still only the boundary's
-        {"Sid": "PolicyAndTrustOnlyOnBoundedRoles", "Effect": "Allow",
-         "Action": ["iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy"], "Resource": role_arn,
-         "Condition": {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}},
         {"Sid": "HiveRoles", "Effect": "Allow", "Resource": [role_arn, profile_arn],
          "Action": ["iam:GetRole", "iam:DeleteRole", "iam:TagRole",
                     "iam:DeleteRolePolicy", "iam:ListRolePolicies",
@@ -285,14 +317,13 @@ def template(account_id: Optional[str] = None) -> dict:
          "Condition": {"StringEquals": {f"aws:ResourceTag/{MANAGED_TAG}": "true"}}},
         {"Sid": "RolesAnywhereListsCannotBeScoped", "Effect": "Allow", "Resource": "*",
          "Action": ["rolesanywhere:ListTrustAnchors", "rolesanywhere:ListProfiles"]},
-        # Elastic Workers' execution role: made, given its policy, its boundary and (when an
-        # existing one is adopted) its trust only while it carries the SwarmAI boundary, so
-        # a role of that name made without it can never be taken over
-        {"Sid": "ElasticRoleCreateOnlyWithBoundary", "Effect": "Allow", "Action": ["iam:CreateRole"],
-         "Resource": elastic_role, "Condition": bounded},
-        {"Sid": "ElasticRoleChangesOnlyWithBoundary", "Effect": "Allow",
-         "Action": ["iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy"],
-         "Resource": elastic_role, "Condition": bounded},
+        # Elastic Workers' roles (its execution role, and its image build's): made, given their
+        # policy, their boundary and (when an existing one is adopted) their trust only while
+        # they carry the SwarmAI boundary, so a role of that name made without it can never be
+        # taken over
+        {"Sid": "ElasticRolesOnlyWithBoundary", "Effect": "Allow", "Resource": elastic_role, "Condition": bounded,
+         "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary",
+                    "iam:UpdateAssumeRolePolicy"]},
         {"Sid": "ElasticRole", "Effect": "Allow", "Resource": elastic_role,
          "Action": ["iam:GetRole", "iam:TagRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies"]},
         {"Sid": "PassElasticRoleToAgentCoreOnly", "Effect": "Allow", "Action": ["iam:PassRole"],
@@ -317,14 +348,22 @@ def template(account_id: Optional[str] = None) -> dict:
          "Resource": [f"arn:aws:logs:*:{acct}:log-group:{AGENTCORE_LOG_ROOT}*"]},
         {"Sid": "ElasticImageLookup", "Effect": "Allow", "Action": ["ecr:DescribeImages"],
          "Resource": [f"arn:aws:ecr:*:{acct}:repository/*"]},
-        # the image of a Host build nobody published, only into SwarmAI's own repository
-        {"Sid": "ElasticImagePush", "Effect": "Allow",
-         "Action": [x for x in ACTIONS["elastic_image"] if x != "ecr:GetAuthorizationToken"],
-         "Resource": [f"arn:aws:ecr:*:{acct}:repository/{ELASTIC_IMAGE_REPO}"]},
-        # no resource type to scope these by (they list; a registry token)
+        # the image of a Host build nobody published, only into SwarmAI's own repository, built
+        # by CodeBuild in the account: only SwarmAI's project and its log (each action reaches
+        # only the resource type it acts on, so one statement grants no more than three). Its
+        # role is an Elastic Workers role (made and changed only with the boundary, above),
+        # passed only to CodeBuild
+        {"Sid": "ElasticImageBuild", "Effect": "Allow",
+         "Action": [x for x in ACTIONS["elastic_image"] if not x.startswith("iam:")],
+         "Resource": [f"arn:aws:ecr:*:{acct}:repository/{ELASTIC_IMAGE_REPO}",
+                      f"arn:aws:codebuild:*:{acct}:project/{IMAGE_BUILD_PROJECT}",
+                      f"arn:aws:logs:*:{acct}:log-group:{IMAGE_BUILD_LOG_GROUP}:*"]},
+        {"Sid": "PassImageBuildRoleToCodeBuildOnly", "Effect": "Allow", "Action": ["iam:PassRole"],
+         "Resource": image_role, "Condition": {"StringEquals": {"iam:PassedToService": CODEBUILD_SERVICE}}},
+        # no resource type to scope these by (they list)
         {"Sid": "ElasticListsCannotBeScoped", "Effect": "Allow", "Resource": "*",
          "Action": ["bedrock-agentcore:ListAgentRuntimes", "logs:DescribeLogGroups",
-                    "servicequotas:ListServiceQuotas", "ecr:GetAuthorizationToken"]},
+                    "servicequotas:ListServiceQuotas"]},
         {"Sid": "CloudFrontCannotBeScoped", "Effect": "Allow", "Action": ACTIONS["hive_cloudfront"],
          "Resource": "*"},
     ]
@@ -347,6 +386,11 @@ def template(account_id: Optional[str] = None) -> dict:
             "change to a trust anchor is granted; listing cannot be scoped.",
             f"An account whose {BOUNDARY_NAME} predates Elastic Workers updates it to this boundary "
             "document: the Elastic Workers role is created with it and needs its runtime logs.",
+            f"A Host built from source has the Elastic image of its build built by CodeBuild in the "
+            f"account: the project {IMAGE_BUILD_PROJECT} and its role {IMAGE_BUILD_ROLE_PREFIX}<region> "
+            f"(created with {BOUNDARY_NAME}, passed only to CodeBuild; it reads the SwarmAI bucket, "
+            f"pushes only to {ELASTIC_IMAGE_REPO} and writes only its own log group). An account whose "
+            f"boundary predates it updates it to this boundary document.",
             "IAM cannot name the default VPC: a swarmai:managed subnet and its VPC Block Public "
             "Access exclusion can be created in any VPC of the account (SwarmAI uses only the "
             "default VPC's); turning BPA off or excluding a whole VPC is not allowed.",
@@ -596,6 +640,42 @@ def run_elastic_checks(sess: Any, region: str, account_id: str, caller_arn: str,
     return {"status": "ok", "detail": f"can turn Elastic Workers on in {region}"}
 
 
+def run_image_build_checks(sess: Any, region: str, account_id: str, caller_arn: str) -> dict:
+    """Can this identity have the Elastic image of the Host's build built in *region*
+    (``elastic_image``: the repository, the CodeBuild project and its role, the build's log,
+    and the package put in the SwarmAI bucket), each action simulated on the resource it acts
+    on with the values SwarmAI's calls carry, and is the account's boundary current for the
+    build's role. Nothing is created. ``missing`` names what is denied; ``unknown`` when the
+    simulation cannot run (never ``ok`` then)."""
+    principal = principal_arn(sess, caller_arn)
+    role = f"arn:aws:iam::{account_id}:role/{IMAGE_BUILD_ROLE_PREFIX}{region}"
+    bucket = f"arn:aws:s3:::{bucket_name.canonical(account_id, region)}"
+    checks: list = [
+        ([a for a in ACTIONS["elastic_image"] if a.startswith("codebuild:")],
+         [f"arn:aws:codebuild:{region}:{account_id}:project/{IMAGE_BUILD_PROJECT}"], None),
+        ([a for a in ACTIONS["elastic_image"] if a.startswith("iam:")], [role],
+         _context(account_id, CODEBUILD_SERVICE)),
+        (["logs:GetLogEvents"],
+         [f"arn:aws:logs:{region}:{account_id}:log-group:{IMAGE_BUILD_LOG_GROUP}:log-stream:check"], None),
+        ([a for a in ACTIONS["elastic_image"] if a.startswith("ecr:")] + ["ecr:DescribeImages"],
+         [f"arn:aws:ecr:{region}:{account_id}:repository/{ELASTIC_IMAGE_REPO}"], None),
+        (["s3:CreateBucket", "s3:PutBucketPublicAccessBlock", "s3:ListBucket", "s3:GetObject", "s3:PutObject"],
+         [bucket, bucket + "/*"], None),
+    ]
+    missing: list = []
+    for actions, resources, context in checks:
+        denied, problem = _simulate(sess, principal, actions, resources, context)
+        missing += denied
+        if problem:
+            return {"status": "unknown", "detail": f"could not confirm: {problem}"}
+    if _boundary_outdated(sess, account_id, ("ImageBuild", "ElasticImage")):
+        missing.append(f"{BOUNDARY_NAME} (update it to the template's boundary document)")
+    if missing:
+        names = sorted(set(missing))
+        return {"status": "missing", "detail": f"missing {', '.join(names)}", "missing": names}
+    return {"status": "ok", "detail": f"can build the Elastic image in {region}"}
+
+
 def _document_allows(doc: Any, action: str, resource: str) -> bool:
     from fnmatch import fnmatchcase
     rows = doc.get("Statement") if isinstance(doc, dict) else None
@@ -610,11 +690,12 @@ def _document_allows(doc: Any, action: str, resource: str) -> bool:
     return False
 
 
-def _boundary_outdated(sess: Any, account_id: str) -> bool:
+def _boundary_outdated(sess: Any, account_id: str, sids: tuple = ("Elastic",)) -> bool:
     """True when the account's SwarmAI boundary exists but its document does not allow what
-    the Elastic Workers role's own policy needs (a boundary made before Elastic Workers:
-    the role it caps would lose its logs and image pull). False when it is current, does
-    not exist, or cannot be read (nothing to say for sure)."""
+    the boundary statements whose Sid starts with one of *sids* allow: by default the Elastic
+    Workers role's own needs (a boundary made before Elastic Workers: the role it caps would
+    lose its logs and image pull), for the image build its role's (``ImageBuild``). False when
+    it is current, does not exist, or cannot be read (nothing to say for sure)."""
     from urllib.parse import unquote
     arn = f"arn:aws:iam::{account_id}:policy/{BOUNDARY_NAME}"
     try:
@@ -627,7 +708,7 @@ def _boundary_outdated(sess: Any, account_id: str) -> bool:
         logger.debug("aws_permissions: boundary not read (%s)", _code(exc))
         return False
     for st in boundary_policy(account_id)["Statement"]:
-        if not st["Sid"].startswith("Elastic"):
+        if not st["Sid"].startswith(sids):
             continue
         res = st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]]
         if not all(_document_allows(doc, a, r) for a in st["Action"] for r in res):
