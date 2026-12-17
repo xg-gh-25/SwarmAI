@@ -252,7 +252,7 @@ def test_the_release_goes_public_only_after_ci_on_the_tagged_commit_in_the_same_
     jobs = _wf()["jobs"]
     ci = jobs["ci"]
     assert ci["uses"] == "./.github/workflows/ci.yml"
-    assert ci["if"] == "needs.prepare.outputs.publish == 'true'"
+    assert "if" not in ci          # every run, dry runs included: the nightly run proves the call
     pub = jobs["publish"]
     assert "ci" in pub["needs"]
     names = [s.get("name") for s in pub["steps"]]

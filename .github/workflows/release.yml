@@ -337,11 +337,10 @@ jobs:
           if-no-files-found: error
 
   # CI on the tagged commit, inside this run: the release goes public only after it passes
-  # (a CI run on main can be cancelled by the next push, so it is not waited for). Not on a
-  # dry run, which publishes nothing.
+  # (a CI run on main can be cancelled by the next push, so it is not waited for). It runs
+  # on dry runs too, so the nightly run proves this call works before a tag depends on it.
   ci:
     needs: prepare
-    if: needs.prepare.outputs.publish == 'true'
     uses: ./.github/workflows/ci.yml
 
   agentcore-image:
