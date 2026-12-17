@@ -923,17 +923,28 @@ async def _bucket(acct: dict[str, Any], region: str) -> str:
 
 async def _package(acct: dict[str, Any], region: str, bucket: str, version: str,
                    at_version: bool = False) -> bytes:
-    """The release package of *version* of this Host's build, from the account's bucket (put
-    there first when it is not, as an EC2 deploy and update do: ``_sync_release_to_s3`` with
-    the Host's build identity, which also makes it when nobody published it,
-    hive/host_artifacts), checked against the ``checksums.txt`` beside it. *at_version*: the
-    machine already runs *version*, so only a package of the Host's build is taken
-    (BuildPackageMissing otherwise, before anything reaches the machine)."""
+    """The release package of *version* of this Host's build. First the one beside this Host's
+    checkout (``provisioner._local_package``: of the Host's build, its sha256 the one its
+    build.json names): the package reaches an SSH machine over ssh from this Host, so the
+    bucket is not on its way, and fetching the same bytes back from it can take longer than
+    the whole update on a slow link. Else from the account's bucket (put there first when it
+    is not, as an EC2 deploy and update do: ``_sync_release_to_s3`` with the Host's build
+    identity, which also makes it when nobody published it, hive/host_artifacts), checked
+    against the ``checksums.txt`` beside it. *at_version*: the machine already runs
+    *version*, so only a package of the Host's build is taken (BuildPackageMissing otherwise,
+    before anything reaches the machine)."""
     from core import build_identity
-    from hive.provisioner import HiveProvisioner, bucket_owner
+    from hive.provisioner import HiveProvisioner, _local_package, bucket_owner
+    host_build = await asyncio.to_thread(build_identity.current)
+    want = build_identity.reported_id(host_build)
+    if want is not None:
+        local = await asyncio.to_thread(_local_package, version, want)
+        if local is not None:
+            logger.info("ssh_provisioner: the package v%s of build %s is taken from beside this Host's "
+                        "checkout", version, want)
+            return local[0]
     prov = HiveProvisioner(Path(_db_path()))
     session = await _session(acct, region)
-    host_build = await asyncio.to_thread(build_identity.current)
     await prov._sync_release_to_s3(session, bucket, version, region, str(acct.get("account_id") or ""),
                                    build=host_build, strict=at_version)
     name = f"swarmai-hive-v{version}-linux-arm64.tar.gz"

@@ -409,6 +409,44 @@ def test_ssh_update_fetches_the_host_build_package(monkeypatch, host_build):
 
 # ── the package of the Host's build ──────────────────────────────────────────
 
+def test_ssh_package_is_taken_from_beside_the_checkout_before_the_bucket(monkeypatch, tmp_path, host_build):
+    """The package reaches an SSH machine over ssh from this Host: one of the Host's build beside
+    its checkout is taken as it is, and the bucket is never asked (fetching the same bytes back
+    took longer than the update on a slow link). One of another build, or whose bytes are not
+    the ones its build.json names, is not taken: the bucket's is."""
+    from hive import ssh_provisioner as sp
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    base = f"swarmai-hive-v{VERSION}-linux-arm64"
+    local = b"local-pkg"
+    (dist / f"{base}.tar.gz").write_bytes(local)
+    monkeypatch.setattr(prov, "_local_package_dirs", lambda: [dist])
+
+    def side(ident: dict, sha: str) -> None:
+        (dist / f"{base}.build.json").write_text(json.dumps({**ident, "package_sha256": sha}))
+
+    async def no_bucket(acct, region):
+        raise AssertionError("the bucket was asked for a package this Host has beside its checkout")
+    monkeypatch.setattr(sp, "_session", no_bucket)
+    side(HOST, hashlib.sha256(local).hexdigest())
+    for at_version in (True, False):
+        assert asyncio.run(sp._package({"account_id": ACCOUNT}, REGION, BUCKET, VERSION, at_version=at_version)) == local
+
+    async def sync(self, session, bucket, version, region, account_id="", build=None, strict=False):
+        return None
+    monkeypatch.setattr(prov.HiveProvisioner, "_sync_release_to_s3", sync)
+    remote = b"bucket-pkg"
+    bucket = _Bucket({PKG_KEY: remote, f"v{VERSION}/checksums.txt":
+                      f"{hashlib.sha256(remote).hexdigest()}  {PKG_NAME}\n".encode()})
+
+    async def session(acct, region):
+        return _Session(s3=bucket)
+    monkeypatch.setattr(sp, "_session", session)
+    for ident, sha in ((OTHER, hashlib.sha256(local).hexdigest()), (HOST, "0" * 64)):
+        side(ident, sha)
+        assert asyncio.run(sp._package({"account_id": ACCOUNT}, REGION, BUCKET, VERSION)) == remote
+
+
 def test_checkout_host_builds_the_missing_package(monkeypatch, tmp_path, host_build):
     root, log = _fake_checkout(tmp_path, monkeypatch)
     monkeypatch.setenv("AWS_PROFILE", "someone-elses")
