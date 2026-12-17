@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tarfile
 from pathlib import Path
@@ -587,10 +588,24 @@ def _script() -> str:
     return command
 
 
+def _codebuild_tar(bin_dir: Path) -> None:
+    """The buildspec runs on CodeBuild's Amazon Linux, whose tar is GNU tar (the script uses
+    --wildcards): put a GNU tar first on the test's PATH, or skip on a host that has none
+    (macOS ships bsdtar, which refuses the option, so the script's run says nothing there)."""
+    for name in ("tar", "gtar"):
+        path = shutil.which(name)
+        if path and "GNU tar" in subprocess.run([path, "--version"], capture_output=True, text=True).stdout:
+            if name != "tar":
+                (bin_dir / "tar").symlink_to(path)
+            return
+    pytest.skip("the buildspec runs on CodeBuild's Amazon Linux, whose tar is GNU tar; this host has none")
+
+
 @pytest.mark.parametrize("matches", [True, False])
 def test_the_buildspec_checks_the_package_and_runs_its_own_build_image(tmp_path, matches):
     bin_dir, log = tmp_path / "bin", tmp_path / "calls.log"
     bin_dir.mkdir()
+    _codebuild_tar(bin_dir)
     record = ("python3 -c 'import json, os, sys; open(sys.argv[1], \"a\").write(json.dumps({\"tool\": sys.argv[2], "
               "\"argv\": sys.argv[3:], \"stdin\": \"\" if sys.stdin.isatty() else sys.stdin.read(), "
               "\"dist\": sorted(os.listdir(os.environ[\"DIST_DIR\"])) if \"DIST_DIR\" in os.environ else None, "
@@ -640,6 +655,7 @@ def test_the_buildspec_takes_only_the_named_files_from_the_package(tmp_path):
     outside the build's own folder, and the build stops before docker."""
     bin_dir, log = tmp_path / "bin", tmp_path / "calls.log"
     bin_dir.mkdir()
+    _codebuild_tar(bin_dir)
     buf = io.BytesIO()
     top = f"swarmai-hive-v{VERSION}"
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
