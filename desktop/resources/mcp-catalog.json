@@ -96,19 +96,20 @@
     "description": "Browser automation via Playwright: navigate pages, click elements, fill forms, take screenshots, extract content, and run accessibility audits. Replaces manual browser-agent workflows with native structured tool calls.",
     "connection_type": "stdio",
     "category": "development",
-    "package": "@anthropic-ai/mcp-playwright",
+    "package": "@playwright/mcp",
+    "_version": 2,
     "config": {
       "command": "npx",
-      "args": ["-y", "@anthropic-ai/mcp-playwright"]
+      "args": ["-y", "@playwright/mcp@0.0.87"]
     },
     "required_env": [],
     "optional_env": [
-      { "key": "PLAYWRIGHT_HEADLESS", "label": "Headless mode", "default": "true" },
-      { "key": "PLAYWRIGHT_BROWSER", "label": "Browser (chromium/firefox/webkit)", "default": "chromium" }
+      { "key": "PLAYWRIGHT_MCP_HEADLESS", "label": "Headless mode", "default": "true" },
+      { "key": "PLAYWRIGHT_MCP_BROWSER", "label": "Browser (chrome/firefox/webkit/msedge)", "default": "chrome" }
     ],
     "presets": {},
     "setup_command": null,
-    "setup_docs_url": "https://github.com/anthropics/anthropic-quickstarts/tree/main/mcp-playwright"
+    "setup_docs_url": "https://github.com/microsoft/playwright-mcp"
   },
   {
     "id": "git",
