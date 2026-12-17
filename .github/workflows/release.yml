@@ -18,6 +18,13 @@ on:
   push:
     tags:
       - 'v*'
+  # Every night the whole release is built and verified from main without publishing (the
+  # dry run below). The four-platform build and the clean-machine install run nowhere else,
+  # so a change that breaks one platform's packaging used to surface only on release day,
+  # one re-tag per fix. The run also keeps the grammar caches warm (a tag run restores
+  # main's caches; GitHub drops a cache unused for 7 days).
+  schedule:
+    - cron: '0 19 * * *'   # 03:00 Beijing
   workflow_dispatch:
     inputs:
       version:
@@ -42,7 +49,15 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       agentcore: ${{ steps.agentcore.outputs.enabled }}
+      # 'true' only for a tag push and a manual run that is not a dry run: the nightly run
+      # never publishes, and neither does a manual dry run.
+      publish: ${{ steps.version.outputs.publish }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+
       # A job's `if` cannot read secrets, so whether the elastic Hive image is pushed
       # (agentcore-image) is decided here: only when both its settings are present.
       - name: Is the elastic Hive image pushed
@@ -61,11 +76,18 @@ jobs:
       - name: Get version
         id: version
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-          else
-            echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
-          fi
+          case "${{ github.event_name }}" in
+            workflow_dispatch)
+              echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+              [ "${{ github.event.inputs.dry_run }}" = "true" ] && publish=false || publish=true ;;
+            schedule)
+              echo "version=$(tr -d '[:space:]' < VERSION)" >> $GITHUB_OUTPUT
+              publish=false ;;
+            *)
+              echo "version=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+              publish=true ;;
+          esac
+          echo "publish=$publish" >> $GITHUB_OUTPUT
 
   build:
     needs: prepare
@@ -152,6 +174,29 @@ jobs:
 
       - name: Update version
         run: bash scripts/sync-version.sh "${{ needs.prepare.outputs.version }}"
+
+      # The tree-sitter grammars the backend ships come from the grammar library's GitHub
+      # release (bundle_tree_sitter_grammars.py); a 504 there failed a release's Windows build.
+      # The bundler keeps what it downloads in the library's own cache for its version and
+      # builds from it with no network, so that directory is kept between runs here.
+      - name: Where the grammar cache is
+        id: grammars
+        working-directory: ./backend
+        run: |
+          python - <<'EOF'
+          import os
+          from importlib import metadata
+          from pathlib import Path
+          import tree_sitter_language_pack as t
+          with open(os.environ["GITHUB_OUTPUT"], "a", newline="\n") as f:
+              f.write(f"dir={Path(t.cache_dir()).parent}\n")
+              f.write(f"version={metadata.version('tree-sitter-language-pack')}\n")
+          EOF
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.grammars.outputs.dir }}
+          key: tree-sitter-grammars-${{ matrix.target }}-${{ steps.grammars.outputs.version }}
 
       # macOS: the release signing identity, imported only now (the steps above install and
       # run third-party code) into a keychain of this job, non-extractable, deleted in the last
@@ -299,7 +344,7 @@ jobs:
     # AGENTCORE_PUSH_ROLE_ARN secret is not set; publish does not wait for it, so it never
     # holds back the release.
     needs: [prepare, build-hive]
-    if: needs.prepare.outputs.agentcore == 'true' && !inputs.dry_run
+    if: needs.prepare.outputs.agentcore == 'true' && needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
@@ -384,9 +429,9 @@ jobs:
   publish:
     # Only when every target built and passed G1/G2: one release, nothing partial (§7 r14).
     # The `if` adds no status function, so the implicit success() of every need still holds;
-    # it only skips publishing on a dry run (inputs is empty on a tag push).
+    # it only skips publishing on a dry run, manual or nightly (prepare's publish output).
     needs: [prepare, build, verify, build-hive]
-    if: ${{ !inputs.dry_run }}
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (for the latest.json generator script)

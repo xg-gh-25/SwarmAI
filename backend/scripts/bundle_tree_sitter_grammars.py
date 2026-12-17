@@ -31,7 +31,12 @@ How: the library's ``download`` into a work directory next to *out*
 manifest and the platform bundle next to it), then *out* is swapped in whole. When
 this machine's own cache already holds the bundle for this library version, it is copied
 in first, so the extraction is local. Each bundle is checked against the sha256 the
-release manifest records. Exit 1 when a language is missing afterwards (asked of the
+release manifest records. After a download, the manifest and the bundle are kept in this
+machine's cache too (only when it holds none yet, the manifest written last), so the next
+build extracts locally: a release runner restores that directory from its cache, and its
+build does not depend on GitHub serving the grammar release that day (a 504 from it failed
+a release's Windows build, 2026-12-16). A cache that cannot be written only warns: the
+grammars were built either way. Exit 1 when a language is missing afterwards (asked of the
 library, ``downloaded_languages``) or a bundle does not match: a build must not ship a
 partial or corrupt set. The download runs in the library's native code holding the GIL,
 so no Python timer can stop a stalled one: ``--deadline`` (default 600 s; a slow download
@@ -88,6 +93,26 @@ def _check_bundles(root: Path) -> None:
             raise SystemExit(f"tree-sitter bundle {b.name} does not match the release manifest")
 
 
+def _has_bundle(root: Path) -> bool:
+    return (root / "manifest.json").is_file() and bool(list((root / "bundles").glob("*.tar.zst")))
+
+
+def _keep(work: Path, own: Path) -> None:
+    """Copy the release manifest and platform bundle this run downloaded into *own*, this
+    machine's cache for the library version, unless it already holds them. The bundles go
+    first and the manifest last: a copy ended midway leaves no manifest, so it is never
+    reused and the next run writes it again."""
+    if not _has_bundle(work) or _has_bundle(own):
+        return
+    try:
+        (own / "bundles").mkdir(parents=True, exist_ok=True)
+        for b in sorted((work / "bundles").glob("*.tar.zst")):
+            shutil.copy2(b, own / "bundles" / b.name)
+        shutil.copy2(work / "manifest.json", own / "manifest.json")
+    except OSError as exc:
+        print(f"warning: tree-sitter grammar cache {own} not written: {exc}", file=sys.stderr)
+
+
 def _work_dirs(out: Path) -> tuple[Path, Path]:
     """Where a build happens and where the replaced directory waits, next to *out*:
     a deadline ends the process without unwinding, so a fixed place lets the next run
@@ -116,7 +141,7 @@ def bundle(out: Path) -> list[str]:
     libs = work / "libs"
     libs.mkdir(parents=True)
     try:
-        if (own / "manifest.json").is_file() and list((own / "bundles").glob("*.tar.zst")):
+        if _has_bundle(own):
             _check_bundles(own)
             shutil.copy2(own / "manifest.json", work / "manifest.json")
             shutil.copytree(own / "bundles", work / "bundles")
@@ -126,6 +151,7 @@ def bundle(out: Path) -> list[str]:
         missing = sorted(set(langs) - set(tslp.downloaded_languages()))
         if missing:
             raise SystemExit(f"tree-sitter grammars missing after download: {', '.join(missing)}")
+        _keep(work, own)
         version = _library_version()
         if version:
             (libs / STAMP).write_text(version + "\n")

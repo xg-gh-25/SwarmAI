@@ -343,7 +343,7 @@ def test_the_build_rebuilds_when_the_stamp_names_another_version(monkeypatch, tm
     assert ("download", tuple(langs)) in fake.calls
     assert (out / "libtree_sitter_python.dylib").read_text() == "python"
     assert (out / b.STAMP).read_text().strip() == "9.9.9"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["out"]   # swapped, nothing left
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name != "own") == ["out"]   # swapped, nothing left
 
 
 def test_the_build_rebuilds_a_dir_the_library_does_not_list_complete(monkeypatch, tmp_path) -> None:
@@ -400,7 +400,7 @@ def test_an_up_to_date_run_still_removes_what_a_killed_one_left(monkeypatch, tmp
     (tmp_path / "out.old" / "libtree_sitter_python.dylib").write_text("older")
     _, _, fake = _run_bundle(monkeypatch, tmp_path, lambda want: want)
     assert not [c for c in fake.calls if c[0] == "download"]
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["out"]
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name != "own") == ["out"]
     assert (out / "libtree_sitter_python.dylib").read_text() == "old python"
 
 
@@ -412,7 +412,7 @@ def test_a_run_ended_between_the_renames_gets_the_previous_dir_back(monkeypatch,
     _, out, fake = _run_bundle(monkeypatch, tmp_path, lambda want: want)
     assert not [c for c in fake.calls if c[0] == "download"]
     assert (out / "libtree_sitter_python.dylib").read_text() == "old python"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["out"]
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name != "own") == ["out"]
 
 
 def test_the_new_dir_is_renamed_in_whole_never_copied(monkeypatch, tmp_path) -> None:
@@ -445,7 +445,7 @@ def test_a_failed_swap_puts_the_previous_dir_back(monkeypatch, tmp_path) -> None
         _run_bundle(monkeypatch, tmp_path, lambda want: want)
     assert (out / "libtree_sitter_python.dylib").read_text() == "old python"
     assert (out / b.STAMP).read_text().strip() == "0.0.1"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["out"]
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name != "own") == ["out"]
 
 
 def test_the_next_build_removes_what_a_killed_one_left(monkeypatch, tmp_path) -> None:
@@ -483,6 +483,37 @@ def test_the_build_reuses_this_machines_cached_bundle(monkeypatch, tmp_path) -> 
     monkeypatch.setattr(FakeBuildPack, "download", spy)
     _run_bundle(monkeypatch, tmp_path, lambda want: want, bundle_bytes=None)
     assert seen["staged"] is True       # the bundle was in place before download ran
+
+
+def test_a_download_is_kept_in_this_machines_cache_for_the_next_build(monkeypatch, tmp_path) -> None:
+    # A release runner restores that cache, so its next build needs no network: a 504 from
+    # the grammar release once failed a release's Windows build.
+    _run_bundle(monkeypatch, tmp_path, lambda want: want)
+    own = tmp_path / "own"
+    assert (own / "bundles" / "p.tar.zst").read_bytes() == b"good"
+    assert json.loads((own / "manifest.json").read_text())["platforms"]["p"]["sha256"] == \
+        hashlib.sha256(b"good").hexdigest()
+    # the kept copy is what the next build stages: no download writes bundles this time
+    seen = {}
+    real = FakeBuildPack.download
+
+    def spy(self, names):
+        seen["staged"] = (self.libs.parent / "bundles" / "p.tar.zst").is_file()
+        return real(self, names)
+    monkeypatch.setattr(FakeBuildPack, "download", spy)
+    from scripts import bundle_tree_sitter_grammars as b
+    (tmp_path / "out" / b.STAMP).write_text("0.0.1\n")              # force a rebuild
+    _run_bundle(monkeypatch, tmp_path, lambda want: want, bundle_bytes=None)
+    assert seen["staged"] is True
+
+
+def test_a_cache_that_cannot_be_written_only_warns(monkeypatch, tmp_path, capsys) -> None:
+    from scripts import bundle_tree_sitter_grammars as b
+    (tmp_path / "own").write_text("a file where the cache dir would go")
+    langs, out, _ = _run_bundle(monkeypatch, tmp_path, lambda want: want)
+    assert {p.name for p in out.iterdir()} >= {f"libtree_sitter_{n}.dylib" for n in langs}
+    assert (out / b.STAMP).is_file()
+    assert "grammar cache" in capsys.readouterr().err
 
 
 def test_the_build_script_runs_and_the_spec_packages_the_grammars() -> None:

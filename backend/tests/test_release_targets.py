@@ -16,6 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,8 +51,8 @@ def test_every_installer_is_verified_and_publish_needs_all_of_it():
     pub = jobs["publish"]
     assert set(pub["needs"]) >= {"build", "verify"}
     # no always()/failure()/cancelled(): a failed target or verification blocks the release;
-    # the only condition is the dry run, which skips publishing
-    assert pub.get("if") == "${{ !inputs.dry_run }}"
+    # the only condition is the dry run (manual or nightly), which skips publishing
+    assert pub.get("if") == "needs.prepare.outputs.publish == 'true'"
     assert not any(f in pub["if"] for f in ("always()", "failure()", "cancelled()"))
     assert "gen-latest-json.sh" in "\n".join(s.get("run", "") for s in pub["steps"])
 
@@ -127,5 +128,51 @@ def test_a_dry_run_builds_and_verifies_but_publishes_nothing():
     jobs = wf["jobs"]
     for job in ("prepare", "build", "build-hive", "verify"):
         assert "dry_run" not in str(jobs[job].get("if", "")), job
-    assert "!inputs.dry_run" in jobs["publish"]["if"]
-    assert "!inputs.dry_run" in jobs["agentcore-image"]["if"]
+        assert "publish" not in str(jobs[job].get("if", "")), job
+    assert jobs["prepare"]["outputs"]["publish"] == "${{ steps.version.outputs.publish }}"
+    assert "needs.prepare.outputs.publish == 'true'" in jobs["publish"]["if"]
+    assert "needs.prepare.outputs.publish == 'true'" in jobs["agentcore-image"]["if"]
+
+
+def _version_step(event: str, dry_run: str, ref: str, tmp_path):
+    """Run prepare's version step as GitHub would for *event*: its expressions substituted,
+    VERSION in the working directory, the outputs read back from GITHUB_OUTPUT."""
+    step = next(s for s in _wf()["jobs"]["prepare"]["steps"] if s.get("id") == "version")
+    script = (step["run"].replace("${{ github.event_name }}", event)
+              .replace("${{ github.event.inputs.version }}", "7.7.7")
+              .replace("${{ github.event.inputs.dry_run }}", dry_run))
+    assert "${{" not in script
+    (tmp_path / "VERSION").write_text("2.9.0\n")
+    out = tmp_path / "out"
+    out.write_text("")
+    subprocess.run(["bash", "-c", script], check=True, cwd=tmp_path, timeout=10,
+                   env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(out), "GITHUB_REF_NAME": ref})
+    return dict(line.split("=", 1) for line in out.read_text().split())
+
+
+@pytest.mark.parametrize("event, dry_run, ref, version, publish", [
+    ("push", "", "v2.8.1", "2.8.1", "true"),                    # a release tag publishes
+    ("workflow_dispatch", "false", "main", "7.7.7", "true"),
+    ("workflow_dispatch", "true", "main", "7.7.7", "false"),    # a manual dry run does not
+    ("schedule", "", "main", "2.9.0", "false"),                 # nor does the nightly run
+])
+def test_only_a_tag_or_a_manual_non_dry_run_publishes(event, dry_run, ref, version, publish, tmp_path):
+    assert _version_step(event, dry_run, ref, tmp_path) == {"version": version, "publish": publish}
+
+
+def test_the_whole_release_is_built_and_verified_every_night_from_main():
+    # The four-platform build and the clean-machine install run only in this workflow, so
+    # without a nightly run a platform's packaging break surfaced on release day.
+    assert [c["cron"] for c in _wf()[True]["schedule"]] == ["0 19 * * *"]
+
+
+def test_the_grammar_download_is_cached_per_target_and_library_version():
+    steps = _wf()["jobs"]["build"]["steps"]
+    names = [s.get("name") or s.get("uses") for s in steps]
+    where = names.index("Where the grammar cache is")
+    cache = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/cache@"))
+    assert where < cache < names.index("Build Python backend")
+    assert steps[cache]["with"] == {
+        "path": "${{ steps.grammars.outputs.dir }}",
+        "key": "tree-sitter-grammars-${{ matrix.target }}-${{ steps.grammars.outputs.version }}"}
+    assert "Path(t.cache_dir()).parent" in steps[where]["run"]   # the dir the bundler reuses
