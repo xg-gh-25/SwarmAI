@@ -78,7 +78,9 @@ def test_every_running_machine_is_probed_each_round_with_why_it_did_not_answer(m
     from core import hive_idle, swarm_out
     from core.carriers import registry, ssh_tunnel
     store.add(machines, "s2", "lab-box", carrier="ssh", carrier_config=store.ssh_config(28412))
-    store.add(machines, "s3", "away-box", carrier="ssh", status="updating", carrier_config=store.ssh_config(28413))
+    # an update still running: its heartbeat refreshed the row just now (an older one is given back)
+    store.add(machines, "s3", "away-box", carrier="ssh", status="updating", carrier_config=store.ssh_config(28413),
+              updated_at=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()))
     monkeypatch.setattr(registry, "with_duty", lambda duty: [])      # no follow, no idle stop: only the look
     monkeypatch.setattr(swarm_out, "_client", lambda rec, timeout=None: _Silent())
     monkeypatch.setattr(ssh_tunnel, "alive", lambda lid, port: lid == "s1")   # s1's tunnel is up, s2's is not
@@ -610,3 +612,45 @@ def test_a_restarted_hive_is_probed_at_once_and_a_left_one_is_not(restartable, m
     restartable(_Machine(current="exited 143"))
     assert asyncio.run(sp.restart("s1")) == sp.STOPPED_BY_PERSON
     assert probed == []
+
+
+def test_a_round_gives_back_an_update_swarmai_stopped_in_before_it_looks_at_the_machines(machines, monkeypatch):
+    """SwarmAI restarted in the middle of an update leaves the machine 'updating'; every look of
+    the round (probe, SSH certificate renewal, task) skips a machine that is not running, so the
+    round itself gives the claim back first, not only the Hive page."""
+    from core import hive_idle
+    from core.carriers import registry
+    asyncio.run(sp.claim_update("s1"))
+    with sqlite3.connect(machines) as c:      # the update's heartbeat stopped an hour ago
+        c.execute("UPDATE hive_instances SET updated_at = datetime('now', '-1 hour') WHERE id = 's1'")
+    seen: list[str] = []
+
+    async def look():
+        seen.append(store.status_of(machines, "s1")[0])
+        return []
+
+    async def nothing():
+        return []
+    monkeypatch.setattr(hive_idle, "_look_at_ssh_machines", look)
+    monkeypatch.setattr(hive_idle, "_mint_ssh_certificates", nothing)
+    monkeypatch.setattr(hive_idle, "_follow_other_carriers", nothing)
+    monkeypatch.setattr(hive_idle, "_renew_ssh_identities", nothing)
+    monkeypatch.setattr(registry, "with_duty", lambda duty: [])
+    asyncio.run(hive_idle.check_once())
+    assert seen == ["running"], "the probes looked at a machine still held by a dead update"
+
+
+def test_a_round_leaves_an_update_that_is_still_running(machines, monkeypatch):
+    """A running update refreshes its row every minute: the round never takes it back."""
+    from core import hive_idle
+    from core.carriers import registry
+    asyncio.run(sp.claim_update("s1"))
+
+    async def nothing():
+        return []
+    for name in ("_look_at_ssh_machines", "_mint_ssh_certificates", "_follow_other_carriers",
+                 "_renew_ssh_identities"):
+        monkeypatch.setattr(hive_idle, name, nothing)
+    monkeypatch.setattr(registry, "with_duty", lambda duty: [])
+    asyncio.run(hive_idle.check_once())
+    assert store.status_of(machines, "s1")[0] == "updating"

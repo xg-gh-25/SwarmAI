@@ -462,6 +462,20 @@ async def _mint_ssh_certificates() -> list[str]:
         return []
 
 
+async def _release_interrupted_claims() -> int:
+    """End every row no background work can still be on (an update, a restart or a delete
+    that SwarmAI stopped in the middle of: hive/provisioner.release_stale_updates), first in
+    every round. Without it a machine left 'updating' by a restart of SwarmAI stayed so until
+    someone opened the Hive page, and every look below skips a machine that is not running:
+    no probe, no SSH certificate renewal, no task. A running update refreshes its row every
+    minute, so it is never taken for an interrupted one. Never raises."""
+    try:
+        return await _provisioner().release_stale_updates()
+    except Exception as e:  # noqa: BLE001 — tried again next round
+        logger.warning("hive_idle: releasing interrupted Hive claims failed (%s)", type(e).__name__)
+        return 0
+
+
 async def _look_at_ssh_machines() -> list[str]:
     """Every running SSH machine is probed (core/carriers/ssh.probe_all: what it is now, read by
     ``swarm_out.hives``, the dispatch hint, ``private_reach`` and Needs You), whether or not it
@@ -488,10 +502,12 @@ async def check_once(now: Optional[float] = None) -> list[str]:
     locations (``follow_host``) gets its look (``_follow_other_carriers``), and each SSH machine
     whose identity certificate is due is renewed (``_renew_ssh_identities``); before them, every
     running SSH machine is probed (``_look_at_ssh_machines``) and one whose SSH certificate ends
-    soon is renewed from this computer's sign-in (``_mint_ssh_certificates``)."""
+    soon is renewed from this computer's sign-in (``_mint_ssh_certificates``). Before all of
+    them, a row SwarmAI was stopped in the middle of is given back (``_release_interrupted_claims``)."""
     from core import swarm_out
     from core.carriers import registry
     from core.carriers.base import EC2, IDLE_STOP
+    await _release_interrupted_claims()
     await _look_at_ssh_machines()
     await _mint_ssh_certificates()
     await _follow_other_carriers()

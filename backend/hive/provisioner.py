@@ -2048,7 +2048,9 @@ class HiveProvisioner:
     async def release_stale_updates(self, max_age_s: int = UPDATE_STALE_S,
                                     deleting_max_age_s: int = DELETING_STALE_S) -> int:
         """End rows no background work can still be on (SwarmAI quit or crashed in the
-        middle), so the card offers its actions again. Returns how many rows changed.
+        middle), so the card offers its actions again and the background looks (which skip
+        a row that is not running) take the machine again. Run first in every hive_idle
+        round and when the Hive list is read. Returns how many rows changed.
 
         - an SSH machine 'restarting' older than *max_age_s* → 'running' (a restart takes a
           few minutes at most: hive/ssh_provisioner.restart);
