@@ -4,6 +4,7 @@
 |---|---|---|
 | `ci.yml` | every push to `main`, pull requests | Backend tests (Linux and Windows), frontend tests, version check, security scan. The release gate requires it green on the tagged commit. |
 | `release.yml` | a `v*` tag push; every night; manual | Builds macOS arm64, macOS x64, Windows x64 and Linux x64 through `desktop/scripts/build-backend.sh` and `tauri-build.sh`, installs each on a fresh runner (`scripts/verify_installer.sh`), builds and smoke-tests the Hive package, runs CI on the tagged commit, creates the release and makes it public when its notes are in the tagged commit (`docs/releases/v<version>.md`) and the release holds exactly the files this run built (`.github/scripts/publish-release.sh`); without notes it stays a draft. The nightly run and a manual run with `dry_run` build and verify everything but publish nothing. |
+| `release-rerun.yml` | a failed `release.yml` run | Reruns the jobs no runner ever picked up (cancelled with zero steps, e.g. macOS arm64 capacity), at most twice per run; a job that ran and failed is left for a person. |
 | `eval-gate.yml` | changes to the eval machinery | Unit tests of the eval gate itself (never an eval). |
 | `media-tools.yml`, `media-tools-build.yml` | weekly; changes to the media tools | Builds the ffmpeg release the app downloads. |
 

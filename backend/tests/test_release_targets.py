@@ -269,3 +269,64 @@ def test_ci_can_run_inside_the_release_without_cancelling_mains_ci():
     # a called workflow sees the caller's ref: a manual release from main would otherwise
     # share main's group and cancel, or be cancelled by, main's own CI run
     assert "github.workflow" in ci["concurrency"]["group"]
+
+
+# ── a job no runner ever picked up is rerun, nothing else ───────────────────────
+
+RERUN = ROOT / ".github" / "scripts" / "rerun-unstarted-jobs.sh"
+
+FAKE_GH_JOBS = r"""#!/usr/bin/env bash
+# `api .../jobs --jq ...` prints the "<conclusion>\t<steps>\t<name>" lines of $FAKE_JOBS the
+# script's filter selects (failure, cancelled, timed_out; the real filter is checked against
+# a real run's jobs); `run rerun` is recorded.
+echo "$*" >> "$FAKE_LOG"
+case "$1" in
+  api) grep -E '^(failure|cancelled|timed_out)'$'\t' "$FAKE_JOBS" || true ;;
+  run) [ "$2" = rerun ] || exit 3 ;;
+  *) exit 3 ;;
+esac
+"""
+
+
+def _rerun(tmp_path, jobs: list[tuple[str, int, str]]):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "gh").write_text(FAKE_GH_JOBS)
+    (bindir / "gh").chmod(0o755)
+    (tmp_path / "jobs").write_text("".join(f"{c}\t{n}\t{name}\n" for c, n, name in jobs))
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "FAKE_LOG": str(tmp_path / "log"),
+           "FAKE_JOBS": str(tmp_path / "jobs"), "GH_REPO": "o/r"}
+    r = subprocess.run(["bash", str(RERUN), "123"], capture_output=True, text=True, env=env, timeout=30)
+    log = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""
+    return r, [line for line in log.splitlines() if line.startswith("run rerun")]
+
+
+def test_a_job_no_runner_picked_up_is_rerun(tmp_path):
+    # macOS arm64 runner capacity: the job waits, is cancelled with zero steps, and the
+    # release (now published by its own run) would stay a draft until someone reran it
+    r, reruns = _rerun(tmp_path, [("success", 9, "build (linux-x64)"),
+                                  ("cancelled", 0, "verify (macos-arm64)"),
+                                  ("skipped", 0, "publish")])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert reruns == ["run rerun 123 --failed"]
+
+
+@pytest.mark.parametrize("jobs", [
+    [("failure", 7, "build (windows-x64)"), ("cancelled", 0, "verify (macos-arm64)")],  # a real failure too
+    [("failure", 7, "build (windows-x64)")],                                            # only a real failure
+    [("success", 9, "build (linux-x64)"), ("skipped", 0, "publish")],                   # nothing failed
+])
+def test_a_run_with_a_failure_that_ran_is_left_for_a_person(tmp_path, jobs):
+    r, reruns = _rerun(tmp_path, jobs)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert reruns == []
+
+
+def test_the_rerun_follows_every_failed_release_run_a_bounded_number_of_times():
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "release-rerun.yml").read_text())
+    assert wf[True]["workflow_run"] == {"workflows": ["Release"], "types": ["completed"]}
+    assert wf["permissions"] == {"actions": "write", "contents": "read"}
+    job = wf["jobs"]["rerun"]
+    assert "github.event.workflow_run.conclusion == 'failure'" in job["if"]
+    assert "github.event.workflow_run.run_attempt < 3" in job["if"]
+    assert "rerun-unstarted-jobs.sh" in "\n".join(s.get("run", "") for s in job["steps"])
