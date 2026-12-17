@@ -119,7 +119,10 @@ the reply as sent (or of the server's ``{"content": {"status", "content"}}`` str
 blob read inside an ``<untrusted_content>`` wrapper is refused, as the shared unwrapping
 strips the file's whitespace (§9.1 measured blob reads without a wrapper). Every reply,
 of every call, is read as sent and unwrapped only when the wrapper opens it (its tag
-before the first character of data), so a wrapper tag inside data is inert.
+before the first character of data), so a wrapper tag inside data is inert. On a blob
+URL the reading tool's own hint before the header of a too-large read ("To read specific
+sections, append a line range to the URL:" and its indented links, ``_READ_HINT``) is
+dropped first, and only when the header follows it at once.
 
 **Fetch** writes exactly §8's layout under *into*: ``change.json``, ``diff.patch`` (the
 packages' diffs joined in page order), ``files/<package>/<path>`` (every changed file but
@@ -230,6 +233,12 @@ _LINES_HEAD = re.compile(r"File: [^\n]*\nMode: lines \((\d+)-(\d+)\)\nTotal line
                          r"Chars: (\d+) \(snippet: (\d+) chars\)\nContentByLineNumber:\n")
 #: any blob read, recognised at the very start of the reply as sent
 _ANY_BLOB = re.compile(r"File: [^\n]*\n(?:Lines: \d+\nChars: \d+\n\n|Mode: |Content too large\b)")
+#: the reading tool's hint printed before the header of a read too large for one answer
+#: (measured 2026-12-17: an outline of a 1,023-line file came back as this hint, two
+#: indented line-range links, then ``File: ...``); it is dropped on a blob URL only, and
+#: only when the header follows it at once, so what is left is still read from its start
+_READ_HINT = re.compile(r"To read specific sections, append a line range to the URL:\n"
+                        r"(?:  [^\n]*\n){1,4}(?=File: )")
 _LINE_RANGE = re.compile(r"L([1-9]\d{0,6})-L([1-9]\d{0,6})", re.ASCII)
 _BLOB_PATH = re.compile(r"/packages/[^/]+/blobs/[^/]+/--/.+")
 #: lines asked for in one page of a read by lines
@@ -514,6 +523,16 @@ def _is_address(text: str) -> bool:
     except OSError:
         return False
     return True
+
+
+def _without_read_hint(text: Any, on_blob: bool) -> Any:
+    """*text* without the reading tool's leading line-range hint (``_READ_HINT``), on a
+    blob URL only; any other text, or a hint not followed at once by a header, is kept."""
+    if on_blob and isinstance(text, str):
+        m = _READ_HINT.match(text)
+        if m:
+            return text[m.end():]
+    return text
 
 
 def _sent_text(result: Any) -> str:
@@ -835,10 +854,11 @@ class CruxReviewSource:
         result = await self._invoke("ReadInternalWebsites", {"urls": [url]})
         # an outline, a preview or a page of lines is a blob read only on a blob URL
         blob_head = _ANY_BLOB if _BLOB_PATH.fullmatch(urlsplit(url).path) else _BLOB_HEAD
-        sent = _sent_text(result)
+        on_blob = blob_head is _ANY_BLOB
+        sent = _without_read_hint(_sent_text(result), on_blob)
         if blob_head.match(sent):
             return sent           # result_text would strip the file's trailing whitespace
-        text = _reply_text(result)
+        text = _without_read_hint(_reply_text(result), on_blob)
         if blob_head.match(text):
             raise SourceUnavailable("ReadInternalWebsites: a blob read inside an untrusted-content wrapper "
                                     "cannot keep its whitespace, so it is not read")
@@ -855,7 +875,7 @@ class CruxReviewSource:
             body = inner.get("content")
             if not isinstance(body, str):
                 raise SourceUnavailable("ReadInternalWebsites: the answer has no text content")
-            return body
+            return _without_read_hint(body, on_blob)
         if isinstance(data, dict) and (data.get("isError") or data.get("error")):
             raise self._status_error("ReadInternalWebsites", data)
         return data

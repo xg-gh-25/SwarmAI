@@ -1566,3 +1566,30 @@ async def test_a_slow_draft_write_is_written(source, server):
     server.add_change("CR-100000001", 2)
     refs = await source.post_drafts(thread_for(), [ReviewComment(body="overall view")])
     assert refs == ["r2p11"]
+
+
+def _read_hint(url: str, total: int) -> str:
+    """The reading tool's hint before a too-large read's header (measured 2026-12-17)."""
+    return ("To read specific sections, append a line range to the URL:\n"
+            f"  {url}#L1-L100 (first 100 lines)\n"
+            f"  {url}#L{{start}}-L{{end}} (specific range, total: {total} lines)\n")
+
+
+async def test_an_outline_after_the_tools_line_range_hint_is_read_by_lines(source, server, tmp_path):
+    server.add_change("CR-100000001", 2)
+    url = blob_url("PkgA", SHA_A, "src/x.py")
+    lines = ["a", "b \U0001f600", ""]
+    server.raw_blobs[url] = (_read_hint(url, len(lines)) + f"File: {url}\n"
+                             "Mode: syntax (full mode not available - file content estimated at ~18,239 tokens)\n")
+    server.raw_blobs[f"{url}#L1-L{crux.LINES_PAGE}"] = _page(lines, 1, crux.LINES_PAGE, url=url)
+    await source.fetch(thread_for(), tmp_path / "r")
+    assert (tmp_path / "r/files/PkgA/src/x.py").read_text() == "\n".join(lines)
+
+
+async def test_the_hint_is_not_dropped_unless_a_header_follows_it(source, server, tmp_path):
+    server.add_change("CR-100000001", 2)
+    url = blob_url("PkgA", SHA_A, "src/x.py")
+    server.raw_blobs[url] = _read_hint(url, 3) + "print('not a header')\n"
+    with pytest.raises(SourceUnavailable, match="File/Lines/Chars header"):
+        await source.fetch(thread_for(), tmp_path / "r")
+    assert not (tmp_path / "r/files/PkgA/src/x.py").exists()
