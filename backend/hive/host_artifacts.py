@@ -57,6 +57,7 @@ import hashlib
 import io
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -208,10 +209,23 @@ def _clean_env(**extra: str) -> dict[str, str]:
     return env
 
 
-def _tail(text: str, limit: int = 300) -> str:
-    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+#: a container build tool's own words that a step failed: they repeat the step's command and
+#: say nothing of why (the why is what the step printed before them)
+_STEP_FAILED = ("did not complete successfully", "failed to solve")
+#: a build tool's step prefix ("#11 217.2 "): the step and the seconds, not the message
+_STEP_PREFIX = re.compile(r"^#\d+ (?:\d+\.\d+ )?")
+
+
+def _tail(text: str, limit: int = 400) -> str:
+    """Why a tool failed, in one line: its last ERROR line that is not the build tool saying
+    a step failed, else the last two WARN lines (a step that gave up on a download warns,
+    then fails), else the last ERROR line, else the last line."""
+    lines = [_STEP_PREFIX.sub("", ln.strip()) for ln in (text or "").splitlines() if ln.strip()]
     errors = [ln for ln in lines if "ERROR" in ln]
-    return ((errors or lines or [""])[-1])[:limit]
+    own = [ln for ln in errors if not any(s in ln for s in _STEP_FAILED)]
+    warned = [ln for ln in lines if "WARN" in ln and not any(s in ln for s in _STEP_FAILED)]
+    picked = own[-1:] or warned[-2:] or errors[-1:] or lines[-1:] or [""]
+    return " | ".join(picked)[:limit]
 
 
 def _no_shell() -> Optional[str]:
