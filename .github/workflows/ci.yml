@@ -5,10 +5,15 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # release.yml runs CI on the tagged commit inside the release run: the release goes
+  # public only after it passes there.
+  workflow_call:
 
-# Cancel in-progress runs for the same branch/PR
+# Cancel in-progress runs for the same branch/PR. github.workflow is the caller's name when
+# called, so a release run never shares main's group (it would cancel, or be cancelled by,
+# main's own CI).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

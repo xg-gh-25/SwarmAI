@@ -336,6 +336,14 @@ jobs:
             dist/swarmai-hive-*.build.json
           if-no-files-found: error
 
+  # CI on the tagged commit, inside this run: the release goes public only after it passes
+  # (a CI run on main can be cancelled by the next push, so it is not waited for). Not on a
+  # dry run, which publishes nothing.
+  ci:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    uses: ./.github/workflows/ci.yml
+
   agentcore-image:
     # The elastic Hive image (design docs/design/2026-11-20-swarm-out-multi-carrier.md §6.3):
     # the Hive package just built, plus hive/agentcore/supervisor.py, as a linux/arm64 image
@@ -430,7 +438,7 @@ jobs:
     # Only when every target built and passed G1/G2: one release, nothing partial (§7 r14).
     # The `if` adds no status function, so the implicit success() of every need still holds;
     # it only skips publishing on a dry run, manual or nightly (prepare's publish output).
-    needs: [prepare, build, verify, build-hive]
+    needs: [prepare, build, verify, build-hive, ci]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -479,3 +487,12 @@ jobs:
             release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Public once its notes are in the tagged commit (docs/releases/v<version>.md) and the
+      # draft holds exactly this run's files; without notes it stays a draft.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash .github/scripts/publish-release.sh "${{ needs.prepare.outputs.version }}" \
+            release "docs/releases/v${{ needs.prepare.outputs.version }}.md"

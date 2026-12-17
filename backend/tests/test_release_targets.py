@@ -176,3 +176,96 @@ def test_the_grammar_download_is_cached_per_target_and_library_version():
         "path": "${{ steps.grammars.outputs.dir }}",
         "key": "tree-sitter-grammars-${{ matrix.target }}-${{ steps.grammars.outputs.version }}"}
     assert "Path(t.cache_dir()).parent" in steps[where]["run"]   # the dir the bundler reuses
+
+
+# ── going public without a session ──────────────────────────────────────────────
+
+PUBLISH = ROOT / ".github" / "scripts" / "publish-release.sh"
+
+FAKE_GH = r"""#!/usr/bin/env bash
+# gh as the publish step uses it: `release view <tag> --json assets --jq ...` prints the
+# draft's assets as "<name> <digest>" lines from $FAKE_ASSETS; `release edit` is recorded.
+echo "$*" >> "$FAKE_LOG"
+if [ "$1 $2" = "release view" ]; then cat "$FAKE_ASSETS"; exit 0; fi
+if [ "$1 $2" = "release edit" ]; then
+  while [ $# -gt 0 ]; do [ "$1" = "--notes-file" ] && cp "$2" "$FAKE_BODY"; shift; done
+  exit 0
+fi
+exit 3
+"""
+
+
+def _publish(tmp_path, notes: str | None, on_release: dict[str, bytes] | None = None):
+    import hashlib
+    files = tmp_path / "release"
+    files.mkdir()
+    built = {"SwarmAI_9.9.9_x64.dmg": b"dmg", "latest.json": b"{}"}
+    for name, data in built.items():
+        (files / name).write_bytes(data)
+    on_release = built if on_release is None else on_release
+    (tmp_path / "assets").write_text("".join(
+        f"{n} sha256:{hashlib.sha256(d).hexdigest()}\n" for n, d in on_release.items()))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "gh").write_text(FAKE_GH)
+    (bindir / "gh").chmod(0o755)
+    notes_file = tmp_path / "v9.9.9.md"
+    if notes is not None:
+        notes_file.write_text(notes)
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "FAKE_LOG": str(tmp_path / "log"),
+           "FAKE_ASSETS": str(tmp_path / "assets"), "FAKE_BODY": str(tmp_path / "body")}
+    r = subprocess.run(["bash", str(PUBLISH), "9.9.9", str(files), str(notes_file)],
+                       capture_output=True, text=True, env=env, timeout=30)
+    log = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""
+    return r, log, tmp_path / "body"
+
+
+def test_a_release_with_its_notes_and_every_asset_goes_public_with_those_notes(tmp_path):
+    notes = "---\ntitle: Release v9.9.9 notes\ncreated: 2026-12-17\n---\n\n# Release v9.9.9\n\nBody.\n"
+    r, log, body = _publish(tmp_path, notes)
+    assert r.returncode == 0, r.stdout + r.stderr
+    edit = [line for line in log.splitlines() if line.startswith("release edit")]
+    assert len(edit) == 1 and "v9.9.9" in edit[0]
+    assert "--draft=false" in edit[0] and "--latest" in edit[0]
+    assert body.read_text() == "\n# Release v9.9.9\n\nBody.\n"     # frontmatter dropped
+
+
+def test_without_notes_in_the_tagged_commit_the_release_stays_a_draft(tmp_path):
+    r, log, _ = _publish(tmp_path, None)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "release edit" not in log
+    assert "stays a draft" in r.stdout
+
+
+@pytest.mark.parametrize("on_release", [
+    {"SwarmAI_9.9.9_x64.dmg": b"an older build", "latest.json": b"{}"},   # stale asset
+    {"latest.json": b"{}"},                                                # missing asset
+])
+def test_a_draft_that_does_not_hold_exactly_this_runs_files_is_not_published(tmp_path, on_release):
+    r, log, _ = _publish(tmp_path, "# notes\n", on_release)
+    assert r.returncode != 0
+    assert "release edit" not in log
+    assert "SwarmAI_9.9.9_x64.dmg" in r.stdout
+
+
+def test_the_release_goes_public_only_after_ci_on_the_tagged_commit_in_the_same_run():
+    jobs = _wf()["jobs"]
+    ci = jobs["ci"]
+    assert ci["uses"] == "./.github/workflows/ci.yml"
+    assert ci["if"] == "needs.prepare.outputs.publish == 'true'"
+    pub = jobs["publish"]
+    assert "ci" in pub["needs"]
+    names = [s.get("name") for s in pub["steps"]]
+    step = pub["steps"][names.index("Publish the release")]
+    assert names.index("Create GitHub Release") < names.index("Publish the release")
+    assert "publish-release.sh" in step["run"]
+    assert 'docs/releases/v${{ needs.prepare.outputs.version }}.md' in step["run"]
+    assert step["env"]["GH_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+
+
+def test_ci_can_run_inside_the_release_without_cancelling_mains_ci():
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    assert "workflow_call" in ci[True]
+    # a called workflow sees the caller's ref: a manual release from main would otherwise
+    # share main's group and cancel, or be cancelled by, main's own CI run
+    assert "github.workflow" in ci["concurrency"]["group"]
