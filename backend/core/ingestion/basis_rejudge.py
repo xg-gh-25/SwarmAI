@@ -14,7 +14,7 @@ found verbatim in a person's message it cites (a user-trust ``event:``), and
   rerouted from an every-turn file after a "no" carries that "no"), is judged once, both
   ways: quote found and ``grounds`` holding for the entry's current text → ``user``;
   otherwise the basis its other facts give (``pipeline_v2.Facts.basis``: external when it
-  cites third-party content or content of unknown origin, else measured or inferred). What
+  is ``cited_external``, third-party or of unknown origin, else measured or inferred). What
   cannot be checked (no candidate record left, no person's message, a payload no longer
   valid, a text longer than the check reads) is not ``user``. A unit the router moved out of EVOLUTION or MEMORY
   (``rerouted_self``) is no target. Each unit
@@ -211,7 +211,7 @@ def _judge(conn: sqlite3.Connection, unit_id: str, text: str) -> Outcome | None:
     target or was judged already."""
     from . import user_check
     from .contracts_v2 import SOURCE_UNIT
-    from .pipeline_v2 import _cited_third_party, _facts, _resolved, read_user_texts
+    from .pipeline_v2 import _facts, _resolved, read_user_texts
     if _judged(conn, unit_id) or rerouted_self(conn, [unit_id]):
         return None
     before = _basis(conn, unit_id)
@@ -230,14 +230,18 @@ def _judge(conn: sqlite3.Connection, unit_id: str, text: str) -> Outcome | None:
         return None                     # checked when it was judged: never asked again
     row = dict(inbox)
     row["unit_id"] = unit_id
-    resolved = _resolved(row)
+    from .provenance import OriginUnreadable
+    try:
+        resolved = _resolved(row)
+    except OriginUnreadable as exc:     # the stores could not be read: no answer
+        return Outcome(before, before or "inferred", f"{_FAILED}: {exc}"[:200], answered=False)
     try:
         unit = SOURCE_UNIT.validate_python(payload)
     except Exception as exc:  # noqa: BLE001 -- a payload of an older shape: nothing to check it with
         logger.info("cdf basis re-judge: %s has a payload of an older shape (%s); not the person's",
                     unit_id, type(exc).__name__)
-        # the rule Facts.basis applies: external only for third-party or unknown origin
-        return Outcome(before, "inferred" if _cited_third_party(resolved) is False else "external",
+        # the rule Facts.basis applies: external only when it is cited_external
+        return Outcome(before, "external" if resolved.cited_external else "inferred",
                        "unreadable_payload")
     texts = read_user_texts(unit, row)
     if texts is None:                   # the session store could not be read: no answer

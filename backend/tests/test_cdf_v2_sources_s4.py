@@ -37,12 +37,12 @@ def test_s4_excludes_run_landed_commit_before_extraction(monkeypatch):
                {"sha": "manual", "repository": "demo", "record": "manual architecture patch"}]
     out = s4_code.extract_commits(
         commits, run_landed_commits={"run-owned"}, project_hint="P",
-        root_ids=("root:manual",), llm=FakeLLM())
+        llm=FakeLLM())
     # the event in the reply is not enqueued: S4 writes cognition only
     assert len(out) == 1 and len(calls) == 1 and len(attempts) == 1
     assert all(call[0][0] == "S4" for call in calls)
     assert roots == [("commit", "repo:demo:manual", "manual architecture patch", "external")]
-    assert all(call[1]["read_root_ids"] == ("root:registered", "root:manual") for call in calls)
+    assert all("read_root_ids" not in call[1] for call in calls)       # no read set: what is cited decides
     assert all(call[1]["project_snapshot"]["project"] == "P" for call in calls)
 
 

@@ -1,19 +1,20 @@
 """Re-derive, once per entry, the ``external`` basis recorded under the earlier trust rule.
 
-Until the origin rule (``pipeline_v2.Facts.basis``: ``external`` only when what a unit
-cites is explicitly third-party or of unknown origin, ``provenance.lineage_third_party``),
+Until the origin rule (``pipeline_v2.Facts.basis``: ``external`` only when a unit is
+``cited_external``, what it cites third-party or of unknown origin, ``provenance.lineage_origin``),
 every unit whose cited evidence held an external-trust root was recorded ``external`` in
 ``unit_basis``. Every tool result is registered with external trust, the session's own
 git, test and CI output included, so most of a Brain's entries were marked
 ``taint:external`` and delivered inside the UNTRUSTED fence (``untrusted_fence``), and the
 mark no longer told third-party content apart. Every install has this backlog.
 
-The daily maintenance (``worker._maintain``) runs ``rederive``, in two steps:
+The provenance backlog (``provenance_backlog``, from the daily maintenance, once, after a
+verified backup) runs ``rederive``, in two steps:
 
 1. Re-derive. For each ``unit_basis`` row ``external`` of a unit CDF judged (its decision
    and candidate are recorded) that has no final ``basis_rederive`` row, the origin of the
-   unit's own recorded evidence envelope is read with the rule the pipeline applies now
-   (``pipeline_v2._cited_third_party`` over ``pipeline_v2._resolved``). Known own work
+   unit's own recorded lineage is read with the one resolve the pipeline judges by
+   (``pipeline_v2._resolved``: its ``cited_origin``, recomputed from the lineage). Known own work
    (False) is lowered to ``inferred``: its ``unit_basis`` row, and the basis its decision
    records. Third-party (True) stays ``external``. An origin that cannot be told (None)
    stays ``external`` too; since a busy or unreadable store also reads as None, it is
@@ -135,16 +136,23 @@ def _migrated() -> bool:
 
 
 def _origin(row: dict) -> bool | None:
-    """The origin of what the unit in *row* cites, by the rule ``Facts.basis`` applies."""
+    """Whether what the unit in *row* cites is third-party (True), own work (False) or of
+    unknown origin (None), read from the one resolve the pipeline judges by
+    (``pipeline_v2._resolved``: ``cited_origin``, recomputed from the unit's lineage)."""
     from . import pipeline_v2
-    return pipeline_v2._cited_third_party(pipeline_v2._resolved(row))
+    origin = pipeline_v2._resolved(row).cited_origin
+    return False if origin == "own" else True if origin == "third_party" else None
 
 
-def _due(conn: sqlite3.Connection, limit: int | None) -> list[dict]:
+def _due(conn: sqlite3.Connection, limit: int | None, before: str | None = None) -> list[dict]:
     sql = _DUE if _table(conn, "basis_rederive") else _DUE_FIRST
+    if before:
+        # the backlog's cutoff: a unit that arrived since was judged by the one resolve
+        sql = sql.replace(" ORDER BY b.unit_id", " AND i.created_at < ? ORDER BY b.unit_id")
     cur = conn.cursor()
     cur.row_factory = sqlite3.Row
-    rows = cur.execute(sql + ("" if limit is None else f" LIMIT {int(limit)}")).fetchall()
+    rows = cur.execute(sql + ("" if limit is None else f" LIMIT {int(limit)}"),
+                       (before,) if before else ()).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -455,9 +463,10 @@ def _render(conn: sqlite3.Connection, workspace: Path, *, dry_run: bool,
 
 
 def rederive(conn: sqlite3.Connection, workspace_root: Path | str, *, dry_run: bool = False,
-             limit: int | None = PER_PASS) -> dict[str, Any]:
-    """One pass (module doc): judge at most *limit* units (None: all), lower the own-work
-    ones, render the marks of the lowered units' files. *dry_run*: judge and report only.
+             limit: int | None = PER_PASS, before: str | None = None) -> dict[str, Any]:
+    """One pass (module doc): judge at most *limit* units (None: all) of the candidates
+    that arrived *before* (ISO time; None: any), lower the own-work ones, render the marks
+    of the lowered units' files. *dry_run*: judge and report only.
     Returns ``{judged, lowered, kept, untold, units, files}`` (``units``: the outcome per
     unit judged; ``files``: per file, the outcome per unit rendered)."""
     root = Path(workspace_root)
@@ -466,7 +475,7 @@ def rederive(conn: sqlite3.Connection, workspace_root: Path | str, *, dry_run: b
         return empty
     if not dry_run:
         ensure_table(conn)
-    outcomes = _judge(_due(conn, limit))
+    outcomes = _judge(_due(conn, limit, before))
     lowered = 0
     if outcomes and not dry_run:
         lowered = _record(conn, outcomes)
@@ -501,6 +510,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=None,
                         help="judge at most this many units (default: all)")
     parser.add_argument("--units", action="store_true", help="print one line per unit judged")
+    parser.add_argument("--before", default=None,
+                        help="only units whose candidate arrived before this ISO time")
     args = parser.parse_args(argv)
     from config import get_swarmws
     from .store import connect_ro, connect_rw
@@ -509,7 +520,8 @@ def main(argv: list[str] | None = None) -> int:
         if not _migrated():
             print("waits for the one-time migration of the in-file marks (the CDF worker's start)")
             return 0
-        result = rederive(conn, Path(get_swarmws()), dry_run=args.dry_run, limit=args.limit)
+        result = rederive(conn, Path(get_swarmws()), dry_run=args.dry_run, limit=args.limit,
+                          before=args.before)
     finally:
         conn.close()
     if args.units:

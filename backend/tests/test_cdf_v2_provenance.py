@@ -169,19 +169,15 @@ def test_register_root_canonicalizes_urls_and_inherits_worst_parent(tmp_path, mo
     assert rows[orphan]["trust"] == "external"
 
 
-def test_resolve_evidence_checks_session_and_read_set_taint(tmp_path, monkeypatch):
+def test_resolve_evidence_checks_session_ownership(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
-    from core.ingestion.api_v2 import register_root, resolve_evidence
+    from core.ingestion.api_v2 import resolve_evidence
 
     user_root = _session_root(monkeypatch, tmp_path, "s1", "input:e1", "Use one owner")
-    external = register_root("tool_text", "s1:tool-1", "echoed external text", "external")
     clean = resolve_evidence(["event:input:e1"], session_id="s1", run_id=None)
-    selective = resolve_evidence(
-        ["event:input:e1"], session_id="s1", run_id=None, read_root_ids=(external,))
     wrong = resolve_evidence(["event:input:e1"], session_id="s2", run_id=None)
-    assert clean.strength == "user_explicit" and not clean.read_external
+    assert clean.strength == "user_explicit" and not clean.cited_external and clean.person_only
     assert user_root in clean.lineage_root_ids
-    assert selective.read_external
     assert wrong.unresolved == ("event:input:e1",)
 
 
@@ -196,7 +192,8 @@ def test_run_anchor_ownership_and_parent_closure(tmp_path, monkeypatch):
     good = resolve_evidence([f"doc:{document}", "finding:run-a:CF-1"],
                             session_id=None, run_id="run-a")
     wrong = resolve_evidence(["finding:run-a:CF-1"], session_id=None, run_id="run-b")
-    assert finding in good.lineage_root_ids and good.read_external
+    # a run's own finding, and a document the run wrote from it, are the run's own work
+    assert finding in good.lineage_root_ids and good.cited_origin == "own"
     assert wrong.unresolved == ("finding:run-a:CF-1",)
 
 
@@ -430,7 +427,7 @@ def test_bound_repo_injection_stays_external_and_out_of_per_turn_store(tmp_path,
         "agent_document", "s1:summary", "A safe extracted claim.", "user",
         parent_root_ids=(file_root,))
     resolved = resolve_evidence([f"doc:{document}"], session_id="s1", run_id=None)
-    assert resolved.read_external and file_root in resolved.lineage_root_ids
+    assert resolved.cited_external and file_root in resolved.lineage_root_ids
     _assert_tainted_route(resolved, monkeypatch)
 
 
@@ -443,7 +440,7 @@ def test_web_content_copied_to_workspace_cannot_be_laundered(tmp_path, monkeypat
         "agent_document", "workspace:note.md", "Copied summary", "user",
         parent_root_ids=(web,))
     resolved = resolve_evidence([f"doc:{copied}"], session_id="s1", run_id=None)
-    assert resolved.read_external and web in resolved.lineage_root_ids
+    assert resolved.cited_origin == "third_party" and web in resolved.lineage_root_ids
     _assert_tainted_route(resolved, monkeypatch)
 
 
@@ -456,7 +453,7 @@ def test_tool_output_echo_cannot_be_laundered(tmp_path, monkeypatch):
         "agent_document", "s1:tool-summary", "A safe summary", "user",
         parent_root_ids=(tool,))
     resolved = resolve_evidence([f"doc:{document}"], session_id="s1", run_id=None)
-    assert resolved.read_external and tool in resolved.lineage_root_ids
+    assert resolved.cited_external and tool in resolved.lineage_root_ids
     _assert_tainted_route(resolved, monkeypatch)
 
 
@@ -466,9 +463,10 @@ def test_selective_user_citation_routes_out_of_per_turn_store(tmp_path, monkeypa
 
     _session_root(monkeypatch, tmp_path, "s1", "input:e1", "Use one owner")
     external = register_root("tool_text", "s1:read", "external context", "external")
-    resolved = resolve_evidence(
-        ["event:input:e1"], session_id="s1", run_id=None, read_root_ids=(external,))
-    assert resolved.read_external and not resolved.cited_external
+    # what the unit cites decides, not what the session read beside it (the user check
+    # decides whether the person's words carry the claim)
+    resolved = resolve_evidence(["event:input:e1"], session_id="s1", run_id=None)
+    assert external not in resolved.lineage_root_ids and not resolved.cited_external
     _assert_tainted_route(resolved, monkeypatch)
 
 
@@ -480,7 +478,7 @@ def test_same_url_from_s2_and_s6_is_one_external_root(tmp_path, monkeypatch):
         "web_document", "https://EXAMPLE.com/a/?utm_campaign=x#fragment", "page", "external")
     s6 = register_root("web_document", "https://example.com/a", "page", "external")
     assert s2 == s6
-    assert resolve_evidence([f"web:{s2}"], session_id="s1", run_id=None).read_external
+    assert resolve_evidence([f"web:{s2}"], session_id="s1", run_id=None).cited_origin == "third_party"
     _assert_tainted_route()
 
 

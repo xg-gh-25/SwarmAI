@@ -239,7 +239,7 @@ def test_missing_section_parks_without_retry_then_requeues_and_writes(
     monkeypatch.setattr(user_check, "grounds", lambda claim, texts: user_check.Verdict(True, "said"))
     envelope = __import__("json").dumps({
         "root_ids": ["root-1"], "lineage_root_ids": ["root-1"],
-        "strength": "user_explicit", "read_external": False, "cited_external": False})
+        "strength": "user_explicit"})
 
     def enqueue(conn, cid, payload):
         conn.execute(

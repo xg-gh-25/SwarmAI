@@ -119,7 +119,6 @@ def test_unit_citing_non_measurement_is_not_admitted_as_measured():
     """R1.5: what admits to MEMORY / EVOLUTION without the user's words is a measured
     lineage only; a tool result's text is external."""
     from core.ingestion import pipeline_v2
-    facts = pipeline_v2.Facts(user_words=False, measured=False, cited_external=True,
-                              read_external=True)
+    facts = pipeline_v2.Facts(user_words=False, measured=False, cited_external=True)
     assert not pipeline_v2._admitted("MEMORY", facts)
     assert not pipeline_v2._admitted("EVOLUTION", facts)

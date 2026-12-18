@@ -1,9 +1,8 @@
 """C1 (design 2026-10-30-cdf-agent-decides step 2): the taint mark means one thing.
 
 Questions:
-- F1: a session that read external content but whose unit cites only the user is
-  ``read_external`` and not ``cited_external``; a unit citing content descended from
-  external content is ``cited_external``.
+- F1: a unit that cites only the user is not ``cited_external`` whatever else its
+  session read; a unit citing content descended from a web page is ``cited_external``.
 - F1b: an entry CDF wrote is registered in the baseline with the trust of its recorded
   basis (inferred, never the user's by default), and a unit citing it is at most
   inferred and not external because of it; a person's entry is the user's; a marked
@@ -20,7 +19,7 @@ from types import SimpleNamespace
 from tests.test_cdf_v2_e2e import cdf_env  # noqa: F401  (fixture)
 
 
-def test_f1_read_external_is_not_cited_external(tmp_path, monkeypatch):
+def test_f1_only_what_a_unit_cites_makes_it_cited_external(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path))
     from tests.test_cdf_v2_provenance import _session_root
     from core.ingestion.api_v2 import register_root, resolve_evidence
@@ -28,11 +27,11 @@ def test_f1_read_external_is_not_cited_external(tmp_path, monkeypatch):
     web = register_root("web_document", "https://example.com/a", "a page", "external")
     doc = register_root("agent_document", "s1:summary", "summary of the page", "user",
                         parent_root_ids=(web,))
-    only_user = resolve_evidence(["event:input:e1"], session_id="s1", run_id=None, read_root_ids=(web,))
-    assert only_user.read_external and not only_user.cited_external
+    only_user = resolve_evidence(["event:input:e1"], session_id="s1", run_id=None)
+    assert not only_user.cited_external and only_user.person_only
     assert user in only_user.lineage_root_ids
     via_doc = resolve_evidence([f"doc:{doc}"], session_id="s1", run_id=None)
-    assert via_doc.cited_external and via_doc.read_external
+    assert via_doc.cited_external and via_doc.cited_origin == "third_party"
 
 
 def _ddd_entry(cdf_env, title, cand, *, marked=False):

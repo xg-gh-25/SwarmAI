@@ -1,5 +1,5 @@
-"""A declared override is refused for provenance only when the unit's cited lineage is
-third-party or of unknown origin (``provenance.lineage_third_party``), never because a
+"""A declared override is refused for provenance only when the unit is ``cited_external``
+(its cited lineage third-party or of unknown origin, ``provenance.lineage_origin``), never because a
 tool result is external trust: the session's own tool output (git, tests, CI of its own
 commits) is its own work. The overrides refused under the old trust rule
 (``cited_external``) are replayed once by the daily maintenance (``override_replay``),
@@ -71,13 +71,12 @@ def _cognition(ref):
 
 
 def _row(unit, roots, *, cid="cand-new", source_ref="s"):
-    """An inbox row as the worker hands it to the pipeline; its envelope records, as
-    ``provenance.resolve_evidence`` does, that the lineage holds external-trust roots."""
+    """An inbox row as the worker hands it to the pipeline; its envelope records the
+    lineage, as ``provenance.enqueue_unit`` does (its origin is asked again on read)."""
     return {"id": cid, "unit_id": f"{cid}.unit", "unit_kind": unit["kind"], "source": "S7",
             "source_v2": "S7", "source_ref": source_ref, "extraction_pass": "main",
             "payload": json.dumps(unit), "evidence_root_ids": json.dumps(roots),
-            "envelope": json.dumps({"root_ids": roots, "lineage_root_ids": roots, "strength": "inferred",
-                                    "read_external": True, "cited_external": True}),
+            "envelope": json.dumps({"root_ids": roots, "lineage_root_ids": roots, "strength": "inferred"}),
             "project_candidates": "[]", "project_hint": None,
             "project_snapshot": json.dumps({"session_project": "P"}), "created_at": "2099-01-01T00:00:00"}
 
@@ -134,20 +133,25 @@ def test_the_accepted_residual_a_bash_fetch_counts_as_own_work(cdf_env):
     assert decision.version_vector.get("overrides") == [_ANCHOR]
 
 
-def test_a_unit_citing_nothing_external_is_not_looked_up(cdf_env, monkeypatch):
-    """The TIMELINE path's shortcut: no external-trust root, nothing third-party."""
-    from core.ingestion import provenance
+def test_a_mark_the_envelope_stored_is_never_read(cdf_env):
+    """The origin is asked of the lineage on every read (``pipeline_v2._resolved``): an
+    envelope that recorded ``cited_external: false`` at enqueue (an older rule's answer)
+    changes nothing for a lineage whose origin cannot be told, nor ``true`` for own work."""
     from core.ingestion.api import connect_rw
     from core.ingestion.pipeline_v2 import run_unit_v2
     connect_rw().close()
     _ddd(cdf_env)
-    monkeypatch.setattr(provenance, "lineage_third_party",
-                        lambda *a, **k: pytest.fail("looked up a lineage that cites nothing external"))
-    row = _row(_cognition(_ref()), ["root-1"])
-    envelope = json.loads(row["envelope"])
-    envelope["cited_external"] = False
-    row["envelope"] = json.dumps(envelope)
-    assert run_unit_v2(row, cdf_env["workspace"]).version_vector.get("overrides") == [_ANCHOR]
+    for roots, stored, expect in ((["root-in-no-store"], False, "origin_unknown"),
+                                  (_roots("own"), True, None)):
+        row = _row(_cognition(_ref()), roots)
+        envelope = json.loads(row["envelope"])
+        envelope.update(cited_external=stored, read_external=stored)
+        row["envelope"] = json.dumps(envelope)
+        vector = run_unit_v2(row, cdf_env["workspace"]).version_vector
+        if expect is None:
+            assert vector.get("overrides") == [_ANCHOR] and not vector.get("override_refused")
+        else:
+            assert [r["reason"] for r in vector["override_refused"]] == [expect]
 
 
 def test_check_refuses_by_origin_and_fails_closed(cdf_env):
@@ -156,16 +160,18 @@ def test_check_refuses_by_origin_and_fails_closed(cdf_env):
     _ddd(cdf_env)
     conn = connect_rw()
     try:
-        got = {tp: overrides.check(conn, workspace=cdf_env["workspace"], project="P", source="S7",
-                                   declared=[_ref()], new_root_ids=(), third_party=tp, home="P")
-               for tp in (False, True, None)}
+        got = {origin: overrides.check(conn, workspace=cdf_env["workspace"], project="P", source="S7",
+                                       declared=[_ref()], new_root_ids=(), cited_origin=origin, home="P")
+               for origin in ("own", "third_party", "unknown")}
         default = overrides.check(conn, workspace=cdf_env["workspace"], project="P", source="S7",
                                   declared=[_ref()], new_root_ids=(), home="P")
     finally:
         conn.close()
-    assert got[False].targets == [_ANCHOR]
-    assert [r["reason"] for r in got[True].refused] == ["third_party"] and not got[True].targets
-    assert [r["reason"] for r in got[None].refused] == ["origin_unknown"] and not got[None].targets
+    assert got["own"].targets == [_ANCHOR]
+    assert [r["reason"] for r in got["third_party"].refused] == ["third_party"]
+    assert not got["third_party"].targets
+    assert [r["reason"] for r in got["unknown"].refused] == ["origin_unknown"]
+    assert not got["unknown"].targets
     assert [r["reason"] for r in default.refused] == ["origin_unknown"]    # no answer: refused
 
 

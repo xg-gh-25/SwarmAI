@@ -73,17 +73,25 @@ def inbox(tmp_path, monkeypatch):
     """The CDF store's inbox, holding the earlier correction's candidate from another
     session (the test sets source_ref): the record the removed repeat door read to call
     the mistake a second occurrence."""
-    import sqlite3
-    from core.ingestion import store
-    db = tmp_path / "ingestion.db"
-    with sqlite3.connect(db) as conn:
-        conn.execute("CREATE TABLE ingestion_inbox (id TEXT, source_ref TEXT)")
-        conn.execute("INSERT INTO ingestion_inbox VALUES ('cand-111111111111111111111111', 'other')")
-    monkeypatch.setattr(store, "connect_ro", lambda: sqlite3.connect(f"file:{db}?mode=ro", uri=True))
+    from core.ingestion.store import connect_rw
+    conn = connect_rw()            # the test's own store (SWARM_DATA_DIR is isolated)
+    try:
+        conn.execute("INSERT INTO ingestion_inbox(id,idem_key,source,source_ref,lane,payload,payload_schema,"
+                     "content_hash,envelope,project_snapshot,created_at) VALUES "
+                     "('cand-111111111111111111111111','k','S7','other','session','{}','v','h','{}','{}',"
+                     "'2026-10-31T00:00:00')")
+        conn.commit()
+    finally:
+        conn.close()
 
     def set_ref(ref):
-        with sqlite3.connect(db) as conn:
-            conn.execute("UPDATE ingestion_inbox SET source_ref=?", (ref,))
+        conn = connect_rw()
+        try:
+            conn.execute("UPDATE ingestion_inbox SET source_ref=? WHERE id='cand-111111111111111111111111'",
+                         (ref,))
+            conn.commit()
+        finally:
+            conn.close()
     return set_ref
 
 

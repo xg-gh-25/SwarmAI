@@ -9,9 +9,9 @@ this record. What stays here:
   serialized characters along item boundaries; one item larger than a window is cut into
   numbered ``part`` fragments. Nothing is dropped.
 - ``window_roots`` registers what a window shows that the send path did not (agent and
-  tool content), so the review's read set is exactly what it saw.
-- ``_transcript_sync``, ``_input_rows``, ``_user_events_by_message``, ``_with_anchors``,
-  ``_root_ids``: the record and its citable anchors.
+  tool content), so every item the review saw can be cited.
+- ``_transcript_sync``, ``_input_rows``, ``_user_events_by_message``, ``_with_anchors``:
+  the record and its citable anchors.
 - ``SessionExtractionHook``: queues the session's review (s2_jobs) when it goes idle.
 """
 from __future__ import annotations
@@ -235,33 +235,6 @@ def _input_rows(session_id: str) -> list[dict[str, Any]]:
         return [dict(row) for row in rows]
     except sqlite3.Error:
         return []
-
-
-def _root_ids(event_ids: tuple[str, ...]) -> tuple[str, ...]:
-    """Resolve transcript event ids through data.db's authoritative root bindings.
-
-    Fail closed (§9 anti selective citation): an event with no bound root, a missing
-    data.db or a read error keeps the raw event id in the read set, and provenance
-    treats an unknown read-set root as tainted. The read set never shrinks silently."""
-    if not event_ids:
-        return ()
-    from core import session_inputs
-    path = session_inputs._db_path()
-    if not path.exists():
-        return tuple(event_ids)
-    try:
-        uri = f"file:{path.resolve()}?mode=ro"
-        with sqlite3.connect(uri, uri=True, timeout=1.0) as conn:
-            marks = ",".join("?" for _ in event_ids)
-            rows = conn.execute(
-                f"SELECT event_id,root_id FROM session_inputs WHERE event_id IN ({marks})",
-                event_ids,
-            ).fetchall()
-        by_event = {str(event_id): str(root_id) for event_id, root_id in rows if root_id}
-        return tuple(by_event.get(event_id, event_id) for event_id in event_ids)
-    except (OSError, sqlite3.Error) as exc:
-        logger.warning("S2 read-root lookup failed; read set kept as unresolved: %s", exc)
-        return tuple(event_ids)
 
 
 class SessionExtractionHook:

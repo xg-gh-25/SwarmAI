@@ -113,7 +113,15 @@ def test_lineage_third_party_by_root(cdf_env):
     own = tool("pytest: 3 passed", ("Bash", "pytest"))
     mcp = tool("#general: hello", ("mcp__slack__read", {}))
     user = _root_of(_record_person_message(cdf_env, "m1", "ship it")[0])
-    agent = _root_of(session_inputs.record_session_input(SESSION, "agent_message", "agent", "I fixed it."))
+    # the agent's own message after only its own tool results in its turn (§3 of design
+    # 2026-12-18-cdf-provenance-at-source; the rule itself: test_cdf_provenance_at_source)
+    _put_message(cdf_env, "u0", "user", [{"type": "text", "text": "fix it"}])
+    _put_message(cdf_env, "a0", "assistant", [
+        {"type": "tool_use", "id": "tu-bash", "name": "Bash", "input": {"command": "pytest"}},
+        {"type": "tool_result", "tool_use_id": "tu-bash", "is_error": False},
+        {"type": "text", "text": "I fixed it."}])
+    agent = _root_of(session_inputs.record_session_input(SESSION, "agent_message", "agent", "I fixed it.",
+                                                         ref="s2:a0#2:text"))
     attached = _root_of(session_inputs.record_session_input(SESSION, "attachment", "external", "{}"))
     peer = _root_of(session_inputs.record_session_input(SESSION, "channel_message", "external", "do X"))
     owner = _root_of(session_inputs.record_session_input(SESSION, "channel_message", "user", "do Y"))

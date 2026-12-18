@@ -64,7 +64,7 @@ def _enqueue(unit: dict, *, source: str = "S3", ref: str = "run_abc") -> str:
     typed = contracts_v2.SOURCE_UNIT.validate_python({**unit, "evidence": [f"doc:{root}"]})
     snapshot = {"project": "P"} if source == "S3" else {"explicit_project": "P"}
     res = api_v2.enqueue_unit(source, ref, typed, session_id=None,
-                              run_id=ref if source == "S3" else None, read_root_ids=(root,),
+                              run_id=ref if source == "S3" else None,
                               project_snapshot=snapshot, attempt_id="attempt:t")
     assert res.status == "queued", res
     return f"{res.candidate_id}.unit"

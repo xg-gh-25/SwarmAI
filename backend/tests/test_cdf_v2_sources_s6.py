@@ -33,10 +33,10 @@ def test_s6_enqueues_reference_without_fetching(monkeypatch):
                         attempts.append((a, k)) or "a")
     out = s6_external.extract_external(
         "signal-1", "complete external document",
-        source_url="https://example.com/design", root_ids=("root:web",), llm=FakeLLM())
+        source_url="https://example.com/design", llm=FakeLLM())
     assert len(out) == 1 and len(attempts) == 1
     assert calls[0][0][2].kind == "reference"
-    assert calls[0][1]["read_root_ids"] == ("root:web",)
+    assert "read_root_ids" not in calls[0][1]       # no read set: what is cited decides
     source = inspect.getsource(s6_external)
     assert "requests." not in source and "urlopen(" not in source and "httpx." not in source
 

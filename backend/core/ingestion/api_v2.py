@@ -131,24 +131,29 @@ class EvidenceRoot:
 class ResolvedEvidence:
     """Server-derived provenance for one unit (§9). Callers never supply trust.
 
-    Two separate questions (cdf-fixing-spec C1), each read where it is the right one:
-    *read_external*: the extractor read external content, or a root of what it read is
-    unknown (fail-closed). It guards the user's own files and the measured entrance,
-    where which input shaped a unit is not knowable (anti selective-citation).
-    *cited_external*: the unit's own evidence, through its parents, includes external
-    content. It keeps a unit from being a measurement and out of the every-turn files
-    unless the person's words carry it. The basis an entry is recorded with (and so its
-    ``taint: external`` mark and UNTRUSTED fence), TIMELINE placement and declared
-    overrides are decided by whether that content is explicitly third-party or of unknown
-    origin (``provenance.lineage_third_party``): every tool result is external trust, the
-    session's own included, so external alone is not the question there."""
+    *strength*: what the roots' trust adds up to (``measured`` only when every root of the
+    lineage is the person's or a measurement). *cited_origin*: where the unit's own cited
+    evidence, through its parents, comes from (``provenance.lineage_origin``: every root
+    known to be own work, a root explicitly third-party, or one whose origin cannot be
+    told). *cited_external* is the one definition of "the unit cites external content":
+    third-party or of unknown origin. Every reader reads it (every-turn admission, the
+    basis an entry is recorded with and so its ``taint: external`` mark and UNTRUSTED fence,
+    General Brain routing, TIMELINE placement, declared overrides); none asks a root's
+    trust, since every tool result is external trust, the session's own included.
+    *person_only*: every root is a person's own words (``lineage_person_only``).
+    ``pipeline_v2._resolved`` recomputes the origin from the lineage on every read."""
 
     root_ids: tuple[str, ...]
     lineage_root_ids: tuple[str, ...]          # transitive closure through parent_root_ids
     strength: Literal["user_explicit", "measured", "run_lesson", "inferred"]
-    read_external: bool
-    cited_external: bool = False
+    cited_origin: Literal["own", "third_party", "unknown"] = "unknown"
+    person_only: bool = False
     unresolved: tuple[str, ...] = field(default=())  # anchors that failed to resolve
+
+    @property
+    def cited_external(self) -> bool:
+        """The unit cites third-party content or content of unknown origin."""
+        return self.cited_origin != "own"
 
 
 @dataclass
@@ -168,14 +173,12 @@ def register_root(kind: EvidenceRootKind, locator: str, content: bytes | str, tr
     return _impl(kind, locator, content, trust, parent_root_ids=parent_root_ids, observed_at=observed_at)
 
 
-def resolve_evidence(anchors: list[str], *, session_id: str | None, run_id: str | None,
-                     read_root_ids: tuple[str, ...] = ()) -> ResolvedEvidence:
+def resolve_evidence(anchors: list[str], *, session_id: str | None,
+                     run_id: str | None) -> ResolvedEvidence:
     """Resolve anchors to roots, verify ownership (session/run) and hashes, close over
-    parents, compute strength/taint. ``read_root_ids`` = everything the extractor read
-    in this attempt: ``read_external`` covers anchors ∪ read set (anti selective-citation),
-    ``cited_external`` the anchors' own lineage."""
+    parents, compute the strength and the origin of the anchors' own lineage."""
     from .provenance import resolve_evidence as _impl
-    return _impl(anchors, session_id=session_id, run_id=run_id, read_root_ids=read_root_ids)
+    return _impl(anchors, session_id=session_id, run_id=run_id)
 
 
 def record_extraction_attempt(attempt: ExtractionAttempt, *, status: str, units_emitted: int = 0,
@@ -189,7 +192,7 @@ def record_extraction_attempt(attempt: ExtractionAttempt, *, status: str, units_
 
 
 def enqueue_unit(source: SourceId, source_ref: str, unit: SourceUnit, *, session_id: str | None,
-                 run_id: str | None, read_root_ids: tuple[str, ...] = (),
+                 run_id: str | None,
                  project_snapshot: dict[str, Any] | None = None, attempt_id: str = "",
                  extraction_pass: ExtractionPass = "main") -> EnqueueResult:
     """v2 enqueue (§4.1, §9, §9.1, §9.2). Steps, all server-side:
@@ -212,7 +215,7 @@ def enqueue_unit(source: SourceId, source_ref: str, unit: SourceUnit, *, session
     Unresolvable evidence -> rejected ``missing_evidence``, counted on the attempt."""
     from .provenance import enqueue_unit as _impl
     return _impl(source, source_ref, unit, session_id=session_id, run_id=run_id,
-                 read_root_ids=read_root_ids, project_snapshot=project_snapshot, attempt_id=attempt_id,
+                 project_snapshot=project_snapshot, attempt_id=attempt_id,
                  extraction_pass=extraction_pass)
 
 

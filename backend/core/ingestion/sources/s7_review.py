@@ -29,8 +29,8 @@
   ``relations_v2.event_entries``) and the agent declares new / same / adds /
   overrides / repeats. A later step of an event already recorded is ``adds`` to it.
   Code only checks those declarations later (pipeline_v2); it never judges them.
-- ``evidence``: the index (user messages in full, labelled by kind; declared checks' Bash exit status) and
-  the read set; ``_record``: the record, every item with its anchors (the agent's words
+- ``evidence``: the index (user messages in full, labelled by kind; declared checks' Bash exit
+  status); ``_record``: the record, every item with its anchors (the agent's words
   and tool output are citable too; what is cited sets the unit's trust downstream);
   ``build_prompt``; ``review_session``; ``sdk_runner``.
 """
@@ -132,7 +132,7 @@ def session_type(sig: dict[str, Any]) -> str:
     return "files" if sig["files_written"] else "conversation"
 
 
-# ── evidence: read set and index ─────────────────────────────────────────────
+# ── evidence: the index ─────────────────────────────────────────────────────
 
 def measured_from_ref(ref: str, message: dict[str, Any]) -> tuple[str, Any] | None:
     """(``check:<id>``, ``pass`` | ``fail``) of the measured root registered under *ref*:
@@ -287,12 +287,12 @@ def _exchange_before(transcript: list[dict[str, Any]],
 def evidence(session_id: str, rows: list[dict[str, Any]], input_rows: list[dict[str, Any]],
              registered: tuple[str, ...],
              lead: dict[str, Any] | None = None,
-             lead_reply: list[str] | tuple[str, ...] = ()) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
-    """(index text, its anchors, read-set root ids) for reviewing *rows*.
+             lead_reply: list[str] | tuple[str, ...] = ()) -> tuple[str, tuple[str, ...]]:
+    """(index text, its anchors) for reviewing *rows*.
 
     *registered*: the event ids ``s2_session.window_roots`` registered for the window's
-    agent and tool content (the same ids the record shows as anchors), so the read set is
-    everything the review sees after the watermark plus every user root of the session.
+    agent and tool content (the same ids the record shows as anchors): a declared check's
+    exit status among them is listed.
     The index lists the user messages (in full, the words a ``user_quote`` is copied from,
     each labelled by its kind) and the declared checks' Bash exit status; the record's own items are cited
     by their anchors. *lead* and *lead_reply*: the person's last message before *rows* and
@@ -331,9 +331,7 @@ def evidence(session_id: str, rows: list[dict[str, Any]], input_rows: list[dict[
     for anchor, path, value in _measured(session_id, rows, registered):
         lines.append(f"- {anchor} (measured {path}): {json.dumps(value, ensure_ascii=False)}")
         anchors.append(anchor)
-    user_ids = tuple(str(r["event_id"]) for r in owned)
-    read = s2_session._root_ids(tuple(dict.fromkeys(user_ids + registered)))
-    return "\n".join(lines), tuple(dict.fromkeys(anchors)), read
+    return "\n".join(lines), tuple(dict.fromkeys(anchors))
 
 
 # ── prompts ──────────────────────────────────────────────────────────────────
@@ -1073,14 +1071,13 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
     # every window is reviewed before anything is enqueued: a window that fails leaves
     # the watermark where it was, and the retry reviews them all again without duplicates
     reviewed: list[tuple[Any, list[Any], Any]] = []
-    read_by_attempt: dict[str, Any] = {}
     recorded: list[Any] = []          # this review's units so far, as entries
     for number, window in enumerate(chunks, 1):
         window_rows = [r for r in window if "part_of" not in r] or window
-        # one registration of the window serves the record, the evidence check and the read set
+        # one registration of the window serves the record and the evidence check
         roots = s2_session.window_roots(session_id, window, calls)
         lead, lead_reply = _exchange_before(transcript, window[0])
-        index, anchors, read = evidence(session_id, window_rows, input_rows,
+        index, anchors = evidence(session_id, window_rows, input_rows,
                                         tuple(dict.fromkeys(e for ids in roots for e in ids)),
                                         lead, lead_reply)
         record, shown_anchors, aliases = _record(window, roots, user_events)
@@ -1095,7 +1092,6 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
                             "signals": {k: (len(v) if isinstance(v, list) else v) for k, v in sig.items()},
                             **({"left_to_runs": covered.left_out} if covered.left_out else {}),
                             **({"held_by": covered.held_by} if covered.held_by else {})})
-        read_by_attempt[attempt.attempt_id] = read
         fork_id = None
         try:
             with attribute("S7"):
@@ -1131,7 +1127,7 @@ def review_session(session_id: str, *, sdk_session_id: str | None, watermark: st
     for attempt, units, result in reviewed:
         for unit in units:
             api_v2.enqueue_stored("S7", session_id, unit, session_id=session_id, run_id=None,
-                                read_root_ids=read_by_attempt[attempt.attempt_id], project_snapshot=project_snapshot,
+                                project_snapshot=project_snapshot,
                                 attempt_id=attempt.attempt_id, extraction_pass="main")
         api_v2.record_extraction_attempt(attempt, status="ok" if units else "no_unit",
                                          units_emitted=len(units), invalid_units=result.invalid_units)

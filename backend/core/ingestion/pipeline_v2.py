@@ -10,30 +10,32 @@ producing agent's declaration; this module only checks facts and routes:
   document's unit (S6 with a ``hive:`` or ``document:`` ref) only into the project the
   code that queued it fixed (``project_outside_brain`` otherwise);
 - what it rests on (§2): the user's words (a ``user_quote`` found verbatim in a cited user
-  message, whatever else the unit cites), a cited measurement, or external content in its
-  own evidence (``cited_external``). The basis an entry is recorded with (``Facts.basis``,
-  which decides its ``taint:external`` mark and its UNTRUSTED fence) is ``external`` only
-  when that content is explicitly third-party or of unknown origin
-  (``provenance.lineage_third_party``): every tool result is external trust, the session's
-  own git, test and CI output included, and a lineage known to be own work is ``inferred``.
+  message), a cited measurement, or external content in its own evidence
+  (``cited_external``: its cited lineage holds third-party content or content whose
+  origin cannot be told, ``provenance.lineage_origin``; one definition, recomputed from the
+  lineage on every read, ``_resolved``). Every tool result is external trust, the
+  session's own git, test and CI output included, so trust is never the question: a
+  lineage known to be own work is not ``cited_external``. Every reader below reads that
+  one value: the basis an entry is recorded with (``Facts.basis``, which decides its
+  ``taint:external`` mark and its UNTRUSTED fence), where a unit about the agent or the
+  world goes (``_home``), TIMELINE placement and declared overrides. The person's words
+  carry a unit on their own only when it cites nothing but their messages; beside anything
+  else they need the user check (``Facts.words_hold``).
   The every-turn files take only what this admits
   (``_admitted``); anything else is recalled on demand (``_home``): about the agent or the
   world, from the General Brain, read in every project; otherwise from the project's DDD,
   or the General Brain. A unit bound for an every-turn file on the user's words also
   passes the one model call here, ``user_check``, shown only the user's messages and the
   claim (STEERING / USER / TOOLS: the words state it; MEMORY / EVOLUTION: the claim comes
-  from them). A unit that also cites external content (a review's tool output) is admitted
-  only when that check confirms: external content reaches an every-turn file through the
-  person's verbatim words and the isolated check, never on the agent's own say-so. A
+  from them): the person's words reach an every-turn file through the isolated check,
+  never on the agent's own say-so. A
   project unit with the person's words passes the same check as MEMORY / EVOLUTION (design
   2026-12-01-project-agent-from-ddd §2): an entry resting on the person's words is one of
   its Brain's policies, delivered to every session, reviewer and Hive task of that Brain
   (core.project_agent_ddd), so its basis is ``user`` only when the check confirms;
-- where an event goes in TIMELINE: under its month, unless its cited evidence holds
-  explicitly third-party content or content whose origin cannot be told
-  (``provenance.lineage_third_party``), which goes under "Not injected": the month
-  summaries, the only part of TIMELINE the prompt carries, are drawn from the month
-  sections;
+- where an event goes in TIMELINE: under its month, unless it is ``cited_external``,
+  which goes under "Not injected": the month summaries, the only part of TIMELINE the
+  prompt carries, are drawn from the month sections;
 - its declared relations (relations_v2.resolve: id and first line name one entry) and
   overrides (overrides.check). A unit resting on the person's words that is the same as an
   entry resting on less raises that entry to ``user`` when user_check grounds the entry's
@@ -64,6 +66,8 @@ import sqlite3
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping
+
+from pydantic import ValidationError
 
 from . import api_v2, contracts_v2, relations_v2, withdrawn
 from .contracts import Card0Answer, UnitDecision
@@ -161,34 +165,34 @@ class Facts:
     """What a unit rests on (design §2), from provenance only."""
 
     user_words: bool        # a user_quote found verbatim in a cited user message
-    measured: bool          # it cites a measurement and nothing external
-    cited_external: bool    # its own evidence lineage holds external content
-    read_external: bool     # its extractor read external content
+    measured: bool          # every root of its lineage is the person's or a measurement
+    # its cited lineage holds third-party content or content of unknown origin
+    # (ResolvedEvidence.cited_external, the one definition)
+    cited_external: bool
     confirmed: bool = False  # user_check found the person's words carry the claim
-    # whether that external content is explicitly third-party (_cited_third_party): False
-    # when it is known to be own work, None when its origin cannot be told
-    third_party: bool | None = None
+    # every root of its lineage is a person's own words (ResolvedEvidence.person_only)
+    person_only: bool = False
 
     @property
     def words_hold(self) -> bool:
-        """The unit rests on the person's words: a verified quote, and, when it also
-        cites external content, the isolated user_check's confirmation."""
-        return self.user_words and (self.confirmed or not self.cited_external)
+        """The unit rests on the person's words: a verified quote, and, when the unit
+        cites anything beside the person's own messages (a tool's output, the agent's own
+        message, an entry), the isolated user_check's confirmation. A real but unrelated
+        quote beside the agent's own output is not the person's words for its claim
+        (design 2026-12-18-cdf-provenance-at-source §3)."""
+        return self.user_words and (self.confirmed or self.person_only)
 
     @property
     def basis(self) -> str:
         """The trust an entry written from the unit is registered with (K3), which
-        decides its ``taint:external`` mark and its UNTRUSTED fence: ``external`` only
-        when what it cites is third-party or of unknown origin (fail closed); a unit
-        citing the session's own tool output is ``inferred``. Only the basis follows the
-        origin: ``measured``, ``words_hold`` and what the every-turn files admit
-        (``_admitted``) read ``cited_external``, so own work's external trust never
-        makes a measurement or lets a unit into them. The origin follows a tool's name and
+        decides its ``taint:external`` mark and its UNTRUSTED fence: ``external`` when what
+        it cites is third-party or of unknown origin (``cited_external``); a unit citing
+        the session's own tool output is ``inferred``. The origin follows a tool's name and
         a Read's path (``session_inputs.third_party_tool``): what a shell command fetched
-        counts as own work, the residual TIMELINE placement and overrides accept too."""
+        counts as own work (the accepted residual, design 2026-12-18 §6)."""
         if self.words_hold:
             return "user"
-        if self.cited_external and self.third_party is not False:
+        if self.cited_external:
             return "external"
         return "measured" if self.measured else "inferred"
 
@@ -198,25 +202,25 @@ def _facts(unit: SourceUnit, row: Any, resolved: Any, texts: list[str] | None = 
     message is the user's words whatever else the unit cites: a session review cites the
     tool output of the work beside the person's correction. What that admits is
     ``_admitted``'s, after user_check (``confirmed``). *texts*: the cited messages, when
-    the caller read them already."""
-    cited = bool(getattr(resolved, "cited_external", True))
+    the caller read them already. Every fact is read from *resolved*: no origin is judged
+    here."""
     quote = getattr(unit, "user_quote", None)
     if texts is None:
         texts = _user_texts(unit, row)
     words = bool(quote) and _quote_found(quote, texts)
     return Facts(user_words=words,
-                 measured=not cited and getattr(resolved, "strength", "") == "measured",
-                 cited_external=cited,
-                 read_external=bool(getattr(resolved, "read_external", True)),
-                 third_party=_cited_third_party(resolved))
+                 measured=getattr(resolved, "strength", "") == "measured",
+                 cited_external=bool(getattr(resolved, "cited_external", True)),
+                 person_only=bool(getattr(resolved, "person_only", False)))
 
 
 def _admitted(store: str, facts: Facts) -> bool:
     """§2 K1 / K2: may a unit resting on *facts* go into *store*? The user's own files
     take only the user's words; MEMORY and EVOLUTION the user's words or a measurement.
-    A unit citing external content gets in on the user's words only when user_check
-    confirmed them (``Facts.words_hold``), never on a measurement. Every other store takes
-    it (its basis is recorded)."""
+    A unit citing anything beside the person's messages gets in on the user's words only
+    when user_check confirmed them (``Facts.words_hold``); a measurement is a lineage of
+    the person's words and measurements only. Every other store takes it (its basis is
+    recorded)."""
     if store in USER_CONTEXT_STORES:
         return facts.words_hold
     if store in AGENT_SELF_STORES:
@@ -248,23 +252,22 @@ def _unit_text(unit: SourceUnit) -> str:
 
 
 def _resolved(row: Any) -> api_v2.ResolvedEvidence:
+    """The evidence of the unit in *row*: its roots and lineage as its envelope recorded
+    them at enqueue (immutable), its origin asked again now from that lineage
+    (``provenance.lineage_origin``), never a value the envelope stored: a unit queued or
+    deferred before a rule changed is judged by the rule in force. A store that cannot be
+    read raises ``provenance.OriginUnreadable`` (an ``OSError``: the worker defers the unit
+    and judges it again), never an origin recorded for good as one that cannot be told."""
+    from .provenance import lineage_origin, lineage_person_only
     envelope = _json_value(_get(row, "envelope"), {})
     roots = tuple(_json_value(_get(row, "evidence_root_ids"), envelope.get("root_ids", [])))
     lineage = tuple(envelope.get("lineage_root_ids", roots))
-    # an envelope from before cdf-fixing-spec C1 holds one "tainted" (the read set's);
-    # what the unit itself cites is then read from its lineage's current trust
-    read_external = bool(envelope.get("read_external", envelope.get("tainted", False)))
-    if "cited_external" in envelope:
-        cited_external = bool(envelope["cited_external"])
-    else:
-        from .provenance import lineage_external
-        cited_external = lineage_external(lineage)
     return api_v2.ResolvedEvidence(
         root_ids=roots,
         lineage_root_ids=lineage,
         strength=envelope.get("strength", envelope.get("evidence", "inferred")),
-        read_external=read_external,
-        cited_external=cited_external,
+        cited_origin=lineage_origin(lineage, strict=True),
+        person_only=lineage_person_only(lineage, strict=True),
         unresolved=tuple(envelope.get("unresolved", ())),
     )
 
@@ -445,33 +448,19 @@ def reinforce_or_reject(target_anchor: str, resolved: api_v2.ResolvedEvidence, *
 _SUPERSEDES_SOURCES: frozenset[str] = frozenset()
 
 
-def _cited_third_party(resolved: Any) -> bool | None:
-    """Whether *resolved*'s cited lineage holds explicitly third-party content
-    (``provenance.lineage_third_party``: True / False / None when it cannot be told). Every
-    third-party root is external trust, so a lineage citing nothing external cites nothing
-    third-party and is not looked up (the TIMELINE placement's shortcut); one that does,
-    with no lineage to read, cannot be told."""
-    if not bool(getattr(resolved, "cited_external", True)):
-        return False
-    lineage = tuple(getattr(resolved, "lineage_root_ids", None) or ())
-    if not lineage:
-        return None
-    from .provenance import lineage_third_party
-    return lineage_third_party(lineage)
-
-
 def _check_overrides(unit, row, root, destination, corpus_project, resolved, home=None,
                      basis=None):
     """``overrides.check`` for a cognition unit that declares overrides,
     ``overrides.check_session_own`` for an event, else None. An unreadable store refuses
     every declaration (logged): nothing is retired on a guess. What decides provenance is
-    the origin of the unit's cited lineage (``_cited_third_party``), never its trust."""
+    where the unit's cited lineage comes from (``ResolvedEvidence.cited_origin``, of which
+    ``cited_external`` is the yes/no), never its trust."""
     declared = getattr(unit, "overrides", None)
     if not isinstance(unit, (CognitionUnit, EventUnit)) or not declared:
         return None
     from . import overrides
     from .api import connect_ro
-    third_party = _cited_third_party(resolved)
+    origin = getattr(resolved, "cited_origin", "unknown")
     source = str(_get(row, "source_v2", _get(row, "source", "")))
     project = getattr(destination, "project", None) or corpus_project
     try:
@@ -484,10 +473,10 @@ def _check_overrides(unit, row, root, destination, corpus_project, resolved, hom
             return overrides.check_session_own(
                 conn, workspace=Path(root), project=project, source=source, declared=declared,
                 session_ref=str(_get(row, "source_ref", "") or "") or None,
-                third_party=third_party)
+                cited_origin=origin)
         return overrides.check(conn, workspace=Path(root), project=project, source=source,
                                declared=declared, new_root_ids=getattr(resolved, "root_ids", ()),
-                               third_party=third_party,
+                               cited_origin=origin,
                                home=home, destination_store=getattr(destination, "store", None),
                                basis=basis,
                                destination_path=getattr(destination, "relative_path", None))
@@ -945,14 +934,38 @@ def _existing_project(root: Path, name: str) -> str | None:
 GENERAL_SUBJECTS = {"agent": "Agent self-knowledge", "world": "General knowledge"}
 
 
+def internal_brain(root: Path, project: str | None) -> bool:
+    """Whether *project*'s Brain binds a repository on an internal code host (a ``kind:
+    internal`` binding, as ``ddd_bindings.classify_project`` reads it): what was learned
+    there stays in that Brain, never in the General Brain, which every Hive receives
+    (``brain_sync``), the cloud ones too. A ``bindings.yaml`` that exists but cannot be
+    read counts as internal (fail closed; ``classify_project`` reads it as none, which is
+    right for provisioning, not for keeping internal knowledge home)."""
+    if not project:
+        return False
+    from core.ddd_bindings import load_bindings
+    path = Path(root) / "Projects" / project / "bindings.yaml"
+    if not path.is_file():
+        return False
+    try:
+        doc = load_bindings(path)
+    except Exception:  # noqa: BLE001 -- unreadable or malformed: kept home
+        logger.warning("cdf: %s cannot be read; what %s learned stays in it", path, project,
+                       exc_info=True)
+        return True
+    return any(binding.kind == "internal" for binding in doc.bindings)
+
+
 def _home(unit: SourceUnit, destination: Any, project: str | None, subject: str | None,
-          *, cited_external: bool = True) -> Any:
+          *, cited_external: bool = True, internal: bool = False) -> Any:
     """Where a unit goes that its evidence keeps out of an every-turn file: about the agent
     or the world, the General Brain under GENERAL_SUBJECTS, unless it cites external
-    content (that stays in the project it came in through, not read in every project);
-    otherwise the DDD of the project it was learned in, else the General Brain (recalled on
-    demand, never injected every turn). Marked with the store it was declared for."""
-    general = (None if cited_external
+    content or was learned in a Brain that binds an internal repository (*internal*,
+    ``internal_brain``): either stays in the project it came in through, not read in every
+    project nor sent to every Hive; otherwise the DDD of the project it was learned in, else
+    the General Brain (recalled on demand, never injected every turn). Marked with the
+    store it was declared for."""
+    general = (None if cited_external or internal
                else GENERAL_SUBJECTS.get(str(getattr(unit, "scope", "") or "")))
     if general:
         return contracts_v2.route_general(unit, general).model_copy(
@@ -1037,8 +1050,56 @@ def _unit_projects(unit: SourceUnit, row: Any, root: Path) -> _Projects:
                      project=project, wants_project=wants_project, home=fixed or session_home)
 
 
+#: the outcomes after which a unit is done with: written (or added to), reinforced,
+#: rejected. A deferred unit is judged again from the start, a merged one as the unit it
+#: merged into: neither records what its declared overrides came to.
+TERMINAL_DECISIONS = frozenset({"write", "reinforce", "reject"})
+#: the prefix of the reason a declaration is refused with when the unit's own outcome
+#: retires nothing (``unit_<the decision's reason>``: ``unit_noisy``, ``unit_withdrawn``, ...)
+UNIT_REFUSAL_PREFIX = "unit_"
+
+
 def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
-    """Decide one unit from its declaration and the facts of its evidence (module doc)."""
+    """Decide one unit from its declaration and the facts of its evidence (module doc).
+
+    Every terminal outcome says what each override the unit declared came to (design
+    2026-12-18-cdf-provenance-at-source §7): a target to retire (``overrides``) or a
+    refusal with its reason (``override_refused``). The paths that check them
+    (``_check_overrides``, ``_check_same_overrides``) record their own answers; any other
+    terminal exit refuses each declaration ``unit_<reason>``, since that outcome retires
+    nothing. A defer records nothing: the unit is judged again."""
+    return _declarations_recorded(_judge_unit(row, workspace_root), row)
+
+
+def _declared_overrides(row: Any) -> list[str]:
+    """The override declarations of the unit in *row*, as its payload carries them (also a
+    payload no longer valid as a unit: what it declared is recorded all the same)."""
+    payload = _json_value(_get(row, "payload"), {})
+    refs = payload.get("overrides") if isinstance(payload, dict) else None
+    if not isinstance(refs, list):
+        return []
+    return list(dict.fromkeys(str(ref) for ref in refs if isinstance(ref, str) and ref.strip()))
+
+
+def _declarations_recorded(decision: UnitDecision, row: Any) -> UnitDecision:
+    """*decision*, every declared override recorded on it when it is terminal and nothing
+    about them is yet (``run_unit_v2``)."""
+    if decision.decision not in TERMINAL_DECISIONS:
+        return decision
+    vector = decision.version_vector
+    if vector.get("overrides") or vector.get("override_refused"):
+        # a check ran: it answers every declaration (overrides.check, check_session_own,
+        # _check_same_overrides), a target or an older one by its anchor, not its ref
+        return decision
+    declared = _declared_overrides(row)
+    if declared:
+        reason = f"{UNIT_REFUSAL_PREFIX}{decision.reason}"
+        vector["override_refused"] = [{"ref": ref, "reason": reason} for ref in declared]
+    return decision
+
+
+def _judge_unit(row: Any, workspace_root: Path | str) -> UnitDecision:
+    """``run_unit_v2``'s judgment, before its declarations are recorded."""
     root = Path(workspace_root)
     unit_id = str(_get(row, "unit_id") or f"{_get(row, 'id', 'unit')}.unit")
     vectors: list[dict[str, Any]] = []
@@ -1048,7 +1109,12 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         # out-of-ddd §2.1): refused once, with its reason, never retried as a malformed
         # payload. What it was (work or knowledge) only its extractor could say.
         return _decision(unit_id, "reject", "reject", "gap_retired", vectors=vectors)
-    unit = SOURCE_UNIT.validate_python(payload)
+    try:
+        unit = SOURCE_UNIT.validate_python(payload)
+    except ValidationError:
+        # a payload no unit of the contract in force (an older shape): refused once, never
+        # retried, its declarations recorded like any terminal outcome's (run_unit_v2)
+        return _decision(unit_id, "reject", "reject", "malformed_payload", vectors=vectors)
     resolved = _resolved(row)
     card0 = _card0(unit, row)
     if not card0.passed:
@@ -1109,18 +1175,14 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
             facts = replace(facts, user_words=False)
     if not _admitted(destination.store, facts):
         destination = _home(unit, destination, corpus_project, subject,
-                            cited_external=facts.cited_external)
+                            cited_external=facts.cited_external,
+                            internal=internal_brain(root, corpus_project))
     if destination.store == "TIMELINE":
-        # an event whose cited evidence holds explicitly third-party content, or content
-        # whose origin cannot be told, is kept out of the injected month summary (writer:
-        # "Not injected"); the session's own tool output is no reason to (it is external
-        # trust, and the month summary is drawn from the month's own work)
-        # (every third-party root is external trust: an event citing nothing external
-        # cites nothing third-party, and is not looked up)
-        from .provenance import lineage_third_party
-        third_party = (lineage_third_party(resolved.lineage_root_ids)
-                       if facts.cited_external else False)
-        destination = destination.model_copy(update={"injectable": third_party is False})
+        # an event citing third-party content, or content whose origin cannot be told
+        # (cited_external), is kept out of the injected month summary (writer: "Not
+        # injected"); the session's own tool output is no reason to: the month summary
+        # is drawn from the month's own work
+        destination = destination.model_copy(update={"injectable": not facts.cited_external})
     done = dict(vectors=vectors, card0=card0, destination=destination)
     if destination.store == "DDD" and _holds_for_setup(root, destination.project,
                                                        _get(row, "created_at")):
@@ -1244,10 +1306,16 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     # inside the project the source fixed (_Projects.home)
     checked = _check_overrides(unit, row, root, destination, corpus_project, resolved, projects.home,
                                basis=facts.basis)
+    if checked is not None and checked.older:
+        # said earlier than a target: the unit is stale itself and retires nothing; each
+        # declaration keeps the reason the check gave it (older_than_existing, or what
+        # refused it before that)
+        checked.refused += [{"ref": a, "reason": "older_than_existing"} for a in checked.targets]
+        checked.targets, checked.ask_user = [], []
+        return _checked(_with_overrides(
+            _decision(unit_id, "reject", "reject", "older_than_existing", **done), checked), user_check)
     if checked is not None and checked.ask_user:
         _ask_user_about_targets(checked, unit, row)
-    if checked is not None and checked.older:
-        return _decision(unit_id, "reject", "reject", "older_than_existing", **done)
     earlier = declared_rel.get("adds")
     if (isinstance(unit, EventUnit) and earlier is not None
             and earlier.path == relations_v2.TIMELINE_FILE

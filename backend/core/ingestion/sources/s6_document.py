@@ -193,12 +193,11 @@ def ingest_document(project: str, sources: list[str], items: Any) -> dict[str, A
     try:
         roots = {doc.given: api_v2.register_root("file_revision", doc.locator, doc.content, "external")
                  for doc in documents.values()}
-        read_roots = tuple(dict.fromkeys(roots.values()))
         for index, doc, raw in checked:
             typed = contracts_v2.SOURCE_UNIT.validate_python(
                 {**raw, "evidence": [f"doc:{roots[doc.given]}"]})
             res = api_v2.enqueue_unit(
-                "S6", doc.ref, typed, session_id=None, run_id=None, read_root_ids=read_roots,
+                "S6", doc.ref, typed, session_id=None, run_id=None,
                 project_snapshot=snapshot, attempt_id=attempt.attempt_id)
             out.append({"index": index, "source": doc.given, "status": res.status,
                         "candidate_id": res.candidate_id, "detail": res.detail})

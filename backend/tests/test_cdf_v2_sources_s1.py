@@ -71,7 +71,7 @@ def test_s1_enqueues_current_evidence_and_records_one_attempt(monkeypatch):
     args, kwargs = enqueued[0]
     assert args[0] == "S1" and args[2].evidence == ["event:input:latest"]
     assert kwargs["session_id"] == "session-1"
-    assert kwargs["extraction_pass"] == "s1" and kwargs["read_root_ids"] == ()
+    assert kwargs["extraction_pass"] == "s1" and "read_root_ids" not in kwargs
 
 
 def test_s1_caps_units_and_refuses_missing_evidence(monkeypatch):

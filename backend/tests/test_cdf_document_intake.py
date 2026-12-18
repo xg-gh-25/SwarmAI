@@ -184,7 +184,7 @@ def _enqueue_direct(unit: dict, doc: Path, project: str = "P"):
     d = _Document(str(doc), doc.resolve(), doc.read_bytes())
     root = api_v2.register_root("file_revision", d.locator, d.content, "external")
     typed = contracts_v2.SOURCE_UNIT.validate_python({**unit, "evidence": [f"doc:{root}"]})
-    return api_v2.enqueue_unit("S6", d.ref, typed, session_id=None, run_id=None, read_root_ids=(root,),
+    return api_v2.enqueue_unit("S6", d.ref, typed, session_id=None, run_id=None,
                                project_snapshot={"explicit_project": project})
 
 

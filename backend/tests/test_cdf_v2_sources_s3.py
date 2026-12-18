@@ -67,7 +67,7 @@ def test_s3_option_only_human_answer_records_no_unit(monkeypatch):
     assert human == [] and len(main) == 1
     assert attempts[0][1]["status"] == "no_unit"
     assert calls[0][1]["extraction_pass"] == "main"
-    assert calls[0][1]["read_root_ids"] == ("root:e1",)
+    assert "read_root_ids" not in calls[0][1]       # no read set: what is cited decides
 
 
 def test_s3_human_text_pass_reads_only_the_human_answer(monkeypatch):
@@ -90,7 +90,7 @@ def test_s3_human_text_pass_reads_only_the_human_answer(monkeypatch):
     s3_run.extract_human_answers(engine, llm=FakeLLM([[cognition]]))   # one LLM call: human text only
     passes = {call[1]["extraction_pass"]: call[1] for call in calls}
     assert set(passes) == {"main", "human_answer"}
-    assert passes["human_answer"]["read_root_ids"] == ("run_event:h1",)
+    assert passes["human_answer"]["run_id"] == engine.run_id
     assert len(attempts) == 2
 
 

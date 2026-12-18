@@ -85,7 +85,6 @@ def extract_commits(commits: Iterable[dict[str, Any]], *,
                     project_hint: str | None = None,
                     project_snapshot: dict[str, Any] | None = None,
                     llm: Any | None = None,
-                    root_ids: tuple[str, ...] | None = None,
                     covered_commits: dict[str, str] | None = None) -> list[Any]:
     """Extract one scheduled batch after deterministically removing the commits a run
     landed and those a session or Hive run covers (*covered_commits*, {sha: reason};
@@ -121,12 +120,10 @@ def extract_commits(commits: Iterable[dict[str, Any]], *,
             commit_root_ids.append(api_v2.register_root(
                 "commit", f"repo:{repository}:{sha}", record, "external"
             ))
-        read_roots = tuple(dict.fromkeys((*commit_root_ids, *(root_ids or ()))))
         out += common.extract_and_enqueue(
             "S4", ",".join(batch_shas), json.dumps(batch, ensure_ascii=False, default=str),
             tuple(f"commit:{sha}" for sha in batch_shas),
             evidence_range={"commits": batch_shas, "project": project_hint},
-            read_root_ids=read_roots,
             project_snapshot=snapshot, extraction_pass="main",
             allowed_kinds=_ALLOWED, llm=llm)
     return out

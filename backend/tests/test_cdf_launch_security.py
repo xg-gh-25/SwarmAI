@@ -19,15 +19,16 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from core.ingestion.pipeline_v2 import run_unit_v2
+from tests import _cdf_lineage as cdf_lineage
 
 
 
 def _row(unit, *, source="S2", strength="user_explicit", tainted=False):
+    ids = cdf_lineage.legacy(tainted, strength)      # what it cites, by its roots
     return {"id": "c", "unit_id": "c.unit", "unit_kind": unit["kind"], "source_v2": source,
-            "payload": json.dumps(unit), "evidence_root_ids": json.dumps(["r1"]),
-            "envelope": json.dumps({"root_ids": ["r1"], "lineage_root_ids": ["r1"],
-                                    "strength": strength, "read_external": tainted,
-                                    "cited_external": tainted}),
+            "payload": json.dumps(unit), "evidence_root_ids": json.dumps(ids),
+            "envelope": json.dumps({"root_ids": ids, "lineage_root_ids": ids,
+                                    "strength": strength}),
             "project_candidates": "[]", "project_hint": None}
 
 

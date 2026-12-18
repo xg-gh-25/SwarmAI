@@ -829,10 +829,12 @@ def _build_plan(decision: UnitDecision | Mapping[str, Any], unit_row: Any) -> di
     # the baseline registers the entry with this trust (cdf-fixing-spec C1). The mark is
     # written with the entry; a basis lowered later is rendered into the file by
     # basis_rederive. A decision judged before the basis was recorded is external by its
-    # marks, else inferred: without a recorded basis it is never the user's (I4).
+    # marks, else inferred: without a recorded basis it is never the user's (I4). An
+    # envelope that holds no such mark (every envelope since the origin is asked on read)
+    # is external: a decision without its basis fails closed.
     basis = str(vector.get("basis") or "")
     if basis not in ROOT_TRUST_ORDER:
-        legacy = bool(envelope.get("cited_external", envelope.get("tainted")) or rerouted
+        legacy = bool(envelope.get("cited_external", envelope.get("tainted", True)) or rerouted
                       or non_injected_timeline or vector.get("inferred"))
         basis = "external" if legacy else "inferred"
     group["cited_external"] = basis == "external"

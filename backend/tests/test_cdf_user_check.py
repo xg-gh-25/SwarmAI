@@ -38,7 +38,7 @@ def _checks(monkeypatch, holds):
 
 def test_a_real_quote_that_does_not_say_the_rule_stays_out(tmp_path, said_ok, monkeypatch):
     calls = _checks(monkeypatch, False)
-    d = run_unit_v2(_row(RULE, read_external=True, session_project="Widget"), _ws(tmp_path))
+    d = run_unit_v2(_row(RULE, session_project="Widget"), _ws(tmp_path))
     assert (d.destination.store, d.destination.rerouted_from) == ("DDD", "STEERING")
     assert d.version_vector["basis"] == "inferred"
     assert d.version_vector["user_check"]["holds"] is False

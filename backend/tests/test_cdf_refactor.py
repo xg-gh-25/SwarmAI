@@ -28,6 +28,7 @@ import pytest
 
 from core.ingestion import pipeline_v2
 from core.ingestion.pipeline_v2 import run_unit_v2
+from tests import _cdf_lineage as cdf_lineage
 
 
 def _ws(tmp_path: Path) -> Path:
@@ -47,18 +48,19 @@ def _ws(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _row(unit, *, source="S7", cited_external=False, read_external=True, strength="user_explicit",
-         project_hint=None, source_ref="s", session_project=None, tainted=None):
+def _row(unit, *, source="S7", cited_external=False, strength="user_explicit",
+         project_hint=None, source_ref="s", session_project=None, tainted=None, lineage=None):
     if tainted is not None:                     # the older fixtures' one flag
-        cited_external = read_external = tainted
+        cited_external = tainted
         strength = "inferred" if tainted else "user_explicit"
+    # what the unit cites is told by the roots it names (tests._cdf_lineage), never a flag
+    ids = lineage if lineage is not None else cdf_lineage.legacy(cited_external, strength)
     return {"id": "c", "unit_id": "c.unit", "unit_kind": unit["kind"], "source_v2": source,
             "source_ref": source_ref, "extraction_pass": "main",
             "payload": json.dumps(unit, ensure_ascii=False),
-            "evidence_root_ids": json.dumps(["root-1"]),
-            "envelope": json.dumps({"root_ids": ["root-1"], "lineage_root_ids": ["root-1"],
-                                    "strength": strength, "read_external": read_external,
-                                    "cited_external": cited_external}),
+            "evidence_root_ids": json.dumps(ids),
+            "envelope": json.dumps({"root_ids": ids, "lineage_root_ids": ids,
+                                    "strength": strength}),
             "project_candidates": "[]", "project_hint": project_hint,
             "project_snapshot": json.dumps({"session_project": session_project} if session_project else {})}
 
@@ -188,7 +190,7 @@ def test_reading_external_content_does_not_keep_the_users_words_out(tmp_path, us
     """K2 rests on the quote: injected text cannot forge what the user typed, so a review
     that read tool output may still write the user's own rule."""
     unit = _cog(scope="user", user_kind="preference")
-    decision = run_unit_v2(_row(unit, read_external=True, cited_external=False), _ws(tmp_path))
+    decision = run_unit_v2(_row(unit, cited_external=False), _ws(tmp_path))
     assert decision.destination.store == "STEERING" and decision.version_vector["basis"] == "user"
 
 
@@ -223,17 +225,18 @@ def test_an_event_goes_under_its_month_unless_its_external_evidence_is_third_par
     ws = _ws(tmp_path)
     (ws / ".context" / "TIMELINE.md").write_text("# Timeline\n", encoding="utf-8")
     assert run_unit_v2(_row(_event()), ws).destination.injectable is True
-    # root-1 is in no store: its origin cannot be told, so the event is kept out
+    # a root in no store: its origin cannot be told, so the event is kept out
     assert run_unit_v2(_row(_event(), cited_external=True), ws).destination.injectable is False
 
 
 def test_an_event_already_recorded_is_refused_by_its_key(tmp_path, user_words):
     ws = _ws(tmp_path)
-    first = run_unit_v2(_row(_event()), ws)
+    said = cdf_lineage.roots("person")          # the key is of the roots it cites
+    first = run_unit_v2(_row(_event(), lineage=said), ws)
     key = first.version_vector["event_key"]
     (ws / ".context" / "TIMELINE.md").write_text(f"# Timeline\n\n## 2026-10\n\n### x\n<!-- cand:a | event_key:{key} -->\n",
                                                  encoding="utf-8")
-    again = run_unit_v2(_row(_event()), ws)
+    again = run_unit_v2(_row(_event(), lineage=said), ws)
     assert (again.decision, again.reason) == ("reject", "already_exists")
 
 

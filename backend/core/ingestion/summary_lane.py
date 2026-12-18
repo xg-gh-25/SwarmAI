@@ -197,7 +197,7 @@ def enqueue_month_summary(conn: sqlite3.Connection, workspace: Path, month: str,
     register_file_roots(timeline, conn=conn)
     result = api_v2.enqueue_stored(
         "S0", source_ref, unit, session_id=None, run_id=None,
-        read_root_ids=(), project_snapshot={}, extraction_pass="main",
+        project_snapshot={}, extraction_pass="main",
     )
     if result.status not in ("queued", "duplicate"):
         raise SummaryNotWritten(f"store refused the summary: {result.status} {result.detail}")

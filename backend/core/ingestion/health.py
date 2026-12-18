@@ -628,8 +628,9 @@ def score(units: list[dict], conn: sqlite3.Connection, *, call: Call, model_id: 
 
 CHECK_IDS = tuple(f"C{i}" for i in range(1, 12))
 # C11: the refusal reasons that mean where a unit's evidence came from kept its declared
-# overrides out (overrides.check; cited_external is the earlier rule's name for them), the
-# share of declarations they may reach, and how many declarations a share needs
+# overrides out (overrides.ORIGIN_REFUSALS, the two ways a unit is cited_external; and
+# cited_external itself, the earliest trust rule's name for them), the share of
+# declarations they may reach, and how many declarations a share needs
 PROVENANCE_REFUSALS = frozenset({"third_party", "origin_unknown", "cited_external"})
 PROVENANCE_REFUSAL_MAX = 0.25
 MIN_OVERRIDES = 10
@@ -808,8 +809,9 @@ def _override_provenance(ing: sqlite3.Connection, since: datetime) -> dict:
     came from (``PROVENANCE_REFUSALS``), and whether any was never checked. Third-party
     content is rare in a unit that replaces an entry; when most are refused for it, the
     session's own work is being taken for third-party again and the Brain keeps old and new
-    statements side by side. A declaration never checked is always a fault: the old entry
-    stays with nothing to say why, so one fails the check (the daily replay judges it)."""
+    statements side by side. Every terminal outcome records its declarations
+    (``pipeline_v2.run_unit_v2``), so a declaration never checked is always a fault: the old
+    entry stays with nothing to say why, and one fails the check."""
     from .overrides import SAME_STATES
     from .override_replay import unchecked_refs
     declared = refused = unchecked = 0

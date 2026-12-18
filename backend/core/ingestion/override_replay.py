@@ -1,13 +1,15 @@
 """Replay the override declarations CDF did not judge by the rule in force, once per unit.
 
 Two backlogs, judged the same way:
-- ``cited_external``: until the origin rule (``overrides.check``: a declaration is refused
-  for provenance only when the unit's cited lineage is third-party or of unknown origin),
-  every declaration of a unit whose cited evidence held an external-trust root was refused
-  with that reason. Every tool result is registered with external trust, the session's own
-  (git, tests, the CI of its own commits) included, so nearly every after-session review
-  about engineering work had its overrides refused, and the Brain kept the old and the new
-  statement side by side.
+- ``provenance``: the declarations refused for where the unit's evidence came from before
+  that was decided in one place (``ResolvedEvidence.cited_origin``, design
+  2026-12-18-cdf-provenance-at-source): ``cited_external``, the earliest rule's reason (every
+  declaration of a unit whose cited evidence held an external-trust root, and every tool
+  result is external trust, the session's own git, tests and CI included), and
+  ``third_party`` / ``origin_unknown``, which each reader then judged on its own. A unit
+  written or found the same as an entry is judged once more by the one resolve; a unit the
+  earlier replay judged is judged again once (``REPLAYED_KEY`` records the ``rule`` a
+  replay applied).
 - ``same_unchecked``: a cognition unit found the same as an existing entry (reinforced, or
   rejected ``already_exists``) returned before its declared overrides were checked, so they
   were dropped with nothing recorded (neither ``overrides`` nor ``override_refused``). The
@@ -26,8 +28,9 @@ Two backlogs, judged the same way:
   when it is rejected before they are checked), so health check C11 counts it.
 Every install has these backlogs.
 
-The daily maintenance (``worker._maintain``) runs ``replay``: for each such unit not
-replayed yet, it judges those declarations again with the same check the pipeline runs
+The provenance backlog (``provenance_backlog``, from the daily maintenance, once, after a
+verified backup) runs ``replay``: for each such unit not replayed yet, it judges those
+declarations again with the same check the pipeline runs
 (``pipeline_v2._check_overrides``; for a unit found the same as an entry,
 ``pipeline_v2._check_same_overrides``, which judges the floor where its statement lives,
 that entry's file, and refuses that entry itself ``same_entry``), the unit's own recorded
@@ -58,7 +61,8 @@ check is not asked: such targets are listed as ``ask_user``; an event that would
 is listed with ``write``). Without ``--dry-run`` it runs the pass now.
 
 Public: ``replay``, ``main``, ``REPLAYED_KEY``, ``REPLAYED_EVENT``, ``LEGACY_REASON``,
-``SAME_UNCHECKED``, ``EVENT_UNCHECKED``, ``unchecked_refs``.
+``PROVENANCE_REASONS``, ``RULE``, ``SAME_UNCHECKED``, ``EVENT_UNCHECKED``, ``unchecked_refs``,
+``remaining``.
 """
 from __future__ import annotations
 
@@ -73,6 +77,13 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 LEGACY_REASON = "cited_external"
+#: the refusal reasons a provenance replay judges again (``LEGACY_REASON`` and the two of
+#: ``overrides.ORIGIN_REFUSALS``)
+PROVENANCE_REASONS = frozenset({LEGACY_REASON, "third_party", "origin_unknown"})
+PROVENANCE = "provenance"
+#: the rule a replay applied, recorded in ``REPLAYED_KEY``: a unit replayed by an earlier
+#: rule (no ``rule``) is judged once more for its provenance refusals
+RULE = "cited_origin"
 SAME_UNCHECKED = "same_unchecked"
 EVENT_UNCHECKED = "event_unchecked"
 REPLAYED_KEY = "override_replayed"
@@ -86,8 +97,12 @@ _UNTOLD = frozenset({"origin_unknown", "store_unreadable"})
 _COLUMNS = ("SELECT u.unit_id AS replay_unit_id, u.decision AS replay_decision, "
             "u.destination AS replay_destination, u.state AS replay_state, i.* FROM ingestion_units u "
             "JOIN ingestion_inbox i ON i.id = u.candidate_id WHERE ")
-_DUE = (_COLUMNS + "u.state = 'written' "
-        "AND u.decision LIKE '%\"override_refused\"%' AND u.decision LIKE ?")
+def _due_provenance() -> str:
+    from .overrides import SAME_STATES
+    return (_COLUMNS + "(u.state = 'written' OR " + SAME_STATES + ") "
+            "AND u.decision LIKE '%\"override_refused\"%' AND ("
+            + " OR ".join(f"u.decision LIKE '%{reason}%'" for reason in sorted(PROVENANCE_REASONS))
+            + ")")
 
 
 def _due_same() -> str:
@@ -98,7 +113,13 @@ def _due_same() -> str:
 
 def _legacy(vector: dict) -> list[dict]:
     return [r for r in vector.get("override_refused") or []
-            if isinstance(r, dict) and r.get("reason") == LEGACY_REASON and r.get("ref")]
+            if isinstance(r, dict) and r.get("reason") in PROVENANCE_REASONS and r.get("ref")]
+
+
+def _replayed_by_rule(vector: dict) -> bool:
+    """Whether a replay under the rule in force (``RULE``) already judged the unit."""
+    done = vector.get(REPLAYED_KEY)
+    return isinstance(done, dict) and done.get("rule") == RULE
 
 
 def unchecked_refs(payload: Any, vector: Any) -> list[str]:
@@ -222,13 +243,16 @@ def _judge(row: dict, decision: dict, refs: list[str], root: Path, *, ask: bool,
     return checked
 
 
-def _due(conn: sqlite3.Connection):
+def _due(conn: sqlite3.Connection, before: str | None = None):
     """``(row, decision text, decision, kind, refs, legacy refusals)`` of every unit due,
-    the ``cited_external`` refusals first."""
+    the provenance refusals first. *before*: only units whose candidate arrived before it
+    (ISO time; the backlog's cutoff: a unit judged since by the one resolve is no backlog)."""
     cur = conn.cursor()
     cur.row_factory = sqlite3.Row
-    for kind, rows in ((LEGACY_REASON, cur.execute(_DUE, (f"%{LEGACY_REASON}%",)).fetchall()),
-                       (SAME_UNCHECKED, cur.execute(_due_same()).fetchall())):
+    cutoff = " AND i.created_at < ?" if before else ""
+    params = (before,) if before else ()
+    for kind, rows in ((PROVENANCE, cur.execute(_due_provenance() + cutoff, params).fetchall()),
+                       (SAME_UNCHECKED, cur.execute(_due_same() + cutoff, params).fetchall())):
         for raw in rows:
             row = dict(raw)
             text = row["replay_decision"]
@@ -237,12 +261,22 @@ def _due(conn: sqlite3.Connection):
             except (TypeError, ValueError):
                 continue
             vector = decision.get("version_vector")
-            if not isinstance(vector, dict) or REPLAYED_KEY in vector:
+            if not isinstance(vector, dict):
                 continue
-            if kind == LEGACY_REASON:
+            if kind == PROVENANCE:
+                if _replayed_by_rule(vector):
+                    continue
                 legacy = _legacy(vector)
                 refs = list(dict.fromkeys(str(r["ref"]) for r in legacy))
+                if refs and str(row["replay_state"]) != "written":
+                    if _payload_kind(row.get("payload")) == "event":
+                        yield row, text, decision, EVENT_UNCHECKED, refs, legacy
+                        continue
+                    if not vector.get("same_anchor"):
+                        continue           # found the same as nothing it names: not judged here
             else:
+                if REPLAYED_KEY in vector:
+                    continue
                 legacy, refs = [], unchecked_refs(row.get("payload"), vector)
                 if refs and _payload_kind(row.get("payload")) == "event":
                     yield row, text, decision, EVENT_UNCHECKED, refs, legacy
@@ -251,17 +285,24 @@ def _due(conn: sqlite3.Connection):
                 yield row, text, decision, kind, refs, legacy
 
 
+def remaining(conn: sqlite3.Connection, before: str | None = None) -> int:
+    """How many units are still due (``_due``): judged not at all yet, or not finally (an
+    answer that could not be told, a judgment that failed). 0: the backlog is done."""
+    return sum(1 for _ in _due(conn, before))
+
+
 def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
-           dry_run: bool = False, limit: int | None = PER_PASS) -> list[dict]:
-    """Judge again the ``cited_external`` refusals of the written units, and the unchecked
-    declarations of the units found the same as an entry and of the events resolved to an
-    earlier event, not yet replayed, at most *limit* units (None: all) (module doc); return
-    one plan per unit judged: ``{unit_id, replayed, retire, refused, ask_user, final}``
-    (an event also ``write``: whether it is now written). *dry_run*: judge and report
-    only."""
+           dry_run: bool = False, limit: int | None = PER_PASS,
+           before: str | None = None) -> list[dict]:
+    """Judge again the provenance refusals of the units written or found the same as an
+    entry, and the unchecked declarations of the units found the same as an entry and of
+    the events resolved to an earlier event, not yet replayed, at most *limit* units (None:
+    all), of the candidates that arrived *before* (None: any) (module doc); return one plan
+    per unit judged: ``{unit_id, replayed, retire, refused, ask_user, final}`` (an event
+    also ``write``: whether it is now written). *dry_run*: judge and report only."""
     root = Path(workspace_root)
     plans: list[dict] = []
-    for row, old_text, decision, kind, refs, legacy in list(_due(conn)):
+    for row, old_text, decision, kind, refs, legacy in list(_due(conn, before)):
         if limit is not None and len(plans) >= limit:
             break
         unit_id = str(row["replay_unit_id"])
@@ -273,14 +314,24 @@ def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
             if plan is not None:
                 plans.append(plan)
             continue
+        same = kind == SAME_UNCHECKED or state != "written"
         try:
-            checked = _judge(row, decision, refs, root, ask=not dry_run, same=kind == SAME_UNCHECKED)
+            checked = _judge(row, decision, refs, root, ask=not dry_run, same=same)
         except Exception:  # noqa: BLE001 -- one unit's failure is its own; tried again next day
             logger.warning("CDF override replay: judging %s failed; tried again next day", unit_id,
                            exc_info=True)
             continue
         if checked is None:
+            # its payload, destination or the entry it was the same as cannot be read back:
+            # nothing can judge it, now or later; what it recorded stays, marked replayed
             logger.info("CDF override replay: %s cannot be read back; left as it is", unit_id)
+            if not dry_run:
+                vector[REPLAYED_KEY] = {"at": datetime.now(timezone.utc).isoformat(), "retired": 0,
+                                        "refused": 0, "replayed": kind, "rule": RULE,
+                                        "unreadable": True}
+                decision["version_vector"] = vector
+                if _swap(conn, unit_id, state, old_text, decision):
+                    conn.commit()
             continue
         held = list(vector.get("overrides") or [])
         retire = [a for a in checked.targets if a not in held]
@@ -308,7 +359,7 @@ def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
             vector.pop("override_refused")
         at = datetime.now(timezone.utc).isoformat()
         vector[REPLAYED_KEY] = {"at": at, "retired": len(retire), "refused": len(checked.refused),
-                                "tries": tries, "replayed": kind}
+                                "tries": tries, "replayed": kind, "rule": RULE}
         vector.pop(TRIES_KEY, None)
         decision["version_vector"] = vector
         if not _swap(conn, unit_id, state, old_text, decision):
@@ -347,7 +398,8 @@ def _replay_event(conn: sqlite3.Connection, row: dict, state: str, old_text: str
     write = judged.decision == "write"
     refused = [] if write else [dict(r) for r in now.get("override_refused") or []]
     if not write and not refused:
-        # rejected before its declarations were checked: an unwritten event retires nothing
+        # deferred (judged again at the next pass) or, from an older judgment, nothing
+        # recorded: an unwritten event retires nothing
         refused = [{"ref": ref, "reason": pipeline_v2.EVENT_NOT_WRITTEN} for ref in refs]
     tries = int(vector.get(TRIES_KEY) or 0) + 1
     untold = judged.decision == "defer" or any(r.get("reason") in _UNTOLD for r in refused)
@@ -364,7 +416,7 @@ def _replay_event(conn: sqlite3.Connection, row: dict, state: str, old_text: str
         if not write:
             vector["override_refused"] = refused
         vector[REPLAYED_KEY] = {"at": at, "retired": 0, "refused": len(refused), "tries": tries,
-                                "replayed": EVENT_UNCHECKED, "requeued": write}
+                                "replayed": EVENT_UNCHECKED, "requeued": write, "rule": RULE}
         vector.pop(TRIES_KEY, None)
     decision["version_vector"] = vector
     if write and final:
@@ -421,19 +473,23 @@ def _swap(conn: sqlite3.Connection, unit_id: str, state: str, old_text: str, dec
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m core.ingestion.override_replay",
-        description="Judge again, once per unit, the override declarations refused under the "
-                    "earlier trust rule (cited_external) and those a unit found the same as an "
-                    "entry dropped unchecked (same_unchecked).")
+        description="Judge again, once per unit, the override declarations refused for "
+                    "provenance before it was decided in one place (cited_external, third_party, "
+                    "origin_unknown) and those a unit found the same as an entry dropped "
+                    "unchecked (same_unchecked).")
     parser.add_argument("--dry-run", action="store_true",
                         help="print what would be retired and write nothing")
     parser.add_argument("--limit", type=int, default=None,
                         help="judge at most this many units (default: all)")
+    parser.add_argument("--before", default=None,
+                        help="only units whose candidate arrived before this ISO time")
     args = parser.parse_args(argv)
     from config import get_swarmws
     from .store import connect_ro, connect_rw
     conn = connect_ro() if args.dry_run else connect_rw()
     try:
-        plans = replay(conn, Path(get_swarmws()), dry_run=args.dry_run, limit=args.limit)
+        plans = replay(conn, Path(get_swarmws()), dry_run=args.dry_run, limit=args.limit,
+                       before=args.before)
     finally:
         conn.close()
     for plan in plans:

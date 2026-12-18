@@ -98,10 +98,7 @@ def report_units(report: Any) -> tuple[list[Any], list[dict]]:
 
 
 def enqueue_report(engine: Any) -> list[Any]:
-    """Main pass: enqueue every unit of the validated five-part report, no LLM.
-
-    The read set is every root registered for the run (anti selective citation, §9)."""
-    _anchors, root_ids = _roots(engine)
+    """Main pass: enqueue every unit of the validated five-part report, no LLM."""
     units, invalid = report_units(engine.read_reflect_report())
     if any(getattr(unit, "overrides", None) for unit in units):
         units = _drop_overrides_unless_landed(engine, units)
@@ -110,7 +107,7 @@ def enqueue_report(engine: Any) -> list[Any]:
         extractor_version=f"{EXTRACTOR_VERSION}+report", attempt_id=f"attempt:{uuid.uuid4().hex}")
     outcomes = [api_v2.enqueue_stored(
         "S3", engine.run_id, unit, session_id=None, run_id=engine.run_id,
-        read_root_ids=root_ids, project_snapshot=_snapshot(engine),
+        project_snapshot=_snapshot(engine),
         attempt_id=attempt.attempt_id, extraction_pass="main") for unit in units]
     api_v2.record_extraction_attempt(
         attempt, status="ok" if units else "no_unit", units_emitted=len(units), invalid_units=invalid)
@@ -130,7 +127,7 @@ def extract_human_answers(engine: Any, *, llm: Any | None = None) -> list[Any]:
         return common.extract_and_enqueue(
             "S3", engine.run_id, json.dumps(human, ensure_ascii=False), human_anchors,
             evidence_range={"run_id": engine.run_id, "pass": "human_answer"},
-            run_id=engine.run_id, read_root_ids=tuple(human_anchors),
+            run_id=engine.run_id,
             project_snapshot=_snapshot(engine),
             extraction_pass="human_answer", allowed_kinds=_ALLOWED, llm=llm)
     _record_empty(engine.run_id, "human_answer")

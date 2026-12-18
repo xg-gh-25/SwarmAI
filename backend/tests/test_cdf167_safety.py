@@ -161,7 +161,7 @@ def test_installed_project_baseline_units_are_external(tmp_path: Path,
         f"{unit['section']}#{unit['identity']}"
     )
     resolved = resolve_evidence([f"unit:{anchor}"], session_id=None, run_id=None)
-    assert not resolved.unresolved and resolved.cited_external and resolved.read_external
+    assert not resolved.unresolved and resolved.cited_external
 
 
 def test_installed_package_rule_stays_out_of_per_turn_stores(
@@ -267,7 +267,7 @@ def test_external_entry_meta_propagates_through_unit_evidence(
     from core.ingestion.api_v2 import resolve_evidence
     resolved = resolve_evidence([f"unit:{anchor}"], session_id=None, run_id=None)
     assert resolved.unresolved == ()
-    assert resolved.cited_external is True and resolved.read_external is True
+    assert resolved.cited_external is True
 
 
 def test_non_run_commit_anchor_resolves_by_repository_locator(
@@ -283,7 +283,7 @@ def test_non_run_commit_anchor_resolves_by_repository_locator(
     resolved = resolve_evidence([f"commit:{sha}"], session_id=None, run_id=None)
     assert resolved.unresolved == ()
     assert resolved.root_ids == (root_id,)
-    assert resolved.cited_external is True and resolved.read_external is True
+    assert resolved.cited_external is True
 
 
 def test_apply_sync_records_completed_directory_move(

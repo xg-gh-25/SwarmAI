@@ -207,10 +207,10 @@ def _id_of(title):
     return next(u.id for u in addressing.ddd_units("P").units if title in u.text)
 
 
-def _check(conn, cdf_env, declared, *, source="S7", roots=(), third_party=False, home="P"):
+def _check(conn, cdf_env, declared, *, source="S7", roots=(), cited_origin="own", home="P"):
     from core.ingestion import overrides
     return overrides.check(conn, workspace=cdf_env["workspace"], project="P", source=source,
-                           declared=declared, new_root_ids=roots, third_party=third_party,
+                           declared=declared, new_root_ids=roots, cited_origin=cited_origin,
                            home=home)
 
 
@@ -373,7 +373,7 @@ def test_a_third_party_or_foreign_project_unit_retires_nothing_an_inferred_one_m
     conn = connect_rw()
     try:
         ok = _check(conn, cdf_env, [ref])
-        external = _check(conn, cdf_env, [ref], third_party=True)
+        external = _check(conn, cdf_env, [ref], cited_origin="third_party")
         foreign = _check(conn, cdf_env, [ref], home="OtherProject")
         nohome = _check(conn, cdf_env, [ref], home=None)
     finally:

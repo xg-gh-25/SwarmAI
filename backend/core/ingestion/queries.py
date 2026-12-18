@@ -661,7 +661,8 @@ def project_write_count(conn: sqlite3.Connection, project: str, since: str) -> i
 def brain_changes(conn: sqlite3.Connection, project: str | None = None,
                   since: str = "") -> list[dict[str, Any]]:
     """Every change made to the main cognition files since *since* (ISO time), oldest first:
-    ``add`` / ``override`` / ``withdraw`` by CDF or the user, ``user_edit`` (a governed edit
+    ``add`` / ``override`` / ``withdraw`` by CDF or the user, ``move`` (CDF took an entry out
+    of a file after writing it at its home, status ``moved``), ``user_edit`` (a governed edit
     by the user), and ``conflict`` (a unit the judge said contradicts an entry, written
     next to it, nothing overridden). Each row: kind, at, path, head, source, reason, and
     ``text`` -- the removed original for an override or a withdrawal; a CDF write also
@@ -693,7 +694,7 @@ def brain_changes(conn: sqlite3.Connection, project: str | None = None,
             status = str(item.get("status") or "withdrawn")
             if status == "restored":          # undone: the entry is back in its file
                 continue
-            out.append({"kind": "override" if status == "overridden" else "withdraw",
+            out.append({"kind": {"overridden": "override", "moved": "move"}.get(status, "withdraw"),
                         "at": at, "path": path,
                         "head": text.strip().splitlines()[0] if text.strip() else "",
                         "source": str(item.get("actor") or "user"),

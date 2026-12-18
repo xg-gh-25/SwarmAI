@@ -18,10 +18,11 @@ measured root a result adds is the exit status of a Bash call itself (its ``is_e
 flag, set by the CLI, with the call's command), when the command is a check a Brain
 declares (``declared_checks.check_of``): ``measured_field`` under the ref
 ``<ref>#check:<check id>:<pass|fail>``. What the ledger adds is one fact, whether the result
-is explicitly third-party content, read by ``provenance.lineage_third_party`` for where a
-TIMELINE event goes, whether a declared override may retire an entry, and whether an entry
-rests on ``external`` content (``pipeline_v2.Facts.basis``: its taint mark and UNTRUSTED
-fence).
+is explicitly third-party content, read by ``provenance.lineage_origin``: the one
+definition of whether a unit is ``cited_external``, which every CDF reader reads (its
+basis, taint mark and UNTRUSTED fence, General Brain routing, TIMELINE placement, declared
+overrides). The agent's own message is its own work only when no tool result before it in
+its turn is third-party or of unknown origin (``input_origins``).
 It is decided from the tool's name and, for a Read / Grep / Glob, the resolved path only:
 WebFetch, WebSearch, any MCP tool (``mcp__*``), and a Read (or a search) of a path under
 the workspace's ``Attachments/`` or the user's ``Downloads/``. A shell command is never
@@ -420,11 +421,14 @@ def latest_user_event_id(session_id: str) -> str | None:
 # The ledger kinds that are no tool result. Explicitly third-party: an attachment block of
 # a message (a file someone attached, as under Attachments/). Not: the person's words and
 # what they pasted into their own message (a quote, a fenced block: they chose to show
-# it), the agent's own text, a measurement, a prompt the product built. A channel message
-# has a root kind of its own (provenance.lineage_third_party). Any other kind: None.
+# it), a measurement, a prompt the product built. The agent's own text is its own work
+# only when nothing third-party or of unknown origin came before it in its turn
+# (``_agent_turn_origin``). A channel message has a root kind of its own
+# (provenance.lineage_third_party). Any other kind: None.
 _THIRD_PARTY_KINDS = frozenset({"attachment"})
-_OWN_KINDS = frozenset({"user_message", "message", "quote", "fenced_content", "agent_message",
+_OWN_KINDS = frozenset({"user_message", "message", "quote", "fenced_content",
                         "measured_field", "system_prompt"})
+AGENT_MESSAGE = "agent_message"
 _S2_PREFIX = "s2:"            # sources/s2_session._S2_REF (imported lazily there)
 
 
@@ -469,8 +473,8 @@ def _transcript(conn: sqlite3.Connection, session_id: str
     kept = _TRANSCRIPTS.get(key)
     if kept is not None and kept[0] == mark:
         return kept[1], kept[2]
-    rows = [{"id": r[0], "content": r[1]} for r in conn.execute(
-        "SELECT id, content FROM messages WHERE session_id=? ORDER BY created_at, rowid",
+    rows = [{"id": r[0], "content": r[1], "role": r[2]} for r in conn.execute(
+        "SELECT id, content, role FROM messages WHERE session_id=? ORDER BY created_at, rowid",
         (session_id,))]
     calls = tool_calls(rows)
     _TRANSCRIPTS.pop(key, None)
@@ -519,14 +523,59 @@ def _derived(ref: str, rows: list[dict[str, Any]], calls: dict[str, tuple[str, A
         return None
     if block.get("type") == "tool_result" or block_type == "tool_result":
         return answer(block.get("tool_use_id"))
-    return False                                 # the agent's own text, recorded as a tool row
+    # the agent's own text, recorded as a tool row: its own work as an agent message is
+    return _agent_turn_origin(ref, rows, calls)
 
 
-def input_origins(event_ids: Sequence[str]) -> dict[str, bool | None]:
+def _agent_turn_origin(ref: str, rows: list[dict[str, Any]],
+                       calls: dict[str, tuple[str, Any]]) -> bool | None:
+    """Whether the agent's own message the ledger row *ref* recorded (``s2:<message
+    id>#<block>:<type>``) is its own work (False), or of unknown origin (None): its own
+    work only when no tool result before it in the same turn (back to the message that
+    opened the turn, a row of the person or the system; a tool's row is a result like
+    any other) is third-party or of unknown origin (design 2026-12-18-cdf-provenance-at-source §3: "I relay a page I just read").
+    Each earlier result is told by the one rule, ``third_party_tool`` over the call it
+    answers; nothing in a command or a message is parsed. The order is the transcript's:
+    the ledger records an agent message after the fact (S2), so its own order cannot place
+    it in its turn. A message whose row or block cannot be found is None."""
+    if not ref.startswith(_S2_PREFIX):
+        return None
+    message_id, _, part = ref[len(_S2_PREFIX):].partition("#")
+    try:
+        index = int(part.partition(":")[0])
+    except ValueError:
+        return None
+    position = next((i for i, r in enumerate(rows) if str(r["id"]) == message_id), None)
+    if position is None:
+        return None
+    for at in range(position, -1, -1):
+        row = rows[at]
+        role = str(row.get("role") or "")
+        if at != position and role not in ("assistant", "tool"):
+            break                                # the message that opened the turn
+        blocks = _blocks_of(row["content"])
+        if role == "tool" and not blocks:
+            return None                          # a tool's output with no call to tell it by
+        if at == position:
+            blocks = blocks[:index]
+        for block in blocks:
+            if not isinstance(block, Mapping):
+                continue
+            if block.get("type") == "tool_result" or role == "tool":
+                call = calls.get(str(block.get("tool_use_id") or ""))
+                answer = None if call is None else third_party_tool(call[0], call[1])
+                if answer is not False:
+                    return None
+    return False
+
+
+def input_origins(event_ids: Sequence[str], *, strict: bool = False) -> dict[str, bool | None]:
     """``{event id: explicitly third-party?}`` for ledger rows: True / False when the row
-    says (its kind), a legacy tool result told from the session transcript's tool call,
-    None when it cannot be told (no such row, an unknown kind, no transcript, no tool
-    call, a tool it cannot tell). Read-only."""
+    says (its kind), a legacy tool result told from the session transcript's tool call, the
+    agent's own message by what came before it in its turn (``_agent_turn_origin``), None
+    when it cannot be told (no such row, an unknown kind, no transcript, no tool call, a
+    tool it cannot tell). Read-only. *strict*: a ledger that exists but cannot be read
+    raises ``OSError`` (no answer) instead of answering None for every event."""
     ids = [str(e) for e in dict.fromkeys(event_ids)]
     out: dict[str, bool | None] = {e: None for e in ids}
     if not ids or not _db_path().exists():
@@ -545,10 +594,15 @@ def input_origins(event_ids: Sequence[str]) -> dict[str, bool | None]:
                 elif kind == TOOL_RESULT_UNKNOWN:
                     found, calls = _transcript(conn, session_id)
                     out[event_id] = _derived(str(ref or ""), found, calls)
+                elif kind == AGENT_MESSAGE:
+                    found, calls = _transcript(conn, session_id)
+                    out[event_id] = _agent_turn_origin(str(ref or ""), found, calls)
                 elif kind in _THIRD_PARTY_KINDS:
                     out[event_id] = True
                 elif kind in _OWN_KINDS:
                     out[event_id] = False
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as exc:
+        if strict:
+            raise OSError(f"session ledger unreadable: {exc}") from exc
         return {e: None for e in ids}
     return out

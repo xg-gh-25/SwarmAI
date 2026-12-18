@@ -16,7 +16,7 @@ import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import ValidationError
@@ -258,28 +258,6 @@ def _closure(conn: sqlite3.Connection, roots: tuple[EvidenceRoot, ...]) -> tuple
     return lineage, complete
 
 
-def lineage_external(root_ids) -> bool:
-    """Whether any of *root_ids* is external trust (for an envelope written before
-    ``cited_external`` was recorded; the lineage is already closed). An unreadable store
-    or an unknown root answers True: the mark errs toward external."""
-    ids = [str(r) for r in root_ids or ()]
-    if not ids:
-        return False
-    try:
-        conn = connect_rw(busy_timeout_ms=500)
-    except (OSError, sqlite3.Error):
-        return True
-    try:
-        marks = ",".join("?" for _ in ids)
-        rows = conn.execute(f"SELECT trust FROM evidence_roots WHERE root_id IN ({marks})",
-                            ids).fetchall()
-        return len(rows) != len(set(ids)) or any(str(r[0]) == "external" for r in rows)
-    except sqlite3.Error:
-        return True
-    finally:
-        conn.close()
-
-
 # the one tool_text root a pipeline run registers for its own repo and tool context
 # (core/run_protocol/provenance._context_root: "<run id>:repo/tool context")
 _RUN_CONTEXT = ":repo/tool context"
@@ -294,7 +272,15 @@ _OWN_ROOT_KINDS = frozenset({"user_message", "human_answer", "host_answer", "mea
                              "metric_window", "agent_document"})
 
 
-def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None) -> bool | None:
+class OriginUnreadable(OSError):
+    """The stores a lineage's origin is read from (ingestion.db, the session ledger) could
+    not be read: no answer, which a caller that records its answer for good must not take
+    for an origin that cannot be told (``strict``). An ``OSError``: the worker defers the
+    unit and judges it again (``worker._unit_failed``)."""
+
+
+def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None,
+                        strict: bool = False) -> bool | None:
     """Whether a unit's evidence lineage (*root_ids*, already closed over parents) holds
     explicitly third-party content: a web document, a channel peer's message (external
     trust; the channel owner's is the user's), a Hive lesson
@@ -309,7 +295,8 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None) -> 
     the corpus (``corpus_unit``, registered without parents) registered with external
     trust is asked about its own evidence (``_entry_third_party``): citing a third-party
     entry is citing third-party content. *conn*: an open ingestion store connection to
-    read instead of opening a read-only one."""
+    read instead of opening a read-only one. *strict*: a store that cannot be read raises
+    ``OriginUnreadable`` instead of answering None."""
     ids = [str(r) for r in dict.fromkeys(root_ids or ())]
     if not ids:
         return False
@@ -318,23 +305,95 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None) -> 
         if owned:
             from .store import connect_ro      # it only reads
             conn = connect_ro()
-    except (OSError, sqlite3.Error):
+    except FileNotFoundError:
+        # no store at all: none of these roots is registered, so their origin cannot be
+        # told (an answer, not a store that failed to read)
+        return None
+    except (OSError, sqlite3.Error) as exc:
+        if strict:
+            raise OriginUnreadable(f"ingestion store unreadable: {exc}") from exc
         return None
     try:
-        return _lineage_third_party(conn, ids, 0)
-    except sqlite3.Error:
+        return _lineage_third_party(conn, ids, 0, strict)
+    except OriginUnreadable:
+        raise
+    except (OSError, sqlite3.Error) as exc:     # the ledger's (OSError) or this store's
+        if strict:
+            raise OriginUnreadable(f"provenance store unreadable: {exc}") from exc
         return None
     finally:
         if owned:
             conn.close()
 
 
-def _entry_third_party(conn: sqlite3.Connection, locator: str, depth: int) -> bool | None:
+#: what ``lineage_origin`` answers: every root known to be own work, a root explicitly
+#: third-party, a root whose origin cannot be told
+CitedOrigin = Literal["own", "third_party", "unknown"]
+
+
+def lineage_origin(root_ids, *, conn: sqlite3.Connection | None = None,
+                   strict: bool = False) -> CitedOrigin:
+    """Where a unit's cited lineage (*root_ids*, closed over parents) comes from, by
+    ``lineage_third_party``: ``own`` (False), ``third_party`` (True), ``unknown`` (None).
+    The one definition of "the unit cites external content"
+    (``ResolvedEvidence.cited_external``: not ``own``); every reader reads that, never
+    a root's trust (each tool result is external trust, the session's own included).
+    *strict*: a store that cannot be read raises ``OriginUnreadable`` (no answer), never
+    ``unknown``."""
+    answer = lineage_third_party(root_ids, conn=conn, strict=strict)
+    return "own" if answer is False else "third_party" if answer else "unknown"
+
+
+#: the root kinds that are a person's own words: a message they sent in a session, their
+#: answer to a run, the channel owner's message (a peer's is external trust)
+_PERSON_WORD_KINDS = frozenset({"user_message", "human_answer", "channel_message"})
+
+
+def lineage_person_only(root_ids, *, conn: sqlite3.Connection | None = None,
+                        strict: bool = False) -> bool:
+    """Whether every root of *root_ids* is a person's own words (``_PERSON_WORD_KINDS``
+    with user trust). False when any root is anything else (a tool result, the agent's
+    own message, a measurement, an entry), is unknown, or the store cannot be read: the
+    person's words carry a claim with nothing else beside them only when nothing else is
+    there (``pipeline_v2.Facts.words_hold``). *strict*: a store that cannot be read raises
+    ``OriginUnreadable``."""
+    ids = [str(r) for r in dict.fromkeys(root_ids or ())]
+    if not ids:
+        return False
+    owned = conn is None
+    try:
+        if owned:
+            from .store import connect_ro      # it only reads
+            conn = connect_ro()
+    except FileNotFoundError:
+        return False                       # no store: no root is the person's
+    except (OSError, sqlite3.Error) as exc:
+        if strict:
+            raise OriginUnreadable(f"ingestion store unreadable: {exc}") from exc
+        return False
+    try:
+        marks = ",".join("?" for _ in ids)
+        rows = conn.execute(f"SELECT root_kind, trust FROM evidence_roots WHERE root_id IN ({marks})",
+                            ids).fetchall()
+    except sqlite3.Error as exc:
+        if strict:
+            raise OriginUnreadable(f"ingestion store unreadable: {exc}") from exc
+        return False
+    finally:
+        if owned:
+            conn.close()
+    return len(rows) == len(ids) and all(
+        str(kind) in _PERSON_WORD_KINDS and str(trust) == "user" for kind, trust in rows)
+
+
+def _entry_third_party(conn: sqlite3.Connection, locator: str, depth: int,
+                       strict: bool = False) -> bool | None:
     """Whether the corpus entry at *locator* (``<path>#<section>#<identity>``), registered
     with external trust, rests on third-party content. A CDF entry (``cand:`` identity)
     whose recorded basis (``unit_basis``) is not ``external`` rests on nothing
-    third-party; one recorded ``external`` is asked about its own cited lineage (its
-    evidence envelope), so the answer does not wait for an older basis to be re-derived.
+    third-party; one recorded ``external`` is asked about its own cited lineage (the
+    lineage its evidence envelope holds, asked again now), so the answer does not wait for
+    an older basis to be re-derived.
     An entry CDF did not write (an installed Brain's, a repository-sourced one, one marked
     by hand), one with no record, or one cited by an entry already asked about, cannot be
     told (None)."""
@@ -355,17 +414,17 @@ def _entry_third_party(conn: sqlite3.Connection, locator: str, depth: int) -> bo
         envelope = json.loads(found[0] or "{}")
     except (TypeError, ValueError):
         return None
-    if not isinstance(envelope, dict) or "cited_external" not in envelope:
+    if not isinstance(envelope, dict):
         return None
-    if not envelope["cited_external"]:
-        return False
+    # its own cited lineage, asked again now: never a mark its envelope stored at enqueue
     lineage = envelope.get("lineage_root_ids", envelope.get("root_ids")) or ()
     if not lineage:
         return None
-    return _lineage_third_party(conn, [str(r) for r in dict.fromkeys(lineage)], depth + 1)
+    return _lineage_third_party(conn, [str(r) for r in dict.fromkeys(lineage)], depth + 1, strict)
 
 
-def _lineage_third_party(conn: sqlite3.Connection, ids: list[str], depth: int) -> bool | None:
+def _lineage_third_party(conn: sqlite3.Connection, ids: list[str], depth: int,
+                         strict: bool = False) -> bool | None:
     """``lineage_third_party`` over an open store (raises ``sqlite3.Error``)."""
     marks = ",".join("?" for _ in ids)
     rows = conn.execute(
@@ -405,11 +464,11 @@ def _lineage_third_party(conn: sqlite3.Connection, ids: list[str], depth: int) -
     origins: dict[str, bool | None] = {}
     if events:
         from core.session_inputs import input_origins
-        origins = input_origins(events)
+        origins = input_origins(events, strict=strict)
     if any(origins.get(e) is True for e in events):
         return True
     for locator in entries:
-        answer = _entry_third_party(conn, locator, depth)
+        answer = _entry_third_party(conn, locator, depth, strict)
         if answer is True:
             return True
         unknown = unknown or answer is None
@@ -431,9 +490,10 @@ def _effective_trust(row: Any) -> str:
     return trust
 
 
-def resolve_evidence(anchors: list[str], *, session_id: str | None, run_id: str | None,
-                     read_root_ids: tuple[str, ...] = ()) -> ResolvedEvidence:
-    """Resolve owned anchors, close their lineage, and derive strength and taint."""
+def resolve_evidence(anchors: list[str], *, session_id: str | None,
+                     run_id: str | None) -> ResolvedEvidence:
+    """Resolve owned anchors, close their lineage, and derive its strength (from the roots'
+    trust) and its origin (``lineage_origin``: what ``cited_external`` reads)."""
     conn = connect_rw()
     try:
         roots: list[EvidenceRoot] = []
@@ -448,34 +508,24 @@ def resolve_evidence(anchors: list[str], *, session_id: str | None, run_id: str 
         lineage, complete = _closure(conn, tuple(roots))
         if not complete:
             unresolved.extend(anchor for anchor in anchors if anchor not in unresolved)
-        read_rows: list[EvidenceRoot] = []
-        for root_id in dict.fromkeys(read_root_ids):
-            row = conn.execute("SELECT * FROM evidence_roots WHERE root_id=?", (root_id,)).fetchone()
-            root = _row_root(row) if row is not None else None
-            if root is not None:
-                read_rows.append(root)
-        read_lineage, read_parents_complete = _closure(conn, tuple(read_rows))
-        read_complete = read_parents_complete and len(read_rows) == len(set(read_root_ids))
         trust_of = {
             root_id: _effective_trust(row)
-            for root_id in lineage | read_lineage
+            for root_id in lineage
             if (row := conn.execute("SELECT trust,root_kind,locator FROM evidence_roots "
                                     "WHERE root_id=?", (root_id,)).fetchone()) is not None
         }
-        all_trusts = {trust_of[root_id] for root_id in lineage if root_id in trust_of}
+        all_trusts = set(trust_of.values())
         if lineage and all_trusts == {"user"}:
             strength = "user_explicit"
         elif lineage and all_trusts <= {"user", "measured"}:
             strength = "measured"
         else:
             strength = "run_lesson" if run_id else "inferred"
-        # what the unit itself rests on, and (fail-closed) everything the extractor read
-        cited_external = "external" in all_trusts
-        read_external = not read_complete or cited_external or any(
-            trust_of.get(root_id) == "external" for root_id in read_lineage)
+        ordered = tuple(sorted(lineage))
         return ResolvedEvidence(
-            root_ids=direct, lineage_root_ids=tuple(sorted(lineage)), strength=strength,
-            read_external=read_external, cited_external=cited_external,
+            root_ids=direct, lineage_root_ids=ordered, strength=strength,
+            cited_origin=lineage_origin(ordered, conn=conn),
+            person_only=lineage_person_only(ordered, conn=conn),
             unresolved=tuple(dict.fromkeys(unresolved)),
         )
     finally:
@@ -589,7 +639,6 @@ def check_unit(raw: dict[str, Any]) -> tuple[Any, str | None]:
 
 def enqueue_unit(source: contracts_v2.SourceId, source_ref: str, unit: contracts_v2.SourceUnit, *,
                  session_id: str | None, run_id: str | None,
-                 read_root_ids: tuple[str, ...] = (),
                  project_snapshot: dict[str, Any] | None = None, attempt_id: str = "",
                  extraction_pass: contracts_v2.ExtractionPass = "main") -> EnqueueResult:
     """Validate provenance and enqueue one v2 unit with separate idem/dedup keys."""
@@ -597,10 +646,7 @@ def enqueue_unit(source: contracts_v2.SourceId, source_ref: str, unit: contracts
     typed, refusal = check_unit(raw)
     if refusal is not None:
         return _reject(attempt_id, raw, refusal)
-    resolved = resolve_evidence(
-        list(typed.evidence), session_id=session_id, run_id=run_id,
-        read_root_ids=read_root_ids,
-    )
+    resolved = resolve_evidence(list(typed.evidence), session_id=session_id, run_id=run_id)
     if resolved.unresolved or not resolved.root_ids:
         return _reject(attempt_id, raw, "missing_evidence")
 
@@ -687,8 +733,10 @@ def enqueue_unit(source: contracts_v2.SourceId, source_ref: str, unit: contracts
                 "ON CONFLICT(idem_key) DO NOTHING RETURNING id",
                 (candidate_id, idem_key, source, source_ref, lane, payload_json,
                  f"{typed.kind}:v2", _digest(payload_json),
-                 _canonical({"strength": resolved.strength, "read_external": resolved.read_external,
-                             "cited_external": resolved.cited_external,
+                 # the lineage, never its origin: that is asked again on every read
+                 # (pipeline_v2._resolved), so a queued or deferred unit is judged by the
+                 # rule in force when it is judged
+                 _canonical({"strength": resolved.strength,
                              "lineage_root_ids": list(resolved.lineage_root_ids)}),
                  _canonical(snapshot), _canonical(candidates), now, typed.kind, source,
                  extraction_pass, evidence_json, hint, dedup_key),

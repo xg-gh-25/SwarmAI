@@ -32,8 +32,7 @@ def _row(unit: dict, *, source: str = "S3", source_ref: str = "run_abc", project
             "payload": json.dumps(unit, ensure_ascii=False),
             "evidence_root_ids": json.dumps(["root-1"]),
             "envelope": json.dumps({"root_ids": ["root-1"], "lineage_root_ids": ["root-1"],
-                                    "strength": "inferred", "read_external": False,
-                                    "cited_external": False}),
+                                    "strength": "inferred"}),
             "project_candidates": "[]", "project_hint": project_hint,
             "project_snapshot": json.dumps({"project": "P"} if source == "S3" else {})}
 

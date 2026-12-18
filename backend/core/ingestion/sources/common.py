@@ -21,7 +21,6 @@ def now() -> str:
 def extract_and_enqueue(source: str, source_ref: str, source_text: str,
                         evidence_anchors: tuple[str, ...], *, evidence_range: dict[str, Any],
                         session_id: str | None = None, run_id: str | None = None,
-                        read_root_ids: tuple[str, ...] = (),
                         project_snapshot: dict[str, Any] | None = None,
                         extraction_pass: str = "main", allowed_kinds: tuple[str, ...],
                         llm: Any | None = None) -> list[Any]:
@@ -38,7 +37,7 @@ def extract_and_enqueue(source: str, source_ref: str, source_text: str,
         )
         outcomes = [api_v2.enqueue_stored(
             source, source_ref, unit, session_id=session_id, run_id=run_id,
-            read_root_ids=read_root_ids, project_snapshot=project_snapshot,
+            project_snapshot=project_snapshot,
             attempt_id=attempt.attempt_id, extraction_pass=extraction_pass,
         ) for unit in extracted.units]
         api_v2.record_extraction_attempt(

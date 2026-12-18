@@ -939,7 +939,7 @@ def learn_digest(item: Any) -> tuple[str, str]:
     root_id = api_v2.register_root("file_revision", f"{path}#file", content, "external")
     units = extract_external(f"job-digest:{path.name}", content,
                              evidence_anchor=f"doc:{root_id}",
-                             project_hint=item.brain, root_ids=(root_id,))
+                             project_hint=item.brain)
     return DONE, f"Sent to Cognitive Distillation: {len(units)} item(s) to keep."
 
 

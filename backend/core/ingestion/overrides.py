@@ -8,10 +8,11 @@ on the same subject, and about one in four such pairs is not a contradiction at 
 
 A declaration is ``"<8-character id> | <first line>"`` (contracts_v2.OverrideRef). It stands
 only if, deterministically:
-- the unit cites nothing third-party: third-party content (a web page, an MCP tool's
+- the unit is not ``cited_external``: third-party content (a web page, an MCP tool's
   result, a peer's message, a Hive lesson document, a Read under Attachments/ or
   Downloads/) never retires an entry, and neither does content whose origin cannot be told
-  (``provenance.lineage_third_party``; refused ``third_party`` / ``origin_unknown``). The
+  (``ResolvedEvidence.cited_origin``, from ``provenance.lineage_origin``; refused
+  ``third_party`` / ``origin_unknown``, the two ways a unit is ``cited_external``). The
   session's own tool output (git, tests, the CI of its own commits) is its own work, not
   third-party, though it is registered with external trust. By design this follows the
   tool's name and a Read's path only (``session_inputs.third_party_tool``): a shell command
@@ -52,13 +53,13 @@ in force (``in_force``; recorded ``same_not_in_force`` once it is gone).
 
 An event (S7 only) declares overrides of its own session's earlier events, held by
 ``check_session_own``; ``apply`` retires them as ``overridden``. Like ``check``, it goes by
-the origin of the unit's cited evidence (``third_party``); what the session read but did not
-cite is not looked at, and what it retires is bounded to this session's own CDF entries.
+the origin of the unit's cited evidence (``cited_origin``); what the session read but did
+not cite is not looked at, and what it retires is bounded to this session's own CDF entries.
 
-The declarations refused under the earlier trust rule (reason ``cited_external``: every
-tool result counted as external), and those of units found the same as an existing entry
-before such units had theirs checked (nothing recorded), are judged again once by
-``override_replay``.
+The declarations refused for provenance before the origin was decided in one place
+(reasons ``cited_external``, the earliest trust rule's, ``third_party`` and
+``origin_unknown``), and those of units found the same as an existing entry before such
+units had theirs checked (nothing recorded), are judged again once by ``override_replay``.
 
 Public: ``Checked``, ``check``, ``check_session_own``, ``apply``, ``in_force``,
 ``APPLIED_EVENT``, ``SAME_STATES``.
@@ -227,23 +228,29 @@ def _said_later(conn: sqlite3.Connection, out: Checked, ref: str, entry_text: st
     return True
 
 
-def _origin_refusal(third_party: bool | None) -> str | None:
+#: why a declaration is refused for where the unit's evidence comes from: the two ways a
+#: unit is ``cited_external`` (health check C11 counts them)
+ORIGIN_REFUSALS = {"third_party": "third_party", "unknown": "origin_unknown"}
+
+
+def _origin_refusal(cited_origin: str) -> str | None:
     """Why the origin of a unit's cited evidence keeps it from retiring anything, or None:
-    explicitly third-party content, or content whose origin cannot be told (fail closed)."""
-    if third_party is False:
+    explicitly third-party content, or content whose origin cannot be told (fail closed:
+    anything but ``own``)."""
+    if cited_origin == "own":
         return None
-    return "third_party" if third_party else "origin_unknown"
+    return ORIGIN_REFUSALS.get(cited_origin, "origin_unknown")
 
 
 def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, source: str,
-          declared, new_root_ids, third_party: bool | None = None,
+          declared, new_root_ids, cited_origin: str = "unknown",
           home: str | None = None, destination_store: str | None = None,
           basis: str | None = None,
           destination_path: str | None = None) -> Checked:
     """The anchors a unit's declared overrides may retire (see module doc).
-    *third_party*: whether the unit's own cited lineage holds explicitly third-party
-    content (``provenance.lineage_third_party``: True), is known to be own work only
-    (False), or cannot be told (None, the default): only False may retire anything. The
+    *cited_origin*: where the unit's own cited lineage comes from
+    (``ResolvedEvidence.cited_origin``: ``own``, ``third_party``, or ``unknown``, the
+    default): only a unit that is not ``cited_external`` (``own``) may retire anything. The
     session's own tool output is own work. A unit that rests on
     the agent's own inference may: the agent that made the change in that conversation is
     the one who knows what it made untrue (design 2026-10-30-cdf-agent-decides), and what
@@ -269,7 +276,7 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
     if source not in OVERRIDE_SOURCES:
         out.refused = [{"ref": d, "reason": "source"} for d in declared]
         return out
-    why = _origin_refusal(third_party)
+    why = _origin_refusal(cited_origin)
     if why is not None:
         out.refused = [{"ref": d, "reason": why} for d in declared]
         return out
@@ -364,7 +371,7 @@ def check(conn: sqlite3.Connection, *, workspace: Path, project: str | None, sou
 
 def check_session_own(conn: sqlite3.Connection, *, workspace: Path, project: str | None,
                       source: str, declared, session_ref: str | None,
-                      third_party: bool | None = None) -> Checked:
+                      cited_origin: str = "unknown") -> Checked:
     """The anchors an event's declared overrides may retire: an event that this same
     session's earlier review wrote (design 2026-10-31-extraction-at-task-end E3).
 
@@ -373,8 +380,8 @@ def check_session_own(conn: sqlite3.Connection, *, workspace: Path, project: str
     first line, a live CDF-written TIMELINE event whose candidate's ``source_ref`` is this
     session. Another session's event, a person's entry, a cognition entry, or a
     declaration from any source but S7 retires nothing. A later pass is later by
-    construction (its entry is not written yet), so no time is compared. *third_party*: as
-    for ``check``, only a lineage known to be own work (False) retires anything.
+    construction (its entry is not written yet), so no time is compared. *cited_origin*: as
+    for ``check``, only a lineage known to be own work (``own``) retires anything.
     """
     from . import relations_v2
     out = Checked()
@@ -384,7 +391,7 @@ def check_session_own(conn: sqlite3.Connection, *, workspace: Path, project: str
     if source != "S7" or not session_ref:
         out.refused = [{"ref": d, "reason": "source"} for d in declared]
         return out
-    why = _origin_refusal(third_party)
+    why = _origin_refusal(cited_origin)
     if why is not None:
         out.refused = [{"ref": d, "reason": why} for d in declared]
         return out

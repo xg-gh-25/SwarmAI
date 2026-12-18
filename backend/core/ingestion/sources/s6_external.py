@@ -28,8 +28,7 @@ def extract_external(source_ref: str, content: str, *,
                      source_url: str | None = None,
                      session_id: str | None = None, run_id: str | None = None,
                      project_hint: str | None = None,
-                     llm: Any | None = None,
-                     root_ids: tuple[str, ...] | None = None) -> list[Any]:
+                     llm: Any | None = None) -> list[Any]:
     """Extract Reference units from content that is outside every session and run."""
     if session_id:
         _record_empty(source_ref, "owned_by_S2")
@@ -47,6 +46,5 @@ def extract_external(source_ref: str, content: str, *,
     return common.extract_and_enqueue(
         "S6", source_ref, json.dumps(payload, ensure_ascii=False), (anchor,),
         evidence_range={"external": source_ref, "source_url": source_url},
-        read_root_ids=root_ids if root_ids is not None else (anchor,),
         project_snapshot=snapshot, extraction_pass="main",
         allowed_kinds=("reference",), llm=llm)

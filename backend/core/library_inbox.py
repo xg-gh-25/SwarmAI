@@ -91,6 +91,5 @@ def copy_to_inbox(knowledge_dir: Path, source: Path) -> list:
         "file_revision", f"{resolved}#file", content, "external")
     return extract_external(
         f"library-inbox:{resolved}", content,
-        evidence_anchor=f"doc:{root_id}", project_hint=None,
-        root_ids=(root_id,))
+        evidence_anchor=f"doc:{root_id}", project_hint=None)
 

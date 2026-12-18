@@ -216,7 +216,7 @@ def ingest(dispatch_id: str, brain: str, lessons: list[Any], done: set[str]) -> 
                     source="S6", evidence_range={"external": ref},
                     extractor_version="hive-lessons-1", attempt_id=f"attempt:{uuid.uuid4().hex}")
             res = api_v2.enqueue_unit(
-                "S6", ref, typed, session_id=None, run_id=None, read_root_ids=(root,),
+                "S6", ref, typed, session_id=None, run_id=None,
                 project_snapshot=snapshot, attempt_id=attempt.attempt_id)
         except Exception as exc:  # noqa: BLE001 — the CDF store: not settled, tried next check
             logger.warning("hive_lessons: a unit of %s not queued (%s)", dispatch_id, type(exc).__name__)

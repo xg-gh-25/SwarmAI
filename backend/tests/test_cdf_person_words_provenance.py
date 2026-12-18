@@ -54,8 +54,10 @@ def _candidate(cand: str, unit: dict, *, cited_external: bool = False, vector: d
                source: str = "S7") -> None:
     """The inbox row and the unit row CDF kept for an entry it wrote."""
     from core.ingestion.store import connect_rw
-    envelope = {"root_ids": ["root-1"], "lineage_root_ids": ["root-1"], "strength": "inferred",
-                "read_external": cited_external, "cited_external": cited_external}
+    from tests import _cdf_lineage as cdf_lineage
+    # what it cites, by its roots: a root of unknown origin when external, else own work
+    roots = cdf_lineage.roots("unknown" if cited_external else "own")
+    envelope = {"root_ids": roots, "lineage_root_ids": roots, "strength": "inferred"}
     conn = connect_rw()
     try:
         conn.execute(
@@ -64,7 +66,7 @@ def _candidate(cand: str, unit: dict, *, cited_external: bool = False, vector: d
             "evidence_root_ids) VALUES(?,?,?,?,?,?,?,?,?,?,'done',?,?,?,?)",
             (cand, cand, source, "s", "session", json.dumps(unit, ensure_ascii=False), "v2", "h",
              json.dumps(envelope), "{}", "2026-11-05T00:00:00+00:00", unit["kind"], source,
-             json.dumps(["root-1"])))
+             json.dumps(roots)))
         conn.execute(
             "INSERT INTO ingestion_units(unit_id,candidate_id,claim_group,decision,state,updated_at) "
             "VALUES(?,?,?,?,'written','2026-11-05T00:00:00+00:00')",
@@ -383,7 +385,7 @@ def _check(env, ref: str, basis: str | None):
     conn = connect_rw()
     try:
         return overrides.check(conn, workspace=env["workspace"], project="P", source="S7",
-                               declared=[ref], new_root_ids=(), third_party=False, home="P",
+                               declared=[ref], new_root_ids=(), cited_origin="own", home="P",
                                destination_store="DDD", basis=basis,
                                destination_path=PROJECT)
     finally:

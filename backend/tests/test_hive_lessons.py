@@ -184,7 +184,7 @@ def test_a_local_unit_may_name_its_project(cdf_env):
     from core.ingestion import api_v2, contracts_v2
     root = api_v2.register_root("agent_document", "elsewhere:x", "c", "external")
     typed = contracts_v2.SOURCE_UNIT.validate_python({**_pitfall("local"), "evidence": [f"doc:{root}"]})
-    assert api_v2.enqueue_unit("S6", "web:x", typed, session_id=None, run_id=None, read_root_ids=(root,),
+    assert api_v2.enqueue_unit("S6", "web:x", typed, session_id=None, run_id=None,
                                project_snapshot={"explicit_project": "P"}).status == "queued"
     rows = _drain(cdf_env)
     assert len(rows) == 1 and rows[0]["reason"] != "project_outside_brain"

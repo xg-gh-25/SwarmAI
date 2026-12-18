@@ -69,8 +69,7 @@ def cdf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def _enqueue(conn, cid: str, *, title: str = TITLE, what: str = WHAT,
              created_at: str | None = None):
     envelope = json.dumps({"root_ids": ["root-1"], "lineage_root_ids": ["root-1"],
-                           "strength": "agent_inferred", "read_external": False,
-                           "cited_external": False})
+                           "strength": "agent_inferred"})
     payload = {"kind": "cognition", "type": "pitfall", "scope": "project:Widget",
                "topic": "architecture", "title": title, "what": what,
                "applicability": "When editing a shared file.", "evidence": ["event:one"]}

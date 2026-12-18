@@ -177,7 +177,7 @@ def test_i1_suffixed_overrides_declaration_resolves(cdf_env, suffix):
     conn = connect_rw()
     try:
         got = overrides.check(conn, workspace=cdf_env["workspace"], project="P", source="S7",
-                              declared=[ref], new_root_ids=(), third_party=False, home="P")
+                              declared=[ref], new_root_ids=(), cited_origin="own", home="P")
     finally:
         conn.close()
     assert (got.targets, got.refused) == ([
@@ -424,7 +424,7 @@ def judged(tmp_path, monkeypatch):
         unit = _cog(scope="agent", type="correction", title=TITLE, what=WHAT,
                     **({relation: f"{entry.id} | {entry.head}"} if relation else {}), **words)
         row = _row(unit, strength="user_explicit" if unit_basis == "user" else "measured",
-                   cited_external=False, read_external=False)
+                   cited_external=False)
         return pipeline_v2.run_unit_v2(row, ws)
     return run
 

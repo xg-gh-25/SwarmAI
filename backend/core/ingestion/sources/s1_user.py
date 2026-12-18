@@ -92,7 +92,7 @@ def submit_units(units: Iterable[dict[str, Any] | contracts_v2.SourceUnit], *,
     valid = [s for s in slots if not isinstance(s, str)]
     outcomes = iter([api_v2.enqueue_unit(
         "S1", source_ref or anchor, unit, session_id=session_id, run_id=None,
-        read_root_ids=(), project_snapshot=project_snapshot,
+        project_snapshot=project_snapshot,
         attempt_id=attempt.attempt_id, extraction_pass="s1",
     ) for unit in valid])
     api_v2.record_extraction_attempt(

@@ -168,7 +168,7 @@ def test_an_event_retires_only_its_own_sessions_events(cdf_env) -> None:
     entry = next(e for e in relations_v2.pool(cdf_env["workspace"], "P") if "An old open gap" in e.text)
     checked = overrides.check_session_own(conn, workspace=cdf_env["workspace"], project="P", source="S7",
                                           declared=[entry.shown()], session_ref="mine",
-                                          third_party=False)
+                                          cited_origin="own")
     conn.close()
     assert checked.targets == [] and checked.refused[0]["reason"] == "other_session"
 

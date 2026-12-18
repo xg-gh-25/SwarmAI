@@ -790,7 +790,10 @@ def _table_exists_for_redaction(conn: sqlite3.Connection, table: str) -> bool:
                         (table,)).fetchone() is not None
 
 
-WITHDRAW_STATUSES = frozenset({"withdrawn", "closed", "done", "overridden"})
+#: ``moved``: CDF wrote the entry again at its home (the same cand identity) and takes the
+#: old copy out (provenance_backlog's re-homing); its text lives on, so it is no withdrawal
+#: a restatement is refused for or a flow view counts as gone (withdrawn.MOVED)
+WITHDRAW_STATUSES = frozenset({"withdrawn", "closed", "done", "overridden", "moved"})
 
 
 def redact(anchor: str, reason: str, *, caller: "Caller") -> str:
@@ -845,8 +848,8 @@ def _withdraw_checks(anchor: str, reason: str, *, actor: str, status: str,
             reach.add((workspace / ".context" / "TIMELINE.md").resolve(strict=False))
         if target not in reach:
             raise PermissionError("an automated withdrawal reaches only the main cognition files")
-        if status == "overridden" and not identity.startswith("cand:"):
-            raise PermissionError("only a CDF-written entry is overridden automatically")
+        if status in ("overridden", "moved") and not identity.startswith("cand:"):
+            raise PermissionError(f"only a CDF-written entry is {status} automatically")
     return reason, target, identity
 
 
@@ -858,9 +861,10 @@ def withdraw(anchor: str, reason: str, *, actor: str, status: str,
     reason and actor go into the write journal and ``redactions``, and the original into
     the vault, so the withdrawal can be read (``withdrawn.records``) and undone. ``status``:
     ``withdrawn`` (the user took it out; only the user may), ``closed`` (no longer in
-    force, retired as history), ``done`` (an item ticked ``[x]``) or ``overridden`` (a
-    decision context declared a new unit replaces it, ``overrides``); closed and done are
-    history a recurrence may repeat. ``carried_by`` / ``said``: a person's withdrawal
+    force, retired as history), ``done`` (an item ticked ``[x]``), ``overridden`` (a
+    decision context declared a new unit replaces it, ``overrides``) or ``moved`` (CDF wrote
+    it at its home first, the same cand identity; ``provenance_backlog``); closed and done
+    are history a recurrence may repeat. ``carried_by`` / ``said``: a person's withdrawal
     (actor ``user``, status ``withdrawn`` or ``closed``) the agent ran on the person's own
     words *said*, checked by the caller (``ingestion.withdraw_on_words``, the gap
     migration); both are recorded with it. Returns the file's new revision."""

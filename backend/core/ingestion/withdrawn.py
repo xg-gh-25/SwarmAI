@@ -14,7 +14,8 @@ history read it here, never from the main files:
 - recurrence: a closed gap or a done item (status ``closed`` / ``done``) that comes back is
   written again, as a new entry; it is never refused as a duplicate.
 - undone: a withdrawal whose entry was put back (status ``restored``) is no longer a
-  withdrawal: it is left out of ``records`` (``UNDONE``).
+  withdrawal: it is left out of ``records`` (``UNDONE``); nor is an entry moved to its home
+  (``MOVED``: in force there, under the same identity).
 
 Public: ``Record``, ``records``, ``normalize``, ``restates``, ``nearest``, ``ANCHOR_PREFIX``,
 ``REFUSING``.
@@ -34,6 +35,9 @@ ANCHOR_PREFIX = "withdrawn:"
 REFUSING = frozenset({"withdrawn", "overridden"})
 # a withdrawal that was undone: its entry is back in the file
 UNDONE = "restored"
+# an entry CDF wrote again at its home and took out of its old file: it is in force there,
+# so it is no withdrawal (governed_edit.WITHDRAW_STATUSES)
+MOVED = "moved"
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 _LEAD = re.compile(r"^\s*-\s*\[[^\]]*\]\s*")
 _MARKUP = re.compile(r"[*`_>#]+")
@@ -79,7 +83,7 @@ def records(conn: sqlite3.Connection) -> list[Record]:
         if not texts:
             continue
         item = items[0] if items else {}
-        if item.get("status") == UNDONE:
+        if item.get("status") in (UNDONE, MOVED):
             continue
         identity = str(item.get("redact_anchor") or "").rsplit("#", 1)[-1] if item.get("redact_anchor") else ""
         out.append(Record(str(op_id), str(path or ""), texts[0], str(item.get("status") or "withdrawn"),

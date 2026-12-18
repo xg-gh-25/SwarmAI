@@ -2,11 +2,13 @@
 
 Every tool result is registered with external trust, the session's own git, test and CI
 output included. ``pipeline_v2.Facts.basis`` is ``external`` only when what a unit cites
-is explicitly third-party or of unknown origin (``provenance.lineage_third_party``); a
-lineage known to be own work is ``inferred``. The basis decides the ``taint:external`` mark
-the writer puts in the file and the UNTRUSTED fence recall and the prompt put around the
-unit (``untrusted_fence``, which reads ``unit_basis``). What the every-turn files admit is
-unchanged: ``measured``, ``words_hold`` and ``_admitted`` read ``cited_external`` as before.
+is ``cited_external``: explicitly third-party or of unknown origin
+(``provenance.lineage_origin``); a lineage known to be own work is ``inferred``. The basis
+decides the ``taint:external`` mark the writer puts in the file and the UNTRUSTED fence
+recall and the prompt put around the unit (``untrusted_fence``, which reads
+``unit_basis``). What the every-turn files admit does not read the origin at all:
+``_admitted`` reads ``words_hold`` and ``measured`` (a lineage of the person's words and
+measurements only).
 
 - the basis, mark and fence by origin (own work, a web page, an MCP tool, a channel peer, a
   tool result whose call is not known);
@@ -101,12 +103,11 @@ def test_basis_mark_and_fence_follow_the_origin(cdf_env, kind, external):
 
 # 2 ── admission to the every-turn files does not move
 
-def _row(unit, roots, *, strength="measured", cited_external=True, cid="cand-adm"):
+def _row(unit, roots, *, strength="measured", cid="cand-adm"):
     return {"id": cid, "unit_id": f"{cid}.unit", "unit_kind": unit["kind"], "source": "S7",
             "source_v2": "S7", "source_ref": "s", "extraction_pass": "main",
             "payload": json.dumps(unit), "evidence_root_ids": json.dumps(roots),
-            "envelope": json.dumps({"root_ids": roots, "lineage_root_ids": roots, "strength": strength,
-                                    "read_external": cited_external, "cited_external": cited_external}),
+            "envelope": json.dumps({"root_ids": roots, "lineage_root_ids": roots, "strength": strength}),
             "project_candidates": "[]", "project_hint": None,
             "project_snapshot": json.dumps({"session_project": "P"}), "created_at": "2099-01-01T00:00:00"}
 
@@ -122,37 +123,38 @@ def test_own_work_beside_a_measurement_is_no_measurement_and_stays_out_of_every_
     unit = {"kind": "cognition", "type": "guideline", "scope": scope, "title": "Start latency rule",
             "what": "Keep the start under a second.", "applicability": "When starting.",
             "evidence": ["event:input:x"]}
-    own = run_unit_v2(_row(unit, _roots("own") + [measured]), cdf_env["workspace"])
+    # the strength resolve_evidence gives that lineage: a tool result is external trust, so
+    # the measurement beside it is no longer one (provenance.resolve_evidence)
+    own = run_unit_v2(_row(unit, _roots("own") + [measured], strength="inferred"),
+                      cdf_env["workspace"])
     assert own.decision == "write"
     assert own.destination.store not in {"MEMORY", "EVOLUTION", "USER", "TOOLS", "STEERING"}
     assert own.destination.rerouted_from == store
     assert own.version_vector["basis"] == "inferred"         # not "measured", not "external"
     # what the same unit is with nothing external: a measurement, and admitted
-    clean = run_unit_v2(_row(unit, [measured], cited_external=False, cid="cand-clean"),
-                        cdf_env["workspace"])
+    clean = run_unit_v2(_row(unit, [measured], cid="cand-clean"), cdf_env["workspace"])
     assert clean.destination.store == store and clean.version_vector["basis"] == "measured"
 
 
 def test_every_stores_admission_is_independent_of_the_origin():
     """``_admitted`` and the two facts it reads never read the origin: for every
-    combination of the other facts, the three origins admit the same."""
+    combination of the other facts, citing external content or not admits the same; the
+    origin decides only the basis."""
+    from dataclasses import replace
     from core.ingestion.pipeline_v2 import AGENT_SELF_STORES, USER_CONTEXT_STORES, Facts, _admitted
     stores = sorted(AGENT_SELF_STORES | USER_CONTEXT_STORES | {"DDD", "COMMON_DDD", "TIMELINE", "KNOWLEDGE"})
-    for words, measured, cited, read, confirmed in itertools.product([False, True], repeat=5):
-        if measured and cited:
-            continue                  # _facts never builds it: a measurement cites nothing external
-        facts = [Facts(user_words=words, measured=measured, cited_external=cited, read_external=read,
-                       confirmed=confirmed, third_party=tp) for tp in (False, True, None)]
+    for words, measured, confirmed, person in itertools.product([False, True], repeat=4):
+        own = Facts(user_words=words, measured=measured, cited_external=False,
+                    confirmed=confirmed, person_only=person)
+        external = replace(own, cited_external=True)
         for store in stores:
-            assert len({_admitted(store, f) for f in facts}) == 1, (store, facts[0])
-        assert len({(f.words_hold, f.measured) for f in facts}) == 1
-        bases = [f.basis for f in facts]
-        if facts[0].words_hold:
-            assert bases == ["user"] * 3
-        elif cited:
-            assert bases == ["inferred", "external", "external"]
+            assert _admitted(store, own) == _admitted(store, external), (store, own)
+        assert (own.words_hold, own.measured) == (external.words_hold, external.measured)
+        if own.words_hold:
+            assert (own.basis, external.basis) == ("user", "user")
         else:
-            assert bases == ["measured" if measured else "inferred"] * 3
+            assert own.basis == ("measured" if measured else "inferred")
+            assert external.basis == "external"
 
 
 # 3 ── a cited corpus entry is asked about its own evidence
@@ -231,8 +233,9 @@ def _legacy(conn, cdf_env, cid, roots, *, basis="external", marked=True, cited=T
     text = path.read_text(encoding="utf-8").replace(
         before, f"{entry} <!-- cand:{cid}.unit -->\n{meta}\n{before}", 1)
     path.write_text(text, encoding="utf-8")
+    # an envelope of the earlier rule held its answer too; nothing reads it now
     envelope = {"root_ids": roots, "lineage_root_ids": roots, "strength": "inferred",
-                "read_external": True, "cited_external": cited}
+                "cited_external": cited}
     conn.execute("INSERT INTO ingestion_inbox(id,idem_key,source,source_ref,lane,payload,payload_schema,"
                  "content_hash,envelope,project_snapshot,created_at,source_v2,extraction_pass,unit_kind,"
                  "evidence_root_ids) VALUES (?,?,'S7','s','session','{}','v','h',?,'{}',"
@@ -517,14 +520,18 @@ def test_a_timeline_events_mark_follows_its_section_not_its_basis(migrated):
     assert timeline.read_text(encoding="utf-8") == before
 
 
-def test_the_daily_maintenance_runs_the_rederive_before_the_override_replay(cdf_env, monkeypatch):
-    from core.ingestion import basis_rederive, override_replay, worker
+def test_the_daily_maintenance_runs_the_rederive_before_the_override_replay(migrated, monkeypatch):
+    """Both run from the provenance backlog (after its verified backup), the re-derivation
+    first."""
+    from core.ingestion import basis_rederive, override_replay, provenance_backlog, worker
     from core.ingestion.api import connect_rw
     seen = []
-    monkeypatch.setattr(basis_rederive, "rederive", lambda conn, root, **kw: seen.append("rederive") or {})
+    monkeypatch.setattr(provenance_backlog, "backup_store", lambda **k: {"path": "b", "rows": 0, "snapshot": "s"})
+    monkeypatch.setattr(basis_rederive, "rederive", lambda conn, root, **kw: seen.append("rederive") or
+                        {"judged": 0, "lowered": 0, "kept": 0, "untold": 0, "files": {}})
     monkeypatch.setattr(override_replay, "replay", lambda conn, root, **kw: seen.append("replay") or [])
     w = worker.IngestionWorker.__new__(worker.IngestionWorker)
-    w.workspace_root = cdf_env["workspace"]
+    w.workspace_root = migrated["workspace"]
     conn = connect_rw()
     try:
         w._maintain(conn)
@@ -576,8 +583,7 @@ def _later_step(conn, env, kind, cid="cand-later"):
                "what": "The summary is no longer cut; the history was rebuilt.", "impact": "Rows whole.",
                "event_kind": "event", "evidence": ["event:input:x"], "scope": "project:P",
                "adds": entry.shown(), "overrides": [entry.shown()]}
-    envelope = {"root_ids": roots, "lineage_root_ids": roots, "strength": "inferred",
-                "read_external": True, "cited_external": True}
+    envelope = {"root_ids": roots, "lineage_root_ids": roots, "strength": "inferred"}
     conn.execute("INSERT INTO ingestion_inbox(id,idem_key,source,source_ref,lane,payload,payload_schema,"
                  "content_hash,envelope,project_snapshot,created_at,source_v2,extraction_pass,unit_kind,"
                  "evidence_root_ids,state) VALUES (?,?,'S7','sess-1','session',?,'v','h',?,?,"
@@ -864,11 +870,10 @@ def test_citing_an_own_work_entry_beside_the_persons_quote_still_asks_the_user_c
     unit = {"kind": "cognition", "type": "correction", "scope": "agent", "title": "Read state first",
             "what": "Read the current state before editing.", "applicability": "Before an edit.",
             "evidence": ["event:input:x"], "user_quote": "改之前先看当前状态"}
-    row = _row(unit, list(resolved.root_ids), strength=resolved.strength, cited_external=False)
+    row = _row(unit, list(resolved.root_ids), strength=resolved.strength)
     row["envelope"] = json.dumps({"root_ids": list(resolved.root_ids),
                                   "lineage_root_ids": list(resolved.lineage_root_ids),
-                                  "strength": resolved.strength, "read_external": False,
-                                  "cited_external": False})
+                                  "strength": resolved.strength})
     monkeypatch.setattr(pipeline_v2, "_user_texts", lambda unit, row: ["不对，改之前先看当前状态"])
     decision = pipeline_v2.run_unit_v2(row, cdf_env["workspace"])
     assert len(asked) == 1 and entry
