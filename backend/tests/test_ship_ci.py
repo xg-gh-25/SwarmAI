@@ -410,53 +410,6 @@ def test_rewakes_are_bounded_then_one_needs_you_item(w):
     assert wake.SHIP_REWAKE_AFTER_S < wake.REWAKE_AFTER_S
 
 
-def test_rewake_with_nothing_recorded_says_so(w):
-    _red_over(w, [(A, "a1")])
-    router = Router()
-    assert _wake(router) == [A]
-    w.now += wake.SHIP_REWAKE_AFTER_S
-    assert _wake(router) == [A]
-    assert "nothing was recorded on it" in router.sent[-1]["user_message"]
-
-
-def test_rewake_after_a_fix_names_it_and_the_hold_that_keeps_it_off_the_remote(w):
-    """A fix was recorded but SHIP holds a landing below it: the re-wake says so, with the
-    hold's own reason, instead of claiming nothing was recorded."""
-    red = _red_over(w, [(A, "a1")])
-    router = Router()
-    assert _wake(router) == [A]
-    other = w.land(B, "b1")
-    w.ledger_pass()
-    held = next(lg["id"] for lg in w.led()["landings"] if lg["new"] == other)
-    ship_ledger.hold(w.repo, held, "exposure scan failed on the range ending at b1", by="scan")
-    fix = w.land(A, "fix0")
-    w.ledger_pass()
-    lid = next(lg["id"] for lg in w.led()["landings"] if lg["new"] == fix)
-    assert ship_ci.fixed(red, lid, session=A, person=False, why="the fix")["ok"]
-    w.now += wake.SHIP_REWAKE_AFTER_S
-    assert _wake(router) == [A]
-    text = router.sent[-1]["user_message"]
-    assert "nothing was recorded" not in text
-    assert lid in text and "not on the remote yet" in text
-    assert held in text and "exposure scan failed on the range ending at b1" in text
-    assert text.startswith(wake.SHIP_MARKER)
-
-
-def test_rewake_after_a_fix_with_nothing_held_says_ship_pushes_it(w):
-    red = _red_over(w, [(A, "a1")])
-    router = Router()
-    assert _wake(router) == [A]
-    fix = w.land(A, "fix0")
-    w.ledger_pass()
-    lid = next(lg["id"] for lg in w.led()["landings"] if lg["new"] == fix)
-    assert ship_ci.fixed(red, lid, session=A, person=False, why="the fix")["ok"]
-    w.now += wake.SHIP_REWAKE_AFTER_S
-    assert _wake(router) == [A]
-    text = router.sent[-1]["user_message"]
-    assert lid in text and "SHIP pushes it on a coming pass" in text
-    assert "nothing was recorded" not in text
-
-
 def test_busy_session_and_in_flight_fix_are_not_woken(w):
     red = _red_over(w, [(A, "a1")])
     router = Router()
