@@ -62,7 +62,7 @@ def test_find_names_the_tab_session_else_a_started_one(hub):
     assert swarm_hub.find() is None                       # nothing at all yet
     router = FakeRouter("new-1")
     sent = asyncio.run(swarm_hub.send(router, "hello", client_id="c1", label="t"))
-    assert sent == {"session_id": "new-1", "queued": False, "started": True}
+    assert sent == {"session_id": "new-1", "queued": False, "started": True, "duplicate": False}
     assert router.calls[0]["session_id"] is None          # a new session was started
     hub["known"].add("new-1")
     assert swarm_hub.find() == "new-1" and swarm_hub.pending() == "new-1"
@@ -106,6 +106,50 @@ def test_send_never_steers(hub):
     [call] = router.calls
     assert call["steer"] is False and call["session_id"] == "tab-1"
     assert call["input_origin"] == "system" and call["client_id"] == "c"
+
+
+class DupRouter(FakeRouter):
+    """Answers every send as the router answers a client id it took before: the first
+    send's receipt, naming the session that send went to."""
+
+    async def run_conversation(self, **kwargs):
+        self.calls.append(kwargs)
+        yield {"type": "accepted", "duplicate": True, "sessionId": self.session_id, "queued": False}
+
+
+def test_a_duplicate_send_never_brings_back_a_session_the_tab_left(hub):
+    """With no hub now (the person pressed New session after the first send), the session
+    the duplicate names, which the tab showed and left, is not recorded as a hub again."""
+    hub["tabs"]("old-1")
+    hub["known"].add("old-1")
+    assert swarm_hub.find() == "old-1"                    # shown in the tab: recorded
+    hub["tabs"](None)                                     # New session
+    sent = asyncio.run(swarm_hub.send(DupRouter("old-1"), "x", client_id="c", label="t"))
+    assert sent["duplicate"] is True and sent["started"] is False
+    assert sent["session_id"] == "old-1"
+    assert swarm_hub.pending() is None and swarm_hub.owned() is None
+
+
+def test_a_duplicate_of_a_start_never_recorded_is_the_hub(hub):
+    """The first send started a session but was not taken in time, so nothing recorded it;
+    its retry (the same client id) is answered with that session, which is the hub now:
+    the tab adopts it and sees the message."""
+    hub["known"].add("orphan-1")
+    sent = asyncio.run(swarm_hub.send(DupRouter("orphan-1"), "x", client_id="c", label="t"))
+    assert sent["duplicate"] is True and sent["started"] is True
+    assert swarm_hub.pending() == "orphan-1"
+
+
+def test_target_names_where_a_send_goes(hub):
+    assert swarm_hub.target() == "new-after:"
+    asyncio.run(swarm_hub.send(FakeRouter("new-1"), "x", client_id="c", label="t"))
+    hub["known"].add("new-1")
+    assert swarm_hub.target() == "new-1"
+    assert swarm_hub.adopt("new-1")
+    hub["tabs"]("new-1")                                  # the tab shows it
+    assert swarm_hub.target() == "new-1"
+    hub["tabs"](None)                                     # then New session
+    assert swarm_hub.target() == "new-after:new-1"
 
 
 def test_a_send_not_taken_raises_and_records_nothing(hub):

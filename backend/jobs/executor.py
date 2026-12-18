@@ -1016,7 +1016,7 @@ def _handle_script(job: Job, state: SchedulerState) -> JobResult:
     # stack dump (code_intel_reindex uses faulthandler.dump_traceback_later).
     script_env["SWARM_JOB_TIMEOUT_S"] = str(timeout)
     try:
-        with _job_caller_key(script_env, job.id):
+        with _job_caller_key(script_env, job.id, script=True):
             result = process_group.run(
                 command,
                 shell=True,
@@ -1497,12 +1497,14 @@ def _bedrock_api_key() -> str | None:
 
 
 @contextlib.contextmanager
-def _job_caller_key(env: dict, job_id: str):
+def _job_caller_key(env: dict, job_id: str, *, script: bool = False):
     """``SWARM_CALLER_KEY`` = a fresh ``job:<id>`` key in *env* for one run of the job
     (``core/caller_identity.py``: SwarmAI's CLIs the job runs send it to the daemon), revoked
-    when the run's process has ended. Environment only, never the command line."""
+    when the run's process has ended. Environment only, never the command line. *script*:
+    a script job's run (``_handle_script``), the only job key that may hand work to the
+    Swarm Out session (``caller_identity.is_script_job``); an agent task's run is not one."""
     from core import caller_identity
-    key = caller_identity.issue_job(job_id)
+    key = caller_identity.issue_job(job_id, script=script)
     env[caller_identity.ENV] = key
     try:
         yield key

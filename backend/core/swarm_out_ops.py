@@ -24,8 +24,10 @@ by what it read must not make the person's decisions. An agent that reads the da
 memory or drives the UI is not defended on this machine.
 
 Callers: ``person`` (the desktop App) · ``owner_agent`` (the owner's agent, with its
-session's key) · ``internal:<name>`` (backend code; ``internal:host`` = the Host's daemon
-calling a Hive over the network). A non-owner channel agent is never a caller: its key is
+session's key) · ``job`` (a run of a scheduled script job, with its run's key:
+``core.caller_identity.is_script_job``; never an agent-task job or a managed service) ·
+``internal:<name>``
+(backend code; ``internal:host`` = the Host's daemon calling a Hive over the network). A non-owner channel agent is never a caller: its key is
 restricted and the middleware refuses it these prefixes (``middleware/caller_identity.py``).
 
 Public: ``Op``, ``ops``, ``WILDCARD_ROUTES``, ``match``, ``agent_limited_match``.
@@ -38,6 +40,7 @@ from functools import lru_cache
 
 PERSON = "person"
 OWNER = "owner_agent"
+JOB = "job"
 CONDUCTOR = "internal:conductor"
 HOST = "internal:host"
 
@@ -102,6 +105,13 @@ _STATIC: "tuple[Op, ...]" = (
     # their own
     _op("plan.write", "POST", f"{_SO}/plans", (OWNER,), "change"),
     _op("plan.view", "GET", f"{_SO}/plans", _PO, "read"),
+    # ── the Swarm Out session the backend sends to (core/swarm_hub) ──
+    # the session it started while the tab had none, and the tab's adoption of it
+    _op("hub.view", "GET", f"{_SO}/hub", _P, "read"),
+    _op("hub.adopt", "POST", f"{_SO}/hub/adopt", _P, "change"),
+    # a scheduled job hands work to that session (core/job_message): one system message,
+    # the job's text fenced as data; the session's agent dispatches it and owns those runs
+    _op("hub.job_message", "POST", f"{_SO}/hub/job-message", (PERSON, JOB), "change"),
     # ── the commands on a run (run-review §1.1): the person's, and the dispatching agent's
     # (design 2026-10-31-swarm-out-agent-owns-its-runs §2.1): every run was dispatched by
     # an agent, which answers for it. What an agent may not do with them (land person-only

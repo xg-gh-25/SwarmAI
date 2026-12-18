@@ -2,8 +2,8 @@
 
 The Swarm Out tab's session is the one conversation where Swarm dispatches and manages
 work (desktop ``pages/chat/swarmOut.ts``). The backend puts work into it by itself: a ToDo
-the person dispatched (core/todo_handoff) and Swarm's own Needs You items
-(core/attention_auto). This module is how the backend finds that session without the
+the person dispatched (core/todo_handoff), Swarm's own Needs You items
+(core/attention_auto) and the work a scheduled job hands in (core/job_message). This module is how the backend finds that session without the
 frontend naming it, and how it starts one when the tab has none.
 
 Which session (``find``):
@@ -36,7 +36,8 @@ State: ``HUB_FILE`` in the app data dir, ``{"session_id", "shown", "at"}``, writ
 here, under one lock.
 
 Public: ``SWARM_OUT_TAB_ID``, ``HUB_FILE``, ``ACCEPT_WAIT_S``, ``HubSendError``,
-``tab_session``, ``find``, ``pending``, ``adopt``, ``owned``, ``send_message``, ``send``.
+``tab_session``, ``find``, ``pending``, ``adopt``, ``owned``, ``target``, ``send_message``,
+``send``.
 """
 from __future__ import annotations
 
@@ -49,7 +50,7 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +193,23 @@ def owned() -> Optional[str]:
     return sid if sid and rec.get("shown") is not True else None
 
 
+def _find_with_target() -> "tuple[Optional[str], str]":
+    """``find()`` and the target key it stands for (``target``), from one read."""
+    sid = find()
+    if sid:
+        return sid, sid
+    return None, "new-after:" + (_session_id(_load().get("session_id")) or "")
+
+
+def target() -> str:
+    """Where a send would go now, as a key for a sender's idempotent client id: the Swarm
+    Out session (``find``), else ``new-after:<the session last recorded>``, which changes
+    with every session this module starts. The same text with the same target is one send;
+    after the tab's New session it is a new one. ``send`` takes a client id built from it
+    (``client_id`` as a callable), so the key and the destination come from one read."""
+    return _find_with_target()[1]
+
+
 async def send_message(router: Any, session_id: Optional[str], text: str, *,
                        client_id: str, label: str,
                        wait: Optional[float] = None) -> dict[str, Any]:
@@ -237,21 +255,36 @@ async def send_message(router: Any, session_id: Optional[str], text: str, *,
     return receipt
 
 
-async def send(router: Any, text: str, *, client_id: str, label: str) -> dict[str, Any]:
+async def send(router: Any, text: str, *, client_id: "str | Callable[[str], str]",
+               label: str) -> dict[str, Any]:
     """Send *text* to the Swarm Out session (``find``), starting one when there is none
     and recording it as the hub not yet shown. Returns ``{"session_id", "queued",
-    "started"}``; raises HubSendError as ``send_message`` does. The file and session-table
-    reads run in a worker thread, never on the event loop."""
-    sid = await asyncio.to_thread(find)
-    receipt = await send_message(router, sid, text, client_id=client_id, label=label)
+    "started", "duplicate"}``; raises HubSendError as ``send_message`` does. *client_id*
+    is the send's id, or a callable that builds it from the ``target`` of the same read
+    that picks the session. A *client_id*
+    the router took before (``duplicate``) is answered with the session that first send
+    went to. With no hub now, that session is recorded as the hub only when the record
+    does not name it already (the first send was not taken in time, so it was never
+    recorded); a session the record names is one the tab showed and left, never used
+    again. The file and session-table reads run in a worker thread, never on the event
+    loop."""
+    sid, where = await asyncio.to_thread(_find_with_target)
+    cid = client_id(where) if callable(client_id) else client_id
+    receipt = await send_message(router, sid, text, client_id=cid, label=label)
     got = _session_id(receipt.get("sessionId")) or sid
     if not got:
         raise HubSendError("the router took the message but named no session")
-    started = sid is None
-    if started:
-        def keep() -> None:
+    duplicate = receipt.get("duplicate") is True
+    started = False
+    if sid is None:
+        def keep() -> bool:
             with _lock:
+                if duplicate and _session_id(_load().get("session_id")) == got:
+                    return False
                 _save(_record(got, False))
-        await asyncio.to_thread(keep)
-        logger.info("swarm_hub: started the Swarm Out session %s", got[:8])
-    return {"session_id": got, "queued": receipt.get("queued") is True, "started": started}
+                return True
+        started = await asyncio.to_thread(keep)
+        if started:
+            logger.info("swarm_hub: started the Swarm Out session %s", got[:8])
+    return {"session_id": got, "queued": receipt.get("queued") is True, "started": started,
+            "duplicate": duplicate}

@@ -21,8 +21,9 @@ Caller kinds:
   ``restricted``: the middleware refuses it the owner's Swarm Out, Hive and AWS-account
   routes.
 - ``job:<id>`` — one key per job run, in the job's environment (``jobs/executor.py``),
-  revoked when the run ends; and ``job:service:<name>`` for each process of a managed
-  service (``core/service_manager.py``), revoked when that process ends.
+  revoked when the run ends (a run of a script job's key is marked ``script``: it runs the
+  person's own program, never a model); and ``job:service:<name>`` for each process of a
+  managed service (``core/service_manager.py``), revoked when that process ends.
 - ``hive`` — the Host's dispatch credential on a Hive (the Basic user HiveAuth verified,
   ``middleware/hive_auth.py``); a person's Hive web login is ``person``. On a Hive the Host
   speaks for the person (:func:`speaks_for_person`): it forwards only what its own
@@ -44,8 +45,8 @@ Import-light on purpose (stdlib only): SwarmAI's CLIs import :func:`client_heade
 Public: ``Caller``, ``HEADER``, ``ENV``, ``NONE``, ``SYSTEM``, ``HIVE``, ``PERSON``,
 ``registry``, ``start_person``, ``person_key``, ``agent_key``, ``rebind_agent``,
 ``revoke_agent``, ``issue_job``, ``revoke``, ``resolve``, ``client_headers``,
-``CallerRefused``, ``NotThePerson``, ``speaks_for_person``, ``require_person``, ``of_request``,
-``journal_actor``.
+``CallerRefused``, ``NotThePerson``, ``speaks_for_person``, ``is_script_job``,
+``require_person``, ``of_request``, ``journal_actor``.
 """
 from __future__ import annotations
 
@@ -82,11 +83,13 @@ _MAX_KEY_LEN = 256
 @dataclass(frozen=True)
 class Caller:
     """One caller: ``kind`` (one of :data:`KINDS`) and, for an agent or a job, its id.
-    ``restricted``: an agent of a non-owner channel session."""
+    ``restricted``: an agent of a non-owner channel session. ``script``: a run of a script
+    job (``issue_job(..., script=True)``), never an agent-task job or a service."""
 
     kind: str
     id: Optional[str] = None
     restricted: bool = False
+    script: bool = False
 
     @property
     def label(self) -> str:
@@ -198,10 +201,11 @@ class KeyRegistry:
             if key is not None:
                 self._drop(key)
 
-    def issue_job(self, job_id: str) -> str:
-        """A fresh key for one run of the job *job_id*; :meth:`revoke` it when the run ends."""
+    def issue_job(self, job_id: str, script: bool = False) -> str:
+        """A fresh key for one run of the job *job_id*; :meth:`revoke` it when the run ends.
+        *script*: the run of a script job (``jobs/executor._handle_script``)."""
         with self._lock:
-            return self._add(Caller("job", str(job_id)))
+            return self._add(Caller("job", str(job_id), script=bool(script)))
 
     def revoke(self, key: Optional[str]) -> None:
         if not key:
@@ -259,8 +263,8 @@ def revoke_agent(session_id: str) -> None:
     registry.revoke_agent(session_id)
 
 
-def issue_job(job_id: str) -> str:
-    return registry.issue_job(job_id)
+def issue_job(job_id: str, script: bool = False) -> str:
+    return registry.issue_job(job_id, script)
 
 
 def revoke(key: Optional[str]) -> None:
@@ -309,6 +313,16 @@ def speaks_for_person(caller: "Caller") -> bool:
     if caller.kind == "person":
         return True
     return caller.kind == "hive" and caller.id is None and _hive_mode()
+
+
+def is_script_job(caller: "Caller") -> bool:
+    """*caller* is one run of a scheduled script job: the ``job:<id>`` key
+    ``jobs/executor.py`` issues for that run, marked ``script`` when it is issued. Never an
+    agent-task job's run (a model reads text there), a managed service or the warmer, an
+    agent, the person, the system or none."""
+    if not isinstance(caller, Caller):
+        raise TypeError(f"a Caller is required, not {type(caller).__name__}")
+    return caller.kind == "job" and caller.script and bool(caller.id)
 
 
 def require_person(caller: "Caller", what: str) -> None:

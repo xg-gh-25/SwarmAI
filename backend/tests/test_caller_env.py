@@ -98,7 +98,8 @@ def test_job_run_gets_a_job_key_revoked_after(monkeypatch):
     job = SimpleNamespace(id="job-env-1", name="t", config={"command": "true", "output_mode": "none"},
                           safety=SimpleNamespace(timeout_seconds=30))
     executor._handle_script(job, SimpleNamespace())
-    assert seen["caller"] == Caller("job", "job-env-1")
+    # a script job's run: the one job key that may hand work to the Swarm Out session
+    assert seen["caller"] == Caller("job", "job-env-1", script=True)
     assert seen["key"] not in str(seen["cmd"])
     assert caller_identity.resolve(seen["key"]) is None  # revoked when the run ended
 

@@ -295,7 +295,20 @@ _CLI_ARGS = {
     "plan": ["show"],
     # one call for status; rerun, fixed and reverted are driven in test_ship_commands_call_only_owner_agent_ops
     "ship": ["status"],
+    # a scheduled job's command, not an agent's: test_job_message_is_a_jobs_call_not_an_agents
+    "job-message": ["--job", "j", "--text-file", __file__],
 }
+#: the CLI commands a scheduled job gives, never the owner agent
+_JOB_CLI = {"job-message"}
+
+
+def test_job_message_is_a_jobs_call_not_an_agents():
+    """``job-message`` calls the one op a job run and the person may call, and an agent
+    may not: the agent in the Swarm Out session dispatches the work, the job only hands it in."""
+    op = swarm_out_ops.match("POST", "/api/swarm-out/hub/job-message")
+    assert op.name == "hub.job_message"
+    assert op.callers == {PERSON, swarm_out_ops.JOB}
+    assert {o.name for o in swarm_out_ops.ops() if swarm_out_ops.JOB in o.callers} == {"hub.job_message"}
 
 
 def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
@@ -335,7 +348,7 @@ def test_cli_calls_only_owner_agent_ops(monkeypatch, tmp_path):
         return {"plans": []}
     monkeypatch.setattr(cli, "_json", plans_only)
     for name, args in _CLI_ARGS.items():
-        if name == "dispatch-many":
+        if name == "dispatch-many" or name in _JOB_CLI:
             continue
         fleet_status["now"] = "running" if name == "restart-hive" else "stopped"
         before = len(calls)
@@ -434,7 +447,6 @@ _CHILD_ARGS = {
     "plan": ["--file", "-"],
     "dispatch": ["W1"],
     "status": [],
-    "wait": [],
     "card": [_DID, "req1"],
     "answer": [_DID, "req1", "--pick", "A", "--why", "w"],
     "escalate": [_DID, "req1", "--why", "w"],

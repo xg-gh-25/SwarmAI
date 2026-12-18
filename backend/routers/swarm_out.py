@@ -4,7 +4,8 @@ Thin layer over ``core/swarm_out.py``. Every route refuses on a Hive (a Hive mus
 dispatch to other Hives or read their credentials, same rule as ``routers/hive.py``).
 Who acts is the caller credential's (``request.state.caller``): the person, or an agent
 whose session is the one in its key (``_session_of``); a session or a ``by`` in a body
-counts only from the person.
+counts only from the person. A scheduled job has one route here, ``/hub/job-message``:
+it hands work to the Swarm Out session, whose agent dispatches it (core/job_message).
 Errors the person can act on come back as 400 with the module's safe message; anything
 else is a generic 500 with no internal detail.
 """
@@ -17,7 +18,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
-from core import caller_identity, swarm_out, task_repos
+from core import caller_identity, job_message, swarm_out, task_repos
 from core.caller_policy import ops_guard
 
 logger = logging.getLogger(__name__)
@@ -751,6 +752,57 @@ async def hub_adopt(body: HubAdoptBody, request: Request) -> dict[str, Any]:
     if not await asyncio.to_thread(swarm_hub.adopt, body.session_id):
         raise HTTPException(status_code=409, detail="that is not the session waiting for the Swarm Out tab")
     return {"adopted": True, "session_id": body.session_id}
+
+
+class JobMessageBody(BaseModel):
+    """A scheduled job's work for the Swarm Out session (core/job_message): the job's name
+    (shown in the system's own line, so only letters, digits, spaces and ``. _ : / @ # -``)
+    and the work as text (fenced as data; comments are removed there, so text of nothing
+    else is refused)."""
+    job: str = Field(min_length=1, max_length=job_message.MAX_JOB_CHARS)
+    text: str = Field(min_length=1, max_length=job_message.MAX_TEXT_CHARS)
+
+    @model_validator(mode="after")
+    def _shape(self) -> "JobMessageBody":
+        self.job = self.job.strip()
+        if not job_message.valid_job_name(self.job):
+            raise ValueError("job: letters, digits, spaces and . _ : / @ # - only, starting "
+                             "with a letter or digit")
+        if not job_message.has_work(self.text):
+            raise ValueError("text: the work, not only white space or comments")
+        return self
+
+
+@router.post("/hub/job-message")
+async def hub_job_message(body: JobMessageBody, request: Request) -> dict[str, Any]:
+    """A scheduled script job hands work to the Swarm Out session (core/job_message): one
+    system message, the job's text inside the UNTRUSTED fence, sent now or queued behind a
+    busy turn; the same job and text to the same session again is the router's duplicate.
+    Only a run of a scheduled script job or the person (``ops_guard``, row
+    ``hub.job_message``). Returns ``{"ok", "status": "sent"|"queued"|"duplicate",
+    "session_id", "started"}`` (a duplicate adds ``note``: it was not delivered again); 429
+    past job_message.MAX_PER_HOUR messages of one job in an
+    hour; 503 when chat is not ready or the session did not take it (nothing recorded:
+    send it again)."""
+    _require_desktop()
+    from core import session_registry, swarm_hub
+    router_ = session_registry.session_router
+    if router_ is None:
+        raise HTTPException(status_code=503, detail="chat is not ready yet; send it again")
+    try:
+        sent = await job_message.send(router_, body.job, body.text,
+                                      caller_identity.of_request(request))
+    except job_message.TooMany as exc:
+        raise HTTPException(status_code=429, detail=f"{exc}; nothing was sent, try again later")
+    except swarm_hub.HubSendError as exc:
+        logger.warning("swarm_out: a job's work message was not taken (%s)", exc)
+        raise HTTPException(status_code=503, detail=(
+            "the Swarm Out session did not take the message; send it again (the same text "
+            "is the same message)"))
+    except Exception:
+        logger.exception("swarm_out: a job's work message failed")
+        raise HTTPException(status_code=500, detail="Swarm Out request failed")
+    return {"ok": True, **sent}
 
 
 @router.post("/runs/{dispatch_id}/card")

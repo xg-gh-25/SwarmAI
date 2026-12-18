@@ -8,8 +8,9 @@ Two checks, both read from lists that already exist (no route list of their own)
   ``core/swarm_out_ops`` (every route of those routers has a row:
   ``tests/test_swarm_out_ops.py``): a change only the person makes there needs the person
   (``caller_identity.require_person``), a route the Host calls on a Hive needs the Host
-  (caller ``hive``), a person's read refuses an agent's or a job's key, and the credentials
-  route needs any credential. It replaces the command-text matching of the same table that
+  (caller ``hive``), a person's read refuses an agent's or a job's key, a route a scheduled
+  script job calls needs that job's run or the person (``caller_identity.is_script_job``),
+  and the credentials route needs any credential. It replaces the command-text matching of the same table that
   ``core/run_owner_gate`` did.
 - ``refuse_job`` / ``refuse_job_path``: a job may not write through the daemon what its own
   sandbox may not write (``core/protected_paths``, the same deny list
@@ -43,6 +44,13 @@ def _decide(method: str, path: str, caller: Caller) -> None:
         # not the Host: middleware/hive_auth.login_caller_kind)
         if caller.kind != "hive":
             raise CallerRefused(f"{op.name} is the Host's call")
+        return
+    if ops.JOB in callers:
+        # handed in by a run of a scheduled script job (caller_identity.is_script_job) or
+        # the person; an agent, an agent-task job, a managed service, the system and none
+        # are refused, whatever the method
+        if not (caller_identity.speaks_for_person(caller) or caller_identity.is_script_job(caller)):
+            raise CallerRefused(f"{op.name} is a scheduled script job's or the person's call")
         return
     if ops.OWNER in callers:
         if ops.CREDENTIAL_PROCESS in callers and caller.kind == "none":

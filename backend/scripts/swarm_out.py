@@ -41,6 +41,13 @@ backend builds from the dispatch log (core/swarm_out_card).
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out update-hive --hive <name> [--version <v>]
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out start-hive --hive <name>
     "$SWARM_BACKEND_BIN" py -m scripts.swarm_out restart-hive --hive <name>
+    "$SWARM_BACKEND_BIN" py -m scripts.swarm_out job-message --job <name> --text-file <f|->
+
+``job-message`` is a scheduled script job's command, not an agent's: it hands the job's
+work, as text, to the Swarm Out session, whose agent dispatches it and owns those runs
+(core/job_message). It needs no session id (the job's own caller key says who sends it;
+the daemon refuses an agent and an agent-task job), and exits 1 unless the session has it
+(sent, queued, or duplicate: the same text reached that session before).
 
 The commands on a run are the dispatching agent's as well as the person's (design
 2026-10-31-swarm-out-agent-owns-its-runs §2.1): each says ``by: agent``, this session
@@ -801,6 +808,10 @@ def _parser() -> argparse.ArgumentParser:
         "a JSON list of tasks, or {\"title\", \"items\": [...]}: each with title, brief, brain, task or "
         "task_file, acceptance, execution, why, returns [, wp, after, hive, mode, needs_private, base, "
         "repos (a list of repository names, or \"A,B\")]"))
+    jm = sub.add_parser("job-message", help="from a scheduled job: hand work to the Swarm Out "
+                        "session, whose agent dispatches it (needs no session id)")
+    jm.add_argument("--job", required=True, help="the job's name, shown in the message")
+    jm.add_argument("--text-file", required=True, help="the work as text (- reads stdin)")
     sub.add_parser("runs")
     sub.add_parser("hives")
     sub.add_parser("elastic-standby", help="run one round of Elastic Workers' standby now "
@@ -1179,6 +1190,33 @@ def _restart_hive(args) -> int:
     return 1
 
 
+#: the job-message route answers once the router owns the message, within
+#: core/swarm_hub.ACCEPT_WAIT_S (20 s); this waits a little longer
+JOB_MESSAGE_TIMEOUT_S = 60
+
+
+def _job_message(args) -> int:
+    """``job-message``: a scheduled job hands work to the Swarm Out session (the daemon's
+    core/job_message). No session id: the job's own caller key says who sends it. Exits 0
+    only when the daemon answered that the session has it: sent, queued, or duplicate (the
+    same text reached that session before)."""
+    try:
+        if args.text_file == "-":
+            text = sys.stdin.read()
+        else:
+            with open(args.text_file, encoding="utf-8") as fh:
+                text = fh.read()
+    except (OSError, UnicodeDecodeError) as e:
+        return _refused(f"could not read --text-file: {type(e).__name__}")
+
+    def taken(out) -> int:
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        ok = isinstance(out, dict) and out.get("status") in ("sent", "queued", "duplicate")
+        return 0 if ok else 1
+    return _call("POST", "/hub/job-message", {"job": args.job, "text": text},
+                 timeout=JOB_MESSAGE_TIMEOUT_S, reply=taken)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     from core.knowledge_cli import RESTRICTED_ENV
@@ -1276,6 +1314,8 @@ def main(argv: list[str] | None = None) -> int:
                                            "brief": args.brief, "revision": args.revision,
                                            "session": session},
                      timeout=DISPATCH_TIMEOUT_S)
+    if args.cmd == "job-message":
+        return _job_message(args)
     if args.cmd == "hives":
         return _call("GET", "/hives")
     if args.cmd == "elastic-standby":
