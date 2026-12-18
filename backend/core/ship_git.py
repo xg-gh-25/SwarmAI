@@ -718,7 +718,7 @@ def _in_checkout(real: Path, args: "list[str]", *, index: Optional[Path] = None,
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     try:
-        r = subprocess.run(["git", "-C", str(real), "-c", "core.hooksPath=/dev/null",
+        r = subprocess.run(["git", "-C", str(real), "-c", "core.hooksPath=/dev/null",  # lifetime: one-shot git plumbing with hooks and fsmonitor off, bounded by its timeout
                             "-c", "core.fsmonitor=false", *args], capture_output=True,
                            timeout=GIT_TIMEOUT_S * 4, env=env, input=data,
                            stdin=None if data is not None else subprocess.DEVNULL)
