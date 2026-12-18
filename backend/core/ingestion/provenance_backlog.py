@@ -3,14 +3,20 @@ docs/design/2026-12-18-cdf-provenance-at-source.md §4).
 
 Until where a unit's evidence comes from was decided in one place (``cited_external``:
 third-party or of unknown origin, ``provenance.lineage_origin``), every tool result counted
-as external content, the session's own included. Three things recorded then are judged
-again here, each by its own module, each once:
+as external content, the session's own included; and until S4 recorded whose a bound
+repository's commit is (``commit_origin``), every such commit was of unknown origin, the
+person's and Swarm's own included. What was recorded then is judged again here, each step
+by its own module, each once per rule (``provenance.ORIGIN_RULE``):
 
-1. ``rederive`` (``basis_rederive``): an ``external`` basis of a unit that cites own work
+1. ``commit_origin`` (``commit_origin.backfill``): each bound repository's commit S4
+   registered before its origin was recorded gets its row, decided as at registration
+   (git read once per repository for its commits; a repository that cannot be read gets
+   none). It writes only that table, and runs before the steps that read it;
+2. ``rederive`` (``basis_rederive``): an ``external`` basis of a unit that cites own work
    only is lowered to ``inferred`` and its file mark re-rendered; nothing is raised;
-2. ``replay`` (``override_replay``): the override declarations refused for provenance
+3. ``replay`` (``override_replay``): the override declarations refused for provenance
    (``cited_external``, ``third_party``, ``origin_unknown``) are judged again;
-3. ``rehome`` (``rehome``): the lessons about the agent or the world that a project's DDD
+4. ``rehome`` (``rehome``): the lessons about the agent or the world that a project's DDD
    holds only because of the earlier rule move to the General Brain.
 
 ``run`` is called by the daily maintenance (``worker._maintain``, at the worker's start
@@ -25,15 +31,21 @@ too). Before anything is changed, once:
 
 Any failure there and nothing runs; it is tried again at the next maintenance. The moment
 the backup is taken is the backlog's cutoff: only units whose candidate arrived before it
-are judged (a unit that arrived since was judged by the one resolve). ``rehome`` waits
-until ``rederive`` is done (it moves only units whose basis is no longer ``external``). A
-step is done once a pass finds nothing left of its backlog (each module marks each unit it judges, so a pass
-never judges one twice; a pass judges a bounded number); a done step never runs again,
-and once all three are done ``run`` does nothing. The marks are the ``provenance_backlog``
-table's rows. An Elastic Workers microVM (a one-task copy of the workspace) runs none of it.
+are judged (a unit that arrived since was judged by the one resolve), and only commit roots
+registered before it are backfilled (S4 records the rest). ``rederive`` and ``replay``
+wait until ``commit_origin`` is done (they read the origins it records), and ``rehome``
+until ``rederive`` is (it moves only units whose basis is no longer ``external``). A step is done once a pass finds nothing left of its
+backlog (each module marks each unit it judges, so a pass never judges one twice; a pass
+judges a bounded number); a done step never runs again under the same rule, and once all
+are done ``run`` does nothing. The marks are the ``provenance_backlog`` table's rows, each
+with the rule it was done under: when the rule changes, the backup is taken again (a new
+cutoff) and every step runs again, each module judging once more only what the earlier
+rule could not tell. An Elastic Workers microVM (a one-task copy of the workspace) runs
+none of it.
 
 ``python -m core.ingestion.provenance_backlog --dry-run`` prints what each step would do
-and writes nothing (no backup either). Without ``--dry-run`` it runs one pass now.
+and writes nothing (no backup either); the steps after ``commit_origin`` read the origins it
+would record (``commit_origin.assumed``). Without ``--dry-run`` it runs one pass now.
 
 Public: ``run``, ``backup_store``, ``main``, ``STEPS``, ``ensure_table``.
 """
@@ -52,8 +64,12 @@ from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
-STEPS = ("rederive", "replay", "rehome")
+STEPS = ("commit_origin", "rederive", "replay", "rehome")
+#: the step each step waits for: what it reads is what that one writes
+_AFTER = {"rederive": "commit_origin", "replay": "commit_origin", "rehome": "rederive"}
 BACKUP = "backup"
+#: the dry run's backfill origins, handed to the steps after it (never stored)
+_ORIGINS = "_origins"
 EVENT = "provenance_backlog"
 TABLE_DDL = """
 CREATE TABLE IF NOT EXISTS provenance_backlog (
@@ -62,7 +78,8 @@ CREATE TABLE IF NOT EXISTS provenance_backlog (
   cutoff TEXT NOT NULL,
   runs INTEGER NOT NULL DEFAULT 0,
   detail TEXT,
-  at TEXT NOT NULL
+  at TEXT NOT NULL,
+  rule TEXT
 );
 """
 
@@ -73,6 +90,17 @@ class BackupFailed(RuntimeError):
 
 def ensure_table(conn: sqlite3.Connection) -> None:
     conn.executescript(TABLE_DDL)
+    if not _has_rule(conn):                 # a table made before marks recorded their rule
+        try:
+            conn.execute("ALTER TABLE provenance_backlog ADD COLUMN rule TEXT")
+            conn.commit()
+        except sqlite3.OperationalError:
+            if not _has_rule(conn):         # not another pass adding it at the same time
+                raise
+
+
+def _has_rule(conn: sqlite3.Connection) -> bool:
+    return any(r[1] == "rule" for r in conn.execute("PRAGMA table_info(provenance_backlog)"))
 
 
 def _now() -> str:
@@ -80,11 +108,28 @@ def _now() -> str:
 
 
 def _marks(conn: sqlite3.Connection) -> dict[str, dict]:
+    """{step: {state, cutoff, runs, detail, rule}}; ``rule`` None for a mark made before
+    marks recorded it (an earlier rule)."""
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provenance_backlog'"
                     ).fetchone() is None:
         return {}
-    return {str(r[0]): {"state": str(r[1]), "cutoff": str(r[2]), "runs": int(r[3])}
-            for r in conn.execute("SELECT step,state,cutoff,runs FROM provenance_backlog")}
+    rule = "rule" if _has_rule(conn) else "NULL"
+    out: dict[str, dict] = {}
+    for r in conn.execute(f"SELECT step,state,cutoff,runs,detail,{rule} FROM provenance_backlog"):
+        try:
+            detail = json.loads(r[4]) if r[4] else {}
+        except (TypeError, ValueError):
+            detail = {}
+        out[str(r[0])] = {"state": str(r[1]), "cutoff": str(r[2]), "runs": int(r[3]),
+                          "detail": detail if isinstance(detail, dict) else {}, "rule": r[5]}
+    return out
+
+
+def _done(marks: dict[str, dict], step: str) -> bool:
+    """Whether *step* (or the backup) is done under the rule in force."""
+    from .provenance import ORIGIN_RULE
+    mark = marks.get(step) or {}
+    return mark.get("state") == "done" and mark.get("rule") == ORIGIN_RULE
 
 
 def _tables(conn: sqlite3.Connection) -> list[str]:
@@ -180,6 +225,20 @@ def _step(name: str, conn: sqlite3.Connection, root: Path, *, dry_run: bool,
     """One pass of step *name*: (its summary, whether anything is left to do after it). A
     step is done only when nothing of its backlog is still due: a unit it could not judge
     now (a store that could not be read, a judgment that failed) keeps it running."""
+    if name == "commit_origin":
+        from .commit_origin import PER_PASS, backfill
+        from .provenance import ORIGIN_RULE
+        mark = _marks(conn).get(name) or {}
+        # where the pass before ended, under the rule in force: its cursor and the roots
+        # whose git call failed then (tried again)
+        detail = (mark.get("detail") or {}) if mark.get("rule") == ORIGIN_RULE else {}
+        result = backfill(conn, dry_run=dry_run, before=before, after=str(detail.get("after") or ""),
+                          limit=None if dry_run else PER_PASS,
+                          retry=detail.get("retry") if isinstance(detail.get("retry"), dict) else None)
+        summary = {k: result[k] for k in ("judged", "own", "unknown", "unread", "after", "retry")}
+        if dry_run:
+            summary[_ORIGINS] = result["origins"]     # read by the dry run's next steps
+        return summary, bool(result["judged"])
     if name == "rederive":
         from .basis_rederive import _migrated, rederive
         if not _migrated():
@@ -210,19 +269,29 @@ def run(conn: sqlite3.Connection, workspace_root: Path | str, *, dry_run: bool =
     ``done`` (nothing left, nothing run), ``skipped`` (an ephemeral copy), ``backup_failed``
     (with ``reason``), ``ran`` or ``dry_run``; ``steps``: per step run, its summary."""
     from core.store_backup import EPHEMERAL_CARRIER
+    from .commit_origin import assumed
+    from .provenance import ORIGIN_RULE
     root = Path(workspace_root)
     marks = _marks(conn)
-    if all(marks.get(s, {}).get("state") == "done" for s in STEPS):
+    if all(_done(marks, s) for s in STEPS):
         return {"state": "done", "steps": {}}
     if os.environ.get("SWARMAI_CARRIER") == EPHEMERAL_CARRIER:
         return {"state": "skipped", "steps": {}}
     if dry_run:
-        before = marks.get(BACKUP, {}).get("cutoff") or _now()
-        steps = {s: _step(s, conn, root, dry_run=True, before=before)[0] for s in STEPS
-                 if marks.get(s, {}).get("state") != "done"}
+        before = (marks[BACKUP]["cutoff"] if _done(marks, BACKUP) else None) or _now()
+        steps: dict[str, Any] = {}
+        origins: dict[str, str] = {}
+        for s in STEPS:
+            if _done(marks, s):
+                continue
+            with assumed(origins):              # what the backfill would record
+                steps[s] = _step(s, conn, root, dry_run=True, before=before)[0]
+            origins.update(steps[s].pop(_ORIGINS, {}))
         return {"state": "dry_run", "cutoff": before, "steps": steps}
     ensure_table(conn)
-    if BACKUP not in marks:
+    if not _done(marks, BACKUP):
+        # first, or a mark of an earlier rule: what this rule judges again is changed only
+        # after a backup of its own, its moment the new cutoff
         cutoff = _now()
         try:
             backup = backup_store()
@@ -233,8 +302,11 @@ def run(conn: sqlite3.Connection, workspace_root: Path | str, *, dry_run: bool =
                          (_now(), EVENT, json.dumps({"state": "backup_failed", "reason": str(exc)[:500]})))
             conn.commit()
             return {"state": "backup_failed", "reason": str(exc), "steps": {}}
-        conn.execute("INSERT INTO provenance_backlog(step,state,cutoff,runs,detail,at) "
-                     "VALUES (?,?,?,1,?,?)", (BACKUP, "done", cutoff, json.dumps(backup), _now()))
+        conn.execute("INSERT INTO provenance_backlog(step,state,cutoff,runs,detail,at,rule) "
+                     "VALUES (?,?,?,1,?,?,?) ON CONFLICT(step) DO UPDATE SET state=excluded.state,"
+                     "cutoff=excluded.cutoff,runs=runs+1,detail=excluded.detail,at=excluded.at,"
+                     "rule=excluded.rule",
+                     (BACKUP, "done", cutoff, json.dumps(backup), _now(), ORIGIN_RULE))
         conn.commit()
         logger.info("CDF provenance backlog: store backed up to %s, snapshot %s",
                     backup["path"], backup["snapshot"])
@@ -242,11 +314,13 @@ def run(conn: sqlite3.Connection, workspace_root: Path | str, *, dry_run: bool =
     before = marks[BACKUP]["cutoff"]
     steps: dict[str, Any] = {}
     for name in STEPS:
-        if marks.get(name, {}).get("state") == "done":
+        if _done(marks, name):
             continue
-        if name == "rehome" and _marks(conn).get("rederive", {}).get("state") != "done":
-            # re-homing reads the bases re-derivation lowers: it waits until that is done
-            steps[name] = {"waiting": "rederive"}
+        waits = _AFTER.get(name)
+        if waits and not _done(_marks(conn), waits):
+            # it reads what that step writes (the origins backfilled, the bases lowered):
+            # it waits until that is done
+            steps[name] = {"waiting": waits}
             continue
         try:
             summary, more = _step(name, conn, root, dry_run=False, before=before)
@@ -258,9 +332,10 @@ def run(conn: sqlite3.Connection, workspace_root: Path | str, *, dry_run: bool =
             continue
         steps[name] = summary
         conn.execute(
-            "INSERT INTO provenance_backlog(step,state,cutoff,runs,detail,at) VALUES (?,?,?,1,?,?) "
-            "ON CONFLICT(step) DO UPDATE SET state=excluded.state,runs=runs+1,detail=excluded.detail,"
-            "at=excluded.at", (name, "running" if more else "done", before, json.dumps(summary), _now()))
+            "INSERT INTO provenance_backlog(step,state,cutoff,runs,detail,at,rule) VALUES (?,?,?,1,?,?,?) "
+            "ON CONFLICT(step) DO UPDATE SET state=excluded.state,cutoff=excluded.cutoff,runs=runs+1,"
+            "detail=excluded.detail,at=excluded.at,rule=excluded.rule",
+            (name, "running" if more else "done", before, json.dumps(summary), _now(), ORIGIN_RULE))
         conn.execute("INSERT INTO ingestion_events(at,kind,detail) VALUES (?,?,?)",
                      (_now(), EVENT, json.dumps({"step": name, "done": not more, **summary},
                                                 sort_keys=True)))

@@ -112,7 +112,7 @@ def _kinds(env) -> dict[str, tuple[str, str]]:
             "tool_text", "run_1:repo/tool context", "ctx", "external"), "own"),
         "a run's finding": (api_v2.register_root("run_finding", "run_1:F-1", "finding", "external"), "own"),
         "a run's commit": (api_v2.register_root("commit", "run_1:abc", "abc", "external"), "own"),
-        "a bound repository's commit no run made": (api_v2.register_root(
+        "a bound repository's commit with no recorded origin": (api_v2.register_root(
             "commit", "repo:owner/repo:abc", "fix", "external"), "unknown"),
         "an outside file revision": (api_v2.register_root(
             "file_revision", "/inbox/doc.md#file", "doc", "external"), "unknown"),
@@ -719,7 +719,8 @@ def test_the_backlog_runs_once_after_a_verified_backup(backlog_env, monkeypatch)
     finally:
         check.close()
     assert passes[0]["state"] == "ran" and last == {"state": "done", "steps": {}}
-    assert marks == {"backup": "done", "rederive": "done", "replay": "done", "rehome": "done"}
+    assert marks == {"backup": "done", "commit_origin": "done", "rederive": "done", "replay": "done",
+                     "rehome": "done"}
     # only lowered: own work to inferred; third-party and the person's words untouched
     assert bases["cand-own.unit"] == "inferred"
     assert bases["cand-web.unit"] == "external" and bases["cand-user.unit"] == "user"

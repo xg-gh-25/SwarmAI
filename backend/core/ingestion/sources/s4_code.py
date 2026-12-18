@@ -7,7 +7,10 @@ or a Project Agent Hive run landed (``commit_coverage``: S7 reviews every sessio
 Hive run's lessons return through S6). What is left (a person's own commits, commits
 pulled from others) is extracted to the shared knowledge standard, with the note that
 the repository's own files are not restated (``extract_llm.SOURCE_NOTES``), and emitted
-as taint-preserving Cognition units through api_v2 only. It writes no events: the commit
+as taint-preserving Cognition units through api_v2 only. Each commit's root records, when
+it is registered, whether the person (the repository's ``user.email``) or Swarm (the
+product's attribution identity) made it (``commit_origin``): a unit citing such a commit
+cites own work; a teammate's commit stays of unknown origin. It writes no events: the commit
 history already records what landed, and the events of that work come from the session
 review (S7) and the run report (S3) that hold its context.
 """
@@ -17,7 +20,7 @@ import json
 import uuid
 from typing import Any, Iterable
 
-from core.ingestion import api_v2
+from core.ingestion import api_v2, commit_origin
 
 from . import commit_coverage, common
 from .extract_llm import EXTRACTOR_VERSION
@@ -111,15 +114,18 @@ def extract_commits(commits: Iterable[dict[str, Any]], *,
     out: list[Any] = []
     for batch in _batches(selected):
         batch_shas = [_commit_sha(row) for row in batch]
-        commit_root_ids: list[str] = []
+        registered: dict[str, dict[str, str]] = {}      # {repository: {sha: root id}}
         for row, sha in zip(batch, batch_shas):
             repository = _repository(row)
             if not repository:
                 raise ValueError(f"S4 commit {sha} is missing repository identity")
             record = str(row.get("record") or row.get("content") or "")
-            commit_root_ids.append(api_v2.register_root(
-                "commit", f"repo:{repository}:{sha}", record, "external"
-            ))
+            registered.setdefault(repository, {})[sha] = api_v2.register_root(
+                "commit", f"{commit_origin.PREFIX}{repository}:{sha}", record, "external")
+        # whose each commit is (the person's or Swarm's = own work), decided from git now,
+        # before any unit cites it: the read path never runs git (commit_origin)
+        for repository, roots in registered.items():
+            commit_origin.record(repository, roots)
         out += common.extract_and_enqueue(
             "S4", ",".join(batch_shas), json.dumps(batch, ensure_ascii=False, default=str),
             tuple(f"commit:{sha}" for sha in batch_shas),

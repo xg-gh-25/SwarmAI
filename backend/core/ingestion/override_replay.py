@@ -9,7 +9,10 @@ Two backlogs, judged the same way:
   ``third_party`` / ``origin_unknown``, which each reader then judged on its own. A unit
   written or found the same as an entry is judged once more by the one resolve; a unit the
   earlier replay judged is judged again once (``REPLAYED_KEY`` records the ``rule`` a
-  replay applied).
+  replay applied, ``provenance.ORIGIN_RULE``): one replayed before rules were recorded,
+  and one whose refusal under an earlier rule was ``origin_unknown`` (a bound
+  repository's commit the person or Swarm made was of unknown origin before
+  ``commit_origin``).
 - ``same_unchecked``: a cognition unit found the same as an existing entry (reinforced, or
   rejected ``already_exists``) returned before its declared overrides were checked, so they
   were dropped with nothing recorded (neither ``overrides`` nor ``override_refused``). The
@@ -74,6 +77,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .provenance import ORIGIN_RULE
+
 logger = logging.getLogger(__name__)
 
 LEGACY_REASON = "cited_external"
@@ -81,9 +86,11 @@ LEGACY_REASON = "cited_external"
 #: ``overrides.ORIGIN_REFUSALS``)
 PROVENANCE_REASONS = frozenset({LEGACY_REASON, "third_party", "origin_unknown"})
 PROVENANCE = "provenance"
-#: the rule a replay applied, recorded in ``REPLAYED_KEY``: a unit replayed by an earlier
-#: rule (no ``rule``) is judged once more for its provenance refusals
-RULE = "cited_origin"
+#: the rule a replay applied, recorded in ``REPLAYED_KEY`` (the one resolve's,
+#: ``provenance.ORIGIN_RULE``): a unit replayed before rules were recorded (no ``rule``) is
+#: judged once more for its provenance refusals; one replayed under an earlier rule, once
+#: more for a refusal whose origin that rule could not tell (``origin_unknown``)
+RULE = ORIGIN_RULE
 SAME_UNCHECKED = "same_unchecked"
 EVENT_UNCHECKED = "event_unchecked"
 REPLAYED_KEY = "override_replayed"
@@ -117,9 +124,16 @@ def _legacy(vector: dict) -> list[dict]:
 
 
 def _replayed_by_rule(vector: dict) -> bool:
-    """Whether a replay under the rule in force (``RULE``) already judged the unit."""
+    """Whether the unit's provenance refusals need no replay under the rule in force
+    (``RULE``): a replay under it judged them, or a replay under an earlier rule did and
+    left none whose origin could not be told (an answer the rule in force would give
+    the same: only what was of unknown origin can have become own work)."""
     done = vector.get(REPLAYED_KEY)
-    return isinstance(done, dict) and done.get("rule") == RULE
+    if not isinstance(done, dict) or not done.get("rule"):
+        return False
+    if done.get("rule") == RULE:
+        return True
+    return not any(r.get("reason") == "origin_unknown" for r in _legacy(vector))
 
 
 def unchecked_refs(payload: Any, vector: Any) -> list[str]:

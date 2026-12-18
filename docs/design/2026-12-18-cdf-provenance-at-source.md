@@ -41,11 +41,16 @@ cited_external := provenance.lineage_third_party(lineage) is not False
 即引用链里有明确的第三方内容，或有来源判断不了的根，才算 external。
 `lineage_third_party` 已经知道每种根的来源：会话账本的工具结果与消息种类
 （`session_inputs.input_origins`）、run 自己的发现/提交/文档、CDF 写的条目（递归看它自己的证据）、
-不明来源的仓库提交（unknown）、网页 / MCP / 同伴消息 / Hive lesson（第三方）。
+未记为本人或 Swarm 所作的绑定仓库提交（unknown，见下）、网页 / MCP / 同伴消息 / Hive lesson（第三方）。
 
 - `provenance.resolve` 用它算 `cited_external`，不再用 `"external" in all_trusts`。
 - `pipeline_v2._resolved` **每次都从 lineage 重算**，不读 envelope 里入队时存的旧值
   （否则已入队与延后的 unit 永远是旧判断）。
+- 绑定仓库的提交（S4 登记的 `repo:` 根）：作者邮箱等于该仓库登记时的 `git config user.email`，
+  或作者 / `Co-Authored-By` 是产品的署名身份（`SWARM_ATTRIBUTION`），算自己的工作；在登记时判定，
+  记在按根 id 的旁表 `commit_origin` 里（不改 `evidence_roots`），读时只查这张表、不跑 git；
+  其他人的提交与读不到的仓库仍为来源不明。已有的根由存量回填一次，早先规则判为来源不明而定稿的，
+  在新规则下再判一次（规则名 `provenance.ORIGIN_RULE`）。
 - 根的 `trust` 不动：它继续只决定**强度**（`measured` 要求引用链只有 user/measured），
   不改不可变的 `evidence_roots`，不迁移根，不碰重新登记的冲突。
 

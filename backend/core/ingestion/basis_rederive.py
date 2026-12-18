@@ -22,8 +22,12 @@ verified backup) runs ``rederive``, in two steps:
    are read and only ``inferred`` is written (a row that moved meanwhile is left as it is):
    ``user`` and ``measured`` are never touched, nothing is raised, and what the every-turn
    files admit is not read here at all. Each outcome is a ``basis_rederive`` row, the
-   store's once-only mark: a unit with a final row is never judged again. A pass judges at
-   most ``PER_PASS`` units, the rest the next pass.
+   store's once-only mark, carrying the rule it was judged by (``provenance.ORIGIN_RULE``):
+   a unit with a final row is never judged again, except one left ``external`` because its
+   origin could not be told under an earlier rule (no rule recorded, or another), which is
+   judged once more under the rule in force, its tries counted afresh (a bound
+   repository's commit the person or Swarm made was of unknown origin before
+   ``commit_origin``). A pass judges at most ``PER_PASS`` units, the rest the next pass.
 2. Render. The writer writes ``taint:external`` only when an entry is written, so a
    lowered entry keeps its mark until this step re-renders it from the store: in each
    file holding lowered entries not rendered yet, each such entry still recorded below
@@ -79,7 +83,8 @@ CREATE TABLE IF NOT EXISTS basis_rederive (
   final INTEGER NOT NULL,
   rendered TEXT,
   at TEXT NOT NULL,
-  render_tries INTEGER NOT NULL DEFAULT 0
+  render_tries INTEGER NOT NULL DEFAULT 0,
+  rule TEXT
 );
 """
 EVENT = "basis_rederived"
@@ -92,29 +97,50 @@ _REASONS = {False: "own_work", True: "third_party", None: "origin_unknown"}
 RENDERED, NO_MARK, NOT_FOUND, LEFT = "rendered", "no_mark", "not_found", "left"
 LEFT_CHECK = LEFT + ":check"      # the rewrite would change more than the marks: retried
 
+#: the reasons of an outcome that could not tell the origin: under an earlier rule
+#: (``provenance.ORIGIN_RULE``) such a final outcome is judged once more
+_UNTOLD = ("origin_unknown", "judge_failed")
 _SELECT = ("SELECT b.unit_id AS unit_id, i.*, {tries} AS rederive_tries "
            "FROM unit_basis b JOIN ingestion_units u ON u.unit_id = b.unit_id "
            "JOIN ingestion_inbox i ON i.id = u.candidate_id {join} "
-           "WHERE b.basis = 'external' {due} ORDER BY b.unit_id")
-_DUE = _SELECT.format(tries="r.tries", join="LEFT JOIN basis_rederive r ON r.unit_id = b.unit_id",
-                      due="AND (r.unit_id IS NULL OR r.final = 0)")
+           "WHERE b.basis = 'external' {due}{cutoff} ORDER BY b.unit_id")
+# due: never judged, not final, or final as untold under an earlier rule; the tries of an
+# outcome under an earlier rule start again (rule: the column, or NULL on a table made
+# before rules were recorded, read by a dry run)
+_DUE = _SELECT.format(
+    tries="CASE WHEN {rule} = ? THEN r.tries ELSE 0 END",
+    join="LEFT JOIN basis_rederive r ON r.unit_id = b.unit_id",
+    due="AND (r.unit_id IS NULL OR r.final = 0 OR (r.after = 'external' AND r.reason IN "
+        + "(" + ",".join(f"'{u}'" for u in _UNTOLD) + ") AND COALESCE({rule}, '') <> ?))",
+    cutoff="{cutoff}")
 # a dry run on a store without the table yet: nothing is judged yet
-_DUE_FIRST = _SELECT.format(tries="NULL", join="", due="")
+_DUE_FIRST = _SELECT.format(tries="NULL", join="", due="", cutoff="{cutoff}")
 
 
 def ensure_table(conn: sqlite3.Connection) -> None:
     conn.executescript(TABLE_DDL)
-    if not _has_render_tries(conn):         # a table made before renders were retried
-        try:
-            conn.execute("ALTER TABLE basis_rederive ADD COLUMN render_tries INTEGER NOT NULL DEFAULT 0")
-            conn.commit()
-        except sqlite3.OperationalError:
-            if not _has_render_tries(conn):     # not another pass adding it at the same time
-                raise
+    # a table made before renders were retried, or before outcomes recorded their rule
+    for ddl, present in (("render_tries INTEGER NOT NULL DEFAULT 0", _has_render_tries),
+                         ("rule TEXT", _has_rule)):
+        if not present(conn):
+            try:
+                conn.execute(f"ALTER TABLE basis_rederive ADD COLUMN {ddl}")
+                conn.commit()
+            except sqlite3.OperationalError:
+                if not present(conn):       # not another pass adding it at the same time
+                    raise
+
+
+def _has_column(conn: sqlite3.Connection, column: str) -> bool:
+    return any(r[1] == column for r in conn.execute("PRAGMA table_info(basis_rederive)"))
 
 
 def _has_render_tries(conn: sqlite3.Connection) -> bool:
-    return any(r[1] == "render_tries" for r in conn.execute("PRAGMA table_info(basis_rederive)"))
+    return _has_column(conn, "render_tries")
+
+
+def _has_rule(conn: sqlite3.Connection) -> bool:
+    return _has_column(conn, "rule")
 
 
 def _table(conn: sqlite3.Connection, name: str) -> bool:
@@ -145,14 +171,21 @@ def _origin(row: dict) -> bool | None:
 
 
 def _due(conn: sqlite3.Connection, limit: int | None, before: str | None = None) -> list[dict]:
-    sql = _DUE if _table(conn, "basis_rederive") else _DUE_FIRST
+    from .provenance import ORIGIN_RULE
+    # the backlog's cutoff: a unit that arrived since was judged by the one resolve
+    cutoff = " AND i.created_at < ?" if before else ""
+    params: list[Any] = []
+    if _table(conn, "basis_rederive"):
+        rule = "r.rule" if _has_rule(conn) else "NULL"
+        sql = _DUE.format(rule=rule, cutoff=cutoff)
+        params += [ORIGIN_RULE, ORIGIN_RULE]
+    else:
+        sql = _DUE_FIRST.format(cutoff=cutoff)
     if before:
-        # the backlog's cutoff: a unit that arrived since was judged by the one resolve
-        sql = sql.replace(" ORDER BY b.unit_id", " AND i.created_at < ? ORDER BY b.unit_id")
+        params.append(before)
     cur = conn.cursor()
     cur.row_factory = sqlite3.Row
-    rows = cur.execute(sql + ("" if limit is None else f" LIMIT {int(limit)}"),
-                       (before,) if before else ()).fetchall()
+    rows = cur.execute(sql + ("" if limit is None else f" LIMIT {int(limit)}"), params).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -192,7 +225,9 @@ def _lowered_decision(text: Any) -> str | None:
 
 
 def _record(conn: sqlite3.Connection, outcomes: list[dict]) -> int:
-    """Write *outcomes* in one transaction; how many units were lowered."""
+    """Write *outcomes* in one transaction, each marked with the rule it was judged by;
+    how many units were lowered."""
+    from .provenance import ORIGIN_RULE
     now = _now()
     lowered = 0
     conn.execute("BEGIN IMMEDIATE")
@@ -214,10 +249,12 @@ def _record(conn: sqlite3.Connection, outcomes: list[dict]) -> int:
                     conn.execute("UPDATE ingestion_units SET decision=? WHERE unit_id=?",
                                  (text, o["unit_id"]))
             conn.execute(
-                "INSERT INTO basis_rederive(unit_id,before,after,reason,tries,final,rendered,at) "
-                "VALUES(?,?,?,?,?,?,NULL,?) ON CONFLICT(unit_id) DO UPDATE SET after=excluded.after,"
-                "reason=excluded.reason,tries=excluded.tries,final=excluded.final,at=excluded.at",
-                (o["unit_id"], "external", after, o["reason"], o["tries"], int(o["final"]), now))
+                "INSERT INTO basis_rederive(unit_id,before,after,reason,tries,final,rendered,at,rule) "
+                "VALUES(?,?,?,?,?,?,NULL,?,?) ON CONFLICT(unit_id) DO UPDATE SET after=excluded.after,"
+                "reason=excluded.reason,tries=excluded.tries,final=excluded.final,at=excluded.at,"
+                "rule=excluded.rule",
+                (o["unit_id"], "external", after, o["reason"], o["tries"], int(o["final"]), now,
+                 ORIGIN_RULE))
         conn.execute("COMMIT")
     except BaseException:
         if conn.in_transaction:

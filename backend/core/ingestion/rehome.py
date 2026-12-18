@@ -33,7 +33,9 @@ the General Brain. ``rehome`` moves each one there:
    ``unit_rehomed`` {unit_id, from, to}.
 
 Each unit is moved at most once: a unit with a ``moved`` or ``left`` row is never judged
-again. ``provenance_backlog`` runs it from the daily maintenance after a verified backup;
+again, except one left for where its evidence came from (``cited_external``,
+``basis_external``) under an earlier rule than ``provenance.ORIGIN_RULE`` (each row records
+the rule it was judged by), which is judged once more under the rule in force. ``provenance_backlog`` runs it from the daily maintenance after a verified backup;
 ``python -m core.ingestion.rehome --dry-run`` prints the plan and writes nothing.
 
 Public: ``rehome``, ``remaining``, ``main``, ``ensure_table``, ``EVENT``, ``PER_PASS``.
@@ -58,13 +60,17 @@ CREATE TABLE IF NOT EXISTS unit_rehome (
   to_path TEXT,
   state TEXT NOT NULL CHECK (state IN ('writing','moved','left')),
   reason TEXT NOT NULL,
-  at TEXT NOT NULL
+  at TEXT NOT NULL,
+  rule TEXT
 );
 """
 EVENT = "unit_rehomed"
 ACTOR = "cdf:rehome"
 PER_PASS = 200
 MOVED_FROM = "#moved-from:"
+#: the reasons a unit was left where it is because of where its evidence came from: under
+#: an earlier rule (``provenance.ORIGIN_RULE``) such a unit is judged once more
+_ORIGIN_LEFT = ("cited_external", "basis_external")
 
 _SELECT = """
 SELECT u.unit_id AS unit_id, u.decision AS rehome_decision, u.destination AS rehome_destination,
@@ -78,7 +84,8 @@ WHERE u.state = 'written'
   AND CASE WHEN json_valid(u.destination) THEN json_extract(u.destination, '$.store') END = 'DDD'
   AND CASE WHEN json_valid(u.destination) THEN json_extract(u.destination, '$.rerouted_from') END
       IS NOT NULL
-  AND u.unit_id NOT IN (SELECT unit_id FROM unit_rehome)
+  AND u.unit_id NOT IN (SELECT unit_id FROM unit_rehome WHERE NOT (state = 'left'
+      AND reason IN (""" + ",".join(f"'{r}'" for r in _ORIGIN_LEFT) + """) AND COALESCE({rule}, '') <> ?))
   {cutoff}
 ORDER BY u.unit_id
 """
@@ -86,6 +93,17 @@ ORDER BY u.unit_id
 
 def ensure_table(conn: sqlite3.Connection) -> None:
     conn.executescript(TABLE_DDL)
+    if not _has_rule(conn):                 # a table made before rows recorded their rule
+        try:
+            conn.execute("ALTER TABLE unit_rehome ADD COLUMN rule TEXT")
+            conn.commit()
+        except sqlite3.OperationalError:
+            if not _has_rule(conn):         # not another pass adding it at the same time
+                raise
+
+
+def _has_rule(conn: sqlite3.Connection) -> bool:
+    return any(r[1] == "rule" for r in conn.execute("PRAGMA table_info(unit_rehome)"))
 
 
 def _table(conn: sqlite3.Connection, name: str) -> bool:
@@ -105,14 +123,24 @@ def _json(value: Any, default: Any) -> Any:
 
 
 def _rows(conn: sqlite3.Connection, before: str | None) -> list[dict]:
+    """The units due (module doc §1): never recorded, or left for where their evidence
+    came from (``_ORIGIN_LEFT``) under an earlier rule than ``provenance.ORIGIN_RULE``."""
+    from .provenance import ORIGIN_RULE
+    params: list[Any] = []
     if not _table(conn, "unit_rehome"):
-        sql = _SELECT.replace("  AND u.unit_id NOT IN (SELECT unit_id FROM unit_rehome)\n", "")
+        start = _SELECT.index("  AND u.unit_id NOT IN")
+        sql = _SELECT[:start] + _SELECT[_SELECT.index("  {cutoff}"):]
+        sql = sql.format(cutoff="AND i.created_at < ?" if before else "")
     else:
-        sql = _SELECT
-    sql = sql.format(cutoff="AND i.created_at < ?" if before else "")
+        # rule: the column, or NULL on a table made before rows recorded it (a dry run)
+        sql = _SELECT.format(rule="rule" if _has_rule(conn) else "NULL",
+                             cutoff="AND i.created_at < ?" if before else "")
+        params.append(ORIGIN_RULE)
+    if before:
+        params.append(before)
     cur = conn.cursor()
     cur.row_factory = sqlite3.Row
-    return [dict(r) for r in cur.execute(sql, (before,) if before else ())]
+    return [dict(r) for r in cur.execute(sql, params)]
 
 
 def _plan(row: dict, root: Path) -> dict:
@@ -172,16 +200,19 @@ def _plan(row: dict, root: Path) -> dict:
 
 
 def _record(conn: sqlite3.Connection, plan: dict, state: str, reason: str) -> None:
+    from .provenance import ORIGIN_RULE
     conn.execute(
-        "INSERT INTO unit_rehome(unit_id,from_path,from_anchor,to_path,state,reason,at) "
-        "VALUES(?,?,?,?,?,?,?) ON CONFLICT(unit_id) DO UPDATE SET state=excluded.state,"
-        "reason=excluded.reason,at=excluded.at",
-        (plan["unit_id"], plan["from"], plan.get("from_anchor"), plan.get("to"), state, reason, _now()))
+        "INSERT INTO unit_rehome(unit_id,from_path,from_anchor,to_path,state,reason,at,rule) "
+        "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(unit_id) DO UPDATE SET state=excluded.state,"
+        "reason=excluded.reason,at=excluded.at,rule=excluded.rule",
+        (plan["unit_id"], plan["from"], plan.get("from_anchor"), plan.get("to"), state, reason, _now(),
+         ORIGIN_RULE))
     conn.commit()
 
 
 def _write(conn: sqlite3.Connection, plan: dict, root: Path) -> bool:
     """Step 2: the unit written at its new home (True), or put back as it was (False)."""
+    from .provenance import ORIGIN_RULE
     from .writer import apply_unit
     unit_id = plan["unit_id"]
     op_id = f"ingestion:{unit_id}"
@@ -204,10 +235,13 @@ def _write(conn: sqlite3.Connection, plan: dict, root: Path) -> bool:
         if cur.rowcount != 1:
             conn.execute("ROLLBACK")
             return False
+        # a unit left under an earlier rule has its row: it becomes the move's
         conn.execute(
-            "INSERT INTO unit_rehome(unit_id,from_path,from_anchor,to_path,state,reason,at) "
-            "VALUES(?,?,?,?,'writing','written_at_home',?)",
-            (unit_id, plan["from"], plan["from_anchor"], plan["to"], _now()))
+            "INSERT INTO unit_rehome(unit_id,from_path,from_anchor,to_path,state,reason,at,rule) "
+            "VALUES(?,?,?,?,'writing','written_at_home',?,?) ON CONFLICT(unit_id) DO UPDATE SET "
+            "from_path=excluded.from_path,from_anchor=excluded.from_anchor,to_path=excluded.to_path,"
+            "state=excluded.state,reason=excluded.reason,at=excluded.at,rule=excluded.rule",
+            (unit_id, plan["from"], plan["from_anchor"], plan["to"], _now(), ORIGIN_RULE))
         conn.execute("COMMIT")
     except BaseException:
         if conn.in_transaction:

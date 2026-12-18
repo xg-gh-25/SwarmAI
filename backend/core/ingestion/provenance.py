@@ -264,9 +264,10 @@ _RUN_CONTEXT = ":repo/tool context"
 # the root kinds that are the person's or the work's own: the person's words and answers,
 # a measurement, an entry of the corpus (one registered with external trust is asked about
 # its own evidence: _entry_third_party), a run's finding or validation, a run's commit (a
-# bound repository's commit no run made cannot be told: S4 reads others' too), a metric
-# window, the dispatching agent's answer, a document the agent wrote (its trust and
-# parents are its sources'). Any other kind not named third-party below cannot be told.
+# bound repository's commit S4 registered is own work when the person or Swarm made it,
+# as recorded at its registration: commit_origin), a metric window, the dispatching
+# agent's answer, a document the agent wrote (its trust and parents are its sources').
+# Any other kind not named third-party below cannot be told.
 _OWN_ROOT_KINDS = frozenset({"user_message", "human_answer", "host_answer", "measured_field",
                              "corpus_unit", "run_finding", "run_validation", "commit",
                              "metric_window", "agent_document"})
@@ -289,8 +290,9 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None,
     search, an MCP tool, a Read under Attachments/ or Downloads/, an attached file). True
     when one is; False when every root is known and none is; None when the origin of a
     root cannot be told (an unknown root, a root kind not known to be own work such as an
-    outside file revision, an unreadable store, a legacy tool result whose tool call is
-    not in its transcript). A tool's trust (external) is not the question:
+    outside file revision, a bound repository's commit S4 registered that is not recorded
+    as made by the person or Swarm (``commit_origin``), an unreadable store, a legacy tool
+    result whose tool call is not in its transcript). A tool's trust (external) is not the question:
     every tool result is external, and most are the session's own work. A cited entry of
     the corpus (``corpus_unit``, registered without parents) registered with external
     trust is asked about its own evidence (``_entry_third_party``): citing a third-party
@@ -329,6 +331,12 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None,
 #: what ``lineage_origin`` answers: every root known to be own work, a root explicitly
 #: third-party, a root whose origin cannot be told
 CitedOrigin = Literal["own", "third_party", "unknown"]
+#: the rule ``lineage_origin`` answers by, recorded by what judges its backlog
+#: (``basis_rederive``, ``rehome``, ``override_replay``, ``provenance_backlog``): what an
+#: earlier rule could not tell is judged once more under this one. ``commit_origin``: a
+#: bound repository's commit the person or Swarm made is own work (before it, every such
+#: commit was of unknown origin).
+ORIGIN_RULE = "commit_origin"
 
 
 def lineage_origin(root_ids, *, conn: sqlite3.Connection | None = None,
@@ -428,12 +436,13 @@ def _lineage_third_party(conn: sqlite3.Connection, ids: list[str], depth: int,
     """``lineage_third_party`` over an open store (raises ``sqlite3.Error``)."""
     marks = ",".join("?" for _ in ids)
     rows = conn.execute(
-        f"SELECT root_kind, locator, trust FROM evidence_roots WHERE root_id IN ({marks})",
+        f"SELECT root_id, root_kind, locator, trust FROM evidence_roots WHERE root_id IN ({marks})",
         ids).fetchall()
     unknown = len(rows) != len(ids)      # a third-party root still answers True
     events: list[str] = []
     entries: list[str] = []
-    for kind, locator, trust in rows:
+    commits: list[str] = []
+    for root_id, kind, locator, trust in rows:
         locator = str(locator)
         if kind == "web_document":
             return True
@@ -446,9 +455,10 @@ def _lineage_third_party(conn: sqlite3.Connection, ids: list[str], depth: int,
                 entries.append(locator)  # asked about its own evidence below
             continue
         if kind == "commit" and locator.startswith("repo:"):
-            # a bound repository's commit that no session or run here made (S4: the
-            # person's own, or pulled from others): whose it is cannot be told
-            unknown = True
+            # a bound repository's commit S4 registered: own work when the person or Swarm
+            # made it, as recorded when it was registered (commit_origin), never read
+            # from git here; a teammate's, or one with no record, cannot be told
+            commits.append(str(root_id))
             continue
         if kind == "tool_text":
             if locator.startswith("run_") and locator.endswith(_RUN_CONTEXT):
@@ -472,6 +482,9 @@ def _lineage_third_party(conn: sqlite3.Connection, ids: list[str], depth: int,
         if answer is True:
             return True
         unknown = unknown or answer is None
+    if commits and not unknown:
+        from .commit_origin import own_roots
+        unknown = len(own_roots(conn, commits)) != len(set(commits))
     return None if unknown or any(origins.get(e) is None for e in events) else False
 
 
