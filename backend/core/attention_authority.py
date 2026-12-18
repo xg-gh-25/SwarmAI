@@ -387,6 +387,9 @@ _TEXT_EN = {
     "cred_why_aws": ("Background cognition calls Bedrock with your AWS sign-in (the Swarm AWS "
                      "account, or this computer's AWS profile or SSO), and no working AWS "
                      "credentials were found."),
+    "cred_title_region": "Bedrock refuses background cognition's calls from this region",
+    "cred_why_region": ("Background cognition calls Anthropic models on Bedrock, and Bedrock "
+                        "refused the calls for the country or region they come from."),
     "cred_detail": "{why} Failed: {failed}. {last}",
     "caller_session_summaries": "session summaries",
     "caller_session_scoring": "session scoring",
@@ -530,6 +533,8 @@ _TEXT_ZH = {
     "cred_title": "后台认知用的 Bedrock 凭证不能用了",
     "cred_why_key": "后台认知用你的 Bedrock API key 调用 Bedrock，Bedrock 没有接受它（缺失、过期或无效）。",
     "cred_why_aws": "后台认知用你的 AWS 登录（Swarm AWS 账号，或这台电脑的 AWS profile 或 SSO）调用 Bedrock，但没找到能用的 AWS 凭证。",
+    "cred_title_region": "Bedrock 拒绝了从当前地区发出的后台认知调用",
+    "cred_why_region": "后台认知调用 Bedrock 上的 Anthropic 模型，Bedrock 因调用来自的国家或地区不受支持而拒绝了它。",
     "cred_detail": "{why}失败的：{failed}。{last}",
     "caller_session_summaries": "会话摘要",
     "caller_session_scoring": "会话评分",
@@ -1570,6 +1575,19 @@ def _collect_ship() -> list[AttentionItem]:
 
 
 def _needs_account(conn: Any) -> str:
+    """The failure of background cognition only the person's sign-in can end, empty when
+    there is none: the extractor's recorded credentials failure (``_judge_credentials``),
+    or the session review that has not reached the model for about an hour for lack of
+    credentials or because Bedrock refuses its region (``status.review_blocked``: the
+    CLI's own words, which never carry the extractor's reason). Each clears by its own
+    proof that the model answers again."""
+    from core.ingestion.status import review_blocked
+    judge = _judge_credentials(conn)
+    blocked = review_blocked(conn)      # read every pass: it refreshes the sign-in hold
+    return judge or blocked
+
+
+def _judge_credentials(conn: Any) -> str:
     """The recorded credentials failure of background cognition when it is the latest
     word: the last finished extraction attempt failed with it, or, with no later
     success, a session job still carries it (``core.ingestion.llm.AWS_CREDENTIALS_REASON``).
@@ -1641,16 +1659,32 @@ def _credentials_item(cdf_failure: str, others: list[dict]) -> Optional[Attentio
     except Exception as exc:  # noqa: BLE001 - unknown mode: the AWS sign-in wording
         logger.warning("attention: Bedrock sign-in mode unknown (%s); AWS wording used", exc)
         via = "aws"
+    from core.ingestion.unreachable import account_blocked
+    last = cdf_failure or str(others[0].get("reason") or "")
+    # the region block is CDF's review's alone: another caller's record is always a
+    # credentials failure (core.background_credentials), so with one the item names both
+    region = account_blocked(cdf_failure) == "region"
+    title_key = "cred_title_region" if region and not others else "cred_title"
     if via == "bedrock_key":
         why_key = "cred_why_key"
+        place = "Settings → LLM Models"
         ask = ("Open Settings → LLM Models and enter a working Bedrock API key, so "
                "background cognition can run again.")
         tab = "ai-models"
     else:
         why_key = "cred_why_aws"
+        place = "Settings → Swarm AWS Account"
         ask = ("Open Settings → Swarm AWS Account and sign in again or connect an "
                "account, so background cognition can run again.")
         tab = "aws-account"
+    why_keys = [why_key]
+    if region:
+        region_ask = (f"Bedrock refused background cognition's calls for the country or region "
+                      f"they come from. Check the account and Region in {place}, or this "
+                      "computer's network or VPN, so the calls come from where Bedrock serves "
+                      "Anthropic models and background cognition can run again.")
+        why_keys = ["cred_why_region"] if not others else [why_key, "cred_why_region"]
+        ask = region_ask if not others else f"{ask} {region_ask}"
     what: list[str] = []          # caller label keys, or a caller's own name
     for name in (["cdf"] if cdf_failure else []) + [str(r.get("source") or "") for r in others]:
         label = _CALLER_LABELS.get(name) or (
@@ -1660,12 +1694,12 @@ def _credentials_item(cdf_failure: str, others: list[dict]) -> Optional[Attentio
 
     def failed_in(pick) -> str:
         return _one_line(pick("list_sep").join(pick(w) if w in _CALLER_KEYS else w for w in what), 200)
-    last = cdf_failure or str(others[0].get("reason") or "")
     summary = _one_line(last)
     return AttentionItem(
         id="ingestion:needs_account", source="ingestion", tier=TIER_REVIEW, brain=None,
-        title=_t("cred_title"), summary=summary,
-        detail=_one_line(_t("cred_detail", why=_t(why_key), failed=failed_in(_t), last=last), 400),
+        title=_t(title_key), summary=summary,
+        detail=_one_line(_t("cred_detail", why=" ".join(_t(k) for k in why_keys),
+                            failed=failed_in(_t), last=last), 400),
         dispatch={"message": _prompt(ask, [("Failed", failed_in(_en)), ("Last error", summary)]),
                   "context": {"kind": "aws_account", "settings_tab": tab}},
     )
@@ -1724,9 +1758,10 @@ def _collect_ingestion() -> list[AttentionItem]:
     its automatic run's record, ``core.attention_auto``, still applies). The event row
     and its unit are the item's state, in ``dispatch.context``. A model call
     of background cognition (CDF's, or another caller's recorded in
-    ``core.background_credentials``) that failed for lack of credentials is ONE item
-    (``_credentials_item``), and a poison of the same cause is not shown again as a
-    generic one."""
+    ``core.background_credentials``) that failed for lack of credentials, or a session
+    review the region block or missing credentials have kept from the model for about an
+    hour, is ONE item (``_credentials_item``), and a poison or a review-queue stall of the
+    same cause is not shown again as a generic one."""
     import json
     import sqlite3
     from contextlib import closing
@@ -1745,8 +1780,8 @@ def _collect_ingestion() -> list[AttentionItem]:
                 # names is the highest id of its kind, the one ``ingest resolve`` stops at
                 "SELECT id,at,kind,detail FROM ingestion_events WHERE resolved=0 ORDER BY id DESC"
             ).fetchall()
-            from core.ingestion.status import stalls
-            stalled = stalls(conn)
+            from core.ingestion.status import stall_causes
+            stalled = stall_causes(conn)
             account_failure = _needs_account(conn)
     except (OSError, sqlite3.Error):
         rows, stalled, account_failure = [], [], ""  # CDF's anomalies stay silent
@@ -1759,6 +1794,10 @@ def _collect_ingestion() -> list[AttentionItem]:
     credentials = _credentials_item(account_failure, _background_failures())
     if credentials is not None:
         items.append(credentials)
+    # the review queue stalled because the model refuses the person's sign-in or region is
+    # the credentials item's cause: Swarm's run would fail on the same blocked model
+    stalled = [line for line, cause in stalled
+               if not (cause == "account" and credentials is not None)]
     if stalled:
         # computed from the store, not an event: it clears by itself once CDF moves
         summary = _one_line("; ".join(stalled))

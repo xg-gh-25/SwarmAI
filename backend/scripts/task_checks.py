@@ -192,7 +192,9 @@ so this holds when task_checks runs alone in its process (as a command), and a c
 running ``main`` with other threads may still see a nested end (which still kills all). Run as a command on Linux,
 this process is a child subreaper (``PR_SET_CHILD_SUBREAPER``): a descendant whose parent
 ends is adopted here instead of by init, so it is still found, including what a finished
-check left in the background. Elsewhere (macOS, a developer machine, not a Hive) an
+check left in the background; one that ends while the check runs is collected within
+``REAP_EVERY_S`` (``_reap_adopted``), so it does not linger as a zombie that the check's
+own test of whether a process ended would still find. Elsewhere (macOS, a developer machine, not a Hive) an
 orphan in another group escapes once its parent has ended. A pid read from the process
 table can in principle be reused by an unrelated process before it is signalled (a
 grandchild reaped by its own parent); with Linux's pid space this is not guarded
@@ -452,6 +454,11 @@ HANDLED = (signal.SIGTERM, signal.SIGALRM, signal.SIGHUP, signal.SIGQUIT, signal
 #: uninterruptible sleep): a hang guard, each round is a few milliseconds
 END_ROUNDS = 50
 PR_SET_CHILD_SUBREAPER = 36
+#: how often a running check's adopted processes that ended are collected
+#: (``_reap_adopted``): a killed orphan is a zombie of this process until then
+REAP_EVERY_S = 0.5
+#: whether this process adopts a check's orphans (``_adopt_orphans`` succeeded)
+_adopting = False
 #: a hang guard on the process listing where it needs ps (it answers in milliseconds)
 PS_WAIT_S = 2
 
@@ -459,6 +466,7 @@ PS_WAIT_S = 2
 def _adopt_orphans() -> None:
     """On Linux, make this process a child subreaper, so a check's process whose parent
     ends is reparented here and still found by ``_tree``. Elsewhere a no-op."""
+    global _adopting
     if not sys.platform.startswith("linux"):
         return
     import ctypes
@@ -466,6 +474,7 @@ def _adopt_orphans() -> None:
         libc = ctypes.CDLL(None, use_errno=True)
         if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
             raise OSError(ctypes.get_errno(), "prctl(PR_SET_CHILD_SUBREAPER)")
+        _adopting = True
     except (OSError, AttributeError) as exc:
         print(f"task_checks: cannot adopt a check's orphans ({exc}); a process a check "
               "leaves in another group may outlive it", file=sys.stderr)
@@ -564,6 +573,47 @@ def _reap(pids) -> None:
             pass                                          # not a child here, or reaped
 
 
+def _reap_adopted(keep: int) -> None:
+    """Collect this process's children that ended while a check runs, except *keep* (the
+    check itself, whose exit ``Popen.wait`` reads) and ``_spare``: only when this process
+    adopts orphans (``_adopting``, run as a command), where every other child is one the
+    check left behind. Uncollected, a killed orphan stays a zombie that ``kill(pid, 0)``
+    still finds, so a check's own test that a process ended fails only here."""
+    # Safe only while nothing else in this process has a child it will wait for: run as
+    # a command, task_checks starts no threads and waits for every other subprocess
+    # before it returns, so during a check's wait every other child is the check's.
+    if not _adopting:
+        return
+    _reap([pid for pid, state in _own_children()
+           if state.startswith("Z") and pid != keep and pid not in _spare])
+
+
+def _own_children() -> list[tuple[int, str]]:
+    """(pid, state) of this process's direct children: from ``/proc/self/task/*/children``
+    (no scan of every process), else from the whole process table; empty when neither
+    can be read (the end collects them)."""
+    pids: set[int] = set()
+    try:
+        for task in Path("/proc/self/task").iterdir():
+            pids.update(int(p) for p in (task / "children").read_text().split())
+    except (OSError, ValueError):
+        me = os.getpid()
+        try:
+            return [(pid, state) for pid, parent, state in _table() if parent == me]
+        except OSError:
+            return []
+    out = []
+    for pid in pids:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue                                  # collected meanwhile
+        rest = stat[stat.rfind(")") + 2:].split()
+        if rest:
+            out.append((pid, rest[0]))
+    return out
+
+
 def _end_group(child: Optional[subprocess.Popen]) -> None:
     """End the check with everything it started: its own process group, and every
     descendant of this process, whatever group it moved to (module doc). Never this
@@ -616,7 +666,12 @@ def _run_one(command: str, cwd: Path, env: dict[str, str], log: Path) -> int:
                                   stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         child = _child
         try:
-            code = child.wait()
+            while True:
+                try:
+                    code = child.wait(timeout=REAP_EVERY_S)
+                    break
+                except subprocess.TimeoutExpired:
+                    _reap_adopted(child.pid)    # what the check left that ended, as it ends
         except BaseException:
             _end_group(child)               # an interrupt or error while waiting: no orphan
             raise

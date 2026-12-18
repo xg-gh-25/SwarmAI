@@ -410,7 +410,7 @@ def _ingestion(monkeypatch, events, *, stalled=(), account="", others=(), via="a
                          (i + 1, RECENT, kind, json.dumps(detail)))
         return conn
     monkeypatch.setattr(api, "connect_ro", connect)
-    monkeypatch.setattr(status, "stalls", lambda conn: list(stalled))
+    monkeypatch.setattr(status, "stall_causes", lambda conn: [(line, "") for line in stalled])
     monkeypatch.setattr(aa, "_needs_account", lambda conn: account)
     monkeypatch.setattr(aa, "_background_failures", lambda: list(others))
     monkeypatch.setattr(aws_account, "get_chat_via", lambda: via)

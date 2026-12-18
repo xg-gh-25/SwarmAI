@@ -56,19 +56,82 @@ class Admission:
     llm: bool
 
 
+# What holds CDF's work now, each with when the hold began and its kind ("memory" or
+# "credentials"): a lane memory pressure refuses (``ingestion_admission``, keyed by the
+# lane), the session review's CLI the spawn budget refuses ("review_cli"), the review a
+# definitive expired sign-in keeps from starting ("review_credentials", refreshed from
+# the readiness snapshot at every read: ``credentials_hold``). This process's
+# own record: the worker that holds the work and the Need-You collector that names it
+# (``status.stall_causes``, ``status.review_blocked``) share the backend process that
+# owns CDF. Written under _HOLDS_LOCK: the worker and the session-job thread both write.
+_HOLDS: dict[str, tuple[datetime, str]] = {}
+_HOLDS_LOCK = threading.Lock()
+
+
+def memory_holds() -> dict[str, datetime]:
+    """What memory pressure holds now (a lane, or ``review_cli``), with when each began."""
+    with _HOLDS_LOCK:
+        return {key: since for key, (since, kind) in _HOLDS.items() if kind == "memory"}
+
+
+_CREDENTIALS_HELD = "session review held: the model's credentials are unavailable (sign-in expired)"
+
+
+def credentials_hold(*, waiting: bool = True) -> datetime | None:
+    """Since when an expired sign-in has kept the session review from starting its CLI
+    (``run_session_job``), or None. Refreshed from the readiness snapshot at each read,
+    whether or not a review ran meanwhile (one held by memory never gets as far as the
+    check): ``expired`` starts it while a review is *waiting* (with none, nothing is
+    held yet), a positive ``valid`` ends it, and ``unknown`` (a blip, a stale sample)
+    leaves it as it was. A reader never ends it for an empty queue (the job thread may
+    note it meanwhile); ``status.review_blocked`` counts the hour from the later of
+    this start and the oldest waiting job's request instead."""
+    if waiting and _credentials_unavailable():
+        _note_hold("review_credentials", True, "credentials", _CREDENTIALS_HELD)
+    elif _auth_state() == "valid":
+        _note_hold("review_credentials", False, "credentials", _CREDENTIALS_HELD)
+    with _HOLDS_LOCK:
+        held = _HOLDS.get("review_credentials")
+    return held[0] if held is not None else None
+
+
 def ingestion_admission(lane: Lane) -> Admission:
     """Return the memory-pressure × lane admission decision.
 
     A streaming chat does not hold any lane: the CPU the two shared was a quadratic
     parse (fixed in ``units``), and waiting for every tab to stop starved CDF for the
     whole working day (2026-10-29-cdf-chat-coexistence.md). The session review's CLI
-    fork has its own check, the chat tabs' spawn budget (``run_session_job``)."""
+    fork has its own check, the chat tabs' spawn budget (``run_session_job``).
+
+    A hold is logged once when it begins and once when it ends (``memory_holds``), not
+    on every refused pass: a lane held for hours otherwise left no word of why."""
     from core.resource_monitor import resource_monitor
 
     pressure = resource_monitor.system_memory().pressure_level
-    if pressure in {"warning", "critical"} and lane != "immediate":
+    held = pressure in {"warning", "critical"} and lane != "immediate"
+    _note_hold(lane, held, "memory", f"{lane} lane held by memory pressure ({pressure})")
+    if held:
         return Admission(False, False)
     return Admission(True, True)
+
+
+def _note_hold(key: str, held: bool, kind: str, what: str) -> None:
+    """Record and log a change in the hold *key* (*what* says what holds it); nothing
+    when it did not change."""
+    now = _utcnow()
+    with _HOLDS_LOCK:
+        before = _HOLDS.get(key)
+        if held and before is None:
+            _HOLDS[key] = (now, kind)
+        elif not held and before is not None:
+            del _HOLDS[key]
+        else:
+            return
+    if held:
+        logger.warning("CDF %s: it waits until that ends", what)
+    else:
+        logger.info("CDF %s released after %d min held", key,
+                    int((now - before[0]).total_seconds() // 60))
 
 
 class WeightedLaneScheduler:
@@ -923,12 +986,18 @@ def _credentials_unavailable() -> bool:
     ``expired`` waits; ``unknown`` (a network blip, a stale snapshot, no sampler in this
     process) goes ahead, as the chat spawn does: an unreachable API server is then
     caught from the review's own error (``s2_jobs.model_unreachable``)."""
+    return _auth_state() == "expired"
+
+
+def _auth_state() -> str:
+    """The readiness sampler's sign-in state (``valid``, ``expired`` or ``unknown``);
+    ``unknown`` when the snapshot cannot be read."""
     try:
         from core.readiness_sampler import readiness_cache
-        return readiness_cache.snapshot().get("auth") == "expired"
+        return str(readiness_cache.snapshot().get("auth") or "unknown")
     except Exception:  # noqa: BLE001 - an unreadable signal never stops the review
         logger.debug("CDF review: readiness snapshot unavailable", exc_info=True)
-        return False
+        return "unknown"
 
 
 def run_session_job(conn: sqlite3.Connection, job: dict[str, Any], *,
@@ -939,10 +1008,19 @@ def run_session_job(conn: sqlite3.Connection, job: dict[str, Any], *,
     from . import s2_jobs
     from .sources import s7_review
     session_id = job["session_id"]
-    if runner is None and not _can_fork_review():
-        raise ReviewPostponed("not enough memory for the review's CLI")
-    if runner is None and _credentials_unavailable():
-        raise ReviewPostponed("the model's credentials are unavailable")
+    if runner is None:
+        # each wait is logged once when it begins and once when it ends (_note_hold), and
+        # named by the stall it causes (status.stall_causes, status.review_blocked)
+        fork = _can_fork_review()
+        _note_hold("review_cli", not fork, "memory",
+                   "session review held by memory pressure: not enough memory for its CLI")
+        if not fork:
+            raise ReviewPostponed("not enough memory for the review's CLI")
+        expired = _credentials_unavailable()
+        # a review that starts ends the hold, as the chat spawn goes ahead on ``unknown``
+        _note_hold("review_credentials", expired, "credentials", _CREDENTIALS_HELD)
+        if expired:
+            raise ReviewPostponed("the model's credentials are unavailable")
     # the project of the repo the session worked in (s2_jobs.request): the DDD searched
     # for related entries and the fallback project, never a declaration
     snapshot = {"session_project": job["project"]} if job.get("project") else None

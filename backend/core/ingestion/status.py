@@ -4,7 +4,10 @@
   queue and how long a due job has waited, extraction attempts, unit states, units and
   candidates that stopped moving, poisoned units by error class, unresolved events,
   today's writes, budgets and model calls (2026-10-29-cdf-post-launch.md §1).
-- ``stalls`` is the part of it that needs a person: it feeds the Need-You overlay.
+- ``stalls`` is the part of it that needs attention: it feeds the Need-You overlay
+  (``stall_causes`` with each line's known cause). ``review_blocked`` is the session
+  review's outage only the person can end (no credentials, the region block): it raises
+  their sign-in item, and the queue stall it causes is not handed to Swarm.
 - ``north_star`` answers the question the rest cannot: of the entries CDF wrote, how
   many were later read or cited. An entry nobody reads changes no judgment, however
   well it was judged (2026-10-29: the read side bounds CDF's value).
@@ -23,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 STUCK_AFTER = timedelta(hours=1)          # a unit or candidate that has not moved this long
 JOB_OVERDUE_AFTER = timedelta(hours=2)     # a due session job that has not been taken
+# a session-review outage only the person can end (no credentials, the region block)
+# reaches their sign-in item once it has lasted this long: a short one passes by itself
+REVIEW_BLOCKED_AFTER = timedelta(hours=1)
 NORTH_STAR_WINDOW = timedelta(days=14)     # how long after its write an entry counts as used
 _PER_TURN = (".context/MEMORY.md", ".context/EVOLUTION.md", ".context/STEERING.md",
              ".context/USER.md", ".context/TOOLS.md")
@@ -61,29 +67,88 @@ def _owner(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"pid": int(pid), "epoch": int(epoch), "alive": alive, "started_at": started}
 
 
+def review_blocked(conn: sqlite3.Connection, *, now: datetime | None = None) -> str:
+    """Why the session review has not reached the model for about an hour for a cause
+    only the person can end, empty otherwise. A review job must wait, and then either:
+
+    - its attempts since the newest S7 attempt that reached the model (a reply, ``ok``
+      or ``no_unit``, or a failure of the review itself: only the review's own attempts
+      count, other sources record attempts without calling the model) all failed to
+      reach it, the first of them with no credentials or the region block
+      (``unreachable.account_blocked``) at least ``REVIEW_BLOCKED_AFTER`` ago: its
+      newest such error. A network blip inside that run keeps it; a network failure
+      alone (ENOTFOUND) never starts it;
+    - or an expired sign-in has kept the review from starting its CLI that long
+      (``worker.credentials_hold``: no attempt is recorded then; the hold follows the
+      readiness snapshot at each read, so a sign-in that works again ends it even while
+      memory keeps the review from running)."""
+    from .unreachable import account_blocked, model_unreachable
+    from .worker import credentials_hold
+    # a job claimed by the review (running) waits too: the preflight notes its hold then
+    oldest = _rows(conn, "SELECT MIN(requested_at) FROM ingestion_s2_jobs "
+                         "WHERE state IN ('queued','running')")
+    waiting_since = _parse(oldest[0][0]) if oldest and oldest[0][0] else None
+    # read on every pass, a review waiting or not: the hold follows the sign-in only as
+    # often as it is read (it starts only while a review waits)
+    held = credentials_hold(waiting=waiting_since is not None)
+    if waiting_since is None:
+        return ""
+    current = _now(now)
+    replied = _rows(conn, "SELECT MAX(COALESCE(finished_at, started_at)) FROM extraction_attempts "
+                          "WHERE source='S7' AND status IN ('ok','no_unit')")
+    since = (replied[0][0] if replied else None) or ""
+    failures = _rows(conn, "SELECT COALESCE(finished_at, started_at), error FROM extraction_attempts "
+                           "WHERE source='S7' AND status='failed' AND COALESCE(finished_at, started_at)>? "
+                           "ORDER BY COALESCE(finished_at, started_at), rowid", (since,))
+    unreached: list[tuple[str, str]] = []      # the newest run of failures that never reached it
+    for at, error in reversed(failures):
+        if not model_unreachable(str(error or "")):
+            break                               # this one reached the model
+        unreached.append((at, str(error)))
+    blocked = [(at, error) for at, error in reversed(unreached) if account_blocked(error)]
+    first = _parse(blocked[0][0]) if blocked else None
+    if first is not None and current - first >= REVIEW_BLOCKED_AFTER:
+        return blocked[-1][1]
+    # a hold older than the reviews waiting now has kept them from starting only since
+    # they were requested (a re-requested job's request time is reset): each waits its hour
+    if held is not None and current - max(held, waiting_since) >= REVIEW_BLOCKED_AFTER:
+        # what ``held`` measures: when the sign-in was first read expired while a review waited
+        return ("the session review cannot start: the model's credentials are unavailable "
+                f"(the sign-in has read as expired since {held.strftime('%H:%M')} UTC)")
+    return ""
+
 def stalls(conn: sqlite3.Connection, *, now: datetime | None = None) -> list[str]:
     """What has stopped moving, one line each; empty when CDF is healthy."""
+    return [line for line, _cause in stall_causes(conn, now=now)]
+
+
+def stall_causes(conn: sqlite3.Connection, *, now: datetime | None = None) -> list[tuple[str, str]]:
+    """``stalls`` with the known cause of each line: ``"account"`` for the session-review
+    queue while ``review_blocked`` (the person's sign-in item says so; the line is not
+    Swarm's to fix), ``"memory"`` for it while memory pressure holds the session lane or
+    the review's CLI (``worker.memory_holds``, named in the line), ``""`` otherwise."""
     current = _now(now)
     before = (current - STUCK_AFTER).isoformat()
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     owner = _owner(conn)
     if owner["pid"] is None or owner["alive"] is False:
-        out.append("no live CDF owner: nothing is judged or written")
+        out.append(("no live CDF owner: nothing is judged or written", ""))
     stuck = _rows(conn, "SELECT state,COUNT(*) FROM ingestion_units WHERE state IN ('judged','writing') "
                         "AND updated_at<? GROUP BY state", (before,))
     for state, count in stuck:
-        out.append(f"{count} unit(s) {state} for over an hour")
+        out.append((f"{count} unit(s) {state} for over an hour", ""))
     candidates = _rows(conn, """SELECT COUNT(*) FROM ingestion_inbox i WHERE i.state='in_progress'
         AND COALESCE((SELECT MAX(u.updated_at) FROM ingestion_units u WHERE u.candidate_id=i.id),
                      i.created_at)<?""", (before,))
     if candidates and candidates[0][0]:
-        out.append(f"{candidates[0][0]} candidate(s) in progress for over an hour")
+        out.append((f"{candidates[0][0]} candidate(s) in progress for over an hour", ""))
     due = _rows(conn, "SELECT MIN(COALESCE(next_attempt_at, requested_at)) FROM ingestion_s2_jobs "
                       "WHERE state='queued' AND COALESCE(next_attempt_at, requested_at)<?",
                 ((current - JOB_OVERDUE_AFTER).isoformat(),))
     if due and due[0][0]:
         waited = current - (_parse(due[0][0]) or current)
-        out.append(f"a session job due {int(waited.total_seconds() // 60)} min ago has not started")
+        out.append(_review_queue(conn, current,
+                                 f"a session job due {int(waited.total_seconds() // 60)} min ago has not started"))
     else:
         # a job postponed again and again (no memory, no credentials, the model not
         # reachable) moves its next attempt each time, so it is never "due" for long:
@@ -94,13 +159,34 @@ def stalls(conn: sqlite3.Connection, *, now: datetime | None = None) -> list[str
                         ((current - MAX_WAIT - JOB_OVERDUE_AFTER).isoformat(),))
         if waiting and waiting[0][0]:
             waited = current - (_parse(waiting[0][0]) or current)
-            out.append(f"a session job requested {int(waited.total_seconds() // 3600)} h ago "
-                       "has not been reviewed")
+            out.append(_review_queue(conn, current,
+                                     f"a session job requested {int(waited.total_seconds() // 3600)} h ago "
+                                     "has not been reviewed"))
     running = _rows(conn, "SELECT COUNT(*) FROM ingestion_s2_jobs WHERE state='running' AND started_at<?",
                     (before,))
     if running and running[0][0]:
-        out.append(f"{running[0][0]} session job(s) running for over an hour")
+        out.append((f"{running[0][0]} session job(s) running for over an hour", ""))
     return out
+
+
+def _review_queue(conn: sqlite3.Connection, current: datetime, line: str) -> tuple[str, str]:
+    """A session-review queue stall *line* with its known cause named (``stall_causes``)."""
+    from .unreachable import account_blocked
+    from .worker import memory_holds
+    holds = memory_holds()
+    # the session lane's admission, or the spawn budget the review's CLI needs
+    held = min((t for t in (holds.get("session"), holds.get("review_cli")) if t is not None),
+               default=None)
+    memory = (f"held by memory pressure since {held.strftime('%H:%M')} UTC"
+              if held is not None else "")
+    error = review_blocked(conn, now=current)
+    if error:
+        why = ("Bedrock refuses the call for the region it comes from"
+               if account_blocked(error) == "region" else "the review cannot load AWS credentials")
+        return f"{line} ({why}{'; ' + memory if memory else ''})", "account"
+    if memory:
+        return f"{line} ({memory})", "memory"
+    return line, ""
 
 
 def north_star(conn: sqlite3.Connection, *, now: datetime | None = None,

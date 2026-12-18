@@ -19,6 +19,11 @@ counting it. Any other error is a failure of the work itself.
   region block, or a link whose text is the CLI's error result above. The SDK shapes are
   read through ``core.aws_account``: this module imports no AWS SDK itself
   (``tests/test_aws_account_integrity.py``).
+
+``account_blocked`` names, of the text forms, the two only the person can end (no
+credentials, the region block): the session review's outage of that kind reaches the
+person's sign-in item (``core.ingestion.status.review_blocked``); a network failure never
+does.
 """
 from __future__ import annotations
 
@@ -35,11 +40,14 @@ import re
 # "review failed: <subtype>: <what the CLI said>", recorded with its exception type in
 # front): what the model writes (a reply without structured output, raised as
 # "reply missing: ...") can never match, so a quoted error never postpones a job.
+# The two forms only the person can end are named groups (``account_blocked``): no
+# credentials, and the region block. A network failure (ENOTFOUND, a refused
+# connection) passes by itself or is the network's, not the person's account.
 _CLI_UNREACHABLE_RE = re.compile(
     r"(?:\w+: )?review failed: [^:\s]*: API Error:\s*"
-    r"(?:Could not load (?:AWS )?credentials|Can['’]t reach the API server"
+    r"(?:(?P<credentials>Could not load (?:AWS )?credentials)|Can['’]t reach the API server"
     r"|[^\n]{0,300}?\b(?:ENOTFOUND|ECONNREFUSED)\b"
-    r"|(?:\d{3} )?Access to Anthropic models is not allowed from unsupported countries)",
+    r"|(?P<region>(?:\d{3} )?Access to Anthropic models is not allowed from unsupported countries))",
     re.IGNORECASE)
 
 # The region block as the Bedrock API states it in a ClientError's message (Converse
@@ -86,3 +94,17 @@ def _exception_unreachable(exc: BaseException) -> bool:
     if message is not None and _REGION_BLOCK in message.lower():
         return True
     return _CLI_UNREACHABLE_RE.match(str(exc)) is not None
+
+
+def account_blocked(error: "str | None") -> str:
+    """Which of the unreachable forms only the person can end *error* is, as text (the
+    CLI's own error result the session review records, read as ``model_unreachable``
+    reads it): ``"credentials"`` (the CLI could not load AWS credentials), ``"region"``
+    (Bedrock refused the call for the country or region it comes from), or ``""`` for
+    any other error, a network failure (ENOTFOUND, a refused connection) included."""
+    if not error or not isinstance(error, str):
+        return ""
+    match = _CLI_UNREACHABLE_RE.match(error)
+    if match is None:
+        return ""
+    return "credentials" if match.group("credentials") else "region" if match.group("region") else ""
