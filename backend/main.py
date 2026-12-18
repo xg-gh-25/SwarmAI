@@ -1269,6 +1269,17 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.debug("governance audit baseline skipped", exc_info=True)
 
+    # SHIP's own git (core/ship_git): what its fetches and pushes carry from the person's
+    # own git config (their global one: credential helpers, SSH command, url rewrites; their
+    # system one: credential helpers) is read once, at start, never from a repository.
+    # Best-effort: a read of either that fails here (git did not answer, or a global config
+    # that is there could not be read) is tried again at the first fetch or push.
+    try:
+        from core.ship_git import prime as _ship_git_prime
+        await asyncio.to_thread(_ship_git_prime)
+    except Exception:
+        logger.debug("ship git config not read at start", exc_info=True)
+
     # Load dangerous command patterns (creates ~/.swarm-ai/dangerous_commands.json if missing)
     from core.security_hooks import load_dangerous_patterns
     dangerous_patterns = load_dangerous_patterns()

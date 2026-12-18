@@ -35,6 +35,15 @@ and its own install record:
 - **Verified in memory**: the daemon keeps the hash of each file it installed in its own
   memory (``intact``); a copy changed on the Hive, or installed before a restart, reports no
   digest (the Host sends it again) and SHIP reads no delivery from it (core/ship_policy).
+  Nor does it while the config names another toolkit directory than the one installed into
+  (``internal_toolkit_dir``: the profiles would be read from there, which nobody verified).
+  A delivery program is read again right before it starts (``verified_program``,
+  core/ship_engine), so a copy changed after the last check of the whole copy does not run
+  as the toolkit's. Known limit: the program is then started by its path, so a write that
+  lands between that read and the start (a race of milliseconds by something that can
+  write the version directory, which ``toolkit_rules`` deny to the Hive's sessions) is not
+  seen. Running a private copy of the verified bytes instead would close it, but breaks a
+  toolkit program that finds its own files next to itself.
 - **Install** (``install``, the Hive, ``PUT /api/hive/toolkit``): only on a Hive that is an
   SSH machine itself (core/hive_ssh_mode). Into ``<app data>/internal``, the default of
   ``core.internal_toolkit.toolkit_dir()``; a Hive whose config names another toolkit
@@ -56,7 +65,7 @@ only ``PATH``, ``HOME`` and ``LANG`` of the daemon's environment (core/build_wor
 it reaches the machine only through this sync, into the Hive's data directory.
 
 Public: ``MARKER``, ``ToolkitError``, ``collect``, ``digest``, ``pack``, ``unpack``,
-``install``, ``state``, ``sync``.
+``install``, ``state``, ``sync``, ``intact``, ``verified_program``.
 """
 from __future__ import annotations
 
@@ -349,9 +358,46 @@ def _intact(real: Path) -> bool:
 
 def intact() -> bool:
     """The toolkit SwarmAI installed here is the copy this daemon installed, byte for byte
-    (and installed since it started). False with none installed by sync."""
+    (and installed since it started), and it is the toolkit this daemon reads: the
+    directory delivery profiles come from (``core.internal_toolkit.toolkit_dir()``, the
+    config's ``internal_toolkit_dir``) is the one installed into (``_refusal`` is None). A
+    config naming another directory is a toolkit nobody verified, whatever the installed
+    copy holds. False with none installed by sync."""
+    if _refusal() is not None:
+        return False
     real = _ours(_target())
     return real is not None and _intact(real)
+
+
+def verified_program(program: str) -> bool:
+    """Whether *program*, the first word of a toolkit command line (core/code_host_profiles
+    resolves a toolkit-relative one to its absolute path), may run as the toolkit's now: one
+    inside the installed copy is a file of it (not a link) whose bytes, read now, hash as
+    installed; one inside another version of the store never; one outside the toolkit (an
+    absolute path elsewhere, a program on PATH) is not the toolkit's and is used as the
+    profile names it. Called right before a delivery command starts (core/ship_engine)."""
+    real = _ours(_target())
+    if real is None or _refusal() is not None or not isinstance(program, str) or not program:
+        return False
+    if not os.path.isabs(program):
+        return True
+    root = str(real).rstrip(os.sep) + os.sep
+    store = os.path.realpath(str(_store())).rstrip(os.sep) + os.sep
+    p = os.path.abspath(program)
+    link = os.path.abspath(str(_target())).rstrip(os.sep) + os.sep
+    if p.startswith(link):                 # through ``<app data>/internal``
+        p = root + p[len(link):]
+    if not p.startswith(root):
+        # elsewhere, and not leading into the toolkit through a link either
+        rp = os.path.realpath(p)
+        return not (rp.startswith(root) or rp.startswith(store) or p.startswith(store))
+    rel = p[len(root):].replace(os.sep, "/")
+    want = (_VERIFIED.get(str(real)) or {}).get(rel)
+    try:
+        return (want is not None and os.path.realpath(p) == p
+                and hashlib.sha256(Path(p).read_bytes()).hexdigest() == want)
+    except OSError:
+        return False
 
 
 def state() -> dict[str, Any]:

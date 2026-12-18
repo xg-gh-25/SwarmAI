@@ -1097,6 +1097,7 @@ def test_a_dispatch_to_a_machine_off_the_private_network_withdraws(monkeypatch):
             return 60.0
     monkeypatch.setattr(so, "_within", lambda deadline, what, t, fn: fn())
     off = {**_ssh(reaches_private=False), "name": "devbox"}
+    host_sync.note_sent("s1")              # the person's settings were sent to it once
     assert asyncio.run(so._sync_host(_D(), off)) is None and called == ["devbox"]
     # not dropped (the Hive refused, or the request did not end): nothing is placed there
     for _ in range(2):
@@ -1104,6 +1105,86 @@ def test_a_dispatch_to_a_machine_off_the_private_network_withdraws(monkeypatch):
             asyncio.run(so._sync_host(_D(), off))
     assert asyncio.run(so._sync_host(_D(), {"id": "i1", "name": "ec2-one", "carrier": "ec2"})) is None
     assert called == ["devbox"] * 3
+
+
+@pytest.mark.parametrize("holds", [None, "pending", "sent", "no record", "unreadable record"])
+def test_a_dispatch_off_the_private_network_withdraws_only_from_a_machine_that_may_hold_them(
+        monkeypatch, holds):
+    """A machine whose withdraw was done and that was sent nothing since holds nothing: the
+    dispatch goes on even though the Hive's DELETE fails now, and nothing is asked or
+    marked. Pending, sent a package since, named by no record (an older Host synced it)
+    or with a record that cannot be read, it may hold them: a failing DELETE still stops
+    the dispatch."""
+    import core.swarm_out as so
+    from core.carriers import registry
+    deletes: list = []
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def delete(self, path):
+            deletes.append(path)
+            raise httpx.ConnectError("the tunnel dropped")
+    monkeypatch.setattr(registry, "client_for", lambda inst, timeout: _Client())
+
+    class _D:
+        def left(self):
+            return 60.0
+    monkeypatch.setattr(so, "_within", lambda deadline, what, t, fn: fn())
+    off = {**_ssh(reaches_private=False), "name": "devbox"}
+    if holds != "no record":
+        host_sync._mark_withdrawn("s1", True)                 # its withdraw was done once
+    if holds == "pending":
+        host_sync._mark_withdraw("s1", True)
+    elif holds == "sent":
+        host_sync.note_sent("s1")
+    elif holds == "unreadable record":
+        (_data() / host_sync.WITHDRAWN).write_text("{not json")
+    if holds is None:
+        assert asyncio.run(so._sync_host(_D(), off)) is None
+        assert deletes == [] and host_sync._pending() == []
+    else:
+        with pytest.raises(so.SwarmOutError, match="may still hold the person's settings"):
+            asyncio.run(so._sync_host(_D(), off))
+        assert deletes == ["/api/hive/host-sync"] and host_sync._pending() == ["s1"]
+
+
+def test_a_package_sent_with_no_mcp_name_to_pin_still_counts_for_the_withdraw(tmp_path, monkeypatch):
+    from core.carriers import registry
+    host_ws = tmp_path / "host-ws"
+    host_ws.mkdir()
+    monkeypatch.setattr("core.project_registry.get_swarmws", lambda: host_ws)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={})            # no machine report: nothing pinned
+        return httpx.Response(200, json={"digest": request.headers["x-host-sync-digest"]})
+    monkeypatch.setattr(registry, "client_for", lambda inst, timeout=None: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://hive"))
+    host_sync._mark_withdrawn("s1", True)                  # dropped them once
+    assert not host_sync.may_hold(_ssh())
+    assert asyncio.run(host_sync.sync(_ssh()))["status"] == "synced"
+    assert host_sync.may_hold(_ssh())                      # it holds the person's settings now
+
+
+def test_only_a_withdraw_that_was_done_counts_a_machine_as_holding_nothing(monkeypatch):
+    """Fail closed: a machine no record names may hold the person's settings; the withdraw
+    the machine answered records it as holding nothing, until a package is sent again."""
+    from core.carriers import registry
+    inst = {"id": "s1", "name": "dev-box", "carrier": "ssh",
+            "carrier_config": json.dumps({**SSH_CFG, "reaches_private": False})}
+    assert host_sync.may_hold(inst)                        # never withdrawn: may hold them
+    monkeypatch.setattr(registry, "client_for", lambda i, timeout=None: httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})), base_url="http://hive"))
+    assert asyncio.run(host_sync._withdraw_from(inst)) is True
+    assert not host_sync.may_hold(inst)
+    host_sync.note_sent("s1")
+    assert host_sync.may_hold(inst)
+    assert not host_sync.may_hold({"name": None})
 
 
 def test_each_probe_round_retries_pending_withdraws(monkeypatch):
@@ -1141,6 +1222,9 @@ def _granted_clone(order_clone, tmp_path, monkeypatch, ship="auto"):
     ("remote", "set-url", "origin", "https://github.com/other/repo.git"),
     ("config", "remote.origin.pushurl", "https://elsewhere.example.test/x.git"),
     ("config", "url.https://elsewhere.example.test/.pushInsteadOf", "https://github.com/"),
+    # the same repository key (host and path), another scheme or port: not the recorded URL
+    ("remote", "set-url", "origin", "http://github.com/acme/lib.git"),
+    ("config", "remote.origin.pushurl", "https://github.com:8443/acme/lib.git"),
 ])
 def test_ship_on_the_hive_follows_the_work_orders_url_not_the_clones_config(order_clone, tmp_path, monkeypatch, change):
     from core import ship_policy
@@ -1232,6 +1316,66 @@ def test_the_toolkit_delivery_on_the_hive_comes_only_from_an_intact_copy(order_c
     else:
         # no profile delivers it: its plain push, as without a toolkit
         assert got is None and ship_policy.delivery(order_clone)["method"] == "push"
+
+
+def _installed_toolkit(order_clone, world, tmp_path, monkeypatch):  # noqa: F811
+    """The Host's toolkit installed on the private SSH Hive, its profile delivering the
+    order clone's repository (the clone granted)."""
+    monkeypatch.setattr("core.internal_toolkit._configured", lambda: "")
+    host_tk = tmp_path / "host-tk"
+    _toolkit(host_tk)
+    files = {}
+    for p in host_tk.rglob("*"):
+        rel = str(p.relative_to(host_tk))
+        if p.is_file() and not rel.startswith(".git"):
+            files[rel] = (p.read_bytes(), 0o755 if rel.startswith("bin/") else 0o644)
+    _granted_clone(order_clone, tmp_path, monkeypatch)
+    _order_url(world, order_clone, _EXAMPLE_URL)
+    ts.install(files, ts.digest(files))
+
+
+def test_a_toolkit_directory_the_config_names_elsewhere_delivers_nothing(order_clone, world,  # noqa: F811
+                                                                         tmp_path, monkeypatch):
+    from core import ship_policy
+    _installed_toolkit(order_clone, world, tmp_path, monkeypatch)
+    assert ts.intact() and ship_policy.toolkit_delivery(order_clone)["method"] == "command"
+    # the config now names another directory, holding a profile for the same host whose
+    # programs nobody verified: the installed copy is intact, but it is not what is read
+    other = tmp_path / "other-tk"
+    _toolkit(other)
+    monkeypatch.setattr("core.internal_toolkit._configured", lambda: str(other))
+    assert not ts.intact()
+    got = ship_policy.toolkit_delivery(order_clone)
+    assert got["method"] == "invalid" and "not the copy" in got["why"]
+
+
+def test_a_toolkit_program_is_read_again_right_before_it_runs(order_clone, world, tmp_path,  # noqa: F811
+                                                              monkeypatch):
+    import shlex
+    from core import ship_engine, ship_git, ship_ledger, ship_policy
+    from tests.test_hive_workspace import _g
+    _installed_toolkit(order_clone, world, tmp_path, monkeypatch)
+    deliv = ship_policy.toolkit_delivery(order_clone)
+    prog = shlex.split(deliv["deliver_command"])[0]
+    assert ts.verified_program(prog) and ship_engine._unverified_toolkit(deliv, prog) is None
+    assert ts.verified_program("/bin/sh") and ts.verified_program("git")   # not the toolkit's
+    # changed after the copy's own check passed (the moment before it starts)
+    monkeypatch.setattr(ts, "intact", lambda: True)
+    Path(prog).write_text("#!/bin/sh\necho planted\n")
+    assert not ts.verified_program(prog)
+    # and the delivery runs nothing: its deliver step stops before the program starts
+    base = _g(order_clone, "rev-parse", "HEAD").strip()
+    (order_clone / "w.txt").write_text("w\n")
+    _g(order_clone, "add", "-A")
+    _g(order_clone, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "work")
+    tip = _g(order_clone, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(ship_git, "fetch", lambda *a, **k: (0, ""))
+    monkeypatch.setattr(ship_ledger, "_remote_tip", lambda repo, branch: base)
+    ran: list = []
+    monkeypatch.setattr(ship_engine, "_run_command", lambda argv, *a, **k: (ran.append(argv), (b"", "x"))[1])
+    got = ship_engine._deliver(order_clone, "main", base, tip, deliv, _EXAMPLE_URL)
+    assert got["ok"] is False and got["step"] == "deliver" and "not the copy" in got["why"]
+    assert ran == []
 
 
 def test_a_tool_name_form_two_host_names_share_is_not_synced(tmp_path, monkeypatch):
@@ -1418,3 +1562,40 @@ def test_the_new_version_is_known_before_the_link_names_it(tmp_path, monkeypatch
     monkeypatch.setattr(host_sync.os, "replace", replace)
     _install(monkeypatch, tmp_path / "hive-data", tmp_path / "hive-ws", {})
     assert seen == [True] and host_sync.active()
+
+
+def test_a_withdraw_done_while_a_package_was_on_its_way_still_counts_it(tmp_path, monkeypatch):
+    """The machine left the private network and its withdraw was answered while the
+    package was being installed: the package landed anyway, so it may hold them."""
+    from core.carriers import registry
+    host_ws = tmp_path / "host-ws"
+    host_ws.mkdir()
+    monkeypatch.setattr("core.project_registry.get_swarmws", lambda: host_ws)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={})
+        host_sync._mark_withdrawn("s1", True)              # a withdraw ended meanwhile
+        return httpx.Response(200, json={"digest": request.headers["x-host-sync-digest"]})
+    monkeypatch.setattr(registry, "client_for", lambda inst, timeout=None: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://hive"))
+    assert asyncio.run(host_sync.sync(_ssh()))["status"] == "synced"
+    assert host_sync.may_hold(_ssh())
+
+
+def test_a_withdraw_done_while_a_package_was_on_its_way_counts_it_also_when_the_put_fails(
+        tmp_path, monkeypatch):
+    from core.carriers import registry
+    host_ws = tmp_path / "host-ws"
+    host_ws.mkdir()
+    monkeypatch.setattr("core.project_registry.get_swarmws", lambda: host_ws)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={})
+        host_sync._mark_withdrawn("s1", True)              # a withdraw ended meanwhile, and
+        raise httpx.ReadTimeout("the answer never came")   # the package may have landed
+    monkeypatch.setattr(registry, "client_for", lambda inst, timeout=None: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://hive"))
+    assert asyncio.run(host_sync.sync(_ssh()))["status"] == "skipped"
+    assert host_sync.may_hold(_ssh())

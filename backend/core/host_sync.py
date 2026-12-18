@@ -64,7 +64,10 @@ reader above behaves as before.
   answered, and until then it is marked pending (``WITHDRAWS``) and asked again by every
   probe round (``retry_withdraws``) and every dispatch to it, which places nothing there
   before it was done (core/swarm_out ``_sync_host``), so a machine taken off the private
-  network keeps nothing of the person's once it is reached.
+  network keeps nothing of the person's once it is reached. A dispatch asks only a machine
+  that may hold a copy (``may_hold``); one whose withdraw was done and that was sent
+  nothing since (``WITHDRAWN``, ``note_sent``) is dispatched to without the request. A
+  machine no record names, as one an older Host synced, may hold a copy: it is asked.
 - **Pinned MCP entries** (``PINS``, kept on the Host): the Hive reports a hash of each MCP
   entry of the machine's own config (``machine_entries``: command, arguments, environment,
   URL, core/mcp_alignment ``entry_digest``; hashes only). The Host pins, per Hive and name,
@@ -85,7 +88,7 @@ reader above behaves as before.
 
 Public: ``MARKER``, ``ROOT``, ``VERSIONS``, ``PINS``, ``HostSyncError``, ``collect``,
 ``unpack``, ``install``, ``withdraw``, ``state``, ``sync``, ``push_all``,
-``push_all_soon``, ``retry_withdraws``, ``WITHDRAWS``, ``CONFIG_NOTES``, ``pins_for``, ``drop_pins``, ``settings``, ``active``, ``skills_dir``,
+``push_all_soon``, ``retry_withdraws``, ``WITHDRAWS``, ``CONFIG_NOTES``, ``pins_for``, ``drop_pins``, ``note_sent``, ``may_hold``, ``WITHDRAWN``, ``settings``, ``active``, ``skills_dir``,
 ``mcp_names``, ``pinned``, ``machine_entries``, ``mcp_answers``, ``overrides``,
 ``ship_doc``, ``realign``.
 """
@@ -323,6 +326,54 @@ def pins_for(hive: str, names: "list[str]", reported: Any, add: bool = True) -> 
             store[hive] = new
             _write_host_pins(store)
     return {n: d for n, d in new.items() if d != ABSENT}
+
+
+#: the SSH machines whose withdraw was done and that were sent nothing since
+#: (``{"withdrawn": [hive key]}``), in the Host's data dir (``may_hold``)
+WITHDRAWN = "host-sync-withdrawn.json"
+
+
+def _withdrawn() -> "set[str]":
+    """The keys ``WITHDRAWN`` names; empty when the file is missing or cannot be read (so
+    every machine then counts as one that may hold the person's settings)."""
+    try:
+        raw = json.loads((_data_dir() / WITHDRAWN).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return set()
+    got = raw.get("withdrawn") if isinstance(raw, dict) else None
+    return {h for h in got if isinstance(h, str) and h} if isinstance(got, list) else set()
+
+
+def _mark_withdrawn(hive: str, done: bool) -> None:
+    from core.run_lock import atomic_write_json
+    with _PINS_LOCK:
+        now = _withdrawn()
+        new = (now | {hive}) if done else (now - {hive})
+        if new != now or not (_data_dir() / WITHDRAWN).is_file():
+            atomic_write_json(_data_dir() / WITHDRAWN, {"withdrawn": sorted(new)})
+
+
+def note_sent(hive: str) -> None:
+    """Record that Hive *hive* may hold the person's settings again (a package is being
+    installed there, or it reported it already had this one): it is no longer one whose
+    withdraw was done (``WITHDRAWN``). Called before the package is sent and again once the
+    request ended, whatever its outcome (it may have been installed even when the answer
+    never came), so a withdraw that ended while the package was on its way does not leave
+    the machine counted as holding nothing."""
+    if hive:
+        _mark_withdrawn(hive, False)
+
+
+def may_hold(inst: Any) -> bool:
+    """Whether the SSH machine Hive *inst* may hold the person's settings, so a dispatch to
+    it while it does not reach the private network must have them withdrawn first. Fails
+    closed: only a machine whose withdraw was done (``WITHDRAWN``, written by
+    ``_withdraw_from`` once the machine answered) and that is not pending again, and was
+    sent nothing since (``note_sent``), holds nothing. A machine no record names (synced
+    by an older Host, or the record cannot be read) may hold them. A record with no key:
+    False (nothing is ever sent to one, ``sync``)."""
+    hive = _hive_key(inst)
+    return bool(hive) and (hive in _pending() or hive not in _withdrawn())
 
 
 def drop_pins(hive: str) -> None:
@@ -845,6 +896,7 @@ async def _withdraw_from(inst: dict[str, Any]) -> bool:
         if done:
             await asyncio.to_thread(drop_pins, hive)
             await asyncio.to_thread(_mark_withdraw, hive, False)
+            await asyncio.to_thread(_mark_withdrawn, hive, True)
     except OSError as exc:
         logger.warning("host sync: the withdraw of Hive %s could not be recorded (%s)",
                        inst.get("name"), type(exc).__name__)
@@ -1059,11 +1111,19 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
             if len(data) > MAX_PACKAGE_BYTES:
                 return {"status": "skipped", "reason": "the person's settings and skills are larger than a Hive accepts"}
             if have.get("digest") == want:
+                await asyncio.to_thread(note_sent, _hive_key(inst))
                 return {"status": "up to date", "digest": want,
                         "mcp": _mcp_line(have.get("mcp"), have.get("mcp_config")),
                         **({"skills_left_home": left} if left else {})}
-            r = await client.put("/api/hive/host-sync", content=data,
-                                 headers={"X-Host-Sync-Digest": want, "Content-Type": "application/gzip"})
+            # recorded before it is sent: a request that ends midway may still have installed it
+            await asyncio.to_thread(note_sent, _hive_key(inst))
+            try:
+                r = await client.put("/api/hive/host-sync", content=data,
+                                     headers={"X-Host-Sync-Digest": want, "Content-Type": "application/gzip"})
+            finally:
+                # and again once it ended, however: a withdraw answered meanwhile must not
+                # leave a machine the package reached counted as holding nothing
+                await asyncio.to_thread(note_sent, _hive_key(inst))
             body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     except Exception as exc:  # noqa: BLE001 — a failed push never stops the dispatch
         return {"status": "skipped", "reason": f"the Hive did not answer ({type(exc).__name__})"}

@@ -4,8 +4,9 @@ core/ship_engine ``_reviewers``).
 
 Method: a temp toolkit (``<data dir>/internal``, conftest pins it there) holding one profile
 for the made-up host ``git.example.test`` and two small fake commands under its ``bin/``; a
-real checkout whose origin URL names that host and is rewritten by its own git config
-(``url.<bare>.insteadOf``) to a local bare repository, so fetches work; real landings, the
+real checkout whose origin URL names that host; SHIP's own git (core/ship_git, which never
+reads the checkout's config) is given ``url.<bare>.insteadOf`` on its command line by the
+fixture, so its fetches reach a local bare repository; real landings, the
 real policy file, ledger and pass. No test names a real code host or review tool.
 
 Questions answered:
@@ -124,7 +125,8 @@ def kit():
 @pytest.fixture()
 def repo(tmp_path, monkeypatch):
     """A checkout whose origin names git.example.test (rewritten to a local bare
-    repository by its own git config), bound to the Brain ``Widget`` with no reviewers."""
+    repository for SHIP's own git, core/ship_git, and for the test's own git by the
+    checkout's config), bound to the Brain ``Widget`` with no reviewers."""
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
     r = tmp_path / "work"
@@ -137,6 +139,8 @@ def repo(tmp_path, monkeypatch):
     _g(r, "branch", "-q", "--set-upstream-to=origin/main", "main")
     _g(r, "remote", "set-url", "origin", HOST_URL)
     _g(r, "config", f"url.{origin}.insteadOf", HOST_URL)
+    from core import ship_git
+    monkeypatch.setattr(ship_git, "_FIXED", (*ship_git._FIXED, f"url.{origin}.insteadOf={HOST_URL}"))
     r = r.resolve()
     _bind(r)
     monkeypatch.setattr(ship_engine, "SETTLE_S", 0)

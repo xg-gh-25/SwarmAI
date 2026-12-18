@@ -71,7 +71,9 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   delivery SHIP accepted: ``delivered`` on each landing, ``deliveries[branch]``),
   ``record_delivery_failure(repo, branch, failure)`` (one it stopped:
   ``pending_delivery[branch]``) — each
-  returns the written Ledger; ``count(repo, landing_id, kind,
+  returns the written Ledger; ``pin_url(repo, url) -> str|None`` (the URL SHIP fetches
+  from and pushes to for a grant given before the grant recorded one: the first pass's,
+  kept as ``url``); ``count(repo, landing_id, kind,
   add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
 - ``landings_in_range(ledger, last_green_sha, red_sha)``,
   ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``,
@@ -770,6 +772,22 @@ def record_push(repo: "str | Path", sha: str, at: Any, branch: Optional[str] = N
                 lg["pushes"].append(entry)
             _reached_origin(lg, f"pushed in {sha[:12]}")
         return led
+
+
+def pin_url(repo: "str | Path", url: Optional[str]) -> Optional[str]:
+    """The URL SHIP fetches from and pushes to for *repo* when the person's grant was given
+    before core/ship_policy recorded the origin with it: the one this ledger keeps
+    (``url``), else *url* (the checkout's origin as the first such pass read it), kept from
+    then on. None when neither is set. Only the daemon writes this file (core/protected_paths
+    ``ship_ledger_rule``); a grant given again records its own URL, which wins."""
+    with _update(_real(repo)) as led:
+        kept = led.get("url")
+        if isinstance(kept, str) and kept:
+            return kept
+        if isinstance(url, str) and url:
+            led["url"] = url
+            return url
+        return None
 
 
 def record_ci(repo: "str | Path", sha: str, runs: "list[dict]", state: str,

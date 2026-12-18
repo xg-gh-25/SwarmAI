@@ -707,6 +707,10 @@ class MemoryWatchdogPlugin:
     def pytest_runtest_setup(self, item):
         self._check_and_abort("pre-test", item.session)
 
+    # trylast: after pytest's own teardown has finalized the test's fixtures, so a test that
+    # patches the memory guard (tests/test_memory_guard.py simulates macOS pressure "warn")
+    # is never read as the machine's memory and does not abort the whole session
+    @pytest.hookimpl(trylast=True)
     def pytest_runtest_teardown(self, item):
         self._test_count += 1
         self._check_and_abort("post-test", item.session)

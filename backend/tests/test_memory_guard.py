@@ -77,3 +77,11 @@ def test_a_patched_module_never_reaches_the_sessions_guard(monkeypatch):
 
 def test_this_machine_reads_a_figure():
     assert mg.available_bytes() > 0
+
+
+def test_the_sessions_check_runs_after_a_tests_own_patches_are_undone():
+    # the watchdog reads the guard after pytest finalized the test's fixtures: a test that
+    # simulates a Mac under pressure (above) never aborts the session it runs in
+    from tests.conftest import MemoryWatchdogPlugin
+    impl = getattr(MemoryWatchdogPlugin.pytest_runtest_teardown, "pytest_impl", {})
+    assert impl.get("trylast") is True

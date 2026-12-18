@@ -298,10 +298,14 @@ def test_only_the_person_cancels_a_todo(client):
     b = client.post("/api/todos", json={"workspace_id": "swarmws", "title": "Old thing B",
                                         "source": "needs-you-test-b", "source_type": "manual"}).json()
     agent = {caller_identity.HEADER: caller_identity.agent_key("sess-needs-you")}
+    def status_of(todo_id):
+        # (there is no single-ToDo GET route: the list carries each ToDo's status)
+        rows = client.get("/api/todos", params={"workspace_id": "swarmws", "limit": 1000}).json()
+        return next(t["status"] for t in rows if t["id"] == todo_id)
     assert client.post(f"/api/todos/{b['id']}/mark-cancelled", headers=agent).status_code == 403
-    assert client.get(f"/api/todos/{b['id']}").json()["status"] == "pending"
+    assert status_of(b["id"]) == "pending"
     assert client.post(f"/api/todos/{b['id']}/mark-cancelled").status_code == 200
-    assert client.get(f"/api/todos/{b['id']}").json()["status"] == "cancelled"
+    assert status_of(b["id"]) == "cancelled"
 
 
 def test_the_stale_todo_item_is_swarms_and_names_each_todo(tmp_path, monkeypatch):

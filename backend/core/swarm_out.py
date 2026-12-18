@@ -1693,13 +1693,16 @@ async def _sync_host(deadline: "_Deadline", inst: dict[str, Any]) -> Optional[st
     machine that reaches the private network (core/host_sync ``sync``: MCP names, remembered
     answers, overrides, ship grants, user and plugin skills); what was done, with what the
     Hive's MCP alignment found, as one line, or None for a machine that does not take them.
-    Raises SwarmOutError for an SSH machine that does not reach the private network and did
-    not drop the person's settings it may hold (core/host_sync ``withdraw``): nothing is
-    placed on it until it did (the probe rounds ask it again)."""
+    Raises SwarmOutError for an SSH machine that does not reach the private network, may
+    hold the person's settings (core/host_sync ``may_hold``: its withdraw is pending, or the
+    Host holds pins for it) and did not drop them now (core/host_sync ``withdraw``): nothing
+    is placed on it until it did (the probe rounds ask it again). One that never received
+    them, or already dropped them, is not asked again: a dispatch to it never waits on, or
+    fails for, a request it does not need."""
     from core import host_sync
     from core.brain_sync_host import receives_internal
     if not receives_internal(inst):
-        if host_sync._ssh_record(inst):
+        if host_sync._ssh_record(inst) and await asyncio.to_thread(host_sync.may_hold, inst):
             # an SSH machine that does not reach the private network: drop what it may hold
             try:
                 got = await _within(deadline, f"withdrawing the person's settings from Hive {inst['name']}",

@@ -11,8 +11,20 @@ repository, and ``ship now`` runs one at once. A pass holds the ledger's per-rep
 release or other ledger write falls between what it decided and what it pushed. The
 floors, in the order a pass applies them (no model decides any of them):
 
-- **Floor 2, ancestry.** ``git fetch --no-tags origin refs/heads/<b>:refs/remotes/origin/<b>``
-  (no ``+``: a rewritten origin is refused by the fetch itself), only when a newer origin
+- **Where SHIP fetches from and pushes to** (core/ship_git, core/ship_policy ``ship_url``):
+  every fetch and push runs in SwarmAI's own git dir over the checkout's object store,
+  with SwarmAI's own git config (the person's credential helpers and SSH command carried
+  from their global config, read at daemon start; never the repository's config or hooks),
+  to the URL SHIP decided on and handed to git as the remote itself: on the Hive the work
+  order's recorded URL, on the desktop the origin read when the person granted. A
+  checkout whose origin is no longer exactly that URL, or a URL SHIP does not use (a token
+  in it), ships nothing (``settings_invalid``, why). So nothing that writes
+  ``<repo>/.git/config`` or its hooks (``core.sshCommand``, ``http.proxy``, ``pushurl``,
+  ``insteadOf``, ``receivepack``, ``core.hooksPath``, a ``pre-push`` hook) sends a push
+  elsewhere or runs inside it.
+- **Floor 2, ancestry.** ``git fetch --no-tags <url> refs/heads/<b>:refs/remotes/origin/<b>``
+  (``fetch_argv``; no ``+``: a rewritten origin is refused by the fetch itself; what it
+  fetched is then set as the checkout's ``refs/remotes/origin/<b>``), only when a newer origin
   could change what the pass decides or sends (``_seen_quiet``, after the ledger is
   refreshed): a landing of the branch is above the ``origin/<b>`` already on disk (floor
   4's rule, ``_above``; for a delivery by command, one not delivered yet), CI waits for a
@@ -162,10 +174,12 @@ floors, in the order a pass applies them (no model decides any of them):
   again right before the push, inside it: a pass that waited for the lock, fetched and
   scanned for minutes pushes nothing once the person turned the grant off. It covers only
   the checkout and branch it was given for, never a binding moved elsewhere.
-- **Floor 1, the push.** ``git push origin <sha>:refs/heads/<b>`` (``push_argv``: no
-  ``--force``, ``-f``, ``+``, ``--mirror``, ``--delete``), with the person's own git
-  config and hooks (no ``core.hooksPath`` override: the ``pre-push`` hook runs), then
-  ``ship_ledger.record_push``.
+- **Floor 1, the push.** ``git push <url> <sha>:refs/heads/<b>`` (``push_argv``: no
+  ``--force``, ``-f``, ``+``, ``--mirror``, ``--delete``) to the URL decided above, then
+  ``ship_ledger.record_push``. No hook runs: a repository's ``pre-push`` hook (or the
+  person's ``core.hooksPath``) is left out on purpose, as code that would run inside
+  SHIP's push outside every session gate; the repository's CI still checks what was
+  pushed, and the scans and the line above ran before it.
 - **Delivery by command** (``_deliver``), in place of floor 1 for a repository the person
   set to ``delivery: command``, or whose origin matches a code host profile of the person's
   internal toolkit that declares a ``delivery`` and that the person set no delivery for
@@ -244,7 +258,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Iterator, Optional
 
-from core import caller_identity, ship_ledger, ship_policy
+from core import caller_identity, ship_git, ship_ledger, ship_policy
 from core.caller_identity import Caller
 
 logger = logging.getLogger(__name__)
@@ -252,7 +266,7 @@ logger = logging.getLogger(__name__)
 #: a landing younger than this is not shipped by the automatic pass (its owner may hold it)
 SETTLE_S = 60
 FETCH_TIMEOUT_S = 120
-PUSH_TIMEOUT_S = 300          # the person's pre-push hook runs inside it
+PUSH_TIMEOUT_S = 300
 CLONE_TIMEOUT_S = 300
 SCAN_TIMEOUT_S = 900
 REBASE_TIMEOUT_S = 300
@@ -289,8 +303,10 @@ def granted(repo: "str | Path", branch: Optional[str] = None) -> bool:
 # ── git ─────────────────────────────────────────────────────────────────────
 
 def _env() -> dict:
-    """The person's own environment for fetch and push (their git config, credential
-    helper and hooks apply), without what would point git elsewhere or inject config."""
+    """The person's own environment for the local git SHIP runs in the checkout (a scan
+    tree's clone, a delivery's rebase worktree) and for their deliver and readback
+    commands, without what would point git elsewhere or inject config. Never for a fetch or
+    a push: those run with SwarmAI's own git (core/ship_git)."""
     env = {k: v for k, v in os.environ.items()
            if k not in _DROP_ENV and not k.startswith("GIT_CONFIG")}
     env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C")
@@ -313,25 +329,35 @@ def _run(repo: Path, args: "list[str]", timeout: float, *, cwd: Optional[str] = 
     return p.returncode, (p.stderr or b"").decode("utf-8", "replace")
 
 
-def push_argv(sha: str, branch: str) -> "list[str]":
-    """The one push SHIP makes: ``push origin <sha>:refs/heads/<branch>``. Never a force,
-    a ``+`` refspec, a delete or a mirror: anything that could produce one is refused."""
+def _url_word(url: str) -> str:
+    """*url* as the remote word of a fetch or push: one SHIP uses (core/ship_git
+    ``usable_url``: never an option, a transport helper or a URL with a token)."""
+    got = ship_git.usable_url(url)
+    if got is None or got.startswith("-"):
+        raise ShipError("a SHIP fetch or push names a URL SHIP uses")
+    return got
+
+
+def push_argv(sha: str, branch: str, url: str) -> "list[str]":
+    """The one push SHIP makes: ``push <url> <sha>:refs/heads/<branch>``, *url* the one SHIP
+    decided on (core/ship_policy ``ship_url``), never a remote name. Never a force, a ``+``
+    refspec, a delete or a mirror: anything that could produce one is refused."""
     if not isinstance(sha, str) or not _SHA.fullmatch(sha):
         raise ShipError("a push names a full commit sha")
     ship_ledger._check_branch(branch)
-    argv = ["push", "origin", f"{sha}:refs/heads/{branch}"]
+    argv = ["push", _url_word(url), f"{sha}:refs/heads/{branch}"]
     if any(t.startswith("+") or t in _FORCING or t.startswith("--force") for t in argv):
         raise ShipError("a SHIP push is never forced")
     return argv
 
 
-def fetch_argv(branch: str) -> "list[str]":
-    """Floor 2's fetch, when ``_seen_quiet`` finds a newer origin could matter: origin's
-    branch into its tracking ref, no ``+`` (a rewritten origin makes the fetch fail, which
-    the pass records as diverged)."""
+def fetch_argv(branch: str, url: str) -> "list[str]":
+    """Floor 2's fetch, when ``_seen_quiet`` finds a newer origin could matter: the
+    branch at *url* (the one SHIP decided on) into its tracking ref, no ``+`` (a rewritten
+    origin makes the fetch fail, which the pass records as diverged)."""
     ship_ledger._check_branch(branch)
     return ["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-            "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"]
+            _url_word(url), f"refs/heads/{branch}:refs/remotes/origin/{branch}"]
 
 
 def _local_tip(repo: Path, branch: str) -> Optional[str]:
@@ -1170,14 +1196,21 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         facts.update(outcome="no_branch", why=f"there is no local branch {branch}")
         return _done(real, branch, facts)
     facts["local"] = local
+    # where every fetch and push of this pass goes: decided once, never the checkout's
+    # remote as its config would resolve it (core/ship_git)
+    url, url_why = ship_policy.ship_url(real)
+    if url is None:
+        facts.update(outcome="settings_invalid", why=url_why)
+        return _done(real, branch, facts)
     # floor 2 starts with a network fetch, which takes seconds to minutes on some code
     # hosts. It runs only when the refs on disk show something a newer origin could
     # change (_seen_quiet); the ledger is refreshed first, so a new landing is in it.
     # Without it every check below runs on origin/<branch> as last fetched
     seen = _seen_quiet(real, branch, local, ship_ledger.refresh(real, branch), by_command)
     if seen is None:
-        # what origin holds now (bounded); the checkout itself is never written
-        rc, err = _run(real, fetch_argv(branch), FETCH_TIMEOUT_S)
+        # what origin holds now (bounded); only the checkout's tracking ref is written
+        rc, err = ship_git.fetch(real, branch, fetch_argv(branch, ship_git.rewritten(url, False)),
+                                 FETCH_TIMEOUT_S)
         ship_ledger.refresh(real, branch)
         if rc != 0:
             if "couldn't find remote ref" in err:
@@ -1188,7 +1221,7 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
                              "fetch was refused as not a fast-forward",
                              diverged=_diverged(real, branch, None, local))
             else:
-                facts.update(outcome="fetch_failed", why=f"git fetch origin {branch} "
+                facts.update(outcome="fetch_failed", why=f"git fetch {_clean(url, 200)} {branch} "
                              + ("timed out" if rc is None else f"exited {rc}"))
             return _done(real, branch, facts)
         origin = ship_ledger._remote_tip(real, branch)
@@ -1321,13 +1354,13 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         if line and not carries_fix(prefix):
             facts["why"] = f"the line is red on {line[0][:12]} and its fix is above the scan failure"
             return finish("red")
-    # floor 1: the push, never forced, with the person's own config and hooks
+    # floor 1: the push, never forced, to the URL decided above with SwarmAI's own git
     sha = prefix[-1]["new"]
     facts["attempted"] = sha
     last = (led.get("ship") or {}).get(branch) or {}
     if by_command:
         return _command_delivery(real, branch, facts, finish, prefix, origin, sha, deliv,
-                                 explicit)
+                                 explicit, url)
     if (not explicit and last.get("outcome") == "push_failed" and last.get("origin") == origin
             and last.get("attempted") == sha):
         facts["why"] = (f"the push of {sha[:12]} onto {origin[:12]} failed before and nothing "
@@ -1344,11 +1377,17 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     if ship_policy.delivery(real)["method"] != "push":
         facts.update(attempted=None, why=_CHANGED_WHY)
         return finish("delivery_changed")
-    rc, _err = _run(real, push_argv(sha, branch), PUSH_TIMEOUT_S)
+    # and where it goes: the person may have granted again for another origin meanwhile
+    if ship_policy.ship_url(real) != (url, None):
+        facts.update(attempted=None, why=_URL_CHANGED_WHY)
+        return finish("settings_invalid")
+    rc, _err = ship_git.run(real, push_argv(sha, branch, ship_git.rewritten(url, True)),
+                            PUSH_TIMEOUT_S)
     if rc != 0:
-        facts["why"] = "git push " + ("timed out" if rc is None else
-                                      f"exited {rc} (a pre-push hook refused it, or origin moved)")
+        facts["why"] = f"git push to {_clean(url, 200)} " + (
+            "timed out" if rc is None else f"exited {rc} (origin moved, or it refused the push)")
         return finish("push_failed")
+    ship_git.pushed(real, branch, sha)
     ship_ledger.record_push(real, sha, int(now), branch)
     facts["pushed"] = sha
     return finish("pushed")
@@ -1372,6 +1411,9 @@ _STATE_WORD = re.compile(r"[a-z][a-z_-]{0,19}")
 #: what the person changing the delivery setting during a pass leaves sent: nothing
 _CHANGED_WHY = ("the person changed this repository's delivery setting during the pass: "
                 "nothing was sent; the next pass delivers by the new one")
+_URL_CHANGED_WHY = ("the URL SHIP fetches from and pushes to changed during the pass (a new "
+                    "grant, or the checkout's origin): nothing was sent; the next pass "
+                    "decides again")
 
 
 def _state_word(state: object) -> str:
@@ -1403,7 +1445,7 @@ def _failure(step: str, why: str, facts: dict, landings: "list[dict]", review: O
 
 
 def _command_delivery(real: Path, branch: str, facts: dict, finish, prefix: "list[dict]",
-                      origin: str, sha: str, deliv: dict, explicit: bool) -> dict:
+                      origin: str, sha: str, deliv: dict, explicit: bool, url: str) -> dict:
     """Floor 1 of a command-delivery repository: deliver *prefix* (up to *sha*) as a code
     review (``_deliver``) and record it, or record why not."""
     pending_lgs = [lg for lg in prefix if not lg.get("delivered")]
@@ -1423,7 +1465,10 @@ def _command_delivery(real: Path, branch: str, facts: dict, finish, prefix: "lis
     if ship_policy.delivery(real) != deliv:
         facts.update(attempted=None, why=_CHANGED_WHY)
         return finish("delivery_changed")
-    r = _deliver(real, branch, origin, sha, deliv)
+    if ship_policy.ship_url(real) != (url, None):
+        facts.update(attempted=None, why=_URL_CHANGED_WHY)
+        return finish("settings_invalid")
+    r = _deliver(real, branch, origin, sha, deliv, url)
     if r["ok"]:
         ship_ledger.record_delivery(real, branch, [lg["id"] for lg in pending_lgs], {
             "review": r["review"], "origin": r["origin"], "tip": r["tip"], "local": sha,
@@ -1640,8 +1685,25 @@ def _reviewers(real: Path) -> "list[str]":
     return []
 
 
-def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dict:
-    """Deliver ``origin..sha`` by the person's commands (module doc, steps a-d):
+def _unverified_toolkit(deliv: dict, program: str) -> Optional[str]:
+    """Why the toolkit's *program* (a delivery command's first word) may not run now, or
+    None. Checked for a toolkit's delivery on the person's private SSH machine Hive only,
+    where the toolkit is the copy the Host installed (core/toolkit_sync): the copy is
+    still the one this daemon installed and the program's bytes, read right before it
+    starts, hash as installed (``verified_program``). Elsewhere the toolkit is the
+    person's own directory, run as they keep it."""
+    if deliv.get("source") != "toolkit" or not ship_policy._synced_here():
+        return None
+    from core import toolkit_sync
+    if toolkit_sync.intact() and toolkit_sync.verified_program(program):
+        return None
+    return ("the toolkit on this Hive is not the copy the Host installed: its program was "
+            "not run")
+
+
+def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict, url: str) -> dict:
+    """Deliver ``origin..sha`` by the person's commands (module doc, steps a-d), fetching
+    again from *url* (the one the pass decided on) after the rebase:
     ``{"ok": True, review, origin, tip, commits, rebased_past_build}`` or ``{"ok": False, step, why, review,
     deliver_ran}``. A step that fails runs nothing after it. The commands get the
     description file, the range and the review reference the deliver command printed in
@@ -1659,7 +1721,8 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dic
         tip, step, why = _rebased(real, branch, origin, sha, base, wt)
         if tip is None:
             return fail(step, why or "the landed work could not be rebased")
-        rc, _ = _run(real, fetch_argv(branch), FETCH_TIMEOUT_S)
+        rc, _ = ship_git.fetch(real, branch, fetch_argv(branch, ship_git.rewritten(url, False)),
+                               FETCH_TIMEOUT_S)
         now_origin = ship_ledger._remote_tip(real, branch) if rc == 0 else None
         if now_origin is None:
             return fail("behind", f"origin/{branch} could not be fetched again after the rebase, "
@@ -1686,6 +1749,11 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dic
             readback = shlex.split(deliv["readback_command"])
         except ValueError:
             return fail("deliver", "the delivery commands are not command lines")
+        # a toolkit's program on the Hive runs only as the copy the Host installed, read
+        # again right before it starts (core/toolkit_sync ``verified_program``)
+        unverified = _unverified_toolkit(deliv, deliver[0])
+        if unverified:
+            return fail("deliver", unverified)
         # (c) deliver: the person's command, with the file and the range as its last words
         env = _env()
         env.pop(REVIEWERS_ENV, None)
@@ -1701,6 +1769,9 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict) -> dic
             return fail("deliver", "the deliver command did not print the review's reference "
                                    "(one word) as its last line", ran=True)
         # (d) read it back: published, its description the text, every delivered commit
+        unverified = _unverified_toolkit(deliv, readback[0])
+        if unverified:
+            return fail("readback", unverified, ref, True)
         rb_env = _env()
         rb_env.pop(REVIEWERS_ENV, None)
         out_b, why = _run_command([*readback, ref, rng], real, READBACK_TIMEOUT_S, rb_env,
@@ -2263,7 +2334,9 @@ def status(repo_hint: "str | Path") -> dict:
     """The grant (``ship``) and where it comes from (``grant_source``:
     ``ship_policy.grant_source``), the person's CI reader command, how landings are delivered
     (``delivery``: ``ship_policy.delivery``; ``source: toolkit`` when a toolkit profile gives it), whether the scan programs can start here
-    (``scanners``, cached), the last pass's facts, the passes in this daemon (``pass``:
+    (``scanners``, cached), the person's own ``core.hooksPath``, which SHIP's push never
+    runs (``persons_hooks_not_run``: its path, None without one, ``unknown`` while their git
+    config could not be read; core/ship_git ``persons_hooks``), the last pass's facts, the passes in this daemon (``pass``:
     ``queued``, ``running_since``, ``last_ended``, ``last_error``, ``last_explicit``; see
     ``_PASSES``) and the landings above origin that the local branch still holds (read
     only)."""
@@ -2288,6 +2361,8 @@ def status(repo_hint: "str | Path") -> dict:
             "delivery_source": ship_policy.delivery_source(real),
             "delivery_toolkit": _toolkit_command(real),
             "scanners": scanners(real, branch),
+            # the person's global git hooks, which SHIP's own git never runs (core/ship_git)
+            "persons_hooks_not_run": ship_git.persons_hooks(),
             "last_pass": (led.get("ship") or {}).get(branch), "pass": pass_state(real, branch),
             "unshipped": rows}
 

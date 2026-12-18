@@ -18,7 +18,8 @@ is read until the person's next write for it moves it):
 
 ```json
 {"version": 1, "repos": {"<repo key>": {
-    "ship": "auto", "repo": "/abs/main/checkout", "branch": "main", "at": 1796108047,
+    "ship": "auto", "repo": "/abs/main/checkout", "branch": "main",
+    "url": "git@github.com:acme/widget.git", "at": 1796108047,
     "ci_command": "ci-read --repo widget", "ci_command_at": 1796108047}}}
 ```
 
@@ -76,7 +77,9 @@ Host and the next dispatch syncs it. What SHIP pushes is decided by
 branch it was given for. Both are recorded here by the person's route, while the binding that
 names the checkout and branch SHIP passes over (``Projects/*/bindings.yaml``) is a file
 agents edit: a binding moved to another branch or another checkout of the same origin is not
-granted, and an entry that does not record both covers nothing.
+granted, and an entry that does not record both covers nothing. Where SHIP fetches from
+and pushes to is ``ship_url``: the origin URL read once when the person granted (``url``),
+never the checkout's remote as git would resolve it at push time (core/ship_git).
 
 A toolkit default covers the checkout and branch SHIP passes over, and the review asks the
 binding's reviewers (core/ship_engine ``_reviewers``): all three come from the binding, a
@@ -89,6 +92,7 @@ Writes are a locked read-modify-write (an flock on the sibling ``.lock``, then a
 file and rename). Blocking file I/O: async callers run it off the event loop.
 
 Public: ``policy_path``, ``POLICY_NAME``, ``ship_grant``, ``grant_source``, ``grants_push``,
+``ship_url``,
 ``any_auto``, ``granted_entry``,
 ``set_grant``, ``ci_command``, ``set_ci_command``, ``MAX_CI_COMMAND``, ``GRANTS``,
 ``delivery``, ``delivery_source``, ``set_delivery``, ``toolkit_delivery``, ``DELIVERY_METHODS``,
@@ -247,13 +251,15 @@ def _hive_checkout(repo: "str | Path", branch: str) -> bool:
 
 
 def _remote_is_recorded(real: str) -> bool:
-    """The clone's ``origin`` as git uses it now, for a fetch and for a push (``remote
-    get-url`` and ``get-url --push``, which apply ``pushurl``, ``insteadOf`` and
-    ``pushInsteadOf``), is the repository its work order recorded. Read on every call:
-    ``grants_push`` runs right before each fetch, push and delivery, so a remote changed in
-    the clone afterwards is caught at the next one."""
-    from core import ship_ledger
-    want = ship_ledger.url_key(ship_ledger.hive_recorded_url(real))
+    """The clone's ``origin`` as its config resolves it now, for a fetch and for a push
+    (``remote get-url`` and ``get-url --push``, which apply ``pushurl``, ``insteadOf`` and
+    ``pushInsteadOf``), is exactly the URL its work order recorded (core/ship_git
+    ``same_url``: scheme, user, host, port and path; never only the ledger key, which drops
+    them). SHIP itself never uses the clone's remote: it fetches from and pushes to the
+    recorded URL with SwarmAI's own git config (core/ship_git); a clone whose config points
+    elsewhere is not granted, so the change is seen. Read on every call."""
+    from core import ship_git, ship_ledger
+    want = ship_git.usable_url(ship_ledger.hive_recorded_url(real))
     if want is None:
         return False
     for args in (("remote", "get-url", "--all", "origin"), ("remote", "get-url", "--push", "--all", "origin")):
@@ -262,7 +268,7 @@ def _remote_is_recorded(real: str) -> bool:
         except ship_ledger.LedgerError:
             return False
         urls = [u.strip() for u in out.splitlines() if u.strip()] if rc == 0 else []
-        if not urls or any(ship_ledger.url_key(u) != want for u in urls):
+        if not urls or any(not ship_git.same_url(u, want) for u in urls):
             logger.warning("ship_policy: the clone's origin is not the repository its work order "
                            "recorded; nothing is granted for it")
             return False
@@ -377,6 +383,54 @@ def grants_push(repo: "str | Path", branch: str) -> bool:
     return os.path.realpath(recorded) == os.path.realpath(str(repo))
 
 
+_NO_URL = ("is not a URL SHIP fetches from and pushes to (none, a password or token in it, "
+           "a query, or a transport SHIP does not use)")
+
+
+def ship_url(repo: "str | Path") -> "tuple[Optional[str], Optional[str]]":
+    """(the URL SHIP fetches from and pushes to for *repo*, None) or (None, why): the URL
+    git is handed for floors 1 and 2 (core/ship_git), never a remote name the checkout's
+    config resolves.
+
+    - On the person's private SSH machine Hive: the URL the clone's work order recorded
+      (``grants_push`` checked the clone's origin is exactly it).
+    - A grant of the person's: the origin URL ``set_grant`` read when the person granted
+      (``url``). A grant given before the grant recorded one: the URL the first pass read,
+      kept in the ship ledger from then on (core/ship_ledger ``pin_url``).
+    - A repository a toolkit profile delivers with no grant of the person's: the origin URL
+      the profile matched (it is delivered as a review by the toolkit's command; SHIP only
+      fetches from it).
+
+    On the desktop the checkout's origin must still be exactly that URL (core/ship_git
+    ``same_url``): an origin changed since the grant ships nothing until the person grants
+    again. A URL with a password or token, a query or a transport helper is none SHIP uses."""
+    from core import ship_git, ship_ledger
+    if _hive():
+        url = ship_git.usable_url(ship_ledger.hive_recorded_url(repo))
+        return (url, None) if url else (None, f"the URL the work order recorded {_NO_URL}")
+    current = _origin_url(repo)
+    entry = _stored_entry(repo)
+    if _person_grant(entry) is not None and "url" in (entry or {}):
+        url = ship_git.usable_url((entry or {}).get("url"))
+        if url is None:
+            return None, (f"the origin the grant was given for {_NO_URL}: the person grants "
+                          "again once origin is a plain URL")
+    elif _person_grant(entry) is not None:
+        try:
+            url = ship_git.usable_url(ship_ledger.pin_url(repo, ship_git.usable_url(current)))
+        except ship_ledger.LedgerError as exc:
+            return None, f"the URL SHIP pushes to could not be kept ({exc})"
+    else:
+        url = ship_git.usable_url(current)
+    if url is None:
+        return None, f"the checkout's origin {_NO_URL}"
+    if not ship_git.same_url(current, url):
+        return None, (f"the checkout's origin is no longer {url}, the URL the grant was given "
+                      "for; SHIP fetches from and pushes to that URL only, so nothing ships "
+                      "until the person grants again for the new origin")
+    return url, None
+
+
 @contextmanager
 def _update() -> Iterator[dict]:
     """Locked read-modify-write of the policy file; the dict yielded is written. Refused
@@ -428,11 +482,15 @@ def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
     if ship not in GRANTS:
         raise PolicyError(f"ship must be one of {', '.join(GRANTS)}")
     key = _key(repo)
+    from core import ship_git
+    # the URL SHIP fetches from and pushes to while this grant holds (``ship_url``), read
+    # once now, as the person grants: never again from the checkout at push time
+    url = ship_git.usable_url(_origin_url(repo))
     with _update() as data:
         _carry(data, repo, key)
         entry = data["repos"].setdefault(key, {})
         entry.update({"ship": ship, "repo": str(Path(os.path.realpath(str(repo)))),
-                      "branch": branch, "at": int(time.time())})
+                      "branch": branch, "url": url, "at": int(time.time())})
         return json.loads(json.dumps(entry))
 
 

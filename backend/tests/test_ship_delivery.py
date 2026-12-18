@@ -310,6 +310,9 @@ def test_grant_off_sends_nothing(repo, fake, monkeypatch):
     fetched = []
     real_run = ship_engine._run
     monkeypatch.setattr(ship_engine, "_run", lambda *a, **k: fetched.append(a) or real_run(*a, **k))
+    from core import ship_git
+    monkeypatch.setattr(ship_git, "run", lambda *a, **k: fetched.append(a) or (1, "not run"))
+    monkeypatch.setattr(ship_git, "fetch", lambda *a, **k: fetched.append(a) or (1, "not run"))
     f = _pass(repo)
     assert f["outcome"] == "off"
     assert fetched == [] and fake.state()["delivers"] == [] and _origin(repo) == before
@@ -520,14 +523,14 @@ def test_a_pass_with_only_delivered_landings_above_origin_fetches_nothing(repo, 
     """A review puts no commit on origin, so a delivered landing stays above it: the passes
     after a delivery have nothing to send and touch no network until a new landing."""
     _command(repo, fake)
+    from core import ship_git
     fetches = []
-    real_run = ship_engine._run
+    real_fetch = ship_git.fetch
 
-    def spy(repo_, args, *a, **k):
-        if args and args[0] == "fetch":
-            fetches.append(list(args))
-        return real_run(repo_, args, *a, **k)
-    monkeypatch.setattr(ship_engine, "_run", spy)
+    def spy(repo_, branch, args, *a, **k):
+        fetches.append(list(args))
+        return real_fetch(repo_, branch, args, *a, **k)
+    monkeypatch.setattr(ship_git, "fetch", spy)
     _land(repo, "one")
     assert _pass(repo)["outcome"] == "delivered" and fetches
     fetches.clear()
@@ -552,13 +555,12 @@ def test_a_failed_fetch_between_passes_does_not_rerun_a_stopped_delivery(repo, f
     f = _pass(repo)
     assert f["outcome"] == "delivery_failed" and len(fake.state()["delivers"]) == 1
     item = [i.id for i in _items()]
-    real_run = ship_engine._run
-    monkeypatch.setattr(ship_engine, "_run",
-                        lambda repo_, args, *a, **k: (128, "fatal: unable to access")
-                        if args and args[0] == "fetch" else real_run(repo_, args, *a, **k))
+    from core import ship_git
+    real_fetch = ship_git.fetch
+    monkeypatch.setattr(ship_git, "fetch", lambda *a, **k: (128, "fatal: unable to access"))
     assert _pass(repo)["outcome"] == "fetch_failed"
     assert [i.id for i in _items()] == item                   # the item stays, still one
-    monkeypatch.setattr(ship_engine, "_run", real_run)
+    monkeypatch.setattr(ship_git, "fetch", real_fetch)
     f = _pass(repo)
     assert f["outcome"] == "delivery_failed"
     assert len(fake.state()["delivers"]) == 1                  # not run again

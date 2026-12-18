@@ -13,7 +13,7 @@ Questions answered:
 - invariant 6: a held landing and everything above it never ship; while the line is red
   only a prefix carrying a recorded fix or a revert ships;
 - invariant 5: a diverged origin writes nothing to the checkout; no remote branch is ever
-  created; the person's pre-push hook runs and can refuse; a failing scan holds the
+  created; a push origin refuses is not repeated until ``ship now``; a failing scan holds the
   first failing landing and pushes none of it, and the hold goes when the scan passes;
   no force push can be produced;
 - no push rule waits for the person: a landing that changes ``[ship]``, a scan's own
@@ -44,7 +44,7 @@ import pytest
 from hypothesis import given, settings, strategies as st
 
 from core import app_session_id as asi
-from core import caller_identity, ship_engine, ship_ledger, ship_policy
+from core import caller_identity, ship_engine, ship_git, ship_ledger, ship_policy
 from core.caller_identity import Caller
 
 SID = "11111111-2222-3333-4444-555555555555"
@@ -84,6 +84,8 @@ def _iso(tmp_path, monkeypatch):
         return rows[dispatch_id]
     monkeypatch.setattr(swarm_out, "_log_row_of", row_of)
     getattr(ship_engine, "_RESULTS", {}).clear()        # scan results this process computed
+    monkeypatch.setattr(ship_git, "_PERSON", [None])     # the person's git config, per test HOME
+    monkeypatch.setattr(ship_git, "_HOOKS", {"value": None, "known": False, "tried": False})
 
 
 @pytest.fixture()
@@ -103,6 +105,22 @@ def repo(tmp_path, monkeypatch):
     r = r.resolve()
     monkeypatch.setattr(ship_ledger, "bound_repos", lambda: [(r, "main")])
     return r
+
+
+def _url(repo) -> str:
+    """The URL the grant records for the fixture's checkout: its origin, a local path."""
+    return str(repo.parent / "origin.git")
+
+
+def _remote_calls(monkeypatch) -> list:
+    """Every fetch and push SHIP's own git runs from here on (they still run)."""
+    calls: list = []
+    real_run, real_fetch = ship_git.run, ship_git.fetch
+    monkeypatch.setattr(ship_git, "run", lambda r, args, *a, **k: (calls.append(list(args)),
+                                                                  real_run(r, args, *a, **k))[1])
+    monkeypatch.setattr(ship_git, "fetch", lambda r, b, args, *a, **k: (
+        calls.append(list(args)), real_fetch(r, b, args, *a, **k))[1])
+    return calls
 
 
 def _origin(repo) -> str:
@@ -171,6 +189,7 @@ def test_off_pushes_nothing_and_never_fetches(repo, monkeypatch):
     calls = []
     real = ship_engine._run
     monkeypatch.setattr(ship_engine, "_run", lambda *a, **k: (calls.append(a), real(*a, **k))[1])
+    remote = _remote_calls(monkeypatch)
     assert ship_policy.ship_grant(repo) == "off"           # nobody answered: off
     out = _pass(repo)
     assert out["outcome"] == "off" and out["pushed"] is None
@@ -178,7 +197,7 @@ def test_off_pushes_nothing_and_never_fetches(repo, monkeypatch):
     assert rows[0]["landings"] == 1 and "ship" not in rows[0]
     _grant(repo, "off")
     assert _pass(repo)["outcome"] == "off"
-    assert calls == [] and _origin(repo) == before
+    assert calls == [] and remote == [] and _origin(repo) == before
 
 
 # ── the end to end run ──────────────────────────────────────────────────────
@@ -364,13 +383,12 @@ def test_no_remote_branch_is_never_created(tmp_path, monkeypatch):
 def _fetches(monkeypatch) -> list:
     """Every fetch the engine runs from here on (it still runs)."""
     calls: list = []
-    real = ship_engine._run
+    real = ship_git.fetch
 
-    def spy(repo_, args, *a, **k):
-        if args and args[0] == "fetch":
-            calls.append(list(args))
-        return real(repo_, args, *a, **k)
-    monkeypatch.setattr(ship_engine, "_run", spy)
+    def spy(repo_, branch, args, *a, **k):
+        calls.append(list(args))
+        return real(repo_, branch, args, *a, **k)
+    monkeypatch.setattr(ship_git, "fetch", spy)
     return calls
 
 
@@ -453,7 +471,7 @@ def test_a_landing_above_the_tracking_ref_fetches_and_ships_as_before(repo, tmp_
     assert _pass(repo)["outcome"] == "up_to_date" and fetches == []
     tip = _land(repo, "two")
     out = _pass(repo)
-    assert fetches == [ship_engine.fetch_argv("main")]
+    assert fetches == [ship_engine.fetch_argv("main", _url(repo))]
     assert out["outcome"] == "pushed" and out["pushed"] == tip and _origin(repo) == tip
     assert _landing(repo, tip)["on_remote"]
     # origin moved elsewhere while nothing waited: the next landing's pass fetches and
@@ -475,7 +493,7 @@ def test_a_missing_tracking_ref_fetches(repo, monkeypatch):
     _g(repo, "update-ref", "-d", "refs/remotes/origin/main")
     fetches = _fetches(monkeypatch)
     out = _pass(repo)
-    assert fetches == [ship_engine.fetch_argv("main")]
+    assert fetches == [ship_engine.fetch_argv("main", _url(repo))]
     assert out["outcome"] == "up_to_date" and _tracking(repo) == _head(repo)
     assert out["why"] is None                                 # it read origin itself
 
@@ -498,7 +516,7 @@ def test_an_open_red_fetches_until_a_newer_origin_closes_it(repo, tmp_path, monk
     answers[fixed] = "success"
     fetches.clear()
     assert ship_ci.waits_for_origin(repo, "main")
-    assert _pass(repo)["outcome"] == "diverged" and fetches == [ship_engine.fetch_argv("main")]
+    assert _pass(repo)["outcome"] == "diverged" and fetches == [ship_engine.fetch_argv("main", _url(repo))]
     ship_ledger.refresh_all()                                 # the watch sees the fetched tip
     assert ship_ci.load_record(repo)["reds"][tip]["closed"]["sha"] == fixed
     assert not ship_ci.waits_for_origin(repo, "main")
@@ -632,15 +650,13 @@ def test_ship_now_reads_ci_of_an_origin_the_persons_own_fetch_brought(repo, tmp_
     assert out["outcome"] == "red" and out["pushed"] is None and _origin(repo) == theirs
 
 
-def test_pre_push_hook_runs_and_can_refuse(repo, tmp_path):
-    _grant(repo)
-    hooks = tmp_path / "hooks"
-    hooks.mkdir()
-    marker = tmp_path / "pre-push-ran"
-    hook = hooks / "pre-push"
+def test_a_refused_push_is_not_repeated_until_ship_now(repo, tmp_path):
+    # origin's own pre-receive hook refuses (the remote's rule, not the checkout's)
+    marker = tmp_path / "pre-receive-ran"
+    hook = repo.parent / "origin.git" / "hooks" / "pre-receive"
     hook.write_text(f"#!/bin/sh\necho ran >> '{marker}'\nexit ${{SHIP_TEST_HOOK_EXIT:-0}}\n")
     hook.chmod(0o755)
-    _g(repo, "config", "core.hooksPath", str(hooks))          # the person's own hooks
+    _grant(repo)
     before = _origin(repo)
     tip = _land(repo, "one")
     os.environ["SHIP_TEST_HOOK_EXIT"] = "1"
@@ -649,6 +665,7 @@ def test_pre_push_hook_runs_and_can_refuse(repo, tmp_path):
     finally:
         del os.environ["SHIP_TEST_HOOK_EXIT"]
     assert out["outcome"] == "push_failed" and marker.read_text().count("ran") == 1
+    assert _url(repo) in out["why"]
     # (the CI watch notes the origin tip the pass found; SHIP pushed nothing)
     assert _origin(repo) == before
     assert {p["sha"] for p in ship_ledger.load(repo)["pushes"]} <= {before}
@@ -662,13 +679,10 @@ def test_pre_push_hook_runs_and_can_refuse(repo, tmp_path):
 def test_every_push_is_a_plain_fast_forward(repo, monkeypatch):
     _grant(repo)
     _land(repo, "one")
-    seen = []
-    real = ship_engine._run
-    monkeypatch.setattr(ship_engine, "_run", lambda r, args, *a, **k: (seen.append(list(args)),
-                                                                        real(r, args, *a, **k))[1])
+    seen = _remote_calls(monkeypatch)
     assert _pass(repo)["outcome"] == "pushed"
     pushes = [a for a in seen if a and a[0] == "push"]
-    assert pushes == [["push", "origin", f"{_head(repo)}:refs/heads/main"]]
+    assert pushes == [["push", _url(repo), f"{_head(repo)}:refs/heads/main"]]
     every = [t for a in seen for t in a]
     assert not any(t.startswith("+") or t.startswith("--force") or t in ("-f", "--mirror")
                    or "hooksPath" in t for t in every)
@@ -679,20 +693,32 @@ def test_every_push_is_a_plain_fast_forward(repo, monkeypatch):
        branch=st.one_of(st.text(max_size=40), st.from_regex(r"[+-]?[A-Za-z0-9._/-]{1,30}",
                                                              fullmatch=True)))
 def test_push_argv_never_forces(sha, branch):
+    url = "https://git.example/acme/widget.git"
     try:
-        argv = ship_engine.push_argv(sha, branch)
+        argv = ship_engine.push_argv(sha, branch, url)
     except (ship_engine.ShipError, ship_ledger.LedgerError):
         return
-    assert argv == ["push", "origin", f"{sha}:refs/heads/{branch}"]
+    assert argv == ["push", url, f"{sha}:refs/heads/{branch}"]
     assert not any(t.startswith(("+", "-")) for t in argv[1:])
     assert ":" in argv[2] and not argv[2].startswith(("+", ":"))
 
 
 def test_fetch_never_forces():
-    argv = ship_engine.fetch_argv("main")
+    argv = ship_engine.fetch_argv("main", "git@git.example:acme/widget.git")
     assert not any(t.startswith("+") or t.startswith("--force") or t == "-f" for t in argv)
     with pytest.raises(ship_ledger.LedgerError):
-        ship_engine.fetch_argv("+main")
+        ship_engine.fetch_argv("+main", "git@git.example:acme/widget.git")
+
+
+@pytest.mark.parametrize("url", ["origin", "-uorigin", "--upload-pack=x", "ext::sh -c x",
+                                 "https://tok@git.example/a.git", "https://u:p@git.example/a.git",
+                                 "relative/path", ""])
+def test_a_fetch_or_push_names_only_a_url_ship_uses(url):
+    # never a remote name the checkout's config resolves, an option, a helper or a token
+    with pytest.raises(ship_engine.ShipError):
+        ship_engine.fetch_argv("main", url)
+    with pytest.raises(ship_engine.ShipError):
+        ship_engine.push_argv("a" * 40, "main", url)
 
 
 # ── floor 3: the scans ──────────────────────────────────────────────────────
@@ -1644,7 +1670,7 @@ def test_a_grant_covers_only_its_branch_and_checkout(repo, tmp_path, monkeypatch
     _g(repo, "remote", "set-url", "origin", url)
     _g(repo, "config", f"url.{tmp_path / 'origin.git'}.insteadOf", url)
     _grant(repo)                               # given for this checkout's main
-    calls = []
+    calls = _remote_calls(monkeypatch)
     real = ship_engine._run
     monkeypatch.setattr(ship_engine, "_run", lambda *a, **k: (calls.append(a[1]), real(*a, **k))[1])
     # a binding edited to another branch of the same origin
@@ -1680,14 +1706,14 @@ def test_a_revert_beyond_the_round_limit_does_not_lift_the_line(repo, monkeypatc
     assert _pass(repo)["pushed"] == red
     ship_ledger.record_ci(repo, red, [], "red", branch="main")
     # the first revert's push fails once: it is counted once, however many passes see it
-    real = ship_engine._run
+    real = ship_git.run
     fail = {"on": True}
 
     def run(r, args, *a, **k):
         if args[0] == "push" and fail["on"]:
             return 1, "refused"
         return real(r, args, *a, **k)
-    monkeypatch.setattr(ship_engine, "_run", run)
+    monkeypatch.setattr(ship_git, "run", run)
     r1 = _revert_text_landing(repo, "r1", red)
     assert _pass(repo)["outcome"] == "push_failed"
     fail["on"] = False

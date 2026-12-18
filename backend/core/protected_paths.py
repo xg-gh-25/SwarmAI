@@ -181,18 +181,21 @@ def host_sync_rules() -> list[str]:
     the source of the ship grants, remembered answers and overrides it holds, so no agent
     may write it. A control file (``control_rules``), denied to every chat session's file
     tools (``prompt_builder._chat_cli_settings``). The Host's pins of each Hive's MCP
-    entries (``host-sync-pins.json``) too, and the Hive's work orders (core/hive_workspace
+    entries (``host-sync-pins.json``) too, its record of which machines dropped the person's
+settings (``host-sync-withdraw.json``, ``host-sync-withdrawn.json``: a forged entry would
+skip a withdraw), and the Hive's work orders (core/hive_workspace
     ``hive/orders``): SHIP there trusts the repository an order recorded for its clone
     (core/ship_ledger ``hive_recorded_url``), so only the daemon writes them. The machine's
     ``~/.claude.json`` and the Hive's
     MCP list are not: they stay as editable as on the person's own computer, since an
     entry changed there is not at its pin and gets none of the person's answers
     (core/mcp_alignment)."""
-    from core.host_sync import PINS, ROOT, VERSIONS, WITHDRAWS
+    from core.host_sync import PINS, ROOT, VERSIONS, WITHDRAWN, WITHDRAWS
     from core.mcp_alignment import HMAC_FILE
     data = _data_dir()
     return [_dir(data / ROOT), _dir(data / VERSIONS), rule_path(data / PINS),
-            rule_path(data / WITHDRAWS), rule_path(data / HMAC_FILE), _dir(data / "hive" / "orders")]
+            rule_path(data / WITHDRAWS), rule_path(data / WITHDRAWN), rule_path(data / HMAC_FILE),
+            _dir(data / "hive" / "orders")]
 
 
 def control_rules() -> list[str]:
