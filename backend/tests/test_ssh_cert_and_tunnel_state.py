@@ -95,7 +95,7 @@ def test_login_renew_hint_is_stored_and_shown(machine, monkeypatch):
     monkeypatch.setattr(route, "_require_desktop", lambda: None)
     monkeypatch.setattr("core.carriers.ssh.probe_soon", lambda *a: None)
     before = asyncio.run(route.ssh_machines())["machines"][0]["config"]["cert_renew_hint"]
-    got = asyncio.run(route.ssh_options("s1", route.SshMachineOptions(login_renew_hint="mwinit")))
+    got = asyncio.run(route.ssh_options("s1", route.SshMachineOptions(login_renew_hint="mwinit"), None))
     assert got["config"]["login_renew_hint"] == "mwinit"
     assert got["config"]["cert_renew_hint"] == before, "the machine's own renew command is untouched"
     item = asyncio.run(route.ssh_machines())["machines"][0]

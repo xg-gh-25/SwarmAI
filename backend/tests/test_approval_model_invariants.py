@@ -735,7 +735,7 @@ def test_item_5_and_8_still_ask(_iso, monkeypatch):
     """Item 5 (an off-machine tool) and item 8 (a Pipeline v1 authorization) ask too."""
     from core.security_hooks import create_external_approval_gate
     import core.tool_risk as tr
-    monkeypatch.setattr(tr, "user_overrides", lambda name: None)
+    monkeypatch.setattr(tr, "user_overrides", lambda name, server=None: None)
     pm = _pm()
     gate = create_external_approval_gate({"sdk_session_id": ME}, ME, pm, True)
     asyncio.run(gate({"tool_name": "mcp__slack__send_message", "tool_input": {}}, "t1", None))
@@ -851,7 +851,7 @@ def test_a_cancelled_prompt_writes_a_row(tmp_path, monkeypatch, which):
     from core.permission_manager import PermissionManager
     from core.security_hooks import create_dangerous_command_gate, create_external_approval_gate
     import core.tool_risk as tr
-    monkeypatch.setattr(tr, "user_overrides", lambda name: None)
+    monkeypatch.setattr(tr, "user_overrides", lambda name, server=None: None)
     pm = PermissionManager(persist_path=tmp_path / "pending.json")
 
     async def _cancelled(session_id, item, timeout=None):
