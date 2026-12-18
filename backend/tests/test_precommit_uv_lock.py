@@ -83,8 +83,12 @@ def test_without_uv_the_hook_says_so_and_lets_the_commit_through(tmp_path):
     _git(repo, "add", "backend/pyproject.toml")
     bin_dir = tmp_path / "bin"     # bash and git only, linked, so no uv beside them
     bin_dir.mkdir()
-    for tool in ("bash", "git"):
-        (bin_dir / tool).symlink_to(shutil.which(tool))
+    (bin_dir / "bash").symlink_to(shutil.which("bash"))
+    # git itself, from its exec path: the `git` first on an agent's PATH is SwarmAI's exec shim
+    # (core/exec_shims), which looks the real git up on PATH and finds none on this one
+    git_exec = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, check=True,
+                              timeout=30).stdout.strip()
+    (bin_dir / "git").symlink_to(Path(git_exec) / "git")
     got = subprocess.run([str(bin_dir / "bash"), "scripts/precommit_uv_lock.sh"], cwd=repo,
                          env={**os.environ, "PATH": str(bin_dir)}, capture_output=True, text=True, timeout=90)
     assert got.returncode == 0 and "uv is not installed" in got.stderr

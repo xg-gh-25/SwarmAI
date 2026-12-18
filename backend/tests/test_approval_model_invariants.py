@@ -105,6 +105,15 @@ def _repo(path: Path, *, remote: "Path | None" = None) -> Path:
     return path.resolve()
 
 
+def _swarm_shim_dir(d: str) -> bool:
+    """Whether *d* holds a SwarmAI exec shim (core/exec_shims writes its name on line 2)."""
+    try:
+        with open(os.path.join(d, "git"), "rb") as fh:
+            return b"SwarmAI git shim" in fh.read(200)
+    except OSError:
+        return False
+
+
 @pytest.fixture
 def shims(tmp_path):
     """The shims installed for this test's workspace and home; ``run(cmd, cwd)`` runs *cmd*
@@ -117,8 +126,13 @@ def shims(tmp_path):
     (fake / "rm").chmod(0o755)
 
     def run(cmd, cwd, extra_env=None, fake_rm=True):
-        path = f"{exec_shims.bin_dir()}:" + (f"{fake}:" if fake_rm else "") + os.environ["PATH"]
-        env = {**os.environ, "PATH": path, **(extra_env or {})}
+        # one SwarmAI install on PATH: the one this test made. Another install's shims (the
+        # shell that runs these tests may be a SwarmAI agent's) would check every discard a
+        # second time behind this one.
+        inherited = [d for d in os.environ["PATH"].split(os.pathsep) if not _swarm_shim_dir(d)]
+        path = os.pathsep.join([str(exec_shims.bin_dir()), *([str(fake)] if fake_rm else []), *inherited])
+        env = {k: v for k, v in os.environ.items() if k != "SWARM_SHIM_SEEN"}
+        env.update({"PATH": path, **(extra_env or {})})
         return subprocess.run(["sh", "-c", cmd], cwd=str(cwd), env=env, capture_output=True,
                               text=True, timeout=60)
 

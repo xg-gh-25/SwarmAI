@@ -113,15 +113,31 @@ def _q(text: str) -> str:
 
 _FIND_REAL = r'''
 set -f
+# The real command: the first on PATH that is no SwarmAI shim. Skipped: this shim's directory,
+# every shim directory a shim before it in this call chain went through (SWARM_SHIM_SEEN: two
+# SwarmAI installs on one PATH would otherwise exec each other), and a link to any of their
+# shims from another directory (a test or script that links `which git` into a PATH of its
+# own): taking one of those runs a shim again, forever.
 _swarm_find() {
   _found=
+  _seen=$SWARM_SHIM_DIR${SWARM_SHIM_SEEN:+:$SWARM_SHIM_SEEN}
   _ifs=$IFS
   IFS=:
   for _d in $PATH; do
-    case $_d in ''|"$SWARM_SHIM_DIR"|"$SWARM_SHIM_DIR/") continue ;; esac
+    [ -n "$_d" ] || continue
+    _skip=0
+    for _s in $_seen; do
+      case $_d in "$_s"|"$_s/") _skip=1; break ;; esac
+      if [ "$_d/$1" -ef "$_s/$1" ]; then _skip=1; break; fi
+    done
+    [ "$_skip" = 1 ] && continue
     if [ -f "$_d/$1" ] && [ -x "$_d/$1" ]; then _found=$_d/$1; break; fi
   done
   IFS=$_ifs
+  case ":${SWARM_SHIM_SEEN:-}:" in
+    *":$SWARM_SHIM_DIR:"*) ;;
+    *) SWARM_SHIM_SEEN=$_seen; export SWARM_SHIM_SEEN ;;
+  esac
 }
 '''
 
