@@ -819,6 +819,12 @@ form lives here.
   default). CJK keyword matching uses a substring fallback (CJK text has no word boundaries).
 - **Chat smoke check** (the end-to-end smoke of AGENT R16 for this repo): send 1 message → it
   streams → it persists on tab switch.
+- **Needs You admission is declared in code.** Every kind of attention item declares which of
+  the person's reasons it waits for, or that it is Swarm's own work, in
+  `backend/core/attention_authority.py` (`PERSON_KINDS`, `AGENT_KINDS`);
+  `backend/tests/test_attention_authority.py` fails on a kind that is emitted but declared in
+  neither. A new item kind adds its row there (the rule itself: AGENT.md § Escalation, Needs You
+  admission).
 - **Eval only on the deployed binary.** The system eval scores the deployed daemon; run on
   un-deployed code it tests the old binary and can hang the judge. CI runs only the eval
   machinery's own unit tests, never an eval.
