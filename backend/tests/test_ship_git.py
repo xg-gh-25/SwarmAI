@@ -872,9 +872,11 @@ def test_the_commands_git_uses_no_local_transport_unless_the_target_is_local(tmp
     ("core.sshCommand", "ssh -i /tmp/key"), ("url.https://elsewhere.example.test/.insteadOf", "x"),
     ("remote.origin.pushurl", "/tmp/elsewhere.git"), ("remote.origin.receivepack", "rp"),
     ("filter.lfs.process", "evil"), ("remote.origin.url", "https://elsewhere.example.test/x.git"),
-    ("branch.main.remote", "other"),
+    ("branch.main.remote", "other"), ("branch.main.pushremote", "upstream"),
+    ("http.https://git.example.test/.proxy", "http://p"), ("includeIf.gitdir:/x/.path", "/tmp/evil"),
+    ("gpg.program", "/tmp/evil"), ("remote.upstream.pushurl", "/tmp/elsewhere.git"),
 ])
-def test_a_checkout_config_beyond_the_kept_keys_is_named(tmp_path, monkeypatch, key, value):
+def test_a_checkout_config_that_redirects_a_command_is_named(tmp_path, monkeypatch, key, value):
     url = str(tmp_path / "origin.git")
     repo = _checkout(tmp_path, monkeypatch, url)
     assert ship_git.checkout_refusal(repo, url) is None            # what clone wrote
@@ -886,10 +888,14 @@ def test_a_checkout_config_beyond_the_kept_keys_is_named(tmp_path, monkeypatch, 
 @pytest.mark.parametrize("key, value", [
     ("core.hooksPath", ".husky"), ("filter.lfs.process", "git-lfs filter-process"),
     ("filter.lfs.required", "true"), ("user.email", "p@example.test"),
+    ("remote.origin.gh-resolved", "base"), ("branch.main.vscode-merge-base", "origin/main"),
+    ("remote.upstream.url", "https://git.example.test/up/widget.git"), ("push.default", "simple"),
+    ("push.autoSetupRemote", "true"), ("commit.gpgsign", "true"), ("user.signingkey", "ABC123"),
+    ("http.postBuffer", "524288000"), ("core.editor", "vim"),
     ("submodule.lib.url", "https://git.example.test/acme/lib.git"),
     ("lfs.https://git.example.test/x.git/info/lfs.access", "basic"),
 ])
-def test_what_clone_lfs_and_a_hook_manager_write_is_kept(tmp_path, monkeypatch, key, value):
+def test_what_clone_lfs_a_hook_manager_and_everyday_tools_write_is_kept(tmp_path, monkeypatch, key, value):
     url = str(tmp_path / "origin.git")
     repo = _checkout(tmp_path, monkeypatch, url)
     _g(repo, "config", key, value)

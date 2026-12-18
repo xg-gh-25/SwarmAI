@@ -761,15 +761,26 @@ def checkout_config(real: Path) -> "Optional[list[tuple[str, str, Optional[str]]
 #: ``pushurl``, a url rewrite, ``receivepack``, a filter, a submodule's update command, ...)
 #: stops the delivery; ``filter.lfs.*`` only with the values ``git lfs install --local``
 #: writes (``_LFS_FILTER``).
-_CHECKOUT_KEPT = re.compile(
-    r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|"
-    r"precomposeunicode|symlinks|autocrlf|eol|safecrlf|hookspath|sparsecheckout|"
-    r"sparsecheckoutcone|longpaths|quotepath|untrackedcache|splitindex|checkstat|trustctime)"
-    r"|remote\.origin\.(url|fetch|tagopt|prune|promisor|partialclonefilter)"
-    r"|branch\.[^\n]+\.(remote|merge|rebase)|submodule\.[^\n]+\.(url|active|branch)"
-    r"|extensions\.[a-z0-9]+|lfs\.repositoryformatversion|lfs\.[^\n]+\.(access|locksverify)"
-    r"|user\.(name|email)|init\.defaultbranch|gc\.[a-z0-9]+|maintenance\.[a-z0-9.]+"
-    r"|pull\.(rebase|ff)|fetch\.(prune|prunetags)|rerere\.(enabled|autoupdate)")
+#: keys of a checkout's own git config that would point the person's deliver and readback
+#: commands at another program, destination, transport or credential: a checkout holding one
+#: is not delivered from. Everything else a checkout ordinarily holds (gh's
+#: ``remote.<r>.gh-resolved``, an editor's ``branch.<b>.vscode-*``, a fork's
+#: ``remote.upstream.*``, ``push.*``, signing settings, ``http.postBuffer``) is inert for them.
+#: ``core.hooksPath`` and ``core.fsmonitor``'s program are overridden for every command
+#: (``command_env``), the first stays allowed (a hook manager writes it)
+_CHECKOUT_REFUSED = re.compile(
+    r"url\..+\.(insteadof|pushinsteadof)"
+    r"|remote\.[^\n]+\.(pushurl|receivepack|uploadpack|proxy|vcs|mirror)"
+    r"|core\.(sshcommand|fsmonitor|askpass|gitproxy|sshvariant)"
+    r"|credential\..+|[^\n]+\.helper"
+    r"|http\.(.+\.)?(proxy|proxyauthmethod|sslverify|sslcainfo|sslcapath|sslcert|sslkey|"
+    r"sslcertpasswordprotected|sslbackend|extraheader|cookiefile|curloptresolve|emptyauth)"
+    r"|(filter|diff|merge)\.[^\n]+\.(clean|smudge|process|command|textconv|driver)"
+    r"|gpg\.(program|[^\n]+\.program)|include\.path|includeif\..+"
+    r"|protocol\..+|ssh\..+|uploadpack\..+|transfer\.(fsckobjects|credentialsinurl)?"
+    r"|remote\.pushdefault|branch\.[^\n]+\.pushremote|alias\..+")
+#: remote and push-remote keys whose value must be ``origin`` (a push goes where they name)
+_ORIGIN_ONLY = re.compile(r"branch\.[^\n]+\.remote")
 #: the LFS filter as ``git lfs install --local`` writes it: the one filter a checkout may hold
 _LFS_FILTER = {"filter.lfs.clean": "git-lfs clean -- %f", "filter.lfs.smudge": "git-lfs smudge -- %f",
                "filter.lfs.process": "git-lfs filter-process", "filter.lfs.required": "true"}
@@ -778,7 +789,7 @@ _LFS_FILTER = {"filter.lfs.clean": "git-lfs clean -- %f", "filter.lfs.smudge": "
 def checkout_refusal(real: Path, url: str) -> Optional[str]:
     """Why the person's deliver and readback commands may not run git in the checkout
     *real* now, or None. They read its own config, which anything that writes the checkout
-    can change, so it must hold only keys of ``_CHECKOUT_KEPT``; ``remote.origin.url`` must
+    can change, so it must hold no key of ``_CHECKOUT_REFUSED``; ``remote.origin.url`` must
     be exactly *url* (the decided URL) and a branch's remote ``origin``. The first other
     entry is named ("the checkout's own git config has <key>"); a config git cannot read
     stops it too. Checked right before each command and right after it (a config changed
@@ -792,11 +803,11 @@ def checkout_refusal(real: Path, url: str) -> Optional[str]:
             if value != _LFS_FILTER[k]:
                 return f"the checkout's own git config has {key} {value}"
             continue
-        if not _CHECKOUT_KEPT.fullmatch(k):
+        if _CHECKOUT_REFUSED.fullmatch(k):
             return f"the checkout's own git config has {key}"
         if k == "remote.origin.url" and not same_url(value, url):
             return f"the checkout's own git config has {key} {value}, not {url}"
-        if k.startswith("branch.") and k.endswith(".remote") and value != "origin":
+        if _ORIGIN_ONLY.fullmatch(k) and value != "origin":
             return f"the checkout's own git config has {key} {value}"
     return None
 
