@@ -114,6 +114,12 @@ def scratch(hidden, monkeypatch):  # noqa: F811 — the imported fixture
              hive / "locked")
         (hive / "locked" / "inner").chmod(0)
     held = open(tmp / "held.txt", encoding="utf-8")           # a live process holds it
+    if not os.path.isdir("/proc/self/fd"):
+        # no /proc (macOS, a developer's machine): what /proc would show is that this test
+        # holds held.txt open; the product keeps all of /tmp without /proc (its own test)
+        monkeypatch.setattr(hw, "_pids", lambda: ["1"])
+        monkeypatch.setattr(hw, "_held_names",
+                            lambda top: (({"held.txt"} if top == tmp else set()) if hw._pids() else None))
     try:
         yield {**hidden, "hive": hive, "wroot": wroot, "ctmp": tmp, "left": left, "kept": kept}
     finally:
@@ -337,7 +343,8 @@ def test_the_disk_parse_counts_the_layer_and_both_roots_as_the_hives():
     assert "scratch" not in ssh.usage_words({"usage": {**u, "scratch_gb": 0.4}})
 
 
-@pytest.mark.skipif(shutil.which("bash") is None or shutil.which("df") is None, reason="needs bash and df")
+@pytest.mark.skipif(any(shutil.which(c) is None for c in ("bash", "df", "timeout")),
+                    reason="needs bash, df and timeout (coreutils), as on a Hive machine")
 def test_the_health_look_measures_the_layer_and_the_roots(tmp_path):
     from hive import ssh_provisioner as sp
     bin_ = tmp_path / "bin"
