@@ -4638,6 +4638,16 @@ _BG_CODE_RUNNERS = frozenset({
 })
 
 
+def _without_quoted_heredoc_bodies(command: str) -> str:
+    """*command* without the bodies of heredocs whose delimiter is quoted (``<<'EOF'``,
+    ``<<"EOF"``): the shell substitutes nothing in them, so a backtick there is text. An
+    unquoted heredoc's body is expanded (a backtick in it runs) and stays. Over the opener
+    cap nothing is stripped (the ReDoS guard of _is_backgrounded; fail-safe: more denies)."""
+    if command.count("<<") > _HEREDOC_MAX_OPENERS:
+        return command
+    return _HEREDOC_BODY_RE.sub(lambda m: " " if m.group(1) else m.group(0), command)
+
+
 def _bg_keyword_is_text(command: str) -> bool:
     """True when the detach keywords in *command* can only be text.
 
@@ -4653,8 +4663,10 @@ def _bg_keyword_is_text(command: str) -> bool:
     ``nohup grep``), shell or interpreter code (``bash -c``, ``python -c``, a
     heredoc a shell reads), or a program that runs its arguments (``find -exec``,
     ``xargs``, ``ssh``) is still denied. A heredoc body written by ``cat > f`` is
-    not a segment, so its text does not count."""
-    if "`" in command:
+    not a segment, so its text does not count. A backtick anywhere makes it code, except
+    in the body of a heredoc whose delimiter is quoted (``<<'EOF'``): the shell expands
+    nothing there, and a program that runs that body as code is a code runner below."""
+    if "`" in _without_quoted_heredoc_bodies(command):
         return False
     seps: "list[str]" = []
     segments = _gate_shell_segments(command, seps)

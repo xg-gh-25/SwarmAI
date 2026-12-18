@@ -258,3 +258,28 @@ def test_keyword_still_counts_where_it_can_run():
         "cat f; echo `nohup sleep 9`",
     ):
         assert _is_backgrounded(cmd, {}), cmd
+
+
+def test_a_backtick_in_a_quoted_heredoc_body_is_text():
+    """A note written to a file through <<'EOF' named the keyword and quoted `sleep 30` in
+    backticks: the shell expands nothing in that body, so the command was denied for text."""
+    from core.security_hooks import _is_backgrounded
+    for cmd in (
+        "cat > /tmp/n.md <<'EOF'\nthe `sleep 30` child; a process that called setsid detached\nEOF\n"
+        "\"$B\" py -m scripts.swarm_out rerun so_1 --text-file /tmp/n.md --why w",
+        'cat > n.md <<"EOF"\n`toolbox` started nohup work\nEOF\nls',
+    ):
+        assert not _is_backgrounded(cmd, {}), cmd
+
+
+def test_a_backtick_that_the_shell_runs_still_counts():
+    """An unquoted heredoc's body is expanded (its backticks run); a quoted body that a shell
+    or interpreter reads is code; a real detach after the body still counts."""
+    from core.security_hooks import _is_backgrounded
+    for cmd in (
+        "cat > n.md <<EOF\n`setsid -f sleep 9`\nEOF\nls",
+        "bash <<'EOF'\n`true`; setsid sleep 9\nEOF",
+        "cat > f.sh <<'EOF'\n`true`; nohup sleep 9\nEOF\nbash f.sh",
+        "cat > n.md <<'EOF'\n`x`\nEOF\nnohup sleep 9",
+    ):
+        assert _is_backgrounded(cmd, {}), cmd
