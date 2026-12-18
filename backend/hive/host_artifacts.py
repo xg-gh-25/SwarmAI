@@ -452,7 +452,14 @@ def _note_group(record: Path, proc: subprocess.Popen) -> Optional[str]:
 
 def _end_recorded(record: Path) -> None:
     """End the process group *record* names when its leader is still the process recorded (same
-    pid, same start time), then drop the record. Blocking."""
+    pid, same start time), then drop the record. Blocking.
+
+    A group whose recorded leader is gone is left alone, even when processes of that pgid still
+    run. The pgid can then name a group that is not ours: once every process of the recorded
+    group has ended, the number can be given to an unrelated process that makes its own group
+    and exits, leaving its children behind. Killing them would be irreversible harm to work that
+    is not ours, while what this leaves running is a build command (npm, vite, uv) that ends on
+    its own: never trade the unbounded harm to avoid the bounded one."""
     try:
         got = json.loads(record.read_text(encoding="utf-8"))
         pgid, started = int(got["pgid"]), got.get("started")
