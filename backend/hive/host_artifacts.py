@@ -5,7 +5,12 @@ machine, the Elastic Workers standby round in hive/agentcore_provisioner). A Hos
 released build finds its build's package in the GitHub release and its Elastic image in
 the released repository, and nothing here runs. A Host built from a source checkout (a
 developer's) runs a build nobody published: this module is the one place that makes its
-artifacts, from the checkout that build came from (``core.build_identity.source_root``).
+artifacts, from the source of that build. That is the checkout it came from
+(``core.build_identity.source_root``) while the checkout is still at that build. Once the
+checkout has moved on (other sessions commit and land there), it is the commit the build
+identity records (``core.build_identity.current``), checked out in a temporary worktree of
+the checkout and used only when it computes exactly the Host's build id (a build made with
+uncommitted changes has no commit that is it).
 
 Making one takes minutes, so it never runs inside the call that asks for it: the first ask
 starts it in the background and hears ``Building``; an ask after it ended gets the artifact,
@@ -14,13 +19,18 @@ never wait on a build (the follows try again: hive_idle after its backoff, the S
 the standby round at their next look).
 
 - ``package(version, want)`` -> ``(bytes, build info)`` of the Hive package of build *want*,
-  when the checkout's ``dist/`` holds it; else a build is started there with
+  when the checkout's ``dist/`` holds it; else a build is started with
   ``hive/release.sh --no-upload --fresh-frontend <version>``: the default seed (never
-  ``--with-live-ddd``), the frontend built again from the checkout, and no S3 upload of its own (the caller uploads it with the account from Settings:
-  hive/provisioner._sync_release_to_s3). ``Unavailable`` when it cannot be made: this Host
-  runs on Windows or has no bash, it has no source checkout, its checkout is no longer at build
-  *want* or holds files that are not part of it (untracked under the packaged directories),
-  or release.sh failed.
+  ``--with-live-ddd``), the frontend built again from that source, and no S3 upload of its own (the caller uploads it with the account from Settings:
+  hive/provisioner._sync_release_to_s3). It runs in the checkout when that is at build *want*;
+  else in the build's worktree (below), and the package it made is put in the checkout's
+  ``dist/``. ``Unavailable`` when it cannot be made: this Host runs on Windows or has no bash,
+  it has no source checkout, the checkout is at build *want* but holds files that are not part
+  of it (untracked under the packaged directories), the checkout has moved on and this Host's
+  build identity records no commit of build *want*, that commit is not in the checkout, or it
+  is another build (the Host was built with uncommitted changes), the data directory's
+  temporary area for the worktree lies inside the checkout, the worktree's dependencies could
+  not be installed (npm or uv missing or failing), or release.sh failed or did not finish.
 - ``image(session, account, region, version, want)`` -> the private repository (no tag) that
   holds the Elastic image ``<version>-b<want>``: ``MANAGED_REPO`` in that account and region,
   created when missing, the image built and pushed there by AWS CodeBuild in that same account
@@ -37,17 +47,35 @@ the standby round at their next look).
   ``building(kind, *key)`` -> whether a build of it is under way.
 - ``settle()`` -> waits for every build under way (tests, shutdown).
 
+**The build's worktree.** A package of a build the checkout no longer holds is made in a
+detached ``git worktree`` of the checkout at the recorded commit: one slot per target under the
+data directory's temporary area (``<data dir>/tmp/host-artifacts/package-<version>-<build>``,
+never inside the checkout), with the repository's hooks off. Its dependencies are the
+checkout's when the commit holds the same lockfile: ``desktop/node_modules`` a link to the
+checkout's (no fresh install) when ``desktop/package-lock.json`` is the same, and the checkout's
+``backend/.venv`` first on release.sh's PATH when ``backend/uv.lock`` is; otherwise they are
+installed in the slot (``npm ci``, ``uv sync --locked``) and go with it, so a package of the
+build is never made with another build's dependencies. The slot is removed (``git worktree
+remove --force``, then ``git worktree prune``) when the build ends: made, failed or timed out.
+Every command of a build (in the worktree or in the checkout) runs in a process group of its
+own, ended whole at ``PACKAGE_TIMEOUT_S``, when it ends, or when this process exits (the build
+runs on a daemon thread that nothing at exit waits for); while it runs its group is recorded
+beside the slot (``<slot>.group``). Before the next build, a group a killed process left is
+ended (when its leader is still the recorded process) and every slot left is removed.
+
 **Once per target.** A target that could not be made keeps its reason (``_FAILED``): for the
 life of the process when it is a fact of this Host that no retry changes (Windows, no bash,
-no checkout, a checkout at another build, a China region), else for ``RETRY_AFTER_S`` (a
-failed build, a CodeBuild that cannot be used, a tool installed later), or ``RETRY_SOON_S``
+no checkout, a build identity that records no commit of the build, a build made with
+uncommitted changes, a temporary area inside the checkout, a China region), else for ``RETRY_AFTER_S`` (a failed build, untracked
+files, a recorded commit the checkout does not hold yet, a CodeBuild that cannot be used, a
+tool installed later), or ``RETRY_SOON_S``
 for a permission the account lacks or an account that could not be reached (the person adds
 the permission, and a later round goes on by itself; only the permission check runs meanwhile).
 Meanwhile nothing is tried again: the follows read ``package_reason`` and leave a Hive at the
 Host's version alone, its row saying why (written by the update that met it). A new Host build
 is another target.
 
-Every subprocess runs off the event loop (``asyncio.to_thread``), from an argument list
+Every subprocess runs off the event loop (``asyncio.to_thread``, a build's on ``_in_thread``), from an argument list
 (no shell), with a wall-clock timeout and without the environment's ``AWS_*`` variables:
 nothing here reaches AWS with a local profile or default credentials. A CodeBuild build is
 followed by polling (``POLL_S``) until it ends; only one that never ends is given up on
@@ -56,15 +84,21 @@ followed by polling (``POLL_S``) until it ends; only one that never ends is give
 from __future__ import annotations
 
 import asyncio
+import atexit
+import json
 import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
 
+from core import process_group as _pg
 from hive import elastic_image_build as _eib
 
 logger = logging.getLogger(__name__)
@@ -81,6 +115,12 @@ POLL_S = 20.0
 #: queues or runs longer than its project's timeouts (hive/elastic_image_build)
 HANG_GUARD_S = (_eib.QUEUED_TIMEOUT_MIN + _eib.BUILD_TIMEOUT_MIN + 15) * 60
 GIT_TIMEOUT_S = 60
+#: checking out the build's worktree (every file of the repository)
+WORKTREE_TIMEOUT_S = 5 * 60
+#: under the data directory: the temporary area that holds the build's worktrees
+SLOTS_DIR = ("tmp", "host-artifacts")
+#: how much of release.sh's output is kept to say why it failed
+_OUTPUT_TAIL = 64 * 1024
 #: how long a reason that a retry may change is kept before the target is tried again
 RETRY_AFTER_S = 6 * 3600
 #: and one the person fixes in the account (a permission) or that passes by itself (an account
@@ -247,52 +287,243 @@ def _untracked(root: Path) -> tuple[Optional[list[str]], Optional[str]]:
     return [p for p in r.stdout.split("\0") if p], None
 
 
-def _checkout_for(want: str) -> tuple[Optional[Path], Optional[str], bool]:
-    """(the checkout to build *want* in, None, _) or (None, why not, whether that stays so
-    for this process). Blocking (git calls)."""
+def _git(root: Path, *args: str, timeout: float = GIT_TIMEOUT_S) -> tuple[bool, str]:
+    """``git -C <root> <args>`` with the repository's hooks off: (True, what it printed) or
+    (False, why not in one line). Blocking."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "-c", f"core.hooksPath={os.devnull}", *args],
+                           capture_output=True, text=True, timeout=timeout,
+                           env=_clean_env(LC_ALL="C"), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, type(e).__name__
+    return (True, r.stdout.strip()) if r.returncode == 0 else (False, _tail(r.stderr or r.stdout))
+
+
+def _slots() -> Path:
+    """The data directory's temporary area for the build's worktrees (module doc)."""
+    import config
+    return config.get_app_data_dir().joinpath(*SLOTS_DIR)
+
+
+def _slot(version: str, want: str) -> Path:
+    """The one worktree slot of the package of build *want* of *version*."""
+    safe = lambda v: re.sub(r"[^A-Za-z0-9._-]", "_", str(v))[:64]  # noqa: E731
+    return _slots() / f"package-{safe(version)}-{safe(want)}"
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def _recorded_commit(root: Path, want: str, got: str) -> tuple[Optional[str], Optional[str], bool]:
+    """(the commit this Host's build identity records for build *want*, present in *root*,
+    None, _) or (None, why not, whether that stays so for this process). Blocking."""
+    from core import build_identity
+    moved = f"the checkout {root} is at build {got} now, not this Host's build {want}"
+    build = build_identity.current()
+    if not build or build.get("id") != want:
+        return None, f"{moved}, and this Host's build identity is not build {want}, so no commit of it is known", True
+    commit = build.get("commit")
+    if not commit:
+        return None, (f"{moved}, and this Host's build identity records no commit (it was built "
+                      "outside a git checkout), so its build cannot be made again"), True
+    ok, err = _git(root, "cat-file", "-e", f"{commit}^{{commit}}")
+    if not ok:
+        return None, (f"{moved}, and the commit {commit[:12]} this Host's build records is not in "
+                      f"the checkout ({err or 'missing'}); fetch it, and the next try builds it"), False
+    slots = _slots()
+    if _inside(slots, root):
+        return None, (f"{moved}, and the temporary area {slots} for a worktree of its commit is "
+                      f"inside the checkout"), True
+    return commit, None, False
+
+
+def _checkout_for(want: str) -> tuple[Optional[Path], Optional[str], Optional[str], bool]:
+    """(the checkout, the commit to build *want* at in a worktree of it, or None to build in the
+    checkout itself, None, _) or (None, None, why not, whether that stays so for this process).
+    Blocking (git calls)."""
     why = _no_shell()
     if why:
-        return None, why, True
+        return None, None, why, True
     from core import build_identity
     root = build_identity.source_root()
     if root is None:
-        return None, ("this Host has no source checkout of its build (an installed release "
-                      "or a build whose checkout is gone)"), True
+        return None, None, ("this Host has no source checkout of its build (an installed release "
+                            "or a build whose checkout is gone)"), True
     try:
         got = build_identity._tool().compute(root)["id"]
     except Exception as e:  # noqa: BLE001 — named in the reason
-        return None, f"the build identity of the checkout {root} could not be computed ({type(e).__name__})", False
+        return None, None, f"the build identity of the checkout {root} could not be computed ({type(e).__name__})", False
     if got != want:
-        return None, (f"the checkout {root} is at build {got} now, not this Host's build {want}: "
-                      "a build of it is not this Host's (build the Host from it again to follow)"), True
+        # the checkout moved on: the build is made again from the commit it records
+        commit, why, permanent = _recorded_commit(root, want, got)
+        return (root, commit, None, False) if commit else (None, None, why, permanent)
     # untracked files would go into the package without changing its build id: a package of
     # "this build" must hold nothing the Host's own build was not checked to be
     files, why = _untracked(root)
     if why:
-        return None, why, False
+        return None, None, why, False
     if files:
         shown = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
-        return None, (f"the checkout {root} holds files that are not part of build {want} "
-                      f"(untracked: {shown}); commit or remove them, and the next try builds it"), False
-    return root, None, False
+        return None, None, (f"the checkout {root} holds files that are not part of build {want} "
+                            f"(untracked: {shown}); commit or remove them, and the next try builds it"), False
+    return root, None, None, False
 
 
-def _run_release(root: Path, version: str) -> Optional[str]:
-    """``hive/release.sh --no-upload --fresh-frontend <version>`` in *root*: no S3 upload of its
-    own, and the frontend built again from the checkout (desktop/dist is ignored by git, so the
-    build identity does not cover an older one left there). None when it succeeded, else why.
-    Blocking."""
-    cmd = ["bash", str(root / "hive" / "release.sh"), "--no-upload", "--fresh-frontend", version]
+def _read_tail(fh) -> str:
+    fh.seek(0, os.SEEK_END)
+    fh.seek(max(0, fh.tell() - _OUTPUT_TAIL))
+    return fh.read().decode("utf-8", errors="replace")
+
+
+#: the commands of a build running now (release.sh, a dependency install), each in a process
+#: group of its own: ended whole when this process exits (``_end_live``)
+_LIVE: set = set()
+#: set when this process exits: no build command is let go after that (``_run``)
+_EXITING = [False]
+
+
+def _end_live() -> None:
+    """End every command a build is running now, with all it started. Run when this process
+    exits: the build runs on a daemon thread (``_in_thread``) nothing at exit waits for, so
+    this runs as soon as the Host's own loop has stopped, never minutes later. The flag is set
+    first and ``_run`` looks at it after tracking a command: either this sees that command in
+    ``_LIVE`` or ``_run`` sees the flag, so none is let go after this ran."""
+    _EXITING[0] = True
+    for proc in list(_LIVE):
+        _pg.kill_group(proc, grace=0)
+
+
+atexit.register(_end_live)
+
+
+async def _in_thread(fn, *args):
+    """``fn(*args)`` on a daemon thread of its own, awaited: a build blocks for minutes, and a
+    thread of the loop's default executor would hold this process's exit until it ended
+    (asyncio.run waits for that executor before any exit hook runs). A build this process
+    leaves at exit is ended by ``_end_live`` and its slot removed by the next ``_sweep``."""
+    loop = asyncio.get_running_loop()
+    done = loop.create_future()
+
+    def settle_in_loop(ok: bool, value) -> None:
+        if not done.done():
+            (done.set_result if ok else done.set_exception)(value)
+
+    def work() -> None:
+        try:
+            got, ok = fn(*args), True
+        except BaseException as e:  # noqa: BLE001 — handed to the awaiting coroutine
+            got, ok = e, False
+        try:
+            loop.call_soon_threadsafe(settle_in_loop, ok, got)
+        except RuntimeError:
+            pass                                  # the loop is gone (this process is exiting)
+    threading.Thread(target=work, name="host-artifacts-build", daemon=True).start()
+    return await done
+
+
+def _started(pid: int) -> Optional[str]:
+    """When process *pid* started (``ps -o lstart=``), or None when it does not run: what tells
+    a recorded group's leader from a later process given the same pid."""
     try:
-        r = subprocess.run(cmd, cwd=str(root), env=_clean_env(), capture_output=True, text=True,
-                           timeout=PACKAGE_TIMEOUT_S, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        return f"hive/release.sh did not finish within {PACKAGE_TIMEOUT_S // 60} minutes"
+        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True,
+                           timeout=GIT_TIMEOUT_S, env=_clean_env(LC_ALL="C"), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return r.stdout.strip() or None
+
+
+def _note_group(record: Path, proc: subprocess.Popen) -> Optional[str]:
+    """Record *proc*'s process group beside its slot, so a build after this process was killed
+    can end what it left running (``_end_recorded``). None when recorded, else why not."""
+    started = _started(proc.pid)
+    if started is None:
+        return "its start time could not be read"
+    try:
+        record.write_text(json.dumps({"pgid": proc.pid, "started": started}), encoding="utf-8")
     except OSError as e:
-        return f"hive/release.sh could not be started ({type(e).__name__})"
-    if r.returncode != 0:
-        return f"hive/release.sh failed (exit {r.returncode}): {_tail(r.stderr or r.stdout)}"
+        return f"{record} could not be written ({type(e).__name__})"
     return None
+
+
+def _end_recorded(record: Path) -> None:
+    """End the process group *record* names when its leader is still the process recorded (same
+    pid, same start time), then drop the record. Blocking."""
+    try:
+        got = json.loads(record.read_text(encoding="utf-8"))
+        pgid, started = int(got["pgid"]), got.get("started")
+    except (OSError, ValueError, KeyError, TypeError):
+        pgid, started = None, None
+    if pgid and started and _started(pgid) == started:
+        logger.info("host_artifacts: ending the process group %s an earlier build left running", pgid)
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            pass
+    record.unlink(missing_ok=True)
+
+
+def _run(cmd: list[str], cwd: Path, env: dict[str, str], what: str,
+         record: Optional[Path] = None) -> Optional[str]:
+    """Run *cmd* in *cwd* in a process group of its own, ended whole when it does not finish
+    within ``PACKAGE_TIMEOUT_S``, when it ends (what it left running) or when this process exits
+    (``_LIVE``), so nothing it started outlives it into a worktree being removed. *record*: where
+    its group is noted while it runs, written before the command starts. None when it
+    succeeded, else why. Blocking."""
+    try:
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            # held until its group is known (tracked, recorded): one line on stdin lets it go; a
+            # process killed before that, one that is exiting, or a record that could not be
+            # written closes the pipe instead, so the command never runs untracked or unrecorded
+            proc = subprocess.Popen(["bash", "-c", 'read -r _ && exec "$@"', "host-artifacts", *cmd],
+                                    cwd=str(cwd), env=env, stdout=out, stderr=err,
+                                    stdin=subprocess.PIPE, **_pg.NEW_GROUP)
+            _LIVE.add(proc)
+            try:
+                held = "this process is exiting" if _EXITING[0] else None
+                if held is None and record is not None:
+                    why = _note_group(record, proc)
+                    held = f"its process group could not be recorded: {why}" if why else None
+                if held is not None:
+                    # never let go: the held bash reads end-of-file and exits without running it
+                    proc.stdin.close()
+                    _pg.kill_group(proc, grace=0)
+                    return f"{what} was not started ({held})"
+                try:
+                    proc.stdin.write(b"go\n")
+                    proc.stdin.close()
+                except OSError:
+                    pass                          # it ended already: its exit code says why
+                try:
+                    code = _pg.wait(proc, PACKAGE_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    _pg.kill_group(proc)
+                    return f"{what} did not finish within {PACKAGE_TIMEOUT_S // 60} minutes"
+                if _pg.group_alive(proc.pid):
+                    _pg.kill_group(proc, grace=0)     # what it left running in its group
+            finally:
+                _LIVE.discard(proc)
+                if record is not None:
+                    record.unlink(missing_ok=True)
+            if code != 0:
+                return f"{what} failed (exit {code}): {_tail(_read_tail(err) or _read_tail(out))}"
+    except OSError as e:
+        return f"{what} could not be started ({type(e).__name__})"
+    return None
+
+
+def _run_release(root: Path, version: str, extra_env: Optional[dict[str, str]] = None,
+                 record: Optional[Path] = None) -> Optional[str]:
+    """``hive/release.sh --no-upload --fresh-frontend <version>`` in *root*: no S3 upload of its
+    own, and the frontend built again from that source (desktop/dist is ignored by git, so the
+    build identity does not cover an older one left there). *extra_env*: what a worktree's
+    build adds (``_deps``). Run by ``_run``. None when it succeeded, else why. Blocking."""
+    cmd = ["bash", str(root / "hive" / "release.sh"), "--no-upload", "--fresh-frontend", version]
+    return _run(cmd, root, _clean_env(**(extra_env or {})), "hive/release.sh", record)
 
 
 def _local(version: str, want: str):
@@ -300,19 +531,180 @@ def _local(version: str, want: str):
     return _local_package(version, want)
 
 
-async def _build_package(key: tuple, root: Path, version: str, want: str) -> None:
+def _remove_slot(root: Path, slot: Path) -> None:
+    """Remove the worktree *slot* of *root* and git's note of it, whatever state it was left in.
+    The link to the checkout's node_modules goes first, as a link (never what it points to).
+    Blocking."""
+    link = slot / "desktop" / "node_modules"
+    try:
+        if link.is_symlink():
+            link.unlink()
+    except OSError:
+        pass
+    if slot.exists():
+        _git(root, "worktree", "remove", "--force", str(slot))
+    if slot.exists() or slot.is_symlink():
+        if slot.is_symlink():
+            slot.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(slot, ignore_errors=True)   # never follows a link it holds
+    _git(root, "worktree", "prune")
+    if slot.exists():
+        logger.warning("host_artifacts: the build's worktree %s could not be removed", slot)
+
+
+def _sweep(root: Path) -> None:
+    """Remove every worktree slot a build left (a process killed while it ran), ending first
+    what that build left running. Blocking."""
+    slots = _slots()
+    try:
+        left = sorted(slots.iterdir()) if slots.is_dir() else []
+    except OSError:
+        left = []
+    for record in [p for p in left if p.name.endswith(".group")]:
+        _end_recorded(record)
+    for slot in [p for p in left if not p.name.endswith(".group")]:
+        logger.info("host_artifacts: removing the worktree %s an earlier build left", slot)
+        _remove_slot(root, slot)
+
+
+def _same_file(root: Path, commit: str, rel: str) -> bool:
+    """Whether *rel* in the checkout's worktree has the content it has at *commit*. Blocking."""
+    ok, at = _git(root, "rev-parse", "--verify", "-q", f"{commit}:{rel}")
+    if not ok or not (root / rel).is_file():
+        return False
+    ok, now = _git(root, "hash-object", "--", rel)
+    return ok and bool(at) and at == now
+
+
+def _deps(root: Path, slot: Path, commit: str, record: Path) -> tuple[dict[str, str], Optional[str]]:
+    """The dependencies the build in the worktree *slot* at *commit* runs with: the checkout's
+    when they were installed from the same lockfile the commit holds (``desktop/node_modules``
+    linked, ``backend/.venv/bin`` first on PATH), else installed in the slot (``npm ci``,
+    ``uv sync --locked``) and removed with it. (what release.sh's environment adds, None) or
+    ({}, why not). Blocking."""
+    env = _clean_env()
+    extra: dict[str, str] = {}
+    deps = root / "desktop" / "node_modules"
+    if deps.is_dir() and _same_file(root, commit, "desktop/package-lock.json"):
+        try:
+            (slot / "desktop" / "node_modules").symlink_to(deps, target_is_directory=True)
+        except OSError as e:
+            return {}, f"the frontend's dependencies could not be linked into the build's worktree ({type(e).__name__})"
+    else:
+        npm = shutil.which("npm", path=env.get("PATH"))
+        if npm is None:
+            return {}, ("this Host has no npm to install the frontend's dependencies of the commit "
+                        "(the checkout's desktop/node_modules is not of its desktop/package-lock.json)")
+        why = _run([npm, "ci", "--no-audit", "--no-fund"], slot / "desktop", env,
+                   "npm ci in the build's worktree", record)
+        if why:
+            return {}, f"{why} (the checkout's desktop/node_modules is not of the commit's desktop/package-lock.json)"
+    venv_bin = root / "backend" / ".venv" / "bin"
+    if venv_bin.is_dir() and _same_file(root, commit, "backend/uv.lock"):
+        extra["PATH"] = str(venv_bin) + os.pathsep + env.get("PATH", "")
+        return extra, None
+    uv = shutil.which("uv", path=env.get("PATH")) or (str(venv_bin / "uv") if (venv_bin / "uv").is_file() else None)
+    if uv is None:
+        return {}, ("this Host has no uv to install the backend's dependencies of the commit "
+                    "(the checkout's backend/.venv is not of its backend/uv.lock)")
+    # the venv is the slot's own (backend/.venv in it): never one the environment points at
+    sync_env = {k: v for k, v in env.items() if k not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}
+    why = _run([uv, "sync", "--locked"], slot / "backend", sync_env, "uv sync in the build's worktree", record)
+    if why:
+        return {}, f"{why} (the checkout's backend/.venv is not of the commit's backend/uv.lock)"
+    extra["UV"] = uv
+    return extra, None
+
+
+def _bring_back(slot: Path, root: Path, version: str) -> Optional[str]:
+    """Put the package release.sh made in *slot* into the checkout's ``dist/`` (where
+    ``_local`` finds it), each file replaced whole. None, else why not. Blocking."""
+    base = f"swarmai-hive-v{version}-linux-arm64"
+    out = root / "dist"
+    try:
+        out.mkdir(exist_ok=True)
+        for name in (f"{base}.tar.gz", f"{base}.build.json"):
+            part = out / f"{name}.part"
+            shutil.copyfile(slot / "dist" / name, part)
+            os.replace(part, out / name)
+    except OSError as e:
+        return f"the package made in the build's worktree could not be put in {out} ({type(e).__name__})"
+    return None
+
+
+def _release_in_place(root: Path, version: str, want: str) -> Optional[str]:
+    """release.sh in the checkout itself (it is at build *want*), its group recorded under the
+    temporary area while it runs (not when that area lies inside the checkout), after what an
+    earlier build left was ended and removed. None when it succeeded, else why. Blocking."""
+    _sweep(root)
+    record: Optional[Path] = _slot(version, want).with_name(_slot(version, want).name + ".group")
+    try:
+        if _inside(record.parent, root):
+            record = None
+        else:
+            record.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        record = None
+    return _run_release(root, version, record=record)
+
+
+def _release_at(root: Path, commit: str, version: str, want: str) -> tuple[Optional[str], bool]:
+    """Make the package of build *want* in a temporary worktree of *root* at *commit* and put it
+    in *root*'s ``dist/``: (None, _) when done, else (why, whether that stays so for this
+    process). The worktree is removed however it ends (module doc). Blocking."""
+    _sweep(root)
+    slot = _slot(version, want)
+    try:
+        try:
+            slot.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            return f"the temporary area {slot.parent} for the build's worktree could not be made ({type(e).__name__})", False
+        ok, err = _git(root, "worktree", "add", "--detach", str(slot), commit, timeout=WORKTREE_TIMEOUT_S)
+        if not ok:
+            return f"git could not check out the commit {commit[:12]} of {root} in a worktree: {err}", False
+        from core import build_identity
+        try:
+            got = build_identity._tool().compute(slot)["id"]
+        except Exception as e:  # noqa: BLE001 — named in the reason
+            return f"the build identity of the commit {commit[:12]} could not be computed ({type(e).__name__})", False
+        if got != want:
+            return (f"this Host's build {want} is not the commit it records ({commit[:12]} is build {got}): "
+                    "the Host was built with uncommitted changes, so no commit is its build (commit them "
+                    "and build the Host again)"), True
+        record = slot.with_name(slot.name + ".group")
+        extra, why = _deps(root, slot, commit, record)
+        if why:
+            return why, False
+        why = _run_release(slot, version, extra, record)
+        if why:
+            return why, False
+        return _bring_back(slot, root, version), False
+    finally:
+        _remove_slot(root, slot)
+
+
+async def _build_package(key: tuple, root: Path, commit: Optional[str], version: str, want: str) -> None:
     async with _lock("package"):
         if await asyncio.to_thread(_local, version, want) is not None:
             return                                # built meanwhile
-        logger.info("host_artifacts: building the Hive package v%s of this Host's build %s in %s",
-                    version, want, root)
-        why = await asyncio.to_thread(_run_release, root, version)
+        permanent = False
+        if commit is None:
+            logger.info("host_artifacts: building the Hive package v%s of this Host's build %s in %s",
+                        version, want, root)
+            why = await _in_thread(_release_in_place, root, version, want)
+            where = root
+        else:
+            logger.info("host_artifacts: building the Hive package v%s of this Host's build %s from its "
+                        "commit %s, in a worktree of %s", version, want, commit[:12], root)
+            why, permanent = await _in_thread(_release_at, root, commit, version, want)
+            where = f"a worktree of {root} at {commit[:12]}"
         if why is None:
             if await asyncio.to_thread(_local, version, want) is not None:
                 logger.info("host_artifacts: built the Hive package v%s of build %s", version, want)
                 return
-            why = f"hive/release.sh ran in {root}, but its dist/ holds no package of build {want}"
-        raise _fail(key, why)
+            why = f"hive/release.sh ran in {where}, but {root / 'dist'} holds no package of build {want}"
+        raise _fail(key, why, permanent)
 
 
 async def package(version: str, want: str) -> tuple[bytes, dict]:
@@ -327,10 +719,10 @@ async def package(version: str, want: str) -> tuple[bytes, dict]:
     if found is not None:
         return found
     if not building(*key):
-        root, why, permanent = await asyncio.to_thread(_checkout_for, want)
+        root, commit, why, permanent = await asyncio.to_thread(_checkout_for, want)
         if why:
             raise _fail(key, why, permanent)
-        _start(key, _build_package(key, root, version, want))
+        _start(key, _build_package(key, root, commit, version, want))
     raise Building(f"this Host is building the Hive package v{version} of its build {want}")
 
 

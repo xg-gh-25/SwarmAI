@@ -13,8 +13,8 @@ Questions:
   through the session it was given (the Settings account's);
 - does a Host on a released build build nothing (package or image) and create no repository;
 - is the checkout of a desktop bundle found from its BUILD_SOURCE.json, and only a real one;
-- does a Host that cannot build (no checkout, a checkout at another build, Windows, no bash,
-  a failed release.sh) say why in BuildPackageMissing (final), once: no second build of that
+- does a Host that cannot build (no checkout, a checkout moved on whose recorded commit it does
+  not hold, Windows, no bash, a failed release.sh) say why in BuildPackageMissing (final), once: no second build of that
   target, and the idle loop leaves a Hive at its version alone for it;
 - does a Hive at an older version still follow the version's published package, its card
   saying it runs another build than the Host's and why;
@@ -549,7 +549,11 @@ def test_bundle_finds_its_source_checkout(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("case", ["no checkout", "moved", "windows", "no bash", "untracked", "release fails"])
 def test_cannot_build_records_the_reason(monkeypatch, tmp_path, host_build, case):
-    expect = {"no checkout": "no source checkout", "moved": f"is at build {OTHER['id']} now",
+    # "moved": the checkout is at another build and lacks the commit HOST records (a fake one),
+    # so the build is not made again from it; a fetch may bring that commit, so the reason runs out
+    expect = {"no checkout": "no source checkout",
+              "moved": f"is at build {OTHER['id']} now, not this Host's build {HOST['id']}, and the commit "
+                       f"{HOST['commit'][:12]} this Host's build records is not in the checkout",
               "windows": "runs on Windows", "no bash": "no bash",
               "untracked": "untracked: backend/planted.py",
               "release fails": "hive/release.sh failed (exit 3): ERROR: the frontend build failed"}[case]
@@ -579,7 +583,7 @@ def test_cannot_build_records_the_reason(monkeypatch, tmp_path, host_build, case
     assert len(_runs(log)) == (1 if case == "release fails" else 0)   # once: never built again
     # a fact of this Host stays the answer; one a retry may change runs out after RETRY_AFTER_S
     monkeypatch.setattr(ha, "_now", lambda: __import__("time").time() + ha.RETRY_AFTER_S + 1)
-    stays = case in ("no checkout", "moved", "windows", "no bash")
+    stays = case in ("no checkout", "windows", "no bash")
     assert (ha.package_reason(VERSION, HOST["id"]) is not None) is stays
 
 
