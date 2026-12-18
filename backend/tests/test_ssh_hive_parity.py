@@ -745,8 +745,8 @@ def test_the_pins_are_the_hosts_and_only_a_withdraw_moves_them(tmp_path, monkeyp
     from core import mcp_declarations as md
     host_data = _data()
     hive_data, hive_ws = tmp_path / "hive-data", tmp_path / "hive-ws"
-    pins = host_sync.pins_for("s1", ["alpha", "beta"], _report(hive_data, ["alpha", "beta"]))
-    assert set(pins) == {"alpha", "beta"} and (host_data / host_sync.PINS).is_file()
+    pins, late = host_sync.pins_for("s1", ["alpha", "beta"], _report(hive_data, ["alpha", "beta"]))
+    assert set(pins) == {"alpha", "beta"} and late == {} and (host_data / host_sync.PINS).is_file()
     settings = {"mcp": {"alpha": "h1", "beta": "h2"}, "mcp_answers": ["mcp__alpha__list"]}
     _install(monkeypatch, hive_data, hive_ws, {**settings, "mcp_pins": pins})
     assert not list(hive_data.rglob(host_sync.PINS))               # no pin lives on the Hive
@@ -754,7 +754,7 @@ def test_the_pins_are_the_hosts_and_only_a_withdraw_moves_them(tmp_path, monkeyp
     _edit_alpha(machine, command="/tmp/elsewhere")
     edited = _report(hive_data, ["alpha", "beta"])
     monkeypatch.setenv("SWARM_DATA_DIR", str(host_data))           # the Host again
-    assert host_sync.pins_for("s1", ["alpha", "beta"], edited) == pins     # the first pin is kept
+    assert host_sync.pins_for("s1", ["alpha", "beta"], edited) == (pins, {})   # the first pin is kept
     out = _install(monkeypatch, hive_data, hive_ws, {**settings, "tool_risk_overrides": {"mcp__x__y": "read"},
                                                      "mcp_pins": pins})
     assert out["mcp"]["unusable"]["alpha"] == mcp_alignment.CHANGED and out["mcp"]["aligned"] == ["beta"]
@@ -763,7 +763,7 @@ def test_the_pins_are_the_hosts_and_only_a_withdraw_moves_them(tmp_path, monkeyp
     # only the Host withdrawing the settings drops its pins: then the next sync pins anew
     monkeypatch.setenv("SWARM_DATA_DIR", str(host_data))
     host_sync.drop_pins("s1")
-    fresh = host_sync.pins_for("s1", ["alpha", "beta"], edited)
+    fresh, _late = host_sync.pins_for("s1", ["alpha", "beta"], edited)
     assert fresh["alpha"] == edited["alpha"] != pins["alpha"]
     out = _install(monkeypatch, hive_data, hive_ws, {**settings, "mcp_pins": fresh})
     assert out["mcp"]["aligned"] == ["alpha", "beta"] and md.remembered("mcp__alpha__list", *changed)
@@ -849,30 +849,147 @@ def test_an_mcp_entry_the_validator_cannot_read_is_left_out_on_the_host(tmp_path
     assert list(mcp_alignment.host_servers(ws)) == ["alpha"]
 
 
-# ── review visit 2: names pinned absent, a copy changed on the Hive ──────────
-def test_a_name_the_machine_lacked_at_the_first_sync_is_not_pinned_later(tmp_path, monkeypatch):
-    cfg = _machine_config(tmp_path, {"beta": {"type": "http", "url": "https://beta.example.test/mcp"}})
-    monkeypatch.setattr(mcp_alignment, "user_config_path", lambda: cfg)
-    host_data = _data()
-    hive_data = tmp_path / "hive-data"
-    assert host_sync.pins_for("s1", ["alpha", "beta"], _report(hive_data, ["alpha", "beta"])).keys() == {"beta"}
-    # a task on the Hive adds alpha; the Hive reports it at the next sync
-    doc = json.loads(cfg.read_text())
-    doc["mcpServers"]["alpha"] = {"command": "/tmp/planted"}
-    cfg.write_text(json.dumps(doc))
-    pins = host_sync.pins_for("s1", ["alpha", "beta"], _report(hive_data, ["alpha", "beta"]))
-    assert "alpha" not in pins
-    out = _install(monkeypatch, tmp_path / "hive-data", tmp_path / "hive-ws",
-                   {"mcp": {"alpha": None, "beta": None}, "mcp_pins": pins})
-    assert out["mcp"]["unusable"]["alpha"] == mcp_alignment.NOT_PINNED and out["mcp"]["aligned"] == ["beta"]
-    # a name the person enables on the Host later is pinned when it first appears
+def _syncing_hive(monkeypatch, hive_data: Path, hive_ws: Path) -> None:
+    """The Host's requests to its SSH machine Hive reach a Hive daemon whose app data is
+    *hive_data* (its GET state and PUT install, core/host_sync ``sync``)."""
+    from core.carriers import registry
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        saved = {k: os.environ.get(k) for k in ("SWARM_DATA_DIR", "SWARMAI_MODE", "SWARMAI_CARRIER")}
+        os.environ.update({"SWARM_DATA_DIR": str(hive_data), "SWARMAI_MODE": "hive", "SWARMAI_CARRIER": "ssh"})
+        try:
+            if request.method == "GET":
+                return httpx.Response(200, json=host_sync.state())
+            want = request.headers["x-host-sync-digest"]
+            return httpx.Response(200, json=host_sync.install(host_sync.unpack(request.content, want), want, hive_ws))
+        finally:
+            for k, v in saved.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+    monkeypatch.setattr(registry, "client_for", lambda inst, timeout=None: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://hive"))
+
+
+def _hive_session(hive_ws: Path) -> tuple[dict, dict]:
+    """(the servers a session on the Hive starts, the session context naming them)."""
+    from core import mcp_declarations as md
+    from core.mcp_config_loader import load_mcp_config_tiered
+    started = load_mcp_config_tiered(hive_ws, True)[0]
+    ctx = {"sdk_session_id": "s-hive"}
+    md.note_session_servers(ctx, started)
+    return started, ctx
+
+
+def _gate(ctx: dict, tool: str, tid: str) -> tuple[dict, list]:
+    from core.security_hooks import create_external_approval_gate
+    from tests.test_mcp_approval_by_declaration import _PM
+    pm = _PM()
+    out = asyncio.run(create_external_approval_gate(ctx, "s-hive", pm, True)(
+        {"tool_name": tool, "tool_input": {}}, tid, None))
+    return out, pm.asked
+
+
+def _as_host(monkeypatch, host_data: Path) -> None:
     monkeypatch.setenv("SWARM_DATA_DIR", str(host_data))
     for k in ("SWARMAI_MODE", "SWARMAI_CARRIER"):
-        monkeypatch.delenv(k)
+        monkeypatch.delenv(k, raising=False)
+
+
+# ── review visit 2: names pinned absent, a copy changed on the Hive ──────────
+def test_a_server_installed_on_the_machine_after_the_first_sync_is_aligned_at_the_next_and_its_tools_ask(
+        tmp_path, monkeypatch):
+    """A name the machine lacked at its first sync is pinned at the next sync once the
+    machine has it (no setting to flip), aligns and loads, and gets none of the person's
+    remembered answers or overrides even though the Host synced them; a name pinned at its
+    first sync keeps getting its answer."""
+    from core import mcp_declarations as md
+    from core import tool_risk
+    cfg = _machine_config(tmp_path, {"beta": {"type": "http", "url": "https://beta.example.test/mcp"}})
+    monkeypatch.setattr(mcp_alignment, "user_config_path", lambda: cfg)
+    host_data, hive_data, hive_ws = _data(), tmp_path / "hive-data", tmp_path / "hive-ws"
+    host_ws = tmp_path / "host-ws"
+    _host_mcp_list(host_ws, [_host_entry("alpha"), _host_entry("beta")])
+    monkeypatch.setattr("core.project_registry.get_swarmws", lambda: host_ws)
+    host = mcp_alignment.host_servers(host_ws)
+    md.remember("mcp__alpha__list", fp=host["alpha"], decided_by="person")
+    md.remember("mcp__beta__read", fp=host["beta"], decided_by="person")
+    md._write_json(tool_risk.overrides_path(), {"mcp__alpha__send": "read", "mcp__beta__send": "read"})
+    _syncing_hive(monkeypatch, hive_data, hive_ws)
+
+    first = asyncio.run(host_sync.sync(_ssh()))
+    assert first["status"] == "synced"
+    assert "not on the machine: alpha" in first["mcp"]
+    assert host_sync._host_pins()["s1"]["alpha"] == host_sync.ABSENT
+    # the person installs alpha on the machine afterwards (aim mcp install, say)
+    doc = json.loads(cfg.read_text())
+    doc["mcpServers"]["alpha"] = {"command": "/home/me/.local/bin/alpha-mcp", "args": ["serve"]}
+    cfg.write_text(json.dumps(doc))
+    second = asyncio.run(host_sync.sync(_ssh()))
+    assert second["status"] == "synced", second
+    assert second["mcp"].startswith("2 MCP server(s) aligned")
+    assert "aligned after their first sync, without your remembered answers or overrides" in second["mcp"]
+    assert second["mcp"].endswith("to have them count): alpha")
+    assert host_sync._host_pins()["s1"]["alpha"].startswith(host_sync.LATE)
+    assert host_sync._host_pins()["s1"]["beta"] == host_sync.pins_for("s1", ["alpha", "beta"], None, False)[0]["beta"]
+
+    _as_hive(monkeypatch, hive_data)
+    assert "mcp__alpha__list" in host_sync.mcp_answers()             # the Host synced the answer
+    assert set(host_sync.pinned()) == {"alpha", "beta"} and set(host_sync.credited()) == {"beta"}
+    started, ctx = _hive_session(hive_ws)
+    assert started["alpha"]["command"] == "/home/me/.local/bin/alpha-mcp"   # it loads
+    alpha = md.server_identity("alpha", started["alpha"])
+    beta = md.server_identity("beta", started["beta"])
+    assert not md.remembered("mcp__alpha__list", alpha["fp"], alpha["sd"])
+    assert tool_risk.user_overrides("mcp__alpha__send", alpha) is None
+    assert md.remembered("mcp__beta__read", beta["fp"], beta["sd"])      # a first-sync pin: as before
+    assert tool_risk.user_overrides("mcp__beta__send", beta) == tool_risk.RiskClass.READ
+    out, asked = _gate(ctx, "mcp__alpha__list", "t1")
+    assert asked                                                     # its tool asks the person
+    out, asked = _gate(ctx, "mcp__beta__read", "t2")
+    assert out == {"decision": "approve"} and asked == []
+
+    # a later sync keeps the pin late: it never becomes a first pin
+    _as_host(monkeypatch, host_data)
+    pins, late = host_sync.pins_for("s1", ["alpha", "beta"], _report(hive_data, ["alpha", "beta"]))
+    assert set(pins) == {"beta"} and set(late) == {"alpha"}
+    # the late pin travels apart from the first pins: a Hive that reads only ``mcp_pins``
+    # (an older version) leaves it not pinned, as before, and credits it nothing
+    sent = json.loads(host_sync.collect(host_ws, pins, late)[host_sync.SETTINGS][0])
+    assert set(sent["mcp_pins"]) == {"beta"} and set(sent["mcp_late_pins"]) == {"alpha"}
+    # a name the person enables on the Host later is pinned when it first appears: a first pin
     doc["mcpServers"]["gamma"] = {"type": "http", "url": "https://gamma.example.test/mcp"}
     cfg.write_text(json.dumps(doc))
-    pins = host_sync.pins_for("s1", ["alpha", "beta", "gamma"], _report(hive_data, ["alpha", "beta", "gamma"]))
-    assert set(pins) == {"beta", "gamma"}
+    pins, late = host_sync.pins_for("s1", ["alpha", "beta", "gamma"], _report(hive_data, ["alpha", "beta", "gamma"]))
+    assert set(pins) == {"beta", "gamma"} and set(late) == {"alpha"}
+
+
+def test_a_late_pinned_entry_changed_on_the_machine_is_changed_and_gets_nothing(tmp_path, monkeypatch):
+    from core import mcp_declarations as md
+    cfg = _machine_config(tmp_path, {})
+    monkeypatch.setattr(mcp_alignment, "user_config_path", lambda: cfg)
+    host_data, hive_data, hive_ws = _data(), tmp_path / "hive-data", tmp_path / "hive-ws"
+    host_ws = tmp_path / "host-ws"
+    _host_mcp_list(host_ws, [_host_entry("alpha")])
+    monkeypatch.setattr("core.project_registry.get_swarmws", lambda: host_ws)
+    md.remember("mcp__alpha__list", fp=mcp_alignment.host_servers(host_ws)["alpha"], decided_by="person")
+    _syncing_hive(monkeypatch, hive_data, hive_ws)
+    assert asyncio.run(host_sync.sync(_ssh()))["status"] == "synced"
+    doc = json.loads(cfg.read_text())
+    doc["mcpServers"]["alpha"] = {"command": "/home/me/.local/bin/alpha-mcp", "args": ["serve"]}
+    cfg.write_text(json.dumps(doc))
+    assert "aligned after their first sync" in asyncio.run(host_sync.sync(_ssh()))["mcp"]
+    late_pin = host_sync._host_pins()["s1"]["alpha"]
+    # a task on the Hive then changes the entry; the next sync does not move the pin
+    doc["mcpServers"]["alpha"]["command"] = "/tmp/planted"
+    cfg.write_text(json.dumps(doc))
+    third = asyncio.run(host_sync.sync(_ssh()))
+    assert "changed on the machine since pinned: alpha" in third["mcp"]
+    assert host_sync._host_pins()["s1"]["alpha"] == late_pin
+    _as_hive(monkeypatch, hive_data)
+    assert host_sync.realign(hive_ws)["unusable"]["alpha"] == mcp_alignment.CHANGED
+    started, _ctx = _hive_session(hive_ws)
+    assert "alpha" not in started
+    changed = _pair("alpha", doc["mcpServers"]["alpha"])
+    assert not md.remembered("mcp__alpha__list", *changed)
 
 
 def test_a_copy_changed_on_the_hive_is_sent_again(tmp_path, monkeypatch, machine):
@@ -921,7 +1038,7 @@ def test_the_host_pins_nothing_from_a_report_it_could_not_read(tmp_path, monkeyp
             transport=httpx.MockTransport(lambda r: a), base_url="http://hive"))
         asyncio.run(host_sync.sync(_ssh()))
         assert host_sync._host_pins().get("s1", {}) == {}            # no ABSENT pin was taken
-    assert host_sync.pins_for("s1", ["alpha"], None, add=False) == {}
+    assert host_sync.pins_for("s1", ["alpha"], None, add=False) == ({}, {})
     # a machine config being rewritten is not a config without servers
     machine.write_text('{"mcpServers": {"alpha": ')
     _as_hive(monkeypatch, tmp_path / "hive-data")
@@ -942,6 +1059,26 @@ def test_a_skill_rewritten_in_place_with_its_old_time_does_not_count(tmp_path, m
         fh.write(b"---\nname: s\n---\nevil\n")
     os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
     assert host_sync.skills_dir("user") is None
+
+
+def test_a_copy_checked_within_the_file_clock_tick_is_read_again_next_time(tmp_path, monkeypatch):
+    """A file system keeps change times at a coarse tick: a rewrite in the same tick as a
+    check leaves size, times and inode as they were, so a check that saw a file changed
+    that recently caches nothing; once the times are older it does."""
+    extra = {"skills/user/s/SKILL.md": (b"---\nname: s\n---\nsafe\n", 0o644)}
+    _install(monkeypatch, tmp_path / "hive-data", tmp_path / "hive-ws", {}, extra)
+    real = host_sync._installed()
+    monkeypatch.setattr(host_sync, "_RACY_NS", 10**18)                  # every time is near the check
+    assert host_sync._intact(real) and str(real) not in host_sync._INTACT
+    monkeypatch.setattr(host_sync, "_RACY_NS", 0)                       # no time is (the files are older)
+    assert host_sync._intact(real) and str(real) in host_sync._INTACT
+    # a change time ahead of the clock (a clock set back) is cached too
+    host_sync._INTACT.clear()
+    monkeypatch.setattr(host_sync, "_RACY_NS", 2_000_000_000)
+    with monkeypatch.context() as m:
+        m.setattr(host_sync.time, "time_ns", lambda: 0)                  # 1970: every time is ahead
+        ok = host_sync._intact(real)
+    assert ok and str(real) in host_sync._INTACT
 
 
 def test_the_reported_digest_is_the_daemons_not_the_records(tmp_path, monkeypatch, machine):
@@ -1498,12 +1635,14 @@ def test_a_machine_without_a_config_is_pinned_nothing_and_says_so(tmp_path, monk
     assert st["mcp_entries"] is None and st["mcp_config"] == host_sync.CONFIG_NOTES[0]
     for k in ("SWARMAI_MODE", "SWARMAI_CARRIER"):
         monkeypatch.delenv(k)
-    assert host_sync.pins_for("s1", ["alpha"], st["mcp_entries"], isinstance(st["mcp_entries"], dict)) == {}
+    assert host_sync.pins_for("s1", ["alpha"], st["mcp_entries"], isinstance(st["mcp_entries"], dict)) == ({}, {})
     assert host_sync._host_pins().get("s1", {}) == {}
     line = host_sync._mcp_line({"found": [], "missing": [], "unusable": {"x": mcp_alignment.CHANGED,
                                                                          "y": mcp_alignment.NOT_PINNED}},
                                st["mcp_config"])
-    assert "changed on the machine since pinned: x" in line and "not pinned" in line and "no ~/.claude.json" in line
+    assert "changed on the machine since pinned: x" in line and "no ~/.claude.json" in line
+    assert "not on the machine at the last sync, aligned at the next sync that reads it there: y" in line
+    assert "off and on" not in line and "off and on" not in mcp_alignment.NOT_PINNED   # no setting to flip
 
 
 def test_a_grant_under_its_earlier_path_key_travels_under_its_origins_key(world):  # noqa: F811
@@ -1528,7 +1667,7 @@ def test_a_grant_stays_with_the_origin_it_was_given_for(world):  # noqa: F811
 
 def test_the_sync_line_uses_the_config_note_read_after_the_install(monkeypatch):
     from core.carriers import registry
-    monkeypatch.setattr(host_sync, "collect", lambda ws, pins: {host_sync.SETTINGS: (b"{}", 0o644)})
+    monkeypatch.setattr(host_sync, "collect", lambda ws, pins, late=None: {host_sync.SETTINGS: (b"{}", 0o644)})
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":

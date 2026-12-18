@@ -10,7 +10,7 @@ the Host. It travels as a sync unit of its own, with its own digest and install 
 - **What travels** (``collect``, the Host):
   - ``settings.json``: ``{"version": 1, "mcp": {name: fingerprint}, "mcp_answers": [tool],
     "tool_risk_overrides": {tool: class}, "ship": {"version": 1, "repos": {key: entry}},
-    "mcp_pins": {name: entry hash}}`` (the pins: below):
+    "mcp_pins": {name: entry hash}, "mcp_late_pins": {name: entry hash}}`` (the pins: below):
     the names of the MCP servers enabled on the Host with the fingerprint of each one's
     config (core/mcp_alignment ``host_servers``: never a command line); the tools whose
     "approve and remember" answer (core/mcp_declarations) was given for the server the
@@ -74,22 +74,34 @@ reader above behaves as before.
   the hash it receives when the name first appears in its list for that Hive, or that the
   machine had none (``ABSENT``), and keeps it (``pins_for``); it sends the pins with the
   settings (``mcp_pins``). The Hive aligns and credits only an entry whose hash is the
-  pinned one: an entry added later for a name pinned absent is not taken either.
+  pinned one. A name pinned absent that the machine reports with a usable entry at a later
+  sync (the person installed the server there afterwards) is pinned at that sync, from
+  that hash, as a *late* pin (``mcp_late_pins``): the Hive aligns and loads it, but
+  credits it with none of the person's synced remembered answers or overrides, because
+  the entry may have been planted by a task there under a name the Host enables. Its
+  tools are decided as those of any server not pinned for the person: by the declaration
+  table and the server's own annotations, and a tool nothing declares asks (on an
+  unattended Hive, it is refused). Loading a planted entry gives a task nothing new (it
+  runs as the person on that machine, could run the program itself, and could add it to
+  the Hive's own MCP list under that name); crediting the person's answers to it would.
+  The person who wants their answers to count for it turns the machine's private-network
+  setting off and on, which pins it anew as a first pin (below). A Hive of an older version, which
+  does not read ``mcp_late_pins``, does not align a late pin at all.
   A later change of the machine's ``~/.claude.json`` (a task on the Hive could make one)
-  is neither aligned nor credited with the person's remembered answers
-  (core/mcp_alignment ``CHANGED``), and is reported to the Host; nothing on the Hive can
-  move a pin, as the pins live in the Host's data. A name is pinned again only after the
-  Host withdraws the person's settings from that machine (``drop_pins``): the person
-  turns the machine's private-network setting off (routers/hive pushes at once, which
-  withdraws) and on again (which sends anew and pins what the machine has then). The
+  to a pinned entry, late or not, is neither aligned nor credited (core/mcp_alignment
+  ``CHANGED``), and is reported to the Host; nothing on the Hive can move a pin, as the
+  pins live in the Host's data. A changed entry is pinned again only after the Host
+  withdraws the person's settings from that machine (``drop_pins``): the person turns the
+  machine's private-network setting off (routers/hive pushes at once, which withdraws) and
+  on again (which sends anew and pins what the machine has then, as first pins). The
   Host's pins file is a control file (core/protected_paths ``host_sync_rules``); the
   machine's ``~/.claude.json`` and the Hive's MCP list stay editable as on the person's
-  own computer, as a synced answer counts only for the aligned entry at its pin.
+  own computer, as a synced answer counts only for the aligned entry at its first pin.
 
 Public: ``MARKER``, ``ROOT``, ``VERSIONS``, ``PINS``, ``HostSyncError``, ``collect``,
 ``unpack``, ``install``, ``withdraw``, ``state``, ``sync``, ``push_all``,
 ``push_all_soon``, ``retry_withdraws``, ``WITHDRAWS``, ``CONFIG_NOTES``, ``pins_for``, ``drop_pins``, ``note_sent``, ``may_hold``, ``WITHDRAWN``, ``settings``, ``active``, ``skills_dir``,
-``mcp_names``, ``pinned``, ``machine_entries``, ``mcp_answers``, ``overrides``,
+``mcp_names``, ``pinned``, ``credited``, ``machine_entries``, ``mcp_answers``, ``overrides``,
 ``ship_doc``, ``realign``.
 """
 from __future__ import annotations
@@ -124,8 +136,8 @@ MAX_SETTINGS_BYTES = 4 * 1024 * 1024
 #: packed with the settings (``_skill_files`` leaves a skill that does not fit home)
 MAX_SKILL_BYTES = 12 * 1024 * 1024
 MAX_SKILL_MEMBERS = 3000
-#: the Host's pins, ``{hive id: {name: core/mcp_alignment entry_digest}}``, in the Host's
-#: app data dir (``pins_for``, ``drop_pins``)
+#: the Host's pins, ``{hive id: {name: core/mcp_alignment entry_digest, or ABSENT, or
+#: LATE + entry_digest}}``, in the Host's app data dir (``pins_for``, ``drop_pins``)
 PINS = "host-sync-pins.json"
 SYNC_TIMEOUT_S = 120.0
 _PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}$")
@@ -300,20 +312,27 @@ def _write_host_pins(pins: dict[str, dict[str, str]]) -> None:
 
 #: a pin that records the machine had no usable entry of the name when it was taken
 ABSENT = "absent"
+#: the prefix of a pin taken after the name's first sync (``pins_for``), before its hash
+LATE = "late:"
 _PINS_LOCK = threading.Lock()
 
 
-def pins_for(hive: str, names: "list[str]", reported: Any, add: bool = True) -> dict[str, str]:
-    """The Host's pins for Hive *hive* and the Host's MCP *names* (``{name: hash}``, the
-    names with an entry): a name's pin is taken once, when the name first appears in the
-    Host's list for that Hive (the person enabled it on the Host, or this is the first sync
-    to it), from the hash the Hive *reported* for it (``machine_entries``, each checked for
-    its shape), or ``ABSENT`` when the machine had no usable entry; then it is kept. So an
-    entry added or changed on the machine later is never pinned. Names the Host no longer
-    has are dropped (enabling one again is the person's act). The store is the Host's;
-    only ``drop_pins`` (the Host withdrawing the person's settings) resets a Hive's pins.
-    *add* False (the Hive's report was not read, or is not complete): no name is pinned
-    now, the pins already taken are returned as they are."""
+def pins_for(hive: str, names: "list[str]", reported: Any,
+             add: bool = True) -> tuple[dict[str, str], dict[str, str]]:
+    """The Host's pins for Hive *hive* and the Host's MCP *names*: (first pins, late pins),
+    each ``{name: hash}`` (the names with an entry). A name's pin is taken when the name
+    first appears in the Host's list for that Hive (the person enabled it on the Host, or
+    this is the first sync to it), from the hash the Hive *reported* for it
+    (``machine_entries``, each checked for its shape), or ``ABSENT`` when the machine had
+    no usable entry: a first pin. A name pinned ``ABSENT`` that the Hive now reports with a
+    usable entry is pinned at this sync from that hash: a late pin, which the Hive aligns
+    but credits with none of the person's synced answers or overrides (module doc). Every
+    pin taken with a hash is then kept: an entry changed on the machine later is never
+    pinned again. Names the Host no longer has are dropped (enabling one again is the
+    person's act). The store is the Host's; only ``drop_pins`` (the Host withdrawing the
+    person's settings) resets a Hive's pins. *add* False (the Hive's report was not read,
+    or is not complete): no name is pinned now, the pins already taken are returned as
+    they are."""
     from core.mcp_alignment import NAME_RE
     got = {n: d for n, d in (reported or {}).items()
            if isinstance(n, str) and NAME_RE.fullmatch(n) and isinstance(d, str) and _HEX64.fullmatch(d)} \
@@ -321,11 +340,20 @@ def pins_for(hive: str, names: "list[str]", reported: Any, add: bool = True) -> 
     with _PINS_LOCK:
         store = _host_pins()
         old = store.get(hive, {})
-        new = {n: old[n] if n in old else got.get(n, ABSENT) for n in names if n in old or add}
+        new: dict[str, str] = {}
+        for n in names:
+            if n in old:
+                late = add and old[n] == ABSENT and n in got
+                new[n] = LATE + got[n] if late else old[n]
+            elif add:
+                new[n] = got.get(n, ABSENT)
         if add and new != old:
             store[hive] = new
             _write_host_pins(store)
-    return {n: d for n, d in new.items() if d != ABSENT}
+    first = {n: d for n, d in new.items() if _HEX64.fullmatch(d)}
+    late = {n: d[len(LATE):] for n, d in new.items()
+            if d.startswith(LATE) and _HEX64.fullmatch(d[len(LATE):])}
+    return first, late
 
 
 #: the SSH machines whose withdraw was done and that were sent nothing since
@@ -385,15 +413,16 @@ def drop_pins(hive: str) -> None:
             _write_host_pins(store)
 
 
-def collect(workspace: Path, pins: Optional[dict[str, str]] = None) -> dict[str, tuple[bytes, int]]:
-    """``{path: (bytes, mode)}`` of the sync unit (module doc), on the Host; *pins*: the
-    Host's pins for the Hive it goes to (``pins_for``)."""
+def collect(workspace: Path, pins: Optional[dict[str, str]] = None,
+            late: Optional[dict[str, str]] = None) -> dict[str, tuple[bytes, int]]:
+    """``{path: (bytes, mode)}`` of the sync unit (module doc), on the Host; *pins* and
+    *late*: the Host's first and late pins for the Hive it goes to (``pins_for``)."""
     from core import mcp_alignment
     from core.skill_manager import SkillManager
     host = mcp_alignment.host_servers(workspace)
     settings = {"version": SCHEMA_VERSION, "mcp": host, "mcp_answers": _host_answers(host),
                 "tool_risk_overrides": _host_overrides(host), "ship": _host_ship(),
-                "mcp_pins": dict(pins or {})}
+                "mcp_pins": dict(pins or {}), "mcp_late_pins": dict(late or {})}
     sm = SkillManager()
     skills: dict[str, tuple[bytes, int]] = {}
     left_home: list[str] = []
@@ -464,10 +493,14 @@ def _parse_settings(body: bytes) -> Optional[dict]:
     over = doc.get("tool_risk_overrides") if isinstance(doc.get("tool_risk_overrides"), dict) else {}
     ship = doc.get("ship") if isinstance(doc.get("ship"), dict) else {}
     repos = ship.get("repos") if isinstance(ship.get("repos"), dict) else {}
-    pins = doc.get("mcp_pins") if isinstance(doc.get("mcp_pins"), dict) else {}
-    return {"mcp_pins": {k: v for k, v in pins.items()
-                         if isinstance(k, str) and NAME_RE.fullmatch(k) and isinstance(v, str)
-                         and _HEX64.fullmatch(v)},
+    def hashes(field: str) -> dict[str, str]:
+        got = doc.get(field) if isinstance(doc.get(field), dict) else {}
+        return {k: v for k, v in got.items()
+                if isinstance(k, str) and NAME_RE.fullmatch(k) and isinstance(v, str) and _HEX64.fullmatch(v)}
+    pins = hashes("mcp_pins")
+    return {"mcp_pins": pins,
+            # a name with a first pin is never also a late one
+            "mcp_late_pins": {k: v for k, v in hashes("mcp_late_pins").items() if k not in pins},
             "mcp": {k: v for k, v in list(mcp.items())[:MAX_NAMES]
                     if isinstance(k, str) and NAME_RE.fullmatch(k) and (v is None or isinstance(v, str))},
             "mcp_answers": sorted({a for a in answers if isinstance(a, str) and a.startswith("mcp__")}),
@@ -590,8 +623,17 @@ def mcp_names() -> list[str]:
 
 
 def pinned() -> dict[str, Optional[str]]:
-    """``{name: entry_digest}`` the Host pinned for this machine and sent in the settings
-    (``mcp_pins``); {} when nothing is installed (then no name is taken)."""
+    """``{name: entry_digest}`` the Host pinned for this machine and sent in the settings,
+    first and late pins (``mcp_pins``, ``mcp_late_pins``): what the alignment writes; {}
+    when nothing is installed (then no name is taken)."""
+    s = settings() or {}
+    return {**(s.get("mcp_late_pins") or {}), **(s.get("mcp_pins") or {})}
+
+
+def credited() -> dict[str, Optional[str]]:
+    """The first pins only (``mcp_pins``): the entries the person's synced remembered
+    answers and overrides count for (core/mcp_declarations, core/tool_risk). A late pin is
+    aligned but credited with nothing (module doc)."""
     s = settings()
     return dict((s or {}).get("mcp_pins") or {})
 
@@ -689,15 +731,25 @@ def state(workspace: Optional[Path] = None) -> dict[str, Any]:
 _INTACT: dict[str, tuple[tuple, bool]] = {}
 
 
+#: how near the check a file's change time may be for ``_intact`` to cache what it read: a
+#: file system keeps times at a coarse tick (a few ms, up to 2 s), so a rewrite in the same
+#: tick as the check leaves every time as it was; a file changed this near it is read again
+#: (a change time ahead of the clock is no such risk: a later rewrite sets an earlier one)
+_RACY_NS = 2_000_000_000
+
+
 def _intact(real: Path) -> bool:
     """Every file this daemon installed in version *real* (``_VERIFIED``) still has its
     bytes, and no other file is there: else the copy reads as not installed, so the Host's
     next sync sends it again (as a Brain's changed copy is restored). Cached on the files'
-    sizes, times (the change time too, which no user can set) and inodes."""
+    sizes, times (the change time too, which no user can set) and inodes, only once every
+    change time is more than ``_RACY_NS`` before the check (a later rewrite then moves
+    one) or after it (a clock set back)."""
     want = _VERIFIED.get(str(real))
     if not want:
         return False
     try:
+        now = time.time_ns()
         paths = sorted(p for p in real.rglob("*") if p.is_file() or p.is_symlink())
         # ctime too: a same-size rewrite in place with its old mtime put back still moves it
         sig = tuple((str(p), (st := p.lstat()).st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
@@ -710,7 +762,10 @@ def _intact(real: Path) -> bool:
                                        for rel, h in want.items())
     except OSError:
         return False
-    _INTACT[str(real)] = (sig, ok)
+    if not any(now - _RACY_NS <= s[3] <= now + _RACY_NS for s in sig):
+        _INTACT[str(real)] = (sig, ok)
+    else:
+        _INTACT.pop(str(real), None)
     return ok
 
 
@@ -1024,10 +1079,11 @@ def push_all_soon() -> None:
     task.add_done_callback(_PUSHES.discard)
 
 
-def _mcp_line(mcp: Any, config: Any = None) -> Optional[str]:
+def _mcp_line(mcp: Any, config: Any = None, late: Any = ()) -> Optional[str]:
     """One line of what the Hive's alignment found, from the Hive's answer (names only,
     each checked for its shape), with why a name was not taken (changed on the machine,
-    not pinned) and why the machine reported no hashes (*config*, one of ``CONFIG_NOTES``)."""
+    not pinned), which aligned names are late pins (*late*, the Host's own: their tools
+    ask) and why the machine reported no hashes (*config*, one of ``CONFIG_NOTES``)."""
     from core.mcp_alignment import CHANGED, NAME_RE, NOT_PINNED
     note = config if config in CONFIG_NOTES else None
     if not isinstance(mcp, dict):
@@ -1045,6 +1101,11 @@ def _mcp_line(mcp: Any, config: Any = None) -> Optional[str]:
         parts = [f"MCP servers not aligned: {mcp['error']}"]
     if missing:
         parts.append("not on the machine: " + ", ".join(missing))
+    later = [n for n in found + kept if n in set(late or ())]
+    if later:
+        parts.append("aligned after their first sync, without your remembered answers or overrides "
+                     "(turn the machine's private-network setting off and on to have them count): "
+                     + ", ".join(sorted(later)))
     whys = mcp.get("unusable") if isinstance(mcp.get("unusable"), dict) else {}
     changed = [n for n in unusable if whys.get(n) == CHANGED]
     unpinned = [n for n in unusable if whys.get(n) == NOT_PINNED]
@@ -1052,7 +1113,8 @@ def _mcp_line(mcp: Any, config: Any = None) -> Optional[str]:
     if changed:
         parts.append("changed on the machine since pinned: " + ", ".join(changed))
     if unpinned:
-        parts.append("not pinned (not on the machine when first aligned): " + ", ".join(unpinned))
+        parts.append("not on the machine at the last sync, aligned at the next sync that reads it there: "
+                     + ", ".join(unpinned))
     if other:
         parts.append("not usable there: " + ", ".join(other))
     if note:
@@ -1099,9 +1161,9 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
             report = have.get("mcp_entries") if r.status_code == 200 else None
             try:
                 names = list(await asyncio.to_thread(mcp_alignment.host_servers, ws))
-                pins = await asyncio.to_thread(pins_for, _hive_key(inst), names, report,
-                                               isinstance(report, dict))
-                files = await asyncio.to_thread(collect, ws, pins)
+                pins, late = await asyncio.to_thread(pins_for, _hive_key(inst), names, report,
+                                                     isinstance(report, dict))
+                files = await asyncio.to_thread(collect, ws, pins, late)
             except Exception as exc:  # noqa: BLE001 — a setting that cannot be packed skips the sync
                 logger.warning("host sync: the person's settings could not be packed (%s)", type(exc).__name__)
                 return {"status": "skipped", "reason": f"the person's settings could not be packed ({type(exc).__name__})"}
@@ -1113,7 +1175,7 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
             if have.get("digest") == want:
                 await asyncio.to_thread(note_sent, _hive_key(inst))
                 return {"status": "up to date", "digest": want,
-                        "mcp": _mcp_line(have.get("mcp"), have.get("mcp_config")),
+                        "mcp": _mcp_line(have.get("mcp"), have.get("mcp_config"), late),
                         **({"skills_left_home": left} if left else {})}
             # recorded before it is sent: a request that ends midway may still have installed it
             await asyncio.to_thread(note_sent, _hive_key(inst))
@@ -1130,5 +1192,5 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
     if r.status_code != 200 or not isinstance(body, dict) or body.get("digest") != want:
         return {"status": "skipped", "reason": f"the Hive did not install it (HTTP {r.status_code})"}
     return {"status": "synced", "digest": want,
-            "mcp": _mcp_line(body.get("mcp"), body.get("mcp_config", have.get("mcp_config"))),
+            "mcp": _mcp_line(body.get("mcp"), body.get("mcp_config", have.get("mcp_config")), late),
             **({"skills_left_home": left} if left else {})}

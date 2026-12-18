@@ -195,7 +195,8 @@ def _synced_overrides() -> dict:
 
 def _is_aligned(tool_name: str, server: Optional[dict]) -> bool:
     """*server* (a session's server identity) is the aligned entry of the tool's server
-    name on this Hive, at its pin (core/mcp_alignment ``aligned_started``)."""
+    name on this Hive, at the pin the Host took at the name's first sync (core/mcp_alignment
+    ``aligned_started``, core/host_sync ``credited``: a late pin gets no synced override)."""
     if not isinstance(server, dict) or not server.get("fp") or not server.get("sd"):
         return False
     try:
@@ -203,7 +204,7 @@ def _is_aligned(tool_name: str, server: Optional[dict]) -> bool:
         from core.mcp_declarations import split_tool_name
         parts = split_tool_name(tool_name)
         return parts is not None and mcp_alignment.aligned_started(
-            parts[0], host_sync.mcp_names(), host_sync.pinned()) == (server["fp"], server["sd"])
+            parts[0], host_sync.mcp_names(), host_sync.credited()) == (server["fp"], server["sd"])
     except Exception as exc:  # noqa: BLE001 — not known to be aligned: no synced override
         logger.warning("tool_risk: the aligned server cannot be read (%s)", type(exc).__name__)
         return False
@@ -220,7 +221,8 @@ def user_overrides(tool_name: str, server: Optional[dict] = None) -> Optional[Ri
     win over a file of the Hive's own: the Host is the source. A synced override counts
     only for the very server it was set for there: *server* (the session's server under
     the tool's name, core/mcp_declarations ``session_server``) must be the aligned entry at
-    its pin (core/mcp_alignment ``aligned_started``), as a synced remembered answer must."""
+    the pin taken at the name's first sync (``_is_aligned``), as a synced remembered answer
+    must."""
     path = overrides_path()
     table: dict = {}
     try:

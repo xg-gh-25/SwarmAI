@@ -469,8 +469,9 @@ def remembered(tool_name: str, fp: Optional[str], started: Optional[str] = None)
     """The person answered "approve and remember" for *tool_name* of the server whose
     config has the fingerprint *fp*. On the person's private SSH machine Hive, an answer
     the Host synced (core/host_sync, read-only there) counts too, only for the very entry
-    the alignment wrote from the machine's own config, still at the Host's pin
-    (core/mcp_alignment ``aligned_started``): *fp* and *started* (``started_digest`` of the
+    the alignment wrote from the machine's own config, still at the pin the Host took at
+    the name's first sync (core/mcp_alignment ``aligned_started``, core/host_sync
+    ``credited``: a late pin gets nothing): *fp* and *started* (``started_digest`` of the
     config the session started, environment included) must both be that entry's, so an
     entry of another layer or another environment under the same name gets nothing,
     whoever wrote it."""
@@ -492,7 +493,7 @@ def _synced_answer(tool_name: str, fp: str, started: str) -> bool:
             return False
         parts = split_tool_name(tool_name)
         return parts is not None and mcp_alignment.aligned_started(
-            parts[0], host_sync.mcp_names(), host_sync.pinned()) == (fp, started)
+            parts[0], host_sync.mcp_names(), host_sync.credited()) == (fp, started)
     except Exception as exc:  # noqa: BLE001 — an unreadable sync counts no answer
         logger.warning("mcp_declarations: the synced answers cannot be read (%s)",
                        type(exc).__name__)

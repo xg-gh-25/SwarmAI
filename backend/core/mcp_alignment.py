@@ -31,9 +31,14 @@ Host's (another operating system's paths). What is the same on both sides is the
   (``aligned_started``: an entry of another layer or environment under the same name gets
   nothing, whoever wrote it, so no MCP list needs a deny rule of its own), and as long as
   that entry, its environment included (``entry_digest``), is the one the Host pinned for
-  this machine (core/host_sync
-  ``pins_for``: the first hash the Hive reported, kept in the Host's own data and sent
-  with the settings). An entry changed on the machine afterwards (by a task there, say) is
+  this machine at the name's first sync (core/host_sync ``pins_for``: the first hash the
+  Hive reported, kept in the Host's own data and sent with the settings; the callers pass
+  ``host_sync.credited``). A name the machine had no entry for at its first sync is
+  ``NOT_PINNED`` until the first sync that reads the machine's entry for it; the Host then
+  pins it *late*, and the alignment writes it (``host_sync.pinned`` holds first and late
+  pins) but it is credited with no synced answer or override: it may have been planted by
+  a task there under a name the Host enables (its tools are decided as any unpinned
+  server's). An entry changed on the machine afterwards (by a task there, say) is
   neither written by a later alignment nor credited with an answer (``CHANGED``); it is
   pinned again only after the Host withdraws the person's settings and sends them anew
   (the person turns the machine's private-network setting off and on). (The Host sends
@@ -199,10 +204,10 @@ ERRORS = ("the Hive's mcp-dev.json is not a JSON list; it was left alone",
           "the Hive's MCP list could not be written")
 #: why a machine entry changed since the Host pinned it is not taken
 CHANGED = "its entry on this machine changed since the last sync from the Host"
-#: why an entry of a name the Host pinned as absent (or not at all) is not taken
-NOT_PINNED = ("it was not on this machine when the Host first aligned it; check the entry of "
-              "that name in the machine's ~/.claude.json is the server you mean, then turn the "
-              "machine's private-network setting off and on to align it")
+#: why an entry of a name the Host pinned as absent (or not at all) is not taken yet
+NOT_PINNED = ("it was not on this machine at the last sync from the Host; it is aligned at the "
+              "next sync that reads it here, without the person's remembered answers or "
+              "overrides, as it was added after the name's first sync")
 
 
 def _fp_of(name: str, entry: dict) -> Optional[str]:
@@ -413,7 +418,8 @@ def aligned_started(server: str, names: Iterable[str],
                     config_path: Optional[Path] = None) -> Optional[tuple[str, str]]:
     """(``fingerprint``, ``started_digest``) of the config a session starts from the
     aligned entry of the Host's name whose tool-name form is *server*, while that entry is
-    at its pin (``aligned_fingerprint``); None otherwise. A session's server under that
+    at its pin in *pinned* (``aligned_fingerprint``; the callers that credit answers pass
+    the first pins only, core/host_sync ``credited``); None otherwise. A session's server under that
     name gets the person's synced answers only when its own pair is this one
     (core/mcp_declarations ``remembered``)."""
     from core.mcp_config_loader import add_mcp_server_to_dict

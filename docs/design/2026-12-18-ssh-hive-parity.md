@@ -47,9 +47,17 @@ change.
   another operating system's paths). The Host pins each machine entry (a hash of its
   command, arguments, environment and URL, reported by the Hive) when the name first
   appears for that Hive, or pins it absent, and keeps the pin in its own data; the Hive
-  aligns, and credits the person's remembered answers to, only an entry at its pin. An entry
-  changed or added on the machine later is reported and not taken until the person turns
-  the machine's private-network setting off and on (the Host withdraws, then sends anew).
+  aligns, and credits the person's remembered answers to, only an entry at its pin. A name
+  pinned absent that the machine reports with an entry at a later sync (the person
+  installed the server there afterwards) is pinned at that sync as a late pin: aligned and
+  loaded, with no setting to flip, but credited with none of the person's remembered
+  answers or overrides (its tools are decided by the declaration table and the server's own
+  annotations, as for any server the Host did not pin, and a tool nothing declares asks; on
+  an unattended Hive it is refused), since a task there could have planted it under a name
+  the Host enables. Turning the private-network setting off and on pins it anew as a first
+  pin, for the person who wants their answers to count for it. An entry changed on the
+  machine after its pin is reported and not taken until the person turns the machine's
+  private-network setting off and on (the Host withdraws, then sends anew).
 - **D3** The person's settings come from the Host and are read-only on the Hive: only the install
   writes them, every setter refuses there, and the directory is a control file.
 - **D4** Delivery happens on the Hive, under the Host's grants; results return to the Host as
@@ -71,7 +79,8 @@ still on disk.
 ## 6. Known limits
 
 - A name the person enables on the Host later (or every name after the person turns the
-  machine's private-network setting off and on) is pinned from whatever the machine's
+  machine's private-network setting off and on; a late pin of a name first pinned absent is
+  pinned the same way, but credited with nothing) is pinned from whatever the machine's
   `~/.claude.json` holds at that moment. An agent that planted that entry already runs code
   as the machine's user, so a pin adds little against it; no confirmation is asked of the
   person for it.
