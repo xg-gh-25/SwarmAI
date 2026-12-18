@@ -99,7 +99,11 @@ that returned more makes an earlier turn's take-back stale);
 merges the reviewed change (``base..tip``; for a later turn of the same run, what came
 after the tip that landed) onto the run's branch from objects only (no working tree, no
 hook, no filter), as one commit with a message this host writes (the Hive's commits stay at the ``refs/hive/`` ref),
-and fast-forwards the branch to it; the message ends with the repository's own landing
+and fast-forwards the branch to it (a tip already on the branch, every commit of it there
+because the Hive delivered its change itself and the checkout pulled it, is recorded as landed
+with no commit: ``already_on`` names the branch and the commits from the base to the tip, none
+when base == tip, and where a revert undoes back to; the same tree reached by other commits, the tip not on the branch, is still
+refused: "the commits change nothing on the branch now"); the message ends with the repository's own landing
 trailer and ``Hive-Dispatch: <dispatch id>`` (in a repository whose Brain says
 ``attribution: none``: the title, summary and Files only, no Hive wording and no
 ``Hive-Dispatch``; the reflog stamp ``swarm-land hive/<id>`` still names the dispatch). Paths under an ignored or linked directory of the
@@ -1437,7 +1441,10 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
     agent lands once reviewed. The commit is built from objects only
     (``merge-tree --write-tree`` of the branch and the tip over the reviewed base, then
     ``commit-tree``): no working tree holds the Hive's files and no hook runs until the
-    main checkout fast-forwards to it, which runs no hook either."""
+    main checkout fast-forwards to it, which runs no hook either. A tip that is already an
+    ancestor of the branch head (``_settle_on_branch``) makes no commit: it lands as
+    "already on <branch>" and the run settles as after any landing; a merge tree equal to
+    the branch's tree with the tip not on the branch is refused."""
     summary = _summary(summary)
     state = _prepared(dispatch_id, key, tip)
     repo = Path(state["repo"])
@@ -1471,6 +1478,11 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
     """``land``'s steps that move the branch, under the repository's landing lock."""
     from core import swarm_out, upstream_start
     head = _out(repo, "rev-parse", "--verify", f"{branch}^{{commit}}")
+    if _ancestor(repo, tip, head):
+        # every commit of the take-back is on the branch already (the Hive delivered the
+        # change itself and the checkout pulled it): nothing to merge, before merge-tree,
+        # which would call later edits of the same lines a conflict
+        return _settle_on_branch(dispatch_id, key, tip, state, repo, branch, held, allow_git_exec)
     cu = state.get("catch_up")
     if isinstance(cu, dict) and isinstance(cu.get("to"), str) and _SHA_RE.fullmatch(cu["to"]) \
             and _git(repo, "merge-base", "--is-ancestor", cu["to"], head).returncode != 0:
@@ -1486,6 +1498,8 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
         logger.info("hive_return: %s fast-forwarded %s %s..%s to its upstream", repo, branch, head[:12],
                     cu["to"][:12])
         head = cu["to"]
+        if _ancestor(repo, tip, head):     # the upstream the branch caught up with holds them
+            return _settle_on_branch(dispatch_id, key, tip, state, repo, branch, held, allow_git_exec)
     mt = _git(repo, *_SAFE, "merge-tree", "--write-tree", "--no-messages", f"--merge-base={state['base']}",
               head, tip)
     tree = mt.stdout.decode().strip().splitlines()[0] if mt.stdout else ""
@@ -1495,6 +1509,8 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
     if mt.returncode != 0 or not _SHA_RE.fullmatch(tree):
         raise ReturnError("git merge-tree failed (git 2.40 or newer is needed)")
     if tree == _out(repo, "rev-parse", f"{head}^{{tree}}"):
+        # the branch holds the same change through other commits (the tip is not on it):
+        # whether those are the run's change is not git's to say
         raise ReturnError("the commits change nothing on the branch now")
     from core.run_protocol.landing import LandingError, _ident_env, landing_settings, with_trailer
     row = swarm_out._log_row_of(dispatch_id)
@@ -1530,15 +1546,70 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
         logger.warning("hive_return: ff into %s refused: %s", branch, m.stderr.decode("utf-8", "replace")[:300])
         raise ReturnError(f"{branch.replace('refs/heads/', '')} could not fast-forward (it moved, or the checkout "
                           f"has uncommitted edits to these files); the commit {new[:12]} is not landed")
+    return _mark_landed(dispatch_id, key, tip, state, branch, new, held, allow_git_exec)
+
+
+def _mark_landed(dispatch_id: str, key: str, tip: str, state: dict[str, Any], branch: str, landed: str,
+                 held: list[str], allow_git_exec: bool, extra: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """The take-back's state as landed at *landed* and the run settled: the same records
+    after a landing commit and after a tip found on the branch already."""
     state.update({"status": "landed", "landed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                  "landed": new, "landed_tip": tip, "landed_hive_tip": state.get("hive_tip") or tip,
+                  "landed": landed, "landed_tip": tip, "landed_hive_tip": state.get("hive_tip") or tip,
                   # the person-only files the dispatcher named reviewed (equal to the held set)
-                  "reviewed": held if not allow_git_exec else []})
+                  "reviewed": held if not allow_git_exec else [], **(extra or {})})
     _save(dispatch_id, key, state)
     from core import swarm_out_settle
     swarm_out_settle.mark_code_landed(dispatch_id)     # accepted: no turn adds commits now
-    return {"landed": True, "head": new[:12], "into": branch.replace("refs/heads/", ""),
-            "protected_files": state["protected_files"][:20], "reviewed": state["reviewed"]}
+    out = {"landed": True, "head": landed[:12], "into": branch.replace("refs/heads/", ""),
+           "protected_files": state["protected_files"][:20], "reviewed": state["reviewed"]}
+    if extra and isinstance(extra.get("already_on"), dict):
+        out["already_on"] = extra["already_on"]
+    return out
+
+
+def _settle_on_branch(dispatch_id: str, key: str, tip: str, state: dict[str, Any], repo: Path, branch: str,
+                      held: list[str], allow_git_exec: bool) -> dict[str, Any]:
+    """The take-back's tip is an ancestor of the branch head: its commits came to the branch
+    another way (a Hive that delivered its own change upstream, which this checkout then
+    pulled), so the landing makes no commit and moves nothing. It is recorded as landed at
+    the tip, ``already_on`` naming the branch, the take-back's base and its commits from
+    there to the tip (none when base == tip: a later round that started from the earlier
+    round's commits, or a checkout that pulled them before the take-back), and the run
+    settles as after any landing. ``undo_from`` is where a revert of it undoes back to
+    (``verify_revert``): the base, or with base == tip the one commit the bundle builds on,
+    where the Hive counted the run's commits not landed here from (``_undo_from``); without
+    one, ``undo`` says why: ``none`` (nothing of the run's after it) or ``unmatchable``
+    (no one range is the run's alone)."""
+    short = branch.replace("refs/heads/", "")
+    log = _out(repo, "rev-list", "--reverse", f"{state['base']}..{tip}")
+    commits = [c for c in log.split() if _SHA_RE.fullmatch(c)]
+    logger.info("hive_return: %s's tip %s is already on %s (%d commit(s)): landed with no commit", dispatch_id,
+                tip[:12], short, len(commits))
+    undo_from, undo = (state["base"], None) if commits else _undo_from(dispatch_id, key, repo, tip)
+    already = {"branch": short, "from": state["base"], "commits": commits, "reason": f"already on {short}",
+               "undo_from": undo_from, **({"undo": undo} if undo else {})}
+    return _mark_landed(dispatch_id, key, tip, state, branch, tip, held, allow_git_exec, {"already_on": already})
+
+
+def _undo_from(dispatch_id: str, key: str, repo: Path, tip: str) -> tuple[Optional[str], Optional[str]]:
+    """(the commit, None) when the take-back's bundle builds on exactly one commit, an
+    ancestor of *tip* and not *tip*: the run's commits not landed here are what follows it
+    (a bundle is counted from where the run started, or from the tip that landed before).
+    (None, ``none``) when that one commit is *tip*: nothing of the run's comes after it.
+    (None, ``unmatchable``) otherwise: no bundle kept, or several prerequisites (the run
+    merged other work, such as its upstream, so no one range is the run's alone and a
+    revert of one would undo that work too); ``verify_revert`` then refuses, as for a
+    revert that needed a conflict resolved."""
+    bundle = _state_dir(dispatch_id) / f"{key}.bundle"
+    try:
+        prereq, _refs = _bundle_header(bundle)
+    except (OSError, ReturnError):
+        return None, "unmatchable"
+    if len(prereq) == 1 and prereq[0] == tip:
+        return None, "none"
+    if len(prereq) != 1 or not _SHA_RE.fullmatch(prereq[0]) or not _ancestor(repo, prereq[0], tip):
+        return None, "unmatchable"
+    return prereq[0], None
 
 
 
@@ -1812,11 +1883,28 @@ def _patch_id(repo: Path, a: str, b: str) -> Optional[str]:
     return out[0] if out else None
 
 
+def undo_of(state: dict) -> Optional[str]:
+    """How a landed take-back *state* is undone, one rule for ``verify_revert`` and the
+    run's record (core/swarm_out_record ``_landed``): None, a range to check a revert
+    against (a landing commit, or ``already_on`` with ``undo_from``); ``none``, nothing of
+    the run's to undo; ``unmatchable``, any other ``already_on`` (no one range is the
+    run's alone, or the reason was not recorded)."""
+    on = state.get("already_on")
+    if not isinstance(on, dict) or isinstance(on.get("undo_from"), str):
+        return None
+    return "none" if on.get("undo") == "none" else "unmatchable"
+
+
 def verify_revert(dispatch_id: str, commits: list[str]) -> list[dict[str, str]]:
     """The commits the dispatching agent says undo this run's landing (design
     2026-11-02-hive-run-decision-record §1): every landed repository has exactly one of
     them, it is on the branch the landing went to, and its change is the exact reverse
-    of the landed commit's (the same stable patch id as landed→landed^). Raises
+    of the landed commit's (the same stable patch id as landed→landed^; for a landing
+    that found its tip on the branch already, ``already_on``, the reverse of its
+    ``undo_from``..tip, one revert commit for the whole range; one whose ``undo`` is
+    ``none`` has nothing to undo and is skipped; any landing without ``undo_from`` that is
+    not ``none`` refuses the whole revert, naming its repository, since no one commit can
+    be checked against it). Raises
     ReturnError naming what does not hold; returns the pairs it matched."""
     d = _state_dir(dispatch_id)
     landed = []
@@ -1829,10 +1917,23 @@ def verify_revert(dispatch_id: str, commits: list[str]) -> list[dict[str, str]]:
     wanted = [c.strip() for c in commits or [] if isinstance(c, str) and c.strip()]
     if not wanted:
         raise ReturnError("name the commit that undoes the landing (--commit)")
+    stuck = [st for st in landed if undo_of(st) == "unmatchable"]
+    if stuck:
+        raise ReturnError(f"the landing in {stuck[0].get('url') or 'a repository'} was on the branch before it "
+                          "landed and its commits are not one range of the run's own (its bundle builds on more "
+                          "than one commit: it merged other work; or the bundle is not kept here), so no commit "
+                          "can be checked against it: revert it by hand")
+    # found on the branch with nothing of the run's after where the bundle builds on
+    landed = [st for st in landed if undo_of(st) is None]
+    if not landed:
+        raise ReturnError("nothing of this run's landing is here to undo: its commits were on the branch "
+                          "before it landed, with none of its own after them")
     matched, used = [], set()
     for st in landed:
         repo, branch, commit = Path(st["repo"]), st.get("branch") or "HEAD", st["landed"]
-        target = _patch_id(repo, commit, f"{commit}^")
+        on = st.get("already_on")
+        # landed with no commit of its own: the change is undo_from..tip (the landed tip)
+        target = _patch_id(repo, commit, on["undo_from"] if isinstance(on, dict) else f"{commit}^")
         hit = None
         for c in wanted:
             if c in used:
@@ -1847,8 +1948,11 @@ def verify_revert(dispatch_id: str, commits: list[str]) -> list[dict[str, str]]:
                 hit = (c, full)
                 break
         if hit is None:
+            how = (f"one commit that reverses {on['undo_from'][:12]}..{commit[:12]} exactly: it landed with no "
+                   f"commit of its own (git revert --no-commit {on['undo_from'][:12]}..{commit[:12]}, then commit)"
+                   if isinstance(on, dict) else "it must be on that branch and reverse it exactly")
             raise ReturnError(f"no commit you named undoes the landing {commit[:12]} on "
-                              f"{branch.rsplit('/', 1)[-1]} (it must be on that branch and reverse it exactly)")
+                              f"{branch.rsplit('/', 1)[-1]} ({how})")
         used.add(hit[0])
         matched.append({"landed": commit, "revert": hit[1]})
     extra = [c for c in wanted if c not in used]

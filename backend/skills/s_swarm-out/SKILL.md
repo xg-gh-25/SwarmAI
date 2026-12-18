@@ -581,6 +581,21 @@ numbered text options ("reply with a number"). Only this question.
      rewrote is never sent out again. A base that the branch only lags behind (its
      upstream has it) is still refused: bring the branch up to date, then take the commits
      back again.
+     When the run's commits are already on the branch (the Hive delivered its change
+     itself, for example through the repository's own review, and this checkout pulled it),
+     `return-land` makes no commit: it answers `already_on` (`reason` "already on <branch>",
+     the commits from the take-back's base to its tip, none when a later round started from
+     the earlier round's commits or the checkout pulled them first, and `undo_from`, where a
+     revert of it undoes back to, or `undo` when there is none: `none`, nothing of the run's
+     to undo, or `unmatchable`, no one range of its own; the run's record lists them with
+     its landing) and the run
+     settles as landed; judge it as after any landing. Use `return-land` for this, not `landed-by-hand`, which refuses commits older
+     than the run's base. When `return-land` answers "the commits change nothing on the
+     branch now", the tip is not on the branch but the branch already holds the same change
+     through other commits (a squash or a cherry-pick upstream): that one is not settled for
+     you. When you can name the commits that carry the run's change, record them with
+     `landed-by-hand` (it checks them against the take-back); otherwise tell the person in
+     this session what the branch holds and leave the run open.
      When the Hive rewrote commits that already landed, or the
      change no longer makes sense on the current code, `rerun` it there or take it over
      and `discard` it saying so (its commits stay in `refs/hive/...` here once prepared,
@@ -599,8 +614,14 @@ numbered text options ("reply with a number"). Only this question.
      `ask-person` as above when the call is the person's;
    - the person asked to revert what landed (the run's `why` is `revert`): undo it
      (`git revert` the landed commit on this machine's branch, or move the run's files
-     out of the Brain), then `reverted` naming each revert commit (`--commit`): the
-     daemon checks that each one undoes exactly what landed before the run settles;
+     out of the Brain; a landing that answered `already_on` made no commit, so revert the
+     run's commits as one commit, `git revert --no-commit <undo_from>..<tip>` then commit,
+     with the `undo_from` of its landing; `reverted` names the range when it refuses; a
+     landing without one whose run merged other work (`undo` `unmatchable`) cannot be
+     matched: `reverted` refuses naming it, so revert it by hand and say so in the
+     session), then `reverted` naming each revert
+     commit (`--commit`): the daemon checks that each one undoes exactly what landed before
+     the run settles;
    - not good enough: write the correction to a file and `rerun`, or take it over
      yourself when that is quicker. A task dispatched to run through the pipeline gets a
      new run for the correction when its run has ended (the `rerun` result names it in

@@ -541,6 +541,197 @@ def test_a_later_turn_lands_only_what_came_after_the_landed_tip(world, monkeypat
     assert (world["host"] / "src" / "a.py").read_text() == "a = 2\n"
 
 
+def _delivered_upstream(w) -> None:
+    """The Hive delivered its change itself (published and merged upstream as it is), and the
+    person's checkout was fast-forwarded to that upstream."""
+    git(w["hive"], "push", "-q", str(w["origin"]), "HEAD:main")
+    git(w["host"], "pull", "-q", "--ff-only", "origin", "main")
+
+
+def _assert_settled_on_branch(w, st, out, before, commits, undo_from, undo=None) -> None:
+    from core import hive_return, swarm_out_record, swarm_out_settle
+    assert out["landed"] and out["into"] == "main" and out["head"] == st["tip"][:12]
+    assert out["already_on"]["reason"] == "already on main" and out["already_on"]["commits"] == commits
+    assert git(w["host"], "rev-parse", "main") == before                  # no commit was made
+    saved = hive_return.load(DID, st["key"])
+    assert saved["status"] == "landed" and saved["landed"] == saved["landed_tip"] == st["tip"]
+    assert saved["already_on"] == {"branch": "main", "from": st["base"], "commits": commits,
+                                   "reason": "already on main", "undo_from": undo_from,
+                                   **({"undo": undo} if undo else {})}
+    # the run settles as after any landing: accepted, its card listing the landing
+    assert swarm_out_settle.load(DID).get("code_landed_at")
+    assert swarm_out_settle.closed_state(swarm_out_settle.load(DID)) == "accepted"
+    assert swarm_out_record._landed(DID) == [{"url": URL, "commit": st["tip"], "tip": st["tip"],
+                                              "protected": [], "reason": "already on main",
+                                              **({"undo_from": undo_from} if undo_from else {"undo": undo})}]
+    with pytest.raises(hive_return.ReturnError, match="already landed"):
+        asyncio.run(hive_return.prepare(DID, URL))                       # a later take-back: nothing new
+
+
+def test_a_take_back_whose_tip_is_already_on_the_branch_settles_as_landed(world, monkeypatch):
+    """The Hive delivered its change itself and main pulled it before the take-back: the
+    base is the tip (no commits after it), the landing makes no commit and the run settles
+    accepted, its landing saying "already on main". A revert undoes the run's commits from
+    where its bundle builds on (the run's start), as one commit."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    start = git(world["host"], "rev-parse", "main")
+    _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    tip = _commit(world["hive"], "src/c.py", "c = 1\n", "more hive work")
+    _hive_bundle(world)
+    _delivered_upstream(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["base"] == st["tip"] == tip and st["files"] == []
+    before = git(world["host"], "rev-parse", "main")
+    out = hive_return.land(DID, st["key"], st["tip"])
+    _assert_settled_on_branch(world, st, out, before, [], start)
+    with pytest.raises(hive_return.ReturnError, match=f"reverses {start[:12]}..{tip[:12]} exactly"):
+        hive_return.verify_revert(DID, [before])                 # the refusal names the range to revert
+    git(world["host"], "revert", "--no-commit", f"{start}..{tip}")
+    git(world["host"], "commit", "-q", "-m", "revert the run")
+    undo = git(world["host"], "rev-parse", "main")
+    assert hive_return.verify_revert(DID, [undo]) == [{"landed": tip, "revert": undo}]
+
+
+def test_a_tip_on_the_branch_with_no_bundle_kept_cannot_be_matched_for_a_revert(world, monkeypatch):
+    """Without the bundle the run's start is not known here: the landing still settles, and
+    a revert is refused naming the repository, to be done by hand."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    tip = _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    _hive_bundle(world)
+    _delivered_upstream(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    (hive_return._state_dir(DID) / f"{st['key']}.bundle").unlink()
+    out = hive_return.land(DID, st["key"], tip)
+    _assert_settled_on_branch(world, st, out, tip, [], None, "unmatchable")
+    with pytest.raises(hive_return.ReturnError, match="no commit can be checked against it"):
+        hive_return.verify_revert(DID, [tip])
+    # the same landing with nothing of the run's after where its bundle builds on: nothing to undo
+    saved = hive_return.load(DID, st["key"])
+    saved["already_on"]["undo"] = "none"
+    hive_return._save(DID, st["key"], saved)
+    from core import swarm_out_record
+    assert swarm_out_record._landed(DID)[0]["undo"] == "none"
+    with pytest.raises(hive_return.ReturnError, match="nothing of this run's landing is here to undo"):
+        hive_return.verify_revert(DID, [tip])
+    # a state with no recorded reason: the record and the revert check read it the same way
+    del saved["already_on"]["undo"]
+    hive_return._save(DID, st["key"], saved)
+    assert swarm_out_record._landed(DID)[0]["undo"] == "unmatchable"
+    with pytest.raises(hive_return.ReturnError, match="no commit can be checked against it"):
+        hive_return.verify_revert(DID, [tip])
+
+
+def test_commits_pulled_onto_the_branch_after_the_review_land_as_already_there(world, monkeypatch):
+    """Reviewed from the run's start, then main pulled the Hive's own delivery and moved on
+    (a later edit of another file): it lands with no commit, naming the commits base..tip,
+    and the revert that undoes it is the reverse of that whole range."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    first = _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    tip = _commit(world["hive"], "src/c.py", "c = 1\n", "more hive work")
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["base"] != tip and {f["path"] for f in st["files"]} == {"src/a.py", "src/c.py"}
+    _delivered_upstream(world)
+    before = _commit(world["host"], "src/z.py", "z = 1\n", "the person's own later work")
+    out = hive_return.land(DID, st["key"], tip)
+    _assert_settled_on_branch(world, st, out, before, [first, tip], st["base"])
+    git(world["host"], "revert", "--no-commit", f"{st['base']}..{tip}")
+    git(world["host"], "commit", "-q", "-m", "revert the run")
+    undo = git(world["host"], "rev-parse", "main")
+    assert hive_return.verify_revert(DID, [undo]) == [{"landed": tip, "revert": undo}]
+    with pytest.raises(hive_return.ReturnError, match="no commit you named undoes"):
+        hive_return.verify_revert(DID, [before])                         # not that change's reverse
+    # another repository of the run that landed with nothing to undo does not block this revert
+    other = {"status": "landed", "url": "https://github.com/acme/other.git", "repo": str(world["host"]),
+             "branch": "refs/heads/main", "landed": tip, "landed_tip": tip,
+             "already_on": {"branch": "main", "from": tip, "commits": [], "undo_from": None, "undo": "none"}}
+    hive_return._save(DID, "0" * 16, other)
+    assert hive_return.verify_revert(DID, [undo]) == [{"landed": tip, "revert": undo}]
+    # one whose commits are no one range of the run's refuses the revert, though this one matches
+    other["already_on"]["undo"] = "unmatchable"
+    hive_return._save(DID, "0" * 16, other)
+    with pytest.raises(hive_return.ReturnError, match="the landing in https://github.com/acme/other.git"):
+        hive_return.verify_revert(DID, [undo])
+
+
+def test_a_tip_on_the_branch_is_not_a_conflict_with_later_edits_of_its_lines(world, monkeypatch):
+    """main pulled the Hive's commits and then changed the same line: a merge over the
+    reviewed base would conflict, but the tip is on main, so it lands as already there."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    tip = _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    _delivered_upstream(world)
+    before = _commit(world["host"], "src/a.py", "a = 3\n", "a later edit of the same line")
+    out = hive_return.land(DID, st["key"], tip)
+    _assert_settled_on_branch(world, st, out, before, [tip], st["base"])
+
+
+def test_a_branch_behind_an_upstream_holding_the_tip_lands_it_as_already_there(world, monkeypatch, tmp_path):
+    """The Hive built on upstream work and delivered its change upstream; main is only
+    behind that upstream (fetched, not pulled): the landing fast-forwards main there, as
+    for any catch-up, and then finds the tip on it: no commit, the run settles accepted."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    up = _upstream_moves(world, tmp_path)
+    tip = _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    _hive_bundle(world)
+    git(world["hive"], "push", "-q", str(world["origin"]), "HEAD:main")
+    git(world["host"], "fetch", "-q", "origin")
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    assert st["catch_up"]["to"] == tip and git(world["host"], "rev-parse", "main") != tip
+    out = hive_return.land(DID, st["key"], tip)
+    _assert_settled_on_branch(world, st, out, tip, [], up)
+    assert (world["host"] / "src" / "a.py").read_text() == "a = 2\n"
+
+
+def test_a_run_that_merged_other_work_lands_as_already_there_but_its_revert_is_refused(world, monkeypatch):
+    """A run that merged other work into its commits has a bundle built on more than one
+    commit: found on the branch it lands as any other, with no one range to undo (``undo``
+    ``unmatchable``), so a revert is refused naming the repository instead of settling."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    hive = world["hive"]
+    start = git(hive, "rev-parse", "HEAD")
+    git(hive, "checkout", "-q", "-b", "other")
+    other = _commit(hive, "src/o.py", "o = 1\n", "other work")
+    git(hive, "checkout", "-q", "main")
+    _commit(hive, "src/a.py", "a = 2\n", "hive work")
+    git(hive, "merge", "-q", "--no-edit", "other")
+    tip = git(hive, "rev-parse", "HEAD")
+    made = world["tmp"] / "two-prereqs.bundle"
+    git(hive, "bundle", "create", "-q", str(made), "main", f"^{start}", f"^{other}")
+    assert sorted(hive_return._bundle_header(made)[0]) == sorted([start, other])
+    _hive_bundle(world, file=made)
+    _delivered_upstream(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    out = hive_return.land(DID, st["key"], tip)
+    _assert_settled_on_branch(world, st, out, tip, [], None, "unmatchable")
+    with pytest.raises(hive_return.ReturnError, match=f"the landing in {re.escape(URL)} was on the branch"):
+        hive_return.verify_revert(DID, [tip])
+
+
+def test_the_same_change_made_by_other_commits_is_still_refused(world, monkeypatch):
+    """main holds the run's change through a commit of its own (the tip is not on main):
+    the merge tree equals main's tree, which is refused as before, with nothing landed."""
+    from core import hive_return, swarm_out_settle
+    _no_network(monkeypatch, world)
+    _commit(world["hive"], "src/a.py", "a = 2\n", "hive work")
+    _hive_bundle(world)
+    st = asyncio.run(hive_return.prepare(DID, URL))
+    before = _commit(world["host"], "src/a.py", "a = 2\n", "the same change, made here")
+    with pytest.raises(hive_return.ReturnError, match="change nothing on the branch now"):
+        hive_return.land(DID, st["key"], st["tip"])
+    assert git(world["host"], "rev-parse", "main") == before
+    assert hive_return.load(DID, st["key"])["status"] == "prepared"
+    assert not swarm_out_settle.load(DID).get("code_landed_at")
+    assert swarm_out_settle.closed_state(swarm_out_settle.load(DID)) is None
+
+
 def test_a_dirty_checkout_is_said_before_the_review(world, monkeypatch):
     from core import hive_return
     _no_network(monkeypatch, world)

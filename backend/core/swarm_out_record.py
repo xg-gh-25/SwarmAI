@@ -112,8 +112,17 @@ def _landed(dispatch_id: str) -> list[dict]:
         except hive_return.ReturnError:
             continue
         if st.get("status") == "landed" and st.get("landed"):
-            out.append({"url": st.get("url"), "commit": st.get("landed"), "tip": st.get("landed_tip"),
-                        "protected": list(st.get("protected_files") or [])[:20]})
+            land = {"url": st.get("url"), "commit": st.get("landed"), "tip": st.get("landed_tip"),
+                    "protected": list(st.get("protected_files") or [])[:20]}
+            on = st.get("already_on")
+            if isinstance(on, dict) and isinstance(on.get("reason"), str):
+                land["reason"] = on["reason"]      # landed with no commit: the tip was on the branch
+                undo = hive_return.undo_of(st)            # the rule verify_revert applies
+                if undo is None and isinstance(on.get("undo_from"), str):
+                    land["undo_from"] = on["undo_from"]   # a revert undoes undo_from..tip
+                elif undo is not None:
+                    land["undo"] = undo                   # nothing to undo, or no one range to check
+            out.append(land)
     return out
 
 
