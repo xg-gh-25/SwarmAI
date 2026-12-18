@@ -79,7 +79,7 @@ def test_voice_and_the_eval_judges_use_the_main_region(account, monkeypatch):
 
 
 def test_transcribe_streams_in_the_main_region(account, monkeypatch):
-    from core import voice_transcribe as vt
+    from core.stt_engines import transcribe as vt
     seen = {}
 
     class Stop(Exception):

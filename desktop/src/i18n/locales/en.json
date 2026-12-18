@@ -819,6 +819,27 @@
     "accent": {
       "title": "Accent Color",
       "description": "Personalize the primary color used across buttons, links, and highlights."
+    },
+    "voiceEntry": {
+      "title": "Voice entry",
+      "description": "Hold the push-to-talk shortcut in any app and say what to do. What you say goes to one Voice session, where every voice task stays to look at again; a small bar shows what SwarmAI hears and does.",
+      "engine": "Transcription engine",
+      "engines": {
+        "transcribe": "Amazon Transcribe (your AWS account)",
+        "sensevoice": "On this machine (SenseVoice)"
+      },
+      "engineHints": {
+        "transcribe": "Your recording is sent to Amazon Transcribe in your AWS account.",
+        "sensevoice": "Nothing leaves this machine. The model (about 240 MB) is downloaded the first time you speak."
+      },
+      "ptt": "Push to talk",
+      "stop": "Stop while operating",
+      "shortcutHint": "Keys joined by +, e.g. Alt+Shift+Space. The stop shortcut is held only while SwarmAI operates an app.",
+      "save": "Save",
+      "saved": "Saved",
+      "error": "Could not save the voice settings",
+      "errorWithReason": "Could not save: {{reason}}",
+      "unregistered": "Not saved: the shortcut could not be registered: {{reason}}"
     }
   },
   "canvas": {
@@ -6142,5 +6163,21 @@
     "useToolkit": "Use the toolkit's delivery",
     "deliveryPerson": "Delivery set by you for this repository; it wins over your internal toolkit.",
     "ciPlaceholder": "Command that reads CI (empty: GitHub Actions)"
+  },
+  "voice": {
+    "overlay": {
+      "idle": "Voice",
+      "listening": "Listening…",
+      "transcribing": "Recognising…",
+      "heard": "Heard you — working on it",
+      "operating": "Operating {{app}}",
+      "operatingUnknown": "Operating an app",
+      "stopping": "Stopping…",
+      "done": "Done",
+      "failed": "Did not work",
+      "stop": "Stop",
+      "stopFailed": "Stop did not reach SwarmAI",
+      "noSpeech": "No speech was recognised"
+    }
   }
 }

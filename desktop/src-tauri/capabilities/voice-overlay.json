@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "voice-overlay",
+  "description": "The voice entry's overlay window (src/voice.rs): it listens to the state the main window sends and emits Stop / dismiss to it. Of the app commands it reaches only computer_stop and voice_overlay_hide (src/voice_policy.rs, enforced in lib.rs gate_overlay)",
+  "windows": ["voice-overlay"],
+  "permissions": [
+    "core:event:default"
+  ]
+}

@@ -250,3 +250,6 @@ e1ebc21211ec2d0b  # c9ca99a3b backend/core/credential_patterns.py: a comment's e
 d26e904529edc332  # 79053b9a1 backend/core/credential_patterns.py: a comment's example of a key and value that are the same word, no secret
 61a012f80d038641  # 79053b9a1 commit message: the same same-word key and value example in the fix's description, no secret
 4bd53d62a3b981bf  # d6b682a5d backend/tests/test_computer_use.py:45: the app name 1Password in a bundle-id table of a test, no secret
+87ce69cc96c576d0  # f4df01bf5 backend/core/stt_models.py:71: the public git commit of the SenseVoice model repository, no secret
+96e7a3c785c4469f  # f4df01bf5 backend/core/stt_models.py:78: the public SHA-256 of the SenseVoice model file, no secret
+9f53a1dcf24c498f  # f4df01bf5 backend/core/stt_models.py:80: the public SHA-256 of the SenseVoice tokens file, no secret

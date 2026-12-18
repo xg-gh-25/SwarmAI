@@ -40,6 +40,9 @@ dependencies = [
     "slack-bolt>=1.27.0",
     # Voice transcription (Amazon Transcribe Streaming)
     "amazon-transcribe>=0.6.0",
+    # Voice transcription on this machine (core/stt_engines/sensevoice): the sherpa-onnx runtime;
+    # its SenseVoice-Small model is downloaded on first use at a pinned revision (core/stt_models)
+    "sherpa-onnx>=2.0.4,<3",
     # Skill dependencies — used by s_pptx, s_docx, s_xlsx scripts
     "python-pptx>=1.0.0",
     "openpyxl>=3.1.0",

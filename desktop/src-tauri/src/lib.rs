@@ -9,6 +9,9 @@ use terminal::TerminalState;
 
 /// One-tap screen capture command (app-level, not a plugin). See screen_capture.rs.
 mod screen_capture;
+#[cfg(desktop)]
+mod voice;
+mod voice_policy;
 mod runtime_deploy;
 use tauri::{Emitter, Manager};
 use tauri::webview::WebviewWindowBuilder;
@@ -3343,6 +3346,26 @@ fn take_deep_link(state: tauri::State<'_, DeepLinkState>) -> Option<String> {
     state.pending.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
+/// The app's command handler behind one fixed rule: the voice overlay window (a second webview,
+/// drawn over every app) reaches only its own commands (voice_policy::overlay_may_invoke);
+/// every other window keeps every command. App commands are not limited by capabilities here
+/// (no app manifest), so this is where that limit lives.
+fn gate_overlay<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke: tauri::ipc::Invoke<R>| {
+        let label = invoke.message.webview_ref().label().to_string();
+        let command = invoke.message.command().to_string();
+        if !voice_policy::overlay_may_invoke(&label, &command) {
+            invoke
+                .resolver
+                .reject(format!("{} is not available to the {} window", command, label));
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default();
@@ -3370,14 +3393,17 @@ pub fn run() {
         builder = builder
             .plugin(tauri_plugin_deep_link::init())
             .plugin(tauri_plugin_process::init())
-            .plugin(tauri_plugin_updater::Builder::new().build());
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            // the voice entry's global shortcuts (push to talk; stop while an app is operated)
+            .plugin(voice::plugin())
+            .manage(voice::VoiceState::default());
     }
 
     builder
         .manage(Arc::new(Mutex::new(BackendState::default())))
         .manage(TerminalState::default())
         .manage(DeepLinkState::default())
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(gate_overlay(tauri::generate_handler![
             start_backend,
             get_caller_key,
             stop_backend,
@@ -3400,7 +3426,18 @@ pub fn run() {
             // Deep links: the pending swarmai:// URL, take-once (see deliver_deep_link)
             take_deep_link,
             backend_newer_than_app,
-        ])
+            // Voice entry (see voice.rs): shortcuts, the overlay window, Stop
+            #[cfg(desktop)]
+            voice::voice_set_ptt_shortcut,
+            #[cfg(desktop)]
+            voice::voice_set_stop_shortcut,
+            #[cfg(desktop)]
+            voice::voice_overlay_show,
+            #[cfg(desktop)]
+            voice::voice_overlay_hide,
+            #[cfg(desktop)]
+            voice::computer_stop,
+        ]))
         .setup(|app| {
             // Backend will be started by frontend via initializeBackend()
             // This allows proper error handling in the UI

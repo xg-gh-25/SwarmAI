@@ -24,6 +24,8 @@ import AccountConnectedNotice from './components/common/AccountConnectedNotice';
 import { AudioKeepAlive } from './components/AudioKeepAlive';
 import ThreeColumnLayout from './components/layout/ThreeColumnLayout';
 import ChatPage from './pages/ChatPage';
+// the voice entry (push to talk, overlay, stop shortcut): renders nothing, desktop only, after onboarding
+import VoiceEntry from './voice/VoiceEntry';
 // shown on first run only: its own chunk, so the account wizard it carries is not in the
 // bundle every start loads (scripts/check-bundle-size.mjs)
 const OnboardingPage = lazy(() => import('./pages/OnboardingPage'));
@@ -321,6 +323,7 @@ function AppRoutes() {
       {/* one line when an upgrade connected the SwarmAI account from the old settings;
           only once onboarding is done, never over the wizard */}
       {isDesktop() && <AccountConnectedNotice />}
+      {isDesktop() && <VoiceEntry />}
       <Routes>
         <Route path="/" element={
           <ThreeColumnLayout>

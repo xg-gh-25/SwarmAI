@@ -146,6 +146,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # The account row Elastic Workers uses when several AWS accounts are connected in the
     # old mode; only the person's PUT /api/hive/elastic/standby writes it. Empty = none chosen.
     "hive_elastic_account": "",
+    # Voice entry (design 2026-12-18-computer-use §3.5): the transcription engine
+    # (core/stt_engines: "transcribe" = Amazon Transcribe, "sensevoice" = on this machine), and
+    # the desktop shell's global shortcuts: held to talk, and the stop key registered only while
+    # SwarmAI operates an app. The defaults avoid the macOS input-source keys (Ctrl/Cmd+Space,
+    # Ctrl+Option+Space) and Force Quit (Cmd+Option+Esc).
+    "voice_stt_engine": "transcribe",
+    "voice_ptt_shortcut": "Alt+Shift+Space",
+    "voice_stop_shortcut": "Alt+Shift+Escape",
 }
 
 

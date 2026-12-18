@@ -17,8 +17,9 @@ if (typeof crypto !== 'undefined' && typeof crypto.randomUUID !== 'function') {
     ) as `${string}-${string}-${string}-${string}-${string}`;
 }
 
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
+import { isVoiceOverlayWindow } from './voice/overlayWindow';
 import { preloadOnIdle } from './utils/lazyLibs';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
@@ -47,9 +48,12 @@ if (rootElement) {
     console.warn('[main] Stale React tree detected in #root — clearing before remount (Tauri webview reload)');
     rootElement.replaceChildren();
   }
+  // The voice overlay window (src-tauri voice.rs) loads this same page and renders only the
+  // overlay (voice/VoiceOverlayApp), never the app.
+  const VoiceOverlayApp = isVoiceOverlayWindow() ? lazy(() => import('./voice/VoiceOverlayApp')) : null;
   createRoot(rootElement).render(
     <StrictMode>
-      <App />
+      {VoiceOverlayApp ? <Suspense fallback={null}><VoiceOverlayApp /></Suspense> : <App />}
     </StrictMode>
   );
   // highlight.js is not in the startup chunk; load it once the app is idle, so the

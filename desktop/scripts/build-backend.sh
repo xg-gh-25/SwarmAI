@@ -219,7 +219,7 @@ rm -rf "$IMPORT_PROBE_DIR"
 # Create PyInstaller spec file for better control
 cat > backend.spec << EOF
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_submodules, collect_data_files
+from PyInstaller.utils.hooks import collect_submodules, collect_data_files, collect_dynamic_libs
 import os
 
 block_cipher = None
@@ -260,6 +260,7 @@ hiddenimports += collect_submodules('slack_bolt')
 hiddenimports += collect_submodules('slack_sdk')
 hiddenimports += collect_submodules('amazon_transcribe')  # Voice transcription (Transcribe Streaming)
 hiddenimports += collect_submodules('awscrt')  # AWS Common Runtime (native C extensions)
+hiddenimports += collect_submodules('sherpa_onnx')  # On-device voice transcription (core/stt_engines/sensevoice)
 hiddenimports += ['tree_sitter', 'tree_sitter._binding']  # Code Intelligence AST parsing (native C extension)
 
 # "\$SWARM_BACKEND_BIN" py runs skill scripts and agent one-liners with THIS interpreter (design
@@ -383,7 +384,9 @@ print(f"[build] Auto-discovered {len(local_modules)} local modules")
 a = Analysis(
     ['desktop_main.py'],
     pathex=[os.getcwd()],  # Add current directory to path
-    binaries=[],
+    # sherpa-onnx's native libraries (its extension module, onnxruntime, its C API) sit in
+    # sherpa_onnx/lib; the on-device engine imports it only when the person selects it
+    binaries=collect_dynamic_libs('sherpa_onnx'),
     datas=datas,  # Include bundled CLI from claude_agent_sdk
     hiddenimports=hiddenimports + local_modules + [
         # Claude Agent SDK

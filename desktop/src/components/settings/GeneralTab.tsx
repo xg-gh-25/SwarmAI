@@ -1,5 +1,5 @@
 /**
- * General settings tab: Language + Theme + Accent + the repository workspace.
+ * General settings tab: Language + Theme + Accent + the repository workspace + the voice entry.
  *
  * Extracted from SettingsPage.tsx — same UI, scoped to its own tab. The repository
  * workspace (`repos_dir`) is where `artifact_cli bind --url` clones a Brain's code
@@ -12,6 +12,7 @@ import { settingsService } from '../../services/settings';
 import { useTheme, ACCENT_PRESETS } from '../../contexts/ThemeContext';
 import { LANGUAGE_STORAGE_KEY } from '../../i18n';
 import WorktreeBaseSection from './WorktreeBaseSection';
+import VoiceEntrySection from './VoiceEntrySection';
 
 export default function GeneralTab() {
   const { t, i18n } = useTranslation();
@@ -125,6 +126,9 @@ export default function GeneralTab() {
 
       {/* Worktree folder */}
       <WorktreeBaseSection />
+
+      {/* Voice entry: transcription engine and the push-to-talk / stop shortcuts */}
+      <VoiceEntrySection />
 
       {/* Accent Color */}
       <section className="bg-[var(--color-card)] rounded-lg p-6 border border-[var(--color-border)]">

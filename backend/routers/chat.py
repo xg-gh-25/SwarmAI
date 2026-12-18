@@ -370,10 +370,12 @@ async def sse_with_heartbeat(
 
 @router.post("/transcribe")
 async def transcribe_voice(request: Request):
-    """Transcribe uploaded audio to text via Amazon Transcribe Streaming.
+    """Transcribe uploaded audio to text with the engine the person selected
+    (``voice_stt_engine``: Amazon Transcribe Streaming, or SenseVoice on this machine;
+    core/voice_transcribe, core/stt_engines).
 
     Accepts multipart form data with an ``audio`` file field.
-    Returns JSON: ``{"transcript": str, "language": str, "duration_ms": int}``
+    Returns JSON: ``{"transcript": str, "language": str, "duration_ms": int, "engine": str}``
     """
     from starlette.datastructures import UploadFile as StarletteUploadFile
 

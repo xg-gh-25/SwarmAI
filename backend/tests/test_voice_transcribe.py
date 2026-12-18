@@ -364,7 +364,7 @@ def _create_minimal_wav(sample_rate: int = 16000, duration_s: float = 0.1) -> by
 def _mock_transcribe_streaming(transcript_text: str):
     """Context manager that mocks the amazon-transcribe streaming client."""
     return patch(
-        'core.voice_transcribe._transcribe_with_streaming',
+        'core.stt_engines.transcribe._transcribe_with_streaming',
         new_callable=AsyncMock,
         return_value=transcript_text,
     )
@@ -373,7 +373,7 @@ def _mock_transcribe_streaming(transcript_text: str):
 def _mock_transcribe_streaming_error(error_msg: str):
     """Context manager that mocks a Transcribe failure."""
     return patch(
-        'core.voice_transcribe._transcribe_with_streaming',
+        'core.stt_engines.transcribe._transcribe_with_streaming',
         new_callable=AsyncMock,
         side_effect=RuntimeError(f"Transcription failed: {error_msg}"),
     )

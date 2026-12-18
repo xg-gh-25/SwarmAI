@@ -819,6 +819,27 @@
     "accent": {
       "title": "强调色",
       "description": "设置按钮、链接和高亮使用的主色调。"
+    },
+    "voiceEntry": {
+      "title": "语音入口",
+      "description": "在任何 app 里按住「按住说话」快捷键，说出要做的事。说的话都送进一个「语音」会话，每个语音任务都留在那里可以回看；一个小浮条显示 SwarmAI 听到了什么、正在做什么。",
+      "engine": "转写引擎",
+      "engines": {
+        "transcribe": "Amazon Transcribe（你的 AWS 账号）",
+        "sensevoice": "在本机（SenseVoice）"
+      },
+      "engineHints": {
+        "transcribe": "录音会送到你 AWS 账号里的 Amazon Transcribe。",
+        "sensevoice": "录音不离开本机。第一次说话时会下载模型（约 240 MB）。"
+      },
+      "ptt": "按住说话",
+      "stop": "操作中停止",
+      "shortcutHint": "用 + 连接按键，例如 Alt+Shift+Space。停止快捷键只在 SwarmAI 操作 app 时占用。",
+      "save": "保存",
+      "saved": "已保存",
+      "error": "语音设置没能保存",
+      "errorWithReason": "没能保存：{{reason}}",
+      "unregistered": "没有保存：快捷键没能注册：{{reason}}"
     }
   },
   "canvas": {
@@ -6142,5 +6163,21 @@
     "useToolkit": "改用工具包的交付方式",
     "deliveryPerson": "交付方式由你为这个仓库设定，优先于内部工具包。",
     "ciPlaceholder": "读取 CI 的命令（留空：GitHub Actions）"
+  },
+  "voice": {
+    "overlay": {
+      "idle": "语音",
+      "listening": "正在听…",
+      "transcribing": "正在识别…",
+      "heard": "听到了，正在处理",
+      "operating": "正在操作 {{app}}",
+      "operatingUnknown": "正在操作一个 app",
+      "stopping": "正在停止…",
+      "done": "完成",
+      "failed": "没有成功",
+      "stop": "停止",
+      "stopFailed": "停止没能送到 SwarmAI",
+      "noSpeech": "没有识别出说话内容"
+    }
   }
 }

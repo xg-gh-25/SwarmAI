@@ -61,6 +61,9 @@ CAPABILITY_MANIFEST = [
     ("numpy",               "numpy",                         "important"),
     ("amazon_transcribe",   "amazon_transcribe",             "critical"),
     ("awscrt",              "awscrt",                        "critical"),
+    # the on-device transcription runtime (native libraries in sherpa_onnx/lib), imported only
+    # when the person selects the on-device engine, so only this check sees it missing
+    ("sherpa_onnx",         "sherpa_onnx",                   "important"),
     # Bare-import checks stay "important": import success != AST functional. The
     # get_parser old-ABI bug (run_2e46f2af) had BOTH imports succeeding while the
     # AST path was dead. The CRITICAL gate is the FUNCTIONAL probe (__native__ below).
@@ -96,6 +99,9 @@ CAPABILITY_MANIFEST = [
     ("security_hooks",      "core.security_hooks",           "critical"),
     ("skill_registry",      "core.skill_registry",           "critical"),
     ("voice_transcribe",    "core.voice_transcribe",         "critical"),
+    # the engines are imported by name only when used (core/stt_engines.load)
+    ("stt_transcribe",      "core.stt_engines.transcribe",   "critical"),
+    ("stt_sensevoice",      "core.stt_engines.sensevoice",   "important"),
     ("voice_synthesize",    "core.voice_synthesize",         "critical"),
     ("jobs_bedrock",        "jobs.bedrock",                  "important"),
 

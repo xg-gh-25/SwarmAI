@@ -15,6 +15,7 @@ Public symbols:
 import asyncio
 import json
 import logging
+import re
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from core.caller_policy import person_only
@@ -64,6 +65,20 @@ def writable_keys(defaults: "dict") -> "frozenset[str]":
 
 
 WRITABLE_KEYS: frozenset[str] = writable_keys(DEFAULT_CONFIG)
+
+#: a global shortcut as the desktop shell writes it: one to four modifiers and one key joined
+#: by "+". At least one modifier: a bare key (Space, A) would be taken from every app. The
+#: shell checks the same rule before it registers (desktop/src-tauri/src/voice_policy.rs).
+_SHORTCUT_RE = re.compile(r"^(?:[A-Za-z]{2,16}\+){1,4}[A-Za-z0-9]{1,16}$")
+_SHORTCUT_MODIFIERS = frozenset({"alt", "option", "shift", "ctrl", "control", "cmd", "command", "super", "meta",
+                                 "commandorcontrol", "commandorctrl", "cmdorcontrol", "cmdorctrl"})
+
+
+def _shortcut_ok(value: object) -> bool:
+    if not isinstance(value, str) or not _SHORTCUT_RE.match(value):
+        return False
+    *mods, key = [p.lower() for p in value.split("+")]
+    return all(m in _SHORTCUT_MODIFIERS for m in mods) and key not in _SHORTCUT_MODIFIERS
 
 # Expected types for known config keys — derived from DEFAULT_CONFIG values.
 # Used for lightweight type validation on PUT. Keys with None defaults accept any type.
@@ -409,6 +424,22 @@ async def update_app_configuration(request: Request):
                 status_code=400,
                 detail="default_model must be in available_models",
             )
+
+    # voice entry: an engine core.stt_engines knows, and shortcuts the desktop shell can parse
+    # (it reports one it cannot register when it registers it)
+    if "voice_stt_engine" in updates:
+        from core.stt_engines import ENGINES
+        if updates["voice_stt_engine"] not in ENGINES:
+            raise HTTPException(status_code=422, detail=f"voice_stt_engine must be one of {sorted(ENGINES)}")
+    for key in ("voice_ptt_shortcut", "voice_stop_shortcut"):
+        if key in updates and not _shortcut_ok(updates[key]):
+            raise HTTPException(status_code=422, detail=f"{key} must be one to four modifiers and a key "
+                                                        "joined by '+', e.g. Alt+Shift+Space")
+    effective_ptt = updates.get("voice_ptt_shortcut", cfg.get("voice_ptt_shortcut", DEFAULT_CONFIG["voice_ptt_shortcut"]))
+    effective_stop = updates.get("voice_stop_shortcut", cfg.get("voice_stop_shortcut", DEFAULT_CONFIG["voice_stop_shortcut"]))
+    if ({"voice_ptt_shortcut", "voice_stop_shortcut"} & updates.keys()
+            and str(effective_ptt).lower() == str(effective_stop).lower()):
+        raise HTTPException(status_code=422, detail="the push-to-talk and stop shortcuts must differ")
 
     # ui_language: the app's language, mirrored by the desktop (i18n/syncUiLanguage.ts)
     if "ui_language" in updates and updates["ui_language"] not in ("", "zh", "en"):

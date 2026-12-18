@@ -13,7 +13,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["devtools"] }
+# macos-private-api: the voice overlay window is transparent (src/voice.rs); tauri.conf.json
+# sets app.macOSPrivateApi to match, which tauri-build checks
+tauri = { version = "2", features = ["devtools", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
@@ -48,3 +50,6 @@ tauri-plugin-process = "2"
 # second process that single-instance forwards to the running one (src/lib.rs deliver_deep_link).
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-deep-link = "2"
+# The voice entry's push-to-talk and stop shortcuts, held while another app is in front (src/voice.rs).
+# ~2.3: 2.4 needs tauri ^2.12, which would move the whole tauri stack; move it with tauri.
+tauri-plugin-global-shortcut = "~2.3"

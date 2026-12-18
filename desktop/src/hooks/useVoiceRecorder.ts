@@ -66,6 +66,13 @@ export function useVoiceRecorder({
   const vadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const silenceStartRef = useRef<number>(0);
   const stopRecordingRef = useRef<(() => void) | null>(null);
+  // A stop that arrives while the microphone is still being opened (getUserMedia pending: a
+  // quick tap, or the permission prompt on first use) has no recorder to stop yet. It is kept
+  // here and acted on as soon as the microphone opens, so a release is never lost and the
+  // microphone never stays on with nothing left to stop it (push to talk, voice/VoiceEntry).
+  // A start in that window re-arms the pending start (startRecording), never a second stream.
+  const startingRef = useRef(false);
+  const stopRequestedRef = useRef(false);
 
   const isSupported =
     typeof navigator !== 'undefined' &&
@@ -102,6 +109,15 @@ export function useVoiceRecorder({
       return;
     }
 
+    // A start while the microphone is still opening (a second press during the permission
+    // prompt) takes over that pending start instead of opening a second stream: one stream, one
+    // recorder, and the latest press/release decides what happens to it.
+    if (startingRef.current) {
+      stopRequestedRef.current = false;
+      return;
+    }
+    stopRequestedRef.current = false;
+    startingRef.current = true;
     try {
       // Don't constrain sampleRate — WKWebView (Tauri/Safari engine) can't
       // reconfigure hardware capture away from 44.1/48kHz and throws a
@@ -115,9 +131,18 @@ export function useVoiceRecorder({
         },
       });
 
+      startingRef.current = false;
       // Component may have unmounted while waiting for permission dialog
       if (!mountedRef.current) {
         stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      // Released before the microphone opened: nothing was recorded
+      if (stopRequestedRef.current) {
+        stopRequestedRef.current = false;
+        stream.getTracks().forEach((t) => t.stop());
+        onError?.('Recording too short — please hold longer');
+        setVoiceState('idle');
         return;
       }
 
@@ -232,6 +257,8 @@ export function useVoiceRecorder({
         }
       }
     } catch (err: unknown) {
+      startingRef.current = false;
+      stopRequestedRef.current = false;
       if (!mountedRef.current) return;
       const message =
         err instanceof DOMException && err.name === 'NotAllowedError'
@@ -255,6 +282,10 @@ export function useVoiceRecorder({
     silenceStartRef.current = 0;
 
     const recorder = mediaRecorderRef.current;
+    if (!recorder && startingRef.current) {
+      stopRequestedRef.current = true;   // acted on when the microphone opens (startRecording)
+      return;
+    }
     if (!recorder || recorder.state === 'inactive') {
       if (mountedRef.current) setVoiceState('idle');
       return;
