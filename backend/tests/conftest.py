@@ -88,8 +88,19 @@ _os.environ["SWARM_REPLAY_SHARED_DIR"] = ""
 # No test clears the machine's own /tmp (core/hive_workspace.clear_scratch, a Hive's container
 # /tmp): empty means none; a test that needs one points it at its own folder.
 _os.environ["SWARM_HIVE_CONTAINER_TMP"] = ""
+# No test makes or sweeps replay sandboxes in the machine's own temporary folders
+# (core/feature_map/replay_user.sandbox_parent, sweep_sandboxes: a live replay of another task
+# on a Hive keeps its sandbox there): a sticky folder of this test process's own instead,
+# removed when it ends. A test that needs the real ones sets the variable itself.
+import tempfile as _tempfile
+import shutil as _shutil
+_REPLAY_SANDBOX_PARENT = _tempfile.mkdtemp(prefix="replay-sandbox-parent-")
+_os.chmod(_REPLAY_SANDBOX_PARENT, 0o1777)
+_os.environ["SWARM_REPLAY_SANDBOX_PARENT"] = _REPLAY_SANDBOX_PARENT
 
 import atexit
+
+atexit.register(_shutil.rmtree, _REPLAY_SANDBOX_PARENT, ignore_errors=True)
 
 import gc
 import os

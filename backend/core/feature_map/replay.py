@@ -358,6 +358,9 @@ def replay(fmap: FeatureMap, root: Path, sel: Selection, *,
     # answers) the replay user, checked first; it must reach the pinned runtime too
     reach = ([rt.node, rt.playwright_cli, *filter(None, [headless_shell(rt)])]
              if rt is not None else [])
+    parent = replay_user.sandbox_parent()
+    if parent is not None:
+        reach.append(parent)              # the sandbox is made there (Sandbox.__enter__)
     try:
         user = replay_user.resolve(reach, facts=facts)
     except replay_user.Unavailable as exc:

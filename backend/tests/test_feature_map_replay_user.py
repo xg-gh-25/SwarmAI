@@ -935,6 +935,9 @@ def test_a_replay_runs_with_the_runtime_and_tools_in_the_shared_location(tmp_pat
     (home / "bin" / "fmtool").write_text('#!/bin/sh\necho home > "$OUT"\n')
     (home / "bin" / "fmtool").chmod(0o755)
     monkeypatch.setenv("HOME", str(home))
+    # only this fake home is the Hive user's: tmp_path itself may lie inside the real one (a
+    # Hive task's TMPDIR does), which would put the fake shared location inside a home too
+    monkeypatch.setattr(replay_user, "_homes", lambda: {os.path.realpath(home)})
     shared = tmp_path / "shared"
     tools = shared / "work" / "so_x" / "python" / "bin"
     tools.mkdir(parents=True)

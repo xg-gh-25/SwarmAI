@@ -11,7 +11,8 @@ program in the ledger (core/feature_map/ledger.py), never taken from an agent's 
 
 Common options: ``--repo-root`` (default: the git checkout of the current directory),
 ``--project`` / ``--repo`` (default: the Brain binding whose checkout this is), ``--keep``
-(leave the sandbox for inspection). ``--run R`` (inside a pipeline run's worktree): the
+(leave the sandbox for inspection; on a machine that replays as the replay user, until the
+next replay there starts, core/feature_map/replay_user.sweep_sandboxes). ``--run R`` (inside a pipeline run's worktree): the
 code tree, base and changed paths come from the run's own engine, so the lines match what
 the run's TEST check reads; a walk that fails is replayed once more at the run's base
 (``trigger: base``) so a failure that was there before is told apart.

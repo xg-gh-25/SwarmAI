@@ -38,6 +38,14 @@ runtime, the rule before the user: a machine that can never run the repo's code 
 user downloads nothing for it, and its walks say why (on a machine systemd did not start, that
 the rule can never be loaded there, ``NO_RULE_WITHOUT_SYSTEMD``).
 
+The sandbox a replay user's processes run in is made in the system's shared temporary folder
+(``sandbox_parent``: /var/tmp or /tmp, sticky and open to every user), never under the
+caller's TMPDIR, which may be private (a Hive task's is a 0700 folder inside the Hive user's
+home): the replay user must pass through every folder above the sandbox, and the probe checks
+it can. A machine without one is refused with the fixed facts (``NO_SANDBOX_PARENT``). The
+first replay of a process, holding the lock below, removes every sandbox an earlier replay
+left there (``sweep_sandboxes``: a killed one, or one ``--keep`` kept until then).
+
 One replay at a time uses the replay user on a machine: ``resolve`` takes a lock (held until
 the process ends) and stops every process of the replay user before the replay starts, and
 refuses when one survives; ``Sandbox.close`` stops them all again. So nothing a replay
@@ -53,14 +61,17 @@ may not signal it). Files the replay user wrote are removed as that user first
 (``remove_tree``); a start state's folder and its fixture are made as that user (``mkdir``,
 ``copy``), because by then a process of that user may have put links in the sandbox.
 
-Exports: REPLAY_USER, SHARED_DIR, SYSTEM_TOOL_DIRS, ReplayUser, Unavailable, current, home_only,
-imds_answers, needs_replay_user, outside_home, precheck, private_paths, publish, remove_tree,
-replay_path, resolve, shared_dir.
+Exports: NO_SANDBOX_PARENT, REPLAY_USER, SANDBOX_PARENT_ENV, SANDBOX_PREFIX, SHARED_DIR,
+SYSTEM_TMP_DIRS, SYSTEM_TOOL_DIRS, ReplayUser, Unavailable, current, home_only, imds_answers,
+needs_replay_user, outside_home, precheck, private_paths, publish, remove_tree, replay_path,
+resolve, sandbox_parent, shared_dir, sweep_sandboxes.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import shutil
 import socket
 import stat
@@ -106,6 +117,26 @@ NO_RULE_WITHOUT_SYSTEMD = (
 #: by the Hive user with the replay user's group. SWARM_REPLAY_SHARED_DIR names another
 #: folder; set but empty, there is none (the test suite's setting).
 SHARED_DIR = Path("/var/lib/swarmai/replay")
+#: The system's own temporary folders, in order (``sandbox_parent``): one every user may make
+#: entries in and none may remove another's (open to every user, sticky), outside every home.
+#: /var/tmp first: it is on disk by convention, where /tmp is often a tmpfs in memory, and a
+#: sandbox holds a checkout copy with freshly installed dependencies.
+SYSTEM_TMP_DIRS = ("/var/tmp", "/tmp")
+#: names another folder for ``sandbox_parent`` (it must pass the same checks); set but empty,
+#: there is none. Never set by the product: the test suite's setting (tests/conftest.py), so
+#: no test makes, or sweeps, sandboxes in the machine's own temporary folders.
+SANDBOX_PARENT_ENV = "SWARM_REPLAY_SANDBOX_PARENT"
+#: the name a sandbox made for the replay user starts with (``Sandbox.__enter__``; one the
+#: person's own processes run in keeps ``swarm-feature-map-`` and the caller's TMPDIR, and is
+#: never swept: the lock does not cover it); ``sweep_sandboxes`` takes only the names
+#: tempfile.mkdtemp gives it (the prefix, then 8 of its letters, which hold no hyphen)
+SANDBOX_PREFIX = "swarm-feature-map-replay-"
+_SANDBOX_NAME = re.compile(re.escape(SANDBOX_PREFIX) + r"[a-z0-9_]{8}")
+#: why a replay user cannot be used on a machine without one
+NO_SANDBOX_PARENT = (
+    f"this machine has no shared temporary folder ({', '.join(SYSTEM_TMP_DIRS)}: a real folder "
+    f"every user may write, with the sticky bit) to make a sandbox {REPLAY_USER} can reach in; "
+    "the caller's TMPDIR may be private or inside the Hive user's home, out of its reach")
 #: why a replay user that can read the person's data cannot be used
 NO_PRIVATE_DATA = (f"{REPLAY_USER} can read the Hive user's data, and the replayed code must "
                    "not: hive/replay-host.sh (run as root by every Hive update) removes its way "
@@ -186,6 +217,73 @@ def publish(root: Path) -> None:
                     os.chmod(path, want)
                 except OSError:
                     pass
+
+
+def _sandbox_parents() -> list[Path]:
+    """Every folder a sandbox may be made in, in order: each of ``SYSTEM_TMP_DIRS`` (or the
+    one ``SANDBOX_PARENT_ENV`` names; set but empty, none) that is a real folder (not a link),
+    sticky, and readable, writable and passable by every user (what the probe asks of it)."""
+    raw_env = os.environ.get(SANDBOX_PARENT_ENV)
+    out = []
+    for raw in ((raw_env,) if raw_env else () if raw_env == "" else SYSTEM_TMP_DIRS):
+        try:
+            st = os.lstat(raw)
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_ISVTX and st.st_mode & 0o007 == 0o007:
+            out.append(Path(raw))
+    return out
+
+
+def sandbox_parent() -> Path | None:
+    """The folder a sandbox whose processes run as the replay user is made in
+    (``Sandbox.__enter__``): the first of ``_sandbox_parents``; None when there is none.
+    Never the caller's TMPDIR: the replay user must pass through every folder above the
+    sandbox, and TMPDIR may be private (on a Hive a task's TMPDIR is a 0700 folder inside the
+    Hive user's home, which the replay user has no way into by design). The sandbox folder
+    itself is 0700 with an ACL for the replay user only (``ReplayUser.grant``); what an
+    earlier replay left there is removed before the next one runs anything
+    (``sweep_sandboxes``)."""
+    parents = _sandbox_parents()
+    return parents[0] if parents else None
+
+
+def sweep_sandboxes(user: "ReplayUser") -> int:
+    """Remove every sandbox folder this user (the person's process) made for the replay user
+    in any of ``_sandbox_parents`` (not only the one chosen now: an earlier version may have
+    chosen another), each a real folder it owns, by the name mkdtemp gave it
+    (``SANDBOX_PREFIX``; a sandbox the person's own processes run in has another name): as the
+    replay user first (what that user wrote, whatever its mode), then as the person. How many are
+    gone; one that is still there is logged. ``resolve`` calls it once per replay process,
+    holding the machine's replay-user lock with no process of the replay user left, so none of
+    them is in use: a killed replay's sandbox, and one ``--keep`` left, which lasts until the
+    next replay on this machine. So nothing an earlier replay copied in (a checkout with its
+    untracked files, a caller-key header) is left where the next replay's code runs as the
+    same user."""
+    me = os.getuid()
+    removed = 0
+    for parent in _sandbox_parents():
+        try:
+            entries = list(os.scandir(parent))
+        except OSError:
+            continue
+        for entry in entries:
+            if not _SANDBOX_NAME.fullmatch(entry.name):
+                continue
+            try:
+                st = os.lstat(entry.path)
+            except OSError:
+                continue
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != me:
+                continue                   # a link, or a name another user (the replay user) made
+            user.remove(Path(entry.path))
+            shutil.rmtree(entry.path, ignore_errors=True)
+            if os.path.lexists(entry.path):
+                logging.getLogger(__name__).warning(
+                    "feature map: an earlier replay's sandbox %s could not be removed", entry.path)
+            else:
+                removed += 1
+    return removed
 
 
 def private_paths() -> list[Path]:
@@ -488,6 +586,8 @@ def _fixed_facts():
     sudo = _find_sudo()
     if sudo is None:
         raise Unavailable(f"no sudo to start the replay as {REPLAY_USER}")
+    if sandbox_parent() is None:
+        raise Unavailable(NO_SANDBOX_PARENT)
     return pw, sudo
 
 
@@ -519,6 +619,7 @@ def resolve(paths: Iterable[Path | str] = (), *, lock_wait_s: float = LOCK_WAIT_
     worked out here)."""
     global _current
     user = _current
+    first = user is None                # this process's first replay as the replay user
     if user is None:
         if facts is _UNSET:
             facts = _fixed_facts()
@@ -536,6 +637,10 @@ def resolve(paths: Iterable[Path | str] = (), *, lock_wait_s: float = LOCK_WAIT_
     if left:
         raise Unavailable(f"{left} process(es) of {REPLAY_USER} outlived an earlier replay "
                           "and could not be stopped")
+    if first:
+        # the lock held and none of that user's processes left: no sandbox of an earlier
+        # replay process is in use, and none is left for this replay's code to read
+        sweep_sandboxes(user)
     shared = shared_dir()
     if shared is not None:
         publish(shared)                 # what the Hive user wrote there, readable for this user

@@ -24,8 +24,8 @@ Hive user cannot do for processes and files that user owns. Standard library onl
         existing one (exit 1 with the reason on stderr when it fails).
     replay_user_helper.py probe [<path> ...] [--private <path> ...]
         Exit 0 when a TCP connection to the instance metadata service (169.254.169.254:80,
-        [fd00:ec2::254]:80) fails, every <path> is readable (and runnable when it has an
-        execute bit) and no private <path> (the person's data: a file opened, a folder
+        [fd00:ec2::254]:80) fails, every <path> is readable (a folder passable too, a file
+        runnable when it has an execute bit) and no private <path> (the person's data: a file opened, a folder
         listed, or passed through) can be reached; else exit 3, the reasons on stdout as
         JSON.
 """
@@ -215,7 +215,9 @@ def _probe(paths, private=()):
         except OSError as exc:
             problems.append("cannot reach %s: %s" % (path, exc.strerror))
             continue
-        if not os.access(path, os.R_OK):
+        if stat.S_ISDIR(st.st_mode) and not os.access(path, os.X_OK):
+            problems.append("cannot pass through %s" % path)
+        elif not os.access(path, os.R_OK):
             problems.append("cannot read %s" % path)
         elif stat.S_ISREG(st.st_mode) and st.st_mode & stat.S_IXUSR and not os.access(path, os.X_OK):
             problems.append("cannot run %s" % path)

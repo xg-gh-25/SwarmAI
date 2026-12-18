@@ -2,9 +2,10 @@
 
 The repo's commands do not decide it:
 
-- a fresh temp directory with a **copy** of the checkout's tracked and untracked
-  (not ignored) files, so a replay never builds in, or writes to, the person's working
-  tree. Dependency folders are installed fresh by the target's ``prepare`` (the
+- a fresh temp directory (under the caller's TMPDIR; with a replay user, in the system's
+  shared temporary folder, ``replay_user.sandbox_parent``, since TMPDIR may be out of that
+  user's reach) with a **copy** of the checkout's tracked and untracked (not ignored) files,
+  so a replay never builds in, or writes to, the person's working tree. Dependency folders are installed fresh by the target's ``prepare`` (the
   package managers' cache directories are passed through so it is fast); a link to the
   main checkout's ``node_modules`` is never reused, because an ``npm ci`` through it
   would wipe the person's own folder;
@@ -93,6 +94,7 @@ from typing import Iterable, Mapping
 
 from core.feature_map.files import FeatureMap, Target
 from core.feature_map.key_proxy import KeyProxy
+from core.feature_map import replay_user
 from core.feature_map.replay_user import ReplayUser, home_only, replay_path
 from core.process_group import NEW_GROUP, kill_group
 
@@ -445,7 +447,18 @@ class Sandbox:
     def __enter__(self) -> "Sandbox":
         # the real path: on macOS the temp folder is reached through /var -> /private/var,
         # and tools that resolve paths (Playwright) would otherwise disagree with ours
-        self.dir = Path(tempfile.mkdtemp(prefix="swarm-feature-map-")).resolve()
+        parent = None
+        if self.user is not None:
+            # the replay user must pass through every folder above the sandbox: the system's
+            # shared temporary folder, never the caller's TMPDIR, which may be private
+            parent = replay_user.sandbox_parent()
+            if parent is None:
+                raise replay_user.Unavailable(replay_user.NO_SANDBOX_PARENT)
+        # its own name with a replay user: only such a sandbox is swept, under the lock
+        # (replay_user.sweep_sandboxes); one the person runs in may be in use outside it
+        prefix = "swarm-feature-map-" if parent is None else replay_user.SANDBOX_PREFIX
+        self.dir = Path(tempfile.mkdtemp(prefix=prefix,
+                                         dir=None if parent is None else str(parent))).resolve()
         self.checkout = self.dir / "checkout"
         _copy_checkout(self.root, self.checkout)
         (self.dir / "logs").mkdir()
