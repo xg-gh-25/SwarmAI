@@ -69,7 +69,7 @@ def world(monkeypatch):
         return [{**H, "active_at": w["active_at"], "updated_at": w["updated_at"],
                  "idle_stop_minutes": w["own"]}]
     monkeypatch.setattr(hive_idle, "_running_hives", running)
-    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False: w["open_runs"])
+    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False, executing=False: w["open_runs"])
 
     async def sessions(hid):
         return w["sessions"]

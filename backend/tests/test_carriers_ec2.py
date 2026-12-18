@@ -71,7 +71,7 @@ def world(tmp_path, monkeypatch):
         asked.append(hid)
         return PROBES[hid]
     monkeypatch.setattr(so, "_admission", admission)
-    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False: {"w-free": 2, "c-new": 1})
+    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False, executing=False: {"w-free": 2, "c-new": 1})
     so._IN_FLIGHT.clear()
     yield {"db": db, "state": state, "asked": asked}
     so._IN_FLIGHT.clear()

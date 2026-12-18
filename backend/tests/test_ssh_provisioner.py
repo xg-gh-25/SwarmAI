@@ -271,7 +271,7 @@ def test_update_rolls_back_on_failed_health(world, monkeypatch):
     from core import hive_idle, swarm_out
     from core.carriers import ssh
     monkeypatch.setattr(hive_idle, "_host_version", lambda: "2.5.7")
-    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False, executing=False: {})
     monkeypatch.setattr(hive_idle, "_lessons_by_hive", lambda: {})
 
     async def idle(self):
@@ -425,7 +425,7 @@ def test_follow_host_tries_again_after_a_lost_claim(world, monkeypatch):
     from core.carriers import ssh
     mid = _install(world, Machine())
     monkeypatch.setattr(hive_idle, "_host_version", lambda: "2.5.7")
-    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False, executing=False: {})
     monkeypatch.setattr(hive_idle, "_lessons_by_hive", lambda: {})
 
     async def idle(self):

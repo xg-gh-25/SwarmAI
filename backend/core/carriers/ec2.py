@@ -472,7 +472,7 @@ class Ec2Carrier:
                 return []
             name = str((row or {}).get("name") or ref)
             lid = str((row or {}).get("id") or ref)
-            open_runs = (await asyncio.to_thread(swarm_out.open_runs_by_hive) or {}) if row else {}
+            open_runs = (await asyncio.to_thread(swarm_out.open_runs_by_hive, False, True) or {}) if row else {}
             return [Offer(EC2, lid, ref, TIER_WARM, open_runs=open_runs.get(name, 0),
                           in_flight=_in_flight(lid, ref),
                           reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
@@ -484,7 +484,7 @@ class Ec2Carrier:
         probes = await asyncio.gather(*(swarm_out._admission(h["id"]) for h in running))
         await asyncio.to_thread(_remember, {h["id"]: (h["version"], p["capable"] is True)
                                             for h, p in zip(running, probes) if p is not None})
-        open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive) or {}
+        open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive, False, True) or {}
         kept = await asyncio.to_thread(_read_probes) if stopped else {}
         out: list[Offer] = []
         for h, p in zip(running, probes):

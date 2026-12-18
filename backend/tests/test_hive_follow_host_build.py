@@ -245,7 +245,7 @@ def test_ssh_machine_on_another_build_follows(monkeypatch):
     async def reported(hid):
         return (True, reports[hid]) if hid in reports else hive_idle._UNREAD   # m-quiet does not answer
     monkeypatch.setattr(hive_idle, "_reported_build", reported)
-    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False, executing=False: {})
     monkeypatch.setattr(hive_idle, "_lessons_by_hive", lambda: {})
     monkeypatch.setattr(swarm_out, "dispatch_in_flight", lambda *a, **k: False)
 
@@ -319,7 +319,7 @@ def test_ssh_follow_holds_an_expiring_refusal_until_it_runs_out(monkeypatch):
     async def reported(hid):
         return (True, OTHER["id"])
     monkeypatch.setattr(hive_idle, "_reported_build", reported)
-    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False, executing=False: {})
     monkeypatch.setattr(hive_idle, "_lessons_by_hive", lambda: {})
     monkeypatch.setattr(swarm_out, "dispatch_in_flight", lambda *a, **k: False)
 
@@ -926,7 +926,7 @@ def test_fleet_reports_on_host_build(monkeypatch, tmp_path):
                       (f"id-{name}", name, status, REGION))
     monkeypatch.setattr(swarm_out, "_db_path", lambda: str(db))
     monkeypatch.setattr(registry, "with_duty", lambda duty: [types.SimpleNamespace(kind="ec2")])
-    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False, executing=False: {})
     probe = {"streaming": 0, "saturated": False, "memory_percent": None, "capable": True}
     answers = {"id-on": {**probe, "build_id": HOST["id"]}, "id-other": {**probe, "build_id": OTHER["id"]},
                "id-none": {**probe, "build_id": None}}

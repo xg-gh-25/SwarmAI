@@ -108,7 +108,7 @@ def world(monkeypatch, host):
         return [{"active_at": _db(NOW - 3 * 3600), "updated_at": _db(NOW - 3 * 3600), **h}
                 for h in w["hives"]]
     monkeypatch.setattr(hive_idle, "_running_hives", running)
-    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False: w["open_runs"])
+    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False, executing=False: w["open_runs"])
 
     async def sessions(hid):
         return w["sessions"].get(hid, {})

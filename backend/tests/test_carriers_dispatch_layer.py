@@ -264,7 +264,7 @@ def test_a_placement_counts_a_run_written_while_it_probed(world, monkeypatch):
     whose row was written meanwhile (its in-flight mark already gone) is counted."""
     reads = []
 
-    def open_runs(strict=False):
+    def open_runs(strict=False, executing=False):
         # the carrier reads the log first; another dispatch's row lands after that read,
         # while the other carriers' offers are still being read
         reads.append(1)
@@ -468,7 +468,7 @@ def test_the_offer_of_a_named_location_reads_no_store(monkeypatch):
         kind = {"worker-9": "ec2", "elastic": "agentcore"}.get(ref)
         return {"carrier": kind, "name": ref, "instance_type": None} if kind else None
     monkeypatch.setattr(ec2, "_named_row", row_of)
-    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False: {})
+    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False, executing=False: {})
     [o] = asyncio.run(ec2.Ec2Carrier().offers(Needs(named="worker-9")))
     assert (o.carrier, o.location_id, o.name, o.tier, o.blocked) == (EC2, "worker-9", "worker-9", TIER_WARM, None)
     assert isinstance(o, Offer)

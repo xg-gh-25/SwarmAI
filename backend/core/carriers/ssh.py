@@ -480,7 +480,7 @@ class SshCarrier:
             except ValueError:
                 return []
             last = _LAST.get(str(r["id"]))      # unprobed: its last answer, for a Bot's needs
-            open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive) or {}
+            open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive, False, True) or {}
             return [Offer(SSH, str(r["id"]), str(r["name"]), TIER_WARM,
                           open_runs=open_runs.get(str(r["name"]), 0),
                           in_flight=swarm_out.in_flight_at(str(r["id"]), str(r["name"])),
@@ -488,7 +488,7 @@ class SshCarrier:
                           capacity=capacity.of_ssh(r.get("instance_type")),
                           **_bot_fields(cfg, last[1] if last else None))]
         mode = await asyncio.to_thread(accounts.swarmai_account)
-        open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive) or {}
+        open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive, False, True) or {}
         out: list[Offer] = []
         for r in rows:
             if r.get("status") != "running":

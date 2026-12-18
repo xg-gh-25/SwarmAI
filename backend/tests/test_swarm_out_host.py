@@ -376,7 +376,7 @@ def test_hives_lists_names_and_status_without_addresses_or_credentials(monkeypat
     from hive import agentcore_provisioner as elastic
     monkeypatch.setattr(elastic, "standby_on", lambda: True)
     monkeypatch.setattr(elastic, "LAST_STANDBY", {"at": None, "did": None})
-    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {"worker-1": 1})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False, executing=False: {"worker-1": 1})
     out = asyncio.run(swarm_out.hives())
     # the id is the row's key, which an agent updates a Hive by (agent-owns-its-runs P4); a
     # row from before the carrier column was filled is an EC2 Hive; error_message is what its

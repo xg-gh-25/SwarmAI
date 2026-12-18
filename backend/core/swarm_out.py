@@ -417,7 +417,7 @@ async def hives() -> dict[str, Any]:
         # through: update-hive reports it); another carrier's can name its machine's address
         # (an SSH host), so it is not listed here
         found = await cur.fetchall()
-    open_runs = await asyncio.to_thread(open_runs_by_hive) or {}
+    open_runs = await asyncio.to_thread(open_runs_by_hive, False, True) or {}
     of = {"ec2": capacity.of_ec2, "ssh": capacity.of_ssh}
     rows = []
     for r in found:
@@ -1104,7 +1104,7 @@ def _pin_request(agent: Optional[dict], task: str = "") -> Optional[dict]:
 MAX_BRIEF_CHARS = 400
 
 
-def open_runs_by_hive(strict: bool = False) -> "dict[str, int] | None":
+def open_runs_by_hive(strict: bool = False, executing: bool = False) -> "dict[str, int] | None":
     """This Host's runs still open on each Hive (by name): dispatched under a Project
     Agent and neither settled nor discarded. A row without one never settles
     (swarm_out_settle), so it is not counted. Nor is an accepted run (a pass verdict on
@@ -1117,7 +1117,11 @@ def open_runs_by_hive(strict: bool = False) -> "dict[str, int] | None":
     nothing there, so a dispatch is placed as it was before capacities (never refused for
     a log it cannot read); ``strict`` is for a caller about to
     end what runs on a Hive (a restart, the fleet's ``open_runs``): an unreadable log is
-    None (unknown) and a run whose record cannot be read counts as open."""
+    None (unknown) and a run whose record cannot be read counts as open. ``executing``
+    is for placement against a machine's capacity: a run whose current round has ended
+    (its kept result is final, ``swarm_out_results.is_final``) runs nothing there while it
+    waits to be reviewed and landed, so it is left out; a correction sent to it makes
+    its result provisional again, and it counts from then on."""
     from core import swarm_out_settle
     out: dict[str, int] = {}
     try:
@@ -1146,6 +1150,14 @@ def open_runs_by_hive(strict: bool = False) -> "dict[str, int] | None":
                            r.get("dispatch_id"), type(e).__name__)
             if not strict:
                 continue
+        if executing and not strict:
+            from core import swarm_out_results
+            try:
+                if swarm_out_results.is_final(swarm_out_results.load(r["dispatch_id"])):
+                    continue
+            except Exception as e:  # noqa: BLE001 — its result unreadable: counted, as before
+                logger.warning("swarm_out: result check of %s failed (%s); counted as running",
+                               r.get("dispatch_id"), type(e).__name__)
         out[str(r.get("hive"))] = out.get(str(r.get("hive")), 0) + 1
     return out
 
@@ -1520,7 +1532,7 @@ async def _place(needs: Needs, deadline: "_Deadline"):
     else:
         offers, unread = await _offers(needs)
     if needs.named is None and any(o.capacity is not None for o in offers):
-        fresh = await asyncio.to_thread(open_runs_by_hive) or {}
+        fresh = await asyncio.to_thread(open_runs_by_hive, False, True) or {}
         offers = [dataclasses.replace(o, open_runs=fresh.get(o.name, 0)) if o.capacity is not None else o
                   for o in offers]
     offers = [dataclasses.replace(o, in_flight=in_flight_at(o.location_id, o.name)) for o in offers]

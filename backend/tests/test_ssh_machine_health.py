@@ -282,7 +282,7 @@ def test_the_rows_say_why_the_machine_takes_no_task(tmp_path, monkeypatch, looks
     async def admission(hive_id):
         return None
     monkeypatch.setattr(swarm_out, "_admission", admission)
-    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False, executing=False: {})
     fleet = {h["name"]: h for h in asyncio.run(swarm_out.fleet())["hives"]}
     assert fleet["dev-dsk"]["blocked"] == "disk_full" and fleet["lab-box"]["blocked"] is None
     assert fleet["hive-one"]["blocked"] is None and "blocked" in swarm_out.FLEET_KEYS

@@ -1437,6 +1437,13 @@ _COST_EPS = 0.005
 _END_SLACK_S = 120
 #: how a run ended when nothing more will be added to it
 _FINAL = frozenset({"completed", "turn_limit", "error", "crashed", "stopped", "daemon_stopped"})
+
+
+def is_final(record: Any) -> bool:
+    """Whether a run's kept record (``load``) holds a final result: its current round ended
+    and nothing of it still runs on its Hive (it waits to be reviewed, landed or re-sent)."""
+    res = record.get("result") if isinstance(record, dict) else None
+    return isinstance(res, dict) and res.get("ended") in _FINAL and res.get("provisional") is not True
 _KINDS = ("input", "output", "cache_read", "cache_write")
 
 

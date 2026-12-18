@@ -164,7 +164,7 @@ def test_elastic_workers_are_never_capped():
 def store(tmp_path, monkeypatch):
     db = hive_store.make(tmp_path, monkeypatch)
     monkeypatch.setattr("hive.accounts.swarmai_account", lambda: {"account_id": hive_store.ACCOUNT})
-    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False: {"h-small": 2, "h-big": 1, "dev": 2})
+    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False, executing=False: {"h-small": 2, "h-big": 1, "dev": 2})
     so._IN_FLIGHT.clear()
     yield db
     so._IN_FLIGHT.clear()

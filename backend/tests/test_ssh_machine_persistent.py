@@ -131,7 +131,7 @@ def test_a_blocked_machine_is_no_taker_for_hives_the_hint_or_private_reach(machi
 def _needs_you(monkeypatch):
     from core import attention_authority, aws_account, swarm_out
     monkeypatch.setattr(aws_account, "is_hive_mode", lambda: False)
-    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False, executing=False: {})
     return [i for i in attention_authority._collect_ssh_machines() if i.id.startswith("ssh_machine:s1")]
 
 

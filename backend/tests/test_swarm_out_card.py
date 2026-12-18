@@ -295,3 +295,22 @@ def test_a_dispatch_command_inside_a_heredoc_body_is_not_a_dispatch():
     assert card.watched(f"{line} <<'EOF'\nignored\nEOF")
     # a here-string is not a heredoc: the rest of the command is still read
     assert card.watched(f"cat <<<word\n{line}")
+
+
+def test_a_finished_run_waiting_for_review_takes_no_capacity_slot(tmp_path, monkeypatch):
+    # placement counts what runs on a machine (open_runs_by_hive(executing=True)): a run whose
+    # round ended and waits to be reviewed holds no cores there; one re-sent runs again
+    from core import swarm_out_results
+    rows = [{"dispatch_id": f"so_{i:012x}", "hive": "demo", "project_agent": {}} for i in range(3)]
+    monkeypatch.setattr(swarm_out, "_read_log", lambda: rows)
+    monkeypatch.setattr(swarm_out, "_state_dir", lambda: tmp_path)
+    kept = {rows[0]["dispatch_id"]: {"result": {"ended": "completed", "ended_at": "2026-12-18T10:00:00+00:00"}},
+            rows[1]["dispatch_id"]: {"result": {"ended": "completed", "provisional": True, "superseded": True}},
+            rows[2]["dispatch_id"]: None}
+    monkeypatch.setattr(swarm_out_results, "load", lambda did: kept[did])
+    assert swarm_out.open_runs_by_hive() == {"demo": 3}
+    assert swarm_out.open_runs_by_hive(strict=True) == {"demo": 3}
+    assert swarm_out.open_runs_by_hive(executing=True) == {"demo": 2}
+    assert swarm_out_results.is_final(kept[rows[0]["dispatch_id"]]) is True
+    assert swarm_out_results.is_final(kept[rows[1]["dispatch_id"]]) is False
+    assert swarm_out_results.is_final(None) is False
