@@ -68,6 +68,9 @@ ARG HIVE_USER
 ARG HIVE_HOME
 RUN (getent group "${HIVE_GID}" >/dev/null || groupadd -g "${HIVE_GID}" hive) \
     && useradd -M -u "${HIVE_UID}" -g "${HIVE_GID}" -d "${HIVE_HOME}" -s /bin/bash "${HIVE_USER}"
+# docker sets no USER or LOGNAME for a USER directive; tools the person's machine mounts
+# (a code-review client) read the login name from them and refuse to run without it
+ENV USER=${HIVE_USER} LOGNAME=${HIVE_USER}
 
 COPY aws_signing_helper /opt/swarmai/bin/aws_signing_helper
 RUN chown root:root /opt/swarmai/bin/aws_signing_helper && chmod 0755 /opt/swarmai/bin/aws_signing_helper

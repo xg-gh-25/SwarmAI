@@ -1835,3 +1835,11 @@ def test_the_ssh_hive_image_installs_ruby():
     from hive.ssh_image import DOCKERFILE
     install = DOCKERFILE.split("RUN dnf install", 1)[1].split("&&", 1)[0].split()
     assert "ruby" in install
+
+
+def test_the_ssh_hive_image_sets_the_login_name():
+    # a delivery client refused to run in a Hive session: USER and LOGNAME were empty (V5)
+    from hive.ssh_image import DOCKERFILE
+    env = [l for l in DOCKERFILE.splitlines() if l.startswith("ENV ")]
+    assert any("USER=${HIVE_USER}" in l and "LOGNAME=${HIVE_USER}" in l for l in env)
+    assert DOCKERFILE.index("ARG HIVE_USER") < DOCKERFILE.index("ENV USER=${HIVE_USER}")
