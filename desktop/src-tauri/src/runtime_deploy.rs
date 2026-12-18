@@ -49,8 +49,17 @@
 //!   `current` at `previous`) and records the build it left in `failed`, which is then
 //!   not deployed again by itself (`bundle_failed_before`). `drop_current` hands the
 //!   daemon back to the legacy `~/.swarm-ai/daemon/`.
-//! - `bundle_needs_deploy` is the cold-start decision; `bundled_build_differs` the
-//!   same-version half of the upgrade decision.
+//! - `bundle_needs_deploy` is the cold-start decision, `upgrade_decision` the one made
+//!   while a daemon answers; `bundled_build_differs` is their same-version half. Neither
+//!   ever replaces a backend newer than the app (`newer_installed`, by
+//!   `compare_versions`): an app older than the installed daemon (the daemon was built
+//!   from source, or an old installer was opened) keeps it and says so. `install` refuses
+//!   such a version too, so no caller downgrades by mistake, and the app's launch files
+//!   (the macOS launchd wrapper, plist and guardian) stay those of the newer backend
+//!   (`bundle_owns_launch_files`, `keeps_installed_launch_file`). Going back to an older version on purpose is
+//!   `rollback`, which does not go through `install`, or deploying that version's backend
+//!   with the dev tooling (`prod.sh build` from its checkout). Opening an older app alone
+//!   no longer does it: that cannot be told apart from the silent downgrade this prevents.
 //!
 //! Pointer files, not symlinks: the same on Windows (no symlink privilege needed) and
 //! readable from the launchd wrapper with one `cat`.
@@ -65,7 +74,8 @@
 //! `install`, `deploy`, `switch_current`,
 //! `switch_pointer`, `migrate_to_active`, `rollback`, `drop_current`, `current_version`,
 //! `current_exe`, `bundled_build_differs`, `bundle_needs_deploy`, `bundle_failed_before`,
-//! `clear_failed`, `RuntimeError`.
+//! `clear_failed`, `compare_versions`, `newer_installed`, `upgrade_decision`, `Upgrade`,
+//! `bundle_owns_launch_files`, `keeps_installed_launch_file`, `RuntimeError`.
 
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -251,7 +261,13 @@ fn version_dir(root: &Path, version: &str) -> PathBuf {
 /// `fixed` (the caller passes `FIXED_PATH`): an install from before the slots is
 /// moved into them first, and the version is renamed into `active/`. Call it only when
 /// no daemon runs from the runtime: the backend re-opens its own files by path.
+/// Refused when the runtime already runs a newer version (`newer_installed`): an older
+/// app never replaces it, whichever path asks; `rollback` is the deliberate way back.
 pub fn install(resource_dir: &Path, root: &Path, version: &str, fixed: bool) -> Result<PathBuf> {
+    if let Some(newer) = newer_installed(root, version, None) {
+        return Err(RuntimeError(format!(
+            "the installed backend {} is newer than this app's {}: not replacing it", newer, version)));
+    }
     if fixed {
         migrate_to_active(root)?;
     }
@@ -370,8 +386,8 @@ fn bundle_marker(resource_dir: &Path) -> Option<String> {
 /// Whether this bundle is the build a rollback moved away from (`rollback` records its
 /// marker in `failed`). Such a build is not deployed again by itself: retrying it on
 /// every launch would restart a working daemon each time. A different bundle (a fix,
-/// a downgrade) is not affected; reinstalling that same build on purpose needs the
-/// `failed` file removed.
+/// or a version back to the one rolled back to) is not affected; reinstalling that same
+/// build on purpose needs the `failed` file removed.
 pub fn bundle_failed_before(resource_dir: &Path, root: &Path) -> bool {
     match (bundle_marker(resource_dir), fs::read_to_string(root.join("failed"))) {
         (Some(want), Ok(failed)) => failed.trim() == want,
@@ -408,13 +424,17 @@ pub fn bundled_build_differs(resource_dir: &Path, root: &Path) -> bool {
 
 /// The decision at a cold start (no daemon answering): does the bundled backend for
 /// `version` have to be deployed before the daemon starts? Nothing runnable is current
-/// → yes. A bundle that failed before → no. Another version is current → yes (the
-/// app's version wins, as on the upgrade path). The same version → only a new build
-/// (`bundled_build_differs`), or a bundle without a manifest (a dev build of the app,
-/// which always redeploys).
+/// → yes. A newer version is current (`newer_installed`) → no: an older app never
+/// replaces it. A bundle that failed before → no. Another version is current → yes (an
+/// older one, or one whose order is unknown: the app's version wins, as on the upgrade
+/// path). The same version → only a new build (`bundled_build_differs`), or a bundle
+/// without a manifest (a dev build of the app, which always redeploys).
 pub fn bundle_needs_deploy(resource_dir: &Path, root: &Path, version: &str) -> bool {
     if current_exe(root).is_none() {
         return true;
+    }
+    if newer_installed(root, version, None).is_some() {
+        return false;
     }
     if bundle_failed_before(resource_dir, root) {
         return false;
@@ -432,6 +452,119 @@ pub fn bundle_needs_deploy(resource_dir: &Path, root: &Path, version: &str) -> b
         return true;     // running the rollback copy and this bundle is not the failed one
     }
     bundled_build_differs(resource_dir, root)
+}
+
+/// What the app does about a daemon that answers (`upgrade_decision`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Upgrade {
+    /// Leave the daemon as it is: this exact build runs, or the bundle failed before.
+    Keep,
+    /// Deploy the bundled backend: another (older, or unordered) version runs, or the
+    /// same version from another build.
+    Deploy,
+    /// The installed backend (the named version) is newer than the app: keep it and
+    /// tell the person the app is older.
+    AppOlder(String),
+}
+
+/// The decision while a daemon answers, reporting `running` (`"unknown"` when it gave
+/// no version): the installed backend newer than the app → `AppOlder`; a bundle that
+/// failed before → `Keep`; another version, or the same version from another build
+/// (`bundled_build_differs`) → `Deploy`; else `Keep`.
+pub fn upgrade_decision(resource_dir: &Path, root: &Path, running: &str, app_version: &str) -> Upgrade {
+    if let Some(newer) = newer_installed(root, app_version, Some(running)) {
+        return Upgrade::AppOlder(newer);
+    }
+    if bundle_failed_before(resource_dir, root) {
+        return Upgrade::Keep;
+    }
+    if running != app_version || bundled_build_differs(resource_dir, root) {
+        Upgrade::Deploy
+    } else {
+        Upgrade::Keep
+    }
+}
+
+/// The installed backend version that is newer than `app_version`, if any: the newest of
+/// `running` (what a daemon reports) and the runtime's `current` (only when it has an
+/// executable: a daemon not yet restarted into a new deploy, or not answering, still
+/// has it installed). None when nothing is newer or no order is known
+/// (`compare_versions`), so the earlier rules decide.
+pub fn newer_installed(root: &Path, app_version: &str, running: Option<&str>) -> Option<String> {
+    let current = current_exe(root).and_then(|_| current_version(root));
+    [running.map(str::to_string), current].into_iter().flatten()
+        .filter(|v| compare_versions(v, app_version) == Some(std::cmp::Ordering::Greater))
+        .reduce(|a, b| if compare_versions(&b, &a) == Some(std::cmp::Ordering::Greater) { b } else { a })
+}
+
+/// Whether this app's launch files (on macOS the launchd wrapper, plist and guardian the
+/// cold start writes) may replace the installed ones: not when the runtime is newer than
+/// the app (`newer_installed`). Those came with the newer backend, which may need them to
+/// start (a wrapper for a later layout, a plist with a later job definition).
+pub fn bundle_owns_launch_files(root: &Path, app_version: &str) -> bool {
+    newer_installed(root, app_version, None).is_none()
+}
+
+/// Whether the installed launch file `installed` stays as it is instead of being written
+/// from this app's bundle: only when the runtime is newer than the app
+/// (`bundle_owns_launch_files` is false) AND the file exists; a missing one is still
+/// written, so the daemon can start at all.
+pub fn keeps_installed_launch_file(root: &Path, app_version: &str, installed: &Path) -> bool {
+    !bundle_owns_launch_files(root, app_version) && installed.exists()
+}
+
+/// The order of two versions, or None when either is not one: an optional leading `v`,
+/// dot-separated numbers (a missing part counts as 0), an optional `-prerelease` that
+/// ranks below its release (identifiers compared as semver does), and `+build` metadata,
+/// which is ignored (the build identity decides between equal versions). The runtime's
+/// own `.app-prev` suffix (a same-version rollback copy) is stripped first.
+pub fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
+    fn parse(v: &str) -> Option<(Vec<u64>, Vec<String>)> {
+        let v = v.trim();
+        let v = v.strip_suffix(".app-prev").unwrap_or(v);
+        let v = v.strip_prefix('v').unwrap_or(v);
+        let v = v.split('+').next().unwrap_or("");
+        let (core, pre) = match v.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (v, None),
+        };
+        let nums = core.split('.').map(|p| {
+            (!p.is_empty() && p.bytes().all(|c| c.is_ascii_digit())).then(|| p.parse::<u64>().ok()).flatten()
+        }).collect::<Option<Vec<u64>>>()?;
+        let pre = match pre {
+            Some(p) if p.is_empty() || p.split('.').any(str::is_empty) => return None,
+            Some(p) => p.split('.').map(str::to_string).collect(),
+            None => Vec::new(),
+        };
+        Some((nums, pre))
+    }
+    let ((na, pa), (nb, pb)) = (parse(a)?, parse(b)?);
+    for i in 0..na.len().max(nb.len()) {
+        match na.get(i).unwrap_or(&0).cmp(nb.get(i).unwrap_or(&0)) {
+            Ordering::Equal => {}
+            o => return Some(o),
+        }
+    }
+    // a release ranks above every prerelease of it
+    match (pa.is_empty(), pb.is_empty()) {
+        (true, true) => return Some(Ordering::Equal),
+        (true, false) => return Some(Ordering::Greater),
+        (false, true) => return Some(Ordering::Less),
+        _ => {}
+    }
+    for (x, y) in pa.iter().zip(pb.iter()) {
+        let o = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(m), Ok(n)) => m.cmp(&n),
+            (Ok(_), Err(_)) => Ordering::Less,
+            (Err(_), Ok(_)) => Ordering::Greater,
+            _ => x.cmp(y),
+        };
+        if o != Ordering::Equal {
+            return Some(o);
+        }
+    }
+    Some(pa.len().cmp(&pb.len()))
 }
 
 pub fn current_version(root: &Path) -> Option<String> {
@@ -787,8 +920,8 @@ mod tests {
         bundle(&res, b"v1-fixed", true);
         assert!(!bundle_failed_before(&res, &root));
         assert!(bundle_needs_deploy(&res, &root, "1.0.0"));
-        // a downgrade (another version, not the failed build) is deployed
-        assert!(bundle_needs_deploy(&res, &root, "0.9.0"));
+        // an older app is never deployed over it, not even as "another version"
+        assert!(!bundle_needs_deploy(&res, &root, "0.9.0"));
         // a dev deploy of the same version (no marker) is left alone
         switch_pointer(&root, "1.0.0").unwrap();
         fs::remove_file(root.join("1.0.0/.deployed")).unwrap();
@@ -1165,6 +1298,153 @@ mod tests {
         assert_eq!(rollback(&root).unwrap(), "1.0.0");
         assert_eq!(current_exe(&root).unwrap(), root.join("1.0.0").join(legacy_exe_name()));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    // ── version order: an older app never replaces a newer backend ────────────────
+
+    #[test]
+    fn versions_are_ordered_numerically_and_unknown_gives_no_order() {
+        use std::cmp::Ordering::*;
+        assert_eq!(compare_versions("2.8.0", "2.7.0"), Some(Greater));
+        assert_eq!(compare_versions("2.10.0", "2.9.9"), Some(Greater));   // not string order
+        assert_eq!(compare_versions("2.7.0", "2.8.0"), Some(Less));
+        assert_eq!(compare_versions("2.8", "2.8.0"), Some(Equal));
+        assert_eq!(compare_versions("v2.8.0", "2.8.0"), Some(Equal));
+        assert_eq!(compare_versions("2.8.0+abc", "2.8.0"), Some(Equal));  // build metadata
+        assert_eq!(compare_versions("2.8.0.app-prev", "2.8.0"), Some(Equal));
+        assert_eq!(compare_versions("2.8.0-beta.1", "2.8.0"), Some(Less));
+        assert_eq!(compare_versions("2.8.0-beta.2", "2.8.0-beta.10"), Some(Less));
+        assert_eq!(compare_versions("2.8.0-beta", "2.8.0-beta.1"), Some(Less));
+        assert_eq!(compare_versions("2.8.0-1", "2.8.0-alpha"), Some(Less));
+        assert_eq!(compare_versions("2.8.0-rc.1", "2.7.9"), Some(Greater));
+        for bad in ["unknown", "", "2..0", "2.x.0", "2.8.0-", "-1", "2.8.0-a..b"] {
+            assert_eq!(compare_versions(bad, "2.8.0"), None, "{:?}", bad);
+            assert_eq!(compare_versions("2.8.0", bad), None, "{:?}", bad);
+        }
+    }
+
+    #[test]
+    fn an_older_app_never_replaces_a_newer_runtime() {
+        for fixed in [true, false] {
+            let base = tmp(&format!("older-app-{}", fixed));
+            let (res, root) = (base.join("res"), base.join("runtime"));
+            // the daemon was built from source to 2.8.0 (or a newer app installed it)
+            bundle(&res, b"v2.8", true);
+            let exe = install(&res, &root, "2.8.0", fixed).unwrap();
+            // the app installed is still 2.7.0
+            bundle(&res, b"v2.7", true);
+            // cold start: kept, with the launch files that came with it; a missing one is
+            // still written from the bundle
+            assert!(!bundle_needs_deploy(&res, &root, "2.7.0"));
+            assert!(!bundle_owns_launch_files(&root, "2.7.0"));
+            let launch = base.join("swarmai_backend.sh");
+            assert!(!keeps_installed_launch_file(&root, "2.7.0", &launch));
+            fs::write(&launch, b"#!/bin/bash").unwrap();
+            assert!(keeps_installed_launch_file(&root, "2.7.0", &launch));
+            assert!(!keeps_installed_launch_file(&root, "2.8.0", &launch));
+            assert!(!keeps_installed_launch_file(&root, "2.9.0", &launch));
+            // a daemon answers: kept, and the app knows it is older
+            assert_eq!(upgrade_decision(&res, &root, "2.8.0", "2.7.0"),
+                       Upgrade::AppOlder("2.8.0".to_string()));
+            // a daemon that gives no version, or one not yet restarted into the deploy
+            assert_eq!(upgrade_decision(&res, &root, "unknown", "2.7.0"),
+                       Upgrade::AppOlder("2.8.0".to_string()));
+            assert_eq!(upgrade_decision(&res, &root, "2.7.0", "2.7.0"),
+                       Upgrade::AppOlder("2.8.0".to_string()));
+            // the running daemon is newer still than the runtime: the newest is named
+            assert_eq!(upgrade_decision(&res, &root, "2.9.0", "2.7.0"),
+                       Upgrade::AppOlder("2.9.0".to_string()));
+            // a rollback marker does not hide it
+            fs::write(root.join("failed"), "manifest other").unwrap();
+            assert_eq!(upgrade_decision(&res, &root, "2.8.0", "2.7.0"),
+                       Upgrade::AppOlder("2.8.0".to_string()));
+            let _ = fs::remove_file(root.join("failed"));
+            // the Windows/Linux spawn and every other caller of install: refused, unchanged
+            let err = install(&res, &root, "2.7.0", fixed).unwrap_err();
+            assert!(err.0.contains("newer"), "{}", err);
+            assert_eq!(current_version(&root).as_deref(), Some("2.8.0"));
+            assert_eq!(current_exe(&root).unwrap(), exe);
+            assert_eq!(fs::read(&exe).unwrap(), b"v2.8");
+            assert!(!root.join("2.7.0").exists());
+            assert_eq!(newer_installed(&root, "2.7.0", None).as_deref(), Some("2.8.0"));
+            // a dev deploy (prod.sh: no marker) is kept the same way
+            let slot = exe.parent().unwrap().to_path_buf();
+            fs::remove_file(slot.join(".deployed")).unwrap();
+            assert!(!bundle_needs_deploy(&res, &root, "2.7.0"));
+            assert!(install(&res, &root, "2.7.0", fixed).is_err());
+            // the newer runtime lost its executable: nothing runs, so the app repairs it
+            fs::remove_file(&exe).unwrap();
+            assert!(newer_installed(&root, "2.7.0", None).is_none());
+            assert!(bundle_needs_deploy(&res, &root, "2.7.0"));
+            install(&res, &root, "2.7.0", fixed).unwrap();
+            assert_eq!(current_version(&root).as_deref(), Some("2.7.0"));
+            let _ = fs::remove_dir_all(&base);
+        }
+    }
+
+    #[test]
+    fn a_newer_app_upgrades_and_an_equal_version_follows_the_build() {
+        for fixed in [true, false] {
+            let base = tmp(&format!("newer-app-{}", fixed));
+            let (res, root) = (base.join("res"), base.join("runtime"));
+            bundle(&res, b"v2.7", true);
+            install(&res, &root, "2.7.0", fixed).unwrap();
+            // this exact build runs: nothing to do
+            assert_eq!(upgrade_decision(&res, &root, "2.7.0", "2.7.0"), Upgrade::Keep);
+            assert!(!bundle_needs_deploy(&res, &root, "2.7.0"));
+            // a newer app: upgrades, cold and warm, and from a daemon giving no version
+            bundle(&res, b"v2.8", true);
+            assert!(bundle_needs_deploy(&res, &root, "2.8.0"));
+            assert_eq!(upgrade_decision(&res, &root, "2.7.0", "2.8.0"), Upgrade::Deploy);
+            assert_eq!(upgrade_decision(&res, &root, "unknown", "2.8.0"), Upgrade::Deploy);
+            assert!(newer_installed(&root, "2.8.0", Some("2.7.0")).is_none());
+            assert!(bundle_owns_launch_files(&root, "2.8.0"));
+            fs::write(base.join("plist"), b"x").unwrap();
+            assert!(!keeps_installed_launch_file(&root, "2.8.0", &base.join("plist")));
+            install(&res, &root, "2.8.0", fixed).unwrap();
+            assert_eq!(current_version(&root).as_deref(), Some("2.8.0"));
+            // the same version from another build: follows bundled_build_differs
+            assert_eq!(upgrade_decision(&res, &root, "2.8.0", "2.8.0"), Upgrade::Keep);
+            bundle(&res, b"v2.8-rebuilt", true);
+            assert!(bundled_build_differs(&res, &root));
+            assert_eq!(upgrade_decision(&res, &root, "2.8.0", "2.8.0"), Upgrade::Deploy);
+            assert!(bundle_needs_deploy(&res, &root, "2.8.0"));
+            // an equal version with build metadata is not "newer"
+            assert!(newer_installed(&root, "2.8.0+other", Some("2.8.0")).is_none());
+            install(&res, &root, "2.8.0", fixed).unwrap();
+            assert_eq!(upgrade_decision(&res, &root, "2.8.0", "2.8.0"), Upgrade::Keep);
+            let _ = fs::remove_dir_all(&base);
+        }
+    }
+
+    #[test]
+    fn a_rollback_is_not_taken_for_a_newer_runtime() {
+        for fixed in [true, false] {
+            let base = tmp(&format!("rollback-order-{}", fixed));
+            let (res, root) = (base.join("res"), base.join("runtime"));
+            // a newer app upgrades, its build fails and is rolled back to the older one
+            bundle(&res, b"v2.7", true);
+            install(&res, &root, "2.7.0", fixed).unwrap();
+            bundle(&res, b"v2.8", true);
+            install(&res, &root, "2.8.0", fixed).unwrap();
+            assert_eq!(rollback(&root).unwrap(), "2.7.0");
+            assert_eq!(current_version(&root).as_deref(), Some("2.7.0"));
+            // the rolled-back build is not retried, and the older daemon is not "newer"
+            assert_eq!(upgrade_decision(&res, &root, "2.7.0", "2.8.0"), Upgrade::Keep);
+            assert!(!bundle_needs_deploy(&res, &root, "2.8.0"));
+            // a fixed build of the newer version still upgrades
+            bundle(&res, b"v2.8-fixed", true);
+            assert_eq!(upgrade_decision(&res, &root, "2.7.0", "2.8.0"), Upgrade::Deploy);
+            install(&res, &root, "2.8.0", fixed).unwrap();
+            // a same-version rebuild rolled back: current is `2.8.0.app-prev`, not newer
+            bundle(&res, b"v2.8-rebuilt", true);
+            install(&res, &root, "2.8.0", fixed).unwrap();
+            assert_eq!(rollback(&root).unwrap(), "2.8.0.app-prev");
+            assert!(newer_installed(&root, "2.8.0", Some("2.8.0")).is_none());
+            assert_eq!(upgrade_decision(&res, &root, "2.8.0", "2.8.0"), Upgrade::Keep);
+            assert!(!bundle_needs_deploy(&res, &root, "2.8.0"));
+            let _ = fs::remove_dir_all(&base);
+        }
     }
 
     #[test]

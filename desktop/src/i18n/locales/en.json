@@ -4518,7 +4518,9 @@
       "updatingBuild": "Updating backend v{{version}} to the new build…",
       "upgrading": "Upgrading backend ({{from}} → {{to}})…",
       "upgraded": "Backend upgraded to v{{version}}",
-      "failed": "Backend upgrade failed: {{error}}"
+      "failed": "Backend upgrade failed: {{error}}",
+      "appOlder": "This SwarmAI app (v{{app}}) is older than its backend (v{{backend}}), so it keeps that backend instead of installing its own older one. Some newer features may not show until the app is updated: install SwarmAI v{{backend}} or newer, or, for a backend built from source, build and install the app from the same checkout.",
+      "dismiss": "Dismiss"
     },
     "BottomBar": {
       "connected": "Connected",

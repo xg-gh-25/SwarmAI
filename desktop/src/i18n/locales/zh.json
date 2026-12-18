@@ -4518,7 +4518,9 @@
       "updatingBuild": "正在把后端 v{{version}} 更新到新版本…",
       "upgrading": "正在升级后端（{{from}} → {{to}}）…",
       "upgraded": "后端已升级到 v{{version}}",
-      "failed": "后端升级失败：{{error}}"
+      "failed": "后端升级失败：{{error}}",
+      "appOlder": "此 SwarmAI 应用（v{{app}}）比它的后端（v{{backend}}）旧，因此保留该后端，不装回自带的旧版本。更新应用之前，部分新功能可能不显示：安装 SwarmAI v{{backend}} 或更新版本；后端是从源码构建的，就从同一份代码构建并安装应用。",
+      "dismiss": "知道了"
     },
     "BottomBar": {
       "connected": "已连接",

@@ -144,6 +144,54 @@ _bundle_commit() {
     (cd "$PROJECT_ROOT" && git rev-parse --short "${commit}^{commit}" 2>/dev/null) || return 1
 }
 
+# The installed app: macOS only (the launchd daemon these scripts deploy is macOS-only).
+INSTALLED_APP="/Applications/SwarmAI.app"
+
+# The version of the app bundle at $1 (its Info.plist CFBundleShortVersionString). Fails
+# when there is no such app or no version can be read.
+_installed_app_version() {
+    local plist="$1/Contents/Info.plist" v=""
+    [ -f "$plist" ] || return 1
+    if command -v plutil >/dev/null 2>&1; then
+        v="$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null)" || v=""
+    fi
+    if [ -z "$v" ]; then
+        v="$(grep -A1 '<key>CFBundleShortVersionString</key>' "$plist" 2>/dev/null \
+            | grep -oE '[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?' | head -n 1)"
+    fi
+    v="$(printf '%s' "$v" | tr -d '[:space:]')"
+    [ -n "$v" ] || return 1
+    printf '%s\n' "$v"
+}
+
+# Whether version $1 is older than $2, in the order the app uses (runtime_deploy.rs
+# compare_versions): +build is ignored, and a -prerelease ranks below its release.
+_version_older() {
+    local a="${1%%+*}" b="${2%%+*}"
+    local ac="${a%%-*}" bc="${b%%-*}"
+    [ "$a" = "$b" ] && return 1
+    if [ "$ac" != "$bc" ]; then
+        [ "$(printf '%s\n%s\n' "$ac" "$bc" | sort -V | head -n 1)" = "$ac" ]
+        return
+    fi
+    [ "$a" = "$ac" ] && return 1    # $1 is the release, $2 one of its prereleases
+    [ "$b" = "$bc" ] && return 0    # $1 a prerelease, $2 its release
+    [ "$(printf '%s\n%s\n' "${a#*-}" "${b#*-}" | sort -V | head -n 1)" = "${a#*-}" ]
+}
+
+# Say so when the app at $1 is older than daemon version $2, the one just deployed. Such
+# an app never replaces the newer backend (desktop/src-tauri/src/runtime_deploy.rs
+# newer_installed) and shows the person a notice, but its own frontend stays older, and
+# installing an app is a manual step these scripts never take. Silent when there is no app.
+_warn_if_installed_app_older() {
+    local app="$1" daemon="$2" installed
+    installed="$(_installed_app_version "$app")" || return 0
+    _version_older "$installed" "$daemon" || return 0
+    _warn "The installed app ($app) is v${installed}, older than the backend just deployed (v${daemon})."
+    _warn "  It keeps this backend and tells you it is older; its own frontend stays v${installed}."
+    _warn "  For one version on this machine: ./prod.sh deploy --all, then install the new SwarmAI.app over the old one."
+}
+
 _deploy_daemon_binary() {
     if [ ! -d "$BACKEND_BUNDLE_DIR" ]; then
         _err "No backend bundle at $BACKEND_BUNDLE_DIR"

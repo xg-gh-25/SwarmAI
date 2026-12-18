@@ -324,6 +324,35 @@ fn person_key() -> Option<String> {
     PERSON_KEY.lock().ok().and_then(|k| k.clone())
 }
 
+/// `(app version, backend version)` once this app found its backend newer than itself
+/// and kept it (`note_backend_newer`); for this process only.
+static BACKEND_NEWER: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+/// This app is older than the backend it runs with, which it therefore never replaces
+/// (runtime_deploy::newer_installed): remember it for `backend_newer_than_app` and tell
+/// the frontend (`backend-newer-than-app`, shown by BackendUpgradeBanner). Kept as well
+/// as sent: the decision can come before the banner listens.
+fn note_backend_newer(app: &tauri::AppHandle, app_version: &str, backend_version: &str) {
+    println!(
+        "[Tauri] The backend ({}) is newer than this app ({}): keeping it, not installing the app's own",
+        backend_version, app_version
+    );
+    if let Ok(mut n) = BACKEND_NEWER.lock() {
+        *n = Some((app_version.to_string(), backend_version.to_string()));
+    }
+    let _ = app.emit(
+        "backend-newer-than-app",
+        serde_json::json!({ "app": app_version, "backend": backend_version }),
+    );
+}
+
+/// `{app, backend}` when this app is older than its backend (`note_backend_newer`), else null.
+#[tauri::command]
+fn backend_newer_than_app() -> Option<serde_json::Value> {
+    BACKEND_NEWER.lock().ok().and_then(|n| n.clone())
+        .map(|(app, backend)| serde_json::json!({ "app": app, "backend": backend }))
+}
+
 /// Claim the person key from the daemon on `port`. The daemon hands it only to this app's
 /// binary, outside its own process tree (backend/core/caller_claim.py); a refusal leaves no
 /// key (requests are then identified as no caller, never refused, in this step).
@@ -1484,10 +1513,8 @@ async fn probe_daemon_health_with_progress(
 
 /// Extract the daemon version from the /health JSON response.
 /// Returns None if the version field is missing or unparseable.
-/// macOS-only: part of the daemon cold-start/upgrade path (Win/Linux use the
-/// subprocess spawn path). Gating avoids E0425 on the macos-only symbols it
-/// shares a call graph with (`probe_daemon_health_adaptive`, `DAEMON_UPGRADE_DRAIN_SECS`).
-#[cfg(target_os = "macos")]
+/// Every platform: the macOS upgrade path compares it with the app's version, and
+/// Windows/Linux check it when a backend already answers (`note_backend_newer`).
 async fn get_daemon_version() -> Option<String> {
     let probe_url = format!("http://127.0.0.1:{}/health", DAEMON_PORT);
     let client = reqwest::Client::builder()
@@ -1501,7 +1528,8 @@ async fn get_daemon_version() -> Option<String> {
     version
 }
 
-/// Sync the daemon to this app's bundled backend when `backend_upgrade_needed`.
+/// Sync the daemon to this app's bundled backend when `backend_upgrade_needed` (never
+/// over a daemon newer than the app: that one is kept and the person told).
 ///
 /// Flow: graceful shutdown → atomic binary deploy → restart launchd → verify.
 /// Returns Ok(()) on success, Err(msg) on failure (surfaced to user via event).
@@ -1838,23 +1866,32 @@ fn deployed_backend_exe() -> Option<std::path::PathBuf> {
     runtime_deploy::backend_exe_in(&std::path::PathBuf::from(home).join(".swarm-ai").join("daemon"))
 }
 
-/// Whether the daemon should get this app's bundled backend: its version differs, or
-/// it is the same version from another build (a rebuilt app;
+/// Whether the daemon should get this app's bundled backend
+/// (`runtime_deploy::upgrade_decision`): never when the installed backend is newer than
+/// the app (kept, and the person told: `note_backend_newer`); otherwise when its version
+/// differs, or it is the same version from another build (a rebuilt app;
 /// `runtime_deploy::bundled_build_differs`), and it is not a build that already failed
-/// and was rolled back. Comparing versions alone never deploys a same-version rebuild.
-/// The one decision both upgrade functions use; the cold start uses
+/// and was rolled back. The one decision both upgrade functions use; the cold start uses
 /// `runtime_deploy::bundle_needs_deploy`, the same rules without a running daemon.
 #[cfg(target_os = "macos")]
 fn backend_upgrade_needed(app: &tauri::AppHandle, daemon_version: &str, app_version: &str) -> bool {
     let (Ok(res), Ok(root)) = (app.path().resource_dir(), runtime_deploy::runtime_root()) else {
+        if runtime_deploy::compare_versions(daemon_version, app_version)
+            == Some(std::cmp::Ordering::Greater)
+        {
+            note_backend_newer(app, app_version, daemon_version);
+            return false;
+        }
         return daemon_version != app_version;
     };
-    // a build that already failed and was rolled back is not retried by itself: each
-    // retry restarts a working daemon (runtime_deploy::bundle_failed_before)
-    if runtime_deploy::bundle_failed_before(&res, &root) {
-        return false;
+    match runtime_deploy::upgrade_decision(&res, &root, daemon_version, app_version) {
+        runtime_deploy::Upgrade::AppOlder(newer) => {
+            note_backend_newer(app, app_version, &newer);
+            false
+        }
+        runtime_deploy::Upgrade::Deploy => true,
+        runtime_deploy::Upgrade::Keep => false,
     }
-    daemon_version != app_version || runtime_deploy::bundled_build_differs(&res, &root)
 }
 
 /// Background wrapper around `sync_daemon_version`.
@@ -1883,9 +1920,10 @@ async fn sync_daemon_version_background(
 ) {
     use futures::FutureExt;
 
-    // Pre-check: if the daemon version already matches, do nothing and
-    // do not emit any events. This preserves the happy-path invariant
-    // that a matching version produces zero observable upgrade activity.
+    // Pre-check: when this exact build already runs, or the daemon is newer than the app
+    // (kept; `backend_upgrade_needed` tells the person), do nothing and emit no upgrade
+    // event. This preserves the happy-path invariant that a matching version produces
+    // zero observable upgrade activity.
     let daemon_version = get_daemon_version().await
         .unwrap_or_else(|| "unknown".to_string());
     if !backend_upgrade_needed(&app, &daemon_version, &app_version) {
@@ -1995,11 +2033,17 @@ fn write_daemon_plist_from_bundle(bundle_base: &std::path::Path, home: &str) -> 
 /// 4. Write plist to `~/Library/LaunchAgents/com.swarmai.backend.plist`
 /// 5. `launchctl bootstrap gui/<uid> <plist_path>`
 ///
+/// When the runtime is newer than this app, the wrapper, plist and guardian files of steps
+/// 1, 3-4 and 6 that are installed stay as they are; only a missing one is written from
+/// the bundle (runtime_deploy::keeps_installed_launch_file).
+///
 /// Idempotent — safe to call on every launch.
 ///
 /// The bundled backend is deployed only when `runtime_deploy::bundle_needs_deploy`
-/// says so, and never while a daemon process may be alive (it is only slow to
-/// answer: replacing the dir it loaded from corrupts it); the caller reconciles once
+/// says so (never over a newer runtime: an older app keeps it, and the upgrade check
+/// that follows once the daemon answers tells the person), and never while a daemon
+/// process may be alive (it is only slow to answer: replacing the dir it loaded from
+/// corrupts it); the caller reconciles once
 /// a daemon answers. There is no rollback here: no daemon answered, so the build
 /// already deployed was never shown to work either. macOS-only: its sole caller is
 /// the macOS cold start.
@@ -2023,10 +2067,25 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
     let bundle_base = app.path().resource_dir()
         .map_err(|e| format!("Failed to get resource dir: {}", e))?;
 
+    // An app older than the installed runtime keeps that backend (bundle_needs_deploy) and
+    // the launch files that came with it: its own wrapper, plist and guardian are written
+    // only where none is installed yet (runtime_deploy::keeps_installed_launch_file).
+    let app_version = app.config().version.clone().unwrap_or_default();
+    let runtime = runtime_deploy::runtime_root().ok();
+    let keep_installed = |p: &std::path::Path| runtime.as_deref()
+        .map(|r| runtime_deploy::keeps_installed_launch_file(r, &app_version, p))
+        .unwrap_or(false);
+    if runtime.as_deref().is_some_and(|r| !runtime_deploy::bundle_owns_launch_files(r, &app_version)) {
+        println!("[Tauri] The installed backend is newer than this app — keeping its installed launch files (a missing one is written from this app)");
+    }
+
     // Step 1: the wrapper launchd runs, before the runtime changes layout; Step 2: deploy
     // the bundled backend into the runtime (~/.swarm-ai/runtime/active/, `current` names
     // it). A dev app without a bundled backend uses what dev tooling deployed.
-    wrapper_then_switch(|| install_daemon_wrapper(&bundle_base, home_path), || {
+    let wrapper = home_path.join(".swarm-ai").join("swarmai_backend.sh");
+    wrapper_then_switch(|| if keep_installed(&wrapper) { Ok(()) } else {
+        install_daemon_wrapper(&bundle_base, home_path)
+    }, || {
         if runtime_deploy::backend_exe_in(&bundle_base.join("python-backend")).is_some() {
             let root = runtime_deploy::runtime_root().map_err(|e| e.to_string())?;
             let version = app.config().version.clone().unwrap_or_default();
@@ -2037,7 +2096,7 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
             } else if runtime_deploy::bundle_needs_deploy(&bundle_base, &root, &version) {
                 deploy_bundled_runtime(app)?;
             } else {
-                println!("[Tauri] The runtime already has this build (or rejected it) — keeping it");
+                println!("[Tauri] The runtime already has this build, a newer one, or rejected it — keeping it");
                 // the first start after an update from before the fixed path: no daemon runs
                 // from the runtime now, so its copy moves into runtime/active/. On failure the
                 // wrapper still starts runtime/<current>/.
@@ -2072,7 +2131,9 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
     // Step 3+4: Generate plist from template and write
     let plist_dest = launch_agents.join("com.swarmai.backend.plist");
 
-    if write_daemon_plist_from_bundle(&bundle_base, &home)? {
+    if keep_installed(&plist_dest) {
+        // the newer backend's own plist
+    } else if write_daemon_plist_from_bundle(&bundle_base, &home)? {
         println!("[Tauri] Installed daemon plist: {:?}", plist_dest);
     } else if !plist_dest.exists() {
         return Err(format!(
@@ -2087,7 +2148,9 @@ fn auto_install_daemon(app: &tauri::AppHandle) -> Result<(), String> {
     // guardian fails to install, the backend still comes up via the bootstrap
     // below. The prevention half (ancestry re-exec) ships inside the backend
     // binary and is unaffected by guardian-install failure.
-    if let Err(e) = install_guardian(&home, &bundle_base, &log_dir) {
+    if keep_installed(&home_path.join(".swarm-ai").join("swarmai_guardian.sh")) {
+        // the newer backend's own guardian
+    } else if let Err(e) = install_guardian(&home, &bundle_base, &log_dir) {
         println!("[Tauri] Guardian install skipped (non-fatal): {}", e);
     }
 
@@ -2773,6 +2836,22 @@ async fn start_backend(
                 });
             }
         }
+        // Windows/Linux never replace a backend that already answers; still say when it
+        // is newer than this app
+        #[cfg(not(target_os = "macos"))]
+        {
+            let app_version = app.config().version.clone().unwrap_or_default();
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(v) = get_daemon_version().await {
+                    if runtime_deploy::compare_versions(&v, &app_version)
+                        == Some(std::cmp::Ordering::Greater)
+                    {
+                        note_backend_newer(&app_handle, &app_version, &v);
+                    }
+                }
+            });
+        }
 
         let port = connect_daemon(&state, &app).await;
         return Ok(port);
@@ -2847,7 +2926,17 @@ async fn start_backend(
 #[allow(dead_code)] // Used on Windows/Linux only; macOS uses auto_install_daemon path.
 fn find_backend_binary(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     // Same layout as macOS (design §3.1): deploy the installer's bundled backend into the
-    // versioned runtime and run it from there, never from the app's own files.
+    // versioned runtime and run it from there, never from the app's own files. A runtime
+    // newer than this app is never replaced (runtime_deploy::newer_installed): it runs,
+    // and the person is told the app is older.
+    let version = app.config().version.clone().unwrap_or_default();
+    if let Ok(root) = runtime_deploy::runtime_root() {
+        if let (Some(newer), Some(exe)) = (runtime_deploy::newer_installed(&root, &version, None),
+                                           runtime_deploy::current_exe(&root)) {
+            note_backend_newer(app, &version, &newer);
+            return Ok(exe);
+        }
+    }
     match deploy_bundled_runtime(app) {
         Ok(exe) => return Ok(exe),
         Err(e) => println!("[Tauri] Bundled backend not deployed ({}) — looking for a deployed one", e),
@@ -3310,6 +3399,7 @@ pub fn run() {
             screen_capture::screen_capture_current_display,
             // Deep links: the pending swarmai:// URL, take-once (see deliver_deep_link)
             take_deep_link,
+            backend_newer_than_app,
         ])
         .setup(|app| {
             // Backend will be started by frontend via initializeBackend()

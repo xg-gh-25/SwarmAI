@@ -1,7 +1,8 @@
 #!/bin/bash
 # SwarmAI Production Operations
 # Usage:
-#   ./prod.sh build          — Build backend binary + deploy to daemon + restart
+#   ./prod.sh build          — Build backend binary + deploy to daemon + restart (never the
+#                              app: it says when the installed app is now older)
 #   ./prod.sh release        — Full release (backend + DMG + tag + publish)
 #   ./prod.sh verify         — Verify existing binary capabilities
 #   ./prod.sh status         — Show daemon health, binary versions, staleness
@@ -187,6 +188,8 @@ cmd_build() {
     echo ""
     _ok "Build complete in $(_build_time $start)"
     _ok "Binary: $(_backend_binary) ($(du -h "$(_backend_binary)" | cut -f1))"
+    # build deploys only the daemon: say so when the installed app is now older than it
+    _warn_if_installed_app_older "$INSTALLED_APP" "$_APP_VERSION"
 
     # Restart daemon to pick up new binary.
     # Deploy-first pattern: rsync already completed above, so KeepAlive is SAFE
