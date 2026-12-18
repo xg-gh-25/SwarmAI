@@ -773,7 +773,9 @@ def _recorded(red: dict) -> Optional[str]:
     lid = _printable(act.get("landing") or "?", 40)
     try:
         led = ship_ledger.load(red["repo"]) if red.get("repo") else {"landings": []}
-    except Exception:  # noqa: BLE001 — the re-wake still goes, without the landing's state
+    except Exception as exc:  # noqa: BLE001 — the re-wake still goes, without the landing's state
+        logger.warning("swarm_out_wake: the ledger of %s could not be read for a re-wake (%s)",
+                       _repo_name(red), type(exc).__name__)
         return f"the fix landing {lid} at {when}"
     rows = [lg for lg in led.get("landings") or () if lg.get("branch") in (None, red.get("branch"))]
     fix = next((lg for lg in rows if lg.get("id") == act.get("landing")), None)
