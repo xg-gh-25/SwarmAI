@@ -32,6 +32,8 @@ DOCKERFILE = r"""# The SSH-machine Hive image (design docs/design/2026-11-24-swa
 # - Node 22 (nodejs22; hive/ensure-node.sh makes the newest Node the default): the MCP
 #   servers aligned from the machine's own config run in this container, and some need
 #   Node 22 (design docs/design/2026-12-18-ssh-hive-parity.md V1);
+# - Ruby: tools the person's machine mounts into the container may be Ruby programs (a
+#   code-review client that delivers a task's change, design docs/design/2026-12-18-ssh-hive-parity.md V5);
 # - the AWS CLI (awscli-2): a task uses the person's named AWS profiles as on the desktop
 #   (design docs/design/2026-12-18-ssh-hive-parity.md V4); the machine's own CLI is not
 #   mounted, its home (with ~/.aws/config) is;
@@ -57,7 +59,7 @@ LABEL swarmai.hive-image=1
 
 RUN dnf install -y python3.12 python3.12-pip python3.12-devel nodejs22 npm git gcc make \
         tar gzip shadow-utils procps-ng util-linux iproute findutils which hostname \
-        openssh-clients libxcrypt-compat awscli-2 \
+        openssh-clients libxcrypt-compat awscli-2 ruby \
     && dnf clean all && rm -rf /var/cache/dnf
 
 ARG HIVE_UID

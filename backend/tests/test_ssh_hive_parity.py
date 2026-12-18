@@ -1688,3 +1688,11 @@ def test_the_ssh_hive_image_installs_node_22():
     from hive.ssh_image import DOCKERFILE
     install = DOCKERFILE.split("RUN dnf install", 1)[1].split("&&", 1)[0].split()
     assert "nodejs22" in install and "nodejs20" not in install
+
+
+def test_the_ssh_hive_image_installs_ruby():
+    # a delivery client mounted from the machine is a Ruby program; without it no change
+    # could be delivered from the Hive (V5)
+    from hive.ssh_image import DOCKERFILE
+    install = DOCKERFILE.split("RUN dnf install", 1)[1].split("&&", 1)[0].split()
+    assert "ruby" in install
