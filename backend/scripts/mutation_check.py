@@ -65,6 +65,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from core.process_group import NEW_GROUP, kill_group, wait
+
 BACKUP_SUFFIX = ".mutation-backup"
 
 
@@ -139,8 +141,7 @@ def _backup_of(path: Path) -> Path:
 
 
 # the command and everything it starts share one group, so a kill reaches them all
-_NEW_GROUP: dict = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-                    if os.name == "nt" else {"start_new_session": True})
+_NEW_GROUP = NEW_GROUP
 
 
 def _run(cmd: list[str], cwd: Path, timeout: float, log: Path) -> tuple[int, bool, float]:
@@ -169,35 +170,12 @@ def _run(cmd: list[str], cwd: Path, timeout: float, log: Path) -> tuple[int, boo
 
 
 def _wait(proc: subprocess.Popen, timeout: float) -> int:
-    """``proc.wait(timeout)``; on Windows in short slices, where one long wait runs no
-    Python signal handler (Ctrl-C / Ctrl-Break) until it returns."""
-    if os.name != "nt":
-        return proc.wait(timeout=timeout)
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            return proc.wait(timeout=max(0.0, min(0.5, deadline - time.monotonic())))
-        except subprocess.TimeoutExpired:
-            if time.monotonic() >= deadline:
-                raise
+    return wait(proc, timeout)
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
-    """Kill the command and every process it started: its process group, or on
-    Windows its process tree (the open handle keeps the pid from being reused)."""
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-            proc.kill()
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)
-    except (OSError, subprocess.SubprocessError):  # already gone
-        pass
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        pass
+    """Kill the command and every process it started at once (core/process_group)."""
+    kill_group(proc, grace=0)
 
 
 def _take_backup(path: Path, original: bytes) -> "str | None":

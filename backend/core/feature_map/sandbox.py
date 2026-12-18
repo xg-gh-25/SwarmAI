@@ -80,7 +80,6 @@ import os
 import re
 import shutil
 import secrets
-import signal
 import socket
 import stat
 import subprocess
@@ -95,6 +94,7 @@ from typing import Iterable, Mapping
 from core.feature_map.files import FeatureMap, Target
 from core.feature_map.key_proxy import KeyProxy
 from core.feature_map.replay_user import ReplayUser, home_only, replay_path
+from core.process_group import NEW_GROUP, kill_group
 
 STEP_TIMEOUT_S = 1200          # a hang guard per prepare/setup command, never a budget
 PORT_CLOSE_S = 10              # how long a stopped service's port may take to close
@@ -413,25 +413,7 @@ def _kill_group(proc: subprocess.Popen) -> None:
     kill_tag = getattr(proc, "fm_kill", None)
     if kill_tag is not None:
         kill_tag()                         # every process of that start, as the replay user
-    if proc.poll() is not None and sys.platform == "win32":
-        return
-    try:
-        if sys.platform == "win32":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                           capture_output=True, timeout=30)
-        else:
-            os.killpg(proc.pid, signal.SIGTERM)   # the child's own group (new session), never ours
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                pass
-            os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
+    kill_group(proc, grace=3)              # the child's own group (new session), never ours
 
 
 class Sandbox:
@@ -612,8 +594,7 @@ class Sandbox:
         it that ``_kill_group`` stops it by. A ``curl`` bound for this sandbox's own
         services gets the caller key from the header file (``curl_with_key``).
         ``FileNotFoundError`` when the program is not on the environment's PATH."""
-        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined]
-                 if sys.platform == "win32" else {"start_new_session": True})
+        group = NEW_GROUP
         if self.person_key is not None and self.dir is not None:
             argv = curl_with_key(argv, header_file(self.dir), set(self.ports.values()))
         if self.user is None:
