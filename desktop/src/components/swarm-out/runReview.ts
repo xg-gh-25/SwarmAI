@@ -28,7 +28,7 @@
  * and offers only "open session".
  */
 import i18n from '../../i18n';
-import type { SwarmOutAction, SwarmOutAsk, SwarmOutCommand, SwarmOutResult, SwarmOutRun, SwarmOutStage } from '../../services/swarmOut';
+import type { SwarmOutAction, SwarmOutAsk, SwarmOutCommand, SwarmOutRepoFact, SwarmOutResult, SwarmOutRun, SwarmOutStage } from '../../services/swarmOut';
 import { judgeState, type JudgeState } from './judge';
 import { brainLabel, checkStatus, interventionsOf, runJudge } from './live';
 import { TONE_VAR } from './tone';
@@ -332,6 +332,22 @@ export function typingIn(target: EventTarget | null): boolean {
   return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable === true;
 }
 
+/** A repository brought commits back that this host cannot take back (no bundle, one
+ *  that failed, or one with no directory to take it back from): they exist only in the
+ *  Hive's workspace, so settling or discarding the run removes them. The same reading as the backend's settle code (core/swarm_out_settle
+ *  `_code`), from the result itself: a task that returns an answer or a document has
+ *  code `none` whatever its repositories hold, and its card still says so. */
+function hasUnsealed(repos: SwarmOutRepoFact[] | null | undefined): boolean {
+  return (repos ?? []).some((x) => (x.commits_total ?? 0) > 0
+    && !(x.bundle && (x.bundle.available || x.bundle.sha256) && typeof x.dir === 'string'));
+}
+
+/** The run holds commits only its Hive workspace has: its settle code says so (a task
+ *  that delivers commits), or its result's repositories do (any task). */
+export function unsealedCommits(r: SwarmOutRun): boolean {
+  return r.settle?.code === 'unsealed' || hasUnsealed(r.result?.work?.repos ?? []);
+}
+
 /** The machine's checks on what came back, for the card's amber strip: each one ✓ or
  *  △, never a gate (no command waits on them). *full*: the run's whole record; only it
  *  says which files are here (/runs counts files, without paths), so the files check
@@ -367,7 +383,7 @@ export function machineChecks(r: SwarmOutRun, full?: SwarmOutResult | null): { k
   else if (files.length) out.push({ key: 'files', ok: true, text: t('filesOnHive', { count: files.length }) });
   const repos = res.work.repos ?? [];
   if (repos.some((x) => x.commits_total > 0)) {
-    const sealed = repos.filter((x) => x.commits_total > 0).every((x) => x.bundle?.available !== false && !x.bundle?.error);
+    const sealed = !hasUnsealed(repos);
     out.push({ key: 'bundle', ok: sealed, text: sealed ? t('bundleSealed') : t('bundleUnsealed') });
   }
   if (res.execution_check) out.push({ key: 'execution', ok: res.execution_check.state === 'matches', text: res.execution_check.state === 'matches' ? t('executionMatches') : t('executionDiffers') });

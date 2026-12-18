@@ -62,7 +62,7 @@ import { agentFacts, checksLine, executionLine, gateLine, lessonsLine, resultErr
 import { useDialogLayer } from '../../hooks/useLayer';
 import { getOverlayCtxBridge } from '../layout/overlayRegistry';
 import { PanelHiddenContext, useOpenRun } from './openSession';
-import { actionsOf, ago, autonomyWord, clock, commandForKey, commandMeta, machineChecks, STAGE_TONE, stageLabel, stageOf, typingIn, waitingSince, waitsOf } from './runReview';
+import { actionsOf, ago, autonomyWord, clock, commandForKey, commandMeta, machineChecks, STAGE_TONE, stageLabel, stageOf, typingIn, unsealedCommits, waitingSince, waitsOf } from './runReview';
 import { stripWp } from './runGroups';
 import { DIMENSIONS, DIMENSION_ROLE } from './shapes';
 import { DispatchHero, DoneWhen, EndLine, NowLine, SentAs, ZoneLabel } from './runCard';
@@ -550,7 +550,7 @@ export function CommandPanel({ r, full, fullRead = false, fullFailed = false, on
     return sheet({
       testId: `swarm-out-review-${mode}`, danger: !rerun,
       title: t(rerun ? 'swarmOut.review.rerunBox.title' : 'swarmOut.review.discardBox.title'),
-      consequence: rerun ? undefined : t(r.settle?.code === 'unsealed' ? 'swarmOut.review.discardBox.consequenceUnsealed' : 'swarmOut.review.discardBox.consequence'),
+      consequence: rerun ? undefined : t(unsealedCommits(r) ? 'swarmOut.review.discardBox.consequenceUnsealed' : 'swarmOut.review.discardBox.consequence'),
       confirmLabel: t(rerun ? 'swarmOut.review.rerunBox.submit' : 'swarmOut.review.discardBox.submit'),
       confirmDisabled: rerun && !text.trim(), onConfirm: submitBox,
       children: (

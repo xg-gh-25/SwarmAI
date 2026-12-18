@@ -1370,7 +1370,7 @@
         "files_one": "{{count}} file came back",
         "files_other": "{{count}} files came back",
         "bundleSealed": "Commits sealed in a bundle",
-        "bundleUnsealed": "Commits not sealed in a bundle",
+        "bundleUnsealed": "Commits only on the Hive (no bundle this host can take back)",
         "executionMatches": "Ran the way it was sent",
         "executionDiffers": "Ran differently from how it was sent",
         "noneUnanswered": "No unanswered questions",
@@ -1404,7 +1404,7 @@
       "discardBox": {
         "title": "Discard this run?",
         "consequence": "After this it cannot run again or be re-run, and its Hive session will not open. Its Hive workspace is removed (files that came back and commits already landed are kept).",
-        "consequenceUnsealed": "After this it cannot run again or be re-run, and its Hive session will not open. Its Hive workspace is removed, and with it the commits that were never sealed into a bundle.",
+        "consequenceUnsealed": "After this it cannot run again or be re-run, and its Hive session will not open. Its Hive workspace is removed, and with it the commits that exist only there (never sealed into a bundle this host can take back).",
         "label": "Why you don't want it (optional; it counts toward the repeat-correction rate)",
         "placeholder": "Optional",
         "submit": "Confirm discard"

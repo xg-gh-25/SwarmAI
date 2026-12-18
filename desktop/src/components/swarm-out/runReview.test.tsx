@@ -21,14 +21,14 @@
  *    tab's count and "Waiting for you" name the same runs.
  */
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { renderHook } from '@testing-library/react';
 import { createElement, useState, type ReactNode } from 'react';
 import { swarmOutService, type SwarmOutAction, type SwarmOutRun, type SwarmOutRuns } from '../../services/swarmOut';
 import { CommandPanel, RunOverlay, type PanelMode } from './RunOverlay';
 import { RunList } from './RunList';
 import { OpenSessionContext, PanelHiddenContext, useOpenRun } from './openSession';
-import { brainChips, clock, sections, stageLabel, waitsOnPerson } from './runReview';
+import { brainChips, clock, sections, stageLabel, unsealedCommits, waitsOnPerson } from './runReview';
 import { activityOf, toSettle } from './useSwarmOutActivity';
 import i18n from '../../i18n';
 
@@ -350,6 +350,42 @@ describe('the command panel', () => {
     fireEvent.click(screen.getByTestId('swarm-out-review-submit'));
     await waitFor(() => expect(svc.discard).toHaveBeenCalledWith('x1', 'not needed'));
     expect(done).toHaveBeenCalledWith(true);
+  });
+
+  it('discard warns of unsealed commits on an answer task too: its settle code is none, its repositories hold them', () => {
+    const base = run('x1', 'awaiting');
+    const repo = { url: null, ref: null, dir: 'Hive/work/x/repos/a', present: true, origin_matches: true, base: null, head: null,
+      commits: [], commits_total: 2, files: [], files_total: 1, added: 3, deleted: 0, untracked: 0,
+      pushed: 'no' as const, error: null };
+    const withRepos = (bundle: { available?: boolean; error?: string } | null) => run('x1', 'awaiting', {
+      project_agent: { ...base.project_agent!, returns: 'answer' },
+      result: { ...base.result!, work: { ...base.result!.work, repos: [{ ...repo, bundle }] } },
+      settle: { code: 'none', why_not: ['verdict'], settled: null } });
+    for (const bundle of [null, { available: false, error: 'too_large' }]) {
+      panel(withRepos(bundle));
+      fireEvent.click(screen.getByTestId('swarm-out-cmd-discard'));
+      expect(screen.getByTestId('swarm-out-review-discard').textContent).toContain('never sealed');
+      cleanup();
+    }
+    panel(withRepos({ available: true }));
+    fireEvent.click(screen.getByTestId('swarm-out-cmd-discard'));
+    expect(screen.getByTestId('swarm-out-review-discard').textContent).not.toContain('never sealed');
+  });
+
+  it('the card says commits are unsealed exactly when the backend reads them so (core/swarm_out_settle _code)', () => {
+    const base = run('x1', 'awaiting');
+    const repo = { url: null, ref: null, dir: 'Hive/work/x/repos/a' as string | null, present: true, origin_matches: true,
+      base: null, head: null, commits: [], commits_total: 2, files: [], files_total: 1, added: 3, deleted: 0,
+      untracked: 0, pushed: 'no' as const, error: null };
+    const of = (over: Partial<typeof repo> & { bundle: { available?: boolean; error?: string; sha256?: string } | null }) =>
+      unsealedCommits(run('x1', 'awaiting', { settle: { code: 'none', why_not: ['verdict'], settled: null },
+        result: { ...base.result!, work: { ...base.result!.work, repos: [{ ...repo, ...over }] } } }));
+    expect(of({ bundle: { available: true } })).toBe(false);
+    expect(of({ bundle: { sha256: 'a'.repeat(64) } })).toBe(false);
+    expect(of({ bundle: null })).toBe(true);
+    expect(of({ bundle: { available: false, error: 'too_large' } })).toBe(true);
+    expect(of({ bundle: { available: true }, dir: null })).toBe(true);     // nothing to take it back from
+    expect(of({ bundle: null, commits_total: 0 })).toBe(false);
   });
 
   it('a single key gives its command, but never while typing', async () => {

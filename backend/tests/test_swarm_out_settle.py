@@ -238,11 +238,14 @@ def test_each_condition_holds_settling_back(env):
     # verdict missing
     rows[DID] = _row()
     assert st.derive(rows[DID], K(True))["why_not"] == ["verdict"]
-    # code waiting (an answer task that also brought commits back)
+    # code waiting (a task that delivers commits: landing them is its verdict too)
     st.set_verdict(DID, "pass", "", ENDED)
-    rows[DID] = _with_bundle(_row())
+    rows[DID] = _with_bundle(_row("commits"))
     _code_state(returns, "prepared")
-    assert st.derive(rows[DID], K(True))["why_not"] == ["code"]
+    assert st.derive(rows[DID], K(True))["why_not"] == ["verdict", "code"]
+    # an answer task that also brought commits back waits on no code
+    rows[DID] = _with_bundle(_row())
+    assert st.derive(rows[DID], K(True))["why_not"] == []
     _code_state(returns, "landed")
     # a lesson not yet queued, then the record not closed
     r = _with_bundle(_row())
@@ -408,6 +411,9 @@ def test_an_earlier_turns_landing_does_not_land_a_later_turn(env):
 
 
 def test_unsealed_commits_hold_until_landed_by_hand_or_discarded(env):
+    """A task that delivers commits (or an older row that brought some back) whose
+    commits the Hive could not seal: accept is by hand, and nothing settles it but a
+    landing or a discard."""
     rows, _ = env
     for returns in ("commits", None):
         rows[DID] = _row(returns)
@@ -415,13 +421,33 @@ def test_unsealed_commits_hold_until_landed_by_hand_or_discarded(env):
                                                  "bundle": {"available": False, "error": "too_large"}}]
         d = st.derive(rows[DID], K(True))
         assert d["code"] == "unsealed" and A(d)[0] == "*accept:manual" and not d["settles"], returns
-    # an answer task's pass does not release them either
-    rows[DID] = _row("answer")
+        assert "code" in d["why_not"], returns
+    rows[DID] = _row("commits")
     rows[DID]["result"]["work"]["repos"] = [{"dir": "Hive/work/x/repos/a", "commits_total": 3, "bundle": None}]
-    st.set_verdict(DID, "pass", "", ENDED)
-    assert st.derive(rows[DID], K(True))["why_not"] == ["code"]
+    d = st.derive(rows[DID], K(True))
+    assert A(d)[0] == "*accept:manual" and d["why_not"] == ["verdict", "code"]
     st.discard(DID)
     assert st.derive(rows[DID], K(True))["settles"]
+
+
+@pytest.mark.parametrize("returns", ["answer", "document"])
+@pytest.mark.parametrize("bundle", [None, {"available": False, "error": "too_large"}, {"available": True}])
+def test_an_answer_task_settles_on_its_answer_whatever_its_repositories_hold(env, returns, bundle):
+    """A task that returns an answer (or a document) left commits in a repository, sealed
+    or not (it delivered a review from the Hive itself): it is judged on what it
+    returned. Accept is the verdict, and once given it settles; no code is waited on and
+    nothing of its repositories lands here."""
+    rows, _ = env
+    rows[DID] = _row(returns)
+    rows[DID]["result"]["work"]["repos"] = [{"dir": "Hive/work/x/repos/a", "head": HEAD_A,
+                                             "commits_total": 3, "bundle": bundle}]
+    d = st.derive(rows[DID], K(True))
+    assert d["stage"] == "awaiting" and d["code"] == "none"
+    assert A(d) == ["*accept:verdict", "rerun", "open_session", "discard"]
+    assert d["why_not"] == ["verdict"] and not d["settles"]
+    st.set_verdict(DID, "pass", "", ENDED)
+    d = st.derive(rows[DID], K(True))
+    assert d["verdict"] == "pass" and d["why_not"] == [] and d["settles"]
 
 
 HOME_OUT = "/home/swarm/.swarm-ai/SwarmWS/Outputs/" + DID + "/r.md"

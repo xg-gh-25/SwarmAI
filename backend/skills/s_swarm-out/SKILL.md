@@ -606,12 +606,15 @@ numbered text options ("reply with a number"). Only this question.
      their taste or priorities, not a defect), `ask-person` instead: `--decide` the
      question (keep it or revert it, and what hangs on it), `--judgment` what you think,
      `--why` why you cannot decide it. The person answers on the run's card;
-   - `accept` with variant `manual` (the Hive could not seal its commits into a
-     bundle): `rerun` with a correction that asks it to commit its work and end the
-     turn; still `manual` after that: take the change over yourself;
+   - `accept` with variant `manual` (a task that returns commits, and the Hive could
+     not seal them into a bundle): `rerun` with a correction that asks it to commit its
+     work and end the turn; still `manual` after that: take the change over yourself;
    - an answer or a document (`accept` with variant `verdict`): its files are already in
      the Brain; `accept` with the result's `ended_at` and why it meets the acceptance, or
-     `ask-person` as above when the call is the person's;
+     `ask-person` as above when the call is the person's. It is judged on what it
+     returned alone: commits or edits its repositories hold at the end (a review it
+     delivered from the Hive, say) are shown on its card but never land here and never
+     hold it back, and they go with its workspace when it settles;
    - the person asked to revert what landed (the run's `why` is `revert`): undo it
      (`git revert` the landed commit on this machine's branch, or move the run's files
      out of the Brain; a landing that answered `already_on` made no commit, so revert the

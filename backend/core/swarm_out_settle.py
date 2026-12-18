@@ -36,7 +36,7 @@ settles:
 
 - the verdict is decided (pass, discarded, or the Hive is gone);
 - the code is handled (landed in every repository that brought commits back, landed by
-  hand, or none came back);
+  hand, or none came back; a task that returns an answer or a document has none to land);
 - the files are here: every returned file the release would remove (under
   ``Outputs/<id>/``) is placed in the Brain, or its Hive said it is gone (a file listed,
   then moved or deleted before its turn ended: nothing of it is left to remove), or none
@@ -58,9 +58,11 @@ the desktop panel shows the stage and the ``no_result`` why text, not the note):
 dispatching agent may discard it (core/swarm_out_actor), as nothing can arrive any more.
 
 Settling tells the Hive to remove the task's workspace (``Hive/work/<id>/`` and
-``Outputs/<id>/``), so code and files must have left it first: commits the Hive could
-not seal into a bundle (``unsealed``), a repository not yet landed, and a file not
-placed here hold the task back. Only discarding overrides that (the panel says what it
+``Outputs/<id>/``), so code and files must have left it first: for a task that delivers
+commits, commits the Hive could not seal into a bundle (``unsealed``) and a repository
+not yet landed hold it back; for any task, a file not placed here does. A task that
+returns an answer or a document is judged on it: commits its repositories hold at the end
+are shown on its card but never land here and hold nothing back (its code is ``none``). Only discarding overrides that (the panel says what it
 removes). No model decides anything here (P5): the verdict is given by the person or the
 dispatching agent through the routes, the rest is counted.
 
@@ -611,7 +613,9 @@ def _code(row: dict, res: dict, rec: dict) -> str:
     (all rejected), ``unsealed`` (a repository has commits the Hive did not seal into a
     bundle: they exist only in its workspace) or ``waiting``. A repository's take-back
     counts only when it is of the commits *res* names for it (core/hive_return
-    ``of_result``): an earlier turn's landing leaves a later turn's commits waiting."""
+    ``of_result``): an earlier turn's landing leaves a later turn's commits waiting.
+    For a task that returns an answer or a document, ``derive`` reads ``unsealed`` and
+    ``waiting`` as ``none``: its commits never land here."""
     from core import hive_bundle, hive_return
     if rec.get("manual_landed_at"):
         return "landed"
@@ -829,7 +833,9 @@ def _actions(stage: str, alive: bool, accept: Optional[str],
     """The commands a person can give in ``stage``, in their order (§1.2): at most one
     primary, "open session" while the session can be opened, "discard" last.
     ``alive``: the run's Hive session can still take a message; ``accept``: how accept
-    works here (``land`` / ``manual`` / ``verdict``), None when it cannot; ``reason``:
+    works here (``land`` / ``manual``: commits the Hive could not seal, only for a task that
+    delivers commits / ``verdict``: an answer or a document, whatever its repositories
+    hold), None when it cannot; ``reason``:
     the run's ``state_reason``. Waiting on an answer, ``answer`` is a hint, not a
     command (the dispatching agent answers with ``swarm_out answer``, the person in the
     panel's wait card), and ``stop`` ends the waiting turn; after an answer the Hive
@@ -932,6 +938,12 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     code = _code(row, res or {}, rec)
     # a row dispatched before ``returns`` existed: commits if any came back, else an answer
     kind = returns or ("commits" if code != "none" else "answer")
+    # a task that returns an answer or a document is judged on that alone: commits its
+    # repositories hold at the end (sealed into a bundle or not) never land here, so they
+    # are no code to wait on (the card still shows them from its result). Landed or
+    # rejected stays as recorded: it already happened
+    if kind != "commits" and code in ("unsealed", "waiting"):
+        code = "none"
     # a task that delivers commits whose result brought none back (nor did an earlier
     # round's landing count): nothing here can be accepted, so it is no verdict that holds
     # it; re-running it (or discarding it) is the way on
@@ -1035,7 +1047,8 @@ def derive(row: dict, kept: Optional[dict]) -> dict[str, Any]:
     else:
         stage = "awaiting"
     # how accept works: land the commits that came back (by hand when they cannot be
-    # taken as they are), else the person's verdict on what came back; a task that
+    # taken as they are), else the person's verdict on what came back (an answer or a
+    # document always: its code is ``none`` unless it landed earlier); a task that
     # delivers commits and has none to land (none came, or an older record rejected
     # them all) cannot be accepted: re-run or discard
     if child:

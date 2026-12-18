@@ -1370,7 +1370,7 @@
         "files_one": "交回 {{count}} 个文件",
         "files_other": "交回 {{count}} 个文件",
         "bundleSealed": "提交已封进 bundle",
-        "bundleUnsealed": "提交没封进 bundle",
+        "bundleUnsealed": "提交只在 Hive 上（没有本机能取回的 bundle）",
         "executionMatches": "执行方式和派的一致",
         "executionDiffers": "执行方式和派的不一致",
         "noneUnanswered": "没有没答的问题",
@@ -1404,7 +1404,7 @@
       "discardBox": {
         "title": "丢弃这一单？",
         "consequence": "丢弃后：不能再跑、不能修正重跑、Hive 会话打不开；Hive 上的工作区删掉（交回的文件和已落地的提交不受影响）。",
-        "consequenceUnsealed": "丢弃后：不能再跑、不能修正重跑、Hive 会话打不开；Hive 上的工作区删掉，没封进 bundle 的提交也一起删。",
+        "consequenceUnsealed": "丢弃后：不能再跑、不能修正重跑、Hive 会话打不开；Hive 上的工作区删掉，只在那里的提交（没封进本机能取回的 bundle）也一起删。",
         "label": "为什么不要了（可不写；写了会算进“重复纠正率”）",
         "placeholder": "可不写",
         "submit": "确认丢弃"
