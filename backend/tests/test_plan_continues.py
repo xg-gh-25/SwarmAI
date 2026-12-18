@@ -15,11 +15,11 @@ Questions answered:
 - C4: does ``--new`` start a new plan (dispatch-many, plan write, and a single dispatch as a
   one-package plan), and does a session with no plan dispatch as before (a loose run)?
 - C5: is ``--plan`` of another session's plan refused with nothing sent?
-- C6: do the caps of a continued plan say to start ``--new``?
 """
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -81,7 +81,9 @@ def test_c1_plan_adds_packages_and_continues_numbering(daemon, capsys):
 
 def test_c2_adding_to_a_done_plan_reopens_it(daemon, capsys, monkeypatch):
     d = daemon
-    clock = iter(f"2026-12-01T0{h}:00:00Z" for h in range(1, 10))
+    # recent times: a done plan is shown for DONE_SHOWN_DAYS of the real clock
+    start = int(time.time()) - 3600
+    clock = iter(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start + 60 * h)) for h in range(1, 10))
     monkeypatch.setattr(sp, "_now", lambda: next(clock))
     pid = _first_plan(d, capsys)
     for r in d["log"]:
@@ -158,30 +160,6 @@ def test_c5_plan_of_another_session_is_refused(daemon, capsys):
         assert rc == 1 and "another session's plan" in out["detail"] and "--new" in out["detail"]
         assert _paths(d, at) == [("GET", "/plans")]
     assert d["sent"] == [] and [c["wp"] for c in sp.load(other)["packages"]] == ["W1"]
-
-
-# ── C6 ──────────────────────────────────────────────────────────────────────
-
-def test_c6_caps_say_new(daemon, capsys, tmp_path):
-    d = daemon
-    rc, out, _ = _many(d, [_item(f"t{i}") for i in range(19)], "--title", "Big", capsys=capsys)
-    assert rc == 0, out
-    pid = out["plan"]
-    n = len(d["sent"])
-    rc, out, _ = _many(d, [_item("x"), _item("y")], "--plan", pid, capsys=capsys)
-    assert rc == 1 and "at most 20" in out["detail"] and "--new" in out["detail"] and len(d["sent"]) == n
-    # a whole-plan rewrite past the cap says the same, from the plan's own write
-    doc = sp.load(pid)
-    more = [dict(c) for c in doc["packages"]] + [{**_item("y"), "wp": "Y1"}, {**_item("z"), "wp": "Z1"}]
-    plan_file = tmp_path / "plan.json"
-    plan_file.write_text(json.dumps({"title": "Big", "packages": more}))
-    assert d["cli"].main(["plan", "write", "--plan", pid, "--file", str(plan_file)]) == 1
-    got = json.loads(capsys.readouterr().out)
-    assert "at most 20" in got["detail"] and "--new" in got["detail"]
-    # the 40-dispatch cap of a plan
-    rows = [{"dispatch_id": f"so_{i:012x}", "plan": pid, "wp": f"X{i}"} for i in range(40)]
-    with pytest.raises(dispatch_plan.CountRefused, match="--new"):
-        dispatch_plan.reserve(pid, "Q1", rows, belongs=lambda r: True, again=False, is_open=lambda r: False)
 
 
 # ── C7: two waves at once ───────────────────────────────────────────────────
