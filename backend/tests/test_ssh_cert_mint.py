@@ -117,6 +117,9 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(sp, "_MINT_STARTED", {})
     monkeypatch.setattr(sp, "_MINTED", {})
     monkeypatch.setattr(sp, "_MINTING", set())
+    from core import hive_ssh_mode
+    host = {"until": None}                       # this computer's certificate end (none known)
+    monkeypatch.setattr(hive_ssh_mode, "cert_valid_until", lambda home=None: host["until"])
     db = store.make(tmp_path, monkeypatch)
     store.add(db, "s1", "dev-dsk", carrier="ssh", carrier_config=store.ssh_config(28411))
     sock = tmp_path / "agent.sock"
@@ -132,7 +135,8 @@ def world(tmp_path, monkeypatch):
         return ""
     monkeypatch.setattr(sp, "_run", run)
     monkeypatch.setattr(ssh, "probe_soon", lambda lid, name: probed.append(lid))
-    w = {"db": db, "ssh": ssh, "sock": sock, "calls": calls, "probed": probed, "fail": False}
+    w = {"db": db, "ssh": ssh, "sock": sock, "calls": calls, "probed": probed, "fail": False,
+         "host": host}
     return w
 
 
@@ -167,6 +171,23 @@ def test_a_certificate_that_ends_within_the_hour_is_renewed_once_with_the_agent(
     sp._MINT_STARTED.clear()
     _answer(world, now + 1800, now)
     assert _round(now) == ["dev-dsk"]                                 # ending soon counts too
+
+
+def test_a_renewed_sign_in_renews_the_machine_before_its_certificate_ends(world):
+    """The last renewal worked and its certificate still runs, so it would not be renewed again
+    until it ends: unless this computer's own certificate now ends well after it (the person
+    renewed their sign-in), when a renewal gives a longer one and the machine's tasks keep git."""
+    now = time.time()
+    _answer(world, now - 60, now)
+    assert _round(now) == ["dev-dsk"]                                 # the first renewal works
+    later = now + sp.MINT_EVERY_S + 1
+    _answer(world, now + 1800, later)                                 # its certificate: 30 min left
+    world["host"]["until"] = now + 1800                               # this computer's ends with it
+    assert _round(later) == [] and len(world["calls"]) == 1
+    world["host"]["until"] = now + 1800 + sp.MINT_GAIN_S - 1          # not enough later
+    assert _round(later) == [] and len(world["calls"]) == 1
+    world["host"]["until"] = now + 12 * 3600                          # the person ran their sign-in
+    assert _round(later) == ["dev-dsk"] and len(world["calls"]) == 2
 
 
 def test_a_failed_renewal_is_recorded_and_tried_again_later(world):

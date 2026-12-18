@@ -1917,6 +1917,9 @@ async def renew(machine_id: str) -> float:
 #: a machine's certificate renewal is tried at most once in this (a sign-in that ended here
 #: fails every try until the person renews it; each try is one ssh login)
 MINT_EVERY_S = 600.0
+#: how much later this computer's certificate must end than the machine's for a renewal to
+#: run again while the machine's last one still holds: a sign-in renewed since then
+MINT_GAIN_S = 3600.0
 #: a hang guard: the renewal asks this computer's agent over the forwarded connection
 MINT_TIMEOUT_S = 90
 #: machine id -> when its renewal was last started
@@ -1944,17 +1947,24 @@ def mint_declared(host: str) -> Optional[Any]:
     return decl if decl is not None and decl.covers(host) else None
 
 
-def mint_wanted(machine_id: str, until: Any, now: float) -> bool:
+def mint_wanted(machine_id: str, until: Any, now: float, host_until: Any = None) -> bool:
     """A certificate end the machine reported that has passed or comes within CERT_WARN_S,
     unless the machine's last renewal worked and that certificate has not ended yet: a renewal
     gives a certificate that ends with this computer's sign-in, so renewing again before then
     gives the same one (and would let a machine that keeps reporting an end within the hour
-    have this computer's agent forwarded to it every MINT_EVERY_S)."""
+    have this computer's agent forwarded to it every MINT_EVERY_S). The exception to that
+    exception: this computer's own certificate (*host_until*, ``hive_ssh_mode.cert_valid_until``)
+    now ends at least MINT_GAIN_S later than the machine's, because the person renewed their
+    sign-in since; a renewal then gives a longer certificate, and waiting for the machine's to
+    end would cut its tasks off from git and sign-in until the next round."""
     from core.carriers import ssh
     if not isinstance(until, (int, float)) or isinstance(until, bool) or until - now >= ssh.CERT_WARN_S:
         return False
     last = _MINTED.get(str(machine_id))
-    return not (last is not None and last[1] and until > now)
+    if not (last is not None and last[1] and until > now):
+        return True
+    return (isinstance(host_until, (int, float)) and not isinstance(host_until, bool)
+            and host_until - until >= MINT_GAIN_S)
 
 
 async def mint_due(now: Optional[float] = None) -> list[str]:
@@ -1969,7 +1979,13 @@ async def mint_due(now: Optional[float] = None) -> list[str]:
     from core.carriers.ssh import config
     now = time.time() if now is None else now
     started: list[str] = []
-    for row in await ssh._rows():
+    host_until: Any = None
+    rows = await ssh._rows()
+    if rows:
+        from core import hive_ssh_mode
+        # this computer's certificate end, once per round (blocking: ssh-keygen, cached)
+        host_until = await asyncio.to_thread(hive_ssh_mode.cert_valid_until)
+    for row in rows:
         mid = str(row["id"])
         if row.get("status") != "running" or mid in _MINTING:
             continue
@@ -1978,7 +1994,8 @@ async def mint_due(now: Optional[float] = None) -> list[str]:
         except ValueError:
             continue
         last = ssh.last_admission(mid)
-        if last is None or not mint_wanted(mid, (last[1] or {}).get("cert_valid_until"), now):
+        if last is None or not mint_wanted(mid, (last[1] or {}).get("cert_valid_until"), now,
+                                           host_until):
             continue
         if now - _MINT_STARTED.get(mid, float("-inf")) < MINT_EVERY_S:
             continue
