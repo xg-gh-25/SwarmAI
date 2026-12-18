@@ -204,6 +204,16 @@ class _Deadline:
         #: set once ``dispatch`` starts writing the row (with a session, or "may have been
         #: sent"): from then on the run is recorded, and a failure never releases its round
         self.recorded = False
+        #: the dispatch's in-flight mark (``_dispatch_spec``), dropped by ``row_written``
+        self.placed: Optional["_Placed"] = None
+
+    def row_written(self) -> None:
+        """The dispatch's row is in the log: its run counts there as open
+        (``open_runs_by_hive``), so its in-flight mark ends now rather than when the
+        dispatch returns; counted twice meanwhile, a machine at its capacity minus one
+        would read as full to a dispatch placed at the same time."""
+        if self.placed is not None:
+            self.placed.drop()
 
     def fork(self, seconds: float) -> "_Deadline":
         """A deadline of its own *seconds* from now that records into the same
@@ -386,19 +396,41 @@ def _db_path() -> str:
 async def hives() -> dict[str, Any]:
     """The Hives this Host knows, by name and status: what the Swarm Out panel needs to
     say whether there is anywhere to dispatch to, and what an agent needs to pick one.
-    Never addresses or credentials."""
+    Never addresses or credentials. Each row says how full the machine is, as placement
+    counts it: ``load_runs`` (this Host's runs open there and its dispatches to it in
+    progress; an unreadable dispatch log counts 0, so this is not the fleet's strict
+    ``open_runs`` that update-hive and restart-hive decide on), ``capacity`` (the runs it
+    carries at once, core/carriers/capacity; None: no limit or its size is not known) and
+    ``load`` (``load_runs/capacity``, None without a capacity). Elastic Workers have no
+    capacity (each run is a microVM of its own): all three None."""
     import aiosqlite
+
+    from core.carriers import capacity
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
+        cur = await conn.execute("PRAGMA table_info(hive_instances)")
+        itype = "instance_type" if "instance_type" in {r[1] for r in await cur.fetchall()} else "NULL"
         cur = await conn.execute(
-            "SELECT id, name, status, region, carrier, error_message FROM hive_instances ORDER BY name")
+            f"SELECT id, name, status, region, carrier, error_message, {itype} FROM hive_instances ORDER BY name")
         # the id is the row's key, not a secret: an agent updates a Hive by it (hive.update);
         # error_message is what an EC2 Hive's card shows (why its last update or start did not go
         # through: update-hive reports it); another carrier's can name its machine's address
         # (an SSH host), so it is not listed here
-        rows = [{"id": r[0], "name": r[1], "status": r[2], "region": r[3], "carrier": r[4] or "ec2",
-                 "error_message": r[5] if (r[4] or "ec2") == "ec2" else None}
-                for r in await cur.fetchall()]
+        found = await cur.fetchall()
+    open_runs = await asyncio.to_thread(open_runs_by_hive) or {}
+    of = {"ec2": capacity.of_ec2, "ssh": capacity.of_ssh}
+    rows = []
+    for r in found:
+        kind = r[4] or "ec2"
+        row: dict[str, Any] = {"id": r[0], "name": r[1], "status": r[2], "region": r[3], "carrier": kind,
+                               "error_message": r[5] if kind == "ec2" else None}
+        row["load_runs"] = row["capacity"] = row["load"] = None
+        if kind in of:
+            # as placement counts them: the dispatches to it in progress too
+            row["load_runs"] = capacity.load(open_runs.get(str(r[1]), 0), in_flight_at(str(r[0]), str(r[1])))
+            row["capacity"] = of[kind](r[6])
+            row["load"] = capacity.words(row["load_runs"], row["capacity"])
+        rows.append(row)
     # why a running SSH machine takes no task now (core/carriers/ssh.machine_reason: from its last
     # probe and health look, never the stored status alone: one that stopped answering stays
     # 'running' in its row), None otherwise or when not known yet; the dispatch hint
@@ -884,6 +916,7 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
                 deadline.recorded = True
                 _record_maybe_sent(_timed(extra, deadline), inst, title, origin, declared, agent, dispatch_id,
                                    opened)
+                deadline.row_written()
                 if not isinstance(e, Exception):
                     raise                                        # a cancel stays a cancel
                 waited = isinstance(e, (asyncio.TimeoutError, httpx.ReadTimeout))
@@ -899,6 +932,7 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
                 deadline.recorded = True
                 _record_maybe_sent(_timed(extra, deadline), inst, title, origin, declared, agent, dispatch_id,
                                    opened)
+                deadline.row_written()
                 raise SwarmOutMaybeSent(
                     f"Hive {name} took the task but did not name the session; the task may be "
                     "running there. Check the Hive's own page before sending it again.")
@@ -907,6 +941,7 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
         line = json.dumps(row, ensure_ascii=False) + "\n"
         deadline.recorded = True              # a cancel while it is written leaves it written
         await asyncio.to_thread(_append, line)
+        deadline.row_written()
         logger.info("swarm_out: dispatched %s to %s (session %s)", row["dispatch_id"], inst["name"], session_id)
         return row
 
@@ -1077,8 +1112,10 @@ def open_runs_by_hive(strict: bool = False) -> "dict[str, int] | None":
     session has ended and offers no command, so a restart or update ends nothing of it,
     and only its files or lessons may still come (core/hive_idle checks lessons itself).
     Counted, an accepted run whose files never come held its Hive's updates and idle stop
-    until its records expired. For picking a Hive this is only a
-    tie-breaker, so an unreadable log counts nothing; ``strict`` is for a caller about to
+    until its records expired. For picking a Hive this is the load placement orders by and
+    holds against a machine's capacity (core/carriers/capacity); an unreadable log counts
+    nothing there, so a dispatch is placed as it was before capacities (never refused for
+    a log it cannot read); ``strict`` is for a caller about to
     end what runs on a Hive (a restart, the fleet's ``open_runs``): an unreadable log is
     None (unknown) and a run whose record cannot be read counts as open."""
     from core import swarm_out_settle
@@ -1413,6 +1450,7 @@ async def _dispatch_spec(deadline: "_Deadline", ws: Path, lead: Any, hive_ref: O
     # section can name the run the Hive creates with the session (run-spec §4.2)
     dispatch_id = new_dispatch_id()
     with _Placed() as mark:
+        deadline.placed = mark
         placement = await _place(needs, deadline)
         unavailable: list[str] = []
         try:
@@ -1470,7 +1508,10 @@ async def _place(needs: Needs, deadline: "_Deadline"):
     first (the Hives probed at once, each within PROBE_TIMEOUT_S; a named location is not
     looked for, so that is no step of its own); each offer's in-flight count is read again
     at the choice itself, with nothing awaited in between, so two dispatches at once never
-    choose on the same load (R1.4)."""
+    choose on the same load (R1.4). An offer with a capacity (core/carriers/capacity) also
+    has its open runs read again once the probes are done: a dispatch whose row was written
+    while they ran (its in-flight mark gone with it, ``_Deadline.row_written``) is then in
+    the log that was read, so it is counted once, not missed against the capacity."""
     import dataclasses
 
     from core.carriers.placement import place
@@ -1478,6 +1519,10 @@ async def _place(needs: Needs, deadline: "_Deadline"):
         offers, unread = await _within(deadline, "choosing a Hive", 4 * PROBE_TIMEOUT_S, lambda: _offers(needs))
     else:
         offers, unread = await _offers(needs)
+    if needs.named is None and any(o.capacity is not None for o in offers):
+        fresh = await asyncio.to_thread(open_runs_by_hive) or {}
+        offers = [dataclasses.replace(o, open_runs=fresh.get(o.name, 0)) if o.capacity is not None else o
+                  for o in offers]
     offers = [dataclasses.replace(o, in_flight=in_flight_at(o.location_id, o.name)) for o in offers]
     placement = place(needs, offers)
     if unread:
@@ -1518,7 +1563,7 @@ async def _placement_refused(brain: str, title: str, placement: Any, message: st
         reasons = ["no Hive was offered: none this Host may run tasks on is running or able to start"]
     logger.info("swarm_out: no location for %s (%s)", brain, message)
     try:
-        await asyncio.to_thread(_record_refusal, brain, title, reasons, private, placement.record())
+        await asyncio.to_thread(_record_refusal, brain, title, reasons, private, placement.record(placed=False))
     except OSError as exc:                          # the record is not the refusal
         logger.warning("swarm_out: refusal not recorded (%s)", type(exc).__name__)
     if private:

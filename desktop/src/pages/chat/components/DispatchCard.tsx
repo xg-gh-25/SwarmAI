@@ -75,6 +75,16 @@ export function hiveReasonLabel(t: TFunction, code: string | null): string | nul
   return code;
 }
 
+/** How full the chosen machine is: ``2/2 runs open``, and ``over its capacity`` when a named
+ *  machine went past it (backend core/swarm_out_card hive_load_text); null without a capacity. */
+export function hiveLoadLabel(t: TFunction, open: number | null | undefined, capacity: number | null | undefined): string | null {
+  if (open == null || !capacity) return null;
+  const v = { open, capacity };
+  return open > capacity
+    ? tf(t, 'chat.swarmOut.dispatch.load.over', '{{open}}/{{capacity}} runs open, over its capacity', v)
+    : tf(t, 'chat.swarmOut.dispatch.load.runs', '{{open}}/{{capacity}} runs open', v);
+}
+
 /** What the Brain sync did (backend dispatch_spec: up to date / synced / restored …). */
 export function syncLabel(t: TFunction, s: string | null): string | null {
   if (!s) return null;
@@ -182,6 +192,8 @@ export function DispatchCard({ block, sessionId }: {
   const open = () => bridge.openHiveSession?.(block.sessionId as string, `${block.title} · ${block.hive ?? ''}`);
   // the mode of the Project Agent; how this task runs (and its profile) is its own row
   const agent = [block.mode].filter((x): x is string => !!x);
+  const hiveLoad = hiveLoadLabel(t, block.hiveOpen, block.hiveCapacity);
+  const overCapacity = hiveLoad != null && (block.hiveOpen ?? 0) > (block.hiveCapacity ?? 0);
 
   return (
     <div data-testid="dispatch-card" data-ok={String(block.ok)} data-unsure={String(unsure)} className={BOX}>
@@ -210,7 +222,15 @@ export function DispatchCard({ block, sessionId }: {
       )}
       <ul className="flex flex-col divide-y divide-[var(--color-border)]">
         {block.hive && (
-          <Row testId="dispatch-row-hive" k={k('row.hive', 'Hive')} why={hiveReasonLabel(t, block.hiveReason)}>{block.hive}</Row>
+          <Row testId="dispatch-row-hive" k={k('row.hive', 'Hive')} why={hiveReasonLabel(t, block.hiveReason)}>
+            {block.hive}
+            {hiveLoad && (
+              <span data-testid="dispatch-hive-load"
+                className={`ml-2 text-[12px] ${overCapacity ? 'text-[var(--color-status-warning)]' : 'text-[var(--color-text-muted)]'}`}>
+                {hiveLoad}
+              </span>
+            )}
+          </Row>
         )}
         {block.brain && <Row testId="dispatch-row-brain" k={k('row.brain', 'Brain')}>{brainName(t, block.brain)}</Row>}
         {block.ok && (agent.length > 0 || block.revision) && (

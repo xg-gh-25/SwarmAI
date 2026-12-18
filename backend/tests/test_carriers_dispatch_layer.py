@@ -249,6 +249,37 @@ def test_a_dispatch_is_in_flight_once_by_its_hives_id(world, brain_ok, ws):
     assert so._IN_FLIGHT == {}
 
 
+def test_a_dispatch_leaves_in_flight_once_its_row_is_written(world, brain_ok, ws, monkeypatch):
+    """Its run counts as open in the log from the row on (open_runs_by_hive), so it is not
+    also counted in flight while the dispatch finishes: a machine would read full early."""
+    from core import swarm_out_record
+    seen = []
+    monkeypatch.setattr(swarm_out_record, "append_quietly", lambda *a, **kw: seen.append(dict(so._IN_FLIGHT)))
+    _dispatch(ws)
+    assert seen and seen[0] == {}
+
+
+def test_a_placement_counts_a_run_written_while_it_probed(world, monkeypatch):
+    """The open runs of a machine with a capacity are read again after the probes: a run
+    whose row was written meanwhile (its in-flight mark already gone) is counted."""
+    reads = []
+
+    def open_runs(strict=False):
+        # the carrier reads the log first; another dispatch's row lands after that read,
+        # while the other carriers' offers are still being read
+        reads.append(1)
+        return {"worker-0": 0 if len(reads) == 1 else 1}
+    monkeypatch.setattr(so, "open_runs_by_hive", open_runs)
+
+    async def hive_rows():
+        return [{"id": h["id"], "name": h["name"], "status": h["status"], "version": h["version"],
+                 "auth_method": ACCT["auth_method"], "account_id": None,
+                 "instance_type": "m7g.medium"} for h in HIVES.values()]      # capacity 1
+    monkeypatch.setattr(ec2, "_hive_rows", hive_rows)
+    p = asyncio.run(so._place(Needs(), so._Deadline(so.DISPATCH_DEADLINE_S)))
+    assert p.offer.name == "worker-1" and ("worker-0", "at_capacity:1/1") in p.skipped
+
+
 def test_a_placement_sees_the_dispatches_in_flight(world):
     async def go():
         with so._Placed() as mark:
@@ -420,11 +451,12 @@ def test_the_carrier_of_a_named_row_is_read_from_the_store(monkeypatch, tmp_path
         c.executemany("INSERT INTO hive_instances VALUES (?, ?, ?)",
                       [("h1", "worker-1", None), ("e1", "elastic", "agentcore")])
     monkeypatch.setattr(so, "_db_path", lambda: str(db))
-    assert asyncio.run(ec2._named_carrier("worker-1")) == "ec2"
-    assert asyncio.run(ec2._named_carrier("e1")) == "agentcore"
-    assert asyncio.run(ec2._named_carrier("nope")) is None
+    assert asyncio.run(ec2._named_row("worker-1")) == {"carrier": "ec2", "id": "h1", "name": "worker-1",
+                                                     "instance_type": None}
+    assert asyncio.run(ec2._named_row("e1"))["carrier"] == "agentcore"
+    assert asyncio.run(ec2._named_row("nope")) is None
     monkeypatch.setattr(so, "_db_path", lambda: str(tmp_path / "missing" / "d.db"))
-    assert asyncio.run(ec2._named_carrier("worker-1")) is None
+    assert asyncio.run(ec2._named_row("worker-1")) is None
 
 
 def test_the_offer_of_a_named_location_reads_no_store(monkeypatch):
@@ -432,9 +464,11 @@ def test_the_offer_of_a_named_location_reads_no_store(monkeypatch):
         raise AssertionError("a named Hive is not looked for among the Hives")
     monkeypatch.setattr(ec2, "_hive_rows", boom)
 
-    async def carrier_of(ref):
-        return {"worker-9": "ec2", "elastic": "agentcore"}.get(ref)
-    monkeypatch.setattr(ec2, "_named_carrier", carrier_of)
+    async def row_of(ref):
+        kind = {"worker-9": "ec2", "elastic": "agentcore"}.get(ref)
+        return {"carrier": kind, "name": ref, "instance_type": None} if kind else None
+    monkeypatch.setattr(ec2, "_named_row", row_of)
+    monkeypatch.setattr(so, "open_runs_by_hive", lambda strict=False: {})
     [o] = asyncio.run(ec2.Ec2Carrier().offers(Needs(named="worker-9")))
     assert (o.carrier, o.location_id, o.name, o.tier, o.blocked) == (EC2, "worker-9", "worker-9", TIER_WARM, None)
     assert isinstance(o, Offer)

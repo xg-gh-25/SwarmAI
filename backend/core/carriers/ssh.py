@@ -78,7 +78,7 @@ from typing import Any, Optional
 
 import httpx
 
-from core.carriers import ssh_tunnel
+from core.carriers import capacity, ssh_tunnel
 from core.carriers.base import (BRAIN_SYNC, FLEET, FOLLOW_HOST, SSH, TIER_WARM, USAGE_SYNC,
                                 LocationUnavailable, Needs, Offer, RunHandle)
 
@@ -463,7 +463,9 @@ class SshCarrier:
         """One warm offer per running SSH machine of an account the Host manages. Only a
         live tunnel is probed: a machine without one is ``unreachable`` now and its tunnel
         is built in the background for the next dispatch (design §4.3). A named machine of
-        this carrier gets its one offer unprobed; opening it finds out what it is."""
+        this carrier gets its one offer unprobed; opening it finds out what it is. Every
+        offer carries the machine's open runs and its ``capacity`` from what its install
+        recorded about it (``instance_type``, core/carriers/capacity.of_ssh)."""
         from core import swarm_out
         from core.carriers.ec2 import _manageable
         from hive import accounts
@@ -478,9 +480,12 @@ class SshCarrier:
             except ValueError:
                 return []
             last = _LAST.get(str(r["id"]))      # unprobed: its last answer, for a Bot's needs
+            open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive) or {}
             return [Offer(SSH, str(r["id"]), str(r["name"]), TIER_WARM,
+                          open_runs=open_runs.get(str(r["name"]), 0),
                           in_flight=swarm_out.in_flight_at(str(r["id"]), str(r["name"])),
                           reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope,
+                          capacity=capacity.of_ssh(r.get("instance_type")),
                           **_bot_fields(cfg, last[1] if last else None))]
         mode = await asyncio.to_thread(accounts.swarmai_account)
         open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive) or {}
@@ -508,6 +513,7 @@ class SshCarrier:
                              memory_percent=probe["memory_percent"] if probe else None,
                              reaches_private=cfg["reaches_private"], brain_lock_scope=self.brain_lock_scope,
                              blocked=blocked(probe, cfg, needs, health=health_reason(loc.id)),
+                             capacity=capacity.of_ssh(r.get("instance_type")),
                              **_bot_fields(cfg, probe)))
         return out
 

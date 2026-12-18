@@ -26,6 +26,7 @@ from typing import Any, Optional
 
 import httpx
 
+from core.carriers import capacity
 from core.carriers.base import (BRAIN_SYNC, DIAGNOSTICS, EC2, FLEET, IDLE_STOP, TIER_COLD,
                                 TIER_WARM, USAGE_SYNC, LocationUnavailable, Needs, Offer, RunHandle)
 
@@ -238,40 +239,50 @@ async def _other_carrier_ids() -> set[str]:
 
 
 async def _hive_rows() -> list[dict[str, Any]]:
-    """Every EC2 Hive with its account's role fields, by name (``ec2_only``)."""
+    """Every EC2 Hive with its account's role fields and its instance type, by name
+    (``ec2_only``)."""
     import aiosqlite
     from core import swarm_out
     async with aiosqlite.connect(swarm_out._db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         only = await ec2_only(conn, "i.carrier")
         cur = await conn.execute("PRAGMA table_info(hive_instances)")
+        cols = {r[1] for r in await cur.fetchall()}
         # its own idle stop (0: always on, core/hive_idle); a store from before the column
         # (migration v22) has none, and every Hive there follows the default
-        own = "i.idle_stop_minutes" if "idle_stop_minutes" in {r[1] for r in await cur.fetchall()} else "NULL"
+        own = "i.idle_stop_minutes" if "idle_stop_minutes" in cols else "NULL"
+        # its size, for its capacity (core/carriers/capacity); None: not known, no limit
+        itype = "i.instance_type" if "instance_type" in cols else "NULL"
         cur = await conn.execute(
-            f"SELECT i.id, i.name, i.status, i.version, a.auth_method, a.account_id, {own} "
+            f"SELECT i.id, i.name, i.status, i.version, a.auth_method, a.account_id, {own}, {itype} "
             "FROM hive_instances i LEFT JOIN hive_accounts a ON a.id = i.account_ref "
             f"WHERE {only} ORDER BY i.name")
         return [dict(zip(("id", "name", "status", "version", "auth_method", "account_id",
-                          "idle_stop_minutes"), r))
+                          "idle_stop_minutes", "instance_type"), r))
                 for r in await cur.fetchall()]
 
 
-async def _named_carrier(ref: str) -> Optional[str]:
-    """The carrier of the one row with this id or name, or None when there is no such
-    row or the store cannot be read (opening the location then says what it is)."""
+async def _named_row(ref: str) -> Optional[dict[str, Any]]:
+    """``{carrier, id, name, instance_type}`` of the one row with this id or name, or None when
+    there is no such row or the store cannot be read (opening the location then says what
+    it is). ``instance_type`` is None for a store without the column."""
     import aiosqlite
     from core import swarm_out
     try:
         async with aiosqlite.connect(swarm_out._db_path()) as conn:
             await conn.execute("PRAGMA busy_timeout = 3000")
+            cur = await conn.execute("PRAGMA table_info(hive_instances)")
+            itype = "instance_type" if "instance_type" in {r[1] for r in await cur.fetchall()} else "NULL"
             cur = await conn.execute(
-                "SELECT COALESCE(carrier, 'ec2') FROM hive_instances WHERE id = ? OR name = ?", (ref, ref))
+                f"SELECT COALESCE(carrier, 'ec2'), id, name, {itype} FROM hive_instances WHERE id = ? OR name = ?",
+                (ref, ref))
             rows = await cur.fetchall()
     except Exception as exc:  # noqa: BLE001 — unreadable: offered as before, the open decides
         logger.info("ec2: carrier of %s unreadable (%s)", ref[:40], type(exc).__name__)
         return None
-    return str(rows[0][0]) if len(rows) == 1 else None
+    if len(rows) != 1:
+        return None
+    return {"carrier": str(rows[0][0]), "id": rows[0][1], "name": rows[0][2], "instance_type": rows[0][3]}
 
 
 def _in_flight(hive_id: str, name: str) -> int:
@@ -445,15 +456,27 @@ class Ec2Carrier:
         location is not looked for among the Hives: its one offer names it as given,
         unprobed, and opening it finds out what it is (``Ec2Location.open_run``), as a
         dispatch to a named Hive always has; only a name another carrier's row holds
-        (Elastic Workers) gets no offer here, so that carrier's offer is the one placed."""
+        (Elastic Workers) gets no offer here, so that carrier's offer is the one placed.
+        It carries the Hive's open runs and capacity when its row says them, so that its
+        record says when it was placed past its capacity (placement takes it all the same),
+        and the row's id as its location, so that its in-flight mark is the Hive's id
+        however the Hive was named (as every other dispatch to it is marked).
+
+        Every offer carries its ``capacity`` from its instance type (core/carriers/capacity)."""
         from core import hive_idle, swarm_out
         from hive import accounts
         if needs.named is not None:
             ref = str(needs.named)
-            if (await _named_carrier(ref)) not in (None, EC2):
+            row = await _named_row(ref)
+            if row is not None and row["carrier"] != EC2:
                 return []
-            return [Offer(EC2, ref, ref, TIER_WARM, in_flight=_in_flight(ref, ref),
-                          reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope)]
+            name = str((row or {}).get("name") or ref)
+            lid = str((row or {}).get("id") or ref)
+            open_runs = (await asyncio.to_thread(swarm_out.open_runs_by_hive) or {}) if row else {}
+            return [Offer(EC2, lid, ref, TIER_WARM, open_runs=open_runs.get(name, 0),
+                          in_flight=_in_flight(lid, ref),
+                          reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
+                          capacity=capacity.of_ec2((row or {}).get("instance_type")))]
         mode = await asyncio.to_thread(accounts.swarmai_account)
         rows = [h for h in await _hive_rows() if _manageable(h, mode)]
         running = [h for h in rows if h["status"] == "running"]
@@ -471,13 +494,15 @@ class Ec2Carrier:
                              streaming=p["streaming"] if p else 0,
                              memory_percent=p["memory_percent"] if p else None,
                              reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
-                             blocked=running_blocked(p), always_on=_always_on(h)))
+                             blocked=running_blocked(p), always_on=_always_on(h),
+                             capacity=capacity.of_ec2(h.get("instance_type"))))
         for h in stopped:
             name = str(h["name"])
             out.append(Offer(EC2, str(h["id"]), name, TIER_COLD, open_runs=open_runs.get(name, 0),
                              in_flight=_in_flight(h["id"], name), start_s=float(swarm_out.START_TIMEOUT_S),
                              reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
-                             blocked=stopped_blocked(str(h["id"]), h["version"], kept), always_on=_always_on(h)))
+                             blocked=stopped_blocked(str(h["id"]), h["version"], kept), always_on=_always_on(h),
+                             capacity=capacity.of_ec2(h.get("instance_type"))))
         return out
 
     def location(self, location_id: str, name: Optional[str] = None) -> Ec2Location:

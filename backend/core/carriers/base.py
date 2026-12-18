@@ -100,6 +100,11 @@ class Offer:
     personal_channels: tuple[str, ...] = ()
     private_context: bool = False
     always_on: bool = False
+    #: the runs the machine carries at once (core/carriers/capacity, from its cores and
+    #: memory), or None: no limit (Elastic Workers, one microVM per run) or its size is not
+    #: known. Placement passes over an offer whose ``open_runs + in_flight`` reached it,
+    #: unless the task names it.
+    capacity: Optional[int] = None
 
     def load_key(self) -> tuple:
         """The within-tier order: busier last, then name (design §4.4 step 2)."""
@@ -139,11 +144,19 @@ class Placement:
     skipped: tuple[tuple[str, str], ...] = ()
     tried: tuple[tuple[str, str], ...] = ()
 
-    def record(self) -> dict[str, Any]:
-        """What the dispatch row and a refusal record keep (no credential)."""
-        return {"location": self.offer.name if self.offer else None, "layer": self.layer,
-                "reason": self.reason, "tried": [list(t) for t in self.tried],
-                "skipped": [list(s) for s in self.skipped]}
+    def record(self, placed: bool = True) -> dict[str, Any]:
+        """What the dispatch row and (``placed`` False) a refusal record keep (no
+        credential). The row of a placed run whose machine has a capacity adds
+        ``open_runs`` (this Host's runs open there with this one, the dispatches in
+        progress to it included) and ``capacity``; a named machine placed past its
+        capacity has ``open_runs`` above it. A refusal opened no run: no load."""
+        out: dict[str, Any] = {"location": self.offer.name if self.offer else None, "layer": self.layer,
+                               "reason": self.reason, "tried": [list(t) for t in self.tried],
+                               "skipped": [list(s) for s in self.skipped]}
+        o = self.offer
+        if placed and o is not None and o.capacity is not None:
+            out.update(open_runs=o.open_runs + o.in_flight + 1, capacity=o.capacity)
+        return out
 
 
 @dataclass(frozen=True)

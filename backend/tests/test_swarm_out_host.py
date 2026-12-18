@@ -376,17 +376,26 @@ def test_hives_lists_names_and_status_without_addresses_or_credentials(monkeypat
     from hive import agentcore_provisioner as elastic
     monkeypatch.setattr(elastic, "standby_on", lambda: True)
     monkeypatch.setattr(elastic, "LAST_STANDBY", {"at": None, "did": None})
+    monkeypatch.setattr(swarm_out, "open_runs_by_hive", lambda strict=False: {"worker-1": 1})
     out = asyncio.run(swarm_out.hives())
     # the id is the row's key, which an agent updates a Hive by (agent-owns-its-runs P4); a
     # row from before the carrier column was filled is an EC2 Hive; error_message is what its
     # card says went wrong last (update-hive reports it); blocked is a running SSH machine's own
-    # reason it takes no task (tests/test_ssh_machine_health.py)
+    # reason it takes no task (tests/test_ssh_machine_health.py); open_runs / capacity / load:
+    # how full it is (a store without instance_type knows no size: no capacity,
+    # tests/test_carriers_capacity.py)
+    none = {"capacity": None, "load": None}
+
+    def runs(n):
+        return {"load_runs": n}
     assert out == {"hives": [{"id": "h2", "name": "alpha", "status": "stopped", "region": "us-west-2",
-                              "carrier": "ec2", "error_message": "Update to v2.6.0 failed", "blocked": None},
+                              "carrier": "ec2", "error_message": "Update to v2.6.0 failed", "blocked": None,
+                              **runs(0), **none},
                              {"id": INST["id"], "name": "worker-1", "status": "running",
-                              "region": "us-east-1", "carrier": "ec2", "error_message": None, "blocked": None},
+                              "region": "us-east-1", "carrier": "ec2", "error_message": None, "blocked": None,
+                              **runs(1), **none},
                              {"id": "h3", "name": "zeta", "status": "error", "region": "us-east-1",
-                              "carrier": "ssh", "error_message": None, "blocked": None}],
+                              "carrier": "ssh", "error_message": None, "blocked": None, **runs(0), **none}],
                    "running": 1, "elastic_standby": {"on": True, "at": None, "did": None}}
     text = json.dumps(out)
     assert "s3cret-pass" not in text and "cloudfront" not in text and "dev-dsk-alice" not in text

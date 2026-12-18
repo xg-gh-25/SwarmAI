@@ -405,6 +405,11 @@ export interface SwarmOutDispatchContent {
   hive: string | null;
   /** placement's code (core/carriers/placement): named / only_free / idle / least_busy:<n>, or started (dispatch_spec started a stopped Hive) */
   hiveReason: string | null;
+  /** the runs open on the chosen machine with this one, and the runs it carries at once
+   *  (backend core/carriers/capacity); null for Elastic Workers, a machine of unknown size
+   *  or an older row. ``hiveOpen > hiveCapacity``: a named machine placed past its capacity */
+  hiveOpen?: number | null;
+  hiveCapacity?: number | null;
   brain: string | null;
   mode: string | null;
   profile: string | null;

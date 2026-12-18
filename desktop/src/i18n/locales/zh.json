@@ -440,6 +440,10 @@
           "started": "为这次任务启动（所有 Hive 都已停止）",
           "named": "你指定的"
         },
+        "load": {
+          "runs": "{{open}}/{{capacity}} 个任务未结",
+          "over": "{{open}}/{{capacity}} 个任务未结，已超出它的容量"
+        },
         "sync": {
           "upToDate": "Brain 已是最新",
           "synced": "Brain 已同步",

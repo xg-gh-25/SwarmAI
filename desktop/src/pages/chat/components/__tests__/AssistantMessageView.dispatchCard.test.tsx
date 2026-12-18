@@ -114,6 +114,19 @@ describe('a dispatch that went out', () => {
     expect(live.getAttribute('data-tone')).toBe('busy');
   });
 
+  it('shows how full the machine is, and when a named one went past its capacity', () => {
+    const { unmount } = render(view([bash('b1'), tr('b1'), { ...OK, hiveOpen: 2, hiveCapacity: 2 }]));
+    expect(screen.getByTestId('dispatch-hive-load').textContent).toBe('2/2 runs open');
+    unmount();
+    render(view([bash('b1'), tr('b1'), { ...OK, hiveReason: 'named', hiveOpen: 3, hiveCapacity: 2 }]));
+    expect(screen.getByTestId('dispatch-hive-load').textContent).toBe('3/2 runs open, over its capacity');
+  });
+
+  it('shows no load for a machine without a capacity', () => {
+    render(view([bash('b1'), tr('b1'), OK]));
+    expect(screen.queryByTestId('dispatch-hive-load')).toBeNull();
+  });
+
   it('opens its Hive session, and Swarm Out', () => {
     render(view([bash('b1'), tr('b1'), OK]));
     fireEvent.click(screen.getByTestId('dispatch-open'));

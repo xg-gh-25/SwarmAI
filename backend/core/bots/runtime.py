@@ -285,8 +285,10 @@ def check(home: str, needs: Needs, offers: list[Offer], hosting: Optional[dict[s
         if codes:
             why.extend(f"{place_label(place_of(o))}: {words(c, place_of(o))}" for c in codes)
         else:
-            # the Bot's own checks decided what this place can do; placement orders them
-            usable.append(dataclasses.replace(o, blocked=None))
+            # the Bot's own checks decided what this place can do; placement orders them.
+            # A Bot's home is where it lives, not one more run: the machine's Swarm Out runs
+            # at the moment (its capacity, core/carriers/capacity) never decide it
+            usable.append(dataclasses.replace(o, blocked=None, capacity=None))
     chosen = place(Needs(), usable).offer if usable else None
     if chosen is None:
         return HomeCheck(home=home, accepted=False, unmet=("no_place",),

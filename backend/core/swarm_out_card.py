@@ -44,7 +44,8 @@ conversation (core/context_injector) and is persisted as its own row.
 - ``cards_of_claimed(dispatch_ids, runs, plans)`` — the cards of rows the index claimed
 - ``literal_title(command)`` — the ``--title`` a literal call sent, as the log keeps it
 - ``channel_text(block, direct)`` — what a channel reply carries
-- ``from_row(row)`` / ``failure(...)`` / ``text_of(block)`` / ``hive_reason_text(code)``
+- ``from_row(row)`` / ``failure(...)`` / ``text_of(block)`` / ``hive_reason_text(code)`` /
+  ``hive_load_text(open, capacity)``
 """
 from __future__ import annotations
 
@@ -357,6 +358,7 @@ def from_row(row: dict) -> dict:
         "dispatchId": row.get("dispatch_id"), "sessionId": row.get("session_id"),
         "title": _s(row.get("title")) or "", "brief": _s(row.get("brief"), 400),
         "hive": _s(row.get("hive")), "hiveReason": _s(row.get("hive_reason"), 80),
+        **_load_of(row.get("placement")),
         "brain": _s(pa.get("brain"), 80), "mode": _s(pa.get("mode"), 80),
         "profile": _s(pa.get("profile"), 20), "revision": _s(pa.get("revision"), 64),
         "execution": pa.get("execution") if pa.get("execution") in ("native", "pipeline") else None,
@@ -378,6 +380,7 @@ def failure(detail: str, title: Optional[str], brain: Optional[str], hive: Optio
     block = {"type": BLOCK_TYPE, "ok": False, "maybeSent": maybe_sent, "refused": refused,
              "needsPrivate": refused and private, "dispatchId": None, "sessionId": None,
              "title": _s(title) or "", "brief": None, "hive": _s(hive), "hiveReason": None,
+             "hiveOpen": None, "hiveCapacity": None,
              "brain": _s(brain, 80), "mode": None, "profile": None, "revision": None,
              "execution": None, "executionWhy": None,
              "brainSync": None, "repos": [], "acceptance": None, "delivery": None,
@@ -385,6 +388,30 @@ def failure(detail: str, title: Optional[str], brain: Optional[str], hive: Optio
              "at": datetime.now().astimezone().isoformat()}
     block["text"] = text_of(block)
     return block
+
+
+def _count(v: Any) -> Optional[int]:
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10_000 else None
+
+
+def _load_of(placement: Any) -> dict:
+    """``hiveOpen`` / ``hiveCapacity``: the runs open on the chosen machine with this one,
+    and the runs it carries at once (core/carriers/base Placement.record); both None for
+    a machine without a capacity (Elastic Workers) or a row from before capacities."""
+    p = placement if isinstance(placement, dict) else {}
+    n, cap = _count(p.get("open_runs")), _count(p.get("capacity"))
+    if n is None or not cap:
+        return {"hiveOpen": None, "hiveCapacity": None}
+    return {"hiveOpen": n, "hiveCapacity": cap}
+
+
+def hive_load_text(open_runs: Optional[int], capacity: Optional[int]) -> Optional[str]:
+    """``2/2 runs open``, with ``over its capacity`` when a named machine went past it;
+    None without a capacity."""
+    if open_runs is None or not capacity:
+        return None
+    over = ", over its capacity" if open_runs > capacity else ""
+    return f"{open_runs}/{capacity} runs open{over}"
 
 
 def hive_reason_text(code: Optional[str]) -> Optional[str]:
@@ -447,7 +474,8 @@ def _text_of(b: dict) -> str:
         lines.append(b["brief"])
     hive = b.get("hive") or "?"
     why = hive_reason_text(b.get("hiveReason"))
-    lines.append(f"• Hive: {hive}" + (f" ({why})" if why else ""))
+    load = hive_load_text(b.get("hiveOpen"), b.get("hiveCapacity"))
+    lines.append(f"• Hive: {hive}" + (f" · {load}" if load else "") + (f" ({why})" if why else ""))
     lines.append(f"• Brain: {b.get('brain') or '?'}" + (f" · Project Agent: {b['mode']}" if b.get("mode") else ""))
     how = (f"pipeline {b['profile']}" if b.get("execution") == "pipeline" and b.get("profile")
            else "native" if b.get("execution") == "native" else None)

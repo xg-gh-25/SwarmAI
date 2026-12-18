@@ -10,12 +10,16 @@ from __future__ import annotations
 import dataclasses
 from typing import Awaitable, Callable, Optional
 
+from core.carriers import capacity
 from core.carriers.base import (TIER_COLD, TIER_ELASTIC, TIER_WARM, LocationUnavailable,
                                 Needs, Offer, Placement, RunHandle)
 
 #: why a stopped EC2 Hive was left out although nothing filtered it (D5)
 NOT_NEEDED = "not_needed"              # a running Hive with room can take the task
 RUNNING_NOT_FULL = "running_not_full"  # a running Hive is unusable for a reason other than full
+#: an offer that already holds as many runs as it carries (``Offer.capacity``), recorded as
+#: ``at_capacity:<open>/<capacity>``
+AT_CAPACITY = "at_capacity"
 
 
 #: placement order of the tiers: Elastic Workers first (each run gets its own microVM, and
@@ -65,16 +69,26 @@ def _filtered(needs: Needs, o: Offer) -> Optional[str]:
         return "unknown_tier"
     if o.blocked:
         return str(o.blocked)
+    # a running machine full of runs is passed over (core/carriers/capacity); one the task
+    # names is still taken, and its record says it went past its capacity (Placement.record).
+    # Only the warm tier: Elastic Workers are never capped (a microVM per run), and nothing
+    # runs on a stopped Hive, so runs still open there (not yet accepted) never keep D5 from
+    # starting it when every running one is full
+    if needs.named is None and o.capacity is not None and o.tier == TIER_WARM:
+        load = capacity.load(o.open_runs, o.in_flight)
+        if load >= o.capacity:
+            return f"{AT_CAPACITY}:{load}/{o.capacity}"
     return None
 
 
 def place(needs: Needs, offers: list[Offer]) -> Placement:
     """Filter (private reach, a Bot's needs, Brain lock by machine, a named location, a
-    blocked offer), then
+    blocked offer, a running offer at its capacity unless it is named), then
     order by tier (elastic, a running Hive with room, stopped EC2) and within a tier by
     ``Offer.load_key``. A stopped EC2 Hive is a candidate only when no running EC2 Hive can
     take the task and either none was offered or every blocked one was left out as
-    saturated, not out of date or unreachable (D5); it always
+    saturated, not out of date or unreachable (D5; one at its capacity is full too, so
+    a stopped Hive is started when every running one is at capacity); it always
     comes after an elastic offer, as the failover when the elastic runtime is throttled. A named location is taken in
     whatever tier it is. ``skipped``: (name, reason) of every offer left out, by name."""
     skipped: list[tuple[str, str]] = []

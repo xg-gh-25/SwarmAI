@@ -440,6 +440,10 @@
           "started": "started for this task (every Hive was stopped)",
           "named": "you named it"
         },
+        "load": {
+          "runs": "{{open}}/{{capacity}} runs open",
+          "over": "{{open}}/{{capacity}} runs open, over its capacity"
+        },
         "sync": {
           "upToDate": "Brain up to date",
           "synced": "Brain synced",
