@@ -883,7 +883,11 @@ async def _deferred_refresh_defaults(label: str) -> None:
         logger.info("Phase: refresh_builtin_defaults (deferred) — %dms", elapsed)
 
 
-_SCHEDULER_INTERVAL_SECONDS = 3600  # 1 hour — same as the old launchd StartCalendarInterval
+#: How often the in-process scheduler looks for due jobs. A job runs when its own schedule says
+#: (cron, after:, on:), so the tick only bounds how late it can be: a minute, the finest a cron
+#: expression can ask for. (It was an hour, carried over from the old launchd agent, which ran
+#: every */5 or */15 job once an hour.)
+_SCHEDULER_INTERVAL_SECONDS = 60
 
 
 _job_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="job-executor")
@@ -947,13 +951,13 @@ async def _run_inprocess_scheduler() -> None:
     while True:
         t0 = time.monotonic()
         try:
-            logger.info("In-process scheduler: running cycle")
+            logger.debug("In-process scheduler: running cycle")
             # run_scheduler is synchronous and long-running (agent tasks up
             # to 480s). Uses dedicated _job_executor to avoid blocking default
             # thread pool (which health endpoint's aiosqlite needs).
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(_job_executor, _run_scheduler_safe)
-            logger.info("In-process scheduler: cycle complete")
+            logger.debug("In-process scheduler: cycle complete")
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -1688,7 +1692,7 @@ async def lifespan(app: FastAPI):
             _run_inprocess_scheduler(),
             name="inprocess-scheduler",
         )
-        logger.info("In-process scheduler started (60min interval)")
+        logger.info("In-process scheduler started (checks for due jobs every minute)")
 
     # ── Hourly local snapshots of the workspace stores (core/store_backup) ──
     # .context/, Projects/, Knowledge/Library/ into <data dir>/backups/stores/<UTC time>/.

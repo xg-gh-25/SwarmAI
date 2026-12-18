@@ -316,6 +316,21 @@ def consume_events_for_job(state: SchedulerState, schedule: str) -> None:
     ]
 
 
+#: How long an auth-failed job waits before its fast retry. The scheduler looks for due jobs every
+#: minute; the retry keeps the hour it had when that check was hourly, so a sign-in the person has not
+#: renewed yet does not use up the streak in three minutes.
+AUTH_RETRY_SPACING_S = 3600
+
+
+def _auth_retry_spaced(last_run) -> bool:
+    """Whether an auth-failed job's last run is at least AUTH_RETRY_SPACING_S ago (no last run: yes)."""
+    if last_run is None:
+        return True
+    if last_run.tzinfo is None:
+        last_run = last_run.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - last_run).total_seconds() >= AUTH_RETRY_SPACING_S
+
+
 def is_job_due(job: Job, state: SchedulerState) -> bool:
     """Check if a job should run now based on its schedule.
 
@@ -338,12 +353,12 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
 
     # Fast-retry auth_failed jobs on the next scheduler tick — but ONLY while the
     # auth failure still looks TRANSIENT (streak below the alert threshold). When
-    # auth expires (SSO, token revocation), the agent itself ran fine; the next
-    # hourly tick auto-retries once the user restores auth.
+    # auth expires (SSO, token revocation), the agent itself ran fine; it is retried an
+    # hour after its last run (AUTH_RETRY_SPACING_S), once the user restores auth.
     #
     # The streak gate (not a time window) is what BOUNDS this: `last_run` is
     # refreshed on every run, so a `now - last_run < 24h` window would never expire
-    # for a permanently-dead auth job — it would hot-loop hourly forever. Instead we
+    # for a permanently-dead auth job — it would retry every hour forever. Instead we
     # stop the fast-retry once consecutive_auth_failures crosses the threshold: at
     # that point _collect_jobs surfaces it as a BLOCKING "auth broken" card, so the
     # user is notified and the job falls back to its normal cron cadence (no more
@@ -354,6 +369,7 @@ def is_job_due(job: Job, state: SchedulerState) -> bool:
         job_state
         and job_state.last_status == "auth_failed"
         and (job_state.consecutive_auth_failures or 0) < _FAILURE_ALERT_THRESHOLD
+        and _auth_retry_spaced(job_state.last_run)
     ):
         return True
 
@@ -395,7 +411,7 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
     jobs = load_jobs()
     state = load_state()
 
-    logger.info(f"Scheduler starting: {len(jobs)} jobs")
+    logger.debug(f"Scheduler starting: {len(jobs)} jobs")
 
     all_job_ids = {j.id for j in jobs}
 
@@ -467,7 +483,7 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
 
     # Phase 2: Re-evaluate dependency-based jobs against updated state.
     # This ensures an after:<job> job fires in the SAME cycle that its
-    # dependency ran — not deferred to the next hourly tick.
+    # dependency ran — not deferred to the next tick.
     due_deps: list[Job] = []
     for job in dep_based_jobs:
         if is_job_due(job, state):
@@ -498,7 +514,7 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
                 results.append(result)
                 logger.info(f"  {job.id}: {result.status} — {result.summary}")
                 # The run consumes its events whatever it returned: a failed event
-                # job runs again at its next event, not on every hourly tick. Only
+                # job runs again at its next event, not on every tick. Only
                 # an auth failure keeps them, for the bounded fast retry above.
                 if result.status != "auth_failed":
                     # Record IDs being consumed BEFORE removing them, so the
@@ -513,7 +529,7 @@ def run_scheduler(dry_run: bool = False, force_job: str | None = None) -> None:
                     consume_events_for_job(state, job.schedule)
 
     if not results:
-        logger.info("No jobs due")
+        logger.debug("No jobs due")
         return
 
     # Reconciled save: re-read disk under lock, drop only the events we

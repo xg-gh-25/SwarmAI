@@ -297,7 +297,7 @@ class TestAuthRetryIsBounded:
         # would NOT fire on its own, so `is_job_due` can only be True via the
         # auth fast-retry branch. This isolates the gate we're testing.
         now = datetime.now(timezone.utc)
-        recent = now - timedelta(minutes=5)
+        recent = now - timedelta(minutes=61)   # past the hour a fast retry waits
         # pick a cron hour that is definitely not the current hour
         cron_hour = (now.hour + 6) % 24
         job = Job(id="j", name="J", type="agent_task",
@@ -557,3 +557,39 @@ class TestSingleFailureAlert:
         entries = [json.loads(l) for l in jsonl.read_text().splitlines() if l.strip()]
         streak_alerts = [e for e in entries if "consecutive" in e.get("summary", "").lower()]
         assert len(streak_alerts) == 1, "streak alert at threshold=3 must still fire with streak text"
+
+
+class TestSchedulerTicksEveryMinute:
+    """The in-process scheduler looked for due jobs once an hour, so every */5 or */15 job ran
+    hourly. It now looks every minute; an auth-failed job's fast retry keeps its hour."""
+
+    def test_the_tick_is_a_minute(self):
+        # read from main.py without importing the whole app
+        import ast
+        from pathlib import Path
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8"))
+        values = [n.value.value for n in tree.body if isinstance(n, ast.Assign)
+                  and any(getattr(t, "id", None) == "_SCHEDULER_INTERVAL_SECONDS" for t in n.targets)]
+        assert values == [60]
+
+    def test_a_five_minute_job_is_due_five_minutes_after_its_run(self):
+        from jobs.models import Job, SchedulerState, JobState
+        from jobs import scheduler as sched
+        job = Job(id="j", name="J", type="script", schedule="*/5 * * * *", enabled=True,
+                  config={"command": "true"})
+        ran = datetime.now(timezone.utc) - timedelta(minutes=6)
+        state = SchedulerState(jobs={"j": JobState(last_status="success", last_run=ran)})
+        assert sched.is_job_due(job, state) is True
+
+    def test_an_auth_failed_job_waits_an_hour_before_its_fast_retry(self):
+        from jobs.models import Job, SchedulerState, JobState
+        from jobs import scheduler as sched
+        now = datetime.now(timezone.utc)
+        job = Job(id="j", name="J", type="agent_task", schedule=f"0 {(now.hour + 6) % 24} * * *",
+                  enabled=True, config={"prompt": "x"})
+        soon = SchedulerState(jobs={"j": JobState(last_status="auth_failed", last_run=now - timedelta(minutes=5),
+                                                  consecutive_auth_failures=1)})
+        late = SchedulerState(jobs={"j": JobState(last_status="auth_failed", last_run=now - timedelta(minutes=61),
+                                                  consecutive_auth_failures=1)})
+        assert sched.is_job_due(job, soon) is False
+        assert sched.is_job_due(job, late) is True
