@@ -480,8 +480,10 @@ class Browser:
         rt = browser_runtime()
         err = tempfile.TemporaryFile()
         cfg = json.dumps({"args": LAUNCH_ARGS, "timeout": 60000})
+        from core import process_group   # SwarmAI's py carries it
         try:
-            proc = await asyncio.create_subprocess_exec(
+            # its own process group: kill() ends the driver with the Chromium it started
+            proc = await process_group.exec_async(
                 str(rt.node), DRIVER, cfg, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=err,
                 env=driver_env(rt), cwd=os.path.dirname(DRIVER), limit=STREAM_LIMIT)
         except OSError as e:
@@ -489,19 +491,25 @@ class Browser:
             raise UsageError(f"the pinned Node could not start: {one_line(e)}") from None
         hello = None
         try:
-            line = await asyncio.wait_for(proc.stdout.readline(), START_HANG_S)
-            hello = json.loads(line) if line.strip() else None
-        except asyncio.TimeoutError:
-            why = f"Chromium did not start in {START_HANG_S}s"
-        except ValueError:
-            why = f"the browser driver printed {line[:200]!r}"
-        else:
-            why = None if hello and hello.get("ready") else ((hello or {}).get("error") or stderr_tail(err)
-                                                              or "the browser driver printed nothing")
+            try:
+                line = await asyncio.wait_for(proc.stdout.readline(), START_HANG_S)
+                hello = json.loads(line) if line.strip() else None
+                if hello is not None and not isinstance(hello, dict):
+                    raise ValueError("not an object")
+            except asyncio.TimeoutError:
+                why = f"Chromium did not start in {START_HANG_S}s"
+            except ValueError:
+                why = f"the browser driver printed {line[:200]!r}"
+            else:
+                why = None if hello and hello.get("ready") else ((hello or {}).get("error") or stderr_tail(err)
+                                                                  or "the browser driver printed nothing")
+        except BaseException:
+            # cancelled (or interrupted) while the driver starts: it ends with its Chromium
+            await process_group.kill_group_async(proc, grace=0)
+            err.close()
+            raise
         if why:
-            if proc.returncode is None:
-                proc.kill()
-            await proc.wait()
+            await process_group.kill_group_async(proc, grace=0)
             tail = stderr_tail(err)
             err.close()
             raise UsageError(f"cannot launch the pinned Chromium: {one_line(why, 400)}"
@@ -559,9 +567,8 @@ class Browser:
         return head, data
 
     async def kill(self):
-        if self.proc.returncode is None:
-            self.proc.kill()
-        await self.proc.wait()
+        from core import process_group
+        await process_group.kill_group_async(self.proc, grace=0)   # the driver and its Chromium
 
     async def close(self):
         """stdin closed: the driver finishes, closes Chromium and exits; killed if it does not within 30 s"""
@@ -574,6 +581,9 @@ class Browser:
                 await asyncio.wait_for(self.proc.wait(), 30)
             except asyncio.TimeoutError:
                 await self.kill()
+        if self.proc.returncode is not None:
+            from core import process_group
+            await process_group.release_async(self.proc)   # a Chromium the driver left ends too
         try:
             await asyncio.wait_for(self.reader, 10)
         except (asyncio.TimeoutError, asyncio.CancelledError):
@@ -692,8 +702,9 @@ def encode_args(fps, out, key_at=None):
 
 async def encode_frames(sp, times, captions, out, key_at=None):
     tmp = out + ".part.mp4"
-    proc = await asyncio.create_subprocess_exec(*encode_args(sp.data["fps"], tmp, key_at), stdin=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.PIPE)
+    from core import process_group
+    proc = await process_group.exec_async(*encode_args(sp.data["fps"], tmp, key_at), stdin=asyncio.subprocess.PIPE,
+                                          stderr=asyncio.subprocess.PIPE)
     try:
         for i, t in enumerate(times):
             proc.stdin.write(await sp.frame(t, None if captions is None else captions[i]))
@@ -705,12 +716,11 @@ async def encode_frames(sp, times, captions, out, key_at=None):
         if await proc.wait() != 0:
             raise RenderError(f"{sp.data['id']}: ffmpeg failed: {err[-400:]}")
     except BaseException:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+        await process_group.kill_group_async(proc, grace=0)
         if os.path.exists(tmp):
             os.remove(tmp)
         raise
+    await process_group.release_async(proc)
     os.replace(tmp, out)
 
 
@@ -892,7 +902,7 @@ def render_scenes(project, scene=None, jobs=3, force=False, log=print):
 # ---------------------------------------------------------------- join and final mux
 
 def probe_frames(path):
-    r = subprocess.run([tool("ffprobe"), "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries",
+    r = subprocess.run([tool("ffprobe"), "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries",  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                         "stream=nb_read_packets", "-of", "csv=p=0", path], capture_output=True, text=True)
     try:
         return int(r.stdout.strip().split(",")[0])
@@ -901,7 +911,7 @@ def probe_frames(path):
 
 
 def probe_duration(path):
-    r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+    r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                        capture_output=True, text=True)
     try:
         return float(r.stdout.strip())
@@ -919,7 +929,7 @@ STREAM_KEYS = ("codec_name", "profile", "level", "pix_fmt", "width", "height", "
 
 def probe_stream(path):
     """the codec parameters of the first video stream, STREAM_KEYS only (extradata_hash = the H.264 parameter sets)"""
-    r = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_streams", "-show_data_hash", "SHA256",
+    r = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_streams", "-show_data_hash", "SHA256",  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                         "-of", "json", path], capture_output=True, text=True)
     try:
         st = json.loads(r.stdout)["streams"][0]
@@ -930,7 +940,7 @@ def probe_stream(path):
 
 def probe_packets(path):
     """(time_base as Fraction, [(pts, dts, is_key)] in decode order) of the first video stream"""
-    r = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries",
+    r = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries",  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                         "stream=time_base:packet=pts,dts,flags", "-of", "json", path], capture_output=True, text=True)
     try:
         d = json.loads(r.stdout)
@@ -997,7 +1007,7 @@ def join_split(build, ids, plan, keyframes, fps, k, out):
             cmd = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error",
                    "-i", os.path.join(build, f"{ids[i]}.tail.mp4"), "-i", os.path.join(build, f"{ids[i + 1]}.mp4"),
                    "-filter_complex", graph, "-map", "[out]", "-frames:v", str(h)] + x264_args(fps) + ["-movflags", "+faststart", dst]
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True)  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
             if r.returncode != 0:
                 raise RenderError(f"fade {ids[i]} -> {ids[i + 1]}: ffmpeg failed: {r.stderr[-400:]}")
             got = probe_frames(dst)
@@ -1030,7 +1040,7 @@ def join_split(build, ids, plan, keyframes, fps, k, out):
             f.write("\n".join(lines) + "\n")
         cmd = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst,
                "-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", out]
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True)  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
         if r.returncode != 0:
             raise RenderError(f"concat (stream copy) failed: {r.stderr[-400:]}")
         return params
@@ -1057,7 +1067,7 @@ def verify_picture(path, total, fps, ref):
     dur = probe_duration(path)
     if abs(dur - total / fps) > 0.5 / fps:
         return f"duration {dur:.3f}s, expected {total / fps:.3f}s"
-    r = subprocess.run([tool("ffmpeg"), "-v", "error", "-i", path, "-map", "0:v:0", "-f", "null", "-"], capture_output=True, text=True)
+    r = subprocess.run([tool("ffmpeg"), "-v", "error", "-i", path, "-map", "0:v:0", "-f", "null", "-"], capture_output=True, text=True)  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
     if r.returncode != 0 or r.stderr.strip():
         return "decode errors: " + (r.stderr.strip() or f"ffmpeg exit {r.returncode}")[-300:]
     return None
@@ -1094,7 +1104,7 @@ def join_reencode(clips, frames, fps, out):
     cmd = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error"] + inputs + [
         "-filter_complex", ";".join(graph), "-map", "[out]", "-frames:v", str(sum(frames))] + x264_args(fps) + [
         "-movflags", "+faststart", out]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True)  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
     if r.returncode != 0:
         if os.path.exists(out):
             os.remove(out)
@@ -1211,7 +1221,7 @@ def final(project, log=print):
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, slug_of(project, sb) + ".mp4")
     tmp = out + ".part.mp4"
-    r = subprocess.run([tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-i", pic, "-i", mix, "-map", "0:v:0", "-map", "1:a:0",
+    r = subprocess.run([tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-i", pic, "-i", mix, "-map", "0:v:0", "-map", "1:a:0",  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", tmp],
                        capture_output=True, text=True)
     if r.returncode != 0:

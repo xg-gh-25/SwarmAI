@@ -254,12 +254,12 @@ def test_measures_run_the_hashed_bytes_with_an_allowlisted_environment(tmp_path,
     bf.ready_bot(ws)
     monkeypatch.setenv("SOME_NEW_SECRET_TOKEN", "s3cr3t")
     seen = {}
-    real_run = subprocess.run
+    real_run = executor.process_group.run       # the measure runs in a group of its own
 
     def run(cmd, **kw):
         seen.update(cmd=cmd, input=kw.get("input"), env=kw.get("env"))
         return real_run(cmd, **kw)
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(executor.process_group, "run", run)
     values, _ = executor.run_measures(ws, load_bot(ws, BOT), store.get_accepted(BOT))
     assert values == {"handled_share": 0.5}
     assert seen["cmd"][-1] == "-" and seen["input"] == b"print(0.5)\n", "the hashed bytes run"

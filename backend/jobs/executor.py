@@ -49,6 +49,8 @@ from .paths import SWARMWS, JOB_RESULTS_DIR, JOB_RESULTS_JSONL, DB_PATH
 from .model_resolve import resolve_job_model as _resolve_job_model  # noqa: F401
 from .cli_result import cli_api_error, cli_too_old_message, parse_cli_version
 
+from core import process_group
+
 
 # ── Module-level PATH fix ────────────────────────────────────────────
 # GUI apps (Tauri) and launchd/systemd daemons don't inherit the login shell's PATH:
@@ -90,7 +92,7 @@ def _ask_login_shell(shell: str, expr: str) -> str | None:
     """*expr* as *shell*, run as an interactive login shell, expands it; None when it
     fails, exits non-zero or prints no marked value."""
     try:
-        result = subprocess.run(
+        result = process_group.run(
             [shell, "-lic", f'echo "{_LOGIN_SHELL_MARK}"{expr}'],
             capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
         )
@@ -531,7 +533,7 @@ def _check_claude_auth(claude_path: str) -> str | None:
         if key:
             env["AWS_BEARER_TOKEN_BEDROCK"] = key
 
-        result = subprocess.run(
+        result = process_group.run(
             [claude_path, "auth", "status"],
             capture_output=True, text=True, timeout=15, env=env,
         )
@@ -639,7 +641,7 @@ def _cli_version(claude_path: str) -> tuple[int, int, int] | None:
     no sandbox can be assumed (``_sandbox_unavailable``).
     """
     try:
-        result = subprocess.run(
+        result = process_group.run(
             [claude_path, "--version"],
             capture_output=True, text=True, timeout=5,
         )
@@ -856,7 +858,7 @@ def _run_agent_task(job: Job, state: SchedulerState, notes: list[str]) -> JobRes
                 error=f"cli_settings_rejected: {problem[:300]}",
             )
         with _job_caller_key(env, job.id):
-            proc = subprocess.run(
+            proc = process_group.run(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -1015,7 +1017,7 @@ def _handle_script(job: Job, state: SchedulerState) -> JobResult:
     script_env["SWARM_JOB_TIMEOUT_S"] = str(timeout)
     try:
         with _job_caller_key(script_env, job.id):
-            result = subprocess.run(
+            result = process_group.run(
                 command,
                 shell=True,
                 capture_output=True,
@@ -1400,7 +1402,7 @@ def _send_slack_dm(message: str) -> bool:
             return False
 
         env = _build_cli_env()
-        proc = subprocess.run(
+        proc = process_group.run(
             cmd, capture_output=True, text=True, timeout=30,
             env=env, cwd=str(SWARMWS),
         )
@@ -1631,7 +1633,7 @@ def _cli_settings_problem(claude_path: str, settings: dict, env: dict) -> "str |
                 mode="w", suffix=".json", prefix="swarm-job-settings-", delete=False) as f:
             json.dump(settings, f)
             path = f.name
-        proc = subprocess.run(
+        proc = process_group.run(
             [claude_path, "--settings", path, "doctor"],
             capture_output=True, text=True, timeout=60, env=env,
             stdin=subprocess.DEVNULL, cwd=str(SWARMWS),

@@ -86,7 +86,7 @@ def _link_pinned(folder_copy: Path, rt: Runtime) -> None:
     except OSError:
         if sys.platform != "win32":
             raise
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(rt.playwright_pkg)],
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(rt.playwright_pkg)],  # lifetime: Windows mklink /J, a short one-shot
                        capture_output=True, check=True, timeout=30)
 
 

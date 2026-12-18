@@ -46,6 +46,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 #: a task carries at most this many repositories: a smoke alarm against a runaway list,
@@ -295,7 +297,7 @@ def _git(cwd: str, *args: str) -> Optional[str]:
     from core.hive_workspace import GIT_SAFE_OPTS, git_env
     env = {**git_env(), **_GIT_ENV}
     try:
-        p = subprocess.run(["git", *GIT_SAFE_OPTS, "-c", "core.pager=cat", *args],
+        p = process_group.run(["git", *GIT_SAFE_OPTS, "-c", "core.pager=cat", *args],
                            cwd=cwd, env=env, capture_output=True, timeout=GIT_TIMEOUT_S,
                            check=False)
     except (OSError, subprocess.SubprocessError):

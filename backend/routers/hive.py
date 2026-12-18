@@ -628,7 +628,7 @@ async def create_instance(body: HiveInstanceCreate):
         "cloudfront_dist_id": None, "cloudfront_domain": None,
         "s3_bucket": None, "ssh_key_name": None,
         "auth_user": None, "auth_password": None,
-        "status": "pending",
+        "status": "pending", "claim_boot": BOOT_ID,   # a claim until deploy ends (hive/claims)
         "version": body.version, "error_message": None,
         "custom_ami_id": body.custom_ami_id,
         "seed_data": None, "shared_content": None,
@@ -1125,13 +1125,13 @@ async def _retry_steps(provisioner: HiveProvisioner, instance_id: str, version: 
     async with _conn() as c:
         await c.execute(
             """UPDATE hive_instances SET
-                status='pending', error_message=NULL,
+                status='pending', claim_boot=?, error_message=NULL,
                 ec2_instance_id=NULL, ec2_public_ip=NULL, elastic_ip_alloc_id=NULL,
                 security_group_id=NULL, iam_role_name=NULL, iam_instance_profile_arn=NULL,
                 cloudfront_dist_id=NULL, cloudfront_domain=NULL, s3_bucket=NULL,
                 auth_user=NULL, auth_password=NULL, origin_secret=NULL, updated_at=?
                 WHERE id=?""",
-            (_now(), instance_id),
+            (BOOT_ID, _now(), instance_id),
         )
         # Optional version override: write the target version so deploy's
         # _resolve_version(instance['version']) picks it up (deploy re-resolves

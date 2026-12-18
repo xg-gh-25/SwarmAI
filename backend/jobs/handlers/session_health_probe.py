@@ -114,10 +114,13 @@ def _resolve_daemon_pid() -> int:
     # passes), and a RECYCLED pid measures an unrelated process. os.kill(pid, 0)
     # raises ProcessLookupError if dead; PermissionError means alive-but-not-ours
     # (still a live pid → trust it).
-    if env_pid and env_pid.isdigit() and _pid_alive(int(env_pid)):
+    # SWARMAI_OWNER (pid and start time, core/owner_id) tells a recycled pid apart too
+    from core import owner_id
+    seen = owner_id.alive(os.environ.get("SWARMAI_OWNER"))
+    if env_pid and env_pid.isdigit() and seen is not False and _pid_alive(int(env_pid)):
         return int(env_pid)
     try:
-        r = subprocess.run(["launchctl", "list", _LAUNCHD_LABEL],
+        r = subprocess.run(["launchctl", "list", _LAUNCHD_LABEL],  # lifetime: a short system query; starts no children
                            capture_output=True, text=True, timeout=5)
         if r.returncode == 0:
             m = _LAUNCHCTL_PID_RE.search(r.stdout)
@@ -165,7 +168,8 @@ def _fetch_children() -> list[dict]:
     those). Another install's children (a live owner that is not ours) are left out."""
     import psutil
     from core.code_intel.build import DETACHED_CHILD_PATTERN
-    from core.session_utils import read_owner_pid
+    from core import owner_id
+    from core.session_utils import read_owner
     pattern = re.compile(DETACHED_CHILD_PATTERN)
     mine = os.environ.get("SWARMAI_OWNER_PID")
     now = time.time()
@@ -175,11 +179,11 @@ def _fetch_children() -> list[dict]:
             cmd = " ".join(proc.info.get("cmdline") or [])
             if not pattern.search(cmd):
                 continue
-            owner = read_owner_pid(proc.pid)
+            owner = read_owner(proc.pid)
             if owner is None:
                 continue
-            if str(owner) != mine and psutil.pid_exists(owner):
-                continue
+            if str(owner_id.parse(owner)[0]) != mine and owner_id.alive(owner) is not False:
+                continue            # another live install's
             cpu = proc.cpu_times()
             out.append({"pid": proc.pid, "cmd": cmd, "cpu_s": cpu.user + cpu.system,
                         "age_s": now - (proc.info.get("create_time") or now)})

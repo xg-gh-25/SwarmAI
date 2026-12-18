@@ -641,7 +641,7 @@ def _taken_back(dispatch_id: str, rdir: str) -> bool:
     if not hive_return.of_result(st, hive_return.result_head(swarm_out_results.load(dispatch_id), key)):
         return False                 # an earlier turn's commits, or the result names none
     try:
-        out = subprocess.run(["git", "-C", str(st["repo"]), "rev-parse", "--verify", "--quiet",
+        out = subprocess.run(["git", "-C", str(st["repo"]), "rev-parse", "--verify", "--quiet",  # lifetime: a short local git command; starts no long-lived children
                               f"{st['ref']}^{{commit}}"], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return False

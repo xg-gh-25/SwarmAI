@@ -26,8 +26,9 @@ What it does:
   is taken for hung. It is not a speed limit: a slow server (a large search, a slow
   network) answers inside it, and an operation with a budget of its own bounds its calls
   by that budget, never by a tighter cap of its own;
-- ``close()`` terminates the server (and its process group on POSIX), killing it after a
-  short grace period.
+- ``close()`` terminates the server and its process group (core/process_group; the process
+  tree on Windows), killing the group after a short grace period; the daemon's shutdown ends
+  any server still running.
 
 ``resolve_server(server_id)`` reads a server's configuration **by its exact configured id**
 from the two MCP layer files through ``core/mcp_config_loader`` (merge, validation and
@@ -49,12 +50,12 @@ import logging
 import os
 import re
 import shutil
-import signal
-import sys
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
+
+from core import process_group
 
 logger = logging.getLogger(__name__)
 
@@ -588,12 +589,10 @@ class McpStdioClient:
     async def _spawn(self) -> _Connection:
         command = self._resolve_command()
         env = {**os.environ, **self._env}
-        kwargs: dict[str, Any] = {}
-        if sys.platform != "win32":
-            # Its own process group, so stopping it also stops what it started (npx -> node).
-            kwargs["start_new_session"] = True
         try:
-            proc = await asyncio.create_subprocess_exec(
+            # its own process group (core/process_group), so stopping it also stops what it
+            # started (npx -> node), and the daemon's shutdown ends it if nothing else did
+            proc = await process_group.exec_async(
                 command,
                 *self._args,
                 stdin=asyncio.subprocess.PIPE,
@@ -601,7 +600,6 @@ class McpStdioClient:
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
                 limit=LINE_LIMIT,
-                **kwargs,
             )
         except OSError as exc:
             raise McpUnavailable(f"{self._name}: could not start the server: {exc}") from exc
@@ -734,16 +732,11 @@ class McpStdioClient:
         self._fail_pending(conn, "client closed")
         proc = conn.proc
         if proc.returncode is None:
-            _signal(proc, signal.SIGTERM)
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=_CLOSE_GRACE_S)
-            except Exception as exc:  # noqa: BLE001 - escalate to a kill on any failure to stop
-                logger.debug("MCP server %s did not stop on SIGTERM (%s); killing it", self._name, type(exc).__name__)
-                _signal(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=_CLOSE_GRACE_S)
-                except Exception as exc2:  # noqa: BLE001
-                    logger.warning("MCP server %s (pid %s) did not exit after a kill: %s", self._name, proc.pid, type(exc2).__name__)
+            # SIGTERM to its whole group, _CLOSE_GRACE_S to exit, then SIGKILL to the group
+            # (Windows: the tree), also when this task is cancelled while it waits
+            await process_group.kill_group_async(proc, grace=_CLOSE_GRACE_S)
+        else:
+            await process_group.release_async(proc)   # exited on its own: what it left in its group
         for task in (conn.reader, conn.stderr_reader):
             if task is not None and not task.done():
                 task.cancel()
@@ -759,22 +752,6 @@ class McpStdioClient:
         transport = getattr(proc, "_transport", None)
         if transport is not None:
             transport.close()
-
-
-def _signal(proc: asyncio.subprocess.Process, sig: int) -> None:
-    try:
-        if sys.platform != "win32":
-            os.killpg(proc.pid, sig)
-            return
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
-    try:
-        if sig == signal.SIGTERM:
-            proc.terminate()
-        else:
-            proc.kill()
-    except (ProcessLookupError, OSError):
-        pass
 
 
 def _error_text(error: Any) -> str:

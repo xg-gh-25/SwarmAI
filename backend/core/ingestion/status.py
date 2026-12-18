@@ -17,6 +17,7 @@ Read-only; every function takes a connection or opens a read-only one.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -58,13 +59,59 @@ def _owner(conn: sqlite3.Connection) -> dict[str, Any]:
     if not rows:
         return {"pid": None, "alive": False, "started_at": None}
     epoch, pid, started = rows[0]
+    return {"pid": int(pid), "epoch": int(epoch), "alive": _owner_alive(int(pid), started),
+            "started_at": started}
+
+
+def _windows() -> bool:
+    return os.name == "nt"
+
+
+def _same(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def _began_before(proc: Any, started_at: object) -> bool | None:
+    """Whether *proc* started no later than the owner row's ``started_at`` (the owner took
+    the lock after its process started; a process that took the pid later began after it)."""
+    try:
+        when = datetime.fromisoformat(str(started_at))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return proc.create_time() <= when.timestamp() + 2.0
+    except Exception as exc:  # noqa: BLE001 - no usable time: unknown
+        logger.debug("owner start time not comparable: %s", exc)
+        return None
+
+
+def _owner_alive(pid: int, started_at: object = None) -> bool | None:
+    """Whether process *pid* is the live CDF owner, so a pid another process took after the
+    owner died is not taken for it. On POSIX: it holds the owner lock file open
+    (``state/ingestion_owner.lock``, flocked for its whole life: core/ingestion/owner). On
+    Windows psutil does not list every open handle (it skips one it cannot name in time), so a
+    missing match is no answer there: the process must have started before the owner row was
+    written. None when unknown; a process whose open files cannot be read is judged the same
+    way."""
     try:
         import psutil
-        alive: bool | None = bool(psutil.pid_exists(int(pid)))
-    except Exception as exc:  # noqa: BLE001 - unknown is reported as unknown
+        proc = psutil.Process(pid)
+        if proc.status() == psutil.STATUS_ZOMBIE:
+            return False
+    except Exception as exc:  # noqa: BLE001 - gone (NoSuchProcess) or psutil missing
+        if type(exc).__name__ in ("NoSuchProcess", "ZombieProcess"):
+            return False
         logger.debug("owner liveness unknown: %s", exc)
-        alive = None
-    return {"pid": int(pid), "epoch": int(epoch), "alive": alive, "started_at": started}
+        return None
+    try:
+        from config import get_app_data_dir
+        lock = str(get_app_data_dir() / "state" / "ingestion_owner.lock")
+        if any(_same(f.path, lock) for f in proc.open_files()):
+            return True
+        if not _windows():
+            return False
+    except Exception as exc:  # noqa: BLE001 - open files unreadable: its start time decides
+        logger.debug("owner open files unreadable: %s", exc)
+    return _began_before(proc, started_at)
 
 
 def review_blocked(conn: sqlite3.Connection, *, now: datetime | None = None) -> str:

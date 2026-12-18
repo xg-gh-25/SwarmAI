@@ -60,7 +60,7 @@ def _open_panes() -> list[str]:
     opened = []
     for name, url in SETTINGS_PANES:
         try:
-            subprocess.run(["/usr/bin/open", url], check=True, timeout=20,  # noqa: S603 — constant argv
+            subprocess.run(["/usr/bin/open", url], check=True, timeout=20,  # noqa: S603 — constant argv # lifetime: /usr/bin/open hands the URL to the system and exits
                            capture_output=True)
             opened.append(name)
         except (OSError, subprocess.SubprocessError) as exc:

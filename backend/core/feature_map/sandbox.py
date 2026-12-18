@@ -391,7 +391,7 @@ def _answers(port: int) -> bool:
 
 def _copy_checkout(root: Path, dest: Path) -> None:
     """Tracked + untracked (not ignored) files of *root*, symlinks kept as links."""
-    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "-co", "--exclude-standard"],
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "-co", "--exclude-standard"],  # lifetime: a short local git command; starts no long-lived children
                             capture_output=True, check=True, timeout=300).stdout
     dest.mkdir(parents=True, exist_ok=True)
     for raw in listed.split(b"\0"):
@@ -607,11 +607,10 @@ class Sandbox:
         it that ``_kill_group`` stops it by. A ``curl`` bound for this sandbox's own
         services gets the caller key from the header file (``curl_with_key``).
         ``FileNotFoundError`` when the program is not on the environment's PATH."""
-        group = NEW_GROUP
         if self.person_key is not None and self.dir is not None:
             argv = curl_with_key(argv, header_file(self.dir), set(self.ports.values()))
         if self.user is None:
-            return subprocess.Popen(argv, cwd=str(cwd), env=dict(env), **kwargs, **group)
+            return subprocess.Popen(argv, cwd=str(cwd), env=dict(env), **kwargs, **NEW_GROUP)
         program = argv[0]
         if os.sep not in program:
             program = shutil.which(program, path=env.get("PATH", "")) or ""
@@ -629,7 +628,7 @@ class Sandbox:
         cmd = self.user.command("exec", str(envfile), str(cwd), program, *argv[1:], tag=tag)
         kwargs.setdefault("stdin", subprocess.DEVNULL)
         proc = subprocess.Popen(cmd, cwd=str(cwd), env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-                                **kwargs, **group)
+                                **kwargs, **NEW_GROUP)
         proc.fm_kill = lambda: self.user.kill(tag)       # type: ignore[attr-defined]
         return proc
 

@@ -69,7 +69,7 @@ def brain_folder_changes(folder: Path, since: float | None) -> list[str]:
 
 def _changed_expectations(root: Path, base: str, tree: str, folder_rel: str) -> list[dict]:
     try:
-        diff = subprocess.run(["git", "-C", str(root), "-c", "core.quotepath=off", "diff",
+        diff = subprocess.run(["git", "-C", str(root), "-c", "core.quotepath=off", "diff",  # lifetime: a short local git command; starts no long-lived children
                                "--unified=0", "--no-renames", base, tree, "--", folder_rel],
                               capture_output=True, text=True, check=True, timeout=120).stdout
     except (subprocess.SubprocessError, OSError):

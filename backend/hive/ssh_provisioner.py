@@ -106,6 +106,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from core import process_group
 from core.carriers import ssh_tunnel
 from hive import ssh_identity
 
@@ -408,27 +409,28 @@ async def _run(host: str, remote: str, data: Optional[bytes] = None, timeout: fl
     or when it ran longer than
     *timeout* (it is then killed, and not run again)."""
     for attempt in range(1, max(1, tries) + 1):
-        proc = await asyncio.create_subprocess_exec(*_ssh_cmd(host, f"printf '{BEGUN}\\n'; {remote}", forward_agent),
-                                                    stdin=asyncio.subprocess.PIPE,
-                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        # its own process group (core/process_group): the timeout, a cancelled install and
+        # the daemon's shutdown end ssh with a ProxyCommand it started
         try:
-            out, err = await asyncio.wait_for(proc.communicate(data or b""), timeout)
+            returncode, out, err = await process_group.run_async(
+                *_ssh_cmd(host, f"printf '{BEGUN}\\n'; {remote}", forward_agent),
+                input=data or b"", timeout=timeout, grace=0,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE)
         except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
             raise SshInstallError(f"{step}: did not finish within {timeout:.0f}s") from None
         # the marker's line, wherever it is (a login script may print before it), is taken off
         mark = out.find(BEGUN.encode() + b"\n")
         began = mark >= 0
         if began:
             out = out[:mark] + out[mark + len(BEGUN) + 1:]
-        if proc.returncode == 0:
+        if returncode == 0:
             return out.decode(errors="replace")
         text = (err or out).decode(errors="replace")
         # a command that began is its own reason (its last line); before that, ssh's own
-        why = ssh_tunnel.error_line(text, prefer_failure=not began) or f"exit code {proc.returncode}"
+        why = ssh_tunnel.error_line(text, prefer_failure=not began) or f"exit code {returncode}"
         if attempt < tries and not began \
-                and ssh_tunnel.connect_failed(proc.returncode, (err or b"").decode(errors="replace")):
+                and ssh_tunnel.connect_failed(returncode, (err or b"").decode(errors="replace")):
             logger.info("ssh_provisioner: %s could not connect to %s (%s): trying again", step, host, why[:160])
             await asyncio.sleep(ssh_tunnel.CONNECT_RETRY_S)
             continue
@@ -1467,10 +1469,11 @@ async def add(ssh_host: str, name: Optional[str] = None, mounts: Optional[tuple]
            "reaches_private": bool(reaches_private),
            "general_tasks": bool(general_tasks), "mounts": list(mounts or ()), "mounts_auto": mounts is None,
            "cert_renew_hint": cert_renew_hint}
+    from core.boot_id import BOOT_ID
     now = _iso()
     row = {"id": str(uuid.uuid4()), "name": name, "account_ref": accounts.SWARMAI_ROW_ID,
            "region": (accounts.swarmai_account() or {}).get("region") or "us-east-1",
-           "instance_type": "ssh", "status": "provisioning", "carrier": CARRIER,
+           "instance_type": "ssh", "status": "provisioning", "claim_boot": BOOT_ID, "carrier": CARRIER,
            "carrier_config": json.dumps(cfg), "auth_user": "admin", "created_at": now, "updated_at": now}
     async with accounts.fleet_lock, aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
@@ -1482,20 +1485,24 @@ async def add(ssh_host: str, name: Optional[str] = None, mounts: Optional[tuple]
                            tuple(row.values()))
         await conn.commit()
     _keep(_guarded(row["id"], _install(row["id"])), f"ssh-install-{row['id'][:8]}")
-    return {k: v for k, v in row.items() if k != "carrier_config"} | {"config": cfg}
+    return {k: v for k, v in row.items() if k not in ("carrier_config", "claim_boot")} | {"config": cfg}
 
 
 async def retry(machine_id: str) -> None:
     """Run the install again (a row in 'error'): every step that is already done is kept."""
     import aiosqlite
+    from core.boot_id import BOOT_ID
+    from hive import claims
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         cur = await conn.execute("UPDATE hive_instances SET status = 'provisioning', error_message = NULL, "
-                                 "updated_at = datetime('now') WHERE id = ? AND carrier = ? AND status = 'error'",
-                                 (machine_id, CARRIER))
+                                 "claim_boot = ?, updated_at = datetime('now') "
+                                 "WHERE id = ? AND carrier = ? AND status = 'error'",
+                                 (BOOT_ID, machine_id, CARRIER))
         await conn.commit()
     if cur.rowcount == 0:
         raise RuntimeError("only an SSH machine in error is retried")
+    claims.claimed(machine_id)
     _keep(_guarded(machine_id, _install(machine_id)), f"ssh-retry-{machine_id[:8]}")
 
 

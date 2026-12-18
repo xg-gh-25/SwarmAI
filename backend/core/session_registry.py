@@ -28,7 +28,7 @@ import signal
 import subprocess
 from typing import Optional, TYPE_CHECKING
 
-from .process_compat import find_pids_by_cmdline, is_windows, probe_pid
+from .process_compat import find_pids_by_cmdline, is_windows
 
 if TYPE_CHECKING:
     from .session_router import SessionRouter
@@ -165,13 +165,13 @@ def configure_hooks(
 # ── Startup / Shutdown ────────────────────────────────────────────
 
 
-def _read_owner_pid_sync(pid: int) -> int | None:
-    """Read SWARMAI_OWNER_PID from a process's environment (sync).
+def _read_owner_sync(pid: int) -> str | None:
+    """The owner a process's environment names, as a core/owner_id token (sync).
 
-    Delegates to ``session_utils.read_owner_pid()`` — single source of truth.
+    Delegates to ``session_utils.read_owner()`` — single source of truth.
     """
-    from .session_utils import read_owner_pid
-    return read_owner_pid(pid)
+    from .session_utils import read_owner
+    return read_owner(pid)
 
 
 def kill_all_claude_processes() -> int:
@@ -210,7 +210,7 @@ def kill_all_claude_processes() -> int:
         if windows:
             pids = find_pids_by_cmdline("claude_agent_sdk/_bundled/claude")
         else:
-            result = subprocess.run(
+            result = subprocess.run(  # lifetime: a short system query; starts no children
                 ["pgrep", "-f", "claude_agent_sdk/_bundled/claude"],
                 capture_output=True, text=True, timeout=5,
             )
@@ -222,20 +222,19 @@ def kill_all_claude_processes() -> int:
                 continue
             try:
                 # Ownership check: only kill processes from a previous
-                # backend instance.  Read SWARMAI_OWNER_PID from the
+                # backend instance.  Read the owner (SWARMAI_OWNER: pid and start
+                # time; SWARMAI_OWNER_PID alone from an older backend) from the
                 # process's environment.
-                owner_pid = _read_owner_pid_sync(pid)
-                if owner_pid is not None and owner_pid == my_pid:
+                owner = _read_owner_sync(pid)
+                from core import owner_id
+                owner_pid = owner_id.parse(owner)[0]
+                if owner is not None and owner == owner_id.token():
                     continue  # Our own child (shouldn't exist at startup, but safe)
                 if owner_pid is not None:
-                    # Has ownership tag — check if owner is alive
-                    try:
-                        probe_pid(owner_pid)  # os.kill(pid, 0) on POSIX
+                    # Has ownership tag — is its owner alive (pid and start time: a pid
+                    # another process took is not the owner)? Unreadable counts as alive.
+                    if owner_id.alive(owner) is not False:
                         continue  # Owner is alive — not an orphan
-                    except ProcessLookupError:
-                        pass  # Owner dead — proceed to kill
-                    except PermissionError:
-                        continue  # Can't check — assume alive
                 else:
                     # No tag READ: either untagged or the read failed (``ps eww``
                     # timed out, or a sandbox denied it: KiroCrew's sandbox

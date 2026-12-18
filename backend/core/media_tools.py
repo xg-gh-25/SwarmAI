@@ -103,6 +103,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping
 
+from core import process_group
+
 MEDIA_TOOLS_ENV = "SWARM_MEDIA_TOOLS"
 TOOLS = ("ffmpeg", "ffprobe")
 INSTALL_TIMEOUT_S = 1200        # the whole install (downloads, extraction, checks) must finish within this
@@ -379,7 +381,7 @@ def _version(ffmpeg: Path) -> str | None:
         return None
     if key not in _VERSIONS:
         try:
-            proc = subprocess.run([str(ffmpeg), "-hide_banner", "-version"], capture_output=True,
+            proc = subprocess.run([str(ffmpeg), "-hide_banner", "-version"], capture_output=True,  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                                   text=True, timeout=RUN_TIMEOUT_S)
             first = (proc.stdout or "").strip().splitlines()
             _VERSIONS[key] = first[0].strip() if proc.returncode == 0 and first else None
@@ -601,7 +603,7 @@ def _verify(stage: Path) -> tuple[str, str]:
     lines = []
     for tool in TOOLS:
         try:
-            proc = subprocess.run([str(stage / _exe(tool)), "-hide_banner", "-version"],
+            proc = subprocess.run([str(stage / _exe(tool)), "-hide_banner", "-version"],  # lifetime: prints its version and exits
                                   capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise MediaToolsUnavailable(f"the pinned {tool} does not run on this machine: {exc}") from exc
@@ -611,7 +613,7 @@ def _verify(stage: Path) -> tuple[str, str]:
                                         f"{proc.returncode}): {_one_line(proc.stderr)[:300]}")
         lines.append(first[0].strip())
     try:
-        enc = subprocess.run([str(stage / _exe("ffmpeg")), "-hide_banner", "-encoders"],
+        enc = subprocess.run([str(stage / _exe("ffmpeg")), "-hide_banner", "-encoders"],  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                              capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise MediaToolsUnavailable(f"the pinned ffmpeg cannot list its encoders: {exc}") from exc
@@ -717,13 +719,16 @@ def _sweep_stale(parent: Path) -> None:
 def _lock(folder: Path, *, error: type[Exception] = MediaToolsUnavailable,
           stale_s: float | None = None) -> tuple[Path, str]:
     """One installer at a time: an exclusive lock directory holding its owner's token, waited on.
-    A live installer refreshes the lock's mtime (``_beat``); a lock with no beat for *stale_s*
-    (LOCK_STALE_S when None; its installer was killed) is taken over. Also the browser runtime's lock
-    (``core.feature_map.runtime``: its own *error*, and *stale_s* its whole install cap, since
-    its npm and Chromium steps do not beat)."""
+    The token starts with the installer's core/owner_id token (pid and start time), so a lock
+    whose installer is gone (killed, crashed) is taken over at once. A live installer refreshes
+    the lock's mtime (``_beat``); a lock with no beat for *stale_s* (LOCK_STALE_S when None) is
+    taken over too: the hang guard for an installer alive but stuck. Also the browser runtime's
+    lock (``core.feature_map.runtime``: its own *error*, and *stale_s* its whole install cap,
+    since its npm and Chromium steps do not beat)."""
+    from core import owner_id
     lock = folder.with_name(folder.name + ".lock")
     folder.parent.mkdir(parents=True, exist_ok=True)
-    token = f"{os.getpid()}-{uuid.uuid4().hex}"
+    token = f"{owner_id.token()}/{uuid.uuid4().hex}"
     stale_s = LOCK_STALE_S if stale_s is None else stale_s
     deadline = time.time() + INSTALL_TIMEOUT_S + stale_s
     while True:
@@ -733,14 +738,45 @@ def _lock(folder: Path, *, error: type[Exception] = MediaToolsUnavailable,
             return lock, token
         except FileExistsError:
             try:
-                if time.time() - lock.stat().st_mtime > stale_s:
-                    shutil.rmtree(lock, ignore_errors=True)
+                held = (lock / "owner").read_text(encoding="utf-8")
+            except OSError:
+                held = ""                    # not written yet (or an old lock): its mtime decides
+            gone = owner_id.alive(held.split("/", 1)[0]) is False if held else False
+            try:
+                seen = lock.stat()
+                if (gone or time.time() - seen.st_mtime > stale_s) and _take_over(lock, held, seen):
                     continue
             except OSError:
-                continue
+                pass                              # gone meanwhile, or not taken: wait as usual
             if time.time() > deadline:
                 raise error(f"another install of {folder.name} did not finish")
             time.sleep(1)
+
+
+def _take_over(lock: Path, held: str, seen: "os.stat_result | None" = None) -> bool:
+    """Remove an abandoned lock, only while it is still the lock judged abandoned: the same
+    token, and the same directory with no beat since (*seen*). Another waiter may have taken
+    it over and locked it again meanwhile, its owner file not written yet (a token "" again).
+    The lock is renamed aside before it is removed, so what is removed is what was checked.
+    True when it was taken (the caller tries to lock at once); False when it is kept or cannot
+    be moved (Windows: a handle open inside it), so the caller waits and keeps its deadline."""
+    try:
+        now = (lock / "owner").read_text(encoding="utf-8")
+    except OSError:
+        now = ""
+    if now != held:
+        return False
+    try:
+        if seen is not None:
+            st = lock.stat()
+            if (st.st_ino, st.st_mtime_ns) != (seen.st_ino, seen.st_mtime_ns):
+                return False
+        aside = lock.with_name(f"{lock.name}.abandoned-{uuid.uuid4().hex}")
+        os.rename(lock, aside)
+    except OSError:
+        return False
+    shutil.rmtree(aside, ignore_errors=True)
+    return True
 
 
 def _unlock(lock: Path, token: str) -> None:
@@ -932,10 +968,10 @@ def check(tools: Tools, timeout_s: int = 120) -> dict:
                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                "-c:a", "aac", "-b:a", "128k", "-shortest", str(out)]
         try:
-            enc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
+            enc = process_group.run(cmd, capture_output=True, text=True, timeout=timeout_s)
             if enc.returncode != 0:
                 raise MediaToolsUnavailable(f"ffmpeg could not encode H.264: {_one_line(enc.stderr)[:300]}")
-            probe = subprocess.run([str(tools.ffprobe), "-v", "error", "-show_entries",
+            probe = subprocess.run([str(tools.ffprobe), "-v", "error", "-show_entries",  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                                     "stream=codec_name,pix_fmt,color_space", "-of", "json", str(out)],
                                    capture_output=True, text=True, timeout=timeout_s)
         except (OSError, subprocess.TimeoutExpired) as exc:

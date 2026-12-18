@@ -167,7 +167,7 @@ def _git(repo: Path, *args: str, ok=(0,), input_text: Optional[str] = None) -> "
            if k not in _DROP_ENV and not k.startswith("GIT_CONFIG")}
     env.update(_GIT_ENV)
     try:
-        r = subprocess.run(["git", "-C", str(repo), "-c", "core.quotepath=off", *args],
+        r = subprocess.run(["git", "-C", str(repo), "-c", "core.quotepath=off", *args],  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, timeout=GIT_TIMEOUT_S, env=env,
                            input=input_text.encode() if input_text is not None else None,
                            stdin=None if input_text is not None else subprocess.DEVNULL)

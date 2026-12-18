@@ -110,6 +110,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 WORK_ROOT = ("Hive", "work")
@@ -321,7 +323,7 @@ def _git(cwd: Optional[Path], *args: str, timeout: int = LOCAL_TIMEOUT_S,
     """*env*: variables added to ``git_env`` (scripts/task_checks gives ``GIT_INDEX_FILE``);
     never one of its own, which are applied last and so always win."""
     try:
-        return subprocess.run(["git", *GIT_SAFE_OPTS, *_ssh_opt(), *args], cwd=str(cwd) if cwd else None,
+        return process_group.run(["git", *GIT_SAFE_OPTS, *_ssh_opt(), *args], cwd=str(cwd) if cwd else None,
                               env={**(env or {}), **git_env()},
                               capture_output=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
@@ -637,7 +639,7 @@ def _remove(ws: Path, work_id: str) -> None:
         logger.warning("hive_workspace: code graphs not pruned (%s)", type(exc).__name__)
     if recorded is not None and _sound_home(recorded, work_id):
         return                                     # still there: the order is kept to try again
-    for suffix in (".json", ".claim"):
+    for suffix in (".json", ".claim", ".claim.lock"):
         try:
             _order_path(work_id, suffix).unlink(missing_ok=True)
         except OSError:
@@ -1017,7 +1019,7 @@ def order_state(workspace: Path, work_id: str) -> dict[str, Any]:
     if order is None:
         return {"exists": False, "claimed": False, "session_id": None, "start_failed": None}
     try:
-        claimed = _order_path(work_id, ".claim").is_file()
+        claimed = _order_path(work_id, ".claim").is_file() and not _claim_abandoned(work_id, order)
     except WorkError:
         claimed = False
     sid = order.get("session_id")
@@ -1096,16 +1098,67 @@ def mark_start_failed(workspace: Path, work_id: str, reason: str) -> bool:
 
 def claim(work_id: str) -> bool:
     """Take the order for one session start (atomic: the ``.claim`` file is created
-    exclusively); False when there is no order or a start took it already."""
+    exclusively, under the order's claim lock); False when there is no order or a start took
+    it already. The claim holds the core/owner_id token of the process that took it (pid and
+    start time): a claim whose owner is gone before any session was bound to the order (a
+    backend that stopped between the claim and the session's first event) is abandoned, and
+    this start takes it over."""
+    from core import owner_id
+    from utils.file_lock import flock_exclusive, flock_unlock
     try:
         if not _order_path(work_id).is_file():
             return False
-        fd = os.open(str(_order_path(work_id, ".claim")),
-                     os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        lock = open(_order_path(work_id, ".claim.lock"), "a")   # noqa: SIM115 — closed below
     except (OSError, WorkError):
         return False
-    os.close(fd)
-    return True
+    try:
+        flock_exclusive(lock)
+        try:
+            if _claim_owner(work_id) is not None:
+                if not _claim_abandoned(work_id):
+                    return False
+                _order_path(work_id, ".claim").unlink()
+            fd = os.open(str(_order_path(work_id, ".claim")),
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                os.write(fd, owner_id.token().encode())
+            finally:
+                os.close(fd)
+            return True
+        finally:
+            flock_unlock(lock)
+    except (OSError, WorkError):
+        return False
+    finally:
+        lock.close()
+
+
+def _claim_owner(work_id: str) -> Optional[str]:
+    """The owner token a ``.claim`` holds ("" for one from before owners were recorded),
+    None when there is no claim."""
+    try:
+        return _order_path(work_id, ".claim").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except (OSError, WorkError, UnicodeDecodeError):
+        return ""
+
+
+def _claim_abandoned(work_id: str, order: Optional[dict] = None) -> bool:
+    """Whether the order's claim was left by a start whose process is gone before it bound a
+    session or recorded why it failed: no session ran under it, so the order is unstarted."""
+    from core import owner_id
+    held = _claim_owner(work_id)
+    if not held:                         # no claim, or one with no owner to ask: as it is
+        return False
+    if order is None:
+        try:
+            order = json.loads(_order_path(work_id).read_text(encoding="utf-8"))
+        except (OSError, WorkError, ValueError):
+            return False
+    if not isinstance(order, dict) or order.get("session_id") or order.get("start_failed"):
+        return False
+    return owner_id.alive(held) is False
 
 
 def bind(workspace: Path, work_id: str, session_id: str) -> bool:

@@ -25,9 +25,7 @@ from __future__ import annotations
 
 import json
 import os
-import platform
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -36,6 +34,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+from core import process_group
 
 # Force UTF-8 stdout/stderr on Windows (cp1252 can't encode emoji)
 if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
@@ -128,33 +128,9 @@ CAPABILITY_MANIFEST = [
 
 
 def _kill_process_tree(proc: subprocess.Popen) -> None:
-    """Kill process and children. Works on macOS, Linux, and Windows."""
-    if platform.system() != "Windows":
-        # Unix: kill entire process group (catches MCP child processes)
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except (OSError, ProcessLookupError, AttributeError):
-            proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except (OSError, ProcessLookupError, AttributeError):
-                proc.kill()
-    else:
-        # Windows: taskkill /T kills the process tree
-        try:
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                capture_output=True, timeout=10,
-            )
-        except Exception:
-            proc.kill()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+    """Kill the binary and everything it started (its MCP servers, the CLI): its whole
+    process group, SIGTERM then SIGKILL after 5 s (core/process_group; the tree on Windows)."""
+    process_group.kill_group(proc, grace=5)
 
 
 def find_free_port() -> int:
@@ -192,14 +168,13 @@ def verify_binary(binary_path: str) -> tuple[list[str], list[str], list[str]]:
         _check_thinking_display_flag(str(cli)) if cli is not None else None
     )
 
-    # Start the binary
-    # start_new_session=True → own process group (Unix killpg); harmless on Windows
-    proc = subprocess.Popen(
+    # Start the binary in its own process group (core/process_group); the finally below
+    # ends the group on every exit path
+    proc = process_group.spawn(
         [binary_path, "--host", "127.0.0.1", "--port", str(port)],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
 
     # Drain stdout in background thread to prevent pipe buffer deadlock.
@@ -271,7 +246,7 @@ def verify_binary(binary_path: str) -> tuple[list[str], list[str], list[str]]:
 # Env vars a probe must NOT inherit when verify_build runs from inside a live
 # daemon session (a chat tab's CLI running ./prod.sh build): they identify THAT
 # session / daemon and would make the probe act on its behalf.
-_PROBE_ENV_DROP = ("SWARM_APP_SESSION_ID", "SWARMAI_OWNER_PID", "SWARMAI_PORT")
+_PROBE_ENV_DROP = ("SWARM_APP_SESSION_ID", "SWARMAI_OWNER_PID", "SWARMAI_OWNER", "SWARMAI_PORT")
 
 
 def _isolated_probe_env(base: "os._Environ | dict", port: int, probe_home: str) -> dict:
@@ -475,7 +450,7 @@ def _run_cli_probe(cli_path: str, args: list[str]) -> tuple[str | None, str]:
     stdin that never reaches EOF.
     """
     try:
-        proc = subprocess.run(
+        proc = process_group.run(
             [cli_path, *args],
             capture_output=True,
             text=True,

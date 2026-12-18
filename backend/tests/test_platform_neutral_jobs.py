@@ -92,7 +92,7 @@ def test_auth_precheck_carries_bedrock_key(cfg, monkeypatch):
         seen["env"] = kw["env"]
         return SimpleNamespace(returncode=0, stdout='{"loggedIn": true}', stderr="")
 
-    monkeypatch.setattr(executor.subprocess, "run", fake_run)
+    monkeypatch.setattr(executor.process_group, "run", fake_run)
     assert executor._check_claude_auth("/x/claude") is None
     assert seen["env"]["AWS_BEARER_TOKEN_BEDROCK"] == KEY
 
@@ -119,7 +119,7 @@ def test_probe_uses_user_shell_not_zsh(posix, monkeypatch, tmp_path):
     monkeypatch.setenv("SHELL", str(bash))
     monkeypatch.setenv("PATH", "/inherited/bin:/usr/bin")
     calls: list = []
-    monkeypatch.setattr(executor.subprocess, "run", _shell_run("/login/bin:/usr/bin", calls))
+    monkeypatch.setattr(executor.process_group, "run", _shell_run("/login/bin:/usr/bin", calls))
     executor._fix_path_from_login_shell()
     assert calls and calls[0][0] == str(bash)
     assert all("zsh" not in c[0] for c in calls)
@@ -144,7 +144,7 @@ def test_failed_probe_keeps_path(posix, monkeypatch, failure):
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         return SimpleNamespace(returncode=0, stdout="/other/bin\n", stderr="")
 
-    monkeypatch.setattr(executor.subprocess, "run", fake_run)
+    monkeypatch.setattr(executor.process_group, "run", fake_run)
     executor._fix_path_from_login_shell()
     assert os.environ["PATH"] == "/keep/bin"
 
@@ -153,7 +153,7 @@ def test_windows_skips_probe(monkeypatch):
     monkeypatch.setattr(executor.sys, "platform", "win32")
     monkeypatch.setenv("PATH", r"C:\keep")
     calls: list = []
-    monkeypatch.setattr(executor.subprocess, "run", _shell_run("/login/bin", calls))
+    monkeypatch.setattr(executor.process_group, "run", _shell_run("/login/bin", calls))
     executor._fix_path_from_login_shell()
     assert calls == [] and os.environ["PATH"] == r"C:\keep"
     assert executor._login_shells() == []
@@ -180,7 +180,7 @@ def test_shell_fallback_order(posix, monkeypatch, tmp_path):
     existing.clear()
     assert executor._login_shells() == []
     calls: list = []
-    monkeypatch.setattr(executor.subprocess, "run", _shell_run("/login/bin", calls))
+    monkeypatch.setattr(executor.process_group, "run", _shell_run("/login/bin", calls))
     monkeypatch.setenv("PATH", "/keep/bin")
     executor._fix_path_from_login_shell()
     assert calls == [] and os.environ["PATH"] == "/keep/bin"  # no shell: nothing runs
@@ -201,7 +201,7 @@ def test_a_shell_that_cannot_answer_hands_over_to_the_next(posix, monkeypatch):
                                stdout=f"welcome{executor._LOGIN_SHELL_MARK}/login/bin\n",
                                stderr="")
 
-    monkeypatch.setattr(executor.subprocess, "run", fake_run)
+    monkeypatch.setattr(executor.process_group, "run", fake_run)
     executor._fix_path_from_login_shell()
     assert calls == ["/bin/csh", "/bin/bash"]
     assert os.environ["PATH"] == "/login/bin:/keep/bin"
@@ -213,11 +213,11 @@ def test_resolve_claude_cli_uses_login_shell(posix, monkeypatch, tmp_path):
     monkeypatch.setattr(executor.shutil, "which", lambda name: None)
     monkeypatch.setattr(executor, "_login_shells", lambda: ["/bin/bash"])
     calls: list = []
-    monkeypatch.setattr(executor.subprocess, "run", _shell_run(str(cli), calls))
+    monkeypatch.setattr(executor.process_group, "run", _shell_run(str(cli), calls))
     assert executor._resolve_claude_cli() == str(cli)
     assert calls[0][0] == "/bin/bash"
     calls.clear()
-    monkeypatch.setattr(executor.subprocess, "run", _shell_run(str(tmp_path / "missing"), calls))
+    monkeypatch.setattr(executor.process_group, "run", _shell_run(str(tmp_path / "missing"), calls))
     assert executor._resolve_claude_cli() is None
 
 

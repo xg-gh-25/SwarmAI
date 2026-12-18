@@ -48,7 +48,7 @@ def _validate_repo_path(repo_path: Path) -> Path:
         return repo_path
     # Not a repo root — accept iff inside a git work-tree (monorepo member).
     try:
-        inside = subprocess.run(
+        inside = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "rev-parse", "--is-inside-work-tree"],
             cwd=repo_path, capture_output=True, text=True, timeout=10,
         )
@@ -105,7 +105,7 @@ def parse_git_gotchas(repo_path: Path) -> list[dict[str, str]]:
 
     # Get git log with hash, date, subject, and files changed
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             [
                 "git", "log", "--pretty=format:%H|%ai|%s",
                 "--name-only", "--diff-filter=M",
@@ -294,7 +294,7 @@ def _build_file_tree(repo_path: Path, max_depth: int = 4) -> list[str]:
 
     # Use git ls-files if possible (respects .gitignore)
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "ls-files"],
             cwd=repo_path,
             capture_output=True,
@@ -327,7 +327,7 @@ def _detect_tech_stack(repo_path: Path) -> dict[str, Any]:
     lang_counter: Counter = Counter()
 
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "ls-files"],
             cwd=repo_path,
             capture_output=True,
@@ -371,7 +371,7 @@ def _get_git_stats(repo_path: Path) -> dict[str, Any]:
     stats: dict[str, Any] = {"total_commits": 0, "contributors": [], "last_commit_date": ""}
 
     # Total commits
-    result = subprocess.run(
+    result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
         ["git", "rev-list", "--count", "HEAD"],
         cwd=repo_path,
         capture_output=True,
@@ -385,7 +385,7 @@ def _get_git_stats(repo_path: Path) -> dict[str, Any]:
             stats["total_commits"] = 0
 
     # Contributors
-    result = subprocess.run(
+    result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
         ["git", "shortlog", "-sn", "--no-merges", "-n", "10"],
         cwd=repo_path,
         capture_output=True,
@@ -400,7 +400,7 @@ def _get_git_stats(repo_path: Path) -> dict[str, Any]:
         ][:10]
 
     # Last commit date
-    result = subprocess.run(
+    result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
         ["git", "log", "-1", "--format=%ai"],
         cwd=repo_path,
         capture_output=True,
@@ -589,7 +589,7 @@ def extract_import_graph(repo_path: Path) -> dict[str, Any]:
     repo_path = _validate_repo_path(Path(repo_path))
 
     # Get all source files
-    result = subprocess.run(
+    result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
         ["git", "ls-files"],
         cwd=repo_path,
         capture_output=True,
@@ -1050,7 +1050,7 @@ def prioritized_file_list(repo_path: Path, max_files: int = 300) -> list[str]:
 
     # Get all source files
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "ls-files"],
             cwd=repo_path, capture_output=True, text=True, timeout=15,
         )
@@ -1070,7 +1070,7 @@ def prioritized_file_list(repo_path: Path, max_files: int = 300) -> list[str]:
 
     # Priority 2: recently modified (hot files from git log)
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "log", "--pretty=format:", "--name-only", "-n", "50"],
             cwd=repo_path, capture_output=True, text=True, timeout=15,
         )
@@ -1137,7 +1137,7 @@ def select_verification_tasks(repo_path: Path) -> list[dict[str, Any]]:
 
     # Get recent commits with files changed
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "log", "--pretty=format:%H|%s", "--name-only", "-n", "100"],
             cwd=repo_path,
             capture_output=True,

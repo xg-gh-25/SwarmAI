@@ -217,7 +217,8 @@ def main(argv=None):
     cmd = python_argv() + [work_py, "adopt", f"--dir={project}", "--kind=video", f"--title={title}"]
     print(f"registering {project} as a Pollinate video work titled '{title}' (from {source})", flush=True)
     try:
-        r = subprocess.run(cmd, timeout=ADOPT_TIMEOUT_S)
+        from core import process_group   # SwarmAI's py carries it
+        r = process_group.run(cmd, timeout=ADOPT_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"error: Pollinate's work.py adopt did not run: {e}", file=sys.stderr)
         return 2

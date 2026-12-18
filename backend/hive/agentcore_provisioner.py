@@ -92,6 +92,7 @@ from typing import Any, Optional
 
 import aiosqlite
 
+from core import owner_id
 from core.carriers import agentcore as ac
 from core.carriers.base import AGENTCORE
 
@@ -145,6 +146,20 @@ _VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9]+)*$")
 #: elastic rows a task in this process is working on (a transient status nobody holds is
 #: settled from the runtime's live state by ``status``)
 _WORKING: set[str] = set()
+
+
+def _abandoned(row: dict) -> bool:
+    """Whether *row* is in a transient status that no live task holds: this process's claim
+    with no task of it running any more, or another process's (``claim_owner``, a
+    core/owner_id token) whose owner is gone, or one from before owners were recorded. A
+    claim of another live process (a second backend on this data dir, the one before a
+    restart during the overlap) is held: settling it would undo a change still running."""
+    if row.get("status") not in TRANSIENT:
+        return False
+    owner = row.get("claim_owner")
+    if owner == owner_id.token():
+        return row["id"] not in _WORKING
+    return owner_id.alive(owner) is not True
 #: (account id, region) -> the refusal the last permission check of it gave
 #: (``_permission_gap``): what ``status`` shows without asking AWS again. Checked again
 #: by every turn-on, so the standby round clears it once the permission is granted.
@@ -970,13 +985,18 @@ class ElasticHive:
         unreachable account before asking AWS for anything puts back (``_put_back``)."""
         row = await self._row(location_id)
         status = row.get("status")
-        if status not in from_ and not (status in TRANSIENT and location_id not in _WORKING):
+        if status not in from_ and not _abandoned(row):
             raise ElasticRefused(f"Elastic Workers is {status}: try again when that has finished.")
         conn = await self._conn()
         try:
-            cur = await conn.execute("UPDATE hive_instances SET status = ?, error_message = NULL, updated_at = ? "
-                                     "WHERE id = ? AND carrier = ? AND status = ?",
-                                     (to, _now(), location_id, AGENTCORE, status))
+            # the owner read is part of the guard: of two takers of one abandoned row (in two
+            # backends, or two tasks here) only the first moves it, also when *to* is *status*
+            cur = await conn.execute("UPDATE hive_instances SET status = ?, error_message = NULL, "
+                                     "claim_owner = ?, updated_at = ? "
+                                     "WHERE id = ? AND carrier = ? AND status = ? "
+                                     "AND claim_owner IS ?",
+                                     (to, owner_id.token(), _now(), location_id, AGENTCORE, status,
+                                      row.get("claim_owner")))
             await conn.commit()
             if cur.rowcount != 1:
                 raise ElasticRefused("Elastic Workers changed state: refresh and try again.")
@@ -1028,7 +1048,8 @@ class ElasticHive:
                "account_ref": account_ref, "region": region, "instance_type": AGENTCORE, "status": ENABLING,
                "version": tag or (await _provision_target(acct.get("account_id"), region, session))
                or _host_version(), "error_message": None, "created_at": now, "updated_at": now,
-               "carrier": AGENTCORE, "runtime_arn": None}
+               "carrier": AGENTCORE, "runtime_arn": None,
+               "claim_owner": owner_id.token()}
         async with hive_accounts.fleet_lock:
             conn = await self._conn()
             try:
@@ -1352,7 +1373,7 @@ class ElasticHive:
         version = _host_version()           # the image tag of this Host's build
         rows = []
         for r in await self.rows():
-            if r.get("status") in TRANSIENT and r["id"] not in _WORKING:
+            if _abandoned(r):
                 r = await self._settle(r, await self._live(r))   # what a quit SwarmAI left
                 if r is None:
                     continue
@@ -1409,6 +1430,8 @@ class ElasticHive:
             if row["id"] in _WORKING:
                 continue
             if row.get("status") in TRANSIENT:
+                if not _abandoned(row):
+                    continue            # another live SwarmAI is changing it
                 row = await self._settle(row, await self._live(row))
                 if row is None:
                     continue
@@ -1702,7 +1725,7 @@ class ElasticHive:
         out = []
         for row in await self.rows():
             live = await self._live(row)
-            if row.get("status") in TRANSIENT and row["id"] not in _WORKING:
+            if _abandoned(row):
                 row = await self._settle(row, live)
                 if row is None:
                     continue

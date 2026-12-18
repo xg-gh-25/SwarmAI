@@ -45,7 +45,7 @@ import yaml
 
 from core.project_agent import (GENERAL_BRAIN, PROJECT_AGENT_FILE, RESERVED_ACTIONS, _list_of_dicts, _mode_view,
                                 gates_snapshot, general_brain_dir, normalize, revision, validate)
-from core.process_compat import kill_process_group
+from core import process_group
 
 logger = logging.getLogger(__name__)
 
@@ -374,23 +374,16 @@ def _run_one(name: str, body: bytes, payload: bytes) -> Optional[str]:
         try:
             (io_dir / "in.json").write_bytes(payload)
             with open(io_dir / "in.json", "rb") as fin, open(io_dir / "err.txt", "wb") as ferr:
+                # its own process group (core/process_group): at the timeout, on an
+                # exception here and at the daemon's shutdown the gate and everything it
+                # started end; what it leaves in its group after a normal end is ended too
                 try:
-                    proc = subprocess.Popen(_gate_argv(script), cwd=tmp, env=env, stdin=fin,
-                                            stdout=subprocess.DEVNULL, stderr=ferr,
-                                            start_new_session=True)
+                    proc = process_group.run(_gate_argv(script), cwd=tmp, env=env, stdin=fin,
+                                             stdout=subprocess.DEVNULL, stderr=ferr,
+                                             timeout=GATE_TIMEOUT_S, grace=0)
                 except OSError as exc:
                     return f"Brain gate {name} could not start ({type(exc).__name__})"
-                try:
-                    proc.wait(timeout=GATE_TIMEOUT_S)
                 except subprocess.TimeoutExpired:
-                    try:
-                        kill_process_group(proc.pid)    # the tree on Windows
-                    except (ProcessLookupError, PermissionError):
-                        pass
-                    try:
-                        proc.wait(timeout=1)
-                    except subprocess.TimeoutExpired:
-                        pass
                     return f"Brain gate {name} did not answer within {GATE_TIMEOUT_S}s"
             text = (io_dir / "err.txt").read_bytes()[:_REASON_MAX * 4].decode("utf-8", "replace").strip()[:_REASON_MAX]
         finally:

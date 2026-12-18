@@ -205,7 +205,7 @@ def _dirs(command: str, cwd: str) -> list[str]:
 
 
 def _git(root: str, *args: str) -> str:
-    return subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", *args],
+    return subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", *args],  # lifetime: a short local git command; starts no long-lived children
                           capture_output=True, text=True, check=True,
                           timeout=_GIT_TIMEOUT).stdout
 

@@ -30,7 +30,7 @@ pass), except C8, whose alarms are each an item of their own, and C4 while somet
 stalled (the ``stalled`` item); ``CARRIED_BY_KINDS`` names those kinds, so the tab can show
 the state of the items that carry each row.
 - ``set_user_verdict(unit_id, verdict)``: the person's verdict on a sampled entry.
-- ``is_running()``: whether a pass holds the lease.
+- ``is_running()``: whether a pass holds the lease (and its process still runs).
 
 Storage: ``<app data>/cdf_health.db``, written only here. ``ingestion.db`` and
 ``data.db`` are opened read-only: the judge observes the CDF store and never changes
@@ -241,13 +241,27 @@ def _table(conn: sqlite3.Connection | None, name: str) -> bool:
 
 
 # ── the lease: one pass at a time across the scheduler and the daemon ───────────
+# The holder is ``<owner token>/<pass id>`` (core/owner_id: the pid and start time of the
+# process running the pass), so a lease whose process is gone is free at once; LEASE only
+# guards a pass that hangs in a live process. A holder from before (a bare id) has no owner
+# to ask, and its timer decides as before.
+
+def _new_holder() -> str:
+    from core import owner_id
+    return f"{owner_id.token()}/{uuid.uuid4().hex}"
+
+
+def _holder_alive(holder: object) -> bool:
+    from core import owner_id
+    return owner_id.alive(str(holder or "").split("/", 1)[0]) is not False
+
 
 def _acquire(conn: sqlite3.Connection, holder: str, now: datetime) -> bool:
     conn.execute("BEGIN IMMEDIATE")
     try:
-        row = conn.execute("SELECT until FROM lease WHERE name='run'").fetchone()
+        row = conn.execute("SELECT holder, until FROM lease WHERE name='run'").fetchone()
         until = _parse(row["until"]) if row else None
-        if until and until > now:
+        if until and until > now and _holder_alive(row["holder"]):
             conn.execute("ROLLBACK")
             return False
         conn.execute("INSERT INTO lease(name,holder,until) VALUES('run',?,?) "
@@ -275,9 +289,9 @@ def is_running(now: datetime | None = None) -> bool:
     if not health_db_path().is_file():
         return False
     with closing(connect_health()) as conn:
-        row = conn.execute("SELECT until FROM lease WHERE name='run'").fetchone()
+        row = conn.execute("SELECT holder, until FROM lease WHERE name='run'").fetchone()
     until = _parse(row["until"]) if row else None
-    return bool(until and until > (now or _now()))
+    return bool(until and until > (now or _now()) and _holder_alive(row["holder"]))
 
 
 # ── destinations and candidates ─────────────────────────────────────────────────
@@ -1127,7 +1141,7 @@ def run(*, workspace: Path | None = None, call: Call | None = None, model_id: st
     now = now or _now()
     with closing(connect_health()) as conn:
         if holder is None:
-            holder = uuid.uuid4().hex
+            holder = _new_holder()
             if not _acquire(conn, holder, now):
                 return {"status": "busy"}
         try:
@@ -1263,7 +1277,7 @@ def start_recheck() -> bool:
     pass running. False when a pass is already running."""
     if not _RECHECK_LOCK.acquire(blocking=False):
         return False
-    holder = uuid.uuid4().hex
+    holder = _new_holder()
     try:
         with closing(connect_health()) as conn:
             taken = _acquire(conn, holder, _now())

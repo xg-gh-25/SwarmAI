@@ -130,7 +130,7 @@ def _changed_in(worktree: str) -> "set[str]":
     under the worktree invariant): the run's own change. Empty when git cannot tell."""
     import subprocess
     try:
-        p = subprocess.run(["git", "-C", worktree, "status", "--porcelain=v1", "-z",
+        p = subprocess.run(["git", "-C", worktree, "status", "--porcelain=v1", "-z",  # lifetime: a short local git command; starts no long-lived children
                             "--untracked-files=all"], capture_output=True, text=True,
                            timeout=2.0, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
     except (OSError, subprocess.SubprocessError):

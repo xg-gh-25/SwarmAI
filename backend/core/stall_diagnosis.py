@@ -63,7 +63,7 @@ def _memory() -> tuple[Optional[float], Optional[str]]:
         pct = None
     if sys.platform == "darwin":
         try:
-            out = subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+            out = subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"],  # lifetime: a short system query; starts no children
                                  capture_output=True, text=True, timeout=_PROBE_TIMEOUT_S).stdout.strip()
             level = {"1": "normal", "2": "warn", "4": "critical"}.get(out)
         except Exception as exc:  # noqa: BLE001 — optional probe
@@ -74,7 +74,7 @@ def _memory() -> tuple[Optional[float], Optional[str]]:
 
 def _top_processes(limit: int = 3) -> list[dict]:
     try:
-        out = subprocess.run(["ps", "-Aro", "pcpu=,comm="], capture_output=True, text=True,
+        out = subprocess.run(["ps", "-Aro", "pcpu=,comm="], capture_output=True, text=True,  # lifetime: a short system query; starts no children
                              timeout=_PROBE_TIMEOUT_S).stdout
     except Exception as exc:  # noqa: BLE001 — optional probe
         logger.debug("stall_diagnosis: probe failed: %s", exc)
@@ -108,7 +108,7 @@ def _battery() -> tuple[Optional[int], Optional[bool]]:
     if sys.platform != "darwin":
         return None, None
     try:
-        out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True,
+        out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True,  # lifetime: a short system query; starts no children
                              timeout=_PROBE_TIMEOUT_S).stdout
     except Exception as exc:  # noqa: BLE001 — optional probe
         logger.debug("stall_diagnosis: probe failed: %s", exc)

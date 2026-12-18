@@ -52,7 +52,7 @@ def _secrets_file() -> Path:
 
 def _keychain_read(account: str) -> Optional[str]:
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short keychain call; starts no children
             ["security", "find-generic-password", "-s", SERVICE, "-a", account, "-w"],
             capture_output=True, text=True, timeout=_TIMEOUT_S,
         )
@@ -78,7 +78,7 @@ def _keychain_write(account: str, value: str) -> bool:
         f" -w {_quote_for_security(value)}\n"
     )
     try:
-        result = subprocess.run(["security", "-i"], input=command, capture_output=True, text=True, timeout=_TIMEOUT_S)
+        result = subprocess.run(["security", "-i"], input=command, capture_output=True, text=True, timeout=_TIMEOUT_S)  # lifetime: a short keychain call; starts no children
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning("could not write the keychain: %s", type(exc).__name__)
         return False
@@ -87,7 +87,7 @@ def _keychain_write(account: str, value: str) -> bool:
 
 def _keychain_delete(account: str) -> None:
     try:
-        subprocess.run(
+        subprocess.run(  # lifetime: a short keychain call; starts no children
             ["security", "delete-generic-password", "-s", SERVICE, "-a", account],
             capture_output=True, timeout=_TIMEOUT_S,
         )
@@ -104,7 +104,7 @@ def _secret_tool() -> Optional[str]:
 
 def _libsecret_read(tool: str, account: str) -> Optional[str]:
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short keychain call; starts no children
             [tool, "lookup", "service", SERVICE, "account", account],
             capture_output=True, text=True, timeout=_TIMEOUT_S,
         )
@@ -115,7 +115,7 @@ def _libsecret_read(tool: str, account: str) -> Optional[str]:
 
 def _libsecret_write(tool: str, account: str, value: str) -> bool:
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short keychain call; starts no children
             [tool, "store", f"--label=SwarmAI Inbox {account}", "service", SERVICE, "account", account],
             input=value, capture_output=True, text=True, timeout=_TIMEOUT_S,
         )
@@ -126,7 +126,7 @@ def _libsecret_write(tool: str, account: str, value: str) -> bool:
 
 def _libsecret_delete(tool: str, account: str) -> None:
     try:
-        subprocess.run([tool, "clear", "service", SERVICE, "account", account], capture_output=True, timeout=_TIMEOUT_S)
+        subprocess.run([tool, "clear", "service", SERVICE, "account", account], capture_output=True, timeout=_TIMEOUT_S)  # lifetime: a short keychain call; starts no children
     except (OSError, subprocess.SubprocessError):
         pass
 

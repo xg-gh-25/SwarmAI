@@ -16,6 +16,13 @@
       "call_type": "lint"
     },
     {
+      "id": "backend-process-lifetime",
+      "paths": ["backend/**/*.py"],
+      "cwd": "backend",
+      "argv": ["python", "scripts/lint_process_lifetime.py"],
+      "call_type": "lint"
+    },
+    {
       "id": "backend-security-scan",
       "paths": ["backend/**/*.py"],
       "cwd": ".",

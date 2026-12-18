@@ -58,7 +58,7 @@ TIMEOUT_S = 100
 
 def _toplevel(path: str) -> Optional[str]:
     try:
-        p = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"],
+        p = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"],  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None

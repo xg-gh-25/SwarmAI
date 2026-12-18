@@ -6,7 +6,7 @@ Tests 7 acceptance criteria:
 - G3: Single OOM cooldown (session_unit only, not resource_monitor)
 - G4: Spawn cost recording wired from memory sampling
 - G5: Daemon crash counter (shell script — tested via pattern check)
-- G6: read_owner_pid deduplicated to session_utils
+- G6: read_owner deduplicated to session_utils
 - G7: _reap_orphans timeout guard
 """
 
@@ -141,22 +141,22 @@ class TestSpawnCostRecording:
                     mock_record.assert_called()
 
 
-# ── G6: read_owner_pid deduplicated ──────────────────────────────────
+# ── G6: read_owner deduplicated ──────────────────────────────────
 
 class TestReadOwnerPidDeduplicated:
-    """read_owner_pid should exist in session_utils and be the single source."""
+    """read_owner should exist in session_utils and be the single source."""
 
-    def test_read_owner_pid_exists_in_session_utils(self):
-        """G6: session_utils has read_owner_pid function."""
+    def test_read_owner_exists_in_session_utils(self):
+        """G6: session_utils has read_owner function."""
         from core import session_utils
-        assert hasattr(session_utils, "read_owner_pid"), \
-            "session_utils must export read_owner_pid"
-        assert callable(session_utils.read_owner_pid)
+        assert hasattr(session_utils, "read_owner"), \
+            "session_utils must export read_owner"
+        assert callable(session_utils.read_owner)
 
-    def test_read_owner_pid_returns_none_for_invalid_pid(self):
-        """G6: read_owner_pid returns None for non-existent process."""
-        from core.session_utils import read_owner_pid
-        result = read_owner_pid(999999)
+    def test_read_owner_returns_none_for_invalid_pid(self):
+        """G6: read_owner returns None for non-existent process."""
+        from core.session_utils import read_owner
+        result = read_owner(999999)
         assert result is None
 
 

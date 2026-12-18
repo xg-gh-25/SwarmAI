@@ -92,7 +92,7 @@ def _run_agent_task(cli_stdout: dict, *, rc: int = 0, version=(2, 1, 302)):
          patch("jobs.executor._cli_version", return_value=version), \
          patch("jobs.executor._resolve_job_model", return_value="us.anthropic.claude-opus-5-5[1m]"), \
          patch("jobs.executor._write_job_result", return_value=None), \
-         patch("jobs.executor.subprocess.run", side_effect=fake_run):
+         patch("jobs.executor.process_group.run", side_effect=fake_run):
         result = executor._handle_agent_task(_job(), SchedulerState())
     return result, calls
 
@@ -154,7 +154,7 @@ class TestSlackCliTier:
              patch("jobs.executor._get_slack_dm_channel", return_value="D123"), \
              patch("jobs.executor._cli_version", return_value=version), \
              patch("jobs.executor._resolve_job_model", return_value="us.anthropic.claude-opus-5-5[1m]"), \
-             patch("jobs.executor.subprocess.run", side_effect=fake_run):
+             patch("jobs.executor.process_group.run", side_effect=fake_run):
             return executor._send_slack_dm("hello"), calls
 
     def test_api_error_text_is_not_sent(self):

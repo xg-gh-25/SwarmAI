@@ -28,6 +28,7 @@ from uuid import uuid4
 import anyio
 import subprocess
 
+from core import process_group
 from core.project_schema_migrations import CURRENT_SCHEMA_VERSION, migrate_if_needed
 from core.project_registry import DDD_CANONICAL_DOCS  # Run 0: single source of truth
 from core.ddd_paths import ddd_path, ddd_write_path  # six-section layout resolver (SSOT)
@@ -1678,7 +1679,7 @@ class SwarmWorkspaceManager:
             if git_dir.exists():
                 # --git-dir: an invalid .git must not let discovery climb to a
                 # parent repository. 0 = HEAD has a commit, 1 = unborn HEAD.
-                probe = subprocess.run(
+                probe = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                     ["git", f"--git-dir={git_dir}", "rev-parse", "--verify", "-q", "HEAD"],
                     cwd=workspace_path, capture_output=True, text=True, timeout=30,
                 )
@@ -1697,7 +1698,7 @@ class SwarmWorkspaceManager:
                 gitignore.write_text(GITIGNORE_CONTENT, encoding="utf-8")
             from core.git_identity import drop_index_if_unborn, fallback_identity_args
             if not git_dir.exists():
-                subprocess.run(
+                subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                     ["git", "init"], cwd=workspace_path,
                     capture_output=True, check=True, timeout=30,
                 )
@@ -1712,7 +1713,7 @@ class SwarmWorkspaceManager:
                 ("commit", [*fallback_identity_args(workspace_path),
                             "commit", "-m", "Initial SwarmWS state", "--allow-empty"]),
             ):
-                step = subprocess.run(
+                step = process_group.run(
                     ["git", *args], cwd=workspace_path,
                     capture_output=True, text=True, timeout=30,
                 )
@@ -1766,7 +1767,7 @@ class SwarmWorkspaceManager:
 
         try:
             # Enumerate currently-tracked paths under Projects/ and .context/.
-            result = subprocess.run(
+            result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                 ["git", "ls-files", "-z", "Projects/", ".context/"],
                 cwd=workspace_path, capture_output=True, timeout=30, text=True,
             )
@@ -1798,7 +1799,7 @@ class SwarmWorkspaceManager:
 
             removed = 0
             for path in to_untrack:
-                rm = subprocess.run(
+                rm = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                     ["git", "rm", "--cached", "--quiet", "--", path],
                     cwd=workspace_path, capture_output=True, timeout=30, text=True,
                 )
@@ -2264,7 +2265,7 @@ class SwarmWorkspaceManager:
         if marker.exists():
             return
         try:
-            rm = subprocess.run(
+            rm = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                 ["git", "rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--",
                  *PROJECTED_DIRS],
                 cwd=str(root), capture_output=True, timeout=60, text=True,
@@ -2304,7 +2305,7 @@ class SwarmWorkspaceManager:
             return
 
         def _git(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", *args], cwd=str(root), input=stdin,
+            return subprocess.run(["git", *args], cwd=str(root), input=stdin,  # lifetime: a short local git command; starts no long-lived children
                                   capture_output=True, timeout=60)
 
         def _tracked() -> list[bytes] | None:
@@ -2375,7 +2376,7 @@ class SwarmWorkspaceManager:
         try:
             removed = 0
             for name in AI_INSTRUCTION_SENTINEL_FILES:
-                rm = subprocess.run(
+                rm = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                     ["git", "rm", "--cached", "--quiet", "--", name],
                     cwd=str(root), capture_output=True, timeout=30, text=True,
                 )
@@ -2456,7 +2457,7 @@ class SwarmWorkspaceManager:
 
             # Bootout (unregister from launchd) then delete file
             uid = os.getuid()
-            subprocess.run(
+            subprocess.run(  # lifetime: a short system query; starts no children
                 ["launchctl", "bootout", f"gui/{uid}/{self._LEGACY_SCHEDULER_LABEL}"],
                 capture_output=True, timeout=10,
             )

@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from config import settings, get_app_data_dir, get_log_file_path, get_swarmws
+from core import owner_id, process_group
 from core import session_registry
 from core import hive_boot  # imported first: its STARTED_AT is this process's start
 from utils.bundle_paths import get_resource_file
@@ -234,7 +235,7 @@ def _resolve_cli_version() -> str:
         cli_path = Path(_sc.__file__).resolve().parents[2] / "_bundled" / cli_name
         if not cli_path.is_file():
             return "unknown"
-        out = subprocess.run(
+        out = process_group.run(
             [str(cli_path), "--version"],
             capture_output=True, text=True, timeout=2.0,
         )
@@ -288,24 +289,42 @@ def _backend_json_lock(path: str) -> str:
     return path + ".lock"
 
 
+def _recorded_owner_alive(data: dict) -> bool:
+    """Whether the backend a backend.json record names still runs. Its ``owner`` (a
+    core/owner_id token: pid and start time) decides, so a pid a dead backend left that now
+    belongs to another process is not taken for it; a record from before the token falls
+    back to its pid alone. A pid we may not signal counts as alive."""
+    seen = owner_id.alive(data.get("owner"))
+    if seen is not None:
+        return seen
+    try:
+        pid = int(data.get("pid"))
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def _other_live_backend(path: str = _BACKEND_JSON_DEFAULT) -> "int | None":
     """PID of ANOTHER backend that backend.json says is running and that is alive,
-    else None (no file, unreadable, our own pid, or a dead pid: we are its
-    successor). A pid we may not signal counts as alive."""
+    else None (no file, unreadable, our own pid, or a dead owner: we are its
+    successor; ``_recorded_owner_alive``)."""
     import json as _json
     try:
-        pid = int(_json.loads(Path(path).read_text()).get("pid"))
+        data = _json.loads(Path(path).read_text())
+        pid = int(data.get("pid"))
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     if pid == os.getpid() or pid <= 0:
         return None
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return pid
-    except OSError:
-        return None
-    return pid
+    return pid if _recorded_owner_alive(data) else None
 
 
 def live_other_owner(path: str = _BACKEND_JSON_DEFAULT) -> "tuple[int, int] | None":
@@ -325,12 +344,8 @@ def live_other_owner(path: str = _BACKEND_JSON_DEFAULT) -> "tuple[int, int] | No
         return None                       # corrupt file — safe to overwrite
     if pid is None or pid == os.getpid() or port is None:
         return None
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        pass                              # alive, owned by another user
-    except (OSError, ProcessLookupError):
-        return None                       # dead PID — safe to overwrite
+    if not _recorded_owner_alive(existing):
+        return None                       # its owner is gone — safe to overwrite
     return (int(pid), int(port)) if _is_port_listening("127.0.0.1", port) else None
 
 
@@ -392,6 +407,7 @@ def write_backend_json(
 
             data = {
                 "pid": os.getpid(),
+                "owner": owner_id.token(),   # pid and start time: dies with this process
                 "port": port,
                 "mode": mode,
                 "boot_id": _boot_id,
@@ -500,14 +516,9 @@ def read_backend_json(path: str = _BACKEND_JSON_DEFAULT) -> dict | None:
                 except (ValueError, OSError):
                     return None
 
-                # Stale PID check: is the recorded process still alive?
-                pid = data.get("pid")
-                if pid is None:
-                    return None
-                try:
-                    os.kill(pid, 0)  # signal 0 = existence check
-                except (OSError, ProcessLookupError):
-                    return None  # process is dead → stale file
+                # Stale check: is the recorded owner still alive (not just its pid)?
+                if data.get("pid") is None or not _recorded_owner_alive(data):
+                    return None  # its owner is gone → stale file
 
                 return data
             finally:
@@ -516,10 +527,8 @@ def read_backend_json(path: str = _BACKEND_JSON_DEFAULT) -> dict | None:
         # Lock file inaccessible — fall back to lockless read
         try:
             data = _json.loads(p.read_text())
-            pid = data.get("pid")
-            if pid is None:
+            if data.get("pid") is None or not _recorded_owner_alive(data):
                 return None
-            os.kill(pid, 0)
             return data
         except Exception:
             return None
@@ -1025,6 +1034,25 @@ def _prewarm_recall_body() -> None:
         logger.debug("recall pre-warm failed (non-critical)", exc_info=True)
 
 
+
+async def _end_child_groups() -> None:
+    """The teardown's step for the child groups this backend started (core/process_group):
+    end every one still registered, then remove the ledger. When ending them failed the ledger
+    is kept: it is the record the next start sweeps them from. A failure is logged and the
+    teardown goes on (backend.json is removed after this)."""
+    try:
+        left = await asyncio.to_thread(process_group.end_all)
+        if left:
+            logger.info("Ended %d child process group(s) at shutdown", left)
+    except Exception as exc:  # noqa: BLE001 — the rest of the teardown still runs
+        logger.warning("Ending child process groups failed (the next start sweeps them): %s",
+                       exc)
+        return
+    try:
+        process_group.disable_ledger()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Removing the process-group ledger failed: %s", exc)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler."""
@@ -1426,16 +1454,6 @@ async def lifespan(app: FastAPI):
         except Exception as exc:  # pragma: no cover - non-fatal startup guard
             logger.warning("hive_boot.close_open_turns failed (non-fatal): %s", exc)
 
-    # Root-1 SSOT: reopen any pending messages left in the 'claimed' phase by a
-    # crash (claimed_at set, sent=0) so they re-drain on the next IDLE instead of
-    # being stuck forever. Idempotent, DB-only, non-fatal — never blocks startup.
-    try:
-        from core.session_pending import reopen_dangling_claims
-        reopened = await reopen_dangling_claims()
-        if reopened:
-            logger.info("Reopened %d dangling pending-message claim(s)", reopened)
-    except Exception as exc:  # pragma: no cover - non-fatal startup guard
-        logger.warning("reopen_dangling_claims failed (non-fatal): %s", exc)
     # ─────────────────────────────────────────────────────────────────
 
     t_agent = time.monotonic()
@@ -1450,6 +1468,22 @@ async def lifespan(app: FastAPI):
         logger.info("Settings router configured with AppConfigManager")
     else:
         logger.debug("Settings router already configured (skipping overwrite)")
+
+    # Child process groups (core/process_group): a SwarmAI that stopped without ending its
+    # own (a crash, a SIGKILL) left them in its ledger, and they end now; from here on this
+    # backend records its own under its pid and start time, so the next start can do the
+    # same for it. A group whose owner is still alive (a second backend) is never touched.
+    # Only a registered launcher keeps a ledger (a script or test importing the app does not).
+    if os.environ.get("SWARMAI_MODE"):
+        try:
+            _pg_dir = get_app_data_dir() / "state" / "process-groups"
+            process_group.enable_ledger(_pg_dir)
+            _pg_ended = await asyncio.to_thread(process_group.sweep_ledgers, _pg_dir)
+            if _pg_ended:
+                logger.warning("Ended %d process group(s) a stopped SwarmAI left running",
+                               _pg_ended)
+        except Exception as exc:  # pragma: no cover - non-fatal startup guard
+            logger.warning("process-group ledger not started (non-fatal): %s", exc)
 
     # Kill ALL leftover claude CLI processes from previous instance.
     # At startup, no claude processes should be running — any that exist are
@@ -1487,13 +1521,26 @@ async def lifespan(app: FastAPI):
     backend_port = _detect_backend_port()
     backend_mode = _detect_run_mode()
     _bjson_written = write_backend_json(port=backend_port, mode=backend_mode)
+    # Root-1 SSOT: reopen the pending messages a stopped backend left in the 'claimed'
+    # phase (claimed_at set, sent=0, its owner gone) so they re-drain on the next IDLE
+    # instead of being stuck forever; a claim whose owner still runs is kept. A claim from
+    # before owners were recorded is reopened only by the backend that owns backend.json.
+    # Idempotent, DB-only, non-fatal — never blocks startup.
+    try:
+        from core.session_pending import reopen_dangling_claims
+        reopened = await reopen_dangling_claims(legacy=bool(_bjson_written))
+        if reopened:
+            logger.info("Reopened %d dangling pending-message claim(s)", reopened)
+    except Exception as exc:  # pragma: no cover - non-fatal startup guard
+        logger.warning("reopen_dangling_claims failed (non-fatal): %s", exc)
     # Desktop CLI sessions reach the Bedrock thinking gateway on this port.
     from core.bedrock_thinking_gateway import set_listen_port as _set_gw_port
     _set_gw_port(backend_port)
     if _bjson_written:
         logger.info("backend.json written (port=%d, mode=%s)", backend_port, backend_mode)
-        # Hive rows a stopped SwarmAI left claimed ('updating', 'restarting', 'deleting' by
-        # another boot): released now, before anything looks at them (hive/claims). Owner
+        # Hive rows a stopped SwarmAI left claimed by another boot (the job statuses
+        # 'updating', 'restarting', 'deleting' and the lifecycle steps in claims.TRANSIENT):
+        # released now, before anything looks at them (hive/claims). Owner
         # only: a second backend on this data dir must not release the owner's live claims.
         from database import db as _claims_db
         from hive import claims as _hive_claims
@@ -1989,6 +2036,8 @@ async def lifespan(app: FastAPI):
         model_access_warmer.stop()
         await session_registry.disconnect_all()
         logger.info("All sessions disconnected")
+        # every child group this backend started and nothing else ended (core/process_group)
+        await _end_child_groups()
         remove_backend_json(startup_mode=backend_mode)
         logger.info("backend.json removed (mode=%s)", backend_mode)
 

@@ -30,7 +30,7 @@ import sys
 
 
 def _git(repo: str, *args: str) -> str:
-    p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
+    p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,  # lifetime: a short local git command; starts no long-lived children
                        env=None)
     if p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {(p.stderr or p.stdout).strip()[:300]}")
@@ -38,14 +38,14 @@ def _git(repo: str, *args: str) -> str:
 
 
 def _blob(repo: str, rev: str, path: str) -> "str | None":
-    p = subprocess.run(["git", "-C", repo, "rev-parse", "-q", "--verify", f"{rev}:{path}"],
+    p = subprocess.run(["git", "-C", repo, "rev-parse", "-q", "--verify", f"{rev}:{path}"],  # lifetime: a short local git command; starts no long-lived children
                        capture_output=True, text=True)
     return p.stdout.strip() if p.returncode == 0 else None
 
 
 def branch_start(repo: str, branch: str) -> "str | None":
     """The commit the branch was created from: its reflog's oldest entry."""
-    p = subprocess.run(["git", "-C", repo, "reflog", "show", "--format=%H",
+    p = subprocess.run(["git", "-C", repo, "reflog", "show", "--format=%H",  # lifetime: a short local git command; starts no long-lived children
                         f"refs/heads/{branch}", "--"], capture_output=True, text=True)
     shas = p.stdout.split() if p.returncode == 0 else []
     return shas[-1] if shas else None

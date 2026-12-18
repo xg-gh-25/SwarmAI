@@ -320,7 +320,7 @@ def test_lifespan_closes_turns_before_claims_and_bridge():
     indent = gate - src.rindex("\n", 0, gate) - 1
     body = src[gate:call].splitlines()[1:]
     assert all(len(l) - len(l.lstrip()) > indent for l in body if l.strip())
-    assert call < src.index("await reopen_dangling_claims()")
+    assert call < src.index("await reopen_dangling_claims(")
     assert call < src.index("asyncio.create_task(run_bridge_loop()")
     assert src.index("from core import hive_boot") < src.index("async def lifespan")
 

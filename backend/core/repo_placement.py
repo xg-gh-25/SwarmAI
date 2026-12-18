@@ -201,7 +201,7 @@ def _git_takes_branch(name: str) -> bool:
     repository; the name must come back unchanged (no ``@{-1}`` expansion)."""
     import subprocess
     try:
-        out = subprocess.run(["git", "check-ref-format", "--branch", name], cwd="/",
+        out = subprocess.run(["git", "check-ref-format", "--branch", name], cwd="/",  # lifetime: a short local git command; starts no long-lived children
                              capture_output=True, text=True, timeout=10,
                              stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.TimeoutExpired):     # timeout: a hang-guard only

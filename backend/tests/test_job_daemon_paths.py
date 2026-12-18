@@ -83,7 +83,7 @@ class TestScriptTimeoutDiagnostics:
             "true", 7, output=b"phase stdout line\n",
             stderr=b"[code_intel_reindex] p: parse_repo 3.0s\nThread 0x1 (most recent call first):\n",
         )
-        with patch("jobs.executor.subprocess.run", side_effect=exc):
+        with patch("jobs.executor.process_group.run", side_effect=exc):
             result = _handle_script(_timeout_job(), SchedulerState(jobs={}))
         assert result.status == "failed"
         assert result.summary.startswith("Script timed out after 7s")
@@ -102,7 +102,7 @@ class TestScriptTimeoutDiagnostics:
         from jobs.models import SchedulerState
 
         exc = subprocess.TimeoutExpired("true", 7, output=None, stderr=None)
-        with patch("jobs.executor.subprocess.run", side_effect=exc):
+        with patch("jobs.executor.process_group.run", side_effect=exc):
             result = _handle_script(_timeout_job(), SchedulerState(jobs={}))
         assert result.error == "timeout"
         assert result.summary == "Script timed out after 7s"
@@ -114,7 +114,7 @@ class TestScriptTimeoutDiagnostics:
 
         big = ("x" * 10_000 + "TAIL_MARKER").encode()
         exc = subprocess.TimeoutExpired("true", 7, output=None, stderr=big)
-        with patch("jobs.executor.subprocess.run", side_effect=exc):
+        with patch("jobs.executor.process_group.run", side_effect=exc):
             result = _handle_script(_timeout_job(), SchedulerState(jobs={}))
         assert result.summary.endswith("TAIL_MARKER")
         assert len(result.summary) < 3200  # header + 3000-char tail
@@ -137,7 +137,7 @@ class TestScriptTimeoutDiagnostics:
             seen.update(kwargs)
             return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
-        with patch("jobs.executor.subprocess.run", side_effect=fake_run):
+        with patch("jobs.executor.process_group.run", side_effect=fake_run):
             result = _handle_script(_timeout_job(timeout_s=42), SchedulerState(jobs={}))
         assert result.status == "success"
         assert seen["env"]["SWARM_JOB_TIMEOUT_S"] == "42"

@@ -327,7 +327,7 @@ class SelfLoopsHealthEngine:
             # GIT_TERMINAL_PROMPT=0 prevents credential prompts from blocking
             # (e.g., push --dry-run with expired HTTPS token)
             env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-            result = subprocess.run(
+            result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                 cmd, cwd=str(cwd), capture_output=True, text=True,
                 timeout=CHECK_TIMEOUT, env=env,
             )

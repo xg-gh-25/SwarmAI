@@ -22,6 +22,8 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 # Lazy import yaml to avoid hard dependency at module level
@@ -58,7 +60,7 @@ def _npm_global_packages(npm_bin: str) -> "Optional[frozenset[str]]":
     if npm_bin in _npm_global_cache:
         return _npm_global_cache[npm_bin]
     try:
-        result = subprocess.run(
+        result = process_group.run(
             [npm_bin, "list", "-g", "--depth=0", "--json"],
             capture_output=True, text=True, timeout=15,
         )
@@ -180,7 +182,7 @@ class ManifestLoader:
         logger.info("Installing npm deps for skill %s: %s", manifest.name, missing)
         installed_pkgs = []
         try:
-            result = subprocess.run(
+            result = process_group.run(
                 [npm_bin, "install", "-g", *missing],
                 capture_output=True, text=True, timeout=120,
             )

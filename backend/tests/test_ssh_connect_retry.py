@@ -38,6 +38,7 @@ class Ssh:
 
         class Proc:
             returncode = None
+            pid = 2_147_483_646   # no such process: a group kill of it finds nothing
 
             async def communicate(self, data=b""):
                 outer.stdin.append(data)
@@ -220,12 +221,16 @@ def test_a_tunnel_that_drops_in_its_handshake_is_started_again(tunnel, monkeypat
     started = _starts(monkeypatch, (BANNER.decode(), 255), ("", None))
     assert asyncio.run(t.ensure("m1", "box.example.com", 28411, 18321, wait_s=1)) == "http://127.0.0.1:28411"
     assert len(started) == 2 and tunnel == [t.CONNECT_RETRY_S]
-    # one that drops at every start fails after the last, with ssh's last line
+    # one that drops at every start fails after the last, with ssh's last line; each ssh
+    # that ended while connecting is released (what it left in its group ends with it)
     t._LIVE.clear()
+    released: list = []
+    monkeypatch.setattr(t.process_group, "release", lambda p: released.append(p))
     started = _starts(monkeypatch, *[(BANNER.decode(), 255)] * 4)
     with pytest.raises(t.TunnelError, match="UNKNOWN port 65535 timed out"):
         asyncio.run(t.ensure("m1", "box.example.com", 28411, 18321, wait_s=1))
     assert len(started) == t.CONNECT_TRIES
+    assert released == started
     # one refused for another reason is not started again
     t._LIVE.clear()
     started = _starts(monkeypatch, ("gawan@box: Permission denied (publickey).\n", 255), ("", None))

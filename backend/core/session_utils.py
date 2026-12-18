@@ -9,7 +9,7 @@ Public symbols:
 - ``_is_retriable_error``                — Classify transient SDK errors for auto-retry.
 - ``_sanitize_sdk_error``                — Map raw SDK errors to user-friendly messages.
 - ``_build_error_event``                 — Build a sanitized SSE error event dict.
-- ``read_owner_pid``                     — Read SWARMAI_OWNER_PID from a process's environment.
+- ``read_owner``                         — The owner a process's environment names (core/owner_id token).
 - ``is_session_not_found_error``         — Detect stale --resume session ID failures.
 - ``detect_tool_call_leak`` / ``strip_tool_call_leak`` / ``find_stream_leak_onset``
                                          — Tool-call-as-text leak detect / remove / live-stream onset.
@@ -952,20 +952,33 @@ def _build_error_event(
 # Process ownership — single source of truth for SWARMAI_OWNER_PID reads
 # ---------------------------------------------------------------------------
 
-def read_owner_pid(pid: int) -> int | None:
-    """Read SWARMAI_OWNER_PID from a process's environment.
+def read_owner(pid: int) -> str | None:
+    """The owner of a process, as a core/owner_id token: ``SWARMAI_OWNER`` from its
+    environment (pid and start time of the backend that started it), or, for a child of a
+    backend from before that tag, ``"<SWARMAI_OWNER_PID>:"`` (its pid alone). None when the
+    process carries neither or its environment cannot be read (the callers never kill on it).
 
-    Reads it through psutil first (every platform). When psutil cannot read it,
-    falls back to ``ps eww -o command= -p <pid>`` on macOS and to
-    ``/proc/<pid>/environ`` on Linux; Windows has neither, so there the answer is
-    None (unreadable: the callers never kill on it).
-
-    Returns the owner PID as int, or None if not found.
-
-    This is the single source of truth — used by both
-    ``lifecycle_manager._is_owned_orphan()`` and
-    ``session_registry.kill_all_claude_processes()``.
+    This is the single source of truth — used by ``lifecycle_manager._is_owned_orphan()``,
+    ``session_registry.kill_all_claude_processes()`` and the session health probe.
     """
+    tag = _read_owner_tags(pid) or {}
+    owner_pid = tag.get("SWARMAI_OWNER_PID")
+    token = tag.get("SWARMAI_OWNER")
+    if not owner_pid or not owner_pid.isdigit():
+        return None
+    from core import owner_id
+    t_pid, _ = owner_id.parse(token)
+    if t_pid is not None and str(t_pid) == owner_pid:
+        return token
+    return f"{owner_pid}:"
+
+
+_OWNER_TAGS = ("SWARMAI_OWNER_PID", "SWARMAI_OWNER")
+
+
+def _read_owner_tags(pid: int) -> "dict[str, str] | None":
+    """The ownership tags (``_OWNER_TAGS``) in process *pid*'s environment, or None when it
+    cannot be read (psutil, then ``ps eww`` on macOS or ``/proc/<pid>/environ`` on Linux)."""
     # psutil reads the environment with sysctl (no fork, ~0.2 ms). The `ps eww`
     # below forks this large process once per pid: the orphan reaper, which asks
     # for every pgrep match, ran past its 30s budget 11 times on 2026-10-21 and
@@ -974,8 +987,7 @@ def read_owner_pid(pid: int) -> int | None:
     try:
         import psutil
         env = psutil.Process(pid).environ()
-        val = env.get("SWARMAI_OWNER_PID")
-        return int(val) if val and val.isdigit() else None
+        return {k: env[k] for k in _OWNER_TAGS if env.get(k)}
     except (ImportError, OSError, ValueError):
         pass  # fall through to ps / procfs
     except Exception as exc:  # noqa: BLE001 — psutil.AccessDenied / NoSuchProcess / ZombieProcess
@@ -985,15 +997,18 @@ def read_owner_pid(pid: int) -> int | None:
         return None     # psutil is the only reader there: no ps, no /proc
     if platform.system() == "Darwin":
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # lifetime: a short system query; starts no children
                 ["ps", "eww", "-o", "command=", "-p", str(pid)],
                 capture_output=True, text=True, timeout=5,
             )
             if result.returncode != 0:
                 return None
-            match = re.search(r"SWARMAI_OWNER_PID=(\d+)", result.stdout)
-            if match:
-                return int(match.group(1))
+            found = {}
+            for name in _OWNER_TAGS:
+                match = re.search(rf"(?:^|\s){name}=(\S+)", result.stdout)
+                if match:
+                    found[name] = match.group(1)
+            return found
         except (subprocess.TimeoutExpired, OSError):
             pass
     else:
@@ -1001,9 +1016,12 @@ def read_owner_pid(pid: int) -> int | None:
             environ_path = Path(f"/proc/{pid}/environ")
             if environ_path.exists():
                 content = environ_path.read_bytes()
+                found = {}
                 for entry in content.split(b"\x00"):
-                    if entry.startswith(b"SWARMAI_OWNER_PID="):
-                        return int(entry.split(b"=", 1)[1])
+                    name, sep, value = entry.partition(b"=")
+                    if sep and name.decode("ascii", "replace") in _OWNER_TAGS:
+                        found[name.decode()] = value.decode("utf-8", "replace")
+                return found
         except (OSError, ValueError):
             pass
 

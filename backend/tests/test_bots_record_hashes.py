@@ -241,7 +241,7 @@ async def test_schema_v31_creates_the_table(tmp_path):
         await SQLiteDatabase(db_path=str(path)).initialize()
         await close_all_pools()
         conn = sqlite3.connect(path)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION == 32
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION
         cols = [r[1] for r in conn.execute("PRAGMA table_info(bot_record_hashes)")]
         assert cols == ["bot_id", "kind", "version", "sha256", "at"]
         conn.close()

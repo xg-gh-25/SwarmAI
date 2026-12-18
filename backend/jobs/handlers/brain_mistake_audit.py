@@ -352,7 +352,7 @@ def _committed_text(path: str, day: str) -> Optional[str]:
     exist yet; None when it is not in git (no history to read)."""
     def git(*args: str, cwd: str) -> subprocess.CompletedProcess:
         # a hang guard only: these are local reads that finish in milliseconds
-        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=60)
+        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=60)  # lifetime: a short local git command; starts no long-lived children
     try:
         real = os.path.realpath(path)
         top = git("rev-parse", "--show-toplevel", cwd=os.path.dirname(real))

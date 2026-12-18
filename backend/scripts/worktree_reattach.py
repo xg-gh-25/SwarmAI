@@ -36,12 +36,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+from core import process_group
+
 LOCK_REASON = ("agent session scratch; re-attached after a prune (AGENTS.md: lock your "
                "worktree, never prune). Unlock before remove.")
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+    return process_group.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
                           timeout=120, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
 
 

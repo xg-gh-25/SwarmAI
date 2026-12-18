@@ -207,14 +207,14 @@ def tool(name):
 
 
 def run_ff(args):
-    r = subprocess.run([tool("ffmpeg"), "-y", "-hide_banner", "-nostats", *args], capture_output=True, text=True)
+    r = subprocess.run([tool("ffmpeg"), "-y", "-hide_banner", "-nostats", *args], capture_output=True, text=True)  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
     if r.returncode != 0:
         raise MixError(f"ffmpeg failed: {r.stderr[-1200:]}")
     return r.stderr
 
 
 def probe_seconds(path):
-    r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+    r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                        capture_output=True, text=True)
     try:
         return float(r.stdout.strip())

@@ -40,6 +40,13 @@ def refresh_context_files(workspace_path: str) -> list[dict]:
     return context_template_drift.pending_drifts(context_dir)
 
 
+def clear_abandoned_git_lock(workspace_path: str) -> bool:
+    """The backend's start: remove the workspace's ``.git/index.lock`` only when no git holds
+    it (core/git_index_lock; the person's own git may be running in the workspace while the
+    backend starts). True when removed."""
+    from core import git_index_lock
+    return git_index_lock.release_abandoned(workspace_path) is not None
+
 class InitializationManager:
     """Manages application initialization state and flow.
     
@@ -263,21 +270,10 @@ class InitializationManager:
 
         workspace_path = str(get_swarmws())
 
-        # Step 0: Clean stale git index.lock from previous crash/restart.
-        # Safe at startup because no git operations from our app can be
-        # in-flight when the backend is just booting.
-        # OFF-LOOP (run_a1f4c2d8): probe + unlink in ONE hop — checking existence and
-        # then deleting are one logical operation, and splitting them would widen the
-        # window where another process recreates the lock between the two.
-        def _clear_stale_git_lock() -> bool:
-            lock_file = Path(workspace_path) / ".git" / "index.lock"
-            if not lock_file.exists():
-                return False
-            lock_file.unlink()
-            return True
-
+        # Step 0: Clean a git index.lock a previous crash/restart left (only when no git
+        # holds it: clear_abandoned_git_lock). OFF-LOOP: probe + unlink in ONE hop.
         try:
-            if await executors.run_in("subprocess", _clear_stale_git_lock):
+            if await executors.run_in("subprocess", clear_abandoned_git_lock, workspace_path):
                 logger.warning(
                     "Removed stale .git/index.lock from %s (left by previous crash)",
                     workspace_path,

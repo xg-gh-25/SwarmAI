@@ -82,6 +82,10 @@ jobs:
       - name: Lint (value, problem) loaders — the problem value is never dropped
         run: python scripts/lint_problem_values.py
 
+      - name: Lint process lifetimes — every spawn goes through core.process_group or says why not
+        working-directory: ./backend
+        run: python scripts/lint_process_lifetime.py
+
       - name: Run BVT tests
         # Blocking gate. scripts/run_bvt.sh reads tests/bvt_manifest.txt (a listed file
         # that does not exist fails the run) and runs pytest with --timeout as a hang-guard

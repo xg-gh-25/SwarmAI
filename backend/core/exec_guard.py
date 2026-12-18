@@ -95,7 +95,7 @@ def _global_opts(tokens: list[str]) -> list[str]:
 
 def _toplevel(global_opts: list[str], cwd: str) -> Optional[str]:
     try:
-        cp = subprocess.run(["git", *global_opts, "rev-parse", "--show-toplevel"], cwd=cwd,
+        cp = subprocess.run(["git", *global_opts, "rev-parse", "--show-toplevel"], cwd=cwd,  # lifetime: a short local git command; starts no long-lived children
                             capture_output=True, text=True, timeout=_GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -109,7 +109,7 @@ def _alias(tokens: list[str], sub: str, cwd: str) -> str:
     ``_Unreadable`` when git could not be asked (the shim sends a call here because it may
     be an alias: an unanswered question is not "no alias")."""
     try:
-        cp = subprocess.run(["git", *_global_opts(tokens), "config", "--get", f"alias.{sub}"],
+        cp = subprocess.run(["git", *_global_opts(tokens), "config", "--get", f"alias.{sub}"],  # lifetime: a short local git command; starts no long-lived children
                             cwd=cwd, capture_output=True, text=True, timeout=_GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError) as exc:
         raise _Unreadable(f"SwarmAI could not read whether `{sub}` is an alias "

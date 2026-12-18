@@ -47,6 +47,8 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 #: the one hang guard: how long ``ensure`` waits for a new tunnel's forward to answer
@@ -289,11 +291,9 @@ def stop(location_id: str) -> None:
     _PREV_ERROR.pop(str(location_id), None)
     got = _LIVE.pop(str(location_id), None)
     if got is not None and got[0].poll() is None:
-        got[0].terminate()
-        try:
-            got[0].wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            got[0].kill()
+        process_group.kill_group(got[0], grace=3)   # ssh and a ProxyCommand it started
+    elif got is not None:
+        process_group.release(got[0])               # exited: a ProxyCommand it left
     try:
         _pid_path(location_id).unlink(missing_ok=True)
     except TunnelError:
@@ -322,8 +322,10 @@ def _start(location_id: str, cmd: list[str], local_port: int) -> subprocess.Pope
                           "free it, or change this machine's local port")
     log = open(_log_path(location_id), "w", encoding="utf-8")  # noqa: SIM115 — the child keeps it
     try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log,  # noqa: S603 — a fixed argument list
-                                close_fds=True)
+        # its own process group (core/process_group): stop() and the daemon's shutdown end
+        # it with a ProxyCommand the person's ssh config may start
+        proc = process_group.spawn(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log,  # noqa: S603 — a fixed argument list
+                                   close_fds=True)
     finally:
         log.close()
     _pid_path(location_id).write_text(json.dumps({"pid": proc.pid, "cmd": cmd, "port": local_port,
@@ -390,6 +392,8 @@ async def _ensure(location_id: str, host: str, local_port: int, remote_port: int
                                   + (f": {why}" if why else ""))
             why = _last_line(location_id) or f"ssh exited with code {proc.returncode}"
             _LIVE.pop(str(location_id), None)
+            # ended while connecting: what it left in its group (a ProxyCommand) ends with it
+            await asyncio.to_thread(process_group.release, proc)
             if start < CONNECT_TRIES and connect_failed(proc.returncode, _log_text(location_id)):
                 logger.info("ssh_tunnel: the tunnel to %s dropped while connecting (%s): starting it again",
                             host, why[:160])

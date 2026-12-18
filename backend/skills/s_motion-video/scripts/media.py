@@ -90,7 +90,8 @@ def tools(install=True):
     argv, cwd = cmd
     argv = argv + ["--json"] + ([] if install else ["--no-install"])
     try:
-        r = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=None, text=True, timeout=RESOLVE_TIMEOUT_S)
+        from core import process_group   # SwarmAI's py carries it
+        r = process_group.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=None, text=True, timeout=RESOLVE_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise MediaToolsError(f"SwarmAI's media tools resolver did not answer: {_one_line(e)}") from None
     try:

@@ -46,10 +46,11 @@ person's own git config (their credential helper, their ssh command), as their o
 from __future__ import annotations
 
 import os
-import signal
 import subprocess
 from pathlib import Path
 from typing import Optional
+
+from core import process_group
 
 #: a guard against a fetch that hangs (a network that never answers); slow is normal, so
 #: a fetch that runs out of it only means the work starts from HEAD
@@ -74,28 +75,20 @@ def _env(extra: Optional[dict] = None) -> dict:
 def _git(repo: "str | Path", *args: str, timeout: float = LOCAL_TIMEOUT_S,
          env: Optional[dict] = None) -> "tuple[int, str]":
     """(exit code, stdout) of a list-form git in *repo* with hooks off; (-1, "") when it
-    could not run or did not end within *timeout* (its process group is killed)."""
+    could not run or did not end within *timeout*. It runs in its own process group
+    (core/process_group): the timeout, an exception here and the daemon's shutdown end it
+    with the ssh or remote helper a fetch starts."""
     try:
-        proc = subprocess.Popen(["git", "-C", str(repo), "-c", "core.hooksPath=" + os.devnull,
-                                 "-c", "core.fsmonitor=false", *args],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env=_env(env),
-                                start_new_session=True)
+        done = process_group.run(["git", "-C", str(repo), "-c", "core.hooksPath=" + os.devnull,
+                                  "-c", "core.fsmonitor=false", *args],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, env=_env(env),
+                                 timeout=timeout, grace=0)
     except OSError:
         return -1, ""
-    try:
-        out, _err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            proc.kill()
-        try:
-            proc.communicate(timeout=10)
-        except (subprocess.TimeoutExpired, OSError):
-            pass
         return -1, ""
-    return proc.returncode, (out or "").strip()
+    return done.returncode, (done.stdout or "").strip()
 
 
 def _ok(repo: "str | Path", *args: str) -> bool:

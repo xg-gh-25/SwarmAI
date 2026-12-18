@@ -1715,11 +1715,13 @@ class TestH1AtomicStopStart:
         db = Path(tempfile.mkdtemp()) / "h.db"
         async with aiosqlite.connect(db) as c:
             await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, ec2_instance_id TEXT, "
-                            "error_message TEXT, updated_at TEXT)")
+                            "error_message TEXT, updated_at TEXT, claim_boot TEXT)")
             await c.execute("INSERT INTO hive_instances VALUES "
-                            "('stopped', 'stopped', 'i-1', NULL, ''), ('err', 'error', 'i-2', 'Start failed', ''), "
-                            "('err-no-ec2', 'error', NULL, 'x', ''), ('run', 'running', 'i-3', NULL, ''), "
-                            "('busy', 'starting', 'i-4', NULL, '')")
+                            "('stopped', 'stopped', 'i-1', NULL, '', NULL), "
+                            "('err', 'error', 'i-2', 'Start failed', '', NULL), "
+                            "('err-no-ec2', 'error', NULL, 'x', '', NULL), "
+                            "('run', 'running', 'i-3', NULL, '', NULL), "
+                            "('busy', 'starting', 'i-4', NULL, '', NULL)")
             await c.commit()
         p = HiveProvisioner(db)
         with patch.object(p, "_get_instance", new_callable=AsyncMock, side_effect=ValueError("stop here")):

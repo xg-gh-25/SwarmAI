@@ -150,7 +150,7 @@ class RedliningValidator:
                 modified_file.write_text(modified_text, encoding="utf-8")
 
                 # Try character-level diff first for precise differences
-                result = subprocess.run(
+                result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                     [
                         "git",
                         "diff",
@@ -182,7 +182,7 @@ class RedliningValidator:
                         return "\n".join(content_lines)
 
                 # Fallback to word-level diff if character-level is too verbose
-                result = subprocess.run(
+                result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                     [
                         "git",
                         "diff",

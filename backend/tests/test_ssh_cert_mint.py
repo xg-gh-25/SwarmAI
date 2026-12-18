@@ -94,6 +94,7 @@ def test_run_passes_the_agent_socket_to_ssh(monkeypatch):
 
     class _Proc:
         returncode = 0
+        pid = 2_147_483_646   # no such process: a group kill of it finds nothing
 
         async def communicate(self, data):
             return (sp.BEGUN + "\n").encode(), b""

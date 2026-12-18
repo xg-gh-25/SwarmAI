@@ -21,7 +21,7 @@ INSTANCES = """CREATE TABLE hive_instances (id TEXT PRIMARY KEY, name TEXT NOT N
   status TEXT NOT NULL DEFAULT 'pending', version TEXT, error_message TEXT, seed_data TEXT,
   shared_content TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, custom_ami_id TEXT,
   origin_secret TEXT, carrier TEXT NOT NULL DEFAULT 'ec2', runtime_arn TEXT, idle_stop_minutes INTEGER, carrier_config TEXT,
-  active_at TEXT, claim_boot TEXT)"""
+  active_at TEXT, claim_boot TEXT, claim_owner TEXT)"""
 
 ACCOUNT = "123456789012"
 BUCKET = "swarmai-hive-9012-us-east-1"

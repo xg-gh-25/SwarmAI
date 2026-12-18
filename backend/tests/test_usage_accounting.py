@@ -283,7 +283,7 @@ def test_a_failed_agent_job_still_records_what_it_spent(monkeypatch):
         monkeypatch.setattr(executor, name, value)
     out = {"is_error": True, "total_cost_usd": 0.9,
            "modelUsage": {**mu("opus", 10, 100, 1000, 0, 0.8), **mu("haiku", 50, 5, 0, 0, 0.1)}}
-    monkeypatch.setattr(executor.subprocess, "run",
+    monkeypatch.setattr(executor.process_group, "run",
                         lambda *a, **k: SimpleNamespace(returncode=1, stdout=_json.dumps(out), stderr="boom"))
     job = Job(id="j1", name="j", type=list(JobType)[0], schedule="0 0 * * *", config={"prompt": "do it"})
     res = executor._handle_agent_task(job, SchedulerState())

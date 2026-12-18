@@ -145,6 +145,7 @@ def _provisioner_error(monkeypatch, out: bytes, err: str) -> str:
 
     class Proc:
         returncode = None
+        pid = 2_147_483_646   # no such process: a group kill of it finds nothing
 
         async def communicate(self, data=b""):
             self.returncode = 255

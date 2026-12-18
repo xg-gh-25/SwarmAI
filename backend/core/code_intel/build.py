@@ -246,7 +246,7 @@ def head_of(repo_root: str | Path) -> str | None:
     import subprocess
     try:
         from core.code_intel.local_roots import GIT_SAFE
-        out = subprocess.run(["git", *GIT_SAFE, "-C", str(repo_root), "rev-parse", "HEAD"],
+        out = subprocess.run(["git", *GIT_SAFE, "-C", str(repo_root), "rev-parse", "HEAD"],  # lifetime: a short local git command; starts no long-lived children
                              capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -446,7 +446,7 @@ def spawn_child(args: list[str]):
     log_dir = get_app_data_dir() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     with open(log_dir / "code_intel_build.log", "ab") as log:
-        return subprocess.Popen(py_command(*args), stdin=subprocess.DEVNULL, stdout=log,
+        return subprocess.Popen(py_command(*args), stdin=subprocess.DEVNULL, stdout=log,  # lifetime: outlives its caller on purpose: a detached code-graph child; the next daemon's orphan reaper ends one whose owner is gone (DETACHED_CHILD_PATTERN)
                                 stderr=log, start_new_session=True)
 
 
@@ -470,7 +470,7 @@ def _head(root: Path) -> str | None:
     import subprocess
     from .local_roots import GIT_SAFE
     try:
-        out = subprocess.run(["git", *GIT_SAFE, "-C", str(root), "rev-parse", "HEAD"],
+        out = subprocess.run(["git", *GIT_SAFE, "-C", str(root), "rev-parse", "HEAD"],  # lifetime: a short local git command; starts no long-lived children
                              capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None

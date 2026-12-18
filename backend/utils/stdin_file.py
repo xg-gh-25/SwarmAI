@@ -31,4 +31,4 @@ def run_with_stdin_file(cmd: Sequence[str], data: Union[bytes, str],
     with tempfile.TemporaryFile() as fh:
         fh.write(raw)
         fh.seek(0)
-        return subprocess.run(list(cmd), stdin=fh, **kwargs)
+        return subprocess.run(list(cmd), stdin=fh, **kwargs)  # lifetime: every caller runs a short local git read (check-ignore, cat-file) with a timeout

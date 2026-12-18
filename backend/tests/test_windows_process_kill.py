@@ -379,42 +379,18 @@ def test_owner_tag_unreadable_on_windows_reads_no_host_fallback(windows, monkeyp
     monkeypatch.setattr("core.session_utils.platform.system", lambda: "Darwin")
     monkeypatch.setattr("core.session_utils.subprocess.run", no_fallback)
     windows.deny_environ.add(CLI)
-    assert session_utils.read_owner_pid(CLI) is None
+    assert session_utils.read_owner(CLI) is None
 
 
-# ── Children started in their own session (start_new_session=True) ─────────
-
-
-def test_kill_process_group_on_windows_kills_the_tree(windows):
-    process_compat.kill_process_group(CLI)
-    assert set(windows.killed) == {CLI, MCP_A, MCP_B, GRANDCHILD}
-    assert windows.killed[-1] == CLI
-    with pytest.raises(ProcessLookupError):
-        process_compat.kill_process_group(CLI)
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch")
-def test_kill_process_group_on_posix_signals_the_group(monkeypatch):
-    calls = []
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: calls.append((pgid, sig)))
-    process_compat.kill_process_group(CLI)
-    assert calls == [(CLI, signal.SIGKILL)]
-
-
-def test_aws_check_kill_on_windows_kills_the_profile_programs_tree(windows):
-    from core import aws_detect
-    proc = MagicMock()
-    proc.pid = CLI
-    aws_detect._kill(proc)                       # no AttributeError
-    assert set(windows.killed) == {CLI, MCP_A, MCP_B, GRANDCHILD}
+# ── Children started in their own process group (core/process_group) ───────
 
 
 def test_new_session_children_are_never_killed_with_a_bare_killpg():
-    """A start_new_session child's group is killed through process_compat:
-    os.killpg does not exist on Windows."""
+    """A child started in its own group is ended through core/process_group, which takes
+    the Windows branch (taskkill /T): os.killpg does not exist on Windows."""
     root = Path(__file__).resolve().parents[1]
     offenders = []
-    for rel in ("core/aws_detect.py", "core/project_agent_session.py"):
+    for rel in ("core/aws_detect.py", "core/project_agent_session.py", "core/ci_reader.py"):
         tree = ast.parse((root / rel).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)

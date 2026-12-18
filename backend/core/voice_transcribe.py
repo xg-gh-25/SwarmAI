@@ -18,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from core import process_group
 from core import media_tools, stt_engines
 
 logger = logging.getLogger(__name__)
@@ -87,11 +88,12 @@ async def convert_audio_to_pcm(audio_data: bytes) -> bytes:
         tmp_in_path = Path(tmp_in.name)
 
     tmp_out_path = tmp_in_path.with_suffix(".pcm")
-    proc = None
 
     try:
         try:
-            proc = await asyncio.create_subprocess_exec(
+            # its own process group (core/process_group): the timeout, a cancelled request
+            # and the daemon's shutdown end it
+            returncode, _, stderr = await process_group.run_async(
                 str(ffmpeg), "-y",
                 "-i", str(tmp_in_path),
                 "-f", "s16le",
@@ -99,23 +101,19 @@ async def convert_audio_to_pcm(audio_data: bytes) -> bytes:
                 "-ar", str(SAMPLE_RATE),
                 "-ac", str(CHANNELS),
                 str(tmp_out_path),
+                timeout=30, grace=0,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
         except FileNotFoundError:
             logger.warning("voice: ffmpeg not found at %s", ffmpeg)
             raise RuntimeError("ffmpeg not found (the backend log says where)")
-
-        try:
-            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
         except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
             raise RuntimeError("ffmpeg conversion timed out (>30s)")
 
-        if proc.returncode != 0:
+        if returncode != 0:
             err_msg = stderr.decode(errors="replace")[-500:]
-            raise RuntimeError(f"ffmpeg conversion failed (exit {proc.returncode}): {err_msg}")
+            raise RuntimeError(f"ffmpeg conversion failed (exit {returncode}): {err_msg}")
 
         pcm_data = tmp_out_path.read_bytes()
         if not pcm_data:
@@ -124,13 +122,6 @@ async def convert_audio_to_pcm(audio_data: bytes) -> bytes:
         return pcm_data
 
     finally:
-        # Always kill orphaned subprocess
-        if proc is not None and proc.returncode is None:
-            try:
-                proc.kill()
-                await proc.wait()
-            except Exception:
-                pass
         tmp_in_path.unlink(missing_ok=True)
         tmp_out_path.unlink(missing_ok=True)
 

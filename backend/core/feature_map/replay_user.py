@@ -390,7 +390,7 @@ class ReplayUser:
                 self.python, "-I", str(HELPER), mode, *args]
 
     def _helper(self, mode: str, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(self.command(mode, *args), capture_output=True, text=True,
+        return subprocess.run(self.command(mode, *args), capture_output=True, text=True,  # lifetime: a short helper call through sudo as the replay user; our signals cannot reach its processes, its own tag kill (kill) ends what it starts
                               timeout=_HELPER_TIMEOUT_S, env=_SUDO_ENV, stdin=subprocess.DEVNULL)
 
     def kill(self, tag: str, *, prefix: bool = False) -> None:
@@ -468,7 +468,7 @@ class ReplayUser:
         me = os.getuid()
         spec = f"u:{self.uid}:rwX,d:u:{self.uid}:rwX,d:u:{me}:rwX"
         try:
-            proc = subprocess.run(["setfacl", "-R", "-m", spec, str(folder)],
+            proc = subprocess.run(["setfacl", "-R", "-m", spec, str(folder)],  # lifetime: setfacl over one folder, bounded by it; starts no children
                                   capture_output=True, text=True, timeout=300)
         except (OSError, subprocess.SubprocessError) as exc:
             raise Unavailable(f"setfacl could not give {self.name} the sandbox: {exc}") from exc
@@ -500,7 +500,7 @@ def network_rule_loaded() -> bool:
     if systemctl is None:
         return False
     try:
-        proc = subprocess.run([systemctl, "is-active", "--quiet", NETWORK_RULE_UNIT], capture_output=True,
+        proc = subprocess.run([systemctl, "is-active", "--quiet", NETWORK_RULE_UNIT], capture_output=True,  # lifetime: a short system query; starts no children
                               timeout=_HELPER_TIMEOUT_S, env=_SUDO_ENV, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return False

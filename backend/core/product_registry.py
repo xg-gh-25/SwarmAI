@@ -835,7 +835,7 @@ class ProductRegistry:
             # appear in a POSIX path, so a header can never be confused with a filename —
             # a file literally named "COMMIT foo.pdf" would have poisoned a "COMMIT "-prefix
             # parse (Gate-2 Correctness F1). Verified live.
-            r = subprocess.run(
+            r = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                 [
                     "git", "log", f"--since={days}.days", "--diff-filter=ACMR",
                     "--name-only", "--pretty=format:%x00%cI",

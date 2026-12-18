@@ -141,6 +141,8 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 GIT_TIMEOUT_S = 120
@@ -177,7 +179,7 @@ def _git(cwd: Path, *args: str, check: bool = False,
          env: Optional[dict] = None) -> subprocess.CompletedProcess:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **(env or {})}
     try:
-        p = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
+        p = process_group.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
                            cwd=str(cwd), env=env, capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ReturnError(f"git could not run ({type(exc).__name__})") from None
@@ -419,10 +421,10 @@ def _patch_ids(repo: Path, *revs: str) -> dict[str, str]:
     ``git patch-id`` (no patch text is held here)."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
     try:
-        with subprocess.Popen(["git", *_SAFE, *_PATCH_LOG, *revs, "--"], cwd=str(repo), env=env,
+        with subprocess.Popen(["git", *_SAFE, *_PATCH_LOG, *revs, "--"], cwd=str(repo), env=env,  # lifetime: a short local git command; starts no long-lived children
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as log:
             try:
-                p = subprocess.run(["git", "patch-id", "--stable"], cwd=str(repo), env=env, stdin=log.stdout,
+                p = subprocess.run(["git", "patch-id", "--stable"], cwd=str(repo), env=env, stdin=log.stdout,  # lifetime: a short local git command; starts no long-lived children
                                    capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
             finally:
                 log.stdout.close()
@@ -707,7 +709,7 @@ def _recommit(repo: Path, commit: str, tree: str, parent: str) -> str:
             kept.append(line)
     obj = b"tree %s\nparent %s\n" % (tree.encode(), parent.encode()) + b"\n".join(kept) + b"\n\n" + msg
     try:
-        p = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=str(repo), input=obj,
+        p = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=str(repo), input=obj,  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ReturnError(f"git could not run ({type(exc).__name__})") from None
@@ -1508,7 +1510,7 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
         settings = landing_settings(str(repo), branch)
     except LandingError as e:
         raise ReturnError(str(e)) from None
-    c = subprocess.run(["git", *_SAFE, "commit-tree", tree, "-p", head, "-F", "-"], cwd=str(repo),
+    c = subprocess.run(["git", *_SAFE, "commit-tree", tree, "-p", head, "-F", "-"], cwd=str(repo),  # lifetime: a short local git command; starts no long-lived children
                        input=with_trailer(msg, settings["trailer"],
                                           (dispatch_trailer(dispatch_id),) if attribution else ()).encode(),
                        env={**os.environ, **_ident_env(settings["author"]), "LC_ALL": "C"},
@@ -1521,7 +1523,7 @@ def _land_locked(dispatch_id: str, key: str, tip: str, state: dict[str, Any], re
     from scripts import session_worktree as sw
     skey, turn = sw._attribution()
     stamp = f"swarm-land hive/{dispatch_id} session={skey} turn={turn} onto={head}"
-    m = subprocess.run(["git", *_SAFE, "-c", "core.logAllRefUpdates=always", "merge", "--ff-only", "-q", new],
+    m = subprocess.run(["git", *_SAFE, "-c", "core.logAllRefUpdates=always", "merge", "--ff-only", "-q", new],  # lifetime: a short local git command; starts no long-lived children
                        cwd=str(repo), env={**os.environ, "GIT_REFLOG_ACTION": stamp, "LC_ALL": "C"},
                        capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
     if m.returncode != 0:
@@ -1802,7 +1804,7 @@ def _patch_id(repo: Path, a: str, b: str) -> Optional[str]:
     if not diff.strip():
         return None
     try:
-        p = subprocess.run(["git", "patch-id", "--stable"], cwd=str(repo), input=diff,
+        p = subprocess.run(["git", "patch-id", "--stable"], cwd=str(repo), input=diff,  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ReturnError(f"git could not run ({type(exc).__name__})") from None

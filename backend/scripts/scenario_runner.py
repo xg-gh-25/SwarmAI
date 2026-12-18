@@ -38,6 +38,8 @@ from jobs.executor import (
     SWARMWS,
 )
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 # Reuse the canary command safety filter as defense-in-depth. Prompts come from
@@ -387,7 +389,7 @@ def run_scenario_raw(
 
     env = _build_cli_env(None)
     try:
-        proc = subprocess.run(
+        proc = process_group.run(
             cmd,
             capture_output=True,
             text=True,

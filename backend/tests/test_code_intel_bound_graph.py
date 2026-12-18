@@ -282,7 +282,7 @@ class TestCloneHardening:
             seen["cmd"], seen["env"] = cmd, kw.get("env") or {}
             return subprocess.CompletedProcess(cmd, 1, "", "")
 
-        with patch("core.git_sync_engine.subprocess.run", side_effect=fake_run):
+        with patch("core.git_sync_engine.process_group.run", side_effect=fake_run):
             GitSyncEngine(workspace_dir=tmp_path).git_clone("--upload-pack=touch /tmp/x", tmp_path / "t")
         cmd = seen["cmd"]
         assert cmd[:3] == ["git", "clone", "--"]

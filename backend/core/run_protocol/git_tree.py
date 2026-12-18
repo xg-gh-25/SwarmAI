@@ -40,7 +40,7 @@ _OBJECT_WRITERS = frozenset({"add", "hash-object", "write-tree"})
 def _run(root: str | Path, *args: str, env: Mapping[str, str] | None = None,
          input: bytes | None = None) -> bytes:
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "-C", str(root), *args], input=input, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=dict(env) if env is not None else None,
             timeout=120, check=True,

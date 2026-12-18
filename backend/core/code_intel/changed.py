@@ -125,7 +125,7 @@ def _git(repo: Path, *args: str) -> str | None:
         if args and args[0] == "diff":     # never a configured diff or textconv program
             args = ("diff", "--no-ext-diff", "--no-textconv", *args[1:])
         # a source file need not be UTF-8 (a latin-1 file with a coding cookie)
-        out = subprocess.run(["git", *GIT_SAFE, "-C", str(repo), *args], capture_output=True,
+        out = subprocess.run(["git", *GIT_SAFE, "-C", str(repo), *args], capture_output=True,  # lifetime: a short local git command; starts no long-lived children
                              text=True, encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None

@@ -878,8 +878,8 @@ def test_a_start_that_fails_before_ec2_leaves_the_hive_in_error_not_starting(mon
     async def make():
         async with aiosqlite.connect(db) as c:
             await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, error_message TEXT, "
-                            "updated_at TEXT, ec2_instance_id TEXT)")
-            await c.execute("INSERT INTO hive_instances VALUES ('i1', 'stopped', NULL, NULL, 'i-1')")
+                            "updated_at TEXT, ec2_instance_id TEXT, claim_boot TEXT)")
+            await c.execute("INSERT INTO hive_instances VALUES ('i1', 'stopped', NULL, NULL, 'i-1', NULL)")
             await c.commit()
     asyncio.run(make())
     p = HiveProvisioner(db)

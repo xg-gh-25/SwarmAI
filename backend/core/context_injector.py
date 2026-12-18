@@ -588,7 +588,7 @@ def _run_git_command(args: list[str], cwd: str, timeout: float = 3.0) -> str:
     Called via ``executors.run_in('spawn', ...)`` (the latency-sensitive reader pool) to avoid blocking the event loop.
     """
     try:
-        result = _subprocess.run(
+        result = _subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             args, cwd=cwd, capture_output=True, text=True,
             timeout=timeout,
         )

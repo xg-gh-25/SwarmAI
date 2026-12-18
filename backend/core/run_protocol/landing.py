@@ -24,6 +24,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from core import process_group
 from core.run_protocol import auth, checks, git_tree, tree
 from core.run_protocol.store import NEXT, AuditStore
 
@@ -43,7 +44,7 @@ def _rev(root: str, ref: str, other: str | None = None) -> str:
     argv = (["git", "-C", str(root), "rev-parse", ref] if other is None else
             ["git", "-C", str(root), "merge-base", ref, _rev(other, "HEAD")])
     try:
-        return subprocess.run(argv, check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(argv, check=True, capture_output=True, text=True).stdout.strip()  # lifetime: a short local git command; starts no long-lived children
     except (OSError, subprocess.SubprocessError) as exc:
         raise LandingError(f"git {' '.join(argv[3:])} failed in {root}: {exc}") from exc
 
@@ -431,7 +432,7 @@ def _git(root: str, *args: str, env: Mapping[str, str] | None = None) -> str:
     try:
         # surrogateescape: a file name that is not UTF-8 (git prints it raw on stderr when
         # it refuses a checkout) must not turn the refusal into a decode error
-        result = subprocess.run(["git", "-C", root, *args], check=True,
+        result = process_group.run(["git", "-C", root, *args], check=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, errors="surrogateescape", timeout=120,
                                 env=dict(env) if env else None)
@@ -514,7 +515,7 @@ def _way_text(root: str, base: str, commit: str) -> str:
     def raw(*args: str) -> list[str]:
         # not _git: it strips the output, and a status row starts with a space (" M a.py");
         # bytes, so a file name that is not UTF-8 cannot raise
-        p = subprocess.run(["git", "-C", root, "-c", "core.fsmonitor=false", *args], capture_output=True,
+        p = process_group.run(["git", "-C", root, "-c", "core.fsmonitor=false", *args], capture_output=True,
                            timeout=30, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
         if p.returncode != 0:
             raise LandingError(f"git {args[0]} failed")
@@ -549,7 +550,7 @@ def _ours(root: str, commit: str, base: str, delivery_tree: str, message: str,
     and email) — not merely a commit that happens to have the same tree."""
     try:
         parent, tree_id = _commit_identity(root, commit)
-        raw = subprocess.run(["git", "-C", root, "cat-file", "commit", commit], check=True,
+        raw = subprocess.run(["git", "-C", root, "cat-file", "commit", commit], check=True,  # lifetime: a short local git command; starts no long-lived children
                              capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
     except (LandingError, OSError, subprocess.SubprocessError):
         return False
@@ -562,7 +563,7 @@ def _ours(root: str, commit: str, base: str, delivery_tree: str, message: str,
 def _made_by(root: str, commit: str, author: str) -> bool:
     """*commit*'s author and committer are exactly *author* (``Name <email>``)."""
     try:
-        raw = subprocess.run(["git", "-C", root, "cat-file", "commit", commit], check=True,
+        raw = subprocess.run(["git", "-C", root, "cat-file", "commit", commit], check=True,  # lifetime: a short local git command; starts no long-lived children
                              capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return False
@@ -785,7 +786,7 @@ def commit_repos(
             parent = None
         if not isinstance(commit, str) or len(commit) != 40 or parent != bases[name] \
                 or not _made_by(root, commit, plan[name]["author"]) \
-                or subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", commit,
+                or subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", commit,  # lifetime: a short local git command; starts no long-lived children
                                    plan[name]["branch"]], stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, timeout=30).returncode != 0:
             raise LandingError(f"{name}: the partially landed commit is not on its branch")
@@ -797,7 +798,7 @@ def commit_repos(
         if not isinstance(recorded, str) or len(recorded) != 40 \
                 or not _ours(root, recorded, base, plan[name]["delivery_tree"], msgs[name],
                              plan[name]["author"]) \
-                or subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor",
+                or subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor",  # lifetime: a short local git command; starts no long-lived children
                                    recorded, "HEAD"], stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, timeout=30).returncode != 0:
             raise LandingError(f"{name}: persisted landing fact no longer matches git")

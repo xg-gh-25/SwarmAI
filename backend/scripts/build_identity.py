@@ -54,7 +54,7 @@ def _git(root: Path, *args: str, stdin: Optional[str] = None) -> Optional[str]:
     # Windows) cannot read them: on Windows the reader thread's error left stdout empty and the
     # build fell back to the walk (CRLF bytes, no commit), so it stamped another identity
     try:
-        out = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True,
+        out = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True,  # lifetime: a short local git command; starts no long-lived children
                              text=True, encoding="utf-8", errors="surrogateescape",
                              timeout=GIT_TIMEOUT_S, env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):

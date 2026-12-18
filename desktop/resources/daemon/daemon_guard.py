@@ -46,6 +46,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Optional
@@ -78,12 +79,18 @@ MAX_ANCESTRY_HOPS = 12
 
 
 def _read_backend_json_pid(backend_json: Path = BACKEND_JSON_PATH) -> Optional[int]:
-    """Return the daemon pid recorded in backend.json, or None."""
+    """Return the daemon pid recorded in backend.json, or None, also when the record's owner
+    (a core/owner_id token: pid and start time) is gone: its pid may belong to another
+    process by now."""
     try:
         data = json.loads(backend_json.read_text())
         pid = data.get("pid")
-        return int(pid) if pid is not None else None
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        if pid is None:
+            return None
+        if _owner_gone(data.get("owner")):
+            return None
+        return int(pid)
+    except (OSError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
         return None
 
 
@@ -96,7 +103,7 @@ def _launchctl_pid(label: str = DAEMON_LABEL) -> Optional[int]:
     """
     try:
         uid = os.getuid()
-        out = subprocess.run(
+        out = subprocess.run(  # lifetime: a short system query; starts no children
             ["launchctl", "print", f"gui/{uid}/{label}"],
             capture_output=True, text=True, timeout=5,
         )
@@ -132,7 +139,7 @@ def read_daemon_pid() -> Optional[int]:
 def _parent_pid(pid: int) -> Optional[int]:
     """Return the parent pid of ``pid`` via ``ps -o ppid=``, or None."""
     try:
-        out = subprocess.run(
+        out = subprocess.run(  # lifetime: a short system query; starts no children
             ["ps", "-o", "ppid=", "-p", str(pid)],
             capture_output=True, text=True, timeout=5,
         )
@@ -219,7 +226,7 @@ def reexec_detached(argv: list[str], op: str) -> None:
         # Mark the detached child so its own guard short-circuits (no recursion).
         "_SWARM_LIFECYCLE_DETACHED": "1",
     }
-    subprocess.Popen(
+    subprocess.Popen(  # lifetime: outlives the daemon on purpose: the detached re-exec that replaces it
         argv,
         start_new_session=True,
         stdout=subprocess.DEVNULL,
@@ -228,12 +235,122 @@ def reexec_detached(argv: list[str], op: str) -> None:
     )
 
 
+# ── Owner liveness, pure stdlib (core/owner_id's token: "<pid>:<start time>[@<boot>]") ──
+# The same reading as core/owner_id, which this standalone script cannot import: on Linux the
+# start in seconds since boot plus the boot id, elsewhere the epoch start time.
+
+_LINUX = sys.platform.startswith("linux")
+
+
+def _boot() -> str:
+    """This boot's id as core/owner_id names it (Linux; "" elsewhere)."""
+    if not _LINUX:
+        return ""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
+            return f.read().strip().replace("-", "")[:8]
+    except OSError:
+        return ""
+
+
+def _parse_etime(text: str) -> Optional[float]:
+    """Seconds of a ``ps -o etime=`` value (``[[dd-]hh:]mm:ss``), or None."""
+    days, _, clock = text.strip().rpartition("-")
+    try:
+        parts = [int(x) for x in clock.split(":")]
+        secs = 0
+        for x in parts:
+            secs = secs * 60 + x
+        return float(secs + (int(days) * 86400 if days else 0))
+    except ValueError:
+        return None
+
+
+def _proc_start(pid: int) -> Optional[float]:
+    """Start time of *pid*, or None when it is gone or cannot be read: on Linux seconds since
+    boot (``/proc/<pid>/stat``), elsewhere epoch seconds (psutil when the backend's Python runs
+    this, else now minus ``ps -o etime=``: the kernel's own elapsed time, no local-time parse)."""
+    if _LINUX:
+        try:
+            with open(f"/proc/{int(pid)}/stat", "rb") as f:
+                raw = f.read()
+            fields = raw[raw.rindex(b")") + 2:].split()
+            return round(int(fields[19]) / os.sysconf("SC_CLK_TCK"), 2)
+        except (OSError, ValueError, IndexError):
+            return None
+    try:
+        import psutil
+    except ImportError:
+        psutil = None
+    if psutil is not None:
+        try:
+            return psutil.Process(pid).create_time()
+        except (psutil.Error, OSError):     # gone or unreadable
+            return None
+    try:
+        out = subprocess.run(  # lifetime: a short system query; starts no children
+            ["ps", "-o", "etime=", "-p", str(int(pid))], capture_output=True, text=True,
+            timeout=5, env={**os.environ, "LC_ALL": "C"})
+        elapsed = _parse_etime(out.stdout) if out.returncode == 0 else None
+        return None if elapsed is None else time.time() - elapsed
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _pid_exists(pid: int) -> Optional[bool]:
+    """Whether *pid* exists: True, False, or None when it cannot be told (Windows without
+    psutil: ``os.kill`` there would end the process)."""
+    if os.name == "nt":
+        try:
+            import psutil
+            return psutil.pid_exists(pid)
+        except ImportError:
+            return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True                     # exists, another user's
+    return True
+
+
+def _owner_gone(token: object) -> bool:
+    """True only when *token* names a process that is gone: of an earlier boot, no such pid,
+    or the pid belongs to a process started at another time (``ps`` gives whole seconds, so
+    2 s apart is the same one). Not a token, or a start that cannot be read: False (never
+    taken as gone)."""
+    if not isinstance(token, str) or ":" not in token:
+        return False
+    pid_s, _, rest = token.partition(":")
+    start_s, _, boot = rest.partition("@")
+    try:
+        pid = int(pid_s)
+        start = float(start_s) if start_s else None
+    except ValueError:
+        return False
+    if pid <= 0:
+        return False
+    if boot and _LINUX and _boot() and boot != _boot():
+        return True                     # an owner of an earlier boot
+    exists = _pid_exists(pid)
+    if exists is not True:
+        return exists is False
+    if start is None:
+        return False
+    now = _proc_start(pid)
+    return now is not None and abs(now - start) > 2.0
+
+
 # ── Sentinel: intent signal for the guardian ─────────────────────────────────
+
+#: ``sentinel-held``'s exit code for "not held" (0 is "held"; anything else is no answer)
+NOT_HELD = 3
 
 
 def write_sentinel(reason: str, written_by: str,
                    sentinel_path: Path = SENTINEL_PATH,
-                   permanent: bool = False) -> None:
+                   permanent: bool = False, owner_pid: Optional[int] = None) -> None:
     """Write the intent sentinel BEFORE a bootout (stop / plist reload).
 
     Its presence suppresses the guardian.
@@ -246,6 +363,11 @@ def write_sentinel(reason: str, written_by: str,
     ``permanent=False`` (used by the plist reload in ``scripts/daemon-lib.sh``):
     carries a timestamp so the guardian's stale-guard can recover if the reload
     crashed mid-flight and left the sentinel behind (bounded outage).
+
+    ``owner_pid``: the process doing the operation (the reload's shell). The sentinel
+    records it with its start time (``owner``), so a reload that died leaves a
+    sentinel that is stale at once (``sentinel_is_stale``); the timestamp then only
+    guards an operation alive but stuck.
     """
     sentinel_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -255,6 +377,11 @@ def write_sentinel(reason: str, written_by: str,
         "written_at_iso": time.strftime("%Y-%m-%d %H:%M:%S"),
         "permanent": permanent,
     }
+    if owner_pid is not None:
+        start = _proc_start(owner_pid)
+        boot = _boot()
+        payload["owner"] = (f"{int(owner_pid)}:{'' if start is None else round(start, 2)}"
+                            + (f"@{boot}" if boot and start is not None else ""))
     sentinel_path.write_text(json.dumps(payload, indent=2))
 
 
@@ -289,6 +416,8 @@ def sentinel_is_stale(sentinel: dict, now: Optional[float] = None,
     """
     if sentinel.get("permanent"):
         return False
+    if _owner_gone(sentinel.get("owner")):
+        return True                     # the operation that wrote it is gone
     if now is None:
         now = time.time()
     written_at = sentinel.get("written_at")
@@ -299,6 +428,21 @@ def sentinel_is_stale(sentinel: dict, now: Optional[float] = None,
     if age < -60:  # dated >60s in the future → untrustworthy → stale
         return True
     return age > stale_seconds
+
+
+def sentinel_held_for_reload(sentinel: dict, now: Optional[float] = None,
+                             stale_seconds: int = SENTINEL_STALE_SECONDS) -> bool:
+    """Whether a plist reload must wait for the op that wrote *sentinel*: its owner still runs
+    and it is younger than the stale window. Unlike the guardian (``sentinel_is_stale``), a
+    permanent ``stop`` sentinel holds a reload only within that window: the reload re-registers
+    the job on purpose (a deploy after a manual stop), as the shell's age check did."""
+    if _owner_gone(sentinel.get("owner")):
+        return False
+    try:
+        age = (time.time() if now is None else now) - float(sentinel.get("written_at"))
+    except (TypeError, ValueError):
+        return False
+    return -60 <= age <= stale_seconds
 
 
 # ── Recovery: guardian decision (pure function) ──────────────────────────────
@@ -352,7 +496,7 @@ def guardian_decision(*, registered: bool, port_alive: bool,
 def _main(argv: list[str]) -> int:
     if not argv:
         print("usage: python -m core.daemon_guard "
-              "<reexec-if-descendant|write-sentinel|clear-sentinel|guardian-decision>")
+              "<reexec-if-descendant|write-sentinel|sentinel-held|clear-sentinel|guardian-decision>")
         return 2
 
     cmd = argv[0]
@@ -375,11 +519,30 @@ def _main(argv: list[str]) -> int:
         return 0
 
     if cmd == "write-sentinel":
-        reason = argv[1] if len(argv) > 1 else "lifecycle"
-        written_by = argv[2] if len(argv) > 2 else "shell"
-        permanent = len(argv) > 3 and argv[3] == "permanent"
-        write_sentinel(reason, written_by, permanent=permanent)
+        # write-sentinel <reason> <written_by> [permanent] [--owner <pid>]
+        rest = list(argv[1:])
+        owner = None
+        if "--owner" in rest:
+            i = rest.index("--owner")
+            try:
+                owner = int(rest[i + 1])
+            except (IndexError, ValueError):
+                print("write-sentinel: --owner needs a pid")
+                return 2
+            del rest[i:i + 2]
+        reason = rest[0] if len(rest) > 0 else "lifecycle"
+        written_by = rest[1] if len(rest) > 1 else "shell"
+        permanent = len(rest) > 2 and rest[2] == "permanent"
+        write_sentinel(reason, written_by, permanent=permanent, owner_pid=owner)
         return 0
+
+    if cmd == "sentinel-held":
+        # exit 0 while another lifecycle op owns the down window (reload's preflight), 3 when
+        # there is no sentinel or it is a leftover the reload may take over. Any other code
+        # (a traceback, a Python that cannot run this) is no answer: the caller falls back to
+        # the sentinel's age.
+        sentinel = read_sentinel()
+        return 0 if sentinel is not None and sentinel_held_for_reload(sentinel) else NOT_HELD
 
     if cmd == "clear-sentinel":
         clear_sentinel()

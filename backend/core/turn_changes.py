@@ -99,7 +99,7 @@ def _git(cwd: str, *args: str, env: Optional[dict] = None, ok: Iterable[int] = (
     # would pull another file's hunks into its row. GIT_OPTIONAL_LOCKS=0: these reads
     # run at every turn end and must never take the checkout's index.lock (a status /
     # diff refresh would, and a concurrent commit there would then fail).
-    r = subprocess.run(
+    r = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
         ["git", *args], cwd=cwd, capture_output=True, timeout=GIT_TIMEOUT_S, input=stdin,
         env={**os.environ, "GIT_LITERAL_PATHSPECS": "1", "GIT_OPTIONAL_LOCKS": "0",
              **(env or {})},

@@ -121,7 +121,7 @@ CONFIG_FILES = [
 def _keychain_set_token(token: str) -> bool:
     """Write token to macOS Keychain. Returns True on success."""
     try:
-        subprocess.run(
+        subprocess.run(  # lifetime: a short keychain call; starts no children
             ["security", "add-generic-password", "-a", "swarm-backup",
              "-s", "com.swarmai.backup", "-w", token, "-U"],
             capture_output=True, timeout=5, check=True,

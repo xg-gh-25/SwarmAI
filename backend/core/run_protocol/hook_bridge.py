@@ -252,7 +252,7 @@ def _repo_paths(store: AuditStore, code_trees: Any, files: "list[str]") -> dict[
         if not root or not isinstance(tree, str) or not tree:
             continue
         try:
-            out = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only",
+            out = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only",  # lifetime: a short local git command; starts no long-lived children
                                   tree], capture_output=True, timeout=30)
         except (OSError, subprocess.SubprocessError):
             return {}

@@ -676,7 +676,7 @@ def _probe_ada_details() -> dict | None:
     ada_bin = str(Path.home() / ".toolbox" / "bin" / "ada")
     for profile_args in (["--profile=bedrock"], []):
         try:
-            result = _sp.run(
+            result = _sp.run(  # lifetime: a short ada query (profile print); starts no children
                 [ada_bin, "profile", "print"] + profile_args,
                 capture_output=True, text=True, timeout=5,
             )

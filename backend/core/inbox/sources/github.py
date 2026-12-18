@@ -50,6 +50,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, ClassVar, Optional
 from urllib.parse import quote, urlparse
 
+from core import process_group
 from core.inbox.models import (
     Identity,
     Message,
@@ -93,9 +94,14 @@ Runner = Callable[[list[str], Optional[bytes], float], Awaitable[tuple[int, byte
 
 async def _run_gh(argv: list[str], stdin: Optional[bytes], timeout: float) -> tuple[int, bytes, bytes]:
     env = {**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
+    # its own process group (core/process_group): the timeout, a cancelled pull and the
+    # daemon's shutdown end gh and anything it started
     try:
-        proc = await asyncio.create_subprocess_exec(
+        rc, out, err = await process_group.run_async(
             *argv,
+            input=stdin,
+            timeout=timeout,
+            grace=0,
             stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -103,17 +109,7 @@ async def _run_gh(argv: list[str], stdin: Optional[bytes], timeout: float) -> tu
         )
     except FileNotFoundError as exc:
         raise SourceAuthError("the GitHub CLI (gh) is not installed", fix=source_text("gh_install")) from exc
-    try:
-        out, err = await asyncio.wait_for(proc.communicate(stdin), timeout=timeout)
-    finally:
-        # a timeout or a cancelled pull must not leave gh running
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
-    return proc.returncode or 0, out, err
+    return rc or 0, out, err
 
 
 class _NotPermitted(RuntimeError):

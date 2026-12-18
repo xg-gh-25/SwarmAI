@@ -91,7 +91,7 @@ def test_swarmai_mode_spawns_with_our_prompt_and_model(monkeypatch, tmp_path):
         f = cmd[cmd.index("--system-prompt-file") + 1]
         seen.update(cmd=cmd, prompt=Path(f).read_text(), file=f)
         return _P()
-    monkeypatch.setattr(sr.subprocess, "run", _run)
+    monkeypatch.setattr(sr.process_group, "run", _run)
     traj, text, stdout = sr.run_scenario_raw("hi", ["Read"], 10, system="swarmai")
     cmd = seen["cmd"]
     assert cmd[cmd.index("--model") + 1] == "the-default-model"
@@ -110,7 +110,7 @@ def test_bare_mode_is_unchanged_and_unknown_system_is_infra(monkeypatch):
         returncode = 0
         stdout = _stream([_tool()])
         stderr = ""
-    monkeypatch.setattr(sr.subprocess, "run", lambda cmd, **kw: seen.setdefault("cmd", cmd) and _P())
+    monkeypatch.setattr(sr.process_group, "run", lambda cmd, **kw: seen.setdefault("cmd", cmd) and _P())
     sr.run_scenario_raw("hi", ["Read"], 10)
     assert seen["cmd"][seen["cmd"].index("--model") + 1] == "sonnet"
     assert seen["cmd"][seen["cmd"].index("--tools") + 1] == "Read"   # available set, not just auto-approve

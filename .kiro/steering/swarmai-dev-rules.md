@@ -109,6 +109,18 @@ One `SessionUnit` per app session ID lives in `SessionRouter._units`; details in
 6. **Hooks never block chat.** Post-session hooks go through
    `LifecycleManager.enqueue_hooks` → `BackgroundHookExecutor` (fire-and-forget, one serial
    worker, per-hook timeout). Never call a hook synchronously from the chat path.
+7. **Nothing outlives its owner.** A child whose length is not bounded by itself, or that can
+   start children (test runners, build tools, the claude CLI, MCP servers, git that runs hooks
+   or talks to a remote, `shell=True`, any agent- or user-supplied command), starts through
+   `core/process_group` (`run`, `spawn`, `exec_async`, `run_async`): its whole group ends at
+   its timeout, on an exception or cancellation, at the daemon's shutdown (`end_all`) and,
+   after a crash, at the next start (the ledger). A short one-shot that starts no children,
+   or a process meant to outlive the daemon, says so on its call line (`# lifetime: <why>`);
+   `backend/scripts/lint_process_lifetime.py` fails CI on a spawn that does neither. A claim
+   (a lease, a lock dir, an "in progress" marker or row) records an owner that dies with it
+   (`core/owner_id.token()`, or the boot id for a claim the data dir's owner releases at
+   start), and a reader releases a claim whose owner is gone at once; a timer is only a
+   hang guard.
 
 ## Code Hygiene
 

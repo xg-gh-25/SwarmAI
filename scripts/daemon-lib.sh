@@ -830,16 +830,37 @@ cmd_daemon() {
             # Non-permanent sentinel: the guardian must not race our bootstrap,
             # and its stale-guard still recovers the daemon if this op dies midway.
             local _sentinel="$HOME/.swarm-ai/.daemon-intentional-down"
-            if [ -f "$_sentinel" ] && \
-                [ $(( $(date +%s) - $(stat -f %m "$_sentinel" 2>/dev/null || echo 0) )) -lt 300 ]; then
-                # A fresh sentinel = another lifecycle op (stop / upgrade) owns
-                # the down-window. Older than the guardian's 5-min stale window
-                # = leftover from a crashed op → safe to take over.
-                _err "Intent sentinel present ($_sentinel) — another daemon op is in flight; not reloading"
-                return 1
+            local _gpy; _gpy="$(_guard_python)" || _gpy=""
+            if [ -f "$_sentinel" ]; then
+                # A sentinel another lifecycle op (stop / upgrade / reload) still holds
+                # owns the down-window. One whose op is gone (its owner pid, with its
+                # start time, no longer runs) or older than the guardian's 5-min stale
+                # window is a leftover from a crashed op → safe to take over
+                # (core.daemon_guard sentinel-held; its age alone when no Python runs it).
+                # sentinel-held: 0 held, 3 not held; any other exit (a traceback, a
+                # Python that cannot run it) is no answer and the age decides. Read as
+                # `... && _rc=0 || _rc=$?`: callers run with `set -e`, which a bare
+                # non-zero exit would end.
+                local _held=1 _rc=2
+                if [ -n "$_gpy" ]; then
+                    (cd "${PROJECT_ROOT}/backend" && "$_gpy" -m core.daemon_guard sentinel-held 2>/dev/null) \
+                        && _rc=0 || _rc=$?
+                fi
+                if [ "$_rc" -eq 0 ]; then
+                    _held=0
+                elif [ "$_rc" -ne 3 ] && \
+                     [ $(( $(date +%s) - $(stat -f %m "$_sentinel" 2>/dev/null || echo 0) )) -lt 300 ]; then
+                    _held=0
+                fi
+                if [ "$_held" -eq 0 ]; then
+                    _err "Intent sentinel present ($_sentinel) — another daemon op is in flight; not reloading"
+                    return 1
+                fi
             fi
-            local _gpy; _gpy="$(_guard_python)" && \
-                (cd "${PROJECT_ROOT}/backend" && "$_gpy" -m core.daemon_guard write-sentinel "plist reload" "reload" 2>/dev/null) || \
+            # the sentinel names this shell ($$) as the reload's owner: if it dies midway
+            # the guardian recovers the daemon at once instead of after the stale window
+            [ -n "$_gpy" ] && \
+                (cd "${PROJECT_ROOT}/backend" && "$_gpy" -m core.daemon_guard write-sentinel "plist reload" "reload" --owner "$$" 2>/dev/null) || \
                 _warn "Could not write intent sentinel — guardian may race the reload"
             _log "Reloading launchd job (SIGKILL → bootout → bootstrap)..."
             launchctl kill SIGKILL "$GUI_TARGET" 2>/dev/null || true

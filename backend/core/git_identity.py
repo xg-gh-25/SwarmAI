@@ -37,7 +37,7 @@ _PROBE_TIMEOUT_S = 10
 
 def _git(args: list[str], cwd: str) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,  # lifetime: a short local git command; starts no long-lived children
                               timeout=_PROBE_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.debug("git %s failed in %s: %s", " ".join(args), cwd, exc)

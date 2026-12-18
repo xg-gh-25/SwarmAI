@@ -142,7 +142,6 @@ def _backup_of(path: Path) -> Path:
 
 
 # the command and everything it starts share one group, so a kill reaches them all
-_NEW_GROUP = NEW_GROUP
 
 
 def _run(cmd: list[str], cwd: Path, timeout: float, log: Path) -> tuple[int, bool, float]:
@@ -152,7 +151,7 @@ def _run(cmd: list[str], cwd: Path, timeout: float, log: Path) -> tuple[int, boo
     start = time.monotonic()
     with log.open("wb") as out:
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
-                                **_NEW_GROUP)
+                                **NEW_GROUP)
         try:
             try:
                 _STOP["interruptible"] = True

@@ -38,7 +38,7 @@ from .session_unit import (
 )
 from core.project_registry import DEFAULT_PROJECT_NAME
 from core.resource_monitor import ResourceMonitor
-from core.process_compat import find_pids_by_cmdline, is_windows, kill_pid, probe_pid
+from core.process_compat import find_pids_by_cmdline, is_windows, kill_pid
 
 if TYPE_CHECKING:
     from .session_router import SessionRouter
@@ -1638,10 +1638,12 @@ class LifecycleManager:
     async def _is_owned_orphan(self, pid: int, *, previous_instance_only: bool = False) -> bool:
         """Check if a process is an orphan owned by this or a previous backend.
 
-        Reads the process's environment to find SWARMAI_OWNER_PID.
+        Reads the process's environment to find its owner (SWARMAI_OWNER: pid and start
+        time; SWARMAI_OWNER_PID alone for a child of an older backend).
         Returns True only if the process is definitively a SwarmAI orphan:
         - Has SWARMAI_OWNER_PID set (it's a SwarmAI child process)
-        - The owner PID is dead (the backend that spawned it has exited)
+        - The owner is dead (the backend that spawned it has exited; its pid now
+          belonging to a process with another start time counts as dead)
 
         Returns False (safe — don't kill) if:
         - No SWARMAI_OWNER_PID → not a SwarmAI process
@@ -1653,17 +1655,24 @@ class LifecycleManager:
         as the job that started it exits, while it is still doing this backend's work.
         """
         try:
-            # Read the process's environment via /proc or ps
-            owner_pid = await self._read_process_owner_pid(pid)
-            if owner_pid is None:
+            # Read the process's environment via /proc or ps: its owner as a core/owner_id
+            # token (pid and start time; pid alone for a child of an older backend)
+            owner = await self._read_process_owner(pid)
+            if owner is None:
                 return False  # No ownership tag → not ours, don't touch
+            from core import owner_id
+            owner_pid, owner_start = owner_id.parse(owner)
+            if owner_pid is None:
+                return False  # a tag that is not one: never kill on it
 
             # If the owner is us, check if the process's direct parent is alive
-            # (it should be — if it's not, the process was reparented = orphan)
+            # (it should be — if it's not, the process was reparented = orphan). A tag with
+            # our pid and another start time is a dead backend's whose pid we got.
             my_pid = os.getpid()
-            if owner_pid == my_pid and previous_instance_only:
+            mine = owner_pid == my_pid and (owner_start is None or owner == owner_id.token())
+            if mine and previous_instance_only:
                 return False
-            if owner_pid == my_pid:
+            if mine:
                 # Our child — check if it's in known_pids (active session).
                 # If not in known_pids, it's a leaked child from a crashed
                 # session within THIS instance.  But we only kill it if its
@@ -1679,14 +1688,9 @@ class LifecycleManager:
                     logger.debug("orphan check for pid %s: %s", pid, exc)
                     return False
 
-            # Owner is a different PID — check if that backend is still alive
-            try:
-                probe_pid(owner_pid)  # existence check (os.kill(pid, 0) on POSIX)
-                return False  # Owner is alive → legitimate child
-            except ProcessLookupError:
-                return True  # Owner is dead → orphan from previous instance
-            except PermissionError:
-                return False  # Can't check → assume alive (fail safe)
+            # Owner is another backend — is it still alive (its pid, and its start time when
+            # the tag has one: a pid another process took is not the owner)
+            return owner_id.alive(owner) is False
 
         except Exception as exc:  # noqa: BLE001
             # Fail-safe (never kill on uncertainty) is correct and stays. But False
@@ -1696,15 +1700,15 @@ class LifecycleManager:
                            exc)
             return False
 
-    async def _read_process_owner_pid(self, pid: int) -> int | None:
-        """Read SWARMAI_OWNER_PID from a process's environment.
+    async def _read_process_owner(self, pid: int) -> str | None:
+        """The owner a process's environment names, as a core/owner_id token.
 
-        Delegates to ``session_utils.read_owner_pid()`` (single source
-        of truth) via dedicated subprocess executor for non-blocking I/O.
+        Delegates to ``session_utils.read_owner()`` (single source of truth)
+        via dedicated subprocess executor for non-blocking I/O.
         """
-        from .session_utils import read_owner_pid
+        from .session_utils import read_owner
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(subprocess_executor, read_owner_pid, pid)
+        return await loop.run_in_executor(subprocess_executor, read_owner, pid)
 
     async def _reap_by_pattern(
         self,
@@ -1740,7 +1744,7 @@ class LifecycleManager:
             result = await loop.run_in_executor(
                 subprocess_executor,
                 functools.partial(
-                    subprocess.run,
+                    subprocess.run,  # lifetime: a short system query; starts no children
                     ["pgrep", "-f", pattern],
                     capture_output=True, text=True, timeout=5,
                 ),

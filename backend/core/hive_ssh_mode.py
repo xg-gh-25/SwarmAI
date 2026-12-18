@@ -106,7 +106,7 @@ def _read_one(path: Path) -> Any:
         got: Any = DAMAGED
     else:
         try:
-            res = subprocess.run(["ssh-keygen", "-L", "-f", str(path)], capture_output=True, text=True,  # noqa: S603,S607 — fixed command
+            res = subprocess.run(["ssh-keygen", "-L", "-f", str(path)], capture_output=True, text=True,  # noqa: S603,S607 — fixed command # lifetime: ssh-keygen -L reads one file, a short one-shot
                                  timeout=KEYGEN_TIMEOUT_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as e:
             logger.info("hive_ssh_mode: reading %s failed (%s)", path.name, type(e).__name__)

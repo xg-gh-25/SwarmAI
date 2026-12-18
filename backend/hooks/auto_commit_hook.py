@@ -21,8 +21,8 @@ import asyncio
 import logging
 import os
 import subprocess
-import time
 
+from core import git_index_lock, process_group
 from core import executors
 from core.session_hooks import HookContext
 from config import get_swarmws
@@ -51,59 +51,17 @@ EXTENSION_CATEGORIES: dict[str, str] = {
 DEFAULT_CATEGORY = "chore"
 
 
-def _git_running_in(ws_path: str) -> bool:
-    """True when a git process works on the repo at *ws_path*: a process whose name
-    starts with ``git`` (git, git-remote-https …) whose cwd is inside the repo or
-    whose arguments name a path inside it (``git -C <ws> …`` from elsewhere), or
-    when that cannot be told (fail toward keeping the lock)."""
-    try:
-        import psutil
-    except ImportError:
-        return True
-    root = os.path.realpath(ws_path)
-    prefix = os.path.join(root, "")
-
-    def _inside(p: str) -> bool:
-        p = os.path.realpath(os.path.expanduser(p))
-        return p == root or p.startswith(prefix)
-
-    for proc in psutil.process_iter(["name"]):
-        try:
-            if not (proc.info.get("name") or "").startswith("git"):
-                continue
-            if _inside(proc.cwd()):
-                return True
-            if any(a and not a.startswith("-") and ("/" in a or a.startswith("~")) and _inside(a)
-                   for a in proc.cmdline()[1:]):
-                return True
-        except (psutil.NoSuchProcess, psutil.ZombieProcess):
-            continue
-        except psutil.AccessDenied:
-            return True
-    return False
-
-
 def _git(args: "list[str]", cwd: str, timeout: float, text: bool = False) -> subprocess.CompletedProcess:
-    """Run a git command; on timeout end it with SIGTERM first, SIGKILL only if it
-    does not exit within 3s, then raise TimeoutExpired.
+    """Run a git command in its own process group (core/process_group); on timeout end the
+    group with SIGTERM first, SIGKILL only if git does not exit within 3s, then raise
+    TimeoutExpired. A commit's hooks run in that group and end with it.
 
-    subprocess.run(timeout=) SIGKILLs at once, and a git killed mid-``add`` leaves
-    .git/index.lock behind (48 stale locks removed 10-14 → 10-21, some up to 49
-    min old). git removes its own lock files on SIGTERM, so ending it that way
-    leaves none."""
-    proc = subprocess.Popen(["git", *args], cwd=cwd, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=text)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.terminate()
-        try:
-            proc.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-        raise
-    return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+    A SIGKILL at once leaves a git killed mid-``add`` with .git/index.lock behind (48 stale
+    locks removed 10-14 → 10-21, some up to 49 min old). git removes its own lock files on
+    SIGTERM, so ending it that way leaves none."""
+    return process_group.run(["git", *args], cwd=cwd, capture_output=True, text=text,
+                             timeout=timeout, grace=3)
+
 
 class WorkspaceAutoCommitHook:
     """Smart git commit at session close with conventional commit messages.
@@ -127,13 +85,10 @@ class WorkspaceAutoCommitHook:
     # not block the background hook for 30s.
     GIT_TIMEOUT = 10
 
-    # A .git/index.lock older than this is DEFINITELY stale: every live hook
-    # commit self-bounds at GIT_TIMEOUT=10s and holds the lock for milliseconds,
-    # so a lock this old cannot belong to a live commit — it is a zombie left by
-    # a crashed/wedged git. Matches context_health_hook.py's staleness threshold
-    # (keep them in sync). Age is the PRIMARY staleness judge; pgrep is only a
-    # secondary guard for YOUNG locks (see _cleanup_stale_git_lock).
-    STALE_LOCK_AGE_SECONDS = 300
+    # A .git/index.lock a live git has held this long is a wedged git's (every live hook
+    # commit self-bounds at GIT_TIMEOUT=10s): the hang guard of core/git_index_lock. A
+    # lock no git holds is removed at once, whatever its age.
+    STALE_LOCK_AGE_SECONDS = git_index_lock.STALE_S
 
     def __init__(self, git_lock: asyncio.Lock | None = None) -> None:
         self._git_lock = git_lock
@@ -190,51 +145,12 @@ class WorkspaceAutoCommitHook:
 
     @classmethod
     def _cleanup_stale_git_lock(cls, ws_path: str) -> None:
-        """Remove a stale .git/index.lock. Lock AGE is the primary judge.
-
-        Prevents cascading failures when the backend was killed mid-commit AND
-        the WEDGED-GIT failure mode: a git process stuck for hours (crashed
-        parent, hung FS) matches ``pgrep -f "git.*ws"`` just like a live one, so
-        a pure process-presence check would skip cleanup forever — the lock
-        accumulates and concurrent auto-commit hooks saturate the thread pool
-        (observed 2026-07-24: 3 zombie git procs held the lock, froze all tabs).
-
-        Decision:
-        - age > STALE_LOCK_AGE_SECONDS → delete UNCONDITIONALLY. A live hook
-          commit self-bounds at GIT_TIMEOUT=10s, so a 300s lock is provably a
-          zombie; a matching git process is itself wedged and must not block us.
-        - young lock (<= threshold) → delete only if no process named ``git``
-          runs with its cwd in this repo (_git_running_in); else skip.
-        """
-        lock_file = os.path.join(ws_path, ".git", "index.lock")
-        if not os.path.exists(lock_file):
-            return
+        """Remove .git/index.lock when no git holds it (or, when the process table cannot
+        be read, once it is older than STALE_LOCK_AGE_SECONDS): core/git_index_lock, the one
+        reader of that lock. A lock a live git holds is never removed. Never raises."""
         try:
-            # TOCTOU-safe: the lock may vanish between checks (another process
-            # cleaned it). getmtime/remove raising FileNotFoundError is benign.
-            age = time.time() - os.path.getmtime(lock_file)
-
-            if age > cls.STALE_LOCK_AGE_SECONDS:
-                os.remove(lock_file)
-                logger.warning(
-                    "Removed stale .git/index.lock (age=%.0fs > %ds — a wedged "
-                    "git cannot block cleanup)", age, cls.STALE_LOCK_AGE_SECONDS,
-                )
-                return
-
-            # Young lock — a live commit may hold it; only remove a true orphan:
-            # no process NAMED git is running in this repo. The old test,
-            # `pgrep -f "git.*<ws>"`, matched command lines, and every claude CLI's
-            # names both git and the workspace path, so it always said "running".
-            if not _git_running_in(ws_path):
-                os.remove(lock_file)
-                logger.warning("Removed orphan .git/index.lock (young, no git in %s)", ws_path)
-            else:
-                logger.info("Git index.lock is young and git is running — skipping cleanup")
-        except FileNotFoundError:
-            # Lock removed by another process between check and use — fine.
-            pass
-        except Exception as e:
+            git_index_lock.release_abandoned(ws_path, cls.STALE_LOCK_AGE_SECONDS)
+        except Exception as e:  # noqa: BLE001 — a lock left is retried at the next commit
             logger.warning("Failed to check/clean stale git lock: %s", e)
 
     def _unstage_paths(self, ws_path: str, exclude: set[str]) -> None:

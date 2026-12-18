@@ -386,7 +386,7 @@ def test_resolve_returns_launchservices_canonical_id_never_the_agents_string(mon
     assert all(argv_app for _, argv_app in scripts)
 
 
-def test_cancel_ends_only_the_stopped_sessions_programs():
+def test_cancel_ends_only_the_stopped_sessions_programs(monkeypatch):
     backend = pk.PeekabooBackend(binary=Path("/x/peekaboo"))
     killed = []
 
@@ -397,9 +397,8 @@ def test_cancel_ends_only_the_stopped_sessions_programs():
 
         def poll(self):
             return None
-
-        def kill(self):
-            killed.append(self.n)
+    # each program ends with its whole process group (core/process_group)
+    monkeypatch.setattr(pk.process_group, "kill_group", lambda proc, grace=3.0: killed.append(proc.n))
     backend._procs = {1: ("s1", P("a")), 2: ("s2", P("b")), 3: ("s1", P("c"))}
     backend.cancel("s1")
     assert sorted(killed) == ["a", "c"]

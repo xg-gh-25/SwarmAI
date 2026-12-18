@@ -28,7 +28,7 @@ from core.feature_map.files import FeatureMap
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(root), "-c", "core.quotepath=off", *args],
+    return subprocess.run(["git", "-C", str(root), "-c", "core.quotepath=off", *args],  # lifetime: a short local git command; starts no long-lived children
                           capture_output=True, text=True, check=True, timeout=120).stdout
 
 

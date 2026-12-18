@@ -143,7 +143,7 @@ def _scan(root: str) -> dict[str, str]:
     if not os.path.exists(os.path.join(root, ".git")):
         return {}
     try:
-        r = subprocess.run(["git", "status", "--porcelain", "-z", "-unormal"], cwd=root,
+        r = subprocess.run(["git", "status", "--porcelain", "-z", "-unormal"], cwd=root,  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, text=True, timeout=GIT_TIMEOUT_S,
                            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError) as exc:
@@ -192,7 +192,7 @@ def last_commit_at(root: str) -> float | None:
     if hit and hit[0] == mtime:
         return hit[1]
     try:
-        r = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=key, capture_output=True,
+        r = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=key, capture_output=True,  # lifetime: a short local git command; starts no long-lived children
                            text=True, timeout=GIT_TIMEOUT_S,
                            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"})
         value = float(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None

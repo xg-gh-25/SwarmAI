@@ -46,13 +46,14 @@ BACKEND = Path(__file__).resolve().parents[1]
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
+from core import process_group
 from core.feature_map import files, ledger, reach  # noqa: E402
 from core.feature_map.replay import Selection, replay  # noqa: E402
 from core.feature_map.replay_user import remove_tree  # noqa: E402
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+    return process_group.run(["git", "-C", str(root), *args], capture_output=True, text=True,
                           check=True, timeout=120).stdout.strip()
 
 
@@ -238,7 +239,7 @@ def _base_replay(root: Path, base: str, fmap_rel: str | None, folder: Path, fail
         # head lines by key, so a walk the run renamed has no pair and counts as new
         return written
     finally:
-        subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt)],
+        process_group.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt)],
                        capture_output=True, timeout=120)
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -394,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _has_ref(root: Path, ref: str) -> bool:
-    return subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", ref],
+    return subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", ref],  # lifetime: a short local git command; starts no long-lived children
                           capture_output=True, timeout=30).returncode == 0
 
 

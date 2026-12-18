@@ -73,7 +73,7 @@ def _commit(wt: Path, tree: str, parent: str, msg: str) -> str:
 
 def _merge_tree(wt: Path, base: str, ours: str, theirs: str) -> "tuple[str | None, list[str]]":
     """(tree, []) when clean; (None, conflicted paths) on a conflict."""
-    p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "merge-tree", "--write-tree",
+    p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "merge-tree", "--write-tree",  # lifetime: a short local git command; starts no long-lived children
                         "--name-only", f"--merge-base={base}", ours, theirs],
                        cwd=str(wt), capture_output=True, text=True, timeout=120, check=False)
     lines = [x for x in p.stdout.splitlines()]

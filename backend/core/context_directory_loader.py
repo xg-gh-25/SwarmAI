@@ -1329,7 +1329,7 @@ class ContextDirectoryLoader:
         # of the runtime-state noise.
         try:
             paths = [str(self.context_dir / spec.filename) for spec in CONTEXT_FILES]
-            result = subprocess.run(
+            result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                 ["git", "status", "--porcelain", "--", *paths],
                 cwd=self.context_dir.parent,
                 capture_output=True, text=True, timeout=5,

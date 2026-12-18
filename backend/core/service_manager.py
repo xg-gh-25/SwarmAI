@@ -33,13 +33,13 @@ import asyncio
 import json
 import logging
 import os
-import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Optional
 
+from core import process_group
 from core import caller_identity
 from jobs.paths import PORT_FILE
 
@@ -308,19 +308,17 @@ class ServiceManager:
             env = dict(svc.env if svc.env is not None else os.environ)
             svc.caller_key = caller_identity.issue_job(f"service:{svc.name}")
             env[caller_identity.ENV] = svc.caller_key
-            svc.process = subprocess.Popen(
+            # its own process group (core/process_group): stop, a crash restart and the
+            # daemon's shutdown end the service with everything it forked
+            svc.process = process_group.spawn(
                 svc.command,
                 cwd=svc.cwd,
                 env=env,
                 stdout=stdout_log,
                 stderr=stderr_log,
-                # Start in new process group so SIGTERM doesn't propagate
-                # from parent to child unexpectedly
-                preexec_fn=os.setpgrp if sys.platform != "win32" else None,
             )
             svc.last_start_time = time.monotonic()
-            # Track pgid for clean tree-kill on shutdown (G4 fix).
-            # setpgrp makes the child its own group leader, so pgid == pid.
+            # its own group leader (a new session), so pgid == pid
             svc.pgid = svc.process.pid if sys.platform != "win32" else None
             logger.info(
                 "Started service %s (pid=%d, pgid=%s, cmd=%s)",
@@ -342,42 +340,19 @@ class ServiceManager:
             svc.caller_key = None
 
     def _stop_service(self, svc: ManagedService) -> None:
-        """Stop a service with SIGTERM to process group, fallback to SIGKILL; its caller
-        key is revoked either way."""
-        if not svc.process or not svc.is_running:
+        """Stop a service and its whole process group: SIGTERM, a grace period, then SIGKILL
+        (core/process_group.kill_group; the tree on Windows). One that already exited has what
+        it left in its group ended. Its caller key is revoked either way."""
+        proc = svc.process
+        if proc is None:
             self._revoke_key(svc)
             return
-
-        pid = svc.process.pid
-        pgid = getattr(svc, "pgid", None)
         try:
-            # Kill entire process group if available (catches forked children)
-            if pgid is not None:
-                try:
-                    os.killpg(pgid, signal.SIGTERM)
-                except (ProcessLookupError, PermissionError):
-                    svc.process.terminate()  # fallback to direct SIGTERM
+            if proc.poll() is None:
+                process_group.kill_group(proc, grace=_SHUTDOWN_GRACE_SECONDS)
+                logger.info("Service %s (pid=%d) stopped", svc.name, proc.pid)
             else:
-                svc.process.terminate()  # SIGTERM
-            try:
-                svc.process.wait(timeout=_SHUTDOWN_GRACE_SECONDS)
-                logger.info("Service %s (pid=%d) stopped gracefully", svc.name, pid)
-            except subprocess.TimeoutExpired:
-                # SIGKILL the entire group to prevent orphans
-                if pgid is not None:
-                    try:
-                        os.killpg(pgid, signal.SIGKILL)
-                    except (ProcessLookupError, PermissionError):
-                        svc.process.kill()
-                else:
-                    svc.process.kill()  # SIGKILL
-                svc.process.wait(timeout=2)
-                logger.warning(
-                    "Service %s (pid=%d) killed after %ds grace period",
-                    svc.name, pid, _SHUTDOWN_GRACE_SECONDS,
-                )
-        except ProcessLookupError:
-            pass  # Already dead
+                process_group.release(proc)
         except Exception as exc:
             logger.error("Error stopping service %s: %s", svc.name, exc)
         finally:
@@ -403,8 +378,9 @@ class ServiceManager:
                     continue
 
                 if not svc.is_running and svc.process is not None:
-                    # Process was started but has exited
+                    # Process was started but has exited: what it forked ends with it
                     exit_code = svc.process.returncode
+                    await asyncio.to_thread(process_group.release, svc.process)
                     svc.process = None
                     svc.crash_count += 1
 

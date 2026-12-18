@@ -22,6 +22,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from core import process_group
+
 # Add parent directory to path so we can import core modules
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -149,7 +151,7 @@ def _release_marker_authorizes_head(
 
     def _rev_parse(spec: str) -> str | None:
         try:
-            r = subprocess.run(["git", "-C", marker_repo, "rev-parse", spec],
+            r = subprocess.run(["git", "-C", marker_repo, "rev-parse", spec],  # lifetime: a short local git command; starts no long-lived children
                                capture_output=True, text=True, timeout=10)
             return r.stdout.strip() if r.returncode == 0 else None
         except (subprocess.TimeoutExpired, OSError):
@@ -214,7 +216,7 @@ def cmd_release_gate(args, reg) -> None:
         branch tip. No `--ref` → resolve HEAD (unchanged legacy behavior)."""
         target = f"{ref}^{{commit}}" if ref else "HEAD"
         try:
-            r = subprocess.run(["git", "rev-parse", target, "--show-toplevel"],
+            r = subprocess.run(["git", "rev-parse", target, "--show-toplevel"],  # lifetime: a short local git command; starts no long-lived children
                                capture_output=True, text=True, timeout=10)
             if r.returncode != 0:
                 return None, None
@@ -280,7 +282,7 @@ def cmd_release_gate(args, reg) -> None:
               ["gh", "run", "list", "--branch", "main", "--limit", "8",
                "--json", "databaseId,name,headSha,status,conclusion"])
     try:
-        r = subprocess.run(gh_cmd, capture_output=True, text=True, timeout=30)
+        r = process_group.run(gh_cmd, capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:
         print(json.dumps({"state": "WAIT", "reason": "gh run list timed out (30s) — retry"}),
               file=sys.stderr)

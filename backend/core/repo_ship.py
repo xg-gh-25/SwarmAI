@@ -53,7 +53,7 @@ class ShipError(ValueError):
 
 def _git(cwd: Path, *args: str, timeout: float = 60) -> str:
     try:
-        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args],
+        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args],  # lifetime: a short local git command; starts no long-lived children
                            cwd=str(cwd), env={**os.environ, **_GIT_ENV}, capture_output=True,
                            timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
@@ -101,7 +101,7 @@ def resolve(checkout: Path, ref: str) -> str:
 def contains(checkout: Path, sha: str, branch: str) -> bool:
     """Whether *sha* is in the history of *checkout*'s *branch*."""
     try:
-        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "merge-base", "--is-ancestor", sha,
+        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "merge-base", "--is-ancestor", sha,  # lifetime: a short local git command; starts no long-lived children
                             f"refs/heads/{branch}"], cwd=str(checkout), env={**os.environ, **_GIT_ENV},
                            capture_output=True, timeout=60, check=False)
     except (subprocess.TimeoutExpired, OSError):

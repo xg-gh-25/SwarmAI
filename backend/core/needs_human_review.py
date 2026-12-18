@@ -321,7 +321,7 @@ def _git_ignored(tree_root: Path, rel_path: str) -> bool | None:
     might be a gitignored secret, so it is NOT surfaced; WARN-logged, never silent).
     """
     try:
-        r = subprocess.run(
+        r = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "check-ignore", "-q", "--", rel_path],
             cwd=str(tree_root),
             capture_output=True,

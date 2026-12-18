@@ -19,6 +19,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # backend/, for config
 from config import get_swarmws  # noqa: E402
 
+from core import process_group
+
 # Project root (script lives in backend/scripts/)
 ROOT = Path(__file__).parent.parent.parent
 CONVERGENCE = ROOT / "docs" / "CONVERGENCE.md"
@@ -79,7 +81,7 @@ def count_tests() -> int:
     if not venv_python.exists():
         return 0
     try:
-        result = subprocess.run(
+        result = process_group.run(
             [str(venv_python), "-m", "pytest", "--co", "-q", "--timeout=30",
              "--override-ini=addopts="],  # clear addopts to avoid -n 4 without xdist
             capture_output=True, text=True, timeout=60,
@@ -99,7 +101,7 @@ def count_tests() -> int:
 def get_latest_version() -> str:
     """Get latest git tag."""
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "describe", "--tags", "--abbrev=0"],
             capture_output=True, text=True, timeout=10,
             cwd=str(ROOT),

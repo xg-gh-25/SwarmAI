@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from core import aws_account
-from core.process_compat import kill_process_group
+from core import process_group
 
 _HANG_GUARD_S = 45  # one check that never answers is killed (not a business timeout)
 JOB_ENV = "SWARM_AWS_DETECT_JOB"
@@ -173,29 +173,19 @@ def verify(row: dict, *, user_asked: bool) -> dict:
     env["AWS_EC2_METADATA_DISABLED"] = "true"  # a laptop: never wait on instance metadata
     env[JOB_ENV] = json.dumps(job)  # no secret in it: a profile name and what its config says
     # stdin closed: nothing in the profile's own program can wait for input
-    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True, cwd=cwd, env=env,
-                            start_new_session=True)
+    # its own process group (core/process_group): at the hang guard, on an exception here and
+    # at the daemon's shutdown the whole group ends, and what the profile's program left
+    # behind in it after a normal end is ended too
     try:
-        out, _ = proc.communicate(timeout=_HANG_GUARD_S)
+        done = process_group.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True, cwd=cwd, env=env,
+                                 timeout=_HANG_GUARD_S, grace=0)
     except subprocess.TimeoutExpired:
-        _kill(proc)
         return {"status": "timeout", "detail": f"no answer within {_HANG_GUARD_S}s"}
-    _kill(proc)  # anything the profile's program left behind in its process group
+    out = done.stdout
     try:
         return json.loads((out or "").strip().splitlines()[-1])
     except (ValueError, IndexError):
         return {"status": "failed", "detail": "the check did not finish"}
-
-
-def _kill(proc: subprocess.Popen) -> None:
-    try:
-        kill_process_group(proc.pid)    # its own group; the tree on Windows
-    except (OSError, ProcessLookupError):
-        pass
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
 
 

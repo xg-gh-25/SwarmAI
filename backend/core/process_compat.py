@@ -92,27 +92,3 @@ def find_pids_by_cmdline(pattern: str) -> list[int]:
         if regex.search(line):
             pids.append(int(pid))
     return pids
-
-
-def kill_process_group(pid: int) -> None:
-    """Kill the child *pid* started with ``start_new_session=True`` and everything it
-    started: on POSIX its own process group (pgid == pid) with ``SIGKILL``; on Windows,
-    which has no process groups, *pid* and its psutil descendants, the descendants
-    first. ``ProcessLookupError`` when *pid* is gone (on Windows: before the snapshot).
-    """
-    if not is_windows():
-        os.killpg(pid, signal.SIGKILL)
-        return
-    import psutil
-    try:
-        root = psutil.Process(pid)
-        tree = root.children(recursive=True)
-    except psutil.NoSuchProcess as exc:
-        raise ProcessLookupError(f"no process {pid}") from exc
-    except psutil.AccessDenied as exc:
-        raise PermissionError(f"may not read process {pid}") from exc
-    for proc in [*reversed(tree), root]:
-        try:
-            proc.kill()
-        except psutil.Error:        # exited meanwhile, or not ours to kill
-            continue

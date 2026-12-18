@@ -1805,8 +1805,10 @@ class _Browser:
         env = driver_env(rt)
         self._err = tempfile.TemporaryFile()
         self._next = 0
+        from core import process_group   # SwarmAI's py carries it
         try:
-            self._proc = subprocess.Popen(
+            # its own process group: _stop ends the driver with the Chromium it started
+            self._proc = process_group.spawn(
                 [str(rt.node), str(DRIVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=self._err, env=env, cwd=str(DRIVER.parent),
                 text=True, encoding="utf-8", errors="replace")
@@ -1894,16 +1896,17 @@ class _Browser:
         proc, self._proc = self._proc, None
         if proc is None:
             return
+        from core import process_group
         try:
             if kill:
-                proc.kill()
+                process_group.kill_group(proc, grace=0)
             else:
                 proc.stdin.close()
             proc.wait(timeout=30)
         except (OSError, subprocess.TimeoutExpired):
-            proc.kill()
-            proc.wait()
+            process_group.kill_group(proc, grace=0)
         finally:
+            process_group.release(proc)    # a Chromium the driver left behind ends too
             for stream in (proc.stdin, proc.stdout):
                 try:
                     stream.close()

@@ -3,8 +3,10 @@
 A Hive row is claimed by setting ``hive_instances.status`` to one of ``CLAIMED`` while
 background work runs on it: an update ('updating': hive/provisioner ``claim_update``,
 hive/ssh_provisioner ``claim_update``), an SSH machine's restart ('restarting':
-ssh_provisioner ``claim_restart``) and a retry's or a delete's cleanup ('deleting':
-routers/hive ``retry_instance``, hive/provisioner ``cleanup``). Every background look skips
+ssh_provisioner ``claim_restart``), a retry's or a delete's cleanup ('deleting':
+routers/hive ``retry_instance``, hive/provisioner ``cleanup``), and a lifecycle step
+(``TRANSIENT``: a deploy queued at create or retry and running, 'pending' and
+'provisioning'; an install, 'installing'; an EC2 stop or start, 'stopping' and 'starting'). Every background look skips
 a row that is not 'running', so a claim nothing runs under keeps the machine unprobed,
 unrenewed and unused.
 
@@ -42,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 #: the statuses that claim a row for background work of this process
 CLAIMED = ("updating", "restarting", "deleting")
+#: the lifecycle steps that claim a row too (a deploy queued or running, an install, an EC2
+#: stop or start): a stopped SwarmAI's leaves the row in 'error', which Retry and Start take
+TRANSIENT = ("pending", "provisioning", "installing", "stopping", "starting")
+CLAIMED = CLAIMED + TRANSIENT
 
 #: ``release_other_boots`` has succeeded once in this process (``release_if_pending``)
 _RELEASED = {"done": False}
@@ -133,7 +139,10 @@ async def release_other_boots(db_path: Union[str, Path], boot: str = BOOT_ID) ->
     - 'restarting' (an SSH machine's: ssh_provisioner.restart) → 'running': its container is
       as the restart left it, and the next hive_idle round looks again;
     - 'deleting' → 'error', keeping the last step the retry recorded in error_message, so the
-      person knows how far it got; the next Retry checks the instance again."""
+      person knows how far it got; the next Retry checks the instance again;
+    - a lifecycle step (``TRANSIENT``: a deploy queued or running, an install, an EC2 stop or
+      start) → 'error' naming the step: Retry (a deploy, an SSH install) and Start (an EC2
+      Hive whose instance exists) take a row in 'error' and look at the machine again."""
     import aiosqlite
     async with aiosqlite.connect(str(db_path)) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
@@ -153,6 +162,13 @@ async def release_other_boots(db_path: Union[str, Path], boot: str = BOOT_ID) ->
             "'Interrupted (SwarmAI stopped during it). Last step: ' || "
             "COALESCE(error_message, 'not recorded'), updated_at = datetime('now') "
             f"WHERE status = 'deleting' AND {_OTHER_BOOT}", (boot,))
+        n += cursor.rowcount
+        cursor = await conn.execute(
+            "UPDATE hive_instances SET status = 'error', error_message = "
+            "'Interrupted (SwarmAI stopped while the Hive was ' || status || "
+            "'); retry it or start it again', updated_at = datetime('now') "
+            f"WHERE status IN ({', '.join('?' for _ in TRANSIENT)}) AND {_OTHER_BOOT}",
+            (*TRANSIENT, boot))
         n += cursor.rowcount
         await conn.commit()
     if n:

@@ -70,7 +70,7 @@ def _patch_paths_changed(root: str, then_base: str, then_tree: str, now_base: st
     quoted non-ASCII name would be misread)."""
     def names(base: str, tree: str) -> set[str]:
         try:            # unstripped (as _tree_paths): a leading space survives
-            out = subprocess.run(["git", "-C", str(root), "diff-tree", "-r", "-z",
+            out = subprocess.run(["git", "-C", str(root), "diff-tree", "-r", "-z",  # lifetime: a short local git command; starts no long-lived children
                                   "--name-only", "--no-renames", base, tree], check=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                  timeout=60).stdout
@@ -182,7 +182,7 @@ def _blob(root: str, tree: str, file: str) -> tuple[str, bytes | None] | None:
     such path, ``(mode, None)`` when it is not a regular blob, and None when it cannot be
     read (review 950a628c: a read error is never mistaken for a missing file)."""
     try:
-        listed = subprocess.run(["git", "-C", str(root), "ls-tree", "-z", tree, "--",
+        listed = subprocess.run(["git", "-C", str(root), "ls-tree", "-z", tree, "--",  # lifetime: a short local git command; starts no long-lived children
                                  f":(literal){file}"], capture_output=True, timeout=60)
         if listed.returncode != 0:
             return None
@@ -192,7 +192,7 @@ def _blob(root: str, tree: str, file: str) -> tuple[str, bytes | None] | None:
         mode, kind, sha = meta.decode("ascii").split()
         if kind != "blob":
             return mode, None
-        data = subprocess.run(["git", "-C", str(root), "cat-file", "blob", sha],
+        data = subprocess.run(["git", "-C", str(root), "cat-file", "blob", sha],  # lifetime: a short local git command; starts no long-lived children
                               capture_output=True, timeout=60)
         return (mode, data.stdout) if data.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -205,7 +205,7 @@ def _blob_id(root: str | None, tree: str, path: Any) -> str | None:
     if not root or not isinstance(path, str) or not path:
         return None
     try:
-        listed = subprocess.run(["git", "-C", str(root), "ls-tree", "-z", tree, "--",
+        listed = subprocess.run(["git", "-C", str(root), "ls-tree", "-z", tree, "--",  # lifetime: a short local git command; starts no long-lived children
                                  f":(literal){path}"], capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -264,7 +264,7 @@ def _budgets(runs_root: Path, profile: str) -> dict[str, Any]:
 
 def _git(root: str | Path, *args: str) -> str:
     try:
-        return subprocess.run(["git", "-C", str(root), *args], check=True,
+        return subprocess.run(["git", "-C", str(root), *args], check=True,  # lifetime: a short local git command; starts no long-lived children
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True, timeout=60).stdout.strip()
     except (OSError, subprocess.SubprocessError) as exc:
@@ -276,7 +276,7 @@ def _tree_paths(root: str | Path, tree: str) -> set[str]:
     and unquoted, so a non-ASCII or spaced name is not octal-escaped, and unstripped,
     so a leading space survives."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only",
+        out = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only",  # lifetime: a short local git command; starts no long-lived children
                               tree], check=True, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError) as exc:
@@ -2134,7 +2134,7 @@ class RunEngine:
             except EngineError as exc:
                 raise EngineError(f"{name}: {given[name]} is not a commit") from exc
             branch = branches.get(name) or "HEAD"
-            probe = subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", sha,
+            probe = subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", sha,  # lifetime: a short local git command; starts no long-lived children
                                     branch], capture_output=True, text=True, timeout=60)
             if probe.returncode != 0:
                 raise EngineError(f"{name}: {sha[:12]} is not on {branch}")

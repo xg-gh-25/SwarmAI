@@ -26,9 +26,11 @@ from unittest import mock
 
 from scripts._probe_kit import run, tempdir, verdict
 
+from core import process_group
+
 
 def _git(repo, *args) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], check=True,
+    return process_group.run(["git", "-C", str(repo), *args], check=True,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True).stdout.strip()
 
 

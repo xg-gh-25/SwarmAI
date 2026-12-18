@@ -35,7 +35,7 @@ class RepoChangesError(Exception):
 def _git(root: str, *args: str, ok: tuple[int, ...] = (0,)) -> str:
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
     try:
-        r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
+        r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,  # lifetime: a short local git command; starts no long-lived children
                            timeout=GIT_TIMEOUT_S, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RepoChangesError(f"git {args[0]} failed: {exc}") from exc

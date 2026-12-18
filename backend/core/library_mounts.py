@@ -34,6 +34,8 @@ import zipfile
 from pathlib import Path
 from typing import Optional
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 # Open-ended by design (the paradigm grows by adding a kind, never a type).
@@ -241,7 +243,7 @@ def _document_text(path: Path) -> "str | None":
     import subprocess
     from utils.backend_bin import py_command
     try:
-        out = subprocess.run(py_command("-m", "core.library_mounts", "read-document", str(path)),
+        out = process_group.run(py_command("-m", "core.library_mounts", "read-document", str(path)),
                              stdin=subprocess.DEVNULL, capture_output=True,
                              timeout=_DOCUMENT_SECONDS, check=False)
     except subprocess.TimeoutExpired:

@@ -1669,7 +1669,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 31 — bot_record_hashes: what the Bots page wrote into a Bot's protected records (2026-12-01)
 # 32 — bot_record_hashes baseline of state, watch, definition and visibility (2026-12-01)
 # 33 — hive_instances.claim_boot: the boot id of the process that claimed a row (2026-12-18)
-CURRENT_SCHEMA_VERSION = 33
+# 34 — messages.claim_owner + hive_instances.claim_owner: who holds a claim (core/owner_id) (2026-12-18)
+CURRENT_SCHEMA_VERSION = 34
 
 #: core/bots/record_hashes (design 2026-12-01-bots-entry §4A.2 B): one row per write of a
 #: Bot's protected records (goal, acceptance, ...) through core.bots.store, the latest version per kind
@@ -3662,6 +3663,31 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.rollback()
                 raise
             logger.info("Migration v33: hive_instances.claim_boot")
+
+        if current_version < 34 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 33:
+            # Version 34: claim_owner, the core/owner_id token (pid and start time) of the
+            # process that holds a claim: messages (a pending row claimed or a steer in flight,
+            # core/session_pending) and hive_instances (an Elastic Workers change,
+            # hive/agentcore_provisioner), so a reader settles a claim whose owner is gone and
+            # never one a live backend still holds. Additive only: nullable columns, no row
+            # touched; NULL is a claim from before it, settled as before.
+            await conn.execute("BEGIN")
+            try:
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(messages)")).fetchall()}
+                if cols and "claim_owner" not in cols:
+                    await conn.execute("ALTER TABLE messages ADD COLUMN claim_owner TEXT")
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(hive_instances)")).fetchall()}
+                if cols and "claim_owner" not in cols:
+                    await conn.execute("ALTER TABLE hive_instances ADD COLUMN claim_owner TEXT")
+                await conn.execute("PRAGMA user_version = 34")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v34: messages.claim_owner, hive_instances.claim_owner")
 
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.

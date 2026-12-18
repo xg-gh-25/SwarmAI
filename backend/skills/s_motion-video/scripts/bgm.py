@@ -851,7 +851,7 @@ def write_wav(p, st):
 
 
 def measure_lufs(wav):
-    r = subprocess.run([ffmpeg(), "-hide_banner", "-nostats", "-i", wav, "-af", "ebur128=peak=true", "-f", "null", "-"],
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-nostats", "-i", wav, "-af", "ebur128=peak=true", "-f", "null", "-"],  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                        capture_output=True, text=True)
     v = re.findall(r"I:\s+(-?[\d.]+|-inf)", r.stderr)
     return float(v[-1]) if v and v[-1] != "-inf" else None

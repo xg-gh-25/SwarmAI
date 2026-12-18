@@ -1393,13 +1393,24 @@ def annotate(rows: list[dict], can_tell: bool = True) -> list[dict]:
 
 def _retry_due(r: dict, s: dict) -> bool:
     """A settled row whose Hive is still to be told, and may be now: not gone or stopped
-    (a stopped Hive is told once it runs again), and past its backoff."""
+    (a stopped Hive is told once it runs again), and past its backoff (or handed out to a
+    process that is gone: ``_due``)."""
     return (s.get("released") is False and r.get("state_reason") not in ("hive_gone", "hive_stopped")
-            and time.time() >= float(s.get("next_try_at") or 0))
+            and _due(s))
 
 
-#: a row handed out to be told is not handed out again for this long (the tell's own
-#: timeout is well under it); its answer then sets the real next try
+def _due(s: dict) -> bool:
+    """Past its next try, or handed out to be told (``_claim``) by a process that is gone:
+    its claim names it (``told_by``, a core/owner_id token), and nothing will answer it."""
+    if time.time() >= float(s.get("next_try_at") or 0):
+        return True
+    from core import owner_id
+    return bool(s.get("told_by")) and owner_id.alive(s.get("told_by")) is False
+
+
+#: a row handed out to be told is not handed out again for this long while the process it
+#: was handed to runs (the tell's own timeout is well under it); its answer then sets the
+#: real next try. A hang guard: a claim of a process that is gone is free at once (_due).
 CLAIM_S = 120
 
 
@@ -1409,10 +1420,11 @@ def _claim(dispatch_id: str) -> bool:
 
     def change(rec):
         s = rec.get("settled")
-        if not isinstance(s, dict) or s.get("released") is not False \
-                or time.time() < float(s.get("next_try_at") or 0):
+        if not isinstance(s, dict) or s.get("released") is not False or not _due(s):
             return False
+        from core import owner_id
         s["next_try_at"] = time.time() + CLAIM_S
+        s["told_by"] = owner_id.token()
         got["ok"] = True
     _update(dispatch_id, change)
     return got["ok"]
@@ -1425,6 +1437,7 @@ def mark_released(dispatch_id: str, released: bool) -> None:
         s = rec.get("settled")
         if not isinstance(s, dict) or s.get("released") is not False:
             return False
+        s.pop("told_by", None)
         if released:
             s["released"] = True
         else:

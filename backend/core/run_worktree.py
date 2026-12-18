@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
+from core import process_group
 from core.worktree_base import _data_dir
 
 logger = logging.getLogger(__name__)
@@ -222,7 +223,7 @@ def git(cwd: "str | Path", *args: str, timeout: float = 60.0, env: "dict | None"
     if env:
         e.update(env)
     try:
-        return subprocess.run(["git", "-C", str(cwd), "-c", "core.quotepath=off", *args],
+        return process_group.run(["git", "-C", str(cwd), "-c", "core.quotepath=off", *args],
                               capture_output=True, text=True, timeout=timeout, env=e,
                               input=input_text,
                               stdin=None if input_text is not None else subprocess.DEVNULL)
@@ -1002,7 +1003,7 @@ def _blob(main: Path, rev: str, rel: str) -> "bytes | None":
     show: ``git show HEAD:app/[i].py`` for a path absent at HEAD falls back to treating the
     argument as a pathspec glob and exits 0 with no output, so a missing file read as
     empty bytes."""
-    p = subprocess.run(["git", "-C", str(main), "cat-file", "blob", f"{rev}:{rel}"],
+    p = subprocess.run(["git", "-C", str(main), "cat-file", "blob", f"{rev}:{rel}"],  # lifetime: a short local git command; starts no long-lived children
                        capture_output=True,
                        timeout=60, env={**os.environ, **_GIT_ENV})
     return p.stdout if p.returncode == 0 else None
@@ -1021,7 +1022,7 @@ def _three_way(ours: bytes, base: bytes, theirs: bytes) -> "bytes | None":
     try:
         for name, data in (("ours", ours), ("base", base), ("theirs", theirs)):
             (tmp / name).write_bytes(data)
-        r = subprocess.run(["git", "merge-file", "-p", str(tmp / "ours"), str(tmp / "base"),
+        r = subprocess.run(["git", "merge-file", "-p", str(tmp / "ours"), str(tmp / "base"),  # lifetime: a short local git command; starts no long-lived children
                             str(tmp / "theirs")], capture_output=True, timeout=60)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

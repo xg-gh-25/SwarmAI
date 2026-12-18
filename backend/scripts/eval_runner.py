@@ -55,6 +55,8 @@ from model_registry import (  # noqa: E402 — needs the path insert above
     resolve_bedrock_id,
 )
 
+from core import process_group
+
 try:
     import yaml
 except ImportError:
@@ -129,7 +131,7 @@ def product_tree_hash(code_root: Path, excludes: tuple[str, ...] | None = None) 
     env = {**os.environ, "GIT_INDEX_FILE": index}
 
     def git(*args: str, private: bool = True) -> str:
-        return subprocess.run(["git", "-C", str(code_root), *args],
+        return subprocess.run(["git", "-C", str(code_root), *args],  # lifetime: a short local git command; starts no long-lived children
                               env=env if private else None, check=True,
                               capture_output=True, timeout=60).stdout.decode().strip()
     try:
@@ -674,7 +676,7 @@ def _run_case_command(command: str, case: dict, root: Path, timeout: int) -> sub
         # The variable config.get_swarmws reads, so an inherited one cannot point the
         # probe at a different workspace.
         env["SWARM_WORKSPACE"] = ws
-        return subprocess.run(command, shell=True, capture_output=True, text=True,
+        return process_group.run(command, shell=True, capture_output=True, text=True,
                               timeout=timeout, cwd=str(cwd), env=env)
 
 

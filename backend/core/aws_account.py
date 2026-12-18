@@ -64,6 +64,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 RECORD_KEY = "aws_account"
@@ -258,7 +260,7 @@ def find_ada() -> Optional[str]:
 def _ada_profile_print(ada_bin: str) -> dict:
     """``ada profile print`` (ADA's own local config, no network) → account/role/provider."""
     try:
-        res = subprocess.run([ada_bin, "profile", "print"], capture_output=True, text=True,
+        res = subprocess.run([ada_bin, "profile", "print"], capture_output=True, text=True,  # lifetime: a short ada query (profile print); starts no children
                              timeout=15, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return {}
@@ -306,7 +308,7 @@ def _ada_creds(rec: dict) -> Creds:
     cmd = [ada_bin, "credentials", "print", f"--account={account}", f"--role={role}",
            f"--provider={provider}", f"--profile={slot}", "--format=json"]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=_ADA_TIMEOUT_S,
+        res = process_group.run(cmd, capture_output=True, text=True, timeout=_ADA_TIMEOUT_S,
                              stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         raise AccountError("ada_timeout", f"ada did not answer within {_ADA_TIMEOUT_S}s")

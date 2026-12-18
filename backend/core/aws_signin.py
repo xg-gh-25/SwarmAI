@@ -44,6 +44,8 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 SSO_SECRET = "aws_sso_session"
@@ -399,7 +401,7 @@ def find_aws_cli() -> Optional[str]:
 
 def aws_cli_version(cli: str) -> Optional[tuple]:
     try:
-        out = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=15,
+        out = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=15,  # lifetime: prints its version and exits
                              stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -492,11 +494,15 @@ def login_start(region: str) -> dict:
         proc = _login_proc.get("proc")
         if proc is not None and proc.poll() is None:
             return {"status": "running", "profile": _login_proc.get("profile")}
+        if proc is not None:
+            process_group.release(proc)   # a finished sign-in nobody asked about: its leftovers
         profile = f"{LOGIN_PROFILE}-{secrets.token_hex(4)}"
-        proc = subprocess.Popen(
+        # its own process group (core/process_group): the hang guard and the daemon's
+        # shutdown end it with whatever it started
+        proc = process_group.spawn(
             [find_aws_cli(), "login", "--profile", profile, "--region", check_region(region)],
             env=_login_env(region, profile), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, start_new_session=True)
+            stderr=subprocess.PIPE, text=True)
         _login_proc.clear()
         _login_proc.update(proc=proc, started=time.time(), region=region, profile=profile)
     return {"status": "running", "profile": profile}
@@ -513,11 +519,12 @@ def login_status() -> dict:
             return {"status": "idle"}
         if proc.poll() is None:
             if time.time() - _login_proc["started"] > _LOGIN_HANG_GUARD_S:
-                proc.kill()
+                process_group.kill_group(proc, grace=0)
                 _login_proc["result"] = {"status": "failed", "detail": "the sign-in did not finish"}
                 return dict(_login_proc["result"])
             return {"status": "running", "profile": _login_proc.get("profile")}
         _out, err = proc.communicate()
+        process_group.release(proc)     # what the sign-in left in its group ends with it
         if proc.returncode == 0:
             result = {"status": "done", "profile": _login_proc.get("profile")}
         else:
@@ -538,7 +545,7 @@ def login_creds(rec: dict):
     if not LOGIN_PROFILE_RE.fullmatch(profile):
         raise aws.AccountError("bad_record", "the record's AWS login profile is not valid")
     try:
-        res = subprocess.run(
+        res = process_group.run(
             [cli, "configure", "export-credentials", "--profile", profile, "--format", "process"],
             env=_login_env(rec.get("region") or "us-east-1", profile), capture_output=True, text=True,
             timeout=_EXPORT_TIMEOUT_S, stdin=subprocess.DEVNULL)

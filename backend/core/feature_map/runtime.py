@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from core import process_group
 from core.media_tools import _download, _lock, _platform, _sha256, _unlock
 
 NODE_VERSION = "22.21.1"
@@ -126,7 +127,7 @@ def missing_libraries(rt: Runtime) -> list[str]:
     if shell is None or ldd is None:
         return []
     try:
-        proc = subprocess.run([ldd, str(shell)], capture_output=True, text=True, timeout=60)
+        proc = subprocess.run([ldd, str(shell)], capture_output=True, text=True, timeout=60)  # lifetime: ldd on one binary, a short one-shot
     except (OSError, subprocess.TimeoutExpired):
         return []
     return sorted({line.split("=>")[0].strip() for line in proc.stdout.splitlines()
@@ -172,7 +173,7 @@ def launch_check(rt: Runtime, timeout_s: int = 180) -> dict:
     env.update(rt.env())
     env["FM_PLAYWRIGHT"] = url
     try:
-        proc = subprocess.run([str(rt.node), "--input-type=module", "-e", _LAUNCH_JS],
+        proc = process_group.run([str(rt.node), "--input-type=module", "-e", _LAUNCH_JS],
                               capture_output=True, text=True, timeout=timeout_s, env=env)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeUnavailable(f"the pinned Chromium did not start in {timeout_s}s") from exc
@@ -226,7 +227,7 @@ def _safe_extract(archive: Path, dest: Path) -> Path:
 
 def _run(argv: list[str], *, cwd: Path, env: dict[str, str], what: str) -> None:
     try:
-        proc = subprocess.run(argv, cwd=str(cwd), env=env, capture_output=True, text=True,
+        proc = process_group.run(argv, cwd=str(cwd), env=env, capture_output=True, text=True,
                               timeout=INSTALL_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeUnavailable(f"{what} did not finish in {INSTALL_TIMEOUT_S}s") from exc

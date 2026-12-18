@@ -77,7 +77,7 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess | None:
     """Run a git command in ``cwd``; return the completed process, or ``None`` on
     any spawn/timeout error (fail-safe — the caller treats None as 'no git info')."""
     try:
-        return subprocess.run(
+        return subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", *args],
             cwd=str(cwd),
             capture_output=True,

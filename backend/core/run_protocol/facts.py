@@ -32,7 +32,7 @@ class FactError(ValueError):
 
 def _git(root: str | Path, *args: str) -> str | None:
     try:
-        out = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
+        out = subprocess.run(["git", "-C", str(root), *args], capture_output=True,  # lifetime: a short local git command; starts no long-lived children
                              text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None

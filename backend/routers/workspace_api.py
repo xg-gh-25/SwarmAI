@@ -292,7 +292,7 @@ def _get_git_status(workspace_root: Path, pathspec: str | None = None) -> dict[s
             # Everything after ``--`` is a pathspec, not a flag — safe even if
             # the path begins with a dash. Scopes the scan to this subtree.
             cmd += ["--", pathspec]
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             cmd,
             cwd=str(workspace_root),
             capture_output=True,
@@ -967,7 +967,7 @@ def _find_git_root_cached(parent_dir: str) -> Optional[str]:
     Returns the git root as a string, or None.
     """
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "rev-parse", "--show-toplevel"],
             cwd=parent_dir,
             capture_output=True,
@@ -1657,7 +1657,7 @@ async def get_workspace_file_diff(
     try:
         # Offload the blocking git subprocess off the event loop (cf :632/:682).
         result = await asyncio.to_thread(
-            subprocess.run,
+            subprocess.run,  # lifetime: a short local git command; starts no long-lived children
             ["git", "diff", "--unified=3", "--", git_relative],
             cwd=str(git_root),
             capture_output=True,
@@ -1791,7 +1791,7 @@ async def get_workspace_file_committed(
         # `<rev>:<path>` is a SINGLE gitrevision arg (no `--` separator applies); the
         # regex already bars a dash-leading rev, so it can never be read as an option.
         result = await asyncio.to_thread(
-            subprocess.run,
+            subprocess.run,  # lifetime: a short local git command; starts no long-lived children
             ["git", "show", f"{safe_ref}:{git_relative}"],
             cwd=str(git_root),
             capture_output=True,

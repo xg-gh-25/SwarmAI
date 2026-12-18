@@ -94,7 +94,7 @@ def test_job_run_gets_a_job_key_revoked_after(monkeypatch):
         seen["cmd"] = cmd
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(executor.subprocess, "run", fake_run)
+    monkeypatch.setattr(executor.process_group, "run", fake_run)
     job = SimpleNamespace(id="job-env-1", name="t", config={"command": "true", "output_mode": "none"},
                           safety=SimpleNamespace(timeout_seconds=30))
     executor._handle_script(job, SimpleNamespace())

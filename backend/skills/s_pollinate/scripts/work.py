@@ -2026,7 +2026,8 @@ def _export_pptx(meta: dict, slides_dir: Path, dest: Path, findings: list, outpu
             if opts.get(key) is not None:
                 cmd += [flag, str(int(opts[key]))]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        from core import process_group   # SwarmAI's py carries it
+        proc = process_group.run(cmd, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         findings.append({"slide": "", "check": "pptx", "level": "fail",
                          "msg": "export_pptx.py did not finish in 10 minutes", "where": ""})

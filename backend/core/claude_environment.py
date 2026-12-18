@@ -250,7 +250,12 @@ def _configure_claude_environment(config: AppConfigManager) -> None:
     # the foundation of the ownership-based orphan detection model:
     # only processes with this tag AND a dead owner are killed.
     os.environ["SWARMAI_OWNER_PID"] = str(os.getpid())
-    logger.info("Ownership tag set: SWARMAI_OWNER_PID=%d", os.getpid())
+    # the same owner with its start time (core/owner_id): a reader tells a dead owner whose
+    # pid another process took from a live one (session_utils.read_owner)
+    from core import owner_id
+    os.environ["SWARMAI_OWNER"] = owner_id.token()
+    logger.info("Ownership tag set: SWARMAI_OWNER_PID=%d SWARMAI_OWNER=%s", os.getpid(),
+                os.environ["SWARMAI_OWNER"])
 
     # 5. SDK initialize timeout — controls how long the SDK waits for the
     # CLI subprocess to complete its `initialize` control handshake (MCP

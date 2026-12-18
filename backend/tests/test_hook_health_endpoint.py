@@ -157,9 +157,9 @@ class TestHealthEndpointVersionObservability:
         """_resolve_cli_version returns 'unknown' (never raises) when the
         subprocess fails / times out / binary is missing."""
         import main
-        with patch("main.subprocess.run", side_effect=FileNotFoundError("no claude")):
+        with patch("main.process_group.run", side_effect=FileNotFoundError("no claude")):
             assert main._resolve_cli_version() == "unknown"
-        with patch("main.subprocess.run", side_effect=subprocess.TimeoutExpired("claude", 2)):
+        with patch("main.process_group.run", side_effect=subprocess.TimeoutExpired("claude", 2)):
             assert main._resolve_cli_version() == "unknown"
 
     def test_cli_version_nonzero_returncode_is_unknown(self):
@@ -172,7 +172,7 @@ class TestHealthEndpointVersionObservability:
         fake = MagicMock()
         fake.returncode = 1
         fake.stdout = "ERROR: license check failed"
-        with patch("main.subprocess.run", return_value=fake):
+        with patch("main.process_group.run", return_value=fake):
             assert main._resolve_cli_version() == "unknown"
 
     def test_initializing_response_still_has_version_and_sdk(self, test_client):

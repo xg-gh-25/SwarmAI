@@ -1095,18 +1095,26 @@ class EvalService:
         """Get a specific run by ID.
 
         Completed runs (in self._runs, loaded from EvalHistory/*.json) take
-        precedence. If not found there, fall back to the .inflight/ marker so an
-        in-progress OR mid-flight-killed run returns status=running instead of
-        404. A truly-unknown id still returns None.
+        precedence. If not found there, fall back to the .inflight/ marker: a run in
+        progress returns status=running, one whose recorded owner is gone (killed mid
+        flight) status=failed, interrupted, instead of 404. A truly-unknown id still
+        returns None.
         """
         completed = next((r for r in self._runs if r.get("run_id") == run_id), None)
         if completed is not None:
             return completed
         marker_path = self._inflight_dir / f"{run_id}.json"
         try:
-            return json.loads(marker_path.read_text())
+            marker = json.loads(marker_path.read_text())
         except (OSError, json.JSONDecodeError):
             return None
+        # the process running it is gone (a daemon killed mid-run): never 'running' again
+        from core import owner_id
+        if (isinstance(marker, dict) and marker.get("status") == "running"
+                and owner_id.alive(marker.get("owner")) is False):
+            marker = {**marker, "status": "failed",
+                      "error": "interrupted: SwarmAI stopped during the run"}
+        return marker
 
     # ─── Private: Persistence ────────────────────────────────────────────
 
@@ -1268,10 +1276,10 @@ class EvalService:
         ``glob("*.json")`` to ``rglob`` / ``os.walk`` / ``iterdir``: that would
         break the isolation and re-expose the running markers to every reader.
 
-        FOLLOW-UP (out of the minimal fix scope): a startup sweep to relabel stale
-        markers (status running → interrupted) or age them out after N days. The
-        minimal fix only needs the marker to PERSIST (durable+detectable) and
-        get_run to surface status=running; the sweep is a later enhancement.
+        Each marker records the process running it (``owner``, a core/owner_id token:
+        pid and start time); ``get_run`` reports a marker whose owner is gone as
+        ``failed`` (interrupted), never ``running`` forever. A marker from before the owner was
+        recorded reads as written.
         """
         return self._history_dir / ".inflight"
 
@@ -1284,11 +1292,13 @@ class EvalService:
         _write_partition (same-dir tempfile is required — a cross-filesystem
         os.replace raises EXDEV and is NOT atomic).
         """
+        from core import owner_id
         marker = {
             "run_id": run_id,
             "triggered_by": trigger,
             "triggered_at": triggered_at,
             "status": "running",
+            "owner": owner_id.token(),     # dies with this process (get_run)
             "release": None,
             "cases": [],
             "total_cases": 0,

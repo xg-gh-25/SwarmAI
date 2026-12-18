@@ -356,7 +356,7 @@ def _git(cwd: str, args: list, *, env: "dict | None" = None, stdin: "bytes | Non
     full_env.update(env or {})
     full_env.setdefault("GIT_TERMINAL_PROMPT", "0")
     try:
-        cp = subprocess.run(
+        cp = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", *args],
             cwd=cwd, env=full_env, input=stdin, capture_output=True,
             timeout=deadline.left() if deadline else 60)

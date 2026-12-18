@@ -78,7 +78,7 @@ def _escape(rel: bytes) -> bytes:
 
 
 def _git(ws: str, args: list, timeout: float) -> bytes:
-    cp = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=ws,
+    cp = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=ws,  # lifetime: a short local git command; starts no long-lived children
                         capture_output=True, timeout=timeout)
     if cp.returncode != 0:
         raise OSError(f"git {' '.join(args)} exited {cp.returncode}: "

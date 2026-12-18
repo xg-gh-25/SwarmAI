@@ -69,7 +69,7 @@ def ffmpeg():
 
 
 def frames(path):
-    r = subprocess.run([ffmpeg(), "-hide_banner", "-loglevel", "error", "-i", path, "-vf", f"scale={W}:{H}:flags=area,format=gray",
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-loglevel", "error", "-i", path, "-vf", f"scale={W}:{H}:flags=area,format=gray",  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                         "-f", "rawvideo", "-"], capture_output=True)
     if r.returncode != 0:
         raise RuntimeError(f"cannot decode {path}: {r.stderr.decode('utf-8', 'replace')[-300:]}")
@@ -272,7 +272,7 @@ def analyze(path, fps, scenes, mask_captions=False):
 
 
 def probe_fps(path):
-    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", path], capture_output=True, text=True)
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", path], capture_output=True, text=True)  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
     m = re.search(r"([\d.]+) fps", r.stderr)
     return float(m.group(1)) if m else None
 

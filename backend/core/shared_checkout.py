@@ -96,7 +96,7 @@ def _git_status(root: str, rels: "list[str]", ignored: bool = False) -> "set[str
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
     extra = ["--ignored=traditional"] if ignored else []
     try:
-        p = subprocess.run(
+        p = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all",
              *extra, "--", *rels],
             capture_output=True, text=True, timeout=_GIT_TIMEOUT, env=env)

@@ -41,7 +41,7 @@ def _sha(path: Path) -> str:
 
 
 def _commit(src: Path) -> str:
-    out = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"],
+    out = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"],  # lifetime: a short local git command; starts no long-lived children
                          capture_output=True, text=True, check=True, timeout=30)
     commit = out.stdout.strip()
     if len(commit) != 40:

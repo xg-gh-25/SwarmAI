@@ -79,13 +79,13 @@ def extract(engine: Any, repo: str) -> dict[str, Any]:
                 return {"path": str(target), "base": base, "repo": repo,
                         "links": list(known.get("links") or []), "reused": True}
         staging = Path(tempfile.mkdtemp(prefix=f".{repo}-", dir=run_root))
-        archive = subprocess.run(["git", "-C", str(repos[repo]), "archive", "--format=tar",
+        archive = subprocess.run(["git", "-C", str(repos[repo]), "archive", "--format=tar",  # lifetime: a short local git command; starts no long-lived children
                                   base], capture_output=True, timeout=600)
         if archive.returncode != 0:
             shutil.rmtree(staging, ignore_errors=True)
             raise BaseTreeError("git archive failed: "
                                 + archive.stderr.decode("utf-8", "replace").strip()[:300])
-        untar = subprocess.run(["tar", "-x", "-C", str(staging)], input=archive.stdout,
+        untar = subprocess.run(["tar", "-x", "-C", str(staging)], input=archive.stdout,  # lifetime: tar extracting one archive from memory, bounded by it; starts no children
                                capture_output=True, timeout=600)
         if untar.returncode != 0:
             shutil.rmtree(staging, ignore_errors=True)

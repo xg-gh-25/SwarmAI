@@ -233,50 +233,49 @@ class TestSubprocessSafety:
             with pytest.raises(RuntimeError, match="ffmpeg not found"):
                 await convert_audio_to_pcm(wav_data)
 
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("fake_media_tools")
-    async def test_ffmpeg_timeout_kills_process(self):
-        """Timed-out ffmpeg process must be killed, not orphaned."""
-        from core.voice_transcribe import convert_audio_to_pcm
-        wav_data = _create_minimal_wav(sample_rate=16000, duration_s=1.0)
-
+    @staticmethod
+    def _proc(communicate):
         mock_proc = AsyncMock()
-        mock_proc.communicate = AsyncMock(side_effect=asyncio.TimeoutError)
-        mock_proc.kill = MagicMock()  # kill() is synchronous (os.kill)
-        # Simulate real behavior: wait() sets returncode after kill
+        mock_proc.pid = 4_194_000          # no such process: a real killpg finds nothing
+        mock_proc.communicate = communicate
+        mock_proc.returncode = None        # still running initially
+
         async def _fake_wait():
             mock_proc.returncode = -9
         mock_proc.wait = AsyncMock(side_effect=_fake_wait)
-        mock_proc.returncode = None  # still running initially
+        return mock_proc
 
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fake_media_tools")
+    async def test_ffmpeg_timeout_kills_process(self):
+        """A timed-out ffmpeg is ended with its whole process group (core/process_group)."""
+        import signal
+        from core.voice_transcribe import convert_audio_to_pcm
+        wav_data = _create_minimal_wav(sample_rate=16000, duration_s=1.0)
+        mock_proc = self._proc(AsyncMock(side_effect=asyncio.TimeoutError))
+        sent = []
         with patch('core.voice_transcribe.asyncio.create_subprocess_exec',
-                   return_value=mock_proc):
+                   return_value=mock_proc), \
+                patch('core.process_group._signal_group', lambda pid, sig: sent.append((pid, sig))):
             with pytest.raises(RuntimeError, match="timed out"):
                 await convert_audio_to_pcm(wav_data)
-
-        # Process must have been killed (once in timeout handler;
-        # finally block skips because returncode is set after wait())
-        mock_proc.kill.assert_called_once()
+        assert (mock_proc.pid, signal.SIGKILL) in sent
 
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("fake_media_tools")
     async def test_subprocess_cleanup_on_exception(self):
-        """Subprocess with returncode=None must be killed in finally block."""
+        """A conversion cancelled while ffmpeg runs (the request went away) ends its group."""
+        import signal
         from core.voice_transcribe import convert_audio_to_pcm
         wav_data = _create_minimal_wav(sample_rate=16000, duration_s=1.0)
-
-        mock_proc = AsyncMock()
-        mock_proc.communicate = AsyncMock(return_value=(b"", b""))
-        mock_proc.returncode = None  # never finished
-        mock_proc.kill = MagicMock()  # kill() is synchronous (os.kill)
-        mock_proc.wait = AsyncMock()
-
+        mock_proc = self._proc(AsyncMock(side_effect=asyncio.CancelledError))
+        sent = []
         with patch('core.voice_transcribe.asyncio.create_subprocess_exec',
-                   return_value=mock_proc):
-            with pytest.raises(Exception):
+                   return_value=mock_proc), \
+                patch('core.process_group._signal_group', lambda pid, sig: sent.append((pid, sig))):
+            with pytest.raises(asyncio.CancelledError):
                 await convert_audio_to_pcm(wav_data)
-
-        mock_proc.kill.assert_called()
+        assert (mock_proc.pid, signal.SIGKILL) in sent
 
     @pytest.mark.usefixtures("real_ffmpeg")
     @pytest.mark.asyncio

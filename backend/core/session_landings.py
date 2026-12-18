@@ -127,7 +127,7 @@ def _git(root: str, deadline: Deadline, *args: str, ok=(0,)) -> "tuple[int, str]
         raise _OutOfTime()
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C", "GIT_LITERAL_PATHSPECS": "1"}
     try:
-        r = subprocess.run(["git", "-C", root, *args], capture_output=True, timeout=left,
+        r = subprocess.run(["git", "-C", root, *args], capture_output=True, timeout=left,  # lifetime: a short local git command; starts no long-lived children
                            env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:
         raise _OutOfTime() from exc

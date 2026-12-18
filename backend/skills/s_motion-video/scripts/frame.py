@@ -45,7 +45,7 @@ def grab(video, out, at=None, frame=None):
     cmd = [MEDIA.tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin"] + pick + \
         ["-frames:v", "1", "-f", "image2pipe", "-c:v", "bmp", "-"]
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=FFMPEG_TIMEOUT_S)
+        r = subprocess.run(cmd, capture_output=True, timeout=FFMPEG_TIMEOUT_S)  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
     except subprocess.TimeoutExpired:
         raise FrameError(f"ffmpeg did not give the frame within {FFMPEG_TIMEOUT_S} s") from None
     if r.returncode != 0 or not r.stdout:

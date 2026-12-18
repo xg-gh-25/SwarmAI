@@ -101,7 +101,7 @@ def check_unscanned(top: Path, names: "list[str]") -> None:
 def _git_names(root: Path, *args: str) -> "set[str]":
     """The NUL-separated names ``git -C root <args>`` prints (repository-relative)."""
     # names from the top whatever the repository's diff.relative says
-    out = subprocess.run(["git", "-C", str(root), "-c", "diff.relative=false", *args],
+    out = subprocess.run(["git", "-C", str(root), "-c", "diff.relative=false", *args],  # lifetime: a short local git command; starts no long-lived children
                          capture_output=True, timeout=120)
     if out.returncode != 0:
         raise RuntimeError("git %s failed in %s: %s"
@@ -115,7 +115,7 @@ def _not_pushed(root: Path) -> "set[str]":
     repository with no commit yet, every staged file)."""
     names = _git_names(root, "ls-files", "-z", "--others", "--exclude-standard", "--full-name",
                        "--", ".")
-    head = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", "HEAD"],
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", "HEAD"],  # lifetime: a short local git command; starts no long-lived children
                           capture_output=True, timeout=30)
     if head.returncode == 0:
         names |= _git_names(root, "diff", "--name-only", "-z", "--no-renames", "HEAD", "--", ".")
@@ -140,7 +140,7 @@ def _in_work_tree(root: Path) -> bool:
     the checkout ("dubious ownership" in a container or CI runner), a missing git inside
     a checkout, a timeout. Falling back to the walk there would ship the ignored files."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+        out = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],  # lifetime: a short local git command; starts no long-lived children
                              capture_output=True, text=True, timeout=30,
                              env={**os.environ, "LC_ALL": "C"})  # untranslated messages
     except FileNotFoundError:
@@ -159,14 +159,14 @@ def shipped_files(skills_root: Path | str) -> list[str]:
     root = Path(skills_root)
     rels: list[Path] = []
     if _in_work_tree(root):
-        out = subprocess.run(
+        out = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
              "--exclude-standard", "--full-name", "--", "."],
             capture_output=True, timeout=60)
         if out.returncode != 0:
             raise RuntimeError("git ls-files failed in %s: %s"
                                % (root, out.stderr.decode(errors="replace").strip()))
-        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],  # lifetime: a short local git command; starts no long-lived children
                              capture_output=True, text=True, timeout=30, check=True)
         root_abs = root.resolve()
         top_abs = Path(top.stdout.strip()).resolve()

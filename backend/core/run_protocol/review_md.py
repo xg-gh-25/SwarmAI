@@ -138,15 +138,15 @@ def read_at(repo: str | Path, rev: str) -> str | None:
     """``.swarmai/review.md`` as of *rev* in *repo*; None when the file is not there.
     Any other git failure raises OSError (the caller reports it, never skips review)."""
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
-    probe = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{rev}:{PATH}"],
+    probe = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{rev}:{PATH}"],  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, text=True, timeout=30, env=env)
     if probe.returncode != 0:
-        check = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{rev}^{{commit}}"],
+        check = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{rev}^{{commit}}"],  # lifetime: a short local git command; starts no long-lived children
                                capture_output=True, text=True, timeout=30, env=env)
         if check.returncode == 0:
             return None
         raise OSError(f"cannot read {PATH} at {rev}: {check.stderr.strip()}")
-    shown = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{PATH}"],
+    shown = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{PATH}"],  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, text=True, timeout=30, env=env)
     if shown.returncode != 0:
         raise OSError(f"cannot read {PATH} at {rev}: {shown.stderr.strip()}")

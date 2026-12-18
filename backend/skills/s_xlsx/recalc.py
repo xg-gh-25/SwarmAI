@@ -28,7 +28,8 @@ def setup_libreoffice_macro():
                 return True
     
     if not os.path.exists(macro_dir):
-        subprocess.run(['soffice', '--headless', '--terminate_after_init'], 
+        from core import process_group   # SwarmAI's py carries it
+        process_group.run(['soffice', '--headless', '--terminate_after_init'], 
                       capture_output=True, timeout=10)
         os.makedirs(macro_dir, exist_ok=True)
     
@@ -81,7 +82,7 @@ def recalc(filename, timeout=30):
         if platform.system() == 'Darwin':
             # Check if gtimeout is available on macOS
             try:
-                subprocess.run(['gtimeout', '--version'], capture_output=True, timeout=1, check=False)
+                subprocess.run(['gtimeout', '--version'], capture_output=True, timeout=1, check=False)  # lifetime: prints its version and exits
                 timeout_cmd = 'gtimeout'
             except (FileNotFoundError, subprocess.TimeoutExpired):
                 pass
@@ -89,7 +90,8 @@ def recalc(filename, timeout=30):
         if timeout_cmd:
             cmd = [timeout_cmd, str(timeout)] + cmd
     
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    from core import process_group   # SwarmAI's py carries it
+    result = process_group.run(cmd, capture_output=True, text=True)
     
     if result.returncode != 0 and result.returncode != 124:  # 124 is timeout exit code
         error_msg = result.stderr or 'Unknown error during recalculation'

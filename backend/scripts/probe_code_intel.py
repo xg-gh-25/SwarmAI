@@ -27,6 +27,8 @@ from pathlib import Path
 
 from scripts._probe_kit import run, tempdir, verdict
 
+from core import process_group
+
 _FILES = {
     "store.py": ("class Store:\n    def save(self, x, mode=None):\n        return x\n\n\n"
                  "def save_all(rows):\n    return [Store().save(r) for r in rows]\n"),
@@ -47,7 +49,7 @@ _CHANGE = _FILES["store.py"].replace("def save(self, x, mode=None):",
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), "-c", "user.email=probe@example.com",
+    process_group.run(["git", "-C", str(repo), "-c", "user.email=probe@example.com",
                     "-c", "user.name=probe", *args], check=True, capture_output=True)
 
 
@@ -68,7 +70,7 @@ def _report_holds(refresh: bool = True, typed: bool = True,
         with tempdir() as d:
             repo = d / "app"
             repo.mkdir()
-            subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)  # lifetime: a short local git command; starts no long-lived children
             for name, text in _FILES.items():
                 (repo / name).write_text(text, encoding="utf-8")
             _git(repo, "add", "-A")

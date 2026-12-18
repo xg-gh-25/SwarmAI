@@ -498,7 +498,7 @@ def _table() -> list[tuple[int, int, str]]:
                 rows.append((int(d.name), int(rest[1]), rest[0]))
         return rows
     # ps is a child of this process too: its own row is left out, or every walk finds it
-    ps = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat="], stdout=subprocess.PIPE,
+    ps = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat="], stdout=subprocess.PIPE,  # lifetime: a short system query; starts no children
                           stderr=subprocess.DEVNULL, text=True)
     try:
         out, _ = ps.communicate(timeout=PS_WAIT_S)
@@ -661,9 +661,11 @@ def _run_one(command: str, cwd: Path, env: dict[str, str], log: Path) -> int:
     # is where a build system looks for its workspace, as after ``cd <build dir>``
     env = {**env, "PWD": str(cwd)}
     with open(log, "wb") as out:
-        # a group of its own: ending it ends the check's whole tree and nothing else
+        # a group of its own (core/process_group): ending it ends the check's whole tree
+        # and nothing else; every exit path below ends it (_end_group)
+        from core.process_group import NEW_GROUP
         _child = subprocess.Popen(["bash", "-e", "-c", command], cwd=str(cwd), env=env,
-                                  stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+                                  stdout=out, stderr=subprocess.STDOUT, **NEW_GROUP)
         child = _child
         try:
             while True:
@@ -1687,7 +1689,7 @@ def _detach(work_id: str, args: list[str], ids: Optional[list[str]], wait_s: flo
         worker = [*_python(), "-m", "scripts.task_checks", *args, "--as-call", call, "--lock-fd", str(fd)]
         spawn = [*_python(), "-c", _SPAWN, str(tcc.path(cdir, call, ".out")), str(fd), *worker]
         try:
-            code = subprocess.run(spawn, cwd=str(BACKEND_DIR), stdin=subprocess.DEVNULL,
+            code = subprocess.run(spawn, cwd=str(BACKEND_DIR), stdin=subprocess.DEVNULL,  # lifetime: outlives this call on purpose: the detached check worker holds the call's lock and runs its command in a group of its own (_run_one)
                                   pass_fds=(fd,), close_fds=True).returncode
         except OSError as exc:
             code = f"{type(exc).__name__}: {exc}"

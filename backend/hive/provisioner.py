@@ -1650,11 +1650,13 @@ class HiveProvisioner:
             async with aiosqlite.connect(str(self.db_path)) as conn:
                 await conn.execute("PRAGMA busy_timeout = 3000")
                 cursor = await conn.execute(
-                    "UPDATE hive_instances SET status = 'provisioning', updated_at = datetime('now') "
-                    "WHERE id = ? AND status IN ('pending', 'error')",
-                    (instance_id,),
+                    "UPDATE hive_instances SET status = 'provisioning', claim_boot = ?, "
+                    "updated_at = datetime('now') WHERE id = ? AND status IN ('pending', 'error')",
+                    (BOOT_ID, instance_id),
                 )
                 await conn.commit()
+                if cursor.rowcount:
+                    claims.claimed(instance_id)
                 if cursor.rowcount == 0:
                     logger.warning("Deploy skipped — instance %s not in pending/error (concurrent deploy?)", instance_id)
                     return
@@ -1884,13 +1886,14 @@ class HiveProvisioner:
             await conn.execute("PRAGMA busy_timeout = 3000")
             await conn.execute("PRAGMA foreign_keys = ON")
             cursor = await conn.execute(
-                "UPDATE hive_instances SET status = 'stopping', updated_at = datetime('now') "
-                "WHERE id = ? AND status = 'running'",
-                (instance_id,),
+                "UPDATE hive_instances SET status = 'stopping', claim_boot = ?, "
+                "updated_at = datetime('now') WHERE id = ? AND status = 'running'",
+                (BOOT_ID, instance_id),
             )
             await conn.commit()
             if cursor.rowcount == 0:
                 raise RuntimeError(f"Instance {instance_id} is not in 'running' state")
+            claims.claimed(instance_id)
 
     async def release_stop_claim(self, instance_id: str) -> bool:
         """Give back a claim_stop nothing has acted on yet (stopping → running): the idle
@@ -1977,14 +1980,15 @@ class HiveProvisioner:
             await conn.execute("PRAGMA foreign_keys = ON")
             cursor = await conn.execute(
                 "UPDATE hive_instances SET status = 'starting', error_message = NULL, "
-                "updated_at = datetime('now') "
+                "claim_boot = ?, updated_at = datetime('now') "
                 "WHERE id = ? AND (status = 'stopped' OR (status = 'error' "
                 "AND ec2_instance_id IS NOT NULL AND ec2_instance_id != ''))",
-                (instance_id,),
+                (BOOT_ID, instance_id),
             )
             await conn.commit()
             if cursor.rowcount == 0:
                 raise RuntimeError(f"Instance {instance_id} is not in 'stopped' state")
+            claims.claimed(instance_id)
 
         try:
             instance = await self._get_instance(instance_id)

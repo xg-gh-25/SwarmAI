@@ -24,13 +24,33 @@ NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("SWARM_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("SWARM_WORKSPACE", str(tmp_path / "SwarmWS"))
+    from core.ingestion.owner import Owner
     from core.ingestion.store import connect_rw
+    owner = Owner.acquire()             # this process holds the owner lock, as a daemon does
+    assert owner is not None
     conn = connect_rw()
     conn.execute("INSERT OR REPLACE INTO ingestion_owner(id,epoch,pid,started_at) VALUES(1,1,?,?)",
                  (os.getpid(), NOW.isoformat()))
     conn.commit()
     yield conn
     conn.close()
+    owner.release()
+
+
+def test_an_owner_row_whose_process_holds_no_lock_is_not_alive(store):
+    """A pid alone is not the owner: after the owner died its pid can belong to any process.
+    The live owner holds the lock file open (core/ingestion/owner)."""
+    import subprocess
+    import sys
+    from core.ingestion.status import status
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        store.execute("UPDATE ingestion_owner SET pid=?", (p.pid,))
+        store.commit()
+        assert status(store, now=NOW)["owner"]["alive"] is False
+    finally:
+        p.kill()
+        p.wait()
 
 
 def _write(conn, unit_id, path, at):

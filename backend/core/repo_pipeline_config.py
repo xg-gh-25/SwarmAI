@@ -134,7 +134,7 @@ def read_at(root: str, rev: str = "HEAD", timeout: float = 10) -> Optional[RepoP
     is not there); None when git could not answer (not started, or not within *timeout*
     seconds), so a caller can tell "declares nothing" from "unknown"."""
     try:
-        p = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{CONFIG_PATH}"],
+        p = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{CONFIG_PATH}"],  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, timeout=timeout,
                            env={**_base_env(), "GIT_OPTIONAL_LOCKS": "0"})
     except (OSError, subprocess.SubprocessError) as exc:
@@ -158,7 +158,7 @@ class ConfigError(ValueError):
 
 def _git(root: str, *args: str) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=10,
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=10,  # lifetime: a short local git command; starts no long-lived children
                               env={**_base_env(), "GIT_OPTIONAL_LOCKS": "0"})
     except (OSError, subprocess.SubprocessError) as exc:
         raise ConfigError(f"{CONFIG_PATH} could not be read ({type(exc).__name__})") from None

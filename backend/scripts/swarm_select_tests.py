@@ -460,7 +460,7 @@ def validations_for(repo: Path, changed: list[str]) -> list[dict]:
 
 
 def _git(repo: Path, *args: str) -> str:
-    p = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=30)
+    p = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=30)  # lifetime: a short local git command; starts no long-lived children
     if p.returncode != 0:
         raise SystemExit(f"git {' '.join(args)}: {(p.stderr or p.stdout).strip()[:300]}")
     return p.stdout

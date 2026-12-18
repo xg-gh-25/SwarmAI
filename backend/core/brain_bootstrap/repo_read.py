@@ -148,7 +148,7 @@ def git(root: Path, *args: str, timeout: int = _GIT_TIMEOUT_S) -> str | None:
         args = (args[0], *_NO_DIFF_PROGRAMS, *args[1:])
     cmd = ["git", *GIT_HARDENING, "-C", str(root), *args]
     try:
-        out = subprocess.run(cmd, capture_output=True, timeout=timeout, env=_git_env(),
+        out = subprocess.run(cmd, capture_output=True, timeout=timeout, env=_git_env(),  # lifetime: a short local git command; starts no long-lived children
                              stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.debug("survey: git %s failed: %s", args[:1], exc)

@@ -39,7 +39,7 @@ def _capture(monkeypatch) -> list[dict]:
     def run(argv, **kwargs):
         calls.append({"argv": list(argv), **kwargs})
         return subprocess.CompletedProcess(argv, 0, stdout=b"0.5\n", stderr=b"")
-    monkeypatch.setattr(executor.subprocess, "run", run)
+    monkeypatch.setattr(executor.process_group, "run", run)
     return calls
 
 

@@ -59,7 +59,7 @@ def discard_snapshot(*, consumption: Consumption, run_id: str, repo_name: str,
     if root != expected_root or root.is_symlink():
         raise RetentionError("ledger path is not this run/repo snapshot")
     branch = run_worktree.branch_name(run_id)
-    result = subprocess.run(["git", "-C", str(main), "branch", "-D", branch],
+    result = subprocess.run(["git", "-C", str(main), "branch", "-D", branch],  # lifetime: a short local git command; starts no long-lived children
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
     if result.returncode != 0:
         raise RetentionError("preserved run branch could not be deleted")

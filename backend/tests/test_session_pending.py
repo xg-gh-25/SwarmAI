@@ -370,6 +370,11 @@ async def test_reopen_dangling_claims(pending, db_path: Path):
     reopened to pending (claimed_at=NULL)."""
     await pending.persist_pending("sess-d", user_message="x", content=None, agent_id="a")
     await pending.claim_pending_batch("sess-d")  # now claimed, sent=0
+    # the claimer crashed: its owner token names a process that is gone
+    async with aiosqlite.connect(str(db_path)) as conn:
+        await conn.execute("UPDATE messages SET claim_owner = ? WHERE session_id='sess-d'",
+                           (_dead_owner(),))
+        await conn.commit()
 
     reopened = await pending.reopen_dangling_claims()
     assert reopened >= 1
@@ -379,6 +384,79 @@ async def test_reopen_dangling_claims(pending, db_path: Path):
         sent, claimed_at = await cur.fetchone()
     assert sent == 0 and claimed_at is None
     assert await pending.count_pending("sess-d") == 1
+
+
+def _dead_owner() -> str:
+    import subprocess
+    import sys
+    from core import owner_id
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.2)"])
+    tok = owner_id.token(p.pid)
+    p.wait()
+    return tok
+
+
+@pytest.mark.asyncio
+async def test_reopen_keeps_a_claim_whose_owner_still_runs(pending, db_path: Path):
+    """A claim of a live backend (this process: a second backend, a restart overlap) is
+    never reopened: its message would be delivered twice."""
+    await pending.persist_pending("sess-live", user_message="x", content=None, agent_id="a")
+    await pending.claim_pending_batch("sess-live")
+    assert await pending.reopen_dangling_claims(session_id="sess-live") == 0
+    async with aiosqlite.connect(str(db_path)) as conn:
+        cur = await conn.execute("SELECT claimed_at, claim_owner FROM messages WHERE session_id='sess-live'")
+        claimed_at, owner = await cur.fetchone()
+    from core import owner_id
+    assert claimed_at is not None and owner == owner_id.token()
+
+
+@pytest.mark.asyncio
+async def test_a_drain_takes_back_a_claim_whose_owner_stopped_after_the_start(pending, db_path: Path):
+    """A second backend's claim was kept at this backend's start (its owner ran then); the
+    owner stopped later. The next drain of the session releases it and delivers the message,
+    instead of leaving it claimed until some later restart."""
+    await pending.persist_pending("sess-gone", user_message="x", content=None, agent_id="a")
+    await pending.claim_pending_batch("sess-gone")
+    async with aiosqlite.connect(str(db_path)) as conn:
+        await conn.execute("UPDATE messages SET claim_owner = ? WHERE session_id='sess-gone'",
+                           (_dead_owner(),))
+        await conn.commit()
+    claimed = await pending.claim_pending_batch("sess-gone")
+    assert [c.content for c in claimed] or len(claimed) == 1
+    async with aiosqlite.connect(str(db_path)) as conn:
+        cur = await conn.execute("SELECT claim_owner FROM messages WHERE session_id='sess-gone'")
+        (owner,) = await cur.fetchone()
+    from core import owner_id
+    assert owner == owner_id.token()
+    # a claim of a live owner is not taken by a drain
+    assert await pending.claim_pending_batch("sess-gone") == []
+
+
+@pytest.mark.asyncio
+async def test_a_start_less_token_is_released_only_by_the_data_dir_owner(pending, db_path: Path):
+    """"<pid>:" (no start time) cannot tell a reused pid: it counts as a claim from before
+    owners, released only by the backend that owns the data dir."""
+    import os
+    await pending.persist_pending("sess-nostart", user_message="x", content=None, agent_id="a")
+    await pending.claim_pending_batch("sess-nostart")
+    async with aiosqlite.connect(str(db_path)) as conn:
+        await conn.execute("UPDATE messages SET claim_owner = ? WHERE session_id='sess-nostart'",
+                           (f"{os.getpid()}:",))
+        await conn.commit()
+    assert await pending.reopen_dangling_claims(session_id="sess-nostart", legacy=False) == 0
+    assert await pending.reopen_dangling_claims(session_id="sess-nostart", legacy=True) == 1
+
+
+@pytest.mark.asyncio
+async def test_reopen_of_a_claim_from_before_owners_needs_the_data_dir_owner(pending, db_path: Path):
+    await pending.persist_pending("sess-old", user_message="x", content=None, agent_id="a")
+    await pending.claim_pending_batch("sess-old")
+    async with aiosqlite.connect(str(db_path)) as conn:
+        await conn.execute("UPDATE messages SET claim_owner = NULL WHERE session_id='sess-old'")
+        await conn.commit()
+    assert await pending.reopen_dangling_claims(session_id="sess-old", legacy=False) == 0
+    assert await pending.reopen_dangling_claims(session_id="sess-old", legacy=True) == 1
+    assert await pending.count_pending("sess-old") == 1
 
 
 @pytest.mark.asyncio

@@ -68,7 +68,7 @@ def extract(video, frame_numbers, out_dir):
         part = want[c:c + EXTRACT_BATCH]
         expr = "+".join(f"eq(n\\,{k})" for k in part)
         pre = f"f{c // EXTRACT_BATCH:03d}_"
-        r = subprocess.run([ffmpeg(), "-y", "-hide_banner", "-loglevel", "error", "-i", video, "-vf", f"select='{expr}'",
+        r = subprocess.run([ffmpeg(), "-y", "-hide_banner", "-loglevel", "error", "-i", video, "-vf", f"select='{expr}'",  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                             "-fps_mode", "passthrough", os.path.join(out_dir, pre + "%05d.bmp")], capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"frame extraction failed: {r.stderr[-300:]}")

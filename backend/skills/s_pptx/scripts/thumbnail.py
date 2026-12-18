@@ -216,7 +216,8 @@ def convert_to_images(pptx_path, temp_dir, dpi):
 
     # Convert to PDF
     print("Converting to PDF...")
-    result = subprocess.run(
+    from core import process_group   # SwarmAI's py carries it
+    result = process_group.run(
         [
             "soffice",
             "--headless",
@@ -234,7 +235,7 @@ def convert_to_images(pptx_path, temp_dir, dpi):
 
     # Convert PDF to images
     print(f"Converting to images at {dpi} DPI...")
-    result = subprocess.run(
+    result = subprocess.run(  # lifetime: pdftoppm on one local PDF, bounded by it; starts no children
         ["pdftoppm", "-jpeg", "-r", str(dpi), str(pdf_path), str(temp_dir / "slide")],
         capture_output=True,
         text=True,

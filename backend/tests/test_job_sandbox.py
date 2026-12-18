@@ -52,7 +52,7 @@ def _run(job, *, system="Darwin", which=lambda name: f"/usr/bin/{name}",
          patch("jobs.executor._write_job_result", return_value=None), \
          patch("jobs.executor.platform.system", return_value=system), \
          patch("jobs.executor.shutil.which", side_effect=which), \
-         patch("jobs.executor.subprocess.run", side_effect=fake_run):
+         patch("jobs.executor.process_group.run", side_effect=fake_run):
         result = executor._handle_agent_task(job, SchedulerState())
     cli = [c for c in calls if c[-1] != "doctor"]
     return result, (cli[0] if cli else None), calls
@@ -100,7 +100,7 @@ def test_slack_dm_spawn_has_no_builtin_tools_and_only_slack_mcp():
          patch("jobs.executor._get_slack_dm_channel", return_value="D123"), \
          patch("jobs.executor._cli_version", return_value=(2, 1, 302)), \
          patch("jobs.executor._resolve_job_model", return_value="us.anthropic.claude-opus-5-5[1m]"), \
-         patch("jobs.executor.subprocess.run", side_effect=fake_run), \
+         patch("jobs.executor.process_group.run", side_effect=fake_run), \
          patch("jobs.executor.json.dump", side_effect=capture):
         executor._send_slack_dm("hello")
     cmd = calls[-1]
@@ -216,10 +216,10 @@ def test_settings_check_fails_closed():
 
     def check(stdout, rc=0):
         proc = subprocess.CompletedProcess([], rc, stdout=stdout, stderr="")
-        with patch("jobs.executor.subprocess.run", return_value=proc):
+        with patch("jobs.executor.process_group.run", return_value=proc):
             return executor._cli_settings_problem("/x/claude", {}, {})
 
-    with patch("jobs.executor.subprocess.run", side_effect=OSError("no such file")):
+    with patch("jobs.executor.process_group.run", side_effect=OSError("no such file")):
         assert "could not run" in executor._cli_settings_problem("/x/claude", {}, {})
     assert check(_DOCTOR_OK) is None
     assert "exited 1" in check(_DOCTOR_OK, rc=1)
@@ -233,7 +233,7 @@ def test_settings_check_fails_closed():
         return subprocess.CompletedProcess(cmd, 0, stdout=(
             "\x1b[1mClaude Code doctor\x1b[0m\n\n\x1b[31mInvalid settings\x1b[0m\n"
             f"- /tmp/{name} › sandbox: bad\n"), stderr="")
-    with patch("jobs.executor.subprocess.run", side_effect=ansi):
+    with patch("jobs.executor.process_group.run", side_effect=ansi):
         assert "sandbox: bad" in executor._cli_settings_problem("/x/claude", {}, {})
 
 

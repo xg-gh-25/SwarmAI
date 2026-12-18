@@ -38,7 +38,8 @@ def _sweep(owner_pid):
     killed = []
     with patch("core.session_registry.platform.system", return_value="Darwin"), \
          patch("core.session_registry.subprocess.run", return_value=_pgrep([4242])), \
-         patch("core.session_registry._read_owner_pid_sync", return_value=owner_pid), \
+         patch("core.session_registry._read_owner_sync",
+               return_value=None if owner_pid is None else f"{owner_pid}:"), \
          patch("core.session_unit._snapshot_descendant_tree", return_value=[]), \
          patch("core.session_unit._kill_pids", return_value=0), \
          patch("core.session_registry.os.kill",

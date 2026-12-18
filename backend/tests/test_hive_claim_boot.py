@@ -319,12 +319,12 @@ def test_a_kept_end_never_ends_a_later_claim_or_a_row_out_of_its_claim(db, monke
     with sqlite3.connect(db) as c:
         c.execute("UPDATE hive_instances SET status = 'running' WHERE id IN ('e1', 'e2')")
     asyncio.run(prov.claim_update("e1"))
-    # e2: it left its claim and stays out of one ('stopping')
+    # e2: it left its claim and stays out of one ('stopped')
     with sqlite3.connect(db) as c:
-        c.execute("UPDATE hive_instances SET status = 'stopping' WHERE id = 'e2'")
+        c.execute("UPDATE hive_instances SET status = 'stopped' WHERE id = 'e2'")
     assert asyncio.run(hive_idle._release_interrupted_claims()) == 0
     assert _row(db, "e1")[:2] == ("updating", None), "the new claim's update still runs"
-    assert _row(db, "e2")[0] == "stopping"
+    assert _row(db, "e2")[0] == "stopped"
     assert claims._FAILED_ENDS == {}
 
 
@@ -354,7 +354,8 @@ def test_a_second_update_script_stops_while_one_runs_on_the_hive(tmp_path):
     import subprocess
     lock = tmp_path / "update.lock"
     assert subprocess.run(["bash", "-c", _lock_sh(lock)], capture_output=True, text=True).stdout == "locked\n"
-    holder = subprocess.Popen(["flock", str(lock), "sleep", "30"])
+    from core import process_group
+    holder = process_group.spawn(["flock", str(lock), "sleep", "30"])   # flock and its sleep
     try:
         for _ in range(100):                      # the holder has the lock
             if subprocess.run(["flock", "-n", str(lock), "true"]).returncode != 0:
@@ -362,8 +363,7 @@ def test_a_second_update_script_stops_while_one_runs_on_the_hive(tmp_path):
             __import__("time").sleep(0.05)
         second = subprocess.run(["bash", "-c", _lock_sh(lock)], capture_output=True, text=True)
     finally:
-        holder.kill()
-        holder.wait()
+        process_group.kill_group(holder, grace=0)
     assert second.returncode == 1 and "locked" not in second.stdout
     assert second.stdout.startswith("ERROR: another update or Caddy change is still running on this Hive")
 
@@ -447,3 +447,42 @@ def test_each_give_back_drops_the_kept_end_it_writes(db, monkeypatch):
         asyncio.run(give_back(hid))
         assert hid not in claims._FAILED_ENDS, give_back.__name__
         assert _row(db, hid)[0] == "running"
+
+
+def test_a_lifecycle_step_of_another_boot_ends_in_error_and_this_boots_is_kept(db):
+    """A deploy queued or running, an install, an EC2 stop or start: a stopped SwarmAI's
+    leaves the row in 'error' naming the step (Retry and Start take it); this boot's runs on."""
+    for status in claims.TRANSIENT:
+        _claimed(db, f"x-{status}", status, OTHER)
+        _claimed(db, f"n-{status}", status, None)
+        _claimed(db, f"m-{status}", status, BOOT_ID)
+    assert asyncio.run(claims.release_at_start(db)) == 2 * len(claims.TRANSIENT)
+    for status in claims.TRANSIENT:
+        for hid in (f"x-{status}", f"n-{status}"):
+            assert _row(db, hid)[:2] == (
+                "error", f"Interrupted (SwarmAI stopped while the Hive was {status}); "
+                         "retry it or start it again")
+        assert _row(db, f"m-{status}")[0] == status
+
+
+def test_every_lifecycle_claim_records_this_boot(db):
+    from hive.provisioner import HiveProvisioner
+    prov = HiveProvisioner(db)
+    store.add(db, "s1", "hive-s1", status="running", claim_boot=OTHER)
+    asyncio.run(prov.claim_stop("s1"))
+    assert _row(db, "s1")[::2] == ("stopping", BOOT_ID)
+    store.add(db, "s2", "hive-s2", status="stopped", claim_boot=OTHER)
+    with patch.object(prov, "_get_instance", new_callable=AsyncMock, side_effect=ValueError("x")), \
+            patch.object(prov, "_update_instance", new_callable=AsyncMock):
+        with pytest.raises(ValueError):
+            asyncio.run(prov.start("s2"))
+    assert _row(db, "s2")[::2] == ("starting", BOOT_ID)
+    store.add(db, "p1", "hive-p1", status="pending", claim_boot=OTHER)
+    with patch.object(prov, "_get_instance", new_callable=AsyncMock, side_effect=ValueError("x")), \
+            patch.object(prov, "_update_instance", new_callable=AsyncMock), \
+            patch.object(prov, "_cleanup", new_callable=AsyncMock, create=True):
+        try:
+            asyncio.run(prov.deploy("p1"))
+        except Exception:  # noqa: BLE001 — only the claim it wrote matters here
+            pass
+    assert _row(db, "p1")[::2] == ("provisioning", BOOT_ID)

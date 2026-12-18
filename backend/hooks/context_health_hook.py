@@ -1010,20 +1010,18 @@ class ContextHealthHook:
         """Check git state: stale locks, uncommitted context files."""
         findings = []
 
-        # Stale index.lock
-        lock_file = root / ".git" / "index.lock"
-        if lock_file.exists():
-            age = datetime.now().timestamp() - lock_file.stat().st_mtime
-            if age > 300:  # > 5 minutes = definitely stale
-                try:
-                    lock_file.unlink()
-                    findings.append("AUTO-FIXED: removed stale .git/index.lock (age=%.0fs)" % age)
-                except OSError:
-                    findings.append("STALE: .git/index.lock (age=%.0fs, cannot remove)" % age)
+        # An index.lock no git holds: core/git_index_lock, the one reader of that lock
+        from core import git_index_lock
+        try:
+            what = git_index_lock.release_abandoned(str(root))
+            if what:
+                findings.append(f"AUTO-FIXED: removed {what} .git/index.lock")
+        except OSError as e:
+            findings.append(f"STALE: .git/index.lock (cannot remove: {type(e).__name__})")
 
         # Uncommitted .context/ changes
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                 ["git", "status", "--porcelain", ".context/"],
                 cwd=ws_path, capture_output=True, text=True,
                 timeout=self._GIT_TIMEOUT,

@@ -97,11 +97,12 @@ import logging
 import os
 import re
 import shlex
-import signal
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
+
+from core import process_group
 
 logger = logging.getLogger(__name__)
 
@@ -244,30 +245,18 @@ def _provider_env() -> Optional[dict[str, str]]:
 
 def _exec(argv: list[str], stdin: str, timeout: float) -> "tuple[Optional[int], str, str]":
     """Run *argv* (no shell) with *stdin*: (exit code, stdout, stderr), or (None, "", why)
-    when it could not start or did not end within *timeout* (its process group is killed)."""
+    when it could not start or did not end within *timeout*. It runs in its own process group
+    (core/process_group): at the timeout, on an exception here and at the daemon's shutdown
+    the provider and everything it started end, and what it left after a normal end too."""
     try:
-        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, cwd=_toolkit_cwd(),
-                                env=_provider_env(), start_new_session=True)
+        done = process_group.run(argv, input=stdin, capture_output=True, text=True,
+                                 cwd=_toolkit_cwd(), env=_provider_env(), timeout=timeout,
+                                 grace=0)
+    except subprocess.TimeoutExpired:
+        return None, "", f"did not finish within {timeout:.0f}s"
     except (OSError, ValueError) as exc:
         return None, "", f"could not start: {type(exc).__name__}: {exc}"
-    try:
-        out, err = proc.communicate(stdin, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        killpg = getattr(os, "killpg", None)
-        try:
-            if killpg is not None:
-                killpg(proc.pid, signal.SIGKILL)
-            else:  # pragma: no cover — Windows has no process groups here
-                proc.kill()
-        except OSError:
-            proc.kill()
-        try:
-            proc.communicate(timeout=10)
-        except (subprocess.TimeoutExpired, OSError):
-            pass
-        return None, "", f"did not finish within {timeout:.0f}s"
-    return proc.returncode, out or "", err or ""
+    return done.returncode, done.stdout or "", done.stderr or ""
 
 
 def _failed(what: str, rc: Optional[int], out: str, err: str) -> str:

@@ -59,7 +59,7 @@ def _git(cwd: str, *args: str) -> Optional[subprocess.CompletedProcess]:
     from core.hive_workspace import GIT_SAFE_OPTS, git_env
     env = {**git_env(), "GIT_OPTIONAL_LOCKS": "0"}
     try:
-        return subprocess.run(["git", *GIT_SAFE_OPTS, *args],
+        return subprocess.run(["git", *GIT_SAFE_OPTS, *args],  # lifetime: a short local git command; starts no long-lived children
                               cwd=cwd, env=env, capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
     except (OSError, subprocess.SubprocessError):
         return None

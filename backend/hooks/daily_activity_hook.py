@@ -275,7 +275,7 @@ def _get_session_git_commits(
             cmd = ["git", "log", f"--since={since_str}", "--max-count=300",
                    "--no-decorate", "--no-merges", "--name-only",
                    "--format=\x1e%H %h %ct %s\x1f%b\x1f"]
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             cmd,
             cwd=str(repo_path),
             capture_output=True,

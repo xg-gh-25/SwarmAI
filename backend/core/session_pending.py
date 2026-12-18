@@ -54,6 +54,8 @@ from uuid import uuid4
 
 import aiosqlite
 
+from core import owner_id
+
 logger = logging.getLogger(__name__)
 
 #: metadata.steer of a steer written to stdin and not yet read (module docstring)
@@ -453,6 +455,9 @@ async def claim_pending_batch(session_id: str) -> list[PendingMessage]:
         async with _get_seq_lock(session_id):
             async with _pooled(db_path) as conn:
                 await conn.execute("PRAGMA busy_timeout=5000")
+                # a claim whose owner is gone (a backend that stopped after another one
+                # started, so no start's sweep saw it dead) goes back to the queue first
+                await _reopen(conn, " AND session_id = ?", (session_id,), legacy=False)
                 cursor = await conn.execute(
                     "SELECT id, session_id, pending_seq, content, created_at, metadata "
                     "FROM messages WHERE session_id = ? AND sent = 0 "
@@ -468,9 +473,9 @@ async def claim_pending_batch(session_id: str) -> list[PendingMessage]:
                 # delivered, after every row that turn writes, not when it was
                 # typed (equal times keep insertion order: rowid).
                 await conn.execute(
-                    "UPDATE messages SET claimed_at = ?, created_at = ? "
+                    "UPDATE messages SET claimed_at = ?, claim_owner = ?, created_at = ? "
                     "WHERE session_id = ? AND sent = 0 AND claimed_at IS NULL",
-                    (now, now, session_id),
+                    (now, owner_id.token(), now, session_id),
                 )
                 await conn.commit()
                 return rows
@@ -710,10 +715,17 @@ async def cancel_unclaimed(session_id: str, client_id: str) -> str:
     return await _with_retry(_do)
 
 
-async def reopen_dangling_claims(session_id: str | None = None) -> int:
+async def reopen_dangling_claims(session_id: str | None = None, *,
+                                 legacy: bool = True) -> int:
     """Startup crash-window reconciler (F4/F10): reopen rows left in the
-    ``claimed`` phase (claimed_at set, sent=0) by a crash back to ``pending``
-    (claimed_at=NULL). Returns the number of rows reopened.
+    ``claimed`` phase (claimed_at set, sent=0) by an owner that is gone back to
+    ``pending`` (claimed_at=NULL). Returns the number of rows reopened.
+
+    Each claim records its owner (``claim_owner``, a core/owner_id token: pid and
+    start time). A claim whose owner still runs (a second backend on this data dir,
+    the old one during a restart overlap) is left alone: reopening it would deliver
+    its message twice. A claim from before owners were recorded (NULL) is reopened
+    only when *legacy* (the backend that owns the data dir, main.py).
 
     A steer still in flight (the daemon died before its echo) goes back to the
     queue FIRST, with a new ``pending_seq`` (design chat-steer D2, E7: the CLI
@@ -722,8 +734,10 @@ async def reopen_dangling_claims(session_id: str | None = None) -> int:
     ``pending_seq = NULL``: a drain would claim it and ``mark_sent_batch``
     (``pending_seq IN``) would never flip it.
 
-    Runs once at daemon startup before serving. Idempotent. Does NOT touch
-    already-sent rows (sent=1) — those were delivered.
+    Runs at daemon startup before serving, and for one session at the start of each drain
+    (``claim_pending_batch``, *legacy* off): a claim whose owner stopped after this backend
+    started is released by the next drain. Idempotent. Does NOT touch already-sent rows
+    (sent=1) — those were delivered.
 
     When ``session_id`` is None, reopens dangling claims across all sessions
     (the startup case). Pass a session_id to scope to one session (tests).
@@ -732,30 +746,53 @@ async def reopen_dangling_claims(session_id: str | None = None) -> int:
     scope, args = ("", ()) if session_id is None else (" AND session_id = ?", (session_id,))
     async with _pooled(db_path) as conn:
         await conn.execute("PRAGMA busy_timeout=5000")
-        cursor = await conn.execute(
-            f"SELECT id, session_id FROM messages WHERE sent = 0 AND {_IS_STEER_SQL}{scope} "
-            "ORDER BY session_id, created_at, rowid", args)
-        steers = await cursor.fetchall()
-        now = datetime.now().isoformat()
-        for msg_id, sid in steers:
-            cursor = await conn.execute(
-                "SELECT COALESCE(MAX(pending_seq), 0) FROM messages WHERE session_id = ?", (sid,))
-            next_seq = (await cursor.fetchone())[0] + 1
-            await conn.execute(
-                "UPDATE messages SET claimed_at = NULL, pending_seq = ?, "
-                "metadata = json_remove(metadata, '$.steer'), updated_at = ? WHERE id = ?",
-                (next_seq, now, msg_id))
-        cursor = await conn.execute(
-            f"UPDATE messages SET claimed_at = NULL "
-            f"WHERE sent = 0 AND claimed_at IS NOT NULL AND {_NOT_STEER_SQL}{scope}", args)
-        reopened = cursor.rowcount + len(steers)
+        claimed, steers = await _reopen(conn, scope, args, legacy=legacy)
         await conn.commit()
+    reopened = claimed + steers
     if reopened:
         logger.info(
             "session_pending.reopen_dangling_claims: reopened %d dangling "
-            "claimed row(s) to pending (%d steer)", reopened, len(steers),
+            "claimed row(s) to pending (%d steer)", reopened, steers,
         )
     return reopened
+
+
+async def _reopen(conn: aiosqlite.Connection, scope: str, args: tuple, *, legacy: bool) -> "tuple[int, int]":
+    """``reopen_dangling_claims`` on an open connection (the caller commits): ``(claimed,
+    steers)`` reopened. A claim is released when its owner is gone or is no token; a claim
+    from before owners were recorded (NULL), or one whose token has no start time (its pid
+    alone cannot tell a reused pid), only when *legacy*."""
+
+    def _released(owner: object) -> bool:
+        if owner is None:
+            return legacy
+        seen = owner_id.alive(owner)
+        if seen is not True:
+            return True                              # gone, or not a token at all
+        return legacy and owner_id.parse(owner)[1] is None
+
+    cursor = await conn.execute(
+        f"SELECT id, session_id, claim_owner FROM messages WHERE sent = 0 AND {_IS_STEER_SQL}{scope} "
+        "ORDER BY session_id, created_at, rowid", args)
+    steers = [(m, sid) for m, sid, owner in await cursor.fetchall() if _released(owner)]
+    now = datetime.now().isoformat()
+    for msg_id, sid in steers:
+        cursor = await conn.execute(
+            "SELECT COALESCE(MAX(pending_seq), 0) FROM messages WHERE session_id = ?", (sid,))
+        next_seq = (await cursor.fetchone())[0] + 1
+        await conn.execute(
+            "UPDATE messages SET claimed_at = NULL, claim_owner = NULL, pending_seq = ?, "
+            "metadata = json_remove(metadata, '$.steer'), updated_at = ? WHERE id = ?",
+            (next_seq, now, msg_id))
+    cursor = await conn.execute(
+        f"SELECT id, claim_owner FROM messages "
+        f"WHERE sent = 0 AND claimed_at IS NOT NULL AND {_NOT_STEER_SQL}{scope}", args)
+    claimed = [m for m, owner in await cursor.fetchall() if _released(owner)]
+    for msg_id in claimed:
+        await conn.execute(
+            "UPDATE messages SET claimed_at = NULL, claim_owner = NULL "
+            "WHERE id = ? AND sent = 0 AND claimed_at IS NOT NULL", (msg_id,))
+    return len(claimed), len(steers)
 
 
 # ---------------------------------------------------------------------------
@@ -798,10 +835,10 @@ async def mark_steer_inflight(session_id: str, message_id: str, *,
                 await conn.execute("PRAGMA busy_timeout=5000")
                 meta_sql = ("json_set(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, "
                             "'$.steer', ?" + (", '$.terminal_context', json(?))" if tc else ")"))
-                args = (now, STEER_INFLIGHT, *((dumps_json(tc),) if tc else ()), now,
-                        message_id, session_id)
+                args = (now, owner_id.token(), STEER_INFLIGHT,
+                        *((dumps_json(tc),) if tc else ()), now, message_id, session_id)
                 cursor = await conn.execute(
-                    f"UPDATE messages SET sent = 0, claimed_at = ?, pending_seq = NULL, "
+                    f"UPDATE messages SET sent = 0, claimed_at = ?, claim_owner = ?, pending_seq = NULL, "
                     f"metadata = {meta_sql}, updated_at = ? "
                     f"WHERE id = ? AND session_id = ? AND role = 'user' "
                     f"AND (sent IS NULL OR sent = 1) AND {_NOT_STEER_SQL} "

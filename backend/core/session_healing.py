@@ -747,7 +747,7 @@ async def _run_git_command_async(
     """
     def _run() -> str:
         try:
-            result = _subprocess.run(
+            result = _subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                 cmd,
                 cwd=working_dir,
                 capture_output=True,

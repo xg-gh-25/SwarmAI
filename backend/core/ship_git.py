@@ -304,7 +304,7 @@ def _read_person(real: Optional[Path] = None) -> "Optional[list[tuple[str, str]]
     file of it (read again at the next use)."""
     where = ["-C", str(real)] if real is not None else []
     try:
-        r = subprocess.run(["git", *where, "config", "--show-scope", "--includes", "--list",
+        r = subprocess.run(["git", *where, "config", "--show-scope", "--includes", "--list",  # lifetime: one-shot git config read, starts no children
                             "-z"], capture_output=True, timeout=GIT_TIMEOUT_S, env=_person_env(),
                            cwd=os.path.abspath(os.sep), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
@@ -561,7 +561,7 @@ def _file_entries(body: bytes) -> "Optional[list[tuple[str, Optional[str]]]]":
         fh.write(body)
         name = fh.name
     try:
-        r = subprocess.run(["git", "config", "--file", name, "--show-scope", "--list", "-z"],
+        r = subprocess.run(["git", "config", "--file", name, "--show-scope", "--list", "-z"],  # lifetime: one-shot git config read, starts no children
                            capture_output=True, timeout=GIT_TIMEOUT_S, env=_neutral_env(),
                            cwd=os.path.abspath(os.sep), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
@@ -853,7 +853,7 @@ def checkout_config(real: Path) -> "Optional[list[tuple[str, str, Optional[str]]
            if k not in _DROP_ENV and not k.startswith("GIT_CONFIG")}
     env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C", GIT_OPTIONAL_LOCKS="0")
     try:
-        r = subprocess.run(["git", "-C", str(real), "config", "--show-scope", "--includes",
+        r = subprocess.run(["git", "-C", str(real), "config", "--show-scope", "--includes",  # lifetime: one-shot git config read, starts no children
                             "--list", "-z"], capture_output=True, timeout=GIT_TIMEOUT_S, env=env,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):

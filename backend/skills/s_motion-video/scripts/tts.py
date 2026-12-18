@@ -375,7 +375,7 @@ def tool(name):
 
 
 def probe_seconds(path):
-    r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+    r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                        capture_output=True, text=True)
     try:
         return float(r.stdout.strip())
@@ -387,7 +387,7 @@ def trim_tail(mp3, keep=TAIL_KEEP):
     """edge-tts ends every clip with ~0.9 s of silence. Cut it to `keep` s (stream copy, no re-encode) so the
     measured length is the speech and the 0.4 s padding means what it says. Returns seconds removed."""
     ff = tool("ffmpeg")
-    r = subprocess.run([ff, "-hide_banner", "-nostats", "-i", mp3, "-af", "silencedetect=n=-45dB:d=0.25", "-f", "null", "-"],
+    r = subprocess.run([ff, "-hide_banner", "-nostats", "-i", mp3, "-af", "silencedetect=n=-45dB:d=0.25", "-f", "null", "-"],  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                        capture_output=True, text=True)
     starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)]
     ends = [float(x) for x in re.findall(r"silence_end: (-?[\d.]+)", r.stderr)]
@@ -399,7 +399,7 @@ def trim_tail(mp3, keep=TAIL_KEEP):
     if cut <= 0.3 or full - cut < 0.05:
         return 0.0
     tmp = mp3 + ".trim.mp3"
-    r = subprocess.run([ff, "-y", "-hide_banner", "-loglevel", "error", "-i", mp3, "-t", f"{cut:.3f}", "-c", "copy", tmp],
+    r = subprocess.run([ff, "-y", "-hide_banner", "-loglevel", "error", "-i", mp3, "-t", f"{cut:.3f}", "-c", "copy", tmp],  # lifetime: ffmpeg/ffprobe on a local file, bounded by the file; starts no children
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise EnvError(f"ffmpeg could not trim {mp3}: {r.stderr[-300:]}")

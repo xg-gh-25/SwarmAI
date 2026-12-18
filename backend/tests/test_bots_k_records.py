@@ -294,7 +294,7 @@ async def test_v32_baseline_rows(tmp_path, monkeypatch):
     await close_all_pools()
     conn = sqlite3.connect(path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION == 32
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION
         kinds = {(b, k) for b, k in conn.execute("SELECT bot_id, kind FROM bot_record_hashes")}
     finally:
         conn.close()

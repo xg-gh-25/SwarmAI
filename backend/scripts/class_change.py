@@ -45,7 +45,7 @@ def _resolve_ref(ref: str, repo: Path, workspace: Path) -> str | None:
     if ref.startswith("-"):
         return None
     try:
-        found = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        found = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],  # lifetime: a short local git command; starts no long-lived children
                                capture_output=True, text=True, timeout=10, check=False)
     except (OSError, subprocess.SubprocessError):
         return None

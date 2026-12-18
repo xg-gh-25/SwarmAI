@@ -44,6 +44,8 @@ from typing import Callable, Mapping, Optional
 from ..guards import Element, Observation
 from . import BackendError, current_token
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 VERSION = "4.9.12"
@@ -161,7 +163,7 @@ def _check_version(binary: Path, pin: Pin) -> str:
     if sys.platform != "darwin":
         return pin.version
     try:
-        proc = subprocess.run([str(binary), "--version"], capture_output=True, text=True,
+        proc = subprocess.run([str(binary), "--version"], capture_output=True, text=True,  # lifetime: prints its version and exits
                               timeout=RUN_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ComputerUseUnavailable(f"the installed peekaboo does not run: {exc}") from exc
@@ -260,9 +262,11 @@ class PeekabooBackend:
         return self._binary
 
     def _run(self, argv: list[str], *, timeout: float = RUN_TIMEOUT_S) -> str:
+        # its own process group (core/process_group): the timeout, the person's Stop
+        # (cancel), an exception here and the daemon's shutdown end it with what it started
         try:
-            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    stdin=subprocess.DEVNULL, text=True)
+            proc = process_group.spawn(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       stdin=subprocess.DEVNULL, text=True)
         except OSError as exc:
             raise BackendError(f"{os.path.basename(argv[0])} could not start: {exc}") from exc
         with self._lock:
@@ -270,15 +274,19 @@ class PeekabooBackend:
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            process_group.kill_group(proc, grace=0)
             proc.communicate()
             raise BackendError(f"{os.path.basename(argv[0])} {argv[1] if len(argv) > 1 else ''} "
                                f"did not finish in {timeout:.0f}s and was ended")
+        except BaseException:
+            process_group.kill_group(proc, grace=0)
+            raise
         finally:
             with self._lock:
                 self._procs.pop(proc.pid, None)
                 stopped = proc.pid in self._killed
                 self._killed.discard(proc.pid)
+        process_group.release(proc)
         if stopped:
             raise Stopped("stopped")
         if proc.returncode < 0:
@@ -309,7 +317,7 @@ class PeekabooBackend:
             self._killed.update(p.pid for p in procs if p.poll() is None)
         for proc in procs:
             if proc.poll() is None:
-                proc.kill()
+                process_group.kill_group(proc, grace=0)
 
     # -- the interface ------------------------------------------------------------
 

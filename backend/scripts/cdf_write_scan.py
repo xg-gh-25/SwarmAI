@@ -41,6 +41,9 @@ EXEMPT = frozenset({
     # writes only <data dir>/background_credentials.json, reached from every
     # jobs.bedrock model call (_call): never a governed file
     "core/background_credentials.py",
+    # writes only its own ledger, <data dir>/state/process-groups/<pid>-<start>.json,
+    # reached from every child process the backend starts: never a governed file
+    "core/process_group.py",
 })
 # Every production source under backend/: whole top-level packages and modules.
 ROOTS = ("apps", "channels", "core", "database", "hooks", "jobs", "mcp_servers",

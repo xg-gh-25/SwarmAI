@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from core import process_group
 from core import executors
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ GIT_TIMEOUT = 30  # seconds
 
 def _run_git(args: list[str], cwd: Path, timeout: int = GIT_TIMEOUT) -> subprocess.CompletedProcess:
     """Run a git command with timeout. Returns CompletedProcess."""
-    return subprocess.run(
+    return process_group.run(
         ["git"] + args,
         cwd=str(cwd),
         capture_output=True,
@@ -345,7 +346,7 @@ class GitSyncEngine:
         """
         target = str(target_dir or self.workspace_dir)
         try:
-            result = subprocess.run(
+            result = process_group.run(
                 ["git", "clone", "--", repo_url, target],
                 capture_output=True, text=True, timeout=120,
                 env={**os.environ, "GIT_ALLOW_PROTOCOL": "https:ssh:file"},

@@ -108,31 +108,26 @@ def test_a_hanging_check_is_killed_with_its_children(aws_files, monkeypatch):
     assert out["status"] in ("timeout", "failed") and time.time() - started < 20
     pid_file = Path(aws_files) / "pid"
     if pid_file.exists():  # the profile's program ran: it must be gone now
+        import psutil
         pid = int(pid_file.read_text())
         time.sleep(0.3)
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        try:   # a zombie is gone too: an orphan whose new parent never reaps it stays one
+            assert psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            pass
 
 
 def test_the_job_carries_no_secret_and_stdin_is_closed(aws_files, monkeypatch):
     seen = {}
 
-    class P:
-        pid = 1
-
-        def __init__(self, argv, **kw):
-            seen.update(kw)
-
-        def communicate(self, timeout=None):
-            return ('{"status": "verified", "account_id": "111111111111", "arn": "a"}', "")
-
-        def wait(self, timeout=None):
-            return 0
-    monkeypatch.setattr(ad.subprocess, "Popen", P)
-    monkeypatch.setattr(ad.os, "killpg", lambda *a: None)
+    def run(argv, **kw):          # core/process_group.run: its own group, ended on every path
+        seen.update(kw)
+        return ad.subprocess.CompletedProcess(
+            argv, 0, '{"status": "verified", "account_id": "111111111111", "arn": "a"}', "")
+    monkeypatch.setattr(ad.process_group, "run", run)
     out = ad.verify(ad.find_row("keys"), user_asked=False)
     assert out["status"] == "verified"
-    assert seen["stdin"] is ad.subprocess.DEVNULL and seen["start_new_session"] is True
+    assert seen["stdin"] is ad.subprocess.DEVNULL and seen["timeout"] == ad._HANG_GUARD_S
     job = seen["env"][ad.JOB_ENV]
     assert "AKIA" not in job and '"profile": "keys"' in job
     assert "AWS_PROFILE" not in seen["env"]

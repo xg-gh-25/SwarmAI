@@ -112,7 +112,7 @@ def test_a_jobs_sign_in_pre_check_uses_the_main_region(account, monkeypatch):
         stdout = '{"loggedIn": true}'
         stderr = ""
     monkeypatch.delenv("AWS_REGION", raising=False)
-    monkeypatch.setattr(executor.subprocess, "run",
+    monkeypatch.setattr(executor.process_group, "run",
                         lambda *a, **kw: seen.update(region=kw["env"].get("AWS_REGION")) or R())
     executor._check_claude_auth("/bin/claude")
     assert seen["region"] == "eu-west-1"

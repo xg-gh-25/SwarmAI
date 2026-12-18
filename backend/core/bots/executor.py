@@ -108,6 +108,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
+from core import process_group
 from core.bots import ledger
 from core.bots.actions import ALLOW, HOLD, PROPOSALS, decide
 from core.bots.definition import BotDefinition, bot_dir, script_path
@@ -1034,8 +1035,11 @@ def run_measures(workspace: Path, definition: BotDefinition, accepted: dict) -> 
                 # no sandbox here: as before (the packaged app runs it through its ``py``)
                 argv = sandbox.command() if getattr(sys, "frozen", False) else [sys.executable, "-I", "-"]
             try:
-                done = subprocess.run(argv, input=code, cwd=str(folder), env=env,
-                                      capture_output=True, timeout=MEASURE_TIMEOUT_S, check=False)
+                # the Bot's own script: its own process group (core/process_group), ended
+                # with everything it started at the timeout, on an exception and at shutdown
+                done = process_group.run(argv, input=code, cwd=str(folder), env=env,
+                                         capture_output=True, timeout=MEASURE_TIMEOUT_S,
+                                         check=False)
             except subprocess.TimeoutExpired:
                 values[measure], notes[measure] = None, f"did not finish in {MEASURE_TIMEOUT_S} s"
                 continue

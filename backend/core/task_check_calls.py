@@ -132,7 +132,7 @@ def _table() -> dict[int, tuple[int, str]]:
         return out
     import subprocess
     try:
-        got = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,command="], capture_output=True,
+        got = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,command="], capture_output=True,  # lifetime: a short system query; starts no children
                              text=True, timeout=PS_WAIT_S).stdout
     except (OSError, subprocess.SubprocessError):
         return out
@@ -275,7 +275,7 @@ def _states() -> dict[int, tuple[int, str]]:
         return out
     import subprocess
     try:
-        got = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True,
+        got = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True,  # lifetime: a short system query; starts no children
                              text=True, timeout=PS_WAIT_S).stdout
     except (OSError, subprocess.SubprocessError):
         return out

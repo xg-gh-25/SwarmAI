@@ -52,7 +52,7 @@ def _check_git(system: str) -> dict:
         return _item("git", False, _MISSING_GIT_HINTS.get(system, _MISSING_GIT_HINT_OTHER))
     if system == "Darwin" and path == "/usr/bin/git":
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # lifetime: xcode-select -p prints a path and exits
                 _XCODE_SELECT, capture_output=True, text=True,
                 timeout=_TIMEOUT_S, check=False,
             )

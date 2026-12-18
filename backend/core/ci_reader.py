@@ -35,7 +35,7 @@ State per required workflow (newest run), then for the commit:
     workflow succeeded). ``cancelled`` never maps to red.
 
 Every subprocess runs in its own process group with a bounded timeout that only guards a
-hang; at the timeout the whole group is killed (``process_compat.kill_process_group``), so
+hang; at the timeout the whole group is killed (``core.process_group.run``), so
 nothing it started outlives the pass. A timeout, a gh error or an answer that is not the
 expected JSON is ``wait`` with a problem, never ``red``. CI output is
 data: nothing from it is interpreted; its strings are recorded, and a failed log goes to a
@@ -64,7 +64,7 @@ from pathlib import Path
 from typing import Optional, Union
 from urllib.parse import urlsplit
 
-from core.process_compat import kill_process_group
+from core import process_group
 from core.repo_pipeline_config import GITHUB_ACTIONS, ShipSettings
 
 logger = logging.getLogger(__name__)
@@ -176,35 +176,16 @@ def _command_env() -> dict:
 
 def _bounded(argv: list, *, timeout: float, env: dict, cwd: Optional[str] = None,
              stdout=None, stderr=None, stdin=None) -> subprocess.CompletedProcess:
-    """Run *argv* in its own process group; at *timeout* kill the group and raise
-    TimeoutExpired. *stdout* / *stderr*: a binary file to stream into, or
-    ``subprocess.DEVNULL`` (else captured). *stdin*: a binary file to read from (else
-    nothing)."""
-    proc = subprocess.Popen(argv, cwd=cwd, env=env,
-                            stdin=stdin if stdin is not None else subprocess.DEVNULL,
-                            stdout=stdout if stdout is not None else subprocess.PIPE,
-                            stderr=stderr if stderr is not None else subprocess.PIPE,
-                            start_new_session=True)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        try:
-            kill_process_group(proc.pid)
-        except (ProcessLookupError, PermissionError):
-            proc.kill()
-        try:                             # a descendant that left the group may hold the pipes
-            proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            for pipe in (proc.stdout, proc.stderr):
-                if pipe is not None:
-                    pipe.close()
-            proc.wait()
-        raise
-    except BaseException:
-        proc.kill()
-        proc.wait()
-        raise
-    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+    """Run *argv* in its own process group (core/process_group): at *timeout* kill the group
+    and raise TimeoutExpired; an exception in the caller and the daemon's shutdown kill it too,
+    and what it leaves in its group after a normal end is ended. *stdout* / *stderr*: a binary
+    file to stream into, or ``subprocess.DEVNULL`` (else captured). *stdin*: a binary file to
+    read from (else nothing)."""
+    return process_group.run(argv, cwd=cwd, env=env,
+                             stdin=stdin if stdin is not None else subprocess.DEVNULL,
+                             stdout=stdout if stdout is not None else subprocess.PIPE,
+                             stderr=stderr if stderr is not None else subprocess.PIPE,
+                             timeout=timeout, grace=0)
 
 
 def _gh(args: list, *, timeout: float, stdout=None) -> subprocess.CompletedProcess:

@@ -5174,7 +5174,7 @@ def _gate_repo_root_for(dir_path: str) -> str | None:
     if not dir_path:
         return None
     try:
-        r = subprocess.run(
+        r = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "-C", dir_path, "rev-parse", "--show-toplevel"],
             capture_output=True, text=True, timeout=_GATE_GIT_TIMEOUT,
         )
@@ -5365,7 +5365,7 @@ def _single_commit_only_paths(root: str, dir_path: str, normalized: str) -> set[
         out.add(real)
         rels.add(rel.replace(os.sep, "/"))
     try:
-        r = subprocess.run(
+        r = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "-C", base, "ls-files", "-z", "--full-name", "--", *paths],
             capture_output=True, timeout=_GATE_GIT_TIMEOUT,
         )
@@ -5380,7 +5380,7 @@ def _single_commit_only_paths(root: str, dir_path: str, normalized: str) -> set[
     # DIRECTORY in HEAD and is a file now commits the deletion of everything under it.
     # Unborn HEAD (ls-tree fails) → not provable here → general path.
     try:
-        t = subprocess.run(
+        t = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "-C", base, "ls-tree", "-r", "-z", "--full-name", "--name-only",
              "HEAD", "--", *paths],
             capture_output=True, timeout=_GATE_GIT_TIMEOUT,
@@ -5405,7 +5405,7 @@ def _same_repo(option: str, value: str, root: str) -> bool:
         if real == os.path.realpath(os.path.join(root, ".git")):
             return True
         try:
-            r = subprocess.run(["git", "-C", root, "rev-parse", "--git-common-dir"],
+            r = subprocess.run(["git", "-C", root, "rev-parse", "--git-common-dir"],  # lifetime: a short local git command; starts no long-lived children
                                capture_output=True, text=True, timeout=_GATE_GIT_TIMEOUT)
             common = r.stdout.strip() if r.returncode == 0 else ""
         except (OSError, subprocess.SubprocessError):
@@ -5583,7 +5583,7 @@ def _pending_commit_paths(dir_path: str, command: str):
 
     def _diff(*extra: str) -> list[str] | None:
         try:
-            r = subprocess.run(
+            r = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
                 ["git", "-C", root, "diff", "--name-only", *extra],
                 capture_output=True, text=True, timeout=_GATE_GIT_TIMEOUT,
             )
@@ -6631,7 +6631,7 @@ def _run_syntax_check(cmd_bytes: bytes) -> "tuple[int | None, bytes]":
     (None, b"") when it exceeds _BASH_SYNTAX_CHECK_TIMEOUT_S (subprocess.run kills
     the child)."""
     try:
-        r = subprocess.run([_SYNTAX_CHECK_SHELL, *_SYNTAX_CHECK_ARGS], input=cmd_bytes,
+        r = subprocess.run([_SYNTAX_CHECK_SHELL, *_SYNTAX_CHECK_ARGS], input=cmd_bytes,  # lifetime: bash -n only parses the command and runs nothing
                            capture_output=True, timeout=_BASH_SYNTAX_CHECK_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return None, b""
@@ -7312,7 +7312,7 @@ def _ship_git(d: str, *args: str) -> "str | None":
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
     env["GIT_OPTIONAL_LOCKS"] = "0"
     try:
-        p = subprocess.run(["git", "-C", d, *args], capture_output=True, text=True,
+        p = subprocess.run(["git", "-C", d, *args], capture_output=True, text=True,  # lifetime: a short local git command; starts no long-lived children
                            timeout=_SHIP_GIT_TIMEOUT_S, env=env, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
         raise _ShipGitUnread(type(exc).__name__) from None

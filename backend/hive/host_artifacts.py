@@ -101,6 +101,8 @@ from typing import Any, Optional
 from core import process_group as _pg
 from hive import elastic_image_build as _eib
 
+from core import process_group
+
 logger = logging.getLogger(__name__)
 
 #: the account's private ECR repository the Elastic image of the Host's build is pushed to, by
@@ -277,7 +279,7 @@ def _untracked(root: Path) -> tuple[Optional[list[str]], Optional[str]]:
     """(untracked files under the packaged directories, None) or (None, why they could not
     be listed). Blocking."""
     try:
-        r = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z", "--",
+        r = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z", "--",  # lifetime: a short local git command; starts no long-lived children
                             *PACKAGED], capture_output=True, text=True, timeout=GIT_TIMEOUT_S,
                            env=_clean_env(LC_ALL="C"), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
@@ -291,7 +293,7 @@ def _git(root: Path, *args: str, timeout: float = GIT_TIMEOUT_S) -> tuple[bool, 
     """``git -C <root> <args>`` with the repository's hooks off: (True, what it printed) or
     (False, why not in one line). Blocking."""
     try:
-        r = subprocess.run(["git", "-C", str(root), "-c", f"core.hooksPath={os.devnull}", *args],
+        r = _pg.run(["git", "-C", str(root), "-c", f"core.hooksPath={os.devnull}", *args],
                            capture_output=True, text=True, timeout=timeout,
                            env=_clean_env(LC_ALL="C"), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
@@ -430,7 +432,7 @@ def _started(pid: int) -> Optional[str]:
     """When process *pid* started (``ps -o lstart=``), or None when it does not run: what tells
     a recorded group's leader from a later process given the same pid."""
     try:
-        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True,
+        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))], capture_output=True, text=True,  # lifetime: ps prints one line and exits, starts no child
                            timeout=GIT_TIMEOUT_S, env=_clean_env(LC_ALL="C"), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None

@@ -412,9 +412,9 @@ def test_stop_and_start_never_leave_a_transitional_status(tmp_path, monkeypatch,
                             "auth_method TEXT, auth_config TEXT, default_region TEXT)")
             await c.execute("CREATE TABLE hive_instances (id TEXT PRIMARY KEY, account_ref TEXT, "
                             "region TEXT, status TEXT, ec2_instance_id TEXT, error_message TEXT, "
-                            "name TEXT, updated_at TEXT)")
+                            "name TEXT, updated_at TEXT, claim_boot TEXT)")
             await c.execute("INSERT INTO hive_accounts VALUES ('o', '222222222222', 'access_keys', '{}', 'us-east-1')")
-            await c.execute("INSERT INTO hive_instances VALUES ('h', 'o', 'us-east-1', ?, 'i-1', NULL, 'h', 't')",
+            await c.execute("INSERT INTO hive_instances VALUES ('h', 'o', 'us-east-1', ?, 'i-1', NULL, 'h', 't', NULL)",
                             ("running" if method == "stop" else "stopped",))
             await c.commit()
     asyncio.run(make())

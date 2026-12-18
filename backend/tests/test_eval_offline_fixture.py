@@ -87,7 +87,7 @@ def test_the_spawn_runs_in_and_may_read_the_given_workspace(monkeypatch, tmp_pat
     def _run(cmd, **kw):
         seen.update(cmd=cmd, cwd=kw.get("cwd"))
         return _P()
-    monkeypatch.setattr(sr.subprocess, "run", _run)
+    monkeypatch.setattr(sr.process_group, "run", _run)
     sr.run_scenario_raw("hi", ["Read"], 10, workspace=tmp_path)
     assert seen["cwd"] == str(tmp_path)
     assert seen["cmd"][seen["cmd"].index("--add-dir") + 1] == str(tmp_path)

@@ -37,7 +37,7 @@ _GIT_TIMEOUT_S = 10
 
 def _git(root: Path, *args: str) -> Optional[str]:
     try:
-        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,  # lifetime: a short local git command; starts no long-lived children
                            timeout=_GIT_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None

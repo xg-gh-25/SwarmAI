@@ -283,7 +283,7 @@ def _git_toplevel(path: Path) -> Optional[Path]:
     import subprocess
     try:
         # no hooks, no fsmonitor: the path may be any folder a document names
-        r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+        r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",  # lifetime: a short local git command; starts no long-lived children
                             "-C", str(path), "rev-parse", "--show-toplevel"],
                            capture_output=True, text=True, timeout=5,
                            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
@@ -446,7 +446,7 @@ def _worktree_has_unsaved_work(worktree: Path) -> bool:
 
     def _git(*args: str) -> subprocess.CompletedProcess | None:
         try:
-            return subprocess.run(["git", *hardening, "-C", str(worktree), *args],
+            return subprocess.run(["git", *hardening, "-C", str(worktree), *args],  # lifetime: a short local git command; starts no long-lived children
                                   capture_output=True, text=True, timeout=30, env=env)
         except (OSError, subprocess.SubprocessError):
             return None

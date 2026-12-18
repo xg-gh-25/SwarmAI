@@ -245,6 +245,21 @@ async def test_release_only_moves_an_inflight_steer(pending, db_path: Path):
 
 # ── startup ──────────────────────────────────────────────────────────────────
 
+async def _owner_died(db_path: Path) -> None:
+    """The backend that holds the claims crashed: their owner token names a process that is
+    gone (core/owner_id), so the next start reopens them."""
+    import subprocess
+    import sys
+    from core import owner_id
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.2)"])
+    dead = owner_id.token(p.pid)
+    p.wait()
+    async with aiosqlite.connect(str(db_path)) as conn:
+        await conn.execute("UPDATE messages SET claim_owner = ? WHERE claim_owner IS NOT NULL",
+                           (dead,))
+        await conn.commit()
+
+
 @pytest.mark.asyncio
 async def test_startup_requeues_an_inflight_steer_with_a_seq(pending, db_path: Path):
     """A daemon that died before the echo: the CLI never ran it (E7), so it goes back
@@ -253,6 +268,8 @@ async def test_startup_requeues_an_inflight_steer_with_a_seq(pending, db_path: P
     await pending.claim_pending_batch(SID)                       # a drain in flight
     await _live_user_row(db_path, "steer-1", "c-steer")
     await pending.mark_steer_inflight(SID, "steer-1")
+    assert await pending.reopen_dangling_claims() == 0           # its owner (this process) runs
+    await _owner_died(db_path)
 
     assert await pending.reopen_dangling_claims() == 2
     r = await _row(db_path, "steer-1")
@@ -273,6 +290,7 @@ async def test_startup_requeues_an_inflight_steer_with_a_seq(pending, db_path: P
 async def test_session_scoped_reopen_requeues_only_that_session(pending, db_path: Path):
     await _live_user_row(db_path, "steer-1", "c-steer")
     await pending.mark_steer_inflight(SID, "steer-1")
+    await _owner_died(db_path)
     assert await pending.reopen_dangling_claims("other-session") == 0
     assert (await _row(db_path, "steer-1"))["metadata"].get("steer") == "inflight"
     assert await pending.reopen_dangling_claims(SID) == 1

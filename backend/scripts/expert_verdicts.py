@@ -131,7 +131,7 @@ def _expert(raw: Any, where: str) -> dict[str, Any]:
 
 def _git(repo: Path, *args: str) -> "subprocess.CompletedProcess[bytes]":
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,  # lifetime: a short local git command; starts no long-lived children
                               timeout=_GIT_TIMEOUT, check=False)
     except (subprocess.TimeoutExpired, OSError) as exc:
         raise ReviewInvalid(f"git {args[0]} failed in {repo}: {exc}") from exc

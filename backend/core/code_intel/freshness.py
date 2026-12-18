@@ -120,7 +120,7 @@ def check_freshness(graph_store: GraphStore) -> FreshnessResult:
 
     # Edge case: force push / rebase removed our baseline commit
     try:
-        ancestor_check = subprocess.run(
+        ancestor_check = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", *_hardening(), "merge-base", "--is-ancestor", last_commit, current_head],
             cwd=repo_root, capture_output=True, timeout=5
         )
@@ -184,7 +184,7 @@ def _hardening() -> tuple[str, ...]:
 def _git(cwd: Path, args: list[str], timeout: int = 5) -> str:
     """Bare git command. No hosting API. Works on any git repo."""
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", *_hardening(), *args],
             cwd=cwd, capture_output=True, text=True, timeout=timeout
         )

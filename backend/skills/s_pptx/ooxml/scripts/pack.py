@@ -100,7 +100,8 @@ def validate_document(doc_path):
 
     with tempfile.TemporaryDirectory() as temp_dir:
         try:
-            result = subprocess.run(
+            from core import process_group   # SwarmAI's py carries it
+            result = process_group.run(
                 [
                     "soffice",
                     "--headless",

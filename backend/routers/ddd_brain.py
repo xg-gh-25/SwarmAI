@@ -198,7 +198,7 @@ def _file_git_status(project_dir: Path, file_rel: str) -> str:
     except ValueError:
         rel = file_rel
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "status", "--porcelain", "-z", "-unormal", "--", rel],
             cwd=str(ws), capture_output=True, text=True, timeout=5,
             env=_GIT_READ_ENV(),
@@ -250,7 +250,7 @@ def _batch_git_status(project_dir: Path) -> dict[str, str]:
     except ValueError:
         return {}
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "status", "--porcelain", "-z", "-unormal", "--", proj_rel],
             cwd=str(ws), capture_output=True, text=True, timeout=5,
             env=_GIT_READ_ENV(),
@@ -1098,7 +1098,7 @@ def _output_is_committed(project_dir: Path, out_dir: Path) -> bool:
     except ValueError:
         return False
     try:
-        r = subprocess.run(
+        r = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "log", "-1", "--format=%H", "--", rel],
             cwd=str(ws), capture_output=True, text=True, timeout=5,
             env=_GIT_READ_ENV(),
@@ -1125,7 +1125,7 @@ def _content_changed_since_output(project_dir: Path, out_dir: Path) -> Optional[
     except ValueError:
         return None
     try:
-        output_commit = subprocess.run(
+        output_commit = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "log", "-1", "--format=%H", "--", output_rel],
             cwd=str(ws), capture_output=True, text=True, timeout=5,
             env=_GIT_READ_ENV(),
@@ -1133,7 +1133,7 @@ def _content_changed_since_output(project_dir: Path, out_dir: Path) -> Optional[
         output_hash = output_commit.stdout.strip()
         if output_commit.returncode != 0 or not output_hash:
             return None
-        newer_content = subprocess.run(
+        newer_content = subprocess.run(  # lifetime: a short local git command; starts no long-lived children
             ["git", "log", "-1", "--format=%H", f"{output_hash}..HEAD", "--",
              project_rel, f":(exclude){project_rel}/.artifacts/**"],
             cwd=str(ws), capture_output=True, text=True, timeout=5,

@@ -54,7 +54,7 @@ def mark_intent(file_path: str) -> bool:
         left = deadline - time.monotonic()
         if left <= 0:
             raise subprocess.TimeoutExpired(["git", *args], TIMEOUT_S)
-        return subprocess.run(["git", "-C", str(wt), *args], capture_output=True, timeout=left)
+        return subprocess.run(["git", "-C", str(wt), *args], capture_output=True, timeout=left)  # lifetime: a short local git command; starts no long-lived children
 
     name = rel.as_posix()
     if git("ls-files", "--error-unmatch", "--", name).returncode == 0:

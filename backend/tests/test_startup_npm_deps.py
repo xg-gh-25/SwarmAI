@@ -41,7 +41,7 @@ def test_failed_check_installs_nothing_and_is_retried():
         raise subprocess.TimeoutExpired(cmd, 15)
 
     with patch("core.manifest_loader.shutil.which", return_value="/usr/bin/npm"), \
-         patch("core.manifest_loader.subprocess.run", _run):
+         patch("core.manifest_loader.process_group.run", _run):
         assert ManifestLoader.ensure_dependencies(_manifest()) == []
         assert ManifestLoader.ensure_dependencies(_manifest()) == []
     assert calls == ["list", "list"]  # retried, never "install"
@@ -55,7 +55,7 @@ def test_global_set_is_read_once_for_all_skills():
         return subprocess.CompletedProcess(cmd, 0, stdout='{"dependencies": {"docx": {}}}')
 
     with patch("core.manifest_loader.shutil.which", return_value="/usr/bin/npm"), \
-         patch("core.manifest_loader.subprocess.run", _run):
+         patch("core.manifest_loader.process_group.run", _run):
         ManifestLoader.ensure_dependencies(_manifest("a"))
         ManifestLoader.ensure_dependencies(_manifest("b"))
     assert calls == ["list"]

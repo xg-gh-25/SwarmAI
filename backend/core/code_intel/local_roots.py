@@ -123,7 +123,7 @@ def validate(path: str | Path) -> str:
     if not given.is_dir():
         raise LocalRootError(f"{given}: not a directory")
     try:
-        top = subprocess.run(["git", *GIT_SAFE, "-C", str(given), "rev-parse",
+        top = subprocess.run(["git", *GIT_SAFE, "-C", str(given), "rev-parse",  # lifetime: a short local git command; starts no long-lived children
                               "--show-toplevel"], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as exc:
         raise LocalRootError(f"{given}: git could not read it ({type(exc).__name__})") from None
@@ -157,7 +157,7 @@ _STARTER_CHILDREN_EXAMINED = 200   # children a folder scan runs git on, at most
 def _work_tree_top(d: Path) -> Path | None:
     """The real path of the git work-tree top *d* is in, or None (hardened git)."""
     try:
-        out = subprocess.run(["git", *GIT_SAFE, "-C", str(d), "rev-parse",
+        out = subprocess.run(["git", *GIT_SAFE, "-C", str(d), "rev-parse",  # lifetime: a short local git command; starts no long-lived children
                               "--show-toplevel"], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -566,7 +566,7 @@ def hive_task_clones(project_dir: str | Path) -> list[tuple[str, Path]]:
             if _work_tree_top(clone) != clone:
                 continue
             try:
-                origin = subprocess.run(["git", *GIT_SAFE, "-C", str(clone), "config", "--get",
+                origin = subprocess.run(["git", *GIT_SAFE, "-C", str(clone), "config", "--get",  # lifetime: a short local git command; starts no long-lived children
                                          "remote.origin.url"], capture_output=True, text=True,
                                         timeout=10).stdout.strip()
             except (OSError, subprocess.SubprocessError):
@@ -574,7 +574,7 @@ def hive_task_clones(project_dir: str | Path) -> list[tuple[str, Path]]:
             if not origin or not task_repos._same_repo(task_repos._origin_key(origin), url):
                 continue
             try:                                  # fetched from it: a clone, not a bare init
-                fetched = subprocess.run(["git", *GIT_SAFE, "-C", str(clone), "for-each-ref",
+                fetched = subprocess.run(["git", *GIT_SAFE, "-C", str(clone), "for-each-ref",  # lifetime: a short local git command; starts no long-lived children
                                           "--count=1", "refs/remotes/origin"],
                                          capture_output=True, text=True, timeout=10).stdout.strip()
             except (OSError, subprocess.SubprocessError):

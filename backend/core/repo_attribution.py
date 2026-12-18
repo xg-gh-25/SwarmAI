@@ -122,7 +122,7 @@ def attribution_lines(message: str) -> list[str]:
 
 def _git(repo: str, *args: str) -> "str | None":
     try:
-        r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
+        r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,  # lifetime: a short local git command; starts no long-lived children
                            timeout=GIT_TIMEOUT_S, check=False,
                            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):

@@ -21,7 +21,6 @@
   "core/session_utils.py": 1,
   "core/summarization.py": 1,
   "core/transcript_usage.py": 1,
-  "core/voice_transcribe.py": 1,
   "routers/chat.py": 2,
   "routers/eval.py": 2,
   "routers/system.py": 4

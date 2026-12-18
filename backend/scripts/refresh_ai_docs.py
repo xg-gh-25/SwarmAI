@@ -37,6 +37,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # backend/, for config
 from config import get_swarmws  # noqa: E402
 
+from core import process_group
+
 try:
     import yaml
 except ImportError:
@@ -122,7 +124,7 @@ def _run(cmd: str, cwd: Path | None = None) -> str:
         return ""  # Budget exhausted
     try:
         remaining = max(1.0, _SCRIPT_DEADLINE - time.monotonic()) if _SCRIPT_DEADLINE else 3.0
-        result = subprocess.run(
+        result = process_group.run(
             cmd, shell=True, capture_output=True, text=True,
             timeout=min(3.0, remaining), cwd=cwd or REPO_ROOT,
         )

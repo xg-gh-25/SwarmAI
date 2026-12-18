@@ -63,7 +63,7 @@ class TestIsOwnedOrphan:
         mock_router.list_units.return_value = []
         manager = LifecycleManager(router=mock_router)
 
-        with patch.object(manager, "_read_process_owner_pid", return_value=None):
+        with patch.object(manager, "_read_process_owner", return_value=None):
             result = await manager._is_owned_orphan(99999)
             assert result is False
 
@@ -74,9 +74,10 @@ class TestIsOwnedOrphan:
         mock_router.list_units.return_value = []
         manager = LifecycleManager(router=mock_router)
 
-        # Owner PID is our own PID (alive)
-        with patch.object(manager, "_read_process_owner_pid",
-                          return_value=os.getpid()):
+        # Owner is this process (alive)
+        from core import owner_id
+        with patch.object(manager, "_read_process_owner",
+                          return_value=owner_id.token()):
             # Parent is our PID (not reparented); read via psutil, no `ps` fork
             proc = MagicMock()
             proc.ppid.return_value = os.getpid()
@@ -92,8 +93,8 @@ class TestIsOwnedOrphan:
         manager = LifecycleManager(router=mock_router)
 
         # Owner PID is 999999 (definitely dead)
-        with patch.object(manager, "_read_process_owner_pid",
-                          return_value=999999):
+        with patch.object(manager, "_read_process_owner",
+                          return_value="999999:"):
             result = await manager._is_owned_orphan(99999)
             assert result is True
 
@@ -104,8 +105,9 @@ class TestIsOwnedOrphan:
         mock_router.list_units.return_value = []
         manager = LifecycleManager(router=mock_router)
 
-        with patch.object(manager, "_read_process_owner_pid",
-                          return_value=os.getpid()):
+        from core import owner_id
+        with patch.object(manager, "_read_process_owner",
+                          return_value=owner_id.token()):
             # ppid=1 (reparented to launchd); read via psutil, no `ps` fork
             proc = MagicMock()
             proc.ppid.return_value = 1
@@ -135,12 +137,12 @@ class TestSnapshotKnownPids:
 
 
 
-def test_read_owner_pid_reads_the_environment_without_ps():
+def test_read_owner_reads_the_environment_without_ps():
     """The orphan reaper ran past its 30s budget 11 times on 10-21: one `ps eww`
-    fork per pgrep match. read_owner_pid now asks psutil (sysctl, no fork)."""
+    fork per pgrep match. read_owner now asks psutil (sysctl, no fork)."""
     import subprocess as sp
     import sys
-    from core.session_utils import read_owner_pid
+    from core.session_utils import read_owner
     p = sp.Popen([sys.executable, "-c", "import time; time.sleep(20)"],
                  env={"SWARMAI_OWNER_PID": "4242", "PATH": "/usr/bin:/bin"})
     try:
@@ -148,8 +150,37 @@ def test_read_owner_pid_reads_the_environment_without_ps():
         _t.sleep(0.3)
         with patch("core.session_utils.subprocess.run",
                    side_effect=AssertionError("no ps fork")):
-            assert read_owner_pid(p.pid) == 4242
+            assert read_owner(p.pid) == "4242:"     # a child of a backend from before SWARMAI_OWNER
     finally:
         p.kill()
         p.wait()
-    assert read_owner_pid(p.pid) is None   # gone
+    assert read_owner(p.pid) is None   # gone
+
+
+def test_a_tag_with_our_pid_and_another_start_is_a_dead_backends():
+    """A child tagged by a backend that died, whose pid this backend now has: its tag's start
+    time is not ours, so it is an orphan (a pid-only check took it for our own child)."""
+    import asyncio
+    mock_router = MagicMock()
+    mock_router.list_units.return_value = []
+    manager = LifecycleManager(router=mock_router)
+    with patch.object(manager, "_read_process_owner", return_value=f"{os.getpid()}:12.0"):
+        assert asyncio.run(manager._is_owned_orphan(99999)) is True
+
+
+def test_read_owner_reads_the_owner_with_its_start_time():
+    import subprocess as sp
+    import sys
+    from core import owner_id
+    from core.session_utils import read_owner
+    me = owner_id.token()
+    p = sp.Popen([sys.executable, "-c", "import time; time.sleep(20)"],
+                 env={"SWARMAI_OWNER_PID": str(os.getpid()), "SWARMAI_OWNER": me,
+                      "PATH": "/usr/bin:/bin"})
+    try:
+        import time as _t
+        _t.sleep(0.3)
+        assert read_owner(p.pid) == me
+    finally:
+        p.kill()
+        p.wait()
