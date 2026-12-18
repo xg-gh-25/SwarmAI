@@ -255,3 +255,10 @@ d26e904529edc332  # 79053b9a1 backend/core/credential_patterns.py: a comment's e
 9f53a1dcf24c498f  # f4df01bf5 backend/core/stt_models.py:80: the public SHA-256 of the SenseVoice tokens file, no secret
 329fcd89ce679dbf  # 833e8e17d backend/tests/test_cdf_writer_core.py: a truncated made-up RSA key block in the governed-write redaction tests, no secret
 94065878f54896ef  # 833e8e17d backend/tests/test_cdf_writer_core.py: the made-up base64 token "foobarbazqux1234567890" of the same tests, no secret
+9a2975065a126fbd  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:237: the made-up toolkit skill name s_internal-build in a test fixture, not a real skill
+a714b4473716f836  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:238: the same made-up fixture skill name in its SKILL.md
+79b90f6bd6c2ca4c  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:242: the same made-up fixture skill name in the fixture toolkit.toml
+d0fdff109e4de0fe  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:263: the same made-up fixture skill path in the expected file list
+20741ef231794635  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:565: the made-up toolkit skill name s_internal-x in a test fixture, not a real skill
+380d8624f8d61283  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:566: the same made-up fixture skill name in its SKILL.md
+11d8b82c6ace9fa0  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:568: the same made-up fixture skill path in the expected file list
