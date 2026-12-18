@@ -1728,6 +1728,22 @@ async def delete_session(session_id: str):
 # path (below), lifecycle_manager, and session_unit's own send path.
 
 
+async def _remember_answer(perm_req: dict) -> None:
+    """Record the person's "approve and remember" (core/mcp_declarations ``remember``), then
+    bring their SSH machine Hives in line with it now (core/host_sync ``push_all_soon``),
+    not only at the next dispatch. A failed save is logged; nothing is pushed then."""
+    from core import executors, host_sync, mcp_declarations
+    try:
+        await executors.run_in("io", lambda: mcp_declarations.remember(
+            str(perm_req.get("tool_name") or ""), fp=perm_req.get("server_fp"),
+            decided_by="person"))
+    except (OSError, ValueError):
+        logger.warning("the remembered answer for %s was not saved",
+                       perm_req.get("tool_name"), exc_info=True)
+        return
+    host_sync.push_all_soon()
+
+
 @router.post("/cmd-permission-continue")
 async def cmd_permission_continue(request: Request):
     """Continue chat after user makes a command permission decision via SSE.
@@ -1846,14 +1862,7 @@ async def cmd_permission_continue(request: Request):
     # this request, and only for a request whose card offered it.
     if permission_request.remember and permission_request.decision == "approve" \
             and perm_req.get("rememberable") is True and _pm.is_open(permission_request.request_id):
-        from core import executors, mcp_declarations
-        try:
-            await executors.run_in("io", lambda: mcp_declarations.remember(
-                str(perm_req.get("tool_name") or ""), fp=perm_req.get("server_fp"),
-                decided_by="person"))
-        except (OSError, ValueError):
-            logger.warning("the remembered answer for %s was not saved",
-                           perm_req.get("tool_name"), exc_info=True)
+        await _remember_answer(perm_req)
 
     async def message_generator():
         """Generate messages from the permission continuation."""

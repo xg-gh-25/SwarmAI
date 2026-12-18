@@ -106,26 +106,39 @@ async def ship_status(request: Request, repo: Optional[str] = None):
     return await _run(ship_engine.status, repo, pool="nav")
 
 
+def _push_to_hives() -> None:
+    """The person's change reaches their SSH machine Hives now, not at the next dispatch
+    (core/host_sync ``push_all``: pushed to each that reaches the private network)."""
+    from core import host_sync
+    host_sync.push_all_soon()
+
+
 @router.put("/grant")
 async def ship_grant(body: GrantBody, request: Request):
     caller = caller_identity.of_request(request)
     caller_identity.require_person(caller, "granting automatic pushes")
-    return await _run(ship_engine.set_grant, caller, body.repo, body.ship)
+    out = await _run(ship_engine.set_grant, caller, body.repo, body.ship)
+    _push_to_hives()
+    return out
 
 
 @router.put("/ci-command")
 async def ship_ci_command(body: CiCommandBody, request: Request):
     caller = caller_identity.of_request(request)
     caller_identity.require_person(caller, "setting a repository's CI reader command")
-    return await _run(ship_engine.set_ci_command, caller, body.repo, body.command)
+    out = await _run(ship_engine.set_ci_command, caller, body.repo, body.command)
+    _push_to_hives()
+    return out
 
 
 @router.put("/delivery")
 async def ship_delivery(body: DeliveryBody, request: Request):
     caller = caller_identity.of_request(request)
     caller_identity.require_person(caller, "setting how a repository's landings are delivered")
-    return await _run(ship_engine.set_delivery, caller, body.repo, body.method,
-                      body.deliver_command, body.readback_command)
+    out = await _run(ship_engine.set_delivery, caller, body.repo, body.method,
+                     body.deliver_command, body.readback_command)
+    _push_to_hives()
+    return out
 
 
 @router.post("/now")

@@ -4547,7 +4547,8 @@ def create_external_approval_gate(
         _parts = mcp_declarations.split_tool_name(tool_name)
         _server = mcp_declarations.session_server(session_context, _parts[0]) if _parts else None
         server_fp = _server["fp"] if _server else None
-        if undeclared and not reserves and mcp_declarations.remembered(tool_name, server_fp):
+        if undeclared and not reserves and mcp_declarations.remembered(
+                tool_name, server_fp, _server.get("sd") if _server else None):
             return {"decision": "approve"}             # the person's remembered answer
 
         # A dispatched task waits for nobody but the agent that dispatched it (design

@@ -2365,12 +2365,15 @@ class PromptBuilder:
         # recovery choices (core/data_safety): a forged one swaps a store at the next start.
         # So are the person's approval stores for tools (core/mcp_declarations): a forged
         # override or remembered answer would exempt a tool from approval.
+        # So are the person's settings synced to a private SSH machine Hive
+        # (core/host_sync), read-only there.
         from core.protected_paths import (approval_store_rules, db_recovery_rule,
-                                          ship_ledger_rule, ship_policy_rule, toolkit_rules)
+                                          host_sync_rules, ship_ledger_rule,
+                                          ship_policy_rule, toolkit_rules)
         deny = cli_settings.setdefault("permissions", {}).setdefault("deny", [])
         deny.extend(r for r in deny_rules(edit=[ship_policy_rule(), ship_ledger_rule(),
                                                 db_recovery_rule(), *approval_store_rules(),
-                                                *toolkit_rules()])
+                                                *toolkit_rules(), *host_sync_rules()])
                     if r not in deny)
         # Compaction summary rules: a PreCompact COMMAND hook whose stdout the CLI
         # appends to its summary prompt (core/compact_summary.py).

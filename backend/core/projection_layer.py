@@ -502,7 +502,7 @@ class ProjectionLayer:
         """Verify *source* resolves within a known tier directory.
 
         Resolves the source path to its canonical form and checks that
-        it falls within one of the three skill source tier directories
+        it falls within one of the skill source tier directories
         managed by the ``SkillManager``.
 
         Args:
@@ -526,6 +526,10 @@ class ProjectionLayer:
         toolkit = getattr(self._skill_manager, "toolkit_skills_path", None)
         if isinstance(toolkit, Path):
             tier_roots.append(toolkit)
+        # the Host's user and plugin skills synced to a private SSH machine Hive
+        # (core/host_sync); none anywhere else
+        host_paths = getattr(self._skill_manager, "host_skills_paths", lambda: (None, None))
+        tier_roots.extend(p for p in host_paths() if isinstance(p, Path))
         # App Skills are admitted only from exact paths in the immutable generated
         # binding map. This does not scan App manifests or trust the wider apps tree.
         generated_paths = getattr(

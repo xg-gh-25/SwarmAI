@@ -530,10 +530,14 @@ def _load_locked(repo: Path, path: Path) -> dict:
 
 def _same_checkout(led: dict, real: Path) -> None:
     """The ledger is *real*'s: refused when it is another checkout's that still exists;
-    taken over when that checkout is gone (the folder was moved)."""
+    taken over when that checkout is gone (the folder was moved). On a Hive the ledger
+    follows the newest work order's clone of the origin (``hive_bound_repos``): an older
+    order's clone, still there until the Host releases it, gives it up."""
     was = led.get("repo")
     if was and was != str(real):
-        if Path(was).is_dir():
+        older_order = os.environ.get("SWARMAI_MODE") == "hive" and any(
+            str(p) == str(real) for p, _b in hive_bound_repos())
+        if Path(was).is_dir() and not older_order:
             raise LedgerError(f"this ledger belongs to the checkout {Path(was).name}, "
                               f"another checkout of the same origin than {real.name}")
         led["repo"] = str(real)
@@ -1018,10 +1022,64 @@ def steward_for(ledger: dict, red_range_owners: "list[Owner]",
 
 # ── the daemon's pass ───────────────────────────────────────────────────────
 
+def hive_bound_repos() -> "list[tuple[Path, str]]":
+    """On the person's private SSH machine Hive holding their synced grants (core/host_sync
+    ``active``): (clone, branch) of each work order's writable clone (core/hive_workspace),
+    the branch being the one its binding delivers to (the order's ``ref``), newest order
+    first and one clone per origin (the ledger is keyed by it). A Brain on a Hive carries no
+    checkout of its own (core/brain_sync sends ``bindings.yaml`` without its worktrees):
+    the order's clone is where a dispatched task's work lands, so it is the checkout SHIP
+    passes over there. [] on any other daemon."""
+    if os.environ.get("SWARMAI_MODE") != "hive":
+        return []
+    from core import hive_workspace, host_sync
+    if not host_sync.active():
+        return []
+    from config import get_swarmws
+    ws = Path(get_swarmws())
+    orders = []
+    for wid in hive_workspace._orders():
+        order = hive_workspace.load(ws, wid) or {}
+        at = order.get("prepared_at")
+        orders.append((float(at) if isinstance(at, (int, float)) else 0.0, wid, order))
+    out: "list[tuple[Path, str]]" = []
+    keys: set = set()
+    for _at, _wid, order in sorted(orders, key=lambda x: (x[0], x[1]), reverse=True):
+        for r in order.get("repos") or []:
+            if not isinstance(r, dict) or r.get("access") != "write":
+                continue
+            ref, rel = r.get("ref"), r.get("dir")
+            if not isinstance(ref, str) or not ref or not isinstance(rel, str):
+                continue
+            try:
+                _check_branch(ref)
+            except LedgerError:
+                continue
+            p = hive_workspace.work_path(ws, rel)
+            if p is None or not (p / ".git").is_dir():
+                continue
+            p = Path(os.path.realpath(str(p)))
+            try:
+                key = repo_key(p)
+            except LedgerError:
+                continue
+            if key in keys:
+                continue
+            keys.add(key)
+            out.append((p, ref))
+    return out
+
+
 def bound_repos() -> "list[tuple[Path, str]]":
     """(main checkout, binding branch) of every binding with a worktree whose ``.git`` is a
     directory (a linked worktree or a run's is not one), once per checkout and branch,
-    and one checkout per origin (the ledger is keyed by it)."""
+    and one checkout per origin (the ledger is keyed by it). On the person's private SSH
+    machine Hive holding their synced grants: the work orders' clones
+    (``hive_bound_repos``)."""
+    if os.environ.get("SWARMAI_MODE") == "hive":
+        from core import host_sync
+        if host_sync.active():
+            return hive_bound_repos()
     from config import get_swarmws
     from core.ddd_bindings import load_bindings
     ws = Path(os.path.realpath(str(get_swarmws())))

@@ -1,0 +1,73 @@
+---
+title: "A Hive on the person's own SSH machine has the desktop's capabilities"
+created: 2026-12-18
+updated: 2026-12-18
+status: implemented (P1, P3, P4); P5, updating and checking a real machine, follows on the Host
+related:
+  - docs/design/2026-12-14-build-workspace-on-ssh-hives.md
+  - docs/design/2026-12-01-ship-loop.md
+---
+
+# A Hive on the person's own SSH machine has the desktop's capabilities
+
+## 1. Goal
+
+A Hive on the person's own development machine inside their network (carrier `ssh`, settings
+`reaches_private: true`) is the person's remote desktop. A task dispatched there can do what
+the same task can do on the person's own daemon: the same MCP servers, the same toolkit and
+skills, the same approval rules and the same delivery. EC2 Hives and Elastic Workers do not
+change.
+
+## 2. What does not change
+
+- **The worker role** (`core/app_role.is_worker`): a Hive writes no cognition of its own.
+- **Private context stays home** (D5): USER, MEMORY, STEERING, TOOLS, EVOLUTION, TIMELINE and
+  DailyActivity are never part of a Hive session. A dispatched task carries its text, the
+  Brain and its repositories.
+- **The dispatched run's approval rule**: a pinned run denies non-host dangerous commands and
+  off-machine MCP calls without a card, wherever it runs.
+
+## 3. Gaps and fixes
+
+| # | Gap | Fix |
+|---|---|---|
+| G1 | A session loads only the workspace's `.claude/mcps/` list (`strict_mcp_config`); the Hive's list is empty, though the machine's own Claude Code config has the servers. | The Host sends the names of the MCP servers it has enabled (never its command lines); the Hive writes the machine's own entry of each name from `~/.claude.json` (`mcpServers`) into its list, tier `always`, and reports the names it has no entry for (`core/mcp_alignment`). |
+| G2 | The toolkit's `mcp-declarations.json` and the person's remembered answers are not on the Hive. | The declarations travel with the whole toolkit; the remembered answers (and overrides) travel read-only with the person's settings, and an answer counts for the server the machine gives that name (`core/host_sync`, `core/mcp_declarations`, `core/tool_risk`). |
+| G3 | Only the build workspace providers of the toolkit travel. | The whole toolkit travels: skills, gates, terms, every `bin/` program, profiles with their `delivery` (`core/toolkit_sync`). |
+| G4 | The person's user and plugin skills are not on the Hive; internal skills only when a Project Agent names them. | User and plugin skills travel with the person's settings; every toolkit skill travels with the toolkit (`core/host_sync`, `core/skill_manager`). |
+| G5 | SHIP and the ship loop refuse on every Hive. | On this Hive, SHIP follows the person's per-repository grants synced from the Host, read-only there; it passes over the work orders' clones (`core/ship_policy`, `core/ship_ledger`, `routers/ship.py`). |
+
+## 4. Decisions
+
+- **D1** Only the person's own machine: the existing predicate `brain_sync_host.receives_internal`
+  (an SSH machine whose settings say `reaches_private: true`) decides on the Host; on the Hive,
+  an SSH machine Hive that holds an installed package (`host_sync.active`). Nothing recognizes a
+  machine, a company, a program or an install tool.
+- **D2** MCP servers are aligned by name; the definition is the machine's own (the Host's is
+  another operating system's paths). The Host pins each machine entry (a hash of its
+  command, arguments, environment and URL, reported by the Hive) when the name first
+  appears for that Hive, or pins it absent, and keeps the pin in its own data; the Hive
+  aligns, and credits the person's remembered answers to, only an entry at its pin. An entry
+  changed or added on the machine later is reported and not taken until the person turns
+  the machine's private-network setting off and on (the Host withdraws, then sends anew).
+- **D3** The person's settings come from the Host and are read-only on the Hive: only the install
+  writes them, every setter refuses there, and the directory is a control file.
+- **D4** Delivery happens on the Hive, under the Host's grants; results return to the Host as
+  before.
+- **D5** Private context is not sent to Hive sessions.
+- **D6** Internal content is synced at runtime into the Hive's data directory only: nothing of
+  it goes into the Hive's image, the release package or the repository, and no image is pushed.
+
+## 5. How delivery runs on the Hive
+
+The Brain on a Hive has no checkout (its `bindings.yaml` travels without worktrees), so the
+checkout SHIP passes over is the newest work order's writable clone of each repository, on
+the branch its binding delivers to (the order's `ref`). A session lands its work by moving
+that local branch in its clone, then `ship now --repo <the clone>`; the grant read is the
+Host's for that origin and branch, or the toolkit default for a repository a toolkit profile
+delivers. The ledger is per origin: a newer order's clone takes it over from an older one
+still on disk.
+
+## Change Log
+
+- 2026-12-18: written with the implementation of P1, P3 and P4.

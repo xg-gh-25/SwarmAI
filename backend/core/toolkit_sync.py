@@ -1,20 +1,25 @@
-"""toolkit_sync — the internal toolkit's build workspace providers, synced to an SSH machine
-Hive (design docs/design/2026-12-14-build-workspace-on-ssh-hives.md §2.2).
+"""toolkit_sync — the person's internal toolkit, synced whole to an SSH machine Hive that
+reaches the private network (designs 2026-12-14-build-workspace-on-ssh-hives §2.2 and
+2026-12-18-ssh-hive-parity G2/G3, docs/design).
 
 A dispatched task on an internal repository runs on the person's SSH machine Hive inside
-their network (core/carriers/ssh), and its build needs the toolkit's build workspace
-provider (core/build_workspace). The Brain package cannot carry it: it carries only a
-Brain's own files and writes each one 0644 (core/brain_sync). So the toolkit travels as a
-sync unit of its own, with its own digest and its own install record:
+their network (core/carriers/ssh), and that machine is the person's remote desktop: it gets
+what the person's own daemon has from the toolkit (core/internal_toolkit). The Brain package
+cannot carry it: it carries only a Brain's own files and writes each one 0644
+(core/brain_sync). So the toolkit travels as a sync unit of its own, with its own digest
+and its own install record:
 
-- **What travels** (``collect``): every ``code-host-profiles/*.yaml`` of the toolkit
-  (core/internal_toolkit), and the files each profile's ``workspace`` command lines name
-  inside the toolkit (the program, and an argument that is a toolkit-relative file, such
-  as a script an interpreter runs), read through their resolved paths. Nothing else of
-  the toolkit: not ``bin/``'s other programs, not its skills, gates or terms. A profile's
-  ``delivery`` (SHIP's, which is off on a Hive) and an older profile's retired
-  ``inplace_markers`` (the layout of the person's own machine) are left out of the copy, so a profile whose delivery program does
-  not travel still loads there. Profile files are 0644, the command files 0755.
+- **What travels** (``collect``): every regular file of the toolkit directory (its
+  manifest, ``code-host-profiles/*.yaml``, every ``bin/`` program, ``skills/``, ``gates/``,
+  ``terms.txt``, the MCP declaration table ``mcp-declarations.json``, core/mcp_declarations),
+  read through their resolved paths; a hidden file or directory (``.git``), byte caches and a
+  name that is not a plain relative path stay home. Each code host profile travels with its
+  ``delivery`` (SHIP delivers on such a Hive under the person's synced grants,
+  core/ship_policy); an older profile's retired ``inplace_markers`` (the layout of the
+  person's own machine) are left out of the copy. Profile files are 0644; any other file
+  keeps whether it is executable (0755 or 0644), and every file a profile's ``workspace``
+  command lines name is 0755. A program a profile's command lines name whose name does not
+  travel stops the package (it would not run there).
 - **The digest** (``digest``): sha256 over the sorted (path, mode, sha256(bytes)), so a
   changed file, a new one or a program that became executable is a new digest, however it
   is packed.
@@ -36,11 +41,14 @@ sync unit of its own, with its own digest and its own install record:
   symlink in one step (``os.replace``), so a reader, a provider the sweep runs among them,
   sees the old version or the new one, each whole. The version before stays (a provider
   started from it finishes), older ones are removed. One install at a time (a file lock).
+  The installed toolkit is read-only for the Hive's agents as on the Host
+  (core/protected_paths ``toolkit_rules`` cover the link and the version it names).
 
 The toolkit is the person's own code: a provider on the Hive runs as the same user as the
 Hive's agent, which could change that directory anyway (no permission is added); it gets
 only ``PATH``, ``HOME`` and ``LANG`` of the daemon's environment (core/build_workspace
-``_provider_env``).
+``_provider_env``). Nothing of it is ever part of the Hive's image or the release package:
+it reaches the machine only through this sync, into the Hive's data directory.
 
 Public: ``MARKER``, ``ToolkitError``, ``collect``, ``digest``, ``pack``, ``unpack``,
 ``install``, ``state``, ``sync``.
@@ -69,7 +77,7 @@ VERSIONS = "toolkit-versions"
 PROFILES = "code-host-profiles"
 MAX_PACKAGE_BYTES = 20 * 1024 * 1024
 MAX_UNPACKED_BYTES = 64 * 1024 * 1024
-MAX_MEMBERS = 500
+MAX_MEMBERS = 5000
 SYNC_TIMEOUT_S = 120.0
 _PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -90,8 +98,8 @@ def _plain_rel(rel: str) -> bool:
 
 
 def _hive_profiles(raw: bytes, name: str) -> bytes:
-    """A profile file as it travels: each profile without ``delivery`` and
-    ``inplace_markers`` (module doc), everything else as written."""
+    """A profile file as it travels: each profile without the retired ``inplace_markers``
+    (module doc), everything else, its ``delivery`` included, as written."""
     import yaml
     try:
         doc = yaml.safe_load(raw.decode("utf-8"))
@@ -99,7 +107,7 @@ def _hive_profiles(raw: bytes, name: str) -> bytes:
         raise ToolkitError(f"{PROFILES}/{name} cannot be read: {type(exc).__name__}") from None
     if not isinstance(doc, dict) or not isinstance(doc.get("profiles"), list):
         raise ToolkitError(f"{PROFILES}/{name} has no profiles list")
-    doc = {**doc, "profiles": [{k: v for k, v in p.items() if k not in ("delivery", "inplace_markers")}
+    doc = {**doc, "profiles": [{k: v for k, v in p.items() if k != "inplace_markers"}
                                if isinstance(p, dict) else p for p in doc["profiles"]]}
     return yaml.safe_dump(doc, sort_keys=True, allow_unicode=True).encode("utf-8")
 
@@ -122,26 +130,67 @@ def _command_files(root: str, line: str) -> list[str]:
     return out
 
 
+#: parts of the toolkit that stay home: byte caches (a hidden name stays home too)
+_SKIP_PARTS = frozenset({"__pycache__", "node_modules"})
+
+
+def _toolkit_files(root: str) -> "tuple[list[str], int]":
+    """The toolkit-relative paths of every regular file below *root* (its realpath) that
+    travels (module doc), sorted, and how many files stayed home for their name. A link is
+    followed only when it resolves to a regular file inside the toolkit."""
+    out: list[str] = []
+    skipped = 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        rel_dir = "" if rel_dir == "." else rel_dir
+        dirnames[:] = sorted(d for d in dirnames
+                             if not d.startswith(".") and d not in _SKIP_PARTS
+                             and not os.path.islink(os.path.join(dirpath, d)))
+        for f in sorted(filenames):
+            if f.startswith(".") or f.endswith((".pyc", ".pyo")):
+                continue
+            rel = f"{rel_dir}/{f}" if rel_dir else f
+            full = os.path.join(dirpath, f)
+            target = os.path.realpath(full)
+            if not target.startswith(root.rstrip(os.sep) + os.sep) or not os.path.isfile(target):
+                skipped += 1
+                continue
+            if not _plain_rel(rel) or (rel.startswith(PROFILES + "/") and
+                                       not (rel.count("/") == 1 and rel.endswith(".yaml"))):
+                skipped += 1
+                continue
+            out.append(rel)
+    return out, skipped
+
+
 def collect() -> Optional[dict[str, tuple[bytes, int]]]:
     """``{path: (bytes, mode)}`` of the sync unit (module doc), or None when this machine
-    has no toolkit profiles. Raises ToolkitError when they cannot be read (a profile file
-    the product refuses: nothing travels until it is fixed)."""
+    has no toolkit (a toolkit without code host profiles travels too: its skills, gates,
+    terms and declarations). Raises ToolkitError when its profiles cannot be read (a
+    profile file the product refuses: nothing travels until it is fixed), or when a
+    program a profile's command lines name has a name that does not travel."""
     from core import code_host_profiles as chp
     from core.internal_toolkit import toolkit_dir
     tk = toolkit_dir()
-    pdir = tk / PROFILES
-    if not pdir.is_dir():
+    if not tk.is_dir():
         return None
     root = os.path.realpath(str(tk))
     try:
-        profiles = chp.load_profiles()
+        profiles = chp.load_profiles() if (tk / PROFILES).is_dir() else []
     except chp.ProfileError as exc:
         raise ToolkitError(f"the toolkit's profiles cannot be used: {exc}") from None
+    rels, skipped = _toolkit_files(root)
     files: dict[str, tuple[bytes, int]] = {}
-    for f in sorted(pdir.glob("*.yaml")):
-        if not f.is_file() or not _PART.fullmatch(f.name):
-            continue
-        files[f"{PROFILES}/{f.name}"] = (_hive_profiles(f.read_bytes(), f.name), 0o644)
+    for rel in rels:
+        path = Path(root, rel)
+        if rel.startswith(PROFILES + "/"):
+            files[rel] = (_hive_profiles(path.read_bytes(), rel.split("/", 1)[1]), 0o644)
+        else:
+            files[rel] = (path.read_bytes(), 0o755 if os.stat(path).st_mode & 0o111 else 0o644)
+        if sum(len(b) for b, _m in files.values()) > MAX_UNPACKED_BYTES:
+            raise ToolkitError("the toolkit is larger than a Hive accepts", 413)
+        if len(files) > MAX_MEMBERS:
+            raise ToolkitError("the toolkit has more files than a Hive accepts", 413)
     for p in profiles:
         if p.workspace is None or any(p is q for q in chp.PUBLIC_PROFILES):
             continue
@@ -150,8 +199,9 @@ def collect() -> Optional[dict[str, tuple[bytes, int]]]:
                 if not _plain_rel(rel):
                     raise ToolkitError(f"the provider's file {rel[:80]!r} has a name that does not travel")
                 files[rel] = (Path(root, rel).read_bytes(), 0o755)
-    if sum(len(b) for b, _m in files.values()) > MAX_UNPACKED_BYTES:
-        raise ToolkitError("the toolkit's providers are larger than a Hive accepts", 413)
+    if skipped:
+        logger.info("toolkit sync: %d file(s) of the toolkit stay home (not a plain name, "
+                    "or a link that leaves it)", skipped)
     return files
 
 
@@ -335,8 +385,8 @@ def install(files: dict[str, tuple[bytes, int]], want: str) -> dict[str, Any]:
 
 # ── Host: push ───────────────────────────────────────────────────────────────
 async def sync(inst: dict[str, Any]) -> dict[str, Any]:
-    """Push the toolkit's providers to the Hive *inst* when it is an SSH machine that
-    reaches the private network and its copy differs (module doc). Never raises:
+    """Push the toolkit to the Hive *inst* when it is an SSH machine that reaches the
+    private network and its copy differs (module doc). Never raises:
     ``{"status": "synced" | "up to date" | "skipped", "reason"?, "digest"?}``."""
     import asyncio
     from core.brain_sync_host import receives_internal
@@ -347,11 +397,11 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
     except (ToolkitError, OSError) as exc:
         return {"status": "skipped", "reason": f"the toolkit could not be packed: {exc}"}
     if not files:
-        return {"status": "skipped", "reason": "this machine has no toolkit profiles"}
+        return {"status": "skipped", "reason": "this machine has no toolkit"}
     want = digest(files)
     data = await asyncio.to_thread(pack, files)
     if len(data) > MAX_PACKAGE_BYTES:
-        return {"status": "skipped", "reason": "the toolkit's providers are larger than a Hive accepts"}
+        return {"status": "skipped", "reason": "the toolkit is larger than a Hive accepts"}
     from core.carriers import registry
     try:
         async with registry.client_for(inst, SYNC_TIMEOUT_S) as client:

@@ -1622,10 +1622,32 @@ async def _sync_brain(deadline: "_Deadline", inst: dict[str, Any], brain: str, w
     return synced
 
 
+async def _sync_host(deadline: "_Deadline", inst: dict[str, Any]) -> Optional[str]:
+    """Push the person's own settings and skills to the run's machine when it is an SSH
+    machine that reaches the private network (core/host_sync ``sync``: MCP names, remembered
+    answers, overrides, ship grants, user and plugin skills); what was done, with what the
+    Hive's MCP alignment found, as one line, or None for a machine that does not take them.
+    Never raises."""
+    from core import host_sync
+    from core.brain_sync_host import receives_internal
+    if not receives_internal(inst):
+        return None
+    try:
+        got = await _within(deadline, f"syncing the person's settings to Hive {inst['name']}",
+                            host_sync.SYNC_TIMEOUT_S, lambda: host_sync.sync(inst))
+    except Exception as e:  # noqa: BLE001 — settings not synced never stop the dispatch
+        return f"not synced ({type(e).__name__})"
+    if got.get("status") == "skipped":
+        return f"not synced: {got.get('reason')}"
+    left = got.get("skills_left_home") or []
+    return "; ".join(x for x in (str(got.get("status")), got.get("mcp"),
+                                 f"skills too large to travel: {', '.join(left[:10])}" if left else None) if x)
+
+
 async def _sync_toolkit(deadline: "_Deadline", inst: dict[str, Any]) -> Optional[str]:
-    """Push the toolkit's build workspace providers to the run's machine when it is an SSH
-    machine that reaches the private network (core/toolkit_sync ``sync``); what was done,
-    as one line, or None for a machine that does not take them. Never raises."""
+    """Push the person's internal toolkit to the run's machine when it is an SSH machine
+    that reaches the private network (core/toolkit_sync ``sync``); what was done, as one
+    line, or None for a machine that does not take it. Never raises."""
     from core import toolkit_sync
     from core.brain_sync_host import receives_internal
     if not receives_internal(inst):
@@ -1682,10 +1704,14 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
             raise SwarmOutError(f"Swarm Run {lead.run_id}'s frozen Brain is gone; nothing was sent")
         return local["digest"], package
     synced = await _sync_brain(deadline, inst, brain, ws, local_of)
-    # the toolkit's build workspace providers, to an SSH machine that reaches the private
-    # network only (core/toolkit_sync); never stops the dispatch: without them the task's
+    # the person's internal toolkit, to an SSH machine that reaches the private network
+    # only (core/toolkit_sync); never stops the dispatch: without its providers the task's
     # checks say they had no build directory
     toolkit = await _sync_toolkit(deadline, inst)
+    # and the person's own settings and skills, to the same machines only (core/host_sync):
+    # the MCP servers by name, remembered answers, overrides, ship grants, user and plugin
+    # skills; never stops the dispatch either
+    host = await _sync_host(deadline, inst)
     agent = {k: spec[k] for k in ("brain", "mode", "revision", "profile", "acceptance", "gates")}
     agent["policies"] = list(spec.get("policies") or [])
     run_id = pipeline_run_id(dispatch_id) if spec["execution"]["how"] == "pipeline" else None
@@ -1732,6 +1758,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
                                 "hive_reason": placement.reason, "placement": placement.record(),
                                 "brain_sync": synced,
                                 **({"toolkit_sync": toolkit} if toolkit else {}),
+                                **({"host_sync": host} if host else {}),
                                 # the agent session that follows the run (agent-owns-its-runs §2.1)
                                 "dispatched_from": _session_or_none(dispatched_from),
                                 **({"dispatched_person": person} if person else {}),

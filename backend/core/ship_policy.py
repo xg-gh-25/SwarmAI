@@ -63,8 +63,15 @@ by design (it is the person's file).
 
 **Who reads it.** ``ship_grant(repo)`` is ``auto`` for an entry that says so in a
 file that parses, or for a repository the toolkit delivers that the person set no grant
-for; anything else (no file, a malformed file, an unknown value, a Hive) is ``off``: a
-Hive never pushes (design §4.5). What SHIP pushes is decided by
+for; anything else (no file, a malformed file, an unknown value) is ``off``. A Hive reads
+no file of its own: on the person's private SSH machine Hive (an SSH machine that reaches
+the private network, which alone receives them) the grants are the Host's, synced
+read-only with the person's settings (core/host_sync ``ship_doc``, without the Host
+checkout each was given for), so SHIP delivers there what the person granted on the Host
+(design docs/design/2026-12-18-ssh-hive-parity.md D3, D4); every other Hive (EC2, Elastic Workers, an SSH
+machine that received nothing) reads ``off`` and never pushes (design §4.5). The Hive that
+holds synced grants writes none (``_update`` refuses): the person changes a grant on the
+Host and the next dispatch syncs it. What SHIP pushes is decided by
 ``grants_push(repo, branch)``: the person's grant covers only the checkout (``repo``) and
 branch it was given for. Both are recorded here by the person's route, while the binding that
 names the checkout and branch SHIP passes over (``Projects/*/bindings.yaml``) is a file
@@ -123,6 +130,22 @@ def _hive() -> bool:
     return os.environ.get("SWARMAI_MODE", "daemon") == "hive"
 
 
+def _synced_here() -> bool:
+    """This daemon is the person's private SSH machine Hive holding their grants, synced
+    read-only from the Host (core/host_sync ``active``)."""
+    if not _hive():
+        return False
+    from core import host_sync
+    return host_sync.active()
+
+
+def _off_here() -> bool:
+    """Nothing is granted on this daemon: a Hive that holds no synced grants (an EC2 Hive,
+    Elastic Workers, an SSH machine that does not reach the private network or received
+    nothing yet)."""
+    return _hive() and not _synced_here()
+
+
 def _key(repo: "str | Path") -> str:
     from core import ship_ledger
     try:
@@ -153,7 +176,15 @@ def _carry(data: dict, repo: "str | Path", key: str) -> None:
 
 
 def _read() -> Optional[dict]:
-    """The policy as written; None when there is none or it is not a policy file."""
+    """The policy as the readers take it: on a Hive the grants synced from the Host
+    (core/host_sync ``ship_doc``), or None; elsewhere the file (``_read_file``)."""
+    if _hive():
+        return _synced_doc()
+    return _read_file()
+
+
+def _read_file() -> Optional[dict]:
+    """The policy file as written; None when there is none or it is not a policy file."""
     try:
         data = json.loads(policy_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -168,6 +199,33 @@ def _read() -> Optional[dict]:
                        "as off", POLICY_NAME, SCHEMA_VERSION)
         return None
     return data
+
+
+def _synced_doc() -> Optional[dict]:
+    """The grants synced to this Hive, as a policy file reads; None when none were synced or
+    they are not a version-1 policy."""
+    from core import host_sync
+    try:
+        data = host_sync.ship_doc()
+    except Exception as exc:  # noqa: BLE001 — unreadable synced grants grant nothing
+        logger.warning("ship_policy: the synced grants cannot be read (%s): every repository "
+                       "reads as off", type(exc).__name__)
+        return None
+    if (not isinstance(data, dict) or data.get("version") != SCHEMA_VERSION
+            or not isinstance(data.get("repos"), dict)):
+        return None
+    return json.loads(json.dumps(data))
+
+
+def _hive_checkout(repo: "str | Path", branch: str) -> bool:
+    """On a Hive holding synced grants: *repo* is the checkout SHIP passes over for
+    *branch* here, a work order's own writable clone of the repository
+    (core/ship_ledger ``hive_bound_repos``). The checkout the person granted is the Host's,
+    which does not exist here."""
+    from core import ship_ledger
+    real = os.path.realpath(str(repo))
+    return any(os.path.realpath(str(p)) == real and b == branch
+               for p, b in ship_ledger.hive_bound_repos())
 
 
 def _stored_entry(repo: "str | Path") -> Optional[dict]:
@@ -197,7 +255,7 @@ def _person_grant(entry: Optional[dict]) -> Optional[str]:
 
 def granted_entry(repo: "str | Path") -> Optional[dict]:
     """*repo*'s entry when the person's own grant is ``auto`` (a copy), else None."""
-    if _hive():
+    if _off_here():
         return None
     entry = _stored_entry(repo)
     if _person_grant(entry) == "auto":
@@ -210,7 +268,7 @@ def any_auto() -> bool:
     fast path, so a push on an install that granted nothing costs no git call. A toolkit
     profile that declares a delivery counts (its repositories default to ``auto``), and so
     does a toolkit whose profiles cannot be read."""
-    if _hive():
+    if _off_here():
         return False
     data = _read()
     if bool(data) and any(isinstance(e, dict) and e.get("ship") == "auto"
@@ -228,7 +286,7 @@ def any_auto() -> bool:
 def grant_source(repo: "str | Path") -> str:
     """Where *repo*'s grant comes from: ``"person"`` (the person set it), ``"toolkit"``
     (nobody set one and a toolkit profile delivers it: ``auto``) or ``"default"`` (``off``)."""
-    if _hive():
+    if _off_here():
         return "default"
     if _person_grant(_stored_entry(repo)) is not None:
         return "person"
@@ -238,7 +296,7 @@ def grant_source(repo: "str | Path") -> str:
 def ship_grant(repo: "str | Path") -> str:
     """``"auto"`` when the person granted automatic pushes for *repo*, or set no grant for a
     repository a toolkit profile delivers (``toolkit_delivery``); else ``"off"``."""
-    if _hive():
+    if _off_here():
         return "off"
     person = _person_grant(_stored_entry(repo))
     if person is not None:
@@ -254,15 +312,24 @@ def grants_push(repo: "str | Path", branch: str) -> bool:
     against what the person granted. Anything missing or different: no. A repository the
     person set no grant for whose origin a toolkit profile delivers (``ship_grant`` reads
     ``auto`` from the profile): yes, for the checkout and branch SHIP passes over, since
-    what it sends there is a code review its reviewers approve."""
-    if _hive() or not isinstance(branch, str):
+    what it sends there is a code review its reviewers approve.
+
+    On the person's private SSH machine Hive (grants synced from the Host, ``_read``) the
+    checkout is this Hive's own: the grant (the person's, or the toolkit default) covers
+    *repo* only when it is a work order's writable clone of the repository on *branch*
+    (``_hive_checkout``), and a person's grant only for the branch it was given for."""
+    if _off_here() or not isinstance(branch, str):
         return False
     stored = _stored_entry(repo)
+    if _hive() and not _hive_checkout(repo, branch):
+        return False
     if _person_grant(stored) is None:
         return _toolkit_delivers(repo)
     entry = granted_entry(repo)
     if entry is None or entry.get("branch") != branch:
         return False
+    if _hive():
+        return True
     recorded = entry.get("repo")
     if not isinstance(recorded, str) or not recorded:
         return False
@@ -271,9 +338,13 @@ def grants_push(repo: "str | Path", branch: str) -> bool:
 
 @contextmanager
 def _update() -> Iterator[dict]:
-    """Locked read-modify-write of the policy file; the dict yielded is written."""
+    """Locked read-modify-write of the policy file; the dict yielded is written. Refused
+    on the person's private SSH machine Hive that holds their grants: they are set on the
+    Host, and that Hive holds a read-only copy (core/host_sync)."""
     from core.run_lock import atomic_write_json
     from utils.file_lock import flock_exclusive_nb, flock_unlock
+    if _synced_here():
+        raise PolicyError("the person's grants are set on the Host; a Hive holds a read-only copy")
     path = policy_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if not _GUARD.acquire(timeout=LOCK_TIMEOUT_S):
@@ -290,12 +361,12 @@ def _update() -> Iterator[dict]:
                         raise PolicyError("the ship policy is busy") from None
                     time.sleep(0.05)
             try:
-                if path.exists() and _read() is None:
+                if path.exists() and _read_file() is None:
                     # never overwrite a file we cannot read: set it aside, keep it
                     aside = path.with_name(f"{path.name}.corrupt-{time.strftime('%Y%m%dT%H%M%S')}")
                     os.replace(path, aside)
                     logger.warning("ship_policy: unreadable policy set aside as %s", aside.name)
-                data = _read() or {"version": SCHEMA_VERSION, "repos": {}}
+                data = _read_file() or {"version": SCHEMA_VERSION, "repos": {}}
                 yield data
                 atomic_write_json(path, data)
             finally:

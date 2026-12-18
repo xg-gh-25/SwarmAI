@@ -8,7 +8,8 @@ work order (core/hive_workspace) and real bash. One question per test:
 1. Does the work order carry each repository's contract, and does ``ensure_task`` (and a
    pipeline run on the order's clone) give the provider that contract, never a binding?
 2. Toolkit sync (core/toolkit_sync): does an SSH machine that reaches the private network
-   get the profiles and runnable programs, and no other Hive anything; is a changed
+   get the whole toolkit (profiles with their delivery, runnable programs), and no other
+   Hive anything; is a changed
    digest pushed again; is a toolkit the person installed left alone; does the swap leave
    a reader the whole old version; does a provider on a Hive get only PATH, HOME, LANG?
 3. task_checks: does ensure come before setup's first line, and do setup and checks run in
@@ -216,12 +217,15 @@ def test_an_ssh_machine_that_reaches_the_private_network_gets_profiles_and_runna
     assert out["status"] == "synced", out
     tk = two_sides["hive"] / "internal"
     assert tk.is_symlink()
+    # the whole toolkit travels (docs/design/2026-12-18-ssh-hive-parity.md G3), the delivery program too
     assert sorted(str(p.relative_to(tk)) for p in tk.rglob("*") if p.is_file()) == \
-        [ts.MARKER, "bin/ws", "code-host-profiles/fake.yaml"]         # not bin/deliver
+        [ts.MARKER, "bin/deliver", "bin/ws", "code-host-profiles/fake.yaml"]
     assert os.access(tk / "bin" / "ws", os.X_OK) and (tk / "bin" / "ws").stat().st_mode & 0o777 == 0o755
+    assert (tk / "bin" / "deliver").stat().st_mode & 0o777 == 0o755
     assert (tk / "code-host-profiles" / "fake.yaml").stat().st_mode & 0o777 == 0o644
     doc = yaml.safe_load((tk / "code-host-profiles" / "fake.yaml").read_text())
-    assert "delivery" not in doc["profiles"][0] and doc["profiles"][0]["workspace"]["prepare"] == "bin/ws prepare"
+    assert doc["profiles"][0]["delivery"] == {"deliver": "bin/deliver", "readback": "bin/deliver"}
+    assert doc["profiles"][0]["workspace"]["prepare"] == "bin/ws prepare"
     run = subprocess.run([str(tk / "bin" / "ws"), "list"], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
     assert run.returncode == 0 and json.loads(run.stdout) == {"owners": []}
     # the profile loads there, its provider resolved inside the installed toolkit
@@ -636,11 +640,13 @@ def _member(name, body=b"x", kind=None, target=""):
     [_member("../x")], [_member("bin/../../x")], [_member("/abs/x")],
     [_member("bin/ws"), _member("bin/ws")],                                    # twice
     [_member("code-host-profiles/sub/a.yaml")], [_member("code-host-profiles/a.sh")],
-    [_member(f"bin/p{i}") for i in range(501)],                                # too many
+    "too many",
     [_member(".swarmai-toolkit.json")],                                        # the marker
 ])
 def test_a_hostile_package_is_refused_and_nothing_is_written(members, tmp_path, monkeypatch):
     from core import toolkit_sync as ts
+    if members == "too many":
+        members = [_member(f"bin/p{i}") for i in range(ts.MAX_MEMBERS + 1)]
     data = _tar(members)
     files = {m[0].name: (m[1] or b"", 0o755) for m in members if m[1] is not None}
     with pytest.raises(ts.ToolkitError, match="not accepted|too many files"):
@@ -656,7 +662,7 @@ def test_a_package_that_is_not_its_digest_or_too_large_is_refused():
         ts.unpack(ts.pack(good), "0" * 64)
     with pytest.raises(ts.ToolkitError, match="names no digest"):
         ts.unpack(ts.pack(good), "not-a-digest")
-    bomb = gzip.compress(b"\0" * (ts.MAX_UNPACKED_BYTES + 2 * 1024 * 1024), mtime=0)
+    bomb = gzip.compress(b"\0" * (ts.MAX_UNPACKED_BYTES + ts.MAX_MEMBERS * 1536 + 2 * 1024 * 1024), mtime=0)
     with pytest.raises(ts.ToolkitError) as e:
         ts.unpack(bomb, ts.digest(good))
     assert e.value.status == 413

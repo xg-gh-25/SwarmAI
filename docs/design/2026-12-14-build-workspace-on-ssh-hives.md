@@ -1,7 +1,7 @@
 ---
 title: "构建 workspace 的第二阶段：SSH 机器 Hive 上的 run 和任务，以及从最新代码开始"
 created: 2026-12-14
-updated: 2026-12-15
+updated: 2026-12-18
 status: 已实现（r2；实现时的补充见 §5；Hive 任务 clone 的位置见 §6）
 related:
   - docs/design/2026-12-14-build-workspace-provider.md
@@ -59,7 +59,7 @@ Hive 上的 pipeline run（run worktree）也用工作单里的 contract：run �
 
 ### 2.2 工具包单独同步到 SSH 机器
 
-- **带什么**：`code-host-profiles/*.yaml`，以及每个 profile 的 `workspace` 命令所指向的程序文件。只带这些。`delivery` 在 Hive 上用不到，因为 SHIP 在 Hive 上是关的。`bin/` 里的其他程序也一概不带。
+- **带什么**：`code-host-profiles/*.yaml`，以及每个 profile 的 `workspace` 命令所指向的程序文件。只带这些。`delivery` 在 Hive 上用不到，因为 SHIP 在 Hive 上是关的。`bin/` 里的其他程序也一概不带。（2026-12-18 起范围扩大：整个工具包都同步，profile 连同 `delivery` 一起带，SHIP 在这样的 Hive 上按 Host 同步过来的授权交付，见 `docs/design/2026-12-18-ssh-hive-parity.md` G3、G5。）
 - **怎么带**：一个独立的同步单元，有自己的 digest 和记录，与 Brain 包分开，推送规则沿用内部工具 skill 那一套：只推给 Host 侧记录为 SSH 机器、并且 `reaches_private` 明确为 true 的 Hive，判断失败一律不推。digest 变了就重推。
 - **Hive 怎么装**：
   - 装到 `<Hive app data>/internal`，这是 `toolkit_dir()` 的默认位置。
@@ -129,7 +129,7 @@ Hive 上的 pipeline run（run worktree）也用工作单里的 contract：run �
 - **run 从 upstream 起步，落地链路也要认它。** `facts.resolve_base` 原来按"worktree 和主 checkout 分支的 merge-base"找 run 的起点；主 checkout 落后时，这会把 upstream 的提交算进 run 自己的改动。改为：worktree 在分支的 upstream 上分叉得更晚时，以那个分叉点为起点。`run_worktree.sync` 遇到主 checkout 只是落后于起点时什么都不做；`land` 先把主 checkout 快进到起点（`upstream_start.fast_forward`，要求在该分支上、不在任何操作中；未提交的改动由 git 的快进自己保护，写到它们就拒绝），再照常落地。主 checkout 有了 upstream 没有的提交时，`sync` 说明原因并请人先 `git pull --rebase`。
 - **session worktree 的 land 不再对已经包含主分支的分支做 rebase。** 否则 upstream 里的 merge 会被拍平；`check_no_revert` 在主分支落后于分支起点时不适用（主分支在起点之后什么都没改）。主分支有了自己的提交、分支又从 upstream 起步时，拒绝并说明，避免把 upstream 的提交复制进主分支。
 - **派任务发远端分支的条件**再加两条：upstream 的分支名和本地分支相同，且 upstream 的 remote 就是 binding 的 clone 地址；否则仍发 HEAD。Hive 取的是 `<url>` 上同名的分支，落地时也只认同名分支。
-- **工具包同步单元里的 profile 去掉 `delivery` 和 `inplace_markers`。** `delivery` 的程序不带过去，留着会让整份 profile 在 Hive 上加载失败；`inplace_markers` 描述的是人自己机器上的目录布局。`workspace` 命令里指向工具包内文件的参数（比如解释器要运行的脚本）也一起带上，和程序一样设为 0755。
+- **工具包同步单元里的 profile 去掉 `delivery` 和 `inplace_markers`。**（2026-12-18 起只去掉 `inplace_markers`：`delivery` 的程序随整个工具包一起过去，见 `docs/design/2026-12-18-ssh-hive-parity.md` G3。） `delivery` 的程序不带过去，留着会让整份 profile 在 Hive 上加载失败；`inplace_markers` 描述的是人自己机器上的目录布局。`workspace` 命令里指向工具包内文件的参数（比如解释器要运行的脚本）也一起带上，和程序一样设为 0755。
 - **检查和 setup 行运行时 `PWD` 设为构建目录本身**（链接路径），等同于 `cd <构建目录>`，构建系统才能从这里往上找到 workspace。
 - **`no_build_dir` 不阻止 agent 落地**（和 `not_seen` 一样），但卡片上算作没跑，s_swarm-out 要求在本机构建目录里跑过再落地。
 

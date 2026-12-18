@@ -23,11 +23,18 @@ task's repository (body = a git bundle from core/repo_ship) as
 ``Hive/incoming/<sha>.bundle`` (core/hive_repo_inbox). No git runs for this request; the
 backend fetches it when it prepares the task's workspace (``POST /api/hive/work``).
 
-``PUT /api/hive/toolkit`` / ``GET /api/hive/toolkit``: the internal toolkit's build
-workspace providers, a sync unit of its own (core/toolkit_sync): header
-``X-Toolkit-Digest`` = its digest; installed only on an SSH machine Hive, never over a
-toolkit SwarmAI did not install (409, with the fixed reason). The GET answers whether this
+``PUT /api/hive/toolkit`` / ``GET /api/hive/toolkit``: the person's internal toolkit,
+a sync unit of its own (core/toolkit_sync): header ``X-Toolkit-Digest`` = its digest;
+installed only on an SSH machine Hive, never over a toolkit SwarmAI did not install (409,
+with the fixed reason), then the skills are re-projected. The GET answers whether this
 daemon takes one, why not, and the digest it holds.
+
+``PUT /api/hive/host-sync`` / ``GET /api/hive/host-sync``: the person's own settings and
+skills, read-only here (core/host_sync): header ``X-Host-Sync-Digest``; installed only on an
+SSH machine Hive, then the person's MCP names are aligned into this workspace's MCP list
+(core/mcp_alignment) and the skills re-projected. Both answer what the alignment found
+(``mcp``: names only). ``POST /api/hive/work`` aligns them again first.
+``DELETE /api/hive/host-sync`` drops them (the Host no longer sends them to this machine).
 
 ``POST /api/hive/reclaim``: free the build tools' disk now: the Hive's scratch outside any
 order when it holds none (core/hive_workspace ``clear_scratch``), then core/build_workspace
@@ -193,17 +200,65 @@ async def reclaim() -> dict:
 
 @router.put("/toolkit")
 async def put_toolkit(request: Request) -> dict:
-    """Install the toolkit's build workspace providers (core/toolkit_sync ``install``),
-    checked before anything is written. Hive only."""
+    """Install the person's internal toolkit (core/toolkit_sync ``install``), checked
+    before anything is written, then re-project the skills (its ``skills/`` are a tier of
+    their own, core/skill_manager). Hive only."""
     _hive_only()
     from core import toolkit_sync
     want = request.headers.get("x-toolkit-digest", "")
     data = await _read_body(request)
     try:
         files = await asyncio.to_thread(toolkit_sync.unpack, data, want)
-        return await asyncio.to_thread(toolkit_sync.install, files, want)
+        out = await asyncio.to_thread(toolkit_sync.install, files, want)
     except toolkit_sync.ToolkitError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+    if not out.get("unchanged"):
+        await refresh_skills(_workspace())
+    return out
+
+
+@router.get("/host-sync")
+async def host_sync_state() -> dict:
+    """Whether this daemon takes the person's settings, the digest it holds and what the
+    alignment of their MCP names finds now (core/host_sync). Hive only."""
+    _hive_only()
+    from core import host_sync
+    return await asyncio.to_thread(host_sync.state, _workspace())
+
+
+@router.delete("/host-sync")
+async def delete_host_sync() -> dict:
+    """Drop the person's settings and the MCP entries aligned from them (core/host_sync
+    ``withdraw``): the Host no longer sends them to this machine. Then re-project the
+    skills. Hive only."""
+    _hive_only()
+    from core import host_sync
+    try:
+        out = await asyncio.to_thread(host_sync.withdraw, _workspace())
+    except host_sync.HostSyncError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+    if out.get("withdrawn"):
+        await refresh_skills(_workspace())
+    return out
+
+
+@router.put("/host-sync")
+async def put_host_sync(request: Request) -> dict:
+    """Install the person's settings and skills (core/host_sync ``install``: checked
+    before anything is written; the MCP names aligned into this workspace's list), then
+    re-project the skills. Hive only."""
+    _hive_only()
+    from core import host_sync
+    want = request.headers.get("x-host-sync-digest", "")
+    data = await _read_body(request)
+    try:
+        files = await asyncio.to_thread(host_sync.unpack, data, want)
+        out = await asyncio.to_thread(host_sync.install, files, want, _workspace())
+    except host_sync.HostSyncError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+    if not out.get("unchanged"):
+        await refresh_skills(_workspace())
+    return out
 
 
 @router.put("/repos")
@@ -270,7 +325,10 @@ async def prepare_work(body: WorkBody) -> dict:
     ``Outputs/<work_id>/`` (core/hive_workspace). 422 with a fixed reason when it cannot
     be; nothing is left then. Hive only."""
     _hive_only()
-    from core import hive_workspace
+    from core import hive_workspace, host_sync
+    # the machine's own MCP config may have changed since the person's settings were
+    # installed: the session about to start reads the list as aligned now (core/host_sync)
+    await asyncio.to_thread(host_sync.realign, _workspace())
     try:
         order = await asyncio.to_thread(hive_workspace.prepare, _workspace(), body.work_id, body.repos,
                                         body.checks)

@@ -20,8 +20,10 @@ one allowlist and one digest:
   (the person's own machine inside their network, design
   docs/design/2026-11-24-swarm-out-ssh-machine.md): an EC2 Hive or Elastic Workers never
   receives them. The ones a Brain's Project Agent names (``project_agent.internal_skills``)
-  travel in its package, the others stay home, so a Brain's package and digest are the
-  same whichever Hive it goes to; the host pushes such a package only to a Hive
+  travel in its package, the others stay out of it, so a Brain's package and digest are the
+  same whichever Hive it goes to (such a machine gets every toolkit skill with the toolkit
+  itself, core/toolkit_sync, and the person's own user and plugin skills with their
+  settings, core/host_sync); the host pushes such a package only to a Hive
   its own record says is an SSH machine that reaches the private network
   (``brain_sync_host.receives_internal``), and refuses it for any other. A Hive keeps
   them only when it is such a machine itself (``keeps_internal_here``: the

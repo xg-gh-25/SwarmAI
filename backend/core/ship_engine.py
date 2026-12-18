@@ -2,7 +2,9 @@
 funnel's deterministic floors (design docs/design/2026-12-01-ship-loop.md §5, part D).
 
 A repository is shipped only while the person's grant for it is ``auto``
-(core/ship_policy; ``off`` by default and on every Hive). Each pass of the ship ledger
+(core/ship_policy; ``off`` by default, and on every Hive but the person's private SSH
+machine Hive, which reads the grants synced read-only from the Host and passes over its
+work orders' clones, core/ship_ledger ``hive_bound_repos``). Each pass of the ship ledger
 (``ship_ledger.refresh_all``, on the ``ship_ledger`` pool) runs ``ship_pass`` for such a
 repository, and ``ship now`` runs one at once. A pass holds the ledger's per-repo lock
 (``ship_ledger.repo_lock``) from its first ledger refresh to its push, so no hold,

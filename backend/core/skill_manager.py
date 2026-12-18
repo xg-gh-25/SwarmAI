@@ -409,6 +409,17 @@ class SkillManager:
         from core.internal_toolkit import skills_dir
         return skills_dir()
 
+    def host_skills_paths(self) -> "tuple[Path | None, Path | None]":
+        """The Host's user and plugin skills synced to this daemon (core/host_sync
+        ``skills_dir``): set only on the person's private SSH machine Hive that received
+        them, (None, None) everywhere else."""
+        try:
+            from core import host_sync
+            return host_sync.skills_dir("user"), host_sync.skills_dir("plugin")
+        except Exception as exc:  # noqa: BLE001 — an unreadable install adds no tier
+            logger.warning("skill_manager: the synced skills cannot be read: %s", type(exc).__name__)
+            return None, None
+
     def _toolkit_private_names(self) -> frozenset[str]:
         """The private-prefixed skills the internal toolkit provides: an older copy of one
         left in the built-in directory (where such skills used to be kept) is not loaded,
@@ -429,9 +440,10 @@ class SkillManager:
         """Scan all tiers, apply precedence, return unified dict.
 
         Scans built-in, external-app, ddd (DDD skill registry), the internal toolkit's
-        skills, user, and plugin in that order.  First-seen folder name wins (built-in >
-        external-app > ddd > toolkit > user > plugin; a toolkit skill is labelled
-        ``user``). Logs warnings for shadowed skills, missing
+        skills, user, and plugin in that order (on the person's private SSH machine Hive
+        the Host's synced user and plugin skills come before the Hive's own of each tier,
+        core/host_sync).  First-seen folder name wins (built-in > external-app > ddd >
+        toolkit > user > plugin; a toolkit skill is labelled ``user``). Logs warnings for shadowed skills, missing
         SKILL.md, and parse errors. Creates user and plugin directories if
         they don't exist.
 
@@ -460,7 +472,15 @@ class SkillManager:
         # the internal toolkit's skills: user-level, one copy for every session, ahead of
         # the person's own skills so an older personal copy never shadows it
         self._scan_tier(self.toolkit_skills_path, "user", result)
+        # on the person's private SSH machine Hive: the Host's own user and plugin skills,
+        # synced read-only (core/host_sync), ahead of the Hive's own copies (the Host is
+        # the source); None everywhere else
+        host_user, host_plugin = self.host_skills_paths()
+        if host_user is not None:
+            self._scan_tier(host_user, "user", result)
         self._scan_tier(self.user_skills_path, "user", result)
+        if host_plugin is not None:
+            self._scan_tier(host_plugin, "plugin", result)
         self._scan_tier(self.plugin_skills_path, "plugin", result)
 
         # Return sorted by folder_name for deterministic ordering

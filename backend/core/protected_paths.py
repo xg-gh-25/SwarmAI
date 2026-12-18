@@ -175,11 +175,26 @@ def toolkit_rules() -> list[str]:
     return out
 
 
+def host_sync_rules() -> list[str]:
+    """Rule paths of the person's settings and skills synced to their private SSH machine
+    Hive (core/host_sync: the link and the versions it names). Read-only there: the Host is
+    the source of the ship grants, remembered answers and overrides it holds, so no agent
+    may write it. A control file (``control_rules``), denied to every chat session's file
+    tools (``prompt_builder._chat_cli_settings``). The Host's pins of each Hive's MCP
+    entries (``host-sync-pins.json``) too. The machine's ``~/.claude.json`` and the Hive's
+    MCP list are not: they stay as editable as on the person's own computer, since an
+    entry changed there is not at its pin and gets none of the person's answers
+    (core/mcp_alignment)."""
+    from core.host_sync import PINS, ROOT, VERSIONS
+    data = _data_dir()
+    return [_dir(data / ROOT), _dir(data / VERSIONS), rule_path(data / PINS)]
+
+
 def control_rules() -> list[str]:
     """Rule paths of SwarmAI's own control files: its runtime, startup script, config,
     dangerous-command list, the person's grant to push, SHIP's ledgers, the person's
-    database-recovery choices, the person's approval stores for tools, the internal toolkit
-    and the CLI settings it is started with."""
+    database-recovery choices, the person's approval stores for tools, the internal toolkit,
+    the person's settings synced to a Hive and the CLI settings it is started with."""
     home = Path.home()
     data = _data_dir()
     ws = _workspace()
@@ -193,6 +208,7 @@ def control_rules() -> list[str]:
         db_recovery_rule(),
         *approval_store_rules(),
         *toolkit_rules(),
+        *host_sync_rules(),
         rule_path(_config_file()),
         rule_path(ws / ".claude" / "settings.json"),
         rule_path(ws / ".claude" / "settings.local.json"),

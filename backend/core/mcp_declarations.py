@@ -33,7 +33,9 @@ command that names one as a path, ``names_person_only_store``):
   the person in their own editor;
 - ``mcp_tool_answers.json`` — the person's remembered answers, written only by the
   person-only decision route (``routers/chat.py`` cmd-permission-continue), when the
-  person chose "approve and remember" on the card of a tool nothing declares;
+  person chose "approve and remember" on the card of a tool nothing declares. On the
+  person's private SSH machine Hive the Host's answers are read too, from the read-only
+  copy core/host_sync installs (``remembered``); the Hive never writes them;
 - ``mcp_tool_annotations.json`` — the annotations the backend last read from each server
   (``session_unit`` passes every MCP status it gets): what the hook reads, so the hook
   never starts a process or asks the CLI;
@@ -266,14 +268,29 @@ def fingerprint(config: Any) -> Optional[str]:
     return hashlib.sha256(raw).hexdigest()[:24]
 
 
+def started_digest(config: Any) -> Optional[str]:
+    """A hash of everything a server config starts, its environment included (unlike
+    ``fingerprint``, which leaves it out so a rotated token keeps a server the same): what
+    tells the very entry a session started from another of the same command."""
+    kind = _kind(config)
+    if kind is None:
+        return None
+    env = config.get("env") if isinstance(config.get("env"), Mapping) else {}
+    what = {"type": kind, "command": config.get("command"),
+            "args": [str(a) for a in (config.get("args") or [])],
+            "env": {str(k): str(v) for k, v in env.items()}, "url": config.get("url"),
+            "name": config.get("name") if kind == "sdk" else None}
+    return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
 def server_identity(name: str, config: Any) -> Optional[dict]:
-    """``{"fp", "local", "product"}`` for the server *name* started with *config*, or
-    None when the config names nothing."""
+    """``{"fp", "sd", "local", "product"}`` for the server *name* started with *config*
+    (``sd``: ``started_digest``), or None when the config names nothing."""
     fp = fingerprint(config)
     if fp is None:
         return None
     match = _PRODUCT_SERVERS.get(name)
-    return {"fp": fp, "local": _is_local(config),
+    return {"fp": fp, "sd": started_digest(config), "local": _is_local(config),
             "product": bool(match and match(config))}
 
 
@@ -448,14 +465,38 @@ def annotations_for(tool_name: str, fp: Optional[str]) -> Optional[Annotations]:
 
 # ── 4. the person's remembered answers ───────────────────────────────────────────────
 
-def remembered(tool_name: str, fp: Optional[str]) -> bool:
+def remembered(tool_name: str, fp: Optional[str], started: Optional[str] = None) -> bool:
     """The person answered "approve and remember" for *tool_name* of the server whose
-    config has the fingerprint *fp*."""
+    config has the fingerprint *fp*. On the person's private SSH machine Hive, an answer
+    the Host synced (core/host_sync, read-only there) counts too, only for the very entry
+    the alignment wrote from the machine's own config, still at the Host's pin
+    (core/mcp_alignment ``aligned_started``): *fp* and *started* (``started_digest`` of the
+    config the session started, environment included) must both be that entry's, so an
+    entry of another layer or another environment under the same name gets nothing,
+    whoever wrote it."""
     if not fp:
         return False
     raw = _read_json(answers_path())
     entry = (raw.get("tools") or {}).get(tool_name) if isinstance(raw, dict) else None
-    return isinstance(entry, dict) and entry.get("answer") == "approve" and entry.get("fp") == fp
+    if isinstance(entry, dict) and entry.get("answer") == "approve" and entry.get("fp") == fp:
+        return True
+    return bool(started) and _synced_answer(tool_name, fp, started)
+
+
+def _synced_answer(tool_name: str, fp: str, started: str) -> bool:
+    """The Host's synced answer for *tool_name*, on a Hive that received one, for the
+    aligned entry whose started config has fingerprint *fp* and digest *started*."""
+    try:
+        from core import host_sync, mcp_alignment
+        if tool_name not in host_sync.mcp_answers():
+            return False
+        parts = split_tool_name(tool_name)
+        return parts is not None and mcp_alignment.aligned_started(
+            parts[0], host_sync.mcp_names(), host_sync.pinned()) == (fp, started)
+    except Exception as exc:  # noqa: BLE001 — an unreadable sync counts no answer
+        logger.warning("mcp_declarations: the synced answers cannot be read (%s)",
+                       type(exc).__name__)
+        return False
 
 
 def remember(tool_name: str, *, fp: Optional[str], decided_by: str) -> None:

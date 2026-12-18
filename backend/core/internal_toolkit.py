@@ -40,8 +40,10 @@ manifest skill's name must start with ``s_internal-`` (``PRIVATE_SKILL_PREFIX``)
 alone decides that a skill never ships in an external package and never travels to a cloud
 Hive (EC2, Elastic Workers) (``is_internal_skill``), whatever later happens to the toolkit, so
 a host and a Hive always agree. It travels only to an SSH machine that reaches the private
-network, the person's own machine inside their network, and only when a Brain's Project
-Agent names it (``core.brain_sync``).
+network, the person's own machine inside their network: in a Brain's package only when the
+Brain's Project Agent names it (``core.brain_sync``), and with the whole toolkit, every one
+of its skills, gates, terms, ``bin/`` programs, profiles and MCP declarations
+(``core.toolkit_sync``).
 
 What protects the toolkit: its directory, installed or not, is a control file
 (``core.protected_paths.toolkit_rules``). Every chat session's file tools are denied it, a

@@ -264,9 +264,13 @@ _STATIC: "tuple[Op, ...]" = (
     _op("hive.serve.brain_install", "PUT", f"{_HV}/brains/{{brain}}", (HOST,), "change"),
     _op("hive.serve.brain_list", "GET", f"{_HV}/brains", (HOST,), "read"),
     _op("hive.serve.repo", "PUT", f"{_HV}/repos", (HOST,), "change"),
-    # the toolkit's build workspace providers, pushed to an SSH machine Hive (core/toolkit_sync)
+    # the person's internal toolkit, pushed to an SSH machine Hive (core/toolkit_sync)
     _op("hive.serve.toolkit_install", "PUT", f"{_HV}/toolkit", (HOST,), "change"),
     _op("hive.serve.toolkit_state", "GET", f"{_HV}/toolkit", (HOST,), "read"),
+    # the person's own settings and skills, pushed to an SSH machine Hive (core/host_sync)
+    _op("hive.serve.host_sync_install", "PUT", f"{_HV}/host-sync", (HOST,), "change"),
+    _op("hive.serve.host_sync_state", "GET", f"{_HV}/host-sync", (HOST,), "read"),
+    _op("hive.serve.host_sync_withdraw", "DELETE", f"{_HV}/host-sync", (HOST,), "change"),
     # free the build tools' disk now (core/build_workspace ``reclaim``): the Host asks when an
     # SSH machine's disk is nearly full (core/carriers/ssh ``reclaim_soon``)
     _op("hive.serve.reclaim", "POST", f"{_HV}/reclaim", (HOST,), "change"),

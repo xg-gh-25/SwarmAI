@@ -70,7 +70,8 @@ def test_every_session_kind_gets_protected_edit_denies():
     """Each session kind gets the protected list its watcher calls for: a non-owner
     channel session all of it; the owner's own session only the person's grant to push,
     SHIP's ledgers, the person's database-recovery choices, the person's approval stores
-    for tools and the internal toolkit with the sandbox off (the owner may edit their
+    for tools, the internal toolkit and the person's settings synced to a Hive with the
+    sandbox off (the owner may edit their
     dotfiles; the grant and the toolkit are never an agent's, core/ship_policy,
     core/internal_toolkit), SwarmAI's control files only with it on."""
     from core.prompt_builder import restricted_session_policy
@@ -85,7 +86,8 @@ def test_every_session_kind_gets_protected_edit_denies():
                                                      f"Edit({pp.ship_ledger_rule()})",
                                                      f"Edit({pp.db_recovery_rule()})",
                                                      *(f"Edit({r})" for r in pp.approval_store_rules()),
-                                                     *(f"Edit({r})" for r in pp.toolkit_rules())}
+                                                     *(f"Edit({r})" for r in pp.toolkit_rules()),
+                                                     *(f"Edit({r})" for r in pp.host_sync_rules())}
     owner_on = _builder(sandbox=True)._chat_cli_settings("claude-sonnet-4-6", None)
     deny = set(owner_on["permissions"]["deny"])
     assert deny == control

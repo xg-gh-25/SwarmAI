@@ -1,5 +1,7 @@
-"""Ship loop routes (Host only): the owner's commands on a red CI line (core/ship_ci;
-design docs/design/2026-12-01-ship-loop.md §4.3, §5.2 floor 6).
+"""Ship loop routes: the owner's commands on a red CI line (core/ship_ci; design
+docs/design/2026-12-01-ship-loop.md §4.3, §5.2 floor 6). On the Host, and on the person's
+private SSH machine Hive that holds their grants synced from the Host (core/host_sync;
+design docs/design/2026-12-18-ssh-hive-parity.md D4); refused (403) on any other Hive.
 
 Mounted at ``/api/swarm-out/ship``; the Swarm Out CLI calls them (``swarm_out ship
 status|rerun|fixed|reverted``). Who acts is the caller credential's
@@ -52,7 +54,13 @@ class RevertedBody(BaseModel):
 def _who(request: Request) -> "tuple[Optional[str], bool]":
     """(the agent's app session id, whether the caller is the person)."""
     if os.environ.get("SWARMAI_MODE") == "hive":
-        raise HTTPException(status_code=403, detail="the ship loop runs on the Host, not on a Hive")
+        # the person's private SSH machine Hive delivers under the grants synced from the
+        # Host (core/host_sync, core/ship_policy); every other Hive ships nothing
+        from core import host_sync
+        if not host_sync.active():
+            raise HTTPException(status_code=403, detail=(
+                "the ship loop runs on the Host, or on the person's own SSH machine Hive "
+                "that holds their grants; not on this Hive"))
     caller = caller_identity.of_request(request)
     if caller_identity.speaks_for_person(caller):
         return None, True

@@ -159,40 +159,73 @@ def overrides_path() -> Path:
 _OVERRIDE_CACHE: dict = {}
 
 
+def _override_table(raw: Any) -> dict:
+    """``{tool: RiskClass}`` of an overrides object, an entry of an unknown class dropped."""
+    table: dict = {}
+    if isinstance(raw, dict):
+        for name, value in raw.items():
+            try:
+                cls = RiskClass(str(value).lower())
+            except ValueError:
+                cls = None
+            if cls not in _OVERRIDE_CLASSES:
+                logger.warning("tool_risk override %s=%r ignored: unknown class", name, value)
+                continue
+            table[str(name)] = cls
+    return table
+
+
+def _synced_overrides() -> dict:
+    """The Host's overrides synced to the person's private SSH machine Hive (core/host_sync,
+    read-only there); {} anywhere else."""
+    try:
+        from core import host_sync
+        raw = host_sync.overrides()
+    except Exception as exc:  # noqa: BLE001 — an unreadable sync overrides nothing
+        logger.warning("tool_risk: the synced overrides cannot be read (%s)", type(exc).__name__)
+        return {}
+    if not raw:
+        return {}
+    key = json.dumps(raw, sort_keys=True)
+    hit = _OVERRIDE_CACHE.get("synced")
+    if hit is None or hit[0] != key:
+        _OVERRIDE_CACHE["synced"] = hit = (key, _override_table(raw))
+    return hit[1]
+
+
 def user_overrides(tool_name: str) -> Optional[RiskClass]:
     """The person's override for *tool_name* from ``<app data>/tool_risk_overrides.json``
     (``{"mcp__server__tool": "read" | "write_local" | "exec" | "external"}``; the key
     ``"mcp__server__*"`` covers every tool of that server, and a tool's own key wins), or
     None. Re-read when the file's mtime changes; a missing or malformed file, or an unknown
     value, means no override. The person edits this file in their own editor; no agent can
-    write it (``core.mcp_declarations.person_only_rules``)."""
+    write it (``core.mcp_declarations.person_only_rules``). On the person's private SSH
+    machine Hive the Host's overrides, synced read-only (core/host_sync), are read too and
+    win over a file of the Hive's own: the Host is the source."""
     path = overrides_path()
+    table: dict = {}
     try:
         mtime = os.stat(path).st_mtime
     except OSError:
+        mtime = None
+    if mtime is not None:
+        hit = _OVERRIDE_CACHE.get(str(path))
+        if hit is None or hit[0] != mtime:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                logger.warning("tool_risk overrides file %s unreadable — ignored", path)
+                raw = None
+            _OVERRIDE_CACHE[str(path)] = hit = (mtime, _override_table(raw))
+        table = hit[1]
+    synced = _synced_overrides()
+    if synced:
+        table = {**table, **synced}
+    if not table:
         return None
-    hit = _OVERRIDE_CACHE.get(str(path))
-    if hit is None or hit[0] != mtime:
-        table: dict = {}
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                for name, value in raw.items():
-                    try:
-                        cls = RiskClass(str(value).lower())
-                    except ValueError:
-                        cls = None
-                    if cls not in _OVERRIDE_CLASSES:
-                        logger.warning("tool_risk override %s=%r ignored: unknown class",
-                                       name, value)
-                        continue
-                    table[str(name)] = cls
-        except (OSError, ValueError):
-            logger.warning("tool_risk overrides file %s unreadable — ignored", path)
-        _OVERRIDE_CACHE[str(path)] = hit = (mtime, table)
-    own = hit[1].get(tool_name)
+    own = table.get(tool_name)
     if own is not None:
         return own
     from core.mcp_declarations import split_tool_name
     parts = split_tool_name(tool_name)
-    return hit[1].get(f"mcp__{parts[0]}__*") if parts else None
+    return table.get(f"mcp__{parts[0]}__*") if parts else None

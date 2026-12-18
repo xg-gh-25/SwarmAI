@@ -1517,6 +1517,11 @@ async def ssh_options(machine_id: str, body: SshMachineOptions):
         raise HTTPException(status_code=404, detail="SSH machine not found") from None
     except Exception as exc:  # noqa: BLE001
         raise _ssh_error(exc) from None
+    if body.reaches_private is not None:
+        # the person's settings follow at once (core/host_sync): withdrawn from a machine
+        # that no longer reaches the private network, sent to one that does
+        from core import host_sync
+        host_sync.push_all_soon()
     return {"config": {k: cfg.get(k) for k in _SSH_SHOWN}}
 
 
