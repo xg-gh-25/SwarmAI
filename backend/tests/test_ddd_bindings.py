@@ -139,18 +139,18 @@ def test_reject_bad_remote_kind_shape(tmp_path: Path):
     assert "remote_kind" in str(ei.value)
 
 
-def test_reject_missing_review_path(tmp_path: Path):
+def test_a_contract_without_review_path_loads(tmp_path: Path):
+    """``review_path`` is no field of its own (nothing read it): a contract without one
+    loads."""
     import yaml
 
-    bad = {"bindings": [{"repo": "x", "kind": "external", "clone": "x",
+    doc = {"bindings": [{"repo": "x", "kind": "external", "clone": "x",
                          "delivery_contract": {"remote_kind": "github-pr",
                                                "branch": "main",
                                                "auto_send": "on-clean-review"}}]}
     p = tmp_path / "b.yaml"
-    p.write_text(yaml.safe_dump(bad), encoding="utf-8")
-    with pytest.raises(ValueError) as ei:
-        load_bindings(p)
-    assert "review_path" in str(ei.value)
+    p.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    assert load_bindings(p).bindings[0].delivery_contract.branch == "main"
 
 
 def test_reject_bad_kind_enum(tmp_path: Path):
@@ -461,19 +461,16 @@ def test_swarmai_bindings_yaml_is_valid():
     assert dc.build_system == "local-script"
 
 
-def test_delivery_contract_new_fields_default_none():
-    """AC1: DeliveryContract gains deploy_pipeline + refresh_policy — both Optional,
-    default None. A minimal contract (no new fields) must still construct and leave
-    both at None (backward-compat: a v1 bindings.yaml omits them)."""
-    dc = DeliveryContract(
-        remote_kind="github-pr", branch="main",
-        review_path="s_code-review", auto_send="on-clean-review",
-    )
-    assert dc.deploy_pipeline is None, "deploy_pipeline must default None when omitted"
-    assert dc.refresh_policy is None, "refresh_policy must default None when omitted"
-    # version_set is KEPT (frozen §2c schema member + ⑤ field) — asserting its
-    # continued existence guards against an accidental symmetric removal.
-    assert dc.version_set is None
+def test_delivery_contract_old_fields_are_kept_unread():
+    """``deploy_pipeline``, ``refresh_policy``, ``version_set``, ``review_path`` and
+    ``auto_send`` are no fields of their own: a minimal contract constructs without them,
+    and one that carries them keeps them as unknown fields (a provider may read them)."""
+    minimal = DeliveryContract(remote_kind="github-pr", branch="main")
+    assert not (minimal.model_extra or {})
+    old = DeliveryContract(remote_kind="github-pr", branch="main", review_path="s_code-review",
+                           auto_send="on-clean-review", deploy_pipeline="p")
+    assert old.model_extra == {"review_path": "s_code-review", "auto_send": "on-clean-review",
+                               "deploy_pipeline": "p"}
 
 
 def test_delivery_contract_new_fields_roundtrip(tmp_path: Path):
