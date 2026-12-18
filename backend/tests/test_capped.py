@@ -29,11 +29,18 @@ def _capped(*args: str, timeout: float = 30) -> subprocess.CompletedProcess:
 
 
 def _alive(pid: int) -> bool:
+    """Whether *pid* still runs. An ended process its parent has not reaped yet (a
+    zombie) does not: under a child subreaper that does not reap (a task runner, a
+    container's init), an ended child stays a zombie, which ``kill(pid, 0)`` still finds."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:                       # no /proc (macOS): kill(pid, 0) is the answer
+        return True
+    return stat.rsplit(")", 1)[-1].split()[0] != "Z"
 
 
 def _gone_soon(pid: int, seconds: float = 5.0) -> bool:

@@ -282,6 +282,11 @@ class MemoryGuard:
             rejected=rejected,
         )
 
+    def redacted(self, content: str) -> str:
+        """*content* as ``scan`` sanitizes it (secrets redacted, invisible characters
+        stripped), without the reject scans: for a caller that needs only the text."""
+        return _INVISIBLE_CHARS.sub("", redact_credentials(content)) if content else content
+
     def sanitize(self, content: str) -> str:
         """Convenience: scan + return sanitized content. Raises MemoryGuardError on rejection."""
         result = self.scan(content)

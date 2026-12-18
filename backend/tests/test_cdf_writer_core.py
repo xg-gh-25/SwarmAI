@@ -788,6 +788,104 @@ def test_a_refusal_never_echoes_a_secret(corpus: dict[str, Path]) -> None:
     assert "curl_secrets" in message and token.casefold() not in message
 
 
+def test_a_line_the_file_holds_survives_a_tightened_guard_and_new_secrets_are_redacted(
+        corpus: dict[str, Path], caplog: pytest.LogCaptureFixture) -> None:
+    """A line already in the file was admitted when it was written: a write keeps it as it
+    is even where the guard now flags it (a fake key in a lesson, "a bearer control-plane
+    client"), so a guard tightening never rewrites the entries already there. Any new
+    text is redacted as before: a new line, an edited copy of a held line, a copy beyond
+    the times the file holds it, a token on a new line that completes a held "Bearer", a
+    new line inside a held key block. Each kept line is logged by number, never by text."""
+    import logging
+    from core.memory_guard import MemoryGuard
+    target = corpus["workspace"] / "Projects" / "P" / "2-understanding" / "IMPROVEMENT.md"
+    target.parent.mkdir(parents=True)
+    fake = "ASIA" + "ABCDEFGHIJKLMNOP"
+    held_key = f"- [guideline] **Fake key in tests** The literal {fake} is still in two test files.\n"
+    held_bearer = "- [guideline] **Discovery** in bedrock_key mode a bearer control-plane client is built.\n"
+    pem = ("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0Z3VS5JJcds3xfn\n"  # pragma: allowlist secret (fake fixture)
+           "-----END RSA PRIVATE KEY-----\n")
+    base = "# I\n\n## What Worked\n\n" + held_key + held_bearer + "\n```\n" + pem + "```\n"
+    target.write_text(base, encoding="utf-8")          # written before the guard knew these
+    for line in (held_key, held_bearer, pem):
+        assert MemoryGuard().scan(line).sanitized_content != line   # the guard flags each now
+    ensure_baseline()
+
+    def save(text: str) -> str:
+        apply_user_edit(target, text.encode(), expected_revision=revision_of(target), actor="user")
+        return target.read_text(encoding="utf-8")
+
+    new_key = "AKIA" + "QRSTUVWXYZ234567"
+    added = base + f"- [guideline] **New** a new key {new_key} was pasted.\n"
+    with caplog.at_level(logging.WARNING, logger="core.ingestion.governed_edit"):
+        saved = save(added)
+    assert saved == added.replace(new_key, "[REDACTED]")      # held lines kept, the new one redacted
+    logged = [r.getMessage() for r in caplog.records if "keeps" in r.getMessage()]
+    assert len(logged) == 1 and "keeps 5 line(s)" in logged[0] and "lines 5, 6, 9, 10, 11" in logged[0]
+    assert fake not in logged[0] and "control-plane" not in logged[0]
+    assert save(saved + held_key).count(fake) == 1              # a copy beyond the file's own
+    save(saved)
+    copied = saved + held_key.replace("two test files", "three test files")
+    assert fake not in save(copied).split(held_key, 1)[1]      # an edited copy is new text
+    token = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA"  # pragma: allowlist secret (fake fixture)
+    tail = target.read_text(encoding="utf-8") + "- the header is Authorization: Bearer\n"
+    save(tail)
+    joined = save(tail + token + "\n")                         # a new line completing a held Bearer
+    assert token not in joined and joined.endswith("[REDACTED]\n")
+    inside = joined.replace("MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn\n",  # pragma: allowlist secret (fake fixture)
+                            "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn\nAnotherBodyLineOfTheKey\n")  # pragma: allowlist secret (fake fixture)
+    redacted = save(inside)                                     # a new line inside a held key block
+    assert "AnotherBodyLineOfTheKey" not in redacted and "BEGIN RSA PRIVATE KEY" not in redacted  # pragma: allowlist secret (fake fixture)
+    assert held_key in redacted and held_bearer in redacted
+
+
+def test_held_lines_moved_together_into_a_secret_are_new_text() -> None:
+    """Lines the guard does not flag where the file has them are new text once they form
+    a secret together (moved next to each other); a flagged run is kept only whole."""
+    from core.ingestion.governed_edit import guarded_text
+    from core.memory_guard import MemoryGuard
+    token = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA"  # pragma: allowlist secret (fake fixture)
+    held = f"Authorization: Bearer\nsome text\n{token}"
+    moved = f"Authorization: Bearer\n{token}\nsome text"
+    assert MemoryGuard().redacted(held) == held
+    assert guarded_text(moved, held) == MemoryGuard().redacted(moved) != moved
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0Z3VS5JJcds3xfn\n-----END RSA PRIVATE KEY-----"  # pragma: allowlist secret (fake fixture)
+    assert guarded_text("intro\n" + pem, pem + "\n") == "intro\n" + pem          # kept whole
+    half = pem.replace("\n-----END", "\nmore\n-----END")
+    assert "MIIE" not in guarded_text(half, pem)
+    # two flagged lines side by side in a file without a key block, a new key block added:
+    # the lines are paired one by one on both sides however the texts are aligned
+    pair = "a Bearer control-plane client\nthe Bearer fake-endpoint tests"
+    saved = guarded_text(pair + "\n" + pem, pair)
+    assert saved.startswith(pair + "\n") and "MIIE" not in saved
+    saved = guarded_text(pem + "\n" + pair, pair)
+    assert saved.endswith("\n" + pair) and "MIIE" not in saved
+
+
+def test_redacted_is_the_text_scan_saves() -> None:
+    from core.memory_guard import MemoryGuard
+    guard = MemoryGuard()
+    for text in ("", "plain", "key AKIA" + "QRSTUVWXYZ234567 x", "zero\u200bwidth Bearer abcdefghijklmnop",
+                 "-----BEGIN RSA PRIVATE KEY-----\nx\n-----END RSA PRIVATE KEY-----\n"):  # pragma: allowlist secret (fake fixture)
+        assert guard.redacted(text) == guard.scan(text).sanitized_content
+
+
+def test_kept_lines_that_form_a_new_match_with_redacted_text_fall_back_to_the_whole_redaction() -> None:
+    """When the text with its held lines put back would still be changed by the guard on
+    a new line, the whole text is saved as the guard redacts it (a guard rule that only
+    matches across a held line and a redacted one)."""
+    import re
+    from core.ingestion.governed_edit import guarded_text
+
+    class Guard:
+        def redacted(self, content: str) -> str:
+            content = re.sub(r"HELDKEY\n\[REDACTED\]", "[X]", content)
+            return re.sub(r"\w*KEY", "[REDACTED]", content)
+
+    assert guarded_text("HELDKEY\nmore\nNEWKEY", "HELDKEY\nmore", Guard()) == "HELDKEY\nmore\n[REDACTED]"
+    assert guarded_text("HELDKEY\nNEWKEY", "HELDKEY", Guard()) == "[REDACTED]\n[REDACTED]"
+
+
 def test_user_edit_inactivates_relations_of_removed_entries_the_baseline_never_saw(
         corpus: dict[str, Path]) -> None:
     """A governed edit that removes an entry ends that entry's relations, even when the

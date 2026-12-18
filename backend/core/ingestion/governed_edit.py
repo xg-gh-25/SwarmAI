@@ -154,11 +154,112 @@ def _blocked(guard: MemoryGuard, text: str) -> "Counter[tuple[str, str]]":
     return out
 
 
+def guarded_text(text: str, held: str, guard: MemoryGuard | None = None) -> str:
+    """*text* as a governed write saves it, *held* being the file's current text: the
+    memory guard's changes (secrets redacted, invisible characters stripped) applied to
+    all of it except what the guard already finds in *held*. A run of lines the guard
+    changes is kept as written when the guard changes the same run in *held* (a line
+    edited, moved next to another line or copied beyond the times *held* has it is new
+    text). A change spanning lines (a private key block, a bearer token on the next line)
+    is one run, kept only whole. The kept text is scanned once more, and when the guard
+    would still change anything else in it, the whole text is redacted as the guard
+    does."""
+    return _guarded(text, held, guard or MemoryGuard())[0]
+
+
+def _guarded(text: str, held: str, guard: MemoryGuard) -> tuple[str, list[int]]:
+    """(``guarded_text``, the 1-based numbers of the saved lines kept although the guard
+    changes them)."""
+    sanitized = guard.redacted(text)
+    if sanitized == text or not held:
+        return sanitized, []
+    old = held.split("\n")
+    admitted = Counter("\n".join(old[i1:i2]) for tag, i1, i2, _j1, _j2
+                       in _ops(old, guard.redacted(held).split("\n"), guard.redacted)
+                       if tag != "equal")
+    merged, kept, _clean = _keep_admitted(text, sanitized, admitted, guard.redacted)
+    if not kept:
+        return sanitized, []
+    _again, _kept, clean = _keep_admitted(merged, guard.redacted(merged), admitted, guard.redacted)
+    return (merged, kept) if clean else (sanitized, [])
+
+
+def _ops(a: list[str], b: list[str], redact) -> list[tuple[str, int, int, int, int]]:
+    """How the lines *b* the guard (*redact*) made of the lines *a* line up, as difflib
+    opcodes: a changed line is its own op, and a change spanning lines (fewer lines out
+    than in) is one op. The guard never adds a line break, so when both have as many
+    lines the lines pair one to one; otherwise they are aligned by their unchanged lines,
+    a changed stretch with as many lines on both sides pairs one to one too, and in a
+    stretch that lost lines the lines at either end the guard makes alone into the line
+    across are paired off, the rest being the change that spans lines."""
+    if len(a) == len(b):
+        spans = [("replace", 0, len(a), 0, len(b))]
+    else:                       # the lines both start and end with are aligned without difflib
+        from difflib import SequenceMatcher
+        lo = 0
+        while lo < len(b) and a[lo] == b[lo]:
+            lo += 1
+        hi = 0
+        while hi < len(b) - lo and a[len(a) - 1 - hi] == b[len(b) - 1 - hi]:
+            hi += 1
+        inner = SequenceMatcher(None, a[lo:len(a) - hi], b[lo:len(b) - hi], autojunk=False)
+        spans = ([("equal", 0, lo, 0, lo)] if lo else []) + [
+            (tag, i1 + lo, i2 + lo, j1 + lo, j2 + lo) for tag, i1, i2, j1, j2 in inner.get_opcodes()
+        ] + ([("equal", len(a) - hi, len(a), len(b) - hi, len(b))] if hi else [])
+
+    def paired(i: int, j: int) -> tuple[str, int, int, int, int]:
+        return ("equal" if a[i] == b[j] else "replace", i, i + 1, j, j + 1)
+
+    ops = []
+    for tag, i1, i2, j1, j2 in spans:
+        if tag == "equal":
+            ops.append((tag, i1, i2, j1, j2))
+        elif i2 - i1 == j2 - j1:
+            ops.extend(paired(i, j) for i, j in zip(range(i1, i2), range(j1, j2)))
+        else:
+            head: list[tuple[str, int, int, int, int]] = []
+            tail: list[tuple[str, int, int, int, int]] = []
+            while i1 < i2 - 1 and j1 < j2 - 1 and redact(a[i1]) == b[j1]:
+                head.append(paired(i1, j1))
+                i1, j1 = i1 + 1, j1 + 1
+            while i2 - 1 > i1 and j2 - 1 > j1 and redact(a[i2 - 1]) == b[j2 - 1]:
+                tail.insert(0, paired(i2 - 1, j2 - 1))
+                i2, j2 = i2 - 1, j2 - 1
+            ops.extend(head + [(tag, i1, i2, j1, j2)] + tail)
+    return ops
+
+
+def _keep_admitted(text: str, sanitized: str, admitted: "Counter[str]",
+                   redact) -> tuple[str, list[int], bool]:
+    """(*sanitized* with each run of *text*'s lines the guard (*redact*) changed put back
+    as written while *admitted* has that run left, the 1-based numbers of the lines put
+    back, whether every changed run was put back)."""
+    a, b = text.split("\n"), sanitized.split("\n")
+    left = Counter(admitted)
+    out: list[str] = []
+    kept: list[int] = []
+    clean = True
+    for tag, i1, i2, j1, j2 in _ops(a, b, redact):
+        run = "\n".join(a[i1:i2])
+        if tag != "equal" and i2 > i1 and left[run] > 0:
+            left[run] -= 1
+            kept.extend(range(len(out) + 1, len(out) + 1 + i2 - i1))
+            out.extend(a[i1:i2])
+        else:
+            clean = clean and tag == "equal"
+            out.extend(b[j1:j2])
+    return "\n".join(out), kept, clean
+
+
 def _sanitize(path: Path, data: bytes | None, expected_revision: str,
               admitted: bytes | None = None) -> bytes | None:
-    """The bytes to write: secrets redacted and invisible characters stripped over the
-    whole text; refused when the new text holds a blocked match (injection, role
-    hijack, exfiltration) more often than the current file does.
+    """The bytes to write: secrets redacted and invisible characters stripped except
+    where the current file already holds them (``guarded_text``); refused when the new
+    text holds a blocked match (injection, role hijack, exfiltration) more often than the
+    current file does. What the guard already finds in the file was admitted when it was
+    written, like a kept blocked match, so a later tightening of the guard never rewrites
+    the entries already there on the next write (each kept line is logged by number);
+    new text is redacted as before.
 
     Both texts are scanned whole, so a phrase split across lines or two saves, or a
     role marker on a new line, is seen; counting stops a kept line from being copied.
@@ -195,7 +296,13 @@ def _sanitize(path: Path, data: bytes | None, expected_revision: str,
     if _blocked(guard, old):
         logger.warning("governed_edit: %s already holds blocked matches %s (kept, not added)",
                        path, sorted({n for n, _m in _blocked(guard, old)}))
-    return guard.scan(text).sanitized_content.encode("utf-8")
+    saved, kept = _guarded(text, old, guard)
+    if kept:            # never the text: a kept line may hold a real credential
+        shown = ", ".join(map(str, kept[:20])) + (" ..." if len(kept) > 20 else "")
+        logger.warning("governed_edit: %s keeps %d line(s) the memory guard now redacts, as "
+                       "they were admitted when written (lines %s); check them for a real "
+                       "credential", path, len(kept), shown)
+    return saved.encode("utf-8")
 
 
 def _baseline_anchors(path: Path) -> list[str]:

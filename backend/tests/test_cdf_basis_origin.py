@@ -220,14 +220,16 @@ def migrated(cdf_env):
     return cdf_env
 
 
-def _legacy(conn, cdf_env, cid, roots, *, basis="external", marked=True, cited=True):
-    """A unit written under the earlier rule: its entry in PROJECT.md (marked external
-    when *marked*), its basis *basis* in unit_basis and in its decision."""
-    path = cdf_env["ddd"] / "PROJECT.md"
+def _legacy(conn, cdf_env, cid, roots, *, basis="external", marked=True, cited=True,
+            rel=_PROJECT, section="Recent Decisions", entry=None, before="\n## Open Items"):
+    """A unit written under the earlier rule: its entry in *rel* (PROJECT.md; the line
+    *entry*, else a decision line; marked external when *marked*) put before *before*, its
+    basis *basis* in unit_basis and in its decision."""
+    path = cdf_env["workspace"] / rel
     meta = "  <!-- source:S7 | taint:external -->" if marked else "  <!-- source:S7 -->"
+    entry = entry or f"- [decision] **Decision {cid}** body of {cid}."
     text = path.read_text(encoding="utf-8").replace(
-        "\n## Open Items", f"- [decision] **Decision {cid}** body of {cid}. <!-- cand:{cid}.unit -->\n"
-        f"{meta}\n\n## Open Items")
+        before, f"{entry} <!-- cand:{cid}.unit -->\n{meta}\n{before}", 1)
     path.write_text(text, encoding="utf-8")
     envelope = {"root_ids": roots, "lineage_root_ids": roots, "strength": "inferred",
                 "read_external": True, "cited_external": cited}
@@ -236,8 +238,8 @@ def _legacy(conn, cdf_env, cid, roots, *, basis="external", marked=True, cited=T
                  "evidence_root_ids) VALUES (?,?,'S7','s','session','{}','v','h',?,'{}',"
                  "'2099-01-01T00:00:00','S7','main','cognition',?)",
                  (cid, cid, json.dumps(envelope), json.dumps(roots)))
-    destination = {"store": "DDD", "relative_path": _PROJECT, "section": "Recent Decisions",
-                   "project": "P", "injectable": False}
+    destination = {"store": "KNOWLEDGE" if rel.startswith("Knowledge/") else "DDD",
+                   "relative_path": rel, "section": section, "project": "P", "injectable": False}
     decision = {"unit_id": f"{cid}.unit", "decision": "write", "action": "add", "reason": "new",
                 "version_vector": {"basis": basis}, "destination": destination}
     conn.execute("INSERT INTO ingestion_units(unit_id,candidate_id,claim_group,decision,destination,project,"
@@ -317,6 +319,138 @@ def test_rederive_lowers_own_work_once_renders_its_mark_and_a_dry_run_writes_not
     assert "Decision cand-own" not in "".join(fenced.split(OPEN)[1:])
     # once only: the next pass judges only the unit whose origin could not be told
     assert [u["unit_id"] for u in again["units"]] == [unknown] and again["lowered"] == 0
+
+
+_IMPROVEMENT = "Projects/P/2-understanding/IMPROVEMENT.md"
+_LIBRARY = "Knowledge/Library/general-knowledge.md"
+# the lines the guard came to redact after they were written (quoted short passwords and
+# base64 bearer tokens, 2026-12-16): an SSRF example URL, a fake test key, two prose uses
+_FLAGGED = {
+    _LIBRARY: ["- [pitfall] **SSRF userinfo** `http://127.0.0.1:18321\\@example.com` is read as "
+               "127.0.0.1 by one URL parser and example.com by another."],
+    _IMPROVEMENT: [
+        "- [guideline] **Test files still contain the literal fake ASIA key** The literal "
+        "ASIA" "ABCDEFGHIJKLMNOP is still in two test files.",
+        "- [guideline] **Settings model discovery signs with the environment token** in bedrock_key "
+        "mode a bearer control-plane client built like the chat client.",
+        "- [guideline] **Shared venv botocore differs from the lock** Bearer fake-endpoint tests "
+        "fail in that venv."],
+}
+
+
+@pytest.mark.parametrize("rel", [_IMPROVEMENT, _LIBRARY])
+def test_a_file_holding_lines_the_guard_now_flags_renders_with_only_its_marks_removed(migrated, rel):
+    """The shapes of the two files the owner's dry run left: entries (lowered ones among
+    them) holding lines the guard came to flag after they were written. The rewrite
+    removes the lowered entries' marks and nothing else; the flagged lines stay as
+    written, and an entry not lowered keeps its mark."""
+    from core.ingestion import basis_rederive
+    from core.ingestion.store import connect_rw
+    from core.memory_guard import MemoryGuard
+    env = migrated
+    path = env["workspace"] / rel
+    section = "What Worked" if rel == _IMPROVEMENT else "Guidelines"
+    after_section = "\n## What Failed" if rel == _IMPROVEMENT else "\n## Pitfalls"
+    if rel == _LIBRARY:
+        path.write_text("# General knowledge\n\n## Guidelines\n\n## Pitfalls\n", encoding="utf-8")
+    else:
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("## What Worked\n", "## What Worked\n\n", 1), encoding="utf-8")
+    conn = connect_rw()
+    try:
+        lowered = [_legacy(conn, env, f"cand-f{i}", _roots("own"), rel=rel, section=section,
+                           entry=line, before=after_section)
+                   for i, line in enumerate(_FLAGGED[rel])]
+        kept = _legacy(conn, env, "cand-web", _roots("web"), rel=rel, section=section,
+                       before=after_section)
+        before = path.read_text(encoding="utf-8")
+        for line in _FLAGGED[rel]:
+            assert MemoryGuard().scan(line).sanitized_content != line      # flagged now
+        dry = basis_rederive.rederive(conn, env["workspace"], dry_run=True, limit=None)
+        live = basis_rederive.rederive(conn, env["workspace"])
+        rows = _rederive_rows(conn)
+    finally:
+        conn.close()
+    assert dry["files"][rel] == {u: basis_rederive.RENDERED for u in lowered}
+    assert live["files"][rel] == {u: basis_rederive.RENDERED for u in lowered}
+    assert all(rows[u][2] == basis_rederive.RENDERED for u in lowered)
+    expected = before
+    for i, _line in enumerate(_FLAGGED[rel]):
+        own = f"<!-- cand:cand-f{i}.unit -->\n  <!-- source:S7 | taint:external -->"
+        assert expected.count(own) == 1
+        expected = expected.replace(own, f"<!-- cand:cand-f{i}.unit -->\n  <!-- source:S7 -->")
+    assert path.read_text(encoding="utf-8") == expected
+    assert _meta_of(expected, "cand-web") == "  <!-- source:S7 | taint:external -->"
+    assert rows[kept][1] == 1 and _bases()[kept] == "external"
+
+
+def test_a_file_left_by_the_check_is_retried_up_to_max_tries_and_the_log_names_the_check(
+        migrated, monkeypatch, caplog):
+    """A file whose rewrite fails a check is left, the log saying which check; its units
+    are rendered again at the next passes (a table made before renders were retried
+    included), at most MAX_TRIES times, and a later pass that passes the check renders it."""
+    import logging
+    from core.ingestion import basis_rederive
+    from core.ingestion.store import connect_rw
+    env = migrated
+    conn = connect_rw()
+    try:
+        # the table as the first release made it: no render_tries column
+        conn.executescript(basis_rederive.TABLE_DDL.replace(
+            ",\n  render_tries INTEGER NOT NULL DEFAULT 0", ""))
+        assert not basis_rederive._has_render_tries(conn)
+        own = _legacy(conn, env, "cand-own", _roots("own"))
+        real = basis_rederive._beyond_marks
+        monkeypatch.setattr(basis_rederive, "_beyond_marks", lambda *a: "identities")
+        with caplog.at_level(logging.WARNING, logger=basis_rederive.__name__):
+            first = basis_rederive.rederive(conn, env["workspace"])
+        assert first["files"] == {_PROJECT: {own: basis_rederive.LEFT_CHECK}}
+        assert any("check identities failed" in r.getMessage() and _PROJECT in r.getMessage()
+                   for r in caplog.records)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=basis_rederive.__name__):
+            passes = [basis_rederive.rederive(conn, env["workspace"])
+                      for _ in range(basis_rederive.MAX_TRIES)]
+        spent = [r.getMessage() for r in caplog.records if "not rendered again" in r.getMessage()]
+        tries = conn.execute("SELECT render_tries FROM basis_rederive WHERE unit_id=?", (own,)).fetchone()[0]
+        monkeypatch.setattr(basis_rederive, "_beyond_marks", real)
+        after_cap = basis_rederive.rederive(conn, env["workspace"])
+        # a second unit left once and then let through: rendered on its retry
+        other = _legacy(conn, env, "cand-two", _roots("own"))
+        monkeypatch.setattr(basis_rederive, "_beyond_marks", lambda *a: "memory_guard")
+        basis_rederive.rederive(conn, env["workspace"])
+        monkeypatch.setattr(basis_rederive, "_beyond_marks", real)
+        retried = basis_rederive.rederive(conn, env["workspace"])
+        rows = _rederive_rows(conn)
+    finally:
+        conn.close()
+    assert [p["files"] for p in passes] == [
+        {_PROJECT: {own: basis_rederive.LEFT_CHECK}}] * (basis_rederive.MAX_TRIES - 1) + [{}]
+    assert tries == basis_rederive.MAX_TRIES and after_cap["files"] == {}
+    assert len(spent) == 1 and own in spent[0]          # said once, on the last render
+    assert rows[own][2] == basis_rederive.LEFT_CHECK
+    assert retried["files"] == {_PROJECT: {other: basis_rederive.RENDERED}}
+    assert rows[other][2] == basis_rederive.RENDERED
+    assert _meta_of(_project_text(env), "cand-two") == "  <!-- source:S7 -->"
+    assert _meta_of(_project_text(env), "cand-own") == "  <!-- source:S7 | taint:external -->"
+
+
+def test_the_render_tries_column_added_by_another_pass_meanwhile_is_no_failure(tmp_path, monkeypatch):
+    """Two passes upgrading the same table at once: the second one's ALTER finds the
+    column there, which is no error; any other failure still is."""
+    import sqlite3
+    from core.ingestion import basis_rederive
+    conn = sqlite3.connect(tmp_path / "s.db")
+    try:
+        basis_rederive.ensure_table(conn)                   # the column is there
+        seen = iter([False, True])                          # checked before the other added it
+        monkeypatch.setattr(basis_rederive, "_has_render_tries", lambda c: next(seen))
+        basis_rederive.ensure_table(conn)
+        monkeypatch.setattr(basis_rederive, "_has_render_tries", lambda c: False)
+        with pytest.raises(sqlite3.OperationalError):
+            basis_rederive.ensure_table(conn)
+    finally:
+        conn.close()
 
 
 def test_an_origin_that_cannot_be_told_is_final_after_max_tries(migrated, monkeypatch):

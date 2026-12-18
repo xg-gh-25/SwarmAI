@@ -33,10 +33,14 @@ The daily maintenance (``worker._maintain``) runs ``rederive``, in two steps:
    so the entry's corpus root is registered with its recorded basis). The rewrite is
    checked first: the entries, their cand markers and the unit identities the parsers
    read are the same, the only change being the removed marks, and the memory guard
-   would save the text as it is; otherwise the file is left alone and its units are
-   recorded so. A file changed meanwhile is tried again at the next pass. A TIMELINE
-   event's mark follows the section it is under ("Not injected", writer), not its basis;
-   a link bullet always carries one (it names an outside page): neither is changed.
+   finds nothing in it the file does not already hold (a governed write redacts only
+   new text, ``governed_edit.guarded_text``, so a line a later guard tightening flags
+   is saved as it is); otherwise the file is left alone, the check that failed is
+   logged and its units are recorded ``left:check``, rendered again at the next pass
+   until ``MAX_TRIES`` renders left them. A file changed meanwhile is tried again at
+   the next pass. A TIMELINE event's mark follows the section it is under ("Not
+   injected", writer), not its basis; a link bullet always carries one (it names an
+   outside page): neither is changed.
 
 It runs only once the one-time migration of the in-file marks has run
 (``untrusted_fence.migrate_in_file_markers_once``): that migration records every in-file
@@ -73,7 +77,8 @@ CREATE TABLE IF NOT EXISTS basis_rederive (
   tries INTEGER NOT NULL,
   final INTEGER NOT NULL,
   rendered TEXT,
-  at TEXT NOT NULL
+  at TEXT NOT NULL,
+  render_tries INTEGER NOT NULL DEFAULT 0
 );
 """
 EVENT = "basis_rederived"
@@ -84,6 +89,7 @@ _REASONS = {False: "own_work", True: "third_party", None: "origin_unknown"}
 # (a unit whose judging raised is recorded "judge_failed", counted as a try like None)
 # rendered: the mark is gone; or why the file was not changed for the unit
 RENDERED, NO_MARK, NOT_FOUND, LEFT = "rendered", "no_mark", "not_found", "left"
+LEFT_CHECK = LEFT + ":check"      # the rewrite would change more than the marks: retried
 
 _SELECT = ("SELECT b.unit_id AS unit_id, i.*, {tries} AS rederive_tries "
            "FROM unit_basis b JOIN ingestion_units u ON u.unit_id = b.unit_id "
@@ -97,6 +103,17 @@ _DUE_FIRST = _SELECT.format(tries="NULL", join="", due="")
 
 def ensure_table(conn: sqlite3.Connection) -> None:
     conn.executescript(TABLE_DDL)
+    if not _has_render_tries(conn):         # a table made before renders were retried
+        try:
+            conn.execute("ALTER TABLE basis_rederive ADD COLUMN render_tries INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
+        except sqlite3.OperationalError:
+            if not _has_render_tries(conn):     # not another pass adding it at the same time
+                raise
+
+
+def _has_render_tries(conn: sqlite3.Connection) -> bool:
+    return any(r[1] == "render_tries" for r in conn.execute("PRAGMA table_info(basis_rederive)"))
 
 
 def _table(conn: sqlite3.Connection, name: str) -> bool:
@@ -274,34 +291,43 @@ def _meta_without_taint(m, meta_comment) -> str:
                         superseded_by=superseded)
 
 
-def _same_but_marks(path: Path, before: str, after: str, removed: set[str], workspace: Path) -> bool:
-    """Whether *after* differs from *before* only by the removed marks: the entries both
-    parsers read (taint aside, which must be gone exactly for *removed*), the cand
-    markers and the unit identities; and the memory guard saves *after* as it is."""
+def _beyond_marks(path: Path, before: str, after: str, removed: set[str], workspace: Path) -> str:
+    """The check *after* fails, "" when it differs from *before* only by the removed
+    marks: the entries both parsers read (taint aside, which must be gone exactly for
+    *removed*; ``entries``), the cand markers (``cand_markers``), the unit identities
+    (``identities``), no removed mark left (``mark_kept``); and a governed write saves
+    *after* as it is, the memory guard finding nothing in it *before* does not already
+    hold (``memory_guard``)."""
     from core.ddd_entry_lifecycle import parse_entries
-    from core.memory_guard import MemoryGuard
+    from .governed_edit import guarded_text
     from .units import _MARKER, parse_text
 
     def entries(text):
         return [(e.title, e.section, e.raw_text, e.source, e.valid_until, e.superseded_by)
                 for skip in (True, False) for e in parse_entries(text, skip_h3_spans=skip)]
 
-    if entries(before) != entries(after) or _MARKER.findall(before) != _MARKER.findall(after):
-        return False
+    if entries(before) != entries(after):
+        return "entries"
+    if _MARKER.findall(before) != _MARKER.findall(after):
+        return "cand_markers"
     rel = str(path.relative_to(workspace)) if path.is_relative_to(workspace) else path.name
     ids_before = [u.identity for u in parse_text(before, path.name, rel=rel)]
     if ids_before != [u.identity for u in parse_text(after, path.name, rel=rel)]:
-        return False
+        return "identities"
     still = {m for m in _MARKER.findall(after) if m in removed}
     if still and _unmarked_lines(after, still)[1]:
-        return False                     # a mark survived the rewrite
-    return MemoryGuard().scan(after).sanitized_content == after
+        return "mark_kept"               # a mark survived the rewrite
+    return "" if guarded_text(after, before) == after else "memory_guard"
 
 
 def _pending(conn: sqlite3.Connection) -> dict[str, set[str]]:
-    """``{file: unit ids}`` of the lowered units whose file mark is not rendered yet."""
+    """``{file: unit ids}`` of the lowered units whose file mark is not rendered yet: never
+    tried, or left by the check fewer than ``MAX_TRIES`` times (a table made before
+    renders were retried, read by a dry run, counts none)."""
+    tries = "render_tries" if _has_render_tries(conn) else "0"
     ids = [str(r[0]) for r in conn.execute(
-        "SELECT unit_id FROM basis_rederive WHERE after = 'inferred' AND rendered IS NULL")]
+        "SELECT unit_id FROM basis_rederive WHERE after = 'inferred' AND (rendered IS NULL OR "
+        f"(rendered = ? AND {tries} < ?))", (LEFT_CHECK, MAX_TRIES))]
     return _files_of(conn, ids)
 
 
@@ -368,10 +394,11 @@ def _render_file(workspace: Path, rel: str, ids: set[str], conn: sqlite3.Connect
     outcome.update({u: LEFT + ":basis_changed" for u in ids - wanted})
     if not removed:
         return outcome
-    if not _same_but_marks(path, before, after, removed, workspace):
-        logger.warning("CDF basis re-derive: rendering %s would change more than its marks; left",
-                       rel)
-        return {u: (LEFT + ":check" if v == RENDERED else v) for u, v in outcome.items()}
+    failed = _beyond_marks(path, before, after, removed, workspace)
+    if failed:
+        logger.warning("CDF basis re-derive: rendering %s would change more than its marks "
+                       "(check %s failed); left", rel, failed)
+        return {u: (LEFT_CHECK if v == RENDERED else v) for u, v in outcome.items()}
     if dry_run:
         return outcome
     try:
@@ -407,13 +434,23 @@ def _render(conn: sqlite3.Connection, workspace: Path, *, dry_run: bool,
             continue
         conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.executemany("UPDATE basis_rederive SET rendered=? WHERE unit_id=?",
-                             [(v, u) for u, v in outcome.items()])
+            conn.executemany("UPDATE basis_rederive SET rendered=?, render_tries=render_tries+1 "
+                             "WHERE unit_id=?", [(v, u) for u, v in outcome.items()])
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
             raise
+        left = sorted(u for u, v in outcome.items() if v == LEFT_CHECK)
+        if left:
+            spent = [str(r[0]) for r in conn.execute(
+                "SELECT unit_id FROM basis_rederive WHERE unit_id IN (SELECT value FROM json_each(?)) "
+                "AND render_tries >= ? ORDER BY unit_id", (json.dumps(left), MAX_TRIES))]
+            if spent:
+                logger.warning("CDF basis re-derive: %s left by the check %d times, not rendered "
+                               "again: %s", rel, MAX_TRIES, ", ".join(spent))
+            if len(spent) < len(left):
+                logger.info("CDF basis re-derive: %s rendered again next pass", rel)
     return done
 
 
