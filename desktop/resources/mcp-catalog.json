@@ -97,7 +97,7 @@
     "connection_type": "stdio",
     "category": "development",
     "package": "@playwright/mcp",
-    "_version": 2,
+    "_version": 3,
     "config": {
       "command": "npx",
       "args": ["-y", "@playwright/mcp@0.0.87"]
@@ -107,7 +107,13 @@
       { "key": "PLAYWRIGHT_MCP_HEADLESS", "label": "Headless mode", "default": "true" },
       { "key": "PLAYWRIGHT_MCP_BROWSER", "label": "Browser (chrome/firefox/webkit/msedge)", "default": "chrome" }
     ],
-    "presets": {},
+    "presets": {
+      "extension": {
+        "label": "Logged-in Chrome (--extension)",
+        "env": { "PLAYWRIGHT_MCP_EXTENSION": "true", "PLAYWRIGHT_MCP_BACKGROUND": "true", "PLAYWRIGHT_MCP_BROWSER": "chrome" },
+        "setup_hint": "Drives your own Chrome with your logins (Playwright MCP --extension, --background: it does not take the focus). Install the Playwright Extension in Chrome and pick the tabs it may use. This machine only: a Hive's browser has none of your logins."
+      }
+    },
     "setup_command": null,
     "setup_docs_url": "https://github.com/microsoft/playwright-mcp"
   },
@@ -146,5 +152,21 @@
     "presets": {},
     "setup_command": null,
     "setup_docs_url": "https://github.com/modelcontextprotocol/servers/tree/main/src/sqlite"
+  },
+  {
+    "id": "computer-use",
+    "name": "Computer use",
+    "description": "SwarmAI looks at and operates the apps on your Mac (Notes, Mail, Slack…): it borrows the foreground for a few seconds and gives it back, never operates Terminal, System Settings, the keychain, password managers or SwarmAI itself, and asks you before anything that sends, deletes, pays or signs in. Turning it on downloads a pinned peekaboo and opens the Screen Recording and Accessibility settings.",
+    "connection_type": "builtin",
+    "category": "automation",
+    "platforms": ["macos"],
+    "install": "computer_use",
+    "_version": 1,
+    "config": {},
+    "required_env": [],
+    "optional_env": [],
+    "presets": {},
+    "setup_command": null,
+    "setup_docs_url": null
   }
 ]

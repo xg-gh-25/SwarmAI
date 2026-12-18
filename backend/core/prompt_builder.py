@@ -2581,7 +2581,8 @@ class PromptBuilder:
         # desktop session; the fail-closed allowlist in ui_actions.py is the guard.
         # Skipped for channel sessions (no desktop UI to drive) and for unattended
         # automatic runs (core.attention_auto: nobody is at the screen it would move).
-        if offers_ui_tool(agent_config, channel_context):
+        _ui_offered = offers_ui_tool(agent_config, channel_context)
+        if _ui_offered:
             try:
                 from .ui_actions import get_ui_mcp_server, UI_MCP_SERVER_NAME
 
@@ -2590,6 +2591,19 @@ class PromptBuilder:
                     mcp_servers = {**(mcp_servers or {}), UI_MCP_SERVER_NAME: ui_server}
             except Exception as e:  # fail-open on the tool, never break the session
                 logger.warning("ui_action tool registration skipped: %s", e)
+        # 4c. Computer use (swarm_computer): the person's Mac apps, through the checks of
+        # core/computer_use/guards. Only where the UI tool is offered AND this backend runs
+        # on macOS and is not a Hive (a Hive / Elastic Workers machine has nobody at its
+        # screen and none of the person's apps), and the person turned it on.
+        try:
+            from . import computer_use
+
+            if computer_use.offered(_ui_offered, Path(working_directory)):
+                cu_server = computer_use.get_computer_mcp_server(session_context)
+                if cu_server is not None:
+                    mcp_servers = {**(mcp_servers or {}), computer_use.SERVER_NAME: cu_server}
+        except Exception as e:  # fail-open on the tool, never break the session
+            logger.warning("swarm_computer registration skipped: %s", e)
 
         # 5. Build sandbox configuration
         sandbox_settings = self.build_sandbox_config()

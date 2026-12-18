@@ -19,7 +19,8 @@ export interface ConfigEntry {
   id: string;
   name: string;
   description?: string;
-  connectionType: 'stdio' | 'sse' | 'http';
+  /** builtin: a capability SwarmAI runs itself (computer use); nothing is launched */
+  connectionType: 'stdio' | 'sse' | 'http' | 'builtin';
   config: Record<string, unknown>;
   enabled: boolean;
   /** Load timing (orthogonal to `enabled`): always=loaded at session spawn /
@@ -34,6 +35,13 @@ export interface ConfigEntry {
   requiredEnv?: Array<{ key: string; label: string; placeholder?: string; secret?: boolean }>;
   optionalEnv?: Array<{ key: string; label: string; default?: string }>;
   presets?: Record<string, { label: string; env: Record<string, string>; setup_hint?: string }>;
+  /** The platforms the entry runs on (macos / linux / windows; absent: all). */
+  platforms?: string[];
+  /** False when this system is not one of `platforms`: shown as not available, no
+   *  switch. Absent or true: available. */
+  available?: boolean;
+  /** What turning it on installs first ('computer_use': POST /api/computer/install). */
+  install?: string;
 }
 
 export interface DevUpdateRequest {
@@ -53,7 +61,7 @@ const toCamelCase = (data: Record<string, unknown>): ConfigEntry => ({
   id: data.id as string,
   name: data.name as string,
   description: data.description as string | undefined,
-  connectionType: data.connection_type as 'stdio' | 'sse' | 'http',
+  connectionType: data.connection_type as ConfigEntry['connectionType'],
   config: data.config as Record<string, unknown>,
   enabled: data.enabled as boolean,
   tier: (data.tier as ConfigEntry['tier']) ?? 'always',
@@ -65,6 +73,9 @@ const toCamelCase = (data: Record<string, unknown>): ConfigEntry => ({
   requiredEnv: data.required_env as ConfigEntry['requiredEnv'],
   optionalEnv: data.optional_env as ConfigEntry['optionalEnv'],
   presets: data.presets as ConfigEntry['presets'],
+  platforms: (data.platforms as string[] | null | undefined) ?? undefined,
+  available: data.available !== false,
+  install: (data.install as string | null | undefined) ?? undefined,
 });
 
 const devToSnakeCase = (data: DevUpdateRequest) => {

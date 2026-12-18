@@ -4011,6 +4011,10 @@ class SessionRouter:
                     if started:
                         publish({"type": "turn_end"})   # ends the claim of this turn too
                         ended.add(sid)
+                        # the turn's computer-use lease ends with it: the person's app
+                        # comes back to the front (core/computer_use; scheduled, never raises)
+                        from . import computer_use
+                        computer_use.on_turn_end(sid)
                     if opener is not None and opener.opened and opener.session_id not in ended:
                         # claimed, never started (queued, rejected, cancelled)
                         hub.release_claim(opener.session_id, turn_id)
@@ -4187,6 +4191,10 @@ class SessionRouter:
         published; ``_run_conversation_impl`` does the turn.
         """
         source = "drain" if _drained_pending else ("channel" if channel_context else "chat")
+        if input_origin == "person" and session_id:
+            # the person wrote: their computer-use Stop is lifted (a system turn never lifts it)
+            from . import computer_use
+            computer_use.on_person_message(session_id)
         if client_id is None:
             client_id = f"{source}-{uuid4().hex}"
         writer = TurnWriter(self, session_id, row_key=f"{client_id}-asst")

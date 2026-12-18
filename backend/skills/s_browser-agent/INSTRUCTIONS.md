@@ -11,13 +11,59 @@ Accessibility-tree web automation: navigate websites, read page content as a
 Playwright-native a11y tree, click elements, fill forms, extract data, and take
 screenshots using Playwright.
 
+## Two modes: the person's logged-in Chrome, or a fresh browser
+
+Decide first which browser the task needs.
+
+| The task needs | Mode | Runs where |
+|---|---|---|
+| the person's logins (their mail, their company tools, anything behind their SSO or cookies) | **logged-in mode**: Playwright MCP with `--extension` | this machine only |
+| no login (public pages, a site the task signs into with credentials it was given) | **fresh-browser mode**: this skill's scripts (a new browser, no logins) | this machine or a Hive |
+
+**A Hive's browser is not the person's Chrome.** It has none of their cookies, sign-ins
+or SSO sessions. A task that needs the person's logins never goes to a Hive: keep it on
+this machine in logged-in mode. A task that needs no login can go either way.
+
+### Logged-in mode (Playwright MCP `--extension`)
+
+The Playwright MCP takes over the person's own Chrome through the Playwright Extension:
+the person picks in the extension which tabs it may use, and `--background` keeps it from
+taking the focus while the person works.
+
+1. Once, the person installs the Playwright Extension in Chrome (see the Playwright MCP
+   documentation linked from its Capabilities entry).
+2. Turn the Playwright entry to its `extension` preset (the Capabilities catalog entry
+   `playwright`, preset `extension`: `PLAYWRIGHT_MCP_EXTENSION`, `PLAYWRIGHT_MCP_BACKGROUND`,
+   `PLAYWRIGHT_MCP_BROWSER=chrome`), with the session's own caller key:
+
+   ```bash
+   curl -s -X PATCH "http://127.0.0.1:18321/api/mcp/catalog/playwright" \
+     -H "X-Swarm-Caller-Key: $SWARM_CALLER_KEY" -H "Content-Type: application/json" \
+     -d '{"enabled": true, "env": {"PLAYWRIGHT_MCP_EXTENSION": "true", "PLAYWRIGHT_MCP_BACKGROUND": "true", "PLAYWRIGHT_MCP_BROWSER": "chrome"}}'
+   ```
+
+   The next session loads it (or enable it for this session if the session offers that).
+3. Use the Playwright MCP tools (`browser_navigate`, `browser_snapshot`, `browser_click`,
+   …) on the tabs the person shared. Sending, posting, buying or deleting on a site is the
+   person's to approve, like any action that leaves this machine.
+
+### Fresh-browser mode (this skill's scripts)
+
+Everything below this section: `browser-agent.mjs` starts its own browser with an empty
+profile. It works on this machine and on a Hive.
+
+Not a web page but a Mac app (Notes, Mail, Slack's desktop app)? That is
+`s_computer-use`, not this skill.
+
+---
+
 ## Perception model
 
-This skill uses **Playwright's library-native accessibility tree** (`ariaSnapshot()`)
-for perception — the same a11y-tree approach a screen reader (and Playwright MCP) uses,
-but WITHOUT any MCP server. `ariaSnapshot` is a public Playwright API; there is no need
-to mount `@playwright/mcp` (its ref-bearing snapshot is an MCP-server wrapper the
-library does not require). This skill is self-contained: it owns tab management,
+In fresh-browser mode this skill uses **Playwright's library-native accessibility tree**
+(`ariaSnapshot()`) for perception — the same a11y-tree approach a screen reader (and
+Playwright MCP) uses, but WITHOUT any MCP server. `ariaSnapshot` is a public Playwright API; there is no need
+to mount `@playwright/mcp` for it (its ref-bearing snapshot is an MCP-server wrapper the
+library does not require; the MCP is needed only for logged-in mode, above). This skill is self-contained: it owns tab management,
 persistent CDP sessions, `extract`/`eval`, and screenshots — capabilities the MCP does
 not provide — on top of the same stable, token-efficient a11y perception.
 

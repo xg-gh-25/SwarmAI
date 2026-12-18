@@ -316,6 +316,9 @@ datas += [('core/feature_map/runtime_lock', 'core/feature_map/runtime_lock')]
 # The media tools' pins and the manifest of SwarmAI's published ffmpeg builds (core/media_tools.py reads
 # both beside itself; without them every platform installs its publisher build)
 datas += [('core/media_tools_data', 'core/media_tools_data')]
+# Computer use's denylist and send rules (core/computer_use/guards.py reads both beside itself;
+# without them every computer-use action is refused)
+datas += [('core/computer_use/data', 'core/computer_use/data')]
 # App Platform Phase A: canonical built-in manifests are provenance inputs; runtime
 # consumes only the generated immutable index (no manifest scan on request paths).
 datas += [('apps', 'apps')]

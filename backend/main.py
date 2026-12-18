@@ -2168,6 +2168,10 @@ app.include_router(ship_push_router, tags=["ship"])  # prefix /api/ship set in r
 # Human settings: the standing decisions only the person makes, in one read
 from routers.human_settings import router as human_settings_router  # noqa: E402
 app.include_router(human_settings_router, tags=["human-settings"])  # prefix set in router
+# Computer use (design 2026-12-18-computer-use): /api/computer — the person's Stop, the
+# install from Capabilities, the status
+from routers.computer import router as computer_router  # noqa: E402
+app.include_router(computer_router, tags=["computer"])  # prefix /api/computer set in router
 
 # Register development-only router when DEBUG=true
 if settings.debug:

@@ -17,6 +17,11 @@
   `CORS_ORIGINS`: remove that line from your `.env`.
 - `POST /api/tasks` no longer accepts `type: "script"` (a shell command), and
   `GET /api/tasks/{id}/logs` is gone. Scheduled jobs of type `script` are not affected.
+- The `s_peekaboo` skill is gone. Mac app automation is now **Computer use** (Capabilities,
+  macOS only): the `swarm_computer` tools and the `s_computer-use` skill, with a pinned
+  peekaboo SwarmAI installs itself. From Bash, peekaboo may only read (`see`, `image`,
+  `list`, `permissions`, `capture`); its input commands, and System Events keystroke /
+  click scripts, are refused.
 
 ## [2.1.0] - 2026-09-07
 

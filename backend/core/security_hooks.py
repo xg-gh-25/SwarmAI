@@ -3886,6 +3886,195 @@ def _rm_fallback_reason(command: str, cwd: str, _depth: int = 0) -> "str | None"
             "written out, so SwarmAI checks the real target when it runs.")
 
 
+#: synthesized input from a script: AppleScript / JXA System Events keystrokes and clicks,
+#: Quartz CGEvent posting (python, swift)
+_SYNTH_INPUT_RE = re.compile(
+    r"system\s+events.{0,400}?(?<![\w-])(?:keystroke|key\s+code|click)(?![\w-])"
+    r"|\bCGEventPost\w*\b|\bCGEventCreate(?:Keyboard|Mouse)Event\b", re.IGNORECASE | re.DOTALL)
+
+
+#: a command substitution that names peekaboo used as a program, and the rest of its
+#: simple command (`$(command -v peekaboo) --json click`, `` `which peekaboo` type ``)
+_PEEKABOO_SUBST_RE = re.compile(
+    r"(?:\$\([^()]*peekaboo[^()]*\)|`[^`]*peekaboo[^`]*`)[\"']?([^;&|\n]*)", re.IGNORECASE)
+
+
+def _peekaboo_subst_inputs(command: str) -> bool:
+    """A substitution that names peekaboo, run as the program with an input subcommand
+    (``commands.input_subcommand``: leading options skipped; line continuations joined)."""
+    from core.computer_use.commands import input_subcommand
+    from core.shell_segments import join_continuations
+    for m in _PEEKABOO_SUBST_RE.finditer(join_continuations(command)):
+        try:
+            words = shlex.split(m.group(1))
+        except ValueError:
+            words = m.group(1).split()
+        if input_subcommand(words) is not None:
+            return True
+    return False
+
+
+def _runs_peekaboo(program: str, cwd: str = "") -> bool:
+    """*program* is peekaboo: by its name, or a path whose target (a link made earlier,
+    any name) is a peekaboo binary. A relative path is resolved against the Bash call's
+    *cwd*; with none known only an absolute or ``~`` path is followed."""
+    from core.computer_use.commands import is_peekaboo
+    if is_peekaboo(program):
+        return True
+    if "/" not in program:
+        return False
+    path = os.path.expanduser(program)
+    if not os.path.isabs(path):
+        if not cwd:
+            return False
+        path = os.path.join(cwd, path)
+    try:
+        return is_peekaboo(os.path.realpath(path))
+    except (OSError, ValueError):
+        return False
+
+
+_FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
+
+
+def _find_exec_programs(prog: list[str]) -> list[list[str]]:
+    """The commands ``find … -exec|-execdir|-ok|-okdir CMD … ;`` runs."""
+    if not prog or os.path.basename(prog[0]) != "find":
+        return []
+    out: list[list[str]] = []
+    i = 0
+    while i < len(prog):
+        if prog[i] in _FIND_EXEC:
+            j = i + 1
+            while j < len(prog) and prog[j] not in (";", "\\;", "+"):
+                j += 1
+            out.append(prog[i + 1:j])
+            i = j
+        i += 1
+    return out
+
+
+def _merge_find_continuations(segments: "list[list[str]]",
+                              seps: "list[str]") -> "tuple[list[list[str]], list[str]]":
+    """The segmenter splits ``find . -exec a \\; -exec b \\;`` at the escaped ``;``: a
+    segment that starts with an ``-exec`` option goes back onto the ``find`` before it."""
+    out: list[list[str]] = []
+    out_seps: list[str] = []
+    for seg, sep in zip(segments, seps):
+        if out and seg and seg[0] in _FIND_EXEC and ";" in sep \
+                and os.path.basename((_command_words(_unwrap_program(list(out[-1]))) or [""])[0]) == "find":
+            out[-1] = [*out[-1], ";", *seg]
+            continue
+        out.append(list(seg))
+        out_seps.append(sep)
+    return out, out_seps
+
+
+def _osascript_segment_inputs(seg: list[str]) -> bool:
+    """One simple command runs ``osascript`` with a script (``-e``) that makes System
+    Events type or click."""
+    prog = _command_words(_unwrap_program(list(seg)))
+    return (bool(prog) and os.path.basename(prog[0]) == "osascript"
+            and bool(_SYNTH_INPUT_RE.search(" ".join(prog[1:]))))
+
+
+def _osascript_reads_input(segments: "list[list[str]]", seps: "list[str]", i: int,
+                           raw: str) -> bool:
+    """Segment *i* runs ``osascript`` and the script it reads makes System Events type or
+    click: its ``-e`` arguments, what the segment before pipes into it, a heredoc of the
+    command, or a file it names that this command writes after spelling such a script."""
+    prog = _command_words(_unwrap_program(list(segments[i])))
+    if not prog or os.path.basename(prog[0]) != "osascript":
+        return False
+    if _osascript_segment_inputs(segments[i]):
+        return True
+    sep = seps[i] if i < len(seps) else ""
+    if i > 0 and "|" in sep and "||" not in sep \
+            and _SYNTH_INPUT_RE.search(" ".join(segments[i - 1])):
+        return True
+    if any(_SYNTH_INPUT_RE.search(b) for b in _stdin_bodies(raw)):
+        return True
+    for operand in (w for w in prog[1:] if not w.startswith("-")):
+        m = re.search(rf"(?:>>?|\btee\s+(?:-a\s+)?)\s*['\"]?{re.escape(operand)}", raw)
+        if m and _SYNTH_INPUT_RE.search(raw[:m.start()]):
+            return True
+    return False
+
+
+def _peekaboo_body_re() -> "re.Pattern[str]":
+    from core.computer_use.commands import INPUT
+    words = "|".join(sorted((re.escape(w) for w in INPUT), key=len, reverse=True))
+    return re.compile(rf"peekaboo[^\n]{{0,80}}?(?<![\w-])(?:{words})(?![\w-])", re.IGNORECASE)
+
+
+def _peekaboo_segment_inputs(seg: list[str], cwd: str = "") -> bool:
+    """One simple command runs peekaboo with a subcommand that sends input
+    (core/computer_use/commands: any but the read-only ones), under any path spelling,
+    through a link to it, or behind any wrapper (``env``, ``sudo``, ``timeout``, ``xargs`` …)."""
+    from core.computer_use.commands import input_subcommand
+    prog = _command_words(_unwrap_program(list(seg)))
+    return bool(prog) and _runs_peekaboo(prog[0], cwd) and input_subcommand(prog[1:]) is not None
+
+
+def _ui_input(command: str, raw: str = "", cwd: str = "", _depth: int = 0) -> bool:
+    """*command* sends keys or clicks to the person's apps outside the ``swarm_computer``
+    tools (design 2026-12-18-computer-use §3.2): peekaboo with an input subcommand, or a
+    script that makes System Events type or click or posts Quartz events. Judged on the
+    parsed command: each simple command (variables the command itself fixes resolved, a
+    path resolved through its links against the call's *cwd*), each command ``find -exec``
+    runs (judged like a whole command line), the ``sh -c`` / ``eval`` strings and the
+    heredoc bodies a shell or interpreter runs (``_judge_with_bodies``), and what
+    ``osascript`` reads (``_osascript_reads_input``; *raw*: the command before its data
+    heredocs were blanked). A helper against the mistake the design names (keys landing
+    in the app that has the focus), not a boundary: a name built from fragments, or a link
+    made by the same command, passes."""
+    raw = raw or command
+    low = command.lower()
+    peek = "peekaboo" in low
+    synth = bool(_SYNTH_INPUT_RE.search(raw))
+    seps: list[str] = []
+    segments, seps = _merge_find_continuations(_gate_shell_segments(command, seps) or [], seps)
+    progs = [_command_words(_unwrap_program(list(seg))) for seg in segments]
+    # what find -exec runs is a command line of its own
+    if _depth < 2:
+        for prog in progs:
+            for inner in _find_exec_programs(prog):
+                if inner:
+                    line = shlex.join(inner)
+                    if _ui_input(line, line, cwd, _depth + 1):
+                        return True
+    if not peek and not synth:
+        # a link to peekaboo under another name (made by an earlier command)
+        return any(bool(p) and "/" in p[0] and _peekaboo_segment_inputs(seg, cwd)
+                   for seg, p in zip(segments, progs))
+    known_at = _known_vars(command)
+    from core.computer_use.commands import input_subcommand
+    for i, seg in enumerate(segments):
+        resolved = _subst_seg(seg, known_at[i] if i < len(known_at) else {})
+        if _peekaboo_segment_inputs(resolved, cwd) or (synth and _osascript_reads_input(
+                [*segments[:i], resolved, *segments[i + 1:]], seps, i, raw)):
+            return True
+        # a program named by a variable or a command substitution, in a command that names
+        # peekaboo (`P=peekaboo; $P type …`, `$(command -v peekaboo) click`): judged as
+        # peekaboo (fail closed: neither is resolved)
+        prog = _command_words(_unwrap_program(list(resolved)))
+        if peek and prog and prog[0].startswith("$") and input_subcommand(prog[1:]) is not None:
+            return True
+    if peek and _peekaboo_subst_inputs(raw):
+        return True
+    sig = _peekaboo_body_re()
+
+    def seg_inputs(seg: list[str]) -> bool:
+        return _peekaboo_segment_inputs(seg, cwd) or _osascript_segment_inputs(seg)
+
+    def body_runs(kind: str, body: str) -> bool:   # code an interpreter runs (python -c too)
+        hit = bool(sig.search(body)) or bool(_SYNTH_INPUT_RE.search(body))
+        return hit and (kind != "python" or _code_can_execute(body) or "CGEvent" in body)
+    either = re.compile(f"(?:{sig.pattern})|(?:{_SYNTH_INPUT_RE.pattern})",
+                        re.IGNORECASE | re.DOTALL)
+    return _judge_with_bodies(command, seg_inputs, either, 0, body_runs)
+
+
 def _deny_result(reason: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                    "permissionDecision": "deny",
@@ -4072,6 +4261,20 @@ def create_dangerous_command_gate(
                       "read it.")
             _log_prompt({"rule": "person_only_store", "match": store}, "deny", input_data,
                         session_key, reason, source="gate", decided_by="gate",
+                        prompted=False)
+            return _deny_result(reason)
+        # peekaboo (or a System Events / Quartz script) sends keys and clicks to whatever app
+        # has the keyboard focus: from Bash peekaboo may only read (see, image, list,
+        # permissions, capture). Input goes through the swarm_computer tools, whose checks
+        # keep it inside the target app.
+        if _ui_input(text, command, cwd):
+            reason = ("Not run: this command sends keys or clicks to the Mac's apps (peekaboo "
+                      "input, or a System Events / Quartz event script), which land in whatever "
+                      "app has the keyboard focus. Use the swarm_computer tools (observe, act, "
+                      "type, press) instead; from Bash peekaboo may only read: see, image, "
+                      "list, permissions, capture. [rule: peekaboo_input]")
+            _log_prompt({"rule": "peekaboo_input", "match": _excerpt(text)}, "deny",
+                        input_data, session_key, reason, source="gate", decided_by="gate",
                         prompted=False)
             return _deny_result(reason)
         hit = _danger_match(text, patterns, cwd)
@@ -4428,6 +4631,18 @@ def create_external_approval_gate(
         tool_input_data = input_data.get("tool_input", {})
         # the card in plain words: what it does, to which target, can it be undone
         reason = _external_card(tool_name, verdict)
+        from core import computer_use
+        if tool_name == computer_use.ACT_CONFIRMED_TOOL:
+            # the element as the last observe recorded it, never as the agent describes it;
+            # a call that would be refused anyway is denied without asking the person
+            refused, card = computer_use.confirmation(actual_session_id, tool_input_data,
+                                                      tool_use_id)
+            if refused:
+                _log_prompt(rule, "deny", input_data, actual_session_id, refused,
+                            gate="external_approval_gate", source="gate", decided_by="gate",
+                            prompted=False)
+                return _deny_result(refused)
+            reason = card or reason
         # "approve and remember" only for a tool nothing declares, and not where the pin
         # reserves external messages (a remembered answer would not be used there), and
         # only for a server this session knows (the answer is kept with its fingerprint).
@@ -4487,6 +4702,9 @@ def create_external_approval_gate(
                     source=_answer_source(decision, decided_by), decided_by=decided_by,
                     prompted=True)
 
+        if tool_name == computer_use.ACT_CONFIRMED_TOOL:
+            # the element the card named may be acted on once only when approved
+            computer_use.decided(actual_session_id, tool_use_id, decision == "approve")
         if decision == "approve":
             if decided_by == "person":
                 _count_required_approval_soon(actual_session_id)

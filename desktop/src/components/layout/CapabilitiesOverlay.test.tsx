@@ -58,12 +58,17 @@ vi.mock('../../generated/appBindings', () => ({
   BUILTIN_APP_SURFACE_IMPORTS: {},
 }));
 const listAllMcp = vi.fn(() => Promise.resolve([]));
+const updateCatalogEntry = vi.fn((..._a: unknown[]) => Promise.resolve({}));
 vi.mock('../../services/mcpConfig', () => ({
   mcpConfigService: {
     listAll: () => listAllMcp(),
-    updateCatalogEntry: vi.fn(),
+    updateCatalogEntry: (...a: unknown[]) => updateCatalogEntry(...a),
     updateDevEntry: vi.fn(),
   },
+}));
+const installComputerUse = vi.fn(() => Promise.resolve({ installed: true, version: '1', opened: [] }));
+vi.mock('../../services/computerUse', () => ({
+  computerUseService: { install: () => installComputerUse() },
 }));
 vi.mock('../../services/api', () => ({
   classifyLoadError: (_e: unknown, ctx: string) => `${ctx} failed`,
@@ -500,6 +505,68 @@ describe('CapabilitiesContent — Connections registry honesty (run_3989a574)', 
     // marker icons render (faint, but present)
     expect(screen.getByTestId('cap-conn-tier-always-mcp').textContent).toBe('bolt');
     expect(screen.getByTestId('cap-conn-tier-ondemand-mcp').textContent).toBe('bedtime');
+  });
+});
+
+// Platforms and installs (design 2026-12-18-computer-use §3.6): an entry whose `platforms`
+// leave out this system says so and offers no switch; Computer use installs before it is on.
+describe('CapabilitiesContent — Connections platforms and install', () => {
+  const entry = (partial: Partial<import('../../services/mcpConfig').ConfigEntry> & { id: string }) => ({
+    name: partial.id,
+    description: 'a tool',
+    connectionType: 'builtin' as const,
+    config: {},
+    enabled: false,
+    tier: 'always' as const,
+    layer: 'catalog' as const,
+    ...partial,
+  });
+
+  afterEach(() => {
+    cleanup();
+    listAllMcp.mockReset();
+    listAllMcp.mockReturnValue(Promise.resolve([]));
+    updateCatalogEntry.mockClear();
+    installComputerUse.mockReset();
+    installComputerUse.mockResolvedValue({ installed: true, version: '1', opened: [] });
+  });
+
+  async function open(mcps: unknown[]) {
+    listSkills.mockResolvedValue([]);
+    getHealth.mockResolvedValue({} as SkillHealthMap);
+    listAllMcp.mockReturnValue(Promise.resolve(mcps));
+    renderSkills();
+    await waitFor(() => expect(screen.getByTestId('cap-view-connections')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('cap-view-connections'));
+    await waitFor(() => expect(screen.getByTestId('cap-connections-view')).toBeTruthy());
+  }
+
+  it('an entry not available on this system says so and has no switch', async () => {
+    await open([entry({ id: 'computer-use', available: false, platforms: ['macos'], install: 'computer_use' })]);
+    expect(screen.getByTestId('cap-unavailable-computer-use').textContent).toBe('Not available on your system');
+    expect(screen.queryByTestId('cap-toggle-computer-use')).toBeNull();
+  });
+
+  it('an unavailable entry stored as enabled is not shown as enabled', async () => {
+    await open([entry({ id: 'computer-use', enabled: true, available: false })]);
+    expect(screen.queryByTestId('cap-conn-enabled')).toBeNull();
+    expect(screen.getByTestId('cap-conn-dot-computer-use').getAttribute('data-status')).toBe('off');
+  });
+
+  it('turning Computer use on installs it first, then enables it', async () => {
+    await open([entry({ id: 'computer-use', install: 'computer_use' })]);
+    fireEvent.click(screen.getByTestId('cap-toggle-computer-use'));
+    await waitFor(() => expect(updateCatalogEntry).toHaveBeenCalledWith('computer-use', { enabled: true }));
+    expect(installComputerUse).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed install leaves it off and says why', async () => {
+    installComputerUse.mockRejectedValue({ response: { data: { detail: 'no network' } } });
+    await open([entry({ id: 'computer-use', install: 'computer_use' })]);
+    fireEvent.click(screen.getByTestId('cap-toggle-computer-use'));
+    await waitFor(() => expect(screen.getByTestId('cap-install-error-computer-use')).toBeTruthy());
+    expect(screen.getByTestId('cap-install-error-computer-use').textContent).toContain('no network');
+    expect(updateCatalogEntry).not.toHaveBeenCalled();
   });
 });
 

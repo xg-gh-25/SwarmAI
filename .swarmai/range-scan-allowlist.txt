@@ -249,3 +249,4 @@ e1ebc21211ec2d0b  # c9ca99a3b backend/core/credential_patterns.py: a comment's e
 7c67a3d669a8665e  # c9ca99a3b backend/tests/test_memory_guard.py: the second made-up password of the same redaction test, no secret
 d26e904529edc332  # 79053b9a1 backend/core/credential_patterns.py: a comment's example of a key and value that are the same word, no secret
 61a012f80d038641  # 79053b9a1 commit message: the same same-word key and value example in the fix's description, no secret
+4bd53d62a3b981bf  # d6b682a5d backend/tests/test_computer_use.py:45: the app name 1Password in a bundle-id table of a test, no secret

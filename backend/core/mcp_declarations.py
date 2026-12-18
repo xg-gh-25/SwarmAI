@@ -36,7 +36,10 @@ command that names one as a path, ``names_person_only_store``):
   person chose "approve and remember" on the card of a tool nothing declares;
 - ``mcp_tool_annotations.json`` — the annotations the backend last read from each server
   (``session_unit`` passes every MCP status it gets): what the hook reads, so the hook
-  never starts a process or asks the CLI.
+  never starts a process or asks the CLI;
+- ``computer_use_switch.json`` — the person's switch for Computer use (``core.computer_use``):
+  written by the person's enable of its entry (``routers/mcp.py``), removed when the entry
+  is turned off.
 
 An annotation from a server that does not run on this machine as a local process (an
 http / sse server, or a stdio command handed a URL anywhere in its arguments or
@@ -79,6 +82,16 @@ PRODUCT_DECLARATIONS: dict[str, dict[str, str]] = {
         "ui_action": "write_local",       # opens or folds a panel, shows a workspace file
         "sense_attention": "read",        # reads the Need You queue
     },
+    # in-process (core/computer_use/server.build_server): operates the person's Mac apps,
+    # every action through core/computer_use/guards
+    "swarm_computer": {
+        "observe": "read",                # a window's screenshot and element table
+        "act": "write_local",             # press / focus / set a value in a local app
+        "type": "write_local",            # writes text into a local app's element
+        "press": "write_local",           # key chords in a local app
+        "stop": "write_local",            # gives the foreground back
+        "act_confirmed": "external",      # sends, deletes, pays or signs in: the person approves
+    },
     # mcp_servers/channel_file_sender.py, started for a channel session
     "channel-tools": {
         "send_file": "external",          # sends a workspace file into the channel
@@ -96,6 +109,7 @@ def _kind(config: Any) -> Optional[str]:
 #: how to recognise the config of each product server (``PRODUCT_DECLARATIONS``)
 _PRODUCT_SERVERS = {
     "swarm_ui": lambda cfg: _kind(cfg) == "sdk",
+    "swarm_computer": lambda cfg: _kind(cfg) == "sdk",
     "channel-tools": lambda cfg: _kind(cfg) == "stdio" and any(
         isinstance(a, str) and a.replace("\\", "/").endswith("mcp_servers/channel_file_sender.py")
         for a in (cfg.get("args") or [])),
@@ -109,7 +123,7 @@ TOOLKIT_FILE = "mcp-declarations.json"
 IDENTITY_KEY = "mcp_server_identity"
 
 PERSON_ONLY_FILES = ("tool_risk_overrides.json", "mcp_tool_answers.json",
-                     "mcp_tool_annotations.json")
+                     "mcp_tool_annotations.json", "computer_use_switch.json")
 
 _NAME_RE = re.compile(r"[^a-zA-Z0-9_-]")
 
@@ -144,9 +158,11 @@ def answers_path() -> Path:
 
 
 def person_only_paths() -> list[Path]:
-    """The three stores no agent may write (module doc)."""
+    """The stores no agent may write (module doc), and the person's Computer use switch
+    (``core.computer_use.switch_path``: written only by the person's enable of the entry,
+    ``routers/mcp.update_catalog_entry``)."""
     from core.tool_risk import overrides_path
-    return [overrides_path(), answers_path(), annotations_path()]
+    return [overrides_path(), answers_path(), annotations_path(), _data_dir() / PERSON_ONLY_FILES[3]]
 
 
 def person_only_rules() -> list[str]:

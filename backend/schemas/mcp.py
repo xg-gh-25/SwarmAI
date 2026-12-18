@@ -38,7 +38,8 @@ class ConfigEntryResponse(BaseModel):
     id: str
     name: str
     description: str | None = None
-    connection_type: Literal["stdio", "sse", "http"]
+    # builtin: a capability SwarmAI runs in-process (computer use); nothing is launched
+    connection_type: Literal["stdio", "sse", "http", "builtin"]
     config: dict[str, Any]
     enabled: bool
     # Load timing (orthogonal to `enabled`): always=loaded at session spawn /
@@ -53,3 +54,10 @@ class ConfigEntryResponse(BaseModel):
     required_env: list[dict] | None = None
     optional_env: list[dict] | None = None
     presets: dict | None = None
+    # The platforms the entry runs on (macos / linux / windows; absent: all), and whether
+    # this backend's platform is one of them: an unavailable entry shows "not available
+    # on your system" and cannot be turned on.
+    platforms: list[str] | None = None
+    available: bool = True
+    # What turning the entry on installs first (e.g. "computer_use": POST /api/computer/install)
+    install: str | None = None

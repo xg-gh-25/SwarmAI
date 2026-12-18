@@ -16,7 +16,8 @@ Key public symbols:
   workspace.
 - ``read_layer``                — Read and parse a single layer file.
 - ``merge_layers``              — Merge two layers; dev overrides catalog by
-  ``id``, filters out ``enabled=False``.
+  ``id``, filters out ``enabled=False`` and entries whose ``platforms`` leave
+  out this platform (``platform_supported``).
 - ``add_mcp_server_to_dict``    — Add a single MCP entry with dedup
   (moved from ``mcp_config_builder.py``, unchanged logic).
 - ``inject_channel_mcp``        — Add channel-specific MCP server
@@ -32,6 +33,7 @@ All functions are synchronous — only file I/O, no DB access.
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -111,17 +113,44 @@ def read_layer(path: Path, default_enabled: bool) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
+#: the names a catalog entry's ``platforms`` list uses, by ``sys.platform``
+PLATFORM_NAMES = {"darwin": "macos", "linux": "linux", "win32": "windows"}
+
+
+def current_platform() -> str:
+    """This backend's platform as ``platforms`` lists name it: macos, linux or windows."""
+    return PLATFORM_NAMES.get(sys.platform, sys.platform)
+
+
+def platform_supported(entry: dict, platform: Optional[str] = None) -> bool:
+    """Whether *entry* runs on *platform* (default: this backend's). An entry without a
+    ``platforms`` list runs everywhere; one with a list runs only on the platforms it names;
+    a ``platforms`` that is not a list of names runs nowhere (fail closed)."""
+    plats = entry.get("platforms")
+    if plats is None:
+        return True
+    if not isinstance(plats, list):
+        return False
+    return (platform or current_platform()) in {str(p).strip().lower() for p in plats}
+
+
 def merge_layers(
     catalog_entries: list[dict],
     dev_entries: list[dict],
+    *,
+    include_disabled: bool = False,
 ) -> list[dict]:
     """Merge two layers.  Dev entries override catalog entries by ``id``.
 
     1. Build an ordered dict from catalog entries keyed by ``id``.
     2. Overlay dev entries — same ``id`` replaces the catalog entry.
-    3. Filter out any entry where ``enabled`` is explicitly ``False``.
+    3. Filter out any entry where ``enabled`` is explicitly ``False``, and any entry
+       whose ``platforms`` leave out this backend's platform (``platform_supported``):
+       it is never on here, whatever its ``enabled`` says.
 
-    Returns the final list of enabled Config_Entry dicts.
+    Returns the final list of enabled Config_Entry dicts. ``include_disabled``: every
+    entry, filtered by nothing (the Capabilities list shows the off and the unavailable
+    ones too).
     """
     merged: dict[str, dict] = {}
 
@@ -135,9 +164,11 @@ def merge_layers(
         if entry_id:
             merged[entry_id] = entry
 
+    if include_disabled:
+        return list(merged.values())
     return [
         entry for entry in merged.values()
-        if entry.get("enabled") is not False
+        if entry.get("enabled") is not False and platform_supported(entry)
     ]
 
 
@@ -312,6 +343,8 @@ def add_mcp_server_to_dict(
     """
     connection_type = mcp_config.get("connection_type", "stdio")
     config = mcp_config.get("config", {})
+    if connection_type == "builtin":
+        return  # SwarmAI runs it in-process (e.g. computer use): nothing to launch
 
     server_name = mcp_config.get("name", mcp_config.get("id", "unknown"))
     base_name = server_name

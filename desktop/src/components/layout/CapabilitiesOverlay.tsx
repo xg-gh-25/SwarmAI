@@ -24,7 +24,9 @@
  *                   out of scope BY DESIGN (per-session runtime state, not this global
  *                   registry's job — run_3989a574). Raw connectionType/config JSON lives
  *                   in Settings' advanced path; this view answers "is this tool enabled,
- *                   and when does a session load it?".
+ *                   and when does a session load it?". An entry whose `platforms` leave
+ *                   out this system shows "not available on your system" and no switch;
+ *                   an entry with an `install` (Computer use) installs before it turns on.
  *
  * SCANNABLE SIGNALS (run_a85e6641): each skill row carries a HEALTH dot (the one standout —
  * green healthy / red low_success / amber stale / grey never_used) and a FAINT tier marker (bolt always /
@@ -56,6 +58,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { overlayQuery, invalidateOverlay } from './overlayQueries';
 import { OverlayError } from './OverlayState';
 import { mcpConfigService, type ConfigEntry } from '../../services/mcpConfig';
+import { computerUseService } from '../../services/computerUse';
 import { classifyLoadError } from '../../services/api';
 import type { Skill, SkillHealthMap, SkillHealthStatus, ExpertsByDomain } from '../../types';
 import type { AppCatalogEntry } from '../../services/apps';
@@ -336,11 +339,36 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
   // enabledMcps = registry-enabled (a session CAN load it), NOT "connected now" — this
   // panel is a config registry, not a liveness view (run_3989a574). offMcps = disabled
   // catalog entries the user can flip on.
-  const enabledMcps = useMemo(() => mcps.filter((m) => m.enabled), [mcps]);
-  const offMcps = useMemo(() => mcps.filter((m) => !m.enabled && m.layer === 'catalog'), [mcps]);
+  // An entry not available on this system (its `platforms` leave it out) is never shown
+  // as enabled, whatever its stored flag says: no session here can load it.
+  const enabledMcps = useMemo(() => mcps.filter((m) => m.enabled && m.available !== false), [mcps]);
+  const offMcps = useMemo(
+    () => mcps.filter((m) => (!m.enabled || m.available === false) && m.layer === 'catalog'),
+    [mcps],
+  );
+  // Entries whose install runs right now, and the last install failure per entry.
+  const [installing, setInstalling] = useState<Record<string, boolean>>({});
+  const [installError, setInstallError] = useState<Record<string, string>>({});
 
   const toggleMcp = useCallback(async (m: ConfigEntry) => {
+    if (m.available === false) return; // not on this system: there is nothing to turn on
     const target = !m.enabled;
+    if (target && m.install === 'computer_use') {
+      // Turning computer use on installs it first (the pinned peekaboo; the backend then
+      // opens the Screen Recording and Accessibility panes); it is enabled only once that
+      // worked, so the switch never says "on" for something that cannot run.
+      setInstalling((p) => ({ ...p, [m.id]: true }));
+      setInstallError((p) => { const n = { ...p }; delete n[m.id]; return n; });
+      try {
+        await computerUseService.install();
+      } catch (e) {
+        const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+        setInstallError((p) => ({ ...p, [m.id]: typeof detail === 'string' ? detail : String((e as Error)?.message ?? e) }));
+        setInstalling((p) => ({ ...p, [m.id]: false }));
+        return;
+      }
+      setInstalling((p) => ({ ...p, [m.id]: false }));
+    }
     // Optimistic flip.
     setMcps((prev) => prev.map((x) => (x.id === m.id ? { ...x, enabled: target } : x)));
     try {
@@ -607,8 +635,8 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
 
         {!error && view === 'connections' && (
           <div data-testid="cap-connections-view">
-            <ConnGroup title={t('ui.CapabilitiesOverlay.connEnabled')} tag={t('ui.CapabilitiesOverlay.connAvailable', { count: enabledMcps.length })} entries={enabledMcps} onToggle={toggleMcp} statusLabel="ENABLED" statusText={t('ui.CapabilitiesOverlay.statusEnabled')} statusClass="text-[var(--color-primary)]" />
-            <ConnGroup title={t('ui.CapabilitiesOverlay.connOff')} tag={`${offMcps.length}`} entries={offMcps} onToggle={toggleMcp} statusLabel="OFF" statusText={t('ui.CapabilitiesOverlay.statusOff')} statusClass="text-[var(--color-text-muted)]" />
+            <ConnGroup title={t('ui.CapabilitiesOverlay.connEnabled')} tag={t('ui.CapabilitiesOverlay.connAvailable', { count: enabledMcps.length })} entries={enabledMcps} onToggle={toggleMcp} statusLabel="ENABLED" statusText={t('ui.CapabilitiesOverlay.statusEnabled')} statusClass="text-[var(--color-primary)]" installing={installing} installError={installError} />
+            <ConnGroup title={t('ui.CapabilitiesOverlay.connOff')} tag={`${offMcps.length}`} entries={offMcps} onToggle={toggleMcp} statusLabel="OFF" statusText={t('ui.CapabilitiesOverlay.statusOff')} statusClass="text-[var(--color-text-muted)]" installing={installing} installError={installError} />
             {!loading && enabledMcps.length === 0 && offMcps.length === 0 && (
               <div className="text-body text-[var(--color-text-faint)] py-8 text-center">{t('ui.CapabilitiesOverlay.noConnections')}</div>
             )}
@@ -678,7 +706,7 @@ export function CapabilitiesContent({ onDispatch, close }: CapabilitiesContentPr
 }
 
 function ConnGroup({
-  title, tag, entries, onToggle, statusLabel, statusText, statusClass,
+  title, tag, entries, onToggle, statusLabel, statusText, statusClass, installing = {}, installError = {},
 }: {
   title: string;
   tag: string;
@@ -689,6 +717,10 @@ function ConnGroup({
   /** The status word shown to the user. */
   statusText: string;
   statusClass: string;
+  /** Entries whose install (turning them on) is running. */
+  installing?: Record<string, boolean>;
+  /** The last install failure per entry. */
+  installError?: Record<string, string>;
 }) {
   const { t } = useTranslation();
   if (entries.length === 0) return null; // never render an empty group
@@ -706,10 +738,10 @@ function ConnGroup({
               fabricated (R30#4); liveness is out of scope by design (XG, run_3989a574). */}
           <span
             data-testid={`cap-conn-dot-${m.id}`}
-            data-status={m.enabled ? 'enabled' : 'off'}
-            aria-label={m.enabled ? t('ui.CapabilitiesOverlay.dotEnabled') : t('ui.CapabilitiesOverlay.dotOff')}
+            data-status={m.enabled && m.available !== false ? 'enabled' : 'off'}
+            aria-label={m.enabled && m.available !== false ? t('ui.CapabilitiesOverlay.dotEnabled') : t('ui.CapabilitiesOverlay.dotOff')}
             className="inline-block w-2 h-2 rounded-full shrink-0"
-            style={{ background: m.enabled ? 'var(--color-success, #4ade80)' : 'var(--color-border-strong)' }}
+            style={{ background: m.enabled && m.available !== false ? 'var(--color-success, #4ade80)' : 'var(--color-border-strong)' }}
           />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -727,8 +759,24 @@ function ConnGroup({
               </span>
             </div>
             {m.description && <div className="text-small text-[var(--color-text-faint)] truncate">{m.description}</div>}
+            {installError[m.id] && (
+              <div data-testid={`cap-install-error-${m.id}`} className="text-small text-[var(--color-danger,#f87171)] truncate">
+                {t('ui.CapabilitiesOverlay.installFailed', { reason: installError[m.id] })}
+              </div>
+            )}
           </div>
           <div className="flex-1" />
+          {m.available === false ? (
+            // Not on this system: say so plainly, and offer no switch to turn it on.
+            <span data-testid={`cap-unavailable-${m.id}`} className="text-meta text-[var(--color-text-muted)]">
+              {t('ui.CapabilitiesOverlay.notAvailable')}
+            </span>
+          ) : installing[m.id] ? (
+            <span data-testid={`cap-installing-${m.id}`} className="text-meta text-[var(--color-text-muted)]">
+              {t('ui.CapabilitiesOverlay.installing')}
+            </span>
+          ) : (
+          <>
           <span className={`text-meta tabular-nums ${statusClass}`}>{statusText}</span>
           <button
             data-testid={`cap-toggle-${m.id}`}
@@ -743,6 +791,8 @@ function ConnGroup({
           >
             <span className={'absolute top-0.5 w-4 h-4 rounded-full bg-[var(--color-on-accent)] transition-all ' + (m.enabled ? 'left-[18px]' : 'left-0.5')} />
           </button>
+          </>
+          )}
         </div>
       ))}
     </div>

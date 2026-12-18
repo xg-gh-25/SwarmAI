@@ -19,7 +19,7 @@ SKILL_CATEGORIES: dict[str, list[str]] = {
     "Development": ["qa", "skill-builder", "estimate-tokens"],
     "Research": ["deep-research", "github-research", "tavily-search"],
     "Writing": ["narrative-writing", "humanize", "pptx", "docx", "xlsx", "pdf"],
-    "Automation": ["autonomous-pipeline", "browser-agent", "peekaboo", "job-manager"],
+    "Automation": ["autonomous-pipeline", "browser-agent", "computer-use", "job-manager"],
     "Workspace": ["project-manager"],
     "Ops": ["radar-todo", "system-health", "health-check", "chat-brain-check", "evaluate"],
     "Content": ["weather"],

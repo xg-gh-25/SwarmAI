@@ -377,9 +377,9 @@ Not in the counts: 3 items that need the person's call (§ 5), 9 cross-area find
 - **risk:** low.
 
 ### D2-03 · `platform: macos` behaves exactly like `platform: desktop`
-- **where:** `backend/skills/s_peekaboo/SKILL.md:5`, `skill_manager.py:276`, `task_spec.py:56`, `manifest_loader.py:61`
-- **evidence:** the only readers are `projection_layer.py:325` (`{"macos","desktop"}` when hive) and `task_spec.py:56` (the same set). Nothing tells the two values apart, so "macos" never keeps peekaboo off a Linux or Windows desktop.
-- **action:** set peekaboo to `platform: desktop` and drop the `macos` value.
+- **where:** the macOS UI-automation skill's `SKILL.md:5` (since replaced by `s_computer-use`, which says `platform: desktop`), `skill_manager.py:276`, `task_spec.py:56`, `manifest_loader.py:61`
+- **evidence:** the only readers are `projection_layer.py:325` (`{"macos","desktop"}` when hive) and `task_spec.py:56` (the same set). Nothing tells the two values apart, so "macos" never kept that skill off a Linux or Windows desktop.
+- **action:** use `platform: desktop` and drop the `macos` value.
 - **with it:** `core/session_router.py:2297-2302` suggests `/s_whisper-transcribe` even in a Hive session, where it is not projected; it needs the same platform check (§ 6).
 - **risk:** low.
 
@@ -427,7 +427,7 @@ Not in the counts: 3 items that need the person's call (§ 5), 9 cross-area find
 - **action:** delete the later copies. **risk:** low.
 
 ### D3-07 · Lazy-stub bodies repeat the description's TRIGGER / DO NOT USE lists
-- **where:** body lines in ~25 SKILL.md stubs, for example `s_autonomous-pipeline:39-40`, `s_browser-agent:10-11`, `s_docx:14-15`, `s_estimate-tokens:15-16`, `s_feature-map:10-11`, `s_github-research:11-12`, `s_humanize:13-14`, `s_job-manager:12-13`, `s_narrative-writing:14-15`, `s_notify:12-17`, `s_pdf:15-16`, `s_peekaboo:11-12`, `s_pptx:15-16`, `s_qa:15-16`, `s_save-context:10-11`, `s_skill-builder:10-11`, `s_system-health:11-12`, `s_weather:10-11`, `s_whisper-transcribe:11-12`, `s_xlsx:14-15` (~55)
+- **where:** body lines in ~25 SKILL.md stubs, for example `s_autonomous-pipeline:39-40`, `s_browser-agent:10-11`, `s_docx:14-15`, `s_estimate-tokens:15-16`, `s_feature-map:10-11`, `s_github-research:11-12`, `s_humanize:13-14`, `s_job-manager:12-13`, `s_narrative-writing:14-15`, `s_notify:12-17`, `s_pdf:15-16`, `s_pptx:15-16`, `s_qa:15-16`, `s_save-context:10-11`, `s_skill-builder:10-11`, `s_system-health:11-12`, `s_weather:10-11`, `s_whisper-transcribe:11-12`, `s_xlsx:14-15` (~55)
 - **evidence:** the model routes on the frontmatter description only (`skill_registry.py:59-63`, `skill_listing.py:1-12`), and no code parses body TRIGGER lines. The body copies have already drifted (for example s_autonomous-pipeline:40, "DO NOT USE: for a single stage", while its description says "NOT FOR: ordinary code changes").
 - **action:** the frontmatter description stays the one routing text; delete the body lists (after D1-41 removes the dead names). **with it:** `tests/test_lint_skills_body.py` if it counts these lines. **risk:** low.
 

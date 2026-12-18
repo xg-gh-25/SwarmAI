@@ -99,7 +99,9 @@ def validate_env_no_system_db(env: dict[str, str]) -> None:
 # ---------------------------------------------------------------------------
 
 _REQUIRED_FIELDS = ("id", "name", "connection_type", "config")
-_VALID_CONNECTION_TYPES = ("stdio", "sse", "http")
+#: ``builtin``: a capability SwarmAI runs in-process (e.g. computer use); the catalog entry
+#: only turns it on, nothing is launched for it (``mcp_config_loader.add_mcp_server_to_dict``)
+_VALID_CONNECTION_TYPES = ("stdio", "sse", "http", "builtin")
 
 
 def validate_config_entry(entry: dict) -> list[str]:
@@ -109,7 +111,8 @@ def validate_config_entry(entry: dict) -> list[str]:
 
     1. Required top-level fields: ``id``, ``name``, ``connection_type``,
        ``config``.
-    2. ``connection_type`` must be one of ``stdio``, ``sse``, ``http``.
+    2. ``connection_type`` must be one of ``stdio``, ``sse``, ``http``, ``builtin``
+       (a built-in capability: no command or URL).
     3. ``stdio`` entries must have a non-empty ``config.command``.
     4. ``sse`` / ``http`` entries must have a non-empty ``config.url``.
     5. If ``config.env`` is present, it is passed through
