@@ -287,6 +287,7 @@ def pytest_sessionfinish(session, exitstatus):
 # tests/_process_leaks.py). The real os.kill: the kill guard above protects processes
 # re-parented under the xdist controller, and the plugin only signals its own.
 from tests import _process_leaks  # noqa: E402
+from tests import _memory_guard  # noqa: E402
 
 _process_leaks.install(kill=_REAL_OS_KILL)
 
@@ -321,25 +322,21 @@ _MAXRSS_IN_BYTES = _sys.platform == "darwin"   # macOS reports bytes, Linux KiB
 
 
 def _compute_safe_worker_count() -> int:
-    """Compute xdist worker count based on available memory.
+    """Compute xdist worker count based on available memory (tests/_memory_guard).
 
     Returns 0 for serial when memory is tight. Also acts as pre-flight:
-    refuses to start at all if system memory is critically low (<3GB).
+    refuses to start at all when memory is short (_memory_guard.short).
     """
     if not _PSUTIL_AVAILABLE:
         return 0
 
-    try:
-        available = psutil.virtual_memory().available
+    is_short, why = _memory_guard.short(_MIN_AVAILABLE_TO_START)
+    if is_short:
+        pytest.exit(f"\nSYSTEM MEMORY TOO LOW: {why}\nClose some apps and retry.",
+                    returncode=1)
 
-        # Pre-flight: refuse if critically low
-        if available < _MIN_AVAILABLE_TO_START:
-            pytest.exit(
-                f"\nSYSTEM MEMORY TOO LOW: {available / 1024**3:.1f}GB "
-                f"(need >= {_MIN_AVAILABLE_TO_START / 1024**3:.0f}GB)\n"
-                f"Close some apps and retry.",
-                returncode=1,
-            )
+    try:
+        available = _memory_guard.available_bytes()
 
         if available < _MIN_AVAILABLE_FOR_PARALLEL:
             return 0
@@ -610,15 +607,6 @@ def _get_rss() -> int:
         return 0
 
 
-def _get_system_available() -> int:
-    if _PSUTIL_AVAILABLE:
-        try:
-            return psutil.virtual_memory().available
-        except Exception:
-            pass
-    return 0
-
-
 def _aggressive_gc() -> int:
     before = _get_rss()
     gc.collect(0)
@@ -660,14 +648,11 @@ class MemoryWatchdogPlugin:
             _aggressive_gc()
 
     def _check_system_memory(self):
-        sys_avail = _get_system_available()
-        if 0 < sys_avail < _SYSTEM_AVAIL_FLOOR:
+        if _memory_guard.short(_SYSTEM_AVAIL_FLOOR)[0]:
             _aggressive_gc()
-            if _get_system_available() < _SYSTEM_AVAIL_FLOOR:
-                pytest.exit(
-                    f"\nSYSTEM MEMORY LOW: {sys_avail / 1024**3:.1f}GB. Aborting.",
-                    returncode=137,
-                )
+            is_short, why = _memory_guard.short(_SYSTEM_AVAIL_FLOOR)
+            if is_short:
+                pytest.exit(f"\nSYSTEM MEMORY LOW: {why}. Aborting.", returncode=137)
 
     def pytest_runtest_setup(self, item):
         self._check_and_abort("pre-test")
