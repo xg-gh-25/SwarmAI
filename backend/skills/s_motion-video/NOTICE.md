@@ -59,7 +59,7 @@ them. No build is configured with `--enable-nonfree`.
 **Until a platform's build is published**, and afterwards only when SwarmAI's release cannot serve it (gone or
 changed), that platform installs an unmodified GPL static build from its publisher instead, downloaded from the
 publisher's own URL and accepted only by the SHA-256 in SwarmAI's code: BtbN/FFmpeg-Builds (Linux x86_64 and arm64),
-gyan.dev (Windows x86_64), evermeet.cx (macOS Intel) and osxexperts.net (macOS Apple silicon). SwarmAI does not
+gyan.dev (Windows x86_64) and evermeet.cx (macOS Intel); macOS Apple silicon has none. SwarmAI does not
 redistribute these; their licence (FFmpeg GPL-3.0-or-later) and source are their publishers', and their licence
 texts sit beside the binaries when their archives carry one.
 

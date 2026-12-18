@@ -38,6 +38,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 REPO = BACKEND.parent
 DESIGN_NOTE = REPO / "docs" / "design" / "2026-11-30-media-tools.md"
 SHIPPED = {("darwin", "arm64"), ("darwin", "x64"), ("win32", "x64"), ("linux", "x64"), ("linux", "arm64")}
+APPLE_SILICON = ("darwin", "arm64")      # no redistributable publisher build: SwarmAI's build only
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the fixture tools are POSIX shell scripts")
 
@@ -333,7 +334,8 @@ def test_unavailable_reason_is_one_line(clean_env):
 # ---------------------------------------------------------------- the pins and their record
 
 def test_pins_cover_every_shipped_platform():
-    assert set(M.PINS) == SHIPPED and set(M.PUBLISHER_PINS) == SHIPPED
+    assert set(M.PLATFORMS) == set(M.PINS) == SHIPPED
+    assert set(M.PUBLISHER_PINS) == SHIPPED - {APPLE_SILICON}
     ids = [p.id for p in M.PINS.values()] + [p.fallback.id for p in M.PINS.values() if p.fallback]
     assert len(set(ids)) == len(ids)
     for (system, _arch), pin in [*M.PINS.items(), *M.PUBLISHER_PINS.items()]:
@@ -389,6 +391,17 @@ def test_pins_fall_back_to_publisher_while_manifest_lacks_target():
             assert M.PINS[key] is M.PUBLISHER_PINS[key], key
 
 
+def test_apple_silicon_installs_swarmai_build_alone():
+    """macOS arm64 has no publisher build (its only redistributable one went offline): the committed manifest
+    gives it SwarmAI's build with no fallback, and without a readable manifest entry it has no pin at all"""
+    pin = M.PINS[APPLE_SILICON]
+    assert pin.build == "swarmai" and pin.fallback is None
+    assert APPLE_SILICON not in M.pins_from_manifest({})
+    bad = {"targets": {"darwin-arm64": {**_entry(APPLE_SILICON), "sha256": "nope"}}}
+    assert APPLE_SILICON not in M.pins_from_manifest(bad)
+    assert M.pins_from_manifest({"targets": {"darwin-arm64": _entry(APPLE_SILICON)}})[APPLE_SILICON].fallback is None
+
+
 def test_pins_use_swarmai_build_once_manifest_names_target():
     key = ("linux", "arm64")
     pins = M.pins_from_manifest({"targets": {"linux-arm64": _entry(key, "cd" * 32)}})
@@ -402,7 +415,7 @@ def test_pins_use_swarmai_build_once_manifest_names_target():
     assert a.members["ffmpeg"] == "ffmpeg-9.1-linux-arm64/ffmpeg" and "LICENSE.txt" in a.members
     assert "GPL-2.0-or-later" in pin.licence and pin.source.endswith("/releases/tag/media-tools-ffmpeg-9.1")
     for other in SHIPPED - {key}:
-        assert pins[other] is M.PUBLISHER_PINS[other]
+        assert pins.get(other) is M.PUBLISHER_PINS.get(other)
     win = M.pins_from_manifest({"targets": {"win32-x64": _entry(("win32", "x64"))}})[("win32", "x64")]
     assert set(win.archives[0].members) >= {"ffmpeg.exe", "ffprobe.exe"} and win.archives[0].url.endswith(".zip")
 
@@ -414,7 +427,7 @@ def test_committed_manifest_is_valid():
     for target, entry in manifest["targets"].items():
         key = tuple(target.split("-", 1))
         assert key in SHIPPED, target
-        assert M.swarmai_pin(key, entry, M.PUBLISHER_PINS[key]).build == "swarmai"
+        assert M.swarmai_pin(key, entry, M.PUBLISHER_PINS.get(key)).build == "swarmai"
     assert M.RELEASE_REPO == "xg-gh-25/SwarmAI"
 
 

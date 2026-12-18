@@ -273,8 +273,9 @@ source.**
   encoder, no hardware encoders. The self-test proves every call the product makes is covered; two calls changed to
   FFmpeg-native formats (review frames BMP, whisper extraction AAC).
 - *The publisher builds stay as the second pin* (option A1 below), downloaded from their publishers and only when
-  SwarmAI's release is a dead source; they are never republished. The osxexperts.net risk remains only for that
-  fallback.
+  SwarmAI's release is a dead source; they are never republished. macOS arm64 has no second pin: its only one,
+  osxexperts.net, went offline in 2026-12 (its domain answers with no address), and the other Apple-silicon static
+  builds found are configured with `--enable-nonfree` (A3, A4 below), so that platform installs SwarmAI's build alone.
 
 **B1, the previous choice. SwarmAI redistributes the unmodified publisher builds with their source.**
 
@@ -288,7 +289,8 @@ source.**
 **A1. Download only from the publishers; SwarmAI never conveys a build.**
 
 - *Rejected as the first source because:* of the two measured failures above (osxexperts.net replaces its file;
-  evermeet.cx's port 4242 is blocked on corporate networks). It stays as the dead-source fallback.
+  evermeet.cx's port 4242 is blocked on corporate networks). It stays as the dead-source fallback where a
+  redistributable publisher build exists (not on macOS arm64 since 2026-12).
 
 **Redistribute builds without their source**, or only point to the publishers' source pages.
 
@@ -364,10 +366,10 @@ all have `--enable-libx264`. SwarmAI's build is checked against its policy by th
 | Linux x86_64, arm64 | BtbN/FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds), its month-end build `autobuild-2026-10-31-12-59`, kept two years by its retention policy; static except glibc (needs glibc 2.28+) | n9.0.2-39-g7adfbe40dc | GPL-3.0-or-later |
 | Windows x86_64 | gyan.dev (https://www.gyan.dev/ffmpeg/builds/), the "essentials" release build on its GitHub mirror GyanD/codexffmpeg, which keeps every release | 9.1 | GPL-3.0-or-later (its README.txt) |
 | macOS x86_64 | evermeet.cx (https://evermeet.cx/ffmpeg/), versioned URLs that stay up for older releases, GPG signatures beside them | 9.1 | GPL-3.0-or-later |
-| macOS arm64 | osxexperts.net (https://www.osxexperts.net/), the only native Apple-silicon static build found without `--enable-nonfree` | 9.1 | GPL-3.0-or-later |
+| macOS arm64 | none since 2026-12: osxexperts.net, the only native Apple-silicon static build found without `--enable-nonfree`, went offline; SwarmAI's build has no fallback there | | |
 
 Pin ids (folder names): `ffmpeg-9.0.2-btbn-linux-x64`, `ffmpeg-9.0.2-btbn-linux-arm64`, `ffmpeg-9.1-gyan-win32-x64`,
-`ffmpeg-9.1-evermeet-darwin-x64`, `ffmpeg-9.1-osxexperts-darwin-arm64`.
+`ffmpeg-9.1-evermeet-darwin-x64`.
 
 Each URL and its SHA-256 was read on 2026-11-30 from the downloaded file. The GitHub release assets also match the
 digest GitHub lists. Each is downloaded from its publisher only. `backend/tests/test_media_tools.py` checks that this
@@ -380,17 +382,16 @@ table and the code agree.
 | win32 x64 | https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip | b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd |
 | darwin x64 ffmpeg | https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip | 9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a |
 | darwin x64 ffprobe | https://evermeet.cx/ffmpeg/ffprobe-9.1.zip | fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918 |
-| darwin arm64 ffmpeg | https://www.osxexperts.net/ffmpeg91arm.zip | 2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a |
-| darwin arm64 ffprobe | https://www.osxexperts.net/ffprobe91arm.zip | 32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e |
 
-Download sizes: Linux 129 to 153 MB, Windows 119 MB, macOS about 53 to 57 MB for the two zips.
+Download sizes: Linux 129 to 153 MB, Windows 119 MB, macOS Intel about 53 MB for the two zips.
 
 ## Risks and what watches them
 
 - **SwarmAI's release loses or changes an asset.** The checksum refuses a changed one; a missing one answers 404;
   either way the install takes the publisher build and `ready.json` says so (`fallback_for`,
   `fallback_from_reason`). The weekly real-download test fails on it.
-- **A publisher removes or replaces a pinned file** (osxexperts.net keeps only its newest build). It matters only
+- **A publisher removes or replaces a pinned file** (osxexperts.net, the Apple-silicon pin, went offline in
+  2026-12; its pin was removed, so macOS arm64 depends on SwarmAI's release alone). It matters only
   while SwarmAI's release does not name that target, or when SwarmAI's release is dead too; then the download fails
   with a one-line reason and a machine with its own ffmpeg still works through PATH. The real-download test watches
   every publisher pin.

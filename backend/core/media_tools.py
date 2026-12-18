@@ -16,12 +16,16 @@ it came from (``scripts/media-tools/release_ffmpeg.py``). The release step write
 ``media_tools_data/manifest.json`` (target, file, SHA-256); ``PINS`` is built from it:
 
 - a target the manifest names: SwarmAI's build first (downloaded from that release), the publisher
-  build of today's pin as its ``fallback``, installed only when SwarmAI's release is a dead source;
-- a target it does not name (none until the first release is published): the publisher build, from its
-  publisher's URL, so nothing breaks before then.
+  build of that platform as its ``fallback`` when it has one, installed only when SwarmAI's release is a
+  dead source;
+- a target it does not name: the publisher build, from its publisher's URL; a platform with neither has
+  no pin (the tools on PATH, step 3 below).
 
-The publisher builds (``PUBLISHER_PINS``: BtbN, gyan.dev, evermeet.cx, osxexperts.net) are unmodified
-GPL static builds with libx264, downloaded from their publishers; SwarmAI does not redistribute them.
+``PLATFORMS`` are the platforms SwarmAI ships ffmpeg for. The publisher builds (``PUBLISHER_PINS``:
+BtbN, gyan.dev, evermeet.cx) are unmodified GPL static builds with libx264, downloaded from their
+publishers; SwarmAI does not redistribute them. macOS arm64 has none: its only redistributable publisher
+build (osxexperts.net) went offline in 2026-12 and every other Apple-silicon static build found is
+configured with ``--enable-nonfree``, so that platform installs SwarmAI's build alone.
 ``media_tools_data/pins.json`` holds the build's inputs and the release repository (``RELEASE_REPO``),
 read by the build script, the release script and this module.
 
@@ -71,7 +75,7 @@ A request path that must not wait for a download (voice transcription) calls ``e
 and, when that fails, ``install_in_background()``: one install at a time on its own thread, never on a
 pool the chat path waits on.
 
-Exports: MEDIA_TOOLS_ENV, RELEASE_REPO, PINS, PUBLISHER, PUBLISHER_PINS, Archive, Pin, Source, Tools,
+Exports: MEDIA_TOOLS_ENV, RELEASE_REPO, PINS, PLATFORMS, PUBLISHER, PUBLISHER_PINS, Archive, Pin, Source, Tools,
 MediaToolsUnavailable, ensure, check, install_in_background, media_tools_dir, mirror_tag,
 pin_for_platform, pins_from_manifest, swarmai_release.
 """
@@ -194,21 +198,15 @@ _BTBN_COMMIT = "7adfbe40dcde598f93a6963d2f7b22cd75202ccc"  # pragma: allowlist s
 _BTBN_SCRIPTS = "https://github.com/BtbN/FFmpeg-Builds/tree/autobuild-2026-10-31-12-59"
 _BTBN_X264 = "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"  # pragma: allowlist secret  (public git commit; SCRIPT_COMMIT of scripts.d/50-x264.sh at that tag)
 
+#: the platforms SwarmAI ships ffmpeg for (``_platform`` keys): each has SwarmAI's build in the
+#: manifest, a publisher build, or both
+PLATFORMS: tuple[tuple[str, str], ...] = (("darwin", "arm64"), ("darwin", "x64"), ("win32", "x64"),
+                                          ("linux", "x64"), ("linux", "arm64"))
+
 # Every URL and SHA-256 was read on 2026-11-30 from the download itself (and, for the GitHub
 # release assets, also equals the digest GitHub lists). docs/design/2026-11-30-media-tools.md carries
 # the same table; tests/test_media_tools.py checks the two agree. Downloaded from the publisher only.
 PUBLISHER_PINS: dict[tuple[str, str], Pin] = {
-    ("darwin", "arm64"): Pin(
-        id="ffmpeg-9.1-osxexperts-darwin-arm64", version="9.1", publisher="osxexperts.net",
-        licence=_GPL3, source="https://www.osxexperts.net/ (FFmpeg 9.1: https://ffmpeg.org/releases/)",
-        archives=(
-            Archive("https://www.osxexperts.net/ffmpeg91arm.zip",
-                    "2d645bb619ba294ae7a4f7a01aa251d549610bfdcd82c7ec03fc963afcb59d5a",  # pragma: allowlist secret  (public archive checksum)
-                    28645875, {"ffmpeg": "ffmpeg"}),
-            Archive("https://www.osxexperts.net/ffprobe91arm.zip",
-                    "32e8c86f5373dacdfddb30724342b11ef07dfdbfaa2f8062912e8d719f979c7e",  # pragma: allowlist secret  (public archive checksum)
-                    28506341, {"ffprobe": "ffprobe"}),
-        )),
     ("darwin", "x64"): Pin(
         id="ffmpeg-9.1-evermeet-darwin-x64", version="9.1", publisher="evermeet.cx",
         licence=_GPL3, source="https://evermeet.cx/ffmpeg/ (FFmpeg 9.1: https://ffmpeg.org/releases/)",
@@ -290,21 +288,23 @@ def swarmai_pin(key: tuple[str, str], entry: Mapping, fallback: Pin | None, *, r
 
 def pins_from_manifest(manifest: Mapping, publisher: Mapping[tuple[str, str], Pin] | None = None, *,
                        repo: str | None = None, base: str | None = None) -> dict[tuple[str, str], Pin]:
-    """Each platform's pin: SwarmAI's build (the publisher pin as its fallback) when *manifest* names its
-    target, else the publisher pin. An entry that cannot be read leaves its platform on the publisher pin."""
+    """Each of ``PLATFORMS``' pin: SwarmAI's build (the platform's publisher pin as its fallback, when it
+    has one) when *manifest* names its target, else the publisher pin. An entry that cannot be read leaves
+    its platform on the publisher pin; a platform with neither gets no pin."""
     publisher = PUBLISHER_PINS if publisher is None else publisher
     targets = manifest.get("targets") if isinstance(manifest, Mapping) else None
     targets = targets if isinstance(targets, Mapping) else {}
     pins: dict[tuple[str, str], Pin] = {}
-    for key, pub in publisher.items():
-        entry = targets.get(_target(key))
-        if entry is None:
-            pins[key] = pub
-            continue
-        try:
-            pins[key] = swarmai_pin(key, entry if isinstance(entry, Mapping) else {}, pub, repo=repo, base=base)
-        except ValueError as exc:
-            logger.warning("media tools: %s; installing the publisher build", exc)
+    for key in PLATFORMS:
+        pub, entry = publisher.get(key), targets.get(_target(key))
+        if entry is not None:
+            try:
+                pins[key] = swarmai_pin(key, entry if isinstance(entry, Mapping) else {}, pub, repo=repo, base=base)
+                continue
+            except ValueError as exc:
+                logger.warning("media tools: %s; %s", exc,
+                               "installing the publisher build" if pub else "this platform has no pinned build")
+        if pub is not None:
             pins[key] = pub
     return pins
 

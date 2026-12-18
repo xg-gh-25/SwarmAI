@@ -2,7 +2,7 @@ name: Media tools
 
 # SwarmAI installs pinned ffmpeg/ffprobe builds on first use, downloaded from their publishers
 # (backend/core/media_tools.py, docs/design/2026-11-30-media-tools.md). A publisher can move or
-# drop an archive (osxexperts.net keeps only its newest Apple-silicon build), and then every new
+# drop an archive (osxexperts.net, the Apple-silicon one, went offline in 2026-12), and then every new
 # user on that platform fails at their first video. This workflow finds that first: weekly, on
 # demand, and whenever the pins change, each shipped platform installs its pin from an empty
 # folder and encodes an H.264 + AAC clip, and one job checks every pinned archive's SHA-256.
