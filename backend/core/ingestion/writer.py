@@ -423,8 +423,8 @@ def _render_block(decision: UnitDecision | Mapping[str, Any], unit_id: str,
 
     if kind == "event" or store == "TIMELINE":
         # in TIMELINE the mark goes with "Not injected": an event of the month's own work
-        # that cites tool output carries none (its external basis is recorded in
-        # unit_basis, which the baseline registers it with)
+        # that cites tool output carries none (its basis is recorded in unit_basis, which
+        # the baseline registers it with and the UNTRUSTED fence reads)
         marked = _timeline_section(group) == "Not injected"
         event_key = str(group.get("event_key") or
                         _decision_value(decision, "version_vector", {}).get("event_key", ""))
@@ -823,11 +823,13 @@ def _build_plan(decision: UnitDecision | Mapping[str, Any], unit_row: Any) -> di
     rerouted = bool(_model_value(destination, "rerouted_from"))
     non_injected_timeline = store == "TIMELINE" and not bool(
         _model_value(destination, "injectable", True))
-    # what the entry rests on (pipeline_v2.unit_basis): only "external" is marked in the
-    # file (in TIMELINE only under "Not injected", where the destination's injectable
-    # places it); the baseline registers the entry with this trust (cdf-fixing-spec C1). A
-    # decision judged before the basis was recorded is external by its marks, else
-    # inferred: without a recorded basis it is never the user's (I4).
+    # what the entry rests on (pipeline_v2.Facts.basis, recorded in unit_basis): only
+    # "external" (third-party or unknown-origin evidence) is marked in the file (in
+    # TIMELINE only under "Not injected", where the destination's injectable places it);
+    # the baseline registers the entry with this trust (cdf-fixing-spec C1). The mark is
+    # written with the entry; a basis lowered later is rendered into the file by
+    # basis_rederive. A decision judged before the basis was recorded is external by its
+    # marks, else inferred: without a recorded basis it is never the user's (I4).
     basis = str(vector.get("basis") or "")
     if basis not in ROOT_TRUST_ORDER:
         legacy = bool(envelope.get("cited_external", envelope.get("tainted")) or rerouted

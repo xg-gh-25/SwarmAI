@@ -13,6 +13,17 @@ Two backlogs, judged the same way:
   were dropped with nothing recorded (neither ``overrides`` nor ``override_refused``). The
   units that carry a declaration (a payload with ``overrides``, which exists only since the
   override mechanism does) and record nothing about it are judged now.
+- ``event_unchecked``: an event that was a later step of an event already recorded (or
+  declared the same as one) was rejected ``already_exists`` with nothing recorded about the
+  earlier events of its own session it declared it replaces
+  (``overrides.check_session_own``), which under the old trust rule were refused
+  ``cited_external``: TIMELINE kept several events for one thing. Such an event is judged
+  again whole, by ``pipeline_v2.run_unit_v2`` (for an event it asks no model and writes
+  nothing). When it is now written (its session-own overrides admitted), the unit is put
+  back in the queue, so the worker judges and writes it as the live path does and
+  ``overrides.apply`` retires the earlier events after the write; otherwise what refused
+  its declarations is recorded on its decision (``override_refused``; ``event_not_written``
+  when it is rejected before they are checked), so health check C11 counts it.
 Every install has these backlogs.
 
 The daily maintenance (``worker._maintain``) runs ``replay``: for each such unit not
@@ -42,11 +53,12 @@ needs none of them:
   a target resting on the person's words costs a model call), the rest the next pass.
 
 ``python -m core.ingestion.override_replay --dry-run`` prints what a pass would retire and
-writes nothing (no decision, no event, no file; the user check is not asked: such targets
-are listed as ``ask_user``). Without ``--dry-run`` it runs the pass now.
+writes nothing (no decision, no event, no file, no unit put back in the queue; the user
+check is not asked: such targets are listed as ``ask_user``; an event that would be written
+is listed with ``write``). Without ``--dry-run`` it runs the pass now.
 
 Public: ``replay``, ``main``, ``REPLAYED_KEY``, ``REPLAYED_EVENT``, ``LEGACY_REASON``,
-``SAME_UNCHECKED``, ``unchecked_refs``.
+``SAME_UNCHECKED``, ``EVENT_UNCHECKED``, ``unchecked_refs``.
 """
 from __future__ import annotations
 
@@ -62,6 +74,7 @@ logger = logging.getLogger(__name__)
 
 LEGACY_REASON = "cited_external"
 SAME_UNCHECKED = "same_unchecked"
+EVENT_UNCHECKED = "event_unchecked"
 REPLAYED_KEY = "override_replayed"
 REPLAYED_EVENT = "override_replayed"
 TRIES_KEY = "override_replay_tries"
@@ -91,8 +104,11 @@ def _legacy(vector: dict) -> list[dict]:
 def unchecked_refs(payload: Any, vector: Any) -> list[str]:
     """The override declarations of a unit found the same as an entry that its decision
     (*vector*) records nothing about: neither ``overrides`` nor ``override_refused``, not
-    replayed. Empty for a payload that is no cognition unit or declares nothing. Health
-    check C11 counts these."""
+    replayed. A cognition unit, or an event resolved to an earlier event (its decision names
+    it, ``same_anchor``: a later step of it, or declared the same; an event refused because
+    its key is already recorded is that event again, whose declarations were judged with
+    it). Empty for any other payload or one that declares nothing. Health check C11 counts
+    these."""
     if not isinstance(vector, dict) or REPLAYED_KEY in vector:
         return []
     if vector.get("overrides") or vector.get("override_refused"):
@@ -101,10 +117,21 @@ def unchecked_refs(payload: Any, vector: Any) -> list[str]:
         value = json.loads(payload or "{}") if isinstance(payload, str) else payload
     except (TypeError, ValueError):
         return []
-    if not isinstance(value, dict) or value.get("kind") != "cognition":
+    if not isinstance(value, dict):
+        return []
+    if not (value.get("kind") == "cognition"
+            or (value.get("kind") == "event" and vector.get("same_anchor"))):
         return []
     refs = value.get("overrides") or []
     return list(dict.fromkeys(str(r) for r in refs if r)) if isinstance(refs, list) else []
+
+
+def _payload_kind(payload: Any) -> str | None:
+    try:
+        value = json.loads(payload or "{}") if isinstance(payload, str) else payload
+    except (TypeError, ValueError):
+        return None
+    return str(value.get("kind")) if isinstance(value, dict) else None
 
 
 def _destination(decision: dict, column: Any):
@@ -217,6 +244,9 @@ def _due(conn: sqlite3.Connection):
                 refs = list(dict.fromkeys(str(r["ref"]) for r in legacy))
             else:
                 legacy, refs = [], unchecked_refs(row.get("payload"), vector)
+                if refs and _payload_kind(row.get("payload")) == "event":
+                    yield row, text, decision, EVENT_UNCHECKED, refs, legacy
+                    continue
             if refs:
                 yield row, text, decision, kind, refs, legacy
 
@@ -224,9 +254,10 @@ def _due(conn: sqlite3.Connection):
 def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
            dry_run: bool = False, limit: int | None = PER_PASS) -> list[dict]:
     """Judge again the ``cited_external`` refusals of the written units, and the unchecked
-    declarations of the units found the same as an entry, not yet replayed, at most *limit*
-    units (None: all) (module doc); return one plan per unit judged:
-    ``{unit_id, replayed, retire, refused, ask_user, final}``. *dry_run*: judge and report
+    declarations of the units found the same as an entry and of the events resolved to an
+    earlier event, not yet replayed, at most *limit* units (None: all) (module doc); return
+    one plan per unit judged: ``{unit_id, replayed, retire, refused, ask_user, final}``
+    (an event also ``write``: whether it is now written). *dry_run*: judge and report
     only."""
     root = Path(workspace_root)
     plans: list[dict] = []
@@ -237,6 +268,11 @@ def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
         state = str(row["replay_state"])
         vector = decision["version_vector"]
         row.update(unit_id=unit_id)
+        if kind == EVENT_UNCHECKED:
+            plan = _replay_event(conn, row, state, old_text, decision, refs, root, dry_run=dry_run)
+            if plan is not None:
+                plans.append(plan)
+            continue
         try:
             checked = _judge(row, decision, refs, root, ask=not dry_run, same=kind == SAME_UNCHECKED)
         except Exception:  # noqa: BLE001 -- one unit's failure is its own; tried again next day
@@ -290,6 +326,83 @@ def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
         logger.info("CDF override replay: %d units judged again, %d entries to retire",
                     len(plans), sum(len(p["retire"]) for p in plans))
     return plans
+
+
+def _replay_event(conn: sqlite3.Connection, row: dict, state: str, old_text: str, decision: dict,
+                  refs: list[str], root: Path, *, dry_run: bool) -> dict | None:
+    """``event_unchecked`` (module doc): judge the event unit in *row* again whole with the
+    pipeline's rules; when it is now written, put it back in the queue for the worker to
+    write and retire what it replaces, else record what refused its declarations. The plan,
+    or None when the unit cannot be judged (tried again next pass)."""
+    from . import pipeline_v2
+    unit_id = str(row["unit_id"])
+    vector = decision["version_vector"]
+    try:
+        judged = pipeline_v2.run_unit_v2(row, root)
+    except Exception:  # noqa: BLE001 -- one unit's failure is its own; tried again next day
+        logger.warning("CDF override replay: judging event %s failed; tried again next day",
+                       unit_id, exc_info=True)
+        return None
+    now = judged.version_vector
+    write = judged.decision == "write"
+    refused = [] if write else [dict(r) for r in now.get("override_refused") or []]
+    if not write and not refused:
+        # rejected before its declarations were checked: an unwritten event retires nothing
+        refused = [{"ref": ref, "reason": pipeline_v2.EVENT_NOT_WRITTEN} for ref in refs]
+    tries = int(vector.get(TRIES_KEY) or 0) + 1
+    untold = judged.decision == "defer" or any(r.get("reason") in _UNTOLD for r in refused)
+    final = tries >= MAX_TRIES or not untold
+    plan = {"unit_id": unit_id, "replayed": EVENT_UNCHECKED, "write": write and final,
+            "retire": list(now.get("overrides") or []) if write and final else [],
+            "refused": refused, "ask_user": [], "final": final}
+    if dry_run:
+        return plan
+    at = datetime.now(timezone.utc).isoformat()
+    if not final:
+        vector[TRIES_KEY] = tries
+    else:
+        if not write:
+            vector["override_refused"] = refused
+        vector[REPLAYED_KEY] = {"at": at, "retired": 0, "refused": len(refused), "tries": tries,
+                                "replayed": EVENT_UNCHECKED, "requeued": write}
+        vector.pop(TRIES_KEY, None)
+    decision["version_vector"] = vector
+    if write and final:
+        if not _requeue(conn, unit_id, state, old_text, decision, str(row["id"])):
+            return plan
+    elif not _swap(conn, unit_id, state, old_text, decision):
+        return plan
+    if final:
+        detail = json.dumps({"unit_id": unit_id, "replayed": EVENT_UNCHECKED, "write": write,
+                             "retire": plan["retire"], "refused": [r.get("reason") for r in refused]},
+                            ensure_ascii=False, sort_keys=True)
+        conn.execute("INSERT INTO ingestion_events(at,kind,detail) VALUES (?,?,?)",
+                     (at, REPLAYED_EVENT, detail))
+    conn.commit()
+    return plan
+
+
+def _requeue(conn: sqlite3.Connection, unit_id: str, state: str, old_text: str, decision: dict,
+             candidate_id: str) -> bool:
+    """Put the unit back in the queue (no attempt spent, the current owner's epoch, so the
+    worker's claim of it holds), only if it is still in *state* with *old_text*, and
+    recompute its candidate so the worker selects it: it is judged and written there as
+    any unit is, and what it overrides is retired after its write (``overrides.apply``)."""
+    from .worker import reaggregate_candidates
+    owner = conn.execute("SELECT epoch FROM ingestion_owner WHERE id=1").fetchone()
+    cur = conn.execute(
+        "UPDATE ingestion_units SET state='queued',reason=NULL,defer_reason=NULL,attempts=0,"
+        "next_attempt_at=NULL,error_class=NULL,error_fingerprint=NULL,owner_epoch=?,updated_at=?,"
+        "decision=? WHERE unit_id=? AND state=? AND decision=?",
+        (int(owner[0]) if owner else 0, datetime.now(timezone.utc).isoformat(),
+         json.dumps(decision, ensure_ascii=False), unit_id, state, old_text))
+    if cur.rowcount != 1:
+        if conn.in_transaction:
+            conn.rollback()
+        logger.info("CDF override replay: %s changed meanwhile; replayed at the next pass", unit_id)
+        return False
+    reaggregate_candidates(conn, [candidate_id])
+    return True
 
 
 def _swap(conn: sqlite3.Connection, unit_id: str, state: str, old_text: str, decision: dict) -> bool:

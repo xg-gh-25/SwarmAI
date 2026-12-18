@@ -17,7 +17,7 @@ only if, deterministically:
   tool's name and a Read's path only (``session_inputs.third_party_tool``): a shell command
   is never parsed, so what a Bash call fetched (``curl``, ``gh issue view``) or a Read of a
   cloned repository counts as own work too. That residual is accepted here as for TIMELINE
-  placement: telling it apart would take the session's own git, gh and test output with it,
+  placement and an entry's basis (``pipeline_v2.Facts.basis``): telling it apart would take the session's own git, gh and test output with it,
   and what such a unit could retire is bounded below (a CDF entry only, never one resting on
   the person's words without their words and the user check, said later, kept in the vault
   and recorded); and its project is the one

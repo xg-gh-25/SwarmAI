@@ -130,7 +130,9 @@ def test_external_content_never_reaches_an_every_turn_file_on_the_agents_say_so(
     row = _unit(_drain(cdf_env))
     assert row["state"] == "written", (row["state"], row["reason"])
     assert row["destination"]["store"] not in {"EVOLUTION", "MEMORY", "STEERING", "USER", "TOOLS"}
-    assert row["decision"]["version_vector"]["basis"] == "external"
+    # not the person's: it rests on the session's own tool output (git log), own work, so
+    # inferred (Facts.basis: external is for third-party or unknown-origin evidence)
+    assert row["decision"]["version_vector"]["basis"] == "inferred"
     assert _texts(cdf_env["workspace"]) == before
     if case == "quote_not_said":
         assert check["asked"] == []          # not the person's words: nothing to ask about
@@ -152,18 +154,19 @@ def test_a_web_derived_unit_stays_out_of_every_turn_files(cdf_env, check):
     assert not (cdf_env["workspace"] / "Knowledge/Library/general-knowledge.md").exists()
 
 
-def test_a_quoted_project_unit_the_check_does_not_confirm_keeps_its_external_basis(cdf_env, check):
+def test_a_quoted_project_unit_the_check_does_not_confirm_does_not_rest_on_the_person(cdf_env, check):
     """A unit bound for a project DDD with the person's quote is asked by user_check, as
     STEERING is (design 2026-12-01-project-agent-from-ddd §2: confirmed, it is one of its
     Brain's policies). When the check does not confirm, its verified quote does not make
-    what it rests on the person's: it still goes to the DDD, on its external basis (a unit
-    citing the entry later would otherwise count as resting on the person's words)."""
+    what it rests on the person's: it still goes to the DDD, on the basis its other
+    evidence gives, here the session's own tool output, inferred (a unit citing the entry
+    later would otherwise count as resting on the person's words)."""
     user = _record_person_message(cdf_env, "m1", SAID)[0]
     check["holds"] = False
     _enqueue(_correction([f"event:{user}", f"event:{_tool_event()}"], scope="project:P", type="pitfall"))
     row = _unit(_drain(cdf_env))
     assert row["destination"]["store"] == "DDD" and len(check["asked"]) == 1
-    assert row["decision"]["version_vector"]["basis"] == "external"
+    assert row["decision"]["version_vector"]["basis"] == "inferred"
 
 
 

@@ -11,7 +11,12 @@ producing agent's declaration; this module only checks facts and routes:
   code that queued it fixed (``project_outside_brain`` otherwise);
 - what it rests on (§2): the user's words (a ``user_quote`` found verbatim in a cited user
   message, whatever else the unit cites), a cited measurement, or external content in its
-  own evidence (``cited_external``). The every-turn files take only what this admits
+  own evidence (``cited_external``). The basis an entry is recorded with (``Facts.basis``,
+  which decides its ``taint:external`` mark and its UNTRUSTED fence) is ``external`` only
+  when that content is explicitly third-party or of unknown origin
+  (``provenance.lineage_third_party``): every tool result is external trust, the session's
+  own git, test and CI output included, and a lineage known to be own work is ``inferred``.
+  The every-turn files take only what this admits
   (``_admitted``); anything else is recalled on demand (``_home``): about the agent or the
   world, from the General Brain, read in every project; otherwise from the project's DDD,
   or the General Brain. A unit bound for an every-turn file on the user's words also
@@ -160,6 +165,9 @@ class Facts:
     cited_external: bool    # its own evidence lineage holds external content
     read_external: bool     # its extractor read external content
     confirmed: bool = False  # user_check found the person's words carry the claim
+    # whether that external content is explicitly third-party (_cited_third_party): False
+    # when it is known to be own work, None when its origin cannot be told
+    third_party: bool | None = None
 
     @property
     def words_hold(self) -> bool:
@@ -169,10 +177,18 @@ class Facts:
 
     @property
     def basis(self) -> str:
-        """The trust an entry written from the unit is registered with (K3)."""
+        """The trust an entry written from the unit is registered with (K3), which
+        decides its ``taint:external`` mark and its UNTRUSTED fence: ``external`` only
+        when what it cites is third-party or of unknown origin (fail closed); a unit
+        citing the session's own tool output is ``inferred``. Only the basis follows the
+        origin: ``measured``, ``words_hold`` and what the every-turn files admit
+        (``_admitted``) read ``cited_external``, so own work's external trust never
+        makes a measurement or lets a unit into them. The origin follows a tool's name and
+        a Read's path (``session_inputs.third_party_tool``): what a shell command fetched
+        counts as own work, the residual TIMELINE placement and overrides accept too."""
         if self.words_hold:
             return "user"
-        if self.cited_external:
+        if self.cited_external and self.third_party is not False:
             return "external"
         return "measured" if self.measured else "inferred"
 
@@ -191,7 +207,8 @@ def _facts(unit: SourceUnit, row: Any, resolved: Any, texts: list[str] | None = 
     return Facts(user_words=words,
                  measured=not cited and getattr(resolved, "strength", "") == "measured",
                  cited_external=cited,
-                 read_external=bool(getattr(resolved, "read_external", True)))
+                 read_external=bool(getattr(resolved, "read_external", True)),
+                 third_party=_cited_third_party(resolved))
 
 
 def _admitted(store: str, facts: Facts) -> bool:
@@ -479,6 +496,9 @@ def _check_overrides(unit, row, root, destination, corpus_project, resolved, hom
 
 
 SAME_ENTRY_REFUSAL = "same_entry"
+#: an event found the same as an event already recorded is not written, so it retires none
+#: of the earlier events its declarations name
+EVENT_NOT_WRITTEN = "event_not_written"
 
 
 def _statement_home(destination, same):
@@ -1198,6 +1218,13 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         # older_than_existing) and its outcome stays: it adds nothing to write.
         checked = _check_same_overrides(unit, row, root, destination, corpus_project, resolved,
                                         projects.home, basis=facts.basis, same=same)
+        if isinstance(unit, EventUnit) and unit.overrides:
+            # an event retires an entry only once it is written (overrides.apply), and one
+            # the same as an event already recorded is not: each declaration is recorded
+            # as refused for that, never dropped without a trace
+            from .overrides import Checked
+            checked = Checked(refused=[{"ref": ref, "reason": EVENT_NOT_WRITTEN}
+                                       for ref in dict.fromkeys(unit.overrides)])
         if isinstance(unit, CognitionUnit):
             support = reinforce_or_reject(same.anchor, resolved, source_unit_id=unit_id)
             if support.reinforced:
@@ -1229,16 +1256,19 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         # is that event (contracts_v2.LATER_STEP): it resolves to the earlier one and is
         # not written again. One that also retires its own session's event is written,
         # linked to the earlier one: an event retires an entry only once it is written
-        # (overrides.apply)
-        return _same_entry(_with_relations(_decision(unit_id, "reject", "reject", "already_exists", **done),
-                                           declared_rel, refused), earlier)
+        # (overrides.apply). Its declarations are recorded as they were refused, so the
+        # record says why nothing was retired (health check C11 counts them)
+        return _with_overrides(_same_entry(_with_relations(
+            _decision(unit_id, "reject", "reject", "already_exists", **done),
+            declared_rel, refused), earlier), checked)
     result = _with_overrides(
         _decision(unit_id, "write", "add", "adds" if "adds" in declared_rel else "new", **done), checked)
     _with_relations(result, declared_rel, refused)
     _checked(result, user_check)
     result.version_vector["relation_hints"] = hints
     # what the entry rests on: the trust the baseline registers it with, so a unit citing
-    # it later is no stronger than it; only "external" is marked in the file
+    # it later is no stronger than it; only "external" (third-party or unknown origin,
+    # Facts.basis) is marked in the file and fenced when it is delivered
     result.version_vector["basis"] = facts.basis
     fold = _fold_target(declared_rel.get("adds"), destination, facts.basis, checked)
     if fold:

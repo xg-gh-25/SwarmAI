@@ -136,7 +136,9 @@ class ResolvedEvidence:
     unknown (fail-closed). It guards the user's own files and the measured entrance,
     where which input shaped a unit is not knowable (anti selective-citation).
     *cited_external*: the unit's own evidence, through its parents, includes external
-    content. It decides the ``taint: external`` mark; TIMELINE placement and declared
+    content. It keeps a unit from being a measurement and out of the every-turn files
+    unless the person's words carry it. The basis an entry is recorded with (and so its
+    ``taint: external`` mark and UNTRUSTED fence), TIMELINE placement and declared
     overrides are decided by whether that content is explicitly third-party or of unknown
     origin (``provenance.lineage_third_party``): every tool result is external trust, the
     session's own included, so external alone is not the question there."""

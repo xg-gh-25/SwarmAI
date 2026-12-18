@@ -17,8 +17,11 @@ trust ``external``). Nothing in a result's text is ever a measurement: a field n
 measured root a result adds is the exit status of a Bash call itself (its ``is_error``
 flag, set by the CLI, with the call's command), when the command is a check a Brain
 declares (``declared_checks.check_of``): ``measured_field`` under the ref
-``<ref>#check:<check id>:<pass|fail>``. What the ledger adds is a fact for one question, where a TIMELINE
-event goes (pipeline_v2, writer): whether the result is explicitly third-party content.
+``<ref>#check:<check id>:<pass|fail>``. What the ledger adds is one fact, whether the result
+is explicitly third-party content, read by ``provenance.lineage_third_party`` for where a
+TIMELINE event goes, whether a declared override may retire an entry, and whether an entry
+rests on ``external`` content (``pipeline_v2.Facts.basis``: its taint mark and UNTRUSTED
+fence).
 It is decided from the tool's name and, for a Read / Grep / Glob, the resolved path only:
 WebFetch, WebSearch, any MCP tool (``mcp__*``), and a Read (or a search) of a path under
 the workspace's ``Attachments/`` or the user's ``Downloads/``. A shell command is never

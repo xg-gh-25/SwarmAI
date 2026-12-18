@@ -337,8 +337,9 @@ class EntryMetadata:
     line_number: int = 0  # Line in the file (for injection)
     raw_text: str = ""  # Full bullet text (for archival)
     source: str = ""  # "auto" | "manual" | "" (legacy entries without tag)
-    # "external" when the content came from a repo or another outside file (CDF §9);
-    # "" otherwise. Kept verbatim through to_comment.
+    # "external" when the content came from a repo or another outside file (a bootstrap
+    # entry), or CDF recorded it as resting on third-party or unknown-origin evidence
+    # (CDF §9); "" otherwise. Kept verbatim through to_comment.
     taint: str = ""
     # Bi-temporal supersession (run_24299917). When superseded_by is set, this
     # entry has been REPLACED by a newer entry (anchor = the superseding entry's

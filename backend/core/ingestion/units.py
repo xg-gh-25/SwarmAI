@@ -60,7 +60,8 @@ class Unit:
     # entry (EVOLUTION / TIMELINE blocks, link bullets, whole documents).
     # It is what the FILE says, which an agent can write: the prompt's UNTRUSTED fence
     # reads the store's ``unit_basis`` instead (core.ingestion.untrusted_fence); the
-    # in-file mark only seeds that store once (its migration) and the baseline trust.
+    # in-file mark only seeds that store once (its migration) and the baseline trust, and
+    # follows the store when a basis is lowered (core.ingestion.basis_rederive).
     taint: str | None = None
 
     @property

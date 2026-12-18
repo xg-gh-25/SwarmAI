@@ -263,10 +263,14 @@ def test_an_event_goes_under_its_month_unless_it_cites_third_party_content(cdf_e
     from core.ingestion.store import connect_rw
     conn = connect_rw()
     try:
-        bases = dict(conn.execute("SELECT unit_id, basis FROM unit_basis"))
+        bases = {json.loads(payload)["title"]: basis for payload, basis in conn.execute(
+            "SELECT i.payload, b.basis FROM unit_basis b JOIN ingestion_units u ON u.unit_id=b.unit_id "
+            "JOIN ingestion_inbox i ON i.id=u.candidate_id")}
     finally:
         conn.close()
-    assert set(bases.values()) == {"external"}            # what they rest on is unchanged
+    # what they rest on follows the same origin: the month's own work is inferred, the
+    # third-party read external (Facts.basis)
+    assert bases == {"Chose the tab design": "inferred", "Read the outside material": "external"}
     from core.ingestion.units import parse_units
     placed = {u.section for u in parse_units(cdf_env["workspace"] / ".context/TIMELINE.md",
                                              root=cdf_env["workspace"]) if u.identity.startswith("cand:")}
@@ -298,7 +302,7 @@ def test_the_month_summary_reads_the_months_tool_text_events(cdf_env):
     assert not any("Looked at outside opinions" in e for e in shown)
     _drain(cdf_env)
     sections = _sections((cdf_env["workspace"] / ".context/TIMELINE.md").read_text(encoding="utf-8"))
-    # the summary rests on events of external basis, none third-party: under its month
+    # the summary rests on the month's own events, none third-party: under its month
     assert "2026-11 key events" in sections["2026-11"]
     assert "month_summary" not in sections["Not injected"]
     from core.memory_injection import select_timeline

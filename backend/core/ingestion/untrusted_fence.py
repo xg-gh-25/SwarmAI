@@ -1,7 +1,12 @@
 """The UNTRUSTED fence: a unit from an external source reaches the model marked as data.
 
 Which units came from outside is decided ONLY by CDF's provenance store: the
-``unit_basis`` row of the unit's id says ``external``. Never by a comment in the file
+``unit_basis`` row of the unit's id says ``external``, the basis CDF records for a unit
+whose cited evidence is explicitly third-party or of unknown origin
+(``pipeline_v2.Facts.basis``); a unit resting on the session's own work (its git, test and
+CI output, which is external trust like every tool result) is ``inferred`` and is not
+fenced (``basis_rederive`` lowers the rows recorded under the earlier trust rule). Never by
+a comment in the file
 (``<!-- source:S6 | taint:external -->``, ``taint: external`` frontmatter): a workspace
 file is content an agent can write, so a prompt-injected agent could remove or forge
 it (trust boundary step 3). The prompt strips every comment anyway, so before this the

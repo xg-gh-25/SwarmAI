@@ -284,7 +284,9 @@ def lineage_external(root_ids) -> bool:
 # (core/run_protocol/provenance._context_root: "<run id>:repo/tool context")
 _RUN_CONTEXT = ":repo/tool context"
 # the root kinds that are the person's or the work's own: the person's words and answers,
-# a measurement, an entry of the corpus, a run's finding or validation, a commit, a metric
+# a measurement, an entry of the corpus (one registered with external trust is asked about
+# its own evidence: _entry_third_party), a run's finding or validation, a run's commit (a
+# bound repository's commit no run made cannot be told: S4 reads others' too), a metric
 # window, the dispatching agent's answer, a document the agent wrote (its trust and
 # parents are its sources'). Any other kind not named third-party below cannot be told.
 _OWN_ROOT_KINDS = frozenset({"user_message", "human_answer", "host_answer", "measured_field",
@@ -303,8 +305,11 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None) -> 
     root cannot be told (an unknown root, a root kind not known to be own work such as an
     outside file revision, an unreadable store, a legacy tool result whose tool call is
     not in its transcript). A tool's trust (external) is not the question:
-    every tool result is external, and most are the session's own work. *conn*: an open
-    ingestion store connection to read instead of opening a read-only one."""
+    every tool result is external, and most are the session's own work. A cited entry of
+    the corpus (``corpus_unit``, registered without parents) registered with external
+    trust is asked about its own evidence (``_entry_third_party``): citing a third-party
+    entry is citing third-party content. *conn*: an open ingestion store connection to
+    read instead of opening a read-only one."""
     ids = [str(r) for r in dict.fromkeys(root_ids or ())]
     if not ids:
         return False
@@ -316,17 +321,59 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None) -> 
     except (OSError, sqlite3.Error):
         return None
     try:
-        marks = ",".join("?" for _ in ids)
-        rows = conn.execute(
-            f"SELECT root_kind, locator, trust FROM evidence_roots WHERE root_id IN ({marks})",
-            ids).fetchall()
+        return _lineage_third_party(conn, ids, 0)
     except sqlite3.Error:
         return None
     finally:
         if owned:
             conn.close()
+
+
+def _entry_third_party(conn: sqlite3.Connection, locator: str, depth: int) -> bool | None:
+    """Whether the corpus entry at *locator* (``<path>#<section>#<identity>``), registered
+    with external trust, rests on third-party content. A CDF entry (``cand:`` identity)
+    whose recorded basis (``unit_basis``) is not ``external`` rests on nothing
+    third-party; one recorded ``external`` is asked about its own cited lineage (its
+    evidence envelope), so the answer does not wait for an older basis to be re-derived.
+    An entry CDF did not write (an installed Brain's, a repository-sourced one, one marked
+    by hand), one with no record, or one cited by an entry already asked about, cannot be
+    told (None)."""
+    identity = locator.rsplit("#", 1)[-1]
+    if depth > 0 or not identity.startswith("cand:"):
+        return None
+    unit_id = identity[len("cand:"):]
+    row = conn.execute("SELECT basis FROM unit_basis WHERE unit_id=?", (unit_id,)).fetchone()
+    if row is None:
+        return None
+    if str(row[0]) != "external":
+        return False
+    found = conn.execute("SELECT i.envelope FROM ingestion_units u JOIN ingestion_inbox i "
+                         "ON i.id = u.candidate_id WHERE u.unit_id=?", (unit_id,)).fetchone()
+    if found is None:
+        return None
+    try:
+        envelope = json.loads(found[0] or "{}")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(envelope, dict) or "cited_external" not in envelope:
+        return None
+    if not envelope["cited_external"]:
+        return False
+    lineage = envelope.get("lineage_root_ids", envelope.get("root_ids")) or ()
+    if not lineage:
+        return None
+    return _lineage_third_party(conn, [str(r) for r in dict.fromkeys(lineage)], depth + 1)
+
+
+def _lineage_third_party(conn: sqlite3.Connection, ids: list[str], depth: int) -> bool | None:
+    """``lineage_third_party`` over an open store (raises ``sqlite3.Error``)."""
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"SELECT root_kind, locator, trust FROM evidence_roots WHERE root_id IN ({marks})",
+        ids).fetchall()
     unknown = len(rows) != len(ids)      # a third-party root still answers True
     events: list[str] = []
+    entries: list[str] = []
     for kind, locator, trust in rows:
         locator = str(locator)
         if kind == "web_document":
@@ -335,6 +382,15 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None) -> 
             return True                  # a peer's; the channel owner's words are the user's
         if kind == "agent_document" and locator.startswith(contracts_v2.HIVE_REF_PREFIX):
             return True
+        if kind == "corpus_unit":
+            if trust == "external":
+                entries.append(locator)  # asked about its own evidence below
+            continue
+        if kind == "commit" and locator.startswith("repo:"):
+            # a bound repository's commit that no session or run here made (S4: the
+            # person's own, or pulled from others): whose it is cannot be told
+            unknown = True
+            continue
         if kind == "tool_text":
             if locator.startswith("run_") and locator.endswith(_RUN_CONTEXT):
                 continue                 # a pipeline run's own repo and tool work
@@ -352,6 +408,11 @@ def lineage_third_party(root_ids, *, conn: sqlite3.Connection | None = None) -> 
         origins = input_origins(events)
     if any(origins.get(e) is True for e in events):
         return True
+    for locator in entries:
+        answer = _entry_third_party(conn, locator, depth)
+        if answer is True:
+            return True
+        unknown = unknown or answer is None
     return None if unknown or any(origins.get(e) is None for e in events) else False
 
 

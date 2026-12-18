@@ -250,6 +250,20 @@ def _apply_overrides(conn: sqlite3.Connection, unit_id: str | None = None) -> No
         logger.warning("CDF override failed for %s; retried later", unit_id or "pending", exc_info=True)
 
 
+def _rederive_basis(conn: sqlite3.Connection, workspace_root) -> None:
+    """Lower, once per entry, the external basis recorded under the earlier trust rule for
+    an entry whose evidence is known own work, and render its file mark from the store
+    (core/ingestion/basis_rederive). Never fails the maintenance: what is left is judged
+    again the next day."""
+    from .basis_rederive import rederive
+    try:
+        rederive(conn, workspace_root)
+    except Exception:  # noqa: BLE001 -- the next daily pass tries again
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        logger.warning("CDF maintenance: basis re-derive failed", exc_info=True)
+
+
 def _replay_overrides(conn: sqlite3.Connection, workspace_root) -> None:
     """Judge again, once per unit, the override declarations refused under the earlier
     trust rule, and those a unit found the same as an entry dropped before they were
@@ -722,10 +736,13 @@ class IngestionWorker:
         """Recovery and housekeeping: resume write plans, recompute stranded
         candidates, clean up, requeue parked units whose domain or section now exists or
         whose Brain no longer holds them for its setup (ready, resumes spent, 7 days:
-        ``ddd_setup_state.holds_cdf``; ``run_once`` also does that hourly) (and, at startup, units an error poisoned: the code may have changed), retire what
-        units declared they override, judge again the overrides refused under the earlier
-        trust rule or dropped unchecked by a unit found the same as an entry
-        (``override_replay``, once per unit), and withdraw the entries ticked done.
+        ``ddd_setup_state.holds_cdf``; ``run_once`` also does that hourly) (and, at startup, units an error poisoned: the code may have changed), lower the
+        external basis recorded under the earlier trust rule for entries citing only own
+        work (``basis_rederive``, once per entry), retire what units declared they
+        override, judge again the overrides refused under the earlier trust rule or
+        dropped unchecked by a unit found the same as an entry or an event that was a
+        later step of one (``override_replay``, once per unit), and withdraw the entries
+        ticked done.
 
         At startup the run lane has not started, so every unit between its claim and
         its plan is stranded; the daily pass leaves alone a unit that moved in the last
@@ -740,6 +757,7 @@ class IngestionWorker:
         release_setup_parked(self.workspace_root)
         if startup:
             requeue_error_poisons(conn)
+        _rederive_basis(conn, self.workspace_root)
         _apply_overrides(conn)
         _replay_overrides(conn, self.workspace_root)
         _withdraw_ticked(self.workspace_root)
