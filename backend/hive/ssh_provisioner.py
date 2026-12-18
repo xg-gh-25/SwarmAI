@@ -617,7 +617,12 @@ awk -v b="$begin" -v e="$end" 'index($0, b) == 1 {skip = 1; next} skip && index(
 '''
 
 # The Hive container, the same for an install and an update. A mount 'path:ro' becomes
-# '-v path:path:ro'. Its stdout goes to docker's json-file log, capped at 3 files of 10 MB (it
+# '-v path:path:ro'. A home reached through a link (/home/<user> -> /local/home/<user>) is also
+# mounted at its real path: docker mounts the link's target at $HOME, and a link inside the home
+# that names the real path (a command installed in the home whose links point at
+# <real home>/...) would otherwise point at nothing in the container. It is the same directory,
+# so a run sees nothing it did not already see; a real path with a space is left out (the mounts
+# are split on spaces). Its stdout goes to docker's json-file log, capped at 3 files of 10 MB (it
 # had no cap, and a full disk left it unreadable); the driver is named because --log-opt fails
 # the start under another one, which a machine's daemon.json may make the default (journald).
 # A container made before this keeps its log as it is until its next update. The environment file (it decides how the Hive process starts) comes from
@@ -638,6 +643,11 @@ for m in "$@"; do
   src="${m%:ro}"
   if [ "$src" = "$m" ]; then mounts="$mounts -v $src:$src"; else mounts="$mounts -v $src:$src:ro"; fi
 done
+home_real="$(readlink -f "$HOME" 2>/dev/null || echo "$HOME")"
+case "$home_real" in
+  "$HOME"|*" "*) ;;
+  /?*) mounts="$mounts -v $home_real:$home_real" ;;
+esac
 # shellcheck disable=SC2086
 docker run -d --name swarmai-hive --restart unless-stopped --network host -u "$(id -u):$(id -g)" \
   --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
