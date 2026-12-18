@@ -60,9 +60,9 @@ REQUIRED: dict[str, dict[str, str]] = {
         "trim": "s_motion-video render.py join_split",
         "xfade": "s_motion-video render.py join_split, join_reencode",
         "concat": "s_motion-video render.py join_reencode",
-        "select": "s_motion-video review_evidence.py extract",
+        "select": "s_motion-video review_evidence.py extract, frame.py grab (--frame)",
         "ebur128": "s_motion-video mix.py measure and mix_audio, bgm.py measure_lufs",
-        "silencedetect": "s_motion-video mix.py mix_audio, tts.py trim_tail",
+        "silencedetect": "s_motion-video mix.py mix_audio, tts.py trim_tail (also calibrate.py's voicings)",
         "aresample": "s_motion-video mix.py bus, graph, limiter_chain",
         "aformat": "s_motion-video mix.py bus, graph",
         "volume": "s_motion-video mix.py bus, graph, limiter_chain",
@@ -84,7 +84,7 @@ REQUIRED: dict[str, dict[str, str]] = {
         "libx264": "every H.264 encode: render.py x264_args, core/media_tools.py check",
         "aac": "render.py final, core/media_tools.py check, whisper-transcribe extraction",
         "pcm_s16le": "mix.py mix_audio (mix.wav), voice_transcribe.py convert_audio_to_pcm",
-        "bmp": "review_evidence.py extract (frames read by Pillow)",
+        "bmp": "review_evidence.py extract, frame.py grab (frames read by Pillow)",
         "rawvideo": "defects.py frames",
         "mjpeg": "this self-test's input (the JPEG frames the renderer pipes in)",
         "opus": "this self-test's input (a WebM/Opus voice recording)",
@@ -117,12 +117,13 @@ REQUIRED: dict[str, dict[str, str]] = {
         "segment": "whisper-transcribe split (-f segment)",
         "ipod": "whisper-transcribe extraction (.m4a)",
         "webm": "this self-test's input (a WebM/Opus voice recording)",
-        "image2pipe": "this self-test's input (the JPEG frame pipe)",
+        "image2pipe": "frame.py grab (one BMP on a pipe); this self-test's input (the JPEG frame pipe)",
     },
 }
 
 # Every product file that runs ffmpeg or ffprobe -> the cases below that run its invocations. A backend
-# test (tests/test_media_tools_build.py) finds every such file and fails when one is missing here.
+# test (tests/test_media_tools_selftest_coverage.py, in the CI BVT) finds every such file and fails when one is
+# missing here.
 PRODUCT_FILES: dict[str, tuple[str, ...]] = {
     "backend/core/media_tools.py": ("media-tools-check",),
     "backend/core/voice_transcribe.py": ("voice-webm-opus", "voice-mp4-aac"),
@@ -132,11 +133,13 @@ PRODUCT_FILES: dict[str, tuple[str, ...]] = {
     "backend/skills/s_motion-video/scripts/tts.py": ("tts-trim",),
     "backend/skills/s_motion-video/scripts/review_evidence.py": ("review-evidence",),
     "backend/skills/s_motion-video/scripts/defects.py": ("defects",),
+    "backend/skills/s_motion-video/scripts/frame.py": ("frame",),
+    "backend/skills/s_motion-video/scripts/calibrate.py": ("calibrate",),
     "backend/skills/s_whisper-transcribe/INSTRUCTIONS.md": ("whisper-duration", "whisper-split", "whisper-extract"),
 }
 
 # The whisper-transcribe skill's commands, as its INSTRUCTIONS.md writes them ("$FFMPEG"/"$FFPROBE" and
-# the file names are filled in per run). tests/test_media_tools_build.py checks each is in the document.
+# the file names are filled in per run). tests/test_media_tools_selftest_coverage.py checks each is in the document.
 WHISPER_COMMANDS = {
     "whisper-duration": '"$FFPROBE" -v quiet -show_entries format=duration -of csv=p=0 "/path/to/file"',
     "whisper-split": '"$FFMPEG" -i input.mp3 -f segment -segment_time 600 -c copy chunk_%03d.mp3',
@@ -216,6 +219,8 @@ class Product:
         self.bgm = _load("mv_bgm", MV / "bgm.py")
         self.defects = _load("mv_defects", MV / "defects.py")
         self.review = _load("mv_review_evidence", MV / "review_evidence.py")
+        self.frame = _load("mv_frame", MV / "frame.py")
+        self.calibrate = _load("mv_calibrate", MV / "calibrate.py")
         from core import media_tools, voice_transcribe   # noqa: E402 — the backend is on the path now
         self.media_tools = media_tools
         self.voice = voice_transcribe
@@ -406,6 +411,30 @@ def case_review_evidence(c: Ctx) -> str:
     return f"{len(got['sheets'])} sheets, {len(got['seams'])} seams"
 
 
+def case_frame(c: Ctx) -> str:
+    """frame.py grab(): one frame by time (fast seek) and by number (select), one BMP on a pipe, written by Pillow
+    as PNG, JPEG and BMP; a frame past the end is a FrameError"""
+    from PIL import Image
+    F = c.p.frame
+    total = sum(c.frames)
+    out = c.work / "frames"
+    asked = [(out / "at-1.2.png", {"at": 1.2}, "PNG"), (out / f"f{total - 1}.jpg", {"frame": total - 1}, "JPEG"),
+             (out / "f0.bmp", {"frame": 0}, "BMP")]
+    for path, where, fmt in asked:
+        size = F.grab(str(c.final), str(path), **where)
+        with Image.open(path) as im:
+            if size != (W, H) or im.size != (W, H) or im.format != fmt:
+                raise SelfTestFailed(f"grab {where} wrote {path.name} as {im.format} {im.size} (said {size}), "
+                                     f"expected {fmt} {W}x{H}")
+    try:
+        F.grab(str(c.final), str(out / "past.png"), frame=total)
+    except F.FrameError:
+        pass
+    else:
+        raise SelfTestFailed(f"grab of frame {total} of a {total}-frame film wrote an image")
+    return f"{len(asked)} stills ({', '.join(fmt for _p, _w, fmt in asked)})"
+
+
 def case_defects(c: Ctx) -> str:
     """defects.py analyze() (frames(): scaled grey raw video on a pipe) and probe_fps()"""
     D = c.p.defects
@@ -447,6 +476,35 @@ def case_tts_trim(c: Ctx) -> str:
         raise SelfTestFailed(f"trim_tail removed {removed}s ({before:.2f}s -> {after:.2f}s); the fixture ends in 1 s of "
                              "silence")
     return f"{before:.2f}s -> {after:.2f}s"
+
+
+def case_calibrate(c: Ctx) -> str:
+    """calibrate.py: its tool checks resolve the build, and voice_all() measures each voicing as tts.py does (tail
+    trim with silencedetect, length with ffprobe); only edge-tts's synthesis is a stand-in that writes the MP3 fixture"""
+    C = c.p.calibrate
+    T = C.tts                                   # the tts module calibrate.py imported, whose functions it calls
+    for name, want in (("ffmpeg", c.ffmpeg), ("ffprobe", c.ffprobe)):
+        if Path(T.tool(name)).resolve() != want:
+            raise SelfTestFailed(f"calibrate.py's tts.tool({name!r}) resolved {T.tool(name)}, not the build under test")
+
+    folders = set()
+
+    async def synth(text, voice, rate, mp3, boundary):          # the network step: no ffmpeg in it
+        folders.add(Path(mp3).parent)
+        shutil.copyfile(MP3_FIXTURE, mp3)
+        return [{"type": boundary, "text": text, "start": 0.1, "end": 1.0}]
+    real = T.synth
+    T.synth = synth
+    try:
+        got = asyncio.run(C.voice_all(["one", "two"], "edge", "en-US-AriaNeural", "+0%", "en-US"))
+    finally:
+        T.synth = real
+    full = T.probe_seconds(str(MP3_FIXTURE))
+    if len(got) != 2 or any(not (0.3 < s < full - 0.3) or first != 0.1 for s, first in got):
+        raise SelfTestFailed(f"voice_all measured {got} from a {full:.2f}s fixture ending in 1 s of silence")
+    if [f for f in folders if f.exists()]:
+        raise SelfTestFailed(f"voice_all left its voicings in {sorted(map(str, folders))}")
+    return f"{full:.2f}s -> {got[0][0]:.2f}s per voicing"
 
 
 def _voice(c: Ctx, kind: str) -> str:
@@ -519,9 +577,11 @@ CASES = [
     ("mix-silent", case_mix_silent),
     ("final-mux", case_final_mux),
     ("review-evidence", case_review_evidence),
+    ("frame", case_frame),
     ("defects", case_defects),
     ("bgm-loudness", case_bgm_loudness),
     ("tts-trim", case_tts_trim),
+    ("calibrate", case_calibrate),
     ("voice-webm-opus", case_voice_webm),
     ("voice-mp4-aac", case_voice_mp4),
     ("whisper-duration", case_whisper_duration),

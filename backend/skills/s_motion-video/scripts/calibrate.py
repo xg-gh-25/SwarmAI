@@ -25,6 +25,7 @@ import asyncio
 import datetime
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -56,7 +57,14 @@ async def voice_all(texts, engine, voice, rate, lang):
         first = float(r["boundaries"][0]["start"]) if r["boundaries"] else 0.0
         return round(tts.probe_seconds(job["mp3"]), 3), first
 
-    return await asyncio.gather(*[one(i, t) for i, t in enumerate(texts)])
+    # every voicing ends before the folder goes (a failed one must not pull it from under the others); the voicings
+    # are measured, nothing reads them again
+    got = await asyncio.gather(*[one(i, t) for i, t in enumerate(texts)], return_exceptions=True)
+    shutil.rmtree(tmp, ignore_errors=True)
+    for g in got:
+        if isinstance(g, BaseException):
+            raise g
+    return got
 
 
 def measure_entry(texts, kinds, seconds, firsts, lang):

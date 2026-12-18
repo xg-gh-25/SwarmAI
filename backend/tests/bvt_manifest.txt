@@ -67,6 +67,7 @@ test_tool_risk.py
 test_tool_summary_fixture.py
 test_tscc_security_scan.py
 test_lint_problem_values.py   # scripts/lint_problem_values.py: banned shapes, pinned scope, clean tree
+test_media_tools_selftest_coverage.py  # every product file that runs ffmpeg/ffprobe has cases in scripts/media-tools/selftest.py, which runs them on SwarmAI's FFmpeg + x264 build (repo files only)
 test_p7_no_swarmai_special.py  # P7 closed-world scan: one `git ls-files`, no fs writes (closing guards K1)
 test_context_files_strip_test.py  # shipped context files pass the strip test; the release checklist keeps its strip-test review (repo files only, no workspace)
 test_lint_doc_frontmatter.py  # D3: --diff mode on throwaway git repos in tmp_path, no workspace (closing guards)

@@ -2,7 +2,7 @@
 title: Media tools (ffmpeg / ffprobe) provided by the product
 date: 2026-11-30
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-18
 project: SwarmAI
 status: built
 ---
@@ -180,21 +180,21 @@ python scripts/media-tools/build_ffmpeg.py selftest --archive dist/ffmpeg-9.1-wi
 
 ### `scripts/media-tools/selftest.py`
 
-It keeps no copy of the product's commands: it imports the product's own code (render, mix, tts, bgm, defects and
-review_evidence of `s_motion-video`, Pollinate's `check_specs`, `core.voice_transcribe`, `core.media_tools`) and calls
+It keeps no copy of the product's commands: it imports the product's own code (render, mix, tts, bgm, defects,
+review_evidence, frame and calibrate of `s_motion-video`, `core.voice_transcribe`, `core.media_tools`) and calls
 the functions that run ffmpeg, with `SWARM_MEDIA_TOOLS` pointing at the build under test. Cases: the product's
 `--check` encode; the scene encodes as the renderer pipes JPEGs (keyframe at the fade length, the frozen tail); the
 stream-copy join (fade segment through xfade, concat demuxer with `-c copy`, `verify_picture`), which must not fall
 back to the re-encode; the full re-encode join; the mix (voice MP3, a sound effect, looped music faded and ducked
 with sidechaincompress, ebur128 + silencedetect, the limiter, 48 kHz WAV) and a silent film; the final mux (AAC);
-check_specs on the film; the review evidence sheets; the defects analysis; bgm loudness; the tts tail trim (MP3
-stream copy); voice input from WebM/Opus and MP4/AAC; and whisper-transcribe's duration, split and extraction
+the review evidence sheets; one frame by time and by number as PNG, JPEG and BMP (frame.py); the defects analysis; bgm loudness; the tts tail trim (MP3
+stream copy); calibrate.py's measurement of each voicing (only edge-tts's synthesis stands in); voice input from WebM/Opus and MP4/AAC; and whisper-transcribe's duration, split and extraction
 commands as its INSTRUCTIONS.md writes them. First it checks every filter, encoder, decoder, demuxer and muxer
 those use (`ffmpeg -h <kind>=<name>`), so a missing one is named with the product code that needs it. It runs on
 the backend's Python environment (numpy, Pillow, amazon_transcribe). `fixtures/tone-then-silence-24k-mono.mp3`
 (13 KB: 1.2 s of 300 Hz then 1 s of silence, 24 kHz mono 48 kbit/s, edge-tts's format) was made once with the
-publisher build's libmp3lame, because SwarmAI's build has no MP3 encoder. `tests/test_media_tools_build.py` fails
-when a product file that runs ffmpeg has no case.
+publisher build's libmp3lame, because SwarmAI's build has no MP3 encoder. `tests/test_media_tools_selftest_coverage.py`
+(in the CI BVT) fails when a product file that runs ffmpeg has no case.
 
 ### `scripts/media-tools/release_ffmpeg.py`
 
@@ -397,8 +397,8 @@ Download sizes: Linux 129 to 153 MB, Windows 119 MB, macOS Intel about 53 MB for
   every publisher pin.
 - **code.videolan.org regenerates its x264 archive with other bytes** before the first release holds a copy: the
   build stops at the checksum; the fix is a new pin of the same commit's archive, checked against the git tree.
-- **A product change needs a component the build lacks.** The self-test fails the build; `test_media_tools_build.py`
-  fails when a new file runs ffmpeg without a self-test case.
+- **A product change needs a component the build lacks.** The self-test fails the build; `test_media_tools_selftest_coverage.py`
+  (CI) fails when a new file runs ffmpeg without a self-test case.
 - **macOS Gatekeeper.** A file written by Python's urllib carries no quarantine attribute, so the binaries start
   without a prompt. Not observed on a Mac in this change.
 - **Windows.** SwarmAI's build imports only Windows system DLLs (the UCRT, which Windows 10 and later include, and
