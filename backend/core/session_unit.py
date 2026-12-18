@@ -4116,6 +4116,11 @@ class SessionUnit:
         """
         # the channel sender these options were built for (see _turn_sender_key)
         self._spawned_sender_key = getattr(self, "_turn_sender_key", None)
+        # an internal toolkit updated since the last process start reaches this one: the
+        # CLI reads .claude/skills when it starts (core.internal_toolkit_refresh; never raises)
+        from core.internal_toolkit_refresh import ensure_current
+        from config import get_swarmws
+        await ensure_current(get_swarmws())
         spawned = await self._spawn_client(options, config)
         if spawned is None:
             return

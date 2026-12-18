@@ -13,7 +13,8 @@ copy's content hash is recorded when it is made, in one record per Brain outside
 
 ``provision`` runs on every sync of an internal Brain (the bind path and
 ``SwarmWorkspaceManager.sync_internal_provisioning``, both through
-``swarm_workspace_manager._provision_internal``). For each skill and gate the manifest lists:
+``swarm_workspace_manager._provision_internal``), and for every internal Brain when the
+toolkit changed since the last process start (``core.internal_toolkit_refresh``). For each skill and gate the manifest lists:
 
 - no copy in the Brain: copy it and record its hash;
 - a copy equal to the toolkit's: up to date (recorded when its record is missing or differs);
