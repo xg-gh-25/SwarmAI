@@ -52,6 +52,12 @@ def _workspace(client: TestClient) -> str:
     return asyncio.run(ensure_default_workspace())
 
 
+def _read(client: TestClient, todo_id: str) -> dict:
+    """The ToDo as the API lists it (there is no single-ToDo GET route)."""
+    rows = client.get("/api/todos", params={"limit": 1000}).json()
+    return next(r for r in rows if r["id"] == todo_id)
+
+
 def _todo(client: TestClient, **over) -> dict:
     resp = client.post("/api/todos", json={"workspace_id": _workspace(client),
                                           "title": over.pop("title", "Fix the flaky walk"), **over})
@@ -140,7 +146,7 @@ def test_a_message_the_session_did_not_take_writes_nothing(client, router, monke
     todo = _todo(client)
     resp = client.post(f"/api/todos/{todo['id']}/hand-off", json={"session_id": _session(), "packet": "x"})
     assert resp.status_code == 503
-    assert client.get(f"/api/todos/{todo['id']}").json()["dispatched_tab_label"] is None
+    assert _read(client, todo['id'])["dispatched_tab_label"] is None
 
 
 def test_refusals_write_nothing(client, router):
@@ -167,7 +173,7 @@ def test_only_the_person_hands_off(client, router):
                            json={"session_id": sid, "packet": "x"}, headers={caller_identity.HEADER: key})
         assert resp.status_code == 403
     assert router.calls == []
-    assert client.get(f"/api/todos/{todo['id']}").json()["dispatched_tab_label"] is None
+    assert _read(client, todo['id'])["dispatched_tab_label"] is None
 
 
 def _todo_db():
@@ -209,7 +215,7 @@ def test_the_conductor_reports_through_suggest_done(client, monkeypatch, tmp_pat
     [(method, url, headers)] = sent
     assert method == "POST" and url.endswith(f"/api/todos/{todo['id']}/suggest-done")
     assert headers.get("X-swarm-caller-key") == "agent-key-1"
-    row = client.get(f"/api/todos/{todo['id']}").json()
+    row = _read(client, todo['id'])
     assert row["review_state"] == "completed" and row["status"] == "pending"
     with pytest.raises(SystemExit):                             # already in review: not moved
         todo_db.main()
