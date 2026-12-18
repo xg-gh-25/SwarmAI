@@ -157,9 +157,40 @@ jobs:
         working-directory: ./desktop
         run: npm run build
 
+  # ── Backend macOS: the same BVT as the Linux backend job ─────
+  # macOS is the main desktop platform (the daemon runs there), and process, signal and
+  # filesystem behaviour differs from Linux (BSD tools, process groups, signal deaths,
+  # APFS): a fix green on Linux has failed on macOS. Same python, same locked install,
+  # same scripts/run_bvt.sh as the Linux job. When the macOS arm64 runner never arrives
+  # (the job is cancelled with zero steps), release-rerun.yml reruns it.
+  backend-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        working-directory: ./backend
+        run: |
+          pip install uv
+          uv venv .venv
+          source .venv/bin/activate
+          uv sync --locked --extra dev --active  # uv.lock: the versions every developer and Hive runs
+          echo "$VIRTUAL_ENV/bin" >> $GITHUB_PATH
+          cp .env.example .env
+
+      - name: Run BVT tests (macOS)
+        # Blocking gate, the same allowlist as the Linux job (tests/bvt_manifest.txt). The cap
+        # is a hang guard: the run took ~5 min on the Linux runner and ~7 min on a loaded Mac.
+        run: bash scripts/run_bvt.sh
+        timeout-minutes: 12
+
   # ── Backend Windows: smoke import (~1min) ────────────────────
   # Catches Unix-only imports (fcntl, resource, grp) that crash on Windows.
-  # Full test suite is Linux-only; this just verifies all modules load.
+  # The BVT runs on Linux and macOS only; this just verifies all modules load.
   backend-windows:
     runs-on: windows-latest
     steps:

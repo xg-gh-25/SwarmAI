@@ -1,12 +1,15 @@
 name: Release rerun
 
-# When a Release run fails only because GitHub found no runner for a job (it is cancelled
-# with zero steps run; macOS arm64 capacity), rerun those jobs, so a release that publishes
-# itself does not stay a draft until someone notices. A job that ran and failed is left for
-# a person. At most two automatic reruns per run (run_attempt 1 and 2).
+# When a Release or CI run fails only because GitHub found no runner for a job (it is
+# cancelled with zero steps run; macOS arm64 capacity), rerun those jobs: a release that
+# publishes itself does not stay a draft until someone notices, and CI's macOS job does not
+# leave main red without having run. A job that ran and failed is left for a person. At most
+# two automatic reruns per run (run_attempt 1 and 2). A run a newer run of the same workflow
+# and branch has superseded is not rerun (CI cancels in-progress runs of its group, so the
+# rerun would cancel the newer one).
 on:
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, CI]
     types: [completed]
 
 permissions:
