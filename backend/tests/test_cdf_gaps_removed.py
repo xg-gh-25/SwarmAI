@@ -96,7 +96,7 @@ def test_the_session_review_writes_no_gap(cdf_env, tmp_path, monkeypatch) -> Non
     sdk = _cli_transcript(tmp_path, monkeypatch)
     users = _conversation(cdf_env)
 
-    def run(resume, cwd, prompt, schema, *, fork, model):
+    def run(resume, cwd, prompt, schema, **_):
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             return {"relations": []}, resume
         return {"gap_units": [{"gap_kind": "risk", "scope": "project:P", "title": "A gap",
@@ -168,7 +168,7 @@ def test_an_event_retires_only_its_own_sessions_events(cdf_env) -> None:
     entry = next(e for e in relations_v2.pool(cdf_env["workspace"], "P") if "An old open gap" in e.text)
     checked = overrides.check_session_own(conn, workspace=cdf_env["workspace"], project="P", source="S7",
                                           declared=[entry.shown()], session_ref="mine",
-                                          cited_external=False)
+                                          third_party=False)
     conn.close()
     assert checked.targets == [] and checked.refused[0]["reason"] == "other_session"
 

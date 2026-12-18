@@ -1,7 +1,7 @@
 ---
 title: "CDF health: is what the cognition system keeps worth keeping"
 created: 2026-10-31
-updated: 2026-12-16
+updated: 2026-12-18
 project: SwarmAI
 status: implemented (r3)
 ---
@@ -150,6 +150,7 @@ built on the definition the rest of CDF already uses, never a second copy of it.
 | C8 | no unresolved alarms | unresolved events of the kinds CDF emits for a failed write or recovery, in the window (some are never marked resolved by the product) | 0 |
 | C9 | store intact | `PRAGMA quick_check` | ok |
 | C10 | knowledge is used | `status.north_star`: mature entries used | > 0 |
+| C11 | overrides not refused for provenance | of the override declarations of the units that arrived in the window (admitted `version_vector.overrides` and refused `override_refused`), those refused for where the unit's evidence came from (`third_party`, `origin_unknown`, and the earlier rule's `cited_external`: `health.PROVENANCE_REFUSALS`); `no_data` under 10 declarations | ≤ 25% |
 
 Not checks: gaps opened vs closed (a gap may rightly stay open; it is shown under the GAP
 destination's samples instead). C2 misses a review whose process was killed before it recorded
@@ -211,7 +212,7 @@ before the job writes snapshots; a fixture snapshot drives the frontend test.
 **Final test set** (the invariants that must hold at the end):
 
 1. Each check returns `no_data` on an empty store and `fail` on a seeded violation
-   (C1–C10), and `pass` on a clean seed.
+   (C1–C11), and `pass` on a clean seed.
 2. A withdrawn unit is not sampled; a unit is scored once; the destination comes from the
    write journal, not the source's request.
 3. A failed judge call leaves the batch unscored and sets `judge_failed`, never writes a

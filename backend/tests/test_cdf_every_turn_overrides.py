@@ -173,7 +173,7 @@ def _check_global(cdf_env, ref, *, store, basis="user", path=None):
     conn = connect_rw()
     try:
         return overrides.check(conn, workspace=cdf_env["workspace"], project=None, source="S7",
-                               declared=[ref], new_root_ids=(), cited_external=False, home=None,
+                               declared=[ref], new_root_ids=(), third_party=False, home=None,
                                destination_store=store, basis=basis,
                                destination_path=path)
     finally:

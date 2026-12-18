@@ -127,11 +127,11 @@ def test_an_event_is_compared_with_events(cdf_env):
 
 # E3 ── an event retires its own session's earlier event or gap, nothing else
 
-def _own(conn, cdf_env, declared, session="sess-1", source="S7", cited_external=False):
+def _own(conn, cdf_env, declared, session="sess-1", source="S7", third_party=False):
     from core.ingestion import overrides
     return overrides.check_session_own(conn, workspace=cdf_env["workspace"], project="P",
                                        source=source, declared=declared, session_ref=session,
-                                       cited_external=cited_external)
+                                       third_party=third_party)
 
 
 def test_an_event_may_retire_only_its_own_sessions_cdf_events(cdf_env):
@@ -147,7 +147,7 @@ def test_an_event_may_retire_only_its_own_sessions_cdf_events(cdf_env):
         ok = _own(conn, cdf_env, [own_ref])
         refused = _own(conn, cdf_env, [other_ref, human_ref])
         s3 = _own(conn, cdf_env, [own_ref], source="S3")
-        external = _own(conn, cdf_env, [own_ref], cited_external=True)
+        external = _own(conn, cdf_env, [own_ref], third_party=True)
     finally:
         conn.close()
     assert ok.targets == [own_anchor]

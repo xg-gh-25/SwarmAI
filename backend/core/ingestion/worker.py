@@ -249,6 +249,19 @@ def _apply_overrides(conn: sqlite3.Connection, unit_id: str | None = None) -> No
         logger.warning("CDF override failed for %s; retried later", unit_id or "pending", exc_info=True)
 
 
+def _replay_overrides(conn: sqlite3.Connection, workspace_root) -> None:
+    """Judge again, once per unit, the override declarations refused under the earlier
+    trust rule (core/ingestion/override_replay). Never fails the maintenance: what is left
+    is tried again the next day."""
+    from .override_replay import replay
+    try:
+        replay(conn, workspace_root)
+    except Exception:  # noqa: BLE001 -- the next daily pass tries again
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        logger.warning("CDF maintenance: override replay failed", exc_info=True)
+
+
 def _withdraw_ticked(workspace_root) -> None:
     """A ticked ``- [x]`` entry is finished, so it leaves the main files (brain-driven §2.2)."""
     from pathlib import Path
@@ -705,7 +718,9 @@ class IngestionWorker:
         candidates, clean up, requeue parked units whose domain or section now exists or
         whose Brain no longer holds them for its setup (ready, resumes spent, 7 days:
         ``ddd_setup_state.holds_cdf``; ``run_once`` also does that hourly) (and, at startup, units an error poisoned: the code may have changed), retire what
-        written units declared they override, and withdraw the entries ticked done.
+        written units declared they override, judge again the overrides refused under the
+        earlier trust rule (``override_replay``, once per unit), and withdraw the entries
+        ticked done.
 
         At startup the run lane has not started, so every unit between its claim and
         its plan is stranded; the daily pass leaves alone a unit that moved in the last
@@ -721,6 +736,7 @@ class IngestionWorker:
         if startup:
             requeue_error_poisons(conn)
         _apply_overrides(conn)
+        _replay_overrides(conn, self.workspace_root)
         _withdraw_ticked(self.workspace_root)
 
     def run_once(self, conn: sqlite3.Connection) -> bool:

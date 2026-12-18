@@ -428,16 +428,33 @@ def reinforce_or_reject(target_anchor: str, resolved: api_v2.ResolvedEvidence, *
 _SUPERSEDES_SOURCES: frozenset[str] = frozenset()
 
 
+def _cited_third_party(resolved: Any) -> bool | None:
+    """Whether *resolved*'s cited lineage holds explicitly third-party content
+    (``provenance.lineage_third_party``: True / False / None when it cannot be told). Every
+    third-party root is external trust, so a lineage citing nothing external cites nothing
+    third-party and is not looked up (the TIMELINE placement's shortcut); one that does,
+    with no lineage to read, cannot be told."""
+    if not bool(getattr(resolved, "cited_external", True)):
+        return False
+    lineage = tuple(getattr(resolved, "lineage_root_ids", None) or ())
+    if not lineage:
+        return None
+    from .provenance import lineage_third_party
+    return lineage_third_party(lineage)
+
+
 def _check_overrides(unit, row, root, destination, corpus_project, resolved, home=None,
                      basis=None):
     """``overrides.check`` for a cognition unit that declares overrides,
     ``overrides.check_session_own`` for an event, else None. An unreadable store refuses
-    every declaration (logged): nothing is retired on a guess."""
+    every declaration (logged): nothing is retired on a guess. What decides provenance is
+    the origin of the unit's cited lineage (``_cited_third_party``), never its trust."""
     declared = getattr(unit, "overrides", None)
     if not isinstance(unit, (CognitionUnit, EventUnit)) or not declared:
         return None
     from . import overrides
     from .api import connect_ro
+    third_party = _cited_third_party(resolved)
     source = str(_get(row, "source_v2", _get(row, "source", "")))
     project = getattr(destination, "project", None) or corpus_project
     try:
@@ -450,10 +467,10 @@ def _check_overrides(unit, row, root, destination, corpus_project, resolved, hom
             return overrides.check_session_own(
                 conn, workspace=Path(root), project=project, source=source, declared=declared,
                 session_ref=str(_get(row, "source_ref", "") or "") or None,
-                cited_external=bool(getattr(resolved, "cited_external", True)))
+                third_party=third_party)
         return overrides.check(conn, workspace=Path(root), project=project, source=source,
                                declared=declared, new_root_ids=getattr(resolved, "root_ids", ()),
-                               cited_external=bool(getattr(resolved, "cited_external", True)),
+                               third_party=third_party,
                                home=home, destination_store=getattr(destination, "store", None),
                                basis=basis,
                                destination_path=getattr(destination, "relative_path", None))
@@ -889,6 +906,54 @@ def _event_known(root: Path, event_key: str) -> bool:
         conn.close()
 
 
+@dataclass(frozen=True)
+class _Projects:
+    """The projects a unit is judged against (``_unit_projects``)."""
+
+    declared: str | None          # the project a source fixed, as given
+    scope_project: str | None     # the project the unit's own scope names, as given
+    session_home: str | None      # the existing project the session worked in
+    project: str | None           # the existing project the unit belongs to
+    wants_project: bool           # a todo or a project lesson: needs a project
+    home: str | None              # the project the source fixed: overrides stay inside it
+
+    @property
+    def corpus_project(self) -> str | None:
+        return self.project or self.session_home
+
+
+def _unit_projects(unit: SourceUnit, row: Any, root: Path) -> _Projects:
+    """The project: one a source fixed (an S3 run's Brain, a Hive lesson, a document's
+    --project, S1's explicit project; the inbox's project_hint) wins for a project unit or
+    todo when it exists; otherwise the unit's own scope=project:X. The project the session
+    worked in is not a declaration: it is the project of a project unit that names one
+    that does not exist. *home* is the project the source fixed, never the unit's own
+    scope: the run's for S3, the session's for S7 (a session about one project does not
+    retire another's entries)."""
+    snapshot = _json_value(_get(row, "project_snapshot"), {})
+    declared = _get(row, "project_hint") or snapshot_project(snapshot)
+    session_project = snapshot.get("session_project") if isinstance(snapshot, dict) else None
+    scope = getattr(unit, "scope", None) or ""
+    scope_project = scope[len("project:"):].strip() if scope.startswith("project:") else None
+    # only a todo and a project lesson need a project to have a destination; an event or a
+    # reference goes where its kind says, whatever its scope names
+    wants_project = isinstance(unit, TodoUnit) or (isinstance(unit, CognitionUnit) and bool(scope_project))
+    session_home = _resolve_project(root, session_project)
+    fixed = _resolve_project(root, declared)
+    if wants_project:
+        # the project the producing agent named, or none: a name that is no project goes
+        # to the General Brain under that name (D7). The session's project is not
+        # guessed for it — the agent was shown the projects that exist (s7_review) and
+        # names one of them when that is where the unit belongs. A project the source
+        # declared wins when it exists; one that does not never hides an existing
+        # project the unit's own scope names (that scope is where the unit belongs).
+        project = fixed or _resolve_project(root, scope_project)
+    else:
+        project = fixed
+    return _Projects(declared=declared, scope_project=scope_project, session_home=session_home,
+                     project=project, wants_project=wants_project, home=fixed or session_home)
+
+
 def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     """Decide one unit from its declaration and the facts of its evidence (module doc)."""
     root = Path(workspace_root)
@@ -906,16 +971,9 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     if not card0.passed:
         return _decision(unit_id, "reject", "reject", card0.reason, vectors=vectors, card0=card0)
 
-    # the project: one a source fixed (an S3 run's Brain, a Hive lesson, a document's
-    # --project, S1's explicit project; the inbox's project_hint) wins for a project unit or todo when it exists;
-    # otherwise the unit's own scope=project:X. The project the session worked in is not
-    # a declaration: it is the project of a project unit that names one that does not
-    # exist.
-    snapshot = _json_value(_get(row, "project_snapshot"), {})
-    declared = _get(row, "project_hint") or snapshot_project(snapshot)
-    session_project = snapshot.get("session_project") if isinstance(snapshot, dict) else None
-    scope = getattr(unit, "scope", None) or ""
-    scope_project = scope[len("project:"):].strip() if scope.startswith("project:") else None
+    # the projects it is judged against (_unit_projects)
+    projects = _unit_projects(unit, row, root)
+    declared, scope_project = projects.declared, projects.scope_project
     if _project_fixed_by_code(row) and scope_project and (
             not declared or _resolve_project(root, scope_project) != _resolve_project(root, declared)):
         # a Hive lesson lands only in the Brain its run used, a document's unit only in
@@ -926,22 +984,9 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         # only an agent at the end of its work, in context, leaves a todo: a run's report,
         # or a Hive's run or review (they come back as S6 lessons; design §2.2)
         return _decision(unit_id, "reject", "reject", "todo_source", vectors=vectors, card0=card0)
-    # only a todo and a project lesson need a project to have a destination; an event or a
-    # reference goes where its kind says, whatever its scope names
-    wants_project = isinstance(unit, TodoUnit) or (isinstance(unit, CognitionUnit) and bool(scope_project))
-    session_home = _resolve_project(root, session_project)
+    wants_project, session_home = projects.wants_project, projects.session_home
     subject = declared or scope_project
-    if wants_project:
-        # the project the producing agent named, or none: a name that is no project goes
-        # to the General Brain under that name (D7). The session's project is not
-        # guessed for it — the agent was shown the projects that exist (s7_review) and
-        # names one of them when that is where the unit belongs. A project the source
-        # declared wins when it exists; one that does not never hides an existing
-        # project the unit's own scope names (that scope is where the unit belongs).
-        project = _resolve_project(root, declared) or _resolve_project(root, scope_project)
-    else:
-        project = _resolve_project(root, declared)
-    corpus_project = project or session_home
+    project, corpus_project = projects.project, projects.corpus_project
     try:
         if wants_project and project is None and not isinstance(unit, TodoUnit):
             # no such project: the General Brain keeps it under the subject it named (D7)
@@ -1096,11 +1141,9 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
     hints = _relation_hints(unit, str(_get(row, "source_v2", _get(row, "source", ""))))
     if "adds" in declared_rel:
         hints.append({"predicate": "derived_from", "object_anchor": declared_rel["adds"].anchor})
-    # what the deciding context says this unit replaces (S7 / S3 only; brain-driven §2.1)
-    # the project the source fixed, never the unit's own scope: the run's for S3, the
-    # session's for S7 (a session about one project does not retire another's entries)
-    home = _resolve_project(root, declared) or session_home
-    checked = _check_overrides(unit, row, root, destination, corpus_project, resolved, home,
+    # what the deciding context says this unit replaces (S7 / S3 only; brain-driven §2.1),
+    # inside the project the source fixed (_Projects.home)
+    checked = _check_overrides(unit, row, root, destination, corpus_project, resolved, projects.home,
                                basis=facts.basis)
     if checked is not None and checked.ask_user:
         _ask_user_about_targets(checked, unit, row)

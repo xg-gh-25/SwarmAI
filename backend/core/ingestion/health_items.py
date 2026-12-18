@@ -79,6 +79,14 @@ CHECK_GUIDE: dict[str, tuple[str, str]] = {
             "days of its write",
             "Find why written knowledge is never recalled or cited (recall, injection, or what is "
             "written) and fix the cause."),
+    "C11": ("of the override declarations of the last 7 days, the share refused because of where "
+            "the unit's evidence came from (third_party, origin_unknown, or cited_external from "
+            "the earlier rule)",
+            "Read which roots those units cite (their override_refused reasons in ingestion_units, "
+            "CDF's store ingestion.db, read only, and their lineage in evidence_roots) and why "
+            "provenance.lineage_third_party does not tell them as the session's own work; fix "
+            "how that origin is recorded or read. Never loosen the rule that third-party content "
+            "retires nothing."),
 }
 
 DEST_ASK = (

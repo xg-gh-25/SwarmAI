@@ -177,7 +177,7 @@ def test_i1_suffixed_overrides_declaration_resolves(cdf_env, suffix):
     conn = connect_rw()
     try:
         got = overrides.check(conn, workspace=cdf_env["workspace"], project="P", source="S7",
-                              declared=[ref], new_root_ids=(), cited_external=False, home="P")
+                              declared=[ref], new_root_ids=(), third_party=False, home="P")
     finally:
         conn.close()
     assert (got.targets, got.refused) == ([

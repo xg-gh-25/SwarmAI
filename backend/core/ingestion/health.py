@@ -8,7 +8,7 @@ Three answers, for any user, about the cognition system as a whole:
   weak / withdraw, with a class and a reason). The person's own verdict on a sampled
   entry overrides the judge's in every rate, and their agreement says how far to trust
   the judge. The judge only scores: nothing here removes, edits or vetoes an entry.
-- **checks**: deterministic checks of the pipeline (C1-C10); nothing to measure is
+- **checks**: deterministic checks of the pipeline (C1-C11); nothing to measure is
   ``no_data``, never a pass.
 - **cost**: CDF's spend from the usage ledger, its share of the system's, and the cost
   per useful entry. Recorded, never capped.
@@ -123,7 +123,8 @@ CHECK_NAMES = {"C1": ("every session reviewed", "都复盘了"), "C2": ("reviews
                "C5": ("every-turn files keep the rule", "每轮都读的文件守规矩"),
                "C6": ("no event written twice", "事件没写两遍"), "C7": ("relations intact", "关系完整"),
                "C8": ("no unresolved alarms", "没有未处理的异常"), "C9": ("store intact", "库完好"),
-               "C10": ("knowledge is used", "知识有被用到")}
+               "C10": ("knowledge is used", "知识有被用到"),
+               "C11": ("overrides not refused for provenance", "覆盖声明没被来源挡下")}
 _USER_FILES = {".context/STEERING.md", ".context/USER.md", ".context/TOOLS.md"}
 EVERY_TURN_PATHS = {".context/MEMORY.md", ".context/EVOLUTION.md", *_USER_FILES}
 # payload keys that say how a unit relates or what it cites, not what it says
@@ -625,7 +626,13 @@ def score(units: list[dict], conn: sqlite3.Connection, *, call: Call, model_id: 
 
 # ── checks ──────────────────────────────────────────────────────────────────────
 
-CHECK_IDS = tuple(f"C{i}" for i in range(1, 11))
+CHECK_IDS = tuple(f"C{i}" for i in range(1, 12))
+# C11: the refusal reasons that mean where a unit's evidence came from kept its declared
+# overrides out (overrides.check; cited_external is the earlier rule's name for them), the
+# share of declarations they may reach, and how many declarations a share needs
+PROVENANCE_REFUSALS = frozenset({"third_party", "origin_unknown", "cited_external"})
+PROVENANCE_REFUSAL_MAX = 0.25
+MIN_OVERRIDES = 10
 # the anomalies CDF records that mean a write or a recovery went wrong (writer, worker,
 # store); counted in the window only: some are never marked resolved by the product
 ALARM_KINDS = ("poison", "relation_skipped", "writer_unknown", "crash", "gave_up", "spawn_failed",
@@ -666,7 +673,7 @@ def _decision_admitted_by(decision: str | None) -> str | None:
 
 def run_checks(ing: sqlite3.Connection | None, data: sqlite3.Connection | None, workspace: Path,
                now: datetime) -> list[dict]:
-    """C1-C10 (design §5), each ``pass`` / ``fail`` / ``no_data``. They reuse the
+    """C1-C11 (design §5), each ``pass`` / ``fail`` / ``no_data``. They reuse the
     definitions the rest of CDF uses (``status.stalls``, ``queries.review_health``,
     ``pipeline_v2._admitted``'s stores) rather than a second copy of them."""
     if ing is None:
@@ -789,7 +796,37 @@ def run_checks(ing: sqlite3.Connection | None, data: sqlite3.Connection | None, 
     mature = ns.get("mature_written") or 0
     out.append(_check("C10", "no_data" if not mature else _ok((ns.get("mature_used") or 0) > 0),
                       {"used": ns.get("mature_used") or 0, "written": mature}, "> 0"))
+    out.append(_override_provenance(ing, d7))                               # C11
     return out
+
+
+def _override_provenance(ing: sqlite3.Connection, since: datetime) -> dict:
+    """C11: of the override declarations of the units that arrived in the window (admitted:
+    ``version_vector.overrides``; refused: ``override_refused``), the share refused for where
+    the unit's evidence came from (``PROVENANCE_REFUSALS``). Third-party content is rare in a
+    unit that replaces an entry; when most are refused for it, the session's own work is
+    being taken for third-party again and the Brain keeps old and new statements side by
+    side."""
+    declared = refused = 0
+    rows = ing.execute(
+        "SELECT u.decision FROM ingestion_units u JOIN ingestion_inbox i ON i.id = u.candidate_id "
+        "WHERE i.created_at >= ? AND (u.decision LIKE '%\"overrides\"%' "
+        "OR u.decision LIKE '%\"override_refused\"%')", (_iso(since),))
+    for (decision,) in rows:
+        try:
+            vv = (json.loads(decision or "{}") or {}).get("version_vector") or {}
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if not isinstance(vv, dict):
+            continue
+        admitted = vv.get("overrides") or []
+        refusals = [r for r in vv.get("override_refused") or [] if isinstance(r, dict)]
+        declared += len(admitted) + len(refusals)
+        refused += sum(1 for r in refusals if r.get("reason") in PROVENANCE_REFUSALS)
+    return _check("C11", "no_data" if declared < MIN_OVERRIDES
+                  else _ok(refused <= PROVENANCE_REFUSAL_MAX * declared),
+                  {"declared": declared, "refused_provenance": refused},
+                  f"<= {PROVENANCE_REFUSAL_MAX:.0%} of >= {MIN_OVERRIDES}")
 
 
 def _dangling(ing: sqlite3.Connection, workspace: Path) -> dict:

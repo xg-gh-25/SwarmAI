@@ -383,7 +383,7 @@ def _check(env, ref: str, basis: str | None):
     conn = connect_rw()
     try:
         return overrides.check(conn, workspace=env["workspace"], project="P", source="S7",
-                               declared=[ref], new_root_ids=(), cited_external=False, home="P",
+                               declared=[ref], new_root_ids=(), third_party=False, home="P",
                                destination_store="DDD", basis=basis,
                                destination_path=PROJECT)
     finally:
