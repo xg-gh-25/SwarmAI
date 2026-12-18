@@ -85,6 +85,9 @@ _os.environ["SWARMAI_NO_CLI_SWEEP"] = "1"
 # No test uses the machine's shared replay location (/var/lib/swarmai/replay on a Hive,
 # core/feature_map/replay_user.shared_dir): empty means none; a test that needs one sets it.
 _os.environ["SWARM_REPLAY_SHARED_DIR"] = ""
+# No test clears the machine's own /tmp (core/hive_workspace.clear_scratch, a Hive's container
+# /tmp): empty means none; a test that needs one points it at its own folder.
+_os.environ["SWARM_HIVE_CONTAINER_TMP"] = ""
 
 import atexit
 

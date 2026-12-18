@@ -81,12 +81,20 @@ directory its link names, ``Outputs/<work_id>/`` and the order's files).
 - ``latest_worktree(workspace, url)``    — the newest order's clone of a repository.
 - ``release(workspace, work_id, busy, end_runs)`` — end the session's pipeline runs, then
                                          remove the workspace (logged, with how many files
-                                         its outputs directory held); WorkError while
-                                         ``busy`` or when a run could not be ended.
+                                         its outputs directory held), then the Hive's
+                                         scratch when it was the last order
+                                         (``clear_scratch``); WorkError while ``busy`` or
+                                         when a run could not be ended.
 - ``order_of_session(workspace, session_id)`` — the order a session runs, or None.
 - ``outputs_files(workspace, work_id)``  — the regular files of ``Outputs/<work_id>/``,
                                          never through a link (core/hive_files returns them).
 - ``sweep(workspace, busy, end_runs=)``  — release orders idle for RETENTION_DAYS.
+- ``clear_scratch(workspace)`` / ``clear_scratch_soon(workspace)`` — once the Hive holds no order: what its tasks
+                                         wrote outside their orders (the container's
+                                         /tmp, the unowned entries of the hive-work and
+                                         run worktree roots); ``release`` and ``sweep``
+                                         call it, and the reclaim route before its
+                                         providers (routers/hive_brains).
 """
 from __future__ import annotations
 
@@ -97,6 +105,7 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -114,6 +123,11 @@ RETENTION_DAYS = 30
 #: hang guards: a clone or fetch over the network, and a local git command
 NET_TIMEOUT_S = 900
 LOCAL_TIMEOUT_S = 120
+
+#: one clear of the Hive's scratch at a time (``clear_scratch``), and the work orders
+#: ``prepare`` is making now: a clear waits for none and runs while none is
+_CLEAR_LOCK = threading.Lock()
+_PREPARING = 0
 
 ERR_BAD_ORDER = "the work order is not valid"
 ERR_EXISTS = "this work order was prepared already"
@@ -717,7 +731,19 @@ def _plain_rel(rel: str) -> bool:
 def prepare(workspace: Path, work_id: str, repos: Any, checks: Any = None) -> dict[str, Any]:
     """Make the work order real (module doc); the order as recorded. ``checks``: the
     task's setup and checks by id (``_parse_checks``), kept in the order for
-    scripts/task_checks."""
+    scripts/task_checks. A clear of the Hive's scratch that runs is waited for, and none
+    starts while this runs (``clear_scratch``): an order opening is never raced by one."""
+    global _PREPARING
+    with _CLEAR_LOCK:                              # waits for a clear that runs (``clear_scratch``)
+        _PREPARING += 1
+    try:
+        return _prepare(workspace, work_id, repos, checks)
+    finally:
+        with _CLEAR_LOCK:
+            _PREPARING -= 1
+
+
+def _prepare(workspace: Path, work_id: str, repos: Any, checks: Any) -> dict[str, Any]:
     ws = Path(workspace)
     items = _parse(work_id, repos)
     order_checks = _parse_checks(checks, {r["name"] for r in items})
@@ -803,8 +829,13 @@ CLAUDE_ENV_FILE = "CLAUDE_ENV_FILE"
 #: in the order's directory: the session's TMPDIR (``task_session_env``). A Hive's container
 #: lives across tasks, so a task's temporary files in the container's /tmp (pytest's base
 #: temp, an agent's scratch, one a killed process leaves) were removed by nothing; here they
-#: go with the order (``release``)
+#: go with the order (``release``). What an agent still writes to /tmp by its literal path
+#: is cleared once the Hive holds no order (``clear_scratch``)
 TMP_DIR = "tmp"
+#: in the order's directory: the session's CARGO_TARGET_DIR (``task_session_env``), so cargo
+#: builds of the order's clone and of its run worktrees land in the order and go with it
+#: (an agent that picked its own target dir left 4-5 GB in /tmp or beside the worktrees)
+CARGO_TARGET = "cargo-target"
 
 
 def _shell_quote(text: str) -> str:
@@ -814,9 +845,12 @@ def _shell_quote(text: str) -> str:
 def task_session_env(workspace: Path, session_id: Optional[str],
                      work_id: Optional[str] = None) -> dict[str, str]:
     """The environment the CLI of a work order's session is started with:
-    ``{CLAUDE_ENV_FILE: <checks>/session-env.sh, TMPDIR: <order>/tmp}``, or ``{}`` for any
-    other session. Every process the session starts inherits TMPDIR, so its temporary
-    files are removed with the order (``release``).
+    ``{CLAUDE_ENV_FILE: <checks>/session-env.sh, TMPDIR: <order>/tmp,
+    CARGO_TARGET_DIR: <order>/cargo-target}``, or ``{}`` for any other session. Every
+    process the session starts inherits them, so its temporary files and cargo's build
+    output are removed with the order (``release``). Package caches (npm, pip, uv) keep
+    their defaults: shared across tasks, they are the build tools' to reclaim
+    (core/build_workspace), not scratch.
 
     *work_id*: the order the request that starts the session claimed (routers/chat);
     without it, the order ``bind`` recorded for *session_id* (a later start of the same
@@ -853,7 +887,7 @@ def task_session_env(workspace: Path, session_id: Optional[str],
         logger.warning("hive_workspace: %s's session environment could not be written (%s)",
                        work_id, type(exc).__name__)
         return {}
-    return {CLAUDE_ENV_FILE: str(stub), "TMPDIR": str(t)}
+    return {CLAUDE_ENV_FILE: str(stub), "TMPDIR": str(t), "CARGO_TARGET_DIR": str(t.parent / CARGO_TARGET)}
 
 
 #: why a base clone could not be made (``base_clone``), as scripts/task_checks records it
@@ -1135,7 +1169,9 @@ def release(workspace: Path, work_id: str, busy: Callable[[str], bool],
     are ended: the Host's stop leaves a run waiting on a decision as it is, and once the
     clones are gone a run worktree made from one of them can no longer be saved or
     removed. When ``end_runs`` raises, nothing is removed: WorkError(ERR_RUNS), and the
-    Host's release is tried again later."""
+    Host's release is tried again later. Last, ``clear_scratch_soon``: when no order is
+    left, what the Hive's tasks wrote outside their orders goes too, on a worker of its
+    own, so the Host's release does not wait for it."""
     ws = Path(workspace)
     d = work_dir(ws, work_id)
     order = load(ws, work_id)
@@ -1158,6 +1194,7 @@ def release(workspace: Path, work_id: str, busy: Callable[[str], bool],
     # the one trace of a release on the Hive: what its Outputs directory held when it went
     logger.info("hive work: released %s (session %s, %d files in %s)", work_id,
                 sid if isinstance(sid, str) else None, held, outputs_rel(work_id))
+    clear_scratch_soon(ws)                         # the last order gone: the Hive's scratch too
     return True
 
 
@@ -1222,7 +1259,8 @@ def sweep(workspace: Path, busy: Callable[[str], bool], now: Optional[float] = N
     """Release orders nothing changed in for RETENTION_DAYS (``_last_change``), each with
     ``end_runs`` (``release``), and remove a directory of the hive-work root no order
     names once nothing changed in it for as long; the count. An order whose runs could
-    not be ended stays."""
+    not be ended stays. Last, ``clear_scratch`` (not counted): with no order open, the
+    Hive's scratch outside any order."""
     ws = Path(workspace)
     now = time.time() if now is None else now
     n = 0
@@ -1255,4 +1293,351 @@ def sweep(workspace: Path, busy: Callable[[str], bool], now: Optional[float] = N
         if times and now - max(times) > RETENTION_DAYS * 86400 and load(ws, p.name) is None:
             _remove(ws, p.name)
             n += 0 if os.path.lexists(p) else 1
+    _clear_quietly(ws, now)
     return n
+
+
+# ── the Hive's scratch outside any order ──────────────────────────────────────────────
+
+#: the container's /tmp a Hive clears (``clear_scratch``); $SWARM_HIVE_CONTAINER_TMP names
+#: another (tests), and an empty value none
+CONTAINER_TMP = "/tmp"
+CONTAINER_TMP_ENV = "SWARM_HIVE_CONTAINER_TMP"
+#: an entry changed within this is kept: a file the daemon made a moment ago and closed, to
+#: be used next (a download, an unpacked upload)
+SCRATCH_MIN_AGE_S = 600
+#: entries of /tmp the session CLI the product pins (claude-agent-sdk's bundled Claude Code)
+#: and the Node runtimes it and its MCP servers run on make for themselves and use between
+#: commands without holding them open: its per-uid temp dir (``claude-<uid>``, under
+#: CLAUDE_CODE_TMPDIR's default), its socket dir (``cc-socks``, ``cc-socks-<uid>``) and
+#: Node's compile cache. Small, and a live session breaks without them: kept.
+_CLI_TMP_RE = re.compile(r"claude-\d+|cc-socks(?:-\d+)?|node-compile-cache")
+#: the run worktree root's own entries besides run dirs (core/run_worktree: its quarantine,
+#: its landing locks); they follow its own lifecycle
+_RUN_ROOT_OWN = (".quarantine", ".integrate")
+
+
+def _owns_scratch() -> bool:
+    """Whether this daemon is a Hive whose container or machine, and roots, are its own
+    across tasks: an SSH machine's container (``SWARMAI_CARRIER=ssh``) or an EC2 Hive (no
+    carrier: hive/swarmai-hive.service sets none). Anything else (an Elastic Workers
+    microVM lives for one task; a carrier this code does not know; a desktop or a daemon)
+    is not."""
+    from core.carriers.base import SSH
+    return os.environ.get("SWARMAI_MODE") == "hive" and os.environ.get("SWARMAI_CARRIER", "") in (SSH, "")
+
+
+def _container_tmp() -> Optional[Path]:
+    text = os.environ.get(CONTAINER_TMP_ENV, CONTAINER_TMP)
+    if not text:
+        return None
+    real = os.path.realpath(text)
+    return Path(real) if os.path.isabs(text) and os.path.isdir(real) else None
+
+
+def _sessions_active() -> bool:
+    """Whether a session of this daemon has a turn open (SessionRouter.is_busy) or background
+    work running (a command it left running between turns): a session that runs no order
+    (a Bot) may build in /tmp too. Unknown counts as active: no router
+    in this process (a job run outside the daemon cannot see its sessions), or it could
+    not be asked."""
+    try:
+        from core import session_registry
+        r = session_registry.session_router
+        return r is None or any(r.is_busy(u.session_id) or getattr(u, "has_background_work", False) is True
+                                for u in r.list_units())
+    except Exception as exc:  # noqa: BLE001 — not known: nothing is removed
+        logger.warning("hive_workspace: whether a session runs is not known (%s); the Hive's "
+                       "scratch is kept", type(exc).__name__)
+        return True
+
+
+def _held_names(top: Path) -> Optional[set[str]]:
+    """The names of the entries of *top* a live process holds: an open file, a working
+    directory, a mapped file, below one of them; or a unix socket bound there. None when
+    /proc cannot be read (nothing can then be known held, so nothing is removed)."""
+    prefix = str(top).rstrip("/") + "/"
+    names: set[str] = set()
+
+    def add(path: str) -> None:
+        if path.startswith(prefix):
+            names.add(path[len(prefix):].split("/", 1)[0].removesuffix(" (deleted)"))
+    pids = _pids()
+    if not pids:
+        return None
+    for pid in pids:
+        for link in ("cwd", "root", "exe"):
+            try:
+                add(os.readlink(f"/proc/{pid}/{link}"))
+            except OSError:
+                pass
+        try:
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                add(os.readlink(f"/proc/{pid}/fd/{fd}"))
+            except OSError:
+                pass
+        try:
+            with open(f"/proc/{pid}/maps", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    parts = line.split(None, 5)
+                    if len(parts) == 6:
+                        add(parts[5].rstrip("\n"))
+        except OSError:
+            pass
+    try:
+        with open("/proc/net/unix", encoding="utf-8", errors="replace") as fh:
+            for line in list(fh)[1:]:
+                parts = line.split()
+                if len(parts) >= 8:
+                    add(parts[7])
+    except OSError:
+        pass
+    return names
+
+
+def _pids() -> list[str]:
+    try:
+        return [d for d in os.listdir("/proc") if d.isdigit()]
+    except OSError:
+        return []
+
+
+def _drop(p: Path) -> bool:
+    """Remove the entry *p* itself: a link is unlinked (what it names is never followed),
+    a directory removed with what it holds (shutil.rmtree follows no link inside); True
+    when it is gone."""
+    try:
+        st = p.lstat()
+    except OSError:
+        return True
+    try:
+        if stat.S_ISDIR(st.st_mode):
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            p.unlink()
+    except OSError:
+        pass
+    return not os.path.lexists(p)
+
+
+def _free(paths: list[Path]) -> dict[int, int]:
+    """Free bytes of each file system holding one of *paths* (by device)."""
+    out: dict[int, int] = {}
+    for p in paths:
+        try:
+            dev = os.stat(p).st_dev
+            if dev not in out:
+                out[dev] = shutil.disk_usage(p).free
+        except OSError:
+            continue
+    return out
+
+
+def _old(e: Path, before: float) -> bool:
+    try:
+        return e.lstat().st_mtime < before
+    except OSError:
+        return False
+
+
+#: the most entries ``_in_use`` looks at in one tree, and the seconds one clear spends
+#: walking all of them; past either a tree counts as in use (fail closed), so an old
+#: node_modules is not walked at every clear
+WALK_MAX_ENTRIES = 200_000
+WALK_MAX_S = 10.0
+
+
+def _in_use(d: Path, before: float, deadline: float) -> bool:
+    """Whether the tree under *d* must stay: something in it changed since *before* (not
+    only *d* itself: a build writes deep inside), or it holds a ``.git`` (folder, file or
+    link: a checkout can hold the only copy of commits). Walked without following a link;
+    a folder that cannot be read, a tree larger than WALK_MAX_ENTRIES, or a walk still
+    going at *deadline* (``time.monotonic``: one clear's WALK_MAX_S for all its trees)
+    counts as in use (fail closed)."""
+    stack = [str(d)]
+    seen = 0
+    while stack:
+        if time.monotonic() > deadline:
+            return True
+        try:
+            with os.scandir(stack.pop()) as it:
+                entries = list(it)
+        except OSError:
+            return True
+        seen += len(entries)
+        if seen > WALK_MAX_ENTRIES:
+            return True
+        for e in entries:
+            if e.name == ".git":
+                return True
+            try:
+                if e.stat(follow_symlinks=False).st_mtime >= before:
+                    return True
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+            except OSError:
+                return True
+    return False
+
+
+def _root_strays(root: Path, keep: Callable[[str], bool], before: float, deadline: float) -> list[Path]:
+    """The entries of a Hive root (under the machine user's home) ``clear_scratch`` removes:
+    neither one *keep* names nor one changed since *before* or holding a git checkout
+    anywhere in its tree (``_in_use``): the home is the person's too."""
+    out = []
+    for e in _entries(root):
+        if keep(e.name) or not _old(e, before):
+            continue
+        if not e.is_symlink() and e.is_dir() and _in_use(e, before, deadline):
+            continue
+        out.append(e)
+    return out
+
+
+def _marked(root: Path) -> bool:
+    """*root* is a folder SwarmAI made: it resolves to itself and holds the root marker as a
+    file (core/worktree_base ``ROOT_MARKER``)."""
+    from core import worktree_base as wb
+    m = root / wb.ROOT_MARKER
+    return os.path.realpath(str(root)) == str(root) and root.is_dir() and m.is_file() and not m.is_symlink()
+
+
+def clear_scratch(workspace: Path, now: Optional[float] = None) -> dict[str, Any]:
+    """Clear what a Hive's tasks wrote outside their orders, once it holds no order: what an
+    agent wrote to the container's /tmp by its literal path, or beside the run worktrees
+    (a cargo target dir of its own choosing), is removed by no order's release.
+
+    Only on a Hive whose container or machine is its own across tasks (``_owns_scratch``:
+    SSH, EC2; an Elastic Workers microVM is per task already), only while it holds no
+    order (prepared and not released, or being prepared: ``prepare`` and a clear wait for
+    each other) and no session has a turn open or background work (``_sessions_active``,
+    asked again just before the removal); otherwise nothing.
+    Nothing changed within SCRATCH_MIN_AGE_S goes. Then, and only in these places:
+    - every entry of the container's /tmp (``CONTAINER_TMP``) this daemon's user owns,
+      that no live process holds (``_held_names``: the daemon's sockets, a file open in
+      it), but the session CLI's own (``_CLI_TMP_RE``); none when /proc cannot be read;
+    - every entry of the hive-work root (``hive_root``, when it carries the root marker)
+      but its marker and the order directories (``so_<id>``: their own lifecycle,
+      ``sweep``);
+    - every entry of the run worktree root (core/run_worktree ``wt_root``, when it carries
+      the root marker or is the app data dir's own) but its marker, the run dirs and the
+      run worktrees' own (``_RUN_ROOT_OWN``): those follow the runs' lifecycle.
+    In the two roots (under the machine user's home) an entry changed anywhere in its tree
+    within that time, or holding a git checkout, stays (``_root_strays``). An entry is removed itself, never through a link (a link in
+    /tmp goes, what it names stays).
+    ``{"cleared": bool, "why": str | None, "removed": int, "freed_gb": float}``. One clear
+    runs at a time (release, sweep and the reclaim route can meet), its checks with it."""
+    out: dict[str, Any] = {"cleared": False, "why": None, "removed": 0, "freed_gb": 0.0}
+    with _CLEAR_LOCK:
+        if not _owns_scratch():
+            out["why"] = "not a Hive whose container is its own"
+            return out
+        if _orders() or _PREPARING:
+            out["why"] = "an order is open"
+            return out
+        if _sessions_active():
+            out["why"] = "a session has a turn open or background work running"
+            return out
+        return _clear(out, time.time() if now is None else now)
+
+
+def _clear(out: dict[str, Any], now: float) -> dict[str, Any]:
+    """The removal of ``clear_scratch``, once its checks passed (under its lock)."""
+    from core import run_worktree
+    from core import worktree_base as wb
+    before = now - SCRATCH_MIN_AGE_S
+    deadline = time.monotonic() + WALK_MAX_S
+    victims: list[Path] = []
+    tmp = _container_tmp()
+    held = _held_names(tmp) if tmp is not None else None
+    if tmp is not None and held is not None:
+        uid = os.geteuid()
+        for e in _entries(tmp):
+            try:
+                st = e.lstat()
+            except OSError:
+                continue
+            if st.st_uid == uid and e.name not in held and not _CLI_TMP_RE.fullmatch(e.name) \
+                    and st.st_mtime < before:
+                victims.append(e)
+    hroot = hive_root()
+    if hroot is not None and _marked(hroot):
+        victims += _root_strays(hroot, lambda n: n == wb.ROOT_MARKER or bool(WORK_ID_RE.fullmatch(n)),
+                                before, deadline)
+    wroot = run_worktree.wt_root()
+    in_data = str(wroot) == os.path.join(os.path.realpath(str(_state().parent)), wb.RUN_DIR)
+    if _marked(wroot) or (in_data and wroot.is_dir() and os.path.realpath(str(wroot)) == str(wroot)):
+        victims += _root_strays(wroot, lambda n: n == wb.ROOT_MARKER or n in _RUN_ROOT_OWN
+                                or bool(run_worktree.RUN_ID_RE.fullmatch(n)), before, deadline)
+    # a session may have started a turn while the walk ran (an order cannot: ``prepare``
+    # waits for this lock): asked again just before anything goes
+    if victims and _sessions_active():
+        out["why"] = "a session has a turn open or background work running"
+        return out
+    places = [p for p in (tmp, hroot, wroot) if p is not None]
+    free_before = _free(places)
+    out["removed"] = sum(1 for v in victims if _drop(v))
+    after = _free(places)
+    out["freed_gb"] = round(sum(max(0, after.get(d, f) - f) for d, f in free_before.items()) / 1e9, 1)
+    out["cleared"] = True
+    if out["removed"]:
+        logger.info("hive_workspace: cleared the Hive's scratch (no order open): %d entries, %s GB",
+                    out["removed"], out["freed_gb"])
+    return out
+
+
+def _entries(d: Path) -> list[Path]:
+    try:
+        return sorted(d.iterdir())
+    except OSError:
+        return []
+
+
+#: the worker ``clear_scratch_soon`` runs clears on (never the pool other requests share),
+#: made once under its lock; the clear it was last given
+_SOON_LOCK = threading.Lock()
+_SCRATCH_POOL: Any = None
+_SCRATCH_LAST: Any = None
+
+
+def clear_scratch_soon(workspace: Path) -> Any:
+    """``clear_scratch`` on this module's own worker (``release``: the Host's release does
+    not wait for it); the ``concurrent.futures.Future`` of its run, never raising (a failure
+    is logged). A clear given earlier that has not started yet is that run: releases in a
+    row queue one clear, not one each."""
+    global _SCRATCH_POOL, _SCRATCH_LAST
+    from concurrent.futures import ThreadPoolExecutor
+    with _SOON_LOCK:
+        if _SCRATCH_POOL is None:
+            _SCRATCH_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hive-scratch")
+        last = _SCRATCH_LAST
+        if last is not None and not last.done() and not last.running():
+            return last
+        _SCRATCH_LAST = _SCRATCH_POOL.submit(_clear_quietly, Path(workspace))
+        return _SCRATCH_LAST
+
+
+def scratch_settled(timeout: float = 60.0) -> bool:
+    """Wait for the clear ``clear_scratch_soon`` started last; whether it ended (tests, and
+    a caller that must see it done)."""
+    from concurrent.futures import TimeoutError as FutureTimeout
+    fut = _SCRATCH_LAST
+    if fut is None:
+        return True
+    try:
+        fut.result(timeout)
+    except FutureTimeout:
+        return False
+    return True
+
+
+def _clear_quietly(workspace: Path, now: Optional[float] = None) -> None:
+    """``clear_scratch`` from a release or a sweep: a failure is logged, never raised."""
+    try:
+        clear_scratch(workspace, now)
+    except Exception as exc:  # noqa: BLE001 — scratch left is cleared at the next release or sweep
+        logger.warning("hive_workspace: the Hive's scratch was not cleared (%s)", type(exc).__name__)

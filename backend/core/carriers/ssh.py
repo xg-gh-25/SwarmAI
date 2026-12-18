@@ -55,12 +55,15 @@ sync. What differs, and lives here:
   ``hives`` show the reason on the machine's row. An install, update or removal drops the
   machine's last look (``forget_health``): it describes a container no longer there.
 - **Frees its build tools' disk when it is nearly full** (``reclaim_soon``): a look that finds
-  ``disk_full`` asks the machine's Hive to run its toolkit's ``reclaim`` (``POST
+  ``disk_full`` asks the machine's Hive to clear its scratch outside any order when it holds
+  none (core/hive_workspace ``clear_scratch``: the container's /tmp, the unowned entries of
+  its hive-work and run worktree roots) and then run its toolkit's ``reclaim`` (``POST
   /api/hive/reclaim``, core/build_workspace; design
   docs/design/2026-12-15-build-workspace-reclaim-and-land-on-latest.md §2.1) at once, not at
   its next sweep; at most once per machine per RECLAIM_EVERY_S, counted from when it was
   last asked. The next look (within HEALTH_RETRY_S) sees the space it freed; the machine's
-  health words say what the last reclaim freed (``health_words``).
+  health words say what the last reclaim freed, the scratch included (``health_words``),
+  and how much of the Hive's part is that scratch (``usage_words``).
 - **Updates itself when idle** (``follow_host``): the new image is built and swapped by
   hive/ssh_provisioner.
 """
@@ -855,14 +858,25 @@ def reclaim_soon(location_id: str, name: str) -> bool:
             logger.info("carriers.ssh: reclaim on %s answered HTTP %s", name, r.status_code)
             _RECLAIMED[lid] = (_now(), None)
             return
+        # the Hive's scratch outside any order, cleared first when it held none
+        # (core/hive_workspace.clear_scratch; a Hive older than it sends none)
+        scratch = body.get("scratch") if isinstance(body.get("scratch"), dict) else {}
+        sgb = scratch.get("freed_gb")
+        sgb = float(sgb) if scratch.get("cleared") is True and isinstance(sgb, (int, float)) \
+            and not isinstance(sgb, bool) and sgb > 0 else 0.0
         if body.get("busy") or not (body.get("providers") or body.get("errors")):
+            if sgb:                         # no provider ran, the scratch clear did
+                _RECLAIMED[lid] = (_now(), round(sgb, 1))
+                logger.warning("carriers.ssh: reclaim on %s: the Hive's scratch freed %s GB", name, sgb)
             return                          # one already runs, or no provider declares reclaim
         freed = body.get("freed_gb")
         ok = isinstance(freed, (int, float)) and not isinstance(freed, bool) and freed >= 0 \
             and bool(body.get("providers"))
-        _RECLAIMED[lid] = (_now(), round(float(freed), 1) if ok else None)
+        # a provider's failure with the scratch cleared still says what was freed (the
+        # failure is in the log line below and the Hive's)
+        _RECLAIMED[lid] = (_now(), round(float(freed) + sgb, 1) if ok else (round(sgb, 1) if sgb else None))
         logger.warning("carriers.ssh: reclaim on %s: %s", name,
-                       f"freed {freed} GB" if ok else f"failed {body.get('errors')}")
+                       f"freed {freed} GB, the Hive's scratch {sgb} GB" if ok else f"failed {body.get('errors')}")
     task = asyncio.get_running_loop().create_task(go(), name=f"ssh-reclaim-{lid}")
     _RECLAIMING[lid] = task
     task.add_done_callback(lambda t: _RECLAIMING.pop(lid, None) if _RECLAIMING.get(lid) is t else None)
@@ -926,14 +940,18 @@ _WORDS_EN = {
     "health_disk": ("its disk is nearly full ({free} GB free, a task needs {need} GB); updating it "
                     "clears the Hive's build cache, or free space there"),
     "health_disk_used": "{words}; {used}",
-    "reclaimed": "{words}; SwarmAI's last cleanup of its build tools' caches there freed {gb} GB",
+    "reclaimed": ("{words}; SwarmAI's last cleanup there (the Hive's scratch and its build tools' "
+                  "caches) freed {gb} GB"),
     "reclaim_failed": ("{words}; SwarmAI's last cleanup of its build tools' caches there failed "
                        "(its Hive's log says why)"),
     "health_crash": ("its Hive keeps restarting ({n} restarts); its log is on the machine: docker "
                      "logs swarmai-hive; updating it puts a new container in place"),
-    "usage": ("of the {used} GB in use, the Hive takes {hive} GB (its folder ~/.swarmai-hive and "
-              "its images), docker's build cache {cache} GB, and other files {other} GB (the "
-              "machine's own: SwarmAI never removes them)"),
+    "usage": ("of the {used} GB in use, the Hive takes {hive} GB (its folder ~/.swarmai-hive, "
+              "its images, its container and its work folders), docker's build cache {cache} GB, "
+              "and other files {other} GB (the machine's own: SwarmAI never removes them)"),
+    "usage_scratch": ("{words}; {scratch} GB of the Hive's part is scratch its tasks left outside "
+                      "their own folders (in its container's /tmp and beside its work folders), "
+                      "which SwarmAI clears as soon as the Hive holds no task"),
     "on_machine_hint": "on the machine, run {hint}",
     "on_machine": "renew it on the machine",
     "mint_fix": ("SwarmAI renews it from this computer's sign-in by itself, and it is still not "
@@ -985,10 +1003,11 @@ _WORDS_ZH = {
     "sentence_sep": "",
     "health_disk": "它的磁盘快满了（剩 {free} GB，一个任务需要 {need} GB）；更新它会清掉 Hive 的构建缓存，也可以在那里腾出空间",
     "health_disk_used": "{words}；{used}",
-    "reclaimed": "{words}；SwarmAI 上一次清理那里构建工具的缓存，释放了 {gb} GB",
+    "reclaimed": "{words}；SwarmAI 上一次清理那里（Hive 的临时文件和构建工具的缓存），释放了 {gb} GB",
     "reclaim_failed": "{words}；SwarmAI 上一次清理那里构建工具的缓存失败了（原因在它的 Hive 日志里）",
     "health_crash": "它的 Hive 一直在重启（{n} 次重启）；日志在机器上：docker logs swarmai-hive；更新它会换上一个新容器",
-    "usage": "已用的 {used} GB 里，Hive 占 {hive} GB（它的文件夹 ~/.swarmai-hive 和镜像），docker 的构建缓存 {cache} GB，其他文件 {other} GB（机器自己的，SwarmAI 从不删除）",
+    "usage": "已用的 {used} GB 里，Hive 占 {hive} GB（它的文件夹 ~/.swarmai-hive、镜像、容器和工作目录），docker 的构建缓存 {cache} GB，其他文件 {other} GB（机器自己的，SwarmAI 从不删除）",
+    "usage_scratch": "{words}；Hive 这部分里有 {scratch} GB 是任务留在自己目录之外的临时文件（在它容器的 /tmp 里和工作目录旁边），Hive 一没有任务，SwarmAI 就会清掉",
     "on_machine_hint": "在机器上运行 {hint}",
     "on_machine": "在机器上续期它",
     "mint_fix": "SwarmAI 会用这台电脑的登录自动续期它，但它还没续上：{host}，机器的证书会在 {m} 分钟内自动跟上；如果还是不行，{machine}",
@@ -1050,12 +1069,19 @@ def health_words(location_id: str, lang: str = "en") -> str:
 
 def usage_words(h: dict[str, Any], lang: str = "en") -> str:
     """What takes the nearly full disk, when the look measured it (ssh_provisioner ``_usage``):
-    the Hive's part and the rest; '' when it was not measured. *lang* as for ``health_words``."""
+    the Hive's part and the rest, and of the Hive's part the scratch its tasks left outside
+    their orders (``scratch_gb``, at least 1 GB), which the Hive clears once it holds no
+    task (core/hive_workspace ``clear_scratch``, run first by the reclaim this disk asks
+    for, ``reclaim_soon``); '' when it was not measured. *lang* as for ``health_words``."""
     u = h.get("usage") if isinstance(h, dict) else None
     if not isinstance(u, dict):
         return ""
-    return _w(lang, "usage", used=u.get("used_gb", 0), hive=u.get("hive_gb", 0),
-              cache=u.get("build_cache_gb", 0), other=u.get("other_gb", 0))
+    words = _w(lang, "usage", used=u.get("used_gb", 0), hive=u.get("hive_gb", 0),
+               cache=u.get("build_cache_gb", 0), other=u.get("other_gb", 0))
+    scratch = u.get("scratch_gb")
+    if isinstance(scratch, (int, float)) and not isinstance(scratch, bool) and scratch >= 1:
+        words = _w(lang, "usage_scratch", words=words, scratch=scratch)
+    return words
 
 
 def record_disk(location_id: str, home_free_gb: Any, docker_free_gb: Any) -> None:

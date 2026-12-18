@@ -265,6 +265,33 @@ def test_a_disk_full_machine_is_asked_to_reclaim_once_in_thirty_minutes(host):
     assert len(host["asked"]) == 2
 
 
+def test_what_the_hives_scratch_clear_freed_is_counted_with_the_providers(host, monkeypatch):
+    """The reclaim route clears the Hive's scratch outside any order first (core/hive_workspace
+    clear_scratch): what it freed is said, with no provider too."""
+    ssh = host["ssh"]
+    answers = iter([{"providers": [], "errors": [], "freed_gb": 0.0,
+                     "scratch": {"cleared": True, "why": None, "removed": 3, "freed_gb": 7.0}},
+                    {"providers": [{"provider": "fake-host", "free_gb_before": 2, "free_gb_after": 12}],
+                     "errors": [], "freed_gb": 10.0,
+                     "scratch": {"cleared": True, "why": None, "removed": 1, "freed_gb": 3.0}},
+                    {"providers": [], "errors": ["fake-host: exit 1"], "freed_gb": 0.0,
+                     "scratch": {"cleared": True, "why": None, "removed": 2, "freed_gb": 2.0}}])
+    from core.carriers import registry
+
+    def handler(request):
+        return httpx.Response(200, json=next(answers))
+    monkeypatch.setattr(registry, "client_for", lambda inst, timeout=None: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://hive"))
+    asyncio.run(host["look"]())
+    assert "freed 7.0 GB" in ssh.health_words("s1") and "the Hive's scratch" in ssh.health_words("s1")
+    host["clock"]["now"] += ssh.RECLAIM_EVERY_S + 1
+    asyncio.run(host["look"]())
+    assert "freed 13.0 GB" in ssh.health_words("s1")
+    host["clock"]["now"] += ssh.RECLAIM_EVERY_S + 1             # a provider failed: what the clear freed
+    asyncio.run(host["look"]())
+    assert "freed 2.0 GB" in ssh.health_words("s1")
+
+
 def test_a_machine_with_room_is_never_asked(host):
     host["disk"]["home_free_gb"] = 40
     asyncio.run(host["look"]())

@@ -344,14 +344,19 @@ def test_a_setup_that_succeeded_before_the_state_file_is_not_rerun(world, order,
 def test_the_task_sessions_temporary_files_live_in_the_order_and_go_with_it(world, order):
     """A Hive's container lives across tasks, so a task's temporary files under /tmp
     (pytest's base temp, an agent's scratch) were never removed and filled the disk: the
-    order's session gets TMPDIR in the order's own directory, which release removes."""
+    order's session gets TMPDIR and CARGO_TARGET_DIR in the order's own directory, which
+    release removes."""
     order([])
     env = hw.task_session_env(world["ws"], SID, W1)
     tmp = env.get("TMPDIR")
     assert tmp and Path(tmp).is_dir(), env
     order_dir = hw.order_dir(world["ws"], W1)
     assert Path(tmp).resolve().is_relative_to(Path(order_dir).resolve())
+    # cargo's build output too: an agent that chose its own target dir left GBs in /tmp
+    target = env.get("CARGO_TARGET_DIR")
+    assert target and Path(target).resolve().is_relative_to(Path(order_dir).resolve()), env
+    Path(target).mkdir()
     (Path(tmp) / "pytest-of-x").mkdir()
     assert hw.task_session_env(world["ws"], "another-session", W1) == {}
     assert hw.release(world["ws"], W1, lambda sid: False) is True
-    assert not Path(tmp).exists()
+    assert not Path(tmp).exists() and not Path(target).exists()

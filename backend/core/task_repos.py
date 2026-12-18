@@ -252,8 +252,9 @@ def too_many_for_hive(name: str, state: Any, carried: int) -> Optional[str]:
 def task_text(order: Optional[dict[str, Any]]) -> str:
     """The paragraph that tells the Hive's agent the workspace its backend prepared
     (core/hive_workspace): each repository's worktree, read-only or on its branch, and
-    the directory for deliverables. It names no command: nothing is to be cloned or
-    checked out."""
+    the directory for deliverables, and where scratch and build output go (``$TMPDIR``,
+    ``$CARGO_TARGET_DIR``: core/hive_workspace ``task_session_env``, removed with the
+    order). It names no command: nothing is to be cloned or checked out."""
     if not order:
         return ""
     lines = ["Workspace (prepared for this task; every path below is relative to the workspace "
@@ -273,6 +274,11 @@ def task_text(order: Optional[dict[str, Any]]) -> str:
                  f"comes back{commits}, so never write a deliverable there (not as "
                  f"Hive/work/{order['work_id']}/{order['outputs']}/ either).")
     lines.append("Do not clone, fetch, pull or check out anything: the workspace is ready.")
+    lines.append("Put scratch and build output (cargo, npm or pytest targets, virtual environments) "
+                 "under $TMPDIR (this task's own temporary folder) or inside the repository's "
+                 "folder above, never in /tmp by its literal path or next to the worktrees: what "
+                 "lands there outlives the task and fills the Hive's disk. Where $CARGO_TARGET_DIR "
+                 "is set, it is inside this task's folder: do not set another.")
     return "\n".join(lines) + "\n\n"
 
 

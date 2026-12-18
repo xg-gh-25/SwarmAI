@@ -29,9 +29,10 @@ workspace providers, a sync unit of its own (core/toolkit_sync): header
 toolkit SwarmAI did not install (409, with the fixed reason). The GET answers whether this
 daemon takes one, why not, and the digest it holds.
 
-``POST /api/hive/reclaim``: free the build tools' disk now (core/build_workspace
-``reclaim``, the toolkit's providers that declare one): the Host asks when this SSH
-machine's disk is nearly full. Answers what each provider freed.
+``POST /api/hive/reclaim``: free the build tools' disk now: the Hive's scratch outside any
+order when it holds none (core/hive_workspace ``clear_scratch``), then core/build_workspace
+``reclaim`` (the toolkit's providers that declare one): the Host asks when this SSH
+machine's disk is nearly full. Answers what each provider freed, and ``scratch``.
 
 ``POST /api/hive/work`` / ``POST /api/hive/work/{id}/release``: prepare a dispatched
 task's workspace before its session starts, and remove it when the Host settled the
@@ -176,13 +177,18 @@ async def toolkit_state() -> dict:
 
 @router.post("/reclaim")
 async def reclaim() -> dict:
-    """Free the build tools' disk now: core/build_workspace ``reclaim`` up to
-    ``RECLAIM_TARGET_GB`` (``busy`` while one already runs). The Host asks when this SSH
-    machine's disk is nearly full (core/carriers/ssh ``reclaim_soon``). Hive only."""
+    """Free the build tools' disk now: first the Hive's scratch outside any order when it
+    holds none (core/hive_workspace ``clear_scratch``, its report as ``scratch``), then
+    core/build_workspace ``reclaim`` up to ``RECLAIM_TARGET_GB`` (``busy`` while one already
+    runs). The Host asks when this SSH machine's disk is nearly full (core/carriers/ssh
+    ``reclaim_soon``). Hive only."""
     _hive_only()
-    from core import build_workspace
-    # its own worker (build_workspace.start_reclaim), not the pool other requests share
-    return await asyncio.wrap_future(build_workspace.start_reclaim(build_workspace.RECLAIM_TARGET_GB))
+    from core import build_workspace, hive_workspace
+    ws = _workspace()
+    # its own worker (build_workspace.start_reclaim), not the pool other requests share:
+    # the scratch first, then the providers
+    return await asyncio.wrap_future(build_workspace.start_reclaim(
+        build_workspace.RECLAIM_TARGET_GB, first=lambda: hive_workspace.clear_scratch(ws)))
 
 
 @router.put("/toolkit")

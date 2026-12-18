@@ -101,7 +101,7 @@ import signal
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -884,14 +884,26 @@ def reclaim(min_free_gb: float = RECLAIM_TARGET_GB) -> dict:
 _RECLAIM_POOL: "Optional[Any]" = None
 
 
-def start_reclaim(min_free_gb: float = RECLAIM_TARGET_GB) -> Any:
+def start_reclaim(min_free_gb: float = RECLAIM_TARGET_GB, first: Optional[Callable[[], dict]] = None) -> Any:
     """``reclaim`` on this process's reclaim worker; the ``concurrent.futures.Future`` of its
-    report (a failure is logged by ``reclaim``; an exception is logged here as well)."""
+    report (a failure is logged by ``reclaim``; an exception is logged here as well).
+    *first*: run on the same worker before the providers, its result in the report as
+    ``scratch`` (routers/hive_brains: the Hive's scratch, core/hive_workspace
+    ``clear_scratch``); a failure of it is logged and the providers still run."""
     global _RECLAIM_POOL
     from concurrent.futures import ThreadPoolExecutor
     if _RECLAIM_POOL is None:
         _RECLAIM_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="build-reclaim")
-    fut = _RECLAIM_POOL.submit(reclaim, min_free_gb)
+
+    def both(gb: float) -> dict:
+        try:
+            done = first() if first is not None else None
+        except Exception as exc:  # noqa: BLE001 — the providers' reclaim still runs
+            logger.warning("build workspace reclaim: its first step failed (%s)", type(exc).__name__)
+            done = {"cleared": False, "why": "failed", "removed": 0, "freed_gb": 0.0}
+        report = reclaim(gb)
+        return report if first is None else {**report, "scratch": done}
+    fut = _RECLAIM_POOL.submit(both, min_free_gb)
 
     def done(f: Any) -> None:
         if not f.cancelled() and f.exception() is not None:

@@ -74,7 +74,11 @@ hour; with only an interrupted update's ``swarmai-hive-old`` there, that one is 
 install's check, after the Hive's own build cache and unused images are removed).
 
 ``machine_health`` is the Host's look at a running machine besides its Hive's answer (HEALTH_SH,
-read-only): the free space of its home's and docker's disks and the Hive container's state.
+read-only): the free space of its home's and docker's disks and the Hive container's state, and
+on a nearly full disk what takes it (``_usage``): the Hive's part counts its folder, its images,
+its container's writable layer and its hive-work and run worktree roots, and of it the scratch its
+tasks left outside their orders (the container's /tmp, the roots' stray entries), which the Hive
+clears once it holds no order (core/hive_workspace ``clear_scratch``).
 core/carriers/ssh turns it into the blocked reasons ``disk_full`` (``low_disk``: under
 MIN_FREE_GB) and ``crash_loop`` (``restart_loop``: LOOP_RESTARTS deaths in LOOP_WINDOW_S). A
 successful install or update, and a removal, drop the machine's last look.
@@ -751,7 +755,54 @@ root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
 low="${2:-0}"; hf="$(free_gb "$HOME")"; df_="$( [ -n "$root" ] && free_gb "$root" )"
 if { [ -n "$hf" ] && [ "$hf" -lt "$low" ]; } || { [ -n "$df_" ] && [ "$df_" -lt "$low" ]; }; then
   echo "used_gb=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {printf "%d", $3/1048576}')"
-  echo "hive_dir_gb=$(timeout 20 du -sk "$HOME/.swarmai-hive" 2>/dev/null | awk '{printf "%d", $1/1048576}')"
+  # the Hive's own folder, and its hive-work and run worktree roots (core/worktree_base: the
+  # base each pointer in its data dir names, a root holding SwarmAI's marker, on the home's
+  # disk; the run root's fallback lies in the data dir, counted with it); of the roots and the
+  # container's /tmp, the scratch core/hive_workspace ``clear_scratch`` removes once the Hive
+  # holds no order. Measured at once, so the look stays within its time
+  data="$HOME/.swarmai-hive/data"
+  dev() { df -P "$1" 2>/dev/null | awk 'NR==2 {print $1}'; }
+  home_dev="$(dev "$HOME")"
+  root_of() {
+    b="$(head -n 1 "$data/$1" 2>/dev/null)"
+    case "$b" in /*) ;; *) return 0 ;; esac
+    case "$b" in *..*|"$HOME/.swarmai-hive"|"$HOME/.swarmai-hive/"*) return 0 ;; esac
+    [ -n "$home_dev" ] && [ -f "$b/$2/.swarmai-worktree-root" ] && [ ! -L "$b/$2" ] \
+      && [ "$(dev "$b/$2")" = "$home_dev" ] \
+      && printf '%s' "$b/$2"
+  }
+  kb() { timeout 20 du -sk "$1" 2>/dev/null | awk '{printf "%d", $1}'; }
+  # a root's entries but its marker, the order and run dirs, the run root's own and one
+  # holding a git checkout or changed anywhere in the last 600 s (core/hive_workspace
+  # ``_root_strays``, SCRATCH_MIN_AGE_S); one find could not look through (it timed out, a
+  # folder it cannot read) counts as in use, as there
+  cut="$(( $(date +%s) - 600 ))"
+  strays() {
+    for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+      { [ -e "$e" ] || [ -L "$e" ]; } || continue
+      case "${e##*/}" in .swarmai-worktree-root|so_*|run_*|.quarantine|.integrate) continue ;; esac
+      g="$(timeout 10 find "$e" \( -name .git -o -newermt "@$cut" \) -print -quit 2>/dev/null)"; rc=$?
+      { [ "$rc" -ne 0 ] || [ -n "$g" ]; } && continue
+      printf '%s\0' "$e"
+    done | timeout 20 xargs -0 -r du -sk 2>/dev/null | awk '{s += $1} END {printf "%d", s}'
+  }
+  hw="$(root_of hive-work-base hive-work)"; wt="$(root_of worktree-base worktrees)"
+  { echo "hive_dir_gb=$(timeout 20 du -sk "$HOME/.swarmai-hive" 2>/dev/null | awk '{printf "%d", $1/1048576}')"; } &
+  if [ -n "$hw" ]; then
+    { echo "hive_work_kb=$(kb "$hw")"; } &
+    { echo "hive_work_stray_kb=$(strays "$hw")"; } &
+  fi
+  if [ -n "$wt" ]; then
+    { echo "worktrees_kb=$(kb "$wt")"; } &
+    { echo "worktrees_stray_kb=$(strays "$wt")"; } &
+  fi
+  # the Hive's container's own writable layer (what its tasks wrote inside it), and its /tmp
+  { echo "layer_size=$(timeout 20 docker ps -a -s --format '{{.Names}} {{.Size}}' 2>/dev/null | awk '$1 == "swarmai-hive" {print $2; exit}')"; } &
+  # (but the session CLI's own folders there, which the clear keeps: core/hive_workspace
+  # ``_CLI_TMP_RE``)
+  { echo "ctmp_kb=$(timeout 20 docker exec swarmai-hive du -sk --exclude='claude-[0-9]*' --exclude='cc-socks*' \
+      --exclude=node-compile-cache /tmp 2>/dev/null | awk '{printf "%d", $1}')"; } &
+  wait
   imgs="$(docker images -q swarmai-hive-ssh 2>/dev/null | sort -u | tr '\n' ' ')"
   # shellcheck disable=SC2086
   [ -n "$imgs" ] && echo "hive_images_gb=$(docker image inspect -f '{{.Size}}' $imgs 2>/dev/null | awk '{s += $1} END {printf "%d", s/1073741824}')"
@@ -837,9 +888,15 @@ def _gb(v: Any) -> Optional[float]:
 
 def _usage(kv: dict[str, str]) -> Optional[dict[str, Any]]:
     """What takes a nearly full disk (HEALTH_SH, read-only): the home disk's ``used_gb``, the
-    Hive's own part (``hive_gb``: its folder ``~/.swarmai-hive``, its images, and docker's
-    build cache, which the Hive cleans of its own steps at each update), and ``other_gb``, the
-    rest of the home disk (the person's files: never touched). None when it was not measured."""
+    Hive's own part (``hive_gb``: its folder ``~/.swarmai-hive``, its images, its container's
+    writable layer, and its hive-work and run worktree roots when they are on the home's
+    disk), of it ``scratch_gb`` (what its tasks left outside their orders and runs: the
+    container's /tmp and the roots' stray entries, which the Hive clears once it holds no
+    order, core/hive_workspace ``clear_scratch``), docker's build cache (``build_cache_gb``,
+    which the Hive cleans of its own steps at each update), and ``other_gb``, the rest of the
+    home disk (the person's files: never touched). The images, the cache and the layer live
+    on docker's disk: they count against the home disk only when it is the same one. None
+    when it was not measured."""
     if "used_gb" not in kv:
         return None
 
@@ -848,10 +905,15 @@ def _usage(kv: dict[str, str]) -> Optional[dict[str, Any]]:
         return int(v) if isinstance(v, str) and v.isdigit() else 0
     docker = {k: _gb(v) for k, _, v in (item.partition("=") for item in (kv.get("docker_df") or "").split(";")) if k}
     cache = round(docker.get("BuildCache") or 0.0, 1)
-    hive = whole("hive_dir_gb") + whole("hive_images_gb")
+    layer = _gb(kv.get("layer_size")) or 0.0
+    roots = (whole("hive_work_kb") + whole("worktrees_kb")) / 1048576
+    scratch = round((whole("ctmp_kb") + whole("hive_work_stray_kb") + whole("worktrees_stray_kb")) / 1048576, 1)
+    hive = round(whole("hive_dir_gb") + whole("hive_images_gb") + layer + roots)
     same = kv.get("same_disk") == "yes"
-    other = max(0, whole("used_gb") - whole("hive_dir_gb") - (whole("hive_images_gb") + int(cache) if same else 0))
-    return {"used_gb": whole("used_gb"), "hive_gb": hive, "build_cache_gb": cache, "other_gb": other}
+    other = max(0, round(whole("used_gb") - whole("hive_dir_gb") - roots
+                         - (whole("hive_images_gb") + cache + layer if same else 0)))
+    return {"used_gb": whole("used_gb"), "hive_gb": hive, "scratch_gb": scratch,
+            "build_cache_gb": cache, "other_gb": other}
 
 
 def low_disk(h: Optional[dict[str, Any]]) -> Optional[int]:

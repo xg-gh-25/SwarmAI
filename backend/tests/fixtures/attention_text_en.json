@@ -458,9 +458,9 @@
    "title": "box0 cannot be reached"
   },
   {
-   "detail": "It takes no task: its disk is nearly full (3 GB free, a task needs 5 GB); updating it clears the Hive's build cache, or free space there; of the 50 GB in use, the Hive takes 20 GB (its folder ~/.swarmai-hive and its images), docker's build cache 10 GB, and other files 20 GB (the machine's own: SwarmAI never removes them).",
+   "detail": "It takes no task: its disk is nearly full (3 GB free, a task needs 5 GB); updating it clears the Hive's build cache, or free space there; of the 50 GB in use, the Hive takes 20 GB (its folder ~/.swarmai-hive, its images, its container and its work folders), docker's build cache 10 GB, and other files 20 GB (the machine's own: SwarmAI never removes them).",
    "id": "ssh_machine:m1",
-   "message": "My SSH machine box1 cannot take tasks: box1's disk is nearly full. Find the cause on the machine and fix it (its Hive's own caches and logs, a restart or an update of the Hive); delete nothing of mine. Tell me in two plain lines what you did.\n\nWhat SwarmAI saw: It takes no task: its disk is nearly full (3 GB free, a task needs 5 GB); updating it clears the Hive's build cache, or free space there; of the 50 GB in use, the Hive takes 20 GB (its folder ~/.swarmai-hive and its images), docker's build cache 10 GB, and other files 20 GB (the machine's own: SwarmAI never removes them).\n\nReferences: SSH machine box1",
+   "message": "My SSH machine box1 cannot take tasks: box1's disk is nearly full. Find the cause on the machine and fix it (its Hive's own caches and logs, a restart or an update of the Hive); delete nothing of mine. Tell me in two plain lines what you did.\n\nWhat SwarmAI saw: It takes no task: its disk is nearly full (3 GB free, a task needs 5 GB); updating it clears the Hive's build cache, or free space there; of the 50 GB in use, the Hive takes 20 GB (its folder ~/.swarmai-hive, its images, its container and its work folders), docker's build cache 10 GB, and other files 20 GB (the machine's own: SwarmAI never removes them).\n\nReferences: SSH machine box1",
    "summary": "SSH machine box1",
    "title": "box1's disk is nearly full"
   },

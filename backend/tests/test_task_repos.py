@@ -106,6 +106,10 @@ def test_task_text_names_each_directory():
     text = task_repos.task_text(order)
     assert f"- Hive/work/{w}/repos/widget: widget at {'a' * 12} on branch hive/{w}." in text
     assert f"- Hive/work/{w}/repos/docs: docs at {'b' * 12}, read-only." in text
+    # scratch and build output stay inside the task: what an agent wrote to /tmp by its
+    # literal path, or beside the worktrees, outlived the task and filled the Hive's disk
+    assert "under $TMPDIR" in text and "never in /tmp by its literal path or next to the worktrees" in text
+    assert "$CARGO_TARGET_DIR" in text
     assert task_repos.task_text(None) == "" and task_repos.task_text({}) == ""
 
 
