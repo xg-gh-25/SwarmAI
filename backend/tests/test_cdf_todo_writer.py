@@ -298,15 +298,29 @@ def test_bridge_timing_is_measured(cdf_env, main_loop) -> None:
 
 
 def test_a_credential_in_the_next_step_is_stored_nowhere(cdf_env, main_loop) -> None:
-    """The next step is kept twice, in the description and in linked_context: the gate
-    redacts both (linked_context is shown in the ToDo and put into a dispatched agent's
-    prompt)."""
+    """A todo whose next step carries a token is refused at the door
+    (``provenance.check_unit``: the memory guard finds a secret in the unit's text), so it
+    reaches neither the inbox nor a ToDo (whose description and linked_context a
+    dispatched agent's prompt would carry)."""
+    import uuid
+    from core.ingestion import api_v2, contracts_v2
+    from core.ingestion.store import connect_ro
     leaked = "".join(("ghp", "_", "abcdefghijklmnopqrstuvwxyz0123456789"))  # no literal token in the tree
-    _enqueue(todo(next_step=f"Retry the push with the token {leaked} once the remote is back."))
+    unit = todo(next_step=f"Retry the push with the token {leaked} once the remote is back.")
+    root = api_v2.register_root("agent_document", f"run_abc:{uuid.uuid4().hex}", json.dumps(unit),
+                                "external")
+    typed = contracts_v2.SOURCE_UNIT.validate_python({**unit, "evidence": [f"doc:{root}"]})
+    res = api_v2.enqueue_unit("S3", "run_abc", typed, session_id=None, run_id="run_abc",
+                              project_snapshot={"project": "P"}, attempt_id="attempt:t")
+    assert (res.status, res.detail) == ("rejected", "unsafe")
     _drain(cdf_env, run_lane=True)
-    [made] = _todos(cdf_env)
-    assert leaked not in made["description"] and leaked not in made["linked_context"]
-    assert json.loads(made["linked_context"])["next_step"].startswith("Retry the push")
+    assert _todos(cdf_env) == []
+    conn = connect_ro()
+    try:
+        stored = [r[0] for r in conn.execute("SELECT payload FROM ingestion_inbox")]
+    finally:
+        conn.close()
+    assert not any(leaked in (p or "") for p in stored)
 
 
 def test_two_cdf_threads_with_the_same_work_make_one_todo(cdf_env, main_loop, monkeypatch) -> None:
