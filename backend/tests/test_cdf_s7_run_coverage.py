@@ -111,7 +111,7 @@ class Runner:
     def __init__(self):
         self.prompts: list[str] = []
 
-    def __call__(self, resume, cwd, prompt, schema, *, fork, model):
+    def __call__(self, resume, cwd, prompt, schema, *, model):
         self.prompts.append(prompt)
         return {"cognition_units": []}, None
 

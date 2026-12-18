@@ -98,7 +98,7 @@ def test_s3_enqueues_the_open_work_todos(monkeypatch) -> None:
 def _todo_runner(units):
     from core.ingestion.sources import s7_review
 
-    def run(resume, cwd, prompt, schema, *, fork, model):
+    def run(resume, cwd, prompt, schema, *, model):
         if prompt.startswith(s7_review.RELATIONS_OPENING):
             return {"relations": []}, resume
         return {"todo_units": units}, "fork-1"
