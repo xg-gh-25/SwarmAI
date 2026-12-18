@@ -427,6 +427,23 @@ async def _record_task_repos(session_id: str, repos: list) -> None:
         logger.error("task_repos: recording failed for session %s: %s", session_id, exc)
 
 
+def _mcp_like_the_desktop() -> bool:
+    """Whether a session started here loads its MCP servers whatever the request says: on an
+    SSH machine Hive that received the person's settings (core/host_sync ``active``: the
+    Host sends them only to a machine that reaches the private network), a session is the
+    person's remote desktop (design docs/design/2026-12-18-ssh-hive-parity.md G1), and the
+    desktop always asks for its MCP servers (``enableMCP``). The Host's dispatch sends no
+    ``enable_mcp``, so without this every task there ran with none of the servers
+    core/mcp_alignment wrote. Anywhere else (the Host, an EC2 Hive, Elastic Workers) the
+    request decides, as before."""
+    from core import host_sync
+    try:
+        return host_sync.active()
+    except Exception:  # noqa: BLE001 — unreadable: the request decides, as before
+        logger.warning("chat: whether this Hive takes the person's settings could not be read")
+        return False
+
+
 def _input_origin(request: Request, chat_request: ChatRequest) -> str:
     """Whose words a chat message is (CDF provenance, ``session_inputs``), from the caller
     (``request.state.caller``): the person's for the person; on a Hive the Host's message is
@@ -581,7 +598,7 @@ async def chat_stream(request: Request):
                 content=chat_request.content,
                 session_id=chat_request.session_id,
                 enable_skills=chat_request.enable_skills,
-                enable_mcp=chat_request.enable_mcp,
+                enable_mcp=chat_request.enable_mcp or _mcp_like_the_desktop(),
                 editor_context=chat_request.editor_context.model_dump() if chat_request.editor_context else None,
                 terminal_context=chat_request.terminal_context.model_dump() if chat_request.terminal_context else None,
                 client_id=chat_request.client_id,

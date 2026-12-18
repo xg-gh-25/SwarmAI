@@ -29,6 +29,9 @@ DOCKERFILE = r"""# The SSH-machine Hive image (design docs/design/2026-11-24-swa
 #   mounted at the same path;
 # - openssh-clients (git over SSH) and libxcrypt-compat (libcrypt.so.1, which tools mounted
 #   from the machine often need), iproute (ss);
+# - the AWS CLI (awscli-2): a task uses the person's named AWS profiles as on the desktop
+#   (design docs/design/2026-12-18-ssh-hive-parity.md V4); the machine's own CLI is not
+#   mounted, its home (with ~/.aws/config) is;
 # - no supervisor and no exposed port: the container runs on the machine's network and the
 #   Hive binds 127.0.0.1, reached by the Host through its SSH tunnel (core/carriers/ssh_tunnel);
 #   PID 1 is the package's reaping init (hive/init.py), as in the AgentCore image.
@@ -51,7 +54,7 @@ LABEL swarmai.hive-image=1
 
 RUN dnf install -y python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc make \
         tar gzip shadow-utils procps-ng util-linux iproute findutils which hostname \
-        openssh-clients libxcrypt-compat \
+        openssh-clients libxcrypt-compat awscli-2 \
     && dnf clean all && rm -rf /var/cache/dnf
 
 ARG HIVE_UID

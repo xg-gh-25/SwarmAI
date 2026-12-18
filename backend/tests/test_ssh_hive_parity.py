@@ -1634,3 +1634,50 @@ def test_a_withdraw_done_while_a_package_was_on_its_way_counts_it_also_when_the_
         transport=httpx.MockTransport(handler), base_url="http://hive"))
     assert asyncio.run(host_sync.sync(_ssh()))["status"] == "skipped"
     assert host_sync.may_hold(_ssh())
+
+
+# ── a session on a parity Hive loads its MCP servers like the desktop (G1, V1) ──────────
+
+def _chat_stream_kwargs(monkeypatch, active: bool, enable_mcp: bool) -> dict:
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+    import routers.chat as chat_mod
+    from core import host_sync
+    monkeypatch.setattr(host_sync, "active", lambda: active)
+    seen: dict = {}
+
+    async def fake_run_conversation(**kwargs):
+        seen.update(kwargs)
+        yield {"type": "text", "sessionId": "mcp-parity-sess", "content": "hi"}
+
+    req = MagicMock()
+    req.json = AsyncMock(return_value={"agent_id": "default", "message": "hi",
+                                       "session_id": "mcp-parity-sess", "enable_mcp": enable_mcp})
+    router = MagicMock()
+    router.run_conversation = fake_run_conversation
+    router.get_unit = MagicMock(return_value=None)
+
+    async def go():
+        with patch.object(chat_mod, "_get_router", return_value=router), \
+             patch.object(chat_mod, "agent_exists", new_callable=AsyncMock, return_value=True):
+            resp = await chat_mod.chat_stream(req)
+            async for _ in resp.body_iterator:
+                pass
+    asyncio.run(go())
+    return seen
+
+
+def test_a_session_on_a_hive_with_the_persons_settings_loads_its_mcp_servers(monkeypatch):
+    # the Host's dispatch sends no enable_mcp; the desktop always asks for its MCP servers
+    assert _chat_stream_kwargs(monkeypatch, active=True, enable_mcp=False)["enable_mcp"] is True
+
+
+def test_anywhere_else_the_request_decides_whether_mcp_servers_load(monkeypatch):
+    assert _chat_stream_kwargs(monkeypatch, active=False, enable_mcp=False)["enable_mcp"] is False
+    assert _chat_stream_kwargs(monkeypatch, active=False, enable_mcp=True)["enable_mcp"] is True
+
+
+def test_the_ssh_hive_image_carries_the_aws_cli():
+    from hive.ssh_image import DOCKERFILE
+    install = DOCKERFILE.split("RUN dnf install", 1)[1].split("&&", 1)[0]
+    assert "awscli-2" in install.split()
