@@ -253,3 +253,5 @@ d26e904529edc332  # 79053b9a1 backend/core/credential_patterns.py: a comment's e
 87ce69cc96c576d0  # f4df01bf5 backend/core/stt_models.py:71: the public git commit of the SenseVoice model repository, no secret
 96e7a3c785c4469f  # f4df01bf5 backend/core/stt_models.py:78: the public SHA-256 of the SenseVoice model file, no secret
 9f53a1dcf24c498f  # f4df01bf5 backend/core/stt_models.py:80: the public SHA-256 of the SenseVoice tokens file, no secret
+329fcd89ce679dbf  # 833e8e17d backend/tests/test_cdf_writer_core.py: a truncated made-up RSA key block in the governed-write redaction tests, no secret
+94065878f54896ef  # 833e8e17d backend/tests/test_cdf_writer_core.py: the made-up base64 token "foobarbazqux1234567890" of the same tests, no secret
