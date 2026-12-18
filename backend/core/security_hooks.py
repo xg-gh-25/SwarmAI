@@ -55,7 +55,7 @@ from .command_wrappers import (  # noqa: F401 -- the gate's wrapper names, kept 
     _XARGS_VALUE_OPTS, _NPM_VALUE_OPTS, _JS_PM_VALUE_OPTS, _JS_PM_EXEC_SUBCOMMANDS,
     _JS_EXEC_VALUE_OPTS, _skip_dash_opts, _unwrap_program, _JS_PM_SHELL_MODE_SUBCOMMANDS,
     _JS_PM_SHELL_PROGRAMS, _PNPM_SHORT_VALUE_FLAGS, _npm_call_command,
-    _js_pm_shell_c_command,
+    _js_pm_shell_c_command, _wrapper_chdir, _chdir_join,
 )
 
 logger = logging.getLogger(__name__)
@@ -471,6 +471,17 @@ def _plain_abs_dir(path: str) -> str:
     return os.path.normpath(path)
 
 
+def _wrapper_dir(seg: list[str], cur: str) -> str:
+    """The directory *seg*'s command runs in when it ran in *cur* without its wrappers:
+    *cur* moved by ``env -C DIR``, ``sudo -D DIR`` or ``scripts.mutation_check --cwd DIR``
+    (core/command_wrappers._wrapper_chdir); "" (unknown) when they move it somewhere not
+    written out as an absolute path (or relative to a known *cur*)."""
+    moved = _wrapper_chdir(seg)
+    if moved is None:
+        return cur
+    return _plain_abs_dir(_chdir_join(cur or None, moved) or "")
+
+
 def _rm_cd_target(seg: list[str]) -> "str | None":
     """None when *seg* is not cd / pushd / popd; else the directory a recursive rm
     after it may assume: only ``cd <absolute path written out>``; any other directory
@@ -518,7 +529,9 @@ def _dangerous_rm_segment(command: str, _depth: int = 0, cwd: str = "") -> "str 
 
     What the command itself says is used to resolve a target (designs
     2026-10-26-approval-prompt-false-positives §3.1, 2026-11-25-…-r2): a relative
-    operand is joined to the last ``cd <absolute path>`` followed by ``&&`` (a cd inside
+    operand is joined to the directory a wrapper in front of the rm switches to (``env -C``,
+    ``scripts.mutation_check --cwd``: _wrapper_dir), else to the last
+    ``cd <absolute path>`` followed by ``&&`` (a cd inside
     a subshell does not leak out of it), else to *cwd* (the hook input's) when that is
     absolute; any other directory change makes it unknown. A variable the command pins
     (_known_vars: one unconditional top-level assignment, never rebound) is substituted:
@@ -550,7 +563,7 @@ def _dangerous_rm_segment(command: str, _depth: int = 0, cwd: str = "") -> "str 
             pending = None
         known = known_at[i]
         tokens = _command_words(seg)
-        if _rm_segment_is_dangerous(tokens, cur, known):
+        if _rm_segment_is_dangerous(tokens, _wrapper_dir(seg, cur), known):
             return " ".join(seg)
         if tokens and os.path.basename(tokens[0]) == "rm" and i + 1 < len(seps) \
                 and seps[i + 1].startswith("("):
@@ -2322,7 +2335,8 @@ def _discard_dirs(command: str, cwd: str) -> "list[str] | None":
     runs (cwd=, chdir, -C; a script that does not is judged in the directory of the
     interpreter reading it); when it names GIT_DIR / GIT_WORK_TREE /
     GIT_COMMON_DIR / GIT_INDEX_FILE (git retargeted through the environment) or a
-    wrapper changes directory (``env -C DIR``, ``sudo --chdir``); or when
+    wrapper changes directory (``env -C DIR``, ``sudo --chdir``,
+    ``scripts.mutation_check --cwd DIR``: _wrapper_chdir); or when
     it has a backtick or an ``eval`` / ``source`` / ``.`` (a directory change not
     followed)."""
     seps: list[str] = []
@@ -2333,6 +2347,8 @@ def _discard_dirs(command: str, cwd: str) -> "list[str] | None":
         return None
     if any((_unwrap_program(seg) or [""])[0] in ("eval", "source", ".") for seg in segments):
         return None
+    if any(_wrapper_chdir(seg) is not None for seg in segments):
+        return None             # env -C / sudo -D / mutation_check --cwd: another directory
     script_discard = False
     for kind, body in _executed_bodies(command, segments):
         if kind == "shell":
@@ -3294,7 +3310,7 @@ def _segments_with_dirs(command: str, cwd: str = "") -> "list[tuple[list[str], s
                 cur = pending if op == "&&" else ""
             pending = None
         sub = _subst_seg(seg, known_at[i])
-        out.append((sub, cur))
+        out.append((sub, _wrapper_dir(sub, cur)))
         pending = _rm_cd_target(sub)
     return out
 

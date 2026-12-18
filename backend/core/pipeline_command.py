@@ -110,7 +110,8 @@ def recognize(prog: "list[str]") -> "dict | None":
 def calls(command: str) -> "tuple[list[dict], bool]":
     """(calls, single). One dict per simple command that names a pipeline CLI. *single*
     is True iff the whole command is exactly one simple command with no substitution."""
-    from core.security_hooks import _gate_shell_segments, _skip_leading_wrappers, _unwrap_program
+    from core.command_wrappers import leading_assignments
+    from core.security_hooks import _gate_shell_segments, _unwrap_program
     seps: list[str] = []
     segments = _gate_shell_segments(command, seps)
     if segments is None:
@@ -121,8 +122,7 @@ def calls(command: str) -> "tuple[list[dict], bool]":
         call = recognize(_unwrap_program(seg))
         if call is None:
             continue
-        lead = seg[:len(seg) - len(_skip_leading_wrappers(seg))]
-        call["assigns"] = [t.split("=", 1)[0] for t in lead if "=" in t]
+        call["assigns"] = [t.split("=", 1)[0] for t in leading_assignments(seg)]
         out.append(call)
     return out, single
 

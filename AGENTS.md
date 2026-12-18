@@ -762,16 +762,18 @@ live is the **release** gate, not the push gate.
    manual step (see the SwarmAI DDD's `s_swarm-build` skill): autonomous work never
    packages, deploys or restarts the daemon.
 2. **Tests** — at least the affected suites, wrapped with a wall-clock cap:
-   `cd backend && perl -e 'alarm 90; exec @ARGV' python -m pytest tests/test_<module>.py -v --timeout=60`
-   (the `exec @ARGV` is required — without it perl exits 0 and pytest never runs; `gtimeout`
-   is not installed here; a per-test `--timeout` alone is not a cap, and a pytest still running
+   `cd backend && "$SWARM_BACKEND_BIN" py -m scripts.capped 90 -- python -m pytest tests/test_<module>.py -v --timeout=60`
+   (outside a SwarmAI session `$SWARM_BACKEND_BIN` is the checkout's `backend/bin/python-backend`;
+   the test run gets its own process group and the cap ends the whole group, children included,
+   where `perl -e 'alarm N; exec @ARGV'` is cancelled by any code that sets SIGALRM and kills
+   none of the children; a per-test `--timeout` alone is not a cap, and a pytest still running
    at the Bash timeout is moved to the background and returns nothing). Frontend: `cd desktop && npm test -- --run`.
    Last-failed: add `--lf`.
    **Time budget per call:** one heavy step (tsc, a group of vitest files, a group of pytest
    files) per shell call, each with its own wall-clock cap. If you chain steps in one call,
    their caps added together must stay under the call's own timeout; otherwise the call is
    moved to the background and returns nothing. Frontend test cap:
-   `cd desktop && perl -e 'alarm 300; exec @ARGV' npx vitest run <files> --maxWorkers=2`.
+   `cd desktop && "$SWARM_BACKEND_BIN" py -m scripts.capped 300 -- npx vitest run <files> --maxWorkers=2`.
    Never raise a per-test timeout (`--testTimeout`, `--timeout`) to get a run through: a test
    slow because the host is loaded means fewer files or wait; a test slow on its own is a bug.
    Write logs inside your worktree or your own scratch directory, not a shared `/tmp`.

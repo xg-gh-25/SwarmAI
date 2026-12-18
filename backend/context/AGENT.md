@@ -336,8 +336,11 @@ the full rule + concrete anti-example before writing security-surface code. (SOU
   `restore`, `clean -f`, `worktree remove --force`) where another session's are: the user is
   asked first.
 - **Tests (any language, any runner):** wrap every test command in a wall-clock cap shorter
-  than the Bash timeout (macOS/Linux: `perl -e 'alarm 100; exec @ARGV' <command>`, or
-  `timeout` / `gtimeout`): a run still going at the Bash timeout is moved to the background
+  than the Bash timeout (`"$SWARM_BACKEND_BIN" py -m scripts.capped 100 -- <command>`: the
+  command runs in its own process group and the cap ends the whole group, children included.
+  An alarm inside the command's own process is cancelled by any code that sets SIGALRM
+  (pytest-timeout's signal method) and kills none of its children): a run still going at
+  the Bash timeout is moved to the background
   and returns nothing, and a runner's own per-test timeout doesn't count. Run serially unless
   the user asks otherwise: parallel workers can outlive the cap and keep the command running.
   Never background. Run each test command once with its whole output in a file

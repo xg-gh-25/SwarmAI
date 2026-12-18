@@ -99,9 +99,10 @@ def _stop_point() -> None:
 
 
 def _stop_signals() -> list[int]:
-    """The signals that stop a run. SIGALRM: the documented test cap (``perl -e 'alarm
-    N; exec …'``) delivers it to this process, and its default action ends it before
-    any ``finally`` runs. SIGBREAK: Ctrl-Break or a closing console on Windows. SIGINT
+    """The signals that stop a run. SIGTERM: the documented test cap
+    (``scripts.capped``) sends it to this process's group. SIGALRM: a perl alarm cap
+    (``perl -e 'alarm N; exec …'``) delivers it to this process, and its default action
+    ends it before any ``finally`` runs. SIGBREAK: Ctrl-Break or a closing console on Windows. SIGINT
     only while Python's own Ctrl-C handler (or ours) holds it: a caller that started
     this process with SIGINT ignored (``nohup``, a background job of a script) keeps
     it ignored."""

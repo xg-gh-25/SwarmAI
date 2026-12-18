@@ -330,6 +330,7 @@ def v1_command(args: str) -> str:
 def _git_segments(command: str, cwd: str) -> "list[dict]":
     """Each `git …` simple command → {sub, args, dir} with -C / --work-tree /
     --git-dir / GIT_DIR / GIT_WORK_TREE and leading cd/pushd applied."""
+    from core.command_wrappers import _wrapper_chdir, leading_assignments
     from core.security_hooks import (_cd_segment_target, _gate_shell_segments,
                                      _skip_leading_wrappers)
     segs = _gate_shell_segments(command) or []
@@ -340,11 +341,13 @@ def _git_segments(command: str, cwd: str) -> "list[dict]":
             cur = t or cur
             continue
         toks = _skip_leading_wrappers(seg)
-        lead = seg[:len(seg) - len(toks)]
         if not toks or os.path.basename(toks[0]) != "git":
             continue
         d, k = cur, 1
-        for a in lead:
+        moved = _wrapper_chdir(seg)            # env -C DIR, mutation_check --cwd DIR
+        if moved:
+            d = _real(moved, cur)
+        for a in leading_assignments(seg):
             if a.startswith("GIT_WORK_TREE="):
                 d = _real(a.split("=", 1)[1], cur)
             elif a.startswith("GIT_DIR="):

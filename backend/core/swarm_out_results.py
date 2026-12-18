@@ -30,6 +30,7 @@ so a run that started sub-agents used more; such tokens are marked ``tokens_part
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import math
@@ -41,6 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from core.command_wrappers import MAX_LINE_CHARS, commands_in
 from core.turn_outcome import turn_costs
 
 logger = logging.getLogger(__name__)
@@ -196,36 +198,33 @@ def check_status(v: Any) -> str:
     record, which is never rewritten for it."""
     return v if v in _CHECK_STATUSES else "not_seen"
 _REFUSAL_KEY_RE = re.compile(r"[A-Za-z0-9_.:-]{1,90}")
-# where a command starts in a shell line: its beginning, or after a separator
-_CMD_START = r"(?:^|&&|\|\||;|\||\n|\(|\$\()\s*"
-# what may run a command without being the command: a wall-clock cap (perl -e '...'
-# exec @ARGV, timeout / gtimeout N), env [-u X] [K=V ...], K=V, nice, time. A check run
-# under one (every SwarmAI agent caps its tests this way) is still that check. Each
-# branch starts with a different token and env's own K=V words are the outer K=V branch,
-# so a word matches one way only; a value never takes in a separator (; & | ( )), where
-# a command can start again, except inside one $( ... ) (VAR=$(pwd) pytest). The match
-# stays linear on Hive-written commands.
-_MAX_CALL_CHARS = 4096       # a command line is matched within its first 4 KB
-_WRAPPERS = (r"(?:(?:perl\s+-e\s+(?:'[^']*'|\"[^\"]*\")"
-             r"|g?timeout(?:\s+-[A-Za-z-]+(?:=[^\s;&|()]+)?)*\s+\d+(?:\.\d+)?[smhd]?"
-             r"|env(?:\s+(?:-u\s+[^\s;&|()]+|-i))*"
-             r"|[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|[^\s;&|()])*"
-             r"|nice(?:\s+-n\s*-?\d+)?"
-             r"|time)\s+)*")
 
 
 def _norm(cmd: Any) -> str:
     return " ".join(cmd.split()) if isinstance(cmd, str) else ""
 
 
+@functools.lru_cache(maxsize=1024)
+def _commands(line: str) -> "tuple[tuple[str, ...], ...]":
+    """commands_in of *line* (its first MAX_LINE_CHARS, the part commands_in reads),
+    kept: each Bash call is matched against every check of the dispatch."""
+    return tuple(tuple(c) for c in commands_in(line))
+
+
 def _runs(call: str, check: str) -> bool:
-    """True when the shell line *call* runs *check* as a command of its own (at its
-    start or after ``&&``, ``;``, ``|``, a newline, ``(``, past any ``_WRAPPERS``), with
-    any arguments — not when it only mentions it (``grep "pytest -q"``, ``echo ...``)
-    or writes it into a heredoc (a match after ``<<``)."""
-    call = call[:_MAX_CALL_CHARS]
-    for m in re.finditer(_CMD_START + _WRAPPERS + re.escape(check) + r"(?=$|\s|;|&|\||\))", call):
-        if "<<" not in call[:m.start()]:
+    """True when the shell line *call* runs *check* as commands of its own: the check's
+    commands (core/command_wrappers.commands_in, wrappers removed on both sides: a cap,
+    ``env``, an assignment, ``scripts.capped``) appear in a row among the call's, the
+    last one with any further arguments. Not when the call only mentions it
+    (``grep "pytest -q"``, ``echo ...``) or writes it into a heredoc (nothing after
+    ``<<`` is read)."""
+    want, got = _commands(check[:MAX_LINE_CHARS]), _commands(call[:MAX_LINE_CHARS])
+    if not want:
+        return False
+    *head, last = want
+    for k in range(len(got) - len(want) + 1):
+        if all(got[k + j] == w for j, w in enumerate(head)) \
+                and got[k + len(head)][:len(last)] == last:
             return True
     return False
 

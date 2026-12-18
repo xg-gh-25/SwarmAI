@@ -6,23 +6,22 @@ run" (``core/turn_products.remote_action``, design
 ``docs/design/2026-10-26-session-products.md`` §2.2) reads it the same way instead of
 growing its own parser that drifts.
 
-Pure, no I/O. Accepted limits are C041's (documented there): a wrapper that takes its
-own argument (``timeout 5 gh …``) and subshell grouping (``(git push)``,
-``$(git push)``) are not recognised.
+Pure, no I/O. Wrappers in front of the command (``timeout 5 gh …``, ``env -u X``,
+``scripts.capped``) are read by the one shared definition (core/command_wrappers).
+Accepted limit (C041's, documented there): subshell grouping (``(git push)``,
+``$(git push)``) is not recognised.
 
 Public: ``split_segments``, ``join_continuations``, ``command_tokens``,
 ``git_subcommand_index``.
 """
 from __future__ import annotations
 
-import os
 import shlex
 from typing import Optional
 
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&"})
 #: characters after which a ``#`` starts a word, and so a comment
 _WORD_BREAK = frozenset(" \t\n;&|()<>")
-_WRAPPERS = frozenset({"sudo", "env", "command", "nice", "nohup", "time"})
 
 
 def join_continuations(command: str) -> str:
@@ -121,19 +120,13 @@ def split_segments(command: str) -> Optional[list[list[str]]]:
 
 
 def command_tokens(tokens: list[str]) -> list[str]:
-    """*tokens* from the real command word on: leading ``NAME=value`` assignments and
-    benign wrapper words (``sudo env command nice nohup time``, by name or by path:
-    ``/usr/bin/env``) dropped."""
-    i = 0
-    while i < len(tokens):
-        t = tokens[i]
-        if "=" in t and t.split("=", 1)[0].replace("_", "").isalnum() and not t.startswith("-"):
-            i += 1  # env assignment NAME=value
-        elif os.path.basename(t) in _WRAPPERS:     # `/usr/bin/env git …` too
-            i += 1
-        else:
-            break
-    return tokens[i:]
+    """*tokens* from the real command word on: leading ``NAME=value`` assignments and the
+    wrappers in front of it (by name or by path: ``/usr/bin/env``) dropped, as the gates
+    read them (core/command_wrappers._skip_leading_wrappers: ``env`` / ``nice`` / ``time``
+    with their own options, ``sudo`` / ``command`` / ``nohup`` by name, ``timeout DUR``,
+    ``scripts.capped``, ``scripts.mutation_check``, the perl cap)."""
+    from core.command_wrappers import _skip_leading_wrappers
+    return _skip_leading_wrappers(tokens)
 
 
 def git_subcommand_index(tokens: list[str]) -> int:

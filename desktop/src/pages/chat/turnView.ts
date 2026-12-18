@@ -67,6 +67,7 @@
  *          and the TurnView / TurnUnit / ProcessUnit / ThoughtUnit / Step / ToolStep /
  *          ToolStatus / StepLabel / StepVerb / ToolCallView / NextStepsResult types
  */
+import { stripWrappers } from './commandWrappers';
 import type {
   BackgroundFinishedContent,
   ContentBlock,
@@ -801,7 +802,6 @@ const basename = (p: string): string => {
 const SETUP_RE = /^\s*(?:cd|export\s+[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*')?|source|set\s+-)[^\n;&|]*(?:\|\|\s*(?:cd[^\n;&|]*|exit\b[^\n;&|]*|true\b|\{[^}]*\}))*\s*(?:&&|;|\n)\s*/;
 /** What is left when the (200-char-truncated) summary held nothing but setup. */
 const SETUP_ONLY_RE = /^\s*(?:cd|export|source|set)\b/;
-const WRAPPER_RE = /^\s*(?:perl\s+-e\s+'alarm\s+\d+;\s*exec\s+@ARGV'\s+|g?timeout\s+\d+[smh]?\s+)/;
 /** A bare assignment (`R=run_x;`) or an env prefix (`FOO=1 cmd`): never the subject. */
 const ASSIGN_RE = /^\s*[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]*)(?:\s*(?:&&|;|\n)\s*|\s+)/;
 /** `LOG=$(ls -t … | head -1)`: the command inside the substitution is the subject. */
@@ -813,7 +813,8 @@ const PROBE_RE = /^\s*(?:uptime|date|pwd|true|clear|sleep\s+\d+)\b[^\n;&|]*(?:&&
 
 /** The command without its leading setup and wrappers — ONE loop for display and
  *  detection. Display (`toolCall`) strips only cd / export / source / set and the
- *  perl-alarm / timeout wrapper, so the row is still the real command. Detection
+ *  wall-clock cap in front of the command (commandWrappers' display form: timeout,
+ *  the perl alarm cap, scripts.capped), so the row is still the real command. Detection
  *  (`labelBash`: what a step counts as) also drops assignments and probes, so
  *  `R=x; cat > a.py` counts as an edit. */
 function stripBashSetup(cmd: string, detect: boolean): string {
@@ -825,14 +826,14 @@ function stripBashSetup(cmd: string, detect: boolean): string {
     if (!detect && setup && SETUP_CODE_RE.test(setup[0])) break;
     let next = rest.replace(SETUP_RE, '');
     if (detect) next = next.replace(ASSIGN_SUBST_RE, '').replace(ASSIGN_RE, '').replace(PROBE_RE, '');
-    next = next.replace(WRAPPER_RE, '');
+    next = stripWrappers(next, true);
     if (next === rest) break;
     rest = next;
   }
   return rest;
 }
-/** A Bash command as a strip shows it: leading cd / export / source / set setup and a
- *  perl-alarm / timeout wrapper removed (the display mode of stripBashSetup). */
+/** A Bash command as a strip shows it: leading cd / export / source / set setup and the
+ *  wall-clock cap in front of it removed (the display mode of stripBashSetup). */
 export function displayCommand(cmd: string): string {
   return stripBashSetup(cmd, false);
 }
@@ -1040,8 +1041,8 @@ function writeTarget(segment: string): string | undefined {
 
 /** The real call, for display (chat display v7.12): the tool's own name and its own
  *  command / arguments — never a translated verb or kind. A Bash command loses only
- *  what never says what it does: leading cd / export / source / set setup and a
- *  perl-alarm / timeout wrapper (the same SETUP_RE / WRAPPER_RE loop labelBash uses).
+ *  what never says what it does: leading cd / export / source / set setup and the
+ *  wall-clock cap in front of it (the same stripBashSetup loop labelBash uses).
  *  File tools name their path (`path` makes it a link). Pure; cached per block. */
 export interface ToolCallView {
   tool: string;

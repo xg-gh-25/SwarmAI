@@ -42,12 +42,12 @@ For this film only:
 
 ```bash
 cd "$P"
-perl -e 'alarm 170; exec @ARGV' <python> "$SK/scripts/check.py" --project "$P" --scene SNN
-perl -e 'alarm 170; exec @ARGV' <python> "$SK/scripts/render.py" --project "$P" --scene SNN --preview
+"$SWARM_BACKEND_BIN" py -m scripts.capped 170 -- <python> "$SK/scripts/check.py" --project "$P" --scene SNN
+"$SWARM_BACKEND_BIN" py -m scripts.capped 170 -- <python> "$SK/scripts/render.py" --project "$P" --scene SNN --preview
 ```
 
-(`perl -e 'alarm N; exec @ARGV'` is a wall-clock cap; where perl is missing use `timeout N` or the
-shell's own cap.) Then LOOK at `$P/review/SNN-a.jpg`, `SNN-b.jpg`, `SNN-c.jpg` (start, middle, end). Fix every must-fix problem:
+(`"$SWARM_BACKEND_BIN" py -m scripts.capped N -- <command>` is a wall-clock cap: at N seconds it
+ends the command and every process it started, the renderer's browser included.) Then LOOK at `$P/review/SNN-a.jpg`, `SNN-b.jpg`, `SNN-c.jpg` (start, middle, end). Fix every must-fix problem:
 unreadable, cut or overlapping text, text in the caption band, a blank frame, a missing element, a layout that
 repeats the neighbour's. **At most 3 rounds per scene**, then stop and report what is left.
 

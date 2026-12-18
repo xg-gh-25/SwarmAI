@@ -36,7 +36,7 @@ HAS_MAKE_TARGETED=$(echo "$CMD" | grep -cE 'make\s+test-\w+')
 if [ "$HAS_BYPASS" -eq 0 ] && [ "$HAS_TEST_FILE" -eq 0 ] && [ "$HAS_LF" -eq 0 ] \
    && [ "$HAS_K" -eq 0 ] && [ "$HAS_MAKE_TARGETED" -eq 0 ]; then
   # Block: stderr + exit 2 (Claude Code hook convention)
-  echo '{"decision":"block","reason":"Full test suite blocked. Run the test file(s) for the code you changed, e.g.: perl -e '"'"'alarm 100; exec @ARGV'"'"' python -m pytest tests/test_<module>.py -q --timeout=60. For the full suite the user must ask for it: SWARMAI_SUITE=1 in the command."}' >&2
+  echo '{"decision":"block","reason":"Full test suite blocked. Run the test file(s) for the code you changed, e.g.: \"$SWARM_BACKEND_BIN\" py -m scripts.capped 100 -- python -m pytest tests/test_<module>.py -q --timeout=60. For the full suite the user must ask for it: SWARMAI_SUITE=1 in the command."}' >&2
   exit 2
 fi
 exit 0

@@ -47,6 +47,7 @@
  */
 import type { InterruptBlock, ProcessUnit, ThoughtUnit, ToolStep, TurnUnit, TurnView } from './turnView';
 import { displayCommand, isGateStage, isUnanswered, toolCall } from './turnView';
+import { stripInnerWrappers } from './commandWrappers';
 import type { PipelineDocRef, PipelineStageContent, SwarmOutDispatchContent, SwarmOutPlanContent, SwarmRunContent, ToolUseContent, TurnProductContent, TurnStopContent } from '../../types';
 
 /** What the agent wrote between calls, in the phase, where it was written. */
@@ -458,8 +459,6 @@ const HOME_ANY = /(^|[\s='"(])\/(?:Users|home)\/[^/\s]+\//g;
 const STDIN_PROG = /(?:^|\s)((?:python3?|node|bash|sh|ruby|perl)(?:\s+-[A-Za-z]+)*(?:\s+-)?)\s*$/;
 /** A leading plain assignment statement (`B=~/x/backend;`): no code in the value. */
 const ASSIGN_STMT = /^\s*([A-Za-z_][A-Za-z0-9_]*)=("[^"$`]*"|'[^']*'|[^\s;&|$`'"]*)\s*(?:;|&&|\n)\s*/;
-/** The perl-alarm / timeout wrapper at the start of a LATER segment (`git add x; perl …`). */
-const INNER_WRAPPER = /((?:;|&&|\|\||\n)\s*)(?:perl\s+-e\s+'alarm\s+\d+;\s*exec\s+@ARGV'\s+|g?timeout\s+\d+[smh]?\s+)/g;
 /** `python3 -I -c "<program>"`: the program, possibly cut by the 200-char summary. */
 const PY_C = /(?:^|\s)(python3?(?:\s+-[A-Za-z]+)*\s+-c)\s+(["'])([\s\S]*)$/;
 
@@ -502,7 +501,7 @@ function tidyBash(raw: string): string {
     if (next === cmd) break;
     cmd = next;
   }
-  cmd = cmd.replace(INNER_WRAPPER, '$1').replace(ABS_BIN, '$1$2').replace(HOME_ANY, '$1~/');
+  cmd = stripInnerWrappers(cmd, true).replace(ABS_BIN, '$1$2').replace(HOME_ANY, '$1~/');
   const hd = HEREDOC.exec(cmd);
   if (!hd) return pythonC(cmd);
   const head = cmd.slice(0, hd.index);

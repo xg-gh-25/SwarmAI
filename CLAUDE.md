@@ -19,8 +19,10 @@ The three rules people get wrong most often (full detail in AGENTS.md):
    Commits land on `main`; never push a branch. Edit in your own git worktree, never in
    the shared main checkout (AGENTS.md "Code changes outside a pipeline run").
 2. **pytest needs a wall-clock cap:**
-   `perl -e 'alarm 90; exec @ARGV' python -m pytest tests/test_<module>.py -v --timeout=60`
-   (from `backend/`). Keep the cap under the 120s Bash timeout, or the run is backgrounded.
+   `"$SWARM_BACKEND_BIN" py -m scripts.capped 90 -- python -m pytest tests/test_<module>.py -v --timeout=60`
+   (from `backend/`; outside a SwarmAI session `$SWARM_BACKEND_BIN` is the checkout's
+   `backend/bin/python-backend`). The cap ends the test run and every process it started.
+   Keep it under the 120s Bash timeout, or the run is backgrounded.
    `addopts` stops at 3 failures (`--maxfail=3`): re-run a red scope with `--maxfail=1000`
    before reading its counts.
 3. **Every commit ends with `Co-Authored-By: Swarm <swarm@swarmai.dev>`**, never a

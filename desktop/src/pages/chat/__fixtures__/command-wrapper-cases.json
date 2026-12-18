@@ -1,0 +1,540 @@
+{
+ "_doc": [
+  "One case list for the two definitions of 'a wrapper that runs a command':",
+  "backend/core/command_wrappers.py (commands_in, read by the gates, Swarm Out run results and the rerun nudge)",
+  "and desktop/src/pages/chat/commandWrappers.ts (commandsIn, read by the chat strip display).",
+  "Read by backend/tests/test_command_wrappers.py and desktop/src/pages/chat/commandWrappers.test.ts:",
+  "a wrapper one side does not know turns that side red.",
+  "runs: one of the line's commands, wrappers removed, is exactly these words.",
+  "not_run: no command of the line starts with these words.",
+  "gate (backend only): the gate's text rule that must refuse the line: discard, rm or background.",
+  "caps_only: the words of a one-command line with only its wall-clock caps removed (timeout, the perl alarm cap,",
+  "scripts.capped): the backend's _cap_end (the rerun nudge's 'same command') and the display form of",
+  "stripWrappers (the chat row), which keep an assignment, env, nice and other runners visible.",
+  "Only the wrappers both sides strip are here. The gate also unwraps sudo, nohup, command, exec, shell keywords,",
+  "xargs, uv/poetry/pdm run and the package-manager runners; the display keeps those visible (they say how the",
+  "command runs), so their cases live in the backend's own gate tests."
+ ],
+ "cases": [
+  {
+   "name": "capped via the backend program",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.capped 100 -- pytest -q tests/test_a.py",
+   "runs": [
+    "pytest",
+    "-q",
+    "tests/test_a.py"
+   ],
+   "caps_only": [
+    "pytest",
+    "-q",
+    "tests/test_a.py"
+   ]
+  },
+  {
+   "name": "capped via the braced variable",
+   "line": "${SWARM_BACKEND_BIN} py -m scripts.capped 100 -- pytest -q",
+   "runs": [
+    "pytest",
+    "-q"
+   ],
+   "caps_only": [
+    "pytest",
+    "-q"
+   ]
+  },
+  {
+   "name": "capped via an interpreter path, options, no --",
+   "line": "/home/u/r/backend/.venv/bin/python3 -I -m scripts.capped 2.5 go test ./...",
+   "runs": [
+    "go",
+    "test",
+    "./..."
+   ],
+   "caps_only": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "name": "capped via the backend program's path",
+   "line": "/opt/swarm/SwarmAI-Agent py -m scripts.capped 90 -- make test",
+   "runs": [
+    "make",
+    "test"
+   ]
+  },
+  {
+   "name": "capped after setup",
+   "line": "cd backend && \"$SWARM_BACKEND_BIN\" py -m scripts.capped 100 -- python -m pytest tests/test_b.py > /x/t.log 2>&1; echo exit=$?",
+   "runs": [
+    "python",
+    "-m",
+    "pytest",
+    "tests/test_b.py",
+    ">",
+    "/x/t.log",
+    "2>&1"
+   ]
+  },
+  {
+   "name": "capped with a variable as the cap: not parsed, the wrapper is the command",
+   "line": "python -m scripts.capped $T -- pytest -q",
+   "runs": [
+    "python",
+    "-m",
+    "scripts.capped",
+    "$T",
+    "--",
+    "pytest",
+    "-q"
+   ],
+   "caps_only": [
+    "python",
+    "-m",
+    "scripts.capped",
+    "$T",
+    "--",
+    "pytest",
+    "-q"
+   ]
+  },
+  {
+   "name": "capped with no command: the wrapper is the command",
+   "line": "python -m scripts.capped 100",
+   "runs": [
+    "python",
+    "-m",
+    "scripts.capped",
+    "100"
+   ]
+  },
+  {
+   "name": "another module is no wrapper",
+   "line": "python -m scripts.other 100 -- pytest -q",
+   "runs": [
+    "python",
+    "-m",
+    "scripts.other",
+    "100",
+    "--",
+    "pytest",
+    "-q"
+   ]
+  },
+  {
+   "name": "mutation_check runs what follows --",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.mutation_check spec.json --timeout 120 --cwd backend -- python -m pytest tests/test_c.py -q",
+   "runs": [
+    "python",
+    "-m",
+    "pytest",
+    "tests/test_c.py",
+    "-q"
+   ],
+   "caps_only": [
+    "$SWARM_BACKEND_BIN",
+    "py",
+    "-m",
+    "scripts.mutation_check",
+    "spec.json",
+    "--timeout",
+    "120",
+    "--cwd",
+    "backend",
+    "--",
+    "python",
+    "-m",
+    "pytest",
+    "tests/test_c.py",
+    "-q"
+   ]
+  },
+  {
+   "name": "mutation_check --restore runs nothing else",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.mutation_check --restore a.py",
+   "runs": [
+    "$SWARM_BACKEND_BIN",
+    "py",
+    "-m",
+    "scripts.mutation_check",
+    "--restore",
+    "a.py"
+   ]
+  },
+  {
+   "name": "perl alarm cap",
+   "line": "perl -e 'alarm 100; exec @ARGV' python -m pytest -q",
+   "runs": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+   ],
+   "caps_only": [
+    "python",
+    "-m",
+    "pytest",
+    "-q"
+   ]
+  },
+  {
+   "name": "a perl script that execs its arguments is a cap too",
+   "line": "perl -we '$SIG{ALRM} = sub { exit 124 }; alarm 100; exec @ARGV' make check",
+   "runs": [
+    "make",
+    "check"
+   ],
+   "caps_only": [
+    "perl",
+    "-we",
+    "$SIG{ALRM} = sub { exit 124 }; alarm 100; exec @ARGV",
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "a perl script that does not exec its arguments is the command",
+   "line": "perl -e 'print 1' make check",
+   "runs": [
+    "perl",
+    "-e",
+    "print 1",
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "timeout with options",
+   "line": "timeout -k 5 100 npm run build",
+   "runs": [
+    "npm",
+    "run",
+    "build"
+   ],
+   "caps_only": [
+    "npm",
+    "run",
+    "build"
+   ]
+  },
+  {
+   "name": "gtimeout with a unit",
+   "line": "gtimeout 1m cargo test",
+   "runs": [
+    "cargo",
+    "test"
+   ],
+   "caps_only": [
+    "cargo",
+    "test"
+   ]
+  },
+  {
+   "name": "env -u",
+   "line": "env -u FOO -u BAR make check",
+   "runs": [
+    "make",
+    "check"
+   ],
+   "caps_only": [
+    "env",
+    "-u",
+    "FOO",
+    "-u",
+    "BAR",
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "env -i with assignments",
+   "line": "env -i PATH=/usr/bin:/bin HOME=/h make check",
+   "runs": [
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "nice -n",
+   "line": "nice -n 5 make check",
+   "runs": [
+    "make",
+    "check"
+   ],
+   "caps_only": [
+    "nice",
+    "-n",
+    "5",
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "time",
+   "line": "time make check",
+   "runs": [
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "an assignment",
+   "line": "FOO=1 make check",
+   "runs": [
+    "make",
+    "check"
+   ],
+   "caps_only": [
+    "FOO=1",
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "an assignment from a command substitution",
+   "line": "X=$(pwd) make check",
+   "runs": [
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "the substitution is a command of its own",
+   "line": "X=$(git rev-parse HEAD) make check",
+   "runs": [
+    "git",
+    "rev-parse",
+    "HEAD"
+   ]
+  },
+  {
+   "name": "wrappers nested",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.capped 300 -- env -u X timeout 100 nice -n 2 FOO=1 make check",
+   "runs": [
+    "make",
+    "check"
+   ],
+   "caps_only": [
+    "env",
+    "-u",
+    "X",
+    "timeout",
+    "100",
+    "nice",
+    "-n",
+    "2",
+    "FOO=1",
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "env -C runs the command in another directory",
+   "line": "env -C /other git status",
+   "runs": [
+    "git",
+    "status"
+   ],
+   "caps_only": [
+    "env",
+    "-C",
+    "/other",
+    "git",
+    "status"
+   ]
+  },
+  {
+   "name": "mutation_check --cwd runs the command in another directory",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.mutation_check s.json --cwd /other -- make check",
+   "runs": [
+    "make",
+    "check"
+   ]
+  },
+  {
+   "name": "a wrapper opening a later command",
+   "line": "git add a.py; perl -e 'alarm 110; exec @ARGV' python run.py --mode tdd",
+   "runs": [
+    "python",
+    "run.py",
+    "--mode",
+    "tdd"
+   ]
+  },
+  {
+   "name": "a quoted mention is no run",
+   "line": "grep -rn \"pytest -q\" .",
+   "not_run": [
+    "pytest",
+    "-q"
+   ]
+  },
+  {
+   "name": "an echoed capped line is no run",
+   "line": "echo 'python -m scripts.capped 100 -- pytest -q'",
+   "not_run": [
+    "pytest"
+   ]
+  },
+  {
+   "name": "heredoc text is no run",
+   "line": "cat > s.sh <<EOF\npytest -q\nEOF",
+   "not_run": [
+    "pytest"
+   ]
+  },
+  {
+   "name": "a comment is no run",
+   "line": "make lint # then pytest -q",
+   "not_run": [
+    "pytest"
+   ]
+  },
+  {
+   "name": "discard under capped",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.capped 100 -- git reset --hard",
+   "runs": [
+    "git",
+    "reset",
+    "--hard"
+   ],
+   "gate": "discard"
+  },
+  {
+   "name": "discard under mutation_check",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.mutation_check spec.json -- git reset --hard",
+   "runs": [
+    "git",
+    "reset",
+    "--hard"
+   ],
+   "gate": "discard"
+  },
+  {
+   "name": "discard under the perl cap",
+   "line": "perl -e 'alarm 100; exec @ARGV' git reset --hard",
+   "runs": [
+    "git",
+    "reset",
+    "--hard"
+   ],
+   "gate": "discard"
+  },
+  {
+   "name": "discard under timeout",
+   "line": "timeout -k 5 100 git reset --hard",
+   "runs": [
+    "git",
+    "reset",
+    "--hard"
+   ],
+   "gate": "discard"
+  },
+  {
+   "name": "discard under env -u",
+   "line": "env -u GIT_DIR git reset --hard",
+   "runs": [
+    "git",
+    "reset",
+    "--hard"
+   ],
+   "gate": "discard"
+  },
+  {
+   "name": "rm -rf under capped",
+   "line": "python3 -m scripts.capped 100 -- rm -rf /",
+   "runs": [
+    "rm",
+    "-rf",
+    "/"
+   ],
+   "gate": "rm"
+  },
+  {
+   "name": "rm -rf under mutation_check",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.mutation_check spec.json --timeout 60 -- rm -rf ~/work",
+   "runs": [
+    "rm",
+    "-rf",
+    "~/work"
+   ],
+   "gate": "rm"
+  },
+  {
+   "name": "rm -rf under the perl cap",
+   "line": "perl -e 'alarm 100; exec @ARGV' rm -rf /",
+   "runs": [
+    "rm",
+    "-rf",
+    "/"
+   ],
+   "gate": "rm"
+  },
+  {
+   "name": "rm -rf under timeout",
+   "line": "timeout 100 rm -rf /",
+   "runs": [
+    "rm",
+    "-rf",
+    "/"
+   ],
+   "gate": "rm"
+  },
+  {
+   "name": "rm -rf under env -u",
+   "line": "env -u HOME rm -rf /",
+   "runs": [
+    "rm",
+    "-rf",
+    "/"
+   ],
+   "gate": "rm"
+  },
+  {
+   "name": "backgrounded under capped",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.capped 100 -- sleep 600 &",
+   "runs": [
+    "sleep",
+    "600"
+   ],
+   "gate": "background"
+  },
+  {
+   "name": "backgrounded under mutation_check",
+   "line": "\"$SWARM_BACKEND_BIN\" py -m scripts.mutation_check spec.json -- sleep 600 &",
+   "runs": [
+    "sleep",
+    "600"
+   ],
+   "gate": "background"
+  },
+  {
+   "name": "backgrounded under the perl cap",
+   "line": "perl -e 'alarm 100; exec @ARGV' sleep 600 &",
+   "runs": [
+    "sleep",
+    "600"
+   ],
+   "gate": "background"
+  },
+  {
+   "name": "backgrounded under timeout",
+   "line": "timeout 100 sleep 600 &",
+   "runs": [
+    "sleep",
+    "600"
+   ],
+   "gate": "background"
+  },
+  {
+   "name": "backgrounded under env -u",
+   "line": "env -u FOO sleep 600 &",
+   "runs": [
+    "sleep",
+    "600"
+   ],
+   "gate": "background"
+  }
+ ]
+}
