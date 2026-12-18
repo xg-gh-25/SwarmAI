@@ -83,8 +83,7 @@ def test_recalled_result_records_only_complete_units(tmp_path: Path, monkeypatch
     first = "- [guideline] **One** Keep this whole unit.\n<!-- cand:first -->"
     second = "- [guideline] **Two** Do not count a partial unit.\n<!-- cand:second -->"
     memory.write_text(f"# Memory\n\n## Guidelines\n{first}\n{second}\n", encoding="utf-8")
-    monkeypatch.setattr("config.get_swarmws", lambda: workspace)
-    monkeypatch.setattr("core.ingestion.materializer.get_swarmws", lambda: workspace)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     recorded: list[tuple[list[str], str, str]] = []
     monkeypatch.setattr(usage, "record_many_async", lambda anchors, kind, session: recorded.append(
         (list(anchors), kind, session)))
@@ -133,8 +132,7 @@ def test_read_and_grep_observer_maps_exact_lines_off_thread(
         "- [guideline] **Two** Second unit.\n<!-- cand:second -->\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr("config.get_swarmws", lambda: workspace)
-    monkeypatch.setattr("core.ingestion.materializer.get_swarmws", lambda: workspace)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     observed: list[tuple[list[str], str, str]] = []
     monkeypatch.setattr(usage, "record_many_async", lambda anchors, kind, session: observed.append(
         (list(anchors), kind, session)))
@@ -378,8 +376,7 @@ def test_a_ddd_recall_hit_is_recorded_under_its_doc(tmp_path: Path, monkeypatch:
     tech.parent.mkdir(parents=True)
     unit = "- [pitfall] **Lock** Take the spawn lock first. <!-- cand:lock -->"
     tech.write_text(f"# Tech\n\n## Runtime Traps\n{unit}\n", encoding="utf-8")
-    monkeypatch.setattr("config.get_swarmws", lambda: workspace)
-    monkeypatch.setattr("core.ingestion.materializer.get_swarmws", lambda: workspace)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     recorded: list = []
     monkeypatch.setattr(usage, "record_many_async", lambda anchors, kind, session: recorded.append(list(anchors)))
     usage.record_recalled_result(BucketedRecall("lock", buckets={"ddd": [{"doc": "TECH.md", "content": unit}]}),
@@ -402,8 +399,7 @@ def _bash_observer_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "- [guideline] **Two** Second unit, long enough to be a real entry.\n<!-- cand:second -->\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr("config.get_swarmws", lambda: workspace)
-    monkeypatch.setattr("core.ingestion.materializer.get_swarmws", lambda: workspace)
+    monkeypatch.setenv("SWARM_WORKSPACE", str(workspace))
     observed: list[tuple[list[str], str, str]] = []
     monkeypatch.setattr(usage, "record_many_async", lambda anchors, kind, session: observed.append(
         (list(anchors), kind, session)))
