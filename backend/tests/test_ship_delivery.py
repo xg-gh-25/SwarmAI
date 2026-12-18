@@ -753,3 +753,23 @@ def test_a_stopped_delivery_stays_while_origin_moved_without_its_tip(repo, fake)
     _pass(repo)
     assert "main" in (ship_ledger.load(repo).get("pending_delivery") or {})
     assert len(_items()) == 1
+
+
+def test_the_deliver_commands_git_reaches_the_local_repository_the_person_granted(repo, fake, tmp_path):
+    """A local origin the person granted stays reachable by their command's git (the local
+    transport is closed for every other target: core/ship_git ``command_env``)."""
+    rc_file = tmp_path / "ls-remote-rc"
+    script = tmp_path / "deliver-with-git.py"
+    script.write_text(
+        "import subprocess, sys, runpy\n"
+        "rc = subprocess.run(['git', 'ls-remote', 'origin'], capture_output=True).returncode\n"
+        f"open({str(rc_file)!r}, 'w').write(str(rc))\n"
+        f"sys.argv[0] = {str(Path(shlex.split(fake.deliver)[-1]))!r}\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_delivery(PERSON, repo, "command",
+                             f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}", fake.readback)
+    _land(repo, "one", message="Add one")
+    f = _pass(repo)
+    assert f["outcome"] == "delivered", f
+    assert rc_file.read_text() == "0"

@@ -107,26 +107,39 @@ function GrantRow({ s, reload }: { s: HumanSetting; reload: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const auto = s.value === 'auto';
+  // where it sends: while granted, what the grant recorded (a person's grant with none recorded
+  // asks them to grant again); while off, what a grant would record, sent back with the grant so
+  // an origin changed since is refused. An older daemon sends no ship_url and shows nothing.
+  const url = s.ship_url;
   const write = async (ship: 'auto' | 'off') => {
     setBusy(true); setError(null);
     try {
-      await shipService.setGrant(path, ship);
+      await shipService.setGrant(path, ship, ship === 'auto' ? url : undefined);
       markAnswered(path);          // Brain Hub's one-time question is answered here
       reload();
     } catch (e) {
       setError(errMessage(e));
     } finally { setBusy(false); }
   };
+  const known = typeof url === 'string' && url !== '';
+  // not granted and no URL a grant would record: the daemon refuses a grant naming none, so
+  // the switch cannot turn it on (an older daemon sends no ship_url: the switch works as before)
+  const noUrl = !auto && url === null;
+  const sends = known ? t(auto ? 'settings.human.grant.sendsTo' : 'settings.human.grant.wouldSend', { url })
+    : auto && s.source === 'person' && url === null ? t('settings.human.grant.confirmUrl')
+    : noUrl ? t('settings.human.grant.noUrl') : null;
   return (
     <Row testId={`human-grant-${name}`}
       label={<span><span className="font-semibold">{name}</span>
-        <span className={`block text-meta font-mono truncate ${muted}`} title={path}>{path}</span></span>}
+        <span className={`block text-meta font-mono truncate ${muted}`} title={path}>{path}</span>
+        {sends && <span className={`block text-meta truncate ${muted}`} title={url ?? undefined}
+          data-testid={`human-grant-url-${name}`}>{sends}</span>}</span>}
       value={auto ? t('settings.human.grant.auto') : t('settings.human.grant.off')}
       note={s.source === 'toolkit' ? t('settings.human.grant.fromToolkit')
         : s.is_default ? t('settings.human.isDefault') : undefined}
       action={
         <button type="button" role="switch" aria-checked={auto} aria-label={t('settings.human.grant.switch', { name })}
-          className="so-switch disabled:opacity-50" disabled={busy} data-testid={`human-grant-switch-${name}`}
+          className="so-switch disabled:opacity-50" disabled={busy || noUrl} data-testid={`human-grant-switch-${name}`}
           onClick={() => { void write(auto ? 'off' : 'auto'); }} />
       }>
       {error && <div role="alert" className={`text-meta ${warn}`} data-testid={`human-repo-error-${name}`}>{error}</div>}

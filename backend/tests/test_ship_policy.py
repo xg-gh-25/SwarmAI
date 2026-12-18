@@ -143,10 +143,29 @@ def test_grant_route_is_person_only(repo, caller):
 
 def test_grant_route_for_the_person(repo):
     client, _ = _client(PERSON)
-    r = client.put("/api/ship/grant", json={"repo": str(repo), "ship": "auto"})
+    r = client.put("/api/ship/grant", json={"repo": str(repo), "ship": "auto",
+                                            "url": ship_policy.grant_url(repo)})
     assert r.status_code == 200 and r.json()["ship"] == "auto"
+    assert r.json()["url"] == "https://github.com/acme/widget.git"
     assert client.get("/api/ship/status", params={"repo": str(repo)}).json()["ship"] == "auto"
     assert client.put("/api/ship/grant", json={"repo": str(repo), "ship": "on"}).status_code == 422
+
+
+def test_grant_route_refuses_a_url_other_than_the_origin(repo):
+    client, _ = _client(PERSON)
+    r = client.put("/api/ship/grant", json={"repo": str(repo), "ship": "auto",
+                                            "url": "https://elsewhere.example.test/x.git"})
+    assert r.status_code == 409 and "as shown" in r.json()["detail"]
+    assert ship_policy.ship_grant(repo) == "off"
+
+
+def test_grant_route_refuses_an_auto_grant_naming_no_url(repo):
+    client, _ = _client(PERSON)
+    r = client.put("/api/ship/grant", json={"repo": str(repo), "ship": "auto"})
+    assert r.status_code == 409 and "none was given" in r.json()["detail"]
+    assert ship_policy.ship_grant(repo) == "off"
+    # turning it off needs no URL
+    assert client.put("/api/ship/grant", json={"repo": str(repo), "ship": "off"}).status_code == 200
 
 
 def test_routes_refuse_an_unbound_repo(repo, monkeypatch):

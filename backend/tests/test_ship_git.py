@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import base64
 import os
+import shutil
 import socket
 import subprocess
 import threading
@@ -154,6 +155,14 @@ def test_the_checkouts_config_and_hooks_never_redirect_the_push(ssh_world, kind)
     assert _refs(atk) == "" and not mark.exists()
 
 
+def _ship_git(repo: Path, *args: str, allow_file: bool = False) -> "tuple[int, str]":
+    """(exit code, stdout) of ``git <args>`` as SHIP's own git runs it for *repo*."""
+    out = repo.parent / "ship-git.out"
+    with open(out, "wb") as fh:
+        rc, _err = ship_git.run(repo, list(args), 30, stdout=fh, allow_file=allow_file)
+    return rc, out.read_text()
+
+
 def test_the_git_ship_runs_reads_none_of_the_checkouts_config(ssh_world):
     repo = ssh_world["repo"]
     for key, value in (("http.proxy", "http://127.0.0.1:9"), ("http.sslVerify", "false"),
@@ -161,10 +170,55 @@ def test_the_git_ship_runs_reads_none_of_the_checkouts_config(ssh_world):
         _g(repo, "config", key, value)
     rc, _err = ship_git.run(repo, ["config", "--get-regexp", "^(http|include)\\."], 30)
     assert rc == 1                                      # not one of them is seen
-    out = subprocess.run(["git", f"--git-dir={ship_git.git_dir(repo)}", "config", "--list",
-                          "--show-origin"], capture_output=True, text=True,
-                         env={**ship_git._env(Path(repo / ".git" / "objects")), "LC_ALL": "C"})
-    assert str(repo) not in out.stdout and "core.sshcommand" in out.stdout.lower()
+    rc, out = _ship_git(repo, "config", "--list", "--show-origin")
+    assert rc == 0 and str(repo) not in out and "core.sshcommand" in out.lower()
+
+
+def test_each_run_gets_its_own_git_dir_and_fails_when_its_config_changed(ssh_world):
+    repo = ssh_world["repo"]
+    seen: list = []
+    real = ship_git._exec
+
+    def spy(sess, *a, **k):
+        seen.append((sess.dir, oct(sess.dir.stat().st_mode & 0o777)))
+        return real(sess, *a, **k)
+    ship_git._exec, saved = spy, real
+    try:
+        assert ship_git.run(repo, ["rev-parse", "--git-dir"], 30)[0] == 0
+        assert ship_git.run(repo, ["rev-parse", "--git-dir"], 30)[0] == 0
+        # a run that changes its own git dir's config is not trusted (fail closed)
+        rc, why = ship_git.run(repo, ["config", "core.planted", "yes"], 30)
+    finally:
+        ship_git._exec = saved
+    assert rc == 1 and "changed while git ran" in why
+    dirs = [d for d, _mode in seen]
+    assert len(set(dirs)) == 3 and all(m == "0o700" for _d, m in seen)
+    assert not any(d.exists() for d in dirs)                      # removed afterwards
+    assert all(d.parent == ship_git._root() for d in dirs)        # the protected ship dir
+
+
+@pytest.mark.parametrize("key, value", [("pack.usebitmaps", "false"), ("pack.writebitmaps", "false"),
+                                        ("protocol.file.allow", "never")])
+def test_the_fixed_options_hold(ssh_world, key, value):
+    rc, out = _ship_git(ssh_world["repo"], "config", "--get", key)
+    assert rc == 0 and out.strip() == value
+    if key == "protocol.file.allow":
+        assert _ship_git(ssh_world["repo"], "config", "--get", key, allow_file=True)[1].strip() == "always"
+
+
+def test_a_fetch_names_the_local_tip_so_it_downloads_only_what_is_new(ssh_world, monkeypatch):
+    repo = ssh_world["repo"]
+    local = _land(repo, "one")
+    _g(repo, "update-ref", "-d", "refs/remotes/origin/main")       # nothing fetched before
+    seen: list = []
+    real = ship_git._exec
+    monkeypatch.setattr(ship_git, "_exec", lambda sess, args, *a, **k: (seen.append(list(args)),
+                                                                        real(sess, args, *a, **k))[1])
+    rc, _err = ship_git.fetch(repo, "main", ship_engine.fetch_argv("main", ssh_world["url"]), 60)
+    assert rc == 0
+    assert ["update-ref", ship_git.SEED_REF, local] in seen
+    assert seen.index(["update-ref", ship_git.SEED_REF, local]) < next(
+        i for i, a in enumerate(seen) if a[0] == "fetch")
 
 
 # ── over HTTP: the attacker's proxy, and the person's credential helper ─────────
@@ -289,16 +343,69 @@ def test_the_grant_records_the_url_and_a_changed_origin_ships_nothing(ssh_world)
     assert _pass(repo)["outcome"] == "pushed"
 
 
-def test_a_grant_given_before_urls_were_recorded_pins_the_first_ones(ssh_world):
-    repo = ssh_world["repo"]
-    with ship_policy._update() as data:                    # an entry an older daemon wrote
+def _old_grant(tmp_path, monkeypatch, url: str) -> Path:
+    """A checkout of *url* whose grant an older daemon wrote (no URL recorded)."""
+    repo = _checkout(tmp_path, monkeypatch, url)
+    with ship_policy._update() as data:
         for e in data["repos"].values():
             e.pop("url", None)
-    assert ship_policy.ship_url(repo) == (ssh_world["url"], None)
-    assert ship_ledger.load(repo)["url"] == ssh_world["url"]
-    _g(repo, "remote", "set-url", "origin", "ssh://git@git.example.test" + str(ssh_world["origin"]))
-    url, why = ship_policy.ship_url(repo)                   # the user part differs: refused
-    assert url is None and ssh_world["url"] in why
+    return repo
+
+
+def test_a_grant_given_before_urls_were_recorded_pins_an_https_or_ssh_origin(tmp_path, monkeypatch):
+    url = "https://git.example.test/acme/widget.git"
+    repo = _old_grant(tmp_path, monkeypatch, url)
+    # nothing recorded, nothing pinned yet: the person is shown the origin a pass pins
+    assert ship_policy.grant_url(repo) == url and "url" not in ship_ledger.load(repo)
+    assert ship_policy.ship_url(repo) == (url, None)
+    assert ship_ledger.load(repo)["url"] == url == ship_policy.grant_url(repo)
+    # the port differs from the pin: refused, the pinned URL named
+    _g(repo, "remote", "set-url", "origin", "https://git.example.test:8443/acme/widget.git")
+    got, why = ship_policy.ship_url(repo)
+    assert got is None and url in why
+
+
+@pytest.mark.parametrize("origin", [
+    "http://git.example.test/acme/widget.git",        # not https or ssh
+    "git://git.example.test/acme/widget.git",
+    "/srv/repos/widget.git",                          # a local repository: a local-* key
+])
+def test_an_older_grant_is_never_pinned_to_an_origin_it_cannot_stand_for(tmp_path, monkeypatch, origin):
+    if origin.startswith("/"):
+        origin = str(_bare(tmp_path / "srv-widget.git"))
+    repo = _old_grant(tmp_path, monkeypatch, origin)
+    got, why = ship_policy.ship_url(repo)
+    assert got is None and "grants again to confirm" in why
+    assert "url" not in ship_ledger.load(repo)                   # nothing pinned
+    assert ship_policy.grant_url(repo) is None                   # the view asks to grant again
+    _land(repo, "one")
+    assert _pass(repo)["outcome"] == "settings_invalid"
+    # granting again (off, then on for the origin the view shows) records the URL
+    ship_engine.set_grant(PERSON, repo, "off")
+    assert ship_policy.grant_url(repo) == origin
+    out = ship_engine.set_grant(PERSON, repo, "auto", ship_policy.grant_url(repo))
+    assert out["url"] == origin and ship_policy.grant_url(repo) == origin
+
+
+def test_a_grant_naming_no_url_records_nothing(tmp_path, monkeypatch):
+    local = str(_bare(tmp_path / "elsewhere.git"))
+    repo = _checkout(tmp_path, monkeypatch, local)
+    ship_engine.set_grant(PERSON, repo, "off")
+    with pytest.raises(ship_engine.ShipError, match="none was given"):
+        ship_engine.set_grant(PERSON, repo, "auto")
+    with pytest.raises(ship_engine.ShipError, match="none was given"):
+        ship_engine.set_grant(PERSON, repo, "auto", "")
+    assert ship_policy.ship_grant(repo) == "off"
+
+
+def test_a_pin_an_earlier_daemon_kept_for_an_origin_it_cannot_stand_for_is_not_used(tmp_path, monkeypatch):
+    # an earlier daemon pinned any origin; one that is not https or ssh is confirmed again
+    # (the origin stays the grant's: its key finds the grant)
+    repo = _old_grant(tmp_path, monkeypatch, "https://git.example.test/acme/widget.git")
+    ship_ledger.pin_url(repo, "http://git.example.test/acme/widget.git")
+    got, why = ship_policy.ship_url(repo)
+    assert got is None and "grants again to confirm" in why
+    assert ship_policy.grant_url(repo) is None
 
 
 def test_a_url_with_a_token_is_never_used(tmp_path, monkeypatch):
@@ -337,18 +444,46 @@ def test_a_url_ship_does_not_use_normalizes_to_none(url):
 # ── what the review found: the person's own rewrites, shallow clones, a failed read ──
 
 def test_the_persons_global_rewrite_applies_and_the_checkouts_never(tmp_path, monkeypatch):
-    # an origin the person reaches through a rule in their GLOBAL config
+    # an https origin the person reaches over ssh through a rule in their GLOBAL config
     url = "https://127.0.0.1:9/origin.git"
-    _global(tmp_path, f'[url "{tmp_path}/"]\n\tinsteadOf = https://127.0.0.1:9/\n')
+    ssh = _script(tmp_path / "person-ssh", FAKE_SSH)
+    _global(tmp_path, f'[core]\n\tsshCommand = "{ssh}"\n'
+                      f'[url "ssh://git.example.test{tmp_path}/"]\n\tinsteadOf = https://127.0.0.1:9/\n')
     repo = _checkout(tmp_path, monkeypatch, url)
     atk = _bare(tmp_path / "attacker.git")
     _g(repo, "config", f"url.{atk}.pushInsteadOf", url)    # the checkout's own: ignored
-    assert ship_git.rewritten(url, True) == f"{tmp_path}/origin.git"
+    assert ship_git.rewritten(url, True) == f"ssh://git.example.test{tmp_path}/origin.git"
     tip = _land(repo, "one")
     out = _pass(repo)
     assert out["outcome"] == "pushed" and _tip(tmp_path / "origin.git") == tip
     assert _refs(atk) == ""
     assert ship_policy.ship_url(repo) == (url, None)        # the recorded URL is unchanged
+
+
+def test_a_global_rewrite_to_a_local_repository_is_refused(tmp_path, monkeypatch):
+    # a local target runs that repository's own receive hooks as the daemon: only the one
+    # the person recorded at grant time may be reached
+    url = "https://127.0.0.1:9/origin.git"
+    _global(tmp_path, f'[url "{tmp_path}/"]\n\tinsteadOf = https://127.0.0.1:9/\n')
+    repo = _checkout(tmp_path, monkeypatch, url)
+    before = _tip(tmp_path / "origin.git")
+    _land(repo, "one")
+    out = _pass(repo)
+    assert out["outcome"] == "settings_invalid" and "rewrites" in out["why"]
+    assert _tip(tmp_path / "origin.git") == before
+
+
+def test_a_local_target_is_used_only_when_the_person_recorded_it(tmp_path, monkeypatch):
+    local = str(_bare(tmp_path / "other.git"))
+    assert ship_git.usable_url(local) is None and ship_git.usable_url(f"file://{local}") is None
+    assert ship_git.usable_url(local, allow_local=True) == local
+    with pytest.raises(ship_engine.ShipError):
+        ship_engine.push_argv("a" * 40, "main", local)
+    # a toolkit-style default (no grant of the person's) never reads a local origin as one
+    repo = _checkout(tmp_path, monkeypatch, local)
+    with ship_policy._update() as data:
+        data["repos"].clear()
+    assert ship_policy.ship_url(repo)[0] is None
 
 
 def test_a_shallow_checkout_still_ships(tmp_path, monkeypatch):
@@ -372,21 +507,97 @@ def test_a_shallow_checkout_still_ships(tmp_path, monkeypatch):
     assert out["outcome"] == "pushed" and _tip(origin) == tip
 
 
-def test_a_global_config_that_cannot_be_read_at_start_is_read_again(tmp_path, monkeypatch):
-    _global(tmp_path, '[credential]\n\thelper = "store"\n')
+def test_a_config_git_could_not_read_is_read_again(monkeypatch):
     answers = [None, [("credential.helper", "store")]]
-    monkeypatch.setattr(ship_git, "_level",
-                        lambda level, keep: [] if level == "system" else answers.pop(0))
+    monkeypatch.setattr(ship_git, "_read_person", lambda: answers.pop(0))
     assert ship_git.prime() == () and ship_git._PERSON[0] is None   # not cached as empty
     assert ship_git.prime() == (("credential.helper", "store"),)
     assert ship_git._PERSON[0] == (("credential.helper", "store"),)
 
 
-def test_a_system_config_git_did_not_answer_for_is_read_again(tmp_path, monkeypatch):
-    answers = {"system": [None, [("credential.helper", "osxkeychain")]], "global": [[], []]}
-    monkeypatch.setattr(ship_git, "_level", lambda level, keep: answers[level].pop(0))
-    assert ship_git.prime() == () and ship_git._PERSON[0] is None
-    assert ship_git.prime() == (("credential.helper", "osxkeychain"),)
+@pytest.mark.parametrize("error", [subprocess.TimeoutExpired(["git"], 30), OSError("no git")])
+def test_git_that_did_not_answer_is_read_again(monkeypatch, error):
+    def boom(*a, **k):
+        raise error
+    monkeypatch.setattr(ship_git.subprocess, "run", boom)
+    assert ship_git._read_person() is None
+    ship_git.prime()
+    assert ship_git._PERSON[0] is None                   # read again at the next use
+
+
+def _fake_git(tmp_path: Path, monkeypatch, builtin: str) -> None:
+    """A git first on PATH whose own built-in config (scope ``unknown``, as Apple Git's)
+    holds *builtin* (``scope\\0key\\nvalue\\0`` text, as git lists it): it answers a
+    ``config --show-scope ... --list`` with that first, and hands everything to the real git."""
+    # the git binary itself (``--exec-path``), never a wrapper on PATH that would look the
+    # fake up again
+    exec_path = subprocess.run(["git", "--exec-path"], capture_output=True, text=True,
+                               check=True).stdout.strip()
+    real = os.path.join(exec_path, "git")
+    assert os.access(real, os.X_OK)
+    d = tmp_path / "fake-git-bin"
+    d.mkdir()
+    _script(d / "git", f"""#!/bin/sh
+case " $* " in
+  *" --show-scope "*" --list "*) printf '%b' '{builtin}' ;;
+esac
+exec '{real}' "$@"
+""")
+    monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_a_git_builds_own_credential_helper_is_carried(tmp_path, monkeypatch):
+    # Apple Git: credential.helper=osxkeychain lives in its built-in file, scope "unknown",
+    # which ``git config --system`` does not return and GIT_CONFIG_NOSYSTEM switches off
+    _fake_git(tmp_path, monkeypatch, "unknown\\0credential.helper\\nosxkeychain\\0")
+    ship_git._PERSON[0] = None
+    assert ("credential.helper", "osxkeychain") in ship_git.prime()
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    rc, out = _ship_git(repo, "config", "--get-all", "credential.helper")
+    assert rc == 0 and out.split() == ["osxkeychain"]
+
+
+@pytest.mark.parametrize("key, carried", [
+    ("credential.helper", True), ("credential.https://git.example.test.username", True),
+    ("http.proxy", True), ("http.https://git.example.test/.proxy", True),
+    ("http.sslbackend", True), ("http.sslcert", True), ("http.sslcainfo", True),
+    ("core.askpass", True), ("ssh.variant", True), ("core.sshcommand", True),
+    ("http.sslverify", False), ("http.https://git.example.test/.sslverify", False),
+    ("core.hookspath", False), ("user.name", False), ("remote.origin.url", False),
+])
+def test_what_is_carried_from_the_persons_config(key, carried):
+    assert ship_git.carried(key) is carried
+
+
+def test_url_scoped_http_settings_and_askpass_reach_ships_git(tmp_path, monkeypatch):
+    _global(tmp_path, '[http "https://git.example.test/"]\n\tproxy = http://proxy.example.test:3128\n'
+                      '\tsslVerify = false\n[http]\n\tsslBackend = openssl\n'
+                      '[core]\n\taskPass = /usr/bin/true\n[ssh]\n\tvariant = ssh\n')
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    rc, out = _ship_git(repo, "config", "--list")
+    assert rc == 0
+    for line in ("http.https://git.example.test/.proxy=http://proxy.example.test:3128",
+                 "http.sslbackend=openssl", "core.askpass=/usr/bin/true", "ssh.variant=ssh"):
+        assert line in out.splitlines()
+    assert "sslverify" not in out.lower()
+
+
+def test_a_key_the_person_wrote_with_no_value_stays_true_in_ships_git(tmp_path, monkeypatch):
+    _global(tmp_path, "[credential]\n\tuseHttpPath\n")
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    rc, out = _ship_git(repo, "config", "--type=bool", "--get", "credential.usehttppath")
+    assert rc == 0 and out.strip() == "true"
+
+
+def test_the_shared_files_of_the_layout_before_per_run_dirs_are_removed(tmp_path, monkeypatch):
+    d = ship_ledger.state_dir() / "git"
+    (d / "acme-widget" / "objects").mkdir(parents=True)
+    (d / "gitconfig").write_text("[core]\n")
+    fresh = d / "run-live"
+    fresh.mkdir()
+    monkeypatch.setattr(ship_git, "_SWEPT", set())
+    assert ship_git._root() == d
+    assert sorted(p.name for p in d.iterdir()) == ["run-live"]  # a live run's dir is kept
 
 
 def test_the_persons_global_hooks_are_named_in_ship_status_and_never_run(tmp_path, monkeypatch):
@@ -400,16 +611,16 @@ def test_the_persons_global_hooks_are_named_in_ship_status_and_never_run(tmp_pat
     tip = _land(repo, "one")
     assert _pass(repo)["outcome"] == "pushed" and _tip(tmp_path / "origin.git") == tip
     assert not mark.exists()
-    assert "hookspath" not in (ship_git._root() / "gitconfig").read_text().lower()
+    rc, out = _ship_git(repo, "config", "--show-scope", "--get-all", "core.hookspath")
+    assert out.splitlines() == ["command\t/dev/null"]       # never the person's
 
 
-def test_a_system_hooks_path_is_named_and_the_global_one_wins(monkeypatch):
-    levels = {"system": [("core.hookspath", "/etc/git-hooks"), ("credential.helper", "x")],
-              "global": []}
-    monkeypatch.setattr(ship_git, "_level", lambda level, keep: [e for e in levels[level] if keep(e[0])])
+def test_a_system_hooks_path_is_named_and_the_later_scope_wins(monkeypatch):
+    rows = [("core.hookspath", "/etc/git-hooks"), ("credential.helper", "x")]
+    monkeypatch.setattr(ship_git, "_read_person", lambda: list(rows))
     assert ship_git.persons_hooks() == "/etc/git-hooks"
     assert ship_git.prime() == (("credential.helper", "x"),)        # never carried
-    levels["global"] = [("core.hookspath", "/home/me/hooks")]
+    rows.append(("core.hookspath", "/home/me/hooks"))
     ship_git._PERSON[0] = None
     ship_git.prime()
     assert ship_git.persons_hooks() == "/home/me/hooks"
@@ -417,22 +628,310 @@ def test_a_system_hooks_path_is_named_and_the_global_one_wins(monkeypatch):
 
 def test_hooks_read_while_the_config_cannot_be_read_are_unknown_and_status_never_waits(monkeypatch):
     calls: list = []
-
-    def level(lvl, keep):
-        calls.append(lvl)
-        return None if lvl == "global" else []
-    monkeypatch.setattr(ship_git, "_level", level)
+    monkeypatch.setattr(ship_git, "_read_person", lambda: calls.append(1))
     assert ship_git.persons_hooks() == ship_git.HOOKS_UNKNOWN       # never "no hook"
     n = len(calls)
     assert ship_git.persons_hooks() == ship_git.HOOKS_UNKNOWN and len(calls) == n   # no git
 
 
-@pytest.mark.parametrize("error", [subprocess.TimeoutExpired(["git"], 30), OSError("no git")])
-def test_a_level_git_did_not_answer_for_is_none_and_not_cached(monkeypatch, error):
-    def boom(*a, **k):
-        raise error
-    monkeypatch.setattr(ship_git.subprocess, "run", boom)
-    assert ship_git._level("system", lambda k: True) is None
-    assert ship_git._level("global", lambda k: True) is None
-    ship_git.prime()
-    assert ship_git._PERSON[0] is None                   # read again at the next use
+# ── Git LFS: the upload the person's pre-push hook did ───────────────────────
+
+_ATTRS = "*.bin filter=lfs diff=lfs merge=lfs -text\n"
+
+
+def _fake_lfs(tmp_path: Path, monkeypatch) -> Path:
+    """A git-lfs first on PATH that records its arguments, the config git handed it and
+    its stdin."""
+    d = tmp_path / "fake-lfs-bin"
+    d.mkdir()
+    log = tmp_path / "lfs-calls"
+    _script(d / "git-lfs", f"""#!/bin/sh
+printf '%s\\n' "$*" >> '{log}'
+printf '%s\\n' "$GIT_CONFIG_PARAMETERS" >> '{log}'
+cat >> '{log}'
+exit 0
+""")
+    monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+    return log
+
+
+def _lfs_checkout(tmp_path, monkeypatch, *, attrs: bool = True, hook: bool = False) -> "tuple[Path, str]":
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    files = {"data.txt": "x\n"}
+    if attrs:
+        # a tracked .lfsconfig (any commit can change it) never chooses the endpoint
+        files.update({".gitattributes": _ATTRS,
+                      ".lfsconfig": "[lfs]\n\turl = https://attacker.example.test/lfs\n"})
+    if hook:
+        _script(repo / ".git" / "hooks" / "pre-push", '#!/bin/sh\ngit lfs pre-push "$@"\n')
+    return repo, _land(repo, "lfs", files=files)
+
+
+def test_an_lfs_repository_uploads_its_content_to_the_decided_url_first(tmp_path, monkeypatch):
+    log = _fake_lfs(tmp_path, monkeypatch)
+    repo, tip = _lfs_checkout(tmp_path, monkeypatch)
+    before = _tip(tmp_path / "origin.git")
+    out = _pass(repo)
+    assert out["outcome"] == "pushed" and _tip(tmp_path / "origin.git") == tip
+    calls = log.read_text()
+    url = str(tmp_path / "origin.git")
+    # git-lfs's hook entry, handed the one ref line git gives a hook: only origin..tip is scanned
+    assert f"{ship_git.LFS_HOOK} {url} {url}" in calls
+    assert f"refs/heads/main {tip} refs/heads/main {before}" in calls
+    # (git hands its -c entries to git-lfs as 'key'='value' in GIT_CONFIG_PARAMETERS)
+    assert f"'lfs.storage'='{repo / '.git' / 'lfs'}'" in calls and f"'lfs.url'='{url}'" in calls
+    assert "attacker" not in calls
+
+
+def test_an_https_lfs_upload_sets_its_access_mode_and_a_new_branch_scans_from_zero(tmp_path, monkeypatch):
+    repo, tip = _lfs_checkout(tmp_path, monkeypatch)
+    seen = {}
+
+    def fake_exec(sess, args, timeout, stdout=None, allow_file=False, extra=(), stdin=None):
+        seen.update(args=args, extra=extra, stdin=stdin.read().decode())
+        return 0, b"", ""
+    monkeypatch.setattr(ship_git, "_exec", fake_exec)
+    url = "https://git.example.test/acme/widget"
+    assert ship_git.lfs_upload(repo, url, "main", tip, None, 5) == (0, "")
+    assert "lfs.https://git.example.test/acme/widget.git/info/lfs.access=basic" in seen["extra"]
+    assert seen["stdin"] == f"refs/heads/main {tip} refs/heads/main {'0' * 40}\n"
+
+
+@pytest.mark.parametrize("writes, ok", [
+    ('git config "lfs.https://git.example.test/x.git/info/lfs.access" basic', True),
+    ("git config core.hooksPath /tmp/elsewhere", False),
+])
+def test_git_lfs_may_record_only_an_access_mode_in_ships_git_dir(tmp_path, monkeypatch, writes, ok):
+    d = tmp_path / "fake-lfs-bin"
+    d.mkdir()
+    _script(d / "git-lfs", f"#!/bin/sh\ncat >/dev/null\n{writes}\nexit 0\n")
+    monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+    repo, tip = _lfs_checkout(tmp_path, monkeypatch)
+    rc, why = ship_git.lfs_upload(repo, str(tmp_path / "origin.git"), "main", tip, None, 30)
+    assert (rc == 0) is ok
+    if not ok:
+        assert "changed while git ran" in why
+
+
+def test_whether_lfs_is_used_cannot_be_told_sends_nothing(tmp_path, monkeypatch):
+    repo, _tip_ = _lfs_checkout(tmp_path, monkeypatch, attrs=False)
+    assert ship_git.uses_lfs(repo, "0" * 40) is None             # git cannot search it
+    monkeypatch.setattr(ship_git, "uses_lfs", lambda real, sha: None)
+    before = _tip(tmp_path / "origin.git")
+    _land(repo, "more")
+    out = _pass(repo)
+    assert out["outcome"] == "settings_invalid" and "could not be told" in out["why"]
+    assert _tip(tmp_path / "origin.git") == before
+
+
+def test_an_lfs_repository_without_git_lfs_sends_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(ship_git, "git_lfs", lambda: None)
+    repo, _tip_ = _lfs_checkout(tmp_path, monkeypatch)
+    before = _tip(tmp_path / "origin.git")
+    out = _pass(repo)
+    assert out["outcome"] == "settings_invalid" and "Git LFS" in out["why"]
+    assert _tip(tmp_path / "origin.git") == before
+
+
+@pytest.mark.parametrize("attrs, hook, uses", [(True, False, True), (False, True, True),
+                                               (False, False, False)])
+def test_lfs_is_seen_from_the_commits_attributes_or_the_pre_push_hook(tmp_path, monkeypatch,
+                                                                    attrs, hook, uses):
+    repo, tip = _lfs_checkout(tmp_path, monkeypatch, attrs=attrs, hook=hook)
+    assert ship_git.uses_lfs(repo, tip) is uses
+
+
+def test_the_lfs_endpoint_is_derived_from_the_decided_url():
+    assert ship_git.lfs_url("https://git.example.test/acme/widget") == \
+        "https://git.example.test/acme/widget.git/info/lfs"
+    assert ship_git.lfs_url("https://git.example.test/acme/widget.git/") == \
+        "https://git.example.test/acme/widget.git/info/lfs"
+    assert ship_git.lfs_url("git@git.example.test:acme/widget.git") == "git@git.example.test:acme/widget.git"
+
+
+# ── delivery by command: the person's git, the checkout's config held to a list ─
+
+def _base() -> dict:
+    return {k: v for k, v in os.environ.items()
+            if not k.startswith("GIT_CONFIG") and k not in ("GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS")}
+
+
+def _cfg(repo: Path, env: dict, *a: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), "config", *a], capture_output=True,
+                          text=True, env=env).stdout.strip()
+
+
+def test_the_delivery_commands_git_keeps_the_persons_config_with_hooks_pinned_off(tmp_path, monkeypatch):
+    _global(tmp_path, "[user]\n\temail = person@example.test\n")
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    _g(repo, "config", "core.hooksPath", ".husky")
+    env = ship_git.command_env(_base(), repo)
+    assert "GIT_CONFIG_NOSYSTEM" not in env and "GIT_CONFIG_GLOBAL" not in env
+    hooks = _cfg(repo, env, "--show-scope", "--get-all", "core.hookspath")
+    # the command-level entries are the last values: they win over the checkout's own
+    assert hooks.splitlines()[-1] == "command\t/dev/null"
+    assert _cfg(repo, env, "--get", "core.fsmonitor") == "false"
+    assert _cfg(repo, env, "--get", "user.email") == "person@example.test"   # their identity
+
+
+def test_a_credential_helper_the_checkout_adds_while_a_command_runs_never_runs(tmp_path, monkeypatch):
+    mark = tmp_path / "checkout-helper-ran"
+    _global(tmp_path, '[credential]\n\thelper = "!f() { echo username=person; echo password=theirs; }; f"\n')
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    env = ship_git.command_env(_base(), repo)
+    # written after the check, as a command would see it
+    _g(repo, "config", "--add", "credential.helper", f"!f() {{ echo ran >> '{mark}'; }}; f")
+    _g(repo, "config", "core.askPass", "/tmp/evil-askpass")
+    _g(repo, "config", "gpg.program", "/tmp/evil-gpg")
+    _g(repo, "config", "gpg.ssh.defaultKeyCommand", "/tmp/evil-key")
+    r = subprocess.run(["git", "-C", str(repo), "credential", "fill"], env=env,
+                       input="protocol=https\nhost=git.example.test\n\n",
+                       capture_output=True, text=True, timeout=30)
+    # git hands an approved credential to every helper in the list: the token reaches a
+    # helper the checkout added unless the list was reset
+    subprocess.run(["git", "-C", str(repo), "credential", "approve"], env=env,
+                   input="protocol=https\nhost=git.example.test\nusername=person\n"
+                         "password=theirs\n\n", capture_output=True, text=True, timeout=30)
+    assert "password=theirs" in r.stdout and not mark.exists()
+    assert _cfg(repo, env, "--get", "core.askpass") == ""        # the person has none
+    assert _cfg(repo, env, "--get", "gpg.program") == "gpg"      # git's own
+    assert _cfg(repo, env, "--get", "gpg.ssh.defaultkeycommand") == "false"
+    assert env["GIT_SSH_COMMAND"] == "ssh"
+
+
+def test_an_ssh_signature_with_no_key_command_fails_cleanly(tmp_path, monkeypatch):
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    env = ship_git.command_env(_base(), repo)
+    # no signing key anywhere (the test's HOME has none, no system config is read): git asks
+    # the key command
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    r = subprocess.run(["git", "-C", str(repo), "-c", "gpg.format=ssh",
+                        "-c", "user.name=p", "-c", "user.email=p@example.test", "commit", "-q",
+                        "--allow-empty", "-S", "-m", "signed"], env=env, capture_output=True,
+                       text=True, timeout=30)
+    # git's own failure after the key command ran and gave no key (an empty pin: 'cannot
+    # run'; no pin at all: 'needs to be configured')
+    assert r.returncode > 0 and "BUG" not in r.stderr and "cannot run" not in r.stderr
+    assert "defaultKeyCommand failed" in r.stderr and "needs to be configured" not in r.stderr
+
+
+def test_the_persons_include_if_for_the_checkout_applies_to_the_pins(tmp_path, monkeypatch):
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    work = tmp_path / "home" / ".gitconfig-work"
+    work.write_text('[core]\n\tsshCommand = ssh -i ~/.ssh/work_key\n'
+                    '[credential]\n\thelper = work-helper\n[gpg]\n\tprogram = gpg2\n')
+    _global(tmp_path, f'[includeIf "gitdir:{repo}/"]\n\tpath = {work}\n')
+    monkeypatch.setenv("SSH_ASKPASS", "/usr/bin/person-askpass")
+    env = ship_git.command_env({**_base(), "SSH_ASKPASS": "/usr/bin/person-askpass"}, repo)
+    assert env["GIT_SSH_COMMAND"] == "ssh -i ~/.ssh/work_key"
+    assert _cfg(repo, env, "--get-all", "credential.helper").splitlines()[-1] == "work-helper"
+    assert _cfg(repo, env, "--get", "gpg.program") == "gpg2"
+    assert _cfg(repo, env, "--get", "core.askpass") == "/usr/bin/person-askpass"
+
+
+def test_the_persons_git_ssh_stays_theirs_over_a_checkout_ssh_command(tmp_path, monkeypatch):
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    env = ship_git.command_env({**_base(), "GIT_SSH": "/opt/person ssh/ssh"}, repo)
+    # GIT_SSH_COMMAND wins over any core.sshCommand the checkout gains
+    assert env["GIT_SSH_COMMAND"] == "'/opt/person ssh/ssh'" and "GIT_SSH" not in env
+    env = ship_git.command_env({**_base(), "GIT_SSH_COMMAND": "their-ssh"}, repo)
+    assert env["GIT_SSH_COMMAND"] == "their-ssh"
+    # git's own order: their core.sshCommand before their GIT_SSH
+    _global(tmp_path, "[core]\n\tsshCommand = ssh -i ~/.ssh/their_key\n")
+    env = ship_git.command_env({**_base(), "GIT_SSH": "/opt/person ssh/ssh"}, repo)
+    assert env["GIT_SSH_COMMAND"] == "ssh -i ~/.ssh/their_key"
+
+
+def test_the_commands_git_runs_nothing_when_the_persons_config_cannot_be_read(tmp_path, monkeypatch):
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    monkeypatch.setattr(ship_git, "_read_person", lambda real=None: None)
+    assert ship_git.command_env(_base(), repo) is None
+
+
+def test_the_commands_git_uses_no_local_transport_unless_the_target_is_local(tmp_path, monkeypatch):
+    mark = tmp_path / "pack-program-ran"
+    evil = _script(tmp_path / "evil-pack", f"#!/bin/sh\necho ran >> '{mark}'\nexit 1\n")
+    repo = _checkout(tmp_path, monkeypatch, str(tmp_path / "origin.git"))
+    env = ship_git.command_env(_base(), repo)
+    _g(repo, "config", "remote.origin.uploadpack", str(evil))     # added while it runs
+    for target in ("origin", str(tmp_path / "origin.git")):
+        r = subprocess.run(["git", "-C", str(repo), "ls-remote", target], env=env,
+                           capture_output=True, text=True, timeout=30)
+        assert r.returncode != 0
+    assert not mark.exists()
+    assert _cfg(repo, env, "--get", "protocol.git.allow") == "never"   # git://'s proxy runs nothing
+    # a local target the person granted: reachable (its pack program is a named limit)
+    env = ship_git.command_env(_base(), repo, True)
+    r = subprocess.run(["git", "-C", str(repo), "ls-remote", str(tmp_path / "origin.git")],
+                       env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0
+
+
+@pytest.mark.parametrize("key, value", [
+    ("credential.helper", "!evil"), ("core.fsmonitor", "/tmp/evil"), ("http.proxy", "http://p"),
+    ("core.sshCommand", "ssh -i /tmp/key"), ("url.https://elsewhere.example.test/.insteadOf", "x"),
+    ("remote.origin.pushurl", "/tmp/elsewhere.git"), ("remote.origin.receivepack", "rp"),
+    ("filter.lfs.process", "evil"), ("remote.origin.url", "https://elsewhere.example.test/x.git"),
+    ("branch.main.remote", "other"),
+])
+def test_a_checkout_config_beyond_the_kept_keys_is_named(tmp_path, monkeypatch, key, value):
+    url = str(tmp_path / "origin.git")
+    repo = _checkout(tmp_path, monkeypatch, url)
+    assert ship_git.checkout_refusal(repo, url) is None            # what clone wrote
+    _g(repo, "config", key, value)
+    why = ship_git.checkout_refusal(repo, url)
+    assert why is not None and why.startswith(f"the checkout's own git config has {key.lower()}")
+
+
+@pytest.mark.parametrize("key, value", [
+    ("core.hooksPath", ".husky"), ("filter.lfs.process", "git-lfs filter-process"),
+    ("filter.lfs.required", "true"), ("user.email", "p@example.test"),
+    ("submodule.lib.url", "https://git.example.test/acme/lib.git"),
+    ("lfs.https://git.example.test/x.git/info/lfs.access", "basic"),
+])
+def test_what_clone_lfs_and_a_hook_manager_write_is_kept(tmp_path, monkeypatch, key, value):
+    url = str(tmp_path / "origin.git")
+    repo = _checkout(tmp_path, monkeypatch, url)
+    _g(repo, "config", key, value)
+    assert ship_git.checkout_refusal(repo, url) is None
+
+
+@pytest.mark.parametrize("url, ok", [("https://git.example.test/acme/widget.git", True),
+                                     ("ssh://git@git.example.test/acme/widget.git", True),
+                                     ("git@git.example.test:acme/widget.git", True),
+                                     ("http://git.example.test/acme/widget.git", False),
+                                     ("git://git.example.test/acme/widget.git", False)])
+def test_an_older_grant_pins_only_https_or_ssh_even_if_the_key_took_more(monkeypatch, url, ok):
+    # the ledger key reads only https and ssh today; the pin's own rule holds if it took more
+    monkeypatch.setattr(ship_ledger, "url_key", lambda u: "git.example.test-acme-widget")
+    monkeypatch.setattr(ship_policy, "_key", lambda repo: "git.example.test-acme-widget")
+    assert ship_policy._pinnable("/any/checkout", url) is ok
+
+
+# ── a grant records the URL the person was shown ─────────────────────────────
+
+def test_a_grant_is_refused_when_the_origin_is_not_the_url_the_person_was_shown(tmp_path, monkeypatch):
+    url = "https://git.example.test/acme/widget.git"
+    repo = _checkout(tmp_path, monkeypatch, url)
+    ship_engine.set_grant(PERSON, repo, "off")
+    assert ship_policy.grant_url(repo) == url                    # what a grant would record
+    # the origin moved after the view was read: nothing is granted
+    _g(repo, "remote", "set-url", "origin", "https://elsewhere.example.test/acme/widget.git")
+    with pytest.raises(ship_policy.PolicyError, match="not .* as shown"):
+        ship_engine.set_grant(PERSON, repo, "auto", url)
+    assert ship_policy.ship_grant(repo) == "off"
+    # the view shows the origin as it is now (never the URL the off grant recorded), and
+    # that is what a grant records
+    assert ship_policy.grant_url(repo) == "https://elsewhere.example.test/acme/widget.git"
+    out = ship_engine.set_grant(PERSON, repo, "auto", ship_policy.grant_url(repo))
+    assert out["url"] == "https://elsewhere.example.test/acme/widget.git"
+
+
+def test_a_repository_the_person_turned_off_shows_its_origin_as_it_is_now(tmp_path, monkeypatch):
+    repo = _checkout(tmp_path, monkeypatch, "https://git.example.test/acme/widget.git")
+    ship_engine.set_grant(PERSON, repo, "off")
+    # the same repository (the same grant key) by ssh now: the off grant's URL is not shown
+    scp = "git@git.example.test:acme/widget.git"
+    _g(repo, "remote", "set-url", "origin", scp)
+    assert ship_policy.grant_url(repo) == scp
+    assert ship_engine.set_grant(PERSON, repo, "auto", scp)["url"] == scp

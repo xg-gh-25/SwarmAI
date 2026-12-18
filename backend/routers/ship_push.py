@@ -4,7 +4,10 @@ grant, and an owner's hold, release and ``ship now``.
     GET  /api/ship/status?repo=<path>   → the grant, the CI reader command, the scanners
                                          check, the last pass, the unshipped landings
                                          (person or agent session)
-    PUT  /api/ship/grant                {repo, ship: auto|off}   the person only (403)
+    PUT  /api/ship/grant                {repo, ship: auto|off, url}  the person only (403);
+                                         url: the ship_url the person was shown, required
+                                         for auto (409 without it, or when origin is
+                                         another by then)
     PUT  /api/ship/ci-command           {repo, command: str|null} the person only (403)
     PUT  /api/ship/delivery             {repo, method: push|command, deliver_command,
                                          readback_command}        the person only (403)
@@ -57,6 +60,9 @@ class RepoBody(BaseModel):
 
 class GrantBody(RepoBody):
     ship: Literal["auto", "off"]
+    # the URL the person was shown (human settings' ``ship_url``): an auto grant for an
+    # origin that changed since is refused (core/ship_policy ``set_grant``)
+    url: Optional[str] = Field(default=None, max_length=4096)
 
 
 class LandingBody(RepoBody):
@@ -117,7 +123,7 @@ def _push_to_hives() -> None:
 async def ship_grant(body: GrantBody, request: Request):
     caller = caller_identity.of_request(request)
     caller_identity.require_person(caller, "granting automatic pushes")
-    out = await _run(ship_engine.set_grant, caller, body.repo, body.ship)
+    out = await _run(ship_engine.set_grant, caller, body.repo, body.ship, body.url)
     _push_to_hives()
     return out
 

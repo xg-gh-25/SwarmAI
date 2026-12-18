@@ -133,7 +133,7 @@ async def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, t
     assert grant["scope"] == {"kind": "repository", "path": repo, "name": "widget",
                               "branch": "main", "brains": ["Alpha"]}
     assert grant["change"] == {"kind": "endpoint", "method": "PUT", "path": "/api/ship/grant",
-                               "body": {"repo": repo, "ship": "auto | off"}}
+                               "body": {"repo": repo, "ship": "auto | off", "url": "ship_url"}}
     assert grant["follows_rule"] is True
     assert reply["rules"] == {"ship_grant": {"key": "ship_grant", "value": "auto", "source": "person",
                                             "count": 1, "total": 1}}

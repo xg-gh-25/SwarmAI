@@ -125,8 +125,9 @@ def kit():
 @pytest.fixture()
 def repo(tmp_path, monkeypatch):
     """A checkout whose origin names git.example.test (rewritten to a local bare
-    repository for SHIP's own git, core/ship_git, and for the test's own git by the
-    checkout's config), bound to the Brain ``Widget`` with no reviewers."""
+    repository for SHIP's own git, core/ship_git, by the test's seam; the checkout's own
+    config has no rule, which would stop a delivery), bound to the Brain ``Widget`` with no
+    reviewers."""
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
     r = tmp_path / "work"
@@ -138,9 +139,11 @@ def repo(tmp_path, monkeypatch):
     _g(r, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
     _g(r, "branch", "-q", "--set-upstream-to=origin/main", "main")
     _g(r, "remote", "set-url", "origin", HOST_URL)
-    _g(r, "config", f"url.{origin}.insteadOf", HOST_URL)
     from core import ship_git
+    # (the test's own seam: SHIP's git, and only it, reaches the local bare through this
+    # rewrite; a local target is otherwise refused, ``protocol.file.allow=never``)
     monkeypatch.setattr(ship_git, "_FIXED", (*ship_git._FIXED, f"url.{origin}.insteadOf={HOST_URL}"))
+    monkeypatch.setattr(ship_git, "_FILE_NEVER", ship_git._FILE_OK)
     r = r.resolve()
     _bind(r)
     monkeypatch.setattr(ship_engine, "SETTLE_S", 0)
@@ -168,6 +171,102 @@ def _pass(repo, **kw):
 
 
 # ── delivery from the profile ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize("key, value", [("core.sshCommand", "ssh -o ProxyCommand=evil"),
+                                        ("credential.helper", "!evil"),
+                                        ("core.fsmonitor", "/tmp/evil"),
+                                        ("remote.origin.pushurl", "https://elsewhere.example.test/x.git")])
+def test_a_checkout_whose_config_would_redirect_its_git_delivers_nothing(repo, kit, key, value):
+    _g(repo, "config", key, value)
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivery_failed"
+    assert out["delivery"]["step"] == "settings" and key.lower() in out["why"]
+    assert kit.state()["delivers"] == []                         # nothing ran, nothing was sent
+
+
+def test_a_hook_managers_hooks_path_still_delivers(repo, kit):
+    _g(repo, "config", "core.hooksPath", ".husky")             # pinned away for the commands' git
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivered", out
+    assert len(kit.state()["delivers"]) == 1
+
+
+def test_a_checkout_config_changed_before_the_deliver_command_stops_it(repo, kit, monkeypatch):
+    from core import ship_git
+    real_check, n = ship_git.checkout_refusal, []
+
+    def check(real, url):
+        n.append(1)
+        return real_check(real, url) if len(n) == 1 else "the checkout's own git config has x.y"
+    monkeypatch.setattr(ship_git, "checkout_refusal", check)
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivery_failed", out
+    assert out["delivery"]["step"] == "deliver" and "x.y" in out["why"]
+    assert kit.state()["delivers"] == []
+
+
+def test_a_checkout_config_changed_right_before_the_readback_stops_it(repo, kit, monkeypatch):
+    from core import ship_git
+    real_check, n = ship_git.checkout_refusal, []
+
+    def check(real, url):
+        n.append(1)          # 1 start, 2 before deliver, 3 after it, 4 before readback
+        return "the checkout's own git config has x.y" if len(n) == 4 else real_check(real, url)
+    monkeypatch.setattr(ship_git, "checkout_refusal", check)
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivery_failed", out
+    assert out["delivery"]["step"] == "readback" and "x.y" in out["why"]
+    assert kit.state()["readbacks"] == []
+
+
+def test_a_persons_config_that_cannot_be_read_runs_no_command(repo, kit, monkeypatch):
+    from core import ship_git
+    monkeypatch.setattr(ship_git, "command_env", lambda base, real, local=False: None)
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivery_failed", out
+    assert out["delivery"]["step"] == "deliver" and "could not be read" in out["why"]
+    assert kit.state()["delivers"] == []
+
+
+@pytest.mark.parametrize("during, step", [(1, "deliver"), (2, "readback")])
+def test_a_checkout_config_changed_while_a_command_ran_makes_it_untrusted(repo, kit, monkeypatch,
+                                                                          during, step):
+    real_run, n = ship_engine._run_command, []
+
+    def run(argv, cwd, timeout, env, out):
+        got = real_run(argv, cwd, timeout, env, out)
+        n.append(1)
+        if len(n) == during:
+            _g(repo, "config", "credential.helper", "!evil")    # written while it ran
+        return got
+    monkeypatch.setattr(ship_engine, "_run_command", run)
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivery_failed", out
+    assert out["delivery"]["step"] == step and "credential.helper" in out["why"]
+    assert f"changed while the {step} command ran" in out["why"] and "rotate them" in out["why"]
+    assert len(kit.state()["delivers"]) == 1
+    assert len(kit.state()["readbacks"]) == (0 if step == "deliver" else 1)
+
+
+def test_the_rotate_advice_survives_a_key_long_enough_to_fill_the_record(repo, kit, monkeypatch):
+    real_run, key = ship_engine._run_command, f"http.https://{'h' * 1900}.example.test/.proxy"
+
+    def run(argv, cwd, timeout, env, out):
+        got = real_run(argv, cwd, timeout, env, out)
+        _g(repo, "config", key, "http://proxy.example.test:8080")
+        return got
+    monkeypatch.setattr(ship_engine, "_run_command", run)
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivery_failed", out
+    assert "rotate them" in out["why"] and len(out["why"]) <= ship_ledger.MAX_WHY_CHARS
+
 
 def test_a_profile_delivery_delivers_with_no_setting_and_no_grant(repo, kit):
     assert not ship_policy.policy_path().exists()               # nothing of the person's

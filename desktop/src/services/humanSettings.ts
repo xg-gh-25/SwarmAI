@@ -55,6 +55,12 @@ export interface HumanSetting {
   /** ship_grant: whether this repository's grant is the one most repositories follow
    *  (``HumanSettings.rules.ship_grant``) */
   follows_rule?: boolean;
+  /** ship_grant: where SHIP fetches from and pushes to (backend ``ship_policy.grant_url``):
+   *  on a Hive the work order's URL; while the person's grant holds, the URL it recorded or
+   *  an older grant's pin; while not granted, the origin a grant would record now, which the
+   *  grant sends back (refused when origin is another by then). null when there is none
+   *  (no URL SHIP uses, or an older grant to confirm); absent on an older daemon */
+  ship_url?: string | null;
 }
 
 /** The grant most repositories follow (backend ``ship_grant_rule``): its value and source,

@@ -471,7 +471,7 @@ def test_a_landing_above_the_tracking_ref_fetches_and_ships_as_before(repo, tmp_
     assert _pass(repo)["outcome"] == "up_to_date" and fetches == []
     tip = _land(repo, "two")
     out = _pass(repo)
-    assert fetches == [ship_engine.fetch_argv("main", _url(repo))]
+    assert fetches == [ship_engine.fetch_argv("main", _url(repo), True)]
     assert out["outcome"] == "pushed" and out["pushed"] == tip and _origin(repo) == tip
     assert _landing(repo, tip)["on_remote"]
     # origin moved elsewhere while nothing waited: the next landing's pass fetches and
@@ -493,7 +493,7 @@ def test_a_missing_tracking_ref_fetches(repo, monkeypatch):
     _g(repo, "update-ref", "-d", "refs/remotes/origin/main")
     fetches = _fetches(monkeypatch)
     out = _pass(repo)
-    assert fetches == [ship_engine.fetch_argv("main", _url(repo))]
+    assert fetches == [ship_engine.fetch_argv("main", _url(repo), True)]
     assert out["outcome"] == "up_to_date" and _tracking(repo) == _head(repo)
     assert out["why"] is None                                 # it read origin itself
 
@@ -516,7 +516,7 @@ def test_an_open_red_fetches_until_a_newer_origin_closes_it(repo, tmp_path, monk
     answers[fixed] = "success"
     fetches.clear()
     assert ship_ci.waits_for_origin(repo, "main")
-    assert _pass(repo)["outcome"] == "diverged" and fetches == [ship_engine.fetch_argv("main", _url(repo))]
+    assert _pass(repo)["outcome"] == "diverged" and fetches == [ship_engine.fetch_argv("main", _url(repo), True)]
     ship_ledger.refresh_all()                                 # the watch sees the fetched tip
     assert ship_ci.load_record(repo)["reds"][tip]["closed"]["sha"] == fixed
     assert not ship_ci.waits_for_origin(repo, "main")

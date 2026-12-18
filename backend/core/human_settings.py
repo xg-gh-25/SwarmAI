@@ -170,9 +170,14 @@ def _delivery_rows(repo: dict) -> "list[dict]":
     path = repo["path"]
     scope = {"kind": "repository", "path": path, "name": repo["name"], "branch": repo["branch"],
              "brains": repo["brains"]}
+    # ``ship_url``: where SHIP fetches from and pushes to while the grant holds, or would once
+    # granted (core/ship_policy ``grant_url``); sent back with a grant, which is refused when
+    # the origin is another by then (None: none recorded or none SHIP uses)
     return [_row("ship_grant", ship_policy.ship_grant(path), default="off",
                  source=ship_policy.grant_source(path), scope=scope, rid=f"ship_grant:{path}",
-                 change=_endpoint("PUT", "/api/ship/grant", {"repo": path, "ship": "auto | off"}))]
+                 change=_endpoint("PUT", "/api/ship/grant",
+                                  {"repo": path, "ship": "auto | off", "url": "ship_url"}),
+                 ship_url=ship_policy.grant_url(path))]
 
 
 def _delivery() -> "list[dict]":

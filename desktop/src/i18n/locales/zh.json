@@ -768,7 +768,7 @@
         "ssh_machine": "接的活",
         "aws_account": "账号",
         "bot_paused": "状态",
-        "inbox_source": "è¯»å"
+        "inbox_source": "读取"
       },
       "grant": {
         "auto": "是，检查通过之后",
@@ -782,6 +782,10 @@
         "byToolkit": "由你的内部工具包设定",
         "byPerson": "由你设定",
         "byDefault": "默认",
+        "sendsTo": "发送到 {{url}}",
+        "wouldSend": "授权后发送到 {{url}}",
+        "noUrl": "它的 origin 不是 SHIP 能发送到的 URL",
+        "confirmUrl": "再授权一次，确认发送到哪里",
         "showRule_one": "展开",
         "showRule_other": "展开这 {{count}} 个",
         "hideRule": "收起",

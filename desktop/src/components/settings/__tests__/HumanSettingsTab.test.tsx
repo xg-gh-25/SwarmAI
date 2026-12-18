@@ -132,6 +132,19 @@ describe('HumanSettingsTab — what it shows', () => {
     expect(screen.queryByTestId('human-grant-differ')).toBeNull();
   });
 
+  it('a granted repository says where it sends; a grant with no recorded URL asks to grant again', async () => {
+    const r = reply();
+    r.settings = r.settings.map((x) => (x.id === `ship_grant:${REPO}`
+      ? { ...x, value: 'auto', source: 'person', ship_url: 'git@github.com:acme/widget.git' } : x));
+    r.settings.push({ ...grant('gamma', 'auto', 'person', false), ship_url: null });
+    get.mockResolvedValue(r);
+    render(<HumanSettingsTab />);
+    expect((await screen.findByTestId('human-grant-url-widget')).textContent)
+      .toBe('Sends to git@github.com:acme/widget.git');
+    expect(screen.getByTestId('human-grant-url-gamma').textContent)
+      .toBe('Grant again to confirm where it sends');
+  });
+
   it('a part that could not be read is said in its group', async () => {
     get.mockResolvedValue(reply({ problems: [{ group: 'hives', why: 'RuntimeError: no database' }] }));
     render(<HumanSettingsTab />);
@@ -153,9 +166,35 @@ describe('HumanSettingsTab — changing a setting', () => {
     const sw = await screen.findByTestId('human-grant-switch-widget');
     expect(sw.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(sw);
-    await waitFor(() => expect(setGrant).toHaveBeenCalledWith(REPO, 'auto'));
+    await waitFor(() => expect(setGrant).toHaveBeenCalledWith(REPO, 'auto', undefined));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     expect(localStorage.getItem(`swarm.ship.answered:${REPO}`)).toBe('1');
+  });
+
+  it('a repository not granted says where a grant would send, and the grant sends that URL back', async () => {
+    const r = reply();
+    r.settings = r.settings.map((x) => (x.id === `ship_grant:${REPO}`
+      ? { ...x, ship_url: 'git@github.com:acme/widget.git' } : x));
+    get.mockResolvedValue(r);
+    setGrant.mockResolvedValue('auto');
+    render(<HumanSettingsTab />);
+    expect((await screen.findByTestId('human-grant-url-widget')).textContent)
+      .toBe('Would send to git@github.com:acme/widget.git');
+    fireEvent.click(screen.getByTestId('human-grant-switch-widget'));
+    await waitFor(() => expect(setGrant).toHaveBeenCalledWith(REPO, 'auto', 'git@github.com:acme/widget.git'));
+  });
+
+  it('a repository whose origin is no URL SHIP uses cannot be turned on, and says why', async () => {
+    const r = reply();
+    r.settings = r.settings.map((x) => (x.id === `ship_grant:${REPO}` ? { ...x, ship_url: null } : x));
+    get.mockResolvedValue(r);
+    render(<HumanSettingsTab />);
+    expect((await screen.findByTestId('human-grant-url-widget')).textContent)
+      .toBe('Its origin is not a URL SHIP can send to');
+    const sw = screen.getByTestId('human-grant-switch-widget') as HTMLButtonElement;
+    expect(sw.disabled).toBe(true);
+    fireEvent.click(sw);
+    expect(setGrant).not.toHaveBeenCalled();
   });
 
   it('a refusal shows the route\'s text and keeps the value', async () => {

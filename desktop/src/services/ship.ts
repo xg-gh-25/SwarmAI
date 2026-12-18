@@ -5,7 +5,8 @@
  *
  *   GET  /ship/status?repo=<path>         the grant, the last SHIP pass, the unshipped landings
  *                                         (part E4 adds ci_command and scanners)
- *   PUT  /ship/grant {repo, ship}         the person only
+ *   PUT  /ship/grant {repo, ship, url}    the person only; url (the ship_url shown) is
+ *                                         required for auto (409 without it)
  *   PUT  /ship/ci-command {repo, command} the person only (part E4)
  *   PUT  /ship/delivery {repo, method: 'default'}
  *                                         the person only: clears their own delivery setting
@@ -169,8 +170,11 @@ export const shipService = {
   },
 
   /** The person's grant (a click only). */
-  async setGrant(repo: string, ship: ShipGrant): Promise<ShipGrant> {
-    const { data } = await api.put<{ ship?: string }>('/ship/grant', { repo, ship });
+  /** `url`: the URL the person was shown (human settings' `ship_url`); the daemon refuses an
+   *  auto grant when the checkout's origin is another by then. */
+  async setGrant(repo: string, ship: ShipGrant, url?: string | null): Promise<ShipGrant> {
+    const body = ship === 'auto' && url ? { repo, ship, url } : { repo, ship };
+    const { data } = await api.put<{ ship?: string }>('/ship/grant', body);
     return data?.ship === 'auto' ? 'auto' : 'off';
   },
 

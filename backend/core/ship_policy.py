@@ -92,7 +92,7 @@ Writes are a locked read-modify-write (an flock on the sibling ``.lock``, then a
 file and rename). Blocking file I/O: async callers run it off the event loop.
 
 Public: ``policy_path``, ``POLICY_NAME``, ``ship_grant``, ``grant_source``, ``grants_push``,
-``ship_url``,
+``ship_url``, ``grant_url``,
 ``any_auto``, ``granted_entry``,
 ``set_grant``, ``ci_command``, ``set_ci_command``, ``MAX_CI_COMMAND``, ``GRANTS``,
 ``delivery``, ``delivery_source``, ``set_delivery``, ``toolkit_delivery``, ``DELIVERY_METHODS``,
@@ -251,27 +251,30 @@ def _hive_checkout(repo: "str | Path", branch: str) -> bool:
 
 
 def _remote_is_recorded(real: str) -> bool:
-    """The clone's ``origin`` as its config resolves it now, for a fetch and for a push
-    (``remote get-url`` and ``get-url --push``, which apply ``pushurl``, ``insteadOf`` and
-    ``pushInsteadOf``), is exactly the URL its work order recorded (core/ship_git
+    """The clone's own config names exactly the URL its work order recorded (core/ship_git
     ``same_url``: scheme, user, host, port and path; never only the ledger key, which drops
-    them). SHIP itself never uses the clone's remote: it fetches from and pushes to the
+    them): every ``remote.origin.url`` and ``remote.origin.pushurl`` value as written in
+    the clone's config (``checkout_config``: scopes local and worktree, no url rewrite
+    applied, so the person's own global ``insteadOf`` rule, which SwarmAI applies itself,
+    never makes a recorded https URL look like another), and no ``url.*`` rule of the
+    clone's own. SHIP itself never uses the clone's remote: it fetches from and pushes to the
     recorded URL with SwarmAI's own git config (core/ship_git); a clone whose config points
     elsewhere is not granted, so the change is seen. Read on every call."""
     from core import ship_git, ship_ledger
     want = ship_git.usable_url(ship_ledger.hive_recorded_url(real))
-    if want is None:
+    rows = ship_git.checkout_config(Path(real)) if want is not None else None
+    if want is None or rows is None:
         return False
-    for args in (("remote", "get-url", "--all", "origin"), ("remote", "get-url", "--push", "--all", "origin")):
-        try:
-            rc, out = ship_ledger._git(Path(real), *args, ok=(0, 2, 128))
-        except ship_ledger.LedgerError:
-            return False
-        urls = [u.strip() for u in out.splitlines() if u.strip()] if rc == 0 else []
-        if not urls or any(not ship_git.same_url(u, want) for u in urls):
-            logger.warning("ship_policy: the clone's origin is not the repository its work order "
-                           "recorded; nothing is granted for it")
-            return False
+    # a key written with no value reads None: "" then matches no URL, so nothing is granted
+    urls = [(v or "").strip() for _s, k, v in rows
+            if k.lower() in ("remote.origin.url", "remote.origin.pushurl")]
+    origin = [v for _s, k, v in rows if k.lower() == "remote.origin.url"]
+    rules = [k for _s, k, _v in rows if k.lower().startswith("url.")]
+    if not origin or rules or any(not ship_git.same_url(u, want) for u in urls):
+        logger.warning("ship_policy: the clone's origin is not the repository its work order "
+                       "recorded%s; nothing is granted for it",
+                       f" (its own config has {rules[0]})" if rules else "")
+        return False
     return True
 
 
@@ -395,8 +398,11 @@ def ship_url(repo: "str | Path") -> "tuple[Optional[str], Optional[str]]":
     - On the person's private SSH machine Hive: the URL the clone's work order recorded
       (``grants_push`` checked the clone's origin is exactly it).
     - A grant of the person's: the origin URL ``set_grant`` read when the person granted
-      (``url``). A grant given before the grant recorded one: the URL the first pass read,
-      kept in the ship ledger from then on (core/ship_ledger ``pin_url``).
+      (``url``; the only URL that may name a local repository, which the person saw). A
+      grant given before grants recorded one: the URL the first pass read, kept in the ship
+      ledger from then on (core/ship_ledger ``pin_url``), only when it is an https or ssh URL
+      whose host and path are the grant's key (``_legacy_url``); otherwise nothing ships
+      until the person grants again to confirm it.
     - A repository a toolkit profile delivers with no grant of the person's: the origin URL
       the profile matched (it is delivered as a review by the toolkit's command; SHIP only
       fetches from it).
@@ -411,15 +417,15 @@ def ship_url(repo: "str | Path") -> "tuple[Optional[str], Optional[str]]":
     current = _origin_url(repo)
     entry = _stored_entry(repo)
     if _person_grant(entry) is not None and "url" in (entry or {}):
-        url = ship_git.usable_url((entry or {}).get("url"))
+        # the person saw and granted this URL: a local repository is allowed here only
+        url = ship_git.usable_url((entry or {}).get("url"), allow_local=True)
         if url is None:
             return None, (f"the origin the grant was given for {_NO_URL}: the person grants "
                           "again once origin is a plain URL")
     elif _person_grant(entry) is not None:
-        try:
-            url = ship_git.usable_url(ship_ledger.pin_url(repo, ship_git.usable_url(current)))
-        except ship_ledger.LedgerError as exc:
-            return None, f"the URL SHIP pushes to could not be kept ({exc})"
+        url, why = _legacy_url(repo, current)
+        if url is None:
+            return None, why
     else:
         url = ship_git.usable_url(current)
     if url is None:
@@ -429,6 +435,74 @@ def ship_url(repo: "str | Path") -> "tuple[Optional[str], Optional[str]]":
                       "for; SHIP fetches from and pushes to that URL only, so nothing ships "
                       "until the person grants again for the new origin")
     return url, None
+
+
+def _pinnable(repo: "str | Path", url: str) -> bool:
+    """Whether *url* may stand for a grant given before grants recorded their URL: an
+    ``https`` or ssh URL (never a local path, ``file://``, ``git://`` or ``http``) whose
+    host and path are the grant's own key (``ship_ledger.url_key``; a ``local-*`` key, which
+    names a checkout rather than a remote, never matches)."""
+    from core import ship_git, ship_ledger
+    n = ship_git.normalize_url(url) or ""
+    if not n.startswith(("https://", "ssh://", "scp:")):
+        return False
+    try:
+        key = _key(repo)
+    except PolicyError:
+        return False
+    return not key.startswith("local-") and ship_ledger.url_key(url) == key
+
+
+def _legacy_url(repo: "str | Path", current: Optional[str]) -> "tuple[Optional[str], Optional[str]]":
+    """The URL of a grant given before grants recorded one: the one this repository's
+    ledger pinned, else the checkout's origin as read now, pinned (core/ship_ledger
+    ``pin_url``), each only when ``_pinnable``. Anything else is not pinned silently: (None,
+    why), the person grants again to confirm the URL (``set_grant`` records it)."""
+    from core import ship_git, ship_ledger
+    cand = ship_git.usable_url(current)
+    confirm = (f"the grant was given before SHIP recorded the URL it fetches from and pushes "
+               f"to; the person grants again to confirm {cand or current or 'the origin'}")
+    try:
+        kept = ship_ledger.load(repo).get("url")
+        if isinstance(kept, str) and kept:
+            return (kept, None) if _pinnable(repo, kept) else (None, confirm)
+        if cand is None or not _pinnable(repo, cand):
+            return None, confirm
+        pinned = ship_ledger.pin_url(repo, cand)
+    except ship_ledger.LedgerError as exc:
+        return None, f"the URL SHIP pushes to could not be kept ({exc})"
+    return (pinned, None) if pinned and _pinnable(repo, pinned) else (None, confirm)
+
+
+def grant_url(repo: "str | Path") -> Optional[str]:
+    """The URL the person's settings view shows next to *repo*'s grant (core/human_settings):
+    where SHIP fetches from and pushes to while it holds. Read only, nothing is pinned.
+
+    - On a Hive: the work order's URL.
+    - A grant of the person's: the URL it recorded (``set_grant``); for a grant given before
+      grants recorded one, the ledger's pin, else the origin a pass would pin, each only when
+      ``_pinnable`` (None otherwise: the person grants again to confirm).
+    - Not granted by the person (theirs is ``off``, or none): the URL a grant would record
+      now (``set_grant`` refuses a grant for another URL than the one shown, ``expect``), or
+      None when origin is none SHIP uses. Never the URL an ``off`` grant recorded: once
+      origin moved, a grant sent with it would be refused at every try."""
+    from core import ship_git, ship_ledger
+    if _hive():
+        return ship_ledger.hive_recorded_url(repo)
+    entry = _stored_entry(repo)
+    if _person_grant(entry) != "auto":
+        return ship_git.usable_url(_origin_url(repo), allow_local=True)
+    if "url" in (entry or {}):
+        value = (entry or {}).get("url")
+        return value if isinstance(value, str) and value else None
+    try:
+        kept = ship_ledger.load(repo).get("url")
+    except ship_ledger.LedgerError:
+        return None
+    if isinstance(kept, str) and kept:
+        return kept if _pinnable(repo, kept) else None
+    cand = ship_git.usable_url(_origin_url(repo))
+    return cand if cand and _pinnable(repo, cand) else None
 
 
 @contextmanager
@@ -471,12 +545,14 @@ def _update() -> Iterator[dict]:
 
 
 def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
-              branch: Optional[str] = None) -> dict:
+              branch: Optional[str] = None, expect: Optional[str] = None) -> dict:
     """The person grants (``auto``) or withdraws (``off``) automatic pushes for *repo*
     (its main checkout; *branch* the binding's branch: ``grants_push`` lets SHIP push only
-    that checkout's that branch). Raises
-    ``caller_identity.NotThePerson`` for any other caller, before anything is read or
-    written; ``PolicyError`` for a value that is not one of ``GRANTS``."""
+    that checkout's that branch). *expect*: the URL the person was shown (``grant_url``);
+    an ``auto`` grant is refused when the origin read now is another, so what is recorded
+    is what they saw. Raises ``caller_identity.NotThePerson`` for any other caller, before
+    anything is read or written; ``PolicyError`` for a value that is not one of ``GRANTS``
+    or an origin other than *expect*."""
     caller_identity.require_person(caller, "granting automatic pushes")
     _writable_here()
     if ship not in GRANTS:
@@ -485,7 +561,11 @@ def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
     from core import ship_git
     # the URL SHIP fetches from and pushes to while this grant holds (``ship_url``), read
     # once now, as the person grants: never again from the checkout at push time
-    url = ship_git.usable_url(_origin_url(repo))
+    # the person sees this checkout when granting: its origin may be a local repository
+    url = ship_git.usable_url(_origin_url(repo), allow_local=True)
+    if ship == "auto" and expect is not None and not ship_git.same_url(url, expect):
+        raise PolicyError(f"the checkout's origin is now {url or 'none SHIP uses'}, not "
+                          f"{expect} as shown: nothing was granted; look at it again")
     with _update() as data:
         _carry(data, repo, key)
         entry = data["repos"].setdefault(key, {})

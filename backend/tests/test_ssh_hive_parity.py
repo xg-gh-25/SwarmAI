@@ -1235,6 +1235,34 @@ def test_ship_on_the_hive_follows_the_work_orders_url_not_the_clones_config(orde
     assert ship_policy.grants_push(order_clone, "main") is False
 
 
+def test_the_persons_global_rewrite_never_makes_the_recorded_url_look_like_another(
+        order_clone, tmp_path, monkeypatch):
+    """The work order's https URL, and the person's own global rule rewriting https to ssh:
+    the clone's origin is compared as written in its config, so the grant holds; a rule in
+    the clone's own config is refused."""
+    from core import ship_policy
+    from tests.test_hive_workspace import _g
+    home = tmp_path / "person-home"
+    home.mkdir()
+    (home / ".gitconfig").write_text('[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n')
+    monkeypatch.setenv("HOME", str(home))
+    _granted_clone(order_clone, tmp_path, monkeypatch)
+    assert ship_policy.grants_push(order_clone, "main") is True
+    _g(order_clone, "config", "url.git@github.com:.insteadOf", "https://github.com/")
+    assert ship_policy.grants_push(order_clone, "main") is False
+
+
+def test_a_clones_valueless_pushurl_grants_nothing(order_clone, tmp_path, monkeypatch):
+    """A ``pushurl`` written with no value (git reads it as true) is no URL: refused, never
+    an error."""
+    from core import ship_policy
+    _granted_clone(order_clone, tmp_path, monkeypatch)
+    assert ship_policy.grants_push(order_clone, "main") is True
+    with open(order_clone / ".git" / "config", "a", encoding="utf-8") as fh:
+        fh.write('[remote "origin"]\n\tpushurl\n')
+    assert ship_policy.grants_push(order_clone, "main") is False
+
+
 def test_the_grant_key_on_the_hive_is_the_work_orders_url(order_clone, tmp_path, monkeypatch):
     from core import ship_ledger, ship_policy
     from tests.test_hive_workspace import URL, _g
