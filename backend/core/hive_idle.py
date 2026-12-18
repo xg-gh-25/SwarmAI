@@ -66,7 +66,9 @@ carrier's follow uses too, core/carriers/ssh).
 - ``follows(hive, version, host_build, reported)`` — whether a follow brings this Hive to
   the Host's build now (behind, and the Host can make what it needs).
 - ``check_once(now)``        — one look at every running Hive: updates the idle ones behind
-  the Host's build, stops the others idle long enough; returns the names stopped.
+  the Host's build, restarts the idle ones heading for PID exhaustion (core/hive_pids, at
+  most hive_pids.RECYCLES a day each), stops the others idle long enough; returns the names
+  stopped.
 - ``run_loop()``             — ``check_once`` every CHECK_EVERY_S (main.py, host only).
 - ``wake(hive_id)``          — bring a stopped (or stopping) Hive up at the Host's build;
   one start per Hive.
@@ -503,6 +505,90 @@ async def _look_at_ssh_machines() -> list[str]:
         return []
 
 
+async def _recycle_degraded(now: Optional[float] = None) -> list[str]:
+    """Restart each running Hive whose process table is heading for PID exhaustion
+    (core/hive_pids ``reason``) once it is idle (``busy_reasons`` empty: no open run, no active
+    session, no lessons to pull, no dispatch in flight), at most hive_pids.RECYCLES times in
+    RECYCLE_WINDOW_S per Hive (``may_recycle``; counted before it starts). An SSH machine's
+    container is restarted in place (hive/ssh_provisioner ``restart_container``; one behind the
+    Host's build was already given to its update by ``_follow_other_carriers`` this round, which
+    puts a new container in place); an EC2 Hive is stopped and started (the provisioner's
+    ``restart``, as the owner's restart route does). Each is claimed first, and the claim given
+    back when a dispatch began meanwhile. An EC2 Hive's reading is this round's own probe of it
+    (an SSH machine was probed by ``_look_at_ssh_machines``). Names of the Hives whose restart
+    started; the work is Swarm's, never an item for the person. Never raises."""
+    from core import hive_pids, swarm_out
+    from core.carriers import ssh
+    try:
+        rows = [{"id": str(h["id"]), "name": str(h["name"]), "carrier": "ec2"} for h in await _running_hives()]
+        rows += [{"id": str(r["id"]), "name": str(r["name"]), "carrier": "ssh"} for r in await ssh._rows()
+                 if r.get("status") == "running"]
+        await asyncio.gather(*(swarm_out._admission(r["id"]) for r in rows if r["carrier"] == "ec2"),
+                             return_exceptions=True)
+        now = time.time() if now is None else now
+        degraded = [r for r in rows if hive_pids.reason(r["id"], now) is not None]
+        if not degraded:
+            return []
+        waiting = [r for r in degraded if hive_pids.may_recycle(r["id"], now)]
+        for r in degraded:
+            if r not in waiting:
+                logger.info("hive_idle: Hive %s is heading for PID exhaustion and was restarted %d times "
+                            "in the last day: restarted again once the oldest leaves that day",
+                            r["name"], hive_pids.recycles(r["id"], now))
+        if not waiting:
+            return []
+        open_runs = await asyncio.to_thread(swarm_out.open_runs_by_hive, True)
+        lessons = await asyncio.to_thread(_lessons_by_hive)
+    except Exception as e:  # noqa: BLE001 — tried again next round
+        logger.warning("hive_idle: the PID exhaustion check failed (%s)", type(e).__name__)
+        return []
+    started: list[str] = []
+    prov = None
+    for r in waiting:
+        hid, name = r["id"], r["name"]
+        try:
+            if r["carrier"] == "ssh":
+                sessions = await ssh.SshLocation(hid, name).sessions()
+            else:
+                sessions = await _sessions(hid)
+        except Exception as e:  # noqa: BLE001 — unknown: busy
+            logger.info("hive_idle: sessions of %s not read (%s): counted busy", name, type(e).__name__)
+            sessions = None
+        reasons = busy_reasons(None if open_runs is None else open_runs.get(name, 0), sessions,
+                               None if lessons is None else lessons.get(hid, 0),
+                               swarm_out.dispatch_in_flight(hid, name))
+        if reasons:
+            logger.info("hive_idle: Hive %s is heading for PID exhaustion; restarted once idle (%s)",
+                        name, "; ".join(reasons))
+            continue
+        try:
+            if r["carrier"] == "ssh":
+                from hive import ssh_provisioner
+                await ssh_provisioner.claim_restart(hid)
+                if swarm_out.dispatch_in_flight(hid, name):     # began while the claim was made
+                    await ssh_provisioner.release_restart_claim(hid)
+                    continue
+                hive_pids.count_recycle(hid, now)
+                _keep(ssh_provisioner.restart_container(hid, claimed=True), f"hive-pids-restart-{hid[:8]}")
+            else:
+                prov = prov or _provisioner()
+                await prov.claim_stop(hid)
+                if swarm_out.dispatch_in_flight(hid, name):
+                    await prov.release_stop_claim(hid)
+                    continue
+                hive_pids.count_recycle(hid, now)
+                _keep(prov.restart(hid), f"hive-pids-restart-{hid[:8]}")
+        except RuntimeError:                     # left 'running' meanwhile (an update, a stop)
+            continue
+        except Exception as e:  # noqa: BLE001 — not started: tried again next round
+            logger.warning("hive_idle: restarting %s for its PIDs did not start (%s)", name, type(e).__name__)
+            continue
+        logger.warning("hive_idle: Hive %s is heading for PID exhaustion and holds no task: restarting it",
+                       name)
+        started.append(name)
+    return started
+
+
 async def check_once(now: Optional[float] = None) -> list[str]:
     """One look at every running Hive: update each idle one behind the Host's build,
     stop each other one idle for its idle time (its own, else the default; never one set
@@ -513,8 +599,10 @@ async def check_once(now: Optional[float] = None) -> list[str]:
     locations (``follow_host``) gets its look (``_follow_other_carriers``), and each SSH machine
     whose identity certificate is due is renewed (``_renew_ssh_identities``); before them, every
     running SSH machine is probed (``_look_at_ssh_machines``) and one whose SSH certificate ends
-    soon is renewed from this computer's sign-in (``_mint_ssh_certificates``). Before all of
-    them, the claims no work runs under any more are ended (``_release_interrupted_claims``)."""
+    soon is renewed from this computer's sign-in (``_mint_ssh_certificates``). After the
+    follow, each idle Hive heading for PID exhaustion is restarted, a bounded number of times
+    (``_recycle_degraded``). Before all of them, the claims no work runs under any more are
+    ended (``_release_interrupted_claims``)."""
     from core import swarm_out
     from core.carriers import registry
     from core.carriers.base import EC2, IDLE_STOP
@@ -522,6 +610,7 @@ async def check_once(now: Optional[float] = None) -> list[str]:
     await _look_at_ssh_machines()
     await _mint_ssh_certificates()
     await _follow_other_carriers()
+    await _recycle_degraded()
     await _renew_ssh_identities()
     default_s = idle_after_s()             # None: no stop by default, the Hives still follow the Host
     if EC2 not in {c.kind for c in registry.with_duty(IDLE_STOP)}:

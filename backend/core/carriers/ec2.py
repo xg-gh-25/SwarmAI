@@ -13,6 +13,10 @@ What this module adds is the memory of a stopped Hive's version: a stopped Hive 
 probed, so whether it can take a task is what the last probe while it ran said, at the
 version it had then (``_PROBES_FILE`` under the Swarm Out state directory). Every probe of
 a running Hive made for placement or for opening a run writes it.
+
+Each probe also hands the process table the Hive reports to core/hive_pids; a Hive heading
+for PID exhaustion is blocked ``pid_exhaustion`` (``running_blocked``) and refused when a round
+is opened there, and core/hive_idle restarts it once it holds no task.
 """
 from __future__ import annotations
 
@@ -26,6 +30,7 @@ from typing import Any, Optional
 
 import httpx
 
+from core import hive_pids
 from core.carriers import capacity
 from core.carriers.base import (BRAIN_SYNC, DIAGNOSTICS, EC2, FLEET, IDLE_STOP, TIER_COLD,
                                 TIER_WARM, USAGE_SYNC, LocationUnavailable, Needs, Offer, RunHandle)
@@ -93,11 +98,15 @@ def stopped_blocked(hive_id: str, version: Optional[str], probes: dict[str, dict
     return None if last.get("capable") is True else OUT_OF_DATE
 
 
-def running_blocked(probe: Optional[dict[str, Any]]) -> Optional[str]:
+def running_blocked(probe: Optional[dict[str, Any]], pids: Optional[str] = None) -> Optional[str]:
     """Why a running Hive cannot take a run now, or None. A Hive whose version cannot
-    take the task is out of date whether or not it is full (D5: out of date is not full)."""
+    take the task is out of date whether or not it is full (D5: out of date is not full).
+    *pids*: ``pid_exhaustion`` when its process table is heading for PID exhaustion
+    (core/hive_pids ``reason``)."""
     if probe is None:
         return UNREACHABLE
+    if pids is not None:
+        return pids
     if probe["capable"] is not True:
         return OUT_OF_DATE
     if probe["saturated"]:
@@ -120,7 +129,10 @@ def parse_admission(d: Any) -> Optional[dict[str, Any]]:
             # the build it runs (core/build_identity; None: an older Hive, out of date)
             "build_id": build_identity.reported_id(d.get("build")),
             # the Bot hosting version it serves (core/bots/hosted; 0: none)
-            "bots": bots_version(d)}
+            "bots": bots_version(d),
+            # its process table (core/proc_table; None: an older Hive or no /proc), which
+            # each location's ``admission`` hands to core/hive_pids
+            "proc": hive_pids.parse(d.get("proc_table"))}
 
 
 def bots_version(d: Any) -> int:
@@ -343,7 +355,10 @@ class Ec2Location:
         except Exception as e:                          # unreachable, timed out, not JSON
             logger.warning("swarm_out: admission probe failed (%s)", type(e).__name__)
             return None
-        return parse_admission(d)
+        got = parse_admission(d)
+        if got is not None:                             # its process table, for the trend
+            hive_pids.record(str(inst.get("id") or self.id), got.get("proc"))
+        return got
 
     async def probe(self) -> dict[str, Any]:
         """``{status, reachable, streaming, saturated, memory_percent, capable}``: today's
@@ -376,7 +391,8 @@ class Ec2Location:
         full raise LocationUnavailable (``swarm_out.HiveUnavailable``, its ``why`` one of
         ``unreachable``, ``out_of_date``, ``saturated``, or ``too_many_repos`` for a version
         that takes fewer repositories than *needs* carries), before anything is written to the
-        Hive. *deadline*: the dispatch's ``swarm_out._Deadline``."""
+        Hive; so does a Hive whose process table is heading for PID exhaustion
+        (``pid_exhaustion``, core/hive_pids). *deadline*: the dispatch's ``swarm_out._Deadline``."""
         from core import swarm_out
         deadline = deadline or swarm_out._Deadline(swarm_out.DISPATCH_DEADLINE_S)
         held = frozenset(needs.held) if needs else frozenset()
@@ -394,6 +410,9 @@ class Ec2Location:
             if why in (SATURATED, OUT_OF_DATE):
                 await asyncio.to_thread(_remember, {hive_id: (inst.get("version"), why == SATURATED)})
             raise
+        if hive_pids.reason(hive_id) is not None:      # heading for PID exhaustion: nothing new there
+            raise swarm_out.HiveUnavailable(f"Hive {self.name}: {hive_pids.words(hive_id)}; nothing was sent",
+                                            hive_pids.PID_EXHAUSTION)
         await asyncio.to_thread(_remember, {hive_id: (inst.get("version"), True)})
         logger.info("carriers.ec2: opened round %s of %s on %s", round, dispatch_id, self.name)
         return RunHandle(carrier=EC2, location_id=hive_id, round=int(round), run_ref=None,
@@ -494,7 +513,8 @@ class Ec2Carrier:
                              streaming=p["streaming"] if p else 0,
                              memory_percent=p["memory_percent"] if p else None,
                              reaches_private=self.reaches_private, brain_lock_scope=self.brain_lock_scope,
-                             blocked=running_blocked(p), always_on=_always_on(h),
+                             blocked=running_blocked(p, hive_pids.reason(str(h["id"]))),
+                             always_on=_always_on(h),
                              capacity=capacity.of_ec2(h.get("instance_type"))))
         for h in stopped:
             name = str(h["name"])

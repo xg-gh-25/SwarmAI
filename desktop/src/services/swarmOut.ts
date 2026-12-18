@@ -617,6 +617,32 @@ export interface SwarmOutMachines {
   estimate: boolean;
 }
 
+/** What a running Hive's process table says now (backend core/hive_pids.summary, from the
+ *  `proc_table` its Hive reports with each probe). `in_use` and `limit` are the pair nearest
+ *  its limit: the cgroup's pids.current / pids.max, or the threads / the kernel's pid_max. */
+export interface HivePids {
+  processes: number;
+  zombies: number;
+  threads: number;
+  pid_max: number | null;
+  pids_max: number | null;
+  pids_current: number | null;
+  in_use: number;
+  limit: number | null;
+  read_at: number;
+  pids_per_h: number | null;
+  zombies_per_h: number | null;
+  hours_left: number | null;
+  /** why it is degraded (it takes no new task), null when it is not */
+  degraded: 'zombies_growing' | 'pids_running_out' | null;
+  /** Swarm's restarts of it for its PIDs in the last day */
+  recycles: number;
+  /** how many more Swarm makes by itself now (0: none until `recycle_again_at`) */
+  recycles_left: number;
+  /** with none left: when Swarm may restart it again (Unix seconds); null otherwise */
+  recycle_again_at: number | null;
+}
+
 export interface SwarmOutHive {
   name: string;
   status: string;
@@ -644,8 +670,11 @@ export interface SwarmOutFleetHive extends SwarmOutHive {
   cert_valid_until?: number | null;
   /** an SSH machine's own reason it takes no task (backend core/carriers/ssh.shown_reason):
    *  its disk nearly full, its Hive restarting in a loop, or its certificate files there but
-   *  none usable; null otherwise */
-  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | null;
+   *  none usable; for any running Hive, its process table heading for PID exhaustion
+   *  (backend core/hive_pids); null otherwise */
+  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | null;
+  /** its process table now; null when not running or not reported (an older Hive) */
+  pids?: HivePids | null;
 }
 
 export interface SwarmOutFleet {

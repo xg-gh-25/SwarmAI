@@ -36,7 +36,7 @@ import { useTranslation } from 'react-i18next';
 import { awsAccountService, problemOf, type AwsAccountView, type ElasticStatus } from '../../services/awsAccount';
 import { hiveService, hiveAccountView, type HiveAccount, type HiveInstance, type SshMachine } from '../../services/hive';
 import { settingsService } from '../../services/settings';
-import type { SwarmOutFleet } from '../../services/swarmOut';
+import type { HivePids, SwarmOutFleet } from '../../services/swarmOut';
 import { isDesktop } from '../../services/tauri';
 import { copyToClipboard } from '../../utils/clipboard';
 import { runInTerminal } from '../common/settingsEvents';
@@ -151,14 +151,59 @@ function MachineHead({ open, onToggle, tone, name, kind, state, extra, action, t
 }
 
 /** A resident Hive's tone: its record's state, and for a running one whether the panel's
- *  fleet poll reached it. */
-function residentTone(h: HiveInstance, fleet: SwarmOutFleet | null): { tone: Tone; word: string | null } {
+ *  fleet poll reached it and whether its process table is heading for PID exhaustion. */
+function residentTone(h: HiveInstance, fleet: SwarmOutFleet | null, t: (k: string, o?: Record<string, unknown>) => string): { tone: Tone; word: string | null } {
   if (h.status === 'error' || h.status === 'failed') return { tone: 'error', word: hiveStatusLabel(h.status) };
   if (h.status !== 'running') return { tone: CHANGING.includes(h.status) ? 'attention' : 'unknown', word: hiveStatusLabel(h.status) };
   const f = fleet?.hives.find((x) => x.name === h.name);
   // up but not answering: its word is "cannot be reached" (null here, said by the caller)
   if (f && f.reachable === false) return { tone: 'error', word: null };
+  if (f?.blocked === 'pid_exhaustion') return { tone: 'error', word: t('swarmOut.pids.degraded') };
   return { tone: f?.saturated ? 'attention' : 'ok', word: hiveStatusLabel(h.status) };
+}
+
+type T = (k: string, o?: Record<string, unknown>) => string;
+const num = (n: number) => n.toLocaleString();
+
+/** A running Hive's process table in one line: processes, zombies, PIDs in use of the limit
+ *  (backend core/hive_pids.summary). */
+export function pidsLine(p: HivePids, t: T): string {
+  return p.limit != null
+    ? t('swarmOut.pids.line', { processes: num(p.processes), zombies: num(p.zombies), used: num(p.in_use), limit: num(p.limit) })
+    : t('swarmOut.pids.lineNoLimit', { processes: num(p.processes), zombies: num(p.zombies), used: num(p.in_use) });
+}
+
+/** Why a degraded Hive takes no new task, with its numbers and what Swarm does about it;
+ *  '' when it is not degraded. */
+export function pidsDegradedText(p: HivePids, t: T): string {
+  if (!p.degraded) return '';
+  const why = p.degraded === 'zombies_growing'
+    ? t('swarmOut.pids.zombiesGrowing', {
+      zombies: num(p.zombies),
+      rate: p.zombies_per_h != null && p.zombies_per_h > 0 ? t('swarmOut.pids.rate', { n: num(Math.round(p.zombies_per_h)) }) : '',
+    })
+    : t('swarmOut.pids.runningOut', {
+      used: num(p.in_use), limit: p.limit != null ? num(p.limit) : '?',
+      left: p.hours_left != null ? t('swarmOut.pids.left', { h: p.hours_left }) : '',
+    });
+  return `${why} ${p.recycle_again_at == null ? t('swarmOut.pids.willRestart')
+    : t('swarmOut.pids.spent', { count: p.recycles, time: clock(p.recycle_again_at) })}`;
+}
+
+/** The process table's line in a Hive's opened row, and when it is degraded why. */
+function PidsField({ pids, t }: { pids: HivePids | null | undefined; t: T }) {
+  if (!pids) return null;
+  return (
+    <Field label={t('swarmOut.pids.label')} testId="so-hive-pids">
+      <div className="flex flex-col gap-1.5">
+        {pids.degraded && (
+          <div className="px-2.5 py-2 rounded-md break-words" style={{ color: TONE_VAR.error, background: `color-mix(in srgb, ${TONE_VAR.error} 7%, transparent)` }}
+            data-testid="so-hive-pids-degraded">{pidsDegradedText(pids, t)}</div>
+        )}
+        <span className={pids.degraded ? undefined : muted} data-testid="so-hive-pids-line">{pidsLine(pids, t)}</span>
+      </div>
+    </Field>
+  );
 }
 
 /** ssh's own words when it refused this computer's login (key or certificate not accepted). */
@@ -192,6 +237,7 @@ export function sshTone(m: SshMachine, now: number, t: (k: string, o?: Record<st
   // not answer, and a nearly full disk takes no task even while the Hive answers
   if (m.blocked === 'disk_full') return { tone: 'error', word: t('swarmOut.ssh.diskFull') };
   if (m.blocked === 'crash_loop') return { tone: 'error', word: t('swarmOut.ssh.crashLoop') };
+  if (m.blocked === 'pid_exhaustion') return { tone: 'error', word: t('swarmOut.pids.degraded') };
   if (typeof m.cert_valid_until === 'number' && m.cert_valid_until * 1000 <= now) return { tone: 'error', word: t('swarmOut.ssh.certExpired') };
   if (m.blocked === 'cert_unreadable') return { tone: 'error', word: t('swarmOut.ssh.certUnreadable') };
   // this computer cannot log in: its own certificate ended (only said while the machine does
@@ -458,7 +504,7 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                   <div className="px-2.5 py-2 rounded-md break-words" style={{ color: TONE_VAR.error, background: `color-mix(in srgb, ${TONE_VAR.error} 7%, transparent)` }}
                     data-testid="so-ssh-error">{m.error_message}</div>
                 )}
-                {m.status === 'running' && m.blocked && (
+                {m.status === 'running' && m.blocked && m.blocked !== 'pid_exhaustion' && (
                   <div className="px-2.5 py-2 rounded-md break-words" style={{ color: TONE_VAR.error, background: `color-mix(in srgb, ${TONE_VAR.error} 7%, transparent)` }}
                     data-testid="so-ssh-blocked">
                     {m.blocked === 'disk_full'
@@ -473,6 +519,7 @@ export function SshMachinesSection({ onError, onMachines, adding: addingProp, on
                 {m.status === 'running' && m.error_message && (
                   <div className={`break-words ${muted}`}>{m.error_message}</div>
                 )}
+                {m.status === 'running' && <PidsField pids={m.pids} t={t} />}
                 <Field label={t('swarmOut.page.tasks')}>
                   <div className="flex flex-col gap-1.5">
                     <label className="inline-flex items-center gap-2">
@@ -570,7 +617,7 @@ export function machineCounts(ec2: HiveInstance[], ssh: SshMachine[], fleet: Swa
   t: (k: string, o?: Record<string, unknown>) => string): { ready: number; off: number; broken: number } {
   let ready = 0; let off = 0; let broken = 0;
   for (const h of ec2) {
-    const { tone } = residentTone(h, fleet);
+    const { tone } = residentTone(h, fleet, t);
     if (tone === 'error') broken += 1;
     else if (h.status === 'running') ready += 1;
     else if (h.status === 'stopped') off += 1;
@@ -882,7 +929,7 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
               </div>
             )}
             {ec2.map((h) => {
-              const st = residentTone(h, fleet);
+              const st = residentTone(h, fleet, t);
               const word = st.word ?? t('swarmOut.fleet.unreachable');
               const broken = h.status === 'error' || h.status === 'failed';
               // a broken or unreachable Hive opens by itself: why it is broken is what to read
@@ -948,6 +995,7 @@ export function SwarmOutSettings({ fleet = null, onConnected, compact = false }:
                               )}
                             </span>
                           </Field>
+                          {h.status === 'running' && <PidsField pids={fleet?.hives.find((x) => x.name === h.name)?.pids} t={t} />}
                           <Field label={t('ui.hiveComponents.accessWho')} testId="so-hive-login"><HiveAccess instance={h} extras={false} /></Field>
                           {h.status === 'running' && <Field label={t('swarmOut.page.brains')} testId="so-hive-brains"><HiveBrains instanceId={h.id} bare /></Field>}
                           <More testId="so-hive-more">

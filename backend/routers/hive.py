@@ -1415,7 +1415,10 @@ async def ssh_machines():
     when its Hive says its certificate files cannot be used (core/carriers/ssh
     ``shown_reason``; placement sends it no task), with ``blocked_detail`` in words,
     ``free_gb`` (the smaller free space of its home's and docker's disks) and ``restarts``
-    (how often its Hive died lately) from the last look; None when not known yet."""
+    (how often its Hive died lately) from the last look; None when not known yet.
+    ``pid_exhaustion`` when the process table its Hive reports is heading for PID exhaustion,
+    with ``blocked_detail`` saying the numbers; ``pids``: what that table says now
+    (core/hive_pids.summary: processes, zombies, the PID limit), None when not known."""
     _require_desktop()
     from core import hive_ssh_mode
     from core.carriers import ssh as ssh_carrier
@@ -1430,13 +1433,16 @@ async def ssh_machines():
                                       "updated_at")}
         item["config"] = {k: cfg.get(k) for k in _SSH_SHOWN}
         item.update(reachable=None, cert_valid_until=None, tunnel_error="", blocked=None, blocked_detail="",
-                    free_gb=None, restarts=None)
+                    free_gb=None, restarts=None, pids=None)
         if r.get("status") == "running":
+            from core import hive_pids
+            item["pids"] = hive_pids.summary(r["id"])
+            # its words also when only its process table blocks it (no health look yet)
+            item["blocked_detail"] = ssh_carrier.health_words(r["id"])
             look = ssh_carrier.last_health(r["id"])
             if look is not None:
                 free = [v for v in (look[1].get("home_free_gb"), look[1].get("docker_free_gb")) if isinstance(v, int)]
-                item.update(blocked_detail=ssh_carrier.health_words(r["id"]),
-                            free_gb=min(free) if free else None, restarts=ssh_carrier._restarts(look[1]))
+                item.update(free_gb=min(free) if free else None, restarts=ssh_carrier._restarts(look[1]))
             item["blocked"] = ssh_carrier.shown_reason(r["id"])
             got = ssh_carrier.last_admission(r["id"])
             fresh = ssh_carrier.PROBE_FRESH_S if got is not None and got[1] is not None else ssh_carrier.PROBE_RETRY_S

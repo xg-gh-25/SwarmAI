@@ -1800,6 +1800,53 @@ async def restart(machine_id: str) -> str:
             ssh_carrier.probe_soon(str(machine_id), str(row.get("name") or ""))
 
 
+# The Hive's own running container restarted in place (docker keeps its environment, settings and
+# image): a new PID namespace, so whatever its process table held is gone. Docker's own stop
+# timeout ends a backend that does not stop within 30 s.
+RESTART_CONTAINER_SH = r'''
+set -eu
+docker restart -t 30 swarmai-hive >/dev/null
+echo restarted
+'''
+
+
+async def restart_container(machine_id: str, claimed: bool = False) -> bool:
+    """Restart the running Hive container of a machine whose process table is heading for PID
+    exhaustion (core/hive_pids; core/hive_idle ``_recycle_degraded``, which counts it and checks
+    that the machine holds no task first): claimed (running → restarting, so no update or other
+    restart runs at once; *claimed*: the caller holds that claim already), ``docker restart``
+    once, ``/health`` waited for, the claim given back, and the machine probed again at once.
+    True when its Hive answers again. RuntimeError when the machine is not running and the
+    claim was not held (an update or another restart holds it); any other failure is logged
+    and returns False, with the claim given back."""
+    from core.carriers.ssh import config
+    if not claimed:
+        await claim_restart(machine_id)
+    ok = False
+    row: dict[str, Any] = {}
+    try:
+        row = await _row(machine_id)
+        cfg = config(row)
+        logger.warning("ssh_provisioner: restarting the Hive container on %s: its process table is "
+                       "heading for PID exhaustion", row["name"])
+        # once only (tries=1): a second restart right after the first would cut the new one off
+        await _run(cfg["ssh_host"], _bash(RESTART_CONTAINER_SH), timeout=120, step="restart", tries=1)
+        await _health(machine_id)
+        ok = True
+    except Exception as e:  # noqa: BLE001 — logged; it stays degraded and is not restarted past its count
+        logger.warning("ssh_provisioner: restarting the Hive container on %s failed (%s)",
+                       row.get("name") or machine_id, str(e)[:200] or type(e).__name__)
+    finally:
+        try:
+            await release_restart_claim(machine_id)
+        except Exception as e:  # noqa: BLE001 — kept: the next hive_idle round writes it
+            logger.error("ssh_provisioner: releasing the restart claim of %s failed (%s)", machine_id,
+                         type(e).__name__)
+        from core.carriers import ssh as ssh_carrier
+        ssh_carrier.probe_soon(str(machine_id), str(row.get("name") or ""))
+    return ok
+
+
 def restart_soon(machine_id: str) -> bool:
     """``restart`` in the background, one at a time per machine; whether one started."""
     mid = str(machine_id)

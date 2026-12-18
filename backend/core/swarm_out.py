@@ -435,9 +435,18 @@ async def hives() -> dict[str, Any]:
     # probe and health look, never the stored status alone: one that stopped answering stays
     # 'running' in its row), None otherwise or when not known yet; the dispatch hint
     # (run_protocol cli_commands._running_hives) leaves such a machine out
+    # an EC2 Hive's, when its process table is heading for PID exhaustion (core/hive_pids, which
+    # an SSH machine's machine_reason includes). ``pids``: what that table says now, for a running
+    # Hive that reported one within core/hive_pids STALE_S: processes, zombies, the PID limit
+    # (pid_max, the cgroup's pids_max), PIDs in use, their measured growth and whether it is
+    # degraded; None otherwise (not running, an older Hive, Elastic Workers)
+    from core import hive_pids
     from core.carriers import ssh as ssh_carrier
     for r in rows:
-        r["blocked"] = ssh_carrier.machine_reason(r["id"]) if r["carrier"] == "ssh" and r["status"] == "running" else None
+        running = r["status"] == "running"
+        r["blocked"] = (ssh_carrier.machine_reason(r["id"]) if r["carrier"] == "ssh"
+                        else hive_pids.reason(r["id"]) if r["carrier"] == "ec2" else None) if running else None
+        r["pids"] = hive_pids.summary(r["id"]) if running else None
     # Elastic Workers' standby (hive/agentcore_provisioner.reconcile): whether the Host
     # keeps it on, and what its last round did or why not (e.g. no image for this version)
     from hive import agentcore_provisioner as elastic
@@ -1876,8 +1885,10 @@ class HiveUnavailable(SwarmOutError, LocationUnavailable):
     """A Hive found unable to take the task before anything was written to it
     (``_require_work_orders``): placement tries the next candidate (design
     2026-11-20-swarm-out-multi-carrier §4.4 step 3). ``why``: ``unreachable``,
-    ``out_of_date`` or ``saturated``, and from an SSH machine also ``cert_expired``,
-    ``disk_full`` or ``crash_loop`` (core/carriers/ssh); the message says it in words."""
+    ``out_of_date`` or ``saturated``, from an SSH machine also ``cert_expired``,
+    ``disk_full`` or ``crash_loop`` (core/carriers/ssh), and from either ``pid_exhaustion``
+    (core/hive_pids: its process table heading for PID exhaustion); the message says it in
+    words."""
 
     def __init__(self, message: str, why: str):
         super().__init__(message)
@@ -3846,8 +3857,13 @@ FLEET_KEYS = ("name", "status", "version", "region", "instance_type",
               # when it has none (core/carriers/ssh; the panel says "certificate expired")
               "cert_valid_until",
               # an SSH machine's own reason it takes no task: "disk_full" or "crash_loop" from its
-              # last health look, or "cert_unreadable" (core/carriers/ssh.shown_reason), None otherwise
+              # last health look, or "cert_unreadable" (core/carriers/ssh.shown_reason); for any
+              # running Hive, "pid_exhaustion" when its process table is heading for PID
+              # exhaustion (core/hive_pids); None otherwise
               "blocked",
+              # what a running Hive's process table says now (core/hive_pids.summary: processes,
+              # zombies, the PID limit, PIDs in use, their growth, degraded), None when not known
+              "pids",
               # whether a running Hive reports this Host's build (core/build_identity): True,
               # False (another build, or none), None when not known (not running, not
               # answering, or a Host without a build identity); update-hive succeeds on True
@@ -3919,9 +3935,12 @@ async def fleet() -> dict[str, Any]:
         else:
             row.update({"reachable": None, "streaming": None, "saturated": None, "memory_percent": None,
                         "capable": None, "cert_valid_until": None, "on_host_build": None})
+        from core import hive_pids
         from core.carriers import ssh as ssh_carrier
-        row["blocked"] = ssh_carrier.shown_reason(str(h["id"])) \
-            if row["carrier"] == "ssh" and h["status"] == "running" else None
+        up = h["status"] == "running"
+        row["blocked"] = (ssh_carrier.shown_reason(str(h["id"])) if row["carrier"] == "ssh"
+                          else hive_pids.reason(str(h["id"]))) if up else None
+        row["pids"] = hive_pids.summary(str(h["id"])) if up else None
         out.append({k: row[k] for k in FLEET_KEYS})
     return {"hives": out, "running": len(running)}
 

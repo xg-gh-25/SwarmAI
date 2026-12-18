@@ -4,6 +4,7 @@
  * CRUD for AWS accounts and Hive instances via /api/hive endpoints.
  */
 import api from './api';
+import type { HivePids } from './swarmOut';
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -353,9 +354,14 @@ export interface SshMachine {
   tunnel_error: string;
   /** why the machine itself takes no task (backend core/carriers/ssh.shown_reason): from the
    *  Host's last look at it over SSH, its disk nearly full or its Hive container restarting in a
-   *  loop; from its Hive, its certificate files there but none usable; null when nothing is
-   *  wrong or it was not looked at yet */
-  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | null;
+   *  loop; from its Hive, its certificate files there but none usable, or its process table
+   *  heading for PID exhaustion (backend core/hive_pids); null when nothing is wrong or it was
+   *  not looked at yet */
+  blocked?: 'disk_full' | 'crash_loop' | 'cert_unreadable' | 'pid_exhaustion' | null;
+  /** the blocked reason in the backend's words, with the numbers (its PIDs, its disk) */
+  blocked_detail?: string;
+  /** its Hive's process table now (backend core/hive_pids.summary); null when not known */
+  pids?: HivePids | null;
   /** the smaller free space (GB) of its home's and docker's disks, from that look */
   free_gb?: number | null;
   /** how often its Hive container restarted, from that look */

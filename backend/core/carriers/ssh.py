@@ -29,7 +29,10 @@ sync. What differs, and lives here:
   machine itself rather than its Hive's answer, and win over ``unreachable`` because they say
   why it does not answer: ``disk_full`` (its home's or docker's disk has less than
   ``ssh_provisioner.MIN_FREE_GB`` free) and ``crash_loop`` (the Hive's container died
-  ``ssh_provisioner.LOOP_RESTARTS`` times in ``LOOP_WINDOW_S``). ``cert_unreadable``: the
+  ``ssh_provisioner.LOOP_RESTARTS`` times in ``LOOP_WINDOW_S``). ``pid_exhaustion`` comes from
+  the process table its Hive reports with each probe (core/hive_pids: zombies that keep growing,
+  or PIDs running out within hours at the measured rate); core/hive_idle restarts its container
+  in place once it holds no task, a bounded number of times. ``cert_unreadable``: the
   machine has SSH certificate files but none it can use (one is empty or damaged, none is
   readable and valid: core/hive_ssh_mode ``cert_state``); a Hive from before that field never
   says so and is not blocked by it.
@@ -78,6 +81,7 @@ from typing import Any, Optional
 
 import httpx
 
+from core import hive_pids
 from core.carriers import capacity, ssh_tunnel
 from core.carriers.base import (BRAIN_SYNC, FLEET, FOLLOW_HOST, SSH, TIER_WARM, USAGE_SYNC,
                                 LocationUnavailable, Needs, Offer, RunHandle)
@@ -91,6 +95,8 @@ CERT_EXPIRED, NOT_GENERAL = "cert_expired", "not_general"
 CERT_UNREADABLE = "cert_unreadable"
 #: ... and the two the machine's own health look finds (``health_reason``)
 DISK_FULL, CRASH_LOOP = "disk_full", "crash_loop"
+#: ... and the one its Hive's process table says (core/hive_pids, also ``health_reason``)
+PID_EXHAUSTION = hive_pids.PID_EXHAUSTION
 
 #: the defaults of a machine's settings (``config``)
 REMOTE_PORT = 18321
@@ -216,7 +222,7 @@ def fault(probe: Optional[dict[str, Any]], now: float, health: Optional[str] = N
     """What is wrong with the machine itself, whatever the task (``blocked`` without the
     person's settings and the load): its health reason, ``unreachable`` (*probe* None),
     ``cert_expired``, ``cert_unreadable`` or ``out_of_date``; None when nothing is."""
-    if health in (DISK_FULL, CRASH_LOOP):
+    if health in (DISK_FULL, CRASH_LOOP, PID_EXHAUSTION):
         return health
     if probe is None:
         return UNREACHABLE
@@ -338,6 +344,8 @@ class SshLocation:
             return got
         _LAST[self.id] = (now, got, self._starting)
         _WHY[self.id] = None if got is not None else self._why
+        if got is not None:                       # its process table, for the trend (core/hive_pids)
+            hive_pids.record(self.id, got.get("proc"), now)
         if self._look:
             look_soon(self.id, self.name, self._look, answered=got is not None)
         if got is not None or self._why in (TUNNEL_DOWN, HIVE_SILENT):
@@ -690,7 +698,7 @@ def _reason(location_id: str, now: Optional[float] = None) -> tuple[bool, Option
 
 #: the reasons a machine's row names itself (``shown_reason``): what the machine lacks beside
 #: an answer (the panel says ``unreachable`` and ``cert_expired`` from the probe's fields)
-SHOWN = (DISK_FULL, CRASH_LOOP, CERT_UNREADABLE)
+SHOWN = (DISK_FULL, CRASH_LOOP, PID_EXHAUSTION, CERT_UNREADABLE)
 
 
 def shown_reason(location_id: str) -> Optional[str]:
@@ -931,7 +939,15 @@ def last_health(location_id: str) -> Optional[tuple[float, dict[str, Any]]]:
 
 def health_reason(location_id: str, now: Optional[float] = None) -> Optional[str]:
     """``disk_full`` or ``crash_loop`` when the machine's last health look, younger than
-    HEALTH_MAX_AGE_S, found it so; None otherwise (no look, an old one, nothing wrong)."""
+    HEALTH_MAX_AGE_S, found it so (``_look_reason``), else ``pid_exhaustion`` when the process
+    table its Hive reports is heading for PID exhaustion (core/hive_pids ``reason``); None
+    otherwise (no look and no reading, old ones, nothing wrong)."""
+    now = _now() if now is None else now
+    return _look_reason(location_id, now) or hive_pids.reason(str(location_id), now)
+
+
+def _look_reason(location_id: str, now: Optional[float] = None) -> Optional[str]:
+    """``health_reason`` from the machine's last health look alone."""
     from hive import ssh_provisioner
     got = _HEALTH.get(str(location_id))
     now = _now() if now is None else now
@@ -1001,6 +1017,7 @@ _WORDS_EN = {
     "disk_title": "{name}'s disk is nearly full",
     "no_task": "It takes no task: {why}.",
     "crash_title": "{name}'s Hive keeps restarting",
+    "pids_title": "{name}'s Hive is running out of PIDs",
     "cert_title": "Renew {name}'s SSH certificate",
     "cert_detail": "Its SSH certificate on the machine has expired, so it takes no task: {fix}.",
     "unreadable_title": "{name}'s SSH certificate cannot be read",
@@ -1044,6 +1061,7 @@ _WORDS_ZH = {
     "disk_title": "{name} 的磁盘快满了",
     "no_task": "它不接任务：{why}。",
     "crash_title": "{name} 的 Hive 一直在重启",
+    "pids_title": "{name} 的 Hive 的 PID 快用完了",
     "cert_title": "续期 {name} 的 SSH 证书",
     "cert_detail": "它在机器上的 SSH 证书已过期，所以不接任务：{fix}。",
     "unreadable_title": "{name} 的 SSH 证书读不出来",
@@ -1077,6 +1095,8 @@ def health_words(location_id: str, lang: str = "en") -> str:
         return words
     if why == CRASH_LOOP:
         return _w(lang, "health_crash", n=_restarts(h))
+    if why == PID_EXHAUSTION:
+        return hive_pids.words(str(location_id), lang)
     return ""
 
 
@@ -1163,6 +1183,8 @@ def attention_words(location_id: str, name: str, reason: str, cfg: dict[str, Any
         return _w(lang, "disk_title", name=name), _w(lang, "no_task", why=health_words(lid, lang))
     if reason == CRASH_LOOP:
         return _w(lang, "crash_title", name=name), _w(lang, "no_task", why=health_words(lid, lang))
+    if reason == PID_EXHAUSTION:
+        return _w(lang, "pids_title", name=name), _w(lang, "no_task", why=health_words(lid, lang))
     if reason == CERT_EXPIRED:
         return _w(lang, "cert_title", name=name), _w(lang, "cert_detail", fix=cert_fix(cfg, lang))
     if reason == CERT_UNREADABLE:
@@ -1185,7 +1207,9 @@ def look_soon(location_id: str, name: str, host: str, answered: bool) -> None:
     or HEALTH_RETRY_S. A look that fails keeps the last one, which ages out."""
     lid = str(location_id)
     last = _HEALTH.get(lid)
-    every = HEALTH_FRESH_S if answered and health_reason(lid) is None else HEALTH_RETRY_S
+    # the look's own findings decide (a process table heading for exhaustion is read with
+    # every probe, not by this look)
+    every = HEALTH_FRESH_S if answered and _look_reason(lid) is None else HEALTH_RETRY_S
     if last is not None and _now() - last[0] < every:
         return
     running = _LOOKING.get(lid)

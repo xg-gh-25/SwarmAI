@@ -1709,6 +1709,18 @@
         "elastic": "Elastic Workers 保持待命，出错时修复一次"
       }
     },
+    "pids": {
+      "label": "进程",
+      "line": "{{processes}} 个进程 · {{zombies}} 个僵尸进程 · 已用 {{used}} / {{limit}} 个 PID",
+      "lineNoLimit": "{{processes}} 个进程 · {{zombies}} 个僵尸进程 · 已用 {{used}} 个 PID（上限未知）",
+      "degraded": "PID 快用完了",
+      "zombiesGrowing": "PID 快用完了：僵尸进程一直在增加（现在 {{zombies}} 个{{rate}}），暂不接新任务。",
+      "runningOut": "PID 快用完了：已用 {{used}} / {{limit}} 个 PID{{left}}，暂不接新任务。",
+      "rate": "，每小时 +{{n}}",
+      "left": "，按目前的速度约 {{h}} 小时后用完",
+      "willRestart": "它一没有任务，SwarmAI 就会重启它。",
+      "spent": "SwarmAI 在过去一天里已经重启了它 {{count}} 次，{{time}} 起它一没有任务就会再重启它。"
+    },
     "ssh": {
       "none": "还没有。",
       "unreadable": "读不到 SSH 机器。",

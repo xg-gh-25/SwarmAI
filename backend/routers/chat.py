@@ -1065,8 +1065,22 @@ async def get_admission_state_endpoint():
         # registered input adapters), and the Bot hosting version it serves (core/bots/hosted)
         "bot_inputs": _bot_inputs(),
         "bots": _bots_hosting(),
+        # this daemon's process table (core/proc_table: processes, zombies, threads and the PID
+        # limits; None where there is no /proc): a Host marks a Hive heading for PID
+        # exhaustion degraded and places nothing new there (core/hive_pids)
+        "proc_table": await _proc_table(),
         **(await _ssh_machine_state()),
     }
+
+
+async def _proc_table():
+    """core/proc_table.current off the event loop, or None: on a Hive already out of PIDs a
+    new worker thread may not start, and the rest of the answer must still go out."""
+    from core import proc_table
+    try:
+        return await asyncio.to_thread(proc_table.current)
+    except RuntimeError:                  # "can't start new thread"
+        return None
 
 
 def _bot_inputs() -> list:

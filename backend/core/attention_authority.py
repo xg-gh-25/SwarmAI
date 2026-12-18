@@ -2009,10 +2009,11 @@ _LOGIN_REFUSED = re.compile(r"permission denied|publickey|certificate", re.IGNOR
 
 def _ssh_swarm_fix(machine_id: str, reason: str) -> bool:
     """Whether what blocks an SSH machine is Swarm's to fix on it: a full disk, a crash
-    loop, an old version, or a Hive that stopped answering unless the person stopped it.
+    loop, an old version, a process table heading for PID exhaustion (core/hive_idle restarts
+    it), or a Hive that stopped answering unless the person stopped it.
     A certificate, a sign-in or a machine that cannot be reached is the person's."""
     from core.carriers import ssh
-    if reason in (ssh.DISK_FULL, ssh.CRASH_LOOP, ssh.OUT_OF_DATE):
+    if reason in (ssh.DISK_FULL, ssh.CRASH_LOOP, ssh.OUT_OF_DATE, ssh.PID_EXHAUSTION):
         return True
     if reason == ssh.UNREACHABLE and ssh.no_answer(machine_id) == ssh.HIVE_SILENT:
         from hive import ssh_provisioner as sp

@@ -1709,6 +1709,18 @@
         "elastic": "keeps Elastic Workers on standby and repairs it once when it fails"
       }
     },
+    "pids": {
+      "label": "Processes",
+      "line": "{{processes}} processes · {{zombies}} zombies · {{used}} of {{limit}} PIDs in use",
+      "lineNoLimit": "{{processes}} processes · {{zombies}} zombies · {{used}} PIDs in use (limit unknown)",
+      "degraded": "running out of PIDs",
+      "zombiesGrowing": "Heading for PID exhaustion: its zombie processes keep growing ({{zombies}} now{{rate}}), so it takes no new task.",
+      "runningOut": "Heading for PID exhaustion: {{used}} of {{limit}} PIDs in use{{left}}, so it takes no new task.",
+      "rate": ", +{{n}} an hour",
+      "left": ", gone in about {{h}} h at this rate",
+      "willRestart": "SwarmAI restarts it as soon as it holds no task.",
+      "spent": "SwarmAI restarted it {{count}} times in the last day and restarts it again from {{time}}, once it holds no task."
+    },
     "ssh": {
       "none": "None yet.",
       "unreadable": "The SSH machines could not be read.",
