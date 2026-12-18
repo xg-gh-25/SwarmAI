@@ -30,26 +30,64 @@ pytestmark = pytest.mark.skipif(os.name == "nt", reason="process groups: POSIX")
 
 _LINUX = sys.platform.startswith("linux")
 
+# Waits until a child of the caller has ended without reaping it. ``os.waitid`` with WNOWAIT
+# does that on Linux; macOS has no waitid, so there the child's own state is read until ``ps``
+# shows it as a zombie. A string, so a test's forked helper process can use it too.
+_UNTIL_ZOMBIE = """
+import os, subprocess, time
+def until_zombie(pid):
+    if hasattr(os, "waitid"):
+        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        return
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        got = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+        if got.stdout.strip().startswith("Z"):
+            return
+        time.sleep(0.02)
+    raise RuntimeError(f"process {pid} did not become a zombie")
+"""
+_ns: dict = {}
+exec(_UNTIL_ZOMBIE, _ns)
+_until_zombie = _ns["until_zombie"]
+
 
 @pytest.fixture
 def zombie_group():
     """A process group whose only member has ended and is not reaped: this test process is
     its parent and waits for its exit without reaping it (WNOWAIT)."""
     proc = subprocess.Popen(["true"], start_new_session=True)
-    os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
+    _until_zombie(proc.pid)
     yield proc
     proc.wait(timeout=10)
+
+
+@pytest.fixture
+def probe_finds(zombie_group, monkeypatch):
+    """The zombie group as Linux's ``killpg(pgid, 0)`` sees it: found. macOS answers EPERM for
+    a group whose only members are zombies, so ``group_alive`` returns there before it lists
+    anything; the tests of what the listing decides make the probe find the group on every
+    platform. Every other call goes to the real ``os.killpg``."""
+    real = os.killpg
+
+    def killpg(pgid, sig):
+        if pgid == zombie_group.pid and sig == 0:
+            return None
+        return real(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    return zombie_group
 
 
 @pytest.fixture
 def live_group_with_zombie():
     """A process group with a running leader and a zombie: the leader forks a child that
     exits and is never waited for, then sleeps."""
-    code = ("import os, time\n"
+    code = (_UNTIL_ZOMBIE + "import time\n"
             "pid = os.fork()\n"
             "if pid == 0:\n"
             "    os._exit(0)\n"
-            "os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)\n"
+            "until_zombie(pid)\n"
             "print(pid, flush=True)\n"
             "time.sleep(60)\n")
     proc = subprocess.Popen([sys.executable, "-c", code], start_new_session=True,
@@ -61,7 +99,11 @@ def live_group_with_zombie():
 
 
 def test_a_group_of_only_zombies_is_not_alive(zombie_group):
-    os.killpg(zombie_group.pid, 0)               # the old probe still finds the group
+    if _LINUX:
+        os.killpg(zombie_group.pid, 0)           # the bare probe still finds the group
+    else:
+        with pytest.raises(PermissionError):     # macOS: EPERM for a group of only zombies
+            os.killpg(zombie_group.pid, 0)
     assert list(process_group._member_states(zombie_group.pid).values()) == ["Z"]
     assert group_alive(zombie_group.pid) is False
 
@@ -86,7 +128,8 @@ def test_the_ps_listing_sees_zombies_and_running_members(zombie_group, live_grou
     assert group_alive(proc.pid) is True
 
 
-def test_when_members_cannot_be_listed_the_probe_answers(zombie_group, monkeypatch):
+def test_when_members_cannot_be_listed_the_probe_answers(probe_finds, monkeypatch):
+    zombie_group = probe_finds
     for listing in (None, {}):                   # not listable; listed, none of them seen
         monkeypatch.setattr(process_group, "_member_states", lambda _pgid, got=listing: got)
         assert group_alive(zombie_group.pid) is True, listing
@@ -112,7 +155,8 @@ def test_hidepid_or_a_foreign_proc_means_the_members_are_not_listed(zombie_group
         assert group_alive(zombie_group.pid) is True
 
 
-def test_a_failing_ps_means_the_members_are_not_listed(zombie_group, monkeypatch):
+def test_a_failing_ps_means_the_members_are_not_listed(probe_finds, monkeypatch):
+    zombie_group = probe_finds
     def missing(*_a, **_k):
         raise FileNotFoundError("ps")
 
@@ -148,9 +192,10 @@ def test_group_alive_reaps_and_signals_nothing(zombie_group):
     finally:
         kill_group(running, grace=0)
     assert group_alive(zombie_group.pid) is False
-    still = os.waitid(os.P_PID, zombie_group.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
-    assert still is not None and still.si_pid == zombie_group.pid   # not reaped
-    assert still.si_code == os.CLD_EXITED and still.si_status == 0  # and never signalled
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(zombie_group.pid)],
+                           capture_output=True, text=True).stdout.strip()
+    assert state.startswith("Z"), state                              # not reaped
+    assert zombie_group.wait(timeout=10) == 0                        # and never signalled
 
 
 @pytest.mark.skipif(not _LINUX, reason="/proc task states: Linux")
@@ -176,7 +221,8 @@ def test_a_process_whose_main_thread_exited_while_a_thread_runs_is_running():
     assert process_group._threads_state("0") == "?"     # threads not listable: it may run
 
 
-def test_false_only_when_two_listings_show_the_same_zombies(zombie_group, monkeypatch):
+def test_false_only_when_two_listings_show_the_same_zombies(probe_finds, monkeypatch):
+    zombie_group = probe_finds
     p = zombie_group.pid
 
     def listings(*seq):
@@ -195,13 +241,12 @@ def test_false_only_when_two_listings_show_the_same_zombies(zombie_group, monkey
 
 def test_a_group_gone_between_the_listings_is_not_alive(zombie_group, monkeypatch):
     probes = []
-    real = os.killpg
 
     def killpg(pgid, sig):
         probes.append(sig)
         if len(probes) > 1:
             raise ProcessLookupError(pgid)
-        return real(pgid, sig)
+        return None                               # the first probe finds the group
 
     monkeypatch.setattr(os, "killpg", killpg)
     seq = iter([{zombie_group.pid: "Z"}, {}])            # reaped: the second listing is empty
