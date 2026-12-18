@@ -1681,3 +1681,10 @@ def test_the_ssh_hive_image_carries_the_aws_cli():
     from hive.ssh_image import DOCKERFILE
     install = DOCKERFILE.split("RUN dnf install", 1)[1].split("&&", 1)[0]
     assert "awscli-2" in install.split()
+
+
+def test_the_ssh_hive_image_installs_node_22():
+    # an aligned MCP server that needs Node 22 failed to connect on Node 20 (V1)
+    from hive.ssh_image import DOCKERFILE
+    install = DOCKERFILE.split("RUN dnf install", 1)[1].split("&&", 1)[0].split()
+    assert "nodejs22" in install and "nodejs20" not in install
