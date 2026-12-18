@@ -524,13 +524,18 @@ class LandedByHandBody(ActorBody):
     # every person-only file the run returned, named as reviewed (``<url>::<path>`` like
     # ``dropped``; checked by core/hive_return.verify_hand_landing; bounded as ReturnBody's)
     reviewed: list[str] = Field(default_factory=list, max_length=20000)
+    # a run that delivered its change as patch files in its Outputs, applied here by hand:
+    # those returned files, in the order applied (``<url>::<path>`` when several
+    # repositories were declared; checked by core/swarm_out_settle._outputs_states)
+    patches: list[str] = Field(default_factory=list, max_length=1000)
 
 
 @router.post("/runs/{dispatch_id}/landed-by-hand")
 async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody, request: Request) -> dict[str, Any]:
     """The dispatching agent landed the run's commits by hand (return-land answered a
     conflict, or the commits came back in an earlier round whose result never offered
-    them: ``round``) and names the commits: git here checks them before anything is
+    them: ``round``, or the run delivered its change as patch files this host applied:
+    ``patches``) and names the commits: git here checks them before anything is
     written (core/swarm_out_settle.set_landed_by_hand), then the run settles accepted,
     kept as one entry of its decision record. The agent's only (the CLI's
     ``landed-by-hand``); the person's own is manual-landed (the run card's "Landed by hand"
@@ -541,11 +546,13 @@ async def run_landed_by_hand(dispatch_id: str, body: LandedByHandBody, request: 
     if not actor.agent:
         raise HTTPException(status_code=403, detail="you say the commits were landed by hand with the "
                                                     "run's Landed by hand button")
-    if any(len(c) > 80 for c in body.commits) or any(len(p) > 500 for p in [*body.dropped, *body.reviewed]):
+    if any(len(c) > 80 for c in body.commits) or any(len(p) > 500 for p in [*body.dropped, *body.reviewed,
+                                                                          *body.patches]):
         raise HTTPException(status_code=400, detail="a commit id or a path is too long")
     await _allowed(actor, "landed_by_hand", dispatch_id)
     return await _settle(swarm_out_settle.set_landed_by_hand, dispatch_id, list(body.commits),
-                         list(body.dropped), actor.why, actor.session, body.round, list(body.reviewed))
+                         list(body.dropped), actor.why, actor.session, body.round, list(body.reviewed),
+                         list(body.patches))
 
 
 class RerunBody(ActorBody):

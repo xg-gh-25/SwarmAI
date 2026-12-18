@@ -625,3 +625,211 @@ def test_run_branch_refs_follow_the_worktree_git_runs_in(env):
                                    command=f"git branch -f run/{mine} HEAD"))), mine
     assert _denied(g(_call("Bash", cwd=str(env["main"]),
                            command=f"git branch -f run/{OTHER} HEAD")))
+
+
+# ── a run undoes its own change in its main checkout ─────────────────────────
+# A copy that reached the main checkout anyway (a Bash form the gate cannot resolve, such
+# as `cd $C && cp ...`) blocked the landing's fast-forward, and every way to undo it was
+# denied. A path-limited git discard of plain files now passes this gate; the discard rule
+# and the git shim still judge it (another session's files refused, the rest saved first).
+
+def _stray(env):
+    """The run's own stray change in the main checkout: a.py modified, new.py untracked."""
+    (env["main"] / "a.py").write_text("a = 2\n")
+    (env["main"] / "new.py").write_text("n = 1\n")
+    (env["main"] / "pkg").mkdir()
+    (env["main"] / "pkg" / "m.py").write_text("m = 1\n")
+
+
+@pytest.mark.parametrize("cmd", [
+    "git -C {main} restore -- a.py",
+    "git -C {main} restore --staged --worktree -- a.py",
+    "git -C {main} restore -SW a.py",
+    "git -C {main} restore --source=HEAD -- a.py",
+    "cd {main} && git restore -q -- a.py",
+    "git -C {main} checkout -- a.py",
+    "git -C {main} checkout HEAD -- a.py",
+    "git -C {main} clean -f -- new.py",
+    "git -C {main} clean -f new.py pkg/m.py",
+    "cd {main}/pkg && git clean -fq -- m.py",
+])
+def test_an_owner_undoes_a_main_checkout_change_with_a_path_limited_discard(env, cmd):
+    from core import security_hooks as sh
+    _stray(env)
+    c = cmd.format(main=env["main"])
+    assert wg.judge(_call("Bash", cwd=str(env["wt"]), command=c), env["own"]) is None, c
+    # still a discard the discard rule and the git shim judge (saved first, or refused
+    # over another live session's uncommitted files): nothing about them changed
+    assert sh._discards_work(c), c
+
+
+@pytest.mark.parametrize("cmd", [
+    "git -C {main} restore",                              # no path
+    "git -C {main} restore .",                            # the whole tree
+    "git -C {main} restore -- .",
+    "git -C {main} restore -- pkg",                       # a directory
+    "git -C {main} restore -- '*.py'",                    # a glob
+    "git -C {main} restore -- :/a.py",                    # pathspec magic
+    "git -C {main} restore --source=HEAD~1 -- a.py",      # another source writes content
+    "git -C {main} restore -s HEAD -- a.py",
+    "git -C {main} restore -p -- a.py",
+    "git -C {main} restore -- ../outside.py",             # outside the main checkout
+    "git -C {main} restore -- .git/config",
+    "git -C {main} checkout a.py",                        # no --: may be a branch
+    "git -C {main} checkout main -- a.py",
+    "git -C {main} checkout HEAD~1 -- a.py",
+    "git -C {main} checkout -b x",
+    "git -C {main} checkout .",
+    "git -C {main} clean -- new.py",                      # no -f
+    "git -C {main} clean -ff -- new.py",                  # also nested repositories
+    "git -C {main} clean -f -f -- new.py",
+    "git -C {main} clean -fd -- pkg",
+    "git -C {main} clean -fx -- new.py",
+    "git -C {main} clean -f",
+    "git -C {main} reset -- a.py",                        # not a discard the shim saves
+    "git -C {main} reset --hard",
+    "git -C {main} add a.py",
+    "git -C {main} commit -am x",
+    "git -C {main} stash",
+    "git -C {main} restore -- a.py && git -C {main} add a.py",
+])
+def test_a_wider_discard_or_another_write_in_main_stays_denied(env, cmd):
+    _stray(env)
+    c = cmd.format(main=env["main"])
+    assert _denied(wg.judge(_call("Bash", cwd=str(env["wt"]), command=c), env["own"])), c
+
+
+@pytest.mark.parametrize("cmd", [
+    "rm {main}/new.py", "cp {wt}/a.py {main}/a.py", "git -C {main} show HEAD:a.py > {main}/a.py",
+])
+def test_a_plain_write_or_delete_in_main_stays_denied(env, cmd):
+    _stray(env)
+    c = cmd.format(main=env["main"], wt=env["wt"])
+    assert _denied(wg.judge(_call("Bash", cwd=str(env["wt"]), command=c), env["own"])), c
+    assert _denied(wg.judge(_call("Write", file_path=str(env["main"] / "new.py")), env["own"]))
+
+
+def test_another_sessions_run_main_checkout_is_not_opened_by_the_undo(env):
+    """The exception is the owning session's: a session that owns no run keeps rule 4,
+    and in a run's worktree the undo form is no write to the main checkout at all."""
+    _stray(env)
+    c = f"git -C {env['other']} restore -- a.py"
+    assert _denied(wg.judge(_call("Bash", cwd=str(env["main"]), command=c), None, no_run=True))
+
+
+def test_the_deny_of_an_uncommitted_main_file_names_its_undo(env):
+    _stray(env)
+    untracked = _why(wg.judge(_call("Bash", cwd=str(env["wt"]),
+                                    command=f"rm {env['main']}/new.py"), env["own"]))
+    assert f"git -C {env['main']} clean -f -- new.py" in untracked, untracked
+    tracked = _why(wg.judge(_call("Write", file_path=str(env["main"] / "a.py")), env["own"]))
+    assert f"git -C {env['main']} restore --staged --worktree -- a.py" in tracked, tracked
+    assert "never delete or restore" not in tracked and "re-apply that change" in tracked
+    # the named undo is one this gate lets through
+    for why, rel in ((untracked, "new.py"), (tracked, "a.py")):
+        undo = why.split("`")[1]
+        assert wg.judge(_call("Bash", cwd=str(env["wt"]), command=undo), env["own"]) is None, undo
+    assert "restore --staged --worktree -- <path>" in wg.V1_MAIN_EDIT_REMEDY
+    assert "clean -f -- <path>" in wg.V1_MAIN_EDIT_REMEDY
+
+
+def test_the_named_undo_clears_the_main_checkout_and_the_landing_check_passes(env):
+    """End to end, with real git: the run's change copied into the main checkout makes the
+    landing's dry-run fast-forward refuse, naming each file with its undo; running those
+    undo commands (allowed by this gate) clears the way."""
+    from core.run_protocol import landing
+    wt, main = env["wt"], env["main"]
+    (wt / "a.py").write_text("a = 3\n")
+    (wt / "new.py").write_text("n = 3\n")
+    _g(wt, "add", "-A")
+    tree = _g(wt, "write-tree")
+    base = _g(main, "rev-parse", "HEAD")
+    (main / "a.py").write_text("a = 3\n")             # the stray copies
+    (main / "new.py").write_text("n = 3\n")
+    with pytest.raises(landing.LandingError) as exc:
+        landing._prepare_commit(str(main), base, tree, "m", author="T <t@e.com>")
+    msg = str(exc.value)
+    undos = [part.split("`")[0] for part in msg.split(": `")[1:]]
+    assert len(undos) == 2 and any("clean -f -- new.py" in u for u in undos) \
+        and any("restore --staged --worktree -- a.py" in u for u in undos), msg
+    for undo in undos:
+        assert wg.judge(_call("Bash", cwd=str(wt), command=undo), env["own"]) is None, undo
+        subprocess.run(undo, shell=True, check=True, capture_output=True)
+    assert _g(main, "status", "--porcelain") == ""
+    assert len(landing._prepare_commit(str(main), base, tree, "m", author="T <t@e.com>")) == 40
+
+
+def _odd_name(raw: bytes) -> str:
+    """A file name that is not UTF-8, or a skip where the file system takes only UTF-8
+    names (APFS on macOS refuses them with EILSEQ)."""
+    import tempfile
+    name = os.fsdecode(raw)
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            Path(d, name).write_text("x\n")
+        except OSError:
+            pytest.skip("this file system takes only UTF-8 file names")
+    return name
+
+
+def test_a_file_in_the_way_whose_name_is_not_utf8_is_counted_not_printed(env):
+    """The refusal's text is printed as UTF-8: a name that is not UTF-8 is counted, never
+    written into it, and the refusal still stands."""
+    from core.run_protocol import landing
+    wt, main = env["wt"], env["main"]
+    odd = _odd_name(b"odd-\xfe.py")
+    (wt / odd).write_text("o = 1\n")
+    (wt / "a.py").write_text("a = 4\n")
+    _g(wt, "add", "-A")
+    tree = _g(wt, "write-tree")
+    base = _g(main, "rev-parse", "HEAD")
+    (main / odd).write_text("o = 2\n")
+    (main / "a.py").write_text("a = 5\n")
+    with pytest.raises(landing.LandingError) as exc:
+        landing._prepare_commit(str(main), base, tree, "m", author="T <t@e.com>")
+    msg = str(exc.value)
+    msg.encode("utf-8")                                   # printable as UTF-8
+    assert "restore --staged --worktree -- a.py" in msg and "1 more whose names are not UTF-8" in msg, msg
+
+
+def test_a_refusal_with_only_non_utf8_names_still_names_the_undo_form(env):
+    from core.run_protocol import landing
+    wt, main = env["wt"], env["main"]
+    odd = _odd_name(b"only-\xfd.py")
+    (wt / odd).write_text("o = 1\n")
+    _g(wt, "add", "-A")
+    tree = _g(wt, "write-tree")
+    base = _g(main, "rev-parse", "HEAD")
+    (main / odd).write_text("o = 2\n")
+    with pytest.raises(landing.LandingError) as exc:
+        landing._prepare_commit(str(main), base, tree, "m", author="T <t@e.com>")
+    msg = str(exc.value)
+    msg.encode("utf-8")
+    assert "1 whose names are not UTF-8" in msg and "clean -f -- <path>" in msg \
+        and "the command named" not in msg, msg
+
+
+def test_an_unrelated_non_utf8_file_neither_hides_the_undo_nor_is_undone(env):
+    """A non-UTF-8 untracked file in the main checkout that the landing does not touch:
+    the refusal still names the undo of the stray copies, the undo leaves that file alone,
+    and the landing then passes with it present."""
+    from core.run_protocol import landing
+    wt, main = env["wt"], env["main"]
+    odd = _odd_name(b"odd-\xff.txt")
+    (wt / "a.py").write_text("a = 6\n")
+    (wt / "new.py").write_text("n = 6\n")
+    _g(wt, "add", "-A")
+    tree = _g(wt, "write-tree")
+    base = _g(main, "rev-parse", "HEAD")
+    (main / odd).write_bytes(b"x\n")
+    (main / "a.py").write_text("a = 6\n")
+    (main / "new.py").write_text("n = 6\n")
+    with pytest.raises(landing.LandingError) as exc:
+        landing._prepare_commit(str(main), base, tree, "m", author="T <t@e.com>")
+    msg = str(exc.value)
+    undos = [part.split("`")[0] for part in msg.split(": `")[1:]]
+    assert len(undos) == 2 and "not UTF-8" not in msg, msg
+    for undo in undos:
+        subprocess.run(undo, shell=True, check=True, capture_output=True)
+    assert (main / odd).exists() and _g(main, "status", "--porcelain").startswith("?? ")
+    assert len(landing._prepare_commit(str(main), base, tree, "m", author="T <t@e.com>")) == 40

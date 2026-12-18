@@ -9,7 +9,13 @@ zero cost while no run worktree exists. Judgments:
 1. this session owns one or more isolated runs (``run_worktree.own_isolated_runs``) →
    DENY writes to the main checkout of any of them (file tools, Bash writes
    ``file_change_classifier`` can parse, git index/ref-changing subcommands there),
-   naming the worktree path to use instead (the newest such run's);
+   naming the worktree path to use instead (the newest such run's). One exception: a
+   path-limited git discard of plain files there (``_main_undo``), the way a run undoes a
+   change that reached its main checkout anyway (a copy through a Bash form this gate
+   cannot resolve), which would otherwise stop its landing's fast-forward for good. It is
+   a discard the discard rule and the git shim judge (security_hooks, core/exec_guard):
+   refused over another live session's uncommitted files, everything else saved under
+   ``refs/swarm-preserved/`` first, so nothing of anyone's work is lost to it;
 2. same session → DENY writes into the worktree of a run it does not own (or a
    deregistered one). A write into the worktree of any run it owns is allowed, from
    wherever the call runs: the runs are one session's, and a run whose tree changed
@@ -34,7 +40,8 @@ zero cost while no run worktree exists. Judgments:
 
 A file-write deny of rule 1 whose target is already an uncommitted change in the
 main checkout (an untracked leftover, a stray edit) adds a note: the worktree is made
-from HEAD and does not have that file (``_main_edit_note``).
+from HEAD and does not have that file, and the git discard that undoes it there
+(``_main_edit_note``).
 
 Also: a hardlinked regular file (st_nlink > 1) in the worktree is not writable (a
 directory's link count is its subdirectories, never a shared file); Read / Grep
@@ -284,7 +291,8 @@ def _main_edit_note(main: str, p: str) -> str:
     """The deny's extra line when *p* is already an uncommitted change in the main
     checkout *main* (untracked, modified, deleted, ...): the worktree is made from HEAD,
     so it does not have that version and "the same change in the worktree" cannot reach
-    it (``V1_MAIN_EDIT_REMEDY``). '' for a clean path, a directory, a path
+    it; the note names the git discard that undoes it there (``main_undo_command``,
+    ``V1_MAIN_EDIT_REMEDY`` with the path filled in). '' for a clean path, a directory, a path
     outside *main*, or when git cannot tell in time. The git call gets what is left of
     the gate's budget (``_TL.deadline``) minus ``_NOTE_MARGIN``, at most ``_NOTE_CAP``,
     and is skipped below 0.2s: a hint must never push the judgment past the budget,
@@ -307,16 +315,87 @@ def _main_edit_note(main: str, p: str) -> str:
         return ""
     if r.returncode != 0 or not r.stdout.strip("\0"):
         return ""
+    undo = main_undo_command(main, rel, untracked=r.stdout.startswith("??"))
     return (f"\n{p} is already an uncommitted change in the main checkout, so the worktree "
-            f"does not have it. {V1_MAIN_EDIT_REMEDY}")
+            f"does not have it. If this session wrote it, re-apply that change at the same "
+            f"relative path in the run's worktree, then undo it in the main checkout with "
+            f"`{undo}` ({_UNDO_GUARD}). If another session wrote it, leave it alone.")
 
+
+#: what guards the undo the remedy names (the discard rule and the git shim judge it)
+_UNDO_GUARD = ("SwarmAI saves it first and refuses when another session's uncommitted "
+               "work is there")
 
 # Pipeline v1 has no claim or repo-add command (repos are fixed at `create --repo`), so
 # every hint about a main-checkout edit points at this one executable remedy.
 V1_MAIN_EDIT_REMEDY = (
     "If this session wrote it, re-apply that change at the same relative path in the "
-    "run's worktree and tell the user the main-checkout copy is theirs to discard; never "
-    "delete or restore it yourself. If another session wrote it, leave it alone.")
+    "run's worktree, then undo it in the main checkout with `git -C <main checkout> "
+    "restore --staged --worktree -- <path>` (a tracked file) or `git -C <main checkout> "
+    f"clean -f -- <path>` (an untracked one): {_UNDO_GUARD}. If another session wrote it, "
+    "leave it alone.")
+
+
+def main_undo_command(main: str, rel: str, untracked: bool) -> str:
+    """The path-limited git discard (``_main_undo``) that undoes *rel*'s uncommitted change
+    in the main checkout *main*: ``clean -f`` for an untracked file, else ``restore
+    --staged --worktree`` (a new file in the index goes too)."""
+    import shlex
+    verb = "clean -f" if untracked else "restore --staged --worktree"
+    return f"git -C {shlex.quote(main)} {verb} -- {shlex.quote(rel)}"
+
+
+#: options of a path-limited discard that only put files back to HEAD (or the index)
+_UNDO_FLAGS = {
+    "restore": frozenset({"-W", "--worktree", "-S", "--staged", "-SW", "-WS", "-q", "--quiet",
+                          "--source=HEAD"}),
+    "checkout": frozenset({"-q", "--quiet"}),
+    "clean": frozenset({"-f", "--force", "-q", "--quiet", "-n", "--dry-run", "-fq", "-qf"}),
+}
+_CLEAN_FORCE = frozenset({"-f", "--force", "-fq", "-qf"})
+_PATHSPEC_MAGIC = ("*", "?", "[", "\\")
+
+
+def _main_undo(sub: str, args: "list[str]", d: str, main: str) -> bool:
+    """Whether ``git <sub> <args>`` run in *d* only undoes uncommitted changes of plain
+    files in the main checkout *main* (rule 1's exception): ``restore`` (worktree and/or
+    index, from HEAD or the index), ``checkout [HEAD] -- <paths>``, ``clean`` with one
+    ``-f`` (no ``-d``/``-x``/``-X``/``-i``), each naming at least one path, every one a
+    plain file path inside *main* (no pathspec magic, glob, ``.`` or directory). Any
+    other form (a whole tree, a branch switch, another source, ``reset``) is a write this
+    gate keeps denying. Pure parsing plus one stat per path."""
+    flags = _UNDO_FLAGS.get(sub)
+    if flags is None:
+        return False
+    before, paths, dashdash = list(args), [], False
+    if "--" in args:
+        i = args.index("--")
+        before, paths, dashdash = args[:i], args[i + 1:], True
+    opts = [a for a in before if a.startswith("-")]
+    pos = [a for a in before if not a.startswith("-")]
+    if any(o not in flags for o in opts):
+        return False
+    if sub == "restore" and "-s" in before:
+        return False
+    if sub == "checkout":
+        # without `--` a word may be a branch; before it only HEAD names the source
+        if not dashdash or pos not in ([], ["HEAD"]):
+            return False
+    else:
+        paths = pos + paths
+    if sub == "clean" and sum(o in _CLEAN_FORCE for o in opts) != 1:
+        return False          # git clean needs one -f; a second deletes nested repositories
+    if not paths:
+        return False
+    root = os.path.realpath(main)
+    for rel in paths:
+        if not rel or rel.startswith((":", "-")) or any(c in rel for c in _PATHSPEC_MAGIC):
+            return False
+        p = _real(rel, d)
+        if p == root or not _under(p, root) or os.path.isdir(p) \
+                or ".git" in os.path.relpath(p, root).split(os.sep):
+            return False
+    return True
 
 
 def v1_command(args: str) -> str:
@@ -477,6 +556,8 @@ def _git_verdict(g: dict, own: "_Own | list[_Own] | None") -> "dict | None":
             return _deny(f"git {sub} changes state shared by every worktree")
     if runs and sub in _GIT_WRITES_MAIN and hit_main is not None:
         r, m = hit_main
+        if _main_undo(sub, args, d, r.mains[m[0]]):
+            return None   # rule 1's exception: the discard rule and the git shim judge it
         return _deny(f"this session's run {r.id} works in its own worktree; run git "
                      f"{sub} in {r.wts[m[0]]}, not in the main checkout")
     return None

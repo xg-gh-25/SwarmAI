@@ -869,3 +869,286 @@ def test_a_person_only_file_in_an_earlier_rounds_bundle_is_refused(world, monkey
     r = _post(world, [sha], dropped=[CI])
     assert r.status_code == 400 and CI in r.json()["detail"], r.text
     _nothing_recorded()
+
+
+# ── a landing from the patch files the run returned ─────────────────────────
+# A Hive run whose landing could not make its commit handed its change back as patch
+# files in Outputs/<dispatch>/; no round brought commits. The host applied them (git am)
+# and names those commits and patch files: git here checks the commits against the change
+# the patches make on the run's start.
+
+def _place(w, folder: str, name: str, data: bytes) -> str:
+    """A returned file placed in the Brain as a pull places it: its bytes at *folder*/*name*
+    in the workspace, its record entry (with the sha256 checked at the pull) in the run's
+    manifest, and where it went in placed.json (core/hive_files)."""
+    ws, d = w["tmp"] / "ws", w["state"] / "records" / DID
+    (ws / folder).mkdir(parents=True, exist_ok=True)
+    (ws / folder / name).write_bytes(data)
+    d.mkdir(parents=True, exist_ok=True)
+    placed = json.loads((d / "placed.json").read_text()) if (d / "placed.json").exists() else {}
+    seq = len(placed) + 1
+    path = f"Outputs/{DID}/{name}"
+    with open(d / "manifest.jsonl", "a") as f:
+        f.write(json.dumps({"seq": seq, "kind": "file", "path": path,
+                            "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}) + "\n")
+    placed[str(seq)] = {"path": path, "listed": path, "local": f"{folder}/{name}", "error": None}
+    (d / "placed.json").write_text(json.dumps(placed))
+    return path
+
+
+def _outputs_run(w, monkeypatch, files: dict | None = None, extra: dict | None = None) -> dict:
+    """The run's change (base..tip of the lib fixture, or *files* on the base) exists here
+    only as format-patch files placed in the Brain; no ref, no bundle, no take-back.
+    *extra*: more changes the run returned as further patch files ({name: files})."""
+    from core import project_registry
+    lib, repo = w["lib"], w["lib"]["repo"]
+    tip = lib["tip"]
+    if files is not None:
+        git(repo, "checkout", "-q", "--detach", lib["base"])
+        tip = _commit(repo, files, "the run's change")
+        git(repo, "checkout", "-q", "main")
+    folder = f"Projects/Lib/deliverables/hive/2026-12-18-{DID}/Outputs/{DID}"
+    made = w["tmp"] / "made"
+    git(repo, "format-patch", "-q", "-o", str(made), f"{lib['base']}..{tip}")
+    patches = [_place(w, folder, p.name, p.read_bytes()) for p in sorted(made.glob("*.patch"))]
+    assert patches
+    for name, more in (extra or {}).items():
+        git(repo, "checkout", "-q", "--detach", lib["base"])
+        other = _commit(repo, more, name)
+        git(repo, "checkout", "-q", "main")
+        data = subprocess.run(["git", "format-patch", "--stdout", f"{other}^..{other}"], cwd=str(repo),
+                              check=True, capture_output=True).stdout
+        _place(w, folder, name, data)
+    git(repo, "update-ref", "-d", lib["ref"])                       # nothing came back as commits
+    (w["state"] / "returns" / DID / f"{lib['key']}.json").unlink()
+    w["row"]["result"]["work"]["repos"] = [{"dir": DIR, "url": URL, "commits_total": 0, "head": None}]
+    w["row"]["repos"][0]["sha"] = lib["base"]                       # where the run started
+    monkeypatch.setattr(project_registry, "get_swarmws", lambda: str(w["tmp"] / "ws"))
+    monkeypatch.setattr(hive_return, "_checkout", lambda brain, url: repo)
+    return {"tip": tip, "patches": patches, "ws": w["tmp"] / "ws", "folder": folder}
+
+
+def test_a_landing_from_the_runs_returned_patches_is_recorded_and_the_run_settles(world, monkeypatch):
+    run = _outputs_run(world, monkeypatch)
+    d = _derived(world)
+    assert (d["stage"], d["why"], d["code"]) == ("stopped", "nothing_to_land", "none")
+    # without naming the patches: refused, and the refusal names them
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    r = _post(world, [sha])
+    assert r.status_code == 400 and "--patch" in r.json()["detail"] \
+        and run["patches"][0] in r.json()["detail"], r.text
+    _nothing_recorded()
+    r = _post(world, [sha[:12]], body={**AGENT, "why": "applied the run's patches with git am and landed them",
+                                       "patches": run["patches"]})
+    assert r.status_code == 200, r.text
+    rec = st.load(DID)
+    lib = world["lib"]
+    assert rec["manual_landed_by"] == "agent"
+    assert rec["manual_landed"]["repos"] == [{"url": URL, "key": lib["key"], "commits": [sha], "dropped": [],
+                                              "reviewed": [], "patches": run["patches"]}]
+    # the change the patches make, kept where the check read it: the run's own tree
+    ref = f"refs/hive/{DID}/{lib['key']}-outputs"
+    assert git(lib["repo"], "rev-parse", f"{ref}^{{tree}}") == git(lib["repo"], "rev-parse", f"{lib['tip']}^{{tree}}")
+    assert git(lib["repo"], "rev-parse", f"{ref}^") == lib["base"]
+    hand = [e for e in rc.entries(rec) if e.get("command") == "landed_by_hand"]
+    assert len(hand) == 1 and hand[0]["commits"] == [sha] and hand[0]["kind"] == "by_hand"
+    d = _derived(world)
+    assert (d["code"], d["verdict"], d["stage"]) == ("landed", "pass", "accepted")
+    assert d["settles"] and d["why_not"] == []
+    land = next(g for g in d["funnel"]["gates"] if g["key"] == "land")
+    assert (land["state"], land["ref"], land.get("hand")) == ("done", sha, True)
+
+
+def test_a_patch_is_named_by_its_place_here_too(world, monkeypatch):
+    run = _outputs_run(world, monkeypatch)
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    from core import hive_files
+    local = [x["local"] for x in hive_files.placed(DID)]
+    r = _post(world, [sha], body={**AGENT, "patches": local})
+    assert r.status_code == 200, r.text
+    assert st.load(DID)["manual_landed"]["repos"][0]["patches"] == run["patches"]
+
+
+def test_a_landing_from_patches_is_refused_when_git_does_not_accept_it(world, monkeypatch):
+    run = _outputs_run(world, monkeypatch)
+    repo, lib = world["lib"]["repo"], world["lib"]
+    body = {**AGENT, "patches": run["patches"]}
+    # a commit not on the branch
+    git(repo, "checkout", "-q", "-b", "side")
+    off = _commit(repo, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"}, "not on main")
+    git(repo, "checkout", "-q", "main")
+    r = _post(world, [off], body=body)
+    assert r.status_code == 400 and "not on main" in r.json()["detail"], r.text
+    # older than the run's start
+    r = _post(world, [lib["base"]], body=body)
+    assert r.status_code == 400 and "older than the run's base" in r.json()["detail"], r.text
+    # only part of the change landed
+    part = _hand_land(world, {"src/c.py": "c = 1\n"})
+    r = _post(world, [part], body=body)
+    assert r.status_code == 400 and "src/a.py" in r.json()["detail"], r.text
+    # a file the run never returned
+    full = _hand_land(world, {"src/a.py": HAND_A})
+    r = _post(world, [full], body={**AGENT, "patches": [f"Outputs/{DID}/nope.patch"]})
+    assert r.status_code == 400 and "not a file this run returned" in r.json()["detail"], r.text
+    # a returned file that does not apply to the run's start
+    bad = _place(world, run["folder"], "0009-bad.patch",
+                 b"--- a/src/zzz.py\n+++ b/src/zzz.py\n@@ -1 +1 @@\n-nothing\n+else\n")
+    r = _post(world, [full], body={**AGENT, "patches": [*run["patches"], bad]})
+    assert r.status_code == 400 and "0009-bad.patch does not apply" in r.json()["detail"], r.text
+    # --patch with --round: two sources
+    r = _post(world, [full], body={**body, "round": 1})
+    assert r.status_code == 400 and "two different sources" in r.json()["detail"], r.text
+    _nothing_recorded()
+    assert _derived(world)["stage"] == "stopped"
+
+
+def test_a_returned_patch_changed_here_is_refused(world, monkeypatch):
+    """What is checked is what the run sent: a placed patch whose bytes no longer match its
+    record entry's sha256 is refused, named or not."""
+    run = _outputs_run(world, monkeypatch)
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    f = run["ws"] / run["folder"] / Path(run["patches"][0]).name
+    f.write_bytes(f.read_bytes().replace(b"c = 1", b"c = 2"))
+    r = _post(world, [sha], body={**AGENT, "patches": run["patches"]})
+    assert r.status_code == 400 and "changed here since it came back" in r.json()["detail"], r.text
+    _nothing_recorded()
+
+
+def test_every_returned_patch_file_must_be_named(world, monkeypatch):
+    """The run's change is every patch file it returned, never the agent's pick: naming
+    only some is refused (so a person-only change in another cannot land unreviewed), and
+    once all are named their person-only files must be named reviewed, landed or dropped."""
+    run = _outputs_run(world, monkeypatch, extra={"0002-ci.patch": {CI: "on: push\n"}})
+    _place(world, run["folder"], "notes.md", b"# what the run did\n")      # a document, no patch
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
+    r = _post(world, [sha], body={**AGENT, "patches": run["patches"]})
+    assert r.status_code == 400 and "0002-ci.patch" in r.json()["detail"] \
+        and "not named" in r.json()["detail"] and "notes.md" not in r.json()["detail"], r.text
+    _nothing_recorded()
+    both = [*run["patches"], f"Outputs/{DID}/0002-ci.patch"]
+    r = _post(world, [sha], body={**AGENT, "patches": both})
+    assert r.status_code == 400 and CI in r.json()["detail"], r.text           # not named reviewed
+    _nothing_recorded()
+    r = _post(world, [sha], body={**AGENT, "patches": both, "reviewed": [CI]})
+    assert r.status_code == 200, r.text
+
+
+def test_a_person_only_file_left_out_of_the_landing_is_still_named_reviewed(world, monkeypatch):
+    run = _outputs_run(world, monkeypatch, extra={"0002-ci.diff": {CI: "on: push\n"}})
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    both = [*run["patches"], f"Outputs/{DID}/0002-ci.diff"]
+    r = _post(world, [sha], body={**AGENT, "patches": both}, dropped=[CI])
+    assert r.status_code == 400 and CI in r.json()["detail"], r.text
+    _nothing_recorded()
+    r = _post(world, [sha], body={**AGENT, "patches": both, "reviewed": [CI], "dropped": [CI]})
+    assert r.status_code == 200, r.text
+    assert st.load(DID)["manual_landed"]["repos"][0]["dropped"] == [CI]
+
+
+def test_a_mnemonic_prefix_patch_is_read_as_git_am_reads_it(world, monkeypatch):
+    """A returned diff written with diff.mnemonicPrefix (i/ and w/) is applied as git am
+    applies it: its person-only file is in the check."""
+    run = _outputs_run(world, monkeypatch)
+    ci = (f"diff --git i/{CI} w/{CI}\nnew file mode 100644\nindex 0000000..1111111\n"
+          f"--- /dev/null\n+++ w/{CI}\n@@ -0,0 +1 @@\n+on: push\n").encode()
+    name = _place(world, run["folder"], "0002-ci.diff", ci)
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
+    r = _post(world, [sha], body={**AGENT, "patches": [*run["patches"], name]})
+    assert r.status_code == 400 and CI in r.json()["detail"], r.text
+    r = _post(world, [sha], body={**AGENT, "patches": [*run["patches"], name], "reviewed": [CI]})
+    assert r.status_code == 200, r.text
+
+
+def test_a_returned_patch_renaming_a_person_only_file_away_needs_it_reviewed(world, monkeypatch):
+    """A rename takes a person-only file away: both its sides are in the run's change, so
+    the old path must be named reviewed like any person-only file the run touches."""
+    repo, lib = world["lib"]["repo"], world["lib"]
+    git(repo, "checkout", "-q", "--detach", lib["base"])
+    ci_base = _commit(repo, {CI: "on: push\n"}, "ci on the base")
+    world["lib"]["base"] = ci_base                      # the run started where CI exists
+    git(repo, "checkout", "-q", "--detach", ci_base)
+    git(repo, "mv", CI, "old-ci.yml")
+    git(repo, "commit", "-q", "-m", "rename ci away")
+    renamed = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    world["lib"]["tip"] = renamed
+    run = _outputs_run(world, monkeypatch)
+    sha = _hand_land(world, {"old-ci.yml": "on: push\n"})
+    r = _post(world, [sha], body={**AGENT, "patches": run["patches"]}, dropped=[CI])
+    assert r.status_code == 400 and CI in r.json()["detail"], r.text
+    _nothing_recorded()
+
+
+def test_a_returned_mbox_with_a_corrupt_patch_refuses_rather_than_passes(world, monkeypatch):
+    """A returned patch git cannot apply whole (a good person-only patch, then a corrupt
+    one: git am would still commit the first) refuses the record: it is part of the run's
+    change, and the check fails closed."""
+    run = _outputs_run(world, monkeypatch)
+    repo = world["lib"]["repo"]
+    git(repo, "checkout", "-q", "--detach", world["lib"]["base"])
+    ci = _commit(repo, {CI: "on: push\n"}, "ci")
+    git(repo, "checkout", "-q", "main")
+    good = subprocess.run(["git", "format-patch", "--stdout", f"{ci}^..{ci}"], cwd=str(repo), check=True,
+                          capture_output=True).stdout
+    _place(world, run["folder"], "0002-two.mbox",
+           good + b"From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\n"
+                  b"Subject: [PATCH 2/2] broken\n\n---\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-z\n")
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
+    r = _post(world, [sha], body={**AGENT, "patches": [*run["patches"], f"Outputs/{DID}/0002-two.mbox"],
+                                  "reviewed": [CI]})
+    assert r.status_code == 400 and "0002-two.mbox does not apply" in r.json()["detail"], r.text
+    _nothing_recorded()
+
+
+def test_a_named_commit_may_not_carry_a_person_only_file_the_patches_do_not_change(world, monkeypatch):
+    """A patch applied another way than git reads it (patch -p0 of a prefix-less diff) can
+    land a person-only path the patches, read by git, do not change: the commits named for
+    the run's patches change no person-only path beyond theirs."""
+    run = _outputs_run(world, monkeypatch)
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n", CI: "on: push\n"})
+    r = _post(world, [sha], body={**AGENT, "patches": run["patches"]})
+    assert r.status_code == 400 and CI in r.json()["detail"] and "do not change" in r.json()["detail"], r.text
+    _nothing_recorded()
+
+
+def test_the_hint_names_the_url_form_for_several_repositories(world, monkeypatch):
+    run = _outputs_run(world, monkeypatch)
+    one = st._patches_hint(DID, world["row"])
+    assert run["patches"][0] in one and "<url>::<path>" not in one
+    two = {**world["row"], "repos": [*world["row"]["repos"], {"url": URL2, "ref": "main", "dir": DIR2}]}
+    assert "<url>::<path>" in st._patches_hint(DID, two)
+
+
+def test_patches_are_refused_on_a_run_whose_result_brought_commits(world):
+    sha = _hand_land(world, {"src/a.py": HAND_A, "src/c.py": "c = 1\n"})
+    r = _post(world, [sha], body={**AGENT, "patches": [f"Outputs/{DID}/0001-x.patch"]})
+    assert r.status_code == 400 and "commits of its own" in r.json()["detail"], r.text
+    _nothing_recorded()
+
+
+def test_a_person_only_file_in_the_returned_patches_must_be_named_reviewed(world, monkeypatch):
+    run = _outputs_run(world, monkeypatch, files={"src/c.py": "c = 1\n", CI: "on: push\n"})
+    sha = _hand_land(world, {"src/c.py": "c = 1\n", CI: "on: push\n"})
+    r = _post(world, [sha], body={**AGENT, "patches": run["patches"]})
+    assert r.status_code == 400 and CI in r.json()["detail"], r.text
+    _nothing_recorded()
+    r = _post(world, [sha], body={**AGENT, "patches": run["patches"], "reviewed": [CI]})
+    assert r.status_code == 200, r.text
+    assert st.load(DID)["manual_landed"]["repos"][0]["reviewed"] == [CI]
+
+
+def test_the_cli_and_the_skill_name_landed_by_hand_from_patches(monkeypatch):
+    from scripts import swarm_out as cli
+    sent = []
+    monkeypatch.setattr(cli, "_call", lambda method, path, body=None, **k: sent.append((path, body)) or 0)
+    assert cli.main(["landed-by-hand", DID, "--commit", "abcdef1", "--patch", f"Outputs/{DID}/0001-a.patch",
+                     "--patch", f"Outputs/{DID}/0002-b.patch", "--why", "applied them"]) == 0
+    path, body = sent[-1]
+    assert path == f"/runs/{DID}/landed-by-hand"
+    assert body["patches"] == [f"Outputs/{DID}/0001-a.patch", f"Outputs/{DID}/0002-b.patch"]
+    assert body["commits"] == ["abcdef1"] and "round" not in body
+    text = (Path(__file__).resolve().parents[1] / "skills" / "s_swarm-out" / "SKILL.md").read_text()
+    assert "--patch <returned file>" in text and "landed-by-hand --patch" in text
+    i = text.index("handed its change back as")
+    para = text[i:i + 1400]
+    assert "git am" in para and "--patch <path>" in para and "settles as accepted" in para

@@ -57,6 +57,7 @@ came, its placement decides), any other one unless the file came back after it.
 - ``destination(workspace, row)``           — host: (Brain dir, the run's folder under it)
 - ``place_pending(row, record_dir)``        — host: place every kept entry not placed yet
 - ``placed(dispatch_id)``                   — host: where each one went, or why not
+- ``returned(dispatch_id)``                 — host: the placed ones with their record's sha256
 - ``note_not_sealed(record_dir)`` / ``not_sealed(dispatch_id)`` — host: why a listed file
   never came
 """
@@ -584,6 +585,22 @@ def placed(dispatch_id: str) -> list[dict]:
         return list(_load(hive_records.local_dir(dispatch_id)).values())
     except ValueError:
         return []
+
+
+def returned(dispatch_id: str) -> list[dict]:
+    """``[{path, local, sha256}]`` of the run's returned files that are placed here: the path
+    each came back as, its workspace-relative place, and the sha256 its record entry carried
+    (checked when it was pulled; ``None`` when the manifest no longer has it), so a caller
+    can tell whether the copy here is still the bytes the run returned."""
+    from core import hive_records
+    try:
+        d = hive_records.local_dir(dispatch_id)
+    except ValueError:
+        return []
+    sha = {str(e["seq"]): e.get("sha256") for e in hive_records._read_manifest(d)
+           if e.get("kind") == "file"}
+    return [{"path": v.get("path"), "local": v["local"], "sha256": sha.get(seq)}
+            for seq, v in sorted(_load(d).items()) if v.get("local")]
 
 
 def _valid_not_sealed(items: Any) -> list[dict]:

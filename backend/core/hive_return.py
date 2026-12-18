@@ -118,6 +118,13 @@ itself and names the commits; git here checks they are on the prepared branch, a
 base, and carry the run's change to the returned files (core/swarm_out_settle.set_landed_by_hand
 records it). A run that returned person-only paths it records only when ``reviewed`` names
 exactly those (every one the run returned, dropped or not), as the agent's ``land`` does.
+
+``outputs_tip(repo, start, patches, local_ref)``: a run that delivered its change as patch
+files in its Outputs (no commits came back) has no tip to check a hand landing against;
+this builds one: the patch files applied in order to the run's start in a temporary index
+(``git apply --cached``: no working tree, no hook, no filter), committed with the start as
+its parent and kept at *local_ref*. ``verify_hand_landing`` then reads it like a prepared
+state's tip (core/swarm_out_settle.set_landed_by_hand with ``patches``).
 """
 from __future__ import annotations
 
@@ -166,8 +173,9 @@ def _key(key: str) -> str:
     return key
 
 
-def _git(cwd: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+def _git(cwd: Path, *args: str, check: bool = False,
+         env: Optional[dict] = None) -> subprocess.CompletedProcess:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **(env or {})}
     try:
         p = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
                            cwd=str(cwd), env=env, capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
@@ -1230,6 +1238,39 @@ def run_start(repo: Path, declared_sha: Any, tip: str, branch: str) -> Optional[
     p = _git(repo, "merge-base", tip, branch)
     base = p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else ""
     return base if _SHA_RE.fullmatch(base) else None
+
+
+#: who the commit ``outputs_tip`` makes is by (it is never landed: only read by the check)
+_OUTPUTS_IDENT = {"GIT_AUTHOR_NAME": "SwarmAI", "GIT_AUTHOR_EMAIL": "swarm@swarmai.dev",
+                  "GIT_COMMITTER_NAME": "SwarmAI", "GIT_COMMITTER_EMAIL": "swarm@swarmai.dev"}
+
+
+def outputs_tip(repo: Path, start: str, patches: list[Path], local_ref: str) -> str:
+    """The run's change as its returned patch files make it (module docstring): *patches*
+    applied in order to *start* in a temporary index of *repo*, committed with *start* as
+    its parent and kept at *local_ref*; returns that commit. Only git objects are written
+    (no working tree, no hook, no filter). Raises ReturnError naming a patch that does not
+    apply, or when together they change nothing. Blocking."""
+    import tempfile
+    if not _SHA_RE.fullmatch(start or ""):
+        raise ReturnError("the run's start is not a full commit id")
+    with tempfile.TemporaryDirectory(prefix="swarm-outputs-") as tmp:
+        idx = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        if _git(repo, "read-tree", start, env=idx).returncode != 0:
+            raise ReturnError(f"the run's start {start[:12]} is not in {repo}")
+        for patch in patches:
+            p = _git(repo, *_SAFE, "apply", "--cached", "--whitespace=nowarn", "--", str(patch), env=idx)
+            if p.returncode != 0:
+                why = p.stderr.decode("utf-8", "replace").strip().splitlines()
+                raise ReturnError(f"{patch.name} does not apply to the run's start {start[:12]}"
+                                  + (f": {why[0][:200]}" if why else ""))
+        tree = _git(repo, "write-tree", check=True, env=idx).stdout.decode().strip()
+    if tree == _out(repo, "rev-parse", f"{start}^{{tree}}"):
+        raise ReturnError("the patches change nothing on the run's start")
+    tip = _git(repo, "commit-tree", tree, "-p", start, "-m", "the run's change as its returned patches make it",
+               check=True, env=_OUTPUTS_IDENT).stdout.decode().strip()
+    _out(repo, "update-ref", local_ref, tip)
+    return tip
 
 
 #: git settings for every command that could check files out or run something: no

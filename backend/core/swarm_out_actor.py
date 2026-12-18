@@ -31,7 +31,8 @@ agent the routes refuse what is the person's to decide:
   core/swarm_out_settle.set_landed_by_hand), only where the run offers landing and never
   over a check that errored (``land_blocker``), as for ``return_land``; or on a stopped
   run whose current result brought no commits back (``nothing_back``), checked against
-  the newest bundle its rounds left on this host, and still never over an errored check of
+  the newest bundle its rounds left on this host, or against the patch files it returned
+  in its Outputs when the agent applied those (``patches``), and still never over an errored check of
   the run's current result (a re-run starts from those commits and brings them back with
   checks of their own);
 - re-sending with a correction more than ``MAX_AGENT_RERUNS`` times (``reserve_rerun``
@@ -228,7 +229,8 @@ def nothing_back(row: Optional[dict[str, Any]]) -> bool:
     """The run delivers commits and its current result brought none back (``/runs``:
     stage ``stopped``, its settle's code ``none``, not settled; core/swarm_out_settle
     ``nothing_to_land`` or another stop): ``landed_by_hand`` is offered on it, checked
-    against the bundles its earlier rounds left here (``land_blocker`` still applies)."""
+    against the bundles its earlier rounds left here, or the patch files it returned
+    (``land_blocker`` still applies)."""
     if not isinstance(row, dict) or (row.get("project_agent") or {}).get("returns") != "commits":
         return False
     settle = row.get("settle") if isinstance(row.get("settle"), dict) else {}

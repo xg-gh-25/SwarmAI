@@ -38,7 +38,7 @@ Commands (they call the local daemon; Hive addresses and credentials stay inside
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out accept <dispatch_id> --ended-at <result ended_at> --why "<one sentence>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-prepare <dispatch_id> --url <repository url> --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out return-land <dispatch_id> --key <key> --tip <sha> --summary-file <file> [--reviewed <path> ...] --why "<w>"
-"$SWARM_BACKEND_BIN" py -m scripts.swarm_out landed-by-hand <dispatch_id> --commit <sha> [--commit <sha> ...] [--dropped <path> ...] [--reviewed <path> ...] [--round <n>] --why "<w>"
+"$SWARM_BACKEND_BIN" py -m scripts.swarm_out landed-by-hand <dispatch_id> --commit <sha> [--commit <sha> ...] [--dropped <path> ...] [--reviewed <path> ...] [--round <n> | --patch <returned file> ...] --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out rerun <dispatch_id> --text-file <correction> --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out stop|discard <dispatch_id> --why "<w>"
 "$SWARM_BACKEND_BIN" py -m scripts.swarm_out ask-person <dispatch_id> --decide "<what the person decides>" --judgment "<yours>" --why "<why you cannot decide>"
@@ -412,7 +412,7 @@ numbered text options ("reply with a number"). Only this question.
    | `stopped` · `idle` or `not_held`, result fetched | Check it, below |
    | `stopped` · result `ended` `daemon_stopped` | The Hive's daemon stopped (killed, restarted) while the turn ran; its commits up to then came back. Run `diagnose`, then decide whether to `rerun` |
    | `stopped` · `not_started` | The Hive never started the task: `discard` it saying so, and dispatch it again |
-   | stage `stopped` · why `nothing_to_land` | A task that delivers commits came back with none: there is nothing to accept (no `accept` in its `actions`, `settle.why_not` says `nothing_back`). `read` what it reported. Its work is not lost when an earlier round sealed commits on this machine: `rerun` it with a correction (the next round starts from the newest commits its rounds left here), or, when you already landed those commits by hand, record it with `landed-by-hand` (below). Otherwise `discard` it, saying why |
+   | stage `stopped` · why `nothing_to_land` | A task that delivers commits came back with none: there is nothing to accept (no `accept` in its `actions`, `settle.why_not` says `nothing_back`). `read` what it reported. Its work is not lost when an earlier round sealed commits on this machine: `rerun` it with a correction (the next round starts from the newest commits its rounds left here), or, when you already landed those commits by hand, record it with `landed-by-hand` (below). When it delivered its change as patch files in its Outputs instead (they are placed in the Brain), apply them in a session worktree, test and land them, then record it with `landed-by-hand --patch` (below): the run is judged, never discarded. Otherwise `discard` it, saying why |
    | `stopped` · `hive_stopped` / `hive_gone` | `start-hive` a stopped Hive and end the turn; a Hive that is gone: dispatch the task again to another one |
    | `unknown` · `hive_updating` | The Hive is updating: nothing to do yet |
    | `unknown` · `no_session_id` | The Hive has not named the session yet: nothing to do yet; the daemon asks the Hive, and the run then follows its session or reads `not_started` |
@@ -532,6 +532,21 @@ numbered text options ("reply with a number"). Only this question.
      rounds left on this machine into `refs/hive/...` and checks your commits against it
      (`--round <n>` names an earlier round when you landed that one's change), and the run
      settles as accepted.
+     A run that brought no commits back in any round because it handed its change back as
+     patch files in its `Outputs/<dispatch_id>/` (a Hive run whose landing could not make its
+     commit): the files come back and are placed in the Brain like any returned file
+     (`deliverables/hive/<date>-<dispatch_id>/`). Apply them in a session worktree
+     (`git am <file> ...`), run the tests the change touches, commit, `session_worktree land`,
+     then record it the same way, naming every patch file it returned (`*.patch`, `*.diff`,
+     `*.mbox`), in the order you applied them (`--patch <path>`: the path it came back as,
+     `Outputs/<dispatch_id>/<file>`, or its place here; `<url>::<path>` when the run declared
+     several repositories). The run's change is all of them, never a pick: a part you did not
+     land goes in `--dropped`. The daemon checks each file is the bytes the run returned,
+     applies them to the run's start into `refs/hive/<dispatch_id>/<key>-outputs` and checks
+     your commits against that change as above (on the branch, after the start, every file
+     holding the whole change, each person-only file named `--reviewed`, and no person-only
+     file in your commits that the patches do not change); the run settles as accepted.
+     `--patch` is refused with `--round`, and on a run whose result brought commits of its own.
      When `return-prepare` answers `status: taken_back`, the commit the run started from was
      rewritten on this machine after the dispatch (`base_rewritten` says how: with a change
      of content, so no commit of the branch makes the same change, or the commits do not

@@ -28,7 +28,8 @@ that holds what was decided, by the person or by the agent that dispatched the r
 ``derive(row, kept)`` gives the run's ``stage`` (running, needs_answer, awaiting,
 stopped, accepted, closed: with ``why`` discarded / reverted / expired / hive_gone; a task
 that delivers commits whose result brought none back is ``stopped`` / ``nothing_to_land``,
-never awaiting: nothing can be accepted, it is re-run or discarded) and
+never awaiting: nothing can be accepted, it is re-run, discarded, or recorded landed by
+hand from an earlier round's bundle or from the patch files it returned) and
 the ``actions`` the person can take in it
 (at most one primary; "open session" while it can open; "discard" last), and whether it
 settles:
@@ -255,7 +256,8 @@ def set_manual_landed(dispatch_id: str) -> dict[str, Any]:
 
 def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str], why: str,
                        session: Optional[str], round: Optional[int] = None,
-                       reviewed: Optional[list[str]] = None) -> dict[str, Any]:
+                       reviewed: Optional[list[str]] = None,
+                       patches: Optional[list[str]] = None) -> dict[str, Any]:
     """The dispatching agent landed the run's commits by hand (``return-land`` answered a
     conflict, or its take-back is ``taken_back``: the base the Hive built on was rewritten
     here and the commits do not build on the branch): checked from git here before
@@ -280,7 +282,14 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
     (``hive_return.run_start``); each repository entry then names its ``round``. *round*
     is refused while the current result has commits of its own: those are what land. A
     record refused after that take leaves the run's ``refs/hive`` ref at the bundle's tip,
-    where a re-run starts from too (``import_newest``); nothing else is written. A run that
+    where a re-run starts from too (``import_newest``); nothing else is written. A run whose
+    rounds brought no commits back at all, because it delivered its change as patch files in
+    its Outputs that this host applied (``git am``), is checked against those: *patches* names
+    them (``_outputs_states``: each a file the run returned and that is placed here, given as
+    the path it came back as or its place here, ``<url>::<path>`` when the run declared
+    several repositories), applied in order to the run's start (``hive_return.outputs_tip``),
+    and each repository entry then lists its ``patches``; refused with *round*, and while the
+    current result has commits of its own. A run that
     returned person-only paths (core/hive_return ``PERSON_ONLY``: CI pipelines, git hooks and
     filters, coding-agent configuration) is recorded only when *reviewed* names exactly those
     files, every one the run returned whether ``dropped`` or not, as the agent's
@@ -326,11 +335,15 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
             raise SettleError(f"the commits of {name} were not prepared on this machine: "
                               f"`swarm_out return-prepare {dispatch_id} --url {name}` first")
         waiting.append(state)
-    if brought and round is not None:
+    patches = [str(x) for x in patches or [] if str(x or "").strip()]
+    if brought and (round is not None or patches):
         raise SettleError("the run's current result names commits of its own: land those (return-prepare, "
-                          "return-land), or record their hand landing without --round")
+                          "return-land), or record their hand landing without --round or --patch")
+    if patches and round is not None:
+        raise SettleError("--patch and --round name two different sources of the run's change: give one")
     if not brought:
-        waiting = _kept_round_states(dispatch_id, row, round)
+        waiting = (_outputs_states(dispatch_id, row, patches) if patches
+                   else _kept_round_states(dispatch_id, row, round))
     if not waiting:
         raise SettleError("every repository of this run is landed already")
     try:
@@ -338,9 +351,14 @@ def set_landed_by_hand(dispatch_id: str, commits: list[str], dropped: list[str],
     except hive_return.ReturnError as e:
         raise SettleError(str(e)) from None
     rounds = {x.get("key"): x["round"] for x in waiting if isinstance(x.get("round"), int)}
+    applied = {x.get("key"): x["patches"] for x in waiting if x.get("patches")}
+    if applied:
+        _person_only_beyond([x for x in waiting if x.get("key") in applied], landed)
     for x in landed:
         if x.get("key") in rounds:
             x["round"] = rounds[x["key"]]          # the round whose kept bundle it landed
+        if x.get("key") in applied:
+            x["patches"] = applied[x["key"]]       # the returned patch files it landed
     shas = [c for x in landed for c in x["commits"]]
     several = len(landed) > 1
     checked = [f"{x['url']}::{r}" if several else r for x in landed for r in x.get("reviewed") or []]
@@ -390,7 +408,151 @@ def _kept_round_states(dispatch_id: str, row: dict, round: Optional[int]) -> lis
                     "base": base, "tip": got["tip"], "round": got["round"]})
     if not out:
         which = f"round {round}" if round is not None else "any of its rounds"
-        raise SettleError(f"this run brought no commits back in {which}: there is nothing landed by hand to record")
+        raise SettleError(f"this run brought no commits back in {which}: there is nothing landed by hand to record"
+                          + ("" if round is not None else _patches_hint(dispatch_id, row)))
+    return out
+
+
+#: what a returned file must end with to be offered as a patch in a refusal's hint
+_PATCH_SUFFIXES = (".patch", ".diff", ".mbox")
+
+
+def _patches_hint(dispatch_id: str, row: Optional[dict] = None) -> str:
+    """The refusal's way on when the run returned patch files: name them with --patch."""
+    import shlex
+    from core import hive_files
+    names = sorted({str(x.get("path")) for x in hive_files.placed(dispatch_id)
+                    if x.get("local") and str(x.get("path") or "").endswith(_PATCH_SUFFIXES)})
+    if not names:
+        return ""
+    several = len([d for d in (row or {}).get("repos") or [] if isinstance(d, dict)]) > 1
+    return ("; if you landed the patch files it returned, name each with --patch in the order you "
+            "applied them" + (", as <url>::<path> (the run declared several repositories)" if several else "")
+            + "; it returned: " + " ".join(shlex.quote(n) for n in names[:10]))
+
+
+def _person_only_beyond(states: list[dict], landed: list[dict]) -> None:
+    """Raise SettleError when a commit named for a run's returned patches changes a
+    person-only path (core/hive_return ``person_only``) that the patches, applied to the
+    run's start (``base..tip``), do not: on this path the agent applied the files itself,
+    and a reading of them that differs from its own (``patch -p0`` lands a prefix-less
+    path where ``git apply`` strips its first part) must not put a person-only change on
+    the branch outside the check. Read-only."""
+    from core import hive_return
+    by_key = {x.get("key"): x for x in states}
+    for x in landed:
+        st = by_key.get(x.get("key"))
+        if st is None:
+            continue
+        repo = Path(st["repo"])
+        try:
+            theirs = set(hive_return.person_only(sorted(hive_return._changed(repo, st["base"], st["tip"]))))
+            for c in x.get("commits") or []:
+                parents = hive_return._out(repo, "rev-parse", f"{c}^@").split()
+                mine = set().union(*(hive_return._changed(repo, par, c) for par in parents))
+                extra = sorted(set(hive_return.person_only(sorted(mine))) - theirs)
+                if extra:
+                    raise SettleError(f"{c[:12]} changes person-only {', '.join(extra[:5])}, which the run's "
+                                      "patches do not change: land only the run's change in the commits you "
+                                      "name (a person-only file of yours is your own commit, not the run's)")
+        except hive_return.ReturnError as e:
+            raise SettleError(f"the commits named in {x.get('url')} could not be read: {e}") from None
+
+
+def _same_bytes(local: Path, sha256: Any) -> bool:
+    """Whether the file at *local* still holds the bytes the run returned (*sha256*, from
+    its record entry)."""
+    import hashlib
+    if not isinstance(sha256, str) or not sha256:
+        return False
+    h = hashlib.sha256()
+    with open(local, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest() == sha256
+
+
+def _outputs_states(dispatch_id: str, row: dict, patches: list[str]) -> list[dict]:
+    """The state ``verify_hand_landing`` reads for a run that delivered its change as patch
+    files (``set_landed_by_hand`` with *patches*): per declared repository named, its
+    Brain checkout and branch (core/hive_return ``_checkout``, ``_target_branch``), the
+    run's start (the row's ``sha``) as the base, and as the tip the start with the
+    patches applied in the order named (``hive_return.outputs_tip``, kept at
+    ``refs/hive/<dispatch>/<key>-outputs``). Each patch is a file the run returned and that
+    is placed here (core/hive_files.placed), named by the path it came back as or its place
+    here; ``<url>::<path>`` when the run declared several repositories. Every patch file
+    the run returned is read as the bytes it returned (the sha256 its record entry carried,
+    core/hive_files.returned): a copy changed here is refused, so what is checked is what
+    the run sent. The run's change is every patch file it returned (``*.patch``, ``*.diff``,
+    ``*.mbox``): each is named, or the record is refused, so the person-only files of all of
+    them are in the check, each named reviewed whether landed or dropped, as on the bundle
+    path (the returned set is the run's, never the agent's choice; one that does not apply
+    to the start refuses). What else the run returned is a document, not a change: copying
+    from one is no landing this checks, as on the bundle path. The commits named for them
+    may change no person-only path the patches do not (``_person_only_beyond``: a patch
+    applied another way, ``patch -p0`` say, lands what this reading of it did not see). A
+    refusal after a tip is built leaves its ``-outputs`` ref (read by nothing until a check
+    passes). Raises SettleError naming what does not hold."""
+    from core import hive_bundle, hive_files, hive_return
+    from core.project_registry import get_swarmws
+    declared = [d for d in row.get("repos") or [] if isinstance(d, dict) and isinstance(d.get("url"), str)]
+    if not declared:
+        raise SettleError("this run declared no repository to land its patches in")
+    agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else {}
+    if not isinstance(agent.get("brain"), str):
+        raise SettleError("the run names no Brain whose checkout its patches landed in")
+    ws = Path(get_swarmws()).resolve()
+    placed = [x for x in hive_files.returned(dispatch_id) if isinstance(x, dict) and x.get("local")]
+    per: dict[str, list[tuple[str, Path]]] = {}
+    named: set[str] = set()
+    for name in patches:
+        url, rel = (name.split("::", 1) if "::" in name else (None, name))
+        if url is None:
+            if len(declared) > 1:
+                raise SettleError(f"the run declared several repositories: name the patch as <url>::{rel}")
+            url = declared[0]["url"]
+        if not any(d["url"] == url for d in declared):
+            raise SettleError(f"the run declared no repository {url}")
+        hit = next((x for x in placed if rel in (x.get("path"), x.get("local"))
+                    or os.path.realpath(rel) == os.path.realpath(ws / str(x.get("local")))), None)
+        if hit is None:
+            raise SettleError(f"{rel} is not a file this run returned that is placed here"
+                              + _patches_hint(dispatch_id, row))
+        local = ws / str(hit["local"])
+        if local.is_symlink() or not local.is_file():
+            raise SettleError(f"{rel} is not a regular file here")
+        if not _same_bytes(local, hit.get("sha256")):
+            raise SettleError(f"{rel} changed here since it came back: its bytes are not the ones the run returned")
+        named.add(str(hit["local"]))
+        per.setdefault(url, []).append((str(hit.get("path") or rel), local))
+    left = sorted(str(x.get("path")) for x in placed
+                  if str(x["local"]) not in named and str(x.get("path") or "").endswith(_PATCH_SUFFIXES))
+    if left:
+        raise SettleError("the run's change is every patch file it returned, and these are not named: "
+                          + ", ".join(left[:10]) + (f" (+{len(left) - 10} more)" if len(left) > 10 else "")
+                          + ": name each with --patch in the order you applied them; a part you did not land "
+                          "goes in --dropped (a person-only file also in --reviewed)")
+    out = []
+    for d in declared:
+        if d["url"] not in per:
+            continue
+        name = d.get("name") or d["url"]
+        k = hive_bundle.key(str(d.get("dir") or d["url"]))
+        try:
+            repo = hive_return._checkout(agent["brain"], d["url"])
+            branch = hive_return._target_branch(repo, d.get("ref"))
+            start = str(d.get("sha") or "")
+            p = hive_return._git(repo, "rev-parse", "--verify", "--quiet", f"{start}^{{commit}}") if start else None
+            base = p.stdout.decode().strip() if p is not None and p.returncode == 0 else ""
+            if not base:
+                raise SettleError(f"where the run started in {name} ({start[:12] or 'not recorded'}) is not a "
+                                  "commit in this machine's checkout")
+            tip = hive_return.outputs_tip(repo, base, [x[1] for x in per[d["url"]]],
+                                          f"refs/hive/{dispatch_id}/{k}-outputs")
+        except hive_return.ReturnError as e:
+            raise SettleError(f"the patches of {name}: {e}") from None
+        out.append({"url": d["url"], "key": k, "repo": str(repo), "branch": branch, "base": base, "tip": tip,
+                    "patches": [x[0] for x in per[d["url"]]]})
     return out
 
 

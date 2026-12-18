@@ -15,6 +15,7 @@ import copy
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -25,6 +26,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from core.run_protocol import auth, checks, git_tree, tree
 from core.run_protocol.store import NEXT, AuditStore
+
+logger = logging.getLogger(__name__)
 
 
 class LandingError(RuntimeError):
@@ -426,9 +429,12 @@ def _row_author(row: Mapping[str, Any]) -> str:
 
 def _git(root: str, *args: str, env: Mapping[str, str] | None = None) -> str:
     try:
+        # surrogateescape: a file name that is not UTF-8 (git prints it raw on stderr when
+        # it refuses a checkout) must not turn the refusal into a decode error
         result = subprocess.run(["git", "-C", root, *args], check=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, timeout=120, env=dict(env) if env else None)
+                                text=True, errors="surrogateescape", timeout=120,
+                                env=dict(env) if env else None)
     except (OSError, subprocess.SubprocessError) as exc:
         raise LandingError(f"git {' '.join(args[:2])} failed: {exc}") from exc
     return result.stdout.strip()
@@ -470,8 +476,70 @@ def _prepare_commit(root: str, base: str, delivery_tree: str, message: str, *,
         _git(root, "read-tree", "-n", "-m", "-u", "HEAD", commit)
     except LandingError as exc:
         raise LandingError(f"the main checkout would refuse the fast-forward "
-                           f"(an uncommitted change is in the way): {exc}") from exc
+                           f"(an uncommitted change is in the way{_in_the_way(root, base, commit)}): "
+                           f"{exc}") from exc
     return commit
+
+
+#: paths named in a refused fast-forward's message (the rest are counted)
+_WAY_LISTED = 5
+
+
+def _in_the_way(root: str, base: str, commit: str) -> str:
+    """The uncommitted files of the main checkout *root* that the landing *base*..*commit*
+    also changes, each with the path-limited git discard that undoes it there
+    (core.worktree_write_gate ``main_undo_command``: a run may undo its own stray copy;
+    the discard rule and the git shim save it first and refuse over another session's
+    work), as text for the refusal; '' when git cannot tell. Read-only, and never raises:
+    it runs inside the refusal, which must stand whatever happens here."""
+    try:
+        return _way_text(root, base, commit)
+    except Exception as exc:  # a hint only: the refusal stands without it
+        logger.warning("landing: the files in the way of %s could not be listed: %s", root, exc)
+        return ""
+
+
+def _utf8(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _way_text(root: str, base: str, commit: str) -> str:
+    """``_in_the_way``'s text (it may raise; ``_in_the_way`` does not)."""
+    from core.worktree_write_gate import main_undo_command
+
+    def raw(*args: str) -> list[str]:
+        # not _git: it strips the output, and a status row starts with a space (" M a.py");
+        # bytes, so a file name that is not UTF-8 cannot raise
+        p = subprocess.run(["git", "-C", root, "-c", "core.fsmonitor=false", *args], capture_output=True,
+                           timeout=30, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+        if p.returncode != 0:
+            raise LandingError(f"git {args[0]} failed")
+        return p.stdout.decode("utf-8", "surrogateescape").split("\0")
+    changed = set(raw("diff", "--name-only", "-z", "--no-renames", base, commit))
+    rows = raw("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+    hits = [(r[3:], r.startswith("??")) for r in rows if len(r) > 3 and r[3:] in changed]
+    if not hits:
+        return ""
+    # a name that is not UTF-8 cannot be written into the refusal's text (it is printed as
+    # UTF-8), nor typed as a command: counted, and `git status` there shows it
+    odd = [h for h in hits if not _utf8(h[0])]
+    hits = [h for h in hits if _utf8(h[0])]
+    shown = "; ".join(f"{path}: `{main_undo_command(root, path, untracked)}`"
+                      for path, untracked in hits[:_WAY_LISTED])
+    more = f" (+{len(hits) - _WAY_LISTED} more)" if len(hits) > _WAY_LISTED else ""
+    if odd:
+        more += (f"{'; ' if shown else ''}{len(odd)} {'more ' if shown else ''}whose names are not "
+                 f"UTF-8 (`git -C {root} status` lists them)")
+    how = ("undo each with the command named" if shown else
+           "undo each with `git -C <main checkout> restore --staged --worktree -- <path>` (a tracked "
+           "file) or `clean -f -- <path>` (an untracked one)")
+    return (f": {shown}{more}. If this session wrote them, {how} (SwarmAI saves it first and "
+            "refuses when another session's uncommitted work is there) and land again; otherwise "
+            "ask whoever wrote them")
 
 
 def _ours(root: str, commit: str, base: str, delivery_tree: str, message: str,

@@ -6,7 +6,8 @@ interpreter script (``python x.py``, ``node``) can still write into the main che
 an isolated run's repo. Such an edit has no owner: landing treats it as another
 session's. After each Bash call this hook lists each of the run's main checkouts
 (``run_worktree.main_dirty``) and tells the agent which files changed since the last
-call, with the Pipeline v1 remedy (re-apply in the worktree; no claim command) — marked as not proven to be this session's
+call, with the Pipeline v1 remedy (re-apply in the worktree, then undo the main-checkout copy
+with a path-limited git discard; no claim command) — marked as not proven to be this session's
 (another session may write main at the same time). It never moves anything.
 
 State: ``<worktree ledger>/<run id>/main-dirty-seen.json`` = {main: {path: [status,
