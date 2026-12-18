@@ -522,7 +522,9 @@ numbered text options ("reply with a number"). Only this question.
      or whose lines main already had, you name with `--dropped <path>` (`<url>::<path>`
      when several repositories returned it). Name the commit after which a file holds the
      change (the last one, when it landed over several), never main's own commits. The run then settles as accepted, with your commits on its card;
-     never `discard` a run whose code is on main. A run whose current result brought no
+     never `discard` a run whose code is on main. A run you stopped after taking its work
+     over (stage `stopped`, its commits came back): `return-prepare` them, then
+     `landed-by-hand` checks your commits against that take-back the same way. A run whose current result brought no
      commits back (stage `stopped`, why `nothing_to_land`) whose earlier round sealed its
      commits here: `rerun` it (it starts from them), or land them yourself from that
      round's bundle (`return-prepare` cannot: the result names none; the bundle is kept with

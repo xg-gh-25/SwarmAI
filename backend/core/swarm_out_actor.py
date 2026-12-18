@@ -34,7 +34,9 @@ agent the routes refuse what is the person's to decide:
   the newest bundle its rounds left on this host, or against the patch files it returned
   in its Outputs when the agent applied those (``patches``), and still never over an errored check of
   the run's current result (a re-run starts from those commits and brings them back with
-  checks of their own);
+  checks of their own); or on a stopped run whose commits came back (``code_to_take``),
+  checked against the take-back ``return_prepare`` made of them (a stopped run offers no
+  accept, and discard refuses a run whose code is on main);
 - re-sending with a correction more than ``MAX_AGENT_RERUNS`` times (``reserve_rerun``
   counts it under the run's lock before it is sent): after that the agent takes the
   task over or discards it;
@@ -190,9 +192,12 @@ def row_blocker(a: Actor, command: str, row: Optional[dict[str, Any]],
         # taken first (``discard_blocker``), and a stopped run offers no accept, so taking
         # them into refs/hive (nothing lands) must not wait on an offer it never gets
         return None
-    if command == "landed_by_hand" and nothing_back(row):
+    if command == "landed_by_hand" and (nothing_back(row) or code_to_take(row)):
         # nothing came back to land this round: what an earlier round left here is checked
-        # by git instead (core/swarm_out_settle.set_landed_by_hand)
+        # by git instead (core/swarm_out_settle.set_landed_by_hand). A stopped run whose
+        # commits came back offers no accept either, and discard refuses a run whose code is
+        # on main: its hand landing is recorded on the take-back return-prepare makes, which
+        # set_landed_by_hand requires and checks with git
         return None
     key, variant = _NEEDS[command]
     listed = row.get("actions")

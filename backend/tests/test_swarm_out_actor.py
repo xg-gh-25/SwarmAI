@@ -550,3 +550,8 @@ def test_a_stopped_run_whose_commits_came_back_can_have_them_taken():
     assert act.row_blocker(a, "return_prepare", _offer("stop", "discard", stage="running",
                                                        settle={"why_not": ["code"]})) is not None
     assert act.row_blocker(a, "return_land", row) is not None
+    # once taken, a hand landing of them is recorded (set_landed_by_hand checks it with git):
+    # discard refuses a run whose code is on main, so without this the run has no way out
+    assert act.row_blocker(a, "landed_by_hand", row) is None
+    assert act.row_blocker(a, "landed_by_hand", _offer("stop", "discard", stage="running",
+                                                       settle={"why_not": ["code"]})) is not None
