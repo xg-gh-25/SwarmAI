@@ -35,6 +35,11 @@ def _archive(top: str, files: dict[str, bytes], extra: "list[tarfile.TarInfo] | 
     return buf.getvalue()
 
 
+#: a stand-in binary that runs on macOS, where ``_check_version`` executes it (it is
+#: skipped elsewhere) and must see the pinned version in its output
+FAKE_PEEKABOO = b"#!/bin/sh\necho 'Peekaboo 9.9.9'\n"
+
+
 def _pins(blob: bytes, top="peekaboo-macos-arm64"):
     pin = pk.Pin(id="peekaboo-test-darwin-arm64", version="9.9.9", url="https://example.invalid/p.tgz",
                  sha256=hashlib.sha256(blob).hexdigest(), size=len(blob), top=top)
@@ -50,13 +55,13 @@ def _fetch(blob: bytes, seen: list):
 
 def test_install_checks_the_sha256_extracts_the_top_folder_and_writes_ready_last(monkeypatch):
     monkeypatch.delenv(pk.PEEKABOO_ENV, raising=False)
-    blob = _archive("peekaboo-macos-arm64", {"peekaboo": b"#!bin", "libswiftCompatibilitySpan.dylib": b"dy",
+    blob = _archive("peekaboo-macos-arm64", {"peekaboo": FAKE_PEEKABOO, "libswiftCompatibilitySpan.dylib": b"dy",
                                               "LICENSE": b"MIT", "VERSION": b"9.9.9\n"})
     pins, pin = _pins(blob)
     seen: list = []
     binary = pk.ensure(pins=pins, download=_fetch(blob, seen))
     folder = pk.install_dir() / pin.id
-    assert binary == folder / "peekaboo" and binary.read_bytes() == b"#!bin"
+    assert binary == folder / "peekaboo" and binary.read_bytes() == FAKE_PEEKABOO
     assert (folder / "libswiftCompatibilitySpan.dylib").is_file()
     ready = json.loads((folder / "ready.json").read_text())
     assert ready["pin"] == pin.id and ready["sha256"] == pin.sha256
