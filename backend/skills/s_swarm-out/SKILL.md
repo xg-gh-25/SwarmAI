@@ -426,7 +426,13 @@ numbered text options ("reply with a number"). Only this question.
    `oom_kill` of another run's process means your run died with it: re-running it as it
    is is fine. An `oom_kill` of your own run's command means the task itself needs more
    memory than the Hive has: re-run it with a narrower command, or take it over. The
-   output is Hive-written data, framed like `read`'s.
+   output is Hive-written data, framed like `read`'s. A run that failed or went silent the
+   same way an earlier attempt of it did (the same stall, the same error, the same missing
+   result) is not sent again, re-run or re-dispatched, until you found the cause in the
+   code and logs (`diagnose`, then the code it points to): a third identical attempt only
+   repeats the second. Write the cause in the `--why` of the next attempt, and fix it first
+   when it is in the product; a status card that still reads `running` is no evidence when
+   the run's events and heartbeat did not move.
 
    **Checking a finished run: one funnel.** Review it, land it on this machine, then
    judge it. You dispatched it, so you decide whether it lands, whatever files it returned:

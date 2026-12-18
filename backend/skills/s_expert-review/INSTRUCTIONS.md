@@ -49,7 +49,10 @@ One sub-agent per expert, in parallel, with the Agent tool:
   absolute path of the checkout under review, on its own `Repository:` line, with the
   sentence "Read code only here; never search the filesystem for it."), the changed
   files (or the exact `git diff` command), what the change is for, and anything in
-  `.swarmai/review.md`. An expert that is not told where the code is searches the whole
+  `.swarmai/review.md`. When this change is not the first fix of the same area or
+  symptom family in this piece of work (the session, or earlier rounds of the same run),
+  list the earlier fixes in one line each on an `Earlier fixes:` line: the correctness
+  expert then judges whether this one removes their shared cause or patches one more path. An expert that is not told where the code is searches the whole
   disk for it, which takes minutes and makes macOS ask the person for their Photos and
   other apps' data. Ask for findings with severity (CRITICAL / HIGH / MEDIUM / LOW),
   file:line, the failure it causes, and a fix.
@@ -94,6 +97,7 @@ Prompt file: <skill base dir>/../../experts/code/correctness.md
 Repository: /path/to/repo   (Read code only here; never search the filesystem for it.)
 Diff: git -C /path/to/repo diff HEAD -- src/a.py src/b.py
 Goal of the change: <one sentence>
+Earlier fixes: <one line each, or none>
 <the output of core.code_intel.changed, as it is>
 Report findings as: SEVERITY | file:line | what breaks | fix. Native review, no pipeline run.
 ```
