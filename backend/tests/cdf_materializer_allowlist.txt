@@ -66,6 +66,7 @@ core/internal_provisioning.py:_read_record  # exempt: renames an unreadable prov
 core/internal_provisioning.py:_refresh_gate  # exempt: provisioning; replaces an unmodified gate copy in 3-gates/, its old files kept under .artifacts/ first
 core/internal_provisioning.py:_refresh_skill  # exempt: provisioning; replaces an unmodified skill copy in 4-capabilities/, the old copy moved under .artifacts/ first
 core/internal_provisioning.py:_write_record  # exempt: the provenance record .artifacts/internal-provisioning.json (atomic replace); not a governed file
+core/internal_toolkit_refresh.py:_record  # exempt: the applied-toolkit digest JSON in the app data dir (internal-toolkit-applied.json); not a governed file
 core/internal_provisioning.py:provision  # exempt: takes the Brain's provisioning lock file under .artifacts/ and runs _provision
 core/library_health.py:_archive_move  # exempt: moves raw logs (DailyActivity/JobResults, not governed corpus files) into Knowledge/Archives/
 core/library_health.py:write_report_atomic  # exempt: Knowledge/.library-health.json report
