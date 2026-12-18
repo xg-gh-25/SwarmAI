@@ -24,8 +24,9 @@ Single authority for all test infrastructure:
    cleared between tests via a single executescript() call.
 
 6. **Process leak guard** — a process a test started (grandchildren and orphans
-   included) that still runs after the test's teardown is killed and the test errors;
-   a pytest-timeout end kills them before its os._exit (tests/_process_leaks.py).
+   included) that still runs after the test's teardown is killed and the test errors
+   (one that detached into a session of its own only warns); a pytest-timeout end
+   kills them before its os._exit (tests/_process_leaks.py).
 """
 
 # ---------------------------------------------------------------------------
@@ -275,9 +276,11 @@ def pytest_sessionfinish(session, exitstatus):
 # Process leak guard — a test must not leave a process running after it ends
 # ---------------------------------------------------------------------------
 # A test's grandchild (sh -c ..., a git hook, an exec shim) re-parented to init kept
-# spinning for hours after pytest-timeout ended its test. Every pytest process marks its
-# environment for its descendants here; the plugin registered in pytest_configure kills
-# and fails a test that left any running (how, and what it cannot see:
+# spinning for hours after pytest-timeout ended its test. Here every pytest process marks
+# its environment for its descendants and wraps the spawn primitives; the plugin registered
+# in pytest_configure finds a test's processes by parent chain, process group (an xdist
+# worker leads its own) and that marker, kills what is left and fails the test, or warns
+# for a helper that detached into a session of its own (how, and what it cannot see:
 # tests/_process_leaks.py). The real os.kill: the kill guard above protects processes
 # re-parented under the xdist controller, and the plugin only signals its own.
 from tests import _process_leaks  # noqa: E402
