@@ -64,6 +64,7 @@ test_context_files_strip_test.py  # shipped context files pass the strip test; t
 test_lint_doc_frontmatter.py  # D3: --diff mode on throwaway git repos in tmp_path, no workspace (closing guards)
 test_precommit_bvt_manifest.py  # the manifest check itself: throwaway git repos in tmp_path, no workspace
 test_exec_shims_self_lookup.py  # the git/rm exec shims never take a link to a shim, or another install's shim, for the real command (that exec'd forever)
+test_capped.py  # the test wall-clock cap ends the whole process group at the cap and after the command, passes signals on, and never reads a failed start as a pass
 test_precommit_uv_lock.py  # the lock check itself: throwaway git repos with a dependency-free project, no network
 test_native_not_blocked.py  # K2: every registered hook has a usable-by-anyone class; native commit/test never denied (closing guards)
 test_lint_skills_scope.py  # L7: skill metadata lint covers exactly the shipped skills (closing guards)
