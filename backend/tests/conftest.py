@@ -22,6 +22,10 @@ Single authority for all test infrastructure:
 
 5. **DB isolation** — Temp SQLite DB created once per process, tables
    cleared between tests via a single executescript() call.
+
+6. **Process leak guard** — a process a test started (grandchildren and orphans
+   included) that still runs after the test's teardown is killed and the test errors;
+   a pytest-timeout end kills them before its os._exit (tests/_process_leaks.py).
 """
 
 # ---------------------------------------------------------------------------
@@ -267,6 +271,20 @@ def pytest_sessionfinish(session, exitstatus):
     _child_signals.report_unclaimed(session)
 
 
+# ---------------------------------------------------------------------------
+# Process leak guard — a test must not leave a process running after it ends
+# ---------------------------------------------------------------------------
+# A test's grandchild (sh -c ..., a git hook, an exec shim) re-parented to init kept
+# spinning for hours after pytest-timeout ended its test. Every pytest process marks its
+# environment for its descendants here; the plugin registered in pytest_configure kills
+# and fails a test that left any running (how, and what it cannot see:
+# tests/_process_leaks.py). The real os.kill: the kill guard above protects processes
+# re-parented under the xdist controller, and the plugin only signals its own.
+from tests import _process_leaks  # noqa: E402
+
+_process_leaks.install(kill=_REAL_OS_KILL)
+
+
 @pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node, error):
     """xdist controller: take a finished worker's unclaimed deaths, so this session's
@@ -359,6 +377,8 @@ def pytest_configure(config):
 
     # Plugins
     config.pluginmanager.register(MemoryWatchdogPlugin(), "memory_watchdog")
+    # blocked (returns None) under -p no:process_leak_guard
+    config.pluginmanager.register(_process_leaks.LeakGuard(), _process_leaks.PLUGIN_NAME)
 
     # Workers don't manage xdist — master already decided worker count
     if is_xdist_worker:

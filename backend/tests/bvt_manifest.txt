@@ -36,6 +36,7 @@ test_code_intel_filter_scope.py  # only a repo-local git filter program stops th
 test_context_brain_health.py
 test_context_templates.py
 test_core_dump_hygiene.py  # a test whose child dies of a core-dumping signal fails (the BVT used to pass while leaving a core file); git ignores core files, not backend/core/
+test_process_leak_guard.py  # a test that leaves a process running (a grandchild, an orphan, a pytest-timeout end) has it killed and errors; the BVT used to leave them spinning
 test_ddd_canonical_docs_single_source.py
 test_deliver_template_drift.py
 test_diff_parser.py
