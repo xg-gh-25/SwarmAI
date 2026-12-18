@@ -46,6 +46,16 @@ Why it is shaped this way:
   ``PRE_LIMIT_MARGIN_S`` before the platform's lifetime (``MAX_LIFETIME_S`` from the
   start), a busy backend is stopped, rescued and ``state.json`` becomes ``expired``; an
   idle one has nothing open and is left alone. While a rescue runs, /ping is busy.
+* **SIGTERM stops the backend** (``main``, ``_on_sigterm``): the image's PID 1 is the
+  package's reaping init (hive/init.py), which passes on a SIGTERM from outside the container
+  (the platform). Its backend is in a session of its own and would not get it, and this
+  process's default action would end it at once, so PID 1 would exit and the kernel kill the
+  backend unwarned. The handler first lets a rescue or a start that is running finish (at most
+  RESCUE_TIMEOUT_S; nothing is started or restarted after it), then stops the backend as
+  ``_stop`` does (its group gets SIGTERM, SIGKILL after STOP_WAIT_S), which is no crash, and
+  this process ends by SIGTERM. Such a stop seals nothing: no rescue runs and no
+  ``state.json`` is written for it (the platform stops a session the Host ended, an idle one,
+  or one past the pre-limit seal above).
 """
 from __future__ import annotations
 
@@ -386,6 +396,8 @@ def start(body: dict, platform_sid: str | None = None) -> dict:
             proc = STATE["proc"]
             return {"started": False, "why": "already started", "report": STATE["report"],
                     "backend_exit": proc.poll() if proc is not None else None}
+        if STATE["stopping"]:
+            return {"started": False, "why": "stopping"}
         STATE["starting"] = True
     _set_status("HealthyBusy")
     t0 = time.time()
@@ -627,7 +639,7 @@ def _crashed(code, restart: bool = True) -> bool:
         _reap(STATE["proc"])
         tail = _log_tail()[-LOG_TAIL_MAX:]
         got = rescue()
-        again = restart and STATE["restarts"] < MAX_RESTARTS
+        again = restart and STATE["restarts"] < MAX_RESTARTS and not STATE["stopping"]
         _write_state({"state": "crashed", "exit": code, "log_tail": tail, "at": int(time.time()),
                       "restarting": again, "rescue": got})
         if not again:
@@ -660,9 +672,13 @@ def _seal_at_limit() -> bool:
     again, a correction may still start a turn before the Host stops sending)."""
     if not busy():
         return False
-    STATE["expired"] = True
+    # with the stop request's own LOCK, as watch_once's crash path: a SIGTERM that came while
+    # busy() asked owns the end (nothing to seal here); otherwise its handler waits for the seal
     with LOCK:
+        if STATE["stopping"]:
+            return True
         STATE["rescuing"] = True
+    STATE["expired"] = True
     try:
         print("supervisor: the session nears its lifetime; sealing what is open", flush=True)
         _stop(STATE["proc"])
@@ -687,8 +703,12 @@ def watch_once() -> bool:
     past = t0 is not None and time.time() >= t0 + MAX_LIFETIME_S - PRE_LIMIT_MARGIN_S
     code = proc.poll()
     if code is not None:
-        if STATE["stopping"]:
-            return False
+        # with the stop request's own LOCK: either a SIGTERM's handler sees this rescue
+        # running and waits for it, or this look sees the stop and rescues nothing
+        with LOCK:
+            if STATE["stopping"]:
+                return False
+            STATE["rescuing"] = True
         return _crashed(code, restart=not past)
     if past:
         return not _seal_at_limit()
@@ -767,5 +787,33 @@ def serve(host: str = LISTEN_HOST, port: int = LISTEN_PORT) -> ThreadingHTTPServ
     return ThreadingHTTPServer((host, port), Handler)
 
 
+def _end_by(sig: int) -> None:
+    """End this process by *sig* with its default action, so the init above sees how it
+    ended (128 + sig); as a pid namespace's init the kernel drops that signal, so exit."""
+    signal.signal(sig, signal.SIG_DFL)
+    os.kill(os.getpid(), sig)
+    os._exit(128 + sig)
+
+
+def _on_sigterm(signum, _frame) -> None:
+    """A stop request (the platform, passed on by the init): let a running rescue or start
+    finish, stop the backend, then end."""
+    print("supervisor: SIGTERM; stopping the backend", flush=True)
+    try:
+        with LOCK:
+            STATE["stopping"] = True          # nothing is started or restarted from here on
+        deadline = time.time() + RESCUE_TIMEOUT_S
+        while (STATE["rescuing"] or STATE["starting"]) and time.time() < deadline:
+            time.sleep(0.2)
+        _stop(STATE["proc"])
+    finally:
+        _end_by(signum)
+
+
+def main(host: str = LISTEN_HOST, port: int = LISTEN_PORT) -> None:
+    signal.signal(signal.SIGTERM, _on_sigterm)
+    serve(host, port).serve_forever()
+
+
 if __name__ == "__main__":
-    serve().serve_forever()
+    main()

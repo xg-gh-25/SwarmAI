@@ -98,6 +98,7 @@ check "^hive/Caddyfile"                "Caddyfile (reverse proxy)"
 check "^hive/bin/task-tools$"          "task-tools (a task's tools)"
 check "^hive/replay-host.sh$"          "replay-host.sh (Feature Map replay host step)"
 check "^hive/install-backend.sh$"      "install-backend.sh (the locked backend install)"
+check "^hive/init.py$"                 "init.py (the images' PID 1, reaps orphans)"
 
 # ── Exclusion checks (should NOT be in package) ──────────
 

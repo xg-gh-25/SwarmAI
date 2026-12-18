@@ -50,7 +50,7 @@ BASE = ["VERSION", "BUILD.json", "backend/main.py", "backend/pyproject.toml", "b
         "backend/context/SOUL.md", "backend/hive/a.py", "backend/generated/apps_index.json",
         "desktop/dist/index.html",
         "desktop/dist/assets/a.js", "hive/swarmai-hive.sh", "hive/swarmai-hive.service",
-        "hive/Caddyfile", "hive/bin/task-tools", "hive/replay-host.sh", "hive/install-backend.sh",
+        "hive/Caddyfile", "hive/bin/task-tools", "hive/replay-host.sh", "hive/install-backend.sh", "hive/init.py",
         "hive/seed/config-hive.json",
         *[f"hive/seed/context/{n}.md" for n in ("SWARMAI", "IDENTITY", "SOUL", "AGENT", "SELF")]]
 

@@ -27,6 +27,7 @@ RUN useradd -m -s /bin/bash swarm \
 # Bind-mounted, not COPY'd: the package does not stay in a layer of its own.
 RUN --mount=type=bind,source=swarmai-hive.tar.gz,target=/tmp/hive.tar.gz \
     tar xzf /tmp/hive.tar.gz --strip-components=1 -C /opt/swarmai \
+    && test -s /opt/swarmai/hive/init.py \
     && bash /opt/swarmai/hive/ensure-node.sh \
     && chown -R swarm:swarm /opt/swarmai
 
@@ -80,4 +81,9 @@ RUN mkdir -p /tmp/launch-check/home \
 # session endpoint (the runtime's allowedPorts).
 EXPOSE 8080 8081
 
-CMD ["python3.12", "/opt/swarmai/hive/agentcore/supervisor.py"]
+# PID 1 is the package's reaping init (hive/init.py): a process whose parent exits (the agent
+# CLI's shells, git) is reparented to PID 1 and stays a zombie until PID 1 waits for it, which
+# the supervisor cannot do without taking the exit codes of its own helpers. It passes a
+# SIGTERM on to the supervisor, which stops the backend (supervisor.py main), and exits with
+# the supervisor's code.
+CMD ["python3.12", "-I", "/opt/swarmai/hive/init.py", "--", "python3.12", "/opt/swarmai/hive/agentcore/supervisor.py"]

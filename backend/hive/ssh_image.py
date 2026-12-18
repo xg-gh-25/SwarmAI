@@ -30,7 +30,8 @@ DOCKERFILE = r"""# The SSH-machine Hive image (design docs/design/2026-11-24-swa
 # - openssh-clients (git over SSH) and libxcrypt-compat (libcrypt.so.1, which tools mounted
 #   from the machine often need), iproute (ss);
 # - no supervisor and no exposed port: the container runs on the machine's network and the
-#   Hive binds 127.0.0.1, reached by the Host through its SSH tunnel (core/carriers/ssh_tunnel).
+#   Hive binds 127.0.0.1, reached by the Host through its SSH tunnel (core/carriers/ssh_tunnel);
+#   PID 1 is the package's reaping init (hive/init.py), as in the AgentCore image.
 #
 # - the official IAM Roles Anywhere credential helper (/opt/swarmai/bin/aws_signing_helper, root's):
 #   the Hive's AWS profile turns the machine's own certificate into its role's credentials
@@ -67,6 +68,7 @@ COPY swarmai-hive.tar.gz /tmp/hive.tar.gz
 RUN mkdir -p /opt/swarmai \
     && tar xzf /tmp/hive.tar.gz --strip-components=1 -C /opt/swarmai \
     && rm -f /tmp/hive.tar.gz \
+    && test -s /opt/swarmai/hive/init.py \
     && bash /opt/swarmai/hive/ensure-node.sh
 
 # What the product's own checks need on this machine (hive/replay-host.sh steps 5 and 6, as
@@ -88,5 +90,10 @@ USER ${HIVE_UID}:${HIVE_GID}
 # The environment file (hive/ssh_provisioner) sets SWARMAI_MODE=hive, SWARMAI_CARRIER=ssh,
 # SWARMAI_PORT, SWARM_DATA_DIR, the bridge identity, AWS_PROFILE (the machine's own identity,
 # through the helper above) and the Hive's credential.
-CMD ["sh", "-c", "exec /opt/swarmai/backend/.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port \"${SWARMAI_PORT:-18321}\" --log-level info"]
+# PID 1 is the package's reaping init (hive/init.py, root's like the rest of the package): a
+# process whose parent exits is reparented to PID 1 and stays a zombie until PID 1 waits for
+# it, which the backend never does for processes it did not start (a Hive collected thousands
+# a day). It passes docker stop's SIGTERM on to the backend and exits with the backend's code.
+# -I: no PYTHON* variable of the environment file and no script folder on its path.
+CMD ["python3.12", "-I", "/opt/swarmai/hive/init.py", "--", "sh", "-c", "exec /opt/swarmai/backend/.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port \"${SWARMAI_PORT:-18321}\" --log-level info"]
 """
