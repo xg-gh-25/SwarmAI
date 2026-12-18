@@ -15,7 +15,10 @@ aborted it. macOS states both figures itself:
 - ``kern.memorystatus_level``: the percent of memory available (what ``memory_pressure``
   prints as "System-wide memory free percentage"); available = total x that percent.
 - ``kern.memorystatus_vm_pressure_level``: 1 normal, 2 warn, 4 critical, the level jetsam
-  acts on when it kills processes. Memory is short at warn or worse.
+  acts on when it kills processes. Memory is short at critical, and at warn when the
+  available figure is under the caller's floor: a busy Mac sits at warn with many GB still
+  free (measured: warn at 37% of 36 GB free), and refusing every run there would stop normal
+  work for no danger, while a small machine at warn has little room left.
 When a sysctl cannot be read, the psutil figure and the floor decide, as on Linux.
 """
 from __future__ import annotations
@@ -30,6 +33,7 @@ except ImportError:  # pragma: no cover - psutil is a dev dependency
     psutil = None
 
 PRESSURE_WARN = 2
+PRESSURE_CRITICAL = 4
 
 # Fixed at import: the watchdog checks run while a test may still patch ``sys.platform``
 # (a simulated Windows or Linux), and a Mac must not then be judged by psutil's figure.
@@ -64,26 +68,33 @@ def _psutil_memory():
         return None
 
 
-def available_bytes() -> int:
+# The readers are bound as default arguments when the functions are defined, never looked
+# up at call time: the session's watchdog calls ``short`` while a test may still patch this
+# module (a test of this guard did, and the watchdog then read its fake pressure and ended
+# the whole run). A test passes its own readers instead.
+def available_bytes(sysctl=_sysctl_int, memory=_psutil_memory) -> int:
     """Bytes the system can still give a test run; 0 when it cannot be told."""
-    mem = _psutil_memory()
+    mem = memory()
     if mem is None:
         return 0
-    percent = _sysctl_int("kern.memorystatus_level")
+    percent = sysctl("kern.memorystatus_level")
     if percent is not None and 0 < percent <= 100:
         return int(mem.total * percent / 100)
     return int(mem.available)
 
 
-def short(floor: int) -> tuple[bool, str]:
+def short(floor: int, sysctl=_sysctl_int, memory=_psutil_memory) -> tuple[bool, str]:
     """(whether memory is short, what says so). On macOS the kernel's pressure level
     decides; elsewhere, or when it cannot be read, available bytes under *floor*."""
-    level = _sysctl_int("kern.memorystatus_vm_pressure_level")
+    level = sysctl("kern.memorystatus_vm_pressure_level")
+    avail = available_bytes(sysctl, memory)
     if level is not None:
-        if level >= PRESSURE_WARN:
-            return True, f"macOS memory pressure is {'critical' if level >= 4 else 'warn'}"
-        return False, "macOS memory pressure is normal"
-    avail = available_bytes()
+        if level >= PRESSURE_CRITICAL:
+            return True, "macOS memory pressure is critical"
+        if level >= PRESSURE_WARN and 0 < avail < floor:
+            return True, (f"macOS memory pressure is warn with {avail / 1024**3:.1f}GB available "
+                          f"(need >= {floor / 1024**3:.0f}GB)")
+        return False, f"macOS memory pressure is {'warn' if level >= PRESSURE_WARN else 'normal'}"
     if 0 < avail < floor:
         return True, f"{avail / 1024**3:.1f}GB available (need >= {floor / 1024**3:.0f}GB)"
     return False, f"{avail / 1024**3:.1f}GB available"
