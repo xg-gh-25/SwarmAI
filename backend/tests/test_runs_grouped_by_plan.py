@@ -377,3 +377,44 @@ def test_the_scope_all_cache_follows_a_lead_runs_plan(daemon, monkeypatch, tmp_p
     kids.write_text('{"children": []}')                               # the lead run rewrote its plan
     os.utime(kids, (time.time() + 5, time.time() + 5))
     assert sp.all_views("")[0]["title"] == '{"children": []}' and len(calls) == 2
+
+
+# ── after: a package that waits is written, not sent ────────────────────────
+
+def test_dispatch_many_sends_only_the_ready_packages_and_accept_names_the_next(daemon, capsys):
+    """an item whose `after` names a package not done stays in the plan unsent (its result says what it waits
+    for); once that upstream is accepted, the accept names it ready; a later wave whose upstream is done goes
+    out at once"""
+    d = daemon
+    rc, out, _ = _many(d, [_item("design", wp="W1"), _item("build", wp="W2", after=["W1"]),
+                           _item("docs", wp="W3")], "--title", "Ordered", capsys=capsys)
+    assert rc == 0, out
+    pid = out["plan"]
+    [batch] = [b for m, p, b in d["calls"] if p == "/dispatch/batch"]
+    assert [i["wp"] for i in batch["items"]] == ["W1", "W3"]              # W2 waits for W1
+    assert [s["wp"] for s in d["sent"]] == ["W1", "W3"]
+    w2 = out["results"][1]
+    assert (w2["wp"], w2["ok"], w2["sent"], w2["waits_for"]) == ("W2", True, False, ["W1"])
+    assert f"plan dispatch --plan {pid} W2" in w2["next"]
+    assert [c["wp"] for c in sp.load(pid)["packages"]] == ["W1", "W2", "W3"]   # the plan holds all three
+    # W1 accepted: the accept's hint names W2
+    w1 = out["results"][0]["dispatch_id"]
+    next(r for r in d["log"] if r["dispatch_id"] == w1)["stage"] = "accepted"
+    d["cli"]._say_ready(w1)
+    err = capsys.readouterr().err
+    assert f"plan {pid}: W2 ready now: `plan dispatch --plan {pid} W2`" in err
+    # the next wave of the plan, waiting on the done W1: sent at once
+    rc, out, _ = _many(d, [_item("follow-up", after=["W1"])], "--plan", pid, capsys=capsys)
+    assert rc == 0 and out["results"][0]["ok"] is True and out["results"][0].get("sent") is not False
+    assert d["sent"][-1]["wp"] == out["results"][0]["wp"]
+
+
+def test_dispatch_many_with_every_item_waiting_sends_no_batch(daemon, capsys):
+    """nothing ready: the plan is written and no batch is called"""
+    d = daemon
+    rc, out, _ = _many(d, [_item("a", wp="W1")], "--title", "Wave", capsys=capsys)
+    pid = out["plan"]
+    before = [p for m, p in _paths(d)].count("/dispatch/batch")
+    rc, out, _ = _many(d, [_item("b", after=["W1"])], "--plan", pid, capsys=capsys)   # W1 still running
+    assert rc == 0 and out["results"][0]["sent"] is False
+    assert [p for m, p in _paths(d)].count("/dispatch/batch") == before

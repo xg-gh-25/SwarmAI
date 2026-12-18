@@ -344,9 +344,13 @@ def _dispatch_many(args) -> int:
     until they are done), checked whole before anything happens (a bad item, or one whose
     ``spec`` is refused, refuses the whole file and names it by its ``index``), then the
     plan is written (a plan added to through the rewrite route: its packages as they are,
-    then the new ones) and every new package goes out in one ``POST /dispatch/batch``
+    then the new ones) and every new package the written plan shows ``ready`` (no
+    ``after``, or every package it names done) goes out in one ``POST /dispatch/batch``
     (core/dispatch_plan.send_specced: one deadline, one Brain package and bundle per
-    repository), each naming the plan and its ``wp``. A session that answers for a plan
+    repository), each naming the plan and its ``wp``. A package that waits for another
+    stays in the plan unsent (its result says ``sent: false`` and what it waits for);
+    ``plan dispatch`` sends it once its upstream is done (``accept`` names it then), or
+    before, when the agent chooses to. A session that answers for a plan
     names it (``--plan``) or says this is another piece of work (``--new``). A package is
     retried with ``plan dispatch --again``. Prints ``{"ok", "plan", "results": [{index,
     wp, title, ok, dispatch_id | detail}]}`` in the file's order, then the plan's text
@@ -410,16 +414,33 @@ def _dispatch_many(args) -> int:
     wrote = _json("POST", "/plans", {"title": title, "packages": checked, "session": session, **_adding(view)})
     if wrote.get("ok") is False:
         return _refused(f"the plan could not be written: {wrote.get('detail')}; nothing was sent")
-    pid = str((wrote.get("plan") or {}).get("plan") or "")
+    written = wrote.get("plan") or {}
+    pid = str(written.get("plan") or "")
+    # the written plan's own view decides what is ready (core/dispatch_plan.derive): a
+    # package whose `after` is not done waits in the plan, as `plan write` leaves it
+    state = {i["wp"]: i for i in written.get("packages") or [] if isinstance(i, dict) and i.get("wp")}
+    go = [k for k, c in enumerate(packages) if (state.get(c["wp"]) or {}).get("state", "ready") == "ready"]
+    held = [k for k in range(len(packages)) if k not in go]
     # said before the batch: a call cut off while it waits leaves the plan to continue
     # (`plan show`, `plan dispatch --plan`), never a reason to write it again
-    print(f"plan {pid} written; sending its {len(packages)} new package(s) in one batch "
-          f"(cut off before the result: `plan show --plan {pid}`, never dispatch-many again)",
+    print(f"plan {pid} written; sending its {len(go)} ready package(s) in one batch"
+          + (f", {len(held)} wait(s) for others" if held else "")
+          + f" (cut off before the result: `plan show --plan {pid}`, never dispatch-many again)",
           file=sys.stderr, flush=True)
-    got = dispatch_plan.send_specced(_json, packages, specced, session=session, link={"plan": pid},
-                                     timeout=DISPATCH_TIMEOUT_S)
-    results = [{"index": i, "title": c["title"], **{k: v for k, v in r.items() if k != "frozen"}}
-               for i, (c, r) in enumerate(zip(packages, got))]
+    got = dispatch_plan.send_specced(_json, [packages[k] for k in go], [specced[k] for k in go],
+                                     session=session, link={"plan": pid}, timeout=DISPATCH_TIMEOUT_S) if go else []
+    sent = dict(zip(go, got))
+    results = []
+    for i, c in enumerate(packages):
+        if i in sent:
+            results.append({"index": i, "title": c["title"], **{k: v for k, v in sent[i].items() if k != "frozen"}})
+            continue
+        item = state.get(c["wp"]) or {}
+        ups = list(item.get("closed_upstream") or item.get("waits_for") or c.get("after") or [])
+        results.append({"index": i, "title": c["title"], "wp": c["wp"], "ok": True, "sent": False,
+                        "waits_for": ups,
+                        "next": (f"`plan dispatch --plan {pid} {c['wp']}` once {', '.join(ups)} "
+                                 + ("is" if len(ups) == 1 else "are") + " done")})
     ok = all(r.get("ok") is True for r in results)
     print(json.dumps({"ok": ok, "plan": pid, "results": results}, ensure_ascii=False, indent=2))
     text = _plan_text(session, pid)
@@ -888,8 +909,11 @@ def _run_command(args) -> int:
     path = f"/runs/{args.dispatch_id}"
     actor = _actor(args)
     if args.cmd == "accept":
-        return _call("POST", path + "/verdict", {**actor, "value": "pass", "note": args.why,
-                                                  "ended_at": args.ended_at})
+        rc = _call("POST", path + "/verdict", {**actor, "value": "pass", "note": args.why,
+                                                "ended_at": args.ended_at})
+        if rc == 0:
+            _say_ready(args.dispatch_id)
+        return rc
     if args.cmd == "return-prepare":
         return _call("POST", path + "/return/prepare", {**actor, "url": args.url}, timeout=300)
     if args.cmd == "return-land":
@@ -916,6 +940,27 @@ def _run_command(args) -> int:
         # it pulls the run's Hive once first: up to a result fetch's time
         return _call("POST", path + "/settle-without-files", actor, timeout=300)
     return _call("POST", f"{path}/{args.cmd}", actor)
+
+
+def _say_ready(dispatch_id: str) -> None:
+    """After an accept: the packages of the run's plan that are ready now (their upstreams
+    done, none sent yet), on stderr so the command's JSON stays as it is: a package that
+    waited for this run is sent in the same turn, not left behind."""
+    session = _session()
+    if session is None:
+        return
+    listed = _fetch(f"/plans?session={urllib.parse.quote(session)}") or {}
+    for p in listed.get("plans") or []:
+        if not isinstance(p, dict):
+            continue
+        items = [i for i in p.get("packages") or [] if isinstance(i, dict)]
+        if not any(i.get("dispatch_id") == dispatch_id for i in items):
+            continue
+        ready = [str(w) for w in p.get("ready") or []]
+        if ready:
+            print(f"plan {p.get('plan')}: {', '.join(ready)} ready now: "
+                  f"`plan dispatch --plan {p.get('plan')} {' '.join(ready)}`", file=sys.stderr)
+        return
 
 
 _RUN_COMMANDS = ("accept", "stop", "return-prepare", "return-land", "rerun", "discard",

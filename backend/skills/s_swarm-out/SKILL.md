@@ -302,7 +302,9 @@ numbered text options ("reply with a number"). Only this question.
      in the file), in the foreground with a Bash `timeout` of 590000 ms, alone in its
      command. Without a title it is refused and nothing is sent. It writes the plan (each
      item a package, `W1`, `W2`… in the file's order unless it names its own `wp`), then
-     sends them all.
+     sends the ready ones. An item whose `after` names a package not done yet is written
+     but not sent (its result says `sent: false` and what it waits for); once that upstream
+     is accepted, `accept` names what is ready and `plan dispatch W<n>` sends it.
    - **One waits for another: `plan write`, then `plan dispatch`.** Write `{"title":
      "...", "packages": [{"wp": "W1", "title": "...", "brain": "<B>", "task": "<the whole
      task>", "acceptance": "...", "execution": "native", "why": "...", "returns":
