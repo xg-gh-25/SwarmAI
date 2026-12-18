@@ -262,3 +262,4 @@ d0fdff109e4de0fe  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:263: the sam
 20741ef231794635  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:565: the made-up toolkit skill name s_internal-x in a test fixture, not a real skill
 380d8624f8d61283  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:566: the same made-up fixture skill name in its SKILL.md
 11d8b82c6ace9fa0  # 5d2bc51f0 backend/tests/test_ssh_hive_parity.py:568: the same made-up fixture skill path in the expected file list
+7caf9e309275aa0f  # 0e7359689 commit message: names the same made-up test fixture skill as the entries above, not a real skill
