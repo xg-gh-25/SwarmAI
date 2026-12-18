@@ -26,6 +26,14 @@
 #   nothing). Run:  HOME=$(mktemp -d) AWS_PROFILE=none python -m pytest tests/<file>
 #
 # Format: one test file per line (relative to backend/), '#' comments ignored.
+#
+# PARALLEL: scripts/run_bvt.sh runs these files under xdist (-n auto, --dist loadfile;
+#   tests/conftest.py's safe worker count clamps it, down to serial when memory is short).
+#   A file that does not give the same junit counts (passed/failed/skipped per file) in
+#   parallel as in a serial run is listed as `serial: <file>  # why`: it runs afterwards,
+#   in one process. Before adding a file, compare: `bash scripts/run_bvt.sh --serial
+#   --junit-dir A`, then `bash scripts/run_bvt.sh --junit-dir B` three times; counts per
+#   file must match. At the switch to parallel every file matched (no serial lines).
 
 test_adaptive_timeout.py
 test_app_registry.py  # generated App files match their sources (the backend build refuses stale ones)
@@ -91,6 +99,7 @@ test_inbox_source_mail.py  # Inbox mail source (aws-outlook-mcp mapping, IMAP/SM
 test_inbox_source_github.py  # Inbox GitHub source: notification reasons, feed-only tokens, per-subject replies, find_sent, gh auth errors
 test_inbox_source_feeds.py  # Inbox feed sources: one kind per feed fetcher (core/inbox/feeds), read only, cursor by publication time
 test_wide_scope.py  # the dev-box refusal of a test run wider than one change's tests (conftest)
+test_xdist_worker_count.py  # a clamp shrinks the workers xdist starts, busy CPUs are not counted, the watchdog stops a worker with its reason (conftest)
 test_run_bvt_python.py  # run_bvt.sh runs the checkout's own venv python when it has one, else the python on PATH (CI)
 test_frontend_design_web_guidance.py  # s_frontend-design: pinned Modern Web Guidance verifies, searches, never runs npx
 test_slide_bold_previews.py  # s_frontend-design preview cards: one real card per s_pollinate html-deck design system

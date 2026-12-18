@@ -420,8 +420,9 @@ def _next_step(engine, *, previous_stage: str | None = None,
         # S6-1: the agent tests natively and ends the stage with its validation report
         out.update(action="write_artifact",
                    command=_cmd(engine, "stage-complete --artifact -"),
-                   why=("write and test the change your own way, "
-                        "then pass your report on stdin: "
+                   why=("write and test the change your own way (run only the tests of what "
+                        "you change and of its direct callers; the wider checks run once, in "
+                        "TEST), then pass your report on stdin: "
                         '{"reports": [{"repo", "commands": [{"command", "cwd", "result": '
                         '"pass|fail|not_run|pre_existing", "reason"}], "tests_changed", '
                         '"rationale"}]}'
@@ -584,8 +585,8 @@ def _note_test_checks(engine, out: dict[str, Any]) -> None:
         out["why"] += (f". This run is work order {work_id}'s: run each of its checks through "
                        f'`"$SWARM_BACKEND_BIN" py -m scripts.task_checks run {work_id} <id> --run '
                        f"{engine.run_id} --detach --wait <seconds>` (one id per call; --wait a little "
-                       "under your Bash call's time limit) on this run's worktree, not the suites by "
-                       "hand: the check runs in a process of its own, outside your Bash call, and while "
+                       "under your Bash call's time limit) on this run's worktree, once, now that the "
+                       "work is done, not the suites by hand: the check runs in a process of its own, outside your Bash call, and while "
                        "it still runs the call says so (exit 3) and prints the `task_checks wait` that "
                        "waits for it again, until it ends. Give each report row its "
                        '"validation": "<its id>". Call every check: task_checks decides which ones '

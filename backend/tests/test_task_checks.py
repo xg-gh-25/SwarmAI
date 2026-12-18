@@ -130,13 +130,21 @@ def test_task_text_names_task_checks(ws):  # noqa: F811 — test_task_spec's wor
     # one verification of record per code tree: a pass on the same code is not run again
     assert "reports that pass and runs nothing" in by_id
     assert "--run" not in by_id                                     # a native task has no run
+    # when: the changed code's tests while working, the checks once at the end, and a
+    # failing check alone again after its fix
+    assert task_spec.WHEN_TO_RUN_CHECKS in by_id
+    assert "Run each once, when the work is done" in by_id
+    assert "fix it and run that check again (the others keep the result they had)" in by_id
     piped = task_spec.segment(_build(ws, "Lib", "x", "the signer test passes", execution="pipeline:full"),
                               "run_x", work_id=W1)
     assert "TEST stage runs them on the run's worktree with `--run <the run's id>`" in piped
     assert "once more without `--run`, on the work order's clone" in piped
     assert "reports that pass and runs nothing" in piped
+    assert task_spec.WHEN_TO_RUN_CHECKS in piped and "BUILD does not call them" in piped
+    assert "Run each once, when the work is done" not in piped       # TEST says when
     plain = task_spec.segment(spec, None)
     assert "task_checks" not in plain and "Before you finish, run:" in plain
+    assert task_spec.WHEN_TO_RUN_CHECKS in plain
     # a Hive whose task_checks runs a call detached: the agent is told that form, so a
     # check longer than one Bash call still ends and is recorded (an older one: unchanged)
     assert "--detach" not in by_id and "task_checks wait" not in by_id

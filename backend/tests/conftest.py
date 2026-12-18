@@ -333,9 +333,10 @@ _MAXRSS_IN_BYTES = _sys.platform == "darwin"   # macOS reports bytes, Linux KiB
 
 
 def _compute_safe_worker_count() -> int:
-    """Compute xdist worker count based on available memory (tests/_memory_guard).
+    """Compute xdist worker count from available memory (tests/_memory_guard) and the
+    CPUs not already busy (``_idle_cpus``).
 
-    Returns 0 for serial when memory is tight. Also acts as pre-flight:
+    Returns 0 for serial when memory is tight or fewer than 2 workers fit. Also acts as pre-flight:
     refuses to start at all when memory is short (_memory_guard.short).
     """
     if not _PSUTIL_AVAILABLE:
@@ -355,10 +356,50 @@ def _compute_safe_worker_count() -> int:
         headroom = int(4.0 * 1024**3)
         budget = max(0, available - headroom)
         max_by_memory = max(1, int(budget / _WORKER_MEMORY_BUDGET))
-        max_by_cpu = min(os.cpu_count() or 2, _MAX_WORKERS)
-        return min(max_by_memory, max_by_cpu)
+        max_by_cpu = min(_idle_cpus(), _MAX_WORKERS)
+        count = min(max_by_memory, max_by_cpu)
+        # one worker is a serial run plus the worker's start-up
+        return count if count >= 2 else 0
     except Exception:
         return 0
+
+
+def _idle_cpus() -> int:
+    """The CPUs this process may run on (its affinity where the platform has one) less the
+    one-minute load average: on a shared machine another run's tests already use some. At
+    most half of them are discounted: in a container the load is the whole host's while the
+    affinity is the container's, and a busy host must not make every run serial."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 2
+    try:
+        busy = round(os.getloadavg()[0])
+    except (AttributeError, OSError):      # Windows has no load average
+        busy = 0
+    return max(0, cpus - min(busy, cpus // 2))
+
+
+def _apply_worker_count(option, safe_count: int) -> str:
+    """Set the run's xdist worker count to at most *safe_count* (0: serial) and say what was
+    done. xdist turns ``-n`` into its node list (``option.tx``) in its own
+    ``pytest_cmdline_main``, before any ``pytest_configure``, and starts one worker per entry
+    of that list: the list is set here too, or a clamp would change only the number shown."""
+    requested = option.numprocesses or 0
+    if safe_count == 0:
+        option.numprocesses = 0
+        option.dist = "no"
+        option.tx = []
+        return "⚠️  xdist DISABLED — too little free memory or idle CPU. Serial."
+    if requested == 0:
+        # Explicit -n 0 — respect the caller's choice. Serial is faster
+        # for small test sets (<50 tests) due to worker startup overhead.
+        return "ℹ️  xdist: -n 0 respected. Serial."
+    if requested > safe_count:
+        option.numprocesses = safe_count
+        option.tx = list(option.tx or [])[:safe_count]    # keeps an explicit --tx spec
+        return f"⚠️  xdist: clamped {requested} → {safe_count} workers"
+    return f"✓ xdist: {requested} workers (budget: {safe_count})"
 
 
 # ---------------------------------------------------------------------------
@@ -423,21 +464,7 @@ def pytest_configure(config):
         print("ℹ️  xdist: -n flag stripped by caller. Serial.", file=_sys.stderr)
         return
 
-    requested = config.option.numprocesses or 0
-
-    if safe_count == 0:
-        config.option.numprocesses = 0
-        config.option.dist = "no"
-        print("⚠️  xdist DISABLED — insufficient memory. Serial.", file=_sys.stderr)
-    elif requested == 0:
-        # Explicit -n 0 — respect the caller's choice. Serial is faster
-        # for small test sets (<50 tests) due to worker startup overhead.
-        print("ℹ️  xdist: -n 0 respected. Serial.", file=_sys.stderr)
-    elif requested > safe_count:
-        config.option.numprocesses = safe_count
-        print(f"⚠️  xdist: clamped {requested} → {safe_count} workers", file=_sys.stderr)
-    else:
-        print(f"✓ xdist: {requested} workers (budget: {safe_count})", file=_sys.stderr)
+    print(_apply_worker_count(config.option, safe_count), file=_sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -636,7 +663,19 @@ class MemoryWatchdogPlugin:
         self._peak_rss = 0
         self._gc_trigger_count = 0
 
-    def _check_and_abort(self, context: str):
+    @staticmethod
+    def _abort(session, message: str) -> None:
+        """End the run for *message*. In an xdist worker ``pytest.exit`` leaves the worker's
+        queued tests unrun, which the controller reports as an INTERNALERROR without the
+        message; there the worker stops after this test (``session.shouldstop``, which the
+        controller turns into "Interrupted: <message>", a failing exit)."""
+        if hasattr(session.config, "workerinput"):
+            print(message, file=_sys.stderr)
+            session.shouldstop = message.strip()
+            return
+        pytest.exit(message, returncode=137)
+
+    def _check_and_abort(self, context: str, session):
         rss = _get_rss()
         if rss == 0:
             return
@@ -647,34 +686,34 @@ class MemoryWatchdogPlugin:
             _aggressive_gc()
             rss_after = _get_rss()
             if rss_after > _ABORT_THRESHOLD:
-                pytest.exit(
+                self._abort(
+                    session,
                     f"\nMEMORY ABORT ({context}): "
                     f"{rss_after / 1024**2:.0f}MB > {_ABORT_THRESHOLD / 1024**2:.0f}MB "
                     f"after {self._test_count} tests",
-                    returncode=137,
                 )
             self._gc_trigger_count += 1
         elif rss > _GC_THRESHOLD:
             self._gc_trigger_count += 1
             _aggressive_gc()
 
-    def _check_system_memory(self):
+    def _check_system_memory(self, session):
         if _memory_guard.short(_SYSTEM_AVAIL_FLOOR)[0]:
             _aggressive_gc()
             is_short, why = _memory_guard.short(_SYSTEM_AVAIL_FLOOR)
             if is_short:
-                pytest.exit(f"\nSYSTEM MEMORY LOW: {why}. Aborting.", returncode=137)
+                self._abort(session, f"\nSYSTEM MEMORY LOW: {why}. Aborting.")
 
     def pytest_runtest_setup(self, item):
-        self._check_and_abort("pre-test")
+        self._check_and_abort("pre-test", item.session)
 
     def pytest_runtest_teardown(self, item):
         self._test_count += 1
-        self._check_and_abort("post-test")
+        self._check_and_abort("post-test", item.session)
         if self._test_count % _PROACTIVE_GC_INTERVAL == 0:
             _aggressive_gc()
         if self._test_count % self._DEEP_CHECK_INTERVAL == 0:
-            self._check_system_memory()
+            self._check_system_memory(item.session)
 
     def pytest_terminal_summary(self, terminalreporter):
         if self._peak_rss > 0:

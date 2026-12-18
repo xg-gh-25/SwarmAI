@@ -216,7 +216,7 @@ def test_the_task_text_card_and_next_step_say_the_program_decides(rig, ws):  # n
     from tests.test_task_spec import _brain, _build
     _brain(ws)
     text = task_spec.segment(_build(ws, "Lib", "x", "the signer test passes"), None, work_id=W1)
-    assert "Call every check: the program decides which ones the change can affect" in text
+    assert "Call every check at the end: the program decides which ones the change can affect" in text
     assert "never pick checks yourself" in text
     out = {"why": "run the final verification"}
     engine = SimpleNamespace(contract={"repo_roots": {"lib": str(rig.clone)}}, workspace=rig.ws, run_id=RUN,

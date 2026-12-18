@@ -501,6 +501,14 @@ def admit(spec: dict[str, Any]) -> list[str]:
 
 # ── ⑥ the project section the Hive reads before the task ─────────────────────
 
+#: When the declared checks run (AGENT § Coding Execution Safety, Tests): they are the
+#: verification of record when the work is done, not the inner loop. Guidance only: nothing
+#: counts or refuses a call.
+WHEN_TO_RUN_CHECKS = ("While you work, run only the tests of what you change: the test files of "
+                      "the changed functions and of their direct callers, with the repository's "
+                      "own test command (the checks below are not your inner loop). ")
+
+
 def segment(spec: dict[str, Any], run_id: Optional[str] = None,
             work_id: Optional[str] = None, detach: bool = False) -> str:
     """The project section; ``run_id``: the pipeline run the Hive creates with the
@@ -586,14 +594,18 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
                    f"Checks: run each through `{run} run {work_id} <id>` (one id per call, under a "
                    "wall-clock cap): it runs the command below and records its exit code and the "
                    "code it ran on, which is what the card shows. ")
-            lines.append(how + "Running the command yourself is not recorded. "
+            lines.append(how + "Running the command yourself is not recorded. " + WHEN_TO_RUN_CHECKS
                          + ("The pipeline's TEST stage runs them on the run's worktree with `--run <the "
-                            "run's id>` (the TEST card says how), instead of the suites by hand. Before you "
-                            "finish, run each once more without `--run`, on the work order's clone (after "
+                            "run's id>` (the TEST card says how), once the work is done and instead "
+                            "of the suites by hand; BUILD does not call them. Before you finish, run "
+                            "each once more without `--run`, on the work order's clone (after "
                             "the landing it holds the landed commit): "
-                            if pipeline else "Run each before you finish; when you run one again, ")
+                            if pipeline else "Run each once, when the work is done; after a check fails, "
+                            "fix it and run that check again (the others keep the result they had). "
+                            "When you run one again, ")
                          + "a check whose last run passed on the same code reports that pass and runs "
-                         "nothing, so only changed code is verified again. Call every check: the program "
+                         "nothing, so only changed code is verified again. Call every check at the end: "
+                         "the program "
                          "decides which ones the change can affect, and records a check declared in a "
                          "directory the change touches no file of (nor any path the repository declares "
                          "its checks read) as not affected, without running it "
@@ -612,7 +624,7 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
         lines += [f"- `{s['command']}`" + (f" (in {s['repo']}/{s['cwd']})" if s.get("repo") else "")
                   for s in spec["setup"]]
     if spec["validations"] and not work_id:
-        lines.append("Before you finish, run:")
+        lines.append(WHEN_TO_RUN_CHECKS + "Before you finish, run:")
         lines += [f"- {v['id']}: `{v['command']}`" + (f" (in {v['repo']}/{v['cwd']})" if v.get("repo") else "")
                   for v in spec["validations"]]
     if spec.get("policies"):

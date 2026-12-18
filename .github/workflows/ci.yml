@@ -85,7 +85,9 @@ jobs:
       - name: Run BVT tests
         # Blocking gate. scripts/run_bvt.sh reads tests/bvt_manifest.txt (a listed file
         # that does not exist fails the run) and runs pytest with --timeout as a hang-guard
-        # only; validations.json and an agent's checks run the same script.
+        # only, in parallel when the runner's free memory allows it (tests/conftest.py's safe
+        # worker count; too little memory runs it serially); validations.json and an agent's
+        # checks run the same script.
         # CI is a BARE git checkout on a Linux runner — no ~/.swarm-ai workspace,
         # no AWS creds, no built code-graph, no live corpus. The BVT is therefore
         # an ALLOWLIST, not a denylist: a small curated set of pure OS-layer logic
