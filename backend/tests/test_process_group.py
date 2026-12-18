@@ -156,7 +156,25 @@ def test_run_async_timeout_and_cancel_end_the_group(tmp_path):
     asyncio.run(main())
 
 
+@pytest.fixture
+def _orphans_stay_ours():
+    """The dead owner's group is re-parented when it dies: to the nearest subreaper (a check
+    runner above pytest, say). The test session's kill guard protects that runner's other
+    children, so the sweep's kill would be refused there. Making this process the subreaper
+    (Linux) keeps the orphan in its own tree, as a daemon's would be under launchd/systemd."""
+    import ctypes
+    import ctypes.util
+    libc = None
+    if sys.platform.startswith("linux"):
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+        libc.prctl(36, 1, 0, 0, 0)                 # PR_SET_CHILD_SUBREAPER
+    yield
+    if libc is not None:
+        libc.prctl(36, 0, 0, 0, 0)
+
+
 @posix
+@pytest.mark.usefixtures("_orphans_stay_ours")
 def test_ledger_of_a_dead_owner_is_swept_and_a_live_ones_kept(tmp_path):
     ledger = tmp_path / "ledger"
     f = tmp_path / "pid"
