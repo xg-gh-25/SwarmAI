@@ -2,13 +2,15 @@
 title: "SSH 机器上的 Hive 是一个持久化的 host：自己照顾自己，Host 看得见它的真实状态"
 date: 2026-12-14
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-18
 project: SwarmAI
 status: r3（§6 三点 XG 2026-12-14 按建议定：自动拉起、15 分钟、提前 1 小时）；B-G 已实现（§7）
 related:
   - docs/design/2026-11-24-swarm-out-ssh-machine.md
   - docs/design/2026-11-24-ssh-machine-roles-anywhere.md
 ---
+
+> **2026-12-18 更新：** 文中的 `release_stale_updates`（按 `updated_at` 的年龄放回中断的认领）和更新时每分钟刷新 `updated_at` 的心跳已删除。认领（`updating` / `restarting` / `deleting`）在同一次写里记下认领它的进程的 boot id（`hive_instances.claim_boot`），daemon 启动时立即放回其他 boot 的认领（`backend/hive/claims.py`）；本进程的认领不按年龄放回，结束写失败时由下一轮 hive_idle 补写。EC2 更新脚本在 Hive 上持锁（`UPDATE_LOCK_SH`），旧进程留下仍在跑的 SSM 脚本时新的更新不会并行。
 
 # SSH 机器上的 Hive 是一个持久化的 host
 

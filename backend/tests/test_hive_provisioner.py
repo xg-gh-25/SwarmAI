@@ -1389,8 +1389,9 @@ class TestG6AtomicUpdateLock:
         import aiosqlite
         db = Path(tempfile.mkdtemp()) / "h.db"
         async with aiosqlite.connect(db) as c:
-            await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, updated_at TEXT)")
-            await c.execute("INSERT INTO hive_instances VALUES ('i1', 'running', ''), ('i2', 'stopped', '')")
+            await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, updated_at TEXT, claim_boot TEXT)")
+            await c.execute("INSERT INTO hive_instances (id, status, updated_at) "
+                            "VALUES ('i1', 'running', ''), ('i2', 'stopped', '')")
             await c.commit()
         p = HiveProvisioner(db)
         await p.claim_update("i1")
@@ -1748,9 +1749,9 @@ class TestH1AtomicStopStart:
         old = "2000-01-01 00:00:00"
         async with aiosqlite.connect(db) as c:
             await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, version TEXT, "
-                            "error_message TEXT, updated_at TEXT, active_at TEXT)")
-            await c.execute("INSERT INTO hive_instances VALUES ('h1', 'running', '2.5.5', NULL, ?, ?)",
-                            (old, old))
+                            "error_message TEXT, updated_at TEXT, active_at TEXT, claim_boot TEXT)")
+            await c.execute("INSERT INTO hive_instances (id, status, version, error_message, updated_at, "
+                            "active_at) VALUES ('h1', 'running', '2.5.5', NULL, ?, ?)", (old, old))
             await c.commit()
 
         async def read():

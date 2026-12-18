@@ -877,6 +877,25 @@ print(len(users))
 '''
 
 
+# One script that changes the install or the Caddyfile at a time on a Hive (the update, the
+# origin guard, the access list, update_caddyfile's route edit): each holds this lock (flock on fd 9, given
+# back when the script's shell exits) from its first step. The SSM script of an update goes
+# on on the Hive when the SwarmAI that sent it stops, and the next start releases that
+# update's claim at once (hive/claims), so an update sent then could otherwise run beside it
+# over the same /tmp/hive-update.tar.gz, /opt/swarmai.bak and unit swap. The second one stops
+# here, before anything is touched and before its rollback is armed; its update (or access
+# change) ends saying so, and the Host's follow tries again later. flock(1) is util-linux's; an
+# image without it updates without the lock, as before it existed.
+UPDATE_LOCK_PATH = "/run/swarmai-hive-update.lock"
+UPDATE_LOCK_SH = f"""if command -v flock >/dev/null 2>&1; then
+  exec 9>{UPDATE_LOCK_PATH}
+  if ! flock -n 9; then
+    echo "ERROR: another update or Caddy change is still running on this Hive; nothing was changed, try again when it has finished"
+    exit 1
+  fi
+fi"""
+
+
 def access_apply_sh(entries: list[tuple[str, str]], host_user: str) -> str:
     """The SSM script the Host runs to make *entries* this Hive's access list. It refuses
     a Hive that has no list yet (update it first: access_list_fix_sh), checks the list,
@@ -891,6 +910,7 @@ def access_apply_sh(entries: list[tuple[str, str]], host_user: str) -> str:
         _ACCESS_APPLY_CHECK_TEMPLATE.replace("__LINE__", repr(ACCESS_LINE_PATTERN)).encode()).decode()
     return f"""#!/bin/bash
 set -euo pipefail
+{UPDATE_LOCK_SH}
 ACCESS_LIST="{ACCESS_LIST_PATH}"
 CADDYFILE="/etc/caddy/Caddyfile"
 ENVFILE="/etc/swarmai/hive-auth.env"

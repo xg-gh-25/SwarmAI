@@ -23,8 +23,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from core.caller_policy import ops_guard
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
+from core.boot_id import BOOT_ID
 from database import db
 from hive import accounts as hive_accounts
+from hive import claims as hive_claims
 from hive.provisioner import ALLOWED_INSTANCE_TYPES, HiveProvisioner, HIVE_NAME_RE, AMI_ID_RE, VERSION_RE
 
 logger = logging.getLogger(__name__)
@@ -573,11 +575,8 @@ async def verify_account(account_id: str):
 
 @router.get("/instances", response_model=list[HiveInstanceResponse])
 async def list_instances():
-    """List all Hive instances (first ending any update or retry SwarmAI was stopped in the middle of)."""
-    try:
-        await _get_provisioner().release_stale_updates()
-    except Exception as e:
-        logger.warning("Could not release stale Hive updates: %s", e)
+    """List all Hive instances (a claim SwarmAI was stopped in the middle of was released at
+    the daemon's start: hive/claims)."""
     async with _conn() as c:
         cursor = await c.execute("SELECT * FROM hive_instances ORDER BY created_at DESC")
         rows = [dict(r) for r in await cursor.fetchall()]
@@ -1047,13 +1046,14 @@ async def retry_instance(instance_id: str, body: Optional[HiveRetryRequest] = No
         if n + 1 > hive_accounts.MAX_HIVES:
             raise HTTPException(status_code=409, detail=hive_accounts.over_limit_message(n))
         cursor = await c.execute(
-            "UPDATE hive_instances SET status='deleting', error_message=?, updated_at=? "
+            "UPDATE hive_instances SET status='deleting', claim_boot=?, error_message=?, updated_at=? "
             "WHERE id=? AND status='error'",
-            ("Saving the Hive's disks as snapshots before deleting it..." if exists
+            (BOOT_ID, "Saving the Hive's disks as snapshots before deleting it..." if exists
              else "Cleaning up the failed deploy...", _now(), instance_id))
         await c.commit()
         if cursor.rowcount == 0:
             raise HTTPException(status_code=409, detail="The Hive changed state; refresh and try again")
+    hive_claims.claimed(instance_id)
     version = body.version if body is not None else None
     _keep(asyncio.create_task(_retry(provisioner, instance_id, version, exists),
                               name=f"hive-retry-{instance_id[:8]}"))
@@ -1061,17 +1061,27 @@ async def retry_instance(instance_id: str, body: Optional[HiveRetryRequest] = No
 
 
 async def _set_retry_state(instance_id: str, status: str, message: str) -> None:
-    async with _conn() as c:
-        await c.execute(
-            "UPDATE hive_instances SET status=?, error_message=?, updated_at=? WHERE id=?",
-            (status, message, _now(), instance_id))
-        await c.commit()
+    """The retry's *status* and its step; a claiming status records this boot, and an end the
+    store does not take is kept for the next hive_idle round (hive/claims)."""
+    fields = hive_claims.boot_fields({"status": status, "error_message": message})
+    sets = ", ".join(f"{k}=?" for k in fields)
+    try:
+        async with _conn() as c:
+            await c.execute(
+                f"UPDATE hive_instances SET {sets}, updated_at=? WHERE id=?",
+                (*fields.values(), _now(), instance_id))
+            await c.commit()
+    except Exception:
+        hive_claims.end_failed(instance_id, fields)   # the next hive_idle round writes it
+        raise
+    hive_claims.written(instance_id, fields)
 
 
 async def _retry(provisioner: HiveProvisioner, instance_id: str, version: Optional[str],
                  back_up: bool) -> None:
     """The background half of a Retry. Each step records itself in error_message, so a
-    run SwarmAI stops in the middle of ends (release_stale_updates) saying how far it got."""
+    run SwarmAI stops in the middle of ends at the next start (hive/claims.release_other_boots)
+    saying how far it got."""
     try:
         await _retry_steps(provisioner, instance_id, version, back_up)
     except Exception as e:

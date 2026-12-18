@@ -169,17 +169,21 @@ def test_a_version_with_a_trailing_newline_is_refused(client):
     assert fake.updated == []
 
 
-def test_listing_ends_an_update_swarmai_stopped_in_the_middle_of(tmp_path):
+def test_the_start_ends_an_update_swarmai_stopped_in_the_middle_of(tmp_path):
+    from core.boot_id import BOOT_ID
+    from hive import claims
+
     async def go():
         db = tmp_path / "s.db"
         async with aiosqlite.connect(db) as c:
-            await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, error_message TEXT, updated_at TEXT)")
+            await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, error_message TEXT, "
+                            "updated_at TEXT, claim_boot TEXT)")
             await c.execute("INSERT INTO hive_instances VALUES "
-                            "('old', 'updating', NULL, datetime('now', '-20 minutes')), "
-                            "('new', 'updating', NULL, datetime('now', '-2 minutes')), "
-                            "('run', 'running', NULL, datetime('now', '-1 day'))")
+                            "('old', 'updating', NULL, datetime('now', '-2 minutes'), 'a-gone-boot'), "
+                            "('new', 'updating', NULL, datetime('now', '-1 day'), ?), "
+                            "('run', 'running', NULL, datetime('now', '-1 day'), 'a-gone-boot')", (BOOT_ID,))
             await c.commit()
-        n = await HiveProvisioner(db).release_stale_updates()
+        n = await claims.release_other_boots(db)
         async with aiosqlite.connect(db) as c:
             rows = {r[0]: (r[1], r[2]) for r in await (await c.execute(
                 "SELECT id, status, error_message FROM hive_instances")).fetchall()}
@@ -187,7 +191,7 @@ def test_listing_ends_an_update_swarmai_stopped_in_the_middle_of(tmp_path):
     n, rows = asyncio.run(go())
     assert n == 1
     assert rows["old"][0] == "running" and "interrupted" in rows["old"][1]
-    assert rows["new"] == ("updating", None)  # an update may still be working on it
+    assert rows["new"] == ("updating", None)  # this SwarmAI's update: still working on it
     assert rows["run"] == ("running", None)
 
 

@@ -42,11 +42,5 @@ def test_instance_mutators_refuse_ssh_rows(tmp_path, monkeypatch):
             asyncio.run(call())
         assert e.value.status_code == 409 and "SSH machine" in e.value.detail, what
 
-    monkeypatch.setattr(route, "_get_provisioner", lambda: _NoStale())
     listed = asyncio.run(route.list_instances())
     assert [i.id for i in listed] == ["e1"]
-
-
-class _NoStale:
-    async def release_stale_updates(self):
-        return 0

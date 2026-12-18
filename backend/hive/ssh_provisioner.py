@@ -54,9 +54,9 @@ volumes, their own build cache) is touched.
 the new one started, ``/health`` and the new container's identity awaited; when the new one does
 not come up, the old one is started again; once it is kept, the old container, every other
 image of the Hive and the build cache go (COMMIT_SH). A machine installed before its own identity (on a profile of the
-person's) moves to it in its update, and back with the old container when that fails. While
-it runs, ``updated_at`` is refreshed every minute, so ``release_stale_updates`` never takes it
-for an EC2 update stopped in the middle. ``renew_due`` (hive_idle.check_once, every round)
+person's) moves to it in its update, and back with the old container when that fails. Its
+claim, like the restart's, records this boot (hive/claims): one a stopped SwarmAI left is
+released at the next start, one this process holds never by its age. ``renew_due`` (hive_idle.check_once, every round)
 gives a machine whose certificate has less than ten days left a new key and certificate.
 ``mint_due`` (every round, after the probes) renews the machine's own SSH certificate (on a
 Cloud Desktop, its Midway one) from this computer's sign-in, when the internal toolkit says how
@@ -119,7 +119,6 @@ LOCAL_PORTS = range(28400, 29000)
 SSH_TIMEOUT_S = 60
 BUILD_TIMEOUT_S = 1800
 HEALTH_TIMEOUT_S = 120
-HEARTBEAT_S = 60
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 MOUNT_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,200}(:ro)?$")
@@ -152,18 +151,27 @@ async def _row(machine_id: str) -> dict[str, Any]:
 
 
 async def _set(machine_id: str, **fields: Any) -> None:
+    """Write *fields* of the machine's row; a status that claims it (hive/claims.CLAIMED)
+    records this boot in ``claim_boot`` too, and a status change the store does not take is
+    kept for the next hive_idle round (claims.end_failed)."""
     import aiosqlite
+    from hive import claims
     allowed = {"status", "error_message", "version", "instance_type", "iam_role_name", "carrier_config",
                "s3_bucket", "auth_user", "auth_password"}
     assert set(fields) <= allowed, set(fields) - allowed
+    fields = claims.boot_fields(fields)
     sets = ", ".join(f"{k} = ?" for k in fields)
-    async with aiosqlite.connect(_db_path()) as conn:
-        await conn.execute("PRAGMA busy_timeout = 3000")
-        # updated_at in SQLite's own text form: release_stale_updates compares it with
-        # datetime('now', ...) as text, and an ISO value ('T') would never look old
-        await conn.execute(f"UPDATE hive_instances SET {sets}, updated_at = datetime('now') "
-                           "WHERE id = ? AND carrier = ?", (*fields.values(), machine_id, CARRIER))
-        await conn.commit()
+    try:
+        async with aiosqlite.connect(_db_path()) as conn:
+            await conn.execute("PRAGMA busy_timeout = 3000")
+            # updated_at in SQLite's own text form, as every other writer of the row writes it
+            await conn.execute(f"UPDATE hive_instances SET {sets}, updated_at = datetime('now') "
+                               "WHERE id = ? AND carrier = ?", (*fields.values(), machine_id, CARRIER))
+            await conn.commit()
+    except Exception:
+        claims.end_failed(machine_id, fields)     # the next hive_idle round writes it
+        raise
+    claims.written(machine_id, fields)
 
 
 async def _merge_config(machine_id: str, _drop: tuple = (), **keys: Any) -> dict[str, Any]:
@@ -197,50 +205,72 @@ def _iso() -> str:
 
 
 async def claim_update(machine_id: str) -> None:
-    """running → updating, atomically; RuntimeError when the machine is not running."""
+    """running → updating, atomically, recording this boot (hive/claims); RuntimeError when
+    the machine is not running."""
     import aiosqlite
+    from core.boot_id import BOOT_ID
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         cur = await conn.execute(
-            "UPDATE hive_instances SET status = 'updating', updated_at = datetime('now') "
-            "WHERE id = ? AND carrier = ? AND status = 'running'", (machine_id, CARRIER))
+            "UPDATE hive_instances SET status = 'updating', claim_boot = ?, updated_at = datetime('now') "
+            "WHERE id = ? AND carrier = ? AND status = 'running'", (BOOT_ID, machine_id, CARRIER))
         await conn.commit()
     if cur.rowcount == 0:
         raise RuntimeError("the SSH machine is not running")
+    from hive import claims
+    claims.claimed(machine_id)
 
 
 async def claim_restart(machine_id: str) -> None:
-    """running → restarting, atomically (as ``claim_update``: the two never run at once);
-    RuntimeError when the machine is not running."""
+    """running → restarting, atomically (as ``claim_update``: the two never run at once),
+    recording this boot (hive/claims); RuntimeError when the machine is not running."""
     import aiosqlite
+    from core.boot_id import BOOT_ID
     async with aiosqlite.connect(_db_path()) as conn:
         await conn.execute("PRAGMA busy_timeout = 3000")
         cur = await conn.execute(
-            "UPDATE hive_instances SET status = 'restarting', updated_at = datetime('now') "
-            "WHERE id = ? AND carrier = ? AND status = 'running'", (machine_id, CARRIER))
+            "UPDATE hive_instances SET status = 'restarting', claim_boot = ?, updated_at = datetime('now') "
+            "WHERE id = ? AND carrier = ? AND status = 'running'", (BOOT_ID, machine_id, CARRIER))
         await conn.commit()
     if cur.rowcount == 0:
         raise RuntimeError("the SSH machine is not running")
+    from hive import claims
+    claims.claimed(machine_id)
 
 
 async def release_restart_claim(machine_id: str) -> None:
-    """restarting → running (a Host that stopped in the middle: ``release_stale_updates``)."""
+    """restarting → running (the restart's own end; one a stopped Host left is released at
+    the next start: hive/claims.release_other_boots; one the store did not take, by the next
+    hive_idle round: claims.end_failed)."""
     import aiosqlite
-    async with aiosqlite.connect(_db_path()) as conn:
-        await conn.execute("PRAGMA busy_timeout = 3000")
-        await conn.execute("UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
-                           "WHERE id = ? AND carrier = ? AND status = 'restarting'", (machine_id, CARRIER))
-        await conn.commit()
+    from hive import claims
+    try:
+        async with aiosqlite.connect(_db_path()) as conn:
+            await conn.execute("PRAGMA busy_timeout = 3000")
+            await conn.execute("UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
+                               "WHERE id = ? AND carrier = ? AND status = 'restarting'", (machine_id, CARRIER))
+            await conn.commit()
+    except Exception:
+        claims.end_failed(machine_id, {"status": "running"})
+        raise
+    claims.written(machine_id, {"status": "running"})
 
 
 async def release_update_claim(machine_id: str) -> None:
-    """Give back an update claim nothing ran under (updating → running)."""
+    """Give back an update claim nothing ran under (updating → running); one the store did
+    not take is written by the next hive_idle round (claims.end_failed)."""
     import aiosqlite
-    async with aiosqlite.connect(_db_path()) as conn:
-        await conn.execute("PRAGMA busy_timeout = 3000")
-        await conn.execute("UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
-                           "WHERE id = ? AND carrier = ? AND status = 'updating'", (machine_id, CARRIER))
-        await conn.commit()
+    from hive import claims
+    try:
+        async with aiosqlite.connect(_db_path()) as conn:
+            await conn.execute("PRAGMA busy_timeout = 3000")
+            await conn.execute("UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
+                               "WHERE id = ? AND carrier = ? AND status = 'updating'", (machine_id, CARRIER))
+            await conn.commit()
+    except Exception:
+        claims.end_failed(machine_id, {"status": "running"})
+        raise
+    claims.written(machine_id, {"status": "running"})
 
 
 # -- settings ------------------------------------------------------------------------------
@@ -1407,18 +1437,6 @@ async def retry(machine_id: str) -> None:
     _keep(_guarded(machine_id, _install(machine_id)), f"ssh-retry-{machine_id[:8]}")
 
 
-async def _heartbeat(machine_id: str, stop: asyncio.Event) -> None:
-    import aiosqlite
-    while not stop.is_set():
-        try:
-            await asyncio.wait_for(stop.wait(), HEARTBEAT_S)
-        except asyncio.TimeoutError:
-            async with aiosqlite.connect(_db_path()) as conn:
-                await conn.execute("UPDATE hive_instances SET updated_at = datetime('now') "
-                                   "WHERE id = ? AND status = 'updating'", (machine_id,))
-                await conn.commit()
-
-
 async def update(machine_id: str, version: str) -> bool:
     """A claimed ('updating') machine to *version*: new image, container swapped, ``/health``
     at that version and the new container's identity the Hive's role; the old container
@@ -1434,8 +1452,6 @@ async def update(machine_id: str, version: str) -> bool:
     machine until then), or the machine moved to its version on another build while the
     Host's own package is being made; True otherwise."""
     from core.carriers.ssh import config
-    stop = asyncio.Event()
-    beat = asyncio.get_running_loop().create_task(_heartbeat(machine_id, stop))
     swapped = committed = False
     try:
         if not VERSION_RE.fullmatch(version):
@@ -1533,9 +1549,6 @@ async def update(machine_id: str, version: str) -> bool:
         from hive import host_artifacts
         want = build_identity.current_id()       # read already (by _package)
         return e.final and not host_artifacts.package_expires(version, want)
-    finally:
-        stop.set()
-        await beat
 
 
 async def _no_room(machine_id: str, version: str, facts: dict[str, str], short: int) -> bool:
@@ -1714,9 +1727,9 @@ async def restart(machine_id: str) -> str:
         if claimed:
             try:
                 await release_restart_claim(machine_id)
-            except Exception as e:  # noqa: BLE001 — released by release_stale_updates
-                logger.warning("ssh_provisioner: releasing the restart claim of %s failed (%s)", machine_id,
-                               type(e).__name__)
+            except Exception as e:  # noqa: BLE001 — kept: the next hive_idle round writes it
+                logger.error("ssh_provisioner: releasing the restart claim of %s failed (%s)", machine_id,
+                             type(e).__name__)
         if outcome == RESTARTED:
             # probed again now that it answers: until then the Host's last probe (the one that
             # found it silent) would keep it blocked, and placement skipping it, until the next

@@ -1668,7 +1668,8 @@ class SQLiteChatMessagesTable(SQLiteTable[T], Generic[T]):
 # 30 — inbox_drafts.shown_at + shown_sha: a draft the desktop UI displayed (2026-11-29)
 # 31 — bot_record_hashes: what the Bots page wrote into a Bot's protected records (2026-12-01)
 # 32 — bot_record_hashes baseline of state, watch, definition and visibility (2026-12-01)
-CURRENT_SCHEMA_VERSION = 32
+# 33 — hive_instances.claim_boot: the boot id of the process that claimed a row (2026-12-18)
+CURRENT_SCHEMA_VERSION = 33
 
 #: core/bots/record_hashes (design 2026-12-01-bots-entry §4A.2 B): one row per write of a
 #: Bot's protected records (goal, acceptance, ...) through core.bots.store, the latest version per kind
@@ -3641,6 +3642,26 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.rollback()
                 raise
             logger.info("Migration v32: bot_record_hashes baseline of the Bots' other records")
+
+        if current_version < 33 and (
+                await (await conn.execute("PRAGMA user_version")).fetchone())[0] >= 32:
+            # Version 33: hive_instances.claim_boot, the boot id (core/boot_id) of the process
+            # that claimed the row ('updating', 'restarting', 'deleting': hive/claims.py), so
+            # the next start releases a claim nothing runs under at once, never by its age.
+            # Additive only: one nullable column, no row touched; NULL is a claim of a daemon
+            # from before it, released like another boot's.
+            await conn.execute("BEGIN")
+            try:
+                cols = {r[1] for r in await (await conn.execute(
+                    "PRAGMA table_info(hive_instances)")).fetchall()}
+                if cols and "claim_boot" not in cols:   # no table: nothing to add to
+                    await conn.execute("ALTER TABLE hive_instances ADD COLUMN claim_boot TEXT")
+                await conn.execute("PRAGMA user_version = 33")
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
+            logger.info("Migration v33: hive_instances.claim_boot")
 
     async def _run_legacy_migrations(self, conn: aiosqlite.Connection) -> None:
         """Legacy detection-based column migrations for pre-user_version databases.

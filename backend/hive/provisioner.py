@@ -39,6 +39,9 @@ import httpx
 from hive import bpa_subnet
 from hive import bucket_name as _bucket_name
 from hive import user_data as _user_data
+from hive.user_data import UPDATE_LOCK_PATH, UPDATE_LOCK_SH  # noqa: F401 — the scripts' lock
+from core.boot_id import BOOT_ID
+from hive import claims
 
 logger = logging.getLogger(__name__)
 
@@ -379,7 +382,9 @@ def _origin_guard_script(mode: str, secret: Optional[str]) -> str:
     In apply mode it also sends the secret and expects 401 (past the guard, at basic auth),
     so a Caddyfile whose value is not the one the distribution sends is never left in
     place. The secret reaches the editor on stdin and curl from a 0600 temp file (never an
-    argument), base64-encoded in the script; nothing the script prints holds it."""
+    argument), base64-encoded in the script; nothing the script prints holds it. It holds
+    the Hive's script lock (UPDATE_LOCK_SH) like the update script, so the two never edit
+    the Caddyfile at once."""
     import base64
     from hive.user_data import origin_guard_editor_source, valid_origin_secret
     if mode == "apply":
@@ -395,6 +400,7 @@ def _origin_guard_script(mode: str, secret: Optional[str]) -> str:
     editor_b64 = base64.b64encode(origin_guard_editor_source().encode()).decode()
     return f"""#!/bin/bash
 set -euo pipefail
+{UPDATE_LOCK_SH}
 CADDYFILE="/etc/caddy/Caddyfile"
 BACKUP="$CADDYFILE.origin-bak"
 if [ ! -f "$CADDYFILE" ]; then
@@ -458,13 +464,12 @@ echo "Origin guard {mode}: done"
 # dots, optionally a suffix (2.3.0-hive1). fullmatch only: re.match with ^...$ accepts a
 # trailing newline.
 VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9]+)*")
-UPDATE_STALE_S = 15 * 60
 # How long update() waits for its SSM update script: every bounded step in that script
 # (the tree-sitter grammar step's deadline, user_data.TREE_SITTER_SETUP_DEADLINE_S, and the
 # Feature Map replay host step's, user_data.REPLAY_HOST_DEADLINE_S: the first update installs
 # Chromium's packages) must fit well inside it, or a slow step reports a failed update while
 # the script still runs. The restart's hang guard (UPDATE_START_WAIT_S) is one of those bounded
-# steps. Below UPDATE_STALE_S, so a waiting update is never taken as stale.
+# steps.
 UPDATE_WAIT_POLLS = 150
 UPDATE_WAIT_INTERVAL_S = 5
 # The update script's restart is blocking: `systemctl restart` returns once the old process
@@ -474,6 +479,7 @@ UPDATE_WAIT_INTERVAL_S = 5
 # the unit sets none, plus TimeoutStartSec=120 in hive/swarmai-hive.service), with a margin.
 # A bound below them rolls back a start the unit would have accepted.
 UPDATE_START_WAIT_S = 240
+
 
 # The rollback of a failed update (provisioner.update renders it before the rsync into
 # /opt/swarmai). The backup leaves out backend/.venv, so the rollback restores the backup in
@@ -577,7 +583,6 @@ def _script_error(output: str, limit: int = 300) -> str:
     package check, a failed start), else the start of its output."""
     errors = [ln.strip() for ln in (output or "").splitlines() if ln.strip().startswith("ERROR:")]
     return (errors[-1] if errors else (output or "").strip())[:limit]
-DELETING_STALE_S = 60 * 60
 
 
 # ── the package of a build (core/build_identity) ────────────────────────────
@@ -763,45 +768,33 @@ class HiveProvisioner:
         """Update hive_instances fields in SQLite. ``came_up``: the Hive was just brought up
         (provisioned or started, now 'running'), so its ``active_at`` is set too: the idle
         stop counts the Hive's idle time from it (core/hive_idle), never from ``updated_at``,
-        which every update attempt and every other status change also writes."""
+        which every update attempt and every other status change also writes. A status that
+        claims the row (hive/claims.CLAIMED) records this boot in ``claim_boot`` too; a status
+        change the store does not take is kept for the next hive_idle round (claims.end_failed)."""
         if not fields:
             return
         # PE-review P0-2: validate column names against allowlist
         bad_cols = set(fields) - _VALID_INSTANCE_COLUMNS
         if bad_cols:
             raise ValueError(f"Invalid column names: {bad_cols}")
+        fields = claims.boot_fields(fields)
         sets = ", ".join(f"{k} = ?" for k in fields)
         if came_up:
             sets += ", active_at = datetime('now')"
         vals = list(fields.values()) + [instance_id]
-        async with aiosqlite.connect(str(self.db_path)) as conn:
-            await conn.execute("PRAGMA busy_timeout = 3000")
-            await conn.execute("PRAGMA foreign_keys = ON")
-            await conn.execute(
-                f"UPDATE hive_instances SET {sets}, updated_at = datetime('now') WHERE id = ?",
-                vals,
-            )
-            await conn.commit()
-
-    async def _touch_updating(self, instance_id: str) -> None:
-        """Refresh updated_at of a row that is still 'updating' (nothing else changes)."""
-        async with aiosqlite.connect(str(self.db_path)) as conn:
-            await conn.execute("PRAGMA busy_timeout = 3000")
-            await conn.execute(
-                "UPDATE hive_instances SET updated_at = datetime('now') "
-                "WHERE id = ? AND status = 'updating'", (instance_id,))
-            await conn.commit()
-
-    async def _beat_updating(self, instance_id: str, every_s: float = 60.0) -> None:
-        """``_touch_updating`` every *every_s* until cancelled: an update waiting on this Host
-        to build its package (hive/host_artifacts) is never taken for an interrupted one
-        (``release_stale_updates``)."""
-        while True:
-            await asyncio.sleep(every_s)
-            try:
-                await self._touch_updating(instance_id)
-            except Exception as e:  # noqa: BLE001 — a missed beat only risks a stale release
-                logger.debug("Hive update heartbeat failed: %s", e)
+        try:
+            async with aiosqlite.connect(str(self.db_path)) as conn:
+                await conn.execute("PRAGMA busy_timeout = 3000")
+                await conn.execute("PRAGMA foreign_keys = ON")
+                await conn.execute(
+                    f"UPDATE hive_instances SET {sets}, updated_at = datetime('now') WHERE id = ?",
+                    vals,
+                )
+                await conn.commit()
+        except Exception:
+            claims.end_failed(instance_id, fields)
+            raise
+        claims.written(instance_id, fields)
 
     async def _get_account(self, account_ref: str) -> dict:
         """Fetch account row by id."""
@@ -1619,10 +1612,9 @@ class HiveProvisioner:
         return await asyncio.to_thread(_create)
 
     async def _wait_cloudfront_deployed(
-        self, session, dist_id: str, timeout: int = 1200, on_poll=None
+        self, session, dist_id: str, timeout: int = 1200
     ) -> bool:
-        """Wait for CloudFront distribution to reach Deployed status. *on_poll*, when
-        given, is awaited after every status read that is not Deployed."""
+        """Wait for CloudFront distribution to reach Deployed status."""
         # M1: Create client once — reused across all poll iterations
         cf_client = session.client("cloudfront")
 
@@ -1637,8 +1629,6 @@ class HiveProvisioner:
                 logger.info("CloudFront %s deployed", dist_id)
                 return True
             logger.info("CloudFront %s status: %s (waiting...)", dist_id, status)
-            if on_poll is not None:
-                await on_poll()
             await asyncio.sleep(30)
 
         logger.warning("CloudFront %s not deployed within %ds", dist_id, timeout)
@@ -2045,68 +2035,26 @@ class HiveProvisioner:
         else:
             await self._update_instance(instance_id, status="running", came_up=True)
 
-    async def release_stale_updates(self, max_age_s: int = UPDATE_STALE_S,
-                                    deleting_max_age_s: int = DELETING_STALE_S) -> int:
-        """End rows no background work can still be on (SwarmAI quit or crashed in the
-        middle), so the card offers its actions again and the background looks (which skip
-        a row that is not running) take the machine again. Run first in every hive_idle
-        round and when the Hive list is read. Returns how many rows changed.
-
-        - an SSH machine 'restarting' older than *max_age_s* → 'running' (a restart takes a
-          few minutes at most: hive/ssh_provisioner.restart);
-        - 'updating' older than *max_age_s* → 'running' (an update's waits refresh
-          updated_at at every poll: the SSM update script's (up to UPDATE_WAIT_POLLS x
-          UPDATE_WAIT_INTERVAL_S) and the origin-secret step's, up to 20 minutes for
-          CloudFront; between them only the S3 sync and the 60 s health check run);
-        - 'deleting' older than *deleting_max_age_s* → 'error', keeping the last step the
-          retry recorded (snapshots up to 40 minutes, then the cleanup), so the person
-          knows how far it got; the next Retry checks the instance again."""
-        async with aiosqlite.connect(str(self.db_path)) as conn:
-            await conn.execute("PRAGMA busy_timeout = 3000")
-            cursor = await conn.execute(
-                "UPDATE hive_instances SET status = 'running', error_message = ?, "
-                "updated_at = datetime('now') WHERE status = 'updating' "
-                "AND updated_at < datetime('now', ?)",
-                ("Update interrupted (SwarmAI stopped during it); the Hive's version is "
-                 "unknown, check it before updating again.", f"-{int(max_age_s)} seconds"),
-            )
-            n = cursor.rowcount
-            # an SSH machine's restart (hive/ssh_provisioner.restart; no other row is ever
-            # stored 'restarting') that the Host left: its container is as the restart left it,
-            # and the next round looks again
-            cursor = await conn.execute(
-                "UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
-                "WHERE status = 'restarting' AND updated_at < datetime('now', ?)",
-                (f"-{int(max_age_s)} seconds",),
-            )
-            n += cursor.rowcount
-            cursor = await conn.execute(
-                "UPDATE hive_instances SET status = 'error', error_message = "
-                "'Interrupted (SwarmAI stopped during it). Last step: ' || "
-                "COALESCE(error_message, 'not recorded'), updated_at = datetime('now') "
-                "WHERE status = 'deleting' AND updated_at < datetime('now', ?)",
-                (f"-{int(deleting_max_age_s)} seconds",),
-            )
-            await conn.commit()
-            return n + cursor.rowcount
-
     async def claim_update(self, instance_id: str) -> None:
         """G6: atomic status gate running → updating; raises RuntimeError when the Hive is
         not running (or another update holds it). The update route claims first, then
-        runs update(claimed=True) in the background, so the UI sees 'updating' at once."""
+        runs update(claimed=True) in the background, so the UI sees 'updating' at once. The
+        claim records this boot (hive/claims): a SwarmAI that stops in the middle leaves a
+        claim the next start releases."""
         async with aiosqlite.connect(str(self.db_path)) as conn:
             await conn.execute("PRAGMA busy_timeout = 3000")
             await conn.execute("PRAGMA foreign_keys = ON")
             cursor = await conn.execute(
-                "UPDATE hive_instances SET status = 'updating', updated_at = datetime('now') "
-                "WHERE id = ? AND status = 'running'",
-                (instance_id,),
+                "UPDATE hive_instances SET status = 'updating', claim_boot = ?, "
+                "updated_at = datetime('now') WHERE id = ? AND status = 'running'",
+                (BOOT_ID, instance_id),
             )
             await conn.commit()
             if cursor.rowcount == 0:
                 raise RuntimeError(
                     f"Instance {instance_id} is not in 'running' state (concurrent update?)"
                 )
+        claims.claimed(instance_id)
 
     async def update(self, instance_id: str, version: str, claimed: bool = False) -> None:
         """Update a Hive to a new version via SSM Run Command."""
@@ -2145,20 +2093,16 @@ class HiveProvisioner:
                 raise ValueError(f"Invalid version string: {version!r}")
 
             # Ensure the package of this Host's build is in S3 (core/build_identity), made by
-            # this Host when nobody published it (hive/host_artifacts: minutes, so the row is
-            # kept fresh meanwhile). The Hive already at *version* is updated only to that
-            # build: without its package the sync refuses before anything reaches the Hive.
+            # this Host when nobody published it (hive/host_artifacts: minutes). The Hive
+            # already at *version* is updated only to that build: without its package the
+            # sync refuses before anything reaches the Hive.
             from core import build_identity
             host_build = await asyncio.to_thread(build_identity.current)
             want = build_identity.reported_id(host_build)
             at_version = str(instance.get("version") or "").removeprefix("v") == version
-            beat = asyncio.ensure_future(self._beat_updating(instance_id))
-            try:
-                got_build = await self._sync_release_to_s3(session, bucket, version, region,
-                                                           account.get("account_id", ""),
-                                                           build=host_build, strict=at_version)
-            finally:
-                beat.cancel()
+            got_build = await self._sync_release_to_s3(session, bucket, version, region,
+                                                       account.get("account_id", ""),
+                                                       build=host_build, strict=at_version)
             # the Hive moves to the version, on another build than the Host's: said on its card
             # (and read by update-hive), never raised: a dispatch's wake still lets the task through
             build_note = None
@@ -2187,6 +2131,7 @@ class HiveProvisioner:
             access_fix_sh = access_list_fix_sh()
             update_script = f"""#!/bin/bash
 set -euo pipefail
+{UPDATE_LOCK_SH}
 echo "=== Updating to v{version} ==="
 
 # First, before the install is touched: the Caddyfile's /health exemption becomes the
@@ -2365,18 +2310,6 @@ rm -rf /opt/swarmai.bak /tmp/hive-new /tmp/hive-update.tar.gz
 echo "=== Update to v{version} verified ==="
 """
 
-            loop = asyncio.get_running_loop()
-
-            def _heartbeat() -> None:
-                # The wait can pass UPDATE_STALE_S: refresh updated_at at every poll so that
-                # release_stale_updates never takes this running update for an interrupted one;
-                # only while the row is still 'updating' (a cancelled update() has ended it).
-                try:
-                    asyncio.run_coroutine_threadsafe(
-                        self._touch_updating(instance_id), loop).result(timeout=10)
-                except Exception as e:  # noqa: BLE001 — a missed beat only risks a stale release
-                    logger.debug("Hive update heartbeat failed: %s", e)
-
             def _run_command():
                 ssm = session.client("ssm", region_name=region)
                 _command_sent[0] = True
@@ -2397,7 +2330,6 @@ echo "=== Update to v{version} verified ==="
                     status = result["Status"]
                     if status in ("Success", "Failed", "Cancelled", "TimedOut"):
                         return status, result.get("StandardOutputContent", "")
-                    _heartbeat()
                     _time.sleep(UPDATE_WAIT_INTERVAL_S)
                 return "TimedOut", ""
 
@@ -2533,6 +2465,7 @@ echo "=== Update to v{version} verified ==="
 
         update_script = f"""#!/bin/bash
 set -euo pipefail
+{UPDATE_LOCK_SH}
 CADDYFILE="/etc/caddy/Caddyfile"
 cp "$CADDYFILE" "$CADDYFILE.bak"
 ROUTES=$(echo '{routes_b64}' | base64 -d)
@@ -2648,17 +2581,9 @@ fi
 
         secret = await asyncio.to_thread(_put_header)
 
-        # The wait can pass UPDATE_STALE_S: refresh updated_at at every poll so that
-        # release_stale_updates never takes this running update for an interrupted one.
-        async def _heartbeat() -> None:
-            await self._update_instance(instance_id, status="updating")
-
-        await _heartbeat()
-        if not await self._wait_cloudfront_deployed(session, dist_id, timeout=1200,
-                                                    on_poll=_heartbeat):
+        if not await self._wait_cloudfront_deployed(session, dist_id, timeout=1200):
             raise OriginLockError("the distribution was not Deployed within 20 minutes; "
                                   "the Caddyfile was not changed")
-        await _heartbeat()
         status, output = await asyncio.to_thread(
             self._run_ssm_script, session, instance["region"], ec2_id,
             _origin_guard_script("apply", secret), "SwarmAI Hive origin guard: apply")

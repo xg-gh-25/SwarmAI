@@ -78,9 +78,10 @@ def test_every_running_machine_is_probed_each_round_with_why_it_did_not_answer(m
     from core import hive_idle, swarm_out
     from core.carriers import registry, ssh_tunnel
     store.add(machines, "s2", "lab-box", carrier="ssh", carrier_config=store.ssh_config(28412))
-    # an update still running: its heartbeat refreshed the row just now (an older one is given back)
+    # an update of this SwarmAI still running (one a stopped SwarmAI left is given back)
+    from core.boot_id import BOOT_ID
     store.add(machines, "s3", "away-box", carrier="ssh", status="updating", carrier_config=store.ssh_config(28413),
-              updated_at=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()))
+              claim_boot=BOOT_ID)
     monkeypatch.setattr(registry, "with_duty", lambda duty: [])      # no follow, no idle stop: only the look
     monkeypatch.setattr(swarm_out, "_client", lambda rec, timeout=None: _Silent())
     monkeypatch.setattr(ssh_tunnel, "alive", lambda lid, port: lid == "s1")   # s1's tunnel is up, s2's is not
@@ -450,10 +451,9 @@ def test_restart_and_update_never_run_at_once(machines):
     assert store.status_of(machines, "s1")[0] == "restarting"
     with pytest.raises(RuntimeError):
         asyncio.run(sp.claim_update("s1"))
-    # a restart the Host left (it stopped in the middle) is given back
-    from hive.provisioner import HiveProvisioner
-    time.sleep(1.1)
-    asyncio.run(HiveProvisioner(machines).release_stale_updates(max_age_s=0))
+    # a restart the Host left (it stopped in the middle) is given back at its next start
+    from hive import claims
+    asyncio.run(claims.release_other_boots(machines, boot="the-next-boot"))
     assert store.status_of(machines, "s1")[0] == "running"
 
 
@@ -616,13 +616,15 @@ def test_a_restarted_hive_is_probed_at_once_and_a_left_one_is_not(restartable, m
 
 def test_a_round_gives_back_an_update_swarmai_stopped_in_before_it_looks_at_the_machines(machines, monkeypatch):
     """SwarmAI restarted in the middle of an update leaves the machine 'updating'; every look of
-    the round (probe, SSH certificate renewal, task) skips a machine that is not running, so the
-    round itself gives the claim back first, not only the Hive page."""
+    the round (probe, SSH certificate renewal, task) skips a machine that is not running, so
+    when the start's release did not succeed the round gives the claim back first."""
     from core import hive_idle
     from core.carriers import registry
+    from hive import claims
+    monkeypatch.setattr(claims, "_RELEASED", {"done": False})
     asyncio.run(sp.claim_update("s1"))
-    with sqlite3.connect(machines) as c:      # the update's heartbeat stopped an hour ago
-        c.execute("UPDATE hive_instances SET updated_at = datetime('now', '-1 hour') WHERE id = 's1'")
+    with sqlite3.connect(machines) as c:      # claimed by the SwarmAI that was stopped
+        c.execute("UPDATE hive_instances SET claim_boot = 'a-gone-boot' WHERE id = 's1'")
     seen: list[str] = []
 
     async def look():
@@ -641,10 +643,14 @@ def test_a_round_gives_back_an_update_swarmai_stopped_in_before_it_looks_at_the_
 
 
 def test_a_round_leaves_an_update_that_is_still_running(machines, monkeypatch):
-    """A running update refreshes its row every minute: the round never takes it back."""
+    """An update of this SwarmAI is never taken back by the round, however long it runs."""
     from core import hive_idle
     from core.carriers import registry
+    from hive import claims
+    monkeypatch.setattr(claims, "_RELEASED", {"done": False})
     asyncio.run(sp.claim_update("s1"))
+    with sqlite3.connect(machines) as c:
+        c.execute("UPDATE hive_instances SET updated_at = datetime('now', '-1 day') WHERE id = 's1'")
 
     async def nothing():
         return []

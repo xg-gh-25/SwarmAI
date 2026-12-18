@@ -340,7 +340,6 @@ def prov(monkeypatch):
     p = MagicMock()
     p.claim_update = AsyncMock(return_value=None)
     p.rotate_origin_secret = AsyncMock(return_value=None)
-    p.release_stale_updates = AsyncMock(return_value=None)
     monkeypatch.setattr(hive_router, "_provisioner", p)
     monkeypatch.delenv("SWARMAI_MODE", raising=False)
     return p

@@ -31,7 +31,7 @@ runtime created by an enable that later failed is still known and ``disable`` de
 the carrier offers a row only once it has a runtime ARN and is not changing, and asks AWS
 whether that runtime is READY at this Host's build every time. A transient status left by
 a SwarmAI that quit is settled from the runtime's live state (``ElasticHive.status``). The row never takes an EC2 status (``running``,
-``stopped``, ``updating``, ``deleting``, ``error``): EC2 offers, idle stop, stale-update release
+``stopped``, ``updating``, ``deleting``, ``error``): EC2 offers, idle stop, the interrupted-claim release (hive/claims)
 and the EC2 routes act on those, so the elastic row keeps its own (``STATUSES``). It does not
 count toward MAX_HIVES (``hive.accounts.COUNTED_SQL``).
 

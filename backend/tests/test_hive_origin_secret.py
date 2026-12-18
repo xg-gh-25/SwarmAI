@@ -179,6 +179,9 @@ print("401" if m is None or sent == m.group(1) else "403", end="")
         line = 'CADDYFILE="/etc/caddy/Caddyfile"'
         assert line in script, "the guard script must name its Caddyfile in one variable"
         script = script.replace(line, f'CADDYFILE="{self.caddyfile}"')
+        from hive.provisioner import UPDATE_LOCK_PATH
+        assert UPDATE_LOCK_PATH in script, "the guard script holds the Hive's script lock"
+        script = script.replace(UPDATE_LOCK_PATH, str(self.caddyfile) + ".script-lock")
         env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"}
         proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                               timeout=60, env=env)
@@ -534,12 +537,11 @@ async def test_update_and_rollback_order(tmp_path, caplog):
         f"update_distribution → Deployed → SSM edit, got {events}"
     secret = cf2.header_value()
     assert _stored_secrets(p2._update_instance) == [secret]
-    # Every InProgress poll is followed by a heartbeat, so release_stale_updates never
-    # takes the long wait for an interrupted update.
+    # the long wait writes nothing to the row: a claim of this SwarmAI is never released
+    # by its age (hive/claims)
     polls = [i for i, e in enumerate(events) if e == "cf.get_distribution:InProgress"]
     assert len(polls) == 3
-    for i in polls:
-        assert events[i + 1] == ("db", {"status": "updating"}), events
+    assert ("db", {"status": "updating"}) not in events, events
 
     # 3. Rollback: Caddy rule out and reloaded first, then the header off the distribution.
     events.clear()

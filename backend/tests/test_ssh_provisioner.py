@@ -246,18 +246,11 @@ def test_update_rolls_back_on_failed_health(world, monkeypatch):
     m = Machine()
     mid = _install(world, m)
     asyncio.run(sp.claim_update(mid))
-    beats: list = []
-    real_heartbeat = sp._heartbeat
-
-    async def heartbeat(machine_id, stop):
-        beats.append(machine_id)
-        await real_heartbeat(machine_id, stop)
-    monkeypatch.setattr(sp, "_heartbeat", heartbeat)
     world["healthy"]["ok"] = False
     asyncio.run(sp.update(mid, "2.5.6"))
     status, error, version, _ = store.status_of(world["db"], mid)
     assert status == "running" and version == VERSION and "started again" in error
-    assert m.steps()[-4:] == ["preflight", "image", "update", "rollback"] and beats == [mid]
+    assert m.steps()[-4:] == ["preflight", "image", "update", "rollback"]
     # the image of the new version carries the helper's version in its tag
     assert f"2.5.6-h{sp.ssh_identity.HELPER_VERSION}" in [c for c in m.calls if c[0] == "image"][-1][1]
     # the swap got the environment from the Host, on stdin
@@ -415,15 +408,14 @@ def _install_named(world, machine: Machine, name: str) -> str:
 
 
 def test_interrupted_update_claim_is_released(world):
-    """A claim the Host left (it stopped before the update's first heartbeat) is released by
-    the stale-update release: the claim's time is in the form that release compares."""
-    import time
-
-    from hive.provisioner import HiveProvisioner
+    """A claim the Host left (it stopped in the middle of the update) is released at the next
+    start: the claim records the boot that made it."""
+    from hive import claims
     mid = _install(world, Machine())
     asyncio.run(sp.claim_update(mid))
-    time.sleep(1.1)
-    asyncio.run(HiveProvisioner(world["db"]).release_stale_updates(max_age_s=0))
+    asyncio.run(claims.release_other_boots(world["db"]))
+    assert store.status_of(world["db"], mid)[0] == "updating", "this boot's claim is kept"
+    asyncio.run(claims.release_other_boots(world["db"], boot="the-next-boot"))
     assert store.status_of(world["db"], mid)[0] == "running"
 
 

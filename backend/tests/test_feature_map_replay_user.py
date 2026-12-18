@@ -582,24 +582,6 @@ def test_the_helper_stops_a_process_that_cleared_its_tag(tmp_path):
     assert stray.wait(timeout=10) == -9, "TERM ignored, KILL followed"
 
 
-def test_touch_updating_only_refreshes_a_row_still_updating(tmp_path):
-    import asyncio
-    import sqlite3
-    from hive.provisioner import HiveProvisioner
-    db = tmp_path / "s.db"
-    with sqlite3.connect(db) as c:
-        c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, updated_at TEXT)")
-        c.execute("INSERT INTO hive_instances VALUES ('u', 'updating', '2000-01-01 00:00:00'), "
-                  "('r', 'running', '2000-01-01 00:00:00')")
-    p = HiveProvisioner(db)
-    asyncio.run(p._touch_updating("u"))
-    asyncio.run(p._touch_updating("r"))          # a cancelled update ended it: left alone
-    with sqlite3.connect(db) as c:
-        rows = dict((i, (s, t)) for i, s, t in c.execute("SELECT id, status, updated_at FROM hive_instances"))
-    assert rows["u"][0] == "updating" and rows["u"][1] > "2000-01-01 00:00:00"
-    assert rows["r"] == ("running", "2000-01-01 00:00:00")
-
-
 def test_close_stops_every_process_of_the_replay_user(tmp_path):
     """Closing the sandbox stops every process of the replay user (this process holds the
     machine's lock), not only the tagged ones; the tag is the fallback when that cannot run."""

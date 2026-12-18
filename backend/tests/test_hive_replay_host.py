@@ -13,13 +13,11 @@ probed in a network namespace on a Hive (the run's manual check).
 """
 from __future__ import annotations
 
-import asyncio
 import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -160,35 +158,6 @@ def test_the_deadlines_fit_inside_the_update_wait():
     assert 2 * (TREE_SITTER_SETUP_DEADLINE_S + REPLAY_HOST_DEADLINE_S) <= wait
     # the restart's hang guard is a bounded step of the same script
     assert TREE_SITTER_SETUP_DEADLINE_S + REPLAY_HOST_DEADLINE_S + UPDATE_START_WAIT_S < wait
-
-
-def test_a_long_update_wait_refreshes_the_row_so_it_never_looks_stale():
-    """The wait can pass UPDATE_STALE_S: every poll while the script still runs refreshes the
-    row (status updating, so updated_at moves)."""
-    from hive.provisioner import HiveProvisioner
-    p = HiveProvisioner(Path("/tmp/test.db"))
-    ssm = MagicMock()
-    ssm.send_command.return_value = {"Command": {"CommandId": "c-1"}}
-    ssm.get_command_invocation.side_effect = [{"Status": "InProgress"}, {"Status": "InProgress"},
-                                              {"Status": "Success", "StandardOutputContent": ""}]
-    session = MagicMock()
-    session.client.return_value = ssm
-    instance = {"id": "inst-1", "name": "test-hive", "account_ref": "acc-1",
-                "region": "us-east-1", "ec2_instance_id": "i-abc123", "s3_bucket": "swarmai-hive-test"}
-    touch = AsyncMock()
-    with patch.object(p, "_get_instance", new_callable=AsyncMock, return_value=instance), \
-         patch.object(p, "_get_account", new_callable=AsyncMock, return_value={}), \
-         patch.object(p, "_update_instance", new_callable=AsyncMock), \
-         patch.object(p, "_touch_updating", touch), \
-         patch.object(p, "_sync_release_to_s3", new_callable=AsyncMock), \
-         patch.object(p, "_wait_healthy_via_ssm", new_callable=AsyncMock, return_value=True), \
-         patch.object(p, "_get_session", return_value=session), \
-         patch("hive.provisioner._refresh_role_policy"), \
-         patch("hive.provisioner.time.sleep"):
-        asyncio.run(p.update("inst-1", "9.9.9", claimed=True))
-    # one beat per poll that found the script still running; the beat itself only refreshes
-    # a row still 'updating' (test_feature_map_replay_user::test_touch_updating_...)
-    assert [c.args for c in touch.call_args_list] == [("inst-1",), ("inst-1",)]
 
 
 def test_the_package_set_is_the_measured_one():

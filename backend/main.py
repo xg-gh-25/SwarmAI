@@ -196,10 +196,10 @@ for _name in ("slack_bolt.App", "slack_sdk.web.base_client", "slack_sdk.socket_m
 
 _BACKEND_JSON_DEFAULT = str(Path(get_app_data_dir()) / "backend.json")
 
-# Unique boot identifier — changes on every process restart.
-# Tauri daemon watchdog compares this to detect silent restarts
-# (daemon restart too fast for poll interval to catch the gap).
-_boot_id: str = __import__("uuid").uuid4().hex[:12]
+# Unique boot identifier — changes on every process restart (core/boot_id: the one a
+# claimed Hive row records too). Tauri daemon watchdog compares this to detect silent
+# restarts (daemon restart too fast for poll interval to catch the gap).
+from core.boot_id import BOOT_ID as _boot_id  # noqa: E402
 
 
 def _resolve_sdk_version() -> str:
@@ -1481,6 +1481,12 @@ async def lifespan(app: FastAPI):
     _set_gw_port(backend_port)
     if _bjson_written:
         logger.info("backend.json written (port=%d, mode=%s)", backend_port, backend_mode)
+        # Hive rows a stopped SwarmAI left claimed ('updating', 'restarting', 'deleting' by
+        # another boot): released now, before anything looks at them (hive/claims). Owner
+        # only: a second backend on this data dir must not release the owner's live claims.
+        from database import db as _claims_db
+        from hive import claims as _hive_claims
+        await _hive_claims.release_at_start(_claims_db.db_path)
         # The SwarmAI AWS account (design 2026-10-31-swarmai-aws-account §5): record,
         # the `swarmai` credential_process profile and one verification, off the
         # critical path. Only the backend that owns backend.json writes these files.

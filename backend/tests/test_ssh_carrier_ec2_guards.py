@@ -3,7 +3,7 @@ docs/design/2026-11-24-swarm-out-ssh-machine.md §6, §13 invariant 1).
 
 Question: with an SSH machine's row ``running`` next to an EC2 Hive's, does every EC2-only
 path (the EC2 carrier's offers and timer list, the idle stop and update, the Hive count, the
-stale-update release) act on the EC2 Hive alone and leave the SSH row as it is?
+interrupted-claim release) act on the EC2 Hive alone and leave the SSH row as it is?
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ def test_ec2_paths_leave_ssh_row_alone(tmp_path, monkeypatch):
     from core import hive_idle
     from core.carriers import ec2
     from hive import accounts
-    from hive.provisioner import HiveProvisioner
     db = store.make(tmp_path, monkeypatch)
     store.add(db, "e1", "ec2-one")
     store.add(db, "s1", "dev-dsk", carrier="ssh", carrier_config=store.ssh_config())
@@ -54,11 +53,12 @@ def test_ec2_paths_leave_ssh_row_alone(tmp_path, monkeypatch):
         n = c.execute(f"SELECT COUNT(*) FROM hive_instances WHERE {accounts.COUNTED_SQL}").fetchone()[0]
     assert n == 1
 
-    # an SSH machine's update in progress keeps its heartbeat fresh: the stale-update
-    # release (written for EC2 updates SwarmAI stopped in the middle) leaves it alone
-    with sqlite3.connect(db) as c:
-        c.execute("UPDATE hive_instances SET status = 'updating', updated_at = datetime('now') WHERE id = 's1'")
-    asyncio.run(HiveProvisioner(db).release_stale_updates())
+    # an SSH machine's update in progress, claimed by this SwarmAI: the interrupted-claim
+    # release leaves it alone
+    from hive import claims
+    from hive import ssh_provisioner as sp
+    asyncio.run(sp.claim_update("s1"))
+    asyncio.run(claims.release_other_boots(db))
     assert store.status_of(db, "s1")[0] == "updating"
 
 

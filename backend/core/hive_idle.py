@@ -379,15 +379,22 @@ def _done(task: asyncio.Task) -> None:
 
 
 async def _release_update_claim(hive_id: str) -> None:
-    """Give back an update claim nothing ran under ('updating' → 'running')."""
+    """Give back an update claim nothing ran under ('updating' → 'running'); one the store
+    did not take is written by the next round (hive/claims.end_failed)."""
     import aiosqlite
     from core import swarm_out
-    async with aiosqlite.connect(swarm_out._db_path()) as conn:
-        await conn.execute("PRAGMA busy_timeout = 3000")
-        await conn.execute(
-            "UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
-            "WHERE id = ? AND status = 'updating'", (hive_id,))
-        await conn.commit()
+    from hive import claims
+    try:
+        async with aiosqlite.connect(swarm_out._db_path()) as conn:
+            await conn.execute("PRAGMA busy_timeout = 3000")
+            await conn.execute(
+                "UPDATE hive_instances SET status = 'running', updated_at = datetime('now') "
+                "WHERE id = ? AND status = 'updating'", (hive_id,))
+            await conn.commit()
+    except Exception:
+        claims.end_failed(hive_id, {"status": "running"})
+        raise
+    claims.written(hive_id, {"status": "running"})
 
 
 async def _follow_host(prov, hive: dict[str, Any], now: Optional[float] = None) -> bool:
@@ -463,17 +470,21 @@ async def _mint_ssh_certificates() -> list[str]:
 
 
 async def _release_interrupted_claims() -> int:
-    """End every row no background work can still be on (an update, a restart or a delete
-    that SwarmAI stopped in the middle of: hive/provisioner.release_stale_updates), first in
-    every round. Without it a machine left 'updating' by a restart of SwarmAI stayed so until
-    someone opened the Hive page, and every look below skips a machine that is not running:
-    no probe, no SSH certificate renewal, no task. A running update refreshes its row every
-    minute, so it is never taken for an interrupted one. Never raises."""
+    """First in a round, the claims no work runs under any more are ended (hive/claims): the
+    daemon start's release of the claims a stopped SwarmAI left (an update, a restart or a
+    delete it was in the middle of), once more only while it has not succeeded, and each end
+    of this process's own claims whose write the store did not take. Every look below skips a
+    machine that is not running (no probe, no SSH certificate renewal, no task). A claim of
+    this process whose work is still on is never ended here, however long it takes. How many
+    rows changed. Never raises."""
+    from database import db
+    from hive import claims
+    n = 0
     try:
-        return await _provisioner().release_stale_updates()
+        n += await claims.release_if_pending(Path(db.db_path))
     except Exception as e:  # noqa: BLE001 — tried again next round
         logger.warning("hive_idle: releasing interrupted Hive claims failed (%s)", type(e).__name__)
-        return 0
+    return n + await claims.write_failed_ends(Path(db.db_path))
 
 
 async def _look_at_ssh_machines() -> list[str]:
@@ -503,7 +514,7 @@ async def check_once(now: Optional[float] = None) -> list[str]:
     whose identity certificate is due is renewed (``_renew_ssh_identities``); before them, every
     running SSH machine is probed (``_look_at_ssh_machines``) and one whose SSH certificate ends
     soon is renewed from this computer's sign-in (``_mint_ssh_certificates``). Before all of
-    them, a row SwarmAI was stopped in the middle of is given back (``_release_interrupted_claims``)."""
+    them, the claims no work runs under any more are ended (``_release_interrupted_claims``)."""
     from core import swarm_out
     from core.carriers import registry
     from core.carriers.base import EC2, IDLE_STOP

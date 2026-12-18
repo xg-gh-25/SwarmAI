@@ -85,7 +85,6 @@ async def _no_aws(monkeypatch):
     from routers import hive as hive_router
     prov = MagicMock()
     prov.deploy = AsyncMock(return_value=None)
-    prov.release_stale_updates = AsyncMock(return_value=None)
     monkeypatch.setattr(hive_router, "_provisioner", prov)
     monkeypatch.setattr(ha, "swarmai_account", lambda: dict(MODE))
     monkeypatch.setattr(hive_idle, "idle_after_s", lambda value=...: 45 * 60.0)   # the default: 45 min

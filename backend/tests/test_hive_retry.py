@@ -60,7 +60,7 @@ def env(monkeypatch, tmp_path):
                             "version TEXT, ec2_instance_id TEXT, ec2_public_ip TEXT, elastic_ip_alloc_id TEXT, "
                             "security_group_id TEXT, iam_role_name TEXT, iam_instance_profile_arn TEXT, "
                             "cloudfront_dist_id TEXT, cloudfront_domain TEXT, s3_bucket TEXT, auth_user TEXT, "
-                            "auth_password TEXT, origin_secret TEXT, updated_at TEXT, "
+                            "auth_password TEXT, origin_secret TEXT, updated_at TEXT, claim_boot TEXT, "
                             # since migration v21 (the AgentCore carrier); COUNTED_SQL reads it
                             "carrier TEXT NOT NULL DEFAULT 'ec2')")
             await c.execute("INSERT INTO hive_instances (id, status, error_message, ec2_instance_id) "
@@ -232,16 +232,20 @@ def test_snapshot_volumes_refuses_an_instance_without_volumes():
 
 
 def test_a_retry_swarmai_stopped_in_the_middle_of_ends_with_its_last_step(tmp_path):
+    from core.boot_id import BOOT_ID
+    from hive import claims
+
     async def go():
         db = tmp_path / "s.db"
         async with aiosqlite.connect(db) as c:
-            await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, error_message TEXT, updated_at TEXT)")
+            await c.execute("CREATE TABLE hive_instances (id TEXT, status TEXT, error_message TEXT, "
+                            "updated_at TEXT, claim_boot TEXT)")
             await c.execute("INSERT INTO hive_instances VALUES "
                             "('old', 'deleting', 'Disks saved as snapshots snap-9; deleting the old instance...', "
-                            "datetime('now', '-2 hours')), "
-                            "('new', 'deleting', 'Saving...', datetime('now', '-10 minutes'))")
+                            "datetime('now', '-10 minutes'), 'a-gone-boot'), "
+                            "('new', 'deleting', 'Saving...', datetime('now', '-2 hours'), ?)", (BOOT_ID,))
             await c.commit()
-        n = await HiveProvisioner(db).release_stale_updates()
+        n = await claims.release_other_boots(db)
         async with aiosqlite.connect(db) as c:
             rows = {r[0]: (r[1], r[2]) for r in await (await c.execute(
                 "SELECT id, status, error_message FROM hive_instances")).fetchall()}
