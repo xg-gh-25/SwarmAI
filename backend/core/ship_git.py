@@ -40,12 +40,16 @@ check of it. So no fetch or push of SHIP's runs with the checkout as its reposit
   what reaching the remote needs from the person's own setup (``carried``): every
   ``credential.*`` and ``credential.<url>.*`` entry, every ``http.*`` and ``http.<url>.*``
   entry but ``sslVerify`` (proxies, CAs, client certificates, Windows' ``sslBackend``),
-  ``core.sshCommand``, ``core.askPass`` and ``ssh.variant``. They are read at daemon start
-  (``prime``) in one ``git config --show-scope`` from the filesystem root, from every scope
-  that is the person's own: system, global, and a git build's built-in file (scope
+  ``core.sshCommand``, ``core.askPass`` and ``ssh.variant``. They are read once per
+  checkout (``carried_for``) in one ``git config --show-scope`` run in that checkout, so the
+  person's ``includeIf`` sections for it apply, from every scope that is the person's own:
+  system, global (their XDG one included), and a git build's built-in file (scope
   ``unknown``: Apple Git keeps ``credential.helper=osxkeychain`` there, which ``--system``
   does not read and ``GIT_CONFIG_NOSYSTEM`` turns off), never a repository's. A read that
-  fails is tried again at the next use, never cached as empty. No ``url.*`` rewrite in
+  fails is tried again at the next use, never cached as empty, and sends nothing.
+  ``XDG_CONFIG_HOME`` stays in the environment (gh and git-credential-manager keep their
+  state there); ``GIT_CONFIG_GLOBAL`` replaces git's own XDG config file. No ``url.*``
+  rewrite in
   git's config: the person's own ``insteadOf`` / ``pushInsteadOf`` rules (an ``https://``
   origin they push over ssh) are applied by SwarmAI to the decided URL (``rewritten``), so
   the URL git is handed is the one shown; a repository's rules never apply, and a rewrite
@@ -56,8 +60,10 @@ check of it. So no fetch or push of SHIP's runs with the checkout as its reposit
   of the store a writer of it could make lie), ``protocol.ext.allow=never`` and
   ``protocol.file.allow`` as above.
 - **Git LFS**: its upload ran in the pre-push hook SHIP no longer runs, so a repository
-  that keeps content in LFS (``uses_lfs``: ``filter=lfs`` in a ``.gitattributes`` of the
-  commit sent, or ``git lfs`` in the checkout's pre-push hook) gets it from here
+  that keeps content in LFS (``uses_lfs``: a path of the commit sent with the
+  ``filter=lfs`` attribute as git reads attributes, from its ``.gitattributes``, the
+  checkout's ``info/attributes`` and ``core.attributesFile``, or ``git lfs`` in the
+  checkout's pre-push hook) gets it from here
   (``lfs_upload``): git-lfs's own pre-push entry, handed the one ref line git gives a hook
   (only the new commits are scanned), to the decided URL, in its own git dir with this
   isolation, the checkout's LFS store (``lfs.storage``) and the endpoint SwarmAI derives
@@ -67,18 +73,22 @@ check of it. So no fetch or push of SHIP's runs with the checkout as its reposit
 - **Delivery by command**: the person's deliver and readback commands are the person's
   tools and run with their own git config (their identity, rewrites, credential helpers).
   The checkout's own config, which anything that writes the checkout can change, may hold
-  only what clone, worktree, LFS and a hook manager write, with origin the decided URL
-  (``checkout_refusal``, an allowlist checked before and after each command: a change
-  while one ran makes what it did untrusted); anything else delivers nothing, the entry
-  named. An entry the checkout gains while a command runs that would run a program on a
+  no key that names a program git runs, a destination or a transport, and its origin must
+  be the decided URL (``checkout_refusal``, checked before and after each command; what
+  tools such as gh or VS Code write is kept): such a key delivers nothing, named. A write
+  of the checkout's config while a command ran, seen in its content or in its files'
+  inode, size and times (``config_stamp``: a write that put the bytes back too), makes
+  what the command did untrusted. An entry the checkout gains while a command runs that
+  would run a program on a
   transport (hooks, fsmonitor, ``ext::``, ``git://`` with its proxy, a local transport but
   to a local target the person granted), reach the person's credential helpers, askpass or
-  ssh, or sign is pinned at command level to the person's own, read in the checkout so
-  their ``includeIf`` sections apply (``command_env``). What git gives no later entry the
-  last word on is named there (``http.*`` with its proxies and TLS settings, a diff or
-  filter driver, an editor, a ``pushurl``): such an entry acts once, for the seconds a
-  command runs, and the check after it refuses the delivery, names it and asks for the
-  credentials it could reach to be rotated.
+  ssh, sign or trust a CA (``GIT_SSL_CAINFO`` / ``GIT_SSL_CAPATH``) is pinned to the
+  person's own, read in the checkout so their ``includeIf`` sections apply
+  (``command_env``). What git gives no later entry the last word on is named there
+  (``http.<url>.sslVerify=false`` with a proxy, written and put back inside a command's
+  run, is the remaining case; a diff or filter driver, an editor, a ``pushurl``): such an
+  entry acts once, for the seconds a command runs, and the check after it refuses the
+  delivery and asks for the credentials it could reach to be rotated.
 - **Hooks stay out on purpose**: a repository's ``pre-push`` hook no longer runs on
   SHIP's push (nor any hook of the checkout's, nor the person's global
   ``core.hooksPath``). A hook is code that runs inside SHIP's push, outside every session
@@ -100,9 +110,10 @@ shell profile). The object store is the checkout's: a planted object can only ma
 send a wrong pack, which the remote refuses, never send it elsewhere.
 
 Public: ``normalize_url``, ``same_url``, ``usable_url``, ``is_local``, ``rewritten``,
-``prime``, ``carried``, ``persons_hooks``, ``run``, ``fetch``, ``pushed``, ``uses_lfs``,
-``git_lfs``, ``lfs_url``, ``lfs_upload``, ``LFS_HOOK``, ``checkout_config``, ``checkout_refusal``,
-``command_env``, ``CARRIED``, ``PERSON_SCOPES``, ``SEED_REF``.
+``prime``, ``carried``, ``carried_for``, ``persons_hooks``, ``run``, ``fetch``, ``pushed``,
+``uses_lfs``, ``git_lfs``, ``lfs_url``, ``lfs_upload``, ``LFS_HOOK``, ``checkout_config``,
+``checkout_refusal``, ``config_stamp``, ``command_env``, ``CARRIED``, ``PERSON_SCOPES``,
+``SEED_REF``.
 """
 from __future__ import annotations
 
@@ -141,11 +152,13 @@ _FIXED = ("core.hooksPath=/dev/null", "core.fsmonitor=false", "core.commitGraph=
 #: local push runs the target repository's own receive hooks as the daemon
 _FILE_NEVER = "protocol.file.allow=never"
 _FILE_OK = "protocol.file.allow=always"
-#: the environment never handed to SHIP's git (it would point git elsewhere or add config)
+#: the environment never handed to SHIP's git (it would point git elsewhere or add config).
+#: ``XDG_CONFIG_HOME`` is kept: credential helpers such as gh and git-credential-manager keep
+#: their state there, and ``GIT_CONFIG_GLOBAL`` already replaces git's own XDG config file
 _DROP_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
              "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
              "GIT_REFLOG_ACTION", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-             "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "XDG_CONFIG_HOME")
+             "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE")
 _DEFAULT_PORT = {"ssh": 22, "https": 443, "http": 80, "git": 9418}
 _SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
 _HELPER = re.compile(r"[A-Za-z0-9][A-Za-z0-9+.-]*::")
@@ -262,11 +275,8 @@ def _neutral_env() -> dict:
 def _person_env() -> dict:
     """The daemon's environment for reading the person's own git config: nothing that names
     a repository or adds config (``GIT_CONFIG_*`` dropped, so neither ``GIT_CONFIG_NOSYSTEM``
-    nor a parameter applies), their ``XDG_CONFIG_HOME`` kept."""
-    env = {k: v for k, v in os.environ.items()
-           if (k not in _DROP_ENV or k == "XDG_CONFIG_HOME") and not k.startswith("GIT_CONFIG")}
-    env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C")
-    return env
+    nor a parameter applies), their ``XDG_CONFIG_HOME`` kept (``_neutral_env``)."""
+    return _neutral_env()
 
 
 def _scoped(out: bytes) -> "list[tuple[str, str, str]]":
@@ -326,14 +336,16 @@ def _rewrite_rule(key: str) -> "Optional[tuple[str, str]]":
     return None
 
 
-def rewritten(url: str, push: bool) -> str:
-    """*url* as the person's own GLOBAL ``url.<base>.insteadOf`` / ``pushInsteadOf`` rules
-    rewrite it, as git does (the longest matching prefix wins; for a push a
-    ``pushInsteadOf`` rule first, else an ``insteadOf`` one), never a repository's rules:
-    SHIP's git itself applies no rewrite, so what it is handed is exactly this URL. *url*
-    as it is when no rule matches."""
+def rewritten(url: str, push: bool, real: Path) -> str:
+    """*url* as the person's own ``url.<base>.insteadOf`` / ``pushInsteadOf`` rules (their
+    system and global config, with the ``includeIf`` sections that apply to the checkout
+    *real*: ``carried_for``) rewrite it, as git does (the longest matching prefix wins; for
+    a push a ``pushInsteadOf`` rule first, else an ``insteadOf`` one), never a repository's
+    rules: SHIP's git itself applies no rewrite, so what it is handed is exactly this URL.
+    *url* as it is when no rule matches (or the person's config cannot be read: then SHIP's
+    git dir is not made either)."""
     best: "dict[str, tuple[int, str]]" = {}
-    for key, value in prime():
+    for key, value in carried_for(real) or ():
         rule = _rewrite_rule(key)
         if rule is None or not value or not url.startswith(value):
             continue
@@ -348,10 +360,12 @@ def rewritten(url: str, push: bool) -> str:
 
 
 def prime() -> "tuple[tuple[str, str], ...]":
-    """Read once what SHIP's git carries from the person's own setup (module doc): every
-    ``carried`` entry of their system, global and built-in config, in git's order. Called
-    at daemon start; a read that fails is tried again at the next use, never cached; a later
-    change of their config is taken at the next start."""
+    """Read once the person's own setup with no repository named: every ``carried`` entry of
+    their system, global and built-in config, in git's order, and their ``core.hooksPath``
+    (``persons_hooks``). Called at daemon start for its log line and ``ship status``; what a
+    fetch or the upload carries is read per checkout (``carried_for``). A read that fails is
+    tried again at the next use, never cached; a later change of their config is taken at
+    the next start."""
     with _PERSON_LOCK:
         if _PERSON[0] is None:
             rows = _read_person()
@@ -371,6 +385,40 @@ def prime() -> "tuple[tuple[str, str], ...]":
                                "CI are their checks", _HOOKS["value"])
             logger.debug("ship_git: %d entries of the person's git config carried", len(got))
         return _PERSON[0]
+
+
+def _current_branch(real: Path) -> Optional[str]:
+    """The branch checked out in *real* (None: detached, or git could not tell)."""
+    rc, out = _in_checkout(real, ["symbolic-ref", "--short", "-q", "HEAD"])
+    name = out.decode("utf-8", "replace").strip() if rc == 0 else ""
+    return name or None
+
+
+#: what SHIP's git carries from the person's own setup per checkout (``carried_for``)
+_CARRIED: "dict[str, tuple[tuple[str, Optional[str]], ...]]" = {}
+
+
+def carried_for(real: Path) -> "Optional[tuple[tuple[str, Optional[str]], ...]]":
+    """Every ``carried`` entry of the person's own config as git applies it in the checkout
+    *real*: their system, global and built-in config read there (``_read_person``), so
+    their ``includeIf`` sections (``gitdir:``, ``onbranch:``, ``hasconfig:``) for it apply,
+    never an entry of the repository's own scopes. Read once per checkout and checked-out
+    branch per daemon (``onbranch:`` follows a branch switch; a later change of their config
+    is taken at the next start); None when it cannot be read, which is never cached (read
+    again at the next use)."""
+    key = f"{real}\0{_current_branch(real) or ''}"
+    with _PERSON_LOCK:
+        if key in _CARRIED:
+            return _CARRIED[key]
+    rows = _read_person(real)
+    if rows is None:
+        logger.warning("ship_git: the person's git config could not be read for %s; read "
+                       "again at the next fetch or push", real.name)
+        return None
+    got = tuple((k, v) for k, v in rows if carried(k))
+    with _PERSON_LOCK:
+        _CARRIED[key] = got
+    return got
 
 
 def persons_hooks() -> Optional[str]:
@@ -437,11 +485,11 @@ def _root() -> Path:
     return d
 
 
-def _global_text() -> str:
-    """SHIP's ``GIT_CONFIG_GLOBAL``: what ``prime`` carried, no url rewrite (SwarmAI applies
-    those itself, ``rewritten``) and no hooks path."""
+def _global_text(rows: "tuple[tuple[str, Optional[str]], ...]") -> str:
+    """SHIP's ``GIT_CONFIG_GLOBAL``: what ``carried_for`` carried for the checkout, no url
+    rewrite (SwarmAI applies those itself, ``rewritten``) and no hooks path."""
     lines = ["# written by SwarmAI's SHIP for one fetch or push; checked after it ran\n"]
-    for key, value in prime():
+    for key, value in rows:
         text = None if _rewrite_rule(key) else _entry_text(key, value)
         if text:
             lines.append(text)
@@ -523,8 +571,19 @@ def _file_entries(body: bytes) -> "Optional[list[tuple[str, Optional[str]]]]":
     return [(k, v) for _s, k, v in _scoped(r.stdout)] if r.returncode == 0 else None
 
 
+class _PersonUnread(OSError):
+    """The person's own git config could not be read for a checkout (``carried_for``)."""
+
+
+_NO_PERSON = ("the person's own git config could not be read, so SHIP's git would lack their "
+              "credential helpers and ssh: nothing was sent")
+
+
 @contextmanager
 def _session(real: Path) -> "Iterator[_Session]":
+    rows = carried_for(real)
+    if rows is None:
+        raise _PersonUnread(_NO_PERSON)
     objects, fmt, shallow = _objects(real)
     d = Path(tempfile.mkdtemp(prefix="run-", dir=str(_root())))
     try:
@@ -536,7 +595,7 @@ def _session(real: Path) -> "Iterator[_Session]":
             "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
         (d / "config").write_text(cfg, encoding="utf-8")
         glob = d / "swarm-gitconfig"
-        glob.write_text(_global_text(), encoding="utf-8")
+        glob.write_text(_global_text(rows), encoding="utf-8")
         env = _neutral_env()
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(glob),
                    GIT_OBJECT_DIRECTORY=str(objects), GIT_NO_REPLACE_OBJECTS="1",
@@ -592,6 +651,8 @@ def run(real: Path, args: "list[str]", timeout: float, *, stdout=None,
         with _session(real) as sess:
             rc, _out, err = _exec(sess, args, timeout, stdout=stdout, allow_file=allow_file)
             return _unchanged(sess, rc, err)
+    except _PersonUnread:
+        return 1, _NO_PERSON
     except (OSError, ship_ledger.LedgerError) as e:
         logger.warning("ship_git: SHIP's git dir for %s could not be made (%s)", real.name, e)
         return None, _NO_DIR
@@ -625,6 +686,8 @@ def fetch(real: Path, branch: str, args: "list[str]", timeout: float, *,
                 return rc, err
             rc2, out, err2 = _exec(sess, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
                                    GIT_TIMEOUT_S)
+    except _PersonUnread:
+        return 1, _NO_PERSON
     except (OSError, ship_ledger.LedgerError) as e:
         logger.warning("ship_git: SHIP's git dir for %s could not be made (%s)", real.name, e)
         return None, _NO_DIR
@@ -644,23 +707,68 @@ def git_lfs() -> Optional[str]:
     return shutil.which("git-lfs")
 
 
+def _in_checkout(real: Path, args: "list[str]", *, index: Optional[Path] = None,
+                 data: Optional[bytes] = None) -> "tuple[Optional[int], bytes]":
+    """(exit code or None when git did not answer, stdout) of ``git -C <real> <args>`` with
+    no hook or fsmonitor of the checkout's; *index*: a ``GIT_INDEX_FILE`` of SwarmAI's own
+    (the checkout's index is never written); *data* on stdin."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in _DROP_ENV and not k.startswith("GIT_CONFIG")}
+    env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C", GIT_OPTIONAL_LOCKS="0")
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
+    try:
+        r = subprocess.run(["git", "-C", str(real), "-c", "core.hooksPath=/dev/null",
+                            "-c", "core.fsmonitor=false", *args], capture_output=True,
+                           timeout=GIT_TIMEOUT_S * 4, env=env, input=data,
+                           stdin=None if data is not None else subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None, b""
+    return r.returncode, r.stdout
+
+
+def _lfs_attr(real: Path, sha: str) -> Optional[bool]:
+    """Whether a path of commit *sha* has the ``filter=lfs`` attribute, as git itself reads
+    attributes (the commit's ``.gitattributes`` files, the checkout's ``info/attributes``,
+    ``core.attributesFile``; a comment never counts): the commit read into an index of
+    SwarmAI's own, then ``git check-attr --cached`` over its paths (git 2.x, no
+    ``--source``). None when git could not tell."""
+    with tempfile.TemporaryDirectory(prefix="chk-", dir=str(_root())) as tmp:
+        index = Path(tmp) / "index"
+        rc, _o = _in_checkout(real, ["read-tree", sha], index=index)
+        if rc != 0:
+            return None
+        rc, paths = _in_checkout(real, ["ls-files", "-z"], index=index)
+        if rc != 0:
+            return None
+        if not paths:
+            return False
+        rc, out = _in_checkout(real, ["check-attr", "--cached", "-z", "--stdin", "filter"],
+                               index=index, data=paths)
+    if rc != 0:
+        return None
+    fields = out.split(b"\0")
+    # ``<path>\0filter\0<value>\0`` per path
+    return any(fields[i] == b"lfs" for i in range(2, len(fields), 3))
+
+
 def uses_lfs(real: Path, sha: str) -> Optional[bool]:
-    """Whether the checkout *real* keeps content in Git LFS at commit *sha*: a
-    ``.gitattributes`` of that commit names ``filter=lfs``, or the checkout's pre-push hook
-    (its hooks dir, or its own ``core.hooksPath``) runs ``git lfs``. Then sending the
-    commits without the LFS upload would land pointer files only. None when it cannot be
-    told (git could not search the commit, or the checkout's git dir cannot be named):
-    core/ship_engine then sends nothing, as it never reads "could not check" as "no"."""
+    """Whether the checkout *real* keeps content in Git LFS at commit *sha*: a path of that
+    commit has the ``filter=lfs`` attribute as git reads attributes (``_lfs_attr``), or the
+    checkout's pre-push hook (its hooks dir, or its own ``core.hooksPath``) runs ``git lfs``.
+    Then sending the commits without the LFS upload would land pointer files only. None when
+    it cannot be told (git could not read the commit or its attributes, or the checkout's
+    git dir cannot be named): core/ship_engine then sends nothing, as it never reads "could
+    not check" as "no"."""
     from core import ship_ledger
     try:
-        rc, _ = ship_ledger._git(real, "grep", "-q", "-I", "-e", "filter=lfs", sha, "--",
-                                 ":(glob)**/.gitattributes", ok=(0, 1, 128))
-        if rc == 0:
+        found = _lfs_attr(real, sha)
+        if found is None:
+            return None                   # git could not tell: unknown, never "no"
+        if found:
             return True
-        if rc != 1:
-            return None                   # git could not search it: unknown, never "no"
         common = _common(real)
-    except ship_ledger.LedgerError:
+    except (OSError, ship_ledger.LedgerError):
         return None
     hooks = [common / "hooks" / "pre-push"]
     for _scope, key, value in checkout_config(real) or []:
@@ -692,7 +800,7 @@ _LFS_TOLERATED = re.compile(r"lfs\..*\.access")
 
 
 def lfs_upload(real: Path, url: str, branch: str, sha: str, origin: Optional[str],
-               timeout: float) -> "tuple[Optional[int], str]":
+               timeout: float, *, allow_file: bool = False) -> "tuple[Optional[int], str]":
     """Upload the LFS objects of the commits ``origin..sha`` to *url* (the decided URL) as
     the person's pre-push hook did: git-lfs's ``pre-push`` with the one ref line git hands a
     hook (``refs/heads/<branch> <sha> refs/heads/<branch> <origin or zeros>``) on its
@@ -700,8 +808,9 @@ def lfs_upload(real: Path, url: str, branch: str, sha: str, origin: Optional[str
     environment, the checkout's LFS store (``lfs.storage``) and the endpoint SwarmAI
     derived (``lfs.url``); an https endpoint's access mode is set up front
     (``lfs.<endpoint>.access=basic``: an upload always authenticates), and the one thing
-    git-lfs may still add to the git dir's config is an access mode (``changed``). (exit
-    code or None, stderr), as ``run``."""
+    git-lfs may still add to the git dir's config is an access mode (``changed``).
+    *allow_file*: the URL is the local one the person recorded at grant time, as ``run``.
+    (exit code or None, stderr), as ``run``."""
     from core import ship_ledger
     endpoint = lfs_url(url)
     extra = [f"lfs.storage=", f"lfs.url={endpoint}", "lfs.locksverify=false"]
@@ -717,12 +826,14 @@ def lfs_upload(real: Path, url: str, branch: str, sha: str, origin: Optional[str
             stdin.write_text(line, encoding="utf-8")
             with open(stdin, "rb") as fh:
                 rc, _o, err = _exec(sess, ["lfs", LFS_HOOK, url, url], timeout,
-                                    extra=tuple(extra), stdin=fh)
+                                    allow_file=allow_file, extra=tuple(extra), stdin=fh)
             why = sess.changed(_LFS_TOLERATED)
             if why:
                 logger.warning("ship_git: %s; the LFS upload is not trusted", why)
                 return 1, why
             return rc, err
+    except _PersonUnread:
+        return 1, _NO_PERSON
     except (OSError, ship_ledger.LedgerError) as e:
         logger.warning("ship_git: SHIP's git dir for %s could not be made (%s)", real.name, e)
         return None, _NO_DIR
@@ -752,48 +863,60 @@ def checkout_config(real: Path) -> "Optional[list[tuple[str, str, Optional[str]]
     return [row for row in _scoped(r.stdout) if row[0] in ("local", "worktree")]
 
 
-#: the keys a checkout's own config may hold when the person's deliver and readback
-#: commands run git there (``checkout_refusal``): what ``git clone``, ``git worktree``,
-#: Git LFS, ``git maintenance`` and a hook manager (Husky's ``core.hooksPath``, pinned
-#: away by ``command_env``) write, none of which names a program to run or a place to send
-#: to (a submodule's ``url`` names where that submodule is fetched from, never where this
-#: repository is sent). Any other key (a credential helper, ``core.fsmonitor``, a proxy,
-#: ``pushurl``, a url rewrite, ``receivepack``, a filter, a submodule's update command, ...)
-#: stops the delivery; ``filter.lfs.*`` only with the values ``git lfs install --local``
-#: writes (``_LFS_FILTER``).
-#: keys of a checkout's own git config that would point the person's deliver and readback
-#: commands at another program, destination, transport or credential: a checkout holding one
-#: is not delivered from. Everything else a checkout ordinarily holds (gh's
-#: ``remote.<r>.gh-resolved``, an editor's ``branch.<b>.vscode-*``, a fork's
-#: ``remote.upstream.*``, ``push.*``, signing settings, ``http.postBuffer``) is inert for them.
-#: ``core.hooksPath`` and ``core.fsmonitor``'s program are overridden for every command
-#: (``command_env``), the first stays allowed (a hook manager writes it)
+#: the keys of a checkout's own config that stop a delivery by command (``checkout_refusal``):
+#: each names a program git runs, a destination it sends to or a transport, so the person's
+#: deliver and readback commands, which run git in the checkout, would be sent elsewhere or
+#: run something. Every other key is the checkout's own business and is kept: what clone,
+#: worktree, LFS and maintenance write, and what tools add (gh's ``remote.<r>.gh-resolved``,
+#: VS Code's ``branch.<b>.vscode-merge-base``, a fork's ``remote.upstream.*``,
+#: ``branch.<b>.pushRemote``, ``push.*`` but ``push.pushOption`` and a ``push.default`` of
+#: ``_WIDE_DEFAULTS``, ``commit.gpgSign``, ``user.signingKey``, ``http.postBuffer``, an
+#: editor: git runs one only when asked to edit). Programs refused include a credential
+#: helper, a driver's command, a signing program and ``trailer.<t>.cmd``. Where a bare
+#: ``git push`` goes is not left to them: ``command_env`` pins ``remote.pushDefault`` and the
+#: branches' ``pushRemote`` to origin. Kept although they name a program: ``core.hooksPath`` (a hook manager such as Husky writes it; ``command_env``
+#: pins it to ``/dev/null``) and a ``core.fsmonitor`` that is a boolean (git's own daemon,
+#: as Scalar sets it; ``command_env`` pins it off), where a program path is refused.
 _CHECKOUT_REFUSED = re.compile(
-    r"url\..+\.(insteadof|pushinsteadof)"
-    r"|remote\.[^\n]+\.(pushurl|receivepack|uploadpack|proxy|vcs|mirror)"
-    r"|core\.(sshcommand|fsmonitor|askpass|gitproxy|sshvariant)"
-    r"|credential\..+|[^\n]+\.helper"
-    r"|http\.(.+\.)?(proxy|proxyauthmethod|sslverify|sslcainfo|sslcapath|sslcert|sslkey|"
-    r"sslcertpasswordprotected|sslbackend|extraheader|cookiefile|curloptresolve|emptyauth)"
-    r"|(filter|diff|merge)\.[^\n]+\.(clean|smudge|process|command|textconv|driver)"
-    r"|gpg\.(program|[^\n]+\.program)|include\.path|includeif\..+"
-    r"|protocol\..+|ssh\..+|uploadpack\..+|transfer\.(fsckobjects|credentialsinurl)?"
-    r"|remote\.pushdefault|branch\.[^\n]+\.pushremote|alias\..+")
-#: remote and push-remote keys whose value must be ``origin`` (a push goes where they name)
-_ORIGIN_ONLY = re.compile(r"branch\.[^\n]+\.remote")
+    r"url\.[^\n]+"                                               # url rewrites
+    r"|remote\.[^\n]+\.(pushurl|receivepack|uploadpack|proxy|proxyauthmethod|vcs"
+    r"|lfsurl|lfspushurl)"
+    r"|core\.(sshcommand|gitproxy|askpass|alternaterefscommand)"
+    r"|[^\n]+\.helper|[^\n]+\.askpass"                           # credential helpers, askpass
+    r"|filter\.[^\n]+\.(clean|smudge|process)"                   # drivers' commands
+    r"|diff\.external|diff\.[^\n]+\.(command|textconv)|merge\.[^\n]+\.driver"
+    r"|(diff|merge)tool\.[^\n]+\.(cmd|path)"
+    r"|gpg\.program|gpg\.[^\n]+\.program|gpg\.ssh\.defaultkeycommand"
+    r"|trailer\.[^\n]+\.(cmd|command)"                            # git interpret-trailers
+    r"|http\.(?:[^\n]+\.)?(proxy[a-z]*|sslverify|sslcainfo|sslcapath|curloptresolve"
+    r"|cookiefile|savecookies)"
+    r"|remote\.[^\n]+\.push|push\.pushoption"     # refspecs, server options
+    r"|protocol\.[^\n]+"                                         # transports allowed
+    r"|lfs\.(url|pushurl|customtransfer\.[^\n]+|standalonetransferagent|extension\.[^\n]+)"
+    r"|include\.path|includeif\.[^\n]+\.path")                   # config kept in another file
 #: the LFS filter as ``git lfs install --local`` writes it: the one filter a checkout may hold
 _LFS_FILTER = {"filter.lfs.clean": "git-lfs clean -- %f", "filter.lfs.smudge": "git-lfs smudge -- %f",
                "filter.lfs.process": "git-lfs filter-process", "filter.lfs.required": "true"}
+#: ``push.default`` values that let the checkout's config choose which branches on origin a
+#: bare ``git push`` writes (every matching one, or the branch ``branch.<b>.merge`` names)
+_WIDE_DEFAULTS = ("matching", "upstream", "tracking")
+#: the values a boolean takes in git's config
+_BOOLEAN = ("true", "false", "yes", "no", "on", "off", "1", "0", "")
 
 
 def checkout_refusal(real: Path, url: str) -> Optional[str]:
     """Why the person's deliver and readback commands may not run git in the checkout
     *real* now, or None. They read its own config, which anything that writes the checkout
-    can change, so it must hold no key of ``_CHECKOUT_REFUSED``; ``remote.origin.url`` must
-    be exactly *url* (the decided URL) and a branch's remote ``origin``. The first other
-    entry is named ("the checkout's own git config has <key>"); a config git cannot read
-    stops it too. Checked right before each command and right after it (a config changed
-    while a command ran makes what it did untrusted)."""
+    can change, so it may hold no key of ``_CHECKOUT_REFUSED``, no ``core.fsmonitor``
+    program, no remote URL with a transport helper (``<name>::``), no submodule update
+    command (``!``), no mirroring remote and no ``push.default`` of ``_WIDE_DEFAULTS`` (where the
+    person's commands send their work is pinned to origin by ``command_env``; a refspec or
+    mirror would choose what they write there); ``remote.origin.url`` must be exactly *url*
+    (the decided URL). The first
+    such entry is named ("the checkout's own git config has <key>"); a config git cannot
+    read stops it too. Checked right before each command and right after it (a config
+    changed while a command ran makes what it did untrusted; ``config_stamp`` sees a
+    rewrite that restored the bytes)."""
     rows = checkout_config(real)
     if rows is None:
         return "the checkout's git config cannot be read"
@@ -805,11 +928,50 @@ def checkout_refusal(real: Path, url: str) -> Optional[str]:
             continue
         if _CHECKOUT_REFUSED.fullmatch(k):
             return f"the checkout's own git config has {key}"
+        if k == "core.fsmonitor" and (value or "").strip().lower() not in _BOOLEAN:
+            return f"the checkout's own git config has {key}"
+        if k.startswith("remote.") and k.endswith(".url") and _HELPER.match((value or "").strip()):
+            return f"the checkout's own git config has {key}"
+        if k.startswith("submodule.") and k.endswith(".update") and (value or "").startswith("!"):
+            return f"the checkout's own git config has {key}"
+        if k.startswith("remote.") and k.endswith(".mirror") and \
+                (value or "true").strip().lower() not in ("false", "no", "off", "0"):
+            return f"the checkout's own git config has {key}"
+        if k == "push.default" and (value or "").strip().lower() in _WIDE_DEFAULTS:
+            return f"the checkout's own git config has {key} {value}"
         if k == "remote.origin.url" and not same_url(value, url):
             return f"the checkout's own git config has {key} {value}, not {url}"
-        if _ORIGIN_ONLY.fullmatch(k) and value != "origin":
-            return f"the checkout's own git config has {key} {value}"
     return None
+
+
+#: the checkout's config files whose rewrite ``config_stamp`` sees: the common dir's
+#: ``config`` and ``config.worktree``, and the worktree's own ``config.worktree``
+def config_stamp(real: Path) -> "Optional[tuple]":
+    """(inode, size, mtime, ctime in ns) of each config file of the checkout *real* (None
+    for one that is not there), taken before a delivery command: any difference after it
+    is a write while it ran, even one that put the same bytes back (a write-then-restore
+    leaves the content as it was, never its inode or times). None when the checkout's git
+    dirs cannot be named (then the caller refuses)."""
+    from core import ship_ledger
+    try:
+        common = _common(real)
+        rc, out = _in_checkout(real, ["rev-parse", "--absolute-git-dir"])
+        own = Path(out.decode("utf-8", "replace").strip()) if rc == 0 else None
+    except (OSError, ship_ledger.LedgerError) as e:
+        logger.warning("ship_git: the git dirs of %s could not be named (%s)", real.name, e)
+        return None
+    if own is None:
+        return None
+    stamps = []
+    for path in (common / "config", common / "config.worktree", own / "config.worktree"):
+        try:
+            st = path.stat()
+            stamps.append((str(path), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        except FileNotFoundError:
+            stamps.append((str(path), None))
+        except OSError:
+            return None
+    return tuple(stamps)
 
 
 #: a credential helper key, plain or url-scoped (``credential.<url>.helper``)
@@ -828,7 +990,40 @@ _PROGRAMS = (("gpg.program", "gpg"), ("gpg.ssh.program", "ssh-keygen"),
              ("gpg.x509.program", "gpgsm"), ("gpg.ssh.defaultkeycommand", "false"))
 
 
-def command_env(base: dict, real: Path, local: bool = False) -> Optional[dict]:
+#: CA bundles a system keeps, when Python's own default names none that exists
+_CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+             "/etc/ssl/cert.pem", "/usr/local/etc/openssl/cert.pem")
+
+
+def _ca_env(rows: "list[tuple[str, Optional[str]]]", env: dict) -> None:
+    """Set ``GIT_SSL_CAINFO`` / ``GIT_SSL_CAPATH`` (which git reads after every config, so
+    a CA the checkout adds loses) to the person's own ``http.sslCAInfo`` / ``sslCAPath``,
+    else, on Linux, where git's curl trusts the system's bundle file and directory, to
+    those; their own environment's values stay. Elsewhere git may trust the OS store
+    (Apple's keychain, Windows' schannel), which no file names: nothing is set, and a CA
+    the checkout adds is refused by ``checkout_refusal`` before and after each command (a
+    named limit for the seconds a command runs). A person with a url-scoped CA
+    (``http.<url>.sslCAInfo``) keeps their config as it is: one variable cannot say it per
+    URL."""
+    if any(k.lower().startswith("http.") and k.lower().endswith((".sslcainfo", ".sslcapath"))
+           and k.lower() not in ("http.sslcainfo", "http.sslcapath") for k, _v in rows):
+        return
+    import ssl
+    import sys
+    linux = sys.platform.startswith("linux")
+    paths = ssl.get_default_verify_paths()
+    cafile = _last(rows, "http.sslcainfo") or (linux and (paths.cafile or next(
+        (p for p in _CA_FILES if os.path.isfile(p)), None))) or None
+    capath = _last(rows, "http.sslcapath") or (
+        paths.capath if linux and paths.capath and os.path.isdir(paths.capath) else None)
+    if cafile and not env.get("GIT_SSL_CAINFO"):
+        env["GIT_SSL_CAINFO"] = cafile
+    if capath and not env.get("GIT_SSL_CAPATH"):
+        env["GIT_SSL_CAPATH"] = capath
+
+
+def command_env(base: dict, real: Path, local: bool = False,
+                branch: Optional[str] = None) -> Optional[dict]:
     """*base* (the person's environment for their deliver and readback commands) with
     command-level entries (``GIT_CONFIG_COUNT``, read after every config file) for any git
     those commands run in the checkout *real*; None when the person's own config cannot be
@@ -855,30 +1050,44 @@ def command_env(base: dict, real: Path, local: bool = False) -> Optional[dict]:
       else their ``GIT_SSH`` (quoted), else ``ssh``, as ``GIT_SSH_COMMAND`` (which wins
       over any config);
     - the signing programs (``_PROGRAMS``; ``gpg.ssh.defaultKeyCommand`` is ``false`` when
-      the person has none: a signature it would serve fails with git's own error).
+      the person has none: a signature it would serve fails with git's own error);
+    - the CAs TLS trusts: ``GIT_SSL_CAINFO`` / ``GIT_SSL_CAPATH`` (``_ca_env``);
+    - where a bare ``git push`` goes: ``remote.pushDefault=origin`` and
+      ``branch.<b>.pushRemote=origin`` for the bound *branch* and the one checked out
+      (the checkout may name another remote for them; origin is the decided URL), and
+      ``push.recurseSubmodules=no``, ``fetch.recurseSubmodules=false`` and
+      ``submodule.recurse=false`` (``git pull``'s submodule update; a submodule's own
+      remote, in a config no check reads, is never reached unless the command asks for it
+      itself).
 
-    Not pinned (a known limit, git gives no later entry the last word on these): ``http.*``
-    (proxies, TLS verification, CAs, client certificates; git applies the most specific URL
-    match, so a url-scoped entry the checkout adds beats any command-level one), with which
-    the person's credential for the host can reach a proxy; a diff or filter driver or an
-    editor, with what selects it; a ``pushurl`` or url rule; for a local target, the
+    Not pinned (a known limit, git gives no later entry the last word on these): the rest
+    of ``http.*`` (a proxy, ``sslVerify``; git applies the most specific URL match, so a
+    url-scoped entry the checkout adds beats any command-level one): an
+    ``http.<url>.sslVerify=false`` with a proxy, written and restored while a command runs,
+    lets the person's credential for that host reach the proxy; a diff or filter driver or
+    an editor, with what selects it; a ``pushurl`` or url rule; for a local target, the
     ``uploadpack`` / ``receivepack`` program (git takes the first value read). Such an entry
-    acts once, for the seconds a command runs; the check after the command refuses the
-    delivery, names it and asks for the credentials it could reach to be rotated
-    (core/ship_engine ``_ROTATE``)."""
+    acts once, for the seconds a command runs; the check after the command (its content,
+    and ``config_stamp`` for a rewrite that put the bytes back) refuses the delivery and
+    asks for the credentials it could reach to be rotated (core/ship_engine ``_ROTATE``)."""
     rows = _read_person(real)
     if rows is None:
         return None
     env = {k: v for k, v in base.items() if not k.startswith("GIT_CONFIG")}
     pairs: "list[tuple[str, str]]" = [
         ("core.hooksPath", "/dev/null"), ("core.fsmonitor", "false"),
-        ("protocol.ext.allow", "never"), ("protocol.git.allow", "never")]
+        ("protocol.ext.allow", "never"), ("protocol.git.allow", "never"),
+        ("remote.pushDefault", "origin"), ("push.recurseSubmodules", "no"),
+        ("fetch.recurseSubmodules", "false"), ("submodule.recurse", "false")]
+    for b in dict.fromkeys(x for x in (branch, _current_branch(real)) if x):
+        pairs.append((f"branch.{b}.pushRemote", "origin"))
     if not local:
         pairs.append(("protocol.file.allow", "never"))
     pairs.append(("credential.helper", ""))
     pairs.extend((k, v or "") for k, v in rows if _HELPER_KEY.fullmatch(k.lower()))
     pairs.append(("core.askPass", _last(rows, "core.askpass") or env.get("SSH_ASKPASS", "")))
     pairs.extend((k, _last(rows, k) or default) for k, default in _PROGRAMS)
+    _ca_env(rows, env)
     if not env.get("GIT_SSH_COMMAND"):
         ssh = env.pop("GIT_SSH", None)
         env["GIT_SSH_COMMAND"] = _last(rows, "core.sshcommand") or (

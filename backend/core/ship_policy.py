@@ -548,11 +548,12 @@ def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
               branch: Optional[str] = None, expect: Optional[str] = None) -> dict:
     """The person grants (``auto``) or withdraws (``off``) automatic pushes for *repo*
     (its main checkout; *branch* the binding's branch: ``grants_push`` lets SHIP push only
-    that checkout's that branch). *expect*: the URL the person was shown (``grant_url``);
-    an ``auto`` grant is refused when the origin read now is another, so what is recorded
-    is what they saw. Raises ``caller_identity.NotThePerson`` for any other caller, before
-    anything is read or written; ``PolicyError`` for a value that is not one of ``GRANTS``
-    or an origin other than *expect*."""
+    that checkout's that branch). *expect*: the URL the person was shown (``grant_url``),
+    required for ``auto`` on this one path every grant takes: an ``auto`` grant without it,
+    or for an origin that is another by now, is refused, so what is recorded is what they
+    saw. Raises ``caller_identity.NotThePerson`` for any other caller, before anything is
+    read or written; ``PolicyError`` for a value that is not one of ``GRANTS``, an ``auto``
+    grant naming no URL or an origin other than *expect*."""
     caller_identity.require_person(caller, "granting automatic pushes")
     _writable_here()
     if ship not in GRANTS:
@@ -563,7 +564,12 @@ def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
     # once now, as the person grants: never again from the checkout at push time
     # the person sees this checkout when granting: its origin may be a local repository
     url = ship_git.usable_url(_origin_url(repo), allow_local=True)
-    if ship == "auto" and expect is not None and not ship_git.same_url(url, expect):
+    if ship == "auto" and not expect:
+        # never a URL the person was not shown: a view with none (origin is not a URL SHIP
+        # uses) grants nothing, and a request without one is refused, not recorded blind
+        raise PolicyError("a grant names the URL SHIP will send to, as the person was shown "
+                          "it; none was given: nothing was granted, look at it again")
+    if ship == "auto" and not ship_git.same_url(url, expect):
         raise PolicyError(f"the checkout's origin is now {url or 'none SHIP uses'}, not "
                           f"{expect} as shown: nothing was granted; look at it again")
     with _update() as data:

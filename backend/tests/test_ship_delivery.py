@@ -205,7 +205,7 @@ def _push_elsewhere(repo, name, files) -> str:
 
 
 def _command(repo, fake, ship="auto"):
-    ship_policy.set_grant(PERSON, repo, ship, "main")
+    ship_policy.set_grant(PERSON, repo, ship, "main", expect=ship_policy.grant_url(repo))
     ship_policy.set_delivery(PERSON, repo, "command", fake.deliver, fake.readback)
 
 
@@ -506,7 +506,7 @@ def test_a_path_is_never_taken_for_the_text(text, tmp_path):
 # ── git push delivery is unchanged ──────────────────────────────────────────
 
 def test_push_delivery_is_unchanged(repo, fake):
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
     tip = _land(repo, "one")
     f = _pass(repo)
     assert f["outcome"] == "pushed" and _origin(repo) == tip
@@ -627,7 +627,7 @@ def test_the_rebase_runs_none_of_the_repositorys_hooks(repo, fake):
 
 
 def test_a_switch_to_command_delivery_during_a_pass_never_pushes(repo, fake, monkeypatch):
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
     _land(repo, "one")
     before = _origin(repo)
     answers = iter([{"method": "push"}])
@@ -766,7 +766,7 @@ def test_the_deliver_commands_git_reaches_the_local_repository_the_person_grante
         f"open({str(rc_file)!r}, 'w').write(str(rc))\n"
         f"sys.argv[0] = {str(Path(shlex.split(fake.deliver)[-1]))!r}\n"
         "runpy.run_path(sys.argv[0], run_name='__main__')\n")
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
     ship_policy.set_delivery(PERSON, repo, "command",
                              f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}", fake.readback)
     _land(repo, "one", message="Add one")

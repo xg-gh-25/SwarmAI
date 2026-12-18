@@ -85,6 +85,7 @@ def _iso(tmp_path, monkeypatch):
     monkeypatch.setattr(swarm_out, "_log_row_of", row_of)
     getattr(ship_engine, "_RESULTS", {}).clear()        # scan results this process computed
     monkeypatch.setattr(ship_git, "_PERSON", [None])     # the person's git config, per test HOME
+    monkeypatch.setattr(ship_git, "_CARRIED", {})        # and per checkout
     monkeypatch.setattr(ship_git, "_HOOKS", {"value": None, "known": False, "tried": False})
 
 
@@ -161,7 +162,7 @@ def _terminal(repo, name) -> str:
 
 
 def _grant(repo, ship="auto"):
-    ship_policy.set_grant(PERSON, repo, ship, "main")
+    ship_policy.set_grant(PERSON, repo, ship, "main", expect=ship_policy.grant_url(repo))
 
 
 def _pass(repo, **kw):
@@ -372,7 +373,7 @@ def test_no_remote_branch_is_never_created(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
     _g(r, "remote", "add", "origin", str(origin))
     _terminal(r, "x")
-    ship_policy.set_grant(PERSON, r, "auto", "main")
+    ship_policy.set_grant(PERSON, r, "auto", "main", expect=ship_policy.grant_url(r))
     out = ship_engine.ship_pass(r, "main", now=LATER)
     assert out["outcome"] == "no_remote_branch"
     assert _g(origin, "for-each-ref") == ""
@@ -1691,7 +1692,7 @@ def test_a_grant_covers_only_its_branch_and_checkout(repo, tmp_path, monkeypatch
     assert out["outcome"] == "off" and calls == []
     assert ship_engine.granted(repo, "main") is True
     # a grant that does not say which branch it was given for covers none
-    ship_policy.set_grant(PERSON, repo, "auto", None)
+    ship_policy.set_grant(PERSON, repo, "auto", None, expect=ship_policy.grant_url(repo))
     assert ship_engine.granted(repo, "main") is False
 
 

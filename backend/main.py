@@ -1269,11 +1269,11 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.debug("governance audit baseline skipped", exc_info=True)
 
-    # SHIP's own git (core/ship_git): what its fetches and pushes carry from the person's
-    # own git config (their global one: credential helpers, SSH command, url rewrites; their
-    # system one: credential helpers) is read once, at start, never from a repository.
-    # Best-effort: a read of either that fails here (git did not answer, or a global config
-    # that is there could not be read) is tried again at the first fetch or push.
+    # SHIP's own git (core/ship_git): the person's own git config (system, global, a git
+    # build's built-in file) read once at start with no repository named, for the log line
+    # naming their own core.hooksPath and for ``ship status``; what a fetch or the upload
+    # carries is read per checkout at its first use (``carried_for``, so their includeIf
+    # sections apply). Best-effort: a read that fails here is tried again later.
     try:
         from core.ship_git import prime as _ship_git_prime
         await asyncio.to_thread(_ship_git_prime)

@@ -412,7 +412,11 @@ def test_every_other_hive_keeps_refusing_ship(order_clone, tmp_path, monkeypatch
     assert ship_policy.ship_grant(order_clone) == "off" and not ship_policy.grants_push(order_clone, "main")
     assert not ship_policy.any_auto() and ship_ledger.bound_repos() == []
     from core import caller_identity
-    ship_policy.set_grant(caller_identity.PERSON, order_clone, "auto", branch="main")   # as before
+    # such a Hive shows no URL a grant would record, so an auto grant is refused
+    assert ship_policy.grant_url(order_clone) is None
+    with pytest.raises(ship_policy.PolicyError, match="none was given"):
+        ship_policy.set_grant(caller_identity.PERSON, order_clone, "auto", branch="main",
+                              expect=ship_policy.grant_url(order_clone))
     assert ship_policy.ship_grant(order_clone) == "off"
 
 
@@ -645,8 +649,11 @@ def test_a_skill_too_large_stays_home_and_the_rest_travels(tmp_path, monkeypatch
 def test_a_second_grant_write_on_a_hive_without_synced_grants_sets_nothing_aside(tmp_path, monkeypatch):
     from core import caller_identity, ship_policy
     _as_hive(monkeypatch, _data(), "")
-    for ship in ("auto", "off"):
-        ship_policy.set_grant(caller_identity.PERSON, tmp_path, ship, branch="main")
+    # an auto grant there (written as an earlier daemon stored it: it names no URL), then off
+    with ship_policy._update() as data:
+        data["repos"][ship_policy._key(tmp_path)] = {"ship": "auto", "repo": str(tmp_path),
+                                                     "branch": "main", "at": 1}
+    ship_policy.set_grant(caller_identity.PERSON, tmp_path, "off", branch="main")
     assert not list(ship_policy.policy_path().parent.glob("*.corrupt-*"))
 
 

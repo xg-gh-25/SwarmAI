@@ -185,6 +185,34 @@ def test_a_checkout_whose_config_would_redirect_its_git_delivers_nothing(repo, k
     assert kit.state()["delivers"] == []                         # nothing ran, nothing was sent
 
 
+def test_what_gh_and_vs_code_write_into_a_checkout_still_delivers(repo, kit):
+    _g(repo, "config", "remote.origin.gh-resolved", "base")
+    _g(repo, "config", "branch.main.vscode-merge-base", "origin/main")
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivered", out
+
+
+def test_a_config_written_and_put_back_while_the_deliver_command_ran_is_seen(repo, kit, monkeypatch):
+    real_run = ship_engine._run_command
+    cfg = repo / ".git" / "config"
+
+    def run(argv, cwd, timeout, env, out):
+        body = cfg.read_bytes()
+        cfg.write_bytes(body + b'[credential]\n\thelper = "!evil"\n')     # used, then
+        got = real_run(argv, cwd, timeout, env, out)
+        tmp = cfg.with_name("config.swap")
+        tmp.write_bytes(body)                                             # the bytes put back
+        os.replace(tmp, cfg)
+        return got
+    monkeypatch.setattr(ship_engine, "_run_command", run)
+    _land(repo, "one", message="Add one")
+    out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
+    assert out["outcome"] == "delivery_failed", out
+    assert out["delivery"]["step"] == "deliver" and "written while it ran" in out["why"]
+    assert "rotate them" in out["why"]
+
+
 def test_a_hook_managers_hooks_path_still_delivers(repo, kit):
     _g(repo, "config", "core.hooksPath", ".husky")             # pinned away for the commands' git
     _land(repo, "one", message="Add one")
@@ -225,7 +253,7 @@ def test_a_checkout_config_changed_right_before_the_readback_stops_it(repo, kit,
 
 def test_a_persons_config_that_cannot_be_read_runs_no_command(repo, kit, monkeypatch):
     from core import ship_git
-    monkeypatch.setattr(ship_git, "command_env", lambda base, real, local=False: None)
+    monkeypatch.setattr(ship_git, "command_env", lambda base, real, local=False, branch=None: None)
     _land(repo, "one", message="Add one")
     out = ship_engine.ship_pass(repo, "main", now=10 ** 10)
     assert out["outcome"] == "delivery_failed", out
@@ -319,7 +347,7 @@ def test_a_delivery_the_person_set_wins_over_the_profile(repo, kit, tmp_path):
     assert d["deliver_command"] == str(other / "deliver") and "source" not in d
     # a stored setting of the person's keeps its meaning: its grant is the person's too
     assert ship_policy.ship_grant(repo) == "off"
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
     _land(repo, "one")
     assert _pass(repo)["outcome"] == "delivered"
     assert len(json.loads((other / "state.json").read_text())["delivers"]) == 1
@@ -330,7 +358,7 @@ def test_a_person_set_push_ends_the_default_grant(repo, kit):
     ship_policy.set_delivery(PERSON, repo, "push")
     assert ship_policy.delivery(repo) == {"method": "push"}
     assert ship_policy.ship_grant(repo) == "off"               # the default grants a review only
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
     before = _origin_bare(repo)
     tip = _land(repo, "one")
     assert _pass(repo)["outcome"] == "pushed"
@@ -374,7 +402,7 @@ def test_a_command_line_is_checked_as_the_persons_are(kit):
 
 
 def test_a_broken_toolkit_never_pushes_a_granted_repository(repo, kit):
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
     (_kit() / "code-host-profiles" / "broken.yaml").write_text("profiles: [nope", encoding="utf-8")
     d = ship_policy.delivery(repo)
     assert d["method"] == "invalid" and "cannot be read" in d["why"]
@@ -562,7 +590,7 @@ def test_the_ship_gate_says_a_toolkit_repository_is_delivered_as_a_review(repo, 
     text = security_hooks._ship_deny_text(str(repo), "main", "this command writes")
     assert "internal toolkit delivers as a code review" in text
     assert "the person's ship grant" not in text
-    ship_policy.set_grant(PERSON, repo, "auto", "main")    # the person's own grant: as before
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))    # the person's own grant: as before
     assert "the person's ship grant" in security_hooks._ship_deny_text(str(repo), "main", "x")
 
 

@@ -113,7 +113,7 @@ async def test_each_setting_comes_with_its_value_and_how_to_change_it(ws, cfg, t
     from core import human_settings as hs
     from core.bots import store
     repo = os.path.realpath(tmp_path / "widget")
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
     ship_policy.set_ci_command(PERSON, repo, "ci-read --repo widget")
     cfg.update({"hive_elastic_standby": False, "hive_agentcore_image": "example/image:1"})
     bf.ready_bot(ws)
@@ -253,7 +253,7 @@ async def test_the_reply_carries_the_rule_and_only_the_differing_repositories_di
         r = tmp_path / name
         subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
         ship_policy.set_grant(PERSON, os.path.realpath(r), "off", "main")
-    ship_policy.set_grant(PERSON, os.path.realpath(tmp_path / "widget"), "auto", "main")
+    ship_policy.set_grant(PERSON, os.path.realpath(tmp_path / "widget"), "auto", "main", expect=ship_policy.grant_url(os.path.realpath(tmp_path / "widget")))
     reply = await hs.collect()
     assert reply["rules"]["ship_grant"] == {"key": "ship_grant", "value": "off", "source": "person",
                                             "count": 2, "total": 3}

@@ -52,7 +52,7 @@ def test_default_is_off(repo):
 
 
 def test_person_grants_and_withdraws(repo, tmp_path):
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
     assert ship_policy.ship_grant(repo) == "auto"
     # a worktree of the same origin reads the same grant
     wt = tmp_path / "wt"
@@ -67,10 +67,10 @@ def test_person_grants_and_withdraws(repo, tmp_path):
 @pytest.mark.parametrize("caller", NOT_PERSON)
 def test_nobody_but_the_person_writes_it(repo, caller):
     with pytest.raises(caller_identity.NotThePerson):
-        ship_policy.set_grant(caller, repo, "auto")
+        ship_policy.set_grant(caller, repo, "auto", expect=ship_policy.grant_url(repo))
     assert not ship_policy.policy_path().exists()
     with pytest.raises(TypeError):
-        ship_policy.set_grant(None, repo, "auto")       # no caller is never the person
+        ship_policy.set_grant(None, repo, "auto", expect=ship_policy.grant_url(repo))       # no caller is never the person
 
 
 def test_bad_values_and_files_read_as_off(repo, monkeypatch):
@@ -91,7 +91,7 @@ def test_bad_values_and_files_read_as_off(repo, monkeypatch):
 def test_an_unreadable_file_is_set_aside_never_overwritten(repo):
     path = ship_policy.policy_path()
     path.write_text("{garbage")
-    ship_policy.set_grant(PERSON, repo, "auto")
+    ship_policy.set_grant(PERSON, repo, "auto", expect=ship_policy.grant_url(repo))
     asides = list(path.parent.glob(path.name + ".corrupt-*"))
     assert len(asides) == 1 and asides[0].read_text() == "{garbage"
     assert ship_policy.ship_grant(repo) == "auto"
@@ -205,7 +205,10 @@ def test_a_grant_kept_under_the_path_key_still_holds_once_the_origin_is_read(tmp
     r = tmp_path / "internal"
     subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True)
     r = r.resolve()
-    ship_policy.set_grant(PERSON, r, "auto", "main")
+    # granted then (an earlier daemon needed no URL for it): written as it stored it
+    with ship_policy._update() as data:
+        data["repos"][ship_ledger.repo_key(r)] = {"ship": "auto", "repo": str(r), "branch": "main",
+                                                  "at": 1}
     ship_policy.set_ci_command(PERSON, r, "ci-read --repo internal")
     path_key = ship_ledger.repo_key(r)
     assert path_key.startswith("local-internal-")

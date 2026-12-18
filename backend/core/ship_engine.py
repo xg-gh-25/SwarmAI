@@ -198,13 +198,14 @@ floors, in the order a pass applies them (no model decides any of them):
   (core/attention_authority ``_collect_ship_deliveries``); the automatic pass does not
   run the commands again on the same origin and tip, whatever passes ran in between;
   ``ship now`` does. The commands run git in the checkout, which reads its own config: that
-  config is held to core/ship_git ``checkout_refusal`` (what clone, worktree, LFS and a hook
-  manager write, origin the decided URL) at the start (step ``settings``), right before and
-  right after each command (steps ``deliver``, ``readback``: a config changed while a
-  command ran makes what it did untrusted), and their git gets command-level pins for what
-  the checkout could still add while it runs that would run a program on a transport,
-  reach the person's credentials or sign (``command_env``, which names what it does not
-  pin); a person's config that cannot be read in the checkout runs nothing:
+  config is held to core/ship_git ``checkout_refusal`` (no key naming a program, a
+  destination or a transport; origin the decided URL) at the start (step ``settings``),
+  right before and right after each command (steps ``deliver``, ``readback``: a config
+  changed while a command ran, or written and put back, ``config_stamp``, makes what it
+  did untrusted), and their git gets pins for what the checkout could still add while it
+  runs that would run a program on a transport, reach the person's credentials, sign or
+  trust a CA (``command_env``, which names what it does not pin); a person's config that
+  cannot be read in the checkout runs nothing:
   (a) **behind** / **rebase**: the prefix tip is rebased onto ``origin/<b>`` in a
   throwaway detached worktree (no hooks, ``rebase.updateRefs`` off; the person's branch
   and working tree are never written; a tip origin already is an ancestor of is not
@@ -368,16 +369,17 @@ def fetch_argv(branch: str, url: str, allow_local: bool = False) -> "list[str]":
             _url_word(url, allow_local), f"refs/heads/{branch}:refs/remotes/origin/{branch}"]
 
 
-def _targets(url: str) -> "tuple[Optional[dict], Optional[str]]":
+def _targets(real: Path, url: str) -> "tuple[Optional[dict], Optional[str]]":
     """({fetch, push, local}, None) for the decided *url*: the URL a fetch and a push are
-    handed (the person's own global url rewrites applied, core/ship_git ``rewritten``) and
+    handed (the person's own url rewrites for the checkout *real* applied, core/ship_git
+    ``rewritten``) and
     whether a local repository may be reached (only the one the person recorded at grant
     time, core/ship_policy ``ship_url``, never one a rewrite leads to); or (None, why) when a
     rewrite leads to a URL SHIP does not use."""
     local = ship_git.is_local(url)
     out: dict = {"local": local}
     for name, push in (("fetch", False), ("push", True)):
-        target = ship_git.rewritten(url, push)
+        target = ship_git.rewritten(url, push, real)
         got = ship_git.usable_url(target, allow_local=local and ship_git.same_url(target, url))
         if got is None:
             return None, (f"the person's git url rule rewrites {_clean(url, 200)} to "
@@ -1226,7 +1228,7 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
     # where every fetch and push of this pass goes: decided once, never the checkout's
     # remote as its config would resolve it (core/ship_git)
     url, url_why = ship_policy.ship_url(real)
-    target, target_why = _targets(url) if url is not None else (None, url_why)
+    target, target_why = _targets(real, url) if url is not None else (None, url_why)
     if url is None or target is None:
         facts.update(outcome="settings_invalid", why=target_why)
         return _done(real, branch, facts)
@@ -1420,7 +1422,8 @@ def _pass_locked(real: Path, branch: str, caller_session: Optional[str], now: fl
         if ship_git.git_lfs() is None:
             facts.update(attempted=None, why=_NO_LFS_WHY)
             return finish("settings_invalid")
-        rc, _err = ship_git.lfs_upload(real, target["push"], branch, sha, origin, PUSH_TIMEOUT_S)
+        rc, _err = ship_git.lfs_upload(real, target["push"], branch, sha, origin, PUSH_TIMEOUT_S,
+                                       allow_file=target["local"])
         if rc != 0:
             facts["why"] = f"the Git LFS upload to {_clean(url, 200)} " + (
                 "timed out" if rc is None else f"exited {rc}") + "; nothing was sent"
@@ -1767,6 +1770,20 @@ def _checkout_refusal(real: Path, url: str) -> Optional[str]:
             "from the checkout's config (.git/config): nothing was sent") if why else None
 
 
+#: a checkout whose config files cannot be stamped before a command (core/ship_git
+#: ``config_stamp``) runs no command
+_NO_STAMP = ("the checkout's git dirs could not be named, so a change to its config while "
+             "the command ran could not be seen: it was not run")
+
+
+def _rewritten_while(real: Path, stamp: tuple) -> Optional[str]:
+    """Why the checkout's config was written while a command ran (its ``config_stamp``
+    differs from *stamp*, even with the same bytes back), or None."""
+    if ship_git.config_stamp(real) == stamp:
+        return None
+    return "a config file of the checkout was written while it ran, even if its content is back"
+
+
 def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict, url: str) -> dict:
     """Deliver ``origin..sha`` by the person's commands (module doc, steps a-d), fetching
     again from *url* (the one the pass decided on) after the rebase:
@@ -1792,7 +1809,7 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict, url: s
         refusal = _checkout_refusal(real, url)
         if refusal:
             return fail("settings", refusal)
-        target, target_why = _targets(url)
+        target, target_why = _targets(real, url)
         if target is None:
             return fail("settings", target_why or "the URL SHIP fetches from cannot be used")
         # (a) onto the latest origin, and still not behind it afterwards
@@ -1841,13 +1858,16 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict, url: s
         refusal = _checkout_refusal(real, url)
         if refusal:
             return fail("deliver", refusal)
-        cmd_env = ship_git.command_env(env, real, target["local"])
+        cmd_env = ship_git.command_env(env, real, target["local"], branch)
         if cmd_env is None:
             return fail("deliver", _NO_PERSON_CONFIG)
+        stamp = ship_git.config_stamp(real)
+        if stamp is None:
+            return fail("deliver", _NO_STAMP)
         out_b, why = _run_command(deliver, real, DELIVER_TIMEOUT_S, cmd_env, base / "deliver.out")
-        # and after it: a config the checkout got while the command ran (what its git read)
-        # makes what it sent untrusted, whatever it printed
-        refusal = _checkout_refusal(real, url)
+        # and after it: a config the checkout got while the command ran (what its git read),
+        # or one written and put back, makes what it sent untrusted, whatever it printed
+        refusal = _checkout_refusal(real, url) or _rewritten_while(real, stamp)
         if refusal:
             return fail("deliver", f"the checkout's git config changed while the deliver "
                                    f"command ran; {_ROTATE} ({_clean(refusal, 300)})", ran=True)
@@ -1867,12 +1887,15 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict, url: s
         refusal = _checkout_refusal(real, url)
         if refusal:
             return fail("readback", refusal, ref, True)
-        cmd_env = ship_git.command_env(rb_env, real, target["local"])
+        cmd_env = ship_git.command_env(rb_env, real, target["local"], branch)
         if cmd_env is None:
             return fail("readback", _NO_PERSON_CONFIG, ref, True)
+        stamp = ship_git.config_stamp(real)
+        if stamp is None:
+            return fail("readback", _NO_STAMP, ref, True)
         out_b, why = _run_command([*readback, ref, rng], real, READBACK_TIMEOUT_S, cmd_env,
                                   base / "readback.out")
-        refusal = _checkout_refusal(real, url)
+        refusal = _checkout_refusal(real, url) or _rewritten_while(real, stamp)
         if refusal:
             return fail("readback", f"the checkout's git config changed while the readback "
                                     f"command ran; {_ROTATE} ({_clean(refusal, 300)})", ref, True)
@@ -2403,15 +2426,12 @@ def mark_fix(caller: Caller, repo_hint: "str | Path", landing_id: str, red_sha: 
 def set_grant(caller: Caller, repo_hint: "str | Path", ship: str,
               url: Optional[str] = None) -> dict:
     """The person's grant for the bound repository *repo_hint* (``auto`` | ``off``); *url*
-    the URL their view showed (``ship_policy.grant_url``): an ``auto`` grant for an origin
-    that is another now is refused (``ship_policy.set_grant`` *expect*)."""
+    the URL their view showed (``ship_policy.grant_url``), required for ``auto``: one
+    without it, or for an origin that is another now, is refused (``ship_policy.set_grant``
+    *expect*, ``PolicyError``)."""
     caller_identity.require_person(caller, "granting automatic pushes")
     real, branch = bound_for(repo_hint)
-    if ship == "auto" and not url:
-        # never a URL the person was not shown: a view with none (origin is not a URL SHIP
-        # uses) grants nothing, and a request without one is refused, not recorded blind
-        raise ShipError("a grant names the URL SHIP will send to, as the person was shown "
-                        "it; none was given: nothing was granted, look at it again")
+    # an auto grant naming no URL, or another than origin's, is refused there
     entry = ship_policy.set_grant(caller, real, ship, branch, expect=url)
     # the URL the grant recorded (None: origin is not one SHIP uses), so the person sees
     # where SHIP fetches from and pushes to

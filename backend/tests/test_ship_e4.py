@@ -165,7 +165,7 @@ def _publish(repo, toml_text, files=None):
 
 
 def _grant(repo):
-    ship_policy.set_grant(PERSON, repo, "auto", "main")
+    ship_policy.set_grant(PERSON, repo, "auto", "main", expect=ship_policy.grant_url(repo))
 
 
 def _pass(repo, **kw):

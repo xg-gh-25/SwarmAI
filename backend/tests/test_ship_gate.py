@@ -43,7 +43,7 @@ def repo(tmp_path, monkeypatch):
     _g(r, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "a")
     r = r.resolve()
     monkeypatch.setattr(ship_ledger, "bound_repos", lambda: [(r, "main")])
-    ship_policy.set_grant(caller_identity.PERSON, r, "auto", "main")
+    ship_policy.set_grant(caller_identity.PERSON, r, "auto", "main", expect=ship_policy.grant_url(r))
     return r
 
 
@@ -110,7 +110,7 @@ def test_an_ssh_url_origin_is_one_repository_across_its_worktrees(tmp_path, monk
     _g(r, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "a")
     r = r.resolve()
     monkeypatch.setattr(ship_ledger, "bound_repos", lambda: [(r, "main")])
-    ship_policy.set_grant(caller_identity.PERSON, r, "auto", "main")
+    ship_policy.set_grant(caller_identity.PERSON, r, "auto", "main", expect=ship_policy.grant_url(r))
     assert "ship now" in _verdict("git push origin main", r)
     assert "ship now" in _verdict("git push scp main", r)
     assert _verdict("git push ssh://git.example.com:2222/pkg/Other main", r) is None
@@ -128,7 +128,7 @@ def test_a_bare_push_on_another_branch_is_unchanged(repo):
 def test_grant_off_or_unbound_is_unchanged(repo, monkeypatch):
     ship_policy.set_grant(caller_identity.PERSON, repo, "off")
     assert _verdict("git push origin main", repo) is None
-    ship_policy.set_grant(caller_identity.PERSON, repo, "auto")
+    ship_policy.set_grant(caller_identity.PERSON, repo, "auto", expect=ship_policy.grant_url(repo))
     monkeypatch.setattr(ship_ledger, "bound_repos", lambda: [])
     assert _verdict("git push origin main", repo) is None
 
