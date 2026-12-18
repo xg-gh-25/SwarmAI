@@ -56,11 +56,15 @@ here; on any other daemon (the Host, an EC2 Hive, Elastic Workers) it is False a
 reader above behaves as before.
 
 - **Kept in line** (``push_all``, the Host): after the person changes a ship grant, a
-  delivery or a CI reader command (routers/ship_push), every SSH machine Hive is brought in
-  line at once, not only at the next dispatch; and a sync to an SSH machine that does not
-  (any more) reach the private network asks it to drop its copy (``withdraw``,
-  ``DELETE /api/hive/host-sync``), so a machine taken off the private network keeps
-  nothing of the person's.
+  delivery, a CI reader command, a remembered answer or the private-network setting, every
+  SSH machine Hive is brought in line at once, not only at the next dispatch, each reached
+  as a dispatch reaches it (its tunnel, ``_record_of``). A sync to an SSH machine that does
+  not (any more) reach the private network asks it to drop its copy (``withdraw``,
+  ``DELETE /api/hive/host-sync``); the Host's pins for it are dropped only once it
+  answered, and until then it is marked pending (``WITHDRAWS``) and asked again by every
+  probe round (``retry_withdraws``) and every dispatch to it, which places nothing there
+  before it was done (core/swarm_out ``_sync_host``), so a machine taken off the private
+  network keeps nothing of the person's once it is reached.
 - **Pinned MCP entries** (``PINS``, kept on the Host): the Hive reports a hash of each MCP
   entry of the machine's own config (``machine_entries``: command, arguments, environment,
   URL, core/mcp_alignment ``entry_digest``; hashes only). The Host pins, per Hive and name,
@@ -81,7 +85,7 @@ reader above behaves as before.
 
 Public: ``MARKER``, ``ROOT``, ``VERSIONS``, ``PINS``, ``HostSyncError``, ``collect``,
 ``unpack``, ``install``, ``withdraw``, ``state``, ``sync``, ``push_all``,
-``push_all_soon``, ``pins_for``, ``drop_pins``, ``settings``, ``active``, ``skills_dir``,
+``push_all_soon``, ``retry_withdraws``, ``WITHDRAWS``, ``CONFIG_NOTES``, ``pins_for``, ``drop_pins``, ``settings``, ``active``, ``skills_dir``,
 ``mcp_names``, ``pinned``, ``machine_entries``, ``mcp_answers``, ``overrides``,
 ``ship_doc``, ``realign``.
 """
@@ -146,40 +150,76 @@ def _member_ok(rel: str) -> bool:
 
 # ── Host: what travels ───────────────────────────────────────────────────────
 
+def _ambiguous(host: "dict[str, Optional[str]] | list[str]") -> set[str]:
+    """The tool-name forms (core/mcp_declarations ``normalize``) more than one of the Host's
+    MCP names map to (``a.b`` and ``a_b``): the Host and the Hive could each take another
+    of them for it, so nothing is synced for such a form."""
+    from core.mcp_declarations import normalize
+    seen: dict[str, int] = {}
+    for n in host:
+        seen[normalize(n)] = seen.get(normalize(n), 0) + 1
+    return {k for k, c in seen.items() if c > 1}
+
+
 def _host_answers(host: dict[str, Optional[str]]) -> list[str]:
     """The remembered answers whose server the Host has now under that name, with the
-    fingerprint the answer was given for."""
+    fingerprint the answer was given for (none for a tool-name form two names share)."""
     from core import mcp_declarations as md
     raw = md._read_json(md.answers_path())
     tools = raw.get("tools") if isinstance(raw, dict) else None
+    shared = _ambiguous(host)
     by_norm = {md.normalize(n): fp for n, fp in host.items() if fp}
     out = []
     for tool, entry in (tools or {}).items() if isinstance(tools, dict) else ():
         parts = md.split_tool_name(tool) if isinstance(tool, str) else None
         if parts is None or not isinstance(entry, dict) or entry.get("answer") != "approve":
             continue
+        if parts[0] in shared:
+            continue
         if entry.get("fp") and by_norm.get(parts[0]) == entry.get("fp"):
             out.append(tool)
     return sorted(out)
 
 
-def _host_overrides() -> dict[str, str]:
+def _host_overrides(host: "dict[str, Optional[str]] | None" = None) -> dict[str, str]:
+    """The person's tool overrides, but none for a tool-name form two Host names share."""
     from core import tool_risk
+    from core.mcp_declarations import split_tool_name
     try:
         raw = json.loads(tool_risk.overrides_path().read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
         return {}
-    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+    shared = _ambiguous(host or {})
+    return {str(k): str(v) for k, v in raw.items()
+            if not ((parts := split_tool_name(str(k))) and parts[0] in shared)} \
+        if isinstance(raw, dict) else {}
 
 
 def _host_ship() -> dict:
-    """The person's grants as stored, each entry without its Host checkout path."""
-    from core import ship_policy
+    """The person's grants as stored, each entry without its Host checkout path, keyed by
+    its checkout's origin (``ship_ledger.repo_key``), the key a Hive reads."""
+    from core import ship_ledger, ship_policy
     data = ship_policy._read()
-    repos = {}
+    repos: dict = {}
     for key, entry in ((data or {}).get("repos") or {}).items():
-        if isinstance(key, str) and isinstance(entry, dict):
-            repos[key] = {k: v for k, v in entry.items() if k != "repo"}
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        # an entry kept under the key its checkout had before its origin was read (a path
+        # key, ship_ledger.earlier_key) goes under the key the Hive reads: its origin's.
+        # Every other entry keeps its key: the grant was given for that origin, and a
+        # checkout whose origin changed since does not carry it over to the new one
+        new = key
+        checkout = entry.get("repo")
+        if key.startswith("local-") and isinstance(checkout, str) and checkout:
+            try:
+                cur = ship_ledger.repo_key(checkout)
+                if ship_ledger.earlier_key(checkout, cur) == key:
+                    new = cur
+            except (ship_ledger.LedgerError, OSError):
+                new = key
+        if new in repos and new != key:
+            continue                      # the entry under the current key wins
+        repos[new] = {k: v for k, v in entry.items() if k != "repo"}
     return {"version": ship_policy.SCHEMA_VERSION, "repos": repos}
 
 
@@ -301,7 +341,7 @@ def collect(workspace: Path, pins: Optional[dict[str, str]] = None) -> dict[str,
     from core.skill_manager import SkillManager
     host = mcp_alignment.host_servers(workspace)
     settings = {"version": SCHEMA_VERSION, "mcp": host, "mcp_answers": _host_answers(host),
-                "tool_risk_overrides": _host_overrides(), "ship": _host_ship(),
+                "tool_risk_overrides": _host_overrides(host), "ship": _host_ship(),
                 "mcp_pins": dict(pins or {})}
     sm = SkillManager()
     skills: dict[str, tuple[bytes, int]] = {}
@@ -524,6 +564,23 @@ def machine_entries() -> Optional[dict[str, Optional[str]]]:
     return mcp_alignment.snapshot([n for n in servers if isinstance(n, str)])
 
 
+#: why a machine's report carries no hashes (``state``'s ``mcp_config``), the only text of
+#: it the Host shows
+CONFIG_NOTES = ("the machine has no ~/.claude.json", "the machine's ~/.claude.json cannot be read now",
+                "the machine's ~/.claude.json has more servers than a report carries")
+
+
+def _config_note() -> Optional[str]:
+    from core import mcp_alignment
+    path = mcp_alignment.user_config_path()
+    if not path.exists():
+        return CONFIG_NOTES[0]
+    servers = mcp_alignment.machine_servers(strict=True)
+    if servers is None:
+        return CONFIG_NOTES[1]
+    return CONFIG_NOTES[2] if len(servers) > MAX_REPORTED else None
+
+
 def mcp_answers() -> frozenset[str]:
     s = settings()
     return frozenset((s or {}).get("mcp_answers") or ())
@@ -574,7 +631,8 @@ def state(workspace: Optional[Path] = None) -> dict[str, Any]:
             "digest": d if isinstance(d, str) and _HEX64.fullmatch(d) else None,
             "installed_at": rec.get("installed_at") if isinstance(rec, dict) else None,
             "mcp": _mcp_status(workspace) if real is not None else None,
-            "mcp_entries": machine_entries() if why is None else {}}
+            "mcp_entries": machine_entries() if why is None else {},
+            "mcp_config": _config_note() if why is None else None}
 
 
 _INTACT: dict[str, tuple[tuple, bool]] = {}
@@ -656,6 +714,11 @@ def install(files: dict[str, tuple[bytes, int]], want: str, workspace: Path) -> 
                     record = {"digest": want, "installed_at": at,
                               "files": {rel: hashlib.sha256(b).hexdigest() for rel, (b, _m) in sorted(files.items())}}
                     _write_new(new, {MARKER: (json.dumps(record, indent=1).encode("utf-8"), 0o644)})
+                    # known to this daemon before the link names it: no reader sees the new
+                    # version unverified (the one before stays known until the swap is done)
+                    real_new = os.path.realpath(str(new))
+                    _VERIFIED[real_new] = {rel: _sha(b) for rel, (b, _m) in files.items()}
+                    _VERIFIED_DIGEST[real_new] = want
                     link = target.parent / f".{target.name}.{os.getpid()}.{time.time_ns()}.tmp"
                     os.symlink(str(new), str(link))
                     try:
@@ -664,6 +727,8 @@ def install(files: dict[str, tuple[bytes, int]], want: str, workspace: Path) -> 
                         if os.path.lexists(link):
                             os.unlink(link)
                 except BaseException:
+                    _VERIFIED.pop(os.path.realpath(str(new)), None)
+                    _VERIFIED_DIGEST.pop(os.path.realpath(str(new)), None)
                     shutil.rmtree(new, ignore_errors=True)
                     raise
                 for old in store.iterdir():
@@ -671,14 +736,15 @@ def install(files: dict[str, tuple[bytes, int]], want: str, workspace: Path) -> 
                         shutil.rmtree(old, ignore_errors=True)
                 logger.info("host sync: installed %s (%d files)", want[:12], len(files))
                 out = {"digest": want, "installed_at": at, "files": len(files)}
-            if new is not None:
-                _VERIFIED.clear()
-                _VERIFIED_DIGEST.clear()
-                _VERIFIED[os.path.realpath(str(new))] = {rel: _sha(b) for rel, (b, _m) in files.items()}
-                _VERIFIED_DIGEST[os.path.realpath(str(new))] = want
+            if new is not None:              # only the installed version stays known
+                keep = os.path.realpath(str(new))
+                for d in (_VERIFIED, _VERIFIED_DIGEST):
+                    for k in [k for k in d if k != keep]:
+                        d.pop(k, None)
         finally:
             flock_unlock(handle)
     out["mcp"] = realign(workspace)
+    out["mcp_config"] = _config_note()
     return out
 
 
@@ -717,33 +783,96 @@ def _ssh_record(inst: Any) -> bool:
             and not isinstance(inst.get("_handle"), RunHandle))
 
 
-async def _withdraw_from(inst: dict[str, Any]) -> None:
+def _hive_key(inst: Any) -> str:
+    """The key a Hive's pins and pending withdraw are kept under: its id, else its name;
+    '' for a record with neither (nothing is kept or sent for it)."""
+    return str(inst.get("id") or inst.get("name") or "") if isinstance(inst, dict) else ""
+
+
+#: the SSH machines whose withdraw has not reached them yet (``{"pending": [hive key]}``),
+#: in the Host's data dir, retried by every probe round (core/carriers/ssh) and dispatch
+WITHDRAWS = "host-sync-withdraw.json"
+
+
+def _pending() -> list[str]:
+    try:
+        raw = json.loads((_data_dir() / WITHDRAWS).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return []
+    got = raw.get("pending") if isinstance(raw, dict) else None
+    return sorted({h for h in got if isinstance(h, str) and h}) if isinstance(got, list) else []
+
+
+def _mark_withdraw(hive: str, pending: bool) -> None:
+    from core.run_lock import atomic_write_json
+    with _PINS_LOCK:
+        now = set(_pending())
+        new = (now | {hive}) if pending else (now - {hive})
+        if new != now:
+            atomic_write_json(_data_dir() / WITHDRAWS, {"pending": sorted(new)})
+
+
+async def _withdraw_from(inst: dict[str, Any]) -> bool:
     """Ask an SSH machine Hive that no longer receives the person's settings to drop the
-    copy it holds (``withdraw``), and forget the Host's pins for it (``drop_pins``). Never
-    raises: an older Hive (404) or one that does not answer keeps its copy until it answers."""
+    copy it holds (``withdraw``). Only once it answered (200; 404 from a Hive too old to
+    hold any, 409 from one that takes none) are the Host's pins for it dropped
+    (``drop_pins``); it is marked pending (``WITHDRAWS``) before it is asked, and stays so
+    until then, asked again by the next probe round (``retry_withdraws``) or dispatch to
+    it. True when it was done. Never raises."""
     import asyncio
     from core.carriers import registry
+    hive = _hive_key(inst)
+    if not hive:
+        return False
     try:
-        await asyncio.to_thread(drop_pins, str(inst.get("id") or inst.get("name") or ""))
+        # pending before it is asked: a request cancelled midway (a dispatch's time
+        # budget) is still asked again
+        await asyncio.to_thread(_mark_withdraw, hive, True)
     except OSError as exc:
-        logger.warning("host sync: the pins of Hive %s could not be dropped (%s)",
-                       inst.get("name"), type(exc).__name__)
+        logger.warning("host sync: a pending withdraw could not be recorded (%s)", type(exc).__name__)
     try:
         async with registry.client_for(inst, SYNC_TIMEOUT_S) as client:
             r = await client.delete("/api/hive/host-sync")
-        if r.status_code not in (200, 404, 409):
-            logger.warning("host sync: Hive %s did not withdraw the settings (HTTP %s)",
-                           inst.get("name"), r.status_code)
-    except Exception as exc:  # noqa: BLE001 — retried at the next dispatch or change
-        logger.info("host sync: Hive %s not reached to withdraw the settings (%s)",
-                    inst.get("name"), type(exc).__name__)
+        done = r.status_code in (200, 404, 409)
+        if not done:
+            logger.warning("host sync: Hive %s did not withdraw the settings (HTTP %s); asked "
+                           "again later", inst.get("name"), r.status_code)
+    except Exception as exc:  # noqa: BLE001 — pending: asked again at the next probe round or dispatch
+        logger.info("host sync: Hive %s not reached to withdraw the settings (%s); asked "
+                    "again later", inst.get("name"), type(exc).__name__)
+        done = False
+    try:
+        if done:
+            await asyncio.to_thread(drop_pins, hive)
+            await asyncio.to_thread(_mark_withdraw, hive, False)
+    except OSError as exc:
+        logger.warning("host sync: the withdraw of Hive %s could not be recorded (%s)",
+                       inst.get("name"), type(exc).__name__)
+    return done
+
+
+async def _record_of(row: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The record a request to the SSH machine of the stored *row* goes through, as a
+    dispatch builds it (its tunnel up: core/carriers/ssh ``SshLocation.hive``); None for a
+    machine not running or not reached (a stored row has no address of its own)."""
+    from core.carriers import ssh
+    if not _hive_key(row) or row.get("status") != "running" or not row.get("id"):
+        return None
+    try:
+        return await ssh.SshLocation(str(row["id"]), str(row.get("name") or row["id"])).hive()
+    except Exception as exc:  # noqa: BLE001 — not reached now: reached again at the next push, probe round or dispatch
+        logger.info("host sync: SSH machine %s not reached (%s)", row.get("name"), type(exc).__name__)
+        return None
 
 
 async def push_all() -> dict[str, str]:
     """Bring every SSH machine Hive of this Host in line with the person's settings now
     (``sync``: pushed to each that reaches the private network, withdrawn from each that
-    does not), after the person changed one of them (a ship grant, a delivery, a CI
-    reader: routers/ship_push). ``{hive name: status}``; never raises."""
+    does not), after the person changed one of them (a ship grant, a delivery, a CI reader,
+    a remembered answer, the private-network setting). Each machine is reached as a
+    dispatch reaches it (``_record_of``); a machine that should drop its copy and is not
+    reached is marked pending. ``{hive name: status}``; never raises."""
+    from core.brain_sync_host import receives_internal
     from core.carriers import ssh
     try:
         rows = await ssh._rows()
@@ -752,9 +881,80 @@ async def push_all() -> dict[str, str]:
         return {}
     out: dict[str, str] = {}
     for row in rows:
-        got = await sync(row)
-        out[str(row.get("name"))] = str(got.get("status"))
+        hive = _hive_key(row)
+        if not hive:
+            continue
+        rec = await _record_of(row)
+        if rec is None:
+            if not receives_internal(row):
+                await _mark_withdraw_async(hive)
+                out[str(row.get("name") or hive)] = "withdraw pending"
+            else:
+                out[str(row.get("name") or hive)] = "not reached"
+            continue
+        got = await sync(rec)
+        out[str(row.get("name") or hive)] = str(got.get("status"))
     return out
+
+
+async def _mark_withdraw_async(hive: str) -> None:
+    import asyncio
+    try:
+        await asyncio.to_thread(_mark_withdraw, hive, True)
+    except OSError as exc:
+        logger.warning("host sync: a pending withdraw could not be recorded (%s)", type(exc).__name__)
+
+
+async def retry_withdraws() -> list[str]:
+    """Ask again each SSH machine whose withdraw has not reached it (``WITHDRAWS``): done
+    for one reached now, dropped from the list for one that reaches the private network
+    again (its next sync sends anew) or is gone. The hive keys still pending; never raises.
+    Started by every probe round in the background (``retry_withdraws_soon``)."""
+    from core.brain_sync_host import receives_internal
+    from core.carriers import ssh
+    pending = _pending()
+    if not pending:
+        return []
+    try:
+        rows = {_hive_key(r): r for r in await ssh._rows()}
+    except Exception as exc:  # noqa: BLE001 — next round
+        logger.debug("host sync: no SSH machines read (%s)", type(exc).__name__)
+        return pending
+    for hive in pending:
+        row = rows.get(hive)
+        if row is None or receives_internal(row):
+            await _clear_withdraw(hive)
+            continue
+        rec = await _record_of(row)
+        if rec is not None:
+            await _withdraw_from(rec)
+    return _pending()
+
+
+async def _clear_withdraw(hive: str) -> None:
+    import asyncio
+    try:
+        await asyncio.to_thread(_mark_withdraw, hive, False)
+    except OSError as exc:
+        logger.warning("host sync: a pending withdraw could not be cleared (%s)", type(exc).__name__)
+
+
+_RETRIES: set = set()
+
+
+def retry_withdraws_soon() -> None:
+    """``retry_withdraws`` in the background, one at a time (a machine behind a tunnel
+    that is slow to answer never holds up the probe round that started it); a no-op with
+    no running event loop or one already running."""
+    import asyncio
+    if _RETRIES:
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(retry_withdraws(), name="host-sync-withdraw")
+    except RuntimeError:
+        return
+    _RETRIES.add(task)
+    task.add_done_callback(_RETRIES.discard)
 
 
 _PUSHES: set = set()
@@ -772,12 +972,14 @@ def push_all_soon() -> None:
     task.add_done_callback(_PUSHES.discard)
 
 
-def _mcp_line(mcp: Any) -> Optional[str]:
+def _mcp_line(mcp: Any, config: Any = None) -> Optional[str]:
     """One line of what the Hive's alignment found, from the Hive's answer (names only,
-    each checked for its shape)."""
-    from core.mcp_alignment import NAME_RE
+    each checked for its shape), with why a name was not taken (changed on the machine,
+    not pinned) and why the machine reported no hashes (*config*, one of ``CONFIG_NOTES``)."""
+    from core.mcp_alignment import CHANGED, NAME_RE, NOT_PINNED
+    note = config if config in CONFIG_NOTES else None
     if not isinstance(mcp, dict):
-        return None
+        return f"nothing pinned yet: {note}" if note else None
 
     def names(v: Any) -> list[str]:
         items = v.keys() if isinstance(v, dict) else (v if isinstance(v, list) else [])
@@ -791,8 +993,18 @@ def _mcp_line(mcp: Any) -> Optional[str]:
         parts = [f"MCP servers not aligned: {mcp['error']}"]
     if missing:
         parts.append("not on the machine: " + ", ".join(missing))
-    if unusable:
-        parts.append("not usable there: " + ", ".join(unusable))
+    whys = mcp.get("unusable") if isinstance(mcp.get("unusable"), dict) else {}
+    changed = [n for n in unusable if whys.get(n) == CHANGED]
+    unpinned = [n for n in unusable if whys.get(n) == NOT_PINNED]
+    other = [n for n in unusable if n not in changed and n not in unpinned]
+    if changed:
+        parts.append("changed on the machine since pinned: " + ", ".join(changed))
+    if unpinned:
+        parts.append("not pinned (not on the machine when first aligned): " + ", ".join(unpinned))
+    if other:
+        parts.append("not usable there: " + ", ".join(other))
+    if note:
+        parts.append(f"nothing pinned yet: {note}")
     return "; ".join(parts)
 
 
@@ -802,14 +1014,20 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
     ``{"status": "synced" | "up to date" | "skipped", "reason"?, "digest"?, "mcp"?,
     "skills_left_home"?}`` (``mcp``: one line of what the Hive's MCP alignment found;
     ``skills_left_home``: the skills too large to travel). To an SSH machine that does not
-    reach the private network it sends only the request to drop its copy (``withdraw``)."""
+    reach the private network it sends only the request to drop its copy (``withdraw``),
+    and says whether it was done (``withdrawn``)."""
     import asyncio
     from core.brain_sync_host import receives_internal
     from core.project_registry import get_swarmws
     from core.toolkit_sync import digest, pack
+    if not _hive_key(inst):
+        return {"status": "skipped", "reason": "the Hive's record names no id"}
     if not receives_internal(inst):
         if _ssh_record(inst):
-            await _withdraw_from(inst)
+            # a dispatch places nothing on a machine that may still hold the person's
+            # settings (core/swarm_out ``_sync_host``)
+            return {"status": "skipped", "reason": "not an SSH machine that reaches the private network",
+                    "withdrawn": await _withdraw_from(inst)}
         return {"status": "skipped", "reason": "not an SSH machine that reaches the private network"}
     from core import mcp_alignment
     from core.carriers import registry
@@ -829,8 +1047,8 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
             report = have.get("mcp_entries") if r.status_code == 200 else None
             try:
                 names = list(await asyncio.to_thread(mcp_alignment.host_servers, ws))
-                pins = await asyncio.to_thread(pins_for, str(inst.get("id") or inst.get("name") or ""),
-                                               names, report, isinstance(report, dict))
+                pins = await asyncio.to_thread(pins_for, _hive_key(inst), names, report,
+                                               isinstance(report, dict))
                 files = await asyncio.to_thread(collect, ws, pins)
             except Exception as exc:  # noqa: BLE001 — a setting that cannot be packed skips the sync
                 logger.warning("host sync: the person's settings could not be packed (%s)", type(exc).__name__)
@@ -841,7 +1059,8 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
             if len(data) > MAX_PACKAGE_BYTES:
                 return {"status": "skipped", "reason": "the person's settings and skills are larger than a Hive accepts"}
             if have.get("digest") == want:
-                return {"status": "up to date", "digest": want, "mcp": _mcp_line(have.get("mcp")),
+                return {"status": "up to date", "digest": want,
+                        "mcp": _mcp_line(have.get("mcp"), have.get("mcp_config")),
                         **({"skills_left_home": left} if left else {})}
             r = await client.put("/api/hive/host-sync", content=data,
                                  headers={"X-Host-Sync-Digest": want, "Content-Type": "application/gzip"})
@@ -850,5 +1069,6 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
         return {"status": "skipped", "reason": f"the Hive did not answer ({type(exc).__name__})"}
     if r.status_code != 200 or not isinstance(body, dict) or body.get("digest") != want:
         return {"status": "skipped", "reason": f"the Hive did not install it (HTTP {r.status_code})"}
-    return {"status": "synced", "digest": want, "mcp": _mcp_line(body.get("mcp")),
+    return {"status": "synced", "digest": want,
+            "mcp": _mcp_line(body.get("mcp"), body.get("mcp_config", have.get("mcp_config"))),
             **({"skills_left_home": left} if left else {})}

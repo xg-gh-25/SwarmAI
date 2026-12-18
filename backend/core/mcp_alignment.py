@@ -114,13 +114,14 @@ _CACHE: dict[str, tuple[tuple, dict]] = {}
 def machine_servers(path: Optional[Path] = None, strict: bool = False) -> Optional[dict[str, Any]]:
     """The top-level ``mcpServers`` of the machine user's Claude Code config (cached per
     mtime and size); ``{}`` when the file is missing, has no servers, or cannot be read
-    (too large, being rewritten, not that format). With *strict*, None in the last case:
-    a config that could not be read is not a config without servers."""
+    (too large, being rewritten, not that format). With *strict*, None when it is missing
+    or cannot be read: a config that is not there or could not be read is not a config
+    without servers (the Host pins nothing from it, core/host_sync)."""
     p = Path(path) if path is not None else user_config_path()
     try:
         st = os.stat(p)
     except OSError:
-        return {}
+        return None if strict else {}
     key = (st.st_mtime_ns, st.st_size)
     hit = _CACHE.get(str(p))
     if hit is None or hit[0] != key:
@@ -213,14 +214,83 @@ def _fp_of(name: str, entry: dict) -> Optional[str]:
     return fingerprint(built.get(name))
 
 
-def entry_digest(entry: Mapping[str, Any]) -> str:
-    """A hash of everything an aligned entry starts: its transport, command, arguments,
+#: the per-install key ``entry_digest`` is keyed with, in the daemon's data dir (0600)
+HMAC_FILE = "host-sync-hmac"
+_SECRET: dict[str, bytes] = {}
+
+
+def _secret_path() -> Path:
+    from config import get_app_data_dir
+    return Path(get_app_data_dir()) / HMAC_FILE
+
+
+def _install_secret() -> Optional[bytes]:
+    """This install's own random key (32 bytes, mode 0600), so the hashes the Hive reports
+    and the Host keeps (``entry_digest``) say nothing about the environment values they
+    cover to whoever reads them where they are kept. None while it has not been made: it is
+    made only by ``snapshot`` (``_make_secret``), what the Host pins from, so the paths that
+    compare an entry with its pin (a gate's, ``aligned_started``) never write a file."""
+    path = _secret_path()
+    hit = _SECRET.get(str(path))
+    if hit is not None:
+        return hit
+    try:
+        key = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    if len(key) != 32:
+        raise OSError("the install's key is not a 32-byte file; it is not replaced")
+    _SECRET[str(path)] = key
+    return key
+
+
+def _make_secret() -> bytes:
+    """``_install_secret``, made first when there is none (``O_EXCL``: one made by another
+    thread meanwhile is the one that counts)."""
+    import secrets
+    key = _install_secret()
+    if key is not None:
+        return key
+    path = _secret_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except FileExistsError:
+        pass
+    else:
+        try:
+            os.write(fd, secrets.token_bytes(32))
+        finally:
+            os.close(fd)
+    key = _install_secret()
+    if key is None:
+        raise OSError("the install's key could not be made")
+    return key
+
+
+def entry_digest(entry: Mapping[str, Any], key: Optional[bytes] = None) -> Optional[str]:
+    """A keyed hash (HMAC-SHA256 with this install's own key, ``_install_secret``, or
+    *key*) of everything an aligned entry starts: its transport, command, arguments,
     environment (names and values: an added ``NODE_OPTIONS`` or ``LD_PRELOAD`` runs code)
     and URL. What ``snapshot`` pins (the fingerprint core/mcp_declarations keeps leaves the
-    environment out, so a rotated token keeps a server the same; a pin must not)."""
+    environment out, so a rotated token keeps a server the same; a pin must not). Computed
+    on the Hive only: the Host keeps and compares these values, never recomputes one. None
+    while this install has no key (nothing was pinned from it: no entry is at a pin)."""
     import hashlib
+    import hmac
+    key = key if key is not None else _install_secret()
+    if key is None:
+        return None
     what = {"type": entry.get("connection_type"), "config": entry.get("config")}
-    return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return hmac.new(key, json.dumps(what, sort_keys=True, default=str).encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def _at_pin(name: str, entry: Mapping[str, Any], pinned: Mapping[str, Optional[str]]) -> bool:
+    """*entry* is the one the Host pinned for *name* (``entry_digest`` equals its pin; an
+    entry with no pin, or an install with no key, is at none)."""
+    want = pinned.get(name)
+    return want is not None and entry_digest(entry) == want
 
 
 def _plan(names: Iterable[str], servers: Mapping[str, Any],
@@ -242,7 +312,7 @@ def _plan(names: Iterable[str], servers: Mapping[str, Any],
             unusable[name] = why or "it cannot be used"
         elif pinned is not None and pinned.get(name) is None:
             unusable[name] = NOT_PINNED
-        elif pinned is not None and pinned.get(name) != entry_digest(entry):
+        elif pinned is not None and not _at_pin(name, entry, pinned):
             unusable[name] = CHANGED
         else:
             entries[name] = entry
@@ -253,12 +323,13 @@ def snapshot(names: Iterable[str], config_path: Optional[Path] = None) -> dict[s
     """``{name: entry_digest of the machine's usable entry, or None}`` for *names* now:
     what the Hive reports and the Host pins (core/host_sync ``machine_entries``)."""
     servers = machine_servers(config_path)
+    key = _make_secret()
     out: dict[str, Optional[str]] = {}
     for name in names:
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             continue
         entry, _why = entry_for(name, servers[name]) if name in servers else (None, None)
-        out[name] = entry_digest(entry) if entry is not None else None
+        out[name] = entry_digest(entry, key) if entry is not None else None
     return out
 
 
@@ -347,12 +418,15 @@ def aligned_started(server: str, names: Iterable[str],
     (core/mcp_declarations ``remembered``)."""
     from core.mcp_config_loader import add_mcp_server_to_dict
     from core.mcp_declarations import fingerprint, normalize, started_digest
+    names = list(names)
+    if sum(1 for n in names if isinstance(n, str) and normalize(n) == server) > 1:
+        return None                     # two Host names share this form: neither is credited
     servers = machine_servers(config_path)
     for name in names:
         if not isinstance(name, str) or normalize(name) != server or name not in servers:
             continue
         entry, _why = entry_for(name, servers[name])
-        if entry is None or pinned.get(name) != entry_digest(entry):
+        if entry is None or not _at_pin(name, entry, pinned):
             return None
         built: dict = {}
         add_mcp_server_to_dict(entry, built, [], set())
@@ -374,7 +448,7 @@ def aligned_fingerprint(server: str, names: Iterable[str],
         if not isinstance(name, str) or normalize(name) != server or name not in servers:
             continue
         entry, _why = entry_for(name, servers[name])
-        if entry is None or pinned.get(name) != entry_digest(entry):
+        if entry is None or not _at_pin(name, entry, pinned):
             return None
         return _fp_of(name, entry)
     return None

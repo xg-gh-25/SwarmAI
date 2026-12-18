@@ -774,6 +774,13 @@ async def probe_all() -> list[str]:
             logger.info("carriers.ssh: probe of %s failed (%s)", r.get("name"), type(e).__name__)
     running = [r for r in rows if r.get("status") == "running"]
     await asyncio.gather(*(one(r) for r in running))
+    try:
+        # a withdraw of the person's settings that has not reached its machine yet, in the
+        # background (core/host_sync ``retry_withdraws_soon``): it never holds up the round
+        from core import host_sync
+        host_sync.retry_withdraws_soon()
+    except Exception as e:  # noqa: BLE001 — next round
+        logger.info("carriers.ssh: pending withdraws not retried (%s)", type(e).__name__)
     return [str(r["id"]) for r in running if _WHY.get(str(r["id"])) == HIVE_SILENT]
 
 

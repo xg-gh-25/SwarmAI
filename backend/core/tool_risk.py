@@ -141,7 +141,7 @@ def decide_live(tool_name: str, session_context: Optional[dict] = None) -> Verdi
         # the environment out, which can turn the same command into a proxy)
         return found._replace(local=found.local and ident is not None
                               and ident.get("local") is True)
-    return decide(tool_name, overrides=user_overrides,
+    return decide(tool_name, overrides=lambda n: user_overrides(n, ident),
                   table=lambda n: md.table_effect(n, session_context),
                   annotations=_annotations)
 
@@ -193,7 +193,23 @@ def _synced_overrides() -> dict:
     return hit[1]
 
 
-def user_overrides(tool_name: str) -> Optional[RiskClass]:
+def _is_aligned(tool_name: str, server: Optional[dict]) -> bool:
+    """*server* (a session's server identity) is the aligned entry of the tool's server
+    name on this Hive, at its pin (core/mcp_alignment ``aligned_started``)."""
+    if not isinstance(server, dict) or not server.get("fp") or not server.get("sd"):
+        return False
+    try:
+        from core import host_sync, mcp_alignment
+        from core.mcp_declarations import split_tool_name
+        parts = split_tool_name(tool_name)
+        return parts is not None and mcp_alignment.aligned_started(
+            parts[0], host_sync.mcp_names(), host_sync.pinned()) == (server["fp"], server["sd"])
+    except Exception as exc:  # noqa: BLE001 — not known to be aligned: no synced override
+        logger.warning("tool_risk: the aligned server cannot be read (%s)", type(exc).__name__)
+        return False
+
+
+def user_overrides(tool_name: str, server: Optional[dict] = None) -> Optional[RiskClass]:
     """The person's override for *tool_name* from ``<app data>/tool_risk_overrides.json``
     (``{"mcp__server__tool": "read" | "write_local" | "exec" | "external"}``; the key
     ``"mcp__server__*"`` covers every tool of that server, and a tool's own key wins), or
@@ -201,7 +217,10 @@ def user_overrides(tool_name: str) -> Optional[RiskClass]:
     value, means no override. The person edits this file in their own editor; no agent can
     write it (``core.mcp_declarations.person_only_rules``). On the person's private SSH
     machine Hive the Host's overrides, synced read-only (core/host_sync), are read too and
-    win over a file of the Hive's own: the Host is the source."""
+    win over a file of the Hive's own: the Host is the source. A synced override counts
+    only for the very server it was set for there: *server* (the session's server under
+    the tool's name, core/mcp_declarations ``session_server``) must be the aligned entry at
+    its pin (core/mcp_alignment ``aligned_started``), as a synced remembered answer must."""
     path = overrides_path()
     table: dict = {}
     try:
@@ -219,7 +238,7 @@ def user_overrides(tool_name: str) -> Optional[RiskClass]:
             _OVERRIDE_CACHE[str(path)] = hit = (mtime, _override_table(raw))
         table = hit[1]
     synced = _synced_overrides()
-    if synced:
+    if synced and _is_aligned(tool_name, server):
         table = {**table, **synced}
     if not table:
         return None

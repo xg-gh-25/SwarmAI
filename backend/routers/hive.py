@@ -18,7 +18,7 @@ from typing import Optional
 
 import aiosqlite
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from core.caller_policy import ops_guard
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
@@ -1506,8 +1506,15 @@ async def ssh_update(machine_id: str):
 
 
 @router.patch("/ssh/{machine_id}")
-async def ssh_options(machine_id: str, body: SshMachineOptions):
+async def ssh_options(machine_id: str, body: SshMachineOptions, request: Request):
     _require_desktop()
+    if body.reaches_private is not None:
+        # whether the machine reaches the private network decides whether the person's own
+        # settings (ship grants, remembered answers, overrides: core/host_sync) go to it:
+        # the person's to change, never an agent's (NotThePerson: 403, before anything)
+        from core import caller_identity
+        caller_identity.require_person(caller_identity.of_request(request),
+                                       "changing whether an SSH machine reaches the private network")
     from hive import ssh_provisioner
     try:
         cfg = await ssh_provisioner.set_options(machine_id, body.general_tasks, body.reaches_private,

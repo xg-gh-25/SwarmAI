@@ -146,8 +146,23 @@ def _off_here() -> bool:
     return _hive() and not _synced_here()
 
 
+def _writable_here() -> None:
+    """PolicyError on the Hive that holds the person's synced grants: they are set on the
+    Host, and that Hive holds a read-only copy (checked before any key is read)."""
+    if _synced_here():
+        raise PolicyError("the person's grants are set on the Host; a Hive holds a read-only copy")
+
+
 def _key(repo: "str | Path") -> str:
+    """*repo*'s grant key: its origin's (``ship_ledger.repo_key``). On a Hive holding synced
+    grants, the key of the URL the work order recorded for the clone, never the clone's own
+    origin (the agent's to change): a clone that is not a work order's has none."""
     from core import ship_ledger
+    if _synced_here():
+        key = ship_ledger.url_key(ship_ledger.hive_recorded_url(repo))
+        if key is None:
+            raise PolicyError("not a work order's clone on this Hive")
+        return key
     try:
         return ship_ledger.repo_key(repo)
     except ship_ledger.LedgerError as exc:
@@ -220,12 +235,38 @@ def _synced_doc() -> Optional[dict]:
 def _hive_checkout(repo: "str | Path", branch: str) -> bool:
     """On a Hive holding synced grants: *repo* is the checkout SHIP passes over for
     *branch* here, a work order's own writable clone of the repository
-    (core/ship_ledger ``hive_bound_repos``). The checkout the person granted is the Host's,
-    which does not exist here."""
+    (core/ship_ledger ``hive_bound_repos``), and where its git fetches from and pushes to
+    now is the repository the order recorded (``_remote_is_recorded``). The checkout the
+    person granted is the Host's, which does not exist here."""
     from core import ship_ledger
     real = os.path.realpath(str(repo))
-    return any(os.path.realpath(str(p)) == real and b == branch
-               for p, b in ship_ledger.hive_bound_repos())
+    if not any(os.path.realpath(str(p)) == real and b == branch
+               for p, b in ship_ledger.hive_bound_repos()):
+        return False
+    return _remote_is_recorded(real)
+
+
+def _remote_is_recorded(real: str) -> bool:
+    """The clone's ``origin`` as git uses it now, for a fetch and for a push (``remote
+    get-url`` and ``get-url --push``, which apply ``pushurl``, ``insteadOf`` and
+    ``pushInsteadOf``), is the repository its work order recorded. Read on every call:
+    ``grants_push`` runs right before each fetch, push and delivery, so a remote changed in
+    the clone afterwards is caught at the next one."""
+    from core import ship_ledger
+    want = ship_ledger.url_key(ship_ledger.hive_recorded_url(real))
+    if want is None:
+        return False
+    for args in (("remote", "get-url", "--all", "origin"), ("remote", "get-url", "--push", "--all", "origin")):
+        try:
+            rc, out = ship_ledger._git(Path(real), *args, ok=(0, 2, 128))
+        except ship_ledger.LedgerError:
+            return False
+        urls = [u.strip() for u in out.splitlines() if u.strip()] if rc == 0 else []
+        if not urls or any(ship_ledger.url_key(u) != want for u in urls):
+            logger.warning("ship_policy: the clone's origin is not the repository its work order "
+                           "recorded; nothing is granted for it")
+            return False
+    return True
 
 
 def _stored_entry(repo: "str | Path") -> Optional[dict]:
@@ -383,6 +424,7 @@ def set_grant(caller: "caller_identity.Caller", repo: "str | Path", ship: str,
     ``caller_identity.NotThePerson`` for any other caller, before anything is read or
     written; ``PolicyError`` for a value that is not one of ``GRANTS``."""
     caller_identity.require_person(caller, "granting automatic pushes")
+    _writable_here()
     if ship not in GRANTS:
         raise PolicyError(f"ship must be one of {', '.join(GRANTS)}")
     key = _key(repo)
@@ -458,6 +500,7 @@ def set_ci_command(caller: "caller_identity.Caller", repo: "str | Path",
     ``caller_identity.NotThePerson`` for any other caller, before anything is read or
     written; ``PolicyError`` for a value that is not one command line."""
     caller_identity.require_person(caller, "setting a repository's CI reader command")
+    _writable_here()
     value = _ci_command_value(command)
     key = _key(repo)
     with _update() as data:
@@ -532,21 +575,38 @@ def _plain(cfg: Path) -> bool:
 def _toolkit_profile(repo: "str | Path") -> "tuple[Optional[object], Optional[str]]":
     """(the toolkit code host profile *repo*'s origin matches, or None; why the toolkit's
     profiles cannot be read, or None). No toolkit profiles directory: (None, None) with no
-    git call."""
+    git call. On a Hive holding synced grants, a matching profile that delivers counts only
+    while the toolkit is the copy this daemon installed (core/toolkit_sync ``intact``; a
+    copy changed there, or not installed since this daemon started, gives a reason, so
+    nothing is delivered until the Host's next sync); a repository no profile delivers
+    gets its plain push, as without a toolkit."""
     from core import code_host_profiles as chp
     if not chp.internal_profiles_dir().is_dir():
         return None, None
-    origin = _origin_url(repo)
+    synced = _synced_here()
+    # on a Hive holding synced grants, the repository the work order recorded, never the
+    # clone's own origin (the agent's to change)
+    if synced:
+        from core import ship_ledger
+        origin = ship_ledger.hive_recorded_url(repo)
+    else:
+        origin = _origin_url(repo)
     if origin is None:
         return None, None
     try:
-        return chp.for_origin(origin), None
+        prof = chp.for_origin(origin)
     except chp.ProfileError as exc:
         from core.task_spec import _clone_host, _private_host
         host = _clone_host(origin)
         if host and _private_host(host, ["github.com"]):
             return None, None          # no toolkit profile may cover github.com
         return None, str(exc)
+    if synced and prof is not None and getattr(prof, "delivery", None) is not None:
+        from core import toolkit_sync
+        if not toolkit_sync.intact():
+            # its delivery commands are not known to be the person's
+            return None, "the toolkit on this Hive is not the copy the Host installed"
+    return prof, None
 
 
 def toolkit_delivery(repo: "str | Path") -> Optional[dict]:
@@ -633,6 +693,7 @@ def set_delivery(caller: "caller_identity.Caller", repo: "str | Path", method: s
     written; ``PolicyError`` for an unknown method or a command delivery without two valid
     commands. The grant (``set_grant``) is separate: with it off nothing is delivered."""
     caller_identity.require_person(caller, "setting how a repository's landings are delivered")
+    _writable_here()
     if method not in (*DELIVERY_METHODS, CLEAR_DELIVERY):
         raise PolicyError(f"delivery must be one of {', '.join((*DELIVERY_METHODS, CLEAR_DELIVERY))}")
     if method == "command":

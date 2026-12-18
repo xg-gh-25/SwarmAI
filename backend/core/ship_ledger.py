@@ -347,20 +347,25 @@ def repo_key(repo: "str | Path") -> str:
     (core/task_repos: host lowercased, ``.git``, the port, the ssh user and the https /
     ``git@`` / ``ssh://`` spelling dropped) as a slug plus 8 hex of it; with no usable
     origin, ``local-<dir>-<8 hex of its real path>`` (``_local_key``)."""
-    from core import task_repos
     real = _real(repo)
     rc, url = _git(real, "config", "--get", "remote.origin.url", ok=(0, 1))
-    canon = None
-    if rc == 0 and url.strip():
-        try:
-            host, segs = task_repos._split(task_repos._origin_key(url.strip()))
-            canon = "/".join([host, *segs])
-        except task_repos.TaskRepoError:
-            canon = None
-    if canon:
-        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", canon.replace("/", "-"))[:80]
-        return f"{slug}-{hashlib.sha256(canon.encode()).hexdigest()[:8]}"
-    return _local_key(real)
+    key = url_key(url) if rc == 0 else None
+    return key or _local_key(real)
+
+
+def url_key(url: Optional[str]) -> Optional[str]:
+    """``repo_key``'s key of a repository URL (normalized as Hive repos are), or None when
+    *url* is not one a repository is reached at."""
+    from core import task_repos
+    if not isinstance(url, str) or not url.strip():
+        return None
+    try:
+        host, segs = task_repos._split(task_repos._origin_key(url.strip()))
+    except task_repos.TaskRepoError:
+        return None
+    canon = "/".join([host, *segs])
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", canon.replace("/", "-"))[:80]
+    return f"{slug}-{hashlib.sha256(canon.encode()).hexdigest()[:8]}"
 
 
 def _local_key(real: Path) -> str:
@@ -1022,52 +1027,91 @@ def steward_for(ledger: dict, red_range_owners: "list[Owner]",
 
 # ── the daemon's pass ───────────────────────────────────────────────────────
 
+#: (orders' signature, the result) of the last ``_hive_orders`` (a push gate asks per command)
+_HIVE_ORDERS: "list" = [None, []]
+
+
+def _hive_orders() -> "list[tuple[Path, str, str]]":
+    """(clone, branch, recorded URL) of each work order's writable clone on this Hive whose
+    own origin is the URL the order recorded, newest order first, one clone per repository.
+    Cached on the orders (their ids and times) and each clone's ``.git/config`` (its origin
+    is read once per change of it)."""
+    from config import get_swarmws
+    from core import hive_workspace
+    ws = Path(get_swarmws())
+    rows = []
+    for wid in hive_workspace._orders():
+        order = hive_workspace.load(ws, wid) or {}
+        at = order.get("prepared_at")
+        for r in order.get("repos") or []:
+            if not isinstance(r, dict) or r.get("access") != "write":
+                continue
+            ref, rel, url = r.get("ref"), r.get("dir"), r.get("url")
+            if not isinstance(ref, str) or not ref or not isinstance(rel, str) or not isinstance(url, str):
+                continue
+            p = hive_workspace.work_path(ws, rel)
+            if p is None or not (p / ".git").is_dir():
+                continue
+            try:
+                st = (p / ".git" / "config").stat()
+                stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+            except OSError:
+                stamp = None
+            rows.append((float(at) if isinstance(at, (int, float)) else 0.0, wid,
+                         os.path.realpath(str(p)), ref, url, stamp))
+    sig = tuple(rows)
+    if _HIVE_ORDERS[0] == sig:
+        return _HIVE_ORDERS[1]
+    out: "list[tuple[Path, str, str]]" = []
+    keys: set = set()
+    for _at, _wid, real, ref, url, _stamp in sorted(rows, key=lambda x: (x[0], x[1]), reverse=True):
+        try:
+            _check_branch(ref)
+            want = url_key(url)
+            if want is None or repo_key(real) != want:
+                # the clone's origin is not the repository the order recorded (it was
+                # changed in the clone): SHIP does not pass over it
+                logger.warning("ship_ledger: the order clone %s has another origin than its "
+                               "order recorded; SHIP passes over it no more", Path(real).name)
+                continue
+        except LedgerError:
+            continue
+        if want in keys:
+            continue
+        keys.add(want)
+        out.append((Path(real), ref, url))
+    _HIVE_ORDERS[0], _HIVE_ORDERS[1] = sig, out
+    return out
+
+
 def hive_bound_repos() -> "list[tuple[Path, str]]":
     """On the person's private SSH machine Hive holding their synced grants (core/host_sync
     ``active``): (clone, branch) of each work order's writable clone (core/hive_workspace),
     the branch being the one its binding delivers to (the order's ``ref``), newest order
-    first and one clone per origin (the ledger is keyed by it). A Brain on a Hive carries no
+    first and one clone per repository (the ledger is keyed by it). A clone counts only
+    while its own origin is the URL the work order recorded (``hive_recorded_url``): the
+    clone's config is the agent's to change, the order is not. A Brain on a Hive carries no
     checkout of its own (core/brain_sync sends ``bindings.yaml`` without its worktrees):
     the order's clone is where a dispatched task's work lands, so it is the checkout SHIP
     passes over there. [] on any other daemon."""
     if os.environ.get("SWARMAI_MODE") != "hive":
         return []
-    from core import hive_workspace, host_sync
+    from core import host_sync
     if not host_sync.active():
         return []
-    from config import get_swarmws
-    ws = Path(get_swarmws())
-    orders = []
-    for wid in hive_workspace._orders():
-        order = hive_workspace.load(ws, wid) or {}
-        at = order.get("prepared_at")
-        orders.append((float(at) if isinstance(at, (int, float)) else 0.0, wid, order))
-    out: "list[tuple[Path, str]]" = []
-    keys: set = set()
-    for _at, _wid, order in sorted(orders, key=lambda x: (x[0], x[1]), reverse=True):
-        for r in order.get("repos") or []:
-            if not isinstance(r, dict) or r.get("access") != "write":
-                continue
-            ref, rel = r.get("ref"), r.get("dir")
-            if not isinstance(ref, str) or not ref or not isinstance(rel, str):
-                continue
-            try:
-                _check_branch(ref)
-            except LedgerError:
-                continue
-            p = hive_workspace.work_path(ws, rel)
-            if p is None or not (p / ".git").is_dir():
-                continue
-            p = Path(os.path.realpath(str(p)))
-            try:
-                key = repo_key(p)
-            except LedgerError:
-                continue
-            if key in keys:
-                continue
-            keys.add(key)
-            out.append((p, ref))
-    return out
+    return [(p, ref) for p, ref, _url in _hive_orders()]
+
+
+def hive_recorded_url(repo: "str | Path") -> Optional[str]:
+    """The URL the work order recorded for *repo*, a writable order clone on this Hive
+    (``hive_bound_repos``), or None (not one, or not on such a Hive)."""
+    if os.environ.get("SWARMAI_MODE") != "hive":
+        return None
+    from core import host_sync
+    if not host_sync.active():
+        return None
+    real = os.path.realpath(str(repo))
+    return next((url for p, _ref, url in _hive_orders() if str(p) == real), None)
 
 
 def bound_repos() -> "list[tuple[Path, str]]":

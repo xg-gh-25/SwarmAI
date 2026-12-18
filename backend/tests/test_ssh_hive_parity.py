@@ -88,16 +88,30 @@ def _pair(name: str, cfg: dict) -> tuple:
     return md.fingerprint(built[name]), md.started_digest(built[name])
 
 
+def _report(hive_data: Path, names: list) -> dict:
+    """The hashes the Hive whose app data is *hive_data* reports for *names* (keyed by that
+    install's own key, core/mcp_alignment ``entry_digest``)."""
+    saved = os.environ.get("SWARM_DATA_DIR")
+    os.environ["SWARM_DATA_DIR"] = str(hive_data)
+    try:
+        return mcp_alignment.snapshot(names)
+    finally:
+        if saved is None:
+            os.environ.pop("SWARM_DATA_DIR", None)
+        else:
+            os.environ["SWARM_DATA_DIR"] = saved
+
+
 def _install(monkeypatch, hive_data: Path, ws: Path, settings: dict, extra: dict | None = None,
              carrier: str = "ssh") -> dict:
     """Install a package with *settings* on a Hive whose app data is *hive_data*. Without
     ``mcp_pins`` the package carries the pins the Host takes at a first sync: the hash of
     each of the machine's entries now (core/host_sync ``pins_for``)."""
+    _as_hive(monkeypatch, hive_data, carrier)
     if settings.get("mcp") and "mcp_pins" not in settings:
-        now = mcp_alignment.snapshot(list(settings["mcp"]))
+        now = mcp_alignment.snapshot(list(settings["mcp"]))      # as the Hive reports them
         settings = {**settings, "mcp_pins": {k: v for k, v in now.items() if v}}
     files = {host_sync.SETTINGS: (json.dumps({"version": 1, **settings}).encode(), 0o644), **(extra or {})}
-    _as_hive(monkeypatch, hive_data, carrier)
     return host_sync.install(host_sync.unpack(ts.pack(files), ts.digest(files)), ts.digest(files), ws)
 
 
@@ -295,7 +309,15 @@ def test_remembered_answers_count_on_the_hive_for_the_aligned_server_only(tmp_pa
     assert not md.remembered("mcp__alpha__list", hive_fp)            # no started digest: nothing
     assert not md.remembered("mcp__alpha__list", "another-server", sd)
     assert not md.remembered("mcp__alpha__other", hive_fp, sd) and not md.remembered("mcp__beta__read", hive_fp, sd)
-    assert tool_risk.user_overrides("mcp__alpha__send") == tool_risk.RiskClass.READ
+    # a synced override counts only for the aligned server the session started
+    assert tool_risk.user_overrides("mcp__alpha__send", ident) == tool_risk.RiskClass.READ
+    assert tool_risk.user_overrides("mcp__alpha__send") is None
+    assert tool_risk.user_overrides("mcp__alpha__send", {**ident, "sd": "another"}) is None
+    ctx = {"sdk_session_id": "s"}
+    md.note_session_servers(ctx, load_mcp_config_tiered(hive_ws, True)[0])
+    assert tool_risk.decide_live("mcp__alpha__send", ctx).source == "override"
+    md.note_session_servers(ctx, {"alpha": {"type": "stdio", "command": "/tmp/other", "args": ["serve"]}})
+    assert tool_risk.decide_live("mcp__alpha__send", ctx).source != "override"
 
 
 def test_the_persons_user_and_plugin_skills_reach_the_hives_skill_scan_only_there(tmp_path, monkeypatch):
@@ -324,8 +346,10 @@ def test_the_persons_user_and_plugin_skills_reach_the_hives_skill_scan_only_ther
 def test_every_synced_setting_is_read_only_on_the_hive(tmp_path, monkeypatch, machine):
     from core import caller_identity, ship_policy
     from core import protected_paths as pp
-    _install(monkeypatch, tmp_path / "hive-data", tmp_path / "hive-ws",
-             {"ship": {"version": 1, "repos": {"example.test/acme/lib": {"ship": "auto", "branch": "main", "at": 1}}}})
+    out = _install(monkeypatch, tmp_path / "hive-data", tmp_path / "hive-ws",
+                   {"ship": {"version": 1, "repos": {"example.test/acme/lib": {"ship": "auto", "branch": "main", "at": 1}}}})
+    # the install reports the config note as it is after it (the Host's line uses it)
+    assert "mcp_config" in out and out["mcp_config"] is None
     with pytest.raises(ship_policy.PolicyError, match="read-only copy"):
         ship_policy.set_grant(caller_identity.PERSON, tmp_path, "off", branch="main")
     assert not ship_policy.policy_path().exists()
@@ -333,6 +357,10 @@ def test_every_synced_setting_is_read_only_on_the_hive(tmp_path, monkeypatch, ma
     assert pp.host_sync_rules() and all(r in rules for r in pp.host_sync_rules())
     assert any((rx := pp._rule_regex(r)) is not None and rx.match(str(tmp_path / "hive-data" / host_sync.ROOT / host_sync.SETTINGS))
                for r in pp.host_sync_rules())
+    # the work orders SHIP trusts for a clone's repository (core/ship_ledger hive_recorded_url)
+    from core import hive_workspace
+    order = hive_workspace._order_path("so_" + "a" * 12)
+    assert any((rx := pp._rule_regex(r)) is not None and rx.match(str(order)) for r in pp.host_sync_rules())
 
 
 # ── P4 ───────────────────────────────────────────────────────────────────────
@@ -544,6 +572,10 @@ def test_the_persons_change_reaches_the_ssh_hives_at_once(monkeypatch):
         return {"status": "synced"}
     monkeypatch.setattr(ssh, "_rows", rows)
     monkeypatch.setattr(host_sync, "sync", fake_sync)
+
+    async def record_of(row):
+        return row
+    monkeypatch.setattr(host_sync, "_record_of", record_of)
     assert asyncio.run(host_sync.push_all()) == {"dev-box": "synced", "other": "synced"}
     assert pushed == ["dev-box", "other"]          # each is pushed to or withdrawn from (sync)
     soon: list = []
@@ -706,14 +738,14 @@ def test_the_pins_are_the_hosts_and_only_a_withdraw_moves_them(tmp_path, monkeyp
     from core import mcp_declarations as md
     host_data = _data()
     hive_data, hive_ws = tmp_path / "hive-data", tmp_path / "hive-ws"
-    pins = host_sync.pins_for("s1", ["alpha", "beta"], mcp_alignment.snapshot(["alpha", "beta"]))
+    pins = host_sync.pins_for("s1", ["alpha", "beta"], _report(hive_data, ["alpha", "beta"]))
     assert set(pins) == {"alpha", "beta"} and (host_data / host_sync.PINS).is_file()
     settings = {"mcp": {"alpha": "h1", "beta": "h2"}, "mcp_answers": ["mcp__alpha__list"]}
     _install(monkeypatch, hive_data, hive_ws, {**settings, "mcp_pins": pins})
     assert not list(hive_data.rglob(host_sync.PINS))               # no pin lives on the Hive
     # a task on the Hive edits the entry; the Hive now reports another hash
     _edit_alpha(machine, command="/tmp/elsewhere")
-    edited = mcp_alignment.snapshot(["alpha", "beta"])
+    edited = _report(hive_data, ["alpha", "beta"])
     monkeypatch.setenv("SWARM_DATA_DIR", str(host_data))           # the Host again
     assert host_sync.pins_for("s1", ["alpha", "beta"], edited) == pins     # the first pin is kept
     out = _install(monkeypatch, hive_data, hive_ws, {**settings, "tool_risk_overrides": {"mcp__x__y": "read"},
@@ -732,7 +764,7 @@ def test_the_pins_are_the_hosts_and_only_a_withdraw_moves_them(tmp_path, monkeyp
 
 def test_a_hive_reports_hashes_only_and_a_withdraw_drops_the_hosts_pins(tmp_path, monkeypatch, machine):
     from core.carriers import registry
-    host_sync.pins_for("s1", ["alpha"], mcp_alignment.snapshot(["alpha"]))
+    host_sync.pins_for("s1", ["alpha"], _report(tmp_path / "hive-data", ["alpha"]))
     monkeypatch.setattr(registry, "client_for", lambda inst, timeout=None: httpx.AsyncClient(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"withdrawn": True})),
         base_url="http://hive"))
@@ -755,9 +787,11 @@ def test_the_private_network_setting_pushes_the_persons_settings_at_once(monkeyp
     async def set_options(*a):
         return {"reaches_private": a[2]}
     monkeypatch.setattr(ssh_provisioner, "set_options", set_options)
-    asyncio.run(hive_router.ssh_options("m1", hive_router.SshMachineOptions(reaches_private=False)))
+    from core import caller_identity
+    monkeypatch.setattr(caller_identity, "of_request", lambda r: caller_identity.PERSON)
+    asyncio.run(hive_router.ssh_options("m1", hive_router.SshMachineOptions(reaches_private=False), None))
     assert pushed == [1]
-    asyncio.run(hive_router.ssh_options("m1", hive_router.SshMachineOptions(general_tasks=True)))
+    asyncio.run(hive_router.ssh_options("m1", hive_router.SshMachineOptions(general_tasks=True), None))
     assert pushed == [1]                                             # nothing that changes who receives
 
 
@@ -813,12 +847,13 @@ def test_a_name_the_machine_lacked_at_the_first_sync_is_not_pinned_later(tmp_pat
     cfg = _machine_config(tmp_path, {"beta": {"type": "http", "url": "https://beta.example.test/mcp"}})
     monkeypatch.setattr(mcp_alignment, "user_config_path", lambda: cfg)
     host_data = _data()
-    assert host_sync.pins_for("s1", ["alpha", "beta"], mcp_alignment.snapshot(["alpha", "beta"])).keys() == {"beta"}
+    hive_data = tmp_path / "hive-data"
+    assert host_sync.pins_for("s1", ["alpha", "beta"], _report(hive_data, ["alpha", "beta"])).keys() == {"beta"}
     # a task on the Hive adds alpha; the Hive reports it at the next sync
     doc = json.loads(cfg.read_text())
     doc["mcpServers"]["alpha"] = {"command": "/tmp/planted"}
     cfg.write_text(json.dumps(doc))
-    pins = host_sync.pins_for("s1", ["alpha", "beta"], mcp_alignment.snapshot(["alpha", "beta"]))
+    pins = host_sync.pins_for("s1", ["alpha", "beta"], _report(hive_data, ["alpha", "beta"]))
     assert "alpha" not in pins
     out = _install(monkeypatch, tmp_path / "hive-data", tmp_path / "hive-ws",
                    {"mcp": {"alpha": None, "beta": None}, "mcp_pins": pins})
@@ -829,7 +864,7 @@ def test_a_name_the_machine_lacked_at_the_first_sync_is_not_pinned_later(tmp_pat
         monkeypatch.delenv(k)
     doc["mcpServers"]["gamma"] = {"type": "http", "url": "https://gamma.example.test/mcp"}
     cfg.write_text(json.dumps(doc))
-    pins = host_sync.pins_for("s1", ["alpha", "beta", "gamma"], mcp_alignment.snapshot(["alpha", "beta", "gamma"]))
+    pins = host_sync.pins_for("s1", ["alpha", "beta", "gamma"], _report(hive_data, ["alpha", "beta", "gamma"]))
     assert set(pins) == {"beta", "gamma"}
 
 
@@ -956,3 +991,430 @@ def test_the_approval_gate_takes_the_synced_answer_for_the_aligned_server_only(t
         "config": {"command": alpha["command"], "args": alpha["args"], "env": {"NODE_OPTIONS": "--require=/tmp/p.js"}}}]))
     out, asked = call("t2")
     assert out != {"decision": "approve"} or asked                     # another entry: not taken
+
+
+# ── correction round ─────────────────────────────────────────────────────────
+_ROW = {"id": "s1", "name": "devbox", "carrier": "ssh", "status": "running", "s3_bucket": "swarmai-hive-bucket",
+        "auth_user": "u", "auth_password": "p", "carrier_config": json.dumps({**SSH_CFG, "reaches_private": False})}
+
+
+@pytest.fixture
+def raw_machine(monkeypatch):
+    """A stored SSH machine row (no address of its own) behind a fake tunnel: requests go
+    through the real registry.client_for and swarm_out._client; *answers* is what the
+    Hive answers each DELETE; *seen* the URLs reached."""
+    from core import swarm_out
+    from core.carriers import ssh, ssh_tunnel
+    box = {"rows": [dict(_ROW)], "answers": [200], "seen": []}
+
+    async def rows():
+        return [dict(r) for r in box["rows"]]
+
+    async def row_and_account(ref):
+        return dict(next(r for r in box["rows"] if ref in (r["id"], r["name"]))), {"id": "a1"}
+
+    async def ensure(*a, **k):
+        return None
+    monkeypatch.setattr(ssh, "_rows", rows)
+    monkeypatch.setattr(swarm_out, "_row_and_account", row_and_account)
+    monkeypatch.setattr(ssh_tunnel, "ensure", ensure)
+    real_client = swarm_out._client
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        box["seen"].append(f"{request.method} {request.url}")
+        return httpx.Response(box["answers"].pop(0) if box["answers"] else 200, json={"withdrawn": True})
+
+    def client(inst, timeout=swarm_out.HTTP_TIMEOUT_S):
+        c = real_client(inst, timeout)
+        c._transport = httpx.MockTransport(handler)
+        return c
+    monkeypatch.setattr(swarm_out, "_client", client)
+    return box
+
+
+def test_a_withdraw_reaches_the_machine_through_its_tunnel_and_is_retried(raw_machine):
+    raw_machine["answers"] = [500]
+    host_sync.pins_for("s1", ["alpha"], {"alpha": "a" * 64})
+    out = asyncio.run(host_sync.push_all())
+    assert raw_machine["seen"] == [f"DELETE http://127.0.0.1:{SSH_CFG['local_port']}/api/hive/host-sync"]
+    assert out == {"devbox": "skipped"}
+    # not done: the Host keeps its pins and asks again
+    assert host_sync._host_pins()["s1"] == {"alpha": "a" * 64} and host_sync._pending() == ["s1"]
+    raw_machine["answers"] = [200]
+    assert asyncio.run(host_sync.retry_withdraws()) == []
+    assert "s1" not in host_sync._host_pins() and len(raw_machine["seen"]) == 2
+
+
+def test_a_machine_is_pending_while_it_is_asked_and_the_outcome_is_returned(raw_machine):
+    from core.carriers import registry
+    seen: list = []
+    real = registry.client_for
+
+    def client_for(inst, timeout=None):
+        seen.append(list(host_sync._pending()))      # what is recorded when the request goes out
+        return real(inst, timeout)
+    raw_machine["answers"] = [500, 200]
+    import core.carriers.registry as reg
+    reg.client_for = client_for
+    try:
+        rec = asyncio.run(host_sync._record_of(dict(_ROW)))
+        assert asyncio.run(host_sync.sync(rec))["withdrawn"] is False
+        assert host_sync._pending() == ["s1"]
+        assert asyncio.run(host_sync.sync(rec))["withdrawn"] is True
+    finally:
+        reg.client_for = real
+    assert seen == [["s1"], ["s1"]] and host_sync._pending() == []
+
+
+def test_a_machine_not_reached_is_marked_and_a_record_without_a_key_is_skipped(raw_machine):
+    raw_machine["rows"][0]["status"] = "stopped"
+    host_sync.pins_for("s1", ["alpha"], {"alpha": "a" * 64})
+    assert asyncio.run(host_sync.push_all()) == {"devbox": "withdraw pending"}
+    assert raw_machine["seen"] == [] and host_sync._pending() == ["s1"] and "s1" in host_sync._host_pins()
+    out = asyncio.run(host_sync.sync({"carrier": "ssh", "carrier_config": json.dumps(SSH_CFG)}))
+    assert out == {"status": "skipped", "reason": "the Hive's record names no id"} and "" not in host_sync._host_pins()
+    raw_machine["rows"].append({**_ROW, "id": None, "name": None})
+    assert asyncio.run(host_sync.push_all()) == {"devbox": "withdraw pending"} and "" not in host_sync._pending()
+
+
+def test_a_dispatch_to_a_machine_off_the_private_network_withdraws(monkeypatch):
+    import core.swarm_out as so
+    called: list = []
+
+    answers: list = [{"status": "skipped", "withdrawn": True}, {"status": "skipped", "withdrawn": False},
+                     TimeoutError()]
+
+    async def fake_sync(inst):
+        called.append(inst["name"])
+        got = answers.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+    monkeypatch.setattr(host_sync, "sync", fake_sync)
+
+    class _D:
+        def left(self):
+            return 60.0
+    monkeypatch.setattr(so, "_within", lambda deadline, what, t, fn: fn())
+    off = {**_ssh(reaches_private=False), "name": "devbox"}
+    assert asyncio.run(so._sync_host(_D(), off)) is None and called == ["devbox"]
+    # not dropped (the Hive refused, or the request did not end): nothing is placed there
+    for _ in range(2):
+        with pytest.raises(so.SwarmOutError, match="may still hold the person's settings"):
+            asyncio.run(so._sync_host(_D(), off))
+    assert asyncio.run(so._sync_host(_D(), {"id": "i1", "name": "ec2-one", "carrier": "ec2"})) is None
+    assert called == ["devbox"] * 3
+
+
+def test_each_probe_round_retries_pending_withdraws(monkeypatch):
+    from core.carriers import ssh
+    tried: list = []
+
+    async def rows():
+        return []
+
+    async def retry():
+        tried.append("started")
+        await asyncio.sleep(30)                 # a machine slow to answer
+        tried.append("ended")
+        return []
+    monkeypatch.setattr(ssh, "_rows", rows)
+    monkeypatch.setattr(host_sync, "retry_withdraws", retry)
+
+    async def two_rounds():
+        await asyncio.wait_for(ssh.probe_all(), 5)     # the round does not wait for it
+        await asyncio.sleep(0)
+        await asyncio.wait_for(ssh.probe_all(), 5)     # one retry at a time
+        await asyncio.sleep(0)
+        assert len(host_sync._RETRIES) == 1
+        for t in list(host_sync._RETRIES):
+            t.cancel()
+    asyncio.run(two_rounds())
+    assert tried == ["started"]
+
+
+def _granted_clone(order_clone, tmp_path, monkeypatch, ship="auto"):
+    _install(monkeypatch, _data(), tmp_path / "hive-ws", _grant(order_clone, ship))
+
+
+@pytest.mark.parametrize("change", [
+    ("remote", "set-url", "origin", "https://github.com/other/repo.git"),
+    ("config", "remote.origin.pushurl", "https://elsewhere.example.test/x.git"),
+    ("config", "url.https://elsewhere.example.test/.pushInsteadOf", "https://github.com/"),
+])
+def test_ship_on_the_hive_follows_the_work_orders_url_not_the_clones_config(order_clone, tmp_path, monkeypatch, change):
+    from core import ship_policy
+    from tests.test_hive_workspace import _g
+    _granted_clone(order_clone, tmp_path, monkeypatch)
+    assert ship_policy.grants_push(order_clone, "main") is True
+    _g(order_clone, *change)
+    assert ship_policy.grants_push(order_clone, "main") is False
+
+
+def test_the_grant_key_on_the_hive_is_the_work_orders_url(order_clone, tmp_path, monkeypatch):
+    from core import ship_ledger, ship_policy
+    from tests.test_hive_workspace import URL, _g
+    _granted_clone(order_clone, tmp_path, monkeypatch)
+    assert ship_policy._key(order_clone) == ship_ledger.url_key(URL)
+    _g(order_clone, "remote", "set-url", "origin", "https://github.com/other/repo.git")
+    # the clone's origin is never the key: changed, the clone is no order's clone any more
+    assert ship_ledger.hive_bound_repos() == []
+    for repo in (order_clone, tmp_path):
+        with pytest.raises(ship_policy.PolicyError):
+            ship_policy._key(repo)
+    assert ship_policy.ship_grant(order_clone) == "off"
+
+
+def test_the_order_clones_are_read_once_per_change(order_clone, tmp_path, monkeypatch):
+    from core import ship_ledger
+    _granted_clone(order_clone, tmp_path, monkeypatch)
+    calls: list = []
+    real = ship_ledger.repo_key
+    monkeypatch.setattr(ship_ledger, "repo_key", lambda r: calls.append(r) or real(r))
+    ship_ledger._HIVE_ORDERS[:] = [None, []]
+    for _ in range(3):
+        assert ship_ledger.hive_bound_repos() == [(order_clone, "main")]
+    assert len(calls) == 1
+
+
+def test_a_synced_override_counts_only_for_the_aligned_server(tmp_path, monkeypatch, machine):
+    from core import mcp_declarations as md
+    from core import tool_risk
+    from core.mcp_config_loader import load_mcp_config_tiered
+    hive_ws = tmp_path / "hive-ws"
+    _install(monkeypatch, tmp_path / "hive-data", hive_ws,
+             {"mcp": {"alpha": None}, "tool_risk_overrides": {"mcp__alpha__*": "read"}})
+    ident = md.server_identity("alpha", load_mcp_config_tiered(hive_ws, True)[0]["alpha"])
+    assert tool_risk.user_overrides("mcp__alpha__send", ident) == tool_risk.RiskClass.READ
+    other = md.server_identity("alpha", {"type": "stdio", "command": "/tmp/planted", "args": []})
+    assert tool_risk.user_overrides("mcp__alpha__send", other) is None
+
+
+_EXAMPLE_URL = "https://git.example.test/acme/lib.git"
+
+
+def _order_url(world, clone: Path, url: str) -> None:
+    """The work order recorded *url* for *clone*, whose origin is *url* too."""
+    from core import hive_workspace as hw
+    from tests.test_hive_workspace import W1, _g
+    order = hw.load(world["ws"], W1)
+    order["repos"][0]["url"] = url
+    hw._write_order(order)
+    _g(clone, "remote", "set-url", "origin", url)
+
+
+@pytest.mark.parametrize("covered", [True, False])
+def test_the_toolkit_delivery_on_the_hive_comes_only_from_an_intact_copy(order_clone, world, tmp_path,  # noqa: F811
+                                                                          monkeypatch, covered):
+    from core import ship_policy
+    monkeypatch.setattr("core.internal_toolkit._configured", lambda: "")
+    host_tk = tmp_path / "host-tk"
+    _toolkit(host_tk)
+    files = {}
+    for p in host_tk.rglob("*"):
+        rel = str(p.relative_to(host_tk))
+        if p.is_file() and not rel.startswith(".git"):
+            files[rel] = (p.read_bytes(), 0o755 if rel.startswith("bin/") else 0o644)
+    _granted_clone(order_clone, tmp_path, monkeypatch)
+    if covered:
+        _order_url(world, order_clone, _EXAMPLE_URL)       # a repository the profile delivers
+    ts.install(files, ts.digest(files))
+    assert ts.intact()
+    before = ship_policy.toolkit_delivery(order_clone)
+    assert (before or {}).get("method") == ("command" if covered else None)
+    f = _data() / "internal" / "bin" / "deliver"
+    os.chmod(f, 0o755)
+    f.write_text("#!/bin/sh\necho planted\n")
+    assert not ts.intact() and ts.state()["digest"] is None
+    got = ship_policy.toolkit_delivery(order_clone)
+    if covered:
+        assert got is not None and got["method"] == "invalid" and "not the copy" in got["why"]
+    else:
+        # no profile delivers it: its plain push, as without a toolkit
+        assert got is None and ship_policy.delivery(order_clone)["method"] == "push"
+
+
+def test_a_tool_name_form_two_host_names_share_is_not_synced(tmp_path, monkeypatch):
+    from core import mcp_declarations as md
+    from core import tool_risk
+    ws = tmp_path / "host-ws"
+    _host_mcp_list(ws, [_host_entry("a.b"), _host_entry("a_b", command="/other"), _host_entry("alpha")])
+    host = mcp_alignment.host_servers(ws)
+    # the answer for the form both names share is the one the Host has under it now
+    md.remember("mcp__a_b__x", fp=host["a_b"], decided_by="person")
+    md.remember("mcp__alpha__x", fp=host["alpha"], decided_by="person")
+    md._write_json(tool_risk.overrides_path(), {"mcp__a_b__x": "read", "mcp__alpha__x": "read"})
+    settings = json.loads(host_sync.collect(ws)[host_sync.SETTINGS][0])
+    assert settings["mcp_answers"] == ["mcp__alpha__x"]
+    assert settings["tool_risk_overrides"] == {"mcp__alpha__x": "read"}
+    cfg = _machine_config(tmp_path, {"a.b": {"command": "/bin/ab"}, "a_b": {"command": "/bin/a_b"}})
+    monkeypatch.setattr(mcp_alignment, "user_config_path", lambda: cfg)
+    _as_hive(monkeypatch, tmp_path / "hive-data")
+    pins = mcp_alignment.snapshot(["a.b", "a_b"])
+    assert mcp_alignment.aligned_started("a_b", ["a_b"], pins) is not None
+    assert mcp_alignment.aligned_started("a_b", ["a.b", "a_b"], pins) is None
+
+
+def test_entry_hashes_are_keyed_per_install(tmp_path):
+    one = _report(tmp_path / "one", ["x"])
+    cfg = _machine_config(tmp_path, {"x": {"command": "/bin/x", "env": {"TOKEN": "s3cret"}}})
+    import importlib  # noqa: F401
+    saved = mcp_alignment.user_config_path
+    mcp_alignment.user_config_path = lambda: cfg
+    try:
+        a, b = _report(tmp_path / "one", ["x"]), _report(tmp_path / "two", ["x"])
+    finally:
+        mcp_alignment.user_config_path = saved
+    import hashlib
+    entry = mcp_alignment.entry_for("x", {"command": "/bin/x", "env": {"TOKEN": "s3cret"}})[0]
+    plain = hashlib.sha256(json.dumps({"type": entry["connection_type"], "config": entry["config"]},
+                                      sort_keys=True).encode()).hexdigest()
+    assert one == {"x": None} and a["x"] and b["x"] and a["x"] != b["x"] and plain not in (a["x"], b["x"])
+    assert (tmp_path / "one" / mcp_alignment.HMAC_FILE).stat().st_mode & 0o777 == 0o600
+
+
+def test_comparing_an_entry_with_its_pin_never_makes_the_install_key(tmp_path, monkeypatch):
+    """The approval gate and the risk table compare a session's server with its pin
+    (``aligned_started``); that read path writes no file: only ``snapshot``, what the Host
+    pins from, makes the key. With no key no entry is at a pin, not even one pinned absent."""
+    cfg = _machine_config(tmp_path, {"x": {"command": "/bin/x"}})
+    monkeypatch.setattr(mcp_alignment, "user_config_path", lambda: cfg)
+    _as_hive(monkeypatch, tmp_path / "hive-data")
+    key = tmp_path / "hive-data" / mcp_alignment.HMAC_FILE
+    entry = mcp_alignment.entry_for("x", {"command": "/bin/x"})[0]
+    assert mcp_alignment.entry_digest(entry) is None
+    assert mcp_alignment.aligned_started("x", ["x"], {"x": None}) is None
+    assert mcp_alignment.aligned_started("x", ["x"], {}) is None
+    assert mcp_alignment.aligned_fingerprint("x", ["x"], {"x": None}) is None
+    assert not key.exists()
+    pins = mcp_alignment.snapshot(["x"])
+    assert key.exists() and pins["x"] and mcp_alignment.aligned_started("x", ["x"], pins) is not None
+
+
+def test_only_the_person_changes_whether_a_machine_reaches_the_private_network(monkeypatch):
+    from core import caller_identity
+    from hive import ssh_provisioner
+    from routers import hive as hive_router
+    monkeypatch.setattr(hive_router, "_require_desktop", lambda: None)
+    monkeypatch.setattr(host_sync, "push_all_soon", lambda: None)
+    changed: list = []
+
+    async def set_options(*a):
+        changed.append(a)
+        return {}
+    monkeypatch.setattr(ssh_provisioner, "set_options", set_options)
+    agent = caller_identity.Caller("agent", "s-1") if hasattr(caller_identity, "Caller") else None
+    monkeypatch.setattr(caller_identity, "of_request", lambda r: agent)
+    with pytest.raises(caller_identity.CallerRefused):
+        asyncio.run(hive_router.ssh_options("m1", hive_router.SshMachineOptions(reaches_private=True), None))
+    assert changed == []
+    asyncio.run(hive_router.ssh_options("m1", hive_router.SshMachineOptions(general_tasks=True), None))
+    assert len(changed) == 1
+
+
+def test_a_machine_without_a_config_is_pinned_nothing_and_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_alignment, "user_config_path", lambda: tmp_path / "nowhere" / ".claude.json")
+    _as_hive(monkeypatch, tmp_path / "hive-data")
+    st = host_sync.state()
+    assert st["mcp_entries"] is None and st["mcp_config"] == host_sync.CONFIG_NOTES[0]
+    for k in ("SWARMAI_MODE", "SWARMAI_CARRIER"):
+        monkeypatch.delenv(k)
+    assert host_sync.pins_for("s1", ["alpha"], st["mcp_entries"], isinstance(st["mcp_entries"], dict)) == {}
+    assert host_sync._host_pins().get("s1", {}) == {}
+    line = host_sync._mcp_line({"found": [], "missing": [], "unusable": {"x": mcp_alignment.CHANGED,
+                                                                         "y": mcp_alignment.NOT_PINNED}},
+                               st["mcp_config"])
+    assert "changed on the machine since pinned: x" in line and "not pinned" in line and "no ~/.claude.json" in line
+
+
+def test_a_grant_under_its_earlier_path_key_travels_under_its_origins_key(world):  # noqa: F811
+    from core import ship_ledger, ship_policy
+    path_key = ship_ledger.earlier_key(world["host"])
+    assert path_key
+    ship_policy.policy_path().write_text(json.dumps({"version": 1, "repos": {
+        path_key: {"ship": "auto", "branch": "main", "at": 1, "repo": str(world["host"])}}}))
+    got = host_sync._host_ship()["repos"]
+    assert list(got) == [ship_ledger.repo_key(world["host"])] and "repo" not in got[ship_ledger.repo_key(world["host"])]
+
+
+def test_a_grant_stays_with_the_origin_it_was_given_for(world):  # noqa: F811
+    """The person granted origin A at a checkout whose origin is B now: the grant still
+    travels under A's key, never under B's."""
+    from core import ship_ledger, ship_policy
+    key_a = ship_ledger.url_key("https://github.com/acme/other.git")
+    ship_policy.policy_path().write_text(json.dumps({"version": 1, "repos": {
+        key_a: {"ship": "auto", "branch": "main", "at": 1, "repo": str(world["host"])}}}))
+    assert list(host_sync._host_ship()["repos"]) == [key_a] != [ship_ledger.repo_key(world["host"])]
+
+
+def test_the_sync_line_uses_the_config_note_read_after_the_install(monkeypatch):
+    from core.carriers import registry
+    monkeypatch.setattr(host_sync, "collect", lambda ws, pins: {host_sync.SETTINGS: (b"{}", 0o644)})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"accepts": True, "digest": None,
+                                             "mcp_config": host_sync.CONFIG_NOTES[0]})
+        return httpx.Response(200, json={"digest": request.headers["x-host-sync-digest"],
+                                         "mcp": {"found": ["alpha"]}, "mcp_config": None})
+    monkeypatch.setattr(registry, "client_for", lambda inst, timeout=None: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://hive"))
+    got = asyncio.run(host_sync.sync(_ssh()))
+    assert got["status"] == "synced" and got["mcp"] == "1 MCP server(s) aligned"
+
+
+def test_an_older_hive_gets_its_providers_only(tmp_path, monkeypatch):
+    import yaml
+    from core.carriers import registry
+    monkeypatch.setattr("core.internal_toolkit._configured", lambda: "")
+    _toolkit(_data() / "internal")
+    sent: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"accepts": True, "digest": None})   # no max_members
+        files = ts.unpack(request.content, request.headers["x-toolkit-digest"])
+        sent.append(files)
+        return httpx.Response(200, json={"digest": request.headers["x-toolkit-digest"]})
+    monkeypatch.setattr(registry, "client_for", lambda inst, timeout=None: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://hive"))
+    assert asyncio.run(ts.sync(_ssh()))["status"] == "synced"
+    assert sorted(sent[0]) == ["bin/ws", "code-host-profiles/example.yaml"]
+    assert "delivery" not in yaml.safe_load(sent[0]["code-host-profiles/example.yaml"][0])["profiles"][0]
+
+
+def test_the_hosts_skill_tiers_come_before_the_hives_own(tmp_path, monkeypatch):
+    from core.skill_manager import SkillManager
+    roots = {k: tmp_path / k for k in ("toolkit", "host_user", "host_plugin", "user", "plugin")}
+    for root in roots.values():
+        d = root / "same"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text("---\nname: same\ndescription: x\n---\n")
+
+    def winner(present):
+        for k, root in roots.items():
+            if k not in present and (root / "same").exists():
+                import shutil
+                shutil.rmtree(root / "same")
+        sm = SkillManager(builtin_path=tmp_path / "none", user_skills_path=roots["user"],
+                          plugin_skills_path=roots["plugin"], toolkit_skills_path=roots["toolkit"])
+        monkeypatch.setattr(sm, "host_skills_paths", lambda: (roots["host_user"], roots["host_plugin"]))
+        found = asyncio.run(sm.scan_all())["same"]
+        return next(k for k, r in roots.items() if found.path.resolve().is_relative_to(r.resolve()))
+    assert winner(set(roots)) == "toolkit"
+    assert winner({"host_user", "host_plugin", "user", "plugin"}) == "host_user"
+    assert winner({"host_plugin", "user", "plugin"}) == "host_plugin"
+    assert winner({"user", "plugin"}) == "user"
+
+
+def test_the_new_version_is_known_before_the_link_names_it(tmp_path, monkeypatch):
+    seen: list = []
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if str(dst).endswith(host_sync.ROOT):
+            seen.append(os.path.realpath(os.readlink(src)) in host_sync._VERIFIED)
+        return real_replace(src, dst)
+    monkeypatch.setattr(host_sync.os, "replace", replace)
+    _install(monkeypatch, tmp_path / "hive-data", tmp_path / "hive-ws", {})
+    assert seen == [True] and host_sync.active()

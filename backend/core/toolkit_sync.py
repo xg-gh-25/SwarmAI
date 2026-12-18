@@ -30,6 +30,11 @@ and its own install record:
   closed). It is pushed when the Hive's recorded digest differs (``GET`` first), once per
   dispatch. A failure never stops the dispatch: the task's checks then say they had no
   build dir (scripts/task_checks ``no_build_dir``).
+- **An older Hive** (its ``GET /api/hive/toolkit`` reports no ``max_members``) gets what it
+  always got, the providers only (``collect`` *providers_only*), within its old limit.
+- **Verified in memory**: the daemon keeps the hash of each file it installed in its own
+  memory (``intact``); a copy changed on the Hive, or installed before a restart, reports no
+  digest (the Host sends it again) and SHIP reads no delivery from it (core/ship_policy).
 - **Install** (``install``, the Hive, ``PUT /api/hive/toolkit``): only on a Hive that is an
   SSH machine itself (core/hive_ssh_mode). Into ``<app data>/internal``, the default of
   ``core.internal_toolkit.toolkit_dir()``; a Hive whose config names another toolkit
@@ -78,6 +83,8 @@ PROFILES = "code-host-profiles"
 MAX_PACKAGE_BYTES = 20 * 1024 * 1024
 MAX_UNPACKED_BYTES = 64 * 1024 * 1024
 MAX_MEMBERS = 5000
+#: what a Hive older than the whole-toolkit sync takes (it reports no ``max_members``)
+OLD_MAX_MEMBERS = 500
 SYNC_TIMEOUT_S = 120.0
 _PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -97,9 +104,11 @@ def _plain_rel(rel: str) -> bool:
     return 0 < len(parts) <= 8 and all(_PART.fullmatch(p) for p in parts) and rel != MARKER
 
 
-def _hive_profiles(raw: bytes, name: str) -> bytes:
+def _hive_profiles(raw: bytes, name: str, keep_delivery: bool = True) -> bytes:
     """A profile file as it travels: each profile without the retired ``inplace_markers``
-    (module doc), everything else, its ``delivery`` included, as written."""
+    (module doc), everything else, its ``delivery`` included, as written; without its
+    ``delivery`` too for an older Hive (``collect`` *providers_only*), which could not load
+    a profile whose delivery program it does not get."""
     import yaml
     try:
         doc = yaml.safe_load(raw.decode("utf-8"))
@@ -107,7 +116,8 @@ def _hive_profiles(raw: bytes, name: str) -> bytes:
         raise ToolkitError(f"{PROFILES}/{name} cannot be read: {type(exc).__name__}") from None
     if not isinstance(doc, dict) or not isinstance(doc.get("profiles"), list):
         raise ToolkitError(f"{PROFILES}/{name} has no profiles list")
-    doc = {**doc, "profiles": [{k: v for k, v in p.items() if k != "inplace_markers"}
+    drop = ("inplace_markers",) if keep_delivery else ("inplace_markers", "delivery")
+    doc = {**doc, "profiles": [{k: v for k, v in p.items() if k not in drop}
                                if isinstance(p, dict) else p for p in doc["profiles"]]}
     return yaml.safe_dump(doc, sort_keys=True, allow_unicode=True).encode("utf-8")
 
@@ -163,12 +173,15 @@ def _toolkit_files(root: str) -> "tuple[list[str], int]":
     return out, skipped
 
 
-def collect() -> Optional[dict[str, tuple[bytes, int]]]:
+def collect(providers_only: bool = False) -> Optional[dict[str, tuple[bytes, int]]]:
     """``{path: (bytes, mode)}`` of the sync unit (module doc), or None when this machine
     has no toolkit (a toolkit without code host profiles travels too: its skills, gates,
     terms and declarations). Raises ToolkitError when its profiles cannot be read (a
     profile file the product refuses: nothing travels until it is fixed), or when a
-    program a profile's command lines name has a name that does not travel."""
+    program a profile's command lines name has a name that does not travel. With
+    *providers_only*, what an older Hive takes (one that does not report ``max_members``,
+    ``state``): the profiles without their delivery and the files their ``workspace``
+    command lines name, as that Hive's version expects."""
     from core import code_host_profiles as chp
     from core.internal_toolkit import toolkit_dir
     tk = toolkit_dir()
@@ -180,11 +193,15 @@ def collect() -> Optional[dict[str, tuple[bytes, int]]]:
     except chp.ProfileError as exc:
         raise ToolkitError(f"the toolkit's profiles cannot be used: {exc}") from None
     rels, skipped = _toolkit_files(root)
+    if providers_only:
+        rels = [r for r in rels if r.startswith(PROFILES + "/")]
+        skipped = 0
     files: dict[str, tuple[bytes, int]] = {}
     for rel in rels:
         path = Path(root, rel)
         if rel.startswith(PROFILES + "/"):
-            files[rel] = (_hive_profiles(path.read_bytes(), rel.split("/", 1)[1]), 0o644)
+            files[rel] = (_hive_profiles(path.read_bytes(), rel.split("/", 1)[1],
+                                         keep_delivery=not providers_only), 0o644)
         else:
             files[rel] = (path.read_bytes(), 0o755 if os.stat(path).st_mode & 0o111 else 0o644)
         if sum(len(b) for b, _m in files.values()) > MAX_UNPACKED_BYTES:
@@ -300,9 +317,48 @@ def _refusal() -> Optional[str]:
     return None
 
 
+#: what this daemon installed: version dir (realpath) -> {file: sha256}, and its digest. In
+#: memory only, never on disk (as core/host_sync's): a toolkit copy changed on the Hive (a
+#: profile's delivery command, a ``bin/`` program) is not the one installed, so SHIP takes
+#: no delivery from it (core/ship_policy) and the Host's next sync sends it again
+_VERIFIED: dict[str, dict[str, str]] = {}
+_VERIFIED_DIGEST: dict[str, str] = {}
+_INTACT: dict[str, tuple[tuple, bool]] = {}
+
+
+def _intact(real: Path) -> bool:
+    want = _VERIFIED.get(str(real))
+    if not want:
+        return False
+    try:
+        paths = sorted(p for p in real.rglob("*") if p.is_file() or p.is_symlink())
+        sig = tuple((str(p), (st := p.lstat()).st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+                    for p in paths)
+        hit = _INTACT.get(str(real))
+        if hit is not None and hit[0] == sig:
+            return hit[1]
+        have = {str(p.relative_to(real)).replace(os.sep, "/") for p in paths} - {MARKER}
+        ok = have == set(want) and all(
+            not (real / rel).is_symlink() and hashlib.sha256((real / rel).read_bytes()).hexdigest() == h
+            for rel, h in want.items())
+    except OSError:
+        return False
+    _INTACT[str(real)] = (sig, ok)
+    return ok
+
+
+def intact() -> bool:
+    """The toolkit SwarmAI installed here is the copy this daemon installed, byte for byte
+    (and installed since it started). False with none installed by sync."""
+    real = _ours(_target())
+    return real is not None and _intact(real)
+
+
 def state() -> dict[str, Any]:
-    """``{"accepts", "digest", "installed_at", "reason"}``: whether this daemon takes a
-    toolkit, and the one SwarmAI installed (``MARKER``)."""
+    """``{"accepts", "digest", "installed_at", "reason", "max_members"}``: whether this daemon
+    takes a toolkit, the one this daemon installed (its digest from memory, and only while
+    the copy is intact: else None, so the Host sends it again), and how many files it
+    takes (an older Hive's state has no ``max_members``: it takes the providers only)."""
     why = _refusal()
     real = _ours(_target())
     rec: dict[str, Any] = {}
@@ -311,10 +367,13 @@ def state() -> dict[str, Any]:
             rec = json.loads((real / MARKER).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             rec = {}
-    d = rec.get("digest") if isinstance(rec, dict) else None
+    d = _VERIFIED_DIGEST.get(str(real)) if real is not None else None
+    if real is not None and isinstance(d, str) and not _intact(real):
+        d = None
     return {"accepts": why is None, "reason": why,
             "digest": d if isinstance(d, str) and _HEX64.fullmatch(d) else None,
-            "installed_at": rec.get("installed_at") if isinstance(rec, dict) else None}
+            "installed_at": rec.get("installed_at") if isinstance(rec, dict) else None,
+            "max_members": MAX_MEMBERS}
 
 
 def _write_new(d: Path, files: dict[str, tuple[bytes, int]]) -> None:
@@ -364,6 +423,9 @@ def install(files: dict[str, tuple[bytes, int]], want: str) -> dict[str, Any]:
                 record = {"digest": want, "installed_at": at,
                           "files": {rel: hashlib.sha256(b).hexdigest() for rel, (b, _m) in sorted(files.items())}}
                 _write_new(new, {MARKER: (json.dumps(record, indent=1).encode("utf-8"), 0o644)})
+                real_new = os.path.realpath(str(new))      # known before the link names it
+                _VERIFIED[real_new] = {rel: hashlib.sha256(b).hexdigest() for rel, (b, _m) in files.items()}
+                _VERIFIED_DIGEST[real_new] = want
                 link = target.parent / f".{target.name}.{os.getpid()}.{time.time_ns()}.tmp"
                 os.symlink(str(new), str(link))
                 try:
@@ -372,8 +434,13 @@ def install(files: dict[str, tuple[bytes, int]], want: str) -> dict[str, Any]:
                     if os.path.lexists(link):
                         os.unlink(link)
             except BaseException:
+                _VERIFIED.pop(os.path.realpath(str(new)), None)
+                _VERIFIED_DIGEST.pop(os.path.realpath(str(new)), None)
                 shutil.rmtree(new, ignore_errors=True)
                 raise
+            for d in (_VERIFIED, _VERIFIED_DIGEST):
+                for k in [k for k in d if k != os.path.realpath(str(new))]:
+                    d.pop(k, None)
             for old in store.iterdir():
                 if old.is_dir() and not old.is_symlink() and old != new and (before is None or old != before):
                     shutil.rmtree(old, ignore_errors=True)
@@ -392,16 +459,6 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
     from core.brain_sync_host import receives_internal
     if not receives_internal(inst):
         return {"status": "skipped", "reason": "not an SSH machine that reaches the private network"}
-    try:
-        files = await asyncio.to_thread(collect)
-    except (ToolkitError, OSError) as exc:
-        return {"status": "skipped", "reason": f"the toolkit could not be packed: {exc}"}
-    if not files:
-        return {"status": "skipped", "reason": "this machine has no toolkit"}
-    want = digest(files)
-    data = await asyncio.to_thread(pack, files)
-    if len(data) > MAX_PACKAGE_BYTES:
-        return {"status": "skipped", "reason": "the toolkit is larger than a Hive accepts"}
     from core.carriers import registry
     try:
         async with registry.client_for(inst, SYNC_TIMEOUT_S) as client:
@@ -415,6 +472,22 @@ async def sync(inst: dict[str, Any]) -> dict[str, Any]:
                 # one of the fixed reasons ``_refusal`` gives, else not shown
                 why = have.get("reason")
                 return {"status": "skipped", "reason": why if why in _REASONS else "the Hive does not take it"}
+            # an older Hive says nothing of its limit: it takes its build workspace
+            # providers, as it always did, and keeps them
+            limit = have.get("max_members")
+            whole = isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
+            try:
+                files = await asyncio.to_thread(collect, not whole)
+            except (ToolkitError, OSError) as exc:
+                return {"status": "skipped", "reason": f"the toolkit could not be packed: {exc}"}
+            if not files:
+                return {"status": "skipped", "reason": "this machine has no toolkit"}
+            if len(files) > (limit if whole else OLD_MAX_MEMBERS):
+                return {"status": "skipped", "reason": "the toolkit has more files than this Hive takes"}
+            want = digest(files)
+            data = await asyncio.to_thread(pack, files)
+            if len(data) > MAX_PACKAGE_BYTES:
+                return {"status": "skipped", "reason": "the toolkit is larger than a Hive accepts"}
             if have.get("digest") == want:
                 return {"status": "up to date", "digest": want}
             r = await client.put("/api/hive/toolkit", content=data,

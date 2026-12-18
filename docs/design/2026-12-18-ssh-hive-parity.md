@@ -68,6 +68,27 @@ Host's for that origin and branch, or the toolkit default for a repository a too
 delivers. The ledger is per origin: a newer order's clone takes it over from an older one
 still on disk.
 
+## 6. Known limits
+
+- A name the person enables on the Host later (or every name after the person turns the
+  machine's private-network setting off and on) is pinned from whatever the machine's
+  `~/.claude.json` holds at that moment. An agent that planted that entry already runs code
+  as the machine's user, so a pin adds little against it; no confirmation is asked of the
+  person for it.
+- A Hive's agent runs as the same OS user as its daemon. What is synced cannot be made to
+  count once changed (the daemon checks it against hashes in its own memory, and SHIP checks
+  a clone's remotes against the work order), but keeping the agent from writing files at all
+  needs it under its own user.
+- SHIP checks a clone's fetch and push URLs against the work order right before each fetch,
+  push and delivery, and git reads them again when it pushes: an agent that rewrites its
+  clone's remote in that moment can still turn the push elsewhere. Closing that window needs
+  the push to run outside the clone's own git config while keeping the person's credential
+  setup, a change to SHIP's push path that the Mac shares, so it is left to that change.
+- The work orders on the Hive are control files that every session's file tools are denied
+  (as the ship grants and approval stores are). A shell write is stopped only where the
+  session's sandbox is on, as for those files.
+
 ## Change Log
 
 - 2026-12-18: written with the implementation of P1, P3 and P4.
+- 2026-12-18: corrections from review: the Host reaches each machine through its tunnel for pushes and withdraws, a withdraw is retried until it reaches the machine, SHIP on the Hive keys and checks a clone by its work order's URL, synced overrides and the toolkit's delivery count only for what this daemon installed and aligned, digests are keyed per install, and only the person changes `reaches_private`.

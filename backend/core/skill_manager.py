@@ -441,8 +441,8 @@ class SkillManager:
 
         Scans built-in, external-app, ddd (DDD skill registry), the internal toolkit's
         skills, user, and plugin in that order (on the person's private SSH machine Hive
-        the Host's synced user and plugin skills come before the Hive's own of each tier,
-        core/host_sync).  First-seen folder name wins (built-in > external-app > ddd >
+        the Host's synced user and then plugin skills come before the Hive's own user and
+        plugin skills, core/host_sync).  First-seen folder name wins (built-in > external-app > ddd >
         toolkit > user > plugin; a toolkit skill is labelled ``user``). Logs warnings for shadowed skills, missing
         SKILL.md, and parse errors. Creates user and plugin directories if
         they don't exist.
@@ -475,12 +475,13 @@ class SkillManager:
         # on the person's private SSH machine Hive: the Host's own user and plugin skills,
         # synced read-only (core/host_sync), ahead of the Hive's own copies (the Host is
         # the source); None everywhere else
+        # the Host's tiers (user, then plugin) both come before the Hive's own
         host_user, host_plugin = self.host_skills_paths()
         if host_user is not None:
             self._scan_tier(host_user, "user", result)
-        self._scan_tier(self.user_skills_path, "user", result)
         if host_plugin is not None:
             self._scan_tier(host_plugin, "plugin", result)
+        self._scan_tier(self.user_skills_path, "user", result)
         self._scan_tier(self.plugin_skills_path, "plugin", result)
 
         # Return sorted by folder_name for deterministic ordering
