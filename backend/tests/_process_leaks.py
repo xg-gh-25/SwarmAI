@@ -163,7 +163,18 @@ def _start_of(pid: int) -> str:
         # fields after the command name, which may itself hold spaces and parentheses;
         # starttime is field 22 of stat(5), the 20th after the name
         return data[data.rindex(b")") + 2:].split()[19].decode()
-    return f"{psutil.Process(pid).create_time():.6f}"
+    proc = psutil.Process(pid)
+    # psutil's macOS create_time adds back a boot time derived from the wall clock, so a
+    # clock step moves it; its platform layer can return the kernel's recorded start as it
+    # is (`monotonic=True`, psutil 7.2). That keyword is not on the public API: where the
+    # platform layer lacks it (another psutil, another platform) the public value is used.
+    raw = getattr(getattr(proc, "_proc", None), "create_time", None)
+    if raw is not None:
+        try:
+            return f"{raw(monotonic=True):.6f}"
+        except TypeError:
+            pass
+    return f"{proc.create_time():.6f}"
 
 
 def token_of(pid: int) -> str:
@@ -255,9 +266,15 @@ def _read_marker(proc: psutil.Process) -> tuple[bool, str | None]:
     if os.environ.get(HIDE_ENVIRON) == "1":
         return False, None
     try:
-        return True, proc.environ().get(ENV)
+        env = proc.environ()
     except (psutil.Error, OSError):
         return False, None
+    # macOS gives no error for a platform binary's environment (/bin/sh, /bin/sleep): it
+    # returns an empty one. A running process always has some environment, so an empty one
+    # was not read; taken as read, it says "no marker" and the orphan is never attributed.
+    if not env:
+        return False, None
+    return True, env.get(ENV)
 
 
 def _marker(proc: psutil.Process) -> str | None:
