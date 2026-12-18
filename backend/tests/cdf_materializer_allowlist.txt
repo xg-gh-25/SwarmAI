@@ -191,7 +191,6 @@ core/library_mounts.py:index_docs_mount  # exempt: a docs mount's derived Knowle
 core/library_mounts.py:main  # exempt: the mount re-index child: the mount's code_intel.db and the rebuild-turn lock under app data
 jobs/handlers/code_intel_reindex.py:reindex_projects  # exempt: via local_roots.migrate_once and code_intel.build: local-roots registry JSON and code graph DBs
 core/ddd_format.py:_append_moved  # exempt: writes the Brain's deep reference (2-understanding/knowledge/), not a governed file; the docs themselves go through governed_edit.apply_user_edit
-core/ingestion/pipeline_v2.py:_resolved  # exempt: reads the CDF store's root trust (lineage_external opens it); writes no governed file
 core/memory_injection.py:recorded_selection  # exempt: reads the latest injection selection from the CDF store (standing.connect, read-only here); writes no governed file
 scripts/brain_cleanup.py:_backup  # exempt: writes a tar.gz backup under <data dir>/backups before any cleanup; not a governed file
 core/attention_authority.py:_collect_template_drift  # exempt: names EVOLUTION.md only in a proposal message; via context_template_drift.pending_drifts it reads the drift state (its shared reader can move a corrupt state file aside), writes no context file
