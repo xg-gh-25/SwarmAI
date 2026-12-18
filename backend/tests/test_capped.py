@@ -5,6 +5,7 @@ Questions answered (each runs the real script in a subprocess, POSIX only):
 - at the cap the command and a process it started are both ended, and the exit is 124;
 - a command that ignores SIGALRM (what defeated an in-process alarm) is still capped;
 - processes a command leaves running in its group when it ends are ended and named;
+- an ended child it leaves unreaped (a zombie, as under a runner that does not reap) is not;
 - a SIGTERM sent to the cap reaches the command's whole group.
 """
 from __future__ import annotations
@@ -94,6 +95,36 @@ def test_what_a_finished_command_left_in_its_group_is_ended(tmp_path):
     assert got.returncode == 0
     assert "left processes running in its group" in got.stderr
     assert _gone_soon(_pid_from(pidfile))
+
+
+_UNDER_SUBREAPER = r"""
+import ctypes, subprocess, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.prctl(36, 1, 0, 0, 0) != 0:        # PR_SET_CHILD_SUBREAPER: orphans come to us
+    sys.exit(99)
+got = subprocess.run([sys.executable, "-m", "scripts.capped", *sys.argv[1:]],
+                     capture_output=True, text=True, timeout=30)
+sys.stderr.write(got.stderr)                 # the orphan stays a zombie until we exit
+sys.exit(got.returncode)
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="child subreaper: Linux")
+def test_a_finished_command_that_left_only_a_zombie_names_no_leftovers():
+    # the command forks a child that exits, and exits without waiting for it: the ended
+    # child, reparented to a subreaper that does not reap (as on a Hive runner), stays a
+    # zombie in the command's group. Nothing runs there, so nothing is "left running".
+    command = ("import os\n"
+               "pid = os.fork()\n"
+               "if pid == 0:\n"
+               "    os._exit(0)\n"
+               "os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)\n"
+               "os._exit(5)\n")
+    got = subprocess.run([sys.executable, "-c", _UNDER_SUBREAPER, "10", "--", sys.executable,
+                          "-c", command], cwd=BACKEND, capture_output=True, text=True,
+                         timeout=60)
+    assert got.returncode == 5, got.stderr
+    assert "left processes running" not in got.stderr
 
 
 def test_a_signal_to_the_cap_reaches_the_whole_group(tmp_path):
