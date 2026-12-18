@@ -19,13 +19,23 @@ ROOT = Path(__file__).resolve().parents[1] / "skills" / "s_autonomous-pipeline" 
 EXPECTED = {"evaluate", "think", "plan", "build", "review", "test", "deliver", "reflect"}
 
 
+# rule ids a card may name that are no registered check: the rule is enforced by the
+# function named here (DC-1: a decision request is recorded only when its document passes
+# run_protocol.decision.validate, documents.record_decision)
+def _document_rules() -> dict:
+    from core.run_protocol import decision
+    return {"DC-1": decision.validate}
+
+
 def test_v1_cards_are_complete_small_and_reference_real_checks():
     cards = {name: ROOT / f"{name}.md" for name in EXPECTED}
+    rules = _document_rules()
+    assert all(callable(fn) for fn in rules.values())
     for name, path in cards.items():
         text = path.read_text(encoding="utf-8")
         assert len(text) <= lint_skills.SIZE_LIMIT_STAGE_CARD, name
         for check_id in re.findall(r"\b(?:RQ|DS|BX|RV|DC|FX|TS|DV|LG|QX|MD|RF)-\d+[a-z]?\b", text):
-            assert check_id in CHECKS, (name, check_id)
+            assert check_id in CHECKS or check_id in rules, (name, check_id)
         assert "pipeline-v1" in text or name in {"build"}, name
 
 
@@ -129,12 +139,16 @@ def test_every_option_in_the_cards_exists_and_no_card_names_the_runner():
         text = doc.read_text(encoding="utf-8")
         assert "pipeline_test" not in text and "--mode" not in text, doc.name
         for span in _code_spans(text):
-            if re.search(r"\bscripts\.task_checks\b", span):
+            if re.search(r"\b(?:scripts\.)?task_checks\b", span):
                 options = task_checks
             elif re.search(r"\bswarm_out\b", span):
                 options = swarm
             elif re.search(r"\b(cognition|knowledge) (find|get|map)\b", span):
                 options = cognition
+            elif re.fullmatch(r"--[a-z][a-z0-9-]*(?: <[^>]+>)?", span.strip()):
+                # an option named alone in the prose, its command in the sentence around it:
+                # it must be an option of one of the commands the cards run
+                options = known | task_checks | swarm | cognition
             else:
                 options = known
             for flag in re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", span):
@@ -157,9 +171,12 @@ def test_reflect_card_gives_no_completion_command():
 
 def test_the_stop_hook_stays_passive():
     """No end_turn interception: the Stop hook's input carries only
-    ``stop_hook_active``, so it cannot tell a stall from a real stop."""
+    ``stop_hook_active``, so it cannot tell a stall from a real stop. None is registered
+    since the one that only stored its input was deleted; one added again must approve."""
     src = (Path(__file__).resolve().parents[1] / "core" / "hook_builder.py").read_text(
         encoding="utf-8")
+    if 'registry.register("Stop"' not in src:
+        return
     idx = src.index("def _stop_hook")
     body = src[idx: src.index('registry.register("Stop"', idx)]
     assert '"decision": "approve"' in body

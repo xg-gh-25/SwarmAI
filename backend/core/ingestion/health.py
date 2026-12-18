@@ -124,7 +124,7 @@ CHECK_NAMES = {"C1": ("every session reviewed", "都复盘了"), "C2": ("reviews
                "C6": ("no event written twice", "事件没写两遍"), "C7": ("relations intact", "关系完整"),
                "C8": ("no unresolved alarms", "没有未处理的异常"), "C9": ("store intact", "库完好"),
                "C10": ("knowledge is used", "知识有被用到"),
-               "C11": ("overrides not refused for provenance", "覆盖声明没被来源挡下")}
+               "C11": ("overrides checked, not refused for provenance", "覆盖声明都被检查且没被来源挡下")}
 _USER_FILES = {".context/STEERING.md", ".context/USER.md", ".context/TOOLS.md"}
 EVERY_TURN_PATHS = {".context/MEMORY.md", ".context/EVOLUTION.md", *_USER_FILES}
 # payload keys that say how a unit relates or what it cites, not what it says
@@ -802,17 +802,23 @@ def run_checks(ing: sqlite3.Connection | None, data: sqlite3.Connection | None, 
 
 def _override_provenance(ing: sqlite3.Connection, since: datetime) -> dict:
     """C11: of the override declarations of the units that arrived in the window (admitted:
-    ``version_vector.overrides``; refused: ``override_refused``), the share refused for where
-    the unit's evidence came from (``PROVENANCE_REFUSALS``). Third-party content is rare in a
-    unit that replaces an entry; when most are refused for it, the session's own work is
-    being taken for third-party again and the Brain keeps old and new statements side by
-    side."""
-    declared = refused = 0
+    ``version_vector.overrides``; refused: ``override_refused``; unchecked: a unit found the
+    same as an entry whose decision records nothing about them,
+    ``override_replay.unchecked_refs``), the share refused for where the unit's evidence
+    came from (``PROVENANCE_REFUSALS``), and whether any was never checked. Third-party
+    content is rare in a unit that replaces an entry; when most are refused for it, the
+    session's own work is being taken for third-party again and the Brain keeps old and new
+    statements side by side. A declaration never checked is always a fault: the old entry
+    stays with nothing to say why, so one fails the check (the daily replay judges it)."""
+    from .overrides import SAME_STATES
+    from .override_replay import unchecked_refs
+    declared = refused = unchecked = 0
     rows = ing.execute(
-        "SELECT u.decision FROM ingestion_units u JOIN ingestion_inbox i ON i.id = u.candidate_id "
+        "SELECT u.decision, i.payload FROM ingestion_units u JOIN ingestion_inbox i ON i.id = u.candidate_id "
         "WHERE i.created_at >= ? AND (u.decision LIKE '%\"overrides\"%' "
-        "OR u.decision LIKE '%\"override_refused\"%')", (_iso(since),))
-    for (decision,) in rows:
+        "OR u.decision LIKE '%\"override_refused\"%' OR (" + SAME_STATES +
+        " AND i.payload LIKE '%\"overrides\"%'))", (_iso(since),))
+    for decision, payload in rows:
         try:
             vv = (json.loads(decision or "{}") or {}).get("version_vector") or {}
         except (TypeError, ValueError, AttributeError):
@@ -821,12 +827,15 @@ def _override_provenance(ing: sqlite3.Connection, since: datetime) -> dict:
             continue
         admitted = vv.get("overrides") or []
         refusals = [r for r in vv.get("override_refused") or [] if isinstance(r, dict)]
-        declared += len(admitted) + len(refusals)
+        dropped = unchecked_refs(payload, vv)
+        declared += len(admitted) + len(refusals) + len(dropped)
         refused += sum(1 for r in refusals if r.get("reason") in PROVENANCE_REFUSALS)
-    return _check("C11", "no_data" if declared < MIN_OVERRIDES
-                  else _ok(refused <= PROVENANCE_REFUSAL_MAX * declared),
-                  {"declared": declared, "refused_provenance": refused},
-                  f"<= {PROVENANCE_REFUSAL_MAX:.0%} of >= {MIN_OVERRIDES}")
+        unchecked += len(dropped)
+    status = ("fail" if unchecked else "no_data" if declared < MIN_OVERRIDES
+              else _ok(refused <= PROVENANCE_REFUSAL_MAX * declared))
+    return _check("C11", status,
+                  {"declared": declared, "refused_provenance": refused, "unchecked": unchecked},
+                  f"0 unchecked; <= {PROVENANCE_REFUSAL_MAX:.0%} of >= {MIN_OVERRIDES}")
 
 
 def _dangling(ing: sqlite3.Connection, workspace: Path) -> dict:

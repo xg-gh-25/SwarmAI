@@ -495,6 +495,6 @@ def test_c11_has_no_data_passes_when_healthy_and_fails_when_most_are_refused_for
     finally:
         conn.close()
     assert healthy["status"] == "pass"
-    assert healthy["value"] == {"declared": 11, "refused_provenance": 1}
+    assert healthy["value"] == {"declared": 11, "refused_provenance": 1, "unchecked": 0}
     assert broken["status"] == "fail"
-    assert broken["value"] == {"declared": 23, "refused_provenance": 13}
+    assert broken["value"] == {"declared": 23, "refused_provenance": 13, "unchecked": 0}

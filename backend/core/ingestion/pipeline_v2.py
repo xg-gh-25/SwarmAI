@@ -478,6 +478,69 @@ def _check_overrides(unit, row, root, destination, corpus_project, resolved, hom
         conn.close()
 
 
+SAME_ENTRY_REFUSAL = "same_entry"
+
+
+def _statement_home(destination, same):
+    """The destination the floor of an override is judged by for a unit found the same as
+    the entry *same*: that entry's own file, where the unit's statement lives (it is never
+    written where it was routed). Its store: the context file's name for ``.context/``
+    (MEMORY, EVOLUTION, ...), ``COMMON_DDD`` for the General Brain, else ``DDD``; the
+    project stays the routed one (the home-project rule is the source's)."""
+    path = str(same.path)
+    if path.startswith(".context/"):
+        store = Path(path).stem
+    elif path.startswith("Knowledge/Library/"):
+        store = "COMMON_DDD"
+    else:
+        store = "DDD"
+    return destination.model_copy(update={"store": store, "relative_path": path})
+
+
+def _check_same_overrides(unit, row, root, destination, corpus_project, resolved, home, *,
+                          basis, same, ask: bool = True):
+    """``_check_overrides`` for a cognition unit found the same as the entry *same*: the
+    same rules as for a unit that is written, judged where its statement lives
+    (``_statement_home``: the every-turn and General Brain floor ask whether *that* file
+    may replace the target), and *same* is never one of its own targets (refused
+    ``same_entry`` before any other rule: the entry the unit restates is where its
+    statement lives). A unit said earlier than one of its targets is stale, as on the
+    written path, where it is not written and retires nothing: every target is refused
+    ``older_than_existing``. *ask*: whether a target resting on the person's words is put
+    to the isolated user check now (the replay's dry run does not ask). None when it
+    declares nothing."""
+    from .overrides import Checked
+    declared = list(getattr(unit, "overrides", None) or ())
+    if not isinstance(unit, CognitionUnit) or not declared:
+        return None
+    # refused before the other rules, so its reason is always this one (a check of it as a
+    # target would refuse it for what it rests on, or retire it)
+    own = [ref for ref in declared if relations_v2.resolve(ref, [same])[0] is not None]
+    rest = [ref for ref in declared if ref not in own]
+    checked = Checked()
+    if rest:
+        checked = _check_overrides(unit.model_copy(update={"overrides": rest}), row, root,
+                                   _statement_home(destination, same), corpus_project, resolved,
+                                   home, basis=basis)
+    checked.refused = [{"ref": ref, "reason": SAME_ENTRY_REFUSAL} for ref in own] + checked.refused
+    if checked.older and checked.targets:
+        checked.refused += [{"ref": a, "reason": "older_than_existing"} for a in checked.targets]
+        checked.targets, checked.ask_user = [], []
+    if ask and checked.ask_user:
+        _ask_user_about_targets(checked, unit, row)
+    return checked
+
+
+def _with_overrides(decision: UnitDecision, checked) -> UnitDecision:
+    """*decision* recording what its declared overrides came to: the anchors to retire
+    (``overrides``, retired by ``overrides.apply``) and the refused declarations."""
+    if checked is not None and checked.targets:
+        decision.version_vector["overrides"] = list(checked.targets)
+    if checked is not None and checked.refused:
+        decision.version_vector["override_refused"] = list(checked.refused)
+    return decision
+
+
 def _class_basis(anchor: str) -> str:
     """What the class entry *anchor* names rests on (unit_basis); unknown (no record, a
     person's entry, an unreadable store) counts as the strongest, ``user``, as for an
@@ -1127,14 +1190,23 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
             # it holds (design 2026-12-02-person-words-provenance G2); nothing is replaced
             from . import basis_rejudge
             basis_rejudge.raise_restated(declared_rel["same"], unit, row, unit_id)
+        same = declared_rel["same"]
+        # what the deciding context says this unit replaces is checked as for a unit that
+        # is written, on both outcomes: the statement lives on in the entry it is the same
+        # as, so the entry it replaces is retired while that one is in force
+        # (overrides.apply). A unit said earlier than a target retires nothing (refused
+        # older_than_existing) and its outcome stays: it adds nothing to write.
+        checked = _check_same_overrides(unit, row, root, destination, corpus_project, resolved,
+                                        projects.home, basis=facts.basis, same=same)
         if isinstance(unit, CognitionUnit):
-            support = reinforce_or_reject(declared_rel["same"].anchor, resolved, source_unit_id=unit_id)
+            support = reinforce_or_reject(same.anchor, resolved, source_unit_id=unit_id)
             if support.reinforced:
-                return _checked(_same_entry(_with_relations(
+                return _checked(_with_overrides(_same_entry(_with_relations(
                     _decision(unit_id, "reinforce", "reinforce", "reinforced", **done),
-                    declared_rel, refused), declared_rel["same"]), user_check)
-        return _checked(_same_entry(_with_relations(_decision(unit_id, "reject", "reject", "already_exists", **done),
-                                                    declared_rel, refused), declared_rel["same"]), user_check)
+                    declared_rel, refused), same), checked), user_check)
+        return _checked(_with_overrides(_same_entry(_with_relations(
+            _decision(unit_id, "reject", "reject", "already_exists", **done),
+            declared_rel, refused), same), checked), user_check)
     # last before writing: a unit refused or already known never asks for a section
     if not _section_exists(root, destination):
         return _checked(_decision(unit_id, "defer", "defer", "missing_section", **done), user_check)
@@ -1156,14 +1228,12 @@ def run_unit_v2(row: Any, workspace_root: Path | str) -> UnitDecision:
         # a later step of an event already recorded (designed, approved, landed, verified)
         # is that event (contracts_v2.LATER_STEP): it resolves to the earlier one and is
         # not written again. One that also retires its own session's event is written,
-        # linked to the earlier one: only a written unit retires an entry (overrides.apply)
+        # linked to the earlier one: an event retires an entry only once it is written
+        # (overrides.apply)
         return _same_entry(_with_relations(_decision(unit_id, "reject", "reject", "already_exists", **done),
                                            declared_rel, refused), earlier)
-    result = _decision(unit_id, "write", "add", "adds" if "adds" in declared_rel else "new", **done)
-    if checked is not None and checked.targets:
-        result.version_vector["overrides"] = checked.targets
-    if checked is not None and checked.refused:
-        result.version_vector["override_refused"] = checked.refused
+    result = _with_overrides(
+        _decision(unit_id, "write", "add", "adds" if "adds" in declared_rel else "new", **done), checked)
     _with_relations(result, declared_rel, refused)
     _checked(result, user_check)
     result.version_vector["relation_hints"] = hints

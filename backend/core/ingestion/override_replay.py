@@ -1,34 +1,43 @@
-"""Replay the override declarations refused under the earlier trust rule, once per unit.
+"""Replay the override declarations CDF did not judge by the rule in force, once per unit.
 
-Until the origin rule (``overrides.check``: a declaration is refused for provenance only
-when the unit's cited lineage is third-party or of unknown origin), every declaration of a
-unit whose cited evidence held an external-trust root was refused with reason
-``cited_external``. Every tool result is registered with external trust, the session's
-own (git, tests, the CI of its own commits) included, so nearly every after-session
-review about engineering work had its overrides refused, and the Brain kept the old and
-the new statement side by side. Every install has that backlog.
+Two backlogs, judged the same way:
+- ``cited_external``: until the origin rule (``overrides.check``: a declaration is refused
+  for provenance only when the unit's cited lineage is third-party or of unknown origin),
+  every declaration of a unit whose cited evidence held an external-trust root was refused
+  with that reason. Every tool result is registered with external trust, the session's own
+  (git, tests, the CI of its own commits) included, so nearly every after-session review
+  about engineering work had its overrides refused, and the Brain kept the old and the new
+  statement side by side.
+- ``same_unchecked``: a cognition unit found the same as an existing entry (reinforced, or
+  rejected ``already_exists``) returned before its declared overrides were checked, so they
+  were dropped with nothing recorded (neither ``overrides`` nor ``override_refused``). The
+  units that carry a declaration (a payload with ``overrides``, which exists only since the
+  override mechanism does) and record nothing about it are judged now.
+Every install has these backlogs.
 
-The daily maintenance (``worker._maintain``) runs ``replay``: for each written unit whose
-decision records a ``cited_external`` refusal and that was not replayed yet, it judges
-those declarations again with the same check the pipeline runs (``pipeline_v2.
-_check_overrides``, the unit's own recorded evidence envelope, its recorded destination
-and basis, the project its source fixed). Targets it now admits join the unit's
-``version_vector.overrides`` and are retired by ``overrides.apply`` (withdrawn as
-``overridden``, recorded in ``ingestion_events``); a declaration still refused keeps its
-new reason (``third_party``, ``origin_unknown``, ``not_found`` for a target rewritten or
-already withdrawn, ...). The unit is marked replayed (``REPLAYED_KEY``), so it never runs
-again. A target resting on the person's words still passes the isolated user check before
-it is retired, as in the pipeline.
+The daily maintenance (``worker._maintain``) runs ``replay``: for each such unit not
+replayed yet, it judges those declarations again with the same check the pipeline runs
+(``pipeline_v2._check_overrides``; for a unit found the same as an entry,
+``pipeline_v2._check_same_overrides``, which judges the floor where its statement lives,
+that entry's file, and refuses that entry itself ``same_entry``), the unit's own recorded
+evidence envelope, its recorded destination and basis, the project its source fixed. Targets it now admits join the unit's ``version_vector.overrides`` and are
+retired by ``overrides.apply`` (withdrawn as ``overridden``, recorded in
+``ingestion_events``); a declaration still refused keeps its new reason (``third_party``,
+``origin_unknown``, ``not_found`` for a target rewritten or already withdrawn, ...). The
+unit is marked replayed (``REPLAYED_KEY``), so it never runs again. A target resting on the
+person's words still passes the isolated user check before it is retired, as in the
+pipeline.
 
-Three things make a late judgment safe where the pipeline's, made right after the write,
+Three things make a late judgment safe where the pipeline's, made right after the decision,
 needs none of them:
-- the unit's own entry must still be in force in the file it was written to: a unit the
-  person withdrew (or that a later unit overrode) retires nothing, it is marked replayed
-  with reason ``unit_not_in_force`` (a file that could not be read is not told:
+- the entry holding the unit's statement must still be in force: the unit's own entry in
+  the file it was written to, or, for a unit found the same as an entry, that entry. One
+  the person withdrew (or that a later unit overrode) retires nothing; the unit is marked
+  replayed with reason ``unit_not_in_force`` (a file that could not be read is not told:
   ``store_unreadable``);
 - a judgment that could not be told (``origin_unknown``: also what a busy or unreadable
   store gives; ``store_unreadable``) is not final until ``MAX_TRIES`` passes saw it: the
-  unit keeps its refusal and is judged again at the next pass;
+  unit keeps what it recorded and is judged again at the next pass;
 - a pass judges at most ``PER_PASS`` units (the startup pass runs before the run lane, and
   a target resting on the person's words costs a model call), the rest the next pass.
 
@@ -36,7 +45,8 @@ needs none of them:
 writes nothing (no decision, no event, no file; the user check is not asked: such targets
 are listed as ``ask_user``). Without ``--dry-run`` it runs the pass now.
 
-Public: ``replay``, ``main``, ``REPLAYED_KEY``, ``REPLAYED_EVENT``, ``LEGACY_REASON``.
+Public: ``replay``, ``main``, ``REPLAYED_KEY``, ``REPLAYED_EVENT``, ``LEGACY_REASON``,
+``SAME_UNCHECKED``, ``unchecked_refs``.
 """
 from __future__ import annotations
 
@@ -51,6 +61,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 LEGACY_REASON = "cited_external"
+SAME_UNCHECKED = "same_unchecked"
 REPLAYED_KEY = "override_replayed"
 REPLAYED_EVENT = "override_replayed"
 TRIES_KEY = "override_replay_tries"
@@ -59,15 +70,41 @@ PER_PASS = 100
 # a refusal that may be a store that could not be read rather than an answer
 _UNTOLD = frozenset({"origin_unknown", "store_unreadable"})
 
-_DUE = ("SELECT u.unit_id AS replay_unit_id, u.decision AS replay_decision, "
-        "u.destination AS replay_destination, i.* FROM ingestion_units u "
-        "JOIN ingestion_inbox i ON i.id = u.candidate_id WHERE u.state = 'written' "
+_COLUMNS = ("SELECT u.unit_id AS replay_unit_id, u.decision AS replay_decision, "
+            "u.destination AS replay_destination, u.state AS replay_state, i.* FROM ingestion_units u "
+            "JOIN ingestion_inbox i ON i.id = u.candidate_id WHERE ")
+_DUE = (_COLUMNS + "u.state = 'written' "
         "AND u.decision LIKE '%\"override_refused\"%' AND u.decision LIKE ?")
+
+
+def _due_same() -> str:
+    from .overrides import SAME_STATES
+    return (_COLUMNS + SAME_STATES + " AND i.payload LIKE '%\"overrides\"%' "
+            "AND u.decision NOT LIKE '%\"overrides\"%' AND u.decision NOT LIKE '%\"override_refused\"%'")
 
 
 def _legacy(vector: dict) -> list[dict]:
     return [r for r in vector.get("override_refused") or []
             if isinstance(r, dict) and r.get("reason") == LEGACY_REASON and r.get("ref")]
+
+
+def unchecked_refs(payload: Any, vector: Any) -> list[str]:
+    """The override declarations of a unit found the same as an entry that its decision
+    (*vector*) records nothing about: neither ``overrides`` nor ``override_refused``, not
+    replayed. Empty for a payload that is no cognition unit or declares nothing. Health
+    check C11 counts these."""
+    if not isinstance(vector, dict) or REPLAYED_KEY in vector:
+        return []
+    if vector.get("overrides") or vector.get("override_refused"):
+        return []
+    try:
+        value = json.loads(payload or "{}") if isinstance(payload, str) else payload
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(value, dict) or value.get("kind") != "cognition":
+        return []
+    refs = value.get("overrides") or []
+    return list(dict.fromkeys(str(r) for r in refs if r)) if isinstance(refs, list) else []
 
 
 def _destination(decision: dict, column: Any):
@@ -86,83 +123,122 @@ def _destination(decision: dict, column: Any):
         return None
 
 
-def _in_force(root: Path, destination, unit_id: str) -> bool | None:
-    """Whether the unit's own entry is still in the file it was written to (a block of
-    its own, or its fold line in an EVOLUTION class entry): False when the file is gone or
-    does not hold it, None when the file could not be read (not told: judged again)."""
-    from . import units
-    from .writer import folded_identities
-    path = root / destination.relative_path
-    if not path.is_file():
-        return False
-    identity = f"cand:{unit_id}"
-    try:
-        return (any(u.identity == identity for u in units.parse_units(path, root=root))
-                or identity in folded_identities(path))
-    except (OSError, ValueError):
-        return None
+def _same_entry(root: Path, anchor: str):
+    """The ``relations_v2.Entry`` a unit was found the same as, read from its file by its
+    identity (its section may have been renamed since); one with no text when it cannot be
+    found there (``in_force`` found it, so only a read between the two misses it: no
+    declaration then resolves to it, and ``check`` cannot find it as a target either)."""
+    from . import relations_v2
+    from .writer import folded_entries
+    rel = anchor.split("#", 1)[0]
+    identity = anchor.rsplit("#", 1)[-1]
+    entries = relations_v2._entries_of(root / rel, root) + folded_entries(root, rel)
+    found = [e for e in entries if e.anchor.rsplit("#", 1)[-1] == identity]
+    if found:
+        return found[0]
+    return relations_v2.Entry("", anchor, rel, "", "")
 
 
-def _judge(row: dict, decision: dict, refs: list[str], root: Path, *, ask: bool):
-    """The ``overrides.Checked`` for *refs* of the written unit in *row*, judged as the
-    pipeline judges them now; None when the unit cannot be read back."""
+def _basis(unit, row: dict, resolved, vector: dict) -> str:
+    """What the unit rested on when it was judged: recorded on a written unit; for a unit
+    found the same as an entry, the facts of its evidence with the user check it recorded
+    (as ``pipeline_v2.run_unit_v2`` derived them)."""
+    from dataclasses import replace
+    from . import pipeline_v2
+    if vector.get("basis"):
+        return str(vector["basis"])
+    facts = pipeline_v2._facts(unit, row, resolved)
+    check = vector.get("user_check")
+    if isinstance(check, dict):
+        facts = replace(facts, confirmed=bool(check.get("holds")))
+        if not check.get("holds"):
+            facts = replace(facts, user_words=False)
+    return facts.basis
+
+
+def _judge(row: dict, decision: dict, refs: list[str], root: Path, *, ask: bool, same: bool):
+    """The ``overrides.Checked`` for *refs* of the unit in *row* (written, or found the same
+    as an entry: *same*), judged as the pipeline judges them now; None when the unit cannot
+    be read back."""
     from . import pipeline_v2
     from .contracts_v2 import SOURCE_UNIT, CognitionUnit, EventUnit
+    from .overrides import Checked, _same_in_force, in_force
     try:
         unit = SOURCE_UNIT.validate_python(json.loads(row.get("payload") or "{}"))
     except ValueError:
         return None
-    if not isinstance(unit, (CognitionUnit, EventUnit)):
+    if not isinstance(unit, CognitionUnit if same else (CognitionUnit, EventUnit)):
         return None
     destination = _destination(decision, row.get("replay_destination"))
     if destination is None:
         return None
-    from .overrides import Checked
-    live = _in_force(root, destination, str(row["unit_id"]))
+    vector = decision.get("version_vector") or {}
+    anchor = str(vector.get("same_anchor") or "")
+    if same and not anchor:
+        return None
+    live = (_same_in_force(root, anchor) if same
+            else in_force(root, destination.relative_path, f"cand:{row['unit_id']}"))
     if live is not True:
         why = "unit_not_in_force" if live is False else "store_unreadable"
         return Checked(refused=[{"ref": ref, "reason": why} for ref in refs])
     unit = unit.model_copy(update={"overrides": refs})
     projects = pipeline_v2._unit_projects(unit, row, root)
     resolved = pipeline_v2._resolved(row)
-    basis = (decision.get("version_vector") or {}).get("basis")
+    if same:
+        return pipeline_v2._check_same_overrides(
+            unit, row, root, destination, projects.corpus_project, resolved, projects.home,
+            basis=_basis(unit, row, resolved, vector), same=_same_entry(root, anchor), ask=ask)
     checked = pipeline_v2._check_overrides(unit, row, root, destination, projects.corpus_project,
-                                           resolved, projects.home, basis=basis)
+                                           resolved, projects.home, basis=vector.get("basis"))
     if checked is not None and checked.ask_user and ask:
         pipeline_v2._ask_user_about_targets(checked, unit, row)
     return checked
 
 
-def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
-           dry_run: bool = False, limit: int | None = PER_PASS) -> list[dict]:
-    """Judge again the ``cited_external`` refusals of the written units not yet replayed,
-    at most *limit* (None: all) (module doc); return one plan per unit judged:
-    ``{unit_id, retire, refused, ask_user, final}``. *dry_run*: judge and report only."""
-    root = Path(workspace_root)
+def _due(conn: sqlite3.Connection):
+    """``(row, decision text, decision, kind, refs, legacy refusals)`` of every unit due,
+    the ``cited_external`` refusals first."""
     cur = conn.cursor()
     cur.row_factory = sqlite3.Row
-    rows = cur.execute(_DUE, (f"%{LEGACY_REASON}%",)).fetchall()
+    for kind, rows in ((LEGACY_REASON, cur.execute(_DUE, (f"%{LEGACY_REASON}%",)).fetchall()),
+                       (SAME_UNCHECKED, cur.execute(_due_same()).fetchall())):
+        for raw in rows:
+            row = dict(raw)
+            text = row["replay_decision"]
+            try:
+                decision = json.loads(text or "{}")
+            except (TypeError, ValueError):
+                continue
+            vector = decision.get("version_vector")
+            if not isinstance(vector, dict) or REPLAYED_KEY in vector:
+                continue
+            if kind == LEGACY_REASON:
+                legacy = _legacy(vector)
+                refs = list(dict.fromkeys(str(r["ref"]) for r in legacy))
+            else:
+                legacy, refs = [], unchecked_refs(row.get("payload"), vector)
+            if refs:
+                yield row, text, decision, kind, refs, legacy
+
+
+def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
+           dry_run: bool = False, limit: int | None = PER_PASS) -> list[dict]:
+    """Judge again the ``cited_external`` refusals of the written units, and the unchecked
+    declarations of the units found the same as an entry, not yet replayed, at most *limit*
+    units (None: all) (module doc); return one plan per unit judged:
+    ``{unit_id, replayed, retire, refused, ask_user, final}``. *dry_run*: judge and report
+    only."""
+    root = Path(workspace_root)
     plans: list[dict] = []
-    for raw in rows:
+    for row, old_text, decision, kind, refs, legacy in list(_due(conn)):
         if limit is not None and len(plans) >= limit:
             break
-        row = dict(raw)
         unit_id = str(row["replay_unit_id"])
-        old_text = row["replay_decision"]
-        try:
-            decision = json.loads(old_text or "{}")
-        except (TypeError, ValueError):
-            continue
-        vector = decision.get("version_vector")
-        if not isinstance(vector, dict) or REPLAYED_KEY in vector:
-            continue
-        legacy = _legacy(vector)
-        if not legacy:
-            continue
-        refs = list(dict.fromkeys(str(r["ref"]) for r in legacy))
+        state = str(row["replay_state"])
+        vector = decision["version_vector"]
         row.update(unit_id=unit_id)
         try:
-            checked = _judge(row, decision, refs, root, ask=not dry_run)
+            checked = _judge(row, decision, refs, root, ask=not dry_run, same=kind == SAME_UNCHECKED)
         except Exception:  # noqa: BLE001 -- one unit's failure is its own; tried again next day
             logger.warning("CDF override replay: judging %s failed; tried again next day", unit_id,
                            exc_info=True)
@@ -174,17 +250,17 @@ def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
         retire = [a for a in checked.targets if a not in held]
         tries = int(vector.get(TRIES_KEY) or 0) + 1
         final = tries >= MAX_TRIES or not any(r.get("reason") in _UNTOLD for r in checked.refused)
-        plan = {"unit_id": unit_id, "retire": retire if final else [],
+        plan = {"unit_id": unit_id, "replayed": kind, "retire": retire if final else [],
                 "refused": [dict(r) for r in checked.refused],
                 "ask_user": [a for a, _text in checked.ask_user], "final": final}
         plans.append(plan)
         if dry_run:
             continue
         if not final:
-            # not told yet: the refusal stays as it was, judged again at the next pass
+            # not told yet: what the unit recorded stays as it was, judged again next pass
             vector[TRIES_KEY] = tries
             decision["version_vector"] = vector
-            if _swap(conn, unit_id, old_text, decision):
+            if _swap(conn, unit_id, state, old_text, decision):
                 conn.commit()
             continue
         kept = [r for r in vector.get("override_refused") or [] if r not in legacy]
@@ -196,12 +272,12 @@ def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
             vector.pop("override_refused")
         at = datetime.now(timezone.utc).isoformat()
         vector[REPLAYED_KEY] = {"at": at, "retired": len(retire), "refused": len(checked.refused),
-                                "tries": tries}
+                                "tries": tries, "replayed": kind}
         vector.pop(TRIES_KEY, None)
         decision["version_vector"] = vector
-        if not _swap(conn, unit_id, old_text, decision):
+        if not _swap(conn, unit_id, state, old_text, decision):
             continue
-        detail = json.dumps({"unit_id": unit_id, "retire": retire,
+        detail = json.dumps({"unit_id": unit_id, "replayed": kind, "retire": retire,
                              "refused": [r.get("reason") for r in checked.refused]},
                             ensure_ascii=False, sort_keys=True)
         conn.execute("INSERT INTO ingestion_events(at,kind,detail) VALUES (?,?,?)",
@@ -216,10 +292,12 @@ def replay(conn: sqlite3.Connection, workspace_root: Path | str, *,
     return plans
 
 
-def _swap(conn: sqlite3.Connection, unit_id: str, old_text: str, decision: dict) -> bool:
-    """Write *decision* over the unit's, only if it is still *old_text* (uncommitted)."""
-    cur = conn.execute("UPDATE ingestion_units SET decision=? WHERE unit_id=? AND state='written' "
-                       "AND decision=?", (json.dumps(decision, ensure_ascii=False), unit_id, old_text))
+def _swap(conn: sqlite3.Connection, unit_id: str, state: str, old_text: str, decision: dict) -> bool:
+    """Write *decision* over the unit's, only if it is still in *state* with *old_text*
+    (uncommitted)."""
+    cur = conn.execute("UPDATE ingestion_units SET decision=? WHERE unit_id=? AND state=? "
+                       "AND decision=?", (json.dumps(decision, ensure_ascii=False), unit_id, state,
+                                          old_text))
     if cur.rowcount == 1:
         return True
     conn.rollback()
@@ -230,8 +308,9 @@ def _swap(conn: sqlite3.Connection, unit_id: str, old_text: str, decision: dict)
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m core.ingestion.override_replay",
-        description="Judge again the override declarations refused under the earlier trust "
-                    "rule (cited_external), once per unit.")
+        description="Judge again, once per unit, the override declarations refused under the "
+                    "earlier trust rule (cited_external) and those a unit found the same as an "
+                    "entry dropped unchecked (same_unchecked).")
     parser.add_argument("--dry-run", action="store_true",
                         help="print what would be retired and write nothing")
     parser.add_argument("--limit", type=int, default=None,

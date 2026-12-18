@@ -218,9 +218,12 @@ def test_corrections_are_read_from_the_window(tmp_path, monkeypatch):
     from tests.test_cdf_review_corrections import _unit
     conn = connect_rw()
     now = datetime.now(timezone.utc)
-    _unit(conn, "old", at=now - timedelta(days=40))
-    _unit(conn, "edge", at=now - timedelta(days=30, hours=6))   # inside SQL's one-day margin, outside the window
-    _unit(conn, "new", at=now - timedelta(days=2))
+    # one session each: a second record of the same (session, title) is a re-record, never
+    # counted (queries.corrections), which is not what this test is about
+    _unit(conn, "old", at=now - timedelta(days=40), session="sess-old")
+    _unit(conn, "edge", at=now - timedelta(days=30, hours=6),   # inside SQL's one-day margin, outside the window
+          session="sess-edge")
+    _unit(conn, "new", at=now - timedelta(days=2), session="sess-new")
     conn.commit()
     assert [r["at"] > now - timedelta(days=30) for r in corrections(conn, now - timedelta(days=30))] == [True]
     conn.close()

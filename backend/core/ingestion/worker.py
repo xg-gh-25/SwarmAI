@@ -238,8 +238,9 @@ def _hand_to_writer(conn: sqlite3.Connection, owner: Owner, unit_id: str,
 
 
 def _apply_overrides(conn: sqlite3.Connection, unit_id: str | None = None) -> None:
-    """Retire what written units declared they override (core/ingestion/overrides). Never
-    fails the write: the daily maintenance retries what is left."""
+    """Retire what units declared they override (core/ingestion/overrides: a written unit,
+    or one found the same as an entry still in force). Never fails the write: the daily
+    maintenance retries what is left."""
     from .overrides import apply
     try:
         apply(conn, unit_id)
@@ -251,7 +252,8 @@ def _apply_overrides(conn: sqlite3.Connection, unit_id: str | None = None) -> No
 
 def _replay_overrides(conn: sqlite3.Connection, workspace_root) -> None:
     """Judge again, once per unit, the override declarations refused under the earlier
-    trust rule (core/ingestion/override_replay). Never fails the maintenance: what is left
+    trust rule, and those a unit found the same as an entry dropped before they were
+    checked (core/ingestion/override_replay). Never fails the maintenance: what is left
     is tried again the next day."""
     from .override_replay import replay
     try:
@@ -417,10 +419,13 @@ def _process_v2_candidate(conn: sqlite3.Connection, owner: Owner, row: sqlite3.R
                                         decision.destination.project, value.get("created_at"))
             elif decision.decision == "merged":
                 owner.claim_unit_step(conn, unit_id, "queued", "merged", **fields)
-            elif decision.decision == "reinforce":
-                owner.claim_unit_step(conn, unit_id, "queued", "reinforced", **fields)
-            elif decision.decision == "reject":
-                owner.claim_unit_step(conn, unit_id, "queued", "rejected", **fields)
+            elif decision.decision in ("reinforce", "reject"):
+                state = "reinforced" if decision.decision == "reinforce" else "rejected"
+                if (owner.claim_unit_step(conn, unit_id, "queued", state, **fields)
+                        and decision.version_vector.get("overrides")):
+                    # a unit found the same as an entry retires what it declared it
+                    # overrides (overrides.apply), as a written one does after its write
+                    _apply_overrides(conn, unit_id)
             else:
                 # no daily write quota and no size refusal (design 2026-10-30-cdf-agent-
                 # decides D11): what is written is the agent's; its size is measured
@@ -718,9 +723,9 @@ class IngestionWorker:
         candidates, clean up, requeue parked units whose domain or section now exists or
         whose Brain no longer holds them for its setup (ready, resumes spent, 7 days:
         ``ddd_setup_state.holds_cdf``; ``run_once`` also does that hourly) (and, at startup, units an error poisoned: the code may have changed), retire what
-        written units declared they override, judge again the overrides refused under the
-        earlier trust rule (``override_replay``, once per unit), and withdraw the entries
-        ticked done.
+        units declared they override, judge again the overrides refused under the earlier
+        trust rule or dropped unchecked by a unit found the same as an entry
+        (``override_replay``, once per unit), and withdraw the entries ticked done.
 
         At startup the run lane has not started, so every unit between its claim and
         its plan is stranded; the daily pass leaves alone a unit that moved in the last

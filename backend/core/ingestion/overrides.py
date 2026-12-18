@@ -41,9 +41,14 @@ only if, deterministically:
   A unit said the same day keeps the entry and is written beside it.
 
 ``check`` runs while the unit is judged and returns the anchors to retire; ``apply`` retires
-them (``governed_edit.withdraw``, status ``overridden``) after the unit is written, once per
-(unit, anchor), recorded in ``ingestion_events``; a retirement a concurrent edit made stale
-is retried by the daily maintenance (``worker._apply_overrides`` → ``apply``).
+them (``governed_edit.withdraw``, status ``overridden``) once the unit's decision is stored,
+once per (unit, anchor), recorded in ``ingestion_events``; a retirement a concurrent edit
+made stale is retried by the daily maintenance (``worker._apply_overrides`` → ``apply``).
+A cognition unit retires them when it is written, or when it is found the same as an
+existing entry (reinforced, or rejected ``already_exists``): its statement then lives in
+that entry, so its targets are checked the same way (``pipeline_v2._check_same_overrides``;
+that entry itself is refused ``same_entry``) and retired only while that entry is still
+in force (``in_force``; recorded ``same_not_in_force`` once it is gone).
 
 An event (S7 only) declares overrides of its own session's earlier events, held by
 ``check_session_own``; ``apply`` retires them as ``overridden``. Like ``check``, it goes by
@@ -51,9 +56,12 @@ the origin of the unit's cited evidence (``third_party``); what the session read
 cite is not looked at, and what it retires is bounded to this session's own CDF entries.
 
 The declarations refused under the earlier trust rule (reason ``cited_external``: every
-tool result counted as external) are judged again once by ``override_replay``.
+tool result counted as external), and those of units found the same as an existing entry
+before such units had theirs checked (nothing recorded), are judged again once by
+``override_replay``.
 
-Public: ``Checked``, ``check``, ``check_session_own``, ``apply``, ``APPLIED_EVENT``.
+Public: ``Checked``, ``check``, ``check_session_own``, ``apply``, ``in_force``,
+``APPLIED_EVENT``, ``SAME_STATES``.
 """
 from __future__ import annotations
 
@@ -417,30 +425,79 @@ def _recorded(conn: sqlite3.Connection) -> set[tuple[str, str]]:
     return {(str(a), str(b)) for a, b in rows}
 
 
+# The units whose declared overrides are retired besides a written one: found the same as
+# an existing entry, reinforcing it or adding nothing to it (pipeline_v2.run_unit_v2). SQL
+# over ingestion_units' state and reason; the replay and health check C11 read it too.
+SAME_STATES = "(u.state = 'reinforced' OR (u.state = 'rejected' AND u.reason = 'already_exists'))"
+SAME_NOT_IN_FORCE = "same_not_in_force"
+
+
+def in_force(root: Path, rel_path: str, identity: str) -> bool | None:
+    """Whether the entry *identity* (``cand:<id>``, or a person's entry's own identity) is
+    still in the main file *rel_path* (a block of its own, or its fold line in an EVOLUTION
+    class entry): False when the file is gone or does not hold it, None when the file
+    could not be read (not told: asked again later)."""
+    from . import units
+    from .writer import folded_identities
+    path = Path(root) / rel_path
+    if not path.is_file():
+        return False
+    try:
+        return (any(u.identity == identity for u in units.parse_units(path, root=Path(root)))
+                or identity in folded_identities(path))
+    except (OSError, ValueError):
+        return None
+
+
+def _same_in_force(root: Path, anchor: str) -> bool | None:
+    """``in_force`` for the entry a unit was found the same as, named by its *anchor*
+    (``<path>#<section>#<identity>``)."""
+    if not anchor or "#" not in anchor:
+        return False
+    return in_force(root, anchor.split("#", 1)[0], anchor.rsplit("#", 1)[-1])
+
+
 def apply(conn: sqlite3.Connection, unit_id: str | None = None) -> int:
-    """Retire the entries written units declared they override; return how many were
-    retired. Each (unit, anchor) result is recorded once; a stale one is retried later."""
+    """Retire the entries units declared they override (a written unit, or one found the
+    same as an entry still in force: module doc); return how many were retired. Each
+    (unit, anchor) result is recorded once; a stale one is retried later."""
     with _LOCK:
         return _apply(conn, unit_id)
 
 
 def _apply(conn: sqlite3.Connection, unit_id: str | None) -> int:
     from .governed_edit import StaleRevision, withdraw
-    sql = ("SELECT u.unit_id, u.decision, i.payload FROM ingestion_units u "
-           "JOIN ingestion_inbox i ON i.id = u.candidate_id WHERE u.state = 'written' "
+    sql = ("SELECT u.unit_id, u.decision, i.payload, u.state FROM ingestion_units u "
+           f"JOIN ingestion_inbox i ON i.id = u.candidate_id WHERE (u.state = 'written' OR {SAME_STATES}) "
            "AND u.decision LIKE '%\"overrides\"%'" + (" AND u.unit_id = ?" if unit_id else ""))
     rows = conn.execute(sql, (unit_id,) if unit_id else ()).fetchall()
     done = _recorded(conn) if rows else set()
+    root: Path | None = None
     retired = 0
-    for uid, decision, payload in rows:
+    for uid, decision, payload, state in rows:
         try:
             vector = json.loads(decision or "{}").get("version_vector", {})
             targets = vector.get("overrides") or []
             title = str(json.loads(payload or "{}").get("title") or "")
         except (TypeError, ValueError):
             continue
-        for anchor in targets:
-            if (str(uid), anchor) in done:
+        pending = [a for a in targets if (str(uid), a) not in done]
+        if not pending:
+            continue
+        live = True
+        if state != "written":
+            # its statement lives in the entry it was found the same as: retired only while
+            # that one is in force (the person may have withdrawn it meanwhile)
+            if root is None:
+                from config import get_swarmws
+                root = Path(get_swarmws())
+            live = _same_in_force(root, str(vector.get("same_anchor") or ""))
+            if live is None:
+                logger.info("CDF override by %s: its same entry could not be read; retried later", uid)
+                continue
+        for anchor in pending:
+            if not live:
+                _record(conn, uid, anchor, SAME_NOT_IN_FORCE)
                 continue
             try:
                 withdraw(anchor, f"overridden by: {title}"[:500] or "overridden",
@@ -453,9 +510,13 @@ def _apply(conn: sqlite3.Connection, unit_id: str | None) -> int:
                 logger.warning("CDF override of %s by %s refused", anchor, uid, exc_info=True)
                 result = f"error:{type(exc).__name__}"
             retired += result == "withdrawn"
-            detail = json.dumps({"unit_id": uid, "anchor": anchor, "result": result},
-                                ensure_ascii=False, sort_keys=True)
-            conn.execute(_RECORD, (datetime.now(timezone.utc).isoformat(), APPLIED_EVENT, detail,
-                                   APPLIED_EVENT, uid, anchor))
-            conn.commit()
+            _record(conn, uid, anchor, result)
     return retired
+
+
+def _record(conn: sqlite3.Connection, uid: str, anchor: str, result: str) -> None:
+    detail = json.dumps({"unit_id": uid, "anchor": anchor, "result": result},
+                        ensure_ascii=False, sort_keys=True)
+    conn.execute(_RECORD, (datetime.now(timezone.utc).isoformat(), APPLIED_EVENT, detail,
+                           APPLIED_EVENT, uid, anchor))
+    conn.commit()
