@@ -730,11 +730,20 @@ def _cleanup_test_db():
 @pytest.fixture
 def client() -> Generator[TestClient, None, None]:
     """The full app as the desktop app calls it: every request carries the person key
-    (core/caller_identity.py; a write without a credential is 401)."""
+    (core/caller_identity.py; a write without a credential is 401).
+
+    Its startup projects the skills, and a skill's npm dependencies are checked with
+    ``npm list -g`` (and installed globally when missing) on a background thread that can
+    outlive the test: the process-leak guard then fails it, and a test must never install
+    global npm packages on the machine running it. The app starts here with that step
+    turned off; ``tests/test_startup_npm_deps.py`` tests it directly."""
     from main import app
     from core import caller_identity
-    with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as test_client:
-        yield test_client
+    from core.manifest_loader import ManifestLoader
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ManifestLoader, "ensure_dependencies", classmethod(lambda cls, manifest: []))
+        with TestClient(app, headers={caller_identity.HEADER: caller_identity.start_person()}) as test_client:
+            yield test_client
 
 
 @pytest.fixture
