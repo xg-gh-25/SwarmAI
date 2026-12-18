@@ -331,6 +331,12 @@ def test_person_words_moved_without_changing_behaviour(ws, monkeypatch):
     from core.ingestion.pipeline_v2 import _quote_norm
     from core.ingestion import withdraw_on_words
     assert pw.MIN_CHARS == 6
+    # a wide character counts two: a whole short Chinese instruction is long enough, a bare
+    # acknowledgement in either script is not
+    for enough in ("现在就纠正", "撤掉吧", "delete", "撤掉 it"):
+        assert pw.long_enough(enough), enough
+    for short in ("好的", "好", "ok", "yes", "fine.", ""):
+        assert not pw.long_enough(short), short
     assert pw.quote_key("Ab  「c」") == hashlib.sha256(_quote_norm("Ab  「c」").encode("utf-8")).hexdigest()
     assert pw.rules_dir() == Path(get_app_data_dir()) / "state" / "pipeline_agent_audit" / "project_agent_rules"
     text = "以后在 Demo 里这样：不要把发布说明放到仓库里。Never push to main without asking!"

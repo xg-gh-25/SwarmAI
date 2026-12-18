@@ -3,8 +3,8 @@
 A command that acts on the person's say-so (withdrawing a written entry,
 ``ingestion.withdraw_on_words``; setting a Bot's goal, ``bots.store``) takes their words
 as proof: one whole sentence, or several in a row, of the person's text, compared in CDF's
-normalization (``ingestion.pipeline_v2._quote_norm``), at least ``MIN_CHARS`` characters
-once normalized. A part of a sentence could drop a "never" or a "不要" and say the
+normalization (``ingestion.pipeline_v2._quote_norm``), at least ``MIN_CHARS`` long once
+normalized, a wide character (Chinese, Japanese, Korean) counting two (``long_enough``). A part of a sentence could drop a "never" or a "不要" and say the
 opposite, so it never counts.
 
 The checks lived in ``project_agent_rules`` until Brain rules were retired (design
@@ -12,7 +12,8 @@ docs/design/2026-12-01-project-agent-from-ddd.md §4): moved, not changed, so ev
 written before reads the same (a record keeps ``quote_key`` of the words).
 
 Key public symbols:
-- ``MIN_CHARS``                 the fewest characters of the person's words, normalized
+- ``MIN_CHARS``                 how long the person's words must be, normalized (``long_enough``)
+- ``long_enough(said)``         whether *said* is that long, a wide character counting two
 - ``RuleError``                 why the words cannot be taken (the command prints it)
 - ``quote_key(said)``           sha256 of the normalized words: what a record keeps
 - ``whole_sentences(said, text)`` whether *said* is whole sentences of *text*
@@ -28,8 +29,13 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from pathlib import Path
 
+# how long the person's words must be once normalized, a wide character counting two: six
+# Latin characters, or three Chinese ones ("撤掉吧"). A bare acknowledgement ("ok", "好的")
+# stays short of it; a whole short instruction in Chinese ("现在就纠正") does not, as it
+# did when every character counted one and five Chinese characters were refused
 MIN_CHARS = 6
 # what ends a sentence of the person's message: the words are one sentence or several in a
 # row, never a part of one (a part can drop a "never" or a "不要" and say the opposite).
@@ -57,6 +63,14 @@ def rules_dir() -> Path:
 def _norm(text: str) -> str:
     from core.ingestion.pipeline_v2 import _quote_norm
     return _quote_norm(text)
+
+
+def long_enough(said: str) -> bool:
+    """Whether *said*, normalized, is at least ``MIN_CHARS`` long, a wide or full-width
+    character (East Asian Width W or F: Chinese, Japanese, Korean) counting two: it carries
+    about what two Latin letters do."""
+    text = _norm(said or "")
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text) >= MIN_CHARS
 
 
 def quote_key(said: str) -> str:

@@ -218,10 +218,11 @@ def check_goal(said: str, *, session_id: Optional[str] = None,
     person's typed words; the latest message of *session_id*; or, with *event_id* too,
     that message of *session_id* (a ``user_message`` event of that session, the person's
     own). Writes nothing. Raises GoalError."""
-    from core.person_words import MIN_CHARS, _norm, whole_sentences
+    from core.person_words import MIN_CHARS, long_enough, whole_sentences
     said = (said or "").strip()
-    if len(_norm(said)) < MIN_CHARS:
-        raise GoalError(f"a goal needs at least {MIN_CHARS} characters of your words")
+    if not long_enough(said):
+        raise GoalError(f"a goal needs at least {MIN_CHARS} characters of your words "
+                        f"({MIN_CHARS // 2} Chinese, Japanese or Korean ones)")
     if len(said) > MAX_GOAL_CHARS:
         raise GoalError(f"a goal is at most {MAX_GOAL_CHARS} characters")
     if event_id is not None and not session_id:

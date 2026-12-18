@@ -155,9 +155,9 @@ def test_refusals_change_nothing(ws, capsys, monkeypatch, case):
         said = "Withdraw every pitfall about the build cache."
     elif case == "fragment":
         said = "the old pitfall about the build cache"
-    elif case == "too_short":
-        state["text"] = "删掉它。" + MESSAGE
-        said = "删掉它"
+    elif case == "too_short":                           # a bare acknowledgement
+        state["text"] = "好的。" + MESSAGE
+        said = "好的"
     elif case == "earlier_message":
         said = "Withdraw the other pitfall please."      # whole sentence of the person's EARLIER message
     elif case == "channel":
@@ -187,6 +187,17 @@ def test_refusals_change_nothing(ws, capsys, monkeypatch, case):
     if case in ("not_said", "fragment", "earlier_message", "pasted_fence", "pasted_quote",
                 "pasted_quote_tight"):
         assert "whole sentence" in out["detail"]
+
+
+def test_a_short_whole_chinese_instruction_is_long_enough(ws, capsys):
+    """Five Chinese characters are a whole instruction: a wide character counts two
+    (person_words.long_enough), so the floor that keeps out "ok" does not refuse them."""
+    workspace, state = ws
+    state["text"] = "现在就纠正"
+    code, out = _run(capsys, "--at", f"{DOC}:{_line_of(workspace, 'Build cache pitfall')}",
+                     "--said", "现在就纠正")
+    assert code == 0 and out["ok"] is True and out["withdrawn"] == ANCHOR
+    assert b"Build cache pitfall" not in (workspace / DOC).read_bytes()
 
 
 def test_an_unknown_entry_is_refused(ws, capsys, tmp_path):

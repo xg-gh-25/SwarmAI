@@ -7,7 +7,7 @@ Flow view, or by saying in the desktop chat which entry to take out; then the ag
 this command with the person's words as ``said``. The words are checked by
 ``core.person_words`` (shared with the Bot goal, imported, not copied): one whole sentence, or
 several in a row, of the person's latest message of this session, read hash-checked from
-``session_inputs``, at least ``MIN_CHARS`` characters once normalized. Only what they
+``session_inputs``, long enough once normalized (``person_words.long_enough``). Only what they
 typed counts: a fenced block or a ``>`` quote in the message (a pasted log, mail or page)
 is left out, as no one asks for a withdrawal inside one. A channel turn, a turn the
 person did not open, an earlier message, a part of a sentence or words they did not say
@@ -105,8 +105,9 @@ def _check_words(said: str, session_id: str) -> tuple[str, str]:
     """(event id, normalized key) when *said* is whole sentences of the person's latest
     message of this session. Raises WithdrawError."""
     from core import person_words as words
-    if len(words._norm(said)) < words.MIN_CHARS:
-        raise WithdrawError(f"--said needs at least {words.MIN_CHARS} characters of the person's words")
+    if not words.long_enough(said):
+        raise WithdrawError(f"--said needs at least {words.MIN_CHARS} characters of the person's "
+                            f"words ({words.MIN_CHARS // 2} Chinese, Japanese or Korean ones)")
     if len(said) > MAX_SAID_CHARS:
         raise WithdrawError(f"--said is at most {MAX_SAID_CHARS} characters: quote the sentence that "
                             "asks for the withdrawal")
