@@ -108,6 +108,7 @@ _TRAPS_TERM = ("import signal, sys, time\n"
                "time.sleep(30)\n")
 
 
+@linux
 def test_sigterm_reaches_the_command_and_its_code_is_inits():
     p = _init(sys.executable, "-c", _TRAPS_TERM)
     try:
@@ -120,6 +121,7 @@ def test_sigterm_reaches_the_command_and_its_code_is_inits():
 
 @pytest.mark.parametrize("script,code", [("exit 0", 0), ("exit 7", 7), ("kill -KILL $$", 128 + 9),
                                          ("kill -TERM $$", 128 + 15)])
+@linux
 def test_exit_codes_propagate(script, code):
     p = _init("sh", "-c", script)
     p.communicate(timeout=20)
@@ -183,6 +185,7 @@ _AS_PID_1 = textwrap.dedent("""
 """)
 
 
+@linux
 def test_as_pid_1_a_signal_from_inside_is_dropped():
     p = subprocess.Popen([sys.executable, "-I", "-c", _AS_PID_1, str(INIT), "--", sys.executable, "-c",
                           "import os, time; print(os.getpid(), flush=True); time.sleep(30)"],
@@ -233,6 +236,7 @@ def test_both_images_run_their_command_under_the_init():
     assert "chown -R" not in DOCKERFILE.split("COPY swarmai-hive.tar.gz", 1)[1].split("USER ", 1)[0]
 
 
+@linux
 def test_the_ssh_images_cmd_still_starts_the_backend(tmp_path):
     """The init with the SSH image's command, its paths swapped for this machine's: the sh -c
     still expands SWARMAI_PORT and execs (the backend's parent is the init, not a shell)."""
