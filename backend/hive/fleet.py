@@ -96,10 +96,21 @@ async def _connect(db_path: Path):
     return conn
 
 
-async def _counted_ids(conn) -> set:
-    """The ids of the SwarmAI account's Hives that count (``ha.COUNTED_SQL``)."""
+#: what counted for a delete's own accounting: a Hive whose AWS cleanup already ran
+#: (``provisioner.cleanup`` ends by writing ``status = 'deleted'``) still counts until its
+#: row goes, by the EC2 instance it had; a row that never had one (a failed create, one
+#: marked gone outside SwarmAI) still does not
+_DELETE_COUNTED_SQL = ("COALESCE(carrier, 'ec2') = 'ec2' "
+                       "AND NOT (status = 'error' AND ec2_instance_id IS NULL) "
+                       "AND (status != 'deleted' OR ec2_instance_id IS NOT NULL)")
+
+
+async def _counted_ids(conn, *, mid_delete: bool = False) -> set:
+    """The ids of the SwarmAI account's Hives that count (``ha.COUNTED_SQL``); with
+    *mid_delete*, also those whose delete is under way (``_DELETE_COUNTED_SQL``)."""
     cur = await conn.execute(
-        f"SELECT id FROM hive_instances WHERE account_ref = ? AND {ha.COUNTED_SQL}",
+        f"SELECT id FROM hive_instances WHERE account_ref = ? AND "
+        f"{_DELETE_COUNTED_SQL if mid_delete else ha.COUNTED_SQL}",
         (ha.SWARMAI_ROW_ID,))
     return {r[0] for r in await cur.fetchall()}
 
@@ -287,7 +298,10 @@ async def delete_and_lower(db_path: Path, instance_id: str,
     async with ha.fleet_lock:
         conn = await _connect(db_path)
         try:
-            ids = await _counted_ids(conn)
+            # the delete route ran the AWS cleanup first, which marked the row (and any
+            # delete running at the same time) 'deleted': judged by COUNTED_SQL it would
+            # never have counted and nothing would be lowered
+            ids = await _counted_ids(conn, mid_delete=True)
             went = _count(ids) - _count(ids - {instance_id})
             await conn.execute("DELETE FROM hive_instances WHERE id = ?", (instance_id,))
             await conn.commit()

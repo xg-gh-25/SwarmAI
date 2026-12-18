@@ -36,7 +36,9 @@ async def _no_real_deploys(monkeypatch):
     from routers import hive as hive_router
     prov = MagicMock()
     prov.deploy = AsyncMock(return_value=None)
-    prov.cleanup = AsyncMock(return_value=None)
+    # like the real cleanup: the row is 'deleting', then 'deleted', before the route
+    # deletes it (a mock that leaves the status alone hid a delete that lowered nothing)
+    prov.cleanup = AsyncMock(side_effect=_mark_deleted)
     monkeypatch.setattr(hive_router, "_provisioner", prov)
     monkeypatch.setattr(ha, "swarmai_account", lambda: dict(MODE))
     fleet._save_config({})          # the config manager outlives a test: start clean
@@ -60,6 +62,14 @@ async def client():
 def _db():
     from database import db
     return db.db_path
+
+
+async def _mark_deleted(instance_id, *_a, **_k):
+    """What ``HiveProvisioner.cleanup`` writes to the row once AWS is cleaned up."""
+    async with aiosqlite.connect(str(_db())) as c:
+        await c.execute("UPDATE hive_instances SET status = 'deleted' WHERE id = ?",
+                        (instance_id,))
+        await c.commit()
 
 
 async def _seed(n, *, status="running", ec2="i-x", ref="swarmai", prefix="s"):

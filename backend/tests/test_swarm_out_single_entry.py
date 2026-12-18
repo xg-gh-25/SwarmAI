@@ -35,7 +35,7 @@ import pytest
 from hive import accounts as ha
 from hive import agentcore_provisioner as ep
 from hive import fleet
-from tests.test_hive_fleet import MODE, _db, _no_real_deploys, _rows, _seed, client  # noqa: F401
+from tests.test_hive_fleet import MODE, _db, _mark_deleted, _no_real_deploys, _rows, _seed, client  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -90,6 +90,7 @@ async def test_deletes_at_the_same_time_lower_the_count_as_far_as_the_hives_that
         if len(inside) == 2:
             go.set()
         await go.wait()
+        await _mark_deleted(iid)
     _no_real_deploys.cleanup = cleanup
     r1, r2 = await asyncio.gather(client.delete(f"/api/hive/instances/{ids[0]}"),
                                   client.delete(f"/api/hive/instances/{ids[1]}"))
@@ -149,6 +150,7 @@ async def test_a_hive_still_wanted_stays_wanted_through_deletes(client, monkeypa
         if len(inside) == 2:
             go.set()
         await go.wait()
+        await _mark_deleted(iid)
     _no_real_deploys.cleanup = cleanup
     r1, r2 = await asyncio.gather(client.delete(f"/api/hive/instances/{failed2}"),
                                   client.delete(f"/api/hive/instances/{more[0]}"))
