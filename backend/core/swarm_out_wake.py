@@ -754,9 +754,12 @@ def _utc(at: Any) -> str:
 
 def _recorded(red: dict) -> Optional[str]:
     """What was last recorded on *red* (a fix, a rerun or a revert) and where it stands, or
-    None when nothing was. For a fix: whether its landing is on the remote, and when it is
-    not, the first held landing of the branch and the hold's own reason (SHIP's text). Reads
-    the ledger: blocking, called from ``_ship_plan`` on the ``ship_io`` pool."""
+    None when nothing was. For a fix: whether its landing is on the remote, closed because
+    its change reached origin under another commit, or gone from the branch with its change
+    not on origin (``ship_ledger.unshipped``), or, when the branch cannot be read, that this
+    is not known (no held landing is named then); else the first held landing the local
+    branch still holds and the hold's own reason (SHIP's text). Reads the ledger and the branch: blocking, called from ``_ship_plan`` on
+    the ``ship_io`` pool."""
     acts = [("fix", a) for a in red.get("fixes") or () if isinstance(a, dict)]
     acts += [("rerun", a) for a in red.get("reruns") or () if isinstance(a, dict)]
     acts += [("revert", a) for a in red.get("reverts") or () if isinstance(a, dict)]
@@ -781,7 +784,30 @@ def _recorded(red: dict) -> Optional[str]:
     fix = next((lg for lg in rows if lg.get("id") == act.get("landing")), None)
     if fix is not None and fix.get("on_remote"):
         return f"the fix landing {lid} at {when}; it is on the remote and its CI has not concluded"
-    held = next((lg for lg in rows if lg.get("state") == "held" and not lg.get("on_remote")), None)
+    if fix is not None and (fix.get("state") == "shipped" or fix.get("reached")):
+        # closed by the ledger: its commits left the branch, its change is on origin
+        return (f"the fix landing {lid} at {when}; its change reached origin under another commit, "
+                f"so SHIP has nothing left to push for it: "
+                f"{_printable(fix.get('reached') or fix.get('why') or '', MAX_HOLD_WHY)}")
+    if fix is not None and red.get("branch"):
+        try:
+            gone = any(x["left_branch"] for x in ship_ledger.unshipped(red["repo"], red["branch"], [fix]))
+        except Exception as exc:  # noqa: BLE001 — the re-wake still goes, saying what it does not know
+            logger.warning("swarm_out_wake: the branch of %s could not be read for a re-wake (%s)",
+                           _repo_name(red), type(exc).__name__)
+            return (f"the fix landing {lid} at {when}; whether the branch still holds it could not "
+                    "be read")
+        if gone:
+            return (f"the fix landing {lid} at {when}; its commits left the branch and its change "
+                    "is not on origin: SHIP never pushes it, so the fix has to be landed again")
+    held_rows = [lg for lg in rows if lg.get("state") == "held" and not lg.get("on_remote")]
+    if held_rows and red.get("branch"):
+        try:   # a landing whose commits left the branch holds nothing back: never named
+            held_rows = ship_ledger.on_branch(red["repo"], red["branch"], held_rows)
+        except Exception as exc:  # noqa: BLE001 — the re-wake still goes, naming what it read
+            logger.warning("swarm_out_wake: the branch of %s could not be read for a re-wake (%s)",
+                           _repo_name(red), type(exc).__name__)
+    held = held_rows[0] if held_rows else None
     if held is None:
         return f"the fix landing {lid} at {when}; it is not on the remote yet, and SHIP pushes it on a coming pass"
     owner = held.get("owner") or {}

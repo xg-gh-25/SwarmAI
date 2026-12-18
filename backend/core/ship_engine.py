@@ -2468,19 +2468,21 @@ def status(repo_hint: "str | Path") -> dict:
     runs (``persons_hooks_not_run``: its path, None without one, ``unknown`` while their git
     config could not be read; core/ship_git ``persons_hooks``), the last pass's facts, the passes in this daemon (``pass``:
     ``queued``, ``running_since``, ``last_ended``, ``last_error``, ``last_explicit``; see
-    ``_PASSES``) and the landings above origin that the local branch still holds (read
-    only)."""
+    ``_PASSES``) and the landings above origin not shipped yet (``unshipped``:
+    ``ship_ledger.unshipped``, each with ``left_branch``) (read only)."""
     real, branch = bound_for(repo_hint)
     led = ship_ledger.load(real)
-    # only the branch's own work waits to ship: a landing whose commits left the branch
-    # (history rewritten by a reset or rebase) stays in the ledger, as the reflog does,
-    # but is not shown as waiting (floor 4 never ships it either)
-    mine = ship_ledger.on_branch(real, branch, [lg for lg in led.get("landings") or ()
-                                                if lg.get("branch") == branch and not lg.get("on_remote")])
+    # what is still unshipped above origin, by the one predicate every reader uses: the
+    # branch's own work, and a landing whose commits left the branch (history rewritten by
+    # a reset or rebase) with its change not on origin, shown as ``left_branch`` (its work
+    # may be lost), never as waiting: floor 4 never ships it
+    mine = [lg for lg in ship_ledger.unshipped(real, branch, led.get("landings") or ())
+            if not lg.get("on_remote")]
     rows = [{"id": lg["id"], "owner": lg.get("owner"), "state": lg.get("state"),
              "hold": lg.get("hold"), "at": lg.get("at"), "new": lg.get("new"),
              "commits": len(lg.get("shas") or ()), "fix_for": lg.get("fix_for") or [],
-             "counts": lg.get("counts") or {}, "delivered": lg.get("delivered")}
+             "counts": lg.get("counts") or {}, "delivered": lg.get("delivered"),
+             "left_branch": lg["left_branch"]}
             for lg in mine]
     ship = "auto" if granted(real, branch) else "off"   # what a pass would act on
     return {"repo": str(real), "branch": branch, "ship": ship,

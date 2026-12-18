@@ -6136,6 +6136,8 @@
     "lastPass": "{{outcome}} · {{ago}}",
     "notPushed_one": "{{count}} 次落地未推送",
     "notPushed_other": "{{count}} 次落地未推送",
+    "leftBranch_one": "{{count}} 次落地已离开分支且不在 origin 上：其改动可能丢失",
+    "leftBranch_other": "{{count}} 次落地已离开分支且不在 origin 上：其改动可能丢失",
     "agoNow": "刚刚",
     "agoMin": "{{n}} 分钟前",
     "agoHour": "{{n}} 小时前",
@@ -6171,7 +6173,8 @@
       "pushed": "已推送 {{sha}}",
       "ci_running": "CI 运行中",
       "shipped": "CI 通过，已发布",
-      "ci_red": "CI 失败（负责人在处理）"
+      "ci_red": "CI 失败（负责人在处理）",
+      "left_branch": "已离开分支，origin 上没有"
     },
     "onState": "自动发布，检查通过之后",
     "fromToolkit": "作为代码评审发出（你的内部工具包）",

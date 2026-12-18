@@ -9,7 +9,8 @@
  *   (``markAnswered``). An unanswered repository stays off: nothing here writes a grant.
  * - ``shipChip``: where one run's or dispatch's change stands after DELIVER. Its newest
  *   ledger landing (owner kind ``run`` with the run id, ``dispatch`` with the dispatch id)
- *   gives the state. Both reads drop shipped landings, so shipped is said only when none of
+ *   gives the state (``left_branch`` when its commits left the branch with its change not
+ *   on origin: its work may be lost, it never ships). Both reads drop shipped landings, so shipped is said only when none of
  *   its landings is left unshipped, the CI status lists every unshipped landing (it keeps
  *   the newest 30), and the matching repository's last SHIP pass after it landed read origin
  *   and the ledger (any outcome but a blind one: off, a failed fetch, no branch, invalid
@@ -42,7 +43,7 @@ export function needsQuestion(status: ShipStatus, ci: CiRepo | null | undefined,
   return status.ship === 'off' && !answered && !!ci?.remote;
 }
 
-export type ChipKind = 'landed' | 'held' | 'pushed' | 'ci_running' | 'shipped' | 'ci_red';
+export type ChipKind = 'landed' | 'held' | 'pushed' | 'ci_running' | 'shipped' | 'ci_red' | 'left_branch';
 
 export interface ShipChipState {
   kind: ChipKind;
@@ -81,7 +82,9 @@ export function repoMatches(r: CiRepo, names: string[]): boolean {
  *  whatever a newer landing made that pass end with. */
 const BLIND_PASS = new Set(['off', 'fetch_failed', 'no_remote_branch', 'no_branch', 'settings_invalid', 'diverged']);
 
-/** Every unshipped landing of *r* is in its list (the CI status keeps the newest 30). */
+/** Every unshipped landing of *r* is in its list (the CI status keeps the newest 30): its
+ *  counts of every key but ``shipped`` (``left_branch`` included) are what the backend
+ *  reports as unshipped. */
 function complete(r: CiRepo): boolean {
   if (!r.counts) return false;
   const unshipped = Object.entries(r.counts).reduce((n, [state, c]) => (state === 'shipped' ? n : n + (Number(c) || 0)), 0);
@@ -123,6 +126,8 @@ export function shipChip(input: {
   for (const r of ci.repos) {
     const lg = ownerLanding(r, owner);
     if (!lg) continue;
+    // its commits left the branch and its change is not on origin: never waiting to ship
+    if (lg.left_branch) return { kind: 'left_branch', repo: r.repo };
     switch (lg.state) {
       case 'held': {
         const row = statuses[r.repo]?.unshipped.find((u) => u.id === lg.id);

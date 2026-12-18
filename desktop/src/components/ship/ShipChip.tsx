@@ -1,7 +1,7 @@
 /**
  * ShipChip — where a landed run's or dispatch's change stands after DELIVER, as the
  * overlays' StatusBadge: landed, held (why), pushed <sha>, CI running, CI green and
- * shipped, or CI red (its owner is on it). It reads GET /swarm-out/ship/status once when
+ * shipped, CI red (its owner is on it), or left the branch with its change not on origin. It reads GET /swarm-out/ship/status once when
  * the card opens, then GET /ship/status for the repositories that matter (the hold's
  * reason, the last SHIP pass); the state is ``shipState.shipChip``. Nothing renders while
  * it reads, when a read fails or when nothing in the ledgers is the run's.
@@ -16,6 +16,7 @@ import { shipChip, shipReposToRead, type ChipKind, type ShipChipState, type Ship
 
 const TONE: Record<ChipKind, Tone> = {
   landed: 'neutral', held: 'warning', pushed: 'primary', ci_running: 'primary', shipped: 'success', ci_red: 'error',
+  left_branch: 'warning',
 };
 
 const WHY_MAX = 90;

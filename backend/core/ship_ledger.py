@@ -52,7 +52,25 @@ of a NEWER schema version is left alone and refused. Landing states are ``STATES
 lines of the files backend, which name each entry's old id exactly; ``git reflog show``
 chained for reftable), resolves only the entries after the ledger's cursor, never changes
 a recorded landing's owner or commits, and marks a landing ``pushed`` when
-``refs/remotes/origin/<branch>`` contains it. The Swarm Out refresh loop calls
+``refs/remotes/origin/<branch>`` contains it.
+
+**A landing that left the branch** (its commits rewritten away by a reset, a rebase or a
+re-land with another message) stays in the ledger, as the reflog does. ``refresh`` decides
+once per origin tip whether its change reached origin anyway (``_reconcile_left``): every
+one of its commits' ``git patch-id --stable`` is among origin's commits since a day before
+it landed (``LEFT_MARGIN_S``, at most ``LEFT_MAX_ORIGIN_COMMITS``), or merging its change
+into origin's tip leaves origin's tree as it is (``git merge-tree --write-tree``). Then it
+is ``shipped``, its why naming how and an engine's hold on it dropped; one its owner holds
+keeps its state and hold (only the owner or the person releases it, as on origin) with
+``reached``, the why, and is closed once released. Otherwise its state stays and it is
+marked ``left_branch`` (its work may be lost), with ``left_checked``, the origin tip it was
+decided against; it is decided again against each new origin tip until
+``LEFT_RECHECK_S`` after it landed, at most ``LEFT_MAX_PER_PASS`` landings a pass, newest
+first (never-decided ones before re-checks). ``unshipped`` answers what is still unshipped
+for the status readers (core/ship_ci and core/ship_engine ``status``, and through them the
+desktop), and for the wake's own fix landing; the readers that act only on the branch's own
+work (Needs You, scan facts, the held landings a wake names) keep to ``on_branch``, the same
+branch test. The Swarm Out refresh loop calls
 ``refresh_bound`` each pass: every bound main checkout's binding branch, on the
 ``ship_ledger`` executor pool (never the event loop or the default pool); it never raises.
 After each repo's refresh the same pass runs ``core.ship_ci.watch``: CI on the branch's
@@ -77,7 +95,8 @@ Public (parts C and D of the design build on these; the shapes are the contract)
   add=1) -> int``; ``repo_lock(repo)`` (the lock across a SHIP pass, re-entrant)
 - ``landings_in_range(ledger, last_green_sha, red_sha)``,
   ``steward_for(ledger, red_range_owners, live_sessions) -> str|None``,
-  ``on_branch(repo, branch, landings)`` (those the local branch still holds)
+  ``on_branch(repo, branch, landings)`` (those the local branch still holds),
+  ``unshipped(repo, branch, landings)`` (those not shipped yet, each with ``left_branch``)
 - ``repo_key(repo)``, ``state_dir()``, ``bound_repos()``, ``refresh_all()``,
   ``refresh_bound()``; ``STATES``, ``CI_STATES``, ``COUNT_KINDS``, ``OWNER_KINDS``,
   ``HOLD_BY``, ``RETIRED_HOLD_BY``, ``SCHEMA_VERSION``, ``LedgerError``
@@ -158,14 +177,23 @@ class Landing(TypedDict, total=False):
     counts: dict         # {"fix": int, "rerun": int}
     hold: Optional[dict]     # {"why", "at", "from"} while held
     history: list        # [{"at", "state", "why"}]
+    # absent on a ledger an older daemon wrote, and on a landing never off the branch
+    left_branch: bool    # its commits left the branch and its change was not on origin
+    left_checked: Optional[str]  # the origin tip that decision was made against
+    reached: str         # an owner-held landing off the branch whose change origin holds
 
 
 # ── git ─────────────────────────────────────────────────────────────────────
 
-def _git(repo: Path, *args: str, ok=(0,), input_text: Optional[str] = None) -> "tuple[int, str]":
+def _env() -> dict:
     env = {k: v for k, v in os.environ.items()
            if k not in _DROP_ENV and not k.startswith("GIT_CONFIG")}
     env.update(_GIT_ENV)
+    return env
+
+
+def _git(repo: Path, *args: str, ok=(0,), input_text: Optional[str] = None) -> "tuple[int, str]":
+    env = _env()
     try:
         r = subprocess.run(["git", "-C", str(repo), "-c", "core.quotepath=off", *args],  # lifetime: a short local git command; starts no long-lived children
                            capture_output=True, timeout=GIT_TIMEOUT_S, env=env,
@@ -612,25 +640,46 @@ def _set(lg: dict, state: str, why: Optional[str]) -> None:
 
 def _contained(repo: Path, news: Iterable[str], tip: str) -> "set[str]":
     """The shas among *news* that *tip* contains (one rev-list: what the candidates
-    reach that tip does not; a candidate not listed is in tip's history)."""
+    reach that tip does not; a candidate not listed is in tip's history). A gone candidate
+    is not contained; LedgerError when git cannot answer for the rest."""
     cands = sorted({n for n in news if _SHA.fullmatch(n)})
     if not cands or not _SHA.fullmatch(tip) or not _exists(repo, tip):
         return set()
     rc, out = _git(repo, "rev-list", "--stdin", ok=(0, 128),
                    input_text="\n".join([*cands, f"^{tip}"]) + "\n")
-    if rc != 0:      # a candidate is gone: ask one by one
-        return {c for c in cands if _exists(repo, c)
-                and _git(repo, "merge-base", "--is-ancestor", c, tip, ok=(0, 1, 128))[0] == 0}
+    if rc != 0:      # a candidate is gone: ask again without the gone ones
+        gone = _missing(repo, cands)
+        cands = [c for c in cands if c not in gone]
+        if not cands:
+            return set()
+        rc, out = _git(repo, "rev-list", "--stdin", ok=(0, 128),
+                       input_text="\n".join([*cands, f"^{tip}"]) + "\n")
+        if rc != 0:      # not a gone commit: git cannot answer, so nothing is decided
+            raise LedgerError(f"git rev-list failed in {repo.name}")
     outside = set(out.split())
     return {c for c in cands if c not in outside}
+
+
+def _missing(repo: Path, shas: Iterable[str]) -> "set[str]":
+    """The commits among *shas* this repository does not have (one ``cat-file``)."""
+    cands = sorted({s for s in shas if _SHA.fullmatch(s)})
+    if not cands:
+        return set()
+    out = _git(repo, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+               input_text="\n".join(f"{c}^{{commit}}" for c in cands) + "\n")[1]
+    have = {ln.split()[0] for ln in out.splitlines()
+            if len(ln.split()) == 2 and ln.split()[1] == "commit"}
+    return {c for c in cands if c not in have}
 
 
 def on_branch(repo: "str | Path", branch: str, landings: Iterable[dict]) -> "list[dict]":
     """The landings among *landings* whose new commit the local *branch* still holds, in
     order. A landing whose commits left the branch (history rewritten by a reset or a
     rebase) stays in the ledger, as the reflog does, but nothing waits on it: it is never
-    shipped (floor 4), shown as waiting, woken about or asked of the person. None of them
-    when the branch is unreadable. Blocking (one rev-list)."""
+    shipped (floor 4), shown as waiting, woken about or asked of the person (``unshipped``
+    shows it as ``left_branch``). None of them when the branch is unreadable. Blocking (a
+    rev-parse and a rev-list; an existence batch and a second rev-list when a candidate is
+    gone)."""
     real = _real(repo)
     rows = list(landings)
     rc, out = _git(real, "rev-parse", "--verify", "--quiet",
@@ -640,6 +689,29 @@ def on_branch(repo: "str | Path", branch: str, landings: Iterable[dict]) -> "lis
         return []
     held = _contained(real, [str(lg.get("new") or "") for lg in rows], tip)
     return [lg for lg in rows if lg.get("new") in held]
+
+
+def unshipped(repo: "str | Path", branch: str, landings: Iterable[dict]) -> "list[dict]":
+    """What is still unshipped of *branch*, the predicate of the status readers (core/ship_ci
+    ``status``, core/ship_engine ``status``, and through them the desktop's ship chip and
+    ship line): the landings among *landings* of *branch* that are not ``shipped`` and whose
+    change origin was not found to hold (``reached``), in order, each a copy with
+    ``left_branch``. Such a landing is on origin (``on_remote``: its CI has not shipped it
+    yet), or the local branch holds it (waiting to ship), or neither: its commits left the
+    branch and ``refresh`` did not find its change on origin (``_reconcile_left`` closes the
+    ones whose change reached it), so ``left_branch`` is True and its work may be lost. It is
+    never pushed, woken about or asked of the person (``on_branch``), only shown. Blocking
+    (``on_branch``: a rev-parse and a rev-list)."""
+    rows = [lg for lg in landings if lg.get("branch") == branch and lg.get("state") != "shipped"]
+    off = [lg for lg in rows if not lg.get("on_remote")]
+    held = {lg.get("new") for lg in on_branch(repo, branch, off)} if off else set()
+    out = []
+    for lg in rows:
+        off_branch = not lg.get("on_remote") and lg.get("new") not in held
+        if off_branch and lg.get("reached"):
+            continue          # its change is on origin: only its owner's hold is left of it
+        out.append({**lg, "left_branch": off_branch})
+    return out
 
 
 def _remote_tip(repo: Path, branch: str) -> Optional[str]:
@@ -662,8 +734,9 @@ def refresh(repo: "str | Path", branch: str) -> dict:
     the ledger's cursor are resolved (git and the owner readers run outside the lock),
     and the progress is written every ``CHUNK`` landings and when an entry fails (then
     the error is raised and the next pass goes on from there); a recorded landing is
-    never changed but by its state, and by the release of a hold of a kind no daemon
-    raises any more (``RETIRED_HOLD_BY``: an older daemon's). Local refs only."""
+    never changed but by its state, by the release of a hold of a kind no daemon raises
+    any more (``RETIRED_HOLD_BY``: an older daemon's), and by the decision on a landing
+    that left the branch (``_reconcile_left``). Local refs only."""
     real = _real(repo)
     _check_branch(branch)
     seen = load(real)
@@ -695,7 +768,7 @@ def refresh(repo: "str | Path", branch: str) -> dict:
                 fresh, last = [], None
     finally:
         led = _merge(real, branch, fresh, last, tip, state)
-    return led
+    return _reconcile_left(real, branch, tip) or led
 
 
 def _merge(real: Path, branch: str, fresh: "list[Landing]", last, tip: Optional[str],
@@ -737,6 +810,232 @@ def _merge(real: Path, branch: str, fresh: "list[Landing]", last, tip: Optional[
                 # marked on origin by an older daemon that kept the scan hold
                 _reached_origin(lg, f"refs/remotes/origin/{branch} contains it")
     state["recheck"] = False
+    return led
+
+
+# ── landings that left the branch ───────────────────────────────────────────
+
+#: how long before a landing origin's commits are read for its patch-ids: a re-land or a
+#: rebase gives the commits a committer time after the landing; the margin is for clocks
+LEFT_MARGIN_S = 86400
+#: at most this many of origin's newest commits are read for patch-ids per pass (a landing
+#: older than the window still gets the tree check)
+LEFT_MAX_ORIGIN_COMMITS = 2000
+#: a landing found lost is decided again against each new origin tip until this long after
+#: it landed; then its last decision stands (it stays ``left_branch``, shown)
+LEFT_RECHECK_S = 14 * 86400
+#: at most this many landings are decided a pass, newest first
+LEFT_MAX_PER_PASS = 50
+#: one diff form on both sides of a patch-id comparison, whatever the person's git config
+_PATCH_LOG = ("log", "-p", "--no-color", "--no-renames", "--no-ext-diff", "--no-textconv",
+              "--format=commit %H")
+_LEFT = "its commits left the branch"
+
+
+def _patch_ids(repo: Path, log_args: "list[str]", revs: Optional[str] = None) -> "dict[str, str]":
+    """``{commit: patch-id}`` of ``git log -p <log_args>`` streamed into ``git patch-id
+    --stable`` as bytes (two processes for the whole set; *revs* is the log's stdin). A
+    commit without a diff (a merge, an empty commit) has none. LedgerError when either
+    fails or runs out of time."""
+    env = _env()
+    base = ["git", "-C", str(repo), "-c", "core.quotepath=off"]
+    try:
+        log = subprocess.Popen([*base, *_PATCH_LOG, *log_args, "--"],  # lifetime: ended below (wait / kill)
+                               stdin=subprocess.PIPE if revs is not None else subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+    except OSError as e:
+        raise LedgerError(f"git could not run in {repo.name} ({type(e).__name__})") from None
+    pid = None
+    try:
+        try:
+            pid = subprocess.Popen([*base, "patch-id", "--stable"],  # lifetime: ended below (communicate / kill)
+                                   stdin=log.stdout, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, env=env)
+        except OSError as e:
+            raise LedgerError(f"git could not run in {repo.name} ({type(e).__name__})") from None
+        log.stdout.close()
+        if revs is not None:
+            def feed() -> None:
+                try:
+                    log.stdin.write(revs.encode())
+                    log.stdin.close()
+                except (BrokenPipeError, OSError):
+                    pass
+            threading.Thread(target=feed, daemon=True, name="ship-ledger-revs").start()
+        try:
+            out, _ = pid.communicate(timeout=GIT_TIMEOUT_S)
+            rc = log.wait(timeout=GIT_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise LedgerError(f"git patch-id timed out in {repo.name}") from None
+        if rc != 0 or pid.returncode != 0:
+            raise LedgerError(f"git log -p failed in {repo.name} ({rc}/{pid.returncode})")
+    finally:
+        for proc in (log, pid):
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    ids: "dict[str, str]" = {}
+    for line in out.decode("ascii", "replace").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and _SHA.fullmatch(parts[0]) and _SHA.fullmatch(parts[1]):
+            ids.setdefault(parts[1], parts[0])
+    return ids
+
+
+def _decide_left(real: Path, todo: "list[dict]", origin: Optional[str],
+                 gone: "set[str]") -> "dict[str, Optional[str]]":
+    """Whether each landing of *todo* (which left the branch) reached origin: ``{id: why}``,
+    the why of a landing whose change *origin* holds, None for one it does not. A shared
+    patch-id pass over all of them, then at most one ``merge-tree`` per landing the
+    patch-ids did not settle. A git failure decides nothing closed: the landing stays
+    visible as ``left_branch``."""
+    out: "dict[str, Optional[str]]" = {lg["id"]: None for lg in todo}
+    whole = [lg for lg in todo if origin and lg.get("shas")
+             and all(_SHA.fullmatch(str(s)) for s in (lg.get("onto"), lg.get("new"), *lg["shas"]))
+             and not ({lg.get("onto"), lg.get("new"), *lg["shas"]} & gone)]
+    if not whole:
+        return out
+    mine: "dict[str, str]" = {}
+    theirs: "dict[str, str]" = {}
+    try:
+        mine = _patch_ids(real, ["--no-walk=unsorted", "--stdin"],
+                          revs="".join(f"{s}\n" for lg in whole for s in lg["shas"]))
+        since = min(int(lg.get("at") or 0) for lg in whole) - LEFT_MARGIN_S
+        for sha, pid in _patch_ids(real, ["--no-merges", f"--since=@{max(since, 0)}",
+                                          f"--max-count={LEFT_MAX_ORIGIN_COMMITS}", origin]).items():
+            theirs.setdefault(pid, sha)      # newest first: the newest origin commit with it
+    except LedgerError as e:
+        logger.info("ship_ledger: patch-ids of %s unread (%s); the tree check decides", real.name, e)
+    tree = None
+    for lg in whole:
+        pids = [mine.get(s) for s in lg["shas"]]
+        if all(p and p in theirs for p in pids):
+            out[lg["id"]] = f"{_LEFT}; its change reached origin as {theirs[pids[-1]][:12]}"
+            continue
+        try:
+            if tree is None:
+                tree = _git(real, "rev-parse", "--verify", f"{origin}^{{tree}}")[1].strip()
+            rc, merged = _git(real, "merge-tree", "--write-tree", f"--merge-base={lg['onto']}",
+                              origin, lg["new"], ok=(0, 1))
+        except LedgerError as e:
+            logger.info("ship_ledger: whether landing %s reached origin is unknown (%s)", lg["id"], e)
+            continue
+        if rc == 0 and (merged.splitlines() or [""])[0].strip() == tree:
+            out[lg["id"]] = f"{_LEFT}; its change is in origin's tree ({origin[:12]})"
+    return out
+
+
+def _settled(lg: dict, origin: Optional[str], now: int) -> bool:
+    """Whether the landing (off the branch) needs no decision this pass: one decided lost
+    against *origin* already, or past ``LEFT_RECHECK_S`` (its last decision stands); one its
+    owner holds whose change origin holds (``reached``), until the hold is released."""
+    if "left_checked" not in lg:
+        return False
+    if lg.get("reached"):
+        return lg.get("state") == "held"
+    if lg.get("left_branch"):
+        return lg["left_checked"] == origin or now - int(lg.get("at") or 0) > LEFT_RECHECK_S
+    return False
+
+
+def _owner_held(lg: dict) -> bool:
+    return lg.get("state") == "held" and ((lg.get("hold") or {}).get("by") or "owner") == "owner"
+
+
+def _reconcile_left(real: Path, branch: str, origin: Optional[str]) -> Optional[dict]:
+    """Decide the landings of *branch* that left the branch (module doc): close as
+    ``shipped`` the ones whose change *origin* (``refs/remotes/origin/<branch>``) holds (one
+    its owner holds keeps its hold and gets ``reached``), mark the others ``left_branch``
+    with ``left_checked`` = *origin*, and unmark one that is back on the branch. A landing
+    ``_settled`` is not decided again; at most ``LEFT_MAX_PER_PASS`` are decided a pass,
+    never-decided ones first, then newest first (the rest wait for the next pass, shown as
+    ``left_branch`` meanwhile). Git
+    runs outside the lock (one rev-parse, one existence batch, one rev-list, the patch-id
+    pass and at most one merge-tree per landing decided); under the lock nothing is written
+    when the local branch moved since, and a landing whose hold changed since is left for
+    the next pass. It writes only the ledger: never a ref, the index or the working tree
+    (merge-tree writes objects only). The ledger written, or None when nothing changed; a
+    git failure is logged and decides nothing."""
+    rows = [lg for lg in load(real)["landings"]
+            if lg.get("branch") == branch and not lg.get("on_remote")
+            and lg.get("state") != "shipped" and _SHA.fullmatch(str(lg.get("new") or ""))]
+    if not rows:
+        return None
+    now = _now()
+    ref = f"refs/heads/{branch}^{{commit}}"
+    try:
+        rc, local = _git(real, "rev-parse", "--verify", "--quiet", ref, ok=(0, 1, 128))
+        local = local.strip()
+        if rc != 0 or not _SHA.fullmatch(local):
+            return None          # an unreadable branch decides nothing
+        gone = _missing(real, [s for lg in rows
+                               for s in (lg.get("onto") or "", lg["new"], *(lg.get("shas") or ()))])
+        held = _contained(real, [lg["new"] for lg in rows if lg["new"] not in gone], local)
+        back = {lg["id"] for lg in rows if lg["new"] in held
+                and (lg.get("left_branch") or lg.get("reached"))}
+        # never decided first, then newest first: by time, then by reflog order (the ledger
+        # keeps it), so re-checks against a new origin tip never starve a first decision
+        todo = [lg for _i, lg in sorted(
+            ((i, lg) for i, lg in enumerate(rows)
+             if lg["new"] not in held and not _settled(lg, origin, now)),
+            key=lambda il: ("left_checked" not in il[1], int(il[1].get("at") or 0), il[0]),
+            reverse=True)][:LEFT_MAX_PER_PASS]
+        decided = _decide_left(real, todo, origin, gone) if todo else {}
+    except LedgerError as e:
+        logger.warning("ship_ledger: the landings that left %s of %s are undecided (%s)",
+                       branch, real.name, e)
+        return None
+    if not back and not decided:
+        return None
+    seen = {lg["id"]: json.dumps(lg.get("hold"), sort_keys=True) for lg in todo}
+    with _update(real) as led:
+        try:
+            rc, still = _git(real, "rev-parse", "--verify", "--quiet", ref, ok=(0, 1, 128))
+        except LedgerError:
+            rc, still = 1, ""
+        if rc != 0 or still.strip() != local:
+            return None          # the branch moved meanwhile: the next pass decides
+        for lg in led["landings"]:
+            if (lg.get("branch") != branch or lg.get("on_remote")
+                    or lg.get("state") == "shipped"):
+                continue
+            if lg.get("id") in back:
+                lg["left_branch"] = False
+                lg.pop("left_checked", None)
+                lg.pop("reached", None)
+                lg.setdefault("history", []).append(
+                    {"at": _now(), "state": lg.get("state"), "why": "back on the branch"})
+                continue
+            if lg.get("id") not in decided or json.dumps(lg.get("hold"), sort_keys=True) != seen[lg["id"]]:
+                continue
+            why = decided[lg["id"]]
+            was_left = bool(lg.get("left_branch"))
+            lg["left_checked"] = origin
+            if why is not None:
+                lg["left_branch"] = False
+            if why is not None and _owner_held(lg):
+                # an owner's hold stays the owner's to release (as on origin, _reached_origin);
+                # once released, the next pass closes it
+                if lg.get("reached") != why:
+                    lg["reached"] = why
+                    lg.setdefault("history", []).append(
+                        {"at": _now(), "state": "held",
+                         "why": f"{why}; its owner's hold stays until the owner releases it"})
+                continue
+            if why is not None:
+                hold = lg.get("hold") or {}
+                if hold:
+                    why += f": the {hold.get('by')} hold is moot once origin holds its change"
+                lg["hold"] = None
+                lg.pop("reached", None)
+                _set(lg, "shipped", why)
+                continue
+            lg.pop("reached", None)
+            if not was_left:
+                lg.setdefault("history", []).append(
+                    {"at": _now(), "state": lg.get("state"),
+                     "why": f"{_LEFT} and its change is not on origin: its work may be lost"})
+            lg["left_branch"] = True
     return led
 
 

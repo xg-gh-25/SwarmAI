@@ -5,7 +5,7 @@
  *  - needsQuestion: asked only for an unanswered repository whose grant is off and that has
  *    a push remote; never once answered, never when auto, never without a known remote.
  *  - shipChip: every ledger state of the run's own landing gives its one label (held with
- *    its reason, red/infra, pushed with CI waiting or not, landed); shipped only once a SHIP
+ *    its reason, red/infra, pushed with CI waiting or not, landed, left the branch); shipped only once a SHIP
  *    pass after the landing saw nothing of it left; nothing for a run with no landing in a
  *    ledger it can be matched to, or one that did not land.
  */
@@ -69,6 +69,24 @@ describe('shipChip', () => {
       .toBe('ci_running');
     expect(shipChip({ ...base, ci: ci(repo({ landings: [landing({ state: 'pushed' })] })) }))
       .toEqual({ kind: 'pushed', repo: '/u/code/SwarmAI', sha: 'bbbbbbbbbbbb' });
+  });
+
+  it('left_branch: the owner\'s landing left the branch with its change not on origin, never landed', () => {
+    expect(shipChip({ ...base, ci: ci(repo({ landings: [landing({ state: 'held', left_branch: true })] })) }))
+      .toEqual({ kind: 'left_branch', repo: '/u/code/SwarmAI' });
+    expect(shipChip({ ...base, ci: ci(repo({ landings: [landing({ left_branch: false })] })) })?.kind).toBe('landed');
+  });
+
+  it('left_branch rows count as unshipped: a fully listed set is complete, a cut one is not', () => {
+    const at = Date.parse(base.landedAt) / 1000;
+    const after = status({ ship: 'auto', last_pass: { at: at + 60, outcome: 'pushed', pushed: 'p', why: null } });
+    const other = { kind: 'session', id: 's', session: 's' };
+    const listed = repo({ counts: { shipped: 2, landed: 1, left_branch: 1 }, landings: [
+      landing({ id: 'l_a', owner: other }), landing({ id: 'l_b', owner: other, left_branch: true })] });
+    expect(shipChip({ ...base, ci: ci(listed), statuses: { '/u/code/SwarmAI': after } })?.kind).toBe('shipped');
+    const cut = repo({ counts: { landed: 1, left_branch: 2 }, landings: [
+      landing({ id: 'l_a', owner: other }), landing({ id: 'l_b', owner: other, left_branch: true })] });
+    expect(shipChip({ ...base, ci: ci(cut), statuses: { '/u/code/SwarmAI': after } })?.kind).toBe('landed');
   });
 
   it('landed while the ledger holds it unpushed', () => {

@@ -1519,7 +1519,8 @@ def test_scan_logs_no_cached_result_names_are_pruned(repo):
 def test_status_lists_only_landings_the_branch_still_holds(repo):
     """A landing whose commits left the branch (its history was rewritten: reset, rebase)
     is in the reflog, so the ledger keeps it, but it is no longer the branch's work: status
-    does not count it as waiting to ship, so the person is never shown ghost landings."""
+    never shows it as waiting to ship; with its change not on origin it is shown apart, as
+    left the branch (ship_ledger.unshipped), so lost work stays visible."""
     gone = _land(repo, "gone")
     _g(repo, "reset", "-q", "--hard", "HEAD~1")         # rewrites the branch below the landing
     kept = _land(repo, "kept")
@@ -1527,7 +1528,8 @@ def test_status_lists_only_landings_the_branch_still_holds(repo):
     news = {lg["new"] for lg in ship_ledger.load(repo)["landings"]}
     assert gone in news and kept in news                # the ledger keeps both
     rows = ship_engine.status(repo)["unshipped"]
-    assert [r["new"] for r in rows] == [kept]
+    assert [r["new"] for r in rows if not r["left_branch"]] == [kept]
+    assert [r["new"] for r in rows if r["left_branch"]] == [gone]
 
 
 

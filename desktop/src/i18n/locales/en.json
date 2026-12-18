@@ -6136,6 +6136,8 @@
     "lastPass": "{{outcome}} {{ago}}",
     "notPushed_one": "{{count}} landing not pushed yet",
     "notPushed_other": "{{count}} landings not pushed yet",
+    "leftBranch_one": "{{count}} landing left the branch and is not on origin: its work may be lost",
+    "leftBranch_other": "{{count}} landings left the branch and are not on origin: their work may be lost",
     "agoNow": "just now",
     "agoMin": "{{n}}m ago",
     "agoHour": "{{n}}h ago",
@@ -6171,7 +6173,8 @@
       "pushed": "Pushed {{sha}}",
       "ci_running": "CI running",
       "shipped": "CI green, shipped",
-      "ci_red": "CI red (owner is on it)"
+      "ci_red": "CI red (owner is on it)",
+      "left_branch": "Left the branch, not on origin"
     },
     "onState": "Ships automatically, after its checks",
     "fromToolkit": "sent as a code review (your internal toolkit)",

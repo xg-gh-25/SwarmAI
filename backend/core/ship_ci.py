@@ -1058,13 +1058,17 @@ def _landing_row(lg: dict) -> dict:
     return {"id": lg.get("id"), "state": lg.get("state"),
             "owner": {"kind": owner.get("kind"), "id": owner.get("id"), "session": owner.get("session")},
             "commits": len(lg.get("shas") or ()), "first": shas[0][:12], "last": shas[-1][:12],
-            "on_remote": bool(lg.get("on_remote")), "counts": lg.get("counts") or {}}
+            "on_remote": bool(lg.get("on_remote")), "counts": lg.get("counts") or {},
+            "left_branch": bool(lg.get("left_branch"))}
 
 
 def status(repo: Optional[str] = None, *, session: Optional[str], person: bool) -> dict:
-    """Each bound repo's ledger (its landings that are not shipped yet, newest first, and
-    a count per state), its open reds with their range, owners, steward, saved logs and
-    what the caller and each owner may still do, and the pushed shas waiting on CI."""
+    """Each bound repo's ledger (its landings that are not shipped yet, newest first, as
+    ``ship_ledger.unshipped`` says, each with ``left_branch``; ``counts``: those per state,
+    except the ones that left the branch with their change not on origin, counted as
+    ``left_branch`` only, plus ``shipped``), its open reds with their range, owners,
+    steward, saved logs and what the caller and each owner may still do, and the pushed
+    shas waiting on CI."""
     from core.app_session_id import session_key as _sk
     live = live_sessions() or {}
     now = _now()
@@ -1074,9 +1078,14 @@ def status(repo: Optional[str] = None, *, session: Optional[str], person: bool) 
             continue
         led = ship_ledger.load(path)
         mine = [lg for lg in led.get("landings") or () if lg.get("branch") == branch]
+        open_ = ship_ledger.unshipped(path, branch, mine)
         counts: dict[str, int] = {}
-        for lg in mine:
-            counts[lg.get("state") or "?"] = counts.get(lg.get("state") or "?", 0) + 1
+        for lg in open_:
+            word = "left_branch" if lg["left_branch"] else (lg.get("state") or "?")
+            counts[word] = counts.get(word, 0) + 1
+        shipped = sum(1 for lg in mine if lg.get("state") == "shipped")
+        if shipped:
+            counts["shipped"] = shipped
         by_id = {lg.get("id"): lg for lg in mine}
         reds = []
         for sha, red in rec["reds"].items():
@@ -1119,8 +1128,7 @@ def status(repo: Optional[str] = None, *, session: Optional[str], person: bool) 
                    for s, p in rec["pending"].items() if p.get("branch") == branch]
         repos.append({"repo": str(path), "branch": branch, "key": rec["key"],
                       "remote": ship_ledger._remote_tip(path, branch), "counts": counts,
-                      "landings": [_landing_row(lg) for lg in reversed(mine)
-                                   if lg.get("state") != "shipped"][:30],
+                      "landings": [_landing_row(lg) for lg in reversed(open_)][:30],
                       "reds": reds, "pending": pending})
     return {"ok": True, "repos": repos,
             "limits": {"reruns_per_red": MAX_RERUNS_PER_RED, "fix_rounds_per_landing": MAX_FIX_ROUNDS}}

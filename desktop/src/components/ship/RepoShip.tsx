@@ -113,7 +113,10 @@ export function RepoShip({ path, now = Date.now() }: { path: string; now?: numbe
   }
 
   const pass = status.last_pass;
-  const waiting = status.unshipped.length;
+  // a landing whose commits left the branch (its change not on origin) never ships: counted
+  // apart, never as waiting to be pushed
+  const left = status.unshipped.filter((u) => u.left_branch).length;
+  const waiting = status.unshipped.length - left;
   const ago = pass ? agoParts(pass.at, now) : null;
   const toolkit = status.grant_source === 'toolkit';
   const stateText = !auto ? t('ship.offState')
@@ -121,7 +124,8 @@ export function RepoShip({ path, now = Date.now() }: { path: string; now?: numbe
         ago: t(ago.key, { n: ago.n }),
         outcome: t(`ship.outcome.${pass.outcome ?? 'none'}`, { defaultValue: pass.outcome ?? '' }),
       }) : t('ship.noPassYet'),
-    waiting > 0 ? t('ship.notPushed', { count: waiting }) : null].filter(Boolean).join(' · ');
+    waiting > 0 ? t('ship.notPushed', { count: waiting }) : null,
+    left > 0 ? t('ship.leftBranch', { count: left }) : null].filter(Boolean).join(' · ');
   const scanners = status.scanners;
   const delivery = status.delivery;
   return (

@@ -1,7 +1,7 @@
 ---
 title: Ship ledger (ship loop part A): interface and JSON schema
 created: 2026-12-01
-updated: 2026-12-02
+updated: 2026-12-18
 status: as built in backend/core/ship_ledger.py
 tags: [ship-loop, ship-ledger, contract]
 ---
@@ -58,7 +58,8 @@ Notes on the fields:
 | Signature | Returns / effect |
 |---|---|
 | `read_landings(repo: str\|Path, branch: str) -> list[Landing]` | Every landing the reflog still holds, oldest first: `{id, branch, onto, new, shas, owner, at, reflog}`. Reads only; touches no ledger. |
-| `refresh(repo, branch) -> Ledger` | Merges new landings: only entries after the cursor are resolved, and progress is written every `CHUNK` (200) landings and also when an entry fails (the error is raised, and the next pass resumes there). Marks `on_remote`, and moves `landed` to `pushed`, when `refs/remotes/origin/<branch>` contains `new`. Runs no fetch and no network command. |
+| `refresh(repo, branch) -> Ledger` | Merges new landings: only entries after the cursor are resolved, and progress is written every `CHUNK` (200) landings and also when an entry fails (the error is raised, and the next pass resumes there). Marks `on_remote`, and moves `landed` to `pushed`, when `refs/remotes/origin/<branch>` contains `new`. Then decides, once per origin tip, each landing whose commits left the local branch: `shipped` when its change reached origin (every commit's `git patch-id --stable` among origin's commits since a day before it landed, or merging its change into origin's tip leaves origin's tree unchanged), an engine's hold on it dropped (one its owner holds keeps its hold, with `reached`, and is closed once released); otherwise `left_branch: true` with `left_checked` (the tip decided against), its state unchanged, decided again against each new origin tip for `LEFT_RECHECK_S` (14 days) after it landed, at most `LEFT_MAX_PER_PASS` (50) a pass, never-decided ones first, then newest first. Nothing is written when the local branch moved during the decision. Runs no fetch and no network command, and writes no ref, index or working tree. |
+| `unshipped(repo, branch, landings) -> list[Landing]` | What is still unshipped of `branch`, the predicate of the status readers (ship_ci and ship_engine `status`, and through them the desktop): the landings not `shipped` and not `reached` off the branch, in order, each a copy with `left_branch` (True when neither origin nor the local branch holds it: its work may be lost; it is never pushed, woken about or asked of the person, only shown). The wake reads its own fix landing through it; the readers that act only on the branch's own work (Needs You, scan facts, the held landings a wake names) use `on_branch`, the same branch test. A rev-parse and a rev-list. |
 | `load(repo) -> Ledger` | The ledger as it was written. A missing or unreadable file reads as empty. A newer schema raises `LedgerError`. |
 | `ledger_path(repo) -> Path`; `repo_key(repo) -> str`; `state_dir() -> Path` | Gives `<app data>/state/ship/<repo-key>.json`. The key is `<host>-<owner>-<name>-<8 hex>` from the origin URL, normalized as `task_repos` does it, or `local-<dir>-<8 hex of the real path>`. |
 | `record_push(repo, sha, at, branch=None) -> Ledger` | Appends `{sha, at}` to `pushes`. Every landing that `sha` contains (only that branch's landings when `branch` is given) gets the push, `on_remote`, and `landed`→`pushed`. |
@@ -114,7 +115,10 @@ The constants are `STATES = ("landed", "pushed", "shipped", "red", "infra", "hel
       "counts": {"fix": 0, "rerun": 0},
       "hold": {"why": "...", "at": 1796108047, "from": "landed", "by": "owner | scan (ship_change: an older daemon's, released on the next pass)", "session": "<12 hex> or null"},
       "fix_for": ["<40 hex: a red this landing fixes>"],
-      "history": [{"at": 1796108047, "state": "held", "why": "..."}]
+      "history": [{"at": 1796108047, "state": "held", "why": "..."}],
+      "left_branch": false,
+      "left_checked": "<origin tip it was decided against, or null>",
+      "reached": "<why: an owner-held landing off the branch whose change origin holds>"
     }
   ],
   "pushes": [{"sha": "<40 hex>", "at": "<as given>"}],
@@ -140,5 +144,9 @@ Field notes:
 - **`id`.** Computed as `l_` + 16 hex of `sha256(branch, onto, new, at, reflog message)`. It
   is stable across refreshes.
 - **`hold`.** `null` when the landing is not held.
+- **`left_branch`, `left_checked`, `reached`.** Written by `refresh` only for a landing
+  whose commits left the branch; absent on every other landing and in a file an older daemon wrote, which
+  reads as before (no schema change). A reader takes `left_branch` from `unshipped`, which
+  computes it from the branch, not from the stored field.
 - **Untrusted text.** `reflog`, `why` and `ci[*].runs` hold commit and CI text. Parts C and D
   give them to an agent only as fenced data.

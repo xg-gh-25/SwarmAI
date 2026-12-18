@@ -60,6 +60,9 @@ export interface UnshippedLanding {
   /** the branch's sha after this landing */
   new: string | null;
   commits: number;
+  /** its commits left the branch and its change is not on origin: its work may be lost; it
+   *  never ships and is not waiting to (absent on an older daemon) */
+  left_branch?: boolean;
 }
 
 /** How SHIP delivers the repository's landings (backend core/ship_policy.delivery):
@@ -100,6 +103,8 @@ export interface CiLanding {
   first: string;
   last: string;
   on_remote: boolean;
+  /** as UnshippedLanding.left_branch */
+  left_branch?: boolean;
 }
 
 export interface CiRepo {
@@ -111,7 +116,8 @@ export interface CiRepo {
   remote: string | null;
   /** the landings not shipped yet, newest first (at most 30) */
   landings: CiLanding[];
-  /** how many of the branch's landings are in each state, shipped ones included */
+  /** how many of the branch's landings are in each state, shipped ones included; one that
+   *  left the branch with its change not on origin is counted under ``left_branch`` only */
   counts?: Record<string, number>;
   /** the pushed shas whose CI has not concluded */
   pending: { sha: string }[];

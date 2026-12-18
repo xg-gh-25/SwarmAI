@@ -7,7 +7,8 @@
  *  - an unanswered binding with a push remote asks the question and links to Human
  *    settings to decide it; nothing is written, and no switch or button writes anything;
  *  - the grant as text, with the internal toolkit's default said as such; the state line
- *    (last pass, landings not pushed yet); the CI reader (empty = GitHub Actions); the link
+ *    (last pass, landings not pushed yet, those that left the branch counted apart); the
+ *    CI reader (empty = GitHub Actions); the link
  *    "Change in Human settings" opens that tab;
  *  - a stored delivery setting that cannot be used shows its why; scanners.ok = false says
  *    SHIP holds every push;
@@ -92,6 +93,15 @@ describe('RepoShip', () => {
     expect(screen.getByTestId('ship-ci').textContent).toBe('CI: GitHub Actions');
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('landings that left the branch are counted apart, never as not pushed yet', async () => {
+    status.mockResolvedValue(st({ ship: 'auto', last_pass: { at: NOW / 1000 - 300, outcome: 'pushed', pushed: 'abc', why: null },
+      unshipped: [{ id: 'l_1', owner: null, state: 'landed', hold: null, at: 1, new: 'b', commits: 1 },
+        { id: 'l_2', owner: null, state: 'held', hold: { why: 'scan', by: 'scan' }, at: 2, new: 'c', commits: 1, left_branch: true }] }));
+    render(<RepoShip path={REPO} now={NOW} />);
+    expect((await screen.findByTestId('ship-state')).textContent)
+      .toBe('Pushed 5m ago · 1 landing not pushed yet · 1 landing left the branch and is not on origin: its work may be lost');
   });
 
   it('the internal toolkit\'s default is said as such', async () => {
