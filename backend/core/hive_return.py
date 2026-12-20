@@ -1379,6 +1379,17 @@ def file_versions(dispatch_id: str, url: str, path: str) -> dict[str, Any]:
             "binary": binary, "too_large": too_large}
 
 
+#: a plan's work-package label at the start of a dispatch title ("W1 · "), core/dispatch_plan
+_PLAN_LABEL = re.compile(r"^W\d+ · ")
+
+
+def _has_subject(summary: str) -> bool:
+    """Whether *summary* opens with a subject line: one line of at most 72 characters, then a
+    blank line and a body."""
+    head, sep, body = summary.partition("\n\n")
+    return bool(sep) and bool(body.strip()) and "\n" not in head and 0 < len(head.strip()) <= 72
+
+
 def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: list,
                     protected: list, summary: Optional[str], mapped: Optional[dict] = None,
                     reviewed: Optional[list] = None, attribution: bool = True) -> str:
@@ -1392,9 +1403,19 @@ def landing_message(title: str, hive: Any, dispatch_id: str, ref: str, files: li
     person-only files the dispatching session named as reviewed (``reviewed_refusal``).
     *attribution* False (the repository's Brain says ``attribution: none``,
     ``repo_attribution.attribution_off``): the title, the summary and the Files list only,
-    with no ``hive:`` prefix and no sentence naming the Hive, the dispatch or its ref; the
-    return state and the run's land entry still record the rest."""
-    msg = f"hive: {title}" if attribution else title
+    with no ``hive:`` prefix, no plan label (``W1 · ``) and no sentence naming the Hive, the
+    dispatch or its ref; a summary that opens with a subject line (``_has_subject``) gives
+    the commit that subject in place of the title. The return state and the run's land
+    entry still record the rest."""
+    if attribution:
+        msg = f"hive: {title}"
+    else:
+        # The repository's own history: a plan's work-package label ("W1 · ") is the
+        # dispatch's, and a summary that opens with a subject line and goes on to a body
+        # gives the commit that subject in its reviewer's words, not the dispatch's title.
+        msg = _PLAN_LABEL.sub("", title, count=1)
+        if summary and _has_subject(summary):
+            msg, summary = summary.split("\n", 1)[0], summary.split("\n", 1)[1].lstrip("\n")
     if summary:
         msg += "\n\n" + summary
     rows = [f"  {f.get('path')} (+{f.get('added', 0)} -{f.get('deleted', 0)})"

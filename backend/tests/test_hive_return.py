@@ -1242,6 +1242,28 @@ def test_landing_message_without_attribution_names_no_hive():
     assert full.startswith("hive: fix the signer") and f"dispatch {DID}" in full
 
 
+def test_without_attribution_the_subject_is_the_reviewers_and_no_plan_label():
+    from core import hive_return
+    files = [{"path": "src/a.py", "added": 1, "deleted": 1}]
+    summary = "Sign every release\n\nThe signer skipped a tag pushed after the build."
+    msg = hive_return.landing_message("W1 · 签名修复", "explorer", DID, f"refs/hive/{DID}/k", files,
+                                      [], summary, attribution=False)
+    assert msg == ("Sign every release\n\nThe signer skipped a tag pushed after the build."
+                   "\n\nFiles:\n  src/a.py (+1 -1)")
+    # a summary with no subject line keeps the title, the plan label gone
+    msg = hive_return.landing_message("W12 · fix the signer", "explorer", DID, f"refs/hive/{DID}/k",
+                                      files, [], "Fix the signer.", attribution=False)
+    assert msg.startswith("fix the signer\n\nFix the signer.")
+    # a first line too long for a subject is not taken as one
+    long = "x" * 73 + "\n\nbody"
+    msg = hive_return.landing_message("W1 · t", "explorer", DID, f"refs/hive/{DID}/k", files, [], long,
+                                      attribution=False)
+    assert msg.startswith("t\n\n" + "x" * 73)
+    # every other repository keeps the dispatch's title
+    full = hive_return.landing_message("W1 · t", "explorer", DID, f"refs/hive/{DID}/k", files, [], summary)
+    assert full.startswith("hive: W1 · t\n\nSign every release")
+
+
 def test_the_landed_commit_carries_no_hive_attribution_when_its_brain_turned_it_off(world, monkeypatch):
     from core import hive_return
     _attribution_off(world)
