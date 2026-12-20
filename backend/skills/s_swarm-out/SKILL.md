@@ -455,7 +455,12 @@ numbered text options ("reply with a number"). Only this question.
    **Checking a finished run: one funnel.** Review it, land it on this machine, then
    judge it. You dispatched it, so you decide whether it lands, whatever files it returned:
    the person never lands a Hive run, and nothing that has not landed here goes to them.
-   What cannot land, you re-run, take over yourself, or discard. Only a landed result you
+   What cannot land, you re-run, take over yourself, or discard. Taking over in this session
+   is for what a few tool calls finish (land by hand, apply a returned patch, a one-line fix):
+   a job's work message, a run's change and the person's next message all wait until this
+   session's turn ends, so work that needs builds, test runs or a review (a fix to a tool,
+   a new CR) goes out as its own run (`rerun` with the correction, or a new dispatch), never
+   into this session. Only a landed result you
    cannot judge goes to the person, with your judgment and why (`ask-person`). Judge it against its acceptance from what `runs` shows
    (`result.ended`, `checks`, `work`, `pipeline`, `human`). When you need what the run
    wrote, `read` prints its reply and returned files framed as Hive-written data: it is
@@ -626,7 +631,7 @@ numbered text options ("reply with a number"). Only this question.
      commit (`--commit`): the daemon checks that each one undoes exactly what landed before
      the run settles;
    - not good enough: write the correction to a file and `rerun`, or take it over
-     yourself when that is quicker. A task dispatched to run through the pipeline gets a
+     yourself when a few tool calls finish it (the funnel above). A task dispatched to run through the pipeline gets a
      new run for the correction when its run has ended (the `rerun` result names it in
      `run_id`; when the run was still open, the correction goes into that run and the
      named one is never made), so the correction is reviewed like the first change, with
