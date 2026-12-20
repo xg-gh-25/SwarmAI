@@ -2,7 +2,7 @@
 title: "Hive tasks: the toolchain a repository's checks need"
 date: 2026-11-02
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-20
 project: SwarmAI
 status: r3, implemented
 ---
@@ -19,7 +19,7 @@ needs.
 A task on a Hive runs its Project Agent's setup lines and checks (`scripts/task_checks`).
 Those lines are CI `run:` blocks copied verbatim, and they assume the tools the CI job's
 `uses:` steps installed (`setup-python`, `setup-node`, `setup-bun`, `rust-toolchain`).
-A Hive has only `python3.12`, Node 20, npm, git, gcc and make (`backend/hive/user_data.py:26`).
+A Hive has only `python3.12`, Node 22, npm, git, gcc and make (`backend/hive/user_data.py`, step 1).
 So `pip install uv` fails (`pip: command not found`), `bun …` fails, `cargo check` fails.
 Observed on the demo Hive in E2E round 3; read from the SwarmAI, gbrain and AIDLC
 Brains on 2026-11-02.

@@ -86,3 +86,28 @@ def test_provision_and_update_run_it():
     assert "-O '*/hive/ensure-node.sh' > \"$ensure_node\"" in provisioner
     assert '&& [ -s "$ensure_node" ] && bash "$ensure_node"; }}' in provisioner   # f-string braces
     assert "bash /opt/swarmai/hive/ensure-node.sh" not in provisioner
+
+
+def test_every_hive_image_installs_node_22():
+    """Node 20 is past its end of life (2026-04-30): the EC2 first boot (the full and the
+    prebaked render strip the same line), the Elastic image, the Amazon Linux smoke and the
+    SSH machine image all install nodejs22, and none installs nodejs20."""
+    from hive import user_data
+    from hive.ssh_image import DOCKERFILE
+
+    rendered = user_data.render_user_data("bucket", "1.2.3", "host", "$2b$14$" + "a" * 53, "us-east-1")
+    dnf = [ln for ln in rendered.splitlines() if ln.startswith("dnf install -y python3.12")]
+    assert len(dnf) == 1, dnf
+    docker = (ROOT / "hive" / "agentcore" / "Dockerfile").read_text()
+    smoke = re.search(r'^BASE_PACKAGES="([^"]*)"',
+                      (ROOT / "hive" / "smoke_al2023.sh").read_text(), re.M).group(1)
+    installs = {
+        "user_data": dnf[0],
+        "user_data prebaked segment": user_data._DNF_SEGMENT.splitlines()[-1],
+        "agentcore": docker.split("RUN dnf install", 1)[1].split("&&", 1)[0],
+        "smoke_al2023": smoke,
+        "ssh_image": DOCKERFILE.split("RUN dnf install", 1)[1].split("&&", 1)[0],
+    }
+    for where, line in installs.items():
+        words = line.replace("\\", " ").split()
+        assert "nodejs22" in words and "nodejs20" not in words, (where, line)

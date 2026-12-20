@@ -2,7 +2,7 @@
 title: Swarm Out 多执行面：派发层、AgentCore 弹性 Hive、工具层
 date: 2026-11-20
 created: 2026-11-20
-updated: 2026-12-03
+updated: 2026-12-20
 project: SwarmAI
 status: 评审完成，D1–D9 全部已定（XG 2026-11-20）；AgentCore spike 已做完（2026-11-20，结果在 §6.1）。下一步按 §12 第 1–3 步落地
 related: docs/design/2026-10-30-dispatch-center.md（派单中心）；Projects/SwarmAI/2-understanding/knowledge/designs/2026-10-27-swarm-out-hive-hld.md（Swarm Out v0）；Knowledge/Designs/2026-10-08-swarm-hive-mind-TECH-DESIGN.md（D1 载体、D2 记录先落共享层）；docs/design/2026-10-29-hive-run-record-and-worker-role.md（run record）；图：Knowledge/Designs/2026-11-20-agentcore-carrier-e2e.html
@@ -359,7 +359,7 @@ worker 角色）。Host 调的还是同一套 Hive HTTP API，只是经 session 
 
 ### 6.3 容器和开 run
 
-- **镜像**：Amazon Linux 2023 ARM64 + `python3.12`、`nodejs20`、`git`（同 `backend/hive/user_data.py:36`）+ Hive 发布包，
+- **镜像**：Amazon Linux 2023 ARM64 + `python3.12`、`nodejs22`、`git`（同 `backend/hive/user_data.py` 第 1 步）+ Hive 发布包，
   解到 `/opt/swarmai`（种子路径写死在 `backend/core/swarm_workspace_manager.py:1248`）。不要 Caddy。
 - **两个进程**：supervisor 监听 8080（`/ping`、`/invocations`），快照前就在跑，自己不建 AWS client；SwarmAI 后端监听 8081，
   start 之后才由 supervisor 启动，这样它和 Claude CLI 拿到带 session key 的凭据。数据目录在本地盘。

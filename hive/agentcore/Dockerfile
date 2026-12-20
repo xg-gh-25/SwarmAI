@@ -16,7 +16,7 @@ FROM public.ecr.aws/amazonlinux/amazonlinux:2023
 # Step 1 of user_data.py, plus what the image lacks that an EC2 AMI has (sudo and acl:
 # Feature Map replay starts its processes as the replay user with sudo, and gives that user
 # its sandbox folder with setfacl; hive/replay-host.sh below).
-RUN dnf install -y python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc make \
+RUN dnf install -y python3.12 python3.12-pip python3.12-devel nodejs22 npm git gcc make \
         tar gzip shadow-utils procps-ng util-linux sudo acl \
     && dnf clean all && rm -rf /var/cache/dnf
 

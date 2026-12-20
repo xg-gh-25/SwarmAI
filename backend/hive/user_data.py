@@ -34,7 +34,7 @@ SWARM_USER="swarm"
 
 # ── 1. System packages ──
 echo "[1/9] Installing system packages..."
-dnf install -y python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc make 2>&1 | tail -5
+dnf install -y python3.12 python3.12-pip python3.12-devel nodejs22 npm git gcc make 2>&1 | tail -5
 
 # ── 2. Create swarm user ──
 echo "[2/9] Creating swarm user..."
@@ -1216,13 +1216,15 @@ REPLAY_HOST_BIN="${REPLAY_HOST_BIN:-@BIN@}"
 # (render raises) instead of silently rendering a script that still runs dnf/pip.
 #
 # ⚠️ The prebaked AMI MUST pre-install: python3.12 + a fully-populated
-# /opt/swarmai/backend/.venv (all pyproject deps) + gcc/make/python3.12-devel.
+# /opt/swarmai/backend/.venv (all pyproject deps) + gcc/make/python3.12-devel + nodejs22
+# (with its nodejs22-npm: node-22, npm-22). ensure-node.sh only links the newest Node the
+# AMI has, so an AMI baked with nodejs20 still boots Hives on Node 20: rebake it.
 # gcc/make are required NOT for first boot but because update() (provisioner.py)
 # re-installs the backend's locked set (install_backend) on tarball updates, and a
 # package without a wheel for this machine compiles its C extensions.
 _DNF_SEGMENT = """# ── 1. System packages ──
 echo "[1/9] Installing system packages..."
-dnf install -y python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc make 2>&1 | tail -5"""
+dnf install -y python3.12 python3.12-pip python3.12-devel nodejs22 npm git gcc make 2>&1 | tail -5"""
 
 _DNF_SEGMENT_PREBAKED = """# ── 1. System packages ── (SKIPPED — pre-baked AMI already has them)
 echo "[1/9] System packages pre-installed in AMI — skipping dnf." """

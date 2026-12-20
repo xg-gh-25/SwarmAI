@@ -382,7 +382,7 @@ def test_image_exposes_both_ports_and_the_backend_binds_all_interfaces(sup):
     lines = [ln.strip() for ln in text.splitlines()]
     assert "EXPOSE 8080 8081" in lines
     assert any(ln.startswith("FROM public.ecr.aws/amazonlinux/amazonlinux:2023") for ln in lines)
-    for pkg in ("python3.12", "nodejs20", "git", "tar", "gzip", "shadow-utils", "procps-ng", "util-linux"):
+    for pkg in ("python3.12", "nodejs22", "git", "tar", "gzip", "shadow-utils", "procps-ng", "util-linux"):
         assert f" {pkg} " in text or f" {pkg}\n" in text, pkg
     assert "--strip-components=1 -C /opt/swarmai" in text and "ensure-node.sh" in text
     assert "hive/install-backend.sh install /opt/swarmai/backend" in text and "USER swarm" in lines

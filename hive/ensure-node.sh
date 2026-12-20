@@ -3,8 +3,8 @@
 # older than the frontend needs (design docs/design/2026-10-31-swarm-out-single-loop-fixes.md
 # §2.7: a Hive on Node 18 could not start vitest, so a run's frontend tests never ran).
 #
-# Amazon Linux 2023 installs a versioned Node as node-<major> (nodejs20: node-20, npm-20,
-# npx-20) next to the default one; the plain `npm` package brings its own older Node as
+# Amazon Linux 2023 installs a versioned Node as node-<major> (nodejs22: node-22, npm-22,
+# npx-22) next to the default one; the plain `npm` package brings its own older Node as
 # `node`. The newest one found is linked into /usr/local/bin, which comes before /usr/bin
 # on the PATH of the service, of `sudo -u swarm` and of a login shell.
 #
@@ -39,7 +39,7 @@ if [ -z "$best" ]; then
     exit 1
 fi
 
-suffix="${best##*/node}"            # "-20" for node-20, "" for node
+suffix="${best##*/node}"            # "-22" for node-22, "" for node
 mkdir -p "$bin_dir"
 ln -sf "$best" "$bin_dir/node"
 for tool in npm npx; do

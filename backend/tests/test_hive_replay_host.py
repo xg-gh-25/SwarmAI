@@ -530,7 +530,7 @@ def test_the_amazon_linux_smoke_installs_no_browser_library_itself():
     """Step 1 installs a Hive's first-boot packages and the container's gaps, none of
     replay-host.sh's set: a library that list lacks is then missing in the smoke too."""
     base = re.search(r'^BASE_PACKAGES="([^"]*)"', AL2023.read_text(), re.M).group(1).split()
-    assert {"python3.12", "nodejs20", "sudo", "acl", "tar", "shadow-utils", "util-linux"} <= set(base)
+    assert {"python3.12", "nodejs22", "sudo", "acl", "tar", "shadow-utils", "util-linux"} <= set(base)
     assert not set(base) & set(_sh("packages").stdout.split())
 
 

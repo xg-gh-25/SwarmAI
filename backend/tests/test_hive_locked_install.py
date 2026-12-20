@@ -139,7 +139,7 @@ def test_only_install_backend_installs_packages_in_hive():
                  "RUN python3.12 -m pip install x", "uv sync --locked", "npm ci --quiet",
                  "uv tool install ruff", "uv add x", "pipx install x", "pnpm install", "yarn add x"):
         assert _PACKAGE_INSTALL.search(line), line
-    assert not _PACKAGE_INSTALL.search("dnf install -y python3.12-pip nodejs20 npm git")
+    assert not _PACKAGE_INSTALL.search("dnf install -y python3.12-pip nodejs22 npm git")
 
 
 def test_the_deprecated_install_scripts_are_gone():

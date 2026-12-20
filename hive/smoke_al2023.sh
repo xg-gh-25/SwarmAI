@@ -40,7 +40,7 @@ HIVE_USER="swarm"
 # util-linux, sudo and acl as in hive/agentcore/Dockerfile; findutils: replay-host.sh and the
 # smoke walk folders with find; which, hostname and iproute, as an AMI has them and the SSH
 # machine's image adds them). curl comes as the image's curl-minimal (the full curl conflicts).
-BASE_PACKAGES="python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc make tar gzip shadow-utils procps-ng util-linux sudo acl findutils which hostname iproute"
+BASE_PACKAGES="python3.12 python3.12-pip python3.12-devel nodejs22 npm git gcc make tar gzip shadow-utils procps-ng util-linux sudo acl findutils which hostname iproute"
 
 usage() { echo "usage: $0 [--inside] <archive>" >&2; exit 2; }
 step() { echo "[smoke-al2023] $*"; }

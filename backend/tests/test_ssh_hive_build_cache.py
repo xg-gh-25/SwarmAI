@@ -43,7 +43,7 @@ Last used:\t2 days ago
 Type:\t\tregular
 
 ID:\t\tdnf222
-Description:\tmount / from exec /bin/sh -c dnf install -y python3.12 python3.12-pip python3.12-devel nodejs20 npm git gcc make tar gzip shadow-utils procps-ng util-linux iproute findutils which hostname openssh-clients libxcrypt-compat && dnf clean all && rm -rf /var/cache/dnf
+Description:\tmount / from exec /bin/sh -c dnf install -y python3.12 python3.12-pip python3.12-devel nodejs22 npm git gcc make tar gzip shadow-utils procps-ng util-linux iproute findutils which hostname openssh-clients libxcrypt-compat && dnf clean all && rm -rf /var/cache/dnf
 Type:\t\tregular
 
 ID:\t\tcopy333
