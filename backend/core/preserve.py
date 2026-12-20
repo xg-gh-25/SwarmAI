@@ -435,7 +435,11 @@ def preserve_git_worktree(repo_dir: str, *, why: str = "",
             shutil.copyfile(index_path, tmp_w)
         else:
             _git(top, ["read-tree", "HEAD"], env={"GIT_INDEX_FILE": tmp_w}, deadline=dl)
-        _git(top, ["add", "-u", "--", ":/"], env={"GIT_INDEX_FILE": tmp_w}, deadline=dl)
+        # no pathspec: since git 2.0 `add -u` covers the whole work tree (and it runs at
+        # the top here); `-- ':/'` fails "did not match any file" on an empty index (a
+        # `clone --no-checkout`, `rm -r --cached .`), which would refuse a discard that
+        # loses nothing
+        _git(top, ["add", "-u"], env={"GIT_INDEX_FILE": tmp_w}, deadline=dl)
         work_tree = _out(_git(top, ["write-tree"], env={"GIT_INDEX_FILE": tmp_w}, deadline=dl))
         u_commit = ""
         if untracked:

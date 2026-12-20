@@ -9,7 +9,8 @@ store's limits. Invariants:
     untracked files) at refs/swarm-preserved/<id> without touching the index, the
     working tree or the shared stash list; a restore brings back every file after
     reset --hard + clean -fd and refuses to overwrite a file changed since, unless
-    --force (which saves the current state first);
+    --force (which saves the current state first); an empty index (a
+    `clone --no-checkout`, `rm -r --cached .`) is saved too, never a failure;
   - a stash save keeps every entry's commit; a restore stores the dropped ones back;
   - limits, a repository without a commit and a merge conflict raise PreserveError;
   - prune removes old entries and their git refs.
@@ -262,6 +263,35 @@ def test_git_restore_refuses_a_file_changed_since_unless_forced(repo):
 def test_git_save_of_a_clean_repo_makes_nothing(repo):
     assert preserve.preserve_git_worktree(str(repo)) is None
     assert _g(repo, "for-each-ref", preserve.REF_PREFIX) == ""
+
+
+def test_git_save_of_a_no_checkout_clone_does_not_raise(tmp_path, repo):
+    """`git clone --no-checkout` (what a review tool may make before its own
+    `reset --hard`) leaves an empty index and an empty work tree: the save must not fail on it, or
+    the discard is refused although nothing would be lost."""
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "--no-checkout", str(repo), str(clone)],
+                   check=True)
+    e = preserve.preserve_git_worktree(str(clone), why="t")
+    assert e is not None                       # differs from HEAD: every file is absent
+    assert _g(clone, "rev-parse", e.refs[0]).strip() == e.detail["commit"]
+    assert _g(clone, "ls-tree", "-r", "--name-only", e.detail["commit"]) == ""
+    assert _g(clone, "status", "--porcelain") == "D  gone.txt\nD  t.txt\n"   # untouched
+
+
+def test_git_save_of_an_emptied_index_keeps_the_files(tmp_path, repo):
+    """After `git rm -r --cached .` every file is untracked: the save (asked from a
+    subdirectory) still keeps them, edits included, from the whole work tree."""
+    (repo / "sub").mkdir()
+    (repo / "sub" / "a.txt").write_text("a\n")
+    _g(repo, "add", "sub")
+    _g(repo, "commit", "-qm", "sub")
+    _g(repo, "rm", "-q", "-r", "--cached", ".")
+    (repo / "t.txt").write_text("edited after rm --cached\n")
+    e = preserve.preserve_git_worktree(str(repo / "sub"))
+    assert e is not None and e.detail["untracked"] == 3
+    assert _g(repo, "show", f"{e.detail['commit']}^3:t.txt") == "edited after rm --cached\n"
+    assert _g(repo, "show", f"{e.detail['commit']}^3:sub/a.txt") == "a\n"
 
 
 def test_git_save_refusals(tmp_path, repo, monkeypatch):
