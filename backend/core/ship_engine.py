@@ -253,6 +253,7 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import re
 import shlex
 import shutil
@@ -312,12 +313,35 @@ def granted(repo: "str | Path", branch: Optional[str] = None) -> bool:
 
 def _env() -> dict:
     """The person's own environment for the local git SHIP runs in the checkout (a scan
-    tree's clone, a delivery's rebase worktree) and for their deliver and readback
-    commands, without what would point git elsewhere or inject config. Never for a fetch or
-    a push: those run with SwarmAI's own git (core/ship_git)."""
+    tree's clone, a delivery's rebase worktree), without what would point git elsewhere or
+    inject config, in the C locale so SHIP can parse git's output. Never for a fetch or a
+    push: those run with SwarmAI's own git (core/ship_git). The person's deliver and readback
+    commands get ``_command_env`` instead."""
     env = {k: v for k, v in os.environ.items()
            if k not in _DROP_ENV and not k.startswith("GIT_CONFIG")}
     env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    return env
+
+
+#: a locale whose character set is UTF-8 on each platform: macOS has no C.UTF-8
+_UTF8_LOCALE = "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8"
+_LOCALE_VARS = ("LC_ALL", "LC_CTYPE", "LANG")
+
+
+def _command_env() -> dict:
+    """``_env`` for the person's deliver and readback commands, with a UTF-8 locale instead of
+    C: the person's own when it is one, else ``_UTF8_LOCALE``. Those commands read commit
+    messages and descriptions in the locale's character set, so under C a non-ASCII one (a
+    Chinese commit subject) stopped a review tool before it sent anything. SHIP reads their
+    output as UTF-8 either way."""
+    env = _env()
+    for name in _LOCALE_VARS:
+        env.pop(name, None)
+        if name in os.environ:
+            env[name] = os.environ[name]
+    current = env.get("LC_ALL") or env.get("LC_CTYPE") or env.get("LANG") or ""
+    if not current.replace("-", "").lower().endswith("utf8"):
+        env["LC_ALL"] = env["LANG"] = _UTF8_LOCALE
     return env
 
 
@@ -1850,7 +1874,7 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict, url: s
         if unverified:
             return fail("deliver", unverified)
         # (c) deliver: the person's command, with the file and the range as its last words
-        env = _env()
+        env = _command_env()
         env.pop(REVIEWERS_ENV, None)
         reviewers = _reviewers(real)
         if reviewers:
@@ -1882,7 +1906,7 @@ def _deliver(real: Path, branch: str, origin: str, sha: str, deliv: dict, url: s
         unverified = _unverified_toolkit(deliv, readback[0])
         if unverified:
             return fail("readback", unverified, ref, True)
-        rb_env = _env()
+        rb_env = _command_env()
         rb_env.pop(REVIEWERS_ENV, None)
         refusal = _checkout_refusal(real, url)
         if refusal:

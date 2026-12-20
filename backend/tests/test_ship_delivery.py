@@ -63,6 +63,7 @@ desc, rng = sys.argv[-2], sys.argv[-1]
 data["delivers"].append({"desc": Path(desc).read_text(), "desc_path": desc, "range": rng,
                          "args": sys.argv[1:],
                          "previous": os.environ.get("SWARM_SHIP_REVIEW", None),
+                         "locale": {k: os.environ.get(k) for k in ("LC_ALL", "LC_CTYPE", "LANG")},
                          "cwd": os.getcwd()})
 state.write_text(json.dumps(data))
 print("delivering...")
@@ -365,6 +366,29 @@ def test_grant_auto_delivers_and_records(repo, fake):
     assert d2["range"] == f"{before}..{tip2}" and d2["previous"] is None
     assert _landing(repo, tip2)["delivered"]["review"] == "review-2"
     assert _worktrees(repo) == 1
+
+
+@pytest.mark.parametrize("daemon,want", [
+    ({"LC_ALL": "C"}, ship_engine._UTF8_LOCALE),         # the C locale SHIP's own git runs in
+    ({}, ship_engine._UTF8_LOCALE),                      # launchd gives no locale at all
+    ({"LANG": "zh_CN.UTF-8"}, "zh_CN.UTF-8"),            # the person's own UTF-8 one is kept
+])
+def test_the_deliver_command_runs_in_a_utf8_locale(repo, fake, monkeypatch, daemon, want):
+    # A review tool reads a non-ASCII commit message in the locale's character set: under C it
+    # stopped before sending anything ("\xE4 from ASCII-8BIT to UTF-8").
+    for name in ("LC_ALL", "LC_CTYPE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in daemon.items():
+        monkeypatch.setenv(name, value)
+    _command(repo, fake)
+    _land(repo, "zh", message="0.5.57：产线状态改成轨道\n\n每条线一行。")
+    f = _pass(repo)
+    assert f["outcome"] == "delivered", f
+    d = fake.state()["delivers"][0]
+    current = d["locale"]["LC_ALL"] or d["locale"]["LC_CTYPE"] or d["locale"]["LANG"]
+    assert current == want
+    assert d["desc"].startswith("0.5.57：产线状态改成轨道")
+    assert ship_engine._env()["LC_ALL"] == "C"           # SHIP's own git still parses in C
 
 
 def test_origin_moved_elsewhere_is_rebased_onto_without_touching_the_branch(repo, fake):
