@@ -6,7 +6,8 @@ Real git in temporary repositories, a fake build workspace provider
 work order (core/hive_workspace) and real bash. One question per test:
 
 1. Does the work order carry each repository's contract, and does ``ensure_task`` (and a
-   pipeline run on the order's clone) give the provider that contract, never a binding?
+   pipeline run or a session worktree on the order's clone) give the provider that contract
+   (none when it sent none), never a binding, also one of the same URL?
 2. Toolkit sync (core/toolkit_sync): does an SSH machine that reaches the private network
    get the whole toolkit (profiles with their delivery, runnable programs), and no other
    Hive anything; is a changed
@@ -159,6 +160,42 @@ def test_ensure_task_gives_the_provider_the_orders_contract_never_a_binding(hive
     assert got[0]["stdin"]["repos"] == [{"name": "lib", "worktree": str(_clone(hive)), "contract": CONTRACT}]
     # a pipeline run made on the order's clone gets the same contract (core/build_workspace)
     assert bw._run_contract(hive["ws"] / "Projects" / "Lib", _clone(hive)) == CONTRACT
+
+
+OTHER = {**CONTRACT, "version_set": "VS/hive-local-9"}
+
+
+def _hive_brain(world, contract=OTHER) -> Path:  # noqa: F811
+    """A Brain on the Hive itself whose binding names URLF (its checkout elsewhere)."""
+    d = world["ws"] / "Projects" / "Lib"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "bindings.yaml").write_text(yaml.safe_dump({"bindings": [{
+        "repo": "lib", "kind": "internal", "clone": URLF, "worktree": "/Users/someone/src/lib",
+        "delivery_contract": contract}]}), encoding="utf-8")
+    return d
+
+
+def _session_on_clone(world, monkeypatch, tmp_path) -> Path:  # noqa: F811
+    monkeypatch.setenv("SWARM_WORKSPACE", str(world["ws"]))
+    monkeypatch.setenv("SWARM_SESSION_WORKTREE_ROOT", str(tmp_path / "sessions"))
+    wt = tmp_path / "sessions" / "n1" / "lib"
+    wt.parent.mkdir(parents=True)
+    _g(_clone(world), "worktree", "add", "-q", "-b", "s-n1", str(wt))
+    return wt
+
+
+@pytest.mark.parametrize("sent", [CONTRACT, None])
+def test_an_order_clone_takes_the_orders_contract_never_a_hive_binding_by_url(
+        hive, monkeypatch, tmp_path, sent):
+    """A Hive Brain binding the order's URL is never read for the order's clone: a pipeline
+    run and a session worktree on it get what the order sent, none when it sent none."""
+    _order(hive, {"setup": [], "validations": []}, contract=sent)
+    d = _hive_brain(hive)
+    assert bw._run_contract(d, _clone(hive)) == sent
+    wt = _session_on_clone(hive, monkeypatch, tmp_path)
+    assert bw.ensure_session(wt).get("ok") is True
+    (call,) = calls(hive["ws_root"])
+    assert call["stdin"]["repos"][0].get("contract") == sent
 
 
 # ── 2 ────────────────────────────────────────────────────────────────────────

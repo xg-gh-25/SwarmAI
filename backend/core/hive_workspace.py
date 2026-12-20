@@ -972,22 +972,51 @@ def order_for_repo(workspace: Path, root: Any) -> Optional[str]:
     return rel[2]
 
 
-def contract_of_clone(workspace: Path, root: Any) -> Optional[dict[str, Any]]:
-    """The ``contract`` the work order sent for the repository whose clone is *root*
-    (``Hive/work/<work_id>/repos/<name>`` of *workspace*, by that name or by its real path,
-    ``wire_rel``; listed in the order under that name), else None: what a pipeline run created on that clone gives its build workspace
-    provider (core/build_workspace). Blocking (one read)."""
+def is_order_clone_place(root: Any) -> bool:
+    """Whether *root* sits where a work order's clone sits, by the shape of its path alone
+    (as given or as it really is): ``Hive/work/<work_id>/repos/<name>`` or
+    ``hive-work/<work_id>/repos/<name>`` (a hive-work root, core/worktree_base). No link
+    or order is read, so a missing link or an order already released still counts."""
+    from core.worktree_base import HIVE_DIR
+    try:
+        given = Path(str(root))
+        paths = (given.parts, Path(os.path.realpath(str(given))).parts)
+    except (TypeError, ValueError, OSError):
+        return False
+    for parts in paths:
+        if len(parts) >= 4 and parts[-2] == "repos" and WORK_ID_RE.fullmatch(parts[-3]) \
+                and (parts[-4] == HIVE_DIR or (len(parts) >= 5 and tuple(parts[-5:-3]) == WORK_ROOT)):
+            return True
+    return False
+
+
+def clone_contract(workspace: Path, root: Any) -> "tuple[bool, Optional[dict[str, Any]]]":
+    """(whether *root* is a work order's clone by its place, ``is_order_clone_place``; the
+    ``contract`` the order sent for it, read as ``Hive/work/<work_id>/repos/<name>`` of
+    *workspace*, by that name or by its real path, ``wire_rel``, and listed in the order
+    under that name, else None). The first is true also when the order is gone, its link
+    is missing or it sent no contract: such a clone takes its contract from the order
+    alone, never from a binding read on the Hive (core/build_workspace). Blocking (one
+    read)."""
     ws = Path(workspace)
+    place = is_order_clone_place(root)
     name = wire_rel(ws, root)
     rel = tuple(name.split("/")) if name else ()
     if len(rel) != 5 or rel[:2] != WORK_ROOT or rel[3] != "repos" or not WORK_ID_RE.fullmatch(rel[2]):
-        return None
+        return place, None
     order = load(ws, rel[2])
     want = repo_rel(rel[2], rel[4])
     for r in (order or {}).get("repos") or []:
         if isinstance(r, dict) and r.get("name") == rel[4] and r.get("dir") == want:
-            return r["contract"] if isinstance(r.get("contract"), dict) else None
-    return None
+            return True, (r["contract"] if isinstance(r.get("contract"), dict) else None)
+    return True, None
+
+
+def contract_of_clone(workspace: Path, root: Any) -> Optional[dict[str, Any]]:
+    """The ``contract`` the work order sent for the repository whose clone is *root*
+    (``clone_contract``), else None: what a pipeline run created on that clone gives its
+    build workspace provider (core/build_workspace). Blocking (one read)."""
+    return clone_contract(workspace, root)[1]
 
 
 def order_ids() -> list[str]:

@@ -53,8 +53,13 @@ docs/design/2026-12-14-build-workspace-on-ssh-hives.md §2.3).
 
 On a Hive the repositories are the work order's: each entry of the order carries its
 binding's contract as the Host wrote it (core/task_spec ``contract``), and ``ensure_task``
-(a task's clones) and a pipeline run made on one of those clones use that contract, never
-a binding looked up on the Hive (two Brains may bind one repository). A provider there
+(a task's clones) and a pipeline run or a session worktree made on one of those clones use
+that contract (none when the order sent none), never a binding looked up on the Hive (two
+Brains may bind one repository; ``_order_or``). Any other checkout takes the contract of
+its binding: the one whose checkout is that path, else, as on a Hive where a clone never
+sits at the path a binding names (or a second checkout on the person's machine), the one
+whose ``clone`` URL is the checkout's ``origin`` (``_contract_in`` / ``_contract_anywhere``,
+path first over every Brain, then the first Brain by name). A provider there
 gets only ``PATH``, ``HOME`` and ``LANG`` of the daemon's environment (``_provider_env``):
 the toolkit came from the Host (core/toolkit_sync) and needs nothing of the daemon's own.
 
@@ -175,12 +180,12 @@ def providers() -> list:
         return []
 
 
-def _profile_for(main: "str | Path") -> Any:
+def _profile_for(main: "str | Path", origin: Optional[str] = None) -> Any:
     """The provider profile the repository at *main* (a main checkout) matches by its
-    origin, or None."""
+    origin (*origin* when the caller read it already: one read gives both the profile and
+    the binding, ``_contract_in``), or None."""
     from core import code_host_profiles as chp
-    from core.run_worktree import _origin_from_config
-    origin = _origin_from_config(Path(main))
+    origin = origin or _origin(main)
     if not origin:
         return None
     try:
@@ -196,9 +201,28 @@ def _contract(binding: Any) -> Optional[dict]:
     return binding.delivery_contract.model_dump(mode="json", exclude_unset=True)
 
 
-def _contract_in(project_dir: Path, main: "str | Path") -> Optional[dict]:
-    """The ``delivery_contract`` (as written) of the binding of *project_dir* whose checkout
-    is *main*, or None."""
+def _same_clone(a: Any, b: Any) -> bool:
+    """Whether two clone URLs name one repository, as Hive repositories are compared
+    (core/task_repos ``_same_repo``: the ``https``, ``git@`` and ``ssh://`` forms of one
+    host and path are the same; the host's case, a port, the ssh user name, a trailing
+    ``.git`` and userinfo of an ``https`` clone do not matter), after a trailing ``/`` is
+    dropped and the scheme lowercased. False for anything that is not such a URL (an
+    internal binding's checkout command, a local path)."""
+    from core import task_repos
+    if not isinstance(a, str) or not isinstance(b, str):
+        return False
+
+    def form(u: str) -> str:
+        u = u.strip().rstrip("/")
+        m = re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", u)
+        if m:
+            u = m.group(0).lower() + u[m.end():]
+        return task_repos._origin_key(u)
+    return task_repos._same_repo(form(a), form(b))
+
+
+def _contract_by_path(project_dir: Path, main: "str | Path") -> Optional[dict]:
+    """The contract of the binding of *project_dir* whose checkout is *main*, or None."""
     from core.project_agent import _bindings, repo_roots
     real = os.path.realpath(str(main))
     roots = repo_roots(Path(project_dir))
@@ -208,8 +232,40 @@ def _contract_in(project_dir: Path, main: "str | Path") -> Optional[dict]:
     return None
 
 
-def _contract_anywhere(main: "str | Path") -> Optional[dict]:
-    """The contract of the first Brain (by name) that binds *main*, or None."""
+def _contract_by_url(project_dir: Path, origin: Optional[str]) -> Optional[dict]:
+    """The contract of the first binding of *project_dir* (in file order) whose ``clone``
+    is the repository at *origin* (``_same_clone``), or None (also for no origin)."""
+    from core.project_agent import _bindings
+    if not origin:
+        return None
+    for binding in _bindings(Path(project_dir)).values():
+        if _same_clone(binding.clone, origin):
+            return _contract(binding)
+    return None
+
+
+def _origin(main: "str | Path") -> Optional[str]:
+    """*main*'s ``origin`` URL, read from its ``.git/config`` (run_worktree), or None."""
+    from core.run_worktree import _origin_from_config
+    return _origin_from_config(Path(main))
+
+
+def _contract_in(project_dir: Path, main: "str | Path",
+                 origin: Optional[str] = None) -> Optional[dict]:
+    """The ``delivery_contract`` (as written) of the binding of *project_dir* whose checkout
+    is *main*, else of the first whose ``clone`` URL is *main*'s ``origin`` (*origin* when
+    given), or None. The second is a Hive's case, where a clone never sits at the path a
+    binding names (that is the person's machine), and on the person's machine a second
+    checkout of a bound repository (as the internal toolkit's delivery finds a binding).
+    A work order's clone never comes here (``_order_or``)."""
+    c = _contract_by_path(project_dir, main)
+    return c if c is not None else _contract_by_url(project_dir, origin or _origin(main))
+
+
+def _contract_anywhere(main: "str | Path", origin: Optional[str] = None) -> Optional[dict]:
+    """The contract of the first Brain (by name) whose binding's checkout is *main*
+    (``_contract_by_path``, over every Brain first), else of the first whose binding's
+    ``clone`` URL is *main*'s ``origin`` (``_contract_by_url``), or None."""
     try:
         from config import get_swarmws
         projects = Path(os.path.realpath(str(get_swarmws()))) / "Projects"
@@ -217,10 +273,30 @@ def _contract_anywhere(main: "str | Path") -> Optional[dict]:
     except OSError:                 # no workspace: no binding
         return None
     for d in dirs:
-        c = _contract_in(d, main)
+        c = _contract_by_path(d, main)
+        if c is not None:
+            return c
+    origin = origin or _origin(main)
+    for d in dirs if origin else ():
+        c = _contract_by_url(d, origin)
         if c is not None:
             return c
     return None
+
+
+def _order_or(workspace: Path, main: "str | Path",
+              binding: Callable[[], Optional[dict]]) -> Optional[dict]:
+    """On a Hive, for a work order's clone *main* (by its place, ``hive_workspace.
+    clone_contract``): the contract the order sent for it, or None when it sent none,
+    never a binding read on the Hive (two Brains may bind one repository). Any other
+    checkout: ``binding()``."""
+    from core import hive_workspace
+    try:
+        is_clone, c = hive_workspace.clone_contract(Path(workspace), main)
+    except Exception as exc:  # noqa: BLE001 — an unreadable order sent no contract
+        logger.debug("build workspace: order contract of %s unread (%s)", main, exc)
+        is_clone, c = hive_workspace.is_order_clone_place(main), None
+    return c if is_clone else binding()
 
 
 # ── running the provider ─────────────────────────────────────────────────────
@@ -389,20 +465,12 @@ def run_owner(run_id: str) -> str:
     return f"r-{run_id}"
 
 
-def _order_contract(project_dir: Path, main: "str | Path") -> Optional[dict]:
-    """On a Hive: the contract the work order sent for the clone *main* (a pipeline run's
-    repository is one the task carried), else None."""
-    from core import hive_workspace
-    try:
-        return hive_workspace.contract_of_clone(Path(project_dir).parent.parent, main)
-    except Exception as exc:  # noqa: BLE001 — an unreadable order gives no contract
-        logger.debug("build workspace: order contract of %s unread (%s)", main, exc)
-        return None
-
-
-def _run_contract(project_dir: Path, main: "str | Path") -> Optional[dict]:
-    c = _order_contract(project_dir, main)
-    return c if c is not None else _contract_in(project_dir, main)
+def _run_contract(project_dir: Path, main: "str | Path",
+                  origin: Optional[str] = None) -> Optional[dict]:
+    """A run's contract for its repository at *main*: the work order's for an order's
+    clone, else the binding's in the run's Brain (``_contract_in``)."""
+    return _order_or(Path(project_dir).parent.parent, main,
+                     lambda: _contract_in(project_dir, main, origin))
 
 
 def _run_entries(run_id: str, project_dir: Path, repos: Mapping[str, str],
@@ -418,11 +486,12 @@ def _run_entries(run_id: str, project_dir: Path, repos: Mapping[str, str],
             continue
         if not wt.is_dir():
             continue
-        prof = _profile_for(main)
+        origin = _origin(main)
+        prof = _profile_for(main, origin)
         if prof is None:
             continue
         out.append({"name": name, "worktree": wt, "profile": prof,
-                    "contract": _run_contract(project_dir, main) if with_contract else None})
+                    "contract": _run_contract(project_dir, main, origin) if with_contract else None})
     return out
 
 
@@ -539,6 +608,14 @@ def session_result_file(owner: str) -> Path:
     return state_dir() / f"{owner}.json"
 
 
+def _session_contract(main: Path, origin: Optional[str]) -> Optional[dict]:
+    """A session worktree's contract: the work order's when its main checkout is an
+    order's clone (a session opened from a task's clone on a Hive), else the binding's
+    (``_contract_anywhere``)."""
+    from config import get_swarmws
+    return _order_or(get_swarmws(), main, lambda: _contract_anywhere(main, origin))
+
+
 def ensure_session(path: "str | Path") -> dict:
     """``prepare`` for the session worktree at *path* (``<root>/<name>/<repo>``) when a
     provider matches its repository; results in ``<app data>/build-dirs/<owner>.json``.
@@ -555,9 +632,10 @@ def ensure_session(path: "str | Path") -> dict:
     if not providers():
         return {"ok": True, "owner": owner, "repos": {}}
     main = Path(os.path.realpath(str(Path(_common_dir(wt)).parent)))
-    prof = _profile_for(main)
+    origin = _origin(main)
+    prof = _profile_for(main, origin)
     entries = [] if prof is None else [{"name": parts[1], "worktree": wt, "profile": prof,
-                                        "contract": _contract_anywhere(main)}]
+                                        "contract": _session_contract(main, origin)}]
     return _ensure(owner, entries, session_result_file(owner))
 
 
