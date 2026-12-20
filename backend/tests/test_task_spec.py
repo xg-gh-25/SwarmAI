@@ -520,6 +520,51 @@ def test_the_real_dispatch_posts_the_pin_and_the_project_section(monkeypatch, tm
     assert "send it again" not in str(e.value) and "update the Hive" in str(e.value)
 
 
+def test_the_workspace_paragraph_says_what_the_task_returns(monkeypatch, tmp_path):
+    """The dispatch tells the Hive's agent its workspace from the Task Spec's ``returns``
+    (core/task_repos.task_text): a writable repository of an answer task is delivered from
+    there and its commits do not come back; of a commits task they do."""
+    import core.swarm_out as so
+    import httpx
+    monkeypatch.setattr(so, "_state_dir", lambda: tmp_path)
+    posted = {}
+
+    def handler(request):
+        if request.url.path.endswith("/admission-state"):
+            return httpx.Response(200, json=_work.ADMISSION)
+        if _work.answer(request) is not None:
+            return _work.answer(request)
+        posted.update(json.loads(request.content))
+        return httpx.Response(200, text='data: {"session_id": "s1"}\n\n',
+                              headers={"content-type": "text/event-stream"})
+
+    async def instance(ref):
+        return {"id": "i1", "name": ref}
+    monkeypatch.setattr(so, "_instance", instance)
+    monkeypatch.setattr(so, "_client", lambda inst, timeout=30: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://hive"))
+    repos = [{"url": "ssh://git.example.test/team/widget.git", "ref": "mainline", "name": "widget",
+              "access": "write"}]
+    agent = {"brain": "Lib", "mode": "m", "revision": "r" * 64, "profile": None, "acceptance": "a"}
+    orders = []
+    real_answer = _work.answer
+
+    def recording(request):
+        if request.url.path == "/api/hive/work":
+            orders.append(json.loads(request.content))
+        return real_answer(request)
+    monkeypatch.setattr(_work, "answer", recording)
+    asyncio.run(so.dispatch("h", "t", "the task", "swarm-out", repos, agent={**agent, "returns": "answer"}))
+    assert "then deliver the change the way this repository delivers" in posted["message"]
+    assert "except the commits" not in posted["message"]
+    # the Hive's order marks the clone, so its SHIP passes over it (core/ship_ledger)
+    assert orders[-1]["repos"][0]["in_place"] is True
+    asyncio.run(so.dispatch("h", "t", "the task", "swarm-out", repos, agent={**agent, "returns": "commits"}))
+    assert "then deliver the change" not in posted["message"]
+    assert "except the commits on the branches above" in posted["message"]
+    assert "in_place" not in orders[-1]["repos"][0]
+
+
 def test_the_general_brain_revision_is_the_same_on_a_hive(ws, tmp_path):
     from core import brain_sync as bs
     from core.project_agent import revision
@@ -678,3 +723,197 @@ def test_commits_are_not_sent_back_into_the_bind_managed_mirror(ws, tmp_path, mo
     assert any("managed mirror" in r and "--relocate lib" in r for r in refusals), refusals
     # a task that only reads is not refused for it
     assert not any("managed mirror" in r for r in ts.admit(_build(ws, "Lib", "x", "y", returns="answer")))
+
+
+# ── a repository delivered from where the work is ───────────────────────────
+#
+# Question: a repository whose toolkit code host profile declares a command delivery (a
+# code review sent from its checkout) is writable in a native task that returns an answer
+# or a document, and the agent is told to commit and deliver it there, its commits not
+# coming back; every other repository keeps the rule that only ``commits`` writes.
+
+REVIEW_URL = "ssh://git.example.test/team/widget.git"
+REVIEW_BINDING = f"""\
+  - repo: widget
+    kind: internal
+    clone: "{REVIEW_URL}"
+    delivery_contract: {{remote_kind: review-host, branch: mainline}}
+"""
+
+
+def _review_toolkit() -> None:
+    """A toolkit profile for the made-up host git.example.test whose delivery is a
+    command (the toolkit's own made-up programs)."""
+    from core import internal_toolkit
+    tk = internal_toolkit.toolkit_dir()
+    (tk / "bin").mkdir(parents=True, exist_ok=True)
+    for prog in ("deliver", "readback"):
+        (tk / "bin" / prog).write_text("#!/bin/sh\nexit 0\n")
+        (tk / "bin" / prog).chmod(0o755)
+    (tk / "code-host-profiles").mkdir(exist_ok=True)
+    (tk / "code-host-profiles" / "example.yaml").write_text(yaml.safe_dump({"profiles": [{
+        "name": "example", "hosts": ["git.example.test"], "kind": "internal",
+        "delivery_contract": {"remote_kind": "review-host"},
+        "delivery": {"deliver": "bin/deliver", "readback": "bin/readback"}}]}))
+
+
+def _review_brain(ws: Path) -> Path:
+    b = _brain(ws)
+    (b / "bindings.yaml").write_text(BINDINGS + REVIEW_BINDING)
+    return b
+
+
+def _access(spec) -> dict:
+    return {r["name"]: r["access"] for r in spec["repos"]}
+
+
+def test_a_repository_delivered_from_the_hive_is_writable_in_an_answer_task(ws):
+    _review_toolkit()
+    _review_brain(ws)
+    for returns in ("answer", "document"):
+        s = _build(ws, "Lib", "x", "y", returns=returns)
+        assert _access(s) == {"lib": "read", "widget": "write"}, returns
+        text = ts.segment(s)
+        assert "A change to widget is delivered from here" in text and "do not push" in text
+        assert "Its commits do not come back to the person's machine" in text
+        assert "The other repositories are there to read." in text
+        # a change delivered from the Hive is reviewed there first, as a returned one is
+        assert "s_expert-review" in text
+    # commits: every repository writes, and the text is the commits one
+    s = _build(ws, "Lib", "x", "y")
+    assert _access(s) == {"lib": "write", "widget": "write"}
+    assert "the commits go back to the person's machine" in ts.segment(s)
+    assert "delivered from here" not in ts.segment(s)
+    # a pipeline that changes no code has nothing to deliver: it only reads
+    s = _build(ws, "Lib", "why", "an answer", mode="research", execution="pipeline:research", returns="answer")
+    assert _access(s) == {"lib": "read", "widget": "read"}
+    assert "delivered from here" not in ts.segment(s) and "The repositories are there to read." in ts.segment(s)
+
+
+def test_without_a_delivery_from_where_the_work_is_an_answer_task_only_reads(ws):
+    # the same internal binding, no toolkit profile: nothing says it is delivered from a checkout
+    _review_brain(ws)
+    s = _build(ws, "Lib", "x", "y", returns="answer")
+    assert _access(s) == {"lib": "read", "widget": "read"}
+    assert "delivered from here" not in ts.segment(s)
+    assert "Delivery: your answer, in your final reply. The repositories are there to read." in ts.segment(s)
+    assert "s_expert-review" not in ts.segment(s)
+    # a toolkit profile with no delivery: still read-only
+    _review_toolkit()
+    from core import internal_toolkit
+    f = internal_toolkit.toolkit_dir() / "code-host-profiles" / "example.yaml"
+    doc = yaml.safe_load(f.read_text())
+    del doc["profiles"][0]["delivery"]
+    f.write_text(yaml.safe_dump(doc))
+    assert _access(_build(ws, "Lib", "x", "y", returns="answer")) == {"lib": "read", "widget": "read"}
+    # a toolkit whose profiles cannot be read delivers nothing
+    f.write_text("profiles: [not a profile]\n")
+    assert _access(_build(ws, "Lib", "x", "y", returns="answer")) == {"lib": "read", "widget": "read"}
+
+
+def test_a_checkout_here_is_read_as_ship_reads_its_delivery(ws, tmp_path, monkeypatch):
+    """With a checkout on this machine, its delivery is SHIP's (core/ship_policy): the
+    toolkit's command delivery makes it writable; a delivery the person set (a push, or
+    their own commands) wins over the toolkit and it only reads."""
+    import subprocess
+    from core import ship_policy
+    _review_toolkit()
+    repo = tmp_path / "widget"
+    subprocess.run(["git", "init", "-q", "-b", "mainline", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "-q", "--allow-empty", "-m", "a"], check=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", REVIEW_URL], check=True)
+    b = _brain(ws)
+    (b / "bindings.yaml").write_text(BINDINGS + REVIEW_BINDING.replace(
+        "    kind: internal\n", f"    kind: internal\n    worktree: {repo}\n"))
+    s = _build(ws, "Lib", "x", "y", returns="answer")
+    assert next(r for r in s["repos"] if r["name"] == "widget")["checkout"] == str(repo.resolve())
+    assert _access(s) == {"lib": "read", "widget": "write"}
+    # the checkout's own origin does not decide it (the agent's to change): the binding's
+    # address, which the Hive clones, does
+    subprocess.run(["git", "-C", str(repo), "remote", "set-url", "origin", "https://github.com/acme/w.git"],
+                   check=True)
+    assert _access(_build(ws, "Lib", "x", "y", returns="answer"))["widget"] == "write"
+    monkeypatch.setattr(ship_policy, "delivery_source", lambda r: "person")
+    assert _access(_build(ws, "Lib", "x", "y", returns="answer"))["widget"] == "read"
+    monkeypatch.setattr(ship_policy, "delivery_source", lambda r: "toolkit")
+    assert _access(_build(ws, "Lib", "x", "y", returns="answer"))["widget"] == "write"
+    # an unreadable toolkit delivers nothing, with a checkout too
+    from core import internal_toolkit
+    (internal_toolkit.toolkit_dir() / "code-host-profiles" / "example.yaml").write_text("profiles: [x]\n")
+    assert _access(_build(ws, "Lib", "x", "y", returns="answer"))["widget"] == "read"
+
+
+def test_a_swarm_run_child_never_writes_in_place(ws):
+    """A Swarm Run's lead run owns what is delivered: its child that returns an answer only
+    reads, even in a repository delivered from where the work is."""
+    _review_toolkit()
+    _review_brain(ws)
+    s = _build(ws, "Lib", "x", "y", returns="answer", parent_run="run_" + "a" * 8)
+    assert _access(s) == {"lib": "read", "widget": "read"} and "delivered from here" not in ts.segment(s)
+
+
+def test_a_repository_delivered_from_where_the_work_is_needs_the_private_network(ws):
+    """The toolkit's delivery is only on an SSH machine that reaches the private network: a
+    repository written in place counts as private for placement even when its binding says
+    external; an internal one says so already, and a commits task is placed as before."""
+    _review_toolkit()
+    b = _brain(ws)
+    (b / "bindings.yaml").write_text(BINDINGS + REVIEW_BINDING.replace("kind: internal", "kind: external")
+                                     .replace("remote_kind: review-host", "remote_kind: self-hosted-main"))
+    s = _build(ws, "Lib", "x", "y", returns="answer")
+    assert _access(s)["widget"] == "write"
+    assert any(r.startswith("widget is delivered from where the work is") for r in s["private"]), s["private"]
+    assert not any("delivered from where the work is" in r for r in _build(ws, "Lib", "x", "y")["private"])
+    (b / "bindings.yaml").write_text(BINDINGS + REVIEW_BINDING)
+    assert _build(ws, "Lib", "x", "y", returns="answer")["private"] == ["widget is an internal repository"]
+
+
+def test_an_older_hive_gets_a_repository_written_in_place_read_only(monkeypatch):
+    """A Hive that does not say it keeps the work order's ``in_place`` mark would let its
+    SHIP take the clone for the repository's own: the repository goes there read-only, as
+    before, and the project section is written from that spec too."""
+    import core.swarm_out as so
+    spec = {"returns": "answer", "repos": [{"name": "widget", "access": "write"},
+                                           {"name": "lib", "access": "read"}]}
+    seen = []
+
+    def caps(answer):
+        async def has(inst, *names):
+            seen.append(names)
+            return answer
+        return has
+    deadline = so._Deadline(so.DISPATCH_DEADLINE_S)
+    for answer, want in (({"in_place_orders": True}, "write"), ({"in_place_orders": False}, "read"),
+                         (None, "read")):
+        monkeypatch.setattr(so, "_has_caps", caps(answer))
+        got = asyncio.run(so._in_place_on(deadline, {"name": "h"}, spec))
+        assert [r["access"] for r in got["repos"]] == [want, "read"], answer
+    assert seen[-1] == ("in_place_orders",)
+    # a commits task, or one with nothing written, never asks
+    seen.clear()
+    commits = {"returns": "commits", "repos": [{"name": "widget", "access": "write"}]}
+    assert asyncio.run(so._in_place_on(deadline, {"name": "h"}, commits)) is commits
+    read = {"returns": "answer", "repos": [{"name": "lib", "access": "read"}]}
+    assert asyncio.run(so._in_place_on(deadline, {"name": "h"}, read)) is read and seen == []
+
+
+def test_a_dispatch_writes_in_place_only_on_a_hive_that_keeps_the_mark(ws, monkeypatch):
+    """The whole dispatch: the repository written in place goes out writable, the project
+    section saying so, only to a Hive whose admission state says ``in_place_orders``;
+    elsewhere it goes read-only and the section says the repositories are there to read.
+    (The private reason it carries is cleared here: placement is not under test.)"""
+    import core.swarm_out as so
+    from core.project_agent import revision
+    _review_toolkit()
+    rev = revision(_review_brain(ws))
+    real_build = ts.build
+    monkeypatch.setattr(ts, "build", lambda *a, **k: {**real_build(*a, **k), "private": []})
+    calls = _fake_hive(monkeypatch, "0" * 64)
+    for cap, want in ((False, "read"), (True, "write")):
+        calls["caps"]["in_place_orders"] = cap
+        asyncio.run(so.dispatch_spec("hive3", "t", "Lib", "answer it", "the answer says", execution="native",
+                                     returns="answer", seen_revision=rev, dispatched_by="person"))
+        d = calls["dispatch"][-1]
+        assert {r["name"]: r["access"] for r in d["repos"]} == {"lib": "read", "widget": want}, cap
+        assert ("A change to widget is delivered from here" in d["segment"]) is (want == "write")

@@ -56,7 +56,7 @@ def test_segment_matches_gates(tmp_path, monkeypatch):
     import core.security_hooks as sh
     import core.tool_risk as tr
     monkeypatch.setattr(sh, "get_app_data_dir", lambda: tmp_path)
-    monkeypatch.setattr(tr, "user_overrides", lambda name: None)
+    monkeypatch.setattr(tr, "user_overrides", lambda name, server=None: None)
     reserved = sorted(RESERVED_ACTIONS)
     text = ts.segment(_spec(reserved))
     line = next(ln for ln in text.splitlines() if ", ".join(reserved) in ln)

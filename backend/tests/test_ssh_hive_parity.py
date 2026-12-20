@@ -1843,3 +1843,23 @@ def test_the_ssh_hive_image_sets_the_login_name():
     env = [l for l in DOCKERFILE.splitlines() if l.startswith("ENV ")]
     assert any("USER=${HIVE_USER}" in l and "LOGNAME=${HIVE_USER}" in l for l in env)
     assert DOCKERFILE.index("ARG HIVE_USER") < DOCKERFILE.index("ENV USER=${HIVE_USER}")
+
+
+def test_an_in_place_clone_of_an_answer_task_is_never_ships_checkout(order_clone, world, tmp_path, monkeypatch):  # noqa: F811
+    """A task that returns no commits writes only in a repository it delivers from here
+    itself (core/task_spec delivers_in_place); its order marks the clone ``in_place``
+    (core/hive_workspace), and SHIP passes over it: it never takes the ledger over from the
+    commits task's clone of the same repository, though it is the newer order."""
+    from core import hive_workspace as hw, ship_ledger
+    from tests.test_hive_workspace import _repo
+    _granted_clone(order_clone, tmp_path, monkeypatch)
+    w2 = "so_" + "e" * 12
+    o2 = hw.prepare(world["ws"], w2, [{**_repo(world["a"]), "in_place": True}])
+    assert o2["repos"][0]["in_place"] is True and o2["repos"][0]["branch"] == f"hive/{w2}"
+    assert hw.load(world["ws"], w2)["repos"][0]["in_place"] is True
+    ship_ledger._HIVE_ORDERS[:] = [None, []]
+    assert ship_ledger.hive_bound_repos() == [(order_clone, "main")]
+    # a read-only repository never carries the mark
+    w3 = "so_" + "f" * 12
+    o3 = hw.prepare(world["ws"], w3, [{**_repo(world["a"], access="read"), "in_place": True}])
+    assert "in_place" not in o3["repos"][0]

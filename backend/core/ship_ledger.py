@@ -1361,7 +1361,11 @@ def _hive_orders() -> "list[tuple[Path, str, str]]":
         order = hive_workspace.load(ws, wid) or {}
         at = order.get("prepared_at")
         for r in order.get("repos") or []:
-            if not isinstance(r, dict) or r.get("access") != "write":
+            # an ``in_place`` clone (core/hive_workspace) is a task's that returns no
+            # commits: its agent delivers from there with the repository's own command, not
+            # through SHIP, so it is no SHIP checkout here (no grant, no ledger) and never
+            # takes the ledger over from another order's clone of the same repository
+            if not isinstance(r, dict) or r.get("access") != "write" or r.get("in_place") is True:
                 continue
             ref, rel, url = r.get("ref"), r.get("dir"), r.get("url")
             if not isinstance(ref, str) or not ref or not isinstance(rel, str) or not isinstance(url, str):

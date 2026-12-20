@@ -396,3 +396,28 @@ def test_a_submodules_filter_never_runs(ws, tmp_path):
     f = repo_facts(str(workspace), parse([{"url": URL, "ref": "main"}]), since=time.time() + 5)[0]
     assert not marker.exists()
     assert (f["commits_total"], f["files_total"]) == (1, 1) and f["error"] is None
+
+
+def test_a_writable_repository_of_a_task_that_returns_no_commits_is_delivered_from_there():
+    # core/task_spec delivers_in_place: an answer task writes only in a repository it
+    # delivers from its checkout; it commits there and delivers it that way, and nothing
+    # of it comes back. The commits and read-only texts are unchanged.
+    w = "so_" + "c" * 12
+    order = {"work_id": w, "outputs": f"Outputs/{w}", "repos": [
+        {"dir": f"Hive/work/{w}/repos/widget", "name": "widget", "sha": "a" * 40, "access": "write",
+         "branch": f"hive/{w}"},
+        {"dir": f"Hive/work/{w}/repos/docs", "name": "docs", "sha": "b" * 40, "access": "read"}]}
+    committed = task_repos.task_text(order, "commits")
+    assert committed == task_repos.task_text(order)                 # no Task Spec: commits
+    assert ("widget at aaaaaaaaaaaa on branch hive/" + w + ". Change code and commit here; do not push, "
+            "do not switch or reset the branch.") in committed
+    assert "comes back except the commits on the branches above" in committed
+    for returns in ("answer", "document"):
+        text = task_repos.task_text(order, returns)
+        line = next(x for x in text.splitlines() if "repos/widget:" in x)
+        assert "read-only" not in line and f"on branch hive/{w}" in line
+        assert "commit here, then deliver the change the way this repository delivers" in line
+        assert "do not push, do not switch or reset the branch" in line
+        assert "Its commits do not come back to the person's machine" in line
+        assert f"- Hive/work/{w}/repos/docs: docs at {'b' * 12}, read-only. Do not commit here" in text
+        assert "except the commits" not in text and "Nothing under Hive/ comes back, so" in text

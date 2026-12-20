@@ -477,6 +477,29 @@ def test_a_correction_after_the_session_ended_opens_round_two(world):
     _no_credential(json.dumps(swarm_out_settle.load(did)), ac.run_credential(did, 2))
 
 
+def test_a_new_rounds_workspace_paragraph_says_what_the_run_returns(world):
+    """Round 2's workspace paragraph is written from the run's ``returns`` too: a writable
+    repository of a run that returns an answer (one delivered from where the work is,
+    core/task_spec delivers_in_place) is delivered from there, its commits not coming back.
+    Placement keeps such a task off Elastic Workers (it counts as private); this guards the
+    new round's text and order should one still be opened."""
+    out = _dispatch(world)
+    did = out["dispatch_id"]
+    _close_round(world, ac.session_id_for(did, 1), "chat-round-1")
+    p = world.state / "dispatches.jsonl"
+    rows = [json.loads(x) for x in p.read_text().splitlines()]
+    for r in rows:
+        if r.get("dispatch_id") == did:
+            r["project_agent"]["returns"] = "answer"
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert asyncio.run(so.rerun(did, "also say where the review is"))["sent"] is True
+    [(_r, msg)] = [m for m in world.messages if m[0] == 2]
+    assert "then deliver the change the way this repository delivers" in msg["message"]
+    assert "except the commits" not in msg["message"]
+    [(_r, work)] = [o for o in world.orders if o[0] == 2]
+    assert work["repos"][0]["in_place"] is True                  # its SHIP passes over the clone
+
+
 def test_a_correction_while_the_session_is_open_goes_into_it(world):
     out = _dispatch(world)
     did = out["dispatch_id"]

@@ -1070,6 +1070,10 @@ async def get_admission_state_endpoint():
         # ``run --detach``, ``wait``, ``stop``): a Host tells the agent to use that form
         # only when this is set (an older task_checks refuses the argument)
         "task_checks_detach": True,
+        # a work order's ``in_place`` mark is kept (core/hive_workspace) and SHIP here passes
+        # over such a clone (core/ship_ledger): a Host writes a repository in place, for a
+        # task that returns no commits, only on a daemon that says so (core/swarm_out)
+        "in_place_orders": True,
         # the build this daemon runs (core/build_identity: commit, source digest, id; None
         # for an install without one): a Host updates a Hive whose build is not its own,
         # also under the same version string (core/hive_idle)

@@ -683,11 +683,12 @@ def _log_row(inst: dict[str, Any], session_id: Optional[str], title: str, origin
     return row
 
 
-def task_message(task: str, order: Optional[dict]) -> str:
+def task_message(task: str, order: Optional[dict], returns: Optional[str] = None) -> str:
     """What the Hive receives: the unattended preamble, the workspace the Hive prepared
-    (core/task_repos.task_text), then the task."""
+    (core/task_repos.task_text; *returns*: what the task returns, from its Project Agent
+    record), then the task."""
     from core.task_repos import task_text
-    return UNATTENDED_PREAMBLE.replace("Task:\n", task_text(order) + "Task:\n", 1) + task
+    return UNATTENDED_PREAMBLE.replace("Task:\n", task_text(order, returns) + "Task:\n", 1) + task
 
 
 _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
@@ -697,9 +698,13 @@ _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 PREPARE_TIMEOUT_S = 1200
 
 
-def _work_repos(declared: list[dict]) -> list[dict[str, Any]]:
+def _work_repos(declared: list[dict], returns: Optional[str] = None) -> list[dict[str, Any]]:
     """The work order's repositories: each with its ``name`` and ``access`` (a dispatch
-    without a Task Spec writes in every repository it names)."""
+    without a Task Spec writes in every repository it names). *returns*: what the task
+    returns (its Project Agent record); a writable repository of one that returns no
+    commits is marked ``in_place`` (core/task_spec ``delivers_in_place``: it delivers from
+    the Hive, whose SHIP passes over it, core/ship_ledger)."""
+    in_place = returns not in (None, "commits")
     out, names = [], set()
     for r in declared:
         name = str(r.get("name") or r["dir"].rsplit("/", 1)[1])
@@ -710,6 +715,8 @@ def _work_repos(declared: list[dict]) -> list[dict[str, Any]]:
                     "name": name, "access": r.get("access") if r.get("access") in ("read", "write") else "write",
                     # the binding's delivery contract, for the Hive's build workspace provider
                     **({"contract": r["contract"]} if isinstance(r.get("contract"), dict) else {})})
+        if in_place and out[-1]["access"] == "write":
+            out[-1]["in_place"] = True
     return out
 
 
@@ -882,7 +889,7 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
             # the Hive's backend makes the work order real before the session starts
             # (design 2026-10-30-run-spec §4.3): a failure there sends nothing
             dispatch_id = dispatch_id or new_dispatch_id()
-            work = _work_repos(declared)
+            work = _work_repos(declared, (agent or {}).get("returns"))
             prepare_step = f"preparing the workspace on Hive {name}"
             deadline.budget(prepare_step, PREPARE_TIMEOUT_S, SESSION_ID_WAIT_S)   # nothing asked yet
             try:
@@ -904,7 +911,7 @@ async def dispatch(hive_ref: str, title: str, task: str, origin: str = "swarm-ou
                 # the window held back for it, or what is left when that is less
                 wait = deadline.budget(session_step, SESSION_ID_WAIT_S)
                 session_id = await asyncio.wait_for(
-                    _start_session(client, task_message(segment + task, order), dispatch_id,
+                    _start_session(client, task_message(segment + task, order, (agent or {}).get("returns")), dispatch_id,
                                    _pin_request(agent, task), on_accepted=lambda: taken.append(True)),
                     wait)
             except SwarmOutSessionRefused as e:
@@ -1745,6 +1752,27 @@ async def _sync_toolkit(deadline: "_Deadline", inst: dict[str, Any]) -> Optional
     return str(got.get("status"))
 
 
+#: the admission state's word that a Hive keeps a work order's ``in_place`` mark
+#: (core/hive_workspace) and its SHIP passes over such a clone (core/ship_ledger)
+IN_PLACE_CAP = "in_place_orders"
+
+
+async def _in_place_on(deadline: "_Deadline", inst: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+    """*spec* as the Hive *inst* can take it: a repository written in place (a writable one
+    of a task that returns no commits, core/task_spec ``delivers_in_place``) stays writable
+    only on a Hive that says it keeps the order's ``in_place`` mark (``IN_PLACE_CAP``); an
+    older Hive drops the mark, and its SHIP would take such a clone for the repository's
+    own, so there the repository is read-only, as before. The project section and the
+    workspace paragraph are both written from the spec this returns, so they agree."""
+    if spec["returns"] == "commits" or not any(r.get("access") == "write" for r in spec["repos"]):
+        return spec
+    caps = await _within(deadline, f"checking Hive {inst['name']}", 2 * PROBE_TIMEOUT_S,
+                         lambda: _has_caps(inst, IN_PLACE_CAP))
+    if isinstance(caps, dict) and caps[IN_PLACE_CAP] is True:
+        return spec
+    return {**spec, "repos": [{**r, "access": "read"} for r in spec["repos"]]}
+
+
 async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: RunHandle, placement: Any,
                           spec: dict[str, Any], frozen: Optional[dict[str, Any]],
                           brain: str, title: str, origin: str, brief: str,
@@ -1766,6 +1794,7 @@ async def _dispatch_round(deadline: "_Deadline", ws: Path, lead: Any, handle: Ru
         if spec["setup"] or spec["validations"] else None
     checks_by_id = isinstance(caps, dict) and caps["task_checks"] is True
     detach = checks_by_id and caps["task_checks_detach"] is True
+    spec = await _in_place_on(deadline, inst, spec)
 
     cache = _BATCH.get()
 
@@ -3560,14 +3589,21 @@ def _new_round_work(row: dict[str, Any], starts: list) -> list[dict[str, Any]]:
     an earlier round's returned commits keeps its ``base`` (the run's own start,
     core/carriers/agentcore ``_returned_starts``) when it differs from the start: the
     Hive counts the round's commits from there (core/task_repos) and runs a failed check
-    again there (core/hive_workspace ``base_clone``)."""
+    again there (core/hive_workspace ``base_clone``). A writable repository of a run that
+    returns no commits is ``in_place`` again (``_work_repos``)."""
     declared = {r.get("url"): r for r in row.get("repos") or [] if isinstance(r, dict)}
-    return [{"url": s["url"], "ref": s["ref"], **({"sha": s["sha"]} if s.get("sha") else {}),
-             **({"base": s["base"]} if s.get("base") and s.get("base") != s.get("sha") else {}),
-             "name": str((declared.get(s["url"]) or {}).get("name") or s.get("name") or "repo"),
-             "access": (declared.get(s["url"]) or {}).get("access")
-             if (declared.get(s["url"]) or {}).get("access") in ("read", "write") else "write"}
-            for s in starts if isinstance(s, dict) and isinstance(s.get("url"), str)]
+    agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else {}
+    in_place = agent.get("returns") not in (None, "commits")
+    out = [{"url": s["url"], "ref": s["ref"], **({"sha": s["sha"]} if s.get("sha") else {}),
+           **({"base": s["base"]} if s.get("base") and s.get("base") != s.get("sha") else {}),
+           "name": str((declared.get(s["url"]) or {}).get("name") or s.get("name") or "repo"),
+           "access": (declared.get(s["url"]) or {}).get("access")
+           if (declared.get(s["url"]) or {}).get("access") in ("read", "write") else "write"}
+           for s in starts if isinstance(s, dict) and isinstance(s.get("url"), str)]
+    for r in out:
+        if in_place and r["access"] == "write":
+            r["in_place"] = True
+    return out
 
 
 async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: RunHandle, text: str,
@@ -3624,7 +3660,7 @@ async def _rerun_on_new_round(row: dict[str, Any], dispatch_id: str, target: Run
             checks = row.get("work_checks") if isinstance(row.get("work_checks"), dict) else None
             order = await _within(deadline, f"preparing the workspace on Hive {conn['name']}", PREPARE_TIMEOUT_S,
                                   lambda: _prepare_work(client, conn, dispatch_id, work, checks))
-            message = task_message(message, order)
+            message = task_message(message, order, (agent or {}).get("returns"))
         session_step = f"starting the session on Hive {conn['name']}"
         started = time.monotonic()
         try:

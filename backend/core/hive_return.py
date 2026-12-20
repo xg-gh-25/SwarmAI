@@ -216,6 +216,21 @@ def _row(dispatch_id: str) -> dict[str, Any]:
     return row
 
 
+def returns_commits(row: dict) -> bool:
+    """Whether the run *row* brings commits back to this machine: it was dispatched to
+    return commits (its Project Agent record's ``returns``), or before ``returns`` existed.
+    A run that returns an answer or a document writes only in a repository it delivers from
+    where it worked (core/task_spec ``delivers_in_place``): those commits went out from the
+    Hive and are never taken back here, so nothing of them is fetched, kept or landed."""
+    agent = row.get("project_agent") if isinstance(row.get("project_agent"), dict) else {}
+    return agent.get("returns") in (None, "commits")
+
+
+#: why a run's commits are not taken back (``returns_commits``)
+NOT_RETURNED = ("this run returns an answer or a document: the commits it made were delivered from "
+                "where it worked and are never taken back or landed here")
+
+
 def _declared(row: dict, url: str) -> dict[str, Any]:
     for r in row.get("repos") or []:
         if isinstance(r, dict) and r.get("url") == url:
@@ -948,6 +963,8 @@ async def prepare(dispatch_id: str, url: str) -> dict[str, Any]:
     import asyncio
     _state_dir(dispatch_id)                       # a dispatch id, before any path is built
     row = await asyncio.to_thread(_row, dispatch_id)
+    if not returns_commits(row):
+        raise ReturnError(NOT_RETURNED)
     declared = _declared(row, url)
     b = await asyncio.to_thread(_bundle_fact, dispatch_id, declared)
     repo = await asyncio.to_thread(_checkout, row["project_agent"]["brain"], url)
@@ -1086,10 +1103,12 @@ def take_kept_bundle(dispatch_id: str, row: dict, declared: dict, round: Optiona
     equivalent is taken into the ``-hive`` ref as it is; with *rewritten_ok* (a hand
     landing's check, never a next round's start) ``ref`` names that, otherwise it is
     refused saying so, so a next round is never sent the history the branch rewrote.
-    Nothing is shown or landed here. Blocking."""
+    Nothing is shown or landed here. None for a run that returns no commits
+    (``returns_commits``): nothing of it is taken back, so a next round starts where the
+    run started. Blocking."""
     from core import hive_bundle, hive_records
     url, rdir = declared.get("url"), declared.get("dir")
-    if not isinstance(url, str) or not isinstance(rdir, str) or not rdir:
+    if not isinstance(url, str) or not isinstance(rdir, str) or not rdir or not returns_commits(row):
         return None
     k = hive_bundle.key(rdir)
     try:
@@ -1444,7 +1463,8 @@ def land(dispatch_id: str, key: str, tip: str, allow_git_exec: bool = True,
     main checkout fast-forwards to it, which runs no hook either. A tip that is already an
     ancestor of the branch head (``_settle_on_branch``) makes no commit: it lands as
     "already on <branch>" and the run settles as after any landing; a merge tree equal to
-    the branch's tree with the tip not on the branch is refused."""
+    the branch's tree with the tip not on the branch is refused. A run that returns an
+    answer or a document has nothing prepared to land (``prepare`` refuses it)."""
     summary = _summary(summary)
     state = _prepared(dispatch_id, key, tip)
     repo = Path(state["repo"])

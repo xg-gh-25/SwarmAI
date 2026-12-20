@@ -31,8 +31,8 @@ declared branch still shows its commits instead of moving its own base.
 - ``hive_max_repos(state)`` — how many repositories a Hive takes in a task, from its
   admission state.
 - ``repo_dir(url)``       — the workspace-relative directory of a repository.
-- ``task_text(order)``    — the paragraph the Host puts before the task, from the
-  work order the Hive prepared (core/hive_workspace).
+- ``task_text(order, returns)`` — the paragraph the Host puts before the task, from the
+  work order the Hive prepared (core/hive_workspace) and what the task returns.
 - ``repo_facts(workspace, repos, since)`` — per repository: present, origin, base,
   commits, changed files, untracked count, pushed. Blocking (runs git): call it in a
   pool. ``since``: the session's start (unix seconds), the point the base is read at.
@@ -251,26 +251,38 @@ def too_many_for_hive(name: str, state: Any, carried: int) -> Optional[str]:
             f"{carried}: update the Hive, or {NARROW_HINT}; nothing was sent")
 
 
-def task_text(order: Optional[dict[str, Any]]) -> str:
+def task_text(order: Optional[dict[str, Any]], returns: Optional[str] = None) -> str:
     """The paragraph that tells the Hive's agent the workspace its backend prepared
     (core/hive_workspace): each repository's worktree, read-only or on its branch, and
     the directory for deliverables, and where scratch and build output go (``$TMPDIR``,
     ``$CARGO_TARGET_DIR``: core/hive_workspace ``task_session_env``, removed with the
-    order). It names no command: nothing is to be cloned or checked out."""
+    order). It names no command: nothing is to be cloned or checked out. *returns*: what
+    the task returns (core/task_spec ``RETURNS``; None, a dispatch without a Task Spec,
+    returns its commits). A writable repository of a task that returns no commits is one
+    delivered from where the work is (core/task_spec ``delivers_in_place``): the agent
+    commits on its branch and delivers it the repository's own way, and its commits do
+    not come back."""
     if not order:
         return ""
+    back = returns in (None, "commits")
     lines = ["Workspace (prepared for this task; every path below is relative to the workspace "
              "root, the directory this session starts in, never to a folder you `cd` into):"]
     for r in order.get("repos") or []:
         sha = str(r.get("sha") or "")[:12]
-        if r.get("access") == "write":
+        if r.get("access") == "write" and back:
             lines.append(f"- {r['dir']}: {r['name']} at {sha} on branch {r['branch']}. Change code "
                          "and commit here; do not push, do not switch or reset the branch.")
+        elif r.get("access") == "write":
+            lines.append(f"- {r['dir']}: {r['name']} at {sha} on branch {r['branch']}. Change code "
+                         "and commit here, then deliver the change the way this repository delivers "
+                         "from its checkout (for example its code review command); do not push, do "
+                         "not switch or reset the branch. Its commits do not come back to the "
+                         "person's machine: what comes back is your result.")
         else:
             lines.append(f"- {r['dir']}: {r['name']} at {sha}, read-only. Do not commit here: "
                          "nothing in it comes back.")
     commits = (" except the commits on the branches above"
-               if any(r.get("access") == "write" for r in order.get("repos") or []) else "")
+               if back and any(r.get("access") == "write" for r in order.get("repos") or []) else "")
     lines.append(f"- {order['outputs']}/ at the workspace root, next to Hive/: put documents, data "
                  "and other deliverables that do not go into a repository here. Nothing under Hive/ "
                  f"comes back{commits}, so never write a deliverable there (not as "

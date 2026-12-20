@@ -12,8 +12,10 @@ docs/design/2026-10-28-project-agent-flow.md §7 ①–④, ⑥).
   the task runs (``execution``: ``native`` or ``pipeline:<profile>``) is the agent's
   choice for this request, by the rules every Brain shares (design 2026-10-30-run-spec
   §3, the s_swarm-out skill), with ``why`` recorded. The Project Agent does not set it.
-  ``returns`` (answer / document / commits) is chosen the same way; only ``commits``
-  makes the repositories writable on the Hive (each repo's ``access``, §4.3).
+  ``returns`` (answer / document / commits) is chosen the same way; ``commits`` makes
+  the repositories writable on the Hive (each repo's ``access``, §4.3), and a native
+  answer or document makes writable only a repository delivered from where the work is
+  (``delivers_in_place``), whose commits never come back.
   What the Brain is and its policies come from its DDD (``core.project_agent_ddd``: the
   host renders the text, a Hive uses only that; design 2026-12-01-project-agent-from-ddd
   §4). Everything else (revision, setup, checks, gates) comes from the definition (checks only
@@ -47,8 +49,9 @@ from core.project_agent_session import PinError, brain_dir
 MAX_ACCEPTANCE_CHARS = 2000
 #: why this execution was chosen, one sentence for the dispatch card
 MAX_WHY_CHARS = 300
-#: what comes back (design 2026-10-30-run-spec §2.1 ``returns``): only ``commits`` makes
-#: the repositories writable on the Hive; the others get read-only worktrees
+#: what comes back (design 2026-10-30-run-spec §2.1 ``returns``): ``commits`` makes the
+#: repositories writable on the Hive; the others get read-only worktrees, except a
+#: repository delivered from where the work is (``delivers_in_place``)
 RETURNS = ("answer", "document", "commits")
 _DESKTOP_PLATFORMS = frozenset({"desktop", "macos"})
 
@@ -243,8 +246,22 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
                    if v.get("repo") and v["repo"] not in carried]
     view = {**view, "setup": setup, "validations": checks}
     for r in repos:
-        # only a task that delivers commits writes in a repository (§4.3)
-        r["access"] = "write" if returns == "commits" else "read"
+        # a task that delivers commits writes in every repository (§4.3); a native task
+        # that returns an answer or a document writes only in a repository delivered from
+        # where the work is (``delivers_in_place``): it commits on its branch and delivers
+        # the repository's own way there, and the commits never come back here. A Swarm
+        # Run's child never does: its lead run owns what is delivered (a child may start
+        # from the lead's unreviewed worktree), and a pipeline here changes no code
+        r["access"] = "write" if returns == "commits" or (
+            ex["profile"] is None and not parent_run and delivers_in_place(r)) else "read"
+    # a repository delivered from where the work is needs the internal toolkit's delivery
+    # there, which only an SSH machine that reaches the private network receives
+    # (core/swarm_out ``_sync_toolkit``); one bound ``kind: internal`` says so already
+    internal = {n for n, b in _bindings(d).items() if b.kind == "internal"}
+    in_place_needs = [f"{r['name']} is delivered from where the work is by the internal toolkit's "
+                      "command, which only an SSH machine that reaches the private network receives"
+                      for r in repos if returns != "commits" and r["access"] == "write"
+                      and r["name"] not in internal]
     skills, _err = _skills(d)
     platform = skills or {}
     usable = [s for s in view["skills"]
@@ -258,7 +275,8 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         "execution": ex, "profile": ex["profile"], "returns": returns, "parent_run": parent_run or None,
         # what makes this task need a private network (refused on a Hive, §2.2 of the
         # dispatch-center design); [] when nothing does
-        "private": private_needs(d, mid, view, task or "", acceptance or "", needs_private, carried),
+        "private": private_needs(d, mid, view, task or "", acceptance or "", needs_private, carried)
+        + in_place_needs,
         "execution_why": " ".join((why or "").split())[:MAX_WHY_CHARS],
         "task": (task or "").strip(), "acceptance": " ".join((acceptance or "").split()),
         # what comes back is decided by ``returns``; a bundle is the one delivery there is
@@ -271,9 +289,10 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         "reserved": sorted(RESERVED_ACTIONS), "gates": view["gates"],
         "skills": usable, "skills_not_here": [s for s in view["skills"] if s not in usable],
         "setup": _hive_setup(view, repos) if placement == "hive" else view["setup"],
-        # the checks verify the task's change: a task that cannot change a repository
-        # (returns answer / document, read-only worktrees) would only re-check the
-        # unchanged base, already green here, at most of the run's time
+        # the checks verify a change that comes back to land here: a task that returns an
+        # answer or a document changes no repository it brings back (read-only worktrees
+        # would only re-check the unchanged base, at most of the run's time), and a change
+        # it delivers in place goes through that repository's own review instead
         "validations": view["validations"] if returns == "commits" else [],
         # the mode's checks of repositories this task does not carry: not run, and
         # reported as not carried (core/swarm_out_results), never as failed
@@ -287,6 +306,35 @@ def build(workspace: Path, brain: str, task: str, acceptance: str, mode: Optiona
         # sources live in the repositories): the agent fixes what it names
         "problems": dispatch_problems(d, mid) if placement == "hive" else validate(raw, d),
     }
+
+
+def delivers_in_place(row: dict[str, Any]) -> bool:
+    """Whether the repository *row* (a ``_brain_repos`` row) is delivered from where the
+    work is, by a command run in its checkout (a code review, not a push): a toolkit code
+    host profile declares that command delivery for its clone address (core/code_host_profiles
+    ``delivery``, the one SHIP runs, core/ship_policy ``toolkit_delivery``), read from the
+    binding's ``url``, the address the Hive clones and its SHIP decides by, never a
+    checkout's own origin (the agent's to change). With a checkout here, a delivery the
+    person set for it (a push, or commands of their own on this machine,
+    ``ship_policy.delivery_source`` ``person``) wins, and it is not. The binding's
+    ``delivery_contract`` does not say it: its ``remote_kind`` / ``build_system`` are open
+    data no core code routes on. A toolkit whose profiles cannot be read delivers nothing:
+    False. Readers of what follows (a repository written for a task that does not return
+    commits): ``segment`` and core/task_repos ``task_text`` (what the agent is told),
+    core/swarm_out ``_work_repos`` (the order's ``in_place``, so SHIP on the Hive passes
+    over it, core/ship_ledger), core/hive_return ``returns_commits`` (nothing of it is taken
+    back) and core/swarm_out_settle (nothing of it lands)."""
+    from core import code_host_profiles as chp
+    try:
+        prof = chp.for_origin(str(row.get("url") or ""))
+    except chp.ProfileError:
+        return False
+    if prof is None or prof.delivery is None:
+        return False
+    if row.get("checkout"):
+        from core import ship_policy
+        return ship_policy.delivery_source(row["checkout"]) != "person"
+    return True
 
 
 #: one ``base`` item, ``<repository>=<ref>`` (a ref of the run's snapshots is about 80)
@@ -520,6 +568,10 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
     ``task_checks_detach``): the agent is told to use that form, so a check or a setup
     longer than one Bash call still ends and is recorded."""
     b, general = spec["brain"], spec["brain"] == GENERAL_BRAIN
+    # the repositories a task that returns no commits writes in: each one delivered from
+    # where the work is (``delivers_in_place``), its commits never coming back
+    in_place = [r["name"] for r in spec.get("repos") or []
+                if spec["returns"] != "commits" and r.get("access") == "write"]
     lines = [f"## Project Agent: {'Runner Agent (no Brain)' if general else b} — mode {spec['mode']}"]
     if spec.get("identity") and not general:
         lines.append(_whole_line(spec["identity"]))
@@ -536,10 +588,11 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
     if spec["execution"]["how"] == "native":
         lines.append("How: do the task in this session; no pipeline run. It was decided when the "
                      "task was dispatched; do not create one.")
-        if spec["returns"] == "commits":
+        if spec["returns"] == "commits" or in_place:
             # native is a reviewed way to run, not only an unreviewed one (AGENT R2): a
             # change that is settled but has risk goes out native instead of re-deriving
-            # its design in a full run, because this line has the Hive review it
+            # its design in a full run, because this line has the Hive review it (a
+            # change delivered from the Hive, ``in_place``, is reviewed before it goes too)
             lines.append("Review: after your tests pass and before you commit, review the change "
                          "through s_expert-review with the experts its table names for this diff "
                          "(correctness at least, for any change to code; a docs-only change needs "
@@ -634,15 +687,24 @@ def segment(spec: dict[str, Any], run_id: Optional[str] = None,
     if spec["skills"]:
         lines.append(f"Skills for this task: {', '.join(spec['skills'])}.")
     # what comes back, decided at dispatch: the workspace paragraph says which
-    # repositories are read-only (core/task_repos.task_text)
+    # repositories are read-only and which are delivered from here (core/task_repos.task_text)
     if spec["returns"] == "commits":
         lines.append("Delivery: commit on each writable repository's branch and do not push; the "
                      "commits go back to the person's machine, where they review them.")
-    elif spec["returns"] == "document":
-        lines.append("Delivery: a document, written under the workspace's outputs directory; it "
-                     "goes back to the person's machine. The repositories are there to read.")
     else:
-        lines.append("Delivery: your answer, in your final reply. The repositories are there to read.")
+        lines.append("Delivery: a document, written under the workspace's outputs directory; it "
+                     "goes back to the person's machine." if spec["returns"] == "document" else
+                     "Delivery: your answer, in your final reply.")
+        if in_place:
+            # the workspace paragraph says the same per repository (core/task_repos.task_text)
+            lines[-1] += (f" A change to {', '.join(in_place)} is delivered from here, the way "
+                          f"{'that repository delivers' if len(in_place) == 1 else 'each delivers'} "
+                          "from its checkout (for example its code review command): commit on its "
+                          "branch and deliver it that way; do not push. Its commits do not come back "
+                          "to the person's machine, so say in your reply what you delivered and where."
+                          + (" The other repositories are there to read." if len(in_place) < len(spec.get("repos") or []) else ""))
+        else:
+            lines[-1] += " The repositories are there to read."
     if spec["reserved"]:
         # what the gates do on a dispatched task (core/security_hooks): refused, nobody asked
         lines.append(f"Refused on this task without asking anyone: {', '.join(spec['reserved'])}. "

@@ -156,7 +156,7 @@ def test_z4_dangerous_commands_on_a_work_order_are_denied(monkeypatch):
         assert len(pm2.asked) == 1, command
     # an off-machine tool on a dispatched task: denied, nobody asked
     import core.tool_risk as tr
-    monkeypatch.setattr(tr, "user_overrides", lambda name: None)
+    monkeypatch.setattr(tr, "user_overrides", lambda name, server=None: None)
     pm = _PM()
     gate = create_external_approval_gate(_ctx(PIN), "s-pa", pm, True)
     out = asyncio.run(gate({"tool_name": "mcp__slack__send_message", "tool_input": {}}, "t1", None))

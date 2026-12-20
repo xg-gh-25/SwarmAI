@@ -362,6 +362,40 @@ def test_land_only_the_shown_tip_and_name_its_protected_paths(world, monkeypatch
         hive_return.land(DID, st["key"], st["tip"])  # landed once
 
 
+@pytest.mark.parametrize("returns", ["answer", "document"])
+def test_a_run_that_returns_no_commits_is_never_taken_back_or_landed(world, monkeypatch, returns):
+    """A run that returns an answer or a document writes only in a repository it delivers
+    from the Hive (core/task_spec delivers_in_place): the commits it sealed there are never
+    fetched into this machine's checkout, kept for a next round, or landed."""
+    from core import hive_return
+    _no_network(monkeypatch, world)
+    world["row"]["project_agent"]["returns"] = returns
+    _commit(world["hive"], "src/a.py", "a = 2\n", "delivered from the Hive")
+    _hive_bundle(world)
+    before = git(world["host"], "rev-parse", "main")
+    with pytest.raises(hive_return.ReturnError, match="never taken back or landed here"):
+        asyncio.run(hive_return.prepare(DID, URL))
+    assert git(world["host"], "for-each-ref", "refs/hive") == ""          # nothing fetched here
+    # the run's records keep its bundle (core/hive_records.kept_bundles), as a next round reads it
+    from core import hive_records
+    fact = world["record"]["result"]["work"]["repos"][0]
+    kept = world["tmp"] / "kept.bundle"
+    git(world["hive"], "bundle", "create", "-q", str(kept), f"{fact['base']}..HEAD")
+    data = kept.read_bytes()
+    monkeypatch.setattr(hive_records, "kept_bundles", lambda did, key: [
+        {"round": 1, "seq": 1, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "path": kept}])
+    declared = world["row"]["repos"][0]
+    assert hive_return.import_newest(DID, world["row"], declared) is None
+    assert git(world["host"], "for-each-ref", "refs/hive") == ""
+    with pytest.raises(hive_return.ReturnError, match="not prepared"):
+        hive_return.land(DID, "k" * 16, "a" * 40)
+    assert git(world["host"], "rev-parse", "main") == before
+    # the same run returning commits is taken back as before
+    world["row"]["project_agent"]["returns"] = "commits"
+    assert hive_return.import_newest(DID, world["row"], declared)["tip"]
+    assert asyncio.run(hive_return.prepare(DID, URL))["status"] == "prepared"
+
+
 def test_a_conflict_lands_nothing_and_leaves_no_worktree(world, monkeypatch):
     from core import hive_return
     _no_network(monkeypatch, world)

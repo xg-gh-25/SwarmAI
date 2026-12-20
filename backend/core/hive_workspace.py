@@ -558,8 +558,12 @@ def _parse(work_id: str, repos: Any) -> list[dict[str, Any]]:
         # check again
         # ``contract``: the binding's delivery contract as the Host sent it, for this Hive's
         # build workspace provider (core/build_workspace ``ensure_task``); never read here
+        # ``in_place``: a writable clone of a task that returns no commits, delivered from
+        # here by the repository's own command (core/task_spec ``delivers_in_place``); SHIP
+        # here passes over it (core/ship_ledger ``_hive_orders``)
         out.append({"name": name, "url": d["url"], "ref": d["ref"], "sha": d.get("sha"), "access": access,
-                    **({"base": base} if base else {}), **({"contract": contract} if contract is not None else {})})
+                    **({"base": base} if base else {}), **({"contract": contract} if contract is not None else {}),
+                    **({"in_place": True} if access == "write" and r.get("in_place") is True else {})})
     return out
 
 

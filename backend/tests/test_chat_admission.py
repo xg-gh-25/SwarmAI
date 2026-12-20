@@ -146,3 +146,10 @@ def test_admission_state_stalled_counts_wedged_streaming_units(client):
     assert d["stalled_streaming"] == 1   # only the wedged one
     assert d["fixed_reserved"] is True   # a Host sends a Brain's task only to a daemon that says so
     assert d["idle_live_units"] == 1     # only the idle one (not the 2 streaming)
+
+
+def test_admission_state_says_it_keeps_a_work_orders_in_place_mark(client):
+    """A Host writes a repository in place, for a task that returns no commits, only on a
+    daemon that keeps the order's ``in_place`` mark (core/swarm_out ``IN_PLACE_CAP``)."""
+    from core.swarm_out import IN_PLACE_CAP
+    assert _state(client, 0, _mem(40.0))[IN_PLACE_CAP] is True
