@@ -159,6 +159,79 @@ def test_an_invalid_relation_is_skipped_with_an_event(cdf_env):
     assert events and events[0]["reason"] == "anchor not found"
 
 
+def _withdrawal(conn, path: str, text: str, op_kind: str = "user_redact", step: str = "done") -> None:
+    conn.execute(
+        "INSERT INTO ingestion_writes(op_id,op_kind,target_path,anchors_absent,step,created_at,updated_at) "
+        "VALUES (?,?,?,?,?,'2026-12-18T00:00:00Z','2026-12-18T00:00:00Z')",
+        (f"user-redact:{abs(hash((path, text, step)))}", op_kind, path, json.dumps([text]), step))
+
+
+def _relation_events(conn) -> list:
+    return [json.loads(r[0]) for r in conn.execute(
+        "SELECT detail FROM ingestion_events WHERE kind='relation_skipped'")]
+
+
+def _subject(cdf_env) -> str:
+    """An entry on disk the relations start from."""
+    from core.ingestion.units import parse_units
+    import core.ingestion.writer as writer
+    target = writer._absolute("Knowledge/Library/general.md")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("# General\n\n## What Failed\n\n- [pitfall] **A subject** body <!-- cand:cand-s.unit -->\n",
+                      encoding="utf-8")
+    units = parse_units(target, root=writer._workspace())
+    return next(u.anchor for u in units if u.identity == "cand:cand-s.unit")
+
+
+def test_a_relation_to_a_withdrawn_entry_is_dropped_without_an_event(cdf_env):
+    import core.ingestion.writer as writer
+    from core.ingestion import api
+    subject = _subject(cdf_env)
+    gone = "Projects/P/2-understanding/IMPROVEMENT.md#What Worked#cand:cand-old.unit"
+    conn = api.connect_rw()
+    _withdrawal(conn, "Projects/P/2-understanding/IMPROVEMENT.md",
+                "- [guideline] **Old** body <!-- cand:cand-old.unit -->")
+    writer._write_relations(conn, {"op_id": "ingestion:x", "relations": [
+        {"subject_anchor": subject, "predicate": "derived_from", "object_anchor": gone}]})
+    conn.commit()
+    events = _relation_events(conn)
+    recorded = conn.execute("SELECT COUNT(*) FROM ingestion_relations").fetchone()[0]
+    conn.close()
+    assert events == [] and recorded == 0
+
+
+@pytest.mark.parametrize("where, step", [("elsewhere.md", "done"),
+                                          ("Projects/P/2-understanding/IMPROVEMENT.md", "planned")])
+def test_a_missing_entry_with_no_finished_withdrawal_there_still_raises_the_event(cdf_env, where, step):
+    import core.ingestion.writer as writer
+    from core.ingestion import api
+    subject = _subject(cdf_env)
+    gone = "Projects/P/2-understanding/IMPROVEMENT.md#What Worked#cand:cand-old.unit"
+    conn = api.connect_rw()
+    _withdrawal(conn, where, "- [guideline] **Old** body <!-- cand:cand-old.unit -->", step=step)
+    writer._write_relations(conn, {"op_id": "ingestion:x", "relations": [
+        {"subject_anchor": subject, "predicate": "derived_from", "object_anchor": gone}]})
+    conn.commit()
+    events = _relation_events(conn)
+    conn.close()
+    assert [e["reason"] for e in events] == ["anchor not found"]
+
+
+def test_a_withdrawn_subject_is_not_excused(cdf_env):
+    import core.ingestion.writer as writer
+    from core.ingestion import api
+    gone = "Projects/P/2-understanding/IMPROVEMENT.md#What Worked#cand:cand-old.unit"
+    conn = api.connect_rw()
+    _withdrawal(conn, "Projects/P/2-understanding/IMPROVEMENT.md",
+                "- [guideline] **Old** body <!-- cand:cand-old.unit -->")
+    writer._write_relations(conn, {"op_id": "ingestion:x", "relations": [
+        {"subject_anchor": gone, "predicate": "derived_from", "object_anchor": _subject(cdf_env)}]})
+    conn.commit()
+    events = _relation_events(conn)
+    conn.close()
+    assert [e["reason"] for e in events] == ["anchor not found"]
+
+
 def test_a_candidate_left_in_progress_is_recomputed(cdf_env):
     _lesson_to(True, cdf_env)
     _drain(cdf_env)

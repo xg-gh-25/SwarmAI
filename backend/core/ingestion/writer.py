@@ -1112,11 +1112,31 @@ def _active_relation_head(conn: sqlite3.Connection, anchor: str) -> str:
     raise ValueError("incompatible_hits")
 
 
+def _retired(conn: sqlite3.Connection, anchor: str) -> bool:
+    """Whether the entry *anchor* names left its file by a finished withdrawal (an
+    override's, a move's or a person's: each is a ``user_redact`` write whose
+    ``anchors_absent`` holds the entry's text, its ``cand:`` identity included)."""
+    try:
+        path_value, _section, identity = anchor.rsplit("#", 2)
+    except ValueError:
+        return False
+    if not identity.startswith("cand:"):
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM ingestion_writes WHERE op_kind='user_redact' AND step='done' "
+        "AND target_path=? AND instr(anchors_absent, ?) > 0 LIMIT 1",
+        (path_value, identity)).fetchone()
+    return row is not None
+
+
 def _write_relations(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
     """Record *plan*'s relations. This step runs after the entry is on disk, so a
     relation that cannot be recorded (unknown predicate, missing anchor, a second head,
     a cycle) is skipped with an event: raising here left the plan at target_applied and
-    stopped the worker at every start."""
+    stopped the worker at every start. A relation to an entry that was withdrawn since
+    it was declared (``_retired``: a replayed decision, such as a re-home, carries the
+    relations its first review declared) is dropped without an event: the entry left by
+    a recorded decision, so there is nothing to fix."""
     for relation in plan.get("relations", []):
         predicate = relation.get("predicate")
         subject = str(relation.get("subject_anchor") or "")
@@ -1124,7 +1144,13 @@ def _write_relations(conn: sqlite3.Connection, plan: Mapping[str, Any]) -> None:
         try:
             if predicate not in {"supersedes", "derived_from"}:
                 raise ValueError("unknown predicate")
-            if not _anchor_exists(subject) or not _anchor_exists(object_anchor):
+            if not _anchor_exists(subject):
+                raise ValueError("anchor not found")
+            if not _anchor_exists(object_anchor):
+                if _retired(conn, object_anchor):
+                    logger.info("CDF relation %s -> %s dropped: its object was withdrawn",
+                                predicate, object_anchor)
+                    continue
                 raise ValueError("anchor not found")
             if predicate == "supersedes":
                 object_anchor = _active_relation_head(conn, object_anchor)
