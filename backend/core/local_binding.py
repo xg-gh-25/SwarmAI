@@ -17,11 +17,18 @@ brought to its class (``SwarmWorkspaceManager.sync_internal_provisioning``: an i
 binding gets the internal skills and gates it lacks, and its unmodified copies follow the
 toolkit, ``core.internal_provisioning``).
 
+Both writes keep the file as the person wrote it: its comments, order and layout stay, and only
+the new binding (``record``) or the one ``worktree`` line (``set_worktree``) changes
+(``_edit_in_place``). Re-dumping the parsed YAML would drop every comment, and a Brain's
+``bindings.yaml`` carries its decisions in them. Only a layout the edit cannot place itself in
+(a flow-style list, say) is written out whole, with a warning that its comments are gone.
+
 Public: ``record(project_dir, root) -> repo name``, ``set_worktree(project_dir, repo, root)``.
 """
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -140,19 +147,88 @@ def _record(project_dir: Path, root: Path) -> str:
     name = root.name
     while name in names:
         name += "-local"
-    doc["bindings"] = [*rows, binding_for(root, name)]
+    entry = binding_for(root, name)
+    doc["bindings"] = [*rows, entry]
+    text = None
     if p.is_file():
         shutil.copy2(p, p.with_name(BINDINGS + ".bak"))
-    _replace_checked(p, doc)
+        text = _append_binding(p.read_text(encoding="utf-8"), entry)
+    _replace_checked(p, doc, text)
     return name
 
 
-def _replace_checked(p: Path, doc: dict[str, Any]) -> None:
+_TOP_KEY = re.compile(r"^[A-Za-z_][\w.-]*\s*:")
+
+
+def _list_block(lines: list[str]) -> Optional[tuple[int, int, str]]:
+    """Where the block list under the top-level ``bindings:`` key is: (first line after the
+    key, the line after its last item, the items' indent), or None when the file has no such
+    block list (no key, or a flow-style ``bindings: [...]``). The block ends at the next
+    top-level key, the comment lines right above that key staying with it."""
+    start = next((i for i, line in enumerate(lines) if re.match(r"^bindings\s*:\s*(#.*)?$", line)), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if _TOP_KEY.match(lines[i])), len(lines))
+    while end > start + 1 and (lines[end - 1].startswith("#") or not lines[end - 1].strip()):
+        end -= 1
+    first = next((line for line in lines[start + 1:end] if line.lstrip().startswith("- ")), None)
+    indent = first[: len(first) - len(first.lstrip())] if first else ""
+    return start + 1, end, indent
+
+
+def _append_binding(text: str, entry: dict[str, Any]) -> Optional[str]:
+    """*text* with *entry* added as the last item of its ``bindings`` list and nothing else
+    changed, or None when the list is not a block list it can add to."""
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    item = yaml.safe_dump([entry], sort_keys=False, allow_unicode=True)
+    if not any(re.match(r"^bindings\s*:", line) for line in lines):
+        return "".join(lines) + "bindings:\n" + item
+    found = _list_block(lines)
+    if found is None:
+        return None
+    _, end, indent = found
+    block = "".join(indent + line if line.strip() else line for line in item.splitlines(keepends=True))
+    return "".join(lines[:end]) + block + "".join(lines[end:])
+
+
+def _set_line(text: str, repo: str, key: str, value: str) -> Optional[str]:
+    """*text* with the ``key:`` line of the binding *repo* set to *value* (added under its
+    ``repo:`` line when it has none), or None when that binding is not a block item."""
+    lines = text.splitlines(keepends=True)
+    found = _list_block(lines)
+    if found is None:
+        return None
+    begin, end, indent = found
+    head = re.compile(rf"^{re.escape(indent)}- repo\s*:\s*['\"]?{re.escape(repo)}['\"]?\s*(#.*)?$")
+    at = next((i for i in range(begin, end) if head.match(lines[i].rstrip("\n"))), None)
+    if at is None:
+        return None
+    stop = next((i for i in range(at + 1, end) if lines[i].startswith(indent + "- ")), end)
+    field = " " * (len(indent) + 2)
+    rendered = yaml.safe_dump({key: value}, allow_unicode=True).rstrip("\n")
+    for i in range(at + 1, stop):
+        if re.match(rf"^{field}{re.escape(key)}\s*:", lines[i]):
+            lines[i] = field + rendered + "\n"
+            return "".join(lines)
+    lines.insert(at + 1, field + rendered + "\n")
+    return "".join(lines)
+
+
+def _replace_checked(p: Path, doc: dict[str, Any], text: Optional[str] = None) -> None:
     """Write *doc* to *p* only if it loads as bindings (temp file, checked, renamed); a
-    temp file that does not load is removed, and *p* is left as it was."""
+    temp file that does not load is removed, and *p* is left as it was. *text* is the
+    file edited in place (``_append_binding``, ``_set_line``): it is written when it loads as
+    exactly *doc*; otherwise, or without one, *doc* is written out whole, which loses the
+    file's comments, and when there was a file that is said in the log."""
     from core.ddd_bindings import load_bindings
     tmp = p.with_name(BINDINGS + ".tmp")
-    tmp.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    kept = text is not None and _loads_as(text, doc)
+    if not kept and p.is_file():
+        logger.warning("local_binding: %s could not be edited in place; it is written out whole and its "
+                       "comments are gone (the file before is %s.bak)", p, BINDINGS)
+    tmp.write_text(text if kept else yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
     try:
         load_bindings(tmp)                   # what is written must load (raises ValueError)
     except Exception:
@@ -161,10 +237,18 @@ def _replace_checked(p: Path, doc: dict[str, Any]) -> None:
     tmp.replace(p)
 
 
+def _loads_as(text: str, doc: dict[str, Any]) -> bool:
+    try:
+        return yaml.safe_load(text) == doc
+    except yaml.YAMLError:
+        return False
+
+
 def set_worktree(project_dir: Path, repo: str, root: Path) -> None:
     """Point the existing binding *repo* at the checkout *root* (``bind --relocate``):
-    the rest of the binding is kept. Same write as ``record``: backed up, checked by
-    ``load_bindings`` before it replaces the file."""
+    the rest of the binding is kept, and the rest of the file too: only its ``worktree`` line
+    changes. Same write as ``record``: backed up, checked by ``load_bindings`` before it
+    replaces the file."""
     project_dir, root = Path(project_dir), Path(root).resolve()
     p = project_dir / BINDINGS
     doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
@@ -174,4 +258,4 @@ def set_worktree(project_dir: Path, repo: str, root: Path) -> None:
         raise ValueError(f"{BINDINGS} has no single binding named {repo!r}")
     hit[0]["worktree"] = str(root)
     shutil.copy2(p, p.with_name(BINDINGS + ".bak"))
-    _replace_checked(p, doc)
+    _replace_checked(p, doc, _set_line(p.read_text(encoding="utf-8"), repo, "worktree", str(root)))
